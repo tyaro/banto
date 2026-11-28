@@ -402,7 +402,62 @@ const GRID = 24;
  * on a loaded CI runner, past Vitest's 5 s default. */
 const GLASS_TIMEOUT = 60_000;
 
-describe('glass: caution text >= 4.5:1 and the state fills >= 3:1 on the glass surfaces', () => {
+/**
+ * The darkest and the lightest ground a glass surface can have at each brand hue:
+ * the film over every glow peak, and over the stacked glows as laid out in CSS
+ * (first layer on top) at grid points of each area. A ground does not depend on
+ * the text colour on it, and contrast against a fixed text colour only falls as
+ * the ground's luminance approaches the text's own, so for text that is darker
+ * (or lighter) than every ground these two bound all the others - also with the
+ * text colour's own 18% film over the ground, which is monotone too. Computed
+ * once per theme instead of once per colour (#1074).
+ */
+function glassGrounds(rules: string, page: string, model: GlassModel) {
+	const grounds: { ground: Rgb; where: string }[][] = [];
+	for (let hue = 0; hue < 360; hue += STEP) {
+		let lo = { ground: [1, 1, 1] as Rgb, where: '', lum: Infinity };
+		let hi = { ground: [0, 0, 0] as Rgb, where: '', lum: -Infinity };
+		const take = (ground: Rgb, where: string) => {
+			const lum = luminance(ground);
+			if (lum < lo.lum) lo = { ground, where, lum };
+			if (lum > hi.lum) hi = { ground, where, lum };
+		};
+		const pageColour = rgb(rules, page)(hue);
+		const glowColours = model.glows.map((g) => g.colour(hue));
+		for (const film of model.films) {
+			const filmColour = rgb(rules, film.neutral)(hue);
+			model.glows.forEach((glow, i) =>
+				take(
+					over(filmColour, film.alpha, over(glowColours[i], glow.alpha, pageColour)),
+					`${film.name} over ${glow.name}`
+				)
+			);
+			for (const [w, h] of AREAS) {
+				for (let gx = 0; gx <= GRID; gx++) {
+					for (let gy = 0; gy <= GRID; gy++) {
+						const x = (w * gx) / GRID;
+						const y = (h * gy) / GRID;
+						let ground = pageColour;
+						for (let i = model.glows.length - 1; i >= 0; i--) {
+							const glow = model.glows[i];
+							const t = Math.hypot((x - glow.cx * w) / glow.rx, (y - glow.cy * h) / glow.ry);
+							const a = glow.alpha * Math.max(0, 1 - t / glow.end);
+							if (a > 0) ground = over(glowColours[i], a, ground);
+						}
+						take(
+							over(filmColour, film.alpha, ground),
+							`${film.name} over stacked glows, ${w}x${h} at (${x}, ${y})`
+						);
+					}
+				}
+			}
+		}
+		grounds.push([lo, hi]);
+	}
+	return grounds;
+}
+
+describe('glass: state text >= 4.5:1 and the state fills >= 3:1 on the glass surfaces', () => {
 	const themes: [string, string, string, string][] = [
 		['light', LIGHT, block(":root[data-banto-preset='glass']", glassCss), '--banto-neutral-2'],
 		[
@@ -421,69 +476,55 @@ describe('glass: caution text >= 4.5:1 and the state fills >= 3:1 on the glass s
 
 	for (const [theme, rules, glass, page] of themes) {
 		const model = glassModel(rules, glass);
-		/** Lowest contrast of `fg` over every film x glow x brand hue; `tint` adds the 18% film of a dark -tint. */
+		const grounds = glassGrounds(rules, page, model);
+		/** Lowest contrast of `fg` over the glass surfaces at every brand hue; `tint` adds the 18% film of a dark -tint. */
 		const worstOnGlass = (fg: (hue: number) => Rgb, tint = 0) => {
 			let min = { ratio: Infinity, where: '' };
-			for (const film of model.films) {
-				for (const glow of model.glows) {
-					const { ratio, hue } = worst(fg, (h) => {
-						const ground = over(
-							rgb(rules, film.neutral)(h),
-							film.alpha,
-							over(glow.colour(h), glow.alpha, rgb(rules, page)(h))
-						);
-						return tint ? over(fg(h), tint, ground) : ground;
-					});
-					if (ratio < min.ratio)
-						min = { ratio, where: `${film.name} over ${glow.name}, hue ${hue}` };
-				}
-			}
-			// The glows have fixed px radii, so on a narrow area they overlap: composite all
-			// of them as laid out in CSS (first layer on top), at grid points over the area.
 			for (let hue = 0; hue < 360; hue += STEP) {
-				const glowColours = model.glows.map((g) => g.colour(hue));
-				const pageColour = rgb(rules, page)(hue);
 				const fgColour = fg(hue);
-				for (const film of model.films) {
-					const filmColour = rgb(rules, film.neutral)(hue);
-					for (const [w, h] of AREAS) {
-						for (let gx = 0; gx <= GRID; gx++) {
-							for (let gy = 0; gy <= GRID; gy++) {
-								const x = (w * gx) / GRID;
-								const y = (h * gy) / GRID;
-								let ground = pageColour;
-								for (let i = model.glows.length - 1; i >= 0; i--) {
-									const glow = model.glows[i];
-									const t = Math.hypot((x - glow.cx * w) / glow.rx, (y - glow.cy * h) / glow.ry);
-									const a = glow.alpha * Math.max(0, 1 - t / glow.end);
-									if (a > 0) ground = over(glowColours[i], a, ground);
-								}
-								ground = over(filmColour, film.alpha, ground);
-								if (tint) ground = over(fgColour, tint, ground);
-								const ratio = contrast(fgColour, ground);
-								if (ratio < min.ratio)
-									min = {
-										ratio,
-										where: `${film.name} over stacked glows, ${w}x${h} at (${x}, ${y}), hue ${hue}`
-									};
-							}
-						}
-					}
+				const [lo, hi] = grounds[hue / STEP];
+				// the two extreme grounds only bound the worst case if the text is on one side of them
+				if (
+					!tint &&
+					luminance(lo.ground) < luminance(fgColour) &&
+					luminance(fgColour) < luminance(hi.ground)
+				)
+					throw new Error(`hue ${hue}: the text colour is between the darkest and lightest ground`);
+				for (const g of grounds[hue / STEP]) {
+					const ground = tint ? over(fgColour, tint, g.ground) : g.ground;
+					const ratio = contrast(fgColour, ground);
+					if (ratio < min.ratio) min = { ratio, where: `${g.where}, hue ${hue}` };
 				}
 			}
 			return min;
 		};
 
-		it(
-			`${theme}: --banto-caution (text)`,
-			() => {
-				const t = fixedToken(rules, '--banto-caution');
+		// The effective value under glass: banto-glass.css may override a state colour
+		// (#1074), otherwise the standard theme's value applies.
+		const glassToken = (name: string) => {
+			try {
+				return fixedToken(glass, name);
+			} catch {
+				return fixedToken(rules, name);
+			}
+		};
+
+		for (const state of ['danger', 'warning', 'caution', 'success', 'info']) {
+			it(`${theme}: --banto-${state} (text)`, () => {
+				const t = glassToken(`--banto-${state}`);
 				const c = oklchToSrgb(t, t.hue);
 				const { ratio, where } = worstOnGlass(() => c);
 				expect(ratio, where).toBeGreaterThanOrEqual(4.5);
-			},
-			GLASS_TIMEOUT
-		);
+			});
+			// as for the standard values: outside sRGB the colour is drawn differently per browser
+			it(`${theme}: --banto-${state} under glass is inside the sRGB gamut`, () => {
+				const t = glassToken(`--banto-${state}`);
+				for (const v of oklchToLinear(t, t.hue)) {
+					expect(v).toBeGreaterThanOrEqual(0);
+					expect(v).toBeLessThanOrEqual(1);
+				}
+			});
+		}
 
 		for (const state of ['neutral', ...FILL_STATES]) {
 			it(
@@ -499,30 +540,27 @@ describe('glass: caution text >= 4.5:1 and the state fills >= 3:1 on the glass s
 
 	// light: the -tint is opaque, so glass changes nothing (checked above). dark: the
 	// 18% film of the text colour now sits on the glass surface instead of an opaque one.
-	it('dark: --banto-caution-tint-text on its tint', () => {
-		const [, rules, glass, page] = themes[1];
-		const model = glassModel(rules, glass);
-		const t = fixedToken(rules, '--banto-caution-tint-text');
-		const fg = oklchToSrgb(t, t.hue);
-		for (const film of model.films) {
-			for (const glow of model.glows) {
-				const { ratio, hue } = worst(
-					() => fg,
-					(h) =>
-						over(
-							fg,
-							0.18,
-							over(
-								rgb(rules, film.neutral)(h),
-								film.alpha,
-								over(glow.colour(h), glow.alpha, rgb(rules, page)(h))
-							)
-						)
-				);
-				expect(ratio, `${film.name} over ${glow.name}, hue ${hue}`).toBeGreaterThanOrEqual(4.5);
+	for (const state of ['danger', 'warning', 'caution', 'success', 'info']) {
+		it(`dark: --banto-${state}-tint-text on its tint`, () => {
+			const [, rules, glass, page] = themes[1];
+			const grounds = glassGrounds(rules, page, glassModel(rules, glass));
+			let t;
+			try {
+				t = fixedToken(glass, `--banto-${state}-tint-text`);
+			} catch {
+				t = fixedToken(rules, `--banto-${state}-tint-text`);
 			}
-		}
-	});
+			const fg = oklchToSrgb(t, t.hue);
+			let min = { ratio: Infinity, where: '' };
+			for (let hue = 0; hue < 360; hue += STEP) {
+				for (const g of grounds[hue]) {
+					const ratio = contrast(fg, over(fg, 0.18, g.ground));
+					if (ratio < min.ratio) min = { ratio, where: `${g.where}, hue ${hue}` };
+				}
+			}
+			expect(min.ratio, min.where).toBeGreaterThanOrEqual(4.5);
+		});
+	}
 });
 
 /*

@@ -23,6 +23,17 @@
 	--banto-surface: color-mix(in srgb, var(--banto-neutral-1) 62%, transparent);
 	--banto-card-subtle-bg: color-mix(in srgb, var(--banto-neutral-3) 62%, transparent);
 	--banto-surface-raised: color-mix(in srgb, var(--banto-neutral-1) 55%, transparent);
+
+	/* State text colours (#1074). On the translucent surface the brand glows lift
+	   the ground, so the standard values fall to about 4.1-4.2:1 at the worst
+	   brand hue and card position (4.5:1 needed). Same hue as the standard step,
+	   only darker (warning and success also lose a little chroma to stay inside
+	   sRGB); the standard preset keeps its values. Which surfaces are covered:
+	   packages/theme/README.md ("状態の段のトークン"). */
+	--banto-danger: oklch(0.545 0.215 27);
+	--banto-warning: oklch(0.529 0.126 58);
+	--banto-success: oklch(0.504 0.142 149);
+	--banto-info: oklch(0.516 0.105 235);
 	/* Floating surfaces (menus, pickers, popovers, dialogs, toasts) sit on top of
      page text, so they stay OPAQUE even under glass - the standard theme's
      overlay step. The blur stays on them. */
@@ -63,6 +74,12 @@
 	--banto-surface: color-mix(in srgb, var(--banto-neutral-2) 55%, transparent);
 	--banto-card-subtle-bg: color-mix(in srgb, var(--banto-neutral-3) 55%, transparent);
 	--banto-surface-raised: color-mix(in srgb, var(--banto-neutral-4) 50%, transparent);
+
+	/* State text colours (#1074): the standard dark values fall to about 4.2-4.3:1
+	   on the translucent surface. Same hue, lighter (danger also loses a little
+	   chroma to stay inside sRGB). */
+	--banto-danger: oklch(0.709 0.183 25);
+	--banto-danger-tint-text: oklch(0.806 0.12 22);
 	--banto-shell-header-bg: color-mix(in srgb, var(--banto-neutral-2) 84%, transparent);
 	/* Opaque floating surface (see the light x glass block; = standard dark raised). */
 	--banto-surface-overlay: var(--banto-neutral-4);
