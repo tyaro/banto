@@ -253,6 +253,10 @@ pop-out のパネルの窓の plugin `banto-tauri-panel`（Issue #1006）が、�
 [ADR-0037](adr/0037-tauri-panel-plugin.md)（7 件目。plugin の permission を生成する、Tauri の plugin の決まった作り。
 `Cargo.lock` に増えるのは `tauri-plugin` 1 つで、その依存は `tauri-build` の経路で既にある。crate の feature `tauri` の内側なので、
 tauri を含まない headless のビルドには入らない。窓の位置を覚える `tauri-plugin-window-state` は引かず、自前で持つ）。
+外部の URL を既定のブラウザで開く（Issue #1071）ために、`apps/admin-template/src-tauri` が公式の `tauri-plugin-opener` を足す判断は
+[ADR-0039](adr/0039-external-url-opener.md)（8 件目。OS に URL を渡す所は自前で持たず、capability の scope を 2 段目の守りにする。
+許すのは scope つきの `opener:allow-open-url` だけ。`Cargo.lock` に増える crate は 33 で、Windows のビルドに入るのは
+`tauri-plugin-opener` と `open` の 2 つ、残りは Linux の `zbus` の系統。npm の `@tauri-apps/plugin-opener` は足さない）。
 
 ## 4. コア → オプションの逆依存禁止 [機械検査済み]
 

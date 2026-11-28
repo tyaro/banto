@@ -72,7 +72,7 @@ track your task belongs to.**
   remove-optional-assets / consume-as-git-dependency / lan-access /
   database-backup / windows-setup / no-login-app / scan-wedge / notifications /
   tree-svelte / image-assets / add-role / dashboard-widgets / touch-keys /
-  panel-windows; mostly Japanese).
+  panel-windows / open-external-url; mostly Japanese).
 
 ## Entry points by task
 
