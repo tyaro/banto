@@ -267,6 +267,22 @@ export {
 	createPanelPopOut
 } from './panelWindow';
 
+// Opening an external URL in the default browser (Issue #1071, ADR-0039).
+export type {
+	ExternalUrlRefusal,
+	ExternalUrlCheckOptions,
+	ExternalUrlCheck,
+	OpenExternalUrlOptions,
+	OpenExternalUrlResult
+} from './externalUrl';
+export {
+	OPEN_URL_COMMAND,
+	DEFAULT_EXTERNAL_URL_SCHEMES,
+	FORBIDDEN_EXTERNAL_URL_SCHEMES,
+	checkExternalUrl,
+	openExternalUrl
+} from './externalUrl';
+
 export type { SseParser, SseMessage, SseMessageParser } from './sse-parser';
 export { createSseParser, createSseMessageParser } from './sse-parser';
 

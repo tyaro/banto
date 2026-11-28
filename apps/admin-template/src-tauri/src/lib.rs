@@ -5427,6 +5427,21 @@ pub fn run() {
         // `panel/{id}` = `routes/panel/[id]`, main window `main`); the
         // frontend half is `@banto/admin-core`'s `createPanelPopOut`.
         .plugin(banto_tauri_panel::init())
+        // Opening an external URL in the system's default browser (Issue
+        // #1071, ADR-0039): the official opener plugin. The frontend calls
+        // it through `@banto/admin-core`'s `openExternalUrl`
+        // (`plugin:opener|open_url`), which checks the scheme first; the
+        // plugin then checks the URL against the scope of
+        // `opener:allow-open-url` in capabilities/default.json (https only
+        // in the template). `open_path` / `reveal_item_in_dir` are not
+        // allowed there. The plugin's own script that sends every clicked
+        // `<a target="_blank">` to the opener is turned off, so the checked
+        // function is the only way in and links behave as before.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .setup(|app| {
             // Process start, for the `system_info` command's `uptime_secs`
             // (M-review 2026-08 §2.4). Captured first thing so it reflects app

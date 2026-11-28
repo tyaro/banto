@@ -86,6 +86,7 @@ corresponding ADR exists, be traced from there.
 | [0036](0036-touch-keys-package.en.md)                  | On-screen keys for touch panels live in a new optional package `@banto/touch-keys-svelte` (Issue #937; wired into the template only as a `/ui-demo` card, no `.svelte.ts`)                                                                                                               |
 | [0037](0037-tauri-panel-plugin.en.md)                  | Pop-out panel windows live in a Tauri plugin crate, `banto-tauri-panel` (Issue #1006; everything with a rule in it is tauri-free and tested in headless CI, the TS side is in `@banto/admin-core`)                                                                                       | Accepted                   |
 | [0038](0038-modal-backdrop-inert.en.md)                | One place in `layering.ts` makes the outside of a modal layer `inert` (Issue #1055; the topmost layer decides the backdrop, only our own `inert` is removed, live regions keep announcing while their controls are blocked, the overlaid pane of `ThreePaneLayout` becomes a true modal) | Accepted                   |
+| [0039](0039-external-url-opener.en.md)                 | External URLs are opened by one scheme-limited function and a narrowly scoped opener plugin (first half of Issue #1071; https only by default, the capability has a scoped `opener:allow-open-url` only, `isTauri` / `invoke` are injected)                                              | Proposed                   |
 
 ## ADR candidates (unstarted; do not backfill)
 
