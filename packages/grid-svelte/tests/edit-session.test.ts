@@ -98,8 +98,26 @@ function assertDraft(container: HTMLElement, rowIndex: number, value: string, pe
 	expect(editor.closest('.cell')).toBe(cell(container, rowIndex));
 	expect(container.querySelector('.cell.active')).toBe(cell(container, rowIndex));
 	expect(editor.classList.contains('pending')).toBe(pending);
-	expect(screen.queryByRole('alert')).toBeNull();
+	// The open editor never shows another session's failure...
+	expect(editor.getAttribute('aria-invalid')).not.toBe('true');
+	expect(editorErrors()).toHaveLength(0);
 	return editor;
+}
+
+/** Alerts tied to the open editor (not the notices under the grid). */
+function editorErrors() {
+	return screen.queryAllByRole('alert').filter((alert) => !alert.closest('.late-save-errors'));
+}
+
+/**
+ * ...the failure of a save whose session was closed or replaced is listed
+ * under the grid instead (PR #1080 review), and a success says nothing.
+ */
+function expectLateFailures(container: HTMLElement, outcome: 'success' | 'failure') {
+	const notices = [...container.querySelectorAll('.late-save-error[role="alert"]')];
+	expect(notices).toHaveLength(outcome === 'failure' ? 1 : 0);
+	if (outcome === 'failure') expect(notices[0].textContent).toContain('Alpha');
+	expect(editorErrors()).toHaveLength(0);
 }
 
 describe.each(['client', 'server'] as const)('edit session isolation (%s)', (mode) => {
@@ -114,6 +132,7 @@ describe.each(['client', 'server'] as const)('edit session isolation (%s)', (mod
 			await startDraft(container, 1, 'Beta draft');
 			await finishSave(saves[0], outcome);
 			const beta = assertDraft(container, 1, 'Beta draft');
+			expectLateFailures(container, outcome);
 			expect(edits).toHaveLength(1);
 			await fireEvent.keyDown(beta, { key: 'Enter' });
 			expect(edits).toHaveLength(2);
@@ -139,6 +158,7 @@ it.each(['success', 'failure'] as const)(
 		await startDraft(container, 0, 'Second Alpha draft');
 		await finishSave(saves[0], outcome);
 		const second = assertDraft(container, 0, 'Second Alpha draft');
+		expectLateFailures(container, outcome);
 		await fireEvent.keyDown(second, { key: 'Enter' });
 		expect(edits).toHaveLength(2);
 		expect(edits[1]).toMatchObject({ rowId: 1, field: 'name', value: 'Second Alpha draft' });
@@ -160,7 +180,7 @@ it.each(['success', 'failure'] as const)(
 		expect(container.querySelector('.cell.active')).toBe(cell(container, 1));
 		await finishSave(saves[0], outcome);
 		expect(screen.queryByRole('textbox')).toBeNull();
-		expect(screen.queryByRole('alert')).toBeNull();
+		expectLateFailures(container, outcome);
 		expect(container.querySelector('.cell.active')).toBe(cell(container, 1));
 		expect(edits).toHaveLength(1);
 	}
@@ -178,6 +198,7 @@ it.each(['success', 'failure'] as const)(
 		assertDraft(container, 1, 'Beta draft', true);
 		await finishSave(saves[0], outcome);
 		assertDraft(container, 1, 'Beta draft', true);
+		expectLateFailures(container, outcome);
 		await finishSave(saves[1], 'success');
 		expect(screen.queryByRole('textbox')).toBeNull();
 		expect(container.querySelector('.cell.active')).toBe(cell(container, 2));

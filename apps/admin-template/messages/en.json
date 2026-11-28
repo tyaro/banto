@@ -100,6 +100,8 @@
   "grid.inlineEditInvalid": "Invalid value",
   "grid.inlineEditErrorLabel": "Error in {header}",
   "grid.inlineEditErrorHint": "In the input, Tab reads the error and Enter retries. In the error, Shift+Tab or Escape returns to the input.",
+  "grid.inlineEditLateError": "Could not save {header} of {rowLabel}: {message}",
+  "grid.inlineEditLateErrorDismiss": "Dismiss",
   "grid.groupCountSuffix": " ({count})",
   "grid.columnsMenuButton": "Columns",
   "grid.columnsMenuTitle": "Column visibility",

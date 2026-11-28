@@ -312,7 +312,9 @@ interface EventProvider {
   `page`（1 始まり）は利用側が持つ制御された値で、grid はページ送りを描かない（`@banto/ui` の `Pagination` を
   利用側が外に置く。grid は `onPageInfoChange` でページ数と絞り込み後の件数を、`onPageChange` で「範囲の外を
   詰めた」「絞り込み・並べ替えが変わったので 1 ページ目」を知らせる）。行の選択は id なのでページをまたいで保ち、
-  見出しの「すべて選択」と今のセルの移動は今のページの中で閉じる。サーバーモードとグルーピングの間は
+  見出しの「すべて選択」と今のセルの移動は今のページの中で閉じる。ページが変わると、開いていた編集は閉じて
+  保存していない下書きを捨てる（blur ですでに始まった保存は続く。§4.5 の「閉じた後に失敗した保存」）。
+  サーバーモードとグルーピングの間は
   `pageSize` を無視する（サーバーモードは利用側が provider で切る）。詳細は
   [`@banto/grid-svelte` の README](../packages/grid-svelte/README.md#ページ単位で表示するpagesizepage1070)。
 
@@ -380,6 +382,13 @@ interface EventProvider {
   エラーなしの Tab 確定が失敗した時も、同じ session とフォーカス所有権が残る場合だけ領域へ移す。
   領域内の Shift+Tab / Escape は保存・取消せず入力へ戻り、Tab は標準順序で次の操作要素へ進む。
   入力から領域への移動では blur 確定を抑止し、API 保存の二重送信を防ぐ。
+- **閉じた後に失敗した保存**（PR #1080）: session を閉じる（`cancel`）・置き換える（`start`）のは下書きを捨てる
+  だけで、すでに `onCellEdit` へ渡した保存は取り消さない。外のボタン（利用側のページ送りなど）をマウスで押すと
+  `click` より先に editor の blur が来て保存が始まり、続くページの変化・絞り込み・行の削除・列の非表示・別セルの
+  編集で session が閉じる。その保存が後から reject されたら、`EditController` は host の
+  `saveFailedAfterClose(edit, message)` を呼び（session は開き直さない）、grid は表の下に `role="alert"` の
+  知らせを出す（行の名前・列見出し・message と「閉じる」。利用者が閉じるまで残す。ページ・選択・フォーカスは
+  動かさない）。成功は知らせない。文言は `GridMessages.inlineEditLateError` / `inlineEditLateErrorDismiss`。
 - 組み込み editor の名前は列見出し（空白時は列 ID）とし、`aria-invalid` と
   グリッド単位で一意なエラー ID への `aria-describedby` を設定する。エラー解除時は参照も外す。
   保存待ちは編集中セルの `aria-busy` で示し、フォーカスや保存処理の契約は維持する。

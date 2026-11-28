@@ -51,6 +51,14 @@ export interface GridMessages {
 	inlineEditErrorLabel?: (header: string) => string;
 	/** Explains reading an error without retrying the save. */
 	inlineEditErrorHint?: () => string;
+	/**
+	 * A save that failed after its editor was closed (the page changed, the row
+	 * was filtered out, another cell was opened): the sentence of the notice
+	 * under the grid. `message` is what `onCellEdit` rejected with.
+	 */
+	inlineEditLateError?: (rowLabel: string, header: string, message: string) => string;
+	/** The button that closes that notice. */
+	inlineEditLateErrorDismiss?: () => string;
 	/** BantoGrid's empty-state message when there are zero rows. */
 	emptyState?: () => string;
 	/** BantoGrid group header's row-count suffix, given the count already formatted by `formatNumber`. */
@@ -170,6 +178,9 @@ export const defaultGridMessages: Required<GridMessages> = {
 	inlineEditErrorLabel: (header) => `${header}のエラー`,
 	inlineEditErrorHint: () =>
 		'入力欄ではTabでエラーを確認、Enterで再試行。エラー欄ではShift+TabまたはEscapeで入力欄に戻ります。',
+	inlineEditLateError: (rowLabel, header, message) =>
+		`${rowLabel}の${header}を保存できませんでした: ${message}`,
+	inlineEditLateErrorDismiss: () => '閉じる',
 	emptyState: () => 'データがありません',
 	groupCountSuffix: (count) => `（${count}件）`,
 	columnsMenuButton: () => '列',

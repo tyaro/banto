@@ -475,6 +475,102 @@ describe('BantoGrid paging (#1070)', () => {
 			expect(container.querySelector('.cell input')).toBeNull();
 			expect(onCellEdit).not.toHaveBeenCalled();
 		});
+
+		// PR #1080 review: a mouse press on the host's pager blurs the editor
+		// BEFORE its click turns the page, so the typed value is already on its
+		// way to `onCellEdit` when the page changes. That save is not undone,
+		// and its failure must still reach the user although the row (and the
+		// editor that would show the error) is on another page.
+		async function typeThenPressPager(
+			container: HTMLElement,
+			component: { setPage: (page: number) => void }
+		) {
+			const pagerNext = document.createElement('button');
+			document.body.append(pagerNext);
+			await fireEvent.dblClick(cellAt(container, 0, 'name'));
+			const editor = container.querySelector<HTMLInputElement>('.cell input')!;
+			editor.focus();
+			await fireEvent.input(editor, { target: { value: 'Typed' } });
+			// The browser's order for a mouse press on another control.
+			pagerNext.focus();
+			await fireEvent.click(pagerNext);
+			component.setPage(2);
+			await tick();
+			pagerNext.remove();
+		}
+		const editableColumns: GridColumn<Row>[] = [
+			{ id: 'name', header: 'Name', accessor: 'name', editable: true },
+			columns[1]
+		];
+
+		it('a pager press after typing saves the typed value (blur comes before the click)', async () => {
+			const onCellEdit = vi.fn();
+			const { container, component } = render(PagingHarness, {
+				rows: makeRows(5),
+				columns: editableColumns,
+				getRowId,
+				onCellEdit
+			});
+			await typeThenPressPager(container, component);
+			expect(onCellEdit).toHaveBeenCalledTimes(1);
+			expect(onCellEdit.mock.calls[0][0]).toMatchObject({
+				rowId: 1,
+				field: 'name',
+				value: 'Typed'
+			});
+			expect(shownNames(container)).toEqual(['Name 3', 'Name 4']);
+			expect(container.querySelector('.cell input')).toBeNull();
+			expect(screen.queryByRole('alert')).toBeNull();
+		});
+
+		it('shows a save that fails after the page moved on, until it is dismissed', async () => {
+			let reject!: (error: Error) => void;
+			const onCellEdit = vi.fn(() => new Promise<void>((_resolve, fail) => void (reject = fail)));
+			const { container, component } = render(PagingHarness, {
+				rows: makeRows(5),
+				columns: editableColumns,
+				getRowId,
+				getRowLabel: (row: Row) => `Row ${row.id}`,
+				onCellEdit
+			});
+			await typeThenPressPager(container, component);
+			expect(onCellEdit).toHaveBeenCalledTimes(1);
+			expect(screen.queryByRole('alert')).toBeNull();
+
+			reject(new Error('Server said no'));
+			await tick();
+			await tick();
+			const alert = screen.getByRole('alert');
+			expect(alert.textContent).toContain('Server said no');
+			expect(alert.textContent).toContain('Name');
+			expect(alert.textContent).toContain('Row 1');
+			// The page the user moved to is left alone.
+			expect(shownNames(container)).toEqual(['Name 3', 'Name 4']);
+			expect(component.getPage()).toBe(2);
+
+			// It survives another page change, and goes away only when dismissed.
+			component.setPage(3);
+			await tick();
+			expect(screen.getByRole('alert').textContent).toContain('Server said no');
+			await fireEvent.click(screen.getByRole('button', { name: '閉じる' }));
+			expect(screen.queryByRole('alert')).toBeNull();
+		});
+
+		it('says nothing when the save started before the page change succeeds', async () => {
+			let resolve!: () => void;
+			const onCellEdit = vi.fn(() => new Promise<void>((done) => void (resolve = done)));
+			const { container, component } = render(PagingHarness, {
+				rows: makeRows(5),
+				columns: editableColumns,
+				getRowId,
+				onCellEdit
+			});
+			await typeThenPressPager(container, component);
+			resolve();
+			await tick();
+			await tick();
+			expect(screen.queryByRole('alert')).toBeNull();
+		});
 	});
 
 	describe('where pageSize is ignored', () => {

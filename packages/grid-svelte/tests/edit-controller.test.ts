@@ -323,6 +323,47 @@ describe('EditController', () => {
 			expect(edit.session).toBeNull();
 		});
 
+		// PR #1080 review: closing a session never undoes a save already handed
+		// to the host, so its failure must not vanish with the session.
+		it('reports a save rejected after the session was cancelled or replaced', async () => {
+			for (const close of ['cancel', 'start'] as const) {
+				const gate = deferred();
+				const saveFailedAfterClose = vi.fn();
+				const { rows, host, edit } = setup({ saveFailedAfterClose });
+				host.save.mockImplementationOnce(() => gate.promise);
+				edit.start(nameColumn, rows[0]);
+				const committed = edit.commitValue(nameColumn, rows[0], 'Apricot');
+				if (close === 'cancel') edit.cancel();
+				else edit.start(priceColumn, rows[1]);
+				expect(saveFailedAfterClose).not.toHaveBeenCalled();
+				gate.reject(new Error('late'));
+				await expect(committed).resolves.toBe(false);
+				expect(saveFailedAfterClose).toHaveBeenCalledTimes(1);
+				expect(saveFailedAfterClose).toHaveBeenCalledWith(
+					expect.objectContaining({ rowId: 1, field: 'name', value: 'Apricot', baseRow: rows[0] }),
+					'late'
+				);
+			}
+		});
+
+		it('does not report a late success, nor a failure its own session still shows', async () => {
+			const saveFailedAfterClose = vi.fn();
+			const { rows, host, edit } = setup({ saveFailedAfterClose });
+			const late = deferred();
+			host.save.mockImplementationOnce(() => late.promise);
+			edit.start(nameColumn, rows[0]);
+			const closed = edit.commitValue(nameColumn, rows[0], 'Apricot');
+			edit.cancel();
+			late.resolve();
+			await closed;
+
+			host.save.mockImplementationOnce(() => Promise.reject(new Error('shown in the editor')));
+			edit.start(nameColumn, rows[0]);
+			await expect(edit.commitValue(nameColumn, rows[0], 'Avocado')).resolves.toBe(false);
+			expect(edit.session?.error).toBe('shown in the editor');
+			expect(saveFailedAfterClose).not.toHaveBeenCalled();
+		});
+
 		it('takes the column as passed on each call (validate changed while open)', async () => {
 			const { rows, edit } = setup();
 			edit.start(nameColumn, rows[0]);

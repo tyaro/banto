@@ -100,6 +100,8 @@
   "grid.inlineEditInvalid": "入力値が不正です",
   "grid.inlineEditErrorLabel": "{header}のエラー",
   "grid.inlineEditErrorHint": "入力欄ではTabでエラーを確認、Enterで再試行。エラー欄ではShift+TabまたはEscapeで入力欄に戻ります。",
+  "grid.inlineEditLateError": "{rowLabel}の{header}を保存できませんでした: {message}",
+  "grid.inlineEditLateErrorDismiss": "閉じる",
   "grid.groupCountSuffix": "（{count}件）",
   "grid.columnsMenuButton": "列",
   "grid.columnsMenuTitle": "列の表示",

@@ -2224,9 +2224,45 @@
 		getRowId: (row) => getRowId(row),
 		currentRow: () => rowAtDisplayIndex(editingRowIndex),
 		save: () => onCellEdit,
-		invalidMessage: () => t.inlineEditInvalid()
+		invalidMessage: () => t.inlineEditInvalid(),
+		saveFailedAfterClose: (failed, message) => {
+			lateSaveErrors.push({
+				id: ++lateSaveErrorSeq,
+				// The row as it was when the edit began: it may be on another
+				// page, filtered out or deleted by now.
+				rowLabel: failed.baseRow === undefined ? String(failed.rowId) : rowLabelFor(failed.baseRow),
+				field: failed.field,
+				message
+			});
+		}
 	});
 	const editing = $derived(edit.session);
+
+	// Saves that were rejected after their editor was closed (PR #1080 review).
+	// An editor that loses focus to something outside the grid saves its draft
+	// (a press on the host's pager included: `blur` comes before the `click`
+	// that turns the page). Closing the session - the page changed, the row was
+	// filtered out or deleted, the column went away, another cell was opened -
+	// does not undo that save, and a failure would have no editor to show on.
+	// So each one is listed under the grid until the user closes it: it is the
+	// only trace that a value they typed was not stored. The text is built when
+	// drawn, so a locale switch re-words it (conventions §13).
+	let lateSaveErrorSeq = 0;
+	let lateSaveErrors: { id: number; rowLabel: string; field: string; message: string }[] = $state(
+		[]
+	);
+	let lateSaveErrorsEl: HTMLDivElement | undefined = $state();
+	async function dismissLateSaveError(id: number) {
+		const index = lateSaveErrors.findIndex((entry) => entry.id === id);
+		if (index < 0) return;
+		lateSaveErrors.splice(index, 1);
+		// The pressed button is gone: keep focus in the grid's own UI (the
+		// notice that took its place, else the grid) instead of on <body>.
+		await tick();
+		const next = lateSaveErrorsEl?.querySelectorAll<HTMLButtonElement>('button');
+		if (next && next.length > 0) next[Math.min(index, next.length - 1)].focus();
+		else containerEl?.focus({ preventScroll: true });
+	}
 
 	// --- Paging (#1070): what the grid tells the host, and what a new page resets ---
 	// Pre-effects, so the page is never drawn in between: the host's `page` is a
@@ -2278,8 +2314,12 @@
 	// Another page is shown (or the page size changed what the page holds): the
 	// scroll goes back to the top, the cell cursor to the page's first row in
 	// the column it was in (a range collapses to it; no cursor stays no
-	// cursor), and an open editor is closed without saving - its row is not on
-	// this page. So the active row is always one of the page (#1016: the row
+	// cursor), and an open editor is closed, its unsaved draft dropped - its row
+	// is not on this page. A save that already began (the editor lost focus to
+	// the host's pager: blur comes before the click) is not undone; if it fails
+	// it is listed under the grid (`lateSaveErrors`), the same as for a row that
+	// was filtered out or deleted while saving.
+	// So the active row is always one of the page (#1016: the row
 	// drawn outside the window is still a row of this page). Paging turned on
 	// after the mount (`pageSize` from unset to a size) counts too: the cursor
 	// may point past the rows now drawn. Only the first run (`undefined`) is
@@ -2657,7 +2697,11 @@
 	}
 </script>
 
-<div class="banto-grid-frame" class:with-bulk-bar={bulkBarVisible} bind:this={frameEl}>
+<div
+	class="banto-grid-frame"
+	class:with-bulk-bar={bulkBarVisible || lateSaveErrors.length > 0}
+	bind:this={frameEl}
+>
 	<div class="row-height-probe" aria-hidden="true" bind:this={rowHeightProbeEl}></div>
 	<div
 		class="banto-grid"
@@ -3071,6 +3115,30 @@
 		/>
 	{/if}
 	<div class="cell-sr-only" role="status" aria-live="polite">{selectionAnnouncement}</div>
+	{#if lateSaveErrors.length > 0}
+		<!-- Under the grid, so the rows do not move when it appears (as the bulk bar). -->
+		<div class="late-save-errors" bind:this={lateSaveErrorsEl}>
+			{#each lateSaveErrors as failed (failed.id)}
+				<div class="late-save-error" role="alert">
+					<span class="late-save-error-text">
+						{t.inlineEditLateError(
+							failed.rowLabel,
+							gridState.columns.find((column) => column.id === failed.field)?.header.trim() ||
+								failed.field,
+							failed.message
+						)}
+					</span>
+					<button
+						type="button"
+						class="late-save-error-dismiss"
+						onclick={() => dismissLateSaveError(failed.id)}
+					>
+						{t.inlineEditLateErrorDismiss()}
+					</button>
+				</div>
+			{/each}
+		</div>
+	{/if}
 	{#if selectable}
 		{#if bulkBarVisible}
 			<!-- Under the grid, so the rows do not move when it appears (#713). -->
@@ -3120,8 +3188,9 @@
 		min-width: 0;
 		min-height: 0;
 	}
-	/* Row selection (#713): only while the bulk bar is shown does the frame
-	   stack the grid and the bar; without it the layout is untouched. */
+	/* Row selection (#713): only while the bulk bar (or a late save failure
+	   notice, PR #1080) is shown does the frame stack the grid and what is
+	   under it; without them the layout is untouched. */
 	.banto-grid-frame.with-bulk-bar {
 		display: flex;
 		flex-direction: column;
@@ -3359,6 +3428,53 @@
 		background: var(--banto-surface-subtle);
 		color: var(--banto-text);
 		font-size: var(--banto-font-size-sm);
+	}
+
+	/* Saves that failed after their editor was closed (PR #1080 review). */
+	.late-save-errors {
+		display: flex;
+		flex: none;
+		flex-direction: column;
+		gap: var(--banto-space-1);
+		margin-top: var(--banto-space-1);
+	}
+
+	.late-save-error {
+		display: flex;
+		align-items: center;
+		gap: var(--banto-space-2);
+		box-sizing: border-box;
+		min-height: var(--banto-control-height);
+		padding: var(--banto-space-1) var(--banto-space-2);
+		border: var(--banto-border-width) solid var(--banto-danger-solid);
+		border-radius: calc(var(--banto-radius) * 2);
+		background: var(--banto-danger-tint);
+		color: var(--banto-danger-tint-text);
+		font-size: var(--banto-font-size-sm);
+	}
+
+	.late-save-error-text {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.late-save-error-dismiss {
+		flex: none;
+		height: var(--banto-control-height-sm);
+		margin-inline-start: auto;
+		padding: 0 var(--banto-space-2);
+		border: none;
+		border-radius: var(--banto-radius-md);
+		background: transparent;
+		color: inherit;
+		font-size: var(--banto-font-size-sm);
+		text-decoration: underline;
+		cursor: pointer;
+	}
+
+	.late-save-error-dismiss:focus-visible {
+		outline: none;
+		box-shadow: var(--banto-focus-ring);
 	}
 
 	.bulk-count {
