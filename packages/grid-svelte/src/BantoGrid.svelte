@@ -2324,12 +2324,30 @@
 	// after the mount (`pageSize` from unset to a size) counts too: the cursor
 	// may point past the rows now drawn. Only the first run (`undefined`) is
 	// left alone, so a grid mounted paged keeps whatever it starts with.
+	// Paging turned off (from a page to the whole list): the cursor's row index
+	// was counted from the page's first row, so it is moved by that page's
+	// start to stay on the same record (a range collapses to it). Grouping
+	// turning paging off renumbers the rows anyway, so it is left alone there.
 	let shownPage: string | null | undefined = undefined;
+	let shownPageStart = 0;
 	$effect.pre(() => {
 		const key = paged ? `${currentPage}/${pageRows}` : null;
 		const previous = shownPage;
+		const previousStart = shownPageStart;
 		shownPage = key;
-		if (key === null || previous === undefined || previous === key) return;
+		shownPageStart = pageStart;
+		if (key === null) {
+			if (typeof previous !== 'string' || previousStart === 0) return;
+			untrack(() => {
+				const active = selection.active;
+				if (!active || gridState.groupBy) return;
+				const rowIndex = previousStart + active.rowIndex;
+				if (rowIndex < sorted.length) selection.setActive(rowIndex, active.field, false);
+				else selection.clear();
+			});
+			return;
+		}
+		if (previous === undefined || previous === key) return;
 		untrack(() => {
 			if (editing) edit.cancel();
 			scrollTop = 0;
