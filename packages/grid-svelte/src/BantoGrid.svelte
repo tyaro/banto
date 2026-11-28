@@ -470,8 +470,13 @@
 	// rendering exactly as before M5 Phase B.
 	const groupedEntries: FlatEntry<TRow>[] | null = $derived(
 		mode === 'client' && gridState.groupBy
-			? buildGroupedView(sorted as TRow[], gridState.columns, gridState.groupBy, (key) =>
-					gridState.collapsedGroups.has(key)
+			? buildGroupedView(
+					sorted as TRow[],
+					gridState.columns,
+					gridState.groupBy,
+					(key) => gridState.collapsedGroups.has(key),
+					undefined,
+					t.formatNumber
 				)
 			: null
 	);
@@ -2825,7 +2830,7 @@
 												{entry.collapsed ? '▸' : '▾'}
 											</span>
 											<span class="group-label">
-												{entry.label}{t.groupCountSuffix(entry.count.toLocaleString())}
+												{entry.label}{t.groupCountSuffix(t.formatNumber(entry.count))}
 											</span>
 											{#each gridState.orderedColumns.filter((c) => c.aggregate) as aggColumn (aggColumn.id)}
 												<span class="agg-chip">

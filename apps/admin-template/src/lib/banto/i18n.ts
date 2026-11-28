@@ -36,6 +36,8 @@ export function formatCount(count: number): string {
 /** @banto/grid-svelte `messages` prop: FilterPopover / HeaderCell / BantoGrid / ColumnsMenu strings. */
 export function gridMessages(): Partial<GridMessages> {
 	return {
+		// Group header counts and the built-in count / sum / avg aggregates, in the display language like formatCount.
+		formatNumber: (value, options) => value.toLocaleString(getLocale(), options),
 		filterOpContains: () => m['grid.filterContains'](),
 		filterOpStartsWith: () => m['grid.filterStartsWith'](),
 		filterOpEquals: () => m['grid.filterEquals'](),

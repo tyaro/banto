@@ -183,13 +183,83 @@ describe('buildGroupedView', () => {
 			expect((result[0] as GroupEntry<MixedRow>).aggregates.amount).toBe('0');
 		});
 
-		it('formats large sums with toLocaleString grouping separators', () => {
+		it('avg over a group with no numbers still goes through formatNumber', () => {
+			interface MixedRow {
+				category: string;
+				amount: unknown;
+			}
+			const mixedColumns: GridColumn<MixedRow>[] = [
+				{ id: 'category', header: 'Category', accessor: 'category' },
+				{ id: 'amount', header: 'Amount', accessor: 'amount', aggregate: 'avg' }
+			];
+			const mixedRows: MixedRow[] = [{ category: 'a', amount: null }];
+			const result = buildGroupedView(
+				mixedRows,
+				mixedColumns,
+				'category',
+				notCollapsed,
+				undefined,
+				(v, o) => v.toLocaleString('ar-EG', o)
+			);
+			expect((result[0] as GroupEntry<MixedRow>).aggregates.amount).toBe('٠');
+		});
+
+		it('formats large sums with grouping separators', () => {
 			const bigRows: Row[] = [
 				{ id: 1, category: 'a', price: 0, stock: 500_000, label: 'x' },
 				{ id: 2, category: 'a', price: 0, stock: 500_000, label: 'y' }
 			];
 			const result = buildGroupedView(bigRows, columns, 'category', notCollapsed);
-			expect((result[0] as GroupEntry<Row>).aggregates.stock).toBe((1_000_000).toLocaleString());
+			expect((result[0] as GroupEntry<Row>).aggregates.stock).toBe('1,000,000');
+		});
+
+		it('formats count / sum / avg as ja by default, not the device locale', () => {
+			const bigRows: Row[] = [
+				{ id: 1, category: 'a', price: 1000.005, stock: 500_000, label: 'x' },
+				{ id: 2, category: 'a', price: 2000.5, stock: 500_000, label: 'y' }
+			];
+			const cols: GridColumn<Row>[] = [
+				...columns,
+				{ id: 'n', header: 'N', accessor: 'id', aggregate: 'count' }
+			];
+			const agg = (buildGroupedView(bigRows, cols, 'category', notCollapsed)[0] as GroupEntry<Row>)
+				.aggregates;
+			expect(agg.stock).toBe('1,000,000');
+			expect(agg.price).toBe('1,500.25');
+			expect(agg.n).toBe('2');
+		});
+
+		it('passes count / sum / avg through the given number formatter (#1075)', () => {
+			const manyRows: Row[] = Array.from({ length: 1000 }, (_, i) => ({
+				id: i,
+				category: 'a',
+				price: 1234.5,
+				stock: 1,
+				label: 'x'
+			}));
+			const cols: GridColumn<Row>[] = [
+				...columns,
+				{ id: 'n', header: 'N', accessor: 'id', aggregate: 'count' }
+			];
+			const calls: (Intl.NumberFormatOptions | undefined)[] = [];
+			const de = (value: number, options?: Intl.NumberFormatOptions) => {
+				calls.push(options);
+				return value.toLocaleString('de-DE', options);
+			};
+			const agg = (
+				buildGroupedView(
+					manyRows,
+					cols,
+					'category',
+					notCollapsed,
+					undefined,
+					de
+				)[0] as GroupEntry<Row>
+			).aggregates;
+			expect(agg.n).toBe('1.000');
+			expect(agg.stock).toBe('1.000');
+			expect(agg.price).toBe('1.234,5');
+			expect(calls).toContainEqual({ maximumFractionDigits: 2 });
 		});
 
 		it('calls a custom aggregate function with raw values and rows, using its return value verbatim', () => {

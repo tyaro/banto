@@ -53,8 +53,16 @@ export interface GridMessages {
 	inlineEditErrorHint?: () => string;
 	/** BantoGrid's empty-state message when there are zero rows. */
 	emptyState?: () => string;
-	/** BantoGrid group header's row-count suffix, given the already-`toLocaleString()`-ed count. */
+	/** BantoGrid group header's row-count suffix, given the count already formatted by `formatNumber`. */
 	groupCountSuffix?: (count: string) => string;
+	/**
+	 * Number formatter for the group header's row count and the built-in
+	 * `count` / `sum` / `avg` aggregates (`options` carries e.g.
+	 * `maximumFractionDigits`). Defaults to 'ja', matching the other default
+	 * messages - never the device's locale. Pass the app's display locale
+	 * (`value.toLocaleString(locale, options)`) when it is not Japanese.
+	 */
+	formatNumber?: (value: number, options?: Intl.NumberFormatOptions) => string;
 	/** ColumnsMenu's trigger button label (spec §4.4). */
 	columnsMenuButton?: () => string;
 	/** ColumnsMenu's popover aria-label (spec §4.4). */
@@ -134,7 +142,12 @@ export interface GridMessages {
 	gridLabel?: () => string;
 }
 
+/** Default `GridMessages.formatNumber`: 'ja', like the other default messages. */
+export const defaultFormatNumber = (value: number, options?: Intl.NumberFormatOptions): string =>
+	value.toLocaleString('ja', options);
+
 export const defaultGridMessages: Required<GridMessages> = {
+	formatNumber: defaultFormatNumber,
 	filterOpContains: () => '含む',
 	filterOpStartsWith: () => 'で始まる',
 	filterOpEquals: () => '一致する',
