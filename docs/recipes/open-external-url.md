@@ -33,8 +33,12 @@
 ```
 
 - **利用者の操作（クリック）の中から呼ぶ**。ブラウザは、操作の外の `window.open` を止める。
-- **例外は投げない**。戻り値は `{ ok: true, url }`（`url` は実際に開いた、正規化した URL）か
+- **例外は投げない**。戻り値は `{ ok: true, url }`（検査を通り、OS／ブラウザに「開く要求を渡した」印。`url` は渡した、正規化した URL）か
   `{ ok: false, reason }`。文言はアプリのキーで出す（`@banto/admin-core` は文言を持たない）。
+- **`ok: true` は「開いた」の保証ではない**。Web 版ではポップアップが止められても `ok: true` になる（§4）。
+  成功の表示を出したり、再試行の手段（もう一度押す・URL の表示など）を隠したりする根拠にしない。
+- URL が表示の時点で決まっている Web の画面なら、`checkExternalUrl` で検査済みの `href` を普通のリンク
+  （`<a href target="_blank" rel="noopener noreferrer">`）で案内する選択肢もある。
 - ボタンを出すかどうかを先に決めたいときは、開かずに確かめる `checkExternalUrl(url)` を使う。
 
 `reason` の種類:

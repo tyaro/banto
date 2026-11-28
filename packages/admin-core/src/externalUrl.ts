@@ -139,7 +139,9 @@ function browserOpen(): ((url: string) => void) | undefined {
 /**
  * Opens `value` in the system's default browser (Tauri) or a new tab (a
  * browser), after {@link checkExternalUrl}. Never throws; see
- * {@link ExternalUrlRefusal} for the reasons. Call it from a user's action (a
+ * {@link ExternalUrlRefusal} for the reasons. `ok: true` means the request was
+ * handed over, not that a tab opened (a browser may block the pop-up without
+ * telling). Call it from a user's action (a
  * click): a browser blocks `window.open` outside one.
  */
 export async function openExternalUrl(
