@@ -1091,6 +1091,8 @@
   "pagination.next": "Next",
   "pagination.page": "{page} / {pageCount}",
   "pagination.pageChanged": "Page {page} of {pageCount}",
+  "pagination.pageUnknown": "Page {page}",
+  "pagination.pageChangedUnknown": "Page {page}",
   "pagination.pageSize": "Rows per page",
   "pagination.pageSizeOption": "{size} rows",
   "pagination.total": "{count} in total",

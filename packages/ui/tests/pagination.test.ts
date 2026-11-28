@@ -201,6 +201,74 @@ describe('Pagination', () => {
 		expect(screen.getByText('全 1,234 件')).toBeTruthy();
 	});
 
+	describe('without the total', () => {
+		it('shows the page alone and follows hasNext', async () => {
+			const view = render(Pagination, { page: 2, onPageChange: () => {}, hasNext: false });
+			expect(pageText()).toBe('2 ページ');
+			expect(prev().disabled).toBe(false);
+			expect(next().disabled).toBe(true);
+			await view.rerender({ hasNext: true });
+			expect(next().disabled).toBe(false);
+		});
+
+		it('disables previous on page 1, floors page at 1, has no upper bound', async () => {
+			const onPageChange = vi.fn();
+			const view = render(Pagination, { page: 1, onPageChange, hasNext: true });
+			expect(prev().disabled).toBe(true);
+			await fireEvent.click(next());
+			expect(onPageChange).toHaveBeenLastCalledWith(2);
+			await view.rerender({ page: 0 });
+			expect(pageText()).toBe('1 ページ');
+			await view.rerender({ page: 120 });
+			expect(pageText()).toBe('120 ページ');
+			await fireEvent.click(prev());
+			expect(onPageChange).toHaveBeenLastCalledWith(119);
+		});
+
+		it('ignores hasNext when pageCount is given', () => {
+			render(Pagination, { page: 3, pageCount: 3, hasNext: true, onPageChange: () => {} });
+			expect(pageText()).toBe('3 / 3');
+			expect(next().disabled).toBe(true);
+		});
+
+		it('announces the page, and nothing on mount', async () => {
+			render(PaginationHarness, { hasNext: true });
+			expect(status()).toBe('');
+			await fireEvent.click(next());
+			expect(pageText()).toBe('2 ページ');
+			expect(status()).toBe('2 ページ目');
+		});
+
+		it('hands the focus to the other button when the focused one becomes disabled', async () => {
+			const view = render(Pagination, { page: 2, hasNext: true, onPageChange: () => {} });
+			next().focus();
+			await view.rerender({ hasNext: false });
+			await tick();
+			expect(next().disabled).toBe(true);
+			expect(document.activeElement).toBe(prev());
+			await view.rerender({ hasNext: true });
+			await tick();
+			prev().focus();
+			await view.rerender({ page: 1 });
+			await tick();
+			expect(prev().disabled).toBe(true);
+			expect(document.activeElement).toBe(next());
+		});
+
+		it('takes the texts from messages', async () => {
+			render(PaginationHarness, {
+				hasNext: true,
+				messages: {
+					paginationPageUnknown: (page) => `Page ${page}`,
+					paginationPageChangedUnknown: (page) => `Now on page ${page}`
+				}
+			});
+			expect(pageText()).toBe('Page 1');
+			await fireEvent.click(next());
+			expect(status()).toBe('Now on page 2');
+		});
+	});
+
 	it('takes every text from messages', async () => {
 		render(PaginationHarness, {
 			page: 1,

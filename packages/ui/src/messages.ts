@@ -116,6 +116,10 @@ export interface UiMessages {
 	paginationPage?: (page: number, pageCount: number) => string;
 	/** Pagination: read out (polite live region) when the page changes. */
 	paginationPageChanged?: (page: number, pageCount: number) => string;
+	/** Pagination: the page indicator when the total is unknown (no `pageCount`), e.g. "2 ページ". */
+	paginationPageUnknown?: (page: number) => string;
+	/** Pagination: read out when the page changes and the total is unknown, e.g. "2 ページ目". */
+	paginationPageChangedUnknown?: (page: number) => string;
 	/** Pagination: the page-size select's label. */
 	paginationPageSize?: () => string;
 	/** Pagination: one option of the page-size select. */
@@ -179,6 +183,8 @@ export const defaultUiMessages: Required<UiMessages> = {
 		`${page.toLocaleString('ja')} / ${pageCount.toLocaleString('ja')}`,
 	paginationPageChanged: (page, pageCount) =>
 		`${page.toLocaleString('ja')} / ${pageCount.toLocaleString('ja')} ページ`,
+	paginationPageUnknown: (page) => `${page.toLocaleString('ja')} ページ`,
+	paginationPageChangedUnknown: (page) => `${page.toLocaleString('ja')} ページ目`,
 	paginationPageSize: () => '表示件数',
 	paginationPageSizeOption: (size) => `${size.toLocaleString('ja')} 件`,
 	paginationTotal: (count) => `全 ${count.toLocaleString('ja')} 件`

@@ -6,6 +6,11 @@
 	 *
 	 * - Controlled: the host owns `page` (1-based) and `pageCount`, slices its
 	 *   rows itself and answers `onPageChange(page)`. Nothing is kept here.
+	 * - Without the total (`pageCount` omitted, e.g. a history read by cursor
+	 *   that never counts its rows): the indicator is "2 ページ"
+	 *   (`messages.paginationPageUnknown`), `page` is only floored at 1, "next"
+	 *   is enabled exactly when the host says `hasNext`, "previous" when
+	 *   `page > 1`. The focus hand-over and the announcement work the same.
 	 * - `pageCount` 0 (no rows) shows "0 / 0" with both buttons disabled. A
 	 *   `page` outside 1..pageCount is shown clamped; the host is not called.
 	 * - The page-size select is drawn only when BOTH `pageSize` and
@@ -30,9 +35,17 @@
 	interface Props {
 		/** The current page, 1-based. */
 		page: number;
-		/** How many pages there are; 0 when there is nothing to page through. */
-		pageCount: number;
-		/** Called with the page the user asked for (always within 1..pageCount). */
+		/**
+		 * How many pages there are; 0 when there is nothing to page through.
+		 * Leave it out when the total is unknown (then `hasNext` decides "next").
+		 */
+		pageCount?: number;
+		/**
+		 * Only without `pageCount`: whether a page after this one exists
+		 * ("next" is enabled only when this is `true`). Ignored when `pageCount` is given.
+		 */
+		hasNext?: boolean;
+		/** Called with the page the user asked for (within 1..pageCount; 1 or more without it). */
 		onPageChange: (page: number) => void;
 		/** Rows per page. The select needs `pageSizeOptions` too. */
 		pageSize?: number;
@@ -52,6 +65,7 @@
 	let {
 		page,
 		pageCount,
+		hasNext,
 		onPageChange,
 		pageSize,
 		pageSizeOptions,
@@ -65,12 +79,14 @@
 	const uid = $props.id();
 	const t = $derived({ ...defaultUiMessages, ...messages });
 
-	const count = $derived(Number.isFinite(pageCount) ? Math.max(0, Math.floor(pageCount)) : 0);
-	const current = $derived(
-		count === 0 ? 0 : Math.min(count, Math.max(1, Number.isFinite(page) ? Math.floor(page) : 1))
+	const known = $derived(pageCount !== undefined);
+	const count = $derived(
+		pageCount !== undefined && Number.isFinite(pageCount) ? Math.max(0, Math.floor(pageCount)) : 0
 	);
+	const floored = $derived(Math.max(1, Number.isFinite(page) ? Math.floor(page) : 1));
+	const current = $derived(known ? (count === 0 ? 0 : Math.min(count, floored)) : floored);
 	const canPrev = $derived(current > 1);
-	const canNext = $derived(current < count);
+	const canNext = $derived(known ? current < count : hasNext === true);
 
 	const sizes = $derived.by(() => {
 		if (pageSize === undefined || pageSizeOptions === undefined) return undefined;
@@ -85,7 +101,7 @@
 	let announced: number | undefined;
 	$effect(() => {
 		const now = current;
-		const text = t.paginationPageChanged(now, count);
+		const text = known ? t.paginationPageChanged(now, count) : t.paginationPageChangedUnknown(now);
 		if (announced !== undefined && announced !== now) announcement = text;
 		announced = now;
 	});
@@ -139,7 +155,9 @@
 			<span class="icon" aria-hidden="true"><ChevronLeft size={16} /></span>
 			{t.paginationPrev()}
 		</button>
-		<span class="page" data-pagination="page">{t.paginationPage(current, count)}</span>
+		<span class="page" data-pagination="page">
+			{known ? t.paginationPage(current, count) : t.paginationPageUnknown(current)}
+		</span>
 		<button
 			bind:this={nextEl}
 			type="button"

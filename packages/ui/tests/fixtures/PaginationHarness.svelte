@@ -5,6 +5,7 @@
 	let {
 		page = $bindable(1),
 		pageCount,
+		hasNext,
 		pageSize = $bindable(),
 		pageSizeOptions,
 		totalCount,
@@ -14,7 +15,8 @@
 		onPageSizeChange
 	}: {
 		page?: number;
-		pageCount: number;
+		pageCount?: number;
+		hasNext?: boolean;
 		pageSize?: number;
 		pageSizeOptions?: number[];
 		totalCount?: number;
@@ -28,6 +30,7 @@
 <Pagination
 	{page}
 	{pageCount}
+	{hasNext}
 	{pageSize}
 	{pageSizeOptions}
 	{totalCount}

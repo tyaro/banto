@@ -1091,6 +1091,8 @@
   "pagination.next": "次へ",
   "pagination.page": "{page} / {pageCount}",
   "pagination.pageChanged": "{page} / {pageCount} ページ",
+  "pagination.pageUnknown": "{page} ページ",
+  "pagination.pageChangedUnknown": "{page} ページ目",
   "pagination.pageSize": "表示件数",
   "pagination.pageSizeOption": "{size} 件",
   "pagination.total": "全 {count} 件",
