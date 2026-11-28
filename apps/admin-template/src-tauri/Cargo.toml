@@ -71,6 +71,11 @@ admin-template-fw-elev = { path = "../elev" }
 # plugin registered in `run()`. Dock-only - remove it together with the dock
 # (docs/recipes/remove-optional-assets.md).
 banto-tauri-panel = { workspace = true }
+# Opening an external URL in the system's default browser (Issue #1071,
+# ADR-0039): the official opener plugin, registered in `run()`. Only its
+# `open_url` command is allowed, and only for the schemes in
+# `capabilities/default.json` (docs/recipes/open-external-url.md).
+tauri-plugin-opener = "2"
 
 # `#[tokio::test]` for this crate's own unit tests (spec M14: the
 # `change_own_password` audit-recording test) - the runtime/macros features

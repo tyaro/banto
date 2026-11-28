@@ -9,6 +9,10 @@
     "core:window:allow-destroy",
     "banto-tauri-panel:allow-open",
     "banto-tauri-panel:allow-list",
-    "banto-tauri-panel:allow-close"
+    "banto-tauri-panel:allow-close",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://*" }]
+    }
   ]
 }
