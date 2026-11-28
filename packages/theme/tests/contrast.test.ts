@@ -459,25 +459,40 @@ function glassGrounds(rules: string, page: string, model: GlassModel) {
 
 describe('glass: state text >= 4.5:1 and the state fills >= 3:1 on the glass surfaces', () => {
 	/**
-	 * What banto-glass.css declares for one theme, by how the selectors match:
-	 * a top-level `:root...` rule applies to dark unless it carries
-	 * `:not([data-theme='dark'])`, and to light unless it requires
-	 * `[data-theme='dark']`. (The @supports / @media fallbacks are indented, so
+	 * What banto-glass.css declares for one theme, resolved like the CSS cascade:
+	 * the rules that match (a top-level `:root...` rule applies to dark unless it
+	 * carries `:not([data-theme='dark'])`, and to light unless it requires
+	 * `[data-theme='dark']`) are applied in order of specificity, then source
+	 * order, and for each property the LAST declaration wins. The result has one
+	 * declaration per property, so a reader that takes the first match gets the
+	 * effective value (#1074). (The @supports / @media fallbacks are indented, so
 	 * they are not read here.)
 	 */
-	const glassFor = (dark: boolean) => {
-		const rules: string[] = [];
+	const glassMapFor = (dark: boolean) => {
+		const matching: { spec: number; order: number; body: string }[] = [];
+		let order = 0;
 		for (const m of glassCss.matchAll(/^(:root[^{]*) \{/gm)) {
 			const selector = m[1];
 			const lightOnly = selector.includes(":not([data-theme='dark'])");
 			const darkOnly = selector
 				.replace(":not([data-theme='dark'])", '')
 				.includes("[data-theme='dark']");
+			order++;
 			if (dark ? lightOnly : darkOnly) continue;
-			rules.push(block(selector, glassCss));
+			// specificity as the number of class-level parts: [attr] and :not([attr]) count one each
+			const spec = (selector.match(/\[[^\]]*\]/g) ?? []).length;
+			matching.push({ spec, order, body: block(selector, glassCss) });
 		}
-		return rules.join('\n');
+		matching.sort((x, y) => x.spec - y.spec || x.order - y.order);
+		const map = new Map<string, string>();
+		for (const { body } of matching) {
+			const text = body.replace(/\/\*[\s\S]*?\*\//g, '');
+			for (const d of text.matchAll(/(--[\w-]+)\s*:\s*([^;]*);/g)) map.set(d[1], d[2].trim());
+		}
+		return map;
 	};
+	const glassFor = (dark: boolean) =>
+		[...glassMapFor(dark)].map(([k, v]) => `${k}: ${v};`).join('\n');
 
 	const themes: [string, string, string, string][] = [
 		['light', LIGHT, glassFor(false), '--banto-neutral-2'],
@@ -508,6 +523,63 @@ describe('glass: state text >= 4.5:1 and the state fills >= 3:1 on the glass sur
 		expect(light.films.map((f) => f.alpha)).toEqual([0.62, 0.55]);
 		expect(light.glows.map((g) => g.alpha)).toEqual([0.16, 0.14, 0.1]);
 	});
+
+	it('dark: the model reads the dark block, not the shared one (#1074)', () => {
+		const [, rules, glass] = themes[1];
+		const model = glassModel(rules, glass);
+		// the dark block: surface neutral-2 55%, raised neutral-4 50%, primary glow 22%
+		expect(model.films).toEqual([
+			{ name: '--banto-surface', neutral: '--banto-neutral-2', alpha: 0.55 },
+			{ name: '--banto-surface-raised', neutral: '--banto-neutral-4', alpha: 0.5 }
+		]);
+		expect(model.glows.map((g) => g.alpha)).toEqual([0.22, 0.18, 0.1]);
+	});
+
+	// The values before #1074 must fail on the glass surfaces. This is what shows
+	// the model uses the effective (cascaded) film and glows of each theme.
+	/** Lowest contrast of text `fg` over the glass grounds of a theme (`tint`: the 18% film of a dark -tint-text). */
+	const lowest = (index: number, fg: Rgb[], tint = 0) => {
+		const [, rules, glass, page] = themes[index];
+		const grounds = glassGrounds(rules, page, glassModel(rules, glass));
+		let min = Infinity;
+		for (let hue = 0; hue < 360; hue += STEP)
+			for (const g of grounds[hue / STEP]) {
+				const ground = tint ? over(fg[0], tint, g.ground) : g.ground;
+				for (const c of fg) min = Math.min(min, contrast(c, ground));
+			}
+		return min;
+	};
+	const srgb = (l: number, c: number, h: number) => oklchToSrgb({ l, c, offset: 0 }, h);
+
+	it(
+		'dark: the danger text colour before #1074 is below 4.5:1 on the glass surfaces',
+		() => {
+			expect(lowest(1, [srgb(0.69, 0.199, 25)])).toBeLessThan(4.5);
+		},
+		GLASS_TIMEOUT
+	);
+
+	it(
+		'dark: the danger -tint-text before #1074 is below 4.5:1 on its tint over glass',
+		() => {
+			expect(lowest(1, [srgb(0.78, 0.12, 22)], 0.18)).toBeLessThan(4.5);
+		},
+		GLASS_TIMEOUT
+	);
+
+	it(
+		'light: the four state text colours before #1074 are each below 4.5:1 on the glass surfaces',
+		() => {
+			for (const old of [
+				srgb(0.572, 0.215, 27),
+				srgb(0.555, 0.132, 58),
+				srgb(0.525, 0.148, 149),
+				srgb(0.54, 0.105, 235)
+			])
+				expect(lowest(0, [old])).toBeLessThan(4.5);
+		},
+		GLASS_TIMEOUT
+	);
 
 	for (const [theme, rules, glass, page] of themes) {
 		const model = glassModel(rules, glass);

@@ -50,7 +50,7 @@ const GLASS_GRID_DARK = block(
 	glassCss,
 	"[data-theme='dark'][data-banto-preset='glass'] .banto-grid"
 );
-// Glass may restyle the state colours (#1074). Dark Glass is only the dark block;
+// Glass may restyle the state colours (#1074). Dark Glass is the dark block over the shared base block;
 // light Glass is the base block plus the `:not([data-theme='dark'])` one (that is
 // how the selectors match). The grid rules above come first: they pin the surface.
 const GLASS_LIGHT = block(glassCss, ":root[data-banto-preset='glass']");
@@ -113,7 +113,7 @@ const THEMES: Theme[] = [
 	{ name: 'light', layers: [LIGHT] },
 	{ name: 'dark', layers: [DARK, LIGHT] },
 	{ name: 'light glass', layers: [GLASS_GRID_LIGHT, GLASS_LIGHT_STATE, GLASS_LIGHT, LIGHT] },
-	{ name: 'dark glass', layers: [GLASS_GRID_DARK, GLASS_DARK, DARK, LIGHT] }
+	{ name: 'dark glass', layers: [GLASS_GRID_DARK, GLASS_DARK, GLASS_LIGHT, DARK, LIGHT] }
 ];
 
 /** Resolves a CSS value (`var()`, `oklch()`, a `color-mix()` film) at one brand hue. */
