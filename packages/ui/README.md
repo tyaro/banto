@@ -422,16 +422,17 @@ formatShortcut('Mod+S', 'mac'); // '⌘S'（記号だけ。文言は持たない
 - 前のページに戻るためのカーソルを積む（上の `cursors`）のは利用側の責任。部品は `page` と
   `onPageChange` しか知らない。
 - 読み上げは `messages.paginationPageChangedUnknown`（既定「2 ページ目」）。
-  | prop | 内容 |
+
+  | prop                                               | 内容                                                                                                                                                                    |
   | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | `page` | 今のページ（1 始まり）。範囲の外の値は 1〜`pageCount` に丸めて表示する（利用側は呼ばない） |
-  | `pageCount?` | ページの数。**0（行が無い）のときは「0 / 0」と表示し、前・次とも disabled**。省略すると総数なしの形（下の節） |
-  | `hasNext?` | `pageCount` が無いときだけ使う。`true` のときだけ「次へ」が有効。`pageCount` があれば無視する |
-  | `onPageChange(page)` | 前・次が押されたときに、移りたいページ（1〜`pageCount`）で呼ぶ。`page` を変えるのは利用側 |
+  | `page`                                             | 今のページ（1 始まり）。範囲の外の値は 1〜`pageCount` に丸めて表示する（利用側は呼ばない）                                                                              |
+  | `pageCount?`                                       | ページの数。**0（行が無い）のときは「0 / 0」と表示し、前・次とも disabled**。省略すると総数なしの形（下の節）                                                           |
+  | `hasNext?`                                         | `pageCount` が無いときだけ使う。`true` のときだけ「次へ」が有効。`pageCount` があれば無視する                                                                           |
+  | `onPageChange(page)`                               | 前・次が押されたときに、移りたいページ（1〜`pageCount`）で呼ぶ。`page` を変えるのは利用側                                                                               |
   | `pageSize?` `pageSizeOptions?` `onPageSizeChange?` | 件数の選択。**`pageSize` と `pageSizeOptions` の両方があるときだけ出る**。選択肢に無い `pageSize` は選択肢に足す。選んだあとのページは利用側が決める（普通は 1 に戻す） |
-  | `totalCount?` | あれば「全 N 件」を出す |
-  | `label?` | `<nav>` の名前（既定は `messages.paginationLabel()` = 「ページ送り」）。1 画面に複数置くなら区別できる名前にする |
-  | `messages?` | 文言の差し替え（`UiMessages` の `pagination*`）。数の整形もここ（既定は 'ja' の桁区切り） |
+  | `totalCount?`                                      | あれば「全 N 件」を出す                                                                                                                                                 |
+  | `label?`                                           | `<nav>` の名前（既定は `messages.paginationLabel()` = 「ページ送り」）。1 画面に複数置くなら区別できる名前にする                                                        |
+  | `messages?`                                        | 文言の差し替え（`UiMessages` の `pagination*`）。数の整形もここ（既定は 'ja' の桁区切り）                                                                               |
 
 - **操作**: 前・次は普通の `<button>`（Tab で移り、Enter / Space で押す。独自のショートカットは無い）。端では
   `disabled`。フォーカスのあるボタンが disabled になったら、もう一方のボタンへフォーカスを移す。
