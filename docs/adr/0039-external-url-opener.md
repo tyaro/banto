@@ -2,7 +2,7 @@
 
 > English: [0039-external-url-opener.en.md](0039-external-url-opener.en.md)
 
-- 状態: Proposed
+- 状態: Accepted
 - 日付: 2026-11-29
 - 関連: Issue #1071（前半。手元の PDF を開く後半は別の PR・別の判断）/
   [conventions.md](../conventions.md) §3・§5・§6・§10 / [ADR-0002](0002-minimal-dependencies.md)・

@@ -2,7 +2,7 @@
 
 > 日本語: [0039-external-url-opener.md](0039-external-url-opener.md)
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 - Related: Issue #1071 (first half; opening a local PDF is a separate PR and a separate decision) /
   [conventions.md](../conventions.en.md) §3, §5, §6, §10 / [ADR-0002](0002-minimal-dependencies.en.md),
