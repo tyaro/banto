@@ -24,16 +24,6 @@
 	--banto-card-subtle-bg: color-mix(in srgb, var(--banto-neutral-3) 62%, transparent);
 	--banto-surface-raised: color-mix(in srgb, var(--banto-neutral-1) 55%, transparent);
 
-	/* State text colours (#1074). On the translucent surface the brand glows lift
-	   the ground, so the standard values fall to about 4.1-4.2:1 at the worst
-	   brand hue and card position (4.5:1 needed). Same hue as the standard step,
-	   only darker (warning and success also lose a little chroma to stay inside
-	   sRGB); the standard preset keeps its values. Which surfaces are covered:
-	   packages/theme/README.md ("状態の段のトークン"). */
-	--banto-danger: oklch(0.545 0.215 27);
-	--banto-warning: oklch(0.529 0.126 58);
-	--banto-success: oklch(0.504 0.142 149);
-	--banto-info: oklch(0.516 0.105 235);
 	/* Floating surfaces (menus, pickers, popovers, dialogs, toasts) sit on top of
      page text, so they stay OPAQUE even under glass - the standard theme's
      overlay step. The blur stays on them. */
@@ -66,6 +56,22 @@
 			transparent 55%
 		),
 		radial-gradient(900px 900px at 50% 112%, rgb(22 163 74 / 0.1), transparent 60%);
+}
+
+/* State text colours of the light preset (#1074). Kept out of the block above:
+   that one also matches dark, and with the higher specificity these values
+   would replace the dark theme's. */
+:root[data-banto-preset='glass']:not([data-theme='dark']) {
+	/* On the translucent surface the brand glows lift
+	   the ground, so the standard values fall to about 4.1-4.2:1 at the worst
+	   brand hue and card position (4.5:1 needed). Same hue as the standard step,
+	   only darker (warning and success also lose a little chroma to stay inside
+	   sRGB); the standard preset keeps its values. Which surfaces are covered:
+	   packages/theme/README.md ("状態の段のトークン"). */
+	--banto-danger: oklch(0.545 0.215 27);
+	--banto-warning: oklch(0.529 0.126 58);
+	--banto-success: oklch(0.504 0.142 149);
+	--banto-info: oklch(0.516 0.105 235);
 }
 
 /* --- dark x glass ------------------------------------------------------- */

@@ -458,15 +458,50 @@ function glassGrounds(rules: string, page: string, model: GlassModel) {
 }
 
 describe('glass: state text >= 4.5:1 and the state fills >= 3:1 on the glass surfaces', () => {
+	/**
+	 * What banto-glass.css declares for one theme, by how the selectors match:
+	 * a top-level `:root...` rule applies to dark unless it carries
+	 * `:not([data-theme='dark'])`, and to light unless it requires
+	 * `[data-theme='dark']`. (The @supports / @media fallbacks are indented, so
+	 * they are not read here.)
+	 */
+	const glassFor = (dark: boolean) => {
+		const rules: string[] = [];
+		for (const m of glassCss.matchAll(/^(:root[^{]*) \{/gm)) {
+			const selector = m[1];
+			const lightOnly = selector.includes(":not([data-theme='dark'])");
+			const darkOnly = selector
+				.replace(":not([data-theme='dark'])", '')
+				.includes("[data-theme='dark']");
+			if (dark ? lightOnly : darkOnly) continue;
+			rules.push(block(selector, glassCss));
+		}
+		return rules.join('\n');
+	};
+
 	const themes: [string, string, string, string][] = [
-		['light', LIGHT, block(":root[data-banto-preset='glass']", glassCss), '--banto-neutral-2'],
-		[
-			'dark',
-			DARK,
-			block(":root[data-theme='dark'][data-banto-preset='glass']", glassCss),
-			'--banto-neutral-1'
-		]
+		['light', LIGHT, glassFor(false), '--banto-neutral-2'],
+		['dark', DARK, glassFor(true), '--banto-neutral-1']
 	];
+
+	it('light Glass block does not leak into dark (#1074)', () => {
+		const dark = glassFor(true);
+		for (const state of ['warning', 'success', 'info'])
+			expect(dark).not.toContain(`--banto-${state}:`);
+		// the effective dark value is the standard dark one
+		for (const state of ['warning', 'success', 'info']) {
+			const [, rules, glass] = themes[1];
+			let t;
+			try {
+				t = fixedToken(glass, `--banto-${state}`);
+			} catch {
+				t = fixedToken(rules, `--banto-${state}`);
+			}
+			expect(t).toEqual(fixedToken(DARK, `--banto-${state}`));
+		}
+		// and the light override is still there
+		expect(glassFor(false)).toContain('--banto-warning:');
+	});
 
 	it('the model reads banto-glass.css', () => {
 		const light = glassModel(LIGHT, themes[0][2]);

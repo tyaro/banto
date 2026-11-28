@@ -50,6 +50,15 @@ const GLASS_GRID_DARK = block(
 	glassCss,
 	"[data-theme='dark'][data-banto-preset='glass'] .banto-grid"
 );
+// Glass may restyle the state colours (#1074). Dark Glass is only the dark block;
+// light Glass is the base block plus the `:not([data-theme='dark'])` one (that is
+// how the selectors match). The grid rules above come first: they pin the surface.
+const GLASS_LIGHT = block(glassCss, ":root[data-banto-preset='glass']");
+const GLASS_LIGHT_STATE = block(
+	glassCss,
+	":root[data-banto-preset='glass']:not([data-theme='dark'])"
+);
+const GLASS_DARK = block(glassCss, ":root[data-theme='dark'][data-banto-preset='glass']");
 
 type Rgb = [number, number, number];
 /** A colour at one brand hue; `alpha` < 1 is a film over whatever is below. */
@@ -103,8 +112,8 @@ interface Theme {
 const THEMES: Theme[] = [
 	{ name: 'light', layers: [LIGHT] },
 	{ name: 'dark', layers: [DARK, LIGHT] },
-	{ name: 'light glass', layers: [GLASS_GRID_LIGHT, LIGHT] },
-	{ name: 'dark glass', layers: [GLASS_GRID_DARK, DARK, LIGHT] }
+	{ name: 'light glass', layers: [GLASS_GRID_LIGHT, GLASS_LIGHT_STATE, GLASS_LIGHT, LIGHT] },
+	{ name: 'dark glass', layers: [GLASS_GRID_DARK, GLASS_DARK, DARK, LIGHT] }
 ];
 
 /** Resolves a CSS value (`var()`, `oklch()`, a `color-mix()` film) at one brand hue. */
@@ -230,7 +239,7 @@ describe('the grid declares the row tone from theme tokens (#1069)', () => {
 		}
 	});
 
-	it('Glass restyles nothing the row tone reads, except the opaque grid surface', () => {
+	it('Glass restyles nothing the row tone reads, except the opaque grid surface and the state text colours (which the tests below run on)', () => {
 		for (const token of [
 			'--banto-text',
 			'--banto-text-muted',
@@ -238,7 +247,8 @@ describe('the grid declares the row tone from theme tokens (#1069)', () => {
 			'--banto-surface-subtle',
 			'--banto-surface-hover',
 			'--banto-neutral-\\d+',
-			'--banto-(?:success|warning|danger|info)(?:-tint|-tint-text)?'
+			// the row's ground; the state text colours Glass may restyle run through the tests below
+			'--banto-(?:success|warning|danger|info)-tint'
 		]) {
 			expect(glassCss, token).not.toMatch(new RegExp(String.raw`${token}:`));
 		}
