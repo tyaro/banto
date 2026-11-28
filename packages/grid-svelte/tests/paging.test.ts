@@ -447,6 +447,28 @@ describe('BantoGrid paging (#1070)', () => {
 			expect(active.closest('.row')?.textContent).toContain('Name 7');
 		});
 
+		it('finds the same record by id when the rows change as paging is turned off', async () => {
+			const rows = makeRows(10);
+			const { container, component } = render(PagingHarness, {
+				rows,
+				columns,
+				getRowId,
+				initialPageSize: 2,
+				initialPage: 2
+			});
+			const grid = screen.getByRole('grid');
+			await fireEvent.pointerDown(cellAt(container, 0, 'name'));
+			expect(activeDescendant(grid).closest('.row')?.textContent).toContain('Name 3');
+
+			// One update: paging off and row 1 gone (the old page offset would land on Name 4).
+			component.setPageSize(undefined);
+			component.setRows(rows.slice(1));
+			await tick();
+			const active = activeDescendant(grid);
+			expect(active).toBe(cellAt(container, 1, 'name'));
+			expect(active.closest('.row')?.textContent).toContain('Name 3');
+		});
+
 		it('stays without a cursor when there was none', async () => {
 			const { component } = render(PagingHarness, { rows: makeRows(5), columns, getRowId });
 			component.setPage(2);

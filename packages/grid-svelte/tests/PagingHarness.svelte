@@ -39,6 +39,11 @@
 	export function setPageSize(next: number | undefined) {
 		pageSize = next;
 	}
+	let rowsOverride = $state<Row[] | undefined>(undefined);
+	/** Replaces the rows; called with `setPageSize` before a tick, both land in one update. */
+	export function setRows(next: Row[]) {
+		rowsOverride = next;
+	}
 	/** Every page the grid asked for through `onPageChange`, in order. */
 	export function getAsked(): number[] {
 		return [...asked];
@@ -53,6 +58,7 @@
 
 <BantoGrid
 	{...rest}
+	rows={rowsOverride ?? rest.rows}
 	{page}
 	{pageSize}
 	bind:selectedRowIds={selected}

@@ -2325,24 +2325,33 @@
 	// may point past the rows now drawn. Only the first run (`undefined`) is
 	// left alone, so a grid mounted paged keeps whatever it starts with.
 	// Paging turned off (from a page to the whole list): the cursor's row index
-	// was counted from the page's first row, so it is moved by that page's
-	// start to stay on the same record (a range collapses to it). Grouping
-	// turning paging off renumbers the rows anyway, so it is left alone there.
+	// was counted from the page's first row, so it is looked up again by the
+	// row's id - the rows may change in the same update (PR #1080 review) - to
+	// stay on the same record (a range collapses to it); a record gone clears
+	// the cursor. Grouping turning paging off renumbers the rows anyway, so it
+	// is left alone there. `pagedActiveRowId` is only written while paged, so
+	// the update that turns paging off still reads the id from before it.
+	let pagedActiveRowId: string | number | undefined;
+	$effect.pre(() => {
+		if (!paged) return;
+		const active = selection.active;
+		const row = active ? sorted[active.rowIndex] : undefined;
+		pagedActiveRowId = row === undefined ? undefined : getRowId(row as TRow);
+	});
 	let shownPage: string | null | undefined = undefined;
-	let shownPageStart = 0;
 	$effect.pre(() => {
 		const key = paged ? `${currentPage}/${pageRows}` : null;
 		const previous = shownPage;
-		const previousStart = shownPageStart;
 		shownPage = key;
-		shownPageStart = pageStart;
 		if (key === null) {
-			if (typeof previous !== 'string' || previousStart === 0) return;
+			if (typeof previous !== 'string') return;
 			untrack(() => {
 				const active = selection.active;
-				if (!active || gridState.groupBy) return;
-				const rowIndex = previousStart + active.rowIndex;
-				if (rowIndex < sorted.length) selection.setActive(rowIndex, active.field, false);
+				const id = pagedActiveRowId;
+				pagedActiveRowId = undefined;
+				if (!active || gridState.groupBy || id === undefined) return;
+				const rowIndex = sorted.findIndex((row) => getRowId(row as TRow) === id);
+				if (rowIndex >= 0) selection.setActive(rowIndex, active.field, false);
 				else selection.clear();
 			});
 			return;
