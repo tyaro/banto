@@ -289,8 +289,10 @@ caution と warning は、文字色・tint-text・fill のどれも OKLab 距離
 }
 ```
 
-保証の範囲: glass では、面（カード）の上に置いた場合だけを、背景の光を重ねた最悪点（狭い画面を含む）で確かめている。glass のページの地（背景の光の真上）に
-直接置いた場合は保証しない（既存の状態色と同じ）。`@banto/ui` の `StatusBadge` と `@banto/grid-svelte` の
+保証の範囲: glass では、面（カード）の上に置いた場合だけを、標準の背景（`banto-glass.css` のページの地）のモデルで、
+背景の光を重ねた最悪点を画面 320×600・375×667・768×1024・1440×900 の 4 寸法で確かめている。これより小さい窓
+（例: 320×240）、写真・画像を敷いた背景、面の後ろの内容は確かめていない（小さい窓では fill が 3:1 をわずかに割ることがある）。glass のページの地（背景の光の真上）に
+直接置いた場合も保証しない（既存の状態色と同じ）。`@banto/ui` の `StatusBadge` と `@banto/grid-svelte` の
 `tone` には caution の段を足していない。条件は `packages/theme/tests/contrast.test.ts` が CSS から読んで確かめる。
 値と実測は [visual-refresh-plan.md](../../docs/design/visual-refresh-plan.md) の付録 A.3。
 
