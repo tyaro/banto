@@ -58,6 +58,7 @@
 		MenuSeparator,
 		Modal,
 		PageHeader,
+		Pagination,
 		SegmentedControl,
 		StatusBadge,
 		SurfaceCard,
@@ -115,6 +116,7 @@
 		passwordInputMessages,
 		formValidationMessages,
 		gridMessages,
+		paginationMessages,
 		referenceFieldMessages
 	} from '#lib/banto/i18n.js';
 	// [scaffold:touch-keys] begin
@@ -339,6 +341,14 @@
 		{ id: 'archived', label: m['uiDemo.tabs.archived'](), disabled: true }
 	];
 	let demoTab = $state('overview');
+
+	// Pagination (#1070): the page and the page size are the host's; a new size
+	// goes back to the first page.
+	const PAGINATION_TOTAL = 137;
+	const paginationText = paginationMessages();
+	let demoPage = $state(1);
+	let demoPageSize = $state(20);
+	const demoPageCount = $derived(Math.ceil(PAGINATION_TOTAL / demoPageSize));
 
 	// ThreePaneLayout (#631): the picked line names the target; a pick closes
 	// the narrow drawer, as an app would.
@@ -1466,6 +1476,29 @@
 				</p>
 			{/snippet}
 		</Tabs>
+	</SurfaceCard>
+
+	<SurfaceCard title="Pagination" description={m['uiDemo.pagination.desc']()}>
+		<p class="body-text">
+			{m['uiDemo.pagination.range']({
+				from: (demoPage - 1) * demoPageSize + 1,
+				to: Math.min(demoPage * demoPageSize, PAGINATION_TOTAL)
+			})}
+		</p>
+		<Pagination
+			page={demoPage}
+			pageCount={demoPageCount}
+			onPageChange={(next) => (demoPage = next)}
+			pageSize={demoPageSize}
+			pageSizeOptions={[20, 50, 100]}
+			onPageSizeChange={(size) => {
+				demoPageSize = size;
+				demoPage = 1;
+			}}
+			totalCount={PAGINATION_TOTAL}
+			label={m['uiDemo.pagination.label']()}
+			messages={paginationText}
+		/>
 	</SurfaceCard>
 
 	<SurfaceCard title="ThreePaneLayout" description={m['uiDemo.threePane.desc']()}>
