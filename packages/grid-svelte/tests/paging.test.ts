@@ -408,6 +408,26 @@ describe('BantoGrid paging (#1070)', () => {
 			expect(container.querySelector('.row.outside-window')).toBeNull();
 		});
 
+		it('moves the cursor onto the page when paging is turned on after the mount', async () => {
+			const { container, component } = render(PagingHarness, {
+				rows: makeRows(30),
+				columns,
+				getRowId
+			});
+			// Unpaged first (the harness mounts paged), then paging turned on.
+			component.setPageSize(undefined);
+			await tick();
+			const grid = screen.getByRole('grid');
+			await fireEvent.pointerDown(cellAt(container, 3, 'category'));
+			expect(activeDescendant(grid).closest('.row')?.textContent).toContain('Name 4');
+
+			component.setPageSize(2);
+			await tick();
+			const active = activeDescendant(grid);
+			expect(active).toBe(cellAt(container, 0, 'category'));
+			expect(active.closest('.row')?.textContent).toContain('Name 1');
+		});
+
 		it('stays without a cursor when there was none', async () => {
 			const { component } = render(PagingHarness, { rows: makeRows(5), columns, getRowId });
 			component.setPage(2);

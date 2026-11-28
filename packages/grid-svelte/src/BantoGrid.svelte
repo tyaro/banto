@@ -2280,13 +2280,16 @@
 	// the column it was in (a range collapses to it; no cursor stays no
 	// cursor), and an open editor is closed without saving - its row is not on
 	// this page. So the active row is always one of the page (#1016: the row
-	// drawn outside the window is still a row of this page).
-	let shownPage: string | null = null;
+	// drawn outside the window is still a row of this page). Paging turned on
+	// after the mount (`pageSize` from unset to a size) counts too: the cursor
+	// may point past the rows now drawn. Only the first run (`undefined`) is
+	// left alone, so a grid mounted paged keeps whatever it starts with.
+	let shownPage: string | null | undefined = undefined;
 	$effect.pre(() => {
 		const key = paged ? `${currentPage}/${pageRows}` : null;
 		const previous = shownPage;
 		shownPage = key;
-		if (key === null || previous === null || previous === key) return;
+		if (key === null || previous === undefined || previous === key) return;
 		untrack(() => {
 			if (editing) edit.cancel();
 			scrollTop = 0;
