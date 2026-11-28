@@ -114,7 +114,7 @@ function editorErrors() {
  * under the grid instead (PR #1080 review), and a success says nothing.
  */
 function expectLateFailures(container: HTMLElement, outcome: 'success' | 'failure') {
-	const notices = [...container.querySelectorAll('.late-save-error[role="alert"]')];
+	const notices = [...container.querySelectorAll('.late-save-error [role="alert"]')];
 	expect(notices).toHaveLength(outcome === 'failure' ? 1 : 0);
 	if (outcome === 'failure') expect(notices[0].textContent).toContain('Alpha');
 	expect(editorErrors()).toHaveLength(0);

@@ -563,6 +563,8 @@ describe('BantoGrid paging (#1070)', () => {
 			expect(alert.textContent).toContain('Server said no');
 			expect(alert.textContent).toContain('Name');
 			expect(alert.textContent).toContain('Row 1');
+			// The dismiss button sits beside the live region, not in it (#1055).
+			expect(alert.querySelector('button')).toBeNull();
 			// The page the user moved to is left alone.
 			expect(shownNames(container)).toEqual(['Name 3', 'Name 4']);
 			expect(component.getPage()).toBe(2);

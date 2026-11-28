@@ -3137,8 +3137,10 @@
 		<!-- Under the grid, so the rows do not move when it appears (as the bulk bar). -->
 		<div class="late-save-errors" bind:this={lateSaveErrorsEl}>
 			{#each lateSaveErrors as failed (failed.id)}
-				<div class="late-save-error" role="alert">
-					<span class="late-save-error-text">
+				<!-- Only the text is the live region: a control inside one is read with
+				     it and breaks the "no controls in live regions" rule (#1055). -->
+				<div class="late-save-error">
+					<span class="late-save-error-text" role="alert">
 						{t.inlineEditLateError(
 							failed.rowLabel,
 							gridState.columns.find((column) => column.id === failed.field)?.header.trim() ||
