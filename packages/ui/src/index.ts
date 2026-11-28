@@ -50,6 +50,8 @@
  * handles, drawers at or below its own 900px; `threePane.ts` holds the props
  * and the pure width rules - the app keeps the pane contents, the target's
  * name and where the widths are saved).
+ * #1070: Pagination (previous / next, "1 / 3", an optional page-size select and
+ * total; controlled - the host slices the rows).
  * Components take text, icons, state and actions through props / snippets /
  * callbacks and import nothing but `svelte` (verify:architecture rule
  * `package-bare-imports`). Consumers
@@ -192,6 +194,7 @@ export { default as MenuGroup } from './MenuGroup.svelte';
 export { default as MenuItem } from './MenuItem.svelte';
 export { default as MenuSeparator } from './MenuSeparator.svelte';
 export { default as PageHeader } from './PageHeader.svelte';
+export { default as Pagination } from './Pagination.svelte';
 export { default as SegmentedControl } from './SegmentedControl.svelte';
 export { default as StatusBadge } from './StatusBadge.svelte';
 export { default as SurfaceCard } from './SurfaceCard.svelte';

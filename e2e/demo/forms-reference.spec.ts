@@ -94,7 +94,8 @@ test('says when nothing matches', async ({ page }) => {
 	await owner.fill('zzz');
 	await expect(panel(page)).toHaveText('「zzz」に該当する候補がありません');
 	// No listbox without options, so the combobox is not expanded.
-	await expect(page.getByRole('option')).toHaveCount(0);
+	// Scoped to the reference panel: other cards on /ui-demo have native <select> options.
+	await expect(panel(page).getByRole('option')).toHaveCount(0);
 	await expect(owner).toHaveAttribute('aria-expanded', 'false');
 	// The same text is read out (role="status") while the panel shows it.
 	await expect(card.locator('[data-reference-status]').first()).toHaveText(

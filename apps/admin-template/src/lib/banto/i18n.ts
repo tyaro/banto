@@ -219,6 +219,25 @@ export function timeInputMessages(): UiMessages {
 	};
 }
 
+/** @banto/ui `Pagination` `messages` (#1070): the numbers are written in the display language. */
+export function paginationMessages(): UiMessages {
+	return {
+		paginationLabel: () => m['pagination.label'](),
+		paginationPrev: () => m['pagination.prev'](),
+		paginationNext: () => m['pagination.next'](),
+		paginationPage: (page, pageCount) =>
+			m['pagination.page']({ page: formatCount(page), pageCount: formatCount(pageCount) }),
+		paginationPageChanged: (page, pageCount) =>
+			m['pagination.pageChanged']({ page: formatCount(page), pageCount: formatCount(pageCount) }),
+		paginationPageUnknown: (page) => m['pagination.pageUnknown']({ page: formatCount(page) }),
+		paginationPageChangedUnknown: (page) =>
+			m['pagination.pageChangedUnknown']({ page: formatCount(page) }),
+		paginationPageSize: () => m['pagination.pageSize'](),
+		paginationPageSizeOption: (size) => m['pagination.pageSizeOption']({ size: formatCount(size) }),
+		paginationTotal: (count) => m['pagination.total']({ count: formatCount(count) })
+	};
+}
+
 /** @banto/ui `DateTimeInput` `messages` (date-time-pickers §5.5, PR-5): the calendar's copy, the time list's and its own. */
 export function dateTimeInputMessages(): UiMessages {
 	return {

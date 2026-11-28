@@ -14,19 +14,20 @@ props / snippet / コールバックで受け取り、アプリのストア・`$
 （層の補助の後の節。ADR-0018 §11）。段階 6 でヘッダーの行に入れるナビ `HeaderNav` を足した
 （`LauncherBar` の後の節。ADR-0018 §12）。
 
-| 部品               | 役割                                                                                                       | props / snippet                                                                                                                          |
-| ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `PageHeader`       | ページの `<h1>` + 説明 + 操作（`view-transition-name`）                                                    | `title` `hideTitle?` `description?` `actions?`(snippet)                                                                                  |
-| `SurfaceCard`      | 区画・カードの面（`<h2>` 見出し + 本文 + フッタ）                                                          | `title?` `description?` `children` `footer?`                                                                                             |
-| `StatusBadge`      | 状態/ロールのバッジ（色だけに頼らず常にアイコンを出す）                                                    | `variant` `label` `icon?`                                                                                                                |
-| `IconButton`       | アイコンだけのボタン（`label` が `aria-label` と `Tooltip`。`title` は付けない）                           | `label` `icon` `size?`(`'sm'`/`'md'`) `onclick`                                                                                          |
-| `Tooltip`          | ホバー・キーボードのフォーカスで出る短い説明（`role="tooltip"`。吹き出しに乗っても消えない、Esc で閉じる） | `text` `describe?`(既定 `true` = `aria-describedby`) `delay?` `children`(snippet。受け取った props をトリガーに展開)                     |
-| `Tabs`             | 同じページの中で表示を切り替えるタブ（`.banto-tabs`。ページのリンクは `.banto-section-nav`）               | `tabs`(`TabItem[]`) `value?`(bindable) `label?`/`labelledby?` `activation?` `onchange?` `keepMounted?` `hideSingleTab?` `panel`(snippet) |
-| `SegmentedControl` | 少しの選択肢から 1 つ（`.banto-segmented`。中身はネイティブのラジオ、外枠は `radiogroup`）                 | `options`(`SegmentedOption[]`) `value?`(bindable) `name` `label?`/`labelledby?` `size?` `disabled?` `onchange?`                          |
-| `Button`           | 文字のボタン（`@banto/theme` の `.banto-btn`。`loading` は幅を変えずスピナー）                             | `variant?` `size?` `loading?` `icon?` `type?` `disabled?` `onclick` `children`                                                           |
-| `EmptyState`       | ページ単位の「データなし」                                                                                 | `icon?` `title` `description?` `action?`(snippet)                                                                                        |
-| `ErrorState`       | ページ単位のエラー（`role="alert"`）                                                                       | `icon?` `title` `description?` `action?`(snippet)                                                                                        |
-| `LoadingState`     | ページ単位の読み込み中（スケルトン + `aria-live` の文言）                                                  | `label?` `lines?`                                                                                                                        |
+| 部品               | 役割                                                                                                            | props / snippet                                                                                                                          |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `PageHeader`       | ページの `<h1>` + 説明 + 操作（`view-transition-name`）                                                         | `title` `hideTitle?` `description?` `actions?`(snippet)                                                                                  |
+| `SurfaceCard`      | 区画・カードの面（`<h2>` 見出し + 本文 + フッタ）                                                               | `title?` `description?` `children` `footer?`                                                                                             |
+| `StatusBadge`      | 状態/ロールのバッジ（色だけに頼らず常にアイコンを出す）                                                         | `variant` `label` `icon?`                                                                                                                |
+| `IconButton`       | アイコンだけのボタン（`label` が `aria-label` と `Tooltip`。`title` は付けない）                                | `label` `icon` `size?`(`'sm'`/`'md'`) `onclick`                                                                                          |
+| `Tooltip`          | ホバー・キーボードのフォーカスで出る短い説明（`role="tooltip"`。吹き出しに乗っても消えない、Esc で閉じる）      | `text` `describe?`(既定 `true` = `aria-describedby`) `delay?` `children`(snippet。受け取った props をトリガーに展開)                     |
+| `Tabs`             | 同じページの中で表示を切り替えるタブ（`.banto-tabs`。ページのリンクは `.banto-section-nav`）                    | `tabs`(`TabItem[]`) `value?`(bindable) `label?`/`labelledby?` `activation?` `onchange?` `keepMounted?` `hideSingleTab?` `panel`(snippet) |
+| `SegmentedControl` | 少しの選択肢から 1 つ（`.banto-segmented`。中身はネイティブのラジオ、外枠は `radiogroup`）                      | `options`(`SegmentedOption[]`) `value?`(bindable) `name` `label?`/`labelledby?` `size?` `disabled?` `onchange?`                          |
+| `Pagination`       | 前・次とページの表示だけのページ送り（[Pagination](#pagination1070)。制御された部品、件数の選択と全件数は任意） | `page` `pageCount?` `hasNext?` `onPageChange` `pageSize?` `pageSizeOptions?` `onPageSizeChange?` `totalCount?` `label?` `messages?`      |
+| `Button`           | 文字のボタン（`@banto/theme` の `.banto-btn`。`loading` は幅を変えずスピナー）                                  | `variant?` `size?` `loading?` `icon?` `type?` `disabled?` `onclick` `children`                                                           |
+| `EmptyState`       | ページ単位の「データなし」                                                                                      | `icon?` `title` `description?` `action?`(snippet)                                                                                        |
+| `ErrorState`       | ページ単位のエラー（`role="alert"`）                                                                            | `icon?` `title` `description?` `action?`(snippet)                                                                                        |
+| `LoadingState`     | ページ単位の読み込み中（スケルトン + `aria-live` の文言）                                                       | `label?` `lines?`                                                                                                                        |
 
 `PageHeader` の `hideTitle` は既定 `false`。シェルに同じタイトルがある画面では `true` にすると、
 内容側の `<h1>` を読み上げ用に残し、説明と操作だけを表示する。説明も操作もない場合は可視の行を作らない。
@@ -343,6 +344,114 @@ formatShortcut('Mod+S', 'mac'); // '⌘S'（記号だけ。文言は持たない
 | `parseShortcut`・`matchShortcut`・`formatShortcut`     | `'Mod+Shift+K'` の解釈・照合・表示                                                                          |
 | `mod: 'either'`                                        | `Mod` を Ctrl・Meta のどちらでも一致させる（両方押しは不一致。表示は platform のまま）。既定は `'platform'` |
 | `isEditableTarget(target)`・`detectShortcutPlatform()` | 入力欄の判定・`'mac' \| 'other'`                                                                            |
+
+## Pagination（#1070）
+
+前・次のボタンとページの表示（「1 / 3」）だけのページ送り。タッチパネルの監視画面向けで、
+ページ番号の一覧は出さない。**制御された部品**で、行を切るのも `page` を持つのも利用側。
+
+```svelte
+<script lang="ts">
+	import { Pagination } from '@banto/ui';
+
+	let page = $state(1);
+	let pageSize = $state(50);
+	const pageCount = $derived(Math.ceil(rows.length / pageSize));
+	// 絞り込みで行が減ると、持っている page が範囲を超えることがある。補正した値を
+	// 行の切り出しと部品の両方に渡す（部品は表示だけ丸めるので、そろえるのは利用側）。
+	const current = $derived(Math.max(1, Math.min(page, pageCount)));
+	const shown = $derived(rows.slice((current - 1) * pageSize, current * pageSize));
+</script>
+
+<Pagination
+	page={current}
+	{pageCount}
+	onPageChange={(next) => (page = next)}
+	{pageSize}
+	pageSizeOptions={[20, 50, 100]}
+	onPageSizeChange={(size) => {
+		pageSize = size;
+		page = 1;
+	}}
+	totalCount={rows.length}
+	label="アラーム履歴のページ"
+/>
+```
+
+絞り込み（検索語・フィルタ）を変えたときは `page = 1` に戻す。
+
+### 総数が分からないとき（`pageCount` なし）
+
+履歴を「最後の連番より古い行から取る」形（カーソル）だと、全件数は返ってこない。`pageCount` を
+省略して `hasNext` を渡すと、表示は「2 ページ」、「次へ」は `hasNext === true` のときだけ有効、
+「前へ」は `page > 1` で有効になる（`page` は 1 に丸めるだけで上限は無い）。
+
+```svelte
+<script lang="ts">
+	import { Pagination } from '@banto/ui';
+
+	const pageSize = 50;
+	let page = $state(1);
+	let rows = $state<Row[]>([]);
+	let hasNext = $state(false);
+	let loading = $state(false);
+	// 各ページの先頭に使ったカーソル（前のページに戻るために積む。利用側の責任）。
+	let cursors = $state<(number | undefined)[]>([undefined]);
+
+	async function go(next: number) {
+		if (loading) return; // 取得中の操作は受けない（「前へ」もここで止まる）
+		const cursor =
+			next > page
+				? // 次のページは「表示した最後の行」の連番から取る（余った 1 件の連番ではない）
+					rows[rows.length - 1].seq
+				: cursors[next - 1];
+		loading = true;
+		try {
+			// pageSize + 1 件取る。余った 1 件は「次がある」ことを知るためだけに使う。
+			const got = await fetchRowsOlderThan(cursor, pageSize + 1);
+			// 成功したときだけ、まとめて更新する（失敗したら何も変えない。エラー表示は利用側）
+			cursors[next - 1] = cursor;
+			rows = got.slice(0, pageSize); // 表示は pageSize 件
+			hasNext = got.length > pageSize;
+			page = next;
+		} finally {
+			loading = false;
+		}
+	}
+</script>
+
+<Pagination {page} {hasNext} onPageChange={go} />
+```
+
+- 取得中は `go` が何もしない（連打は `go` の早期 return で止める）。応答前に受けると、
+  `rows` が前のページのままなので、2・3 ページ目の両方に同じカーソルを送り、ページ数と行がずれる。
+- `hasNext` は次のページがあるかどうかだけに使い、取得中に false にしない。押した「次へ」が無効になると、
+  部品がフォーカスを「前へ」に移し、続けて Enter を押すと 1 つ前に戻ってしまう。待っていることを
+  伝えるなら、部品の外に別の表示を足す。
+- 次のページのカーソルは **表示した最後の行**（`pageSize` 件目）の連番。余分に取った 1 件目の連番を
+  使うと、1 行飛ぶ。50・51・100 件ちょうどの境界でも、空のページや飛ばした行が出ない。
+- 前のページに戻るためのカーソルを積む（上の `cursors`）のは利用側の責任。部品は `page` と
+  `onPageChange` しか知らない。
+- 読み上げは `messages.paginationPageChangedUnknown`（既定「2 ページ目」）。
+
+  | prop                                               | 内容                                                                                                                                                                    |
+  | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `page`                                             | 今のページ（1 始まり）。範囲の外の値は 1〜`pageCount` に丸めて表示する（利用側は呼ばない）                                                                              |
+  | `pageCount?`                                       | ページの数。**0（行が無い）のときは「0 / 0」と表示し、前・次とも disabled**。省略すると総数なしの形（下の節）                                                           |
+  | `hasNext?`                                         | `pageCount` が無いときだけ使う。`true` のときだけ「次へ」が有効。`pageCount` があれば無視する                                                                           |
+  | `onPageChange(page)`                               | 前・次が押されたときに、移りたいページ（1〜`pageCount`）で呼ぶ。`page` を変えるのは利用側                                                                               |
+  | `pageSize?` `pageSizeOptions?` `onPageSizeChange?` | 件数の選択。**`pageSize` と `pageSizeOptions` の両方があるときだけ出る**。選択肢に無い `pageSize` は選択肢に足す。選んだあとのページは利用側が決める（普通は 1 に戻す） |
+  | `totalCount?`                                      | あれば「全 N 件」を出す                                                                                                                                                 |
+  | `label?`                                           | `<nav>` の名前（既定は `messages.paginationLabel()` = 「ページ送り」）。1 画面に複数置くなら区別できる名前にする                                                        |
+  | `messages?`                                        | 文言の差し替え（`UiMessages` の `pagination*`）。数の整形もここ（既定は 'ja' の桁区切り）                                                                               |
+
+- **操作**: 前・次は普通の `<button>`（Tab で移り、Enter / Space で押す。独自のショートカットは無い）。端では
+  `disabled`。フォーカスのあるボタンが disabled になったら、もう一方のボタンへフォーカスを移す。
+- **読み上げ**: `page` が変わると、控えめな知らせ（`role="status"`）で `messages.paginationPageChanged`
+  （既定「3 / 5 ページ」。総数なしは `paginationPageChangedUnknown`、既定「3 ページ目」）を読む。最初の表示と、`pageCount` だけが変わったときは読まない。
+- **密度**: ボタンは `.banto-btn`、件数の選択も `--banto-control-height` に追従する（touch で 48px）。
+  幅が足りないとき・文字を拡大したときは折り返す。
+- `BantoGrid` との統合（grid がページ単位で表示する形）はまだ無い。今は上の例のように行を切って渡す。
 
 ## LauncherBar（段階 5）
 

@@ -6,7 +6,7 @@
  * verbatim, so passing nothing reproduces the stock output.
  *
  * Components with their own text take `messages?: UiMessages` and merge it
- * over the defaults (CommandPalette, ToastHost, Modal, Drawer, ConfirmDialog, DateInput, TimeInput, DateTimeInput, DateRangeInput, DatePicker, DateRangePicker, ThreePaneLayout). Apps that localise (admin-template
+ * over the defaults (CommandPalette, ToastHost, Modal, Drawer, ConfirmDialog, DateInput, TimeInput, DateTimeInput, DateRangeInput, DatePicker, DateRangePicker, ThreePaneLayout, Pagination). Apps that localise (admin-template
  * does, via Paraglide) pass their own text explicitly - see `LoadingState`'s
  * `label` and admin-template's CommandPalette wrapper.
  */
@@ -106,6 +106,26 @@ export interface UiMessages {
 	threePaneResizeLeft?: () => string;
 	/** ThreePaneLayout: the right pane's resize handle. */
 	threePaneResizeRight?: () => string;
+	/** Pagination: the `<nav>`'s accessible name when no `label` is given. */
+	paginationLabel?: () => string;
+	/** Pagination: the previous-page button. */
+	paginationPrev?: () => string;
+	/** Pagination: the next-page button. */
+	paginationNext?: () => string;
+	/** Pagination: the visible page indicator ("1 / 3"); both are 0 when there is no page. Formats the numbers itself. */
+	paginationPage?: (page: number, pageCount: number) => string;
+	/** Pagination: read out (polite live region) when the page changes. */
+	paginationPageChanged?: (page: number, pageCount: number) => string;
+	/** Pagination: the page indicator when the total is unknown (no `pageCount`), e.g. "2 ページ". */
+	paginationPageUnknown?: (page: number) => string;
+	/** Pagination: read out when the page changes and the total is unknown, e.g. "2 ページ目". */
+	paginationPageChangedUnknown?: (page: number) => string;
+	/** Pagination: the page-size select's label. */
+	paginationPageSize?: () => string;
+	/** Pagination: one option of the page-size select. */
+	paginationPageSizeOption?: (size: number) => string;
+	/** Pagination: the total number of rows (`totalCount`). */
+	paginationTotal?: (count: number) => string;
 }
 
 export const defaultUiMessages: Required<UiMessages> = {
@@ -155,5 +175,17 @@ export const defaultUiMessages: Required<UiMessages> = {
 	threePaneLeft: () => '左のペイン',
 	threePaneRight: () => '右のペイン',
 	threePaneResizeLeft: () => '左のペインの幅',
-	threePaneResizeRight: () => '右のペインの幅'
+	threePaneResizeRight: () => '右のペインの幅',
+	paginationLabel: () => 'ページ送り',
+	paginationPrev: () => '前へ',
+	paginationNext: () => '次へ',
+	paginationPage: (page, pageCount) =>
+		`${page.toLocaleString('ja')} / ${pageCount.toLocaleString('ja')}`,
+	paginationPageChanged: (page, pageCount) =>
+		`${page.toLocaleString('ja')} / ${pageCount.toLocaleString('ja')} ページ`,
+	paginationPageUnknown: (page) => `${page.toLocaleString('ja')} ページ`,
+	paginationPageChangedUnknown: (page) => `${page.toLocaleString('ja')} ページ目`,
+	paginationPageSize: () => '表示件数',
+	paginationPageSizeOption: (size) => `${size.toLocaleString('ja')} 件`,
+	paginationTotal: (count) => `全 ${count.toLocaleString('ja')} 件`
 };
