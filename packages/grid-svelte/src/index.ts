@@ -56,6 +56,7 @@ export {
 	type SelectAllMatchingInput,
 	type AllMatchingInput
 } from './core/rowSelection';
+export { clampPage, normalizePageSize, pageCountOf, type GridPageInfo } from './core/paging';
 export {
 	partitionPinned,
 	fitPinnedCount,

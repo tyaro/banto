@@ -104,6 +104,8 @@ export interface GridMessages {
 	selectAllRows?: (count: number) => string;
 	/** Row selection, server mode: name / tooltip of the header checkbox - it acts only on the `loaded` rows of `total`. */
 	selectAllLoadedRows?: (loaded: number, total: number) => string;
+	/** Row selection while paging (`pageSize`, #1070): name / tooltip of the header checkbox - it acts only on the `count` rows of the page shown, of `total` listed. */
+	selectAllPageRows?: (count: number, total: number) => string;
 	/** Row selection: the count shown in the bulk bar and read by the live region (0 = nothing selected). */
 	selectionStatus?: (count: number) => string;
 	/** Row selection, server mode: the bulk bar's button that selects all `count` rows the filters match, loaded or not. */
@@ -189,6 +191,8 @@ export const defaultGridMessages: Required<GridMessages> = {
 	selectAllRows: (count) => `一覧の${count.toLocaleString('ja')}件をすべて選択`,
 	selectAllLoadedRows: (loaded, total) =>
 		`読み込み済みの${loaded.toLocaleString('ja')}件をすべて選択（全${total.toLocaleString('ja')}件のうち）`,
+	selectAllPageRows: (count, total) =>
+		`このページの${count.toLocaleString('ja')}件をすべて選択（全${total.toLocaleString('ja')}件のうち）`,
 	selectionStatus: (count) =>
 		count === 0 ? '選択なし' : `${count.toLocaleString('ja')}件を選択中`,
 	selectAllMatching: (count) => `該当する全${count.toLocaleString('ja')}件を選択`,

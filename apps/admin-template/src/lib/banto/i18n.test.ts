@@ -15,6 +15,7 @@ describe('count digit grouping follows the display language (#1016)', () => {
 		use('ja');
 		expect(formatCount(1000)).toBe('1,000');
 		expect(gridMessages().selectAllLoadedRows?.(1, 1000)).toContain('1,000');
+		expect(gridMessages().selectAllPageRows?.(50, 1000)).toContain('1,000');
 		expect(gridMessages().selectionStatus?.(1000)).toContain('1,000');
 	});
 	it('bulk delete confirm and done messages carry the grouped count', () => {

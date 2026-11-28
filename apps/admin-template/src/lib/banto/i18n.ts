@@ -82,6 +82,11 @@ export function gridMessages(): Partial<GridMessages> {
 				loaded: formatCount(loaded),
 				total: formatCount(total)
 			}),
+		selectAllPageRows: (count, total) =>
+			m['grid.selectAllPageRows']({
+				count: formatCount(count),
+				total: formatCount(total)
+			}),
 		selectionStatus: (count) =>
 			count === 0
 				? m['grid.selectionNone']()

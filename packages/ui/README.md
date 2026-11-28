@@ -349,6 +349,9 @@ formatShortcut('Mod+S', 'mac'); // '⌘S'（記号だけ。文言は持たない
 
 前・次のボタンとページの表示（「1 / 3」）だけのページ送り。タッチパネルの監視画面向けで、
 ページ番号の一覧は出さない。**制御された部品**で、行を切るのも `page` を持つのも利用側。
+`BantoGrid` と組むときは、grid が行を切る（`pageSize`・`page`・`onPageChange`・`onPageInfoChange`）ので、
+ページ数と件数は grid から受け取る:
+[`@banto/grid-svelte` の README「ページ単位で表示する」](../grid-svelte/README.md#ページ単位で表示するpagesizepage1070)。
 
 ```svelte
 <script lang="ts">

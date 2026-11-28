@@ -52,6 +52,7 @@
 	} from './core/rowSelection';
 	import { buildGroupedView, type FlatEntry } from './core/group';
 	import { cellDomId, groupRowDomId } from './core/domId';
+	import { clampPage, normalizePageSize, pageCountOf, type GridPageInfo } from './core/paging';
 	import HeaderCell from './HeaderCell.svelte';
 	import CellEditError from './CellEditError.svelte';
 	import { defaultGridMessages, type GridMessages } from './messages';
@@ -229,6 +230,45 @@
 		 * next-step buttons. The grid decides nothing about why it is empty.
 		 */
 		empty?: Snippet;
+		/**
+		 * Rows per page (#1070): given, the grid shows one page of the filtered +
+		 * sorted rows at a time (filter -> sort -> page -> virtual scroll; the
+		 * page itself is still virtualized). The grid draws no pager: the host
+		 * puts one (`@banto/ui`'s `Pagination`) next to it and wires `page` /
+		 * `onPageChange` / `onPageInfoChange`. Client mode only, and not together
+		 * with `state.groupBy`: in server mode or while grouped it is ignored
+		 * (all rows are listed) and a single `console.warn` fires as a dev aid -
+		 * a server-mode host slices in its provider and pages outside the grid.
+		 * A value that is not a number of 1 or more is ignored too (no warning);
+		 * a fraction is floored.
+		 *
+		 * While paging: the cell cursor, the keyboard (Ctrl+Home / Ctrl+End,
+		 * PageUp / PageDown), copy / paste and the header's "select all" box
+		 * stay inside the page; the row selection (`selectedRowIds`, by id) is
+		 * kept across pages; `adjacentRow` still walks all listed rows.
+		 */
+		pageSize?: number;
+		/**
+		 * The page shown, 1-based; controlled (only read while `pageSize` pages
+		 * the grid). A value outside 1..pageCount is shown clamped and reported
+		 * through `onPageChange`.
+		 */
+		page?: number;
+		/**
+		 * The grid asks the host to show another page: `page` was out of range
+		 * (rows went away: the last page), or the sort / the filters changed
+		 * (page 1). The host answers by updating `page`. Not called for a page
+		 * the host itself set within range.
+		 */
+		onPageChange?: (page: number) => void;
+		/**
+		 * Fires at mount and whenever one of the two changes, so the host can
+		 * hand them to its pager: `rowCount` = rows after the filters (all
+		 * pages), `pageCount` = pages of `pageSize` rows (0 when there is no
+		 * row). While `state.groupBy` suspends paging `pageCount` is 1 (0 with
+		 * no row). Not called without `pageSize`, nor in server mode.
+		 */
+		onPageInfoChange?: (info: GridPageInfo) => void;
 	}
 
 	// Aliased to avoid clashing with the `$state` rune (a local binding named
@@ -261,7 +301,11 @@
 		getRowLabel,
 		label,
 		bulkActions,
-		empty
+		empty,
+		pageSize,
+		page = 1,
+		onPageChange,
+		onPageInfoChange
 	}: Props = $props();
 
 	const providedCellEditors = getCellEditors();
@@ -453,7 +497,7 @@
 	// DataProvider, so `rows` (sparse, absolute-index-aligned) is used
 	// as-is - running it back through the client filter/sort pipeline would
 	// be wrong (holes aren't real rows, and the order is already final).
-	const sorted = $derived(
+	const listed = $derived(
 		mode === 'server'
 			? rows
 			: sortRows(
@@ -463,6 +507,42 @@
 					getRowId
 				)
 	);
+
+	// --- Paging (#1070) ---
+	// filter -> sort (`listed`) -> one page (`sorted`) -> virtual scroll. From
+	// here on `sorted` is "the rows a display index points into", so the cell
+	// cursor, the keyboard, copy / paste and the virtual window all stay inside
+	// the page with no further change. Whatever must see every listed row
+	// reads `listed` (keeping the row selection, `adjacentRow`, `aria-rowcount`).
+	// The decisions are pure (`core/paging.ts`).
+	const pageRows = $derived(normalizePageSize(pageSize));
+	/** `pageSize` was given and is usable, client mode: the host is told the counts. */
+	const pagingRequested = $derived(mode === 'client' && pageRows !== null);
+	const paged = $derived(pagingRequested && !gridState.groupBy);
+	const pageCount = $derived(
+		pagingRequested ? pageCountOf(listed.length, paged ? pageRows : null) : 0
+	);
+	/** The page drawn: `page` clamped to 1..pageCount, so no frame shows an empty page. */
+	const currentPage = $derived(clampPage(page, pageCount));
+	const pageStart = $derived(paged && pageRows !== null ? (currentPage - 1) * pageRows : 0);
+	const sorted = $derived(
+		paged && pageRows !== null ? listed.slice(pageStart, pageStart + pageRows) : listed
+	);
+
+	// Dev aid, like the server-mode `groupBy` warning below: `pageSize` does
+	// nothing in server mode or while grouped - warn once per entering that state.
+	let warnedIgnoredPageSize = false;
+	$effect(() => {
+		const ignored = pageRows !== null && (mode === 'server' || !!gridState.groupBy);
+		if (ignored && !warnedIgnoredPageSize) {
+			console.warn(
+				mode === 'server'
+					? '[BantoGrid] pageSize is ignored in server mode (#1070: slice the rows in the provider and page outside the grid).'
+					: '[BantoGrid] pageSize is ignored while state.groupBy is set (#1070: paging and row grouping do not combine).'
+			);
+		}
+		warnedIgnoredPageSize = ignored;
+	});
 
 	// Client-mode-only row grouping (spec §4.3): filter -> sort -> group ->
 	// virtualize. `null` (not grouped, or server mode - see the console.warn
@@ -866,7 +946,9 @@
 	const selectedSet = $derived(new Set<RowId>(selectable ? selectedRowIds : []));
 
 	// The rows "select all" acts on: the listed (filtered) rows in client mode -
-	// rows inside a collapsed group included - and only the loaded rows in
+	// rows inside a collapsed group included; while paging (#1070) only the
+	// rows of the page shown, as the box sits over them and its state
+	// (checked / mixed) describes them - and only the loaded rows in
 	// server mode (`Object.keys`: `rows.length` can span millions of holes).
 	const selectAllTargets = $derived.by((): RowId[] => {
 		if (!selectable) return [];
@@ -880,6 +962,11 @@
 		}
 		return (sorted as TRow[]).map(getRowId);
 	});
+	// Client mode: the ids of every listed row, on all pages. Without paging
+	// this is `selectAllTargets` itself.
+	const listedRowIds = $derived(
+		!selectable || mode === 'server' || !paged ? selectAllTargets : (listed as TRow[]).map(getRowId)
+	);
 	// "All matching" mode (server mode, #713): every row the filters match is
 	// selected, loaded or not. The loaded rows are all drawn selected - rows
 	// that load later too - while `selectedRowIds` stays what it was on entry.
@@ -892,7 +979,7 @@
 	);
 	// How many rows the current filters match.
 	const matchingCount = $derived(
-		mode === 'server' ? (totalRows ?? selectAllTargets.length) : selectAllTargets.length
+		mode === 'server' ? (totalRows ?? selectAllTargets.length) : listedRowIds.length
 	);
 	const selectAll = $derived(allMatching ? 'all' : selectAllState(selectedSet, selectAllTargets));
 	const offerAllMatching = $derived(
@@ -909,7 +996,9 @@
 	const selectAllLabel = $derived(
 		mode === 'server'
 			? t.selectAllLoadedRows(selectAllTargets.length, totalRows ?? selectAllTargets.length)
-			: t.selectAllRows(selectAllTargets.length)
+			: paged
+				? t.selectAllPageRows(selectAllTargets.length, listedRowIds.length)
+				: t.selectAllRows(selectAllTargets.length)
 	);
 	const bulkBarVisible = $derived(selectable && selectedRowIds.length > 0);
 
@@ -1077,14 +1166,15 @@
 
 	// Client mode: a selected row that is no longer listed (filtered out,
 	// deleted, replaced by a reload) is deselected, so a bulk action never
-	// reaches a row the user cannot see in the list. Writes run in `untrack`
+	// reaches a row the user cannot see in the list. A row on another page
+	// (#1070) is still listed and stays selected. Writes run in `untrack`
 	// (conventions §8); `retainSelected` returns the same array when nothing
 	// was dropped, which ends the loop.
 	$effect(() => {
 		if (!selectable || mode !== 'client') return;
 		const current = selectedRowIds;
 		if (current.length === 0) return;
-		const kept = retainSelected(current, new Set(selectAllTargets));
+		const kept = retainSelected(current, new Set(listedRowIds));
 		if (kept !== current) untrack(() => setSelectedRowIds([...kept]));
 	});
 
@@ -1465,8 +1555,8 @@
 	/**
 	 * The row `delta` places away from the row with id `rowId`, in the order
 	 * on screen (#591: an app's "previous / next record"): client mode follows
-	 * the filtered + sorted rows (and, when grouped, the rows of the expanded
-	 * groups), server mode the loaded rows of the windowed array - a neighbour
+	 * the filtered + sorted rows (all of them, across the pages of `pageSize`;
+	 * when grouped, the rows of the expanded groups), server mode the loaded rows of the windowed array - a neighbour
 	 * that is not loaded yet is `undefined`, the same as one past either end
 	 * or a `rowId` that is not on screen. Reading it in an effect / `$derived`
 	 * tracks the rows it read.
@@ -1483,7 +1573,7 @@
 		}
 		const ordered = groupedEntries
 			? groupedEntries.flatMap((entry) => (entry.kind === 'row' ? [entry.row] : []))
-			: (sorted as TRow[]);
+			: (listed as TRow[]);
 		const index = ordered.findIndex((row) => getRowId(row) === rowId);
 		return index === -1 ? undefined : ordered[index + delta];
 	}
@@ -2137,6 +2227,76 @@
 		invalidMessage: () => t.inlineEditInvalid()
 	});
 	const editing = $derived(edit.session);
+
+	// --- Paging (#1070): what the grid tells the host, and what a new page resets ---
+	// Pre-effects, so the page is never drawn in between: the host's `page` is a
+	// getter, and a correction it makes in the callback is what the template
+	// reads in this same update. Each tracks only what it names; the callbacks
+	// and the writes run in `untrack` (conventions §8).
+
+	// The counts for the host's pager.
+	let reportedPageInfo: GridPageInfo | null = null;
+	$effect.pre(() => {
+		if (!pagingRequested) {
+			reportedPageInfo = null;
+			return;
+		}
+		const info: GridPageInfo = { pageCount, rowCount: listed.length };
+		if (
+			reportedPageInfo &&
+			reportedPageInfo.pageCount === info.pageCount &&
+			reportedPageInfo.rowCount === info.rowCount
+		)
+			return;
+		reportedPageInfo = info;
+		untrack(() => onPageInfoChange?.(info));
+	});
+
+	// Asking the host for another page. One effect, so one update asks once:
+	// - the sort or the filters changed: page 1 (the rows of "page 3" are
+	//   other rows now). Not at mount, and not for a change of `rows` alone (a
+	//   reload keeps the page);
+	// - otherwise, `page` is out of range (the rows of the last pages went
+	//   away, the page size grew, a host value below 1): the clamped page is
+	//   already drawn, and the host is asked to follow.
+	// It re-runs only when one of the three changes, so a host that does not
+	// answer is not called in a loop.
+	let lastPagingConditions: string | null = null;
+	$effect.pre(() => {
+		const key = JSON.stringify([gridState.sort, gridState.filters]);
+		const [asked, shown] = [page, currentPage];
+		const changed = lastPagingConditions !== null && lastPagingConditions !== key;
+		lastPagingConditions = key;
+		if (!pagingRequested) return;
+		untrack(() => {
+			if (changed) {
+				if (asked !== 1) onPageChange?.(1);
+			} else if (asked !== shown) onPageChange?.(shown);
+		});
+	});
+
+	// Another page is shown (or the page size changed what the page holds): the
+	// scroll goes back to the top, the cell cursor to the page's first row in
+	// the column it was in (a range collapses to it; no cursor stays no
+	// cursor), and an open editor is closed without saving - its row is not on
+	// this page. So the active row is always one of the page (#1016: the row
+	// drawn outside the window is still a row of this page).
+	let shownPage: string | null = null;
+	$effect.pre(() => {
+		const key = paged ? `${currentPage}/${pageRows}` : null;
+		const previous = shownPage;
+		shownPage = key;
+		if (key === null || previous === null || previous === key) return;
+		untrack(() => {
+			if (editing) edit.cancel();
+			scrollTop = 0;
+			if (containerEl && containerEl.scrollTop !== 0) containerEl.scrollTop = 0;
+			const active = selection.active;
+			if (!active) return;
+			if (sorted.length === 0) selection.clear();
+			else selection.setActive(0, active.field, false);
+		});
+	});
 	// Saving/validation replaces `editing`; keep those state changes from
 	// invalidating the row lookup or taking over a user's newer selection.
 	const editingRowId = $derived.by(() => editing?.rowId);
@@ -2504,7 +2664,7 @@
 		aria-label={label ?? t.gridLabel()}
 		tabindex="0"
 		aria-activedescendant={activeDescendantId}
-		aria-rowcount={effectiveRowCount + 1}
+		aria-rowcount={(paged ? listed.length : effectiveRowCount) + 1}
 		aria-colcount={gridState.orderedColumns.length + (selectable ? 1 : 0)}
 		onscroll={handleScroll}
 		onkeydown={handleContainerKeydown}
@@ -2597,7 +2757,7 @@
 					data-row-tone={rowTone?.(row) ?? undefined}
 					use:rowTabStops={outside}
 					role="row"
-					aria-rowindex={rowIndex + 2}
+					aria-rowindex={pageStart + rowIndex + 2}
 					style:top={outside ? outsideTop(rowIndex) : undefined}
 					style:grid-template-columns={templateColumns}
 					style:height={`${gridState.rowHeight}px`}
