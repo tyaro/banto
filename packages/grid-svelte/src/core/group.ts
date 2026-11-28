@@ -5,7 +5,10 @@
  * BantoGrid enforces that (see BantoGrid.svelte's mode==='server' guard).
  */
 import type { GridColumn } from '../types';
+import { defaultFormatNumber } from '../messages';
 import { getColumnValue } from './sort';
+
+type FormatNumber = (value: number, options?: Intl.NumberFormatOptions) => string;
 
 /** Group key/label used when the group-by column's value is null/undefined. */
 const EMPTY_GROUP_LABEL = '(なし)';
@@ -47,12 +50,16 @@ function toAggregateNumber(value: unknown): number {
 }
 
 /** Trim trailing zeros left over from `toFixed`-style rounding (e.g. "12.50" -> "12.5", "12.00" -> "12"). */
-function formatRounded(value: number): string {
+function formatRounded(value: number, formatNumber: FormatNumber): string {
 	const rounded = Math.round(value * 100) / 100;
-	return rounded.toLocaleString(undefined, { maximumFractionDigits: 2 });
+	return formatNumber(rounded, { maximumFractionDigits: 2 });
 }
 
-function computeAggregate<TRow>(column: GridColumn<TRow>, rows: TRow[]): string {
+function computeAggregate<TRow>(
+	column: GridColumn<TRow>,
+	rows: TRow[],
+	formatNumber: FormatNumber
+): string {
 	const kind = column.aggregate;
 	if (!kind) return '';
 
@@ -61,7 +68,7 @@ function computeAggregate<TRow>(column: GridColumn<TRow>, rows: TRow[]): string 
 		return kind(values, rows);
 	}
 
-	if (kind === 'count') return rows.length.toLocaleString();
+	if (kind === 'count') return formatNumber(rows.length);
 
 	const numbers = rows
 		.map((row) => toAggregateNumber(getColumnValue(row, column)))
@@ -69,13 +76,13 @@ function computeAggregate<TRow>(column: GridColumn<TRow>, rows: TRow[]): string 
 
 	if (kind === 'sum') {
 		const sum = numbers.reduce((total, n) => total + n, 0);
-		return sum.toLocaleString();
+		return formatNumber(sum);
 	}
 
 	// avg
 	if (numbers.length === 0) return '0';
 	const avg = numbers.reduce((total, n) => total + n, 0) / numbers.length;
-	return formatRounded(avg);
+	return formatRounded(avg, formatNumber);
 }
 
 /**
@@ -97,7 +104,12 @@ export function buildGroupedView<TRow>(
 	 * "null/undefined group value" bucket. Defaults to the current Japanese
 	 * literal verbatim.
 	 */
-	emptyGroupLabel: string = EMPTY_GROUP_LABEL
+	emptyGroupLabel: string = EMPTY_GROUP_LABEL,
+	/**
+	 * Number formatter for the built-in count / sum / avg aggregates
+	 * (`GridMessages.formatNumber`). Defaults to 'ja', not the device's locale.
+	 */
+	formatNumber: FormatNumber = defaultFormatNumber
 ): FlatEntry<TRow>[] {
 	const groupColumn = columns.find((column) => column.id === groupBy);
 	if (!groupColumn) {
@@ -130,7 +142,7 @@ export function buildGroupedView<TRow>(
 
 		const aggregates: Record<string, string> = {};
 		for (const column of aggregateColumns) {
-			aggregates[column.id] = computeAggregate(column, bucketRows);
+			aggregates[column.id] = computeAggregate(column, bucketRows, formatNumber);
 		}
 
 		const isCollapsed = collapsed(key);
