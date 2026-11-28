@@ -80,7 +80,7 @@ function computeAggregate<TRow>(
 	}
 
 	// avg
-	if (numbers.length === 0) return '0';
+	if (numbers.length === 0) return formatRounded(0, formatNumber);
 	const avg = numbers.reduce((total, n) => total + n, 0) / numbers.length;
 	return formatRounded(avg, formatNumber);
 }

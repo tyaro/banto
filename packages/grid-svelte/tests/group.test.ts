@@ -183,6 +183,27 @@ describe('buildGroupedView', () => {
 			expect((result[0] as GroupEntry<MixedRow>).aggregates.amount).toBe('0');
 		});
 
+		it('avg over a group with no numbers still goes through formatNumber', () => {
+			interface MixedRow {
+				category: string;
+				amount: unknown;
+			}
+			const mixedColumns: GridColumn<MixedRow>[] = [
+				{ id: 'category', header: 'Category', accessor: 'category' },
+				{ id: 'amount', header: 'Amount', accessor: 'amount', aggregate: 'avg' }
+			];
+			const mixedRows: MixedRow[] = [{ category: 'a', amount: null }];
+			const result = buildGroupedView(
+				mixedRows,
+				mixedColumns,
+				'category',
+				notCollapsed,
+				undefined,
+				(v, o) => v.toLocaleString('ar-EG', o)
+			);
+			expect((result[0] as GroupEntry<MixedRow>).aggregates.amount).toBe('٠');
+		});
+
 		it('formats large sums with grouping separators', () => {
 			const bigRows: Row[] = [
 				{ id: 1, category: 'a', price: 0, stock: 500_000, label: 'x' },
