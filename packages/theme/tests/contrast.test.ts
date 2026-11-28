@@ -398,6 +398,9 @@ const AREAS: [number, number][] = [
 	[1440, 900]
 ];
 const GRID = 24;
+/** The stacked-glow sweep (every hue x film x area x grid point) takes 5-7 s per token
+ * on a loaded CI runner, past Vitest's 5 s default. */
+const GLASS_TIMEOUT = 60_000;
 
 describe('glass: caution text >= 4.5:1 and the state fills >= 3:1 on the glass surfaces', () => {
 	const themes: [string, string, string, string][] = [
@@ -471,18 +474,26 @@ describe('glass: caution text >= 4.5:1 and the state fills >= 3:1 on the glass s
 			return min;
 		};
 
-		it(`${theme}: --banto-caution (text)`, () => {
-			const t = fixedToken(rules, '--banto-caution');
-			const c = oklchToSrgb(t, t.hue);
-			const { ratio, where } = worstOnGlass(() => c);
-			expect(ratio, where).toBeGreaterThanOrEqual(4.5);
-		});
+		it(
+			`${theme}: --banto-caution (text)`,
+			() => {
+				const t = fixedToken(rules, '--banto-caution');
+				const c = oklchToSrgb(t, t.hue);
+				const { ratio, where } = worstOnGlass(() => c);
+				expect(ratio, where).toBeGreaterThanOrEqual(4.5);
+			},
+			GLASS_TIMEOUT
+		);
 
 		for (const state of ['neutral', ...FILL_STATES]) {
-			it(`${theme}: --banto-${state}-fill`, () => {
-				const { ratio, where } = worstOnGlass(fill(rules, state));
-				expect(ratio, where).toBeGreaterThanOrEqual(3);
-			});
+			it(
+				`${theme}: --banto-${state}-fill`,
+				() => {
+					const { ratio, where } = worstOnGlass(fill(rules, state));
+					expect(ratio, where).toBeGreaterThanOrEqual(3);
+				},
+				GLASS_TIMEOUT
+			);
 		}
 	}
 
