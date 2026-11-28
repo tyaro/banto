@@ -2350,7 +2350,15 @@
 				const id = pagedActiveRowId;
 				pagedActiveRowId = undefined;
 				if (!active || gridState.groupBy || id === undefined) return;
-				const rowIndex = sorted.findIndex((row) => getRowId(row as TRow) === id);
+				// Into server mode: its sparse rows have holes and other indices,
+				// so the cursor is dropped rather than searched for (PR #1080 review).
+				if (mode === 'server') {
+					selection.clear();
+					return;
+				}
+				const rowIndex = sorted.findIndex(
+					(row) => row !== undefined && getRowId(row as TRow) === id
+				);
 				if (rowIndex >= 0) selection.setActive(rowIndex, active.field, false);
 				else selection.clear();
 			});

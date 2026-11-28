@@ -469,6 +469,27 @@ describe('BantoGrid paging (#1070)', () => {
 			expect(active.closest('.row')?.textContent).toContain('Name 3');
 		});
 
+		it('drops the cursor when the grid switches into server mode from a page', async () => {
+			const rows = makeRows(10);
+			const { container, rerender } = render(PagingHarness, {
+				rows,
+				columns,
+				getRowId,
+				initialPageSize: 2,
+				initialPage: 2
+			});
+			const grid = screen.getByRole('grid');
+			await fireEvent.pointerDown(cellAt(container, 0, 'name'));
+			expect(activeDescendant(grid).closest('.row')?.textContent).toContain('Name 3');
+
+			// Sparse rows: index 0 is not loaded yet (`getRowId(undefined)` would throw).
+			const sparse: Row[] = [];
+			sparse[5] = rows[5];
+			await rerender({ mode: 'server', rows: sparse, totalRows: 10 });
+			await tick();
+			expect(grid.hasAttribute('aria-activedescendant')).toBe(false);
+		});
+
 		it('stays without a cursor when there was none', async () => {
 			const { component } = render(PagingHarness, { rows: makeRows(5), columns, getRowId });
 			component.setPage(2);
