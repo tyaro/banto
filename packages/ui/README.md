@@ -394,29 +394,37 @@ formatShortcut('Mod+S', 'mac'); // '⌘S'（記号だけ。文言は持たない
 	let page = $state(1);
 	let rows = $state<Row[]>([]);
 	let hasNext = $state(false);
+	let loading = $state(false);
 	// 各ページの先頭に使ったカーソル（前のページに戻るために積む。利用側の責任）。
 	let cursors = $state<(number | undefined)[]>([undefined]);
 
-	async function load(cursor: number | undefined) {
-		// pageSize + 1 件取る。余った 1 件は「次がある」ことを知るためだけに使う。
-		const got = await fetchRowsOlderThan(cursor, pageSize + 1);
-		hasNext = got.length > pageSize;
-		rows = got.slice(0, pageSize); // 表示は pageSize 件
-	}
-
-	function go(next: number) {
-		if (next > page) {
-			// 次のページは「表示した最後の行」の連番から取る（余った 1 件の連番ではない）
-			cursors[next - 1] = rows[rows.length - 1].seq;
+	async function go(next: number) {
+		if (loading) return; // 取得中の操作は受けない（「前へ」もここで止まる）
+		const cursor =
+			next > page
+				? // 次のページは「表示した最後の行」の連番から取る（余った 1 件の連番ではない）
+					rows[rows.length - 1].seq
+				: cursors[next - 1];
+		loading = true;
+		try {
+			// pageSize + 1 件取る。余った 1 件は「次がある」ことを知るためだけに使う。
+			const got = await fetchRowsOlderThan(cursor, pageSize + 1);
+			// 成功したときだけ、まとめて更新する（失敗したら何も変えない。エラー表示は利用側）
+			cursors[next - 1] = cursor;
+			rows = got.slice(0, pageSize); // 表示は pageSize 件
+			hasNext = got.length > pageSize;
+			page = next;
+		} finally {
+			loading = false;
 		}
-		page = next;
-		void load(cursors[next - 1]);
 	}
 </script>
 
-<Pagination {page} {hasNext} onPageChange={go} />
+<Pagination {page} hasNext={!loading && hasNext} onPageChange={go} />
 ```
 
+- 取得中は `go` が何もせず、`hasNext` も false 扱いにして「次へ」を押せなくする。応答前に押せると、
+  `rows` が前のページのままなので、2・3 ページ目の両方に同じカーソルを送り、ページ数と行がずれる。
 - 次のページのカーソルは **表示した最後の行**（`pageSize` 件目）の連番。余分に取った 1 件目の連番を
   使うと、1 行飛ぶ。50・51・100 件ちょうどの境界でも、空のページや飛ばした行が出ない。
 - 前のページに戻るためのカーソルを積む（上の `cursors`）のは利用側の責任。部品は `page` と
