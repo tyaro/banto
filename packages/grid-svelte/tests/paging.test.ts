@@ -534,6 +534,8 @@ describe('BantoGrid paging (#1070)', () => {
 			await fireEvent.input(editor, { target: { value: 'Typed' } });
 			// The browser's order for a mouse press on another control.
 			pagerNext.focus();
+			// A save that settles at once fails here, before the click.
+			await tick();
 			await fireEvent.click(pagerNext);
 			component.setPage(2);
 			await tick();
@@ -562,6 +564,32 @@ describe('BantoGrid paging (#1070)', () => {
 			expect(shownNames(container)).toEqual(['Name 3', 'Name 4']);
 			expect(container.querySelector('.cell input')).toBeNull();
 			expect(screen.queryByRole('alert')).toBeNull();
+		});
+
+		it.each([
+			[
+				'throws at once',
+				() => {
+					throw new Error('Rejected early');
+				}
+			],
+			['rejects before the click', () => Promise.reject(new Error('Rejected early'))]
+		])('keeps a save that %s as a notice when the page changes', async (_label, save) => {
+			const onCellEdit = vi.fn(save);
+			const { container, component } = render(PagingHarness, {
+				rows: makeRows(5),
+				columns: editableColumns,
+				getRowId,
+				getRowLabel: (row: Row) => `Row ${row.id}`,
+				onCellEdit
+			});
+			await typeThenPressPager(container, component);
+			expect(onCellEdit).toHaveBeenCalledTimes(1);
+			expect(container.querySelector('.cell input')).toBeNull();
+			const alert = screen.getByRole('alert');
+			expect(alert.textContent).toContain('Rejected early');
+			expect(alert.textContent).toContain('Row 1');
+			expect(shownNames(container)).toEqual(['Name 3', 'Name 4']);
 		});
 
 		it('shows a save that fails after the page moved on, until it is dismissed', async () => {

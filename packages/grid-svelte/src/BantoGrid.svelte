@@ -2358,7 +2358,23 @@
 		}
 		if (previous === undefined || previous === key) return;
 		untrack(() => {
-			if (editing) edit.cancel();
+			if (editing) {
+				// A save that already failed between the editor's `blur` and the
+				// pager's `click` (a synchronous throw, a quick rejection) left its
+				// error on the still-open session: keep it as a notice, like a
+				// later rejection, before the session (and its error) is dropped.
+				if (editing.error !== null && !editing.pending) {
+					const failed = editing;
+					const row = listed.find((candidate) => getRowId(candidate as TRow) === failed.rowId);
+					lateSaveErrors.push({
+						id: ++lateSaveErrorSeq,
+						rowLabel: row === undefined ? String(failed.rowId) : rowLabelFor(row as TRow),
+						field: failed.field,
+						message: failed.error!
+					});
+				}
+				edit.cancel();
+			}
 			scrollTop = 0;
 			if (containerEl && containerEl.scrollTop !== 0) containerEl.scrollTop = 0;
 			const active = selection.active;
