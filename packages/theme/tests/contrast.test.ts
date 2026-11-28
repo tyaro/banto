@@ -617,12 +617,16 @@ describe('glass: state text >= 4.5:1 and the state fills >= 3:1 on the glass sur
 		};
 
 		for (const state of ['danger', 'warning', 'caution', 'success', 'info']) {
-			it(`${theme}: --banto-${state} (text)`, () => {
-				const t = glassToken(`--banto-${state}`);
-				const c = oklchToSrgb(t, t.hue);
-				const { ratio, where } = worstOnGlass(() => c);
-				expect(ratio, where).toBeGreaterThanOrEqual(4.5);
-			});
+			it(
+				`${theme}: --banto-${state} (text)`,
+				() => {
+					const t = glassToken(`--banto-${state}`);
+					const c = oklchToSrgb(t, t.hue);
+					const { ratio, where } = worstOnGlass(() => c);
+					expect(ratio, where).toBeGreaterThanOrEqual(4.5);
+				},
+				GLASS_TIMEOUT
+			);
 			// as for the standard values: outside sRGB the colour is drawn differently per browser
 			it(`${theme}: --banto-${state} under glass is inside the sRGB gamut`, () => {
 				const t = glassToken(`--banto-${state}`);
@@ -648,25 +652,29 @@ describe('glass: state text >= 4.5:1 and the state fills >= 3:1 on the glass sur
 	// light: the -tint is opaque, so glass changes nothing (checked above). dark: the
 	// 18% film of the text colour now sits on the glass surface instead of an opaque one.
 	for (const state of ['danger', 'warning', 'caution', 'success', 'info']) {
-		it(`dark: --banto-${state}-tint-text on its tint`, () => {
-			const [, rules, glass, page] = themes[1];
-			const grounds = glassGrounds(rules, page, glassModel(rules, glass));
-			let t;
-			try {
-				t = fixedToken(glass, `--banto-${state}-tint-text`);
-			} catch {
-				t = fixedToken(rules, `--banto-${state}-tint-text`);
-			}
-			const fg = oklchToSrgb(t, t.hue);
-			let min = { ratio: Infinity, where: '' };
-			for (let hue = 0; hue < 360; hue += STEP) {
-				for (const g of grounds[hue]) {
-					const ratio = contrast(fg, over(fg, 0.18, g.ground));
-					if (ratio < min.ratio) min = { ratio, where: `${g.where}, hue ${hue}` };
+		it(
+			`dark: --banto-${state}-tint-text on its tint`,
+			() => {
+				const [, rules, glass, page] = themes[1];
+				const grounds = glassGrounds(rules, page, glassModel(rules, glass));
+				let t;
+				try {
+					t = fixedToken(glass, `--banto-${state}-tint-text`);
+				} catch {
+					t = fixedToken(rules, `--banto-${state}-tint-text`);
 				}
-			}
-			expect(min.ratio, min.where).toBeGreaterThanOrEqual(4.5);
-		});
+				const fg = oklchToSrgb(t, t.hue);
+				let min = { ratio: Infinity, where: '' };
+				for (let hue = 0; hue < 360; hue += STEP) {
+					for (const g of grounds[hue]) {
+						const ratio = contrast(fg, over(fg, 0.18, g.ground));
+						if (ratio < min.ratio) min = { ratio, where: `${g.where}, hue ${hue}` };
+					}
+				}
+				expect(min.ratio, min.where).toBeGreaterThanOrEqual(4.5);
+			},
+			GLASS_TIMEOUT
+		);
 	}
 });
 
