@@ -125,3 +125,12 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# ADR-0040 decision 9 (conventions §3 "足す側の例外"): the document window's
+# viewer settings (`src/local_documents.rs`, `viewer_controls`) only. Tauri's
+# `with_webview` hands out the WebView2 controller as a `webview2-com` type,
+# and reaching `ICoreWebView2Settings3` / `7` from it needs that crate's
+# interfaces plus `windows_core::Interface::cast`. Both at the versions tauri
+# and wry already build (0.39.1 / 0.62.2 in Cargo.lock), so no new crate
+# enters the build.
+webview2-com = "0.39"
+windows-core = "0.62"

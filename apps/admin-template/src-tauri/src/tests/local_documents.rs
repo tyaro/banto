@@ -10,8 +10,9 @@
 
 use super::*;
 use crate::local_documents::{
-    check_open, is_document_url, reload_url, respond, LocalDocumentWindows, OpenDocument,
-    DOCUMENTS_DIR_KEY, SCHEME, WINDOW_LABEL_PREFIX,
+    blank_url, check_open, http_spelling, is_document_url, reload_url, respond,
+    save_and_print_allowed, save_and_print_allowed_from_setting, LocalDocumentWindows,
+    OpenDocument, ALLOW_SAVE_AND_PRINT_KEY, DOCUMENTS_DIR_KEY, SCHEME, WINDOW_LABEL_PREFIX,
 };
 use banto_core::local_document::LocalDocumentError;
 use std::path::{Path, PathBuf};
@@ -510,4 +511,122 @@ fn the_window_url_keeps_the_file_name_as_one_path_segment() {
     assert_eq!(url.fragment(), None);
     assert_eq!(url.path_segments().map(Iterator::count), Some(2));
     assert!(url.path().starts_with("/7/"));
+}
+
+// --- The viewer's save and print (ADR-0040 decision 9) ---
+
+#[test]
+fn save_and_print_are_hidden_unless_the_setting_says_true() {
+    // Absent, blank, `false` and every value that is not exactly `true`
+    // hide them: an unreadable value never opens what the default closes.
+    for hidden in [
+        None,
+        Some(""),
+        Some("   "),
+        Some("false"),
+        Some("TRUE"),
+        Some("True"),
+        Some("1"),
+        Some("yes"),
+        Some("on"),
+        Some("true false"),
+        Some("\"true\""),
+    ] {
+        assert!(
+            !save_and_print_allowed_from_setting(hidden),
+            "{hidden:?} must hide save and print"
+        );
+    }
+    for shown in [Some("true"), Some(" true "), Some("true\n")] {
+        assert!(
+            save_and_print_allowed_from_setting(shown),
+            "{shown:?} must show save and print"
+        );
+    }
+}
+
+#[tokio::test]
+async fn save_and_print_follow_the_setting_of_now() {
+    let state = state_as(Role::Viewer).await;
+    assert!(
+        !save_and_print_allowed(&state).await.unwrap(),
+        "hidden until configured"
+    );
+    for (stored, allowed) in [("true", true), ("false", false), ("maybe", false)] {
+        state
+            .settings
+            .set(ALLOW_SAVE_AND_PRINT_KEY, stored)
+            .await
+            .expect("save the setting");
+        assert_eq!(
+            save_and_print_allowed(&state).await.unwrap(),
+            allowed,
+            "{stored}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn save_and_print_are_allowed_with_the_admin_only_settings_command() {
+    // An ordinary key of `settings_set`, like `documents.dir`: desktop,
+    // admin, audited by key. The key follows the settings rule (conventions
+    // §6: dotted, lower case, snake_case item) and is outside the `auth.` /
+    // `server.` namespaces that `settings_set` refuses.
+    assert_eq!(ALLOW_SAVE_AND_PRINT_KEY, "documents.allow_save_and_print");
+    let state = state_as(Role::Admin).await;
+    let admin = require_role(&state, Role::Admin, "settings").await.unwrap();
+    settings_set_body(
+        &state,
+        &admin,
+        ALLOW_SAVE_AND_PRINT_KEY.to_string(),
+        "true".to_string(),
+    )
+    .await
+    .expect("the key is writable through settings_set");
+    assert!(save_and_print_allowed(&state).await.unwrap());
+    let rows = settings_change_entries(&state).await;
+    assert!(
+        rows.iter()
+            .any(|(_, detail)| *detail == serde_json::json!({ "key": ALLOW_SAVE_AND_PRINT_KEY })),
+        "{rows:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_url_a_window_waits_on_reads_nothing() {
+    // The window is built on this URL while its viewer is set up. It is on
+    // the document scheme (the window may go there) but is not the window's
+    // own `/<n>/<name>`, so the scheme refuses it without touching the folder.
+    let url = blank_url();
+    assert!(is_document_url(&url));
+    let windows = LocalDocumentWindows::default();
+    let (label, _) = windows.register("a.pdf", Path::new("/docs/a.pdf"));
+    assert_eq!(windows.document_for_request(&label, url.path()), None);
+
+    let (state, _tmp) = state_with_documents(Role::Viewer).await;
+    let response = respond(&state, &Method::GET, None).await;
+    assert_refusal(&response, StatusCode::NOT_FOUND, "not-found");
+}
+
+#[test]
+fn the_windows_spelling_of_a_document_url_is_the_same_document() {
+    // `navigate` gets this spelling on Windows (WebView2 does not know
+    // `banto-doc:`). Same path, so the scheme answers it for the same window,
+    // and the window's own `on_navigation` lets it through.
+    let url = crate::local_documents::document_url(7, "報告 #1?.pdf");
+    let http = http_spelling(&url);
+    assert_eq!(http.scheme(), "http");
+    assert_eq!(http.host_str(), Some("banto-doc.localhost"));
+    assert_eq!(http.path(), url.path());
+    assert_eq!(http.query(), None);
+    assert_eq!(http.fragment(), None);
+    assert!(is_document_url(&http));
+    let windows = LocalDocumentWindows::default();
+    for _ in 0..6 {
+        windows.register("x.pdf", Path::new("/docs/x.pdf"));
+    }
+    let (label, number) = windows.register("a.pdf", Path::new("/docs/a.pdf"));
+    assert_eq!(number, 7);
+    assert!(windows.document_for_request(&label, http.path()).is_some());
+    assert!(is_document_url(&http_spelling(&blank_url())));
 }

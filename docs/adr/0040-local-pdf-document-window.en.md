@@ -35,7 +35,8 @@ and a separate way of limiting the range". This ADR is that entry.
   second one. "The same" is compared by **the canonical file it resolved to**, not by the relative text (the same
   name after the folder setting changed is another document and gets a new window). A window shows the file it was
   opened for only: a reload after its name resolves elsewhere answers `not-found` instead of switching files.
-- No new dependency (Tauri's own features and `std`). **The app's CSP (`tauri.conf.json`, `security_headers.rs`)
+- No new crate (Tauri's own features and `std`; for the save / print setting of decision 9, `webview2-com` and
+  `windows-core`, both already in the build, become direct Windows-only dependencies). **The app's CSP (`tauri.conf.json`, `security_headers.rs`)
   does not change**: the PDF is the top-level document of another window; the main screen neither frames nor
   fetches this scheme.
 
@@ -145,6 +146,55 @@ separate decision if it is ever needed).
 - So the premise is: **whoever can write to the documents folder decides which PDFs the app's users see.** Write
   access to the folder is limited by operation (the recipe says so). Reconsider when someone asks to use a
   user-writable folder as the documents folder.
+- **Approved by the owner (2026-11-29)**: this premise (write access to the folder is limited by operation) is
+  accepted. The per-OS APIs that would close the TOCTOU gap are not added. The reconsideration signal stays as above.
+
+### 9. The viewer's save and print are hidden by default; the setting `documents.allow_save_and_print` shows them (revision of 2026-11-29)
+
+The owner's decision (2026-11-29): a document window's save and print are **hidden by default**, and a setting
+switches them on. Windows (WebView2) only; on macOS and Linux nothing is done (the setting is not even read).
+
+- **The setting**: the `settings` key `documents.allow_save_and_print` (the key rule of conventions §6). Only the
+  value `true` shows them. Absent, blank, `false` and any other value hide them (an unreadable value never loosens
+  the default). Written with the same `settings_set` as `documents.dir` (admin only, desktop only).
+- **Hiding sets three things on the document window's WebView2** (from the controller `with_webview` hands out):
+  1. `ICoreWebView2Settings7::put_HiddenPdfToolbarItems` with `SAVE | SAVE_AS | PRINT`. The save, save-as and print
+     buttons leave the toolbar. Zoom, page, rotate, search and full screen stay.
+  2. `ICoreWebView2Settings3::put_AreBrowserAcceleratorKeysEnabled(false)`. Ctrl+S and Ctrl+P (and Ctrl+Shift+P) do
+     nothing. The browser's other shortcuts go with them (Ctrl+F, F5, Ctrl+R, F12, Ctrl with `+`/`-`). Search and
+     zoom remain as toolbar buttons; scrolling, the arrow keys and PageUp / PageDown still work.
+  3. `ICoreWebView2Settings::put_AreDefaultContextMenusEnabled(false)`. No right-click menu (it has "Print" and
+     "Save as").
+
+  Showing (`true`) puts all three back to their defaults (`NONE`, `true`, `true`).
+
+- **Only the document window gets them.** The keys and the right-click menu of the main window and of panel
+  windows do not change.
+- **They are set before the document loads.** The toolbar setting applies "from the next navigation", and Tauri
+  hands out the WebView2 only once the window exists. So on Windows the window is built **hidden**, on a URL the
+  scheme refuses - `banto-doc://localhost/blank` (a 404 `text/plain`; the folder is not read) - then the settings
+  are applied, then it is sent to the document and shown. The document never appears with the default toolbar,
+  not even for a moment, and the file is not read twice. Elsewhere the window is built on the document's URL as
+  before.
+- **If the settings cannot be applied, the document is not opened** (a WebView2 runtime too old to have
+  `ICoreWebView2Settings7`, for one). The window is destroyed and the command answers an error (`open-failed` in
+  the frontend). The default is "hidden", so a failure fails closed.
+- **The setting is read each time a document is opened** (a new window, or an open window brought forward and
+  loaded again). A change shows from the next document opened. An open window keeps the keys and the right-click
+  menu it was opened with until that document is opened again. The toolbar buttons alone are passed by WebView2
+  to the other webviews of the same profile "from their next load" (see "Checked" below), so a window reloaded
+  after another document was opened shows the buttons of the new setting.
+- **This is not a guarantee that no copy is made.** The screen can be photographed, and the file itself is in the
+  documents folder (whoever can read the folder can copy it). It is a default that keeps a document that may be
+  viewed from being saved or printed by accident.
+- **Dependencies** (an exception on the "add" side of conventions §3, the 9th): `webview2-com` 0.39 and
+  `windows-core` 0.62 become direct, Windows-only (`cfg(windows)`) dependencies of
+  `apps/admin-template/src-tauri`. The controller Tauri's `with_webview` hands out is a `webview2-com` type, and
+  `ICoreWebView2Settings3` / `7` are reached with `windows_core::Interface::cast`. Both are pinned to the versions
+  tauri and wry already pull in (0.39.1 / 0.62.2), so **`Cargo.lock` gains no crate** (still 558; two dependency
+  edges from `admin-template` are added). The `windows` crate is not added (`windows-core` is enough). The `unsafe`
+  is one block of COM calls (`apply_viewer_settings` in `local_documents.rs`).
+- Capabilities and the CSP do not change.
 
 ## Alternatives considered
 
@@ -176,6 +226,24 @@ separate decision if it is ever needed).
   (conventions §3) and a page where script and the PDF live together.
 - **Throwing (rejected)**: for the same reason as ADR-0039.
 
+Ways to hide save and print (decision 9):
+
+- **Option 1 (chosen)**: WebView2's settings (`HiddenPdfToolbarItems`, `AreBrowserAcceleratorKeysEnabled`,
+  `AreDefaultContextMenusEnabled`) on the document window only. Hides save and print alone; zoom, page and search
+  stay. The keys and the right-click menu are closed too. Cost: `webview2-com` and `windows-core` as direct
+  dependencies (no new crate), one `unsafe` block, and the other shortcuts (Ctrl+F, ...) go off with them. Tauri
+  2's `WebviewWindow::with_webview` was enough to do it.
+- **Option 2 (rejected)**: the URL fragment `#toolbar=0`. No dependency, but the whole toolbar goes (zoom, page
+  navigation and search too) - on a touch panel there is then no way to zoom or pick a page. The keys and the
+  right-click menu stay, so Ctrl+P, Ctrl+S and a right click still save and print (nothing is really hidden).
+- **Blocking the keys one by one (rejected)**: stop only Ctrl+S and Ctrl+P in the controller's
+  `AcceleratorKeyPressed`. The other shortcuts would stay, but it adds handler registration code and a list of
+  keys to keep (print is also Ctrl+Shift+P; a key WebView2 adds later would slip through).
+- **Removing only the save / print items from the right-click menu (rejected)**: pick items in
+  `ContextMenuRequested`. The items change with the WebView2 version, and a miss cannot be pinned by a test. The
+  menu is not shown at all.
+- **Leaving them shown, no setting (rejected)**: the shape as of #1081. The owner decided the default is hidden.
+
 ## Consequences
 
 - An app copied from the template gets it by taking three places of `src-tauri` (`src/local_documents.rs`, the
@@ -185,15 +253,37 @@ separate decision if it is ever needed).
   "a response a webview does not run" against decision §4 (HTML and SVG are not).
 - A PDF over 256 MiB cannot be opened (the whole file is read into memory for the response).
 - On Linux (WebKitGTK) the PDF is not shown. macOS (WKWebView) is expected to show it but is unverified.
-- The viewer's toolbar has save and print buttons (WebView2's own). A document that may be viewed can be saved or
-  printed as a copy. If someone asks to stop that, the viewer's settings (WebView2's `HiddenPdfToolbarItems`) are a
-  separate decision.
+- The viewer's save and print are hidden by default (decision 9; Windows). Set `documents.allow_save_and_print`
+  to `true` to show them. While they are hidden, the browser shortcuts (Ctrl+F, F5, ...) and the right-click menu
+  are also off in the document window. Nothing is hidden on macOS or Linux.
+- **Fixed along the way**: as of #1081, loading an open window again when it is brought forward did nothing on
+  Windows. `WebviewWindow::navigate` hands the URL to WebView2 as it is (unlike the URL a window is built with,
+  which wry rewrites), and WebView2 does not know `banto-doc:`, so no navigation happened. On Windows the URL is
+  now given as `http://banto-doc.localhost/<n>/<name>` (the "settings, then the document" step of decision 9
+  goes the same way).
 - **Checked** (2026-11-29, WebView2 on the development machine's Windows 11, with a throwaway probe that opens only
   a window built the same way): a PDF answered by the custom scheme as `application/pdf`, `nosniff`, `inline` is
   drawn by the built-in viewer as the top-level page of an owned window. The first navigation is
   `http://banto-doc.localhost/<n>/<name>` and passes `on_navigation`. The handler receives two requests, both
   with that window's label: `banto-doc://localhost/<n>/<name>` and `/favicon.ico`.
+- **Checked for decision 9** (2026-11-29, the same machine; a throwaway probe that opens only a window in the same
+  order as the app - built hidden, settings, navigation, shown - capturing that window alone, with keys and clicks
+  sent from the OS):
+  - Hidden: no save or print button on the toolbar (search, full screen and the gear stay; the gear holds only
+    "pin the toolbar" and "document properties"). Ctrl+P opens no print screen and Ctrl+Shift+P no system print dialog.
+    Ctrl+S and a right click open neither a dialog nor a menu.
+  - Shown: the save and print buttons are there. Ctrl+P opens the print screen and Ctrl+Shift+P the system
+    print dialog. A right click opens the menu.
+  - A window built without the settings has the default (shown). After a hidden window A, opening a window B that
+    shows them and then reloading A without setting it again puts the buttons on A too (the toolbar setting
+    reaches the profile).
+  - `navigate` with `banto-doc://localhost/<n>/<name>` goes nowhere (no request reaches the handler);
+    `http://banto-doc.localhost/<n>/<name>` loads. A window built on `/blank` asks for `/blank`, the document and
+    `/favicon.ico`, in that order.
 - **Not yet checked on a real machine** (CI goes as far as compiling and unit tests): the whole flow from a button
   of the app itself; the window closes by touching its close button; from the main window's devtools neither
   `fetch('http://banto-doc.localhost/1/x.pdf')` nor rewriting `location` reads anything; a link inside a PDF does
   not move the window; reloading a document window after logging out answers 401; a PDF with a Japanese name.
+  For decision 9: the whole flow in the app itself with the setting switched; the reload of a window brought
+  forward (in the app); that a touch long-press opens no menu; that an old runtime without
+  `ICoreWebView2Settings7` answers an error instead of opening.
