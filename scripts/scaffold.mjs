@@ -344,6 +344,7 @@ const ITEMS = `${APP}/src/routes/(app)/items/+page.svelte`;
 const ITEM_EDIT = `${APP}/src/routes/(app)/items/[id]/+page.svelte`;
 const APP_CSS = `${APP}/src/app.css`;
 const THEME_INDEX = 'packages/theme/src/index.ts';
+const APP_HTML = `${APP}/src/app.html`;
 const THEME_CSS = 'packages/theme/src/css/banto.css';
 const VERIFY_ARCH = 'scripts/verify-architecture.mjs';
 const REST_MOD = `${APP}/core/src/rest/mod.rs`;
@@ -606,6 +607,34 @@ function dropPresetToken(name) {
 }
 
 /**
+ * app.html の初回描画のスクリプト（`banto.preset` の保存値を `data-banto-preset` に写す部分）から
+ * 1 つのプリセット名を外す。ThemePreset / isThemePreset とは別の許可リストなので、残すと
+ * 外したあとも localStorage の保存値が初回描画で属性に付き、残った CSS で効いてしまう。
+ * dropPresetToken と同じく、glass だけ・control-room だけ・両方・別々の実行のどれでも一致する。
+ * 語が 1 つも残らなくなったら、保存値を読む `var preset` ごと消して常に 'standard' にする。
+ * ドリフト注意: app.html の該当 2 文の書き方を変えたらこの正規表現も更新する。
+ */
+function dropAppHtmlPreset(name) {
+	const stmt =
+		/(\t*)(?:var preset = localStorage\.getItem\('banto\.preset'\);\n\t*)?document\.documentElement\.dataset\.bantoPreset =\s*(?:((?:preset === '[a-z-]+'(?: \|\| )?)+) \? preset : )?'standard';\n/;
+	editFile(APP_HTML, `app.html の初回描画の許可リストから '${name}' 除去`, (s) => {
+		const m = stmt.exec(s);
+		if (!m) return undefined;
+		const names = m[2] ? [...m[2].matchAll(/'([a-z-]+)'/g)].map((x) => x[1]) : [];
+		if (!names.includes(name)) return null;
+		const rest = names.filter((n) => n !== name);
+		const ind = m[1];
+		const out =
+			rest.length === 0
+				? `${ind}document.documentElement.dataset.bantoPreset = 'standard';\n`
+				: `${ind}var preset = localStorage.getItem('banto.preset');\n` +
+					`${ind}document.documentElement.dataset.bantoPreset =\n` +
+					`${ind}\t${rest.map((n) => `preset === '${n}'`).join(' || ')} ? preset : 'standard';\n`;
+		return s.replace(stmt, () => out);
+	});
+}
+
+/**
  * 配列リテラルの 1 要素（`item`、末尾のカンマを含まない文字列）を取り除く。
  * 要素が途中なら `<indent>item,\n`、末尾なら直前のカンマごと消す（prettier は末尾カンマを付けない）。
  * 隣の要素が先に外れていても（末尾になっていても）一致する。
@@ -629,6 +658,7 @@ function dropListItem(rel, label, item, indent) {
 function removeGlass() {
 	// --- テーマパッケージ ---
 	dropPresetToken('glass');
+	dropAppHtmlPreset('glass');
 	drop(THEME_CSS, 'banto-glass.css の @import 除去', `@import './banto-glass.css';\n`);
 	removeFile('packages/theme/src/css/banto-glass.css', 'banto-glass.css 削除');
 
@@ -691,6 +721,21 @@ function removeGlass() {
 		}`,
 		'		'
 	);
+	// e2e/demo の theme-lab: glass 専用の 1 本（残ると banto-glass.css 前提で落ちる）
+	cutRegion(
+		'e2e/demo/theme-lab.spec.ts',
+		'e2e theme-lab: glass の試験除去',
+		`\n\n// The same boundary for glass:`,
+		`expect(roles.grid).toEqual(roles.preview);\n});`
+	);
+	// theme の contrast.test.ts: banto-glass.css を読む検査一式（消えたファイルを読んで落ちる）。
+	// 一式の中の helper（over / AREAS / GRID ほか）は、ほかの describe では使われない。
+	cutRegion(
+		'packages/theme/tests/contrast.test.ts',
+		'contrast.test: glass の検査除去',
+		`\n\n/*\n * Glass (banto-glass.css) does not redefine`,
+		`\t\t\tGLASS_TIMEOUT\n\t\t);\n\t}\n});`
+	);
 	// src-tauri（lib.rs / Cargo）は removeGlassSrcTauri() で別途実行（非コンパイル）。
 }
 
@@ -701,12 +746,13 @@ function removeGlass() {
  *
  * 残すもの（無害・編集を減らすため）: packages/ui の部品と Header.svelte の
  * `[data-banto-preset='control-room']` セレクタ（属性が付かない限り当たらない）、
- * app.html の復元の分岐、theme-lab 内部の LabPreset 型と角の変数、メッセージ辞書のキー。
+ * theme-lab 内部の LabPreset 型と角の変数、メッセージ辞書のキー。
  * glass と同じく e2e/visual の基準画像は触らない。
  */
 function removeControlRoom() {
 	// --- テーマパッケージ ---
 	dropPresetToken('control-room');
+	dropAppHtmlPreset('control-room');
 	drop(
 		THEME_CSS,
 		'banto-control-room.css の @import 除去',

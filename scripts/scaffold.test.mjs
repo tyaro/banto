@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import vm from 'node:vm';
 import { createEditor, dropBlock } from './lib/template-edit.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -622,6 +623,44 @@ function readIn(dir, rel) {
 	}
 }
 
+/**
+ * app.html の初回描画のスクリプト（最初の <script>）を取り出して実行し、保存値ごとの
+ * data-banto-preset を返す。ThemePreset とは別の許可リストなので、外した語の保存値が
+ * 'standard' に落ちることを実行で確かめる（テキストの有無だけでは式の壊れを見逃す）。
+ */
+function firstPaintPreset(dir, stored) {
+	const html = readIn(dir, 'apps/admin-template/src/app.html');
+	const m = /<script>\n([\s\S]*?)<\/script>/.exec(html);
+	assert.ok(m, 'app.html の初回描画のスクリプトが見つからない');
+	const documentElement = { dataset: {}, lang: '' };
+	vm.runInNewContext(m[1], {
+		document: {
+			documentElement,
+			querySelector: () => ({ content: JSON.stringify({ fallback: 'ja', locales: ['ja'] }) })
+		},
+		localStorage: { getItem: (key) => (key === 'banto.preset' ? stored : null) },
+		matchMedia: () => ({ matches: false }),
+		JSON
+	});
+	return documentElement.dataset.bantoPreset;
+}
+
+function assertFirstPaint(dir, sel, where) {
+	assert.equal(firstPaintPreset(dir, 'glass'), sel.glass ? 'standard' : 'glass', where);
+	assert.equal(
+		firstPaintPreset(dir, 'control-room'),
+		sel.controlRoom ? 'standard' : 'control-room',
+		where
+	);
+	assert.equal(firstPaintPreset(dir, 'standard'), 'standard', where);
+	assert.equal(firstPaintPreset(dir, 'bogus'), 'standard', where);
+	assert.equal(firstPaintPreset(dir, null), 'standard', where);
+	if (sel.glass && sel.controlRoom) {
+		const html = readIn(dir, 'apps/admin-template/src/app.html');
+		assert.ok(!html.includes("getItem('banto.preset')"), `${where}: 使わない保存値の読みが残る`);
+	}
+}
+
 function expectedUnion({ glass, controlRoom }) {
 	const parts = ['standard', ...(glass ? [] : ['glass']), ...(controlRoom ? [] : ['control-room'])];
 	return {
@@ -657,6 +696,12 @@ function assertThemeState(dir, sel, where) {
 	assert.equal(lab.includes('presetOptions'), !sel.controlRoom, where);
 	const labTest = readIn(dir, 'apps/admin-template/src/lib/themeLab.test.ts');
 	assert.equal(labTest.includes('banto-control-room.css'), !sel.controlRoom, where);
+	assertFirstPaint(dir, sel, where);
+	// glass を外した木に、banto-glass.css を前提にした試験が残らない
+	const labSpec = readIn(dir, 'e2e/demo/theme-lab.spec.ts');
+	assert.equal(labSpec.includes('glass shell:'), !sel.glass, where);
+	const contrast = readIn(dir, 'packages/theme/tests/contrast.test.ts');
+	assert.equal(contrast.includes('banto-glass.css'), !sel.glass, where);
 }
 
 test('control-room と glass は、片方だけ・両方のどれでも置換が一致し、再実行しても変わらない', () => {
