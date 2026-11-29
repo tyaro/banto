@@ -527,6 +527,16 @@
 				</section>
 
 				<section>
+					<h3>{m['themeLab.preview.plate']()}</h3>
+					<section class="custom-panel" data-testid="theme-lab-title-plate">
+						<h4 class="banto-title-plate banto-title-plate--rule">
+							<span class="banto-title-plate__text">{m['themeLab.preview.plateTitle']()}</span>
+						</h4>
+						<p class="card-body">{m['themeLab.preview.plateBody']()}</p>
+					</section>
+				</section>
+
+				<section>
 					<h3>{m['themeLab.preview.states']()}</h3>
 					<ul class="states">
 						{#each stateSteps as step (step)}
@@ -763,6 +773,23 @@
 		border: var(--banto-border-width) solid var(--banto-border);
 		border-radius: var(--banto-radius-lg);
 		min-width: 0;
+	}
+
+	.custom-panel {
+		border: var(--banto-border-width) solid var(--banto-border);
+		border-radius: var(--banto-radius-lg);
+		background: var(--banto-surface);
+		overflow: hidden;
+	}
+
+	.custom-panel h4 {
+		margin: 0;
+		font-size: var(--banto-font-size-base);
+	}
+
+	.custom-panel p {
+		margin: 0;
+		padding: var(--banto-space-3);
 	}
 
 	.preview h3 {

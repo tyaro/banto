@@ -263,7 +263,9 @@
 			style:width
 		>
 			<div class="header">
-				{#if title}<h3>{title}</h3>{/if}
+				{#if title}<h3 class="banto-title-plate">
+						<span class="banto-title-plate__text">{title}</span>
+					</h3>{/if}
 				{#if headerActions}
 					<span class="header-actions">{@render headerActions()}</span>
 				{/if}
@@ -398,7 +400,7 @@
 	}
 
 	/* control-room preset (Issue #1000): a cyan frame with a little glow on the
-	   modal, and the title on the same diagonal-cut plate as SurfaceCard. The
+	   modal, and the title on the public .banto-title-plate (@banto/theme). The
 	   body keeps the opaque overlay surface. */
 	:global([data-banto-preset='control-room']) .panel--modal {
 		border-color: var(--banto-control-room-accent);
@@ -411,17 +413,6 @@
 
 	:global([data-banto-preset='control-room']) .header {
 		border-bottom-color: var(--banto-control-room-line);
-	}
-
-	:global([data-banto-preset='control-room']) .header h3 {
-		min-width: 0;
-		padding: var(--banto-space-1) calc(var(--banto-space-3) + var(--banto-control-room-plate-cut))
-			var(--banto-space-1) var(--banto-space-3);
-		background: var(--banto-control-room-plate);
-		color: var(--banto-control-room-plate-text);
-		font-weight: 700;
-		clip-path: polygon(0 0, calc(100% - var(--banto-control-room-plate-cut)) 0, 100% 100%, 0 100%);
-		overflow-wrap: anywhere;
 	}
 
 	/* Keeps the × at the right edge when there is no title. */

@@ -155,6 +155,37 @@
 	box-shadow: var(--banto-control-room-glow);
 }
 
+/* Title plate (public decoration class): put .banto-title-plate on a heading
+   and .banto-title-plate__text on one element inside it. The text sits on a
+   blue plate as wide as the text plus its padding, cut diagonally at the
+   right end only; a long title wraps inside the plate. Add
+   .banto-title-plate--rule to also draw a thin line from the plate's lower
+   edge to the heading's right edge. Decoration only: it carries no state
+   meaning, and nothing is drawn outside this preset. */
+[data-banto-preset='control-room'] .banto-title-plate {
+	display: flex;
+	align-items: stretch;
+	min-width: 0;
+	font-weight: 700;
+}
+
+[data-banto-preset='control-room'] .banto-title-plate--rule::after {
+	content: '';
+	flex: 1 1 0;
+	min-width: var(--banto-space-4);
+	border-bottom: var(--banto-border-width) solid var(--banto-control-room-line);
+}
+
+[data-banto-preset='control-room'] .banto-title-plate__text {
+	min-width: 0;
+	padding: var(--banto-space-1) calc(var(--banto-space-3) + var(--banto-control-room-plate-cut))
+		var(--banto-space-1) var(--banto-space-3);
+	background: var(--banto-control-room-plate);
+	color: var(--banto-control-room-plate-text);
+	clip-path: polygon(0 0, calc(100% - var(--banto-control-room-plate-cut)) 0, 100% 100%, 0 100%);
+	overflow-wrap: anywhere;
+}
+
 /* Forced colours: banto.css opts the selected segment out of the forced
    palette and paints it with system colours; the rules above must not win
    over that. */

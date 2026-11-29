@@ -127,6 +127,32 @@ describe('control-room: contrast on the navy surfaces', () => {
 	});
 });
 
+describe('control-room: public title plate classes', () => {
+	const rules = [...css.matchAll(/^([^\n{}@/*\s][^{}]*?)\{/gm)].map((x) => x[1].trim());
+
+	it('defines .banto-title-plate, --rule and __text', () => {
+		for (const cls of [
+			'.banto-title-plate',
+			'.banto-title-plate--rule',
+			'.banto-title-plate__text'
+		])
+			expect(css).toContain(cls);
+	});
+
+	it('every plate rule is scoped to the control-room preset (inert elsewhere)', () => {
+		const plate = rules.filter((r) => r.includes('banto-title-plate'));
+		expect(plate.length).toBeGreaterThanOrEqual(3);
+		for (const r of plate) expect(r).toContain("[data-banto-preset='control-room']");
+	});
+
+	it('the other presets and the base define no plate class', () => {
+		expect(base).not.toContain('banto-title-plate');
+		expect(
+			readFileSync(new URL('../src/css/banto-glass.css', import.meta.url), 'utf8')
+		).not.toContain('banto-title-plate');
+	});
+});
+
 describe('control-room: always dark, corners B by default', () => {
 	it('banto.css lists the preset on its dark block and on color-scheme', () => {
 		expect(base).toContain("\n[data-banto-preset='control-room'],\n[data-theme='dark'] {");

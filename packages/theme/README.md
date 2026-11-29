@@ -325,6 +325,26 @@ applyPreset('control-room'); // <html data-banto-preset="control-room">
 細い線を引く。長い見出しは板の中で折り返す）・`PageHeader`・`Button`・`Tabs`・`SegmentedControl`・入力・
 `Modal` / `Drawer`・grid・`StatusBadge`、シェルのヘッダーと `LauncherBar`。部品の props・操作は変わらない。
 
+**見出しの板（公開の装飾クラス）。** 下流の独自のパネルでも、見出しに次のクラスを当てると、control-room
+のときだけ左上の青い板になる（standard・glass では何も足さない）。板の幅は文字に合わせ、右端だけ斜めに
+切る。長い見出しは板の中で折り返す。監視の状態を表すものではなく、**装飾**として使うこと（状態は
+`StatusBadge` などの状態色で示す）。
+
+```html
+<section class="my-panel">
+	<h2 class="banto-title-plate banto-title-plate--rule">
+		<span class="banto-title-plate__text">ライン 1 の状況</span>
+	</h2>
+	…
+</section>
+```
+
+- `.banto-title-plate` … 見出しの要素に付ける（`h2`〜`h6` など）。板を横に並べる枠になる。
+- `.banto-title-plate__text` … その内側の要素に付ける。板そのもの（背景・文字色・斜めの端）。
+- `.banto-title-plate--rule`（省略可）… 板の下辺から見出しの右端へ細い線を引く。
+- 板の斜めの幅は `--banto-control-room-plate-cut`。余白の外側（パネルの角に合わせた負のマージンなど）は
+  使う側で決める。`SurfaceCard` と `Modal` / `Drawer` の見出しも、このクラスを使っている。
+
 | トークン                                                        | 既定                   | 役割                                                       |
 | --------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------- |
 | `--banto-control-room-glow-strength`                            | `1`                    | 発光の強さ。`0` で発光なし、`1` より大きくすると強くなる   |

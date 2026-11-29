@@ -179,6 +179,9 @@ test('control-room: the preview is dark in both themes, and the corners switch B
 	}).toPass({ timeout: 60_000 });
 	// the shell keeps its own preset
 	await expect(page.locator('html')).toHaveAttribute('data-banto-preset', 'standard');
+	// the public .banto-title-plate class works on a plain section
+	const plate = page.getByTestId('theme-lab-title-plate').locator('.banto-title-plate__text');
+	await expect(plate).toHaveCSS('clip-path', /polygon/);
 
 	const looks = () =>
 		preview.evaluate((el) => {
@@ -205,13 +208,15 @@ test('control-room: the preview is dark in both themes, and the corners switch B
 	await expect(css).not.toContainText('--banto-brand-hue');
 
 	// the card title is a plate narrower than the card, and a long title wraps inside it
-	const plates = await preview.locator('.surface-card h2 .title').evaluateAll((els) =>
-		els.map((el) => {
-			const plate = el.getBoundingClientRect();
-			const card = el.closest('.surface-card')!.getBoundingClientRect();
-			return plate.right <= card.right && plate.left >= card.left && plate.width < card.width;
-		})
-	);
+	const plates = await preview
+		.locator('.surface-card h2 .banto-title-plate__text')
+		.evaluateAll((els) =>
+			els.map((el) => {
+				const plate = el.getBoundingClientRect();
+				const card = el.closest('.surface-card')!.getBoundingClientRect();
+				return plate.right <= card.right && plate.left >= card.left && plate.width < card.width;
+			})
+		);
 	expect(plates.length).toBeGreaterThanOrEqual(2);
 	expect(plates.every(Boolean)).toBe(true);
 
