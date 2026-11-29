@@ -35,11 +35,11 @@ test('the pager follows the grid: filter, sort and page size', async ({ page }) 
 	await expect(pager).toContainText('全 23 件');
 	await expect(codes).toHaveText(['AL-001', 'AL-002', 'AL-003', 'AL-004', 'AL-005']);
 	await expect(grid).toHaveAttribute('aria-rowcount', '24');
-	// The sample is sized for a page: the fifth row is wholly inside the frame,
-	// so a page needs no scrolling.
-	const frame = await grid.boundingBox();
-	const fifth = await grid.locator('[data-cell-row="4"][data-cell-field="code"]').boundingBox();
-	expect(frame && fifth && fifth.y + fifth.height <= frame.y + frame.height).toBe(true);
+	// The sample is sized for a page: five rows need no scrolling - the grid's
+	// scroll area (inside its border and any scrollbar) holds them all.
+	await expect
+		.poll(() => grid.evaluate((el) => el.scrollHeight - el.clientHeight))
+		.toBeLessThanOrEqual(0);
 
 	// Hydration is late on the dev server: retry until the button reacts.
 	await expect(async () => {
@@ -87,4 +87,16 @@ test('the pager follows the grid: filter, sort and page size', async ({ page }) 
 		.click();
 	await expect(indicator).toHaveText('1 / 5');
 	await expect(pager).toContainText('全 23 件');
+});
+
+test('a page of five rows needs no scrolling at 320px wide either', async ({ page }) => {
+	// #1070: the width where the columns overflow sideways.
+	await page.setViewportSize({ width: 320, height: 900 });
+	await page.goto('/ui-demo');
+	const grid = page.getByTestId('ui-demo-grid-paging').getByRole('grid');
+	await expect(grid).toBeVisible({ timeout: 60_000 });
+	await expect.poll(() => grid.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+	await expect
+		.poll(() => grid.evaluate((el) => el.scrollHeight - el.clientHeight))
+		.toBeLessThanOrEqual(0);
 });
