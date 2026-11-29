@@ -38,6 +38,15 @@
 //!   whose bytes start with `%PDF-`; every refusal is `text/plain` with a
 //!   `sandbox` CSP. The window also refuses to navigate anywhere else and to
 //!   open new windows (links inside a PDF do nothing).
+//! - **The viewer's save and print are hidden unless the setting allows
+//!   them** (`documents.allow_save_and_print`, ADR-0040 decision 9; Windows /
+//!   WebView2 only): the toolbar's save, save-as and print buttons, the
+//!   browser's accelerator keys (Ctrl+S, Ctrl+P, ...) and the right-click
+//!   menu. The setting is read each time a document is opened, and applied
+//!   BEFORE the window loads the PDF (the window is built on a URL the scheme
+//!   refuses, then sent to the document). This keeps a copy from being made
+//!   by accident - it is not a guarantee: the screen can be photographed and
+//!   the file itself is still in the folder.
 //! - The label `doc-*` is in no capability (`capabilities/default.json` lists
 //!   `main` and `panel-*`), so plugin commands (panel windows, the opener,
 //!   `core:*`) are refused there. `openLocalDocument.test.ts` pins it.
@@ -70,6 +79,13 @@ pub(crate) const SCHEME: &str = "banto-doc";
 /// (desktop only - there is no REST route that writes `settings`, so a LAN
 /// client cannot move the folder).
 pub(crate) const DOCUMENTS_DIR_KEY: &str = "documents.dir";
+
+/// The settings key that lets the viewer save and print: `"true"` shows the
+/// viewer's save / save-as / print buttons and leaves its keys and
+/// right-click menu alone. Absent or anything else = hidden (the default,
+/// ADR-0040 decision 9). Written like [`DOCUMENTS_DIR_KEY`], read each time a
+/// document is opened. Windows (WebView2) only - elsewhere nothing reads it.
+pub(crate) const ALLOW_SAVE_AND_PRINT_KEY: &str = "documents.allow_save_and_print";
 
 /// Document windows are labelled `doc-<n>`. No capability names this prefix.
 pub(crate) const WINDOW_LABEL_PREFIX: &str = "doc-";
@@ -219,6 +235,19 @@ async fn documents_root(state: &AppState) -> Result<Option<PathBuf>, BantoError>
     Ok(document_root_from_setting(value.as_deref()))
 }
 
+/// Whether the stored value of [`ALLOW_SAVE_AND_PRINT_KEY`] allows the
+/// viewer's save and print. Only `true` does (the spelling the other boolean
+/// settings store); absent, blank, `false` and anything unreadable hide them.
+pub(crate) fn save_and_print_allowed_from_setting(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.trim() == "true")
+}
+
+/// The viewer's save and print as configured now.
+pub(crate) async fn save_and_print_allowed(state: &AppState) -> Result<bool, BantoError> {
+    let value = state.settings.get(ALLOW_SAVE_AND_PRINT_KEY).await?;
+    Ok(save_and_print_allowed_from_setting(value.as_deref()))
+}
+
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, LocalDocumentError> + Send + 'static,
 ) -> Result<T, LocalDocumentError> {
@@ -264,6 +293,123 @@ pub(crate) fn reload_url(label: &str, file_name: &str) -> Option<Url> {
     Some(document_url(number, file_name))
 }
 
+/// Where a window waits while its viewer is being set up: on the document
+/// scheme (so `on_navigation` lets it through), but not a URL
+/// [`LocalDocumentWindows::document_for_request`] answers - the scheme refuses
+/// it with a few bytes of text, and nothing is read from the folder.
+pub(crate) fn blank_url() -> Url {
+    Url::parse(&format!("{SCHEME}://localhost/blank")).expect("a constant URL")
+}
+
+/// The Windows spelling of a document URL: `http://banto-doc.localhost/...`
+/// for `banto-doc://localhost/...` (same path).
+pub(crate) fn http_spelling(url: &Url) -> Url {
+    Url::parse(&format!("http://{SCHEME}.localhost{}", url.path())).unwrap_or_else(|_| url.clone())
+}
+
+/// `url` as `WebviewWindow::navigate` needs it. The URL a window is BUILT
+/// with is rewritten for WebView2 by wry (`banto-doc://localhost/` becomes
+/// `http://banto-doc.localhost/`); the one given to `navigate` is handed to
+/// the webview as it is, and WebView2 does not know the `banto-doc:` scheme -
+/// the navigation would silently go nowhere. So on Windows the rewrite is
+/// done here.
+fn navigable(url: &Url) -> Url {
+    if cfg!(windows) {
+        http_spelling(url)
+    } else {
+        url.clone()
+    }
+}
+
+/// Whether the document is loaded in a second step, after the viewer's
+/// settings are in place. WebView2 applies the PDF toolbar's setting from the
+/// next navigation on, and Tauri hands out the webview only once the window
+/// exists - so there the window is built hidden on [`blank_url`] and sent to
+/// the document afterwards. Elsewhere there is nothing to set up, and the
+/// window is built on the document itself.
+const LOADS_AFTER_SETUP: bool = cfg!(windows);
+
+/// Applies the setting to the WebView2 of one document window. `Err` = the
+/// viewer could not be set up; the caller then does not load the document.
+///
+/// The three settings, with `allow` false:
+/// - `HiddenPdfToolbarItems`: save, save-as and print leave the toolbar (zoom,
+///   page, search, rotate stay). WebView2 keeps this one per profile, not per
+///   webview, and applies it from the next navigation - which is why it is
+///   set again on every open, with the value of now.
+/// - `AreBrowserAcceleratorKeysEnabled`: Ctrl+S and Ctrl+P do nothing. This
+///   also turns off the browser's other shortcuts (Ctrl+F, F5, Ctrl+R, F12,
+///   Ctrl +/-); the toolbar's own search and zoom buttons still work, and so
+///   do scrolling and the arrow / page keys.
+/// - `AreDefaultContextMenusEnabled`: no right-click menu (it has "print" and
+///   "save as").
+#[cfg(windows)]
+fn apply_viewer_settings(
+    webview: &tauri::webview::PlatformWebview,
+    allow: bool,
+) -> windows_core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Settings3, ICoreWebView2Settings7, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_NONE,
+        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE,
+        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS,
+    };
+    use windows_core::Interface;
+
+    let hidden = if allow {
+        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_NONE
+    } else {
+        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE
+            | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS
+            | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT
+    };
+    // SAFETY: plain COM calls on live interfaces. `with_webview` runs this on
+    // the thread that owns the webview (the event loop), the controller is
+    // the one Tauri holds for this window, and every call takes values only.
+    unsafe {
+        let settings = webview.controller().CoreWebView2()?.Settings()?;
+        settings
+            .cast::<ICoreWebView2Settings7>()?
+            .SetHiddenPdfToolbarItems(hidden)?;
+        settings
+            .cast::<ICoreWebView2Settings3>()?
+            .SetAreBrowserAcceleratorKeysEnabled(allow)?;
+        settings.SetAreDefaultContextMenusEnabled(allow)?;
+    }
+    Ok(())
+}
+
+/// Sets the viewer of `window` up for `allow` (save and print shown or
+/// hidden) and waits until that is done. `Err` = it could not be done - a
+/// WebView2 runtime too old for these settings, or the window went away -
+/// and the caller must not load the document into it (hidden is the
+/// default, so failing here is failing closed).
+#[cfg(windows)]
+async fn set_up_viewer<R: Runtime>(window: &WebviewWindow<R>, allow: bool) -> Result<(), String> {
+    let (done, applied) = tokio::sync::oneshot::channel();
+    window
+        .with_webview(move |webview| {
+            let _ = done.send(apply_viewer_settings(&webview, allow));
+        })
+        .map_err(|err| err.to_string())?;
+    match applied.await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => Err(err.to_string()),
+        // The closure was dropped without running: the window is gone.
+        Err(_) => Err("the window closed".to_string()),
+    }
+}
+
+/// Not Windows: no viewer whose buttons this could hide (macOS and Linux are
+/// out of scope for the setting, ADR-0040 decision 9).
+#[cfg(not(windows))]
+async fn set_up_viewer<R: Runtime>(_window: &WebviewWindow<R>, _allow: bool) -> Result<(), String> {
+    Ok(())
+}
+
+fn viewer_failure(err: impl std::fmt::Display) -> BantoError {
+    BantoError::Other(format!("資料のウィンドウを開けませんでした: {err}"))
+}
+
 /// Is `url` on the document scheme? Both spellings: `banto-doc://localhost/`
 /// (macOS, Linux) and `http(s)://banto-doc.localhost/` (Windows, Android).
 pub(crate) fn is_document_url(url: &Url) -> bool {
@@ -293,6 +439,8 @@ pub(crate) async fn open<R: Runtime>(
         Ok(resolved) => resolved,
         Err(refusal) => return Ok(LocalDocumentOpenResult::refused(refusal)),
     };
+    // Read at every open: a change shows from the next document opened.
+    let allow_save_and_print = save_and_print_allowed(state).await?;
     let app = caller.app_handle();
 
     // Already open: bring that window forward instead of a second one. The
@@ -304,25 +452,39 @@ pub(crate) async fn open<R: Runtime>(
         // open - removing its registration would make its requests not-found.
         let building = windows.is_building(&label);
         let existing = app.get_webview_window(&label);
-        if let Some(existing) = &existing {
-            let _ = existing.unminimize();
-            let _ = existing.set_focus();
-            // Read through the name checked just now: the one registered may
-            // be a link that is gone. A registration still being built is
-            // left alone - its first request is in flight.
-            if !building {
-                windows.update_relative(&label, &relative);
-            }
-            // Load the document again: a reload while logged out (or while
-            // the share was down) left the refusal text on screen, and the
-            // window would keep showing it. A failed navigation changes
-            // nothing the user can act on, so it is ignored.
-            if let Some(url) = reload_url(&label, &resolved.file_name) {
-                let _ = existing.navigate(url);
-            }
-        }
-        if existing.is_some() || building {
+        // A registration still being built is left alone: its viewer is
+        // being set up and its first load is about to start.
+        if building {
             return Ok(LocalDocumentOpenResult::OPENED);
+        }
+        if let Some(existing) = existing {
+            // Read through the name checked just now: the one registered may
+            // be a link that is gone.
+            windows.update_relative(&label, &relative);
+            // The viewer follows the setting of now, then the document is
+            // loaded again: a reload while logged out (or while the share was
+            // down) left the refusal text on screen. Only when both went
+            // through is the window brought forward; if not, it is closed
+            // (never left in front with the previous setting) - fail closed.
+            let setup = set_up_viewer(&existing, allow_save_and_print).await;
+            let reused = reuse_steps(setup, || match reload_url(&label, &resolved.file_name) {
+                Some(url) => existing
+                    .navigate(navigable(&url))
+                    .map_err(|err| err.to_string()),
+                None => Ok(()),
+            });
+            return match reused {
+                Ok(()) => {
+                    let _ = existing.unminimize();
+                    let _ = existing.set_focus();
+                    Ok(LocalDocumentOpenResult::OPENED)
+                }
+                Err(err) => {
+                    let _ = existing.destroy();
+                    windows.remove(&label);
+                    Err(viewer_failure(err))
+                }
+            };
         }
         windows.remove(&label);
     }
@@ -330,48 +492,103 @@ pub(crate) async fn open<R: Runtime>(
     // Registered BEFORE the window exists: its first request arrives while
     // `build()` is still running.
     let (label, number) = windows.register(&relative, &resolved.path);
-    let built = build_window(caller, &label, number, &resolved.file_name);
-    match built {
-        Ok(window) => {
-            windows.mark_ready(&label);
-            let app = app.clone();
-            window.on_window_event(move |event| {
-                if matches!(event, WindowEvent::Destroyed) {
-                    if let Some(windows) = app.try_state::<LocalDocumentWindows>() {
-                        windows.remove(&label);
-                    }
-                }
-            });
-            Ok(LocalDocumentOpenResult::OPENED)
-        }
+    let url = document_url(number, &resolved.file_name);
+    let first_url = if LOADS_AFTER_SETUP {
+        blank_url()
+    } else {
+        url.clone()
+    };
+    let window = match build_window(caller, &label, &resolved.file_name, first_url) {
+        Ok(window) => window,
         Err(err) => {
             windows.remove(&label);
-            Err(BantoError::Other(format!(
-                "資料のウィンドウを開けませんでした: {err}"
-            )))
+            return Err(viewer_failure(err));
+        }
+    };
+    {
+        let app = app.clone();
+        let label = label.clone();
+        window.on_window_event(move |event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                if let Some(windows) = app.try_state::<LocalDocumentWindows>() {
+                    windows.remove(&label);
+                }
+            }
+        });
+    }
+    // Still "building" until the viewer is set up and the document is on its
+    // way: a second call for the same file in between leaves this one alone.
+    let loaded = load_new_window(&window, allow_save_and_print, url).await;
+    windows.mark_ready(&label);
+    match loaded {
+        Ok(()) => Ok(LocalDocumentOpenResult::OPENED),
+        Err(err) => {
+            // Never shown with a viewer that was not set up.
+            let _ = window.destroy();
+            windows.remove(&label);
+            Err(viewer_failure(err))
         }
     }
+}
+
+/// The steps that make a reused window ready: the viewer's settings, then (only
+/// if they went through) the navigation to the document. An `Err` means the
+/// window must not be shown: the caller closes it. Where the navigation does
+/// not wait on the settings (not Windows) its failure changes nothing the user
+/// can act on and is ignored, as before.
+pub(crate) fn reuse_steps(
+    setup: Result<(), String>,
+    navigate: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    setup?;
+    match navigate() {
+        Err(err) if LOADS_AFTER_SETUP => Err(err),
+        _ => Ok(()),
+    }
+}
+
+/// The second half of opening a new window: the viewer's settings, then (where
+/// the window was built hidden on [`blank_url`]) the document and the window.
+async fn load_new_window<R: Runtime>(
+    window: &WebviewWindow<R>,
+    allow_save_and_print: bool,
+    url: Url,
+) -> Result<(), String> {
+    set_up_viewer(window, allow_save_and_print).await?;
+    if LOADS_AFTER_SETUP {
+        window
+            .navigate(navigable(&url))
+            .map_err(|err| err.to_string())?;
+        window.show().map_err(|err| err.to_string())?;
+        let _ = window.set_focus();
+    }
+    Ok(())
 }
 
 fn build_window<R: Runtime>(
     caller: &WebviewWindow<R>,
     label: &str,
-    number: u64,
     file_name: &str,
+    first_url: Url,
 ) -> tauri::Result<WebviewWindow<R>> {
-    let url = document_url(number, file_name);
-    WebviewWindowBuilder::new(caller.app_handle(), label, WebviewUrl::CustomProtocol(url))
-        .title(file_name)
-        .inner_size(1000.0, 800.0)
-        .min_inner_size(480.0, 360.0)
-        // Owned by the window that asked: stays above it (a fullscreen /
-        // kiosk main window cannot bury the document) and closes with it.
-        .parent(caller)?
-        // Stays on the document scheme: a link inside the PDF, a redirect or
-        // a script-less `location` change goes nowhere.
-        .on_navigation(is_document_url)
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()
+    WebviewWindowBuilder::new(
+        caller.app_handle(),
+        label,
+        WebviewUrl::CustomProtocol(first_url),
+    )
+    .title(file_name)
+    // Shown once the document is on its way (`load_new_window`).
+    .visible(!LOADS_AFTER_SETUP)
+    .inner_size(1000.0, 800.0)
+    .min_inner_size(480.0, 360.0)
+    // Owned by the window that asked: stays above it (a fullscreen /
+    // kiosk main window cannot bury the document) and closes with it.
+    .parent(caller)?
+    // Stays on the document scheme: a link inside the PDF, a redirect or
+    // a script-less `location` change goes nowhere.
+    .on_navigation(is_document_url)
+    .on_new_window(|_, _| NewWindowResponse::Deny)
+    .build()
 }
 
 fn base_response(status: StatusCode, content_type: &'static str) -> tauri::http::response::Builder {

@@ -257,6 +257,11 @@ tauri を含まない headless のビルドには入らない。窓の位置を�
 [ADR-0039](adr/0039-external-url-opener.md)（8 件目。OS に URL を渡す所は自前で持たず、capability の scope を 2 段目の守りにする。
 許すのは scope つきの `opener:allow-open-url` だけ。`Cargo.lock` に増える crate は 33 で、Windows のビルドに入るのは
 `tauri-plugin-opener` と `open` の 2 つ、残りは Linux の `zbus` の系統。npm の `@tauri-apps/plugin-opener` は足さない）。
+資料の窓（手元の PDF、Issue #1071）のビューアの保存・印刷を隠すために、`apps/admin-template/src-tauri` が
+`webview2-com` と `windows-core` を Windows 限定の直接の依存にする判断は
+[ADR-0040](adr/0040-local-pdf-document-window.md) §9（9 件目。Tauri の `with_webview` が渡す WebView2 の設定を触るため。
+どちらも tauri・wry が既に引いている版に揃え、`Cargo.lock` の crate は増えない。使うのは `local_documents.rs` の
+`apply_viewer_settings` の 1 か所で、`unsafe` もそこだけ）。
 
 ## 4. コア → オプションの逆依存禁止 [機械検査済み]
 
