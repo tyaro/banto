@@ -731,6 +731,26 @@ function removeGlass() {
 		`\n\n// The same boundary for glass:`,
 		`await expect(dialog).toHaveCSS('backdrop-filter', 'none');\n});`
 	);
+	// control-room.test.ts の中の、banto-glass.css も読む検査（plate クラスが glass に無いこと・glass の
+	// grid の opt-out が同じ境界で止まること）。control-room を残して glass だけ外すと、消えたファイルを
+	// 読んで落ちる（control-room を先に外した実行では、ファイルごと無い＝適用済み）。
+	swapText(
+		'packages/theme/tests/control-room.test.ts',
+		'control-room.test: plate クラスの検査から glass の読みを除去',
+		`		expect(base).not.toContain('banto-title-plate');
+		expect(
+			readFileSync(new URL('../src/css/banto-glass.css', import.meta.url), 'utf8')
+		).not.toContain('banto-title-plate');
+`,
+		`		expect(base).not.toContain('banto-title-plate');
+`
+	);
+	cutRegion(
+		'packages/theme/tests/control-room.test.ts',
+		'control-room.test: glass の grid の opt-out の検査除去',
+		`\n\n\tit('the glass grid opt-out stops at the same boundary'`,
+		`\t\t]);\n\t});`
+	);
 	// glass の境界の単体試験（banto-glass.css を読むので、CSS と一緒に外す）
 	removeFile('packages/theme/tests/glass-boundary.test.ts', 'glass-boundary.test.ts 削除');
 	// theme の contrast.test.ts: banto-glass.css を読む検査一式（消えたファイルを読んで落ちる）。
@@ -769,7 +789,11 @@ function cutSharedThemeLabTests() {
 	if (sharedThemeLabTestsCut) return;
 	sharedThemeLabTestsCut = true;
 	editFile(THEME_LAB_SPEC, 'e2e theme-lab: control-room + glass の共用試験除去', (s) =>
-		cut(s, `\n\n// ---- control-room + glass (asset boundary:`, `// ---- end control-room + glass ----`)
+		cut(
+			s,
+			`\n\n// ---- control-room + glass (asset boundary:`,
+			`// ---- end control-room + glass ----`
+		)
 	);
 }
 
@@ -892,6 +916,13 @@ function removeControlRoom() {
 		'visual: control-room の 5 本除去',
 		`\n\n// ---- control-room (asset boundary:`,
 		`// ---- end control-room ----`
+	);
+	// 5 本が使う型（`Page` は control-room の区画の helper だけが使う。残ると lint の未使用警告）
+	swapText(
+		'e2e/visual/visual.spec.ts',
+		'visual: Page 型の import 除去（control-room 専用）',
+		`import { expect, test, type Locator, type Page } from '@playwright/test';`,
+		`import { expect, test, type Locator } from '@playwright/test';`
 	);
 	for (const name of CONTROL_ROOM_SNAPSHOTS) {
 		removeFile(`e2e/visual/visual.spec.ts-snapshots/${name}`, `基準画像 ${name} 削除`);

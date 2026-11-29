@@ -726,9 +726,21 @@ function assertThemeState(dir, sel, where) {
 		!sel.glass,
 		`${where}: glass-boundary.test.ts`
 	);
+	// control-room を残して glass だけ外したとき、control-room.test.ts は消えた banto-glass.css を読まない
+	if (!sel.controlRoom)
+		assert.equal(
+			readIn(dir, 'packages/theme/tests/control-room.test.ts').includes('banto-glass.css'),
+			!sel.glass,
+			`${where}: control-room.test.ts が glass の CSS を読む`
+		);
 	// visual: control-room の 5 本の区画と基準画像 5 枚は control-room と運命を共にする
 	const visual = readIn(dir, 'e2e/visual/visual.spec.ts');
 	assert.equal(visual.includes('control-room'), !sel.controlRoom, `${where}: visual の区画`);
+	assert.equal(
+		visual.includes('type Page'),
+		!sel.controlRoom,
+		`${where}: visual の Page 型の import`
+	);
 	const snaps = path.join(dir, 'e2e/visual/visual.spec.ts-snapshots');
 	const roomShots = (fs.existsSync(snaps) ? fs.readdirSync(snaps) : []).filter((f) =>
 		f.includes('control-room')
