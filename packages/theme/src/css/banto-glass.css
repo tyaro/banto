@@ -106,6 +106,23 @@
 }
 
 /*
+ * Preset boundary: a nested element with another data-banto-preset (a
+ * Standard preview in a glass shell) ends this preset. Its data-theme
+ * re-derives the role colours (banto.css), but not the two tokens of the
+ * preset axis, which only :root declares - they would be inherited, and a
+ * card in there would keep the blur. Put them back to banto.css's :root
+ * values here. :where() keeps the specificity at one attribute, that of
+ * banto.css's [data-theme], so a preset that sets them on its own element
+ * still wins. The --banto-shell-* tokens of glass are left alone: only the
+ * shell's header and launcher read them, and those do not sit in a nested
+ * preset.
+ */
+:where([data-banto-preset='glass']) [data-banto-preset]:where(:not([data-banto-preset='glass'])) {
+	--banto-backdrop: none;
+	--banto-bg-image: none;
+}
+
+/*
  * Grid opt-out (roadmap M12: cells/rows stay opaque for 10k-row virtual
  * scroll performance). Pins the surface variables inside the grid subtree
  * back to banto.css's standard opaque steps, so header/cells/editors never

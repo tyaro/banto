@@ -325,3 +325,32 @@ test('glass shell: the grid in the Standard preview keeps the roles of its own t
 	});
 	expect(roles.grid).toEqual(roles.preview);
 });
+
+// The tokens only the preset sets are not re-derived by a nested data-theme
+// (#1092 review, P3): glass's blur was inherited by the Standard preview, so a
+// card there kept `backdrop-filter`. The boundary puts them back, and the
+// shell's own card keeps the blur.
+test('glass shell: the Standard preview has no blur and no page image', async ({ page }) => {
+	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
+	await page.goto('/theme-lab');
+	const preview = page.getByTestId('theme-lab-preview');
+	await expect(page.locator('html')).toHaveAttribute('data-banto-preset', 'glass', {
+		timeout: 60_000
+	});
+	await expect(preview).toHaveAttribute('data-banto-preset', 'standard');
+	await expect(preview.locator('.surface-card').first()).toHaveCSS('backdrop-filter', 'none');
+	const tokens = (el: Element) =>
+		['--banto-backdrop', '--banto-bg-image'].map((name) =>
+			getComputedStyle(el).getPropertyValue(name).trim()
+		);
+	expect(await preview.evaluate(tokens)).toEqual(['none', 'none']);
+	// outside the preview the shell is still glass
+	await expect(page.locator('.side .surface-card').first()).toHaveCSS('backdrop-filter', /blur/);
+
+	// Control Room in the preview sets the same tokens itself
+	await expect(async () => {
+		await page.getByText('コントロールルーム', { exact: true }).click({ timeout: 2_000 });
+		await expect(preview).toHaveAttribute('data-banto-preset', 'control-room', { timeout: 2_000 });
+	}).toPass({ timeout: 60_000 });
+	await expect(preview.locator('.surface-card').first()).toHaveCSS('backdrop-filter', 'none');
+});

@@ -15,7 +15,7 @@
  * (banto.css §2.3), so this settle is purely for chart/dock layout math,
  * not animation.
  */
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
 	DIAGONAL_MATRIX,
 	VIEWPORTS,
@@ -561,4 +561,116 @@ test.describe('grid row tone', () => {
 			await expect(card).toHaveScreenshot(`ui-demo-grid-row-tone-${comboLabel(combo)}-800x900.png`);
 		});
 	}
+});
+
+// control-room preset (Issue #1000). Five shots, each for something no other
+// one shows:
+// - the theme lab's preview as Control Room with the default corners (B /
+//   round): every part the preset restyles in one picture - buttons, badges,
+//   inputs, the segmented control, tabs, the title plates (cards and the
+//   public class), the state lamps, the grid with row tones, toasts, charts;
+// - the same preview with A / sharp corners (only the three radius tokens
+//   differ, so this one catches a part that stopped following them);
+// - the lab's modal open (frame, glow and title plate of the overlay, which
+//   is not in the preview's flow);
+// - the whole app as control-room on the dashboard, with the sidebar (the
+//   shell's header line, PageHeader, cards and charts on the navy page);
+// - the same with the dock, at the page end (the selected dock item).
+// The lab shots keep the shell on light / standard and shoot the preview
+// element only, so the lab's own knobs and the shell do not move them. The
+// shell shots prime `light`: control-room is dark whatever the theme says.
+
+/** Tall enough for the whole lab page: an element shot that has to scroll would put the shell's sticky header over the top of the preview. */
+const LAB_VIEWPORT = { width: 1440, height: 2000 };
+
+/** Opens /theme-lab (light / standard shell) and switches the preview to Control Room. */
+async function openLabAsControlRoom(page: Page): Promise<Locator> {
+	await primeThemeAndAuth(page, { theme: 'light', preset: 'standard' });
+	await page.goto('/theme-lab');
+	const preview = page.getByTestId('theme-lab-preview');
+	await expect(preview).toBeVisible();
+	// A click before hydration is lost: repeat until the preview takes the preset.
+	await expect(async () => {
+		await page.getByText('コントロールルーム', { exact: true }).click({ timeout: 2_000 });
+		await expect(preview).toHaveAttribute('data-banto-preset', 'control-room', { timeout: 2_000 });
+	}).toPass({ timeout: 30_000 });
+	// the shell keeps its own preset
+	await expect(page.locator('html')).toHaveAttribute('data-banto-preset', 'standard');
+	// the sample charts and the four sticky toasts are drawn
+	await expect(preview.locator('svg').first()).toBeVisible();
+	await expect(preview.locator('.toast-stage .toast')).toHaveCount(4);
+	return preview;
+}
+
+/** The element fits the viewport below the shell's header, so its shot needs no scrolling. */
+async function expectWholeInViewport(target: Locator): Promise<void> {
+	const fits = await target.evaluate((el) => {
+		const box = el.getBoundingClientRect();
+		const header = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
+		return window.scrollY === 0 && box.top >= header && box.bottom <= window.innerHeight;
+	});
+	expect(fits).toBe(true);
+}
+
+test.describe('control-room: theme lab preview', () => {
+	test('theme-lab control-room round 1440x2000', async ({ page }) => {
+		await page.setViewportSize(LAB_VIEWPORT);
+		const preview = await openLabAsControlRoom(page);
+		await expectWholeInViewport(preview);
+		await page.waitForTimeout(SETTLE_MS);
+		await expect(preview).toHaveScreenshot('theme-lab-control-room-round-1440x2000.png');
+	});
+
+	test('theme-lab control-room sharp 1440x2000', async ({ page }) => {
+		await page.setViewportSize(LAB_VIEWPORT);
+		const preview = await openLabAsControlRoom(page);
+		await expectWholeInViewport(preview);
+		await page.getByText('A シャープ', { exact: true }).click();
+		await expect
+			.poll(() =>
+				preview.evaluate((el) => getComputedStyle(el).getPropertyValue('--banto-radius-lg').trim())
+			)
+			.toBe('0px');
+		await page.waitForTimeout(SETTLE_MS);
+		await expect(preview).toHaveScreenshot('theme-lab-control-room-sharp-1440x2000.png');
+	});
+
+	test('theme-lab control-room modal 1440x900', async ({ page }) => {
+		await openLabAsControlRoom(page);
+		await page.getByTestId('theme-lab-modal-open').click();
+		const dialog = page.getByRole('dialog', { name: '表示設定' });
+		await expect(dialog).toBeVisible();
+		await page.waitForTimeout(SETTLE_MS);
+		// The dialog only: what is behind the scrim is the page at whatever scroll
+		// offset the click left it, and the first two shots already cover it.
+		await expect(dialog).toHaveScreenshot('theme-lab-control-room-modal-1440x900.png');
+	});
+});
+
+test.describe('control-room: whole app', () => {
+	test('dashboard control-room 1440x900', async ({ page }) => {
+		await primeThemeAndAuth(page, { theme: 'light', preset: 'control-room' });
+		await page.goto('/dashboard');
+		await expect(page.locator('html')).toHaveAttribute('data-banto-preset', 'control-room');
+		await expect(page.getByRole('heading', { name: 'ダッシュボード' })).toBeVisible();
+		await expect(page.locator('svg').first()).toBeVisible();
+		await page.waitForTimeout(SETTLE_MS);
+		await expect(page).toHaveScreenshot('dashboard-control-room-1440x900.png', { fullPage: true });
+	});
+
+	test('dashboard launcher control-room 1440x900', async ({ page }) => {
+		await primeThemeAndAuth(page, { theme: 'light', preset: 'control-room' });
+		await primeLauncher(page);
+		await page.goto('/dashboard');
+		await expect(page.getByRole('heading', { name: 'ダッシュボード' })).toBeVisible();
+		await expect(page.locator('svg').first()).toBeVisible();
+		await expect(page.locator('.launcher')).toBeVisible();
+		// Viewport shot at the page end, as visual.spec.ts's dock shots: a full-page
+		// capture would draw the fixed bar mid-page.
+		await page.waitForTimeout(SETTLE_MS);
+		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+		await page.waitForTimeout(SETTLE_MS);
+		await expect(page).toHaveScreenshot('dashboard-launcher-control-room-1440x900.png');
+	});
 });
