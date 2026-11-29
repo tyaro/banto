@@ -15,7 +15,16 @@ describe('count digit grouping follows the display language (#1016)', () => {
 		use('ja');
 		expect(formatCount(1000)).toBe('1,000');
 		expect(gridMessages().selectAllLoadedRows?.(1, 1000)).toContain('1,000');
+		expect(gridMessages().selectAllPageRows?.(50, 1000)).toContain('1,000');
 		expect(gridMessages().selectionStatus?.(1000)).toContain('1,000');
+	});
+	it('the late save failure notice names the row, the column and the reason', () => {
+		for (const l of ['en', 'ja'] as const) {
+			use(l);
+			const text = gridMessages().inlineEditLateError?.('Row 1', 'Name', 'Server said no');
+			for (const part of ['Row 1', 'Name', 'Server said no']) expect(text).toContain(part);
+			expect(gridMessages().inlineEditLateErrorDismiss?.()).toBeTruthy();
+		}
 	});
 	it('bulk delete confirm and done messages carry the grouped count', () => {
 		for (const l of ['en', 'ja'] as const) {

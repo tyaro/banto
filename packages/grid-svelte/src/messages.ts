@@ -51,6 +51,14 @@ export interface GridMessages {
 	inlineEditErrorLabel?: (header: string) => string;
 	/** Explains reading an error without retrying the save. */
 	inlineEditErrorHint?: () => string;
+	/**
+	 * A save that failed after its editor was closed (the page changed, the row
+	 * was filtered out, another cell was opened): the sentence of the notice
+	 * under the grid. `message` is what `onCellEdit` rejected with.
+	 */
+	inlineEditLateError?: (rowLabel: string, header: string, message: string) => string;
+	/** The button that closes that notice. */
+	inlineEditLateErrorDismiss?: () => string;
 	/** BantoGrid's empty-state message when there are zero rows. */
 	emptyState?: () => string;
 	/** BantoGrid group header's row-count suffix, given the count already formatted by `formatNumber`. */
@@ -104,6 +112,8 @@ export interface GridMessages {
 	selectAllRows?: (count: number) => string;
 	/** Row selection, server mode: name / tooltip of the header checkbox - it acts only on the `loaded` rows of `total`. */
 	selectAllLoadedRows?: (loaded: number, total: number) => string;
+	/** Row selection while paging (`pageSize`, #1070): name / tooltip of the header checkbox - it acts only on the `count` rows of the page shown, of `total` listed. */
+	selectAllPageRows?: (count: number, total: number) => string;
 	/** Row selection: the count shown in the bulk bar and read by the live region (0 = nothing selected). */
 	selectionStatus?: (count: number) => string;
 	/** Row selection, server mode: the bulk bar's button that selects all `count` rows the filters match, loaded or not. */
@@ -168,6 +178,9 @@ export const defaultGridMessages: Required<GridMessages> = {
 	inlineEditErrorLabel: (header) => `${header}のエラー`,
 	inlineEditErrorHint: () =>
 		'入力欄ではTabでエラーを確認、Enterで再試行。エラー欄ではShift+TabまたはEscapeで入力欄に戻ります。',
+	inlineEditLateError: (rowLabel, header, message) =>
+		`${rowLabel}の${header}を保存できませんでした: ${message}`,
+	inlineEditLateErrorDismiss: () => '閉じる',
 	emptyState: () => 'データがありません',
 	groupCountSuffix: (count) => `（${count}件）`,
 	columnsMenuButton: () => '列',
@@ -189,6 +202,8 @@ export const defaultGridMessages: Required<GridMessages> = {
 	selectAllRows: (count) => `一覧の${count.toLocaleString('ja')}件をすべて選択`,
 	selectAllLoadedRows: (loaded, total) =>
 		`読み込み済みの${loaded.toLocaleString('ja')}件をすべて選択（全${total.toLocaleString('ja')}件のうち）`,
+	selectAllPageRows: (count, total) =>
+		`このページの${count.toLocaleString('ja')}件をすべて選択（全${total.toLocaleString('ja')}件のうち）`,
 	selectionStatus: (count) =>
 		count === 0 ? '選択なし' : `${count.toLocaleString('ja')}件を選択中`,
 	selectAllMatching: (count) => `該当する全${count.toLocaleString('ja')}件を選択`,

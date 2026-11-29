@@ -92,6 +92,23 @@ keydown は保存・取消・セル移動へ渡さず、グリッド本体へも
 grid はほかのパッケージを知らないまま、アプリが「セルのエディタ」を見分けて繋げるための口を 2 つ持つ
 （[設計書 §4.1・§5.1](../../docs/design/grid-touch-edit-design.md)）。
 
+### 閉じた後に失敗した保存の知らせ（PR #1080）
+
+エディタを閉じても、すでに `onCellEdit` へ渡した保存は取り消されない（blur で確定した直後に、ページが変わる・
+行が絞り込みで消える・行が削除される・server モードで読み込みから外れる・列が隠れる・別のセルを開く、など）。
+その保存が**後から失敗**すると、エラーを出すエディタがもう無い。以前はこの失敗をどこにも出さなかった。今は
+**grid の下（一括操作バーと同じ、行が動かない位置）に `role="alert"` の知らせを 1 件ずつ出す**:
+「`<行の名前>`の`<列の見出し>`を保存できませんでした: `<reject の message>`」と「閉じる」ボタン。
+
+- 行の名前は編集を始めたときの行から取る（`getRowLabel`、無ければ先頭の列の文字、それも無ければ id）。
+- 利用者が「閉じる」を押すまで残る（ページ送り・絞り込み・別の編集では消えない。打った値が保存されなかった
+  ことの唯一の手がかりなので）。複数あれば起きた順に並ぶ。閉じるとフォーカスは次の知らせ、無ければ grid へ移る。
+- 表示するページ・今のセル・フォーカスは動かさない（行へ連れ戻さない）。値は捨てているので、直すときは
+  その行をもう一度編集する。
+- 文言は `messages.inlineEditLateError(rowLabel, header, message)` / `inlineEditLateErrorDismiss()` で
+  上書きできる（省略可、既定は日本語）。知らせが無い間は DOM もレイアウトも変わらない。
+- エディタが開いたままの失敗（Enter・Tab・blur で確定して、同じ編集が残っている）は今までどおりセルのエラーに出る。
+
 - **印の属性 `data-grid-editor`**（公開の約束）: 編集中のセルのエディタに付く。組み込みの `<input>`・`<select>`・checkbox は
   その要素自身、注入したエディタ（`cellEditors`）は grid が置く包み。どちらも `field.closest('[data-grid-editor]')` で見分けられる。
 - **フォーカスを動かさずに書いて、blur で確定する**: フォーカス中のエディタの値を書き換えて `input` を出し、その後に
@@ -451,7 +468,83 @@ sparkline は組み込みの `renderer` にしていない（`@banto/grid-svelte
 - キーボード: アクティブなセルで Space を押すとその行の選択を切り替える。リンクやボタンを持つセル（`renderer: 'link'`・`cell` のリンク・`render` の操作）ではそのリンク・ボタンが優先、グループ見出しでは開閉。編集可能なセルでも Space は選択（編集の開始は Enter / F2 のまま）。**`selectable` のグリッドでは、読み取り専用でも Space は `onRowClick` を呼ばない**（行を開くのは Enter）。チェックボックス自体は Tab の止まり場ではない（#1016。キーボードは今のセルの Space、リンク・ボタンのあるセルでも選ぶなら Shift+Space、マウスは今までどおり）。マウスでチェックボックスを押すと、フォーカスはグリッドに残り、その行がアクティブになる。
 - 読み上げ: 行のチェックボックスの名前は「〈行の呼び名〉を選択」。件数は `role="status"` の領域が「3件を選択中」「選択なし」と読む。全件モードに入ると「該当する全1200件を選択中」、抜けると「選択なし」（利用側の書き換えで抜けたときは残った件数）と読む。行の選択状態はチェックボックスの checked で伝え、`aria-selected` は使わない（このグリッドの `aria-selected` はセルの範囲選択のもの。範囲が 1 セルだけのあいだは付けず、2 セル以上に広げたときだけ範囲の中を `true`・外を `false` にする。外枠に `aria-multiselectable` は付けない）。
 - バーは選択解除のボタンを持つ。解除でバーが消えるとき、フォーカスがバーの中にあればグリッドへ戻す（`clear()` も同じ。全件モードでも同じ）。「該当する全件を選択」のボタンは押すと消えるので、フォーカスはバー自体へ移す（次の Tab でバーの中の操作に届く）。バーはグリッドの下に出るので、出たときに行の位置は動かない（グリッドの高さがバーの分だけ縮む）。
-- 文言: `selectRowLabel` / `selectAllRows` / `selectAllLoadedRows` / `selectionStatus` / `selectAllMatching` / `allMatchingStatus` / `selectionClear` / `bulkBarLabel`。
+- 文言: `selectRowLabel` / `selectAllRows` / `selectAllLoadedRows` / `selectAllPageRows`（ページ表示のとき、下の節） / `selectionStatus` / `selectAllMatching` / `allMatchingStatus` / `selectionClear` / `bulkBarLabel`。
+
+## ページ単位で表示する（`pageSize`・`page`、#1070）
+
+`pageSize` を渡すと、一覧をスクロールではなく**ページ単位**で見せる（タッチパネルの監視画面向け）。
+行の流れは「絞り込み → 並べ替え → ページで切る → 仮想スクロール」で、ページの中は今までどおり仮想化する。
+**grid はページ送りを描かない**（`@banto/grid-svelte` は `@banto/ui` に依存しない。conventions §4）。
+アプリが grid の下に `@banto/ui` の [`Pagination`](../ui/README.md#pagination1070) を置いて組む。
+判定（件数の正規化・ページ数・範囲への詰め）は `core/paging.ts` の純関数。
+
+```svelte
+<script lang="ts">
+	import { BantoGrid, type GridPageInfo } from '@banto/grid-svelte';
+	import { Pagination } from '@banto/ui';
+
+	let page = $state(1);
+	let pageSize = $state(50);
+	let info = $state<GridPageInfo>({ pageCount: 0, rowCount: 0 });
+</script>
+
+<BantoGrid
+	{rows}
+	{columns}
+	getRowId={(row) => row.id}
+	{pageSize}
+	{page}
+	onPageChange={(next) => (page = next)}
+	onPageInfoChange={(next) => (info = next)}
+/>
+<Pagination
+	{page}
+	pageCount={info.pageCount}
+	onPageChange={(next) => (page = next)}
+	{pageSize}
+	pageSizeOptions={[20, 50, 100]}
+	onPageSizeChange={(size) => {
+		pageSize = size;
+		page = 1;
+	}}
+	totalCount={info.rowCount}
+/>
+```
+
+| prop                | 内容                                                                                                                                                                              |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pageSize?`         | 1 ページの行数。**渡したときだけ**ページ表示になる。1 以上の数でなければ無視する（小数は切り捨て）                                                                                |
+| `page?`             | 表示するページ（1 始まり）。**制御された値**で、持つのは利用側。範囲の外の値は 1〜ページ数に詰めて表示し、`onPageChange` で知らせる                                               |
+| `onPageChange?`     | grid が別のページを頼むときに呼ぶ: 行が減って `page` が範囲の外になった（最後のページ）、絞り込み・並べ替えが変わった（1 ページ目）。利用側が範囲の中で変えた `page` では呼ばない |
+| `onPageInfoChange?` | `{ pageCount, rowCount }`。`rowCount` は絞り込み後の件数（全ページ）、`pageCount` はページ数（行が無ければ 0）。最初の表示と、どちらかが変わったときに呼ぶ                        |
+
+- **client モードだけ**。`mode="server"` と `state.groupBy` があるときは `pageSize` を無視し（全部の行を並べる）、
+  開発の助けに `console.warn` を 1 回だけ出す（server モードの `groupBy` と同じ形）。**server モードで
+  ページ送りにするときは、利用側が provider でページを切り**（`pagination: { offset, limit }`）、
+  `Pagination` を grid の外で組む（`pageSize` は渡さない。件数とページ数は provider の `totalCount` から出す）。
+  `groupBy` の間は `onPageInfoChange` が `pageCount: 1` を知らせる。
+- **絞り込み・並べ替えが変わると 1 ページ目に戻る**（`onPageChange(1)`）。`rows` の再読み込みだけではページを保つ。
+  行が減って今のページが無くなったら、最後のページを表示して `onPageChange` で知らせる。詰めたページは
+  知らせる前から描くので、空のページが見える瞬間は無い。`onPageChange` に応えない利用側にも 1 回しか頼まない。
+- **ページの件数を変えたとき**にどのページを出すかは利用側が決める（上の例は 1 ページ目）。grid は範囲の外を詰めるだけ。
+- **行の選択**（`selectedRowIds`）は行の id なので、**ページをまたいで保つ**。絞り込みで一覧から消えた行は
+  今までどおり選択から外れる。**見出しの「すべて選択」は今のページの行だけ**を選び・外す（チェック・一部チェックの
+  表示も今のページの行で決まる）。名前は `messages.selectAllPageRows(count, total)`（既定
+  「このページの 5 件をすべて選択（全 23 件のうち）」）。一括操作バーの件数は全ページの選択の数。
+- **今のセル**: ページが変わると、列はそのまま、行はそのページの先頭、スクロールは上端に戻る（範囲の選択は
+  1 セルに畳む。今のセルが無ければ無いまま）。`pageSize` を後から与えてページ表示にしたときも同じ。ページ表示を
+  解除したときは、今のセルは同じ行（レコード）に残る。矢印・PageUp / PageDown・コピー / 貼り付けはページの中で閉じる。
+- **開いていた編集**: ページが変わると閉じ、**まだ保存していない下書きは捨てる**。ただし、テキスト欄で打ってから
+  grid の外の `Pagination` の「次へ」を**マウスで押す**と、`click` より先に入力欄の `blur` が来るので、打った値は
+  今までの blur の確定と同じに `onCellEdit` へ渡る（外のどのボタンを押しても同じ。打った値を黙って捨てない）。
+  この**すでに始まった保存は取り消さない**。成功すれば何も出さない。ページが変わった後に失敗（`onCellEdit` の reject）
+  したら、その行のエディタはもう無いので、**grid の下に知らせを 1 行出す**（下の「閉じた後に失敗した保存の知らせ」）。
+  `click` より前に失敗していた（同期の throw・すぐの reject で、エディタにエラーが出ている）ときも、ページが
+  変わるときに同じ知らせへ移す。
+  キーボードで Tab を押してページ送りへ移ったときも blur の確定なので同じ。
+- **支援技術**: `aria-rowcount` は絞り込み後の全件 + 見出し、`aria-rowindex` は全件の中の位置
+  （2 ページ目の先頭は `pageSize + 2`）。ページの変化の読み上げは `Pagination` がするので、grid は読まない。
+- `adjacentRow(rowId, delta)` は今までどおり絞り込み後の全部の行をたどる（ページの境を越える）。
 
 ## 行の右クリックメニュー（`onRowContextMenu`、#784）
 

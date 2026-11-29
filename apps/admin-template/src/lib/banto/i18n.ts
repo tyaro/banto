@@ -57,6 +57,9 @@ export function gridMessages(): Partial<GridMessages> {
 		inlineEditInvalid: () => m['grid.inlineEditInvalid'](),
 		inlineEditErrorLabel: (header) => m['grid.inlineEditErrorLabel']({ header }),
 		inlineEditErrorHint: () => m['grid.inlineEditErrorHint'](),
+		inlineEditLateError: (rowLabel, header, message) =>
+			m['grid.inlineEditLateError']({ rowLabel, header, message }),
+		inlineEditLateErrorDismiss: () => m['grid.inlineEditLateErrorDismiss'](),
 		emptyState: () => m['items.list.empty'](),
 		groupCountSuffix: (count) => m['grid.groupCountSuffix']({ count }),
 		columnsMenuButton: () => m['grid.columnsMenuButton'](),
@@ -80,6 +83,11 @@ export function gridMessages(): Partial<GridMessages> {
 		selectAllLoadedRows: (loaded, total) =>
 			m['grid.selectAllLoadedRows']({
 				loaded: formatCount(loaded),
+				total: formatCount(total)
+			}),
+		selectAllPageRows: (count, total) =>
+			m['grid.selectAllPageRows']({
+				count: formatCount(count),
 				total: formatCount(total)
 			}),
 		selectionStatus: (count) =>

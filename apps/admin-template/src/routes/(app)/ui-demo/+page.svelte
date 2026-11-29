@@ -104,7 +104,8 @@
 		columnsFromSchema,
 		type CellEdit,
 		type CellTone,
-		type GridColumn
+		type GridColumn,
+		type GridPageInfo
 	} from '@banto/grid-svelte';
 	import {
 		columnValidationMessages,
@@ -349,6 +350,44 @@
 	let demoPage = $state(1);
 	let demoPageSize = $state(20);
 	const demoPageCount = $derived(Math.ceil(PAGINATION_TOTAL / demoPageSize));
+
+	// BantoGrid + Pagination (#1070): the grid cuts the page out of its filtered
+	// and sorted rows (`pageSize` / `page`); the page and the page size are the
+	// host's, and the counts for the pager come back through `onPageInfoChange`.
+	// Fixed rows, so the card is deterministic.
+	interface PagedRow {
+		id: number;
+		code: string;
+		line: string;
+		count: number;
+	}
+	const pagedRows: PagedRow[] = Array.from({ length: 23 }, (_, i) => ({
+		id: i + 1,
+		code: `AL-${String(i + 1).padStart(3, '0')}`,
+		line: `L${(i % 3) + 1}`,
+		count: (i * 7) % 11
+	}));
+	const pagedColumns: GridColumn<PagedRow>[] = [
+		{ id: 'code', header: m['uiDemo.gridPaging.code'](), accessor: 'code' },
+		{
+			id: 'line',
+			header: m['uiDemo.gridPaging.line'](),
+			accessor: 'line',
+			filterable: true,
+			filterType: 'text'
+		},
+		{
+			id: 'count',
+			header: m['uiDemo.gridPaging.count'](),
+			accessor: 'count',
+			filterable: true,
+			filterType: 'number',
+			align: 'right'
+		}
+	];
+	let gridPage = $state(1);
+	let gridPageSize = $state(5);
+	let gridPageInfo = $state<GridPageInfo>({ pageCount: 0, rowCount: 0 });
 
 	// ThreePaneLayout (#631): the picked line names the target; a pick closes
 	// the narrow drawer, as an app would.
@@ -1850,6 +1889,38 @@
 			</div>
 		</div>
 	</SurfaceCard>
+
+	<SurfaceCard title="BantoGrid + Pagination" description={m['uiDemo.gridPaging.desc']()}>
+		<div class="stack" data-testid="ui-demo-grid-paging">
+			<div class="grid-sample grid-sample--paged">
+				<BantoGrid
+					rows={pagedRows}
+					columns={pagedColumns}
+					getRowId={(row) => row.id}
+					label={m['uiDemo.gridPaging.gridLabel']()}
+					messages={gridMessages()}
+					pageSize={gridPageSize}
+					page={gridPage}
+					onPageChange={(next) => (gridPage = next)}
+					onPageInfoChange={(info) => (gridPageInfo = info)}
+				/>
+			</div>
+			<Pagination
+				page={gridPage}
+				pageCount={gridPageInfo.pageCount}
+				onPageChange={(next) => (gridPage = next)}
+				pageSize={gridPageSize}
+				pageSizeOptions={[5, 10, 20]}
+				onPageSizeChange={(size) => {
+					gridPageSize = size;
+					gridPage = 1;
+				}}
+				totalCount={gridPageInfo.rowCount}
+				label={m['uiDemo.gridPaging.label']()}
+				messages={paginationText}
+			/>
+		</div>
+	</SurfaceCard>
 </div>
 
 <!-- Outside the cards: under the glass preset SurfaceCard has a
@@ -2030,6 +2101,16 @@
 	   scrolls inside a fixed height; three rows and the header fit. */
 	.grid-sample {
 		height: 12rem;
+	}
+
+	/* The paged sample: the header and a page of five rows fit exactly, in any
+	   density (the grid's own row heights plus its top and bottom border); a
+	   longer page scrolls inside. */
+	.grid-sample--paged {
+		height: calc(
+			var(--banto-grid-header-height) + 5 * var(--banto-grid-row-height) + 2 *
+				var(--banto-border-width)
+		);
 	}
 
 	.sample--frame {

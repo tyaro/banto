@@ -6,6 +6,12 @@
  * session ends by a no-op / successful save / `cancel`, or stays open with an
  * `error` (validation, a rejected save) for another try.
  *
+ * `cancel` (and a newer `start`) drops the DRAFT, never a save already handed
+ * to the host: that one runs to its end. Its success needs no word; its
+ * failure has no session left to show it, so it goes to the host's
+ * `saveFailedAfterClose` (PR #1080: an editor blurred by a press on a pager
+ * starts the save, then the page change closes the session).
+ *
  *   closed --start--> editing --commitValue--> pending --save ok--> closed
  *                        ^  |                     |
  *                        |  +--noop / no save-----+------------> closed
@@ -52,6 +58,12 @@ export interface EditHost<TRow> {
 	save: () => ((edit: CellEdit<TRow>) => void | Promise<void>) | undefined;
 	/** Message for a draft the column's editor type cannot parse. */
 	invalidMessage: () => string;
+	/**
+	 * A save was rejected after its session had been closed (`cancel`) or
+	 * replaced (`start`), so no editor is left to show the error on. `edit` is
+	 * what was handed to `save`.
+	 */
+	saveFailedAfterClose?: (edit: CellEdit<TRow>, message: string) => void;
 }
 
 export type ResolvedDraft = { ok: true; value: unknown } | { ok: false };
@@ -183,16 +195,23 @@ export class EditController<TRow> {
 			return true;
 		}
 		this.session = settled(null, true);
+		const submitted = { ...result.edit, baseRow };
 		try {
-			await save({ ...result.edit, baseRow });
+			await save(submitted);
 			// The caller's save still completes, but only the session that
-			// submitted it owns these UI updates (including the failure path).
+			// submitted it owns the editor's UI updates.
 			if (this.session?.sessionId !== sessionId) return false;
 			this.session = null;
 			return true;
 		} catch (err) {
-			if (this.session?.sessionId !== sessionId) return false;
-			this.session = settled(err instanceof Error ? err.message : String(err), false);
+			const message = err instanceof Error ? err.message : String(err);
+			if (this.session?.sessionId !== sessionId) {
+				// Closed or replaced meanwhile: never reopen it, but do not
+				// swallow the failure either - the host shows it elsewhere.
+				this.#host.saveFailedAfterClose?.(submitted, message);
+				return false;
+			}
+			this.session = settled(message, false);
 			return false;
 		}
 	}
