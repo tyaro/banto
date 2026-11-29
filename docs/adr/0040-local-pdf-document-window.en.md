@@ -32,7 +32,9 @@ and a separate way of limiting the range". This ADR is that entry.
   close button** (an OS control, so it works by touch).
 - The window is owned by the window that asked. It cannot be buried behind a fullscreen / kiosk main window and it
   closes with the main window. Opening the same document again brings the open window forward instead of making a
-  second one.
+  second one. "The same" is compared by **the canonical file it resolved to**, not by the relative text (the same
+  name after the folder setting changed is another document and gets a new window). A window shows the file it was
+  opened for only: a reload after its name resolves elsewhere answers `not-found` instead of switching files.
 - No new dependency (Tauri's own features and `std`). **The app's CSP (`tauri.conf.json`, `security_headers.rs`)
   does not change**: the PDF is the top-level document of another window; the main screen neither frames nor
   fetches this scheme.

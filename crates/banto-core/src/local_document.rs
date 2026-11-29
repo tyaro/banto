@@ -113,6 +113,9 @@ pub struct ResolvedDocument {
 /// A document that passed all four steps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalDocument {
+    /// The canonical path that was read (under the canonical root). For
+    /// telling "the same file as before" - not for opening it again.
+    pub path: PathBuf,
     pub file_name: String,
     pub bytes: Vec<u8>,
 }
@@ -297,6 +300,7 @@ pub fn read_local_document(
         return Err(LocalDocumentError::NotPdf);
     }
     Ok(LocalDocument {
+        path: resolved.path,
         file_name: resolved.file_name,
         bytes,
     })

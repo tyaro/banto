@@ -10,18 +10,48 @@
 
 use super::*;
 use crate::local_documents::{
-    check_open, is_document_url, respond, LocalDocumentWindows, DOCUMENTS_DIR_KEY, SCHEME,
-    WINDOW_LABEL_PREFIX,
+    check_open, is_document_url, respond, LocalDocumentWindows, OpenDocument, DOCUMENTS_DIR_KEY,
+    SCHEME, WINDOW_LABEL_PREFIX,
 };
 use banto_core::local_document::LocalDocumentError;
+use std::path::{Path, PathBuf};
 use tauri::http::{header, Method, Response, StatusCode};
 
 const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
 
+/// An `AppState` whose session is a fresh account of `role`. Its own helper
+/// (not `tests.rs`'s `app_state_as`, which lives in the items section): this
+/// file must compile in every scaffold preset, the ones without the items
+/// demo included.
+async fn state_as(role: Role) -> AppState {
+    let state = app_state().await;
+    let user = state
+        .users
+        .create_user("reader", "password123", "閲覧者", role)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(user)));
+    state
+}
+
+/// What a window opened for `relative` right now would have recorded. A
+/// name that does not open has no window; the placeholder path only lets the
+/// tests show that the request is refused before the file is compared.
+async fn opened_now(state: &AppState, relative: &str) -> OpenDocument {
+    let path = match check_open(state, relative).await {
+        Ok(Ok(resolved)) => resolved.path,
+        _ => PathBuf::from("never-opened"),
+    };
+    OpenDocument {
+        relative: relative.to_string(),
+        path,
+    }
+}
+
 /// A session of `role` and a documents folder `<tmp>/docs` holding `a.pdf`,
 /// with `<tmp>/secret.pdf` outside it.
 async fn state_with_documents(role: Role) -> (AppState, tempfile::TempDir) {
-    let state = app_state_as(role).await;
+    let state = state_as(role).await;
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path().join("docs");
     std::fs::create_dir_all(&root).unwrap();
@@ -36,8 +66,14 @@ async fn state_with_documents(role: Role) -> (AppState, tempfile::TempDir) {
     (state, tmp)
 }
 
+/// One GET of the scheme from a window opened for `relative` just now
+/// (`None` = a webview that is not a document window).
 async fn get(state: &AppState, relative: Option<&str>) -> Response<Vec<u8>> {
-    respond(state, &Method::GET, relative.map(str::to_string)).await
+    let open = match relative {
+        Some(relative) => Some(opened_now(state, relative).await),
+        None => None,
+    };
+    respond(state, &Method::GET, open).await
 }
 
 fn header_of(response: &Response<Vec<u8>>, name: header::HeaderName) -> &str {
@@ -114,7 +150,10 @@ async fn the_scheme_checks_the_path_again_on_every_request() {
 #[tokio::test]
 async fn the_scheme_follows_the_folder_setting_of_now() {
     let (state, tmp) = state_with_documents(Role::Viewer).await;
-    assert_eq!(get(&state, Some("a.pdf")).await.status(), StatusCode::OK);
+    // A window opened while the folder was `<tmp>/docs`.
+    let window = opened_now(&state, "a.pdf").await;
+    let reload = || respond(&state, &Method::GET, Some(window.clone()));
+    assert_eq!(reload().await.status(), StatusCode::OK);
 
     // Moved to a folder without that file: the open window's reload fails.
     let other = tmp.path().join("other");
@@ -124,19 +163,11 @@ async fn the_scheme_follows_the_folder_setting_of_now() {
         .set(DOCUMENTS_DIR_KEY, other.to_str().unwrap())
         .await
         .unwrap();
-    assert_refusal(
-        &get(&state, Some("a.pdf")).await,
-        StatusCode::NOT_FOUND,
-        "not-found",
-    );
+    assert_refusal(&reload().await, StatusCode::NOT_FOUND, "not-found");
 
     // Blank = off.
     state.settings.set(DOCUMENTS_DIR_KEY, "  ").await.unwrap();
-    assert_refusal(
-        &get(&state, Some("a.pdf")).await,
-        StatusCode::NOT_FOUND,
-        "not-configured",
-    );
+    assert_refusal(&reload().await, StatusCode::NOT_FOUND, "not-configured");
 
     // A folder that is gone.
     let gone = tmp.path().join("gone");
@@ -145,11 +176,80 @@ async fn the_scheme_follows_the_folder_setting_of_now() {
         .set(DOCUMENTS_DIR_KEY, gone.to_str().unwrap())
         .await
         .unwrap();
-    assert_refusal(
-        &get(&state, Some("a.pdf")).await,
-        StatusCode::NOT_FOUND,
-        "root-unavailable",
+    assert_refusal(&reload().await, StatusCode::NOT_FOUND, "root-unavailable");
+}
+
+/// PR #1081 review: the documents folder moves to one that has a file of the
+/// same relative name. The window opened before the move must not pass for
+/// the new file - neither by being reused when the name is opened again, nor
+/// by quietly serving the new file on a reload.
+#[tokio::test]
+async fn the_same_name_under_a_moved_folder_is_another_document() {
+    let (state, tmp) = state_with_documents(Role::Viewer).await;
+    let windows = LocalDocumentWindows::default();
+    let old = check_open(&state, "a.pdf").await.unwrap().unwrap();
+    let (old_label, _) = windows.register("a.pdf", &old.path);
+    let old_window = windows.document_for(&old_label).unwrap();
+    // Opening the same name again finds that window.
+    assert_eq!(windows.label_showing(&old.path), Some(old_label.clone()));
+
+    let moved = tmp.path().join("moved");
+    std::fs::create_dir_all(&moved).unwrap();
+    std::fs::write(moved.join("a.pdf"), b"%PDF-1.7\n% the new folder's\n").unwrap();
+    state
+        .settings
+        .set(DOCUMENTS_DIR_KEY, moved.to_str().unwrap())
+        .await
+        .unwrap();
+
+    // The command resolves the name in the new folder: another file, so the
+    // old window is not the one to bring forward - a new window is made.
+    let new = check_open(&state, "a.pdf").await.unwrap().unwrap();
+    assert_ne!(new.path, old.path);
+    assert_eq!(windows.label_showing(&new.path), None);
+    let (new_label, _) = windows.register("a.pdf", &new.path);
+    assert_ne!(new_label, old_label);
+
+    // The new window reads the new folder's file ...
+    let new_window = windows.document_for(&new_label).unwrap();
+    let response = respond(&state, &Method::GET, Some(new_window)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.body().as_slice(),
+        b"%PDF-1.7\n% the new folder's\n"
     );
+    // ... and the old window does not turn into it on a reload.
+    assert_refusal(
+        &respond(&state, &Method::GET, Some(old_window.clone())).await,
+        StatusCode::NOT_FOUND,
+        "not-found",
+    );
+    // Opening the name again now reuses the NEW window.
+    assert_eq!(windows.label_showing(&new.path), Some(new_label));
+
+    // Back to the first folder: the old window is that file's again.
+    let root = tmp.path().join("docs");
+    state
+        .settings
+        .set(DOCUMENTS_DIR_KEY, root.to_str().unwrap())
+        .await
+        .unwrap();
+    let response = respond(&state, &Method::GET, Some(old_window)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.body().as_slice(), PDF);
+}
+
+#[test]
+fn reuse_is_by_the_resolved_file_not_by_the_spelling() {
+    let windows = LocalDocumentWindows::default();
+    let file = Path::new("/docs/sub/a.pdf");
+    let (label, _) = windows.register("sub/a.pdf", file);
+    // `sub\\a.pdf` resolves to the same file: the same window.
+    assert_eq!(windows.label_showing(file), Some(label.clone()));
+    // The same spelling that resolved elsewhere: not this window.
+    assert_eq!(windows.label_showing(Path::new("/other/sub/a.pdf")), None);
+    windows.remove(&label);
+    assert_eq!(windows.label_showing(file), None);
 }
 
 #[tokio::test]
@@ -169,7 +269,7 @@ async fn the_scheme_needs_a_session_on_every_request() {
 async fn the_scheme_only_answers_get() {
     let (state, _tmp) = state_with_documents(Role::Admin).await;
     for method in [Method::POST, Method::PUT, Method::DELETE, Method::HEAD] {
-        let response = respond(&state, &method, Some("a.pdf".to_string())).await;
+        let response = respond(&state, &method, Some(opened_now(&state, "a.pdf").await)).await;
         assert_refusal(
             &response,
             StatusCode::METHOD_NOT_ALLOWED,
@@ -217,7 +317,7 @@ async fn opening_needs_a_session_and_answers_refusals_by_code() {
 
 #[tokio::test]
 async fn opening_is_off_until_a_folder_is_configured() {
-    let state = app_state_as(Role::Admin).await;
+    let state = state_as(Role::Admin).await;
     assert_eq!(
         check_open(&state, "a.pdf").await.expect("a session"),
         Err(LocalDocumentError::NotConfigured)
@@ -233,7 +333,7 @@ async fn opening_is_off_until_a_folder_is_configured() {
 async fn the_folder_is_set_with_the_admin_only_settings_command() {
     // `documents.dir` is an ordinary key of `settings_set` (desktop, admin,
     // audited by key only - the path is not in the audit row).
-    let state = app_state_as(Role::Admin).await;
+    let state = state_as(Role::Admin).await;
     let admin = require_role(&state, Role::Admin, "settings").await.unwrap();
     settings_set_body(
         &state,
@@ -281,41 +381,42 @@ fn only_the_document_scheme_counts_as_a_document_url() {
 #[test]
 fn a_document_window_reads_only_what_was_recorded_for_it() {
     let windows = LocalDocumentWindows::default();
-    assert_eq!(windows.relative_for("main"), None);
-    let (first, _) = windows.register("sub/a.pdf");
-    let (second, _) = windows.register("b.pdf");
+    let relative_for = |label: &str| windows.document_for(label).map(|open| open.relative);
+    assert_eq!(relative_for("main"), None);
+    let (first, _) = windows.register("sub/a.pdf", Path::new("/docs/sub/a.pdf"));
+    let (second, _) = windows.register("b.pdf", Path::new("/docs/b.pdf"));
     assert!(first.starts_with(WINDOW_LABEL_PREFIX));
     assert_ne!(first, second);
-    assert_eq!(windows.relative_for(&first).as_deref(), Some("sub/a.pdf"));
-    assert_eq!(windows.relative_for(&second).as_deref(), Some("b.pdf"));
+    assert_eq!(relative_for(&first).as_deref(), Some("sub/a.pdf"));
+    assert_eq!(relative_for(&second).as_deref(), Some("b.pdf"));
     // The app's own windows have no document.
     for label in ["main", "panel-1", "doc-", "doc-999", ""] {
-        assert_eq!(windows.relative_for(label), None, "{label:?}");
+        assert_eq!(relative_for(label), None, "{label:?}");
     }
     windows.remove(&first);
-    assert_eq!(windows.relative_for(&first), None);
+    assert_eq!(relative_for(&first), None);
     // A closed window's label is not handed out again.
-    let (third, _) = windows.register("sub/a.pdf");
+    let (third, _) = windows.register("sub/a.pdf", Path::new("/docs/sub/a.pdf"));
     assert_ne!(third, first);
 }
 
 #[test]
 fn a_request_is_answered_only_for_the_windows_own_url() {
     let windows = LocalDocumentWindows::default();
-    let (label, number) = windows.register("sub/a.pdf");
-    let (_other, other_number) = windows.register("b.pdf");
+    let (label, number) = windows.register("sub/a.pdf", Path::new("/docs/sub/a.pdf"));
+    let (_other, other_number) = windows.register("b.pdf", Path::new("/docs/b.pdf"));
+    let asked = |label: &str, path: &str| {
+        windows
+            .document_for_request(label, path)
+            .map(|open| open.relative)
+    };
     // Its own URL, as WebView2 asks for it: whatever the name part says, the
     // document is the recorded one - the URL never names the file.
     let own = crate::local_documents::document_url(number, "a.pdf");
-    assert_eq!(
-        windows.document_for_request(&label, own.path()).as_deref(),
-        Some("sub/a.pdf")
-    );
+    assert_eq!(asked(&label, own.path()).as_deref(), Some("sub/a.pdf"));
     for name in ["x.pdf", "..%2f..%2fsecret.pdf", "%2e%2e/secret.pdf", ""] {
         assert_eq!(
-            windows
-                .document_for_request(&label, &format!("/{number}/{name}"))
-                .as_deref(),
+            asked(&label, &format!("/{number}/{name}")).as_deref(),
             Some("sub/a.pdf"),
             "{name:?}"
         );
@@ -331,19 +432,11 @@ fn a_request_is_answered_only_for_the_windows_own_url() {
         format!("//{number}/a.pdf"),
         format!("/0{number}/a.pdf"),
     ] {
-        assert_eq!(
-            windows.document_for_request(&label, &path),
-            None,
-            "{path:?}"
-        );
+        assert_eq!(asked(&label, &path), None, "{path:?}");
     }
     // A webview that is not a document window gets nothing, whatever it asks.
     for asking in ["main", "panel-1", "doc-", "doc-999", "1", ""] {
-        assert_eq!(
-            windows.document_for_request(asking, own.path()),
-            None,
-            "{asking:?}"
-        );
+        assert_eq!(asked(asking, own.path()), None, "{asking:?}");
     }
 }
 

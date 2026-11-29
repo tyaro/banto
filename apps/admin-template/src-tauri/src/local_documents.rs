@@ -41,7 +41,7 @@
 //!   `core:*`) are refused there. `openLocalDocument.test.ts` pins it.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use admin_template_core::users::Role;
@@ -95,8 +95,20 @@ impl LocalDocumentOpenResult {
     }
 }
 
-/// Which document each open document window shows: label -> the relative
-/// path the command checked. The scheme reads from here, never from a URL.
+/// What one document window shows, as the command checked it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OpenDocument {
+    /// The relative path asked for - what every request resolves again.
+    pub(crate) relative: String,
+    /// The canonical file it resolved to when the window was opened. A
+    /// window shows THIS file only: once `relative` resolves elsewhere (the
+    /// folder setting moved, a link was repointed) its requests are refused,
+    /// and opening `relative` again makes a new window for the new file.
+    pub(crate) path: PathBuf,
+}
+
+/// Which document each open document window shows: label -> what the
+/// command checked. The scheme reads from here, never from a URL.
 #[derive(Default)]
 pub(crate) struct LocalDocumentWindows {
     inner: Mutex<Inner>,
@@ -105,7 +117,7 @@ pub(crate) struct LocalDocumentWindows {
 #[derive(Default)]
 struct Inner {
     next: u64,
-    open: HashMap<String, String>,
+    open: HashMap<String, OpenDocument>,
 }
 
 impl LocalDocumentWindows {
@@ -115,28 +127,38 @@ impl LocalDocumentWindows {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The window already showing `relative`, if any.
-    fn label_showing(&self, relative: &str) -> Option<String> {
+    /// The window already showing the file at the canonical `path`, if any.
+    /// By the resolved file, not by the relative name: the same name under a
+    /// documents folder that has since moved is a different document (and
+    /// `sub/a.pdf` / `sub\a.pdf` are the same one).
+    pub(crate) fn label_showing(&self, path: &Path) -> Option<String> {
         self.lock()
             .open
             .iter()
-            .find(|(_, shown)| shown.as_str() == relative)
+            .find(|(_, shown)| shown.path == path)
             .map(|(label, _)| label.clone())
     }
 
-    /// Records a new window for `relative`: its label and its number.
-    pub(crate) fn register(&self, relative: &str) -> (String, u64) {
+    /// Records a new window for `relative`, which resolved to the canonical
+    /// `path`: its label and its number.
+    pub(crate) fn register(&self, relative: &str, path: &Path) -> (String, u64) {
         let mut inner = self.lock();
         inner.next += 1;
         let number = inner.next;
         let label = format!("{WINDOW_LABEL_PREFIX}{number}");
-        inner.open.insert(label.clone(), relative.to_string());
+        inner.open.insert(
+            label.clone(),
+            OpenDocument {
+                relative: relative.to_string(),
+                path: path.to_path_buf(),
+            },
+        );
         (label, number)
     }
 
     /// What the webview `label` may read; `None` for every webview that is
     /// not an open document window.
-    pub(crate) fn relative_for(&self, label: &str) -> Option<String> {
+    pub(crate) fn document_for(&self, label: &str) -> Option<OpenDocument> {
         self.lock().open.get(label).cloned()
     }
 
@@ -150,13 +172,13 @@ impl LocalDocumentWindows {
     /// turned into a file path. Anything else a document window asks for -
     /// the webview's own `/favicon.ico` request, say - gets nothing instead
     /// of a second read of the PDF.
-    pub(crate) fn document_for_request(&self, label: &str, uri_path: &str) -> Option<String> {
+    pub(crate) fn document_for_request(&self, label: &str, uri_path: &str) -> Option<OpenDocument> {
         let number = label.strip_prefix(WINDOW_LABEL_PREFIX)?;
         let (first, _name) = uri_path.strip_prefix('/')?.split_once('/')?;
         if first != number {
             return None;
         }
-        self.relative_for(label)
+        self.document_for(label)
     }
 }
 
@@ -236,8 +258,11 @@ pub(crate) async fn open<R: Runtime>(
     };
     let app = caller.app_handle();
 
-    // Already open: bring that window forward instead of a second one.
-    if let Some(label) = windows.label_showing(&relative) {
+    // Already open: bring that window forward instead of a second one. The
+    // key is the file `relative` resolves to NOW - after the folder setting
+    // changed, the same name is another file and gets its own window (the
+    // old window does not show the new file: `respond`).
+    if let Some(label) = windows.label_showing(&resolved.path) {
         if let Some(existing) = app.get_webview_window(&label) {
             let _ = existing.unminimize();
             let _ = existing.set_focus();
@@ -248,7 +273,7 @@ pub(crate) async fn open<R: Runtime>(
 
     // Registered BEFORE the window exists: its first request arrives while
     // `build()` is still running.
-    let (label, number) = windows.register(&relative);
+    let (label, number) = windows.register(&relative, &resolved.path);
     let built = build_window(caller, &label, number, &resolved.file_name);
     match built {
         Ok(window) => {
@@ -336,18 +361,22 @@ fn document_response(document: LocalDocument) -> Response<Vec<u8>> {
         .expect("constant headers")
 }
 
-/// What the scheme answers to one request: `relative` is what the asking
+/// What the scheme answers to one request: `open` is what the asking
 /// webview may read (`None` = not a document window). Everything is checked
 /// again here - this, not the command, is the gate.
 pub(crate) async fn respond(
     state: &AppState,
     method: &Method,
-    relative: Option<String>,
+    open: Option<OpenDocument>,
 ) -> Response<Vec<u8>> {
     if method != Method::GET {
         return refusal(StatusCode::METHOD_NOT_ALLOWED, "method-not-allowed");
     }
-    let Some(relative) = relative else {
+    let Some(OpenDocument {
+        relative,
+        path: opened_path,
+    }) = open
+    else {
         return refusal(StatusCode::NOT_FOUND, "not-found");
     };
     // The session of NOW: after a logout (or a deleted account) an open
@@ -363,6 +392,11 @@ pub(crate) async fn respond(
     })
     .await;
     match read {
+        // The window was opened for one file. If its name now resolves to
+        // another one (the folder setting moved, a link was repointed), this
+        // window does not quietly switch documents: the name is opened again
+        // from the screen, which makes a window for the new file.
+        Ok(document) if document.path != opened_path => refusal(StatusCode::NOT_FOUND, "not-found"),
         Ok(document) => document_response(document),
         Err(error) => refusal(status_for(error), error.code()),
     }
