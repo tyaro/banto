@@ -6,6 +6,9 @@ temp-scada・banto-industrial など、監視用の部品を持つ**下流のア
 細い青の線・控えめなシアンの発光）を自分の部品に当てるときの手順と、**Banto と下流の持ち分の境目**。
 control-room は**試作**で、トークンの名前と見た目は変わることがある（実際にあるものは各 README が正）。
 
+**前提の版:** control-room と `WorkspaceBackground` を含む Banto の版が要る。v10.1.0 にはまだ無く、**v10.1.0 の次の版から**
+入る（CHANGELOG の Unreleased）。
+
 ## 責任分担
 
 | 担当                                | 内容                                                                                                                                                                 |
@@ -22,10 +25,16 @@ Banto は、監視用の状態モデルやクリック通知の API を持たな
 ## 1. プリセットを当てる
 
 ```ts
+import { onMount } from 'svelte';
 import { applyPreset } from '@banto/theme';
 
-applyPreset('control-room'); // <html data-banto-preset="control-room">
+onMount(() => applyPreset('control-room')); // <html data-banto-preset="control-room">
 ```
+
+- `applyPreset` は `document.documentElement` を直接触るので、**ブラウザでだけ走る場所**（`onMount`・イベント）から呼ぶ。
+  SSR 中のモジュール直下や `load` では呼ばない。テンプレート（`apps/admin-template`）は、設定の外観
+  （`settings.svelte.ts`）と `app.html` の起動時の復元がこの経路なので、**テンプレートのアプリでは設定の外観に
+  任せれば自分で呼ばなくてよい**。
 
 - `@banto/theme/css` を読めば `banto-control-room.css` も入る。属性が無ければ何も変えない。
 - **明暗に関係なく常に濃色**。`data-theme` の `light` と `dark` で見た目は変わらない。
@@ -41,8 +50,11 @@ applyPreset('control-room'); // <html data-banto-preset="control-room">
 | `--banto-control-room-hue` / `--banto-control-room-accent-hue`   | 面・線の色相とシアンの色相                                                                            |
 | `--banto-control-room-plate-cut`                                 | 見出しの板の右端の斜めの幅                                                                            |
 | `.banto-title-plate`・`__text`・`--rule`                         | 下流の独自のパネルの見出しを、control-room のときだけ青い板にする（standard・glass では何も足さない） |
-| `--banto-<段>`・`--banto-<段>-fill`・`--banto-<段>-tint(-text)`  | 状態の段の色（neutral・success・caution・warning・danger。#1068）                                     |
+| `--banto-<段>`・`--banto-<段>-fill`・`--banto-<段>-tint(-text)`  | 状態の段の色（success・caution・warning・danger。neutral は下の例外。#1068）                          |
 | `WorkspaceBackground`（`@banto/ui`）・`DockHost` の `background` | ワークスペースの最背面の背景（任意。#1000）                                                           |
+
+**neutral の例外:** neutral は `--banto-neutral-fill` だけが段のトークンで、`--banto-neutral` と
+`-tint` / `-tint-text` は無い。文字と淡い地は `--banto-text-muted` / `--banto-surface-muted` を使う。
 
 値と名前の一覧は [packages/theme/README.md](../../packages/theme/README.md)（「control-room プリセット」「状態の段のトークン」）、
 `WorkspaceBackground` は [packages/ui/README.md](../../packages/ui/README.md) の「WorkspaceBackground」。
@@ -104,7 +116,7 @@ applyPreset('control-room'); // <html data-banto-preset="control-room">
 - **読む面は不透明にする。** 一覧・入力・トレンドの描画面・ダイアログは、不透明な面
   （`--banto-surface-overlay`。glass の `--banto-surface` は半透明なので使わない）の上に置く。背景の画像に可読性を左右させない。
 - **入れ子のプリセットは境界になる。** control-room の中に別の `data-banto-preset` を付けた要素を置くと、その中には control-room
-  の装飾が当たらない。ただし**角のトークン（`--banto-radius-*`）と `color-scheme` は戻らない**。戻るもの・戻らないものは
+  の装飾が当たらない。ただし、止まるのは**装飾だけ**で、面や文字の役割色まで戻すには、その要素に `data-theme` も付ける。さらに**角のトークン（`--banto-radius-*`）と `color-scheme` は戻らない**。戻るもの・戻らないものは
   [theme README「control-room プリセット」](../../packages/theme/README.md#control-room-プリセット次の版から試作)。
 - **操作の契約は変えない。** 外観を当てても、hover・選択・フォーカス・無効の判別とキーボード／タッチ操作は保つ。動きを足すなら
   `prefers-reduced-motion` に対応する。
