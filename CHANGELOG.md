@@ -30,6 +30,8 @@
 
 - feat(scaffold): control-room を、Glass と同じ**オプション資産**（`controlRoom`）として `pnpm scaffold` に足した（Issue #1000）。`minimal`・`display` が外し、`standard`・`full` は残す。`banto-control-room.css`・`ThemePreset` / `isThemePreset` の語・設定とコマンドパレットの選択肢・`/theme-lab` のプリセット切替・control-room だけを検査するテストを外す（`packages/ui` の部品と `Header.svelte` のセレクタは、属性が付かなければ当たらないので残す）。Glass と control-room はどちらを先に外しても（`--interactive` の個別選択も）同じ結果になる。手順は [docs/recipes/remove-optional-assets.md](docs/recipes/remove-optional-assets.md)。
 
+- docs(recipes): control-room を下流の部品に当てる手順と、Banto・下流・利用アプリの責任分担をまとめた [docs/recipes/control-room-downstream.md](docs/recipes/control-room-downstream.md) を足した（Issue #1000。文書のみ）。
+
 - chore(fixtures): v10.1.0 のタグ後の外部利用 fixture の ref を `v10.1.0` に更新した。[10.1.0] に「検証した組み合わせ」を追記。
 
 ## [10.1.0] - 2026-11-29
