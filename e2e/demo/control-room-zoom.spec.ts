@@ -3,7 +3,11 @@
  * control, and what is needed can be scrolled to"). Browser zoom halves the CSS viewport, so
  * 1280x800 at 200% is a 640x400 viewport; that is what these tests use, on /theme-lab (the
  * preview with the control-room preset, and with standard for comparison) and on
- * /theme-lab/workspace. The WebView2 zoom of the real Tauri shell is out of scope (#757).
+ * /theme-lab/workspace.
+ *
+ * Scope: a 640x400 CSS viewport tests the reflow of a narrow, short screen. It is not the
+ * browser's real zoom and not the OS display scale; the WebView2 zoom of the real Tauri shell
+ * (Windows) is out of scope here and tracked in #757.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { primeThemeAndAuth, type ThemePreset } from '../visual/theme';
@@ -27,13 +31,73 @@ async function openLab(page: Page, preset: ThemePreset): Promise<void> {
 	}).toPass({ timeout: 60_000 });
 }
 
-/** Scrolls into view, then proves the control is inside the viewport and takes a (trial) click. */
-async function reachable(locator: Locator): Promise<void> {
+type Box = { left: number; top: number; right: number; bottom: number };
+
+/**
+ * Proves the whole rectangle of the element (all four edges, not just the click point) lies in
+ * the part of the screen the user can see: inside the viewport, inside every scrolling /
+ * clipping ancestor, and not under a fixed or sticky element (shell header, launcher bar, ...).
+ * Inside a modal dialog the page behind the scrim does not count as an obstacle.
+ */
+async function expectFullyVisible(locator: Locator, what: string): Promise<void> {
+	const problem = await locator.evaluate((el) => {
+		const r = el.getBoundingClientRect();
+		const vw = document.documentElement.clientWidth;
+		const vh = document.documentElement.clientHeight;
+		const tol = 1;
+		const fmt = (b: Box) =>
+			`[${Math.round(b.left)},${Math.round(b.top)} - ${Math.round(b.right)},${Math.round(b.bottom)}]`;
+		const inside = (o: Box, area: Box) =>
+			o.left >= area.left - tol &&
+			o.top >= area.top - tol &&
+			o.right <= area.right + tol &&
+			o.bottom <= area.bottom + tol;
+		if (r.width <= 0 || r.height <= 0) return `empty box ${fmt(r)}`;
+		const view = { left: 0, top: 0, right: vw, bottom: vh };
+		if (!inside(r, view)) return `${fmt(r)} sticks out of the viewport ${fmt(view)}`;
+		// scrolling / clipping ancestors
+		for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+			const cs = getComputedStyle(a);
+			if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+			const c = a.getBoundingClientRect();
+			const area = {
+				left: cs.overflowX === 'visible' ? -Infinity : c.left + a.clientLeft,
+				right: cs.overflowX === 'visible' ? Infinity : c.left + a.clientLeft + a.clientWidth,
+				top: cs.overflowY === 'visible' ? -Infinity : c.top + a.clientTop,
+				bottom: cs.overflowY === 'visible' ? Infinity : c.top + a.clientTop + a.clientHeight
+			};
+			if (!inside(r, area)) {
+				return `${fmt(r)} is clipped by <${a.tagName.toLowerCase()} class="${a.className}"> ${fmt(area)}`;
+			}
+		}
+		// fixed / sticky obstacles (not in a modal: its scrim hides the page behind)
+		if (!el.closest('[role="dialog"]')) {
+			for (const o of document.body.querySelectorAll('*')) {
+				if (o.contains(el) || el.contains(o)) continue;
+				const cs = getComputedStyle(o);
+				if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+				if (cs.visibility === 'hidden' || cs.display === 'none' || cs.pointerEvents === 'none') {
+					continue;
+				}
+				const b = o.getBoundingClientRect();
+				if (b.width <= 0 || b.height <= 0) continue;
+				if (b.width * b.height > 0.9 * vw * vh) continue; // full-screen scrim / layer
+				const overlapX = Math.min(r.right, b.right) - Math.max(r.left, b.left);
+				const overlapY = Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top);
+				if (overlapX > tol && overlapY > tol) {
+					return `${fmt(r)} is covered by ${cs.position} <${o.tagName.toLowerCase()} class="${o.className}"> ${fmt(b)}`;
+				}
+			}
+		}
+		return '';
+	});
+	expect(problem, `${what} is fully visible`).toBe('');
+}
+
+/** Scrolls into view, then proves the whole control is visible and takes a (trial) click. */
+async function reachable(locator: Locator, what = 'control'): Promise<void> {
 	await locator.scrollIntoViewIfNeeded();
-	const view = locator.page().viewportSize()!;
-	const box = (await locator.boundingBox())!;
-	expect(box.x, 'left edge on screen').toBeGreaterThanOrEqual(-0.5);
-	expect(box.x + box.width, 'right edge on screen').toBeLessThanOrEqual(view.width + 0.5);
+	await expectFullyVisible(locator, what);
 	await locator.click({ trial: true, timeout: 5_000 });
 }
 
@@ -57,15 +121,33 @@ for (const preset of ['control-room', 'standard'] as const) {
 			await preview(page).getByTestId('theme-lab-modal-open').click();
 			const dialog = page.getByRole('dialog', { name: '表示設定' });
 			await expect(dialog).toBeVisible();
+			// The sample body is short. Make it long here (the sample stays as it is) so the
+			// dialog has to scroll inside itself.
+			const body = dialog.locator('.body');
+			await body.evaluate((el) => {
+				const anchor = el.firstElementChild;
+				for (let i = 1; i <= 40; i++) {
+					const p = document.createElement('p');
+					p.textContent = `長い本文の行 ${i}`;
+					p.setAttribute('data-long-line', String(i));
+					el.insertBefore(p, anchor?.nextSibling ?? null);
+				}
+			});
+			const overflow = await body.evaluate((el) => ({
+				scroll: el.scrollHeight,
+				client: el.clientHeight
+			}));
+			expect(overflow.scroll, 'the body overflows and scrolls inside').toBeGreaterThan(
+				overflow.client + 50
+			);
+			// the dialog itself stays inside the viewport
+			await expectFullyVisible(dialog, 'the dialog');
+			const last = dialog.locator('[data-long-line="40"]');
+			await reachable(last, 'the last line of the body');
 			const apply = dialog.getByRole('button', { name: '適用する', exact: true });
 			const cancel = dialog.getByRole('button', { name: 'キャンセル', exact: true });
-			await reachable(cancel);
-			await reachable(apply);
-			// the dialog stays inside the viewport (it scrolls inside when its content is taller)
-			const box = (await dialog.boundingBox())!;
-			expect(box.y).toBeGreaterThanOrEqual(-0.5);
-			expect(box.y + box.height).toBeLessThanOrEqual(ZOOMED.height + 0.5);
-			expect(box.x + box.width).toBeLessThanOrEqual(ZOOMED.width + 0.5);
+			await reachable(cancel, 'the cancel button');
+			await reachable(apply, 'the apply button');
 			await apply.click();
 			await expect(dialog).toBeHidden();
 		});
@@ -112,10 +194,8 @@ for (const preset of ['control-room', 'standard'] as const) {
 				for (const [index, locator] of wanted.entries()) {
 					if (await locator.evaluate((el) => el === document.activeElement)) {
 						seen.add(index);
-						// the focused control was scrolled into the viewport
-						const box = (await locator.boundingBox())!;
-						expect(box.y + box.height).toBeGreaterThan(0);
-						expect(box.y).toBeLessThan(ZOOMED.height);
+						// the focused control was scrolled fully into the visible area
+						await expectFullyVisible(locator, `focused control ${index}`);
 					}
 				}
 			}
@@ -130,7 +210,7 @@ test('workspace: the controls and the stage scroll into view at zoom 200%', asyn
 	await page.goto('/theme-lab/workspace');
 	const stage = page.getByTestId('workspace-bg-stage');
 	await expect(stage).toBeVisible({ timeout: 60_000 });
-	await reachable(page.getByTestId('workspace-bg-dim'));
-	await reachable(page.getByTestId('workspace-bg-input'));
-	await reachable(stage.getByRole('button').first());
+	await reachable(page.getByTestId('workspace-bg-dim'), 'dim control');
+	await reachable(page.getByTestId('workspace-bg-input'), 'background input');
+	await reachable(stage.getByRole('button').first(), 'stage button');
 });
