@@ -11,6 +11,35 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## v10.1.0
+
+CHANGELOG [10.1.0] の移行の手順・消費側への注意 7 項目と、upgrading の例 18 を正とする。以下は下流向けの補足
+（banto-industrial・temp-scada に共通。宛先があるものは見出しに書く）。
+
+- **#1075（grid の件数・集計の書き方）**: 既定が端末のロケールから 'ja' に変わる。日本語で表示する画面は見た目が同じ。
+  英語などに切り替えられる画面でグループ化・集計を使っていれば、`messages.formatNumber` を渡す
+  （`i18n.ts` を写している下流は `gridMessages()` を写し直せば入る）。
+- **#1080（閉じた後に失敗した保存の知らせ）**: インライン編集の `onCellEdit` が reject しうる grid（PLC・タグへの書き込みを
+  セルから行う一覧など）は、確定した直後に別のセルを開く・行が消える、の後で失敗すると、表の下に `role="alert"` の
+  知らせが出る。自前のトースト・エラー表示と二重にならないか、`[role="alert"]` を数える E2E が外れないかを確かめる。
+- **#1074（Glass）**: Glass を使う画面の visual の基準画像は作り直す（状態の文字色がわずかに変わる）。標準は変わらない。
+- **`Required<GridMessages>`・`Required<UiMessages>`** を使っていれば、増えたキーを足す
+  （grid 4 つ・ui の `pagination*` 10 個。CHANGELOG [10.1.0] A の「移行注意」）。
+- **#1068・#1069・#1070 → 設備監視画面を検討している下流**（要請元）: 自前の黄の段・ランプの色は
+  `--banto-caution*`・`--banto-<state>-fill` に、`rowClass` と自前の CSS で塗っている行の地は `rowTone` に、
+  自前のページ送りは `Pagination` と `BantoGrid` の `pageSize` に置き換えられる。状態と段の対応・ランプの部品は
+  下流が持つ（#1000 の分担どおり）。`-fill` は上に文字を載せない表示専用。ページ表示は client モードだけで、
+  server モードの履歴は provider で切って `Pagination`（総数が分からなければ `pageCount` を省いて `hasNext`）を外で組む。
+- **#1071 → 同上**（対策資料の PDF・部品手配のリンク）: 自前で opener・shell 系の plugin を足している下流は、
+  `openExternalUrl`（既定は `https:` だけ）と `openLocalDocument`（資料のフォルダの中の `.pdf` だけ）に寄せられる。
+  capability は scope つきの `opener:allow-open-url` だけにし、`opener:default`・`open-path` は入れない。
+  自前の `Cargo.lock` には `tauri-plugin-opener` の系統で crate が 33 増える（Windows のビルドに入るのは 2 つ）。
+  `local_documents.rs` を写すなら、Windows 限定の `webview2-com` 0.39・`windows-core` 0.62 を、下流の tauri・wry が
+  引いている版に合わせて足す（版がずれると crate が二重に入る）。資料のフォルダの書き込み権限は運用で絞る（ADR-0040 §8）。
+  Linux（WebKitGTK）では PDF は表示されない。
+- **Tauri のコマンドを写す下流**: `local_document_open`・`documents_dir_get`・`documents_dir_set` を写したら、
+  `scripts/verify-architecture.mjs` の一覧も写す（写さないと `pnpm verify:architecture` が落ちる）。
+
 ## v10.0.0
 
 CHANGELOG [10.0.0] の移行の手順・消費側への注意 13 項目と、upgrading の例 17 を正とする。以下は下流向けの補足。

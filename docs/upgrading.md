@@ -1535,3 +1535,87 @@ pop-out を使うアプリの capability の例:
 5. 単一起動を取り込んだデスクトップ版は、同じ版の 2 つめが起動せず、起動中の窓が前に出ること。
 6. `pnpm scaffold --dry-run` が 4 プリセットで通ること（scaffold を使う派生アプリ）。visual の基準画像を Linux で作り直す。
 7. 同期記録に「v10.0.0 取込済（`data-modal-exempt` の要否・capability の 2 行・単一起動の有無）」を書く。
+
+### 例 18: v10.0.x → v10.1.0（grid のページ表示と `Pagination`・`rowTone`・状態の段のトークン・外部の URL と手元の PDF を開く口。A と B・挙動の変更）
+
+`BantoGrid` をページ単位で表示できるようにし、ページ送り `Pagination` を足した（#1070）。行全体の地を塗る `rowTone`（#1069）、
+状態を色で 5 段に分けるトークン（#1068）、外部の URL を既定のブラウザで開く `openExternalUrl`
+（#1071、[ADR-0039](adr/0039-external-url-opener.md)）、手元の PDF を資料のフォルダの中だけ別窓で開く `openLocalDocument`
+（#1071、[ADR-0040](adr/0040-local-pdf-document-window.md)）を足した。API の削除・改名はなく、公開の union への種類の追加もない。
+migration もない。**minor**: 追加だけで、既存のコードはそのままコンパイルでき、渡さなければ・呼ばなければ見た目も DOM も変わらない。
+タグを上げるだけで変わるのは、不具合の修正の 3 つ。
+
+1. grid のグループ見出しの件数と組み込みの集計（`count`・`sum`・`avg`）の既定の書き方が、端末のロケールから 'ja' になる（#1075）。
+   ja の端末では見た目は同じ。
+2. エディタを閉じた後に失敗した保存が、grid の下の `role="alert"` の知らせに出る（#1080 のレビュー。これまでは何も出なかった）。
+3. Glass のときだけ、状態の文字色がわずかに濃く（ダークは明るく）なる（#1074）。
+
+| 経路 | 項目 | 取り込み |
+| ---- | ---- | -------- |
+| A | `@banto/grid-svelte` を上げる | **件数・集計の既定の書き方が 'ja'**（ja 以外の表示言語は `messages.formatNumber` を渡す）。**閉じた後に失敗した保存の知らせ**（訳すなら `inlineEditLateError`・`inlineEditLateErrorDismiss`）。追加: `pageSize`・`page`・`onPageChange`・`onPageInfoChange`（client モードだけ）、`rowTone`、`GridPageInfo`・`normalizePageSize`・`pageCountOf`・`clampPage`。`Required<GridMessages>` は `formatNumber`・`selectAllPageRows`・`inlineEditLateError`・`inlineEditLateErrorDismiss` を足す |
+| A | `@banto/ui` を上げる | 追加だけ: `Pagination`（前・次とページの表示。任意で件数の選択・全件数）。`Required<UiMessages>` は `pagination*` の 10 個を足す |
+| A | `@banto/theme` を上げる | **Glass のときだけ状態の文字色が変わる**（基準画像を作り直す）。追加: `--banto-caution`・`--banto-caution-tint`・`--banto-caution-tint-text` と `--banto-<neutral/success/caution/warning/danger>-fill`。既存のトークンの値（標準）は変わらない |
+| A | `@banto/admin-core`・`banto-core` を上げる | 追加だけ: `openExternalUrl`・`checkExternalUrl`、`openLocalDocument`・`checkLocalDocumentPath`、`banto_core::local_document`。呼ばなければ何も変わらない |
+| B | `src/lib/banto/i18n.ts`・`messages/{ja,en}.json` | `gridMessages()` の `formatNumber`（表示言語の書き方）と、ページ表示・知らせの文言、`paginationMessages()`。`i18n.ts` を写している下流は取り込む |
+| B | 外部の URL を開く（`openExternal.ts`・`src-tauri/Cargo.toml`・`lib.rs`・`capabilities/default.json`） | 取り込みは任意。使うなら 4 つをまとめて写す（[open-external-url.md](recipes/open-external-url.md)） |
+| B | 手元の PDF を開く（`openLocalDocument.ts`・`local_documents.rs`・`documents_setting.rs`・`lib.rs`・`Cargo.toml`・`documentsDir.ts`・`DocumentsDirCard.svelte`・`DataSection.svelte`・`scripts/verify-architecture.mjs`） | 取り込みは任意。使うならまとめて写す（[open-local-pdf.md](recipes/open-local-pdf.md)）。資料の窓に capability は足さない |
+| B | `settings.svelte.ts`・`ResourceListPage.svelte`・`AppearanceSection.svelte` | リソースの入力をドロワーかダイアログかで選ぶ設定（#1064）。取り込みは任意。既定はドロワーのまま |
+| B | `src/routes/(app)/ui-demo/+page.svelte` | 見本のカード（`Pagination`、「BantoGrid + Pagination」、`?rowTone=1`）。写すと `ui-demo` の基準画像は全ページ作り直し |
+| C | DB・設定キー・配布物 | migration なし。B を取り込むと、設定キー `documents.dir`・`documents.allow_save_and_print`、UI 設定キー `ui.formPresentation`、capability の `opener:allow-open-url`（scope つき）、`src-tauri` の依存 `tauri-plugin-opener`・`webview2-com`・`windows-core` が増える。`tauri.conf.json` は版数のみ |
+
+ページ表示の配線の例（grid はページ送りを描かない。grid の下に `Pagination` を置く）:
+
+```svelte
+<script lang="ts">
+	import { BantoGrid, type GridPageInfo } from '@banto/grid-svelte';
+	import { Pagination } from '@banto/ui';
+
+	let page = $state(1);
+	let info = $state<GridPageInfo>({ pageCount: 0, rowCount: 0 });
+</script>
+
+<BantoGrid
+	{columns}
+	{rows}
+	pageSize={20}
+	{page}
+	onPageChange={(next) => (page = next)}
+	onPageInfoChange={(next) => (info = next)}
+/>
+<Pagination
+	{page}
+	pageCount={info.pageCount}
+	totalCount={info.rowCount}
+	onPageChange={(next) => (page = next)}
+/>
+```
+
+外部の URL を開くアプリの capability の例（`opener:default`・`open-path`・`reveal-item-in-dir` は入れない）:
+
+```json
+// src-tauri/capabilities/default.json の permissions
+{
+	"identifier": "opener:allow-open-url",
+	"allow": [{ "url": "https://*" }]
+}
+```
+
+進め方:
+
+1. A のタグを上げ、`pnpm check`・`cargo test` を通す。型エラーが出るのは `Required<GridMessages>`・`Required<UiMessages>` だけ。
+2. ja 以外の表示言語で grid のグループ化・集計を使うアプリは、`messages.formatNumber` を渡す
+   （テンプレートの `gridMessages()` は `value.toLocaleString(getLocale(), options)`）。
+3. インライン編集の保存の失敗を、アプリの側でもトーストなどで出しているなら、grid の下の知らせと二重にならないか確かめる。
+4. Glass を使うアプリは、基準画像を作り直す。状態の文字色の値を自分で固定している CSS・テストは、Glass の上書きに合わせる。
+5. コピーしたテンプレートは、B の差分を機能ごとに読んで写す。Tauri のコマンドを写したら `scripts/verify-architecture.mjs` も写す。
+6. 新しい機能（ページ表示・`rowTone`・状態の段・資料を開く）は、使う画面から順に足す。状態は色だけに頼らず、文字やアイコンを併記する。
+
+確認項目:
+
+1. `pnpm check`・`pnpm build`・`pnpm verify:architecture`・`cargo test`。
+2. grid のグループ見出しの件数・集計が、表示言語の書き方で出ること。
+3. インライン編集のある grid で、確定した直後にエディタが閉じる操作の後に保存が失敗すると、表の下に知らせが出て「閉じる」で消えること。
+4. 取り込んだなら: `openExternalUrl` で `https:` だけが既定のブラウザで開くこと。資料のフォルダ（設定 → データ管理）を設定すると
+   PDF が別窓で開き、フォルダの外・`.pdf` 以外は拒まれること。保存・印刷のボタンが既定で出ないこと（Windows）。
+5. `pnpm scaffold --dry-run` が 4 プリセットで通ること（scaffold を使う派生アプリ）。visual の基準画像を Linux で作り直す。
+6. 同期記録に「v10.1.0 取込済（`formatNumber` の要否・資料を開く口の有無・Glass の基準画像）」を書く。

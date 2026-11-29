@@ -22,6 +22,97 @@
 
 ## [Unreleased]
 
+## [10.1.0] - 2026-11-29
+
+**v10.1.0 — `BantoGrid` をページ単位で表示できるようにし（`pageSize`・`page`、#1070）、前後とページの表示だけのページ送り `Pagination` を `@banto/ui` に足した（#1070）。行全体の地を役割の色で塗る `rowTone`（#1069）、状態を色で 5 段に分けるトークン（黄の caution と、ランプ用の fill 5 段、#1068）、外部の URL を既定のブラウザで開く `openExternalUrl`（#1071、[ADR-0039](docs/adr/0039-external-url-opener.md)）、手元の PDF を資料のフォルダの中だけアプリの別窓で開く `openLocalDocument`（#1071、[ADR-0040](docs/adr/0040-local-pdf-document-window.md)）を足した。グループ見出しの件数と組み込みの集計を表示言語の書き方にし（#1075）、Glass の面で状態の文字色が 4.5:1 を割っていたのを直した（#1074）。** 既存の公開 API の削除・改名は無く、公開の union に種類も足していない（`crates/*/src`・`apps/*/core/src` の `pub` の行の削除も、`packages/*/src/index.ts` の export の削除も 0 件）。migration も増えない（v10.0.0 の DB はそのまま使える）。**minor にした理由**: 新しい部品・props・関数・トークン・省略できるメッセージのキーを足しただけで、既存のコードはそのままコンパイルでき、渡さなければ・呼ばなければ見た目も DOM も変わらない。タグを上げるだけで変わるのは次の 3 つで、どれも不具合の修正として「消費側への注意」に挙げる。
+
+1. **グループ見出しの件数と組み込みの集計（`count`・`sum`・`avg`）の既定の書き方が、端末のロケールから 'ja' になる（#1075）**: 表示言語に合わせていなかった不具合の修正。ja の端末では見た目は同じ。ja 以外の表示言語のアプリは `messages.formatNumber` を渡す。
+2. **エディタを閉じた後に失敗した保存が、grid の下の知らせに出る（#1080 のレビュー）**: これまで黙って失われていた失敗を出す修正。ページ表示を使わない既存の経路（確定した直後に行が絞り込みで消える・別のセルを開く、など）でも出る。
+3. **Glass のときだけ、状態の文字色（danger・warning・success・info）がわずかに濃く（ダークは明るく）なる（#1074）**: コントラストの修正。標準の見た目と値は変わらない。
+
+移行の手順（v10.0.0 から）:
+
+1. 依存のタグを `v10.0.0` から `v10.1.0` に上げる（npm と Rust を同じタグに）。
+2. **ja 以外の表示言語で `BantoGrid` のグループ化・集計を使うアプリ**は、`messages.formatNumber` に表示言語の整形（`(value, options) => value.toLocaleString(表示言語, options)`）を渡す。渡さなければ、桁区切り・小数点は 'ja' の書き方になる。
+3. **`Required<GridMessages>`・`Required<UiMessages>` で全部のキーを実装しているコード**は、増えたキーを足す（下の A の「移行注意」。省略可の型のままなら足さなくてもコンパイルでき、日本語の既定が使われる）。
+4. **Glass の画面の基準画像**と、**状態の文字色の値を自分で固定しているテスト・CSS** は、Glass の上書きに合わせて作り直す・直す。
+5. コピーしたテンプレートを取り込むなら下の B。DB・既存の設定は変更なし。詳しい手順は [docs/upgrading.md](docs/upgrading.md) の例 18。
+
+派生アプリへの影響: 依存のタグを上げるだけで動きが変わるのは、上の 3 つ（下の A の「挙動の変化」）。型エラーになるのは、下の A の「移行注意」に挙げた `Required<…>` の書き方だけ（公開の union への種類の追加は無い）。
+
+| 経路                             | 影響                           | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. 依存（`@banto/*`・`banto-*`） | あり                           | `v10.0.0` → `v10.1.0`（npm と Rust を同じタグに）。API の削除・改名は無い。追加: ui（`Pagination`・`UiMessages` の `pagination*`）、grid-svelte（`pageSize`・`page`・`onPageChange`・`onPageInfoChange`・`rowTone`、`GridMessages` の `formatNumber`・`selectAllPageRows`・`inlineEditLateError`・`inlineEditLateErrorDismiss`、`GridPageInfo`・`normalizePageSize`・`pageCountOf`・`clampPage`）、theme（caution の 3 つと `-fill` の 5 つ）、admin-core（`openExternalUrl`・`checkExternalUrl`・`openLocalDocument`・`checkLocalDocumentPath` ほか）、banto-core（`local_document`）。挙動の変化: grid の件数・集計の既定の書き方（'ja'）、閉じた後に失敗した保存の知らせ、Glass の状態の文字色。 |
+| B. コピーしたテンプレート        | あり                           | 外部の URL を開く配線（`openExternal.ts`・`tauri-plugin-opener`・capability）、手元の PDF を開く配線（`openLocalDocument.ts`・`local_documents.rs`・`documents_setting.rs`・設定画面の欄 `DocumentsDirCard.svelte`）、リソースの入力をドロワーかダイアログかで選ぶ設定（`settings.svelte.ts`・`ResourceListPage.svelte`・`AppearanceSection.svelte`）、grid・ページ送りの文言（`i18n.ts`・辞書）、`/ui-demo` の見本。取り込みは任意。                                                                                                                                                                                                                                                               |
+| C. DB・設定・配布資産            | あり（B を取り込んだ場合だけ） | migration は増えない。設定キーの追加: `documents.dir`・`documents.allow_save_and_print`（どちらも未設定なら機能は無効・既定のまま）、UI 設定キー `ui.formPresentation`。テンプレートの capability に scope つきの `opener:allow-open-url`、`src-tauri` の直接の依存に `tauri-plugin-opener`・`webview2-com`・`windows-core`（後ろの 2 つは Windows 限定）。`tauri.conf.json` は版数のみ。                                                                                                                                                                                                                                                                                                           |
+
+### A. 共通パッケージ・クレート
+
+- 対象: `@banto/ui`・`@banto/grid-svelte`・`@banto/theme`・`@banto/admin-core`・`banto-core`（ほかのパッケージ・クレートは版数のみ）。
+- 更新: `v10.0.0` → `v10.1.0`（npm と Rust を同じタグに）。
+- 追加 API（いずれも任意。渡さなければ・呼ばなければ今までどおり）:
+  - ui: `Pagination`（`page`・`pageCount`・`onPageChange`、任意で `pageSize`・`pageSizeOptions`・`onPageSizeChange`・`totalCount`・`hasNext`・`label`・`messages`）、`UiMessages` の `paginationLabel`・`paginationPrev`・`paginationNext`・`paginationPage`・`paginationPageChanged`・`paginationPageUnknown`・`paginationPageChangedUnknown`・`paginationPageSize`・`paginationPageSizeOption`・`paginationTotal`（どれも省略でき、既定は日本語）。
+  - grid-svelte: `BantoGrid` の `pageSize`・`page`・`onPageChange`・`onPageInfoChange`（#1070。client モードだけ。`mode="server"` と `state.groupBy` があるときは `pageSize` を無視して `console.warn` を 1 回）と `rowTone`（#1069）、`GridMessages` の `formatNumber`・`selectAllPageRows`・`inlineEditLateError`・`inlineEditLateErrorDismiss`（どれも省略でき、既定は日本語・'ja'）、型 `GridPageInfo` と純関数 `normalizePageSize`・`pageCountOf`・`clampPage`、`buildGroupedView` の末尾の省略できる引数 `formatNumber`。
+  - theme: `--banto-caution`・`--banto-caution-tint`・`--banto-caution-tint-text` と、`--banto-neutral-fill`・`--banto-success-fill`・`--banto-caution-fill`・`--banto-warning-fill`・`--banto-danger-fill`（#1068。既存のトークンの値は変わらない）。
+  - admin-core: `checkExternalUrl`・`openExternalUrl`、定数 `OPEN_URL_COMMAND`・`DEFAULT_EXTERNAL_URL_SCHEMES`・`FORBIDDEN_EXTERNAL_URL_SCHEMES`、型 `ExternalUrlRefusal`・`ExternalUrlCheck`・`ExternalUrlCheckOptions`・`OpenExternalUrlOptions`・`OpenExternalUrlResult`（#1071 の前半）。`checkLocalDocumentPath`・`openLocalDocument`、定数 `OPEN_LOCAL_DOCUMENT_COMMAND`・`MAX_LOCAL_DOCUMENT_PATH_BYTES`、型 `LocalDocumentRefusal`・`LocalDocumentCheck`・`OpenLocalDocumentOptions`・`OpenLocalDocumentResult`（#1071 の後半）。どれも例外を投げず `{ ok, … }` を返し、`isTauri`・`invoke` は注入（`@tauri-apps/api` には依存しない）。
+  - banto-core: モジュール `local_document`（`check_relative_path`・`resolve_local_document`・`probe_local_document`・`read_local_document`・`document_root_from_setting`・`check_document_root`、`LocalDocumentError`）。
+- 挙動の変化（タグを上げるだけで変わるもの。コードの書き換えは要らない）:
+  - **grid-svelte（#1075）**: グループ見出しの件数と組み込みの集計（`count`・`sum`・`avg`）は、端末のロケール（引数なしの `toLocaleString()`）ではなく `GridMessages.formatNumber` で整形する。既定は、ほかの既定のメッセージに合わせて 'ja'。ja の端末では見た目は同じ。
+  - **grid-svelte（#1080 のレビュー）**: エディタを閉じた後に reject された保存を、表の下（一括操作バーと同じ位置）の `role="alert"` の知らせ「`<行の名前>`の`<列の見出し>`を保存できませんでした: `<message>`」と「閉じる」ボタンで出し、利用者が閉じるまで残す。知らせが無い間は DOM もレイアウトも変わらない。エディタが開いたままの失敗は今までどおりセルのエラー。成功は知らせない。
+  - **theme（#1074）**: Glass のときだけ、`--banto-danger`・`--banto-warning`・`--banto-success`・`--banto-info`（ライト × Glass）と `--banto-danger`・`--banto-danger-tint-text`（ダーク × Glass）を、色相を保ったまま明度を動かした値に上書きする（値は下の「変更の一覧」）。標準の見た目と値は変わらない。
+- 移行注意（ソース互換の破壊。網羅の書き方に限る）:
+  1. **`Required<GridMessages>` で全部のキーを実装しているコード**: `formatNumber`・`selectAllPageRows`・`inlineEditLateError`・`inlineEditLateErrorDismiss` を足す（省略可の型のままなら足さなくてもコンパイルでき、既定が使われる）。
+  2. **`Required<UiMessages>` で全部のキーを実装しているコード**: `pagination*` の 10 個を足す（同上）。
+- 消費側への注意（確かめるもの）:
+  1. **ja 以外の表示言語で grid のグループ化・集計を使う画面（#1075）**: 既定が端末のロケールから 'ja' の書き方に変わる。`messages.formatNumber` に表示言語の整形を渡す。ja 以外のロケールの端末で、グループ見出しの件数・集計の文字（桁区切り・小数点）をそのまま探している E2E は外れることがある。
+  2. **インライン編集の保存（`onCellEdit`）が reject しうる grid（#1080 のレビュー）**: 確定した直後にエディタが閉じる経路（行が絞り込みで消える・行が削除される・server モードで読み込みから外れる・列が隠れる・別のセルを開く・ページが変わる）で失敗すると、表の下に `role="alert"` の知らせが出る。これまでは何も出なかった。同じ失敗をアプリの側でもトーストなどで出しているなら、二重の知らせにならないか確かめる。grid を含む範囲の `[role="alert"]` を数える試験は増えることがある。文言を訳すなら `inlineEditLateError`・`inlineEditLateErrorDismiss`。
+  3. **Glass の画面（#1074）**: 状態の文字色がわずかに濃く（ダークは明るく）なる。Glass の画面の基準画像は作り直す。これらの値を自分で固定している CSS・テストは、Glass の上書きと合わせる。
+  4. **ページ表示（`pageSize`）を使い始めるアプリ**: grid はページ送りを描かない。grid の下に `Pagination` を置き、`onPageInfoChange` の値を `pageCount`・`totalCount` に渡す。見出しの「すべて選択」は今のページの行だけを選ぶ・外す。ページが変わると開いていた編集は閉じる。server モードとグループ化では `pageSize` は効かない（server モードは provider で切り、`Pagination` を外で組む）。
+  5. **`rowTone`・caution・`-fill` を使い始めるアプリ**: 見た目だけで ARIA は変えない。状態は色だけに頼らず、列の文字やアイコンでも伝える。`-fill` は上に文字を載せない状態表示用（面に 3:1）で、文字色には使わない。状態と段の対応は利用側が決める。
+  6. **`openExternalUrl` を使い始めるアプリ**: 既定で開くのは `https:` だけ（`allowedSchemes` で足す）。デスクトップ版は `tauri-plugin-opener` の登録と、scope つきの `opener:allow-open-url` が要る（下の B・C。`opener:default`・`open-path`・`reveal-item-in-dir` は入れない）。
+  7. **`openLocalDocument` を使い始めるアプリ**: 資料のフォルダ（設定 `documents.dir`）を設定しなければ何も開かない（`not-configured`）。ブラウザでは `unavailable`。Linux（WebKitGTK）では PDF は表示されない。保存・印刷は既定で隠す（Windows の WebView2 だけ）が、**写しを取らせない保証ではない**。フォルダの書き込み権限は運用で絞る（ADR-0040 §8）。
+- 依存を上げずに留まれるか: できる（`v10.0.0` のタグに固定したまま使える）。
+
+### B. コピーしたテンプレート
+
+- 変更あり（取り込みは任意。取り込まなくても、A のタグを上げたテンプレートは今までどおり動く。ただし A の「挙動の変化」「移行注意」は写しの有無によらず当たる。`git diff --stat v10.0.0 v10.1.0 -- apps/admin-template/src` の 15 ファイルと、`src` の外（`apps/admin-template/src-tauri`・`messages`、ルートの `scripts`・`e2e`）の差分で洗った一式）:
+  - **外部の URL を開く（#1071 の前半、ADR-0039）**: `src/lib/banto/openExternal.ts`・`openExternal.test.ts`（新）、`src-tauri/Cargo.toml`（`tauri-plugin-opener` の 1 行）、`src-tauri/src/lib.rs`（`run()` の `.plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())`）、`src-tauri/capabilities/default.json`（scope つきの `opener:allow-open-url`）。
+  - **手元の PDF を開く（#1071 の後半、ADR-0040）**: `src/lib/banto/openLocalDocument.ts`・`openLocalDocument.test.ts`（新）、`src-tauri/src/local_documents.rs`（新）、`src-tauri/src/lib.rs`（`mod local_documents;`、コマンド `local_document_open`、`.manage(local_documents::LocalDocumentWindows::default())`、URI scheme `banto-doc` の登録、`invoke_handler` への追加）、`src-tauri/Cargo.toml`（`webview2-com`・`windows-core` の 2 行。Windows 限定）、試験 `src-tauri/src/tests/local_documents.rs`（新）・`src-tauri/src/tests.rs`。
+  - **資料のフォルダの設定の欄（#1071 の続き）**: `src/lib/banto/documentsDir.ts`・`documentsDir.test.ts`（新）、`src/routes/(app)/settings/DocumentsDirCard.svelte`（新）、`src/routes/(app)/settings/DataSection.svelte`（カードを置く）、`src-tauri/src/documents_setting.rs`（新）、`src-tauri/src/lib.rs`（`mod documents_setting;`、コマンド `documents_dir_get`・`documents_dir_set`）、試験 `src-tauri/src/tests/documents_setting.rs`（新）。
+  - **リソースの入力をドロワーかダイアログかで選ぶ設定（#1064）**: `src/lib/settings.svelte.ts`・`settings.test.ts`、`src/lib/resource/ResourceListPage.svelte`、`src/routes/(app)/settings/AppearanceSection.svelte`。
+  - **grid・ページ送りの文言（#1070・#1075・#1080 のレビュー）**: `src/lib/banto/i18n.ts`（`gridMessages()` の `formatNumber`・`selectAllPageRows`・`inlineEditLateError`・`inlineEditLateErrorDismiss`、`paginationMessages()`）・`i18n.test.ts`。
+  - **見本（#1069・#1070・#1084）**: `src/routes/(app)/ui-demo/+page.svelte`（`Pagination` のカード、「BantoGrid + Pagination」のカード、`?rowTone=1` のときの行の色）。
+  - **辞書**: `messages/{ja,en}.json`（`grid.selectAllPageRows`・`grid.inlineEditLateError`・`grid.inlineEditLateErrorDismiss`・`pagination.*`・`uiDemo.pagination.*`・`uiDemo.gridPaging.*`・`settings.formPresentation*`・`settings.documentsDir*`。足すだけ）。
+  - **ルートのスクリプト**: `scripts/verify-architecture.mjs`（デスクトップだけのコマンド `local_document_open`・`documents_dir_set`・`documents_dir_get` を、REST の対が無いものとして登録）。
+  - **E2E**: `e2e/demo/form-presentation.spec.ts`・`grid-paging.spec.ts`（新）、`e2e/demo/forms-reference.spec.ts`、`e2e/visual/theme.ts`・`visual.spec.ts`、visual の基準画像（`ui-demo`・`settings` ほか。場面 `ui-demo-grid-row-tone-*` が増える）。
+- 写している下流への注意:
+  - **`src/lib/banto/i18n.ts` を写している下流**: `gridMessages()` の `formatNumber` を取り込まないと、表示言語を切り替えても grid の件数・集計が 'ja' の書き方のままになる（ja と en では桁区切り・小数点は同じ）。`selectAllPageRows` ほかと `paginationMessages()` は、ページ表示・`Pagination` を使うときに辞書のキーと一緒に写す（写さなければ日本語の既定で出る）。
+  - **Tauri のコマンドを足す写し**: `local_document_open`・`documents_dir_get`・`documents_dir_set` を `lib.rs` に写したら、`scripts/verify-architecture.mjs` の一覧も一緒に写す（写さないと `pnpm verify:architecture` が落ちる）。
+  - **`local_documents.rs` を写す下流**: `Cargo.toml` の `webview2-com`・`windows-core` の 2 行を一緒に写す（tauri・wry が引いている版に合わせる。`Cargo.lock` の crate は増えない）。資料の窓は capability を持たない（足さない）。
+  - **`tauri-plugin-opener` を足す下流**: 自前の `Cargo.lock` に crate が 33 増える（Windows のビルドに入るのは `tauri-plugin-opener` と `open` の 2 つ。残りは Linux の `zbus` の系統）。capability は scope つきの `opener:allow-open-url`（`https://*`）だけにする。
+  - **`ui-demo` を写している下流**: 見本のカードが増え、`ui-demo` の基準画像は全ページ作り直しになる。
+- 取り込む手順: ① 依存を `v10.1.0` に上げる。② `i18n.ts` と辞書を写す。③ 外部の URL を開くなら、`openExternal.ts`・`Cargo.toml` の 1 行・`lib.rs` の `.plugin(...)`・capability をまとめて写す。④ 手元の PDF を開くなら、`openLocalDocument.ts`・`local_documents.rs`・`documents_setting.rs`・`lib.rs` の配線・`Cargo.toml` の 2 行・設定画面の欄・`verify-architecture.mjs` をまとめて写す。⑤ 残りは機能ごとに写す。
+- 詳しい手順と確認項目は [upgrading.md の例 18](docs/upgrading.md)。
+
+### C. DB・設定・配布資産
+
+- マイグレーション: 追加なし（v10.0.0 の DB をそのまま使え、旧版のバイナリへそのまま戻せる）。
+- 設定キー（追加。B を取り込んだテンプレートだけ。どれも未設定なら今までどおり）: `documents.dir`（資料のフォルダの絶対パス。未設定・空なら機能は無効）、`documents.allow_save_and_print`（`true` のときだけ資料の窓に保存・印刷を出す）、UI 設定キー `ui.formPresentation`（`drawer` | `dialog`。既定は `drawer`。localStorage は `banto.formPresentation`）。`tauri.conf.json` は版数のみ。
+- capability: テンプレートの `src-tauri/capabilities/default.json` に、scope つきの `opener:allow-open-url`（`https://*`）が増える。資料の窓（`doc-<n>`）は capability を持たない。CSP の変更なし。
+- 依存: テンプレートの `src-tauri` の直接の依存に `tauri-plugin-opener`（2.x）と、Windows 限定の `webview2-com` 0.39・`windows-core` 0.62 が増える（後ろの 2 つは conventions §3 の例外の 9 件目、ADR-0040 §9。tauri・wry が引いている版で `Cargo.lock` の crate は増えない）。`banto-core` の dev-dependencies に `tempfile`（workspace にすでにある）。npm の依存の追加なし。
+- 配布物: 変更なし。
+
+### 更新後の確認（この版に関係する範囲）
+
+1. `pnpm check` / `pnpm build` / `pnpm verify:architecture` / `cargo test` / `pnpm dev`（画面が描画される）。
+2. **`BantoGrid` のグループ化・集計を使う画面で**: 件数・集計の桁区切り・小数点が表示言語の書き方であること（ja 以外の表示言語は `formatNumber` を渡した後で）。
+3. **インライン編集のある grid で**: 保存が失敗する条件を作り、確定した直後にエディタが閉じる操作（別のセルを開く、など）をして、表の下に知らせが出て「閉じる」で消えること。アプリの側の知らせと二重にならないこと。
+4. Glass を使うアプリ: 状態の文字色（エラー・警告・成功・情報）が読めること。基準画像を作り直す。
+5. 取り込んだなら: `openExternalUrl` で `https:` の URL が既定のブラウザで開き、`http:`・`file:` などは拒まれること。資料のフォルダを設定して PDF が別窓で開き、フォルダの外・`.pdf` 以外は拒まれること。設定 → 外観の「入力の表示」でドロワーとダイアログが切り替わること。
+6. scaffold を使う派生アプリは、4 プリセットの `pnpm scaffold --dry-run` が通ること。visual の基準画像（Linux で生成）は作り直しが要ることがある。
+
+### 変更の一覧
+
 - fix(admin-template): `/ui-demo` の「BantoGrid + Pagination」の見本の表を、**ページの行数に合わせて伸びる高さ**にした（#1080 の後の実機確認。見本だけ。部品は変わらない）。5 行ちょうどの固定の高さだったので、列が横にはみ出す幅（320〜400px、窓の最小幅で文字 200%）では WebView2（Windows）の横スクロールバーが 17px を取って 5 行目が隠れ、縦にもスクロールが出ていた（headless の e2e はスクロールバーを描かないので見えなかった）。10・20 件のページも中でスクロールせず全部の行が見える。広い幅の 5 件の見た目は変わらない。
 - feat(admin-template): **資料の窓（手元の PDF）のビューアの保存・印刷を既定で隠し**、設定で出せるようにした（#1071 の続き。[ADR-0040](docs/adr/0040-local-pdf-document-window.md) §9、レシピ [open-local-pdf.md](docs/recipes/open-local-pdf.md) §3。Windows の WebView2 だけ。macOS・Linux では何もしない）。隠すのは、ツールバーの保存・名前を付けて保存・印刷のボタン（`HiddenPdfToolbarItems`）、Ctrl+S・Ctrl+P などブラウザのショートカット（`AreBrowserAcceleratorKeysEnabled`。Ctrl+F・F5 なども一緒に効かなくなる）、右クリックのメニュー（`AreDefaultContextMenusEnabled`）。拡大縮小・ページ・検索・全画面のボタンは残る。設定のキーは **`documents.allow_save_and_print`**（`true` のときだけ出す。未設定・それ以外の値は隠す。`documents.dir` と同じ `settings_set` で書く）。読むのは資料を開く操作のたびで、資料を読み込む前に入れる（Windows では窓を非表示のまま `banto-doc://localhost/blank` で作り、設定してから資料へ移動して表示する）。設定を入れられないとき（古い WebView2 のランタイム）は開かずにエラー（`open-failed`）。**写しを取らせない保証ではない**（画面の撮影・フォルダのファイルは残る）。`apps/admin-template/src-tauri` が `webview2-com` 0.39・`windows-core` 0.62 を Windows 限定の直接の依存にした（conventions §3 の例外の 9 件目。tauri・wry が引いている版で、`Cargo.lock` の crate は増えない）。capability・CSP の変更なし。fix: 開いている資料の窓を前に出すときの読み込み直しが Windows で効いていなかったのを直した（`navigate` に `banto-doc://` を渡していた。`http://banto-doc.localhost/...` で渡す）。ADR-0040 §8 に、TOCTOU の前提（フォルダの書き込み権限は運用で絞る）のオーナーの承認を追記。テンプレートを写したアプリ（経路 B）が取り込むファイル: `apps/admin-template/src-tauri/src/local_documents.rs`・`apps/admin-template/src-tauri/Cargo.toml`（`webview2-com`・`windows-core` の 2 行）。
 - feat(core, admin-template): **資料のフォルダ（設定 `documents.dir`）を設定する欄**を、設定 → データ管理に足した（#1071 の続き。管理者のデスクトップだけ。LAN のブラウザには出ない）。保存の前に「絶対パスで存在するフォルダか」を `banto_core::local_document::check_document_root` で確かめ、だめなら保存せず理由を画面に出す（空にすると機能は無効）。新しいコマンド `documents_dir_get` / `documents_dir_set`（`settings_set` と同じ管理者・同じ `settings_change` の監査でキーだけ）。フォルダ選択のダイアログは依存が増えるので持たず手入力。レシピ `open-local-pdf` と ADR-0040（日英）の「設定画面は無い」を直した。
