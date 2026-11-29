@@ -37,7 +37,7 @@ type Box = { left: number; top: number; right: number; bottom: number };
  * Proves the whole rectangle of the element (all four edges, not just the click point) lies in
  * the part of the screen the user can see: inside the viewport, inside every scrolling /
  * clipping ancestor, and not under a fixed or sticky element (shell header, launcher bar, ...).
- * Inside a modal dialog the page behind the scrim does not count as an obstacle.
+ * Inside a real modal (aria-modal="true"; a dock floating window is not one) the page behind the scrim does not count as an obstacle.
  */
 async function expectFullyVisible(locator: Locator, what: string): Promise<void> {
 	const problem = await locator.evaluate((el) => {
@@ -71,7 +71,7 @@ async function expectFullyVisible(locator: Locator, what: string): Promise<void>
 			}
 		}
 		// fixed / sticky obstacles (not in a modal: its scrim hides the page behind)
-		if (!el.closest('[role="dialog"]')) {
+		if (!el.closest('[aria-modal="true"]')) {
 			for (const o of document.body.querySelectorAll('*')) {
 				if (o.contains(el) || el.contains(o)) continue;
 				const cs = getComputedStyle(o);
@@ -94,9 +94,10 @@ async function expectFullyVisible(locator: Locator, what: string): Promise<void>
 	expect(problem, `${what} is fully visible`).toBe('');
 }
 
-/** Scrolls into view, then proves the whole control is visible and takes a (trial) click. */
+/** Scrolls to the middle of the view, then proves the whole control is visible and takes a (trial) click. */
 async function reachable(locator: Locator, what = 'control'): Promise<void> {
-	await locator.scrollIntoViewIfNeeded();
+	// centred, so a sticky header at the top cannot sit on the control
+	await locator.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }));
 	await expectFullyVisible(locator, what);
 	await locator.click({ trial: true, timeout: 5_000 });
 }
@@ -125,12 +126,11 @@ for (const preset of ['control-room', 'standard'] as const) {
 			// dialog has to scroll inside itself.
 			const body = dialog.locator('.body');
 			await body.evaluate((el) => {
-				const anchor = el.firstElementChild;
 				for (let i = 1; i <= 40; i++) {
 					const p = document.createElement('p');
 					p.textContent = `長い本文の行 ${i}`;
 					p.setAttribute('data-long-line', String(i));
-					el.insertBefore(p, anchor?.nextSibling ?? null);
+					el.append(p);
 				}
 			});
 			const overflow = await body.evaluate((el) => ({
@@ -142,8 +142,13 @@ for (const preset of ['control-room', 'standard'] as const) {
 			);
 			// the dialog itself stays inside the viewport
 			await expectFullyVisible(dialog, 'the dialog');
-			const last = dialog.locator('[data-long-line="40"]');
+			// the real last row of the body (DOM order), not a fixed number
+			const last = body.locator('[data-long-line]').last();
+			await expect(last).toHaveAttribute('data-long-line', '40');
+			const before = await body.evaluate((el) => el.scrollTop);
 			await reachable(last, 'the last line of the body');
+			const after = await body.evaluate((el) => el.scrollTop);
+			expect(after, 'the body scrolled inside itself').toBeGreaterThan(before);
 			const apply = dialog.getByRole('button', { name: '適用する', exact: true });
 			const cancel = dialog.getByRole('button', { name: 'キャンセル', exact: true });
 			await reachable(cancel, 'the cancel button');
