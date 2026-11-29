@@ -31,25 +31,32 @@
 
 	let { src = null, dim = DEFAULT_WORKSPACE_DIM, fit = 'cover', onerror }: Props = $props();
 
-	// What happened to the image of THIS `src` (a new `src` starts over).
-	let settled = $state<{ src: string; ok: boolean } | null>(null);
+	// What happened to the current image. It belongs to one selection of `src`, not to the URL: it is
+	// cleared whenever `src` changes (also "A, none, A"), and only the image that is on screen may set it.
+	let settled = $state<{ ok: boolean } | null>(null);
 	let img = $state<HTMLImageElement | null>(null);
 
 	const url = $derived(src ? src : null);
-	const failed = $derived(url !== null && settled?.src === url && !settled.ok);
-	const loaded = $derived(url !== null && settled?.src === url && settled.ok);
+	const failed = $derived(url !== null && settled !== null && !settled.ok);
+	const loaded = $derived(url !== null && settled?.ok === true);
 	const phase = $derived(url === null ? 'none' : failed ? 'error' : loaded ? 'loaded' : 'loading');
 
-	function settle(ok: boolean): void {
-		if (url === null) return;
-		settled = { src: url, ok };
+	$effect.pre(() => {
+		void url;
+		settled = null;
+	});
+
+	function settle(ok: boolean, from: Element): void {
+		// A late event of an image that is no longer the current one must not touch the new state.
+		if (url === null || from !== img || settled !== null) return;
+		settled = { ok };
 		if (!ok) onerror?.(url);
 	}
 
 	// An image served from the cache can be complete before its `load` listener is attached.
 	$effect(() => {
-		if (!img || url === null || settled?.src === url) return;
-		if (img.complete && img.naturalWidth > 0) settle(true);
+		if (!img || url === null || settled !== null) return;
+		if (img.complete && img.naturalWidth > 0) settle(true, img);
 	});
 </script>
 
@@ -65,8 +72,8 @@
 				class:loaded
 				class:contain={fit === 'contain'}
 				style:--banto-workspace-bg-opacity={1 - clampWorkspaceDim(dim)}
-				onload={() => settle(true)}
-				onerror={() => settle(false)}
+				onload={(e) => settle(true, e.currentTarget)}
+				onerror={(e) => settle(false, e.currentTarget)}
 			/>
 		{/key}
 	{/if}

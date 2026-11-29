@@ -43,6 +43,11 @@
 	const src = $derived(
 		choice === 'demo' ? demoBackground : choice === 'broken' ? BROKEN_IMAGE : null
 	);
+	// A new selection starts without a failure (also "broken, none, broken").
+	$effect.pre(() => {
+		void src;
+		failedSrc = null;
+	});
 	const status = $derived(
 		src === null
 			? m['themeLab.workspace.status.none']()
@@ -209,7 +214,8 @@
 		min-width: 0;
 	}
 
-	/* Opaque on purpose: what is read (a list, an input) never sits on the picture. */
+	/* Opaque on purpose: what is read (a list, an input) never sits on the picture. Not
+	   `--banto-surface`: Glass makes that translucent (the window frame keeps it). */
 	.panel-body {
 		display: flex;
 		flex-direction: column;
@@ -219,7 +225,7 @@
 		height: 100%;
 		padding: var(--banto-space-3);
 		overflow: auto;
-		background: var(--banto-surface);
+		background: var(--banto-surface-overlay);
 	}
 
 	.rows {

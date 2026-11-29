@@ -111,6 +111,39 @@ test('no image and an unloadable image leave the theme background colour', async
 	await expect(image(page)).toHaveCSS('opacity', '0.2');
 });
 
+test('Glass: the body of a window stays opaque with and without a background', async ({ page }) => {
+	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
+	await page.goto('/theme-lab/workspace');
+	await expect(host(page)).toBeVisible({ timeout: 60_000 });
+
+	const alpha = (): Promise<number> =>
+		page.getByTestId('workspace-bg-input').evaluate((el) => {
+			const body = el.closest('.panel-body')!;
+			const c = getComputedStyle(body).backgroundColor;
+			// `rgb(r, g, b)` (opaque) or `rgba(...)` / `color(srgb r g b / a)` (with alpha).
+			const m = /\/\s*([\d.]+)\s*\)|rgba\([^)]*,\s*([\d.]+)\)/.exec(c);
+			return m ? parseFloat(m[1] ?? m[2]) : 1;
+		});
+
+	await expect(layer(page)).toHaveAttribute('data-state', 'loaded');
+	expect(await alpha()).toBe(1);
+	await pick(page, 'なし');
+	await expect(layer(page)).toHaveAttribute('data-state', 'none');
+	expect(await alpha()).toBe(1);
+});
+
+test('selecting the same broken image again after none loads it again', async ({ page }) => {
+	await open(page);
+	await pick(page, '読み込めない画像');
+	await expect(layer(page)).toHaveAttribute('data-state', 'error');
+	await pick(page, 'なし');
+	await pick(page, '読み込めない画像');
+	await expect(layer(page)).toHaveAttribute('data-state', 'error');
+	await pick(page, 'なし');
+	await pick(page, '見本');
+	await expect(layer(page)).toHaveAttribute('data-state', 'loaded');
+});
+
 test('reduced motion: the image appears without a transition', async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await open(page);

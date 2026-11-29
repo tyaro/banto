@@ -88,6 +88,35 @@ describe('WorkspaceBackground', () => {
 		expect(layer(container).dataset.state).toBe('loaded');
 	});
 
+	it('retries the same URL after failure, none, then the same URL', async () => {
+		const onerror = vi.fn();
+		const { container, rerender } = render(WorkspaceBackground, { src: '/a.png', onerror });
+		await fireEvent.error(container.querySelector('img')!);
+		expect(layer(container).dataset.state).toBe('error');
+
+		await rerender({ src: null, onerror });
+		await rerender({ src: '/a.png', onerror });
+		const img = container.querySelector('img')!;
+		expect(img).not.toBeNull();
+		expect(layer(container).dataset.state).toBe('loading');
+		await fireEvent.load(img);
+		expect(layer(container).dataset.state).toBe('loaded');
+	});
+
+	it('is not loaded before the new load after success, none, then the same URL', async () => {
+		const { container, rerender } = render(WorkspaceBackground, { src: '/a.svg' });
+		await fireEvent.load(container.querySelector('img')!);
+		expect(layer(container).dataset.state).toBe('loaded');
+
+		await rerender({ src: null });
+		await rerender({ src: '/a.svg' });
+		const img = container.querySelector('img')!;
+		expect(layer(container).dataset.state).toBe('loading');
+		expect(img.classList.contains('loaded')).toBe(false);
+		await fireEvent.load(img);
+		expect(layer(container).dataset.state).toBe('loaded');
+	});
+
 	it('goes back to no image when src is cleared', async () => {
 		const { container, rerender } = render(WorkspaceBackground, { src: '/bg.svg' });
 		await fireEvent.load(container.querySelector('img')!);
