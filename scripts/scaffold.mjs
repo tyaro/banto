@@ -791,6 +791,8 @@ function removeControlRoom() {
 		'themeLab.test: CONTROL_ROOM_* import 除去',
 		`\tCONTROL_ROOM_CORNERS,\n\tCONTROL_ROOM_SELECTOR,\n`
 	);
+	// ドリフト注意: 下の describe だけが使っていた import。残ると lint（--max-warnings=0）が落ちる。
+	drop(`${APP}/src/lib/themeLab.test.ts`, 'themeLab.test: labRadii import 除去', `\tlabRadii,\n`);
 	cutEnd(
 		`${APP}/src/lib/themeLab.test.ts`,
 		'themeLab.test: control-room の describe 除去',
