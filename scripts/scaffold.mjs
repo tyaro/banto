@@ -917,12 +917,12 @@ function removeControlRoom() {
 		`\n\n// ---- control-room (asset boundary:`,
 		`// ---- end control-room ----`
 	);
-	// 5 本が使う型（`Page` は control-room の区画の helper だけが使う。残ると lint の未使用警告）
+	// 5 本が使う型（`Locator` と `Page` は control-room の区画の helper だけが使う。残ると lint の未使用警告）
 	swapText(
 		'e2e/visual/visual.spec.ts',
-		'visual: Page 型の import 除去（control-room 専用）',
+		'visual: Locator / Page 型の import 除去（control-room 専用）',
 		`import { expect, test, type Locator, type Page } from '@playwright/test';`,
-		`import { expect, test, type Locator } from '@playwright/test';`
+		`import { expect, test } from '@playwright/test';`
 	);
 	for (const name of CONTROL_ROOM_SNAPSHOTS) {
 		removeFile(`e2e/visual/visual.spec.ts-snapshots/${name}`, `基準画像 ${name} 削除`);
