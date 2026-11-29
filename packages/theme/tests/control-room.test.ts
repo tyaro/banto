@@ -1,7 +1,7 @@
 /**
  * control-room preset (Issue #1000): the colours of banto-control-room.css
  * keep the contrast the dark theme promises, the preset is dark whatever
- * `data-theme` says, and its default corners are variant A.
+ * `data-theme` says, and its default corners are variant B.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -127,7 +127,7 @@ describe('control-room: contrast on the navy surfaces', () => {
 	});
 });
 
-describe('control-room: always dark, corners A by default', () => {
+describe('control-room: always dark, corners B by default', () => {
 	it('banto.css lists the preset on its dark block and on color-scheme', () => {
 		expect(base).toContain("\n[data-banto-preset='control-room'],\n[data-theme='dark'] {");
 		expect(base).toContain(
@@ -147,10 +147,10 @@ describe('control-room: always dark, corners A by default', () => {
 		expect(PRESET).not.toMatch(/--banto-(surface[\w-]*|bg):/);
 	});
 
-	it('default corners are variant A (panels 0, buttons and inputs 2px)', () => {
-		expect(raw(PRESET, '--banto-radius-sm')).toBe('2px');
-		expect(raw(PRESET, '--banto-radius-md')).toBe('2px');
-		expect(raw(PRESET, '--banto-radius-lg')).toBe('0px');
+	it('default corners are variant B (panels 12px, buttons and inputs 8px)', () => {
+		expect(raw(PRESET, '--banto-radius-sm')).toBe('8px');
+		expect(raw(PRESET, '--banto-radius-md')).toBe('8px');
+		expect(raw(PRESET, '--banto-radius-lg')).toBe('12px');
 	});
 
 	it('isThemePreset accepts it', () => {

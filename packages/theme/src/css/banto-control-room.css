@@ -31,12 +31,12 @@
 	/* Width of the diagonal cut at the right end of a title plate. */
 	--banto-control-room-plate-cut: 0.9em;
 
-	/* Corners. "A / sharp" is the default: panels 0, buttons and inputs 2px.
-	   "B / round" is these three tokens at 8px / 8px / 12px - nothing else
+	/* Corners. "B / round" is the default: panels 12px, buttons and inputs 8px.
+	   "A / sharp" is these three tokens at 2px / 2px / 0px - nothing else
 	   differs between the two. */
-	--banto-radius-sm: 2px;
-	--banto-radius-md: 2px;
-	--banto-radius-lg: 0px;
+	--banto-radius-sm: 8px;
+	--banto-radius-md: 8px;
+	--banto-radius-lg: 12px;
 	--banto-radius: var(--banto-radius-md);
 
 	/* Navy neutral steps (1 = the page, 12 = body text). The surfaces are no

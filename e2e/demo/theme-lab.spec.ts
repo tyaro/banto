@@ -168,7 +168,7 @@ test('density: compact, standard and reset in the preview hold while the shell i
 
 // control-room preset (Issue #1000): the lab scopes it to the preview, it is
 // dark under light and dark alike, and A / B differ only in the radius tokens.
-test('control-room: the preview is dark in both themes, and the corners switch A / B', async ({
+test('control-room: the preview is dark in both themes, and the corners switch B / A', async ({
 	page
 }) => {
 	await page.goto('/theme-lab');
@@ -192,16 +192,16 @@ test('control-room: the preview is dark in both themes, and the corners switch A
 	await expect(preview).toHaveAttribute('data-theme', 'light');
 	const light = await looks();
 	expect(light.scheme).toBe('dark');
-	expect(light.radii).toEqual(['2px', '2px', '0px']);
+	expect(light.radii).toEqual(['8px', '8px', '12px']);
 	await page.getByText('ダーク', { exact: true }).click();
 	await expect(preview).toHaveAttribute('data-theme', 'dark');
 	expect((await looks()).bg).toBe(light.bg);
 
-	await page.getByText('B ラウンド', { exact: true }).click();
-	expect((await looks()).radii).toEqual(['8px', '8px', '12px']);
+	await page.getByText('A シャープ', { exact: true }).click();
+	expect((await looks()).radii).toEqual(['2px', '2px', '0px']);
 	const css = page.getByTestId('theme-lab-css');
 	await expect(css).toContainText(":root[data-banto-preset='control-room'] {");
-	await expect(css).toContainText('--banto-radius-lg: 12px;');
+	await expect(css).toContainText('--banto-radius-lg: 0px;');
 	await expect(css).not.toContainText('--banto-brand-hue');
 
 	// the card title is a plate narrower than the card, and a long title wraps inside it

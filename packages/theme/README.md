@@ -325,21 +325,21 @@ applyPreset('control-room'); // <html data-banto-preset="control-room">
 細い線を引く。長い見出しは板の中で折り返す）・`PageHeader`・`Button`・`Tabs`・`SegmentedControl`・入力・
 `Modal` / `Drawer`・grid・`StatusBadge`、シェルのヘッダーと `LauncherBar`。部品の props・操作は変わらない。
 
-| トークン                                                        | 既定                  | 役割                                                      |
-| --------------------------------------------------------------- | --------------------- | --------------------------------------------------------- |
-| `--banto-control-room-glow-strength`                            | `1`                   | 発光の強さ。`0` で発光なし、`1` より大きくすると強くなる  |
-| `--banto-control-room-hue` / `--banto-control-room-accent-hue`  | `252` / `215`         | 面・板・線の色相と、シアンの色相                          |
-| `--banto-control-room-plate-cut`                                | `0.9em`               | 見出しの板の、右端の斜めの幅                              |
-| `--banto-radius-sm` / `--banto-radius-md` / `--banto-radius-lg` | `2px` / `2px` / `0px` | 角。既定は **A シャープ**（パネル 0px、ボタン・入力 2px） |
+| トークン                                                        | 既定                   | 役割                                                       |
+| --------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------- |
+| `--banto-control-room-glow-strength`                            | `1`                    | 発光の強さ。`0` で発光なし、`1` より大きくすると強くなる   |
+| `--banto-control-room-hue` / `--banto-control-room-accent-hue`  | `252` / `215`          | 面・板・線の色相と、シアンの色相                           |
+| `--banto-control-room-plate-cut`                                | `0.9em`                | 見出しの板の、右端の斜めの幅                               |
+| `--banto-radius-sm` / `--banto-radius-md` / `--banto-radius-lg` | `8px` / `8px` / `12px` | 角。既定は **B ラウンド**（パネル 12px、ボタン・入力 8px） |
 
-角を **B ラウンド**（パネル 12px、ボタン・入力 8px）にするときは、角丸のトークン 3 つだけを上書きする
-（配色・見出しの板・線は A と同じ）。プリセットの規則と同じ詳細度で、`@banto/theme/css` の後に書く:
+角を **A シャープ**（パネル 0px、ボタン・入力 2px）にするときは、角丸のトークン 3 つだけを上書きする
+（配色・見出しの板・線は B と同じ）。プリセットの規則と同じ詳細度で、`@banto/theme/css` の後に書く:
 
 ```css
 :root[data-banto-preset='control-room'] {
-	--banto-radius-sm: 8px;
-	--banto-radius-md: 8px;
-	--banto-radius-lg: 12px;
+	--banto-radius-sm: 2px;
+	--banto-radius-md: 2px;
+	--banto-radius-lg: 0px;
 }
 ```
 

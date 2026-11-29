@@ -20,8 +20,8 @@ export const MAX_RADIUS_MD = 16;
 
 /**
  * The two corner variants of control-room, as the three radius tokens and
- * nothing else. `sharp` mirrors `banto-control-room.css` (a test reads it);
- * `round` is what an app sets on top to get variant B.
+ * nothing else. `round` mirrors `banto-control-room.css` (a test reads it);
+ * `sharp` is what an app sets on top to get variant A.
  */
 export const CONTROL_ROOM_CORNERS: Readonly<
 	Record<LabCorners, { sm: number; md: number; lg: number }>
@@ -79,7 +79,7 @@ export const DEFAULT_STATE: LabState = {
 	font: 'system',
 	theme: 'light',
 	preset: 'standard',
-	corners: 'sharp'
+	corners: 'round'
 };
 
 /** A hue is a whole number of degrees, 0..359 (a unit or a fraction would not survive `@property <number>` usefully). */
@@ -116,7 +116,7 @@ export function labRadii(state: LabState): { sm: number; md: number; lg: number 
 /**
  * The variables that differ from the preset's own CSS, in a stable order.
  * Under control-room the hue is left out (the preset has fixed hues) and the
- * radii are compared with the preset's own (variant A).
+ * radii are compared with the preset's own (variant B).
  */
 export function changedVariables(state: LabState): [string, string][] {
 	const out: [string, string][] = [];
@@ -124,7 +124,7 @@ export function changedVariables(state: LabState): [string, string][] {
 	if (!controlRoom && clampHue(state.hue) !== DEFAULT_HUE)
 		out.push(['--banto-brand-hue', String(clampHue(state.hue))]);
 	const r = labRadii(state);
-	const base = controlRoom ? CONTROL_ROOM_CORNERS.sharp : DEFAULT_RADIUS;
+	const base = controlRoom ? CONTROL_ROOM_CORNERS.round : DEFAULT_RADIUS;
 	if (r.sm !== base.sm) out.push(['--banto-radius-sm', `${r.sm}px`]);
 	if (r.md !== base.md) out.push(['--banto-radius-md', `${r.md}px`]);
 	if (r.lg !== base.lg) out.push(['--banto-radius-lg', `${r.lg}px`]);
