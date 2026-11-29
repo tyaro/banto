@@ -310,7 +310,9 @@ test('editRemoval: 工程が始まっていない／印が null の工程では�
 const SKIP = ['node_modules', '.git', 'target', '.svelte-kit', 'build', 'dist'];
 const skip = (src) =>
 	SKIP.some((s) => src === path.join(repoRoot, s) || src.includes(`${path.sep}${s}${path.sep}`)) ||
-	src.includes('-snapshots');
+	// 基準画像は大きいので除くが、control-room の 5 枚だけは残す（scaffold が削除する対象なので、
+	// --strict の「削除対象が存在しません」にならないように）。ディレクトリ自体は残す。
+	(/-snapshots[\\/]/.test(src) && !src.includes('control-room'));
 
 function copyRepo() {
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'banto-scaffold-'));
@@ -700,6 +702,38 @@ function assertThemeState(dir, sel, where) {
 	// glass を外した木に、banto-glass.css を前提にした試験が残らない
 	const labSpec = readIn(dir, 'e2e/demo/theme-lab.spec.ts');
 	assert.equal(labSpec.includes('glass shell:'), !sel.glass, where);
+	// glass→Standard の 3 本（グリッドの役割・ブラー・モーダル）は glass と運命を共にする
+	for (const name of [
+		'glass shell: the grid in the Standard preview',
+		'glass shell: the Standard preview has no blur',
+		'glass shell: the modal of the Standard preview has no blur'
+	])
+		assert.equal(labSpec.includes(name), !sel.glass, `${where}: ${name}`);
+	// control-room + glass の共用区画（と、その中の試験）は、どちらかを外すと消える
+	assert.equal(
+		labSpec.includes('control-room + glass'),
+		!sel.glass && !sel.controlRoom,
+		`${where}: 共用区画`
+	);
+	assert.equal(
+		labSpec.includes('Control Room in the preview has no blur either'),
+		!sel.glass && !sel.controlRoom,
+		`${where}: 共用試験`
+	);
+	assert.equal(labSpec.includes('control-room: the preview is dark'), !sel.controlRoom, where);
+	assert.equal(
+		exists('packages/theme/tests/glass-boundary.test.ts'),
+		!sel.glass,
+		`${where}: glass-boundary.test.ts`
+	);
+	// visual: control-room の 5 本の区画と基準画像 5 枚は control-room と運命を共にする
+	const visual = readIn(dir, 'e2e/visual/visual.spec.ts');
+	assert.equal(visual.includes('control-room'), !sel.controlRoom, `${where}: visual の区画`);
+	const snaps = path.join(dir, 'e2e/visual/visual.spec.ts-snapshots');
+	const roomShots = (fs.existsSync(snaps) ? fs.readdirSync(snaps) : []).filter((f) =>
+		f.includes('control-room')
+	);
+	assert.equal(roomShots.length, sel.controlRoom ? 0 : 5, `${where}: control-room の基準画像`);
 	const contrast = readIn(dir, 'packages/theme/tests/contrast.test.ts');
 	assert.equal(contrast.includes('banto-glass.css'), !sel.glass, where);
 }

@@ -721,13 +721,18 @@ function removeGlass() {
 		}`,
 		'		'
 	);
-	// e2e/demo の theme-lab: glass 専用の 1 本（残ると banto-glass.css 前提で落ちる）
+	// e2e/demo の theme-lab: glass を前提とする試験（グリッドの役割・ブラーと背景画像・モーダルの 3 本。
+	// 残ると banto-glass.css 前提で落ちる）。control-room との共用区画は、どちらの remover が先でも
+	// 1 度だけ消える（cutSharedThemeLabTests）。
+	cutSharedThemeLabTests();
 	cutRegion(
-		'e2e/demo/theme-lab.spec.ts',
+		THEME_LAB_SPEC,
 		'e2e theme-lab: glass の試験除去',
 		`\n\n// The same boundary for glass:`,
-		`expect(roles.grid).toEqual(roles.preview);\n});`
+		`await expect(dialog).toHaveCSS('backdrop-filter', 'none');\n});`
 	);
+	// glass の境界の単体試験（banto-glass.css を読むので、CSS と一緒に外す）
+	removeFile('packages/theme/tests/glass-boundary.test.ts', 'glass-boundary.test.ts 削除');
 	// theme の contrast.test.ts: banto-glass.css を読む検査一式（消えたファイルを読んで落ちる）。
 	// 一式の中の helper（over / AREAS / GRID ほか）は、ほかの describe では使われない。
 	cutRegion(
@@ -737,6 +742,35 @@ function removeGlass() {
 		`\t\t\tGLASS_TIMEOUT\n\t\t);\n\t}\n});`
 	);
 	// src-tauri（lib.rs / Cargo）は removeGlassSrcTauri() で別途実行（非コンパイル）。
+}
+
+const THEME_LAB_SPEC = 'e2e/demo/theme-lab.spec.ts';
+
+/** control-room の基準画像（visual.spec.ts の control-room 区画の 5 本）。 */
+const CONTROL_ROOM_SNAPSHOTS = [
+	'dashboard-control-room-1440x900-visual-linux.png',
+	'dashboard-launcher-control-room-1440x900-visual-linux.png',
+	'theme-lab-control-room-modal-1440x900-visual-linux.png',
+	'theme-lab-control-room-round-1440x2000-visual-linux.png',
+	'theme-lab-control-room-sharp-1440x2000-visual-linux.png'
+];
+
+/**
+ * theme-lab.spec.ts の「control-room + glass」共用区画（glass の殻の中の Control Room 見本）。
+ * glass を外すときも control-room を外すときも消す。**どちらが先に走っても 1 度だけ消える**よう、
+ * 区画が無ければ適用済み（`editFile` の `null`）として静かに通す。`editRemoval` を使わないのは、
+ * 先に走った工程が消すので、後の工程が「初回適用」でも区画が無いのが正常だから（工程の印では振り分けられない）。
+ * 始まりが在って終わりが無ければ構造が変わったので失敗にする（`cut`）。
+ */
+let sharedThemeLabTestsCut = false;
+function cutSharedThemeLabTests() {
+	// 同じ実行で glass と control-room を両方外すときの 2 回目。--strict は「適用済み」を失敗にするので、
+	// 1 度やったらもうやらない。
+	if (sharedThemeLabTestsCut) return;
+	sharedThemeLabTestsCut = true;
+	editFile(THEME_LAB_SPEC, 'e2e theme-lab: control-room + glass の共用試験除去', (s) =>
+		cut(s, `\n\n// ---- control-room + glass (asset boundary:`, `// ---- end control-room + glass ----`)
+	);
 }
 
 /**
@@ -844,13 +878,24 @@ function removeControlRoom() {
 		'themeLab.test: control-room の describe 除去',
 		`\n// control-room preset (Issue #1000): the corner variants`
 	);
-	// e2e/demo の theme-lab: control-room の 2 本（glass の 1 本は残す）
+	// e2e/demo の theme-lab: control-room の 2 本と、glass との共用区画（glass→Standard の 3 本は残す）
+	cutSharedThemeLabTests();
 	cutRegion(
-		'e2e/demo/theme-lab.spec.ts',
+		THEME_LAB_SPEC,
 		'e2e theme-lab: control-room の試験除去',
 		`\n\n// control-room preset (Issue #1000): the lab scopes it`,
 		`await expect(shellPlate).toHaveCSS('clip-path', /polygon/);\n});`
 	);
+	// visual: control-room の基準画像 5 本の区画（境界コメントから終端コメントまで）と、その PNG
+	cutRegion(
+		'e2e/visual/visual.spec.ts',
+		'visual: control-room の 5 本除去',
+		`\n\n// ---- control-room (asset boundary:`,
+		`// ---- end control-room ----`
+	);
+	for (const name of CONTROL_ROOM_SNAPSHOTS) {
+		removeFile(`e2e/visual/visual.spec.ts-snapshots/${name}`, `基準画像 ${name} 削除`);
+	}
 }
 
 /**
