@@ -2,7 +2,7 @@
 
 > 日本語: [0040-local-pdf-document-window.md](0040-local-pdf-document-window.md)
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 - Related: Issue #1071 (second half; the first half is [ADR-0039](0039-external-url-opener.en.md)) /
   [conventions.md](../conventions.en.md) §1, §3, §5, §6, §10, §13 / [ADR-0037](0037-tauri-panel-plugin.en.md) /

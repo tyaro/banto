@@ -2,7 +2,7 @@
 
 > English: [0040-local-pdf-document-window.en.md](0040-local-pdf-document-window.en.md)
 
-- 状態: Proposed
+- 状態: Accepted
 - 日付: 2026-11-29
 - 関連: Issue #1071（後半。前半は [ADR-0039](0039-external-url-opener.md)）/
   [conventions.md](../conventions.md) §1・§3・§5・§6・§10・§13 / [ADR-0037](0037-tauri-panel-plugin.md) /
