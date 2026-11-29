@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import rawCss from '../../../../packages/theme/src/css/banto.css?raw';
+import rawControlRoomCss from '../../../../packages/theme/src/css/banto-control-room.css?raw';
 import {
 	COMPACT_DENSITY_VARS,
+	CONTROL_ROOM_CORNERS,
+	CONTROL_ROOM_SELECTOR,
 	STANDARD_DENSITY_VARS,
 	TOUCH_DENSITY_VARS,
 	densityVars,
@@ -17,6 +20,7 @@ import {
 	contrastRows,
 	exportCss,
 	isDefaultState,
+	labRadii,
 	oklchToSrgb,
 	previewStyle,
 	radiusScale,
@@ -252,5 +256,51 @@ describe('themeLab.ts mirrors banto.css', () => {
 			for (const name of [...Object.keys(compact), ...Object.keys(touch)])
 				expect(Object.keys(STANDARD_DENSITY_VARS), name).toContain(name);
 		});
+	});
+});
+
+// control-room preset (Issue #1000): the corner variants are the three radius
+// tokens only, and variant B is the preset's own CSS.
+describe('control-room in the lab', () => {
+	const controlRoom = (patch: Partial<LabState> = {}): LabState =>
+		state({ preset: 'control-room', ...patch });
+
+	it('variant B mirrors banto-control-room.css', () => {
+		const rules = rawControlRoomCss.replaceAll('\r\n', '\n');
+		const px = (name: string) => {
+			const m = new RegExp(`${name}:\\s*(\\d+)px;`).exec(rules);
+			if (!m) throw new Error(`banto-control-room.css: no ${name}`);
+			return Number(m[1]);
+		};
+		expect(CONTROL_ROOM_CORNERS.round).toEqual({
+			sm: px('--banto-radius-sm'),
+			md: px('--banto-radius-md'),
+			lg: px('--banto-radius-lg')
+		});
+		expect(rules).toContain(`[data-banto-preset='control-room'] {`);
+	});
+
+	it('the corner variant decides the radii, the radius knob does not', () => {
+		expect(labRadii(controlRoom({ radiusMd: 12 }))).toEqual(CONTROL_ROOM_CORNERS.round);
+		expect(labRadii(controlRoom({ corners: 'sharp' }))).toEqual({ sm: 2, md: 2, lg: 0 });
+		expect(labRadii(state({ corners: 'sharp', radiusMd: 12 }))).toEqual(radiusScale(12));
+		const style = previewStyle(controlRoom({ corners: 'sharp' }));
+		expect(style).toContain('--banto-radius-sm: 2px');
+		expect(style).toContain('--banto-radius-md: 2px');
+		expect(style).toContain('--banto-radius-lg: 0px');
+		expect(style).toContain('--banto-radius: 2px');
+	});
+
+	it('B exports an empty preset rule, A exactly the three radius tokens', () => {
+		expect(isDefaultState(controlRoom())).toBe(false);
+		expect(exportCss(controlRoom({ hue: 150, radiusMd: 12 }))).toBe(
+			`${CONTROL_ROOM_SELECTOR} {\n}\n` +
+				`/* preset: applyPreset('control-room') sets data-banto-preset on <html> */\n`
+		);
+		expect(changedVariables(controlRoom({ corners: 'sharp', hue: 150 }))).toEqual([
+			['--banto-radius-sm', '2px'],
+			['--banto-radius-md', '2px'],
+			['--banto-radius-lg', '0px']
+		]);
 	});
 });

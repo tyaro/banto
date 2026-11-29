@@ -453,6 +453,25 @@
 		background: var(--banto-text-inverse);
 	}
 
+	/* control-room preset (Issue #1000): the active item gets the cyan edge and
+	   a little glow (the tint and the dot above already follow the tokens). */
+	:global([data-banto-preset='control-room'])
+		.launcher__link--active:not(
+			:global(
+				:where(
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room']),
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room'])
+						*
+				)
+			)
+		) {
+		box-shadow:
+			inset 0 0 0 var(--banto-border-width) var(--banto-control-room-accent),
+			var(--banto-control-room-glow);
+	}
+
 	.launcher__icon {
 		display: flex;
 		align-items: center;

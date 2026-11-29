@@ -113,6 +113,13 @@ function themeCommands(): PaletteCommand[] {
 			group: themeGroup,
 			keywords: ['glass', 'preset'],
 			run: () => settings.setThemePreset('glass')
+		},
+		{
+			id: 'theme.preset.controlRoom',
+			title: m['commandPalette.presetControlRoom'](),
+			group: themeGroup,
+			keywords: ['control room', 'control-room', 'preset'],
+			run: () => settings.setThemePreset('control-room')
 		}
 	];
 }

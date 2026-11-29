@@ -1,0 +1,339 @@
+/*
+ * Banto "control-room" theme preset (Issue #1000, first prototype): a dark
+ * navy look with thin blue borders and a restrained cyan glow, as CSS-variable
+ * overrides on top of banto.css. Selected via data-banto-preset="control-room"
+ * on <html> (applyPreset() from @banto/theme); inert without the attribute.
+ *
+ * Always dark: banto.css lists this preset next to [data-theme='dark'] on its
+ * dark block, so the dark steps, state colours, chart palette and shadows
+ * apply whatever data-theme says. This file then replaces the neutral steps
+ * with navy ones and the primary family with cyan. Everything else (roles,
+ * state colours, fills, tints) is the dark theme's, unchanged: the state hues
+ * keep their meaning, and cyan is only decoration and selection.
+ *
+ * Selector: :is(:root, [data-theme]) so the preset also works on a nested
+ * themed element (the theme lab's preview), with the specificity of the glass
+ * preset (this file is imported before banto.css's own rules).
+ *
+ * Surfaces are opaque (no backdrop, no page image): tables, inputs and dialog
+ * bodies stay readable. No animation is added; the transitions that exist use
+ * banto.css's duration tokens, which are 0ms under prefers-reduced-motion.
+ */
+:is(:root, [data-theme])[data-banto-preset='control-room'] {
+	color-scheme: dark;
+
+	/* Knobs. The hues are fixed on purpose: this look does not follow
+	   --banto-brand-hue. */
+	--banto-control-room-hue: 252;
+	--banto-control-room-accent-hue: 215;
+	/* 0 = no glow at all, 1 = the default, above 1 = stronger. */
+	--banto-control-room-glow-strength: 1;
+	/* Width of the diagonal cut at the right end of a title plate. */
+	--banto-control-room-plate-cut: 0.9em;
+
+	/* Corners. "B / round" is the default: panels 12px, buttons and inputs 8px.
+	   "A / sharp" is these three tokens at 2px / 2px / 0px - nothing else
+	   differs between the two. */
+	--banto-radius-sm: 8px;
+	--banto-radius-md: 8px;
+	--banto-radius-lg: 12px;
+	--banto-radius: var(--banto-radius-md);
+
+	/* Navy neutral steps (1 = the page, 12 = body text). The surfaces are no
+	   lighter and the text steps no darker than the dark theme's, so the dark
+	   theme's contrast margins carry over (tests/control-room.test.ts). */
+	--banto-neutral-1: oklch(0.18 0.03 var(--banto-control-room-hue));
+	--banto-neutral-2: oklch(0.22 0.036 var(--banto-control-room-hue));
+	--banto-neutral-3: oklch(0.245 0.04 var(--banto-control-room-hue));
+	--banto-neutral-4: oklch(0.27 0.044 var(--banto-control-room-hue));
+	--banto-neutral-5: oklch(0.305 0.048 var(--banto-control-room-hue));
+	--banto-neutral-6: oklch(0.38 0.055 var(--banto-control-room-hue));
+	--banto-neutral-7: oklch(0.45 0.055 var(--banto-control-room-hue));
+	--banto-neutral-8: oklch(0.52 0.055 var(--banto-control-room-hue));
+	--banto-neutral-9: oklch(0.6 0.055 var(--banto-control-room-hue));
+	--banto-neutral-10: oklch(0.66 0.05 var(--banto-control-room-hue));
+	--banto-neutral-11: oklch(0.77 0.04 var(--banto-control-room-hue));
+	--banto-neutral-12: oklch(0.955 0.015 var(--banto-control-room-hue));
+
+	/* Thin blue border on every panel. */
+	--banto-border: oklch(0.43 0.07 var(--banto-control-room-hue));
+
+	/* Cyan primary family: selection, links, the active item. The bright solid
+	   keeps the dark theme's pairing (dark --banto-on-solid on it). */
+	--banto-primary: oklch(0.76 0.11 var(--banto-control-room-accent-hue));
+	--banto-primary-hover: oklch(0.85 0.1 var(--banto-control-room-accent-hue));
+	--banto-primary-text: oklch(0.85 0.1 var(--banto-control-room-accent-hue));
+	--banto-brand-accent: oklch(0.68 0.14 var(--banto-control-room-hue));
+
+	/* Decoration of this preset (read by the parts that draw it). */
+	--banto-control-room-accent: oklch(0.85 0.1 var(--banto-control-room-accent-hue));
+	--banto-control-room-line: oklch(0.52 0.09 calc(var(--banto-control-room-hue) - 8));
+	--banto-control-room-plate: oklch(0.5 0.13 var(--banto-control-room-hue));
+	--banto-control-room-plate-text: oklch(0.985 0.008 var(--banto-control-room-hue));
+	/* The selected / primary control: a deep fill, light text, a cyan edge. */
+	--banto-control-room-active-bg: oklch(0.36 0.065 calc(var(--banto-control-room-accent-hue) + 15));
+	--banto-control-room-active-bg-hover: oklch(
+		0.42 0.075 calc(var(--banto-control-room-accent-hue) + 15)
+	);
+	--banto-control-room-active-text: oklch(0.975 0.02 var(--banto-control-room-accent-hue));
+	--banto-control-room-glow: 0 0
+		calc(var(--banto-space-3) * var(--banto-control-room-glow-strength))
+		color-mix(in srgb, var(--banto-control-room-accent) 50%, transparent);
+
+	/* Keyboard focus: a solid 2px cyan ring separated from the control by a 1px
+	   gap in the page colour - an outline, not only a glow. The glow is added
+	   behind it. */
+	--banto-focus-ring:
+		0 0 0 var(--banto-border-width) var(--banto-neutral-1),
+		0 0 0 calc(var(--banto-border-width) + var(--banto-border-width-strong))
+			var(--banto-control-room-accent),
+		var(--banto-control-room-glow);
+
+	/* Opaque, flat page: no blur and no page image (the background layer is a
+	   later step of #1000). */
+	--banto-backdrop: none;
+	--banto-bg-image: none;
+}
+
+/* --- Parts whose classes the theme owns (banto.css) ---------------------- */
+
+/* Preset boundary. A nested element with another data-banto-preset (for
+   example a Standard preview inside a control-room shell) ends this preset:
+   every rule below ends its subject with
+     :not(:where(<control-room> <other preset>, <control-room> <other preset> *))
+   so nothing is drawn on, or inside, such an element. :where() keeps the
+   specificity of "[data-banto-preset] .class" unchanged. The components of
+   @banto/ui that key on this preset use the same suffix. (Not handled: a
+   control-room element nested again inside that other preset.) */
+
+/* Primary button: deep fill, cyan edge, a little glow. */
+[data-banto-preset='control-room']
+	.banto-btn--primary:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	background: var(--banto-control-room-active-bg);
+	border-color: var(--banto-control-room-accent);
+	color: var(--banto-control-room-active-text);
+	box-shadow: var(--banto-control-room-glow);
+}
+
+[data-banto-preset='control-room']
+	.banto-btn--primary:hover:not(:disabled):not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	background: var(--banto-control-room-active-bg-hover);
+}
+
+[data-banto-preset='control-room']
+	.banto-btn--primary:disabled:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	box-shadow: none;
+}
+
+/* Buttons show focus with a real outline as well (banto.css uses the ring
+   alone). */
+[data-banto-preset='control-room']
+	.banto-btn:focus-visible:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	outline: var(--banto-border-width-strong) solid var(--banto-control-room-accent);
+	outline-offset: var(--banto-border-width-strong);
+	box-shadow: var(--banto-control-room-glow);
+}
+
+/* Selected tab: cyan text and line, a faint wash and a glow under the line. */
+[data-banto-preset='control-room']
+	.banto-tabs:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	border-bottom-color: var(--banto-control-room-line);
+}
+
+[data-banto-preset='control-room']
+	.banto-tabs
+	> [role='tab'][aria-selected='true']:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	background: linear-gradient(
+		to top,
+		color-mix(in srgb, var(--banto-control-room-accent) 16%, transparent),
+		transparent
+	);
+	color: var(--banto-control-room-accent);
+	box-shadow: 0 var(--banto-border-width-strong)
+		calc(var(--banto-space-2) * var(--banto-control-room-glow-strength))
+		calc(-1 * var(--banto-border-width))
+		color-mix(in srgb, var(--banto-control-room-accent) 60%, transparent);
+}
+
+/* Selected segment: the same deep fill and cyan edge as the primary button. */
+[data-banto-preset='control-room']
+	.banto-segmented:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	border-color: var(--banto-control-room-line);
+}
+
+[data-banto-preset='control-room']
+	.banto-segmented__option:has(> input:checked):not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	background: var(--banto-control-room-active-bg);
+	color: var(--banto-control-room-active-text);
+	box-shadow: inset 0 0 0 var(--banto-border-width) var(--banto-control-room-accent);
+}
+
+[data-banto-preset='control-room']
+	.banto-segmented__option:has(> input:focus-visible):not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	outline-color: var(--banto-control-room-accent);
+	box-shadow: var(--banto-control-room-glow);
+}
+
+/* Title plate (public decoration class): put .banto-title-plate on a heading
+   and .banto-title-plate__text on one element inside it. The text sits on a
+   blue plate as wide as the text plus its padding, cut diagonally at the
+   right end only; a long title wraps inside the plate. Add
+   .banto-title-plate--rule to also draw a thin line from the plate's lower
+   edge to the heading's right edge. Decoration only: it carries no state
+   meaning, and nothing is drawn outside this preset. */
+[data-banto-preset='control-room']
+	.banto-title-plate:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	display: flex;
+	align-items: stretch;
+	min-width: 0;
+	font-weight: 700;
+}
+
+[data-banto-preset='control-room']
+	.banto-title-plate--rule:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	)::after {
+	content: '';
+	flex: 1 1 0;
+	min-width: var(--banto-space-4);
+	border-bottom: var(--banto-border-width) solid var(--banto-control-room-line);
+}
+
+[data-banto-preset='control-room']
+	.banto-title-plate__text:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	min-width: 0;
+	padding: var(--banto-space-1) calc(var(--banto-space-3) + var(--banto-control-room-plate-cut))
+		var(--banto-space-1) var(--banto-space-3);
+	background: var(--banto-control-room-plate);
+	color: var(--banto-control-room-plate-text);
+	clip-path: polygon(0 0, calc(100% - var(--banto-control-room-plate-cut)) 0, 100% 100%, 0 100%);
+	overflow-wrap: anywhere;
+}
+
+/* Forced colours: banto.css opts the selected segment out of the forced
+   palette and paints it with system colours; the rules above must not win
+   over that. */
+@media (forced-colors: active) {
+	[data-banto-preset='control-room']
+		.banto-segmented__option:has(> input:checked):not(
+			:where(
+				[data-banto-preset='control-room']
+					[data-banto-preset]:not([data-banto-preset='control-room']),
+				[data-banto-preset='control-room']
+					[data-banto-preset]:not([data-banto-preset='control-room'])
+					*
+			)
+		) {
+		background: Highlight;
+		color: HighlightText;
+		box-shadow: none;
+	}
+
+	[data-banto-preset='control-room']
+		.banto-segmented__option:has(> input:focus-visible):not(
+			:where(
+				[data-banto-preset='control-room']
+					[data-banto-preset]:not([data-banto-preset='control-room']),
+				[data-banto-preset='control-room']
+					[data-banto-preset]:not([data-banto-preset='control-room'])
+					*
+			)
+		) {
+		outline-color: CanvasText;
+		box-shadow: none;
+	}
+}

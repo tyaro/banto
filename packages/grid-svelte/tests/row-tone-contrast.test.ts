@@ -45,11 +45,19 @@ function declared(rules: string, name: string): string | undefined {
 
 const LIGHT = block(themeCss, ':root,\n[data-theme]');
 const DARK = block(themeCss, "[data-theme='dark']");
-const GLASS_GRID_LIGHT = block(glassCss, "[data-banto-preset='glass'] .banto-grid");
-const GLASS_GRID_DARK = block(
-	glassCss,
-	"[data-theme='dark'][data-banto-preset='glass'] .banto-grid"
-);
+// The grid opt-out ends with the preset boundary (a nested element with another
+// preset is left alone), written the way prettier lays it out in the file.
+const GLASS = "[data-banto-preset='glass']";
+const GLASS_BOUNDARY = [
+	'\t.banto-grid:not(',
+	'\t\t:where(',
+	`\t\t\t${GLASS} [data-banto-preset]:not(${GLASS}),`,
+	`\t\t\t${GLASS} [data-banto-preset]:not(${GLASS}) *`,
+	'\t\t)',
+	'\t)'
+].join('\n');
+const GLASS_GRID_LIGHT = block(glassCss, `${GLASS}\n${GLASS_BOUNDARY}`);
+const GLASS_GRID_DARK = block(glassCss, `[data-theme='dark']${GLASS}\n${GLASS_BOUNDARY}`);
 // Glass may restyle the state colours (#1074). Dark Glass is the dark block over the shared base block;
 // light Glass is the base block plus the `:not([data-theme='dark'])` one (that is
 // how the selectors match). The grid rules above come first: they pin the surface.

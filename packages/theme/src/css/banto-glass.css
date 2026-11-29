@@ -111,14 +111,30 @@
  * back to banto.css's standard opaque steps, so header/cells/editors never
  * become translucent and the sticky header never lets rows shine through.
  * The steps mirror banto.css's :root / [data-theme="dark"] roles.
+ *
+ * Preset boundary: a grid on or inside a nested element with another
+ * data-banto-preset (a Standard preview in a glass shell) is left alone, so
+ * it keeps the roles of its own theme. :where() keeps the specificity.
  */
-[data-banto-preset='glass'] .banto-grid {
+[data-banto-preset='glass']
+	.banto-grid:not(
+		:where(
+			[data-banto-preset='glass'] [data-banto-preset]:not([data-banto-preset='glass']),
+			[data-banto-preset='glass'] [data-banto-preset]:not([data-banto-preset='glass']) *
+		)
+	) {
 	--banto-surface: var(--banto-neutral-1);
 	--banto-surface-raised: var(--banto-neutral-1);
 	--banto-border: var(--banto-neutral-6);
 }
 
-[data-theme='dark'][data-banto-preset='glass'] .banto-grid {
+[data-theme='dark'][data-banto-preset='glass']
+	.banto-grid:not(
+		:where(
+			[data-banto-preset='glass'] [data-banto-preset]:not([data-banto-preset='glass']),
+			[data-banto-preset='glass'] [data-banto-preset]:not([data-banto-preset='glass']) *
+		)
+	) {
 	--banto-surface: var(--banto-neutral-2);
 	--banto-surface-raised: var(--banto-neutral-4);
 	--banto-border: var(--banto-neutral-6);

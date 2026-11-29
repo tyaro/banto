@@ -11,21 +11,30 @@
 	 * `data-theme` (banto.css re-derives the role colours on every `[data-theme]`
 	 * element), `data-banto-density` and the variables as an inline style. The
 	 * shell is untouched. Nothing is saved: a reload returns to the defaults.
+	 * The preset knob (Issue #1000) works the same way: the preview always
+	 * carries its own `data-banto-preset` (`standard` or `control-room`), which
+	 * makes it a preset boundary - the shell's preset stops there, so Standard
+	 * can be checked inside a control-room shell and the other way round.
+	 * control-room adds a corner switch (A sharp / B round) that only changes
+	 * the three radius tokens.
 	 * The CSS text and the contrast ratios come from `#lib/themeLab.js`
 	 * (pure, unit-tested).
 	 */
 	import {
 		DateInput,
+		Modal,
 		PageHeader,
 		SegmentedControl,
 		StatusBadge,
 		SurfaceCard,
+		Tabs,
 		ToastHost,
 		createToastStore,
 		type SegmentedOption,
-		type StatusBadgeVariant
+		type StatusBadgeVariant,
+		type TabItem
 	} from '@banto/ui';
-	import { BantoGrid, columnsFromSchema } from '@banto/grid-svelte';
+	import { BantoGrid, columnsFromSchema, type CellTone } from '@banto/grid-svelte';
 	import { onMount } from 'svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
@@ -40,11 +49,13 @@
 		contrastRows,
 		exportCss,
 		isDefaultState,
+		labRadii,
 		previewStyle,
-		radiusScale,
 		type ContrastId,
+		type LabCorners,
 		type LabDensity,
 		type LabFontId,
+		type LabPreset,
 		type LabState,
 		type LabTheme
 	} from '#lib/themeLab.js';
@@ -57,9 +68,12 @@
 	let density = $state<LabDensity>(DEFAULT_STATE.density);
 	let font = $state<LabFontId>(DEFAULT_STATE.font);
 	let theme = $state<LabTheme>(DEFAULT_STATE.theme);
+	let preset = $state<LabPreset>(DEFAULT_STATE.preset);
+	let corners = $state<LabCorners>(DEFAULT_STATE.corners);
 
-	const lab: LabState = $derived({ hue, radiusMd, density, font, theme });
-	const radii = $derived(radiusScale(radiusMd));
+	const lab: LabState = $derived({ hue, radiusMd, density, font, theme, preset, corners });
+	const controlRoom = $derived(preset === 'control-room');
+	const radii = $derived(labRadii(lab));
 	const css = $derived(exportCss(lab));
 	const unchanged = $derived(isDefaultState(lab));
 	const rows = $derived(contrastRows(theme, hue));
@@ -71,6 +85,8 @@
 		density = DEFAULT_STATE.density;
 		font = DEFAULT_STATE.font;
 		theme = DEFAULT_STATE.theme;
+		preset = DEFAULT_STATE.preset;
+		corners = DEFAULT_STATE.corners;
 	}
 
 	function setHue(value: string) {
@@ -92,6 +108,14 @@
 	const themeOptions: SegmentedOption<LabTheme>[] = $derived([
 		{ value: 'light', label: m['themeLab.theme.light']() },
 		{ value: 'dark', label: m['themeLab.theme.dark']() }
+	]);
+	const presetOptions: SegmentedOption<LabPreset>[] = $derived([
+		{ value: 'standard', label: m['themeLab.preset.standard']() },
+		{ value: 'control-room', label: m['themeLab.preset.controlRoom']() }
+	]);
+	const cornerOptions: SegmentedOption<LabCorners>[] = $derived([
+		{ value: 'sharp', label: m['themeLab.corners.sharp']() },
+		{ value: 'round', label: m['themeLab.corners.round']() }
 	]);
 
 	const fontLabels: Record<LabFontId, () => string> = {
@@ -170,23 +194,50 @@
 	// onMount, not $effect: showToasts reads the store's toasts (to clear them), so an effect would depend on what it writes.
 	onMount(showToasts);
 
+	// Tabs and the modal are the real `@banto/ui` parts. The modal is rendered
+	// inside the preview element, so it takes the preview's tokens (it still
+	// covers the window: it is `position: fixed`).
+	let sampleTab = $state('overview');
+	const sampleTabs: TabItem[] = $derived([
+		{ id: 'overview', label: m['themeLab.preview.tabOverview']() },
+		{ id: 'display', label: m['themeLab.preview.tabDisplay']() }
+	]);
+	let modalOpen = $state(false);
+
+	// State steps (#1068): the five fills as lamps, each with its name - the
+	// colour is never the only sign.
+	type StateStep = 'neutral' | 'success' | 'caution' | 'warning' | 'danger';
+	const stateSteps: StateStep[] = ['neutral', 'success', 'caution', 'warning', 'danger'];
+	const stateLabels: Record<StateStep, () => string> = {
+		neutral: () => m['themeLab.preview.state.neutral'](),
+		success: () => m['themeLab.preview.state.success'](),
+		caution: () => m['themeLab.preview.state.caution'](),
+		warning: () => m['themeLab.preview.state.warning'](),
+		danger: () => m['themeLab.preview.state.danger']()
+	};
+
 	interface Row {
 		code: string;
 		name: string;
 		qty: number;
+		state: string;
+		tone: CellTone;
 	}
-	const gridRows: Row[] = [
-		{ code: 'A-100', name: 'M8', qty: 120 },
-		{ code: 'B-200', name: 'M10', qty: 48 },
-		{ code: 'C-300', name: 'M12', qty: 7 }
-	];
+	// Row tone (#1069): the rows are painted by their state, which the state
+	// column also says in words.
+	const gridRows: Row[] = $derived([
+		{ code: 'A-100', name: 'M8', qty: 120, state: stateLabels.success(), tone: 'success' },
+		{ code: 'B-200', name: 'M10', qty: 48, state: stateLabels.warning(), tone: 'warning' },
+		{ code: 'C-300', name: 'M12', qty: 7, state: stateLabels.danger(), tone: 'danger' }
+	]);
 	const gridColumns = $derived(
 		columnsFromSchema<Row>(
 			{
 				fields: [
 					{ name: 'code', label: m['themeLab.preview.gridCode'](), type: 'text', readonly: true },
 					{ name: 'name', label: m['themeLab.preview.gridName'](), type: 'text', readonly: true },
-					{ name: 'qty', label: m['themeLab.preview.gridQty'](), type: 'number', readonly: true }
+					{ name: 'qty', label: m['themeLab.preview.gridQty'](), type: 'number', readonly: true },
+					{ name: 'state', label: m['themeLab.preview.gridState'](), type: 'text', readonly: true }
 				]
 			},
 			{ messages: columnValidationMessages() }
@@ -202,6 +253,17 @@
 			<SurfaceCard title={m['themeLab.controls.heading']()}>
 				<div class="controls">
 					<div class="knob">
+						<span id="theme-lab-preset-label">{m['themeLab.preset.label']()}</span>
+						<SegmentedControl
+							options={presetOptions}
+							bind:value={preset}
+							name="theme-lab-preset"
+							labelledby="theme-lab-preset-label"
+						/>
+						<span class="hint">{m['themeLab.preset.hint']()}</span>
+					</div>
+
+					<div class="knob">
 						<label for="theme-lab-hue-number">{m['themeLab.hue.label']()}</label>
 						<div class="knob-row">
 							<input
@@ -210,6 +272,7 @@
 								max="359"
 								step="1"
 								value={hue}
+								disabled={controlRoom}
 								aria-label={m['themeLab.hue.slider']()}
 								oninput={(event) => setHue(event.currentTarget.value)}
 								data-testid="theme-lab-hue-slider"
@@ -222,14 +285,33 @@
 								max="359"
 								step="1"
 								value={hue}
+								disabled={controlRoom}
 								oninput={(event) => setHue(event.currentTarget.value)}
 								data-testid="theme-lab-hue"
 							/>
 						</div>
-						<span class="hint">{m['themeLab.hue.hint']()}</span>
+						<span class="hint">
+							{controlRoom ? m['themeLab.hue.fixed']() : m['themeLab.hue.hint']()}
+						</span>
 					</div>
 
-					<div class="knob">
+					{#if controlRoom}
+						<div class="knob">
+							<span id="theme-lab-corners-label">{m['themeLab.corners.label']()}</span>
+							<SegmentedControl
+								options={cornerOptions}
+								bind:value={corners}
+								name="theme-lab-corners"
+								labelledby="theme-lab-corners-label"
+							/>
+							<span class="hint">
+								{m['themeLab.radius.value']({ sm: radii.sm, md: radii.md, lg: radii.lg })}
+							</span>
+							<span class="hint">{m['themeLab.corners.hint']()}</span>
+						</div>
+					{/if}
+
+					<div class="knob" hidden={controlRoom}>
 						<label for="theme-lab-radius">{m['themeLab.radius.label']()}</label>
 						<div class="knob-row">
 							<input
@@ -304,6 +386,11 @@
 						</li>
 					{/each}
 				</ul>
+				{#if controlRoom}
+					<p class="hint" data-testid="theme-lab-contrast-preset-note">
+						{m['themeLab.contrast.presetNote']()}
+					</p>
+				{/if}
 				<p
 					class="contrast-note"
 					class:warn={failing}
@@ -353,6 +440,7 @@
 				role="group"
 				aria-label={m['themeLab.preview.region']()}
 				data-theme={theme}
+				data-banto-preset={controlRoom ? 'control-room' : 'standard'}
 				data-banto-density={density === 'standard' ? undefined : density}
 				style={previewStyle(lab)}
 				data-testid="theme-lab-preview"
@@ -414,10 +502,91 @@
 				</section>
 
 				<section>
+					<h3>{m['themeLab.preview.tabs']()}</h3>
+					<Tabs tabs={sampleTabs} bind:value={sampleTab} label={m['themeLab.preview.tabs']()}>
+						{#snippet panel(id)}
+							<p class="card-body tab-body">
+								{id === 'overview'
+									? m['themeLab.preview.tabOverviewBody']()
+									: m['themeLab.preview.tabDisplayBody']()}
+							</p>
+						{/snippet}
+					</Tabs>
+				</section>
+
+				<section>
 					<h3>{m['themeLab.preview.card']()}</h3>
-					<SurfaceCard title={m['themeLab.preview.cardTitle']()}>
-						<p class="card-body">{m['themeLab.preview.cardBody']()}</p>
-					</SurfaceCard>
+					<div class="cards">
+						<SurfaceCard title={m['themeLab.preview.cardTitle']()}>
+							<p class="card-body">{m['themeLab.preview.cardBody']()}</p>
+						</SurfaceCard>
+						<SurfaceCard
+							title={m['themeLab.preview.cardLongTitle']()}
+							description={m['themeLab.preview.cardLongDescription']()}
+						>
+							<p class="card-body">{m['themeLab.preview.cardBody']()}</p>
+						</SurfaceCard>
+					</div>
+				</section>
+
+				<section>
+					<h3>{m['themeLab.preview.plate']()}</h3>
+					<section class="custom-panel" data-testid="theme-lab-title-plate">
+						<h4 class="banto-title-plate banto-title-plate--rule">
+							<span class="banto-title-plate__text">{m['themeLab.preview.plateTitle']()}</span>
+						</h4>
+						<p class="card-body">{m['themeLab.preview.plateBody']()}</p>
+					</section>
+				</section>
+
+				<section>
+					<h3>{m['themeLab.preview.states']()}</h3>
+					<ul class="states">
+						{#each stateSteps as step (step)}
+							<li>
+								<span class="lamp" data-state={step} aria-hidden="true"></span>
+								{stateLabels[step]()}
+							</li>
+						{/each}
+					</ul>
+				</section>
+
+				<section>
+					<h3>{m['themeLab.preview.modal']()}</h3>
+					<div class="row">
+						<button
+							type="button"
+							class="banto-btn banto-btn--secondary"
+							onclick={() => (modalOpen = true)}
+							data-testid="theme-lab-modal-open"
+						>
+							{m['themeLab.preview.modalOpen']()}
+						</button>
+					</div>
+					<Modal
+						open={modalOpen}
+						title={m['themeLab.preview.modalTitle']()}
+						messages={{ overlayClose: () => m['common.close']() }}
+						onclose={() => (modalOpen = false)}
+					>
+						<p class="card-body">{m['themeLab.preview.modalBody']()}</p>
+						<div class="row modal-actions">
+							<button
+								type="button"
+								class="banto-btn banto-btn--secondary"
+								onclick={() => (modalOpen = false)}
+							>
+								{m['common.cancel']()}
+							</button>
+							<button
+								type="button"
+								class="banto-btn banto-btn--primary"
+								onclick={() => (modalOpen = false)}
+							>
+								{m['themeLab.preview.modalApply']()}
+							</button>
+						</div>
+					</Modal>
 				</section>
 
 				<section>
@@ -429,6 +598,7 @@
 							rows={gridRows}
 							columns={gridColumns}
 							getRowId={(row) => row.code}
+							rowTone={(row) => row.tone}
 							messages={gridMessages()}
 						/>
 					</div>
@@ -608,6 +778,23 @@
 		min-width: 0;
 	}
 
+	.custom-panel {
+		border: var(--banto-border-width) solid var(--banto-border);
+		border-radius: var(--banto-radius-lg);
+		background: var(--banto-surface);
+		overflow: hidden;
+	}
+
+	.custom-panel h4 {
+		margin: 0;
+		font-size: var(--banto-font-size-base);
+	}
+
+	.custom-panel p {
+		margin: 0;
+		padding: var(--banto-space-3);
+	}
+
 	.preview h3 {
 		margin: 0 0 var(--banto-space-2);
 		font-size: var(--banto-font-size-sm);
@@ -649,6 +836,62 @@
 
 	.card-body {
 		margin: 0;
+	}
+
+	.tab-body {
+		padding-top: var(--banto-space-3);
+	}
+
+	.cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+		gap: var(--banto-space-3);
+		align-items: start;
+	}
+
+	.states {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--banto-space-2) var(--banto-space-5);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.states li {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--banto-space-2);
+	}
+
+	/* A lamp: the fill tokens carry no text (3:1 on the surface, #1068). */
+	.lamp {
+		flex: none;
+		width: 0.9em;
+		height: 0.9em;
+		border-radius: 50%;
+		background: var(--banto-neutral-fill);
+	}
+
+	.lamp[data-state='success'] {
+		background: var(--banto-success-fill);
+	}
+
+	.lamp[data-state='caution'] {
+		background: var(--banto-caution-fill);
+	}
+
+	.lamp[data-state='warning'] {
+		background: var(--banto-warning-fill);
+	}
+
+	.lamp[data-state='danger'] {
+		background: var(--banto-danger-fill);
+	}
+
+	.modal-actions {
+		justify-content: flex-end;
+		margin-top: var(--banto-space-4);
 	}
 
 	/* The grid scrolls inside a fixed height (a part's shape, conventions §9). */

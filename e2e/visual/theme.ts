@@ -7,7 +7,7 @@
 import type { Page } from '@playwright/test';
 
 export type ThemeMode = 'light' | 'dark';
-export type ThemePreset = 'standard' | 'glass';
+export type ThemePreset = 'standard' | 'glass' | 'control-room';
 
 export interface ThemeCombo {
 	theme: ThemeMode;

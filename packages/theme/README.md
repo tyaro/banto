@@ -12,7 +12,7 @@ Banto のテーマ基盤。`--banto-*` の CSS 変数トークン一式（`./css
 import { applyTheme, watchSystemTheme, applyPreset, applyDensity } from '@banto/theme';
 
 applyTheme('system'); // <html data-theme="light|dark"> を反映
-applyPreset('standard'); // <html data-banto-preset="...">
+applyPreset('standard'); // <html data-banto-preset="standard|glass|control-room">
 applyDensity('standard'); // <html data-banto-density="standard|compact|touch">
 
 const stop = watchSystemTheme((resolved) => {
@@ -299,6 +299,79 @@ glass の面では 4.1〜4.3:1 まで下がるので、`banto-glass.css` が gla
 動かした値に上書きする（標準の値と見た目は変わらない）。`@banto/ui` の `StatusBadge` と `@banto/grid-svelte` の
 `tone` には caution の段を足していない。条件は `packages/theme/tests/contrast.test.ts` が CSS から読んで確かめる。
 値と実測は [visual-refresh-plan.md](../../docs/design/visual-refresh-plan.md) の付録 A.3。
+
+## control-room プリセット（次の版から。試作）
+
+濃紺の面に、細い青の境界線と控えめなシアンの発光を合わせた外観（Issue #1000 の最初の試作。見た目と
+トークンの名前は、試作を見て変わることがある）。`banto.css` と一緒に読み込まれ（`banto-control-room.css`）、
+属性が無ければ何も変えない。
+
+```ts
+import { applyPreset } from '@banto/theme';
+
+applyPreset('control-room'); // <html data-banto-preset="control-room">
+```
+
+- **明暗の設定に関係なく、常に濃色。** `data-theme` が `light` でも `dark` でも同じ見た目になる
+  （`color-scheme: dark`）。暗いテーマの値（状態色・チャートの色・影）をそのまま使い、ニュートラルの 12 段を
+  濃紺に、primary の系統をシアンに置き換えている。
+- **色相は固定**で、`--banto-brand-hue` に追従しない。シアンは装飾と選択の表示だけに使い、状態色
+  （success / caution / warning / danger / info）の値は暗いテーマのまま変えていない。
+- **面は不透明**（ぼかし・背景の絵は無い）。背景のレイヤーは別の段で足す。
+- **フォーカス**は、発光だけでなく 2px のシアンの輪（ボタンは `outline`）で示す。
+- 動きは足していない（既存の遷移は `prefers-reduced-motion` で 0ms になる）。
+
+外観が当たる部品: `SurfaceCard`（左上の青い見出しの板。右端だけ斜めに切り、板の下辺からカードの右端へ
+細い線を引く。長い見出しは板の中で折り返す）・`PageHeader`・`Button`・`Tabs`・`SegmentedControl`・入力・
+`Modal` / `Drawer`・grid・`StatusBadge`、シェルのヘッダーと `LauncherBar`。部品の props・操作は変わらない。
+
+**入れ子のプリセットが境界になる。** control-room の中に、別の `data-banto-preset`（たとえば
+`standard`）を付けた要素を置くと、その要素と中身には control-room の装飾（主ボタンの枠と発光・タブ・
+セグメント・見出しの板・カードやモーダルの枠）が当たらない。色のトークンも戻すには、その要素に
+`data-theme` も付ける（`banto.css` が `[data-theme]` ごとに役割の色を作り直す）。`/theme-lab` の
+プレビューがこの形で、シェルが control-room でもスタンダードの見た目を確かめられる。逆（standard の中の
+control-room）も同じ属性で効く。その先（別のプリセットの中に、もう一度 control-room を入れる）は扱わない。
+
+**見出しの板（公開の装飾クラス）。** 下流の独自のパネルでも、見出しに次のクラスを当てると、control-room
+のときだけ左上の青い板になる（standard・glass では何も足さない）。板の幅は文字に合わせ、右端だけ斜めに
+切る。長い見出しは板の中で折り返す。監視の状態を表すものではなく、**装飾**として使うこと（状態は
+`StatusBadge` などの状態色で示す）。
+
+```html
+<section class="my-panel">
+	<h2 class="banto-title-plate banto-title-plate--rule">
+		<span class="banto-title-plate__text">ライン 1 の状況</span>
+	</h2>
+	…
+</section>
+```
+
+- `.banto-title-plate` … 見出しの要素に付ける（`h2`〜`h6` など）。板を横に並べる枠になる。
+- `.banto-title-plate__text` … その内側の要素に付ける。板そのもの（背景・文字色・斜めの端）。
+- `.banto-title-plate--rule`（省略可）… 板の下辺から見出しの右端へ細い線を引く。
+- 板の斜めの幅は `--banto-control-room-plate-cut`。余白の外側（パネルの角に合わせた負のマージンなど）は
+  使う側で決める。`SurfaceCard` と `Modal` / `Drawer` の見出しも、このクラスを使っている。
+
+| トークン                                                        | 既定                   | 役割                                                       |
+| --------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------- |
+| `--banto-control-room-glow-strength`                            | `1`                    | 発光の強さ。`0` で発光なし、`1` より大きくすると強くなる   |
+| `--banto-control-room-hue` / `--banto-control-room-accent-hue`  | `252` / `215`          | 面・板・線の色相と、シアンの色相                           |
+| `--banto-control-room-plate-cut`                                | `0.9em`                | 見出しの板の、右端の斜めの幅                               |
+| `--banto-radius-sm` / `--banto-radius-md` / `--banto-radius-lg` | `8px` / `8px` / `12px` | 角。既定は **B ラウンド**（パネル 12px、ボタン・入力 8px） |
+
+角を **A シャープ**（パネル 0px、ボタン・入力 2px）にするときは、角丸のトークン 3 つだけを上書きする
+（配色・見出しの板・線は B と同じ）。プリセットの規則と同じ詳細度で、`@banto/theme/css` の後に書く:
+
+```css
+:root[data-banto-preset='control-room'] {
+	--banto-radius-sm: 2px;
+	--banto-radius-md: 2px;
+	--banto-radius-lg: 0px;
+}
+```
+
+A と B は、テンプレートの `/theme-lab`（プリセットを「コントロールルーム」にすると「角」の切替が出る）で
+見比べられる。文字と面のコントラストは `packages/theme/tests/control-room.test.ts` が CSS から読んで確かめる。
 
 ## 依存
 

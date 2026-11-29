@@ -53,7 +53,8 @@
 						(mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
 					document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 					var preset = localStorage.getItem('banto.preset');
-					document.documentElement.dataset.bantoPreset = preset === 'glass' ? 'glass' : 'standard';
+					document.documentElement.dataset.bantoPreset =
+						preset === 'glass' || preset === 'control-room' ? preset : 'standard';
 					var density = localStorage.getItem('banto.density');
 					document.documentElement.dataset.bantoDensity =
 						density === 'compact' || density === 'touch' ? density : 'standard';

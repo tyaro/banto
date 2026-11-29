@@ -8,8 +8,11 @@
  * all other rules) overrides the surface/backdrop/bg-image variables under
  * [data-banto-preset="glass"]; with the default preset (standard) it is
  * completely inert, so importing it unconditionally costs nothing.
+ * banto-control-room.css (Issue #1000) is loaded the same way for
+ * [data-banto-preset="control-room"].
  */
 @import './banto-glass.css';
+@import './banto-control-room.css';
 
 /* --banto-brand-hue is a plain number of degrees: write `150`, NOT `150deg`
    (the derived tokens do `calc(var(--banto-brand-hue) + 40)`, which a value
@@ -519,6 +522,10 @@
 	--banto-shadow-lg: 0 8px 24px rgb(0 0 0 / 0.18);
 }
 
+/* The control-room preset (#1000) is dark whatever data-theme says, so it is
+   listed here: one copy of the dark values serves both. Its own navy steps are
+   in banto-control-room.css (higher specificity). */
+[data-banto-preset='control-room'],
 [data-theme='dark'] {
 	/* The same 12 steps with the lightness flipped: 1 = the page, 12 = body
      text (#557). The roles below pick the step that plays the same part. */
@@ -767,7 +774,8 @@ html {
 	color-scheme: light;
 }
 
-html[data-theme='dark'] {
+html[data-theme='dark'],
+html[data-banto-preset='control-room'] {
 	color-scheme: dark;
 }
 

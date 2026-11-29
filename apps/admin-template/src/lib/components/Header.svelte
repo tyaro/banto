@@ -458,6 +458,23 @@
 		}
 	}
 
+	/* control-room preset (Issue #1000): the header's lower edge is the same
+	   thin blue line as the card titles. */
+	:global([data-banto-preset='control-room'])
+		header:not(
+			:global(
+				:where(
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room']),
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room'])
+						*
+				)
+			)
+		) {
+		border-bottom-color: var(--banto-control-room-line);
+	}
+
 	/* Kiosk shell (display-preset-plan.md D1-b): shorter header for a
 	   permanently-mounted dashboard. Sticky/z-index above are unchanged. */
 	header.compact {
