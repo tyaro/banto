@@ -18,12 +18,12 @@ pnpm install                       # 外れた依存の反映（lockfile も更�
 
 各プリセットが**残す**オプション資産（✓＝残す / ✗＝外す。コアは全プリセットで常在）:
 
-| オプション資産                                                           | minimal | standard | full |    display    |
-| ------------------------------------------------------------------------ | :-----: | :------: | :--: | :-----------: |
-| `@banto/charts` / `@banto/dock-svelte` / Glass テーマ / コマンドパレット |    ✗    |    ✓     |  ✓   |       ✗       |
-| `@banto/attachments` / `@banto/report` / `@banto/tree-svelte` のデモ     |    ✗    |    ✗     |  ✓   |       ✗       |
-| `@banto/touch-keys-svelte` の見本（`/ui-demo` のカード）                 |    ✗    |    ✗     |  ✓   |       ✗       |
-| `items` デモリソース一式                                                 |    ✓    |    ✓     |  ✓   | ✗（追加削除） |
+| オプション資産                                                                                 | minimal | standard | full |    display    |
+| ---------------------------------------------------------------------------------------------- | :-----: | :------: | :--: | :-----------: |
+| `@banto/charts` / `@banto/dock-svelte` / Glass テーマ / control-room テーマ / コマンドパレット |    ✗    |    ✓     |  ✓   |       ✗       |
+| `@banto/attachments` / `@banto/report` / `@banto/tree-svelte` のデモ                           |    ✗    |    ✗     |  ✓   |       ✗       |
+| `@banto/touch-keys-svelte` の見本（`/ui-demo` のカード）                                       |    ✗    |    ✗     |  ✓   |       ✗       |
+| `items` デモリソース一式                                                                       |    ✓    |    ✓     |  ✓   | ✗（追加削除） |
 
 - テンプレートは `full` 相当で出荷され、scaffold は基本「引く」だけ。`display` だけが
   「足す」工程も持つ（下記）。
@@ -53,7 +53,7 @@ pnpm install          # 外れた依存の反映（lockfile も更新される�
 
 | 区分               | 内容                                                                                                                                                                                                                                                                                                                                                                       |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| オプション資産     | `minimal` と同じ（charts / dock / Glass / コマンドパレット / 添付 / 帳票 / ツリー）                                                                                                                                                                                                                                                                                        |
+| オプション資産     | `minimal` と同じ（charts / dock / Glass / control-room / コマンドパレット / 添付 / 帳票 / ツリー）                                                                                                                                                                                                                                                                         |
 | items デモリソース | `core/src/items.rs`・`core/src/rest/items.rs`・`migrations-{sqlite,postgres}/0001_items.sql`・`src-tauri` の `items_*` コマンド・`routes/(app)/items/**`・`#lib/banto/{itemsAdmin,resources/items,sampleData,dashboard}.ts`・ナビ項目・`messages` の `items.*`／`nav.items`・`verify-architecture` の items マニフェスト行                                                 |
 | 管理画面           | `routes/(app)/users/**` と `routes/(app)/audit-log/**`（**画面だけ**。サービス層・REST・Tauri コマンドは残るので、ルートを足し直せば戻せる）                                                                                                                                                                                                                               |
 | ダッシュボード     | `routes/(app)/dashboard/**`。ホーム（`/`）とログイン後の遷移先は `/monitor` になる                                                                                                                                                                                                                                                                                         |
@@ -171,8 +171,41 @@ dock の高さも 1 行ぶん = 300px になる。`dashboardLayout.ts`）。dock
 `src-tauri/src/lib.rs` の `vibrancy_apply`/`vibrancy_status`/
 `set_window_vibrancy` と `window-vibrancy` 依存
 （`src-tauri/Cargo.toml`）、設定画面のvibrancyトグルを削除する。
+`apps/admin-template/src/app.html` の初回描画のスクリプトでは、許可リストから `glass` を外す
+（control-room が残るなら `preset === 'control-room' ? preset : 'standard'`、両方外れたら
+`var preset = ...` ごと消して `dataset.bantoPreset = 'standard'` 固定にする）。
+`banto-glass.css` を読むテストも外す: `e2e/demo/theme-lab.spec.ts` の Glass 専用の 1 本
+（`glass shell: ...`、直前の `// The same boundary for glass:` のコメントごと）と、
+`packages/theme/tests/contrast.test.ts` の Glass の検査一式（`Glass (banto-glass.css) does not redefine` の
+コメントから `glass: state text ...` の `describe` の末尾まで。中の helper はほかで使われない）。
+残すと消えたファイルを読んで落ちる。
 プリセット未選択（`standard`のみ）ならCSSは不活性のため、見た目だけ
 気にしないなら削除自体は必須ではない。
+
+### control-room テーマ（Issue #1000）
+
+`packages/theme/src/css/banto-control-room.css` と `packages/theme/tests/control-room.test.ts` を削除し、
+`packages/theme/src/css/banto.css` の `@import './banto-control-room.css'` を外す。
+`packages/theme/src/index.ts` の `ThemePreset` の `'control-room'` と `isThemePreset` の同じ語を外す
+（Glass も外すなら `ThemePreset` は `'standard'` だけになる。どちらを先に外しても、別々の実行でも同じ結果になる）。
+設定画面（`AppearanceSection.svelte`）のプリセット選択肢から「コントロールルーム」を外し、
+プリセットのスウォッチの `preset.value === 'control-room'` の分岐（`data-theme` と `data-banto-preset`）も
+素の `<span class="preset-preview" data-preset={preset.value} aria-hidden="true"></span>` に戻す
+（残すと、`ThemePreset` から語が外れた後に型が合わず `pnpm check` が落ちる）。
+コマンドパレットを残すなら `src/lib/commands.ts` の `theme.preset.controlRoom` も外す。
+`/theme-lab`（`routes/(app)/theme-lab/+page.svelte`）はプリセットの切替ごと外す
+（`presetOptions` と「プリセット」の `knob`）。`src/lib/themeLab.test.ts` の
+`banto-control-room.css` の `?raw` import と `control-room in the lab` の `describe`、
+`e2e/demo/theme-lab.spec.ts` の control-room の 2 本も外す。
+`app.html` の初回描画のスクリプトは、許可リストから `control-room` を外す
+（glass が残るなら `preset === 'glass' ? preset : 'standard'`、両方外れたら `var preset = ...` ごと消して
+`'standard'` 固定にする）。残すと、外したあとも保存値が初回描画で属性に付く。
+
+**残してよいもの**（`data-banto-preset="control-room"` が付かなければ当たらず、編集が減る）:
+`packages/ui` の部品（`SurfaceCard` / `OverlayPanel` / `PageHeader` / `LauncherBar`）と `Header.svelte` の
+`[data-banto-preset='control-room']` のセレクタ、`theme-lab` 内部の `LabPreset` 型と
+角の変数、`messages/{ja,en}.json` の control-room のキー、`banto.css` の control-room の行。
+`pnpm scaffold` は残すものには触れない。
 
 ### コマンドパレット（Ctrl+K、M16）
 

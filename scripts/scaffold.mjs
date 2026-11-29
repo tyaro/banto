@@ -9,7 +9,7 @@
  * 決定）。コア（auth/RBAC/audit/settings/backup/CSV/shell）には一切触れない。
  *
  * プリセット（✓＝残す / ✗＝削除。plan §3）:
- *   - minimal  … コアのみ（charts/dock/glass/commandPalette/attachments/report/tree/configDrafts/touchKeys を全削除）
+ *   - minimal  … コアのみ（charts/dock/glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys を全削除）
  *   - standard … ダッシュボード体験を残す（attachments/report/tree/touchKeys を削除。configDrafts は残す）
  *   - full     … 何も削除しない（検証のみ）
  *   - display  … 表示専用アプリ（カンバン/常設ダッシュボード/展示デモ）。
@@ -96,6 +96,7 @@ const OPTIONAL_ASSETS = [
 	'charts',
 	'dock',
 	'glass',
+	'controlRoom',
 	'commandPalette',
 	'attachments',
 	'report',
@@ -123,7 +124,7 @@ function usage(code) {
 		'使い方: node scripts/scaffold.mjs --preset minimal|standard|full|display [--dry-run] [--strict]\n' +
 			'       node scripts/scaffold.mjs --interactive|-i [--dry-run]\n' +
 			'  minimal     … コアのみ（全オプション資産を削除）\n' +
-			'  standard    … dock/charts/コマンドパレット/Glass・設定の下書きを残し、添付・帳票・ツリー・\n' +
+			'  standard    … dock/charts/コマンドパレット/Glass/control-room・設定の下書きを残し、添付・帳票・ツリー・\n' +
 			'                画面内キーの見本を削除\n' +
 			'  full        … オプション資産を何も削除しない（banto 本体専用の検証\n' +
 			'                fixture の除去だけ。全プリセット共通）\n' +
@@ -343,6 +344,7 @@ const ITEMS = `${APP}/src/routes/(app)/items/+page.svelte`;
 const ITEM_EDIT = `${APP}/src/routes/(app)/items/[id]/+page.svelte`;
 const APP_CSS = `${APP}/src/app.css`;
 const THEME_INDEX = 'packages/theme/src/index.ts';
+const APP_HTML = `${APP}/src/app.html`;
 const THEME_CSS = 'packages/theme/src/css/banto.css';
 const VERIFY_ARCH = 'scripts/verify-architecture.mjs';
 const REST_MOD = `${APP}/core/src/rest/mod.rs`;
@@ -578,6 +580,76 @@ function removeDock() {
 }
 
 /**
+ * ThemePreset の union と isThemePreset から 1 つのプリセット名を外す（glass / control-room 共用）。
+ *
+ * 2 つの remover が同じ 2 行を触るので、**どちらが先に適用済みでも**（glass だけ・
+ * control-room だけ・両方・別々の実行）一致するよう、固定の置換前後ではなく
+ * 「`'standard'` に続く `| 'glass'` / `| 'control-room'` の並び」から該当の 1 つだけを取る。
+ * ドリフト注意: packages/theme/src/index.ts の宣言の書き方を変えたらこの 2 つの正規表現も更新する。
+ */
+function dropPresetToken(name) {
+	const union = /(export type ThemePreset = 'standard')((?: \| '(?:glass|control-room)')*);/;
+	const guard = /(return value === 'standard')((?: \|\| value === '(?:glass|control-room)')*);/;
+	const uTok = ` | '${name}'`;
+	const gTok = ` || value === '${name}'`;
+	editFile(THEME_INDEX, `ThemePreset / isThemePreset から '${name}' 除去`, (s) => {
+		const u = union.exec(s);
+		const g = guard.exec(s);
+		if (!u || !g) return undefined;
+		const hasU = u[2].includes(uTok);
+		const hasG = g[2].includes(gTok);
+		if (!hasU && !hasG) return null;
+		if (hasU !== hasG) return undefined;
+		return s
+			.replace(union, (_, head, rest) => `${head}${rest.replace(uTok, '')};`)
+			.replace(guard, (_, head, rest) => `${head}${rest.replace(gTok, '')};`);
+	});
+}
+
+/**
+ * app.html の初回描画のスクリプト（`banto.preset` の保存値を `data-banto-preset` に写す部分）から
+ * 1 つのプリセット名を外す。ThemePreset / isThemePreset とは別の許可リストなので、残すと
+ * 外したあとも localStorage の保存値が初回描画で属性に付き、残った CSS で効いてしまう。
+ * dropPresetToken と同じく、glass だけ・control-room だけ・両方・別々の実行のどれでも一致する。
+ * 語が 1 つも残らなくなったら、保存値を読む `var preset` ごと消して常に 'standard' にする。
+ * ドリフト注意: app.html の該当 2 文の書き方を変えたらこの正規表現も更新する。
+ */
+function dropAppHtmlPreset(name) {
+	const stmt =
+		/(\t*)(?:var preset = localStorage\.getItem\('banto\.preset'\);\n\t*)?document\.documentElement\.dataset\.bantoPreset =\s*(?:((?:preset === '[a-z-]+'(?: \|\| )?)+) \? preset : )?'standard';\n/;
+	editFile(APP_HTML, `app.html の初回描画の許可リストから '${name}' 除去`, (s) => {
+		const m = stmt.exec(s);
+		if (!m) return undefined;
+		const names = m[2] ? [...m[2].matchAll(/'([a-z-]+)'/g)].map((x) => x[1]) : [];
+		if (!names.includes(name)) return null;
+		const rest = names.filter((n) => n !== name);
+		const ind = m[1];
+		const out =
+			rest.length === 0
+				? `${ind}document.documentElement.dataset.bantoPreset = 'standard';\n`
+				: `${ind}var preset = localStorage.getItem('banto.preset');\n` +
+					`${ind}document.documentElement.dataset.bantoPreset =\n` +
+					`${ind}\t${rest.map((n) => `preset === '${n}'`).join(' || ')} ? preset : 'standard';\n`;
+		return s.replace(stmt, () => out);
+	});
+}
+
+/**
+ * 配列リテラルの 1 要素（`item`、末尾のカンマを含まない文字列）を取り除く。
+ * 要素が途中なら `<indent>item,\n`、末尾なら直前のカンマごと消す（prettier は末尾カンマを付けない）。
+ * 隣の要素が先に外れていても（末尾になっていても）一致する。
+ */
+function dropListItem(rel, label, item, indent) {
+	editRemoval(rel, label, (s) => {
+		const mid = `${indent}${item},\n`;
+		if (s.includes(mid)) return s.replace(mid, '');
+		const last = `,\n${indent}${item}\n`;
+		if (s.includes(last)) return s.replace(last, '\n');
+		return null;
+	});
+}
+
+/**
  * Glass テーマ + Windows vibrancy（M12）。remove-optional-assets.md「Glassテーマ + Windows vibrancy」。
  * banto-glass.css / ThemePreset の 'glass' / 設定画面のプリセット選択肢を外し、
  * 併せて本物のガラス感（Windows Acrylic）= vibrancy も外す。
@@ -585,18 +657,8 @@ function removeDock() {
  */
 function removeGlass() {
 	// --- テーマパッケージ ---
-	swapText(
-		THEME_INDEX,
-		"ThemePreset union から 'glass' 除去",
-		`export type ThemePreset = 'standard' | 'glass' | 'control-room';`,
-		`export type ThemePreset = 'standard' | 'control-room';`
-	);
-	swapText(
-		THEME_INDEX,
-		"isThemePreset から 'glass' 除去",
-		`return value === 'standard' || value === 'glass' || value === 'control-room';`,
-		`return value === 'standard' || value === 'control-room';`
-	);
+	dropPresetToken('glass');
+	dropAppHtmlPreset('glass');
 	drop(THEME_CSS, 'banto-glass.css の @import 除去', `@import './banto-glass.css';\n`);
 	removeFile('packages/theme/src/css/banto-glass.css', 'banto-glass.css 削除');
 
@@ -608,10 +670,11 @@ function removeGlass() {
 	// プリセット選択肢 markup を変えたらこのパターンも更新すること（残ると
 	// ThemePreset から 'glass' を外した後 `Type '"glass"' is not assignable
 	// to type '"standard"'` でチェックが赤くなる）。
-	drop(
+	dropListItem(
 		SETTINGS_APPEARANCE,
 		'プリセット選択肢からガラス除去',
-		`\t\t{ value: 'glass', label: m['settings.presetGlass']() },\n`
+		`{ value: 'glass', label: m['settings.presetGlass']() }`,
+		'\t\t'
 	);
 	drop(
 		SETTINGS_APPEARANCE,
@@ -644,7 +707,150 @@ function removeGlass() {
 		`\t{/if}`
 	);
 	removeFile(`${APP}/src/lib/banto/vibrancy.ts`, 'vibrancy.ts 削除');
+	// コマンドパレットを残すとき、`settings.setThemePreset('glass')` が型エラーになるので外す
+	// （パレットごと消えるときは対象ファイルが無く適用済み扱い）。
+	dropListItem(
+		`${APP}/src/lib/commands.ts`,
+		'コマンド theme.preset.glass 除去',
+		`{
+			id: 'theme.preset.glass',
+			title: m['commandPalette.presetGlass'](),
+			group: themeGroup,
+			keywords: ['glass', 'preset'],
+			run: () => settings.setThemePreset('glass')
+		}`,
+		'		'
+	);
+	// e2e/demo の theme-lab: glass 専用の 1 本（残ると banto-glass.css 前提で落ちる）
+	cutRegion(
+		'e2e/demo/theme-lab.spec.ts',
+		'e2e theme-lab: glass の試験除去',
+		`\n\n// The same boundary for glass:`,
+		`expect(roles.grid).toEqual(roles.preview);\n});`
+	);
+	// theme の contrast.test.ts: banto-glass.css を読む検査一式（消えたファイルを読んで落ちる）。
+	// 一式の中の helper（over / AREAS / GRID ほか）は、ほかの describe では使われない。
+	cutRegion(
+		'packages/theme/tests/contrast.test.ts',
+		'contrast.test: glass の検査除去',
+		`\n\n/*\n * Glass (banto-glass.css) does not redefine`,
+		`\t\t\tGLASS_TIMEOUT\n\t\t);\n\t}\n});`
+	);
 	// src-tauri（lib.rs / Cargo）は removeGlassSrcTauri() で別途実行（非コンパイル）。
+}
+
+/**
+ * control-room テーマ（Issue #1000）。remove-optional-assets.md「control-room テーマ」。
+ * banto-control-room.css / ThemePreset の 'control-room' / 設定画面とコマンドパレットの選択肢 /
+ * /theme-lab のプリセット切替と、control-room だけを検査するテストを外す。
+ *
+ * 残すもの（無害・編集を減らすため）: packages/ui の部品と Header.svelte の
+ * `[data-banto-preset='control-room']` セレクタ（属性が付かない限り当たらない）、
+ * theme-lab 内部の LabPreset 型と角の変数、メッセージ辞書のキー。
+ * glass と同じく e2e/visual の基準画像は触らない。
+ */
+function removeControlRoom() {
+	// --- テーマパッケージ ---
+	dropPresetToken('control-room');
+	dropAppHtmlPreset('control-room');
+	drop(
+		THEME_CSS,
+		'banto-control-room.css の @import 除去',
+		`@import './banto-control-room.css';\n`
+	);
+	removeFile('packages/theme/src/css/banto-control-room.css', 'banto-control-room.css 削除');
+	removeFile('packages/theme/tests/control-room.test.ts', 'control-room.test.ts 削除');
+
+	// --- 設定画面: プリセット選択肢 + スウォッチ ---
+	// スウォッチは `preset.value === 'control-room'` と比べるので、union から外れると
+	// 型が合わなくなる（TS2367）。素のスウォッチに戻す。
+	dropListItem(
+		SETTINGS_APPEARANCE,
+		'プリセット選択肢から control-room 除去',
+		`{ value: 'control-room', label: m['settings.presetControlRoom']() }`,
+		'\t\t'
+	);
+	swapText(
+		SETTINGS_APPEARANCE,
+		'プリセットのスウォッチを素の形に戻す',
+		`\t\t\t\t\t<!-- control-room: the swatch carries the preset itself (with a
+					     data-theme, so the roles re-derive there) and shows its real colours. -->
+					<span
+						class="preset-preview"
+						data-preset={preset.value}
+						data-theme={preset.value === 'control-room' ? 'dark' : undefined}
+						data-banto-preset={preset.value === 'control-room' ? 'control-room' : undefined}
+						aria-hidden="true"
+					></span>
+`,
+		`\t\t\t\t\t<span class="preset-preview" data-preset={preset.value} aria-hidden="true"></span>\n`
+	);
+
+	// --- コマンドパレット（残っている場合。パレットごと消えるときは対象ファイルが無く適用済み扱い） ---
+	dropListItem(
+		`${APP}/src/lib/commands.ts`,
+		'コマンド theme.preset.controlRoom 除去',
+		`{
+			id: 'theme.preset.controlRoom',
+			title: m['commandPalette.presetControlRoom'](),
+			group: themeGroup,
+			keywords: ['control room', 'control-room', 'preset'],
+			run: () => settings.setThemePreset('control-room')
+		}`,
+		'\t\t'
+	);
+
+	// --- /theme-lab: プリセット切替（control-room が無ければ選択肢が 1 つになるので外す） ---
+	drop(
+		THEME_LAB,
+		'theme-lab: プリセットの切替除去',
+		`\t\t\t\t\t<div class="knob">
+						<span id="theme-lab-preset-label">{m['themeLab.preset.label']()}</span>
+						<SegmentedControl
+							options={presetOptions}
+							bind:value={preset}
+							name="theme-lab-preset"
+							labelledby="theme-lab-preset-label"
+						/>
+						<span class="hint">{m['themeLab.preset.hint']()}</span>
+					</div>
+
+`
+	);
+	drop(
+		THEME_LAB,
+		'theme-lab: presetOptions 除去',
+		`\tconst presetOptions: SegmentedOption<LabPreset>[] = $derived([
+		{ value: 'standard', label: m['themeLab.preset.standard']() },
+		{ value: 'control-room', label: m['themeLab.preset.controlRoom']() }
+	]);
+`
+	);
+	// themeLab.test.ts: control-room の CSS を ?raw で読む describe と、その import
+	drop(
+		`${APP}/src/lib/themeLab.test.ts`,
+		'themeLab.test: control-room の CSS import 除去',
+		`import rawControlRoomCss from '../../../../packages/theme/src/css/banto-control-room.css?raw';\n`
+	);
+	drop(
+		`${APP}/src/lib/themeLab.test.ts`,
+		'themeLab.test: CONTROL_ROOM_* import 除去',
+		`\tCONTROL_ROOM_CORNERS,\n\tCONTROL_ROOM_SELECTOR,\n`
+	);
+	// ドリフト注意: 下の describe だけが使っていた import。残ると lint（--max-warnings=0）が落ちる。
+	drop(`${APP}/src/lib/themeLab.test.ts`, 'themeLab.test: labRadii import 除去', `\tlabRadii,\n`);
+	cutEnd(
+		`${APP}/src/lib/themeLab.test.ts`,
+		'themeLab.test: control-room の describe 除去',
+		`\n// control-room preset (Issue #1000): the corner variants`
+	);
+	// e2e/demo の theme-lab: control-room の 2 本（glass の 1 本は残す）
+	cutRegion(
+		'e2e/demo/theme-lab.spec.ts',
+		'e2e theme-lab: control-room の試験除去',
+		`\n\n// control-room preset (Issue #1000): the lab scopes it`,
+		`await expect(shellPlate).toHaveCSS('clip-path', /polygon/);\n});`
+	);
 }
 
 /**
@@ -2232,6 +2438,7 @@ const REMOVERS = {
 		removeGlass();
 		removeGlassSrcTauri();
 	},
+	controlRoom: removeControlRoom,
 	commandPalette: removeCommandPalette,
 	attachments: removeAttachments,
 	report: removeReport,
@@ -2260,6 +2467,7 @@ const ORDER = [
 	'charts',
 	'dock',
 	'glass',
+	'controlRoom',
 	'commandPalette',
 	'attachments',
 	'report',
@@ -2290,6 +2498,7 @@ const STEP_MARKERS = {
 	charts: `${APP}/src/lib/components/dashboard/charts`,
 	dock: `${APP}/src/lib/components/dashboard/MemoWidget.svelte`,
 	glass: 'packages/theme/src/css/banto-glass.css',
+	controlRoom: 'packages/theme/src/css/banto-control-room.css',
 	commandPalette: `${APP}/src/lib/components/CommandPalette.svelte`,
 	attachments: 'crates/banto-attachments',
 	report: `${APP}/src/lib/banto/reports`,
@@ -2329,8 +2538,9 @@ function describeSelection(toRemove) {
 
 const PRESET_DESCRIPTIONS = {
 	minimal:
-		'コアのみ（charts/dock/Glass/コマンドパレット/添付/帳票/ツリー/画面内キーの見本を全削除）',
-	standard: 'dock+charts+パレット+Glass 同梱（添付・帳票・ツリー・画面内キーの見本を削除）',
+		'コアのみ（charts/dock/Glass/control-room/コマンドパレット/添付/帳票/ツリー/画面内キーの見本を全削除）',
+	standard:
+		'dock+charts+パレット+Glass+control-room 同梱（添付・帳票・ツリー・画面内キーの見本を削除）',
 	full: '全オプション同梱（何も削除しない）',
 	display:
 		'表示専用（minimal + items デモ/users・audit-log 画面/ダッシュボードを削除、' +

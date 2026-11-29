@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import vm from 'node:vm';
 import { createEditor, dropBlock } from './lib/template-edit.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -46,19 +47,19 @@ test('--interactive --dry-run はプリセット選択（1=minimal）を pipe st
 	assert.equal(res.status, 0, `非0終了:\n${res.stdout}\n${res.stderr}`);
 	assert.match(
 		res.stdout,
-		/削除する資産: charts, dock, glass, commandPalette, attachments, report, tree/
+		/削除する資産: charts, dock, glass, controlRoom, commandPalette, attachments, report, tree/
 	);
 });
 
 test('--interactive --dry-run は custom（5）で資産ごとの残す/削除を pipe stdin から読む', () => {
-	// charts/dock は残す(Y)、それ以外（glass/commandPalette/attachments/report/tree/configDrafts/touchKeys）は
-	// 削除する(n)。custom で聞かれるのは**オプション資産9種だけ**（display の items/画面削除は
+	// charts/dock は残す(Y)、それ以外（glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys）は
+	// 削除する(n)。custom で聞かれるのは**オプション資産10種だけ**（display の items/画面削除は
 	// 一括適用なので個別トグルの対象外 — scaffold.mjs の `CUSTOM_TOGGLEABLE`）。
-	const res = run(['--interactive', '--dry-run'], '5\nY\nY\nn\nn\nn\nn\nn\nn\nn\n');
+	const res = run(['--interactive', '--dry-run'], '5\nY\nY\nn\nn\nn\nn\nn\nn\nn\nn\n');
 	assert.equal(res.status, 0, `非0終了:\n${res.stdout}\n${res.stderr}`);
 	assert.match(
 		res.stdout,
-		/削除する資産: glass, commandPalette, attachments, report, tree, configDrafts, touchKeys/
+		/削除する資産: glass, controlRoom, commandPalette, attachments, report, tree, configDrafts, touchKeys/
 	);
 });
 
@@ -84,10 +85,10 @@ test('--interactive は確認で n を選ぶと変更せずに正常終了する
 test('--preset display --dry-run --strict が全アンカー一致で通り、削除と追加の両方を計画する', () => {
 	const res = run(['--preset', 'display', '--dry-run', '--strict'], '');
 	assert.equal(res.status, 0, `非0終了:\n${res.stdout}\n${res.stderr}`);
-	// minimal の9資産 + display 固有の3 remover、そして唯一の「足す」工程。
+	// minimal の10資産 + display 固有の3 remover、そして唯一の「足す」工程。
 	assert.match(
 		res.stdout,
-		/削除する資産: charts, dock, glass, commandPalette, attachments, report, tree, configDrafts, touchKeys, items, adminPages, dashboard/
+		/削除する資産: charts, dock, glass, controlRoom, commandPalette, attachments, report, tree, configDrafts, touchKeys, items, adminPages, dashboard/
 	);
 	assert.match(res.stdout, /足す工程: displayDefaults/);
 	// display の「足す」側の要（plan §3.2）。どれが欠けても表示専用アプリとして
@@ -172,6 +173,7 @@ test('各プリセットの全工程が ORDER に載っていて、計画出力�
 			'charts',
 			'dock',
 			'glass',
+			'controlRoom',
 			'commandPalette',
 			'attachments',
 			'report',
@@ -185,6 +187,7 @@ test('各プリセットの全工程が ORDER に載っていて、計画出力�
 			'charts',
 			'dock',
 			'glass',
+			'controlRoom',
 			'commandPalette',
 			'attachments',
 			'report',
@@ -315,10 +318,11 @@ function copyRepo() {
 	return tmp;
 }
 
-function runIn(dir, args) {
+function runIn(dir, args, input) {
 	return spawnSync(process.execPath, [path.join(dir, 'scripts/scaffold.mjs'), ...args], {
 		cwd: dir,
-		encoding: 'utf8'
+		encoding: 'utf8',
+		input
 	});
 }
 
@@ -592,6 +596,164 @@ test('ガラスを外すプリセットでは AppearanceSection に vibrancy 専
 				"import { errorMessage, tauri } from './shared';"
 			])
 				assert.ok(!src.includes(unused), `${preset}: 余る import が残っている: ${unused}`);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}
+});
+
+// control-room（#1000）は glass と同じ ThemePreset の 2 行・設定画面の選択肢・コマンドパレットの
+// 項目を触る。glass だけ・control-room だけ・両方・別々の実行のどれでも、置換パターンが一致して
+// 同じ結果になること（custom の対話で、パレットは残して commands.ts も実際に編集させる）。
+const SETTINGS_APPEARANCE =
+	'apps/admin-template/src/routes/(app)/settings/AppearanceSection.svelte';
+
+/** custom の回答（OPTIONAL_ASSETS の順: charts, dock, glass, controlRoom, パレット, …）。n=外す。 */
+function customAnswers({ glass, controlRoom }) {
+	const keep = (removed) => (removed ? 'n' : 'Y');
+	const answers = ['5', 'Y', 'Y', keep(glass), keep(controlRoom), ...Array(6).fill('Y'), 'y'];
+	return answers.join('\n') + '\n';
+}
+
+function readIn(dir, rel) {
+	try {
+		return fs.readFileSync(path.join(dir, rel), 'utf8');
+	} catch {
+		return ''; // パレットや画面ごと消えたプリセットではファイルが無い
+	}
+}
+
+/**
+ * app.html の初回描画のスクリプト（最初の <script>）を取り出して実行し、保存値ごとの
+ * data-banto-preset を返す。ThemePreset とは別の許可リストなので、外した語の保存値が
+ * 'standard' に落ちることを実行で確かめる（テキストの有無だけでは式の壊れを見逃す）。
+ */
+function firstPaintPreset(dir, stored) {
+	const html = readIn(dir, 'apps/admin-template/src/app.html');
+	const m = /<script>\n([\s\S]*?)<\/script>/.exec(html);
+	assert.ok(m, 'app.html の初回描画のスクリプトが見つからない');
+	const documentElement = { dataset: {}, lang: '' };
+	vm.runInNewContext(m[1], {
+		document: {
+			documentElement,
+			querySelector: () => ({ content: JSON.stringify({ fallback: 'ja', locales: ['ja'] }) })
+		},
+		localStorage: { getItem: (key) => (key === 'banto.preset' ? stored : null) },
+		matchMedia: () => ({ matches: false }),
+		JSON
+	});
+	return documentElement.dataset.bantoPreset;
+}
+
+function assertFirstPaint(dir, sel, where) {
+	assert.equal(firstPaintPreset(dir, 'glass'), sel.glass ? 'standard' : 'glass', where);
+	assert.equal(
+		firstPaintPreset(dir, 'control-room'),
+		sel.controlRoom ? 'standard' : 'control-room',
+		where
+	);
+	assert.equal(firstPaintPreset(dir, 'standard'), 'standard', where);
+	assert.equal(firstPaintPreset(dir, 'bogus'), 'standard', where);
+	assert.equal(firstPaintPreset(dir, null), 'standard', where);
+	if (sel.glass && sel.controlRoom) {
+		const html = readIn(dir, 'apps/admin-template/src/app.html');
+		assert.ok(!html.includes("getItem('banto.preset')"), `${where}: 使わない保存値の読みが残る`);
+	}
+}
+
+function expectedUnion({ glass, controlRoom }) {
+	const parts = ['standard', ...(glass ? [] : ['glass']), ...(controlRoom ? [] : ['control-room'])];
+	return {
+		type: `export type ThemePreset = ${parts.map((p) => `'${p}'`).join(' | ')};`,
+		guard: `return ${parts.map((p) => `value === '${p}'`).join(' || ')};`
+	};
+}
+
+function assertThemeState(dir, sel, where) {
+	const index = readIn(dir, 'packages/theme/src/index.ts');
+	const want = expectedUnion(sel);
+	assert.ok(index.includes(want.type), `${where}: ThemePreset の union が違う`);
+	assert.ok(index.includes(want.guard), `${where}: isThemePreset が違う`);
+	const exists = (rel) => fs.existsSync(path.join(dir, rel));
+	assert.equal(exists('packages/theme/src/css/banto-control-room.css'), !sel.controlRoom, where);
+	assert.equal(exists('packages/theme/tests/control-room.test.ts'), !sel.controlRoom, where);
+	assert.equal(
+		readIn(dir, 'packages/theme/src/css/banto.css').includes("@import './banto-control-room.css';"),
+		!sel.controlRoom,
+		where
+	);
+	const section = readIn(dir, SETTINGS_APPEARANCE);
+	assert.equal(section.includes("value: 'control-room'"), !sel.controlRoom, where);
+	assert.equal(section.includes("value: 'glass'"), !sel.glass, where);
+	assert.equal(section.includes("preset.value === 'control-room'"), !sel.controlRoom, where);
+	const commands = readIn(dir, 'apps/admin-template/src/lib/commands.ts');
+	assert.equal(commands.includes('theme.preset.controlRoom'), !sel.controlRoom, where);
+	assert.equal(commands.includes('theme.preset.glass'), !sel.glass, where);
+	// 配列の終わりに余計なカンマが残らない
+	assert.ok(!/\},\n\t\];/.test(commands), `${where}: commands.ts の末尾に余るカンマ`);
+	assert.ok(!/\},\n\t\];/.test(section), `${where}: AppearanceSection の末尾に余るカンマ`);
+	const lab = readIn(dir, 'apps/admin-template/src/routes/(app)/theme-lab/+page.svelte');
+	assert.equal(lab.includes('presetOptions'), !sel.controlRoom, where);
+	const labTest = readIn(dir, 'apps/admin-template/src/lib/themeLab.test.ts');
+	assert.equal(labTest.includes('banto-control-room.css'), !sel.controlRoom, where);
+	assertFirstPaint(dir, sel, where);
+	// glass を外した木に、banto-glass.css を前提にした試験が残らない
+	const labSpec = readIn(dir, 'e2e/demo/theme-lab.spec.ts');
+	assert.equal(labSpec.includes('glass shell:'), !sel.glass, where);
+	const contrast = readIn(dir, 'packages/theme/tests/contrast.test.ts');
+	assert.equal(contrast.includes('banto-glass.css'), !sel.glass, where);
+}
+
+test('control-room と glass は、片方だけ・両方のどれでも置換が一致し、再実行しても変わらない', () => {
+	const combos = [
+		{ glass: false, controlRoom: true },
+		{ glass: true, controlRoom: false },
+		{ glass: true, controlRoom: true }
+	];
+	for (const sel of combos) {
+		const dir = copyRepo();
+		try {
+			const where = `glass=${sel.glass} controlRoom=${sel.controlRoom}`;
+			const first = runIn(dir, ['--interactive'], customAnswers(sel));
+			assert.equal(first.status, 0, `${where} 1 回目が失敗:\n${first.stdout}\n${first.stderr}`);
+			assertThemeState(dir, sel, where);
+			const second = runIn(dir, ['--interactive'], customAnswers(sel));
+			assert.equal(second.status, 0, `${where} 2 回目が失敗:\n${second.stdout}\n${second.stderr}`);
+			assert.doesNotMatch(second.stdout, /^ {2}✔/m, `${where} 2 回目に変更が出た`);
+			assertThemeState(dir, sel, `${where} (2 回目)`);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}
+});
+
+test('glass と control-room を別々の実行で外しても（どちらが先でも）両方を一緒に外した結果と同じになる', () => {
+	const glassOnly = { glass: true, controlRoom: false };
+	const roomOnly = { glass: false, controlRoom: true };
+	for (const order of [
+		[glassOnly, roomOnly],
+		[roomOnly, glassOnly]
+	]) {
+		const dir = copyRepo();
+		try {
+			for (const sel of order) {
+				const res = runIn(dir, ['--interactive'], customAnswers(sel));
+				assert.equal(res.status, 0, `別々の実行が失敗:\n${res.stdout}\n${res.stderr}`);
+			}
+			assertThemeState(dir, { glass: true, controlRoom: true }, '別々の実行');
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}
+});
+
+test('control-room を外す minimal / display では、CSS・union の語・選択肢が残らない', () => {
+	for (const preset of ['minimal', 'display']) {
+		const dir = copyRepo();
+		try {
+			const res = runIn(dir, ['--preset', preset, '--strict']);
+			assert.equal(res.status, 0, `${preset} が失敗:\n${res.stdout}\n${res.stderr}`);
+			assertThemeState(dir, { glass: true, controlRoom: true }, preset);
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
