@@ -24,6 +24,7 @@ mod firewall_status;
 mod instance_guard;
 mod keyring_store;
 mod leftover_writes;
+mod local_documents;
 
 use admin_template_core::assets::FrontendAssets;
 use admin_template_core::attachment_wiring::{attachment_audit_detail, sweep_item_attachments};
@@ -5394,6 +5395,23 @@ async fn items_export_csv_to_folder(
 }
 // [scaffold:items] end
 
+/// Any role (Issue #1071, ADR-0040): show a PDF of the documents folder in a
+/// window of the app. `path` is RELATIVE to the folder configured in the
+/// settings (`documents.dir`); everything else - an absolute path, `..`, a
+/// link that leaves the folder, a file that is not a PDF - is refused with a
+/// code in `result` (`local_documents`, `banto_core::local_document`). A
+/// read: nothing is written or audited. Desktop only - a browser has no
+/// local folder to show.
+#[tauri::command]
+async fn local_document_open(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    documents: State<'_, local_documents::LocalDocumentWindows>,
+    path: String,
+) -> Result<local_documents::LocalDocumentOpenResult, BantoError> {
+    local_documents::open(&window, &state, &documents, path).await
+}
+
 /// Stops a start that the setup closure refuses: one "起動できません" line on
 /// stderr, then exit code 1, like `banto-serve`. Not `return Err(..)` from
 /// `setup`: Tauri turns that into `panic!("Failed to setup app: ..")`.
@@ -5441,6 +5459,16 @@ pub fn run() {
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
                 .build(),
+        )
+        // Local PDFs of the documents folder, in a window of their own
+        // (Issue #1071, ADR-0040): the `banto-doc` scheme answers only the
+        // windows `local_document_open` opened, with the one document that
+        // command checked for each, and checks session, folder and path
+        // again on every request (`local_documents`).
+        .manage(local_documents::LocalDocumentWindows::default())
+        .register_asynchronous_uri_scheme_protocol(
+            local_documents::SCHEME,
+            local_documents::handle_request,
         )
         .setup(|app| {
             // Process start, for the `system_info` command's `uptime_secs`
@@ -5930,6 +5958,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             ping,
+            local_document_open,
             // [scaffold:items] begin
             items_list,
             items_get,

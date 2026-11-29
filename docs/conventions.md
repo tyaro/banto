@@ -326,6 +326,15 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
   設定された DB パス由来でリクエスト入力ではない）で、`scope_dir` の1関数に集約し
   `scope_name` が不正名を明示エラーにする（同一フォルダの複数 DB の混線防止、#280）。
   添付は `validate_file_name` が同種の検査。
+  **呼び出し側のパスを受け取る口は、手元の PDF を開く `local_document_open` だけ**（Issue #1071、
+  [ADR-0040](adr/0040-local-pdf-document-window.md)）。受け取るのは設定 `documents.dir` のフォルダからの相対パスで、
+  検査は `banto_core::local_document` の 1 か所に置く（文字列の規則 → `canonicalize` → 正規化したフォルダの下かを
+  パスの要素の単位で → `.pdf` → 大きさ → 先頭の `%PDF-`）。配線（`src-tauri` の `local_documents.rs`）は、
+  **URL からパスを作らない**（scheme `banto-doc` は、コマンドが開いた窓のラベルで引いた相対パスだけを読む）、
+  **要求ごとに全部を確かめ直す**、**WebView が実行する種類の応答を返さない**（200 は `application/pdf` + `nosniff` だけ。
+  独自 scheme の origin はアプリのコマンドを呼べるため）。フロントの `checkLocalDocumentPath` は同じ文字列の規則の
+  事前の検査で、共通の fixture `crates/banto-core/testdata/local-document-paths.json` を両方の試験が読む。
+  開ける種類を足すときは ADR-0040 §4 に照らす（HTML・SVG は不可）。
 - **重い検証（argon2）の前にスロットルする。** `auth/state.rs` `login_rate_limited` は
   per-(IP+username) と per-IP の2次元スロットルを argon2 verifier の**前**に通す
   （username ローテーション flood での DoS 対策）。回帰テスト

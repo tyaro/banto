@@ -518,6 +518,10 @@ const isAllowedPackageImport = (spec) =>
 		'firewall_rule_change',
 		'settings_set',
 		'auth_config_apply',
+		// Issue #1071 / ADR-0040: shows a PDF of this PC's documents folder in a
+		// window of the app (any role, a read - not audited). A browser has no
+		// local folder to show, so there is no REST twin by design.
+		'local_document_open',
 		// pop-out のパネルの窓を開くコマンドは、ここには無い（ADR-0037）。plugin
 		// `banto-tauri-panel` の `open`（`plugin:banto-tauri-panel|open`。開いている窓の id を返す `list`、窓を閉じる `close` も同じ）で、lib.rs の
 		// トップレベルのコマンドではないので rule 8 の走査に入らない。データを書かず監査も無い
