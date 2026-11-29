@@ -142,7 +142,7 @@ describe('control-room: public title plate classes', () => {
 	it('every plate rule is scoped to the control-room preset (inert elsewhere)', () => {
 		const plate = rules.filter((r) => r.includes('banto-title-plate'));
 		expect(plate.length).toBeGreaterThanOrEqual(3);
-		for (const r of plate) expect(r).toContain("[data-banto-preset='control-room']");
+		for (const r of plate) expect(r.startsWith("[data-banto-preset='control-room']")).toBe(true);
 	});
 
 	it('the other presets and the base define no plate class', () => {
@@ -150,6 +150,43 @@ describe('control-room: public title plate classes', () => {
 		expect(
 			readFileSync(new URL('../src/css/banto-glass.css', import.meta.url), 'utf8')
 		).not.toContain('banto-title-plate');
+	});
+});
+
+// A nested element with another preset ends this one: every descendant rule
+// (also the ones inside @media) closes its subject with the boundary, written
+// with :where() so the specificity stays that of "[preset] .class".
+describe('control-room: a nested preset is a boundary', () => {
+	const OWN = "[data-banto-preset='control-room']";
+	const OTHER = `${OWN} [data-banto-preset]:not(${OWN})`;
+	const BOUNDARY = `:not(:where(${OTHER}, ${OTHER} *))`;
+	const flat = (s: string) =>
+		s.replace(/\s+/g, ' ').replace(/\( /g, '(').replace(/ \)/g, ')').trim();
+	const selectors = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{/g)]
+		.map((x) => flat(x[1]))
+		.filter((s) => s.includes(OWN) && !s.startsWith(':is(:root'));
+
+	it('covers every rule that matches through an ancestor with the preset', () => {
+		expect(selectors.length).toBe(14);
+		for (const s of selectors) {
+			expect(s.startsWith(`${OWN} .`)).toBe(true);
+			expect(s.replace(/::[a-z-]+$/, '').endsWith(BOUNDARY)).toBe(true);
+			// one boundary, and nothing else that would raise the specificity
+			expect(s.split(BOUNDARY).length).toBe(2);
+		}
+	});
+
+	it('the glass grid opt-out stops at the same boundary', () => {
+		const glass = readFileSync(new URL('../src/css/banto-glass.css', import.meta.url), 'utf8');
+		const own = "[data-banto-preset='glass']";
+		const other = `${own} [data-banto-preset]:not(${own})`;
+		const grid = [...glass.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{/g)]
+			.map((x) => flat(x[1]))
+			.filter((s) => s.includes('.banto-grid'));
+		expect(grid).toEqual([
+			`${own} .banto-grid:not(:where(${other}, ${other} *))`,
+			`[data-theme='dark']${own} .banto-grid:not(:where(${other}, ${other} *))`
+		]);
 	});
 });
 

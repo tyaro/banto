@@ -96,16 +96,53 @@
 	   .banto-title-plate classes of @banto/theme (plate and rule); only the
 	   card's own geometry is here - the plate reaches the card's corner, so it
 	   follows the corner radius and the card's inner padding. */
-	:global([data-banto-preset='control-room']) .surface-card > header:has(> h2) {
+	:global([data-banto-preset='control-room'])
+		.surface-card
+		> header:has(> h2):not(
+			:global(
+				:where(
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room']),
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room'])
+						*
+				)
+			)
+		) {
 		margin: calc(-1 * var(--banto-space-5)) calc(-1 * var(--banto-space-5)) 0;
 	}
 
-	:global([data-banto-preset='control-room']) .surface-card .banto-title-plate__text {
+	:global([data-banto-preset='control-room'])
+		.surface-card
+		.banto-title-plate__text:not(
+			:global(
+				:where(
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room']),
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room'])
+						*
+				)
+			)
+		) {
 		padding-left: var(--banto-space-4);
 		border-top-left-radius: max(0px, calc(var(--banto-radius-lg) - var(--banto-border-width)));
 	}
 
-	:global([data-banto-preset='control-room']) .surface-card > header:has(> h2) > p {
+	:global([data-banto-preset='control-room'])
+		.surface-card
+		> header:has(> h2)
+		> p:not(
+			:global(
+				:where(
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room']),
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room'])
+						*
+				)
+			)
+		) {
 		margin: var(--banto-space-2) var(--banto-space-5) 0;
 	}
 

@@ -228,3 +228,100 @@ test('control-room: the preview is dark in both themes, and the corners switch B
 	await dialog.getByRole('button', { name: '適用する', exact: true }).click();
 	await expect(dialog).toBeHidden();
 });
+
+// Preset boundary (#1000 review): the preview carries its own preset, so the
+// shell's preset stops there. With a control-room shell, Standard in the lab
+// shows no control-room decoration, and it comes back with Control Room.
+test('control-room shell: the preview is a preset boundary', async ({ page }) => {
+	// a later init script wins over the one of beforeEach
+	await primeThemeAndAuth(page, { theme: 'light', preset: 'control-room' });
+	await page.goto('/theme-lab');
+	const preview = page.getByTestId('theme-lab-preview');
+	await expect(page.locator('html')).toHaveAttribute('data-banto-preset', 'control-room', {
+		timeout: 60_000
+	});
+	await expect(preview).toHaveAttribute('data-banto-preset', 'standard');
+
+	const looks = () =>
+		preview.evaluate((el) => {
+			const one = (selector: string) => {
+				const found = el.querySelector(selector);
+				if (!found) throw new Error(`no ${selector}`);
+				return found;
+			};
+			const card = one('.surface-card h2.banto-title-plate');
+			// the public classes on a plain section of the page (no @banto/ui part)
+			const plain = one('[data-testid="theme-lab-title-plate"] .banto-title-plate');
+			const plainText = one('[data-testid="theme-lab-title-plate"] .banto-title-plate__text');
+			const button = getComputedStyle(one('.banto-btn--primary'));
+			return {
+				cardClip: getComputedStyle(one('.surface-card h2 .banto-title-plate__text')).clipPath,
+				cardRule: getComputedStyle(card, '::after').content,
+				cardHeaderMargin: getComputedStyle(card.closest('header')!).marginLeft,
+				plainClip: getComputedStyle(plainText).clipPath,
+				plainRule: getComputedStyle(plain, '::after').content,
+				plainDisplay: getComputedStyle(plain).display,
+				buttonBorder: button.borderTopColor,
+				buttonShadow: button.boxShadow
+			};
+		});
+	const expectStandard = async () => {
+		const s = await looks();
+		expect(s.cardClip).toBe('none');
+		expect(s.cardRule).toBe('none');
+		expect(s.cardHeaderMargin).toBe('0px');
+		expect(s.plainClip).toBe('none');
+		expect(s.plainRule).toBe('none');
+		expect(s.plainDisplay).toBe('block');
+		expect(s.buttonShadow).toBe('none');
+		return s;
+	};
+	// the shell's own card (outside the preview) keeps the control-room plate throughout
+	const shellPlate = page.locator('.side .surface-card h2 .banto-title-plate__text').first();
+	await expect(shellPlate).toHaveCSS('clip-path', /polygon/);
+
+	const before = await expectStandard();
+
+	await expect(async () => {
+		await page.getByText('コントロールルーム', { exact: true }).click({ timeout: 2_000 });
+		await expect(preview).toHaveAttribute('data-banto-preset', 'control-room', { timeout: 2_000 });
+	}).toPass({ timeout: 60_000 });
+	const inside = await looks();
+	expect(inside.cardClip).toMatch(/polygon/);
+	expect(inside.cardRule).toBe('""');
+	expect(inside.cardHeaderMargin).not.toBe('0px');
+	expect(inside.plainClip).toMatch(/polygon/);
+	expect(inside.plainRule).toBe('""');
+	expect(inside.plainDisplay).toBe('flex');
+	expect(inside.buttonShadow).not.toBe('none');
+	expect(inside.buttonBorder).not.toBe(before.buttonBorder);
+
+	await page.getByText('スタンダード', { exact: true }).click();
+	await expect(preview).toHaveAttribute('data-banto-preset', 'standard');
+	expect(await expectStandard()).toEqual(before);
+	await expect(shellPlate).toHaveCSS('clip-path', /polygon/);
+});
+
+// The same boundary for glass: its grid opt-out pins the surface roles of the
+// shell's theme, which must not reach a Standard preview of the other theme.
+test('glass shell: the grid in the Standard preview keeps the roles of its own theme', async ({
+	page
+}) => {
+	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
+	await page.goto('/theme-lab');
+	const preview = page.getByTestId('theme-lab-preview');
+	await expect(page.locator('html')).toHaveAttribute('data-banto-preset', 'glass', {
+		timeout: 60_000
+	});
+	await expect(preview).toHaveAttribute('data-theme', 'light');
+	const roles = await preview.evaluate((el) => {
+		const grid = el.querySelector('.banto-grid');
+		if (!grid) throw new Error('no grid in the preview');
+		const read = (node: Element) =>
+			['--banto-surface', '--banto-surface-raised', '--banto-border'].map((name) =>
+				getComputedStyle(node).getPropertyValue(name).trim()
+			);
+		return { preview: read(el), grid: read(grid) };
+	});
+	expect(roles.grid).toEqual(roles.preview);
+});

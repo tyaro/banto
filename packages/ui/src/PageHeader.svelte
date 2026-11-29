@@ -88,7 +88,19 @@
 
 	/* control-room preset (Issue #1000): a cyan bar at the start of the page
 	   title (a 4px edge is the part's shape, conventions §9). */
-	:global([data-banto-preset='control-room']) .page-header h1 {
+	:global([data-banto-preset='control-room'])
+		.page-header
+		h1:not(
+			:global(
+				:where(
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room']),
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room'])
+						*
+				)
+			)
+		) {
 		padding-inline-start: var(--banto-space-3);
 		border-inline-start: 4px solid var(--banto-control-room-accent);
 		font-weight: 700;

@@ -11,9 +11,12 @@
 	 * `data-theme` (banto.css re-derives the role colours on every `[data-theme]`
 	 * element), `data-banto-density` and the variables as an inline style. The
 	 * shell is untouched. Nothing is saved: a reload returns to the defaults.
-	 * The preset knob (Issue #1000) works the same way: `control-room` puts
-	 * `data-banto-preset` on the preview, with a corner switch (A sharp /
-	 * B round) that only changes the three radius tokens.
+	 * The preset knob (Issue #1000) works the same way: the preview always
+	 * carries its own `data-banto-preset` (`standard` or `control-room`), which
+	 * makes it a preset boundary - the shell's preset stops there, so Standard
+	 * can be checked inside a control-room shell and the other way round.
+	 * control-room adds a corner switch (A sharp / B round) that only changes
+	 * the three radius tokens.
 	 * The CSS text and the contrast ratios come from `#lib/themeLab.js`
 	 * (pure, unit-tested).
 	 */
@@ -437,7 +440,7 @@
 				role="group"
 				aria-label={m['themeLab.preview.region']()}
 				data-theme={theme}
-				data-banto-preset={controlRoom ? 'control-room' : undefined}
+				data-banto-preset={controlRoom ? 'control-room' : 'standard'}
 				data-banto-density={density === 'standard' ? undefined : density}
 				style={previewStyle(lab)}
 				data-testid="theme-lab-preview"

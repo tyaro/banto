@@ -325,6 +325,13 @@ applyPreset('control-room'); // <html data-banto-preset="control-room">
 細い線を引く。長い見出しは板の中で折り返す）・`PageHeader`・`Button`・`Tabs`・`SegmentedControl`・入力・
 `Modal` / `Drawer`・grid・`StatusBadge`、シェルのヘッダーと `LauncherBar`。部品の props・操作は変わらない。
 
+**入れ子のプリセットが境界になる。** control-room の中に、別の `data-banto-preset`（たとえば
+`standard`）を付けた要素を置くと、その要素と中身には control-room の装飾（主ボタンの枠と発光・タブ・
+セグメント・見出しの板・カードやモーダルの枠）が当たらない。色のトークンも戻すには、その要素に
+`data-theme` も付ける（`banto.css` が `[data-theme]` ごとに役割の色を作り直す）。`/theme-lab` の
+プレビューがこの形で、シェルが control-room でもスタンダードの見た目を確かめられる。逆（standard の中の
+control-room）も同じ属性で効く。その先（別のプリセットの中に、もう一度 control-room を入れる）は扱わない。
+
 **見出しの板（公開の装飾クラス）。** 下流の独自のパネルでも、見出しに次のクラスを当てると、control-room
 のときだけ左上の青い板になる（standard・glass では何も足さない）。板の幅は文字に合わせ、右端だけ斜めに
 切る。長い見出しは板の中で折り返す。監視の状態を表すものではなく、**装飾**として使うこと（状態は

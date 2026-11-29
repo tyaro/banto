@@ -97,36 +97,100 @@
 
 /* --- Parts whose classes the theme owns (banto.css) ---------------------- */
 
+/* Preset boundary. A nested element with another data-banto-preset (for
+   example a Standard preview inside a control-room shell) ends this preset:
+   every rule below ends its subject with
+     :not(:where(<control-room> <other preset>, <control-room> <other preset> *))
+   so nothing is drawn on, or inside, such an element. :where() keeps the
+   specificity of "[data-banto-preset] .class" unchanged. The components of
+   @banto/ui that key on this preset use the same suffix. (Not handled: a
+   control-room element nested again inside that other preset.) */
+
 /* Primary button: deep fill, cyan edge, a little glow. */
-[data-banto-preset='control-room'] .banto-btn--primary {
+[data-banto-preset='control-room']
+	.banto-btn--primary:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
 	background: var(--banto-control-room-active-bg);
 	border-color: var(--banto-control-room-accent);
 	color: var(--banto-control-room-active-text);
 	box-shadow: var(--banto-control-room-glow);
 }
 
-[data-banto-preset='control-room'] .banto-btn--primary:hover:not(:disabled) {
+[data-banto-preset='control-room']
+	.banto-btn--primary:hover:not(:disabled):not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
 	background: var(--banto-control-room-active-bg-hover);
 }
 
-[data-banto-preset='control-room'] .banto-btn--primary:disabled {
+[data-banto-preset='control-room']
+	.banto-btn--primary:disabled:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
 	box-shadow: none;
 }
 
 /* Buttons show focus with a real outline as well (banto.css uses the ring
    alone). */
-[data-banto-preset='control-room'] .banto-btn:focus-visible {
+[data-banto-preset='control-room']
+	.banto-btn:focus-visible:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
 	outline: var(--banto-border-width-strong) solid var(--banto-control-room-accent);
 	outline-offset: var(--banto-border-width-strong);
 	box-shadow: var(--banto-control-room-glow);
 }
 
 /* Selected tab: cyan text and line, a faint wash and a glow under the line. */
-[data-banto-preset='control-room'] .banto-tabs {
+[data-banto-preset='control-room']
+	.banto-tabs:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
 	border-bottom-color: var(--banto-control-room-line);
 }
 
-[data-banto-preset='control-room'] .banto-tabs > [role='tab'][aria-selected='true'] {
+[data-banto-preset='control-room']
+	.banto-tabs
+	> [role='tab'][aria-selected='true']:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
 	background: linear-gradient(
 		to top,
 		color-mix(in srgb, var(--banto-control-room-accent) 16%, transparent),
@@ -140,17 +204,44 @@
 }
 
 /* Selected segment: the same deep fill and cyan edge as the primary button. */
-[data-banto-preset='control-room'] .banto-segmented {
+[data-banto-preset='control-room']
+	.banto-segmented:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
 	border-color: var(--banto-control-room-line);
 }
 
-[data-banto-preset='control-room'] .banto-segmented__option:has(> input:checked) {
+[data-banto-preset='control-room']
+	.banto-segmented__option:has(> input:checked):not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
 	background: var(--banto-control-room-active-bg);
 	color: var(--banto-control-room-active-text);
 	box-shadow: inset 0 0 0 var(--banto-border-width) var(--banto-control-room-accent);
 }
 
-[data-banto-preset='control-room'] .banto-segmented__option:has(> input:focus-visible) {
+[data-banto-preset='control-room']
+	.banto-segmented__option:has(> input:focus-visible):not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
 	outline-color: var(--banto-control-room-accent);
 	box-shadow: var(--banto-control-room-glow);
 }
@@ -162,21 +253,48 @@
    .banto-title-plate--rule to also draw a thin line from the plate's lower
    edge to the heading's right edge. Decoration only: it carries no state
    meaning, and nothing is drawn outside this preset. */
-[data-banto-preset='control-room'] .banto-title-plate {
+[data-banto-preset='control-room']
+	.banto-title-plate:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
 	display: flex;
 	align-items: stretch;
 	min-width: 0;
 	font-weight: 700;
 }
 
-[data-banto-preset='control-room'] .banto-title-plate--rule::after {
+[data-banto-preset='control-room']
+	.banto-title-plate--rule:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	)::after {
 	content: '';
 	flex: 1 1 0;
 	min-width: var(--banto-space-4);
 	border-bottom: var(--banto-border-width) solid var(--banto-control-room-line);
 }
 
-[data-banto-preset='control-room'] .banto-title-plate__text {
+[data-banto-preset='control-room']
+	.banto-title-plate__text:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
 	min-width: 0;
 	padding: var(--banto-space-1) calc(var(--banto-space-3) + var(--banto-control-room-plate-cut))
 		var(--banto-space-1) var(--banto-space-3);
@@ -190,13 +308,31 @@
    palette and paints it with system colours; the rules above must not win
    over that. */
 @media (forced-colors: active) {
-	[data-banto-preset='control-room'] .banto-segmented__option:has(> input:checked) {
+	[data-banto-preset='control-room']
+		.banto-segmented__option:has(> input:checked):not(
+			:where(
+				[data-banto-preset='control-room']
+					[data-banto-preset]:not([data-banto-preset='control-room']),
+				[data-banto-preset='control-room']
+					[data-banto-preset]:not([data-banto-preset='control-room'])
+					*
+			)
+		) {
 		background: Highlight;
 		color: HighlightText;
 		box-shadow: none;
 	}
 
-	[data-banto-preset='control-room'] .banto-segmented__option:has(> input:focus-visible) {
+	[data-banto-preset='control-room']
+		.banto-segmented__option:has(> input:focus-visible):not(
+			:where(
+				[data-banto-preset='control-room']
+					[data-banto-preset]:not([data-banto-preset='control-room']),
+				[data-banto-preset='control-room']
+					[data-banto-preset]:not([data-banto-preset='control-room'])
+					*
+			)
+		) {
 		outline-color: CanvasText;
 		box-shadow: none;
 	}

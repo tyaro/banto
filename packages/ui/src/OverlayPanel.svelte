@@ -402,16 +402,49 @@
 	/* control-room preset (Issue #1000): a cyan frame with a little glow on the
 	   modal, and the title on the public .banto-title-plate (@banto/theme). The
 	   body keeps the opaque overlay surface. */
-	:global([data-banto-preset='control-room']) .panel--modal {
+	:global([data-banto-preset='control-room'])
+		.panel--modal:not(
+			:global(
+				:where(
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room']),
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room'])
+						*
+				)
+			)
+		) {
 		border-color: var(--banto-control-room-accent);
 		box-shadow: var(--banto-shadow-lg), var(--banto-control-room-glow);
 	}
 
-	:global([data-banto-preset='control-room']) .panel--drawer {
+	:global([data-banto-preset='control-room'])
+		.panel--drawer:not(
+			:global(
+				:where(
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room']),
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room'])
+						*
+				)
+			)
+		) {
 		border-left-color: var(--banto-control-room-accent);
 	}
 
-	:global([data-banto-preset='control-room']) .header {
+	:global([data-banto-preset='control-room'])
+		.header:not(
+			:global(
+				:where(
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room']),
+					[data-banto-preset='control-room']
+						[data-banto-preset]:not([data-banto-preset='control-room'])
+						*
+				)
+			)
+		) {
 		border-bottom-color: var(--banto-control-room-line);
 	}
 
