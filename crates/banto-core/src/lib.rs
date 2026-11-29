@@ -7,6 +7,7 @@
 
 pub mod datetime;
 pub mod error;
+pub mod local_document;
 pub mod params;
 
 pub use error::{BantoError, ErrorBody, FieldError};

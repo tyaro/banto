@@ -283,6 +283,19 @@ export {
 	openExternalUrl
 } from './externalUrl';
 
+export type {
+	LocalDocumentRefusal,
+	LocalDocumentCheck,
+	OpenLocalDocumentOptions,
+	OpenLocalDocumentResult
+} from './localDocument';
+export {
+	OPEN_LOCAL_DOCUMENT_COMMAND,
+	MAX_LOCAL_DOCUMENT_PATH_BYTES,
+	checkLocalDocumentPath,
+	openLocalDocument
+} from './localDocument';
+
 export type { SseParser, SseMessage, SseMessageParser } from './sse-parser';
 export { createSseParser, createSseMessageParser } from './sse-parser';
 

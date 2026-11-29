@@ -11,3 +11,8 @@ chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+# `local_document`'s tests build real folders, links and junctions. Already
+# in the workspace (banto-attachments, banto-admin-services).
+tempfile = { workspace = true }

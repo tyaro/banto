@@ -7,8 +7,8 @@
 呼び出しは 1 つ（`openExternalUrl`）で、経路は中で分かれる。設計と判断は
 [ADR-0039](../adr/0039-external-url-opener.md)。
 
-> **手元の PDF・ファイルを開く機能は、この関数には無い**（`file:` は常に拒む）。資料のフォルダの中だけを開く口は
-> 次の PR で足す（Issue #1071 の後半）。
+> **手元の PDF・ファイルを開く機能は、この関数には無い**（`file:` は常に拒む）。資料のフォルダの中の PDF だけを開く口は
+> 別にある（[open-local-pdf.md](open-local-pdf.md) の `openLocalDocument`）。
 
 ## 1. 使い方
 
