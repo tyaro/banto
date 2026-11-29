@@ -1577,6 +1577,7 @@ migration もない。**minor**: 追加だけで、既存のコードはその�
 <BantoGrid
 	{columns}
 	{rows}
+	getRowId={(row) => row.id}
 	pageSize={20}
 	{page}
 	onPageChange={(next) => (page = next)}
