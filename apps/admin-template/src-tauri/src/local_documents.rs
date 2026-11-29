@@ -118,6 +118,9 @@ pub(crate) struct LocalDocumentWindows {
 struct Inner {
     next: u64,
     open: HashMap<String, OpenDocument>,
+    /// Labels whose window is still being built (registered, `build()` not
+    /// returned yet). Their first request may already be in flight.
+    building: std::collections::HashSet<String>,
 }
 
 impl LocalDocumentWindows {
@@ -146,6 +149,7 @@ impl LocalDocumentWindows {
         inner.next += 1;
         let number = inner.next;
         let label = format!("{WINDOW_LABEL_PREFIX}{number}");
+        inner.building.insert(label.clone());
         inner.open.insert(
             label.clone(),
             OpenDocument {
@@ -156,6 +160,18 @@ impl LocalDocumentWindows {
         (label, number)
     }
 
+    /// The window for `label` finished building (`build()` returned Ok).
+    pub(crate) fn mark_ready(&self, label: &str) {
+        self.lock().building.remove(label);
+    }
+
+    /// Whether the registration `label` is still being built into a window.
+    /// A still-building registration is not a leftover: ask this BEFORE
+    /// looking up the window, or a build finishing in between reads as one.
+    pub(crate) fn is_building(&self, label: &str) -> bool {
+        self.lock().building.contains(label)
+    }
+
     /// What the webview `label` may read; `None` for every webview that is
     /// not an open document window.
     pub(crate) fn document_for(&self, label: &str) -> Option<OpenDocument> {
@@ -163,7 +179,9 @@ impl LocalDocumentWindows {
     }
 
     pub(crate) fn remove(&self, label: &str) {
-        self.lock().open.remove(label);
+        let mut inner = self.lock();
+        inner.open.remove(label);
+        inner.building.remove(label);
     }
 
     /// What one request of the scheme may read: the document recorded for
@@ -263,9 +281,15 @@ pub(crate) async fn open<R: Runtime>(
     // changed, the same name is another file and gets its own window (the
     // old window does not show the new file: `respond`).
     if let Some(label) = windows.label_showing(&resolved.path) {
-        if let Some(existing) = app.get_webview_window(&label) {
+        // A double tap: the first call is still building this window. Let it
+        // open - removing its registration would make its requests not-found.
+        let building = windows.is_building(&label);
+        let existing = app.get_webview_window(&label);
+        if let Some(existing) = &existing {
             let _ = existing.unminimize();
             let _ = existing.set_focus();
+        }
+        if existing.is_some() || building {
             return Ok(LocalDocumentOpenResult::OPENED);
         }
         windows.remove(&label);
@@ -277,6 +301,7 @@ pub(crate) async fn open<R: Runtime>(
     let built = build_window(caller, &label, number, &resolved.file_name);
     match built {
         Ok(window) => {
+            windows.mark_ready(&label);
             let app = app.clone();
             window.on_window_event(move |event| {
                 if matches!(event, WindowEvent::Destroyed) {

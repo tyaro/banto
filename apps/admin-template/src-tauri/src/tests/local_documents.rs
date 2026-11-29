@@ -252,6 +252,28 @@ fn reuse_is_by_the_resolved_file_not_by_the_spelling() {
     assert_eq!(windows.label_showing(file), None);
 }
 
+#[test]
+fn a_registration_still_being_built_is_not_a_leftover() {
+    let windows = LocalDocumentWindows::default();
+    let file = Path::new("/docs/a.pdf");
+    let (label, _) = windows.register("a.pdf", file);
+    // A second tap finds it while the first call is inside `build()`: it must
+    // see "building" (and leave the registration alone), and the scheme still
+    // answers the window's first request.
+    assert_eq!(windows.label_showing(file), Some(label.clone()));
+    assert!(windows.is_building(&label));
+    assert!(windows.document_for(&label).is_some());
+    // Built: from now on a missing window means a leftover.
+    windows.mark_ready(&label);
+    assert!(!windows.is_building(&label));
+    assert!(windows.document_for(&label).is_some());
+    // A failed build removes the registration along with the mark.
+    let (failed, _) = windows.register("b.pdf", Path::new("/docs/b.pdf"));
+    windows.remove(&failed);
+    assert!(!windows.is_building(&failed));
+    assert!(windows.document_for(&failed).is_none());
+}
+
 #[tokio::test]
 async fn the_scheme_needs_a_session_on_every_request() {
     let (state, _tmp) = state_with_documents(Role::Viewer).await;
