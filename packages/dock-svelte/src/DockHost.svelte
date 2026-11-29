@@ -118,6 +118,15 @@
 		/** Optional app-owned renderer for persisted icon strings. Defaults to the original text glyph. */
 		iconContent?: Snippet<[string]>;
 		/**
+		 * Optional decoration behind everything in the host (Issue #1000 "ワークスペースの背景レイヤー"):
+		 * what shows where no docked pane and no floating window is. Rendered in a box that fills the
+		 * host, below the docked tree, with `aria-hidden` + `inert` + `pointer-events: none`, so whatever
+		 * the app draws there takes no pointer and no focus and is not read. `@banto/ui`'s
+		 * `WorkspaceBackground` is the ready-made content (an image, dimmed toward the theme colour);
+		 * this package draws nothing itself. Omitted = no such box (the host's `--banto-bg` as before).
+		 */
+		background?: Snippet;
+		/**
 		 * Optional pop-out affordance (spec §5.3 v2: "ウィンドウ分離"モード).
 		 * When provided, both `DockWindow` titlebars and `DockedTree` pane
 		 * titlebars/tab strips render an extra ⧉ button BEFORE the close
@@ -277,6 +286,7 @@
 		dock,
 		panel,
 		iconContent,
+		background,
 		onPopOut,
 		messages = {},
 		clamp,
@@ -770,6 +780,13 @@
 	bind:clientWidth={hostW}
 	bind:clientHeight={hostH}
 >
+	{#if background}
+		<!-- First in the DOM = below every other layer of the host (they are positioned too). -->
+		<div class="dock-background" aria-hidden="true" inert data-dock-background>
+			{@render background()}
+		</div>
+	{/if}
+
 	{#if dock.layout.docked}
 		<div
 			class="docked-layer"
@@ -924,6 +941,16 @@
 		border-radius: var(--banto-radius-lg);
 	}
 
+	/* The app's decoration (#1000), the rearmost layer: it never takes the pointer, and it is its
+	   own stacking context so nothing in it can come above the docked tree. */
+	.dock-background {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		isolation: isolate;
+		pointer-events: none;
+	}
+
 	/* Its own stacking context (#694 PR-3): a pane's positioned content with a positive
 	   z-index (e.g. a chart's reset-zoom button) stays inside the docked layer, below the
 	   auto-hide slide-out (z-index 2, `DockAutoHide`) and the floating layer (z-index 1). Except while
@@ -959,7 +986,7 @@
 	/* Its own stacking context (z-index 1) so the windows' z-index (1..n) stays
 	   below the auto-hide slide-out (z-index 2, #1043) and the snap guide / ghost, and never
 	   competes with the page; it lets pointers through to the docked tree, the windows opt
-	   back in. The layers of the host, bottom to top: docked tree and edge bands (auto) <
+	   back in. The layers of the host, bottom to top: the app's background (auto, first) < docked tree and edge bands (auto) <
 	   floating windows (1) < slide-out (2) < snap guide (20) < guide buttons (21) < drag
 	   ghost (30) < panel actions menu (40). */
 	.floating-layer {

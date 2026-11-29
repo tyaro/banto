@@ -115,6 +115,10 @@ Esc をどの層に譲るか。#433）・`src/lib/banto/dockMessages.ts` とそ�
 `src/routes/(app)/tree/workspace-dock/`（ルート丸ごと。固定版の見本 `tree/workspace/` は残る）も削除し、
 `/tree` の索引（`src/routes/(app)/tree/+page.svelte`）の「dock 版」のリンクカードと
 `messages/{ja,en}.json` の `tree.workspaceDock.*` キーを外す（ツリーデモごと消すなら、これらはツリーの削除に含まれる）。
+ワークスペースの背景レイヤーの見本（#1000）`src/routes/(app)/theme-lab/workspace/`（ルート丸ごと。見本の SVG を含む）も削除し、
+`/theme-lab`（`src/routes/(app)/theme-lab/+page.svelte`）の `[scaffold:dock]` の印で挟んだ 2 か所（`resolve` の import とリンクカード）、
+`messages/{ja,en}.json` の `themeLab.workspace.*` キー、`e2e/demo/workspace-background.spec.ts` を外す
+（部品 `WorkspaceBackground` は `@banto/ui` のものなので残る）。
 `apps/admin-template/package.json` の
 `@banto/dock-svelte` 依存と、`apps/admin-template/vite.config.ts` の
 `optimizeDeps.exclude` にある `'@banto/dock-svelte'` 行を外す（残すと

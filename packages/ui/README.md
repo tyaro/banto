@@ -14,20 +14,21 @@ props / snippet / コールバックで受け取り、アプリのストア・`$
 （層の補助の後の節。ADR-0018 §11）。段階 6 でヘッダーの行に入れるナビ `HeaderNav` を足した
 （`LauncherBar` の後の節。ADR-0018 §12）。
 
-| 部品               | 役割                                                                                                            | props / snippet                                                                                                                          |
-| ------------------ | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `PageHeader`       | ページの `<h1>` + 説明 + 操作（`view-transition-name`）                                                         | `title` `hideTitle?` `description?` `actions?`(snippet)                                                                                  |
-| `SurfaceCard`      | 区画・カードの面（`<h2>` 見出し + 本文 + フッタ）                                                               | `title?` `description?` `children` `footer?`                                                                                             |
-| `StatusBadge`      | 状態/ロールのバッジ（色だけに頼らず常にアイコンを出す）                                                         | `variant` `label` `icon?`                                                                                                                |
-| `IconButton`       | アイコンだけのボタン（`label` が `aria-label` と `Tooltip`。`title` は付けない）                                | `label` `icon` `size?`(`'sm'`/`'md'`) `onclick`                                                                                          |
-| `Tooltip`          | ホバー・キーボードのフォーカスで出る短い説明（`role="tooltip"`。吹き出しに乗っても消えない、Esc で閉じる）      | `text` `describe?`(既定 `true` = `aria-describedby`) `delay?` `children`(snippet。受け取った props をトリガーに展開)                     |
-| `Tabs`             | 同じページの中で表示を切り替えるタブ（`.banto-tabs`。ページのリンクは `.banto-section-nav`）                    | `tabs`(`TabItem[]`) `value?`(bindable) `label?`/`labelledby?` `activation?` `onchange?` `keepMounted?` `hideSingleTab?` `panel`(snippet) |
-| `SegmentedControl` | 少しの選択肢から 1 つ（`.banto-segmented`。中身はネイティブのラジオ、外枠は `radiogroup`）                      | `options`(`SegmentedOption[]`) `value?`(bindable) `name` `label?`/`labelledby?` `size?` `disabled?` `onchange?`                          |
-| `Pagination`       | 前・次とページの表示だけのページ送り（[Pagination](#pagination1070)。制御された部品、件数の選択と全件数は任意） | `page` `pageCount?` `hasNext?` `onPageChange` `pageSize?` `pageSizeOptions?` `onPageSizeChange?` `totalCount?` `label?` `messages?`      |
-| `Button`           | 文字のボタン（`@banto/theme` の `.banto-btn`。`loading` は幅を変えずスピナー）                                  | `variant?` `size?` `loading?` `icon?` `type?` `disabled?` `onclick` `children`                                                           |
-| `EmptyState`       | ページ単位の「データなし」                                                                                      | `icon?` `title` `description?` `action?`(snippet)                                                                                        |
-| `ErrorState`       | ページ単位のエラー（`role="alert"`）                                                                            | `icon?` `title` `description?` `action?`(snippet)                                                                                        |
-| `LoadingState`     | ページ単位の読み込み中（スケルトン + `aria-live` の文言）                                                       | `label?` `lines?`                                                                                                                        |
+| 部品                  | 役割                                                                                                            | props / snippet                                                                                                                          |
+| --------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `PageHeader`          | ページの `<h1>` + 説明 + 操作（`view-transition-name`）                                                         | `title` `hideTitle?` `description?` `actions?`(snippet)                                                                                  |
+| `SurfaceCard`         | 区画・カードの面（`<h2>` 見出し + 本文 + フッタ）                                                               | `title?` `description?` `children` `footer?`                                                                                             |
+| `StatusBadge`         | 状態/ロールのバッジ（色だけに頼らず常にアイコンを出す）                                                         | `variant` `label` `icon?`                                                                                                                |
+| `IconButton`          | アイコンだけのボタン（`label` が `aria-label` と `Tooltip`。`title` は付けない）                                | `label` `icon` `size?`(`'sm'`/`'md'`) `onclick`                                                                                          |
+| `Tooltip`             | ホバー・キーボードのフォーカスで出る短い説明（`role="tooltip"`。吹き出しに乗っても消えない、Esc で閉じる）      | `text` `describe?`(既定 `true` = `aria-describedby`) `delay?` `children`(snippet。受け取った props をトリガーに展開)                     |
+| `Tabs`                | 同じページの中で表示を切り替えるタブ（`.banto-tabs`。ページのリンクは `.banto-section-nav`）                    | `tabs`(`TabItem[]`) `value?`(bindable) `label?`/`labelledby?` `activation?` `onchange?` `keepMounted?` `hideSingleTab?` `panel`(snippet) |
+| `SegmentedControl`    | 少しの選択肢から 1 つ（`.banto-segmented`。中身はネイティブのラジオ、外枠は `radiogroup`）                      | `options`(`SegmentedOption[]`) `value?`(bindable) `name` `label?`/`labelledby?` `size?` `disabled?` `onchange?`                          |
+| `Pagination`          | 前・次とページの表示だけのページ送り（[Pagination](#pagination1070)。制御された部品、件数の選択と全件数は任意） | `page` `pageCount?` `hasNext?` `onPageChange` `pageSize?` `pageSizeOptions?` `onPageSizeChange?` `totalCount?` `label?` `messages?`      |
+| `Button`              | 文字のボタン（`@banto/theme` の `.banto-btn`。`loading` は幅を変えずスピナー）                                  | `variant?` `size?` `loading?` `icon?` `type?` `disabled?` `onclick` `children`                                                           |
+| `EmptyState`          | ページ単位の「データなし」                                                                                      | `icon?` `title` `description?` `action?`(snippet)                                                                                        |
+| `ErrorState`          | ページ単位のエラー（`role="alert"`）                                                                            | `icon?` `title` `description?` `action?`(snippet)                                                                                        |
+| `LoadingState`        | ページ単位の読み込み中（スケルトン + `aria-live` の文言）                                                       | `label?` `lines?`                                                                                                                        |
+| `WorkspaceBackground` | ワークスペースの最背面の飾りの層（[WorkspaceBackground](#workspacebackground次の版から試作)）                   | `src?` `dim?` `fit?` `onerror?`                                                                                                          |
 
 `PageHeader` の `hideTitle` は既定 `false`。シェルに同じタイトルがある画面では `true` にすると、
 内容側の `<h1>` を読み上げ用に残し、説明と操作だけを表示する。説明も操作もない場合は可視の行を作らない。
@@ -344,6 +345,49 @@ formatShortcut('Mod+S', 'mac'); // '⌘S'（記号だけ。文言は持たない
 | `parseShortcut`・`matchShortcut`・`formatShortcut`     | `'Mod+Shift+K'` の解釈・照合・表示                                                                          |
 | `mod: 'either'`                                        | `Mod` を Ctrl・Meta のどちらでも一致させる（両方押しは不一致。表示は platform のまま）。既定は `'platform'` |
 | `isEditableTarget(target)`・`detectShortcutPlatform()` | 入力欄の判定・`'mac' \| 'other'`                                                                            |
+
+## WorkspaceBackground（次の版から。試作）
+
+ワークスペースの最背面に置く、飾りだけの層（Issue #1000「ワークスペースの背景レイヤー」）。パネルが無い
+場所（フローティングパネルを動かした跡など）に見える。試作なので、props の名前と見た目は変わることがある。
+
+```svelte
+<script lang="ts">
+	import { DockHost } from '@banto/dock-svelte';
+	import { WorkspaceBackground } from '@banto/ui';
+	import plan from './plan.webp'; // アプリが用意した画像
+</script>
+
+<DockHost {dock} {panel}>
+	{#snippet background()}
+		<WorkspaceBackground src={plan} dim={0.6} />
+	{/snippet}
+</DockHost>
+```
+
+| prop      | 既定      | 意味                                                                                      |
+| --------- | --------- | ----------------------------------------------------------------------------------------- |
+| `src`     | なし      | 画像の URL。省略・空なら画像なし（テーマの背景色 `--banto-bg` だけ）                      |
+| `dim`     | `0.5`     | 0（画像そのまま）〜 1（背景色だけ）。画像をテーマの背景色へ寄せる度合い。範囲の外は丸める |
+| `fit`     | `'cover'` | 画像の収め方（`object-fit`）。`'contain'` は全体を収める                                  |
+| `onerror` | なし      | 画像を読み込めなかったときに呼ぶ（引数は `src`）。層は背景色のまま                        |
+
+- **既定は画像なし。** 読み込み中・読み込めない画像のときも、見えるのはテーマの背景色だけ（壊れた画像の印は
+  出ない。画像は読み込み終わってから、`--banto-duration-slow` で現れる。`prefers-reduced-motion` では動かない）。
+- **`dim` は画像の不透明度（`1 - dim`）。** テーマの背景色の上に重ねるので、暗いテーマでは暗く、明るいテーマでは
+  明るく寄る。実行時のぼかしはしない。暗さ・ぼかしを作り込みたいときは、調整済みの画像を配る。
+- **操作を受け取らない。** `aria-hidden`・`inert`・`pointer-events: none` なので、クリック・タッチ・フォーカス・
+  読み上げの対象にならない。パネルの移動・リサイズ・前面への切替、Tab の順は背景が無いときと同じ。
+- **画像はアプリが選ぶ。** Banto は画像を同梱しない（見本 `/theme-lab/workspace` の図は、その見本のために描いた
+  汎用の SVG）。CSP の `img-src` は `'self' data: blob:` なので、アプリの静的ファイルか、ビルドに含めた画像を渡す。
+- **読む面は不透明に保つ。** 一覧・入力・トレンドの描画面・ダイアログは、不透明な面（`--banto-surface-overlay`。
+  Glass では `--banto-surface` が半透明なので使わない）の上に置く。この層は、アプリのキャンバスや設備図の背景（下流の部品が自分で描くもの）には触れない。
+- **`DockHost` の外で使うとき。** 層は `position: absolute; inset: 0` で、いちばん近い positioned の祖先を埋める。
+  `position: relative` の入れ物の**最初の子**に置き、中身はその上に positioned で重ねる（`DockHost` の
+  `background` は、これを済ませた箱に描く）。
+- テーマとの関係: `--banto-bg-image`（glass のページ全体のグラデーション。シェルの `body` が描く）とは別のもの。
+  この層はプリセット（standard・glass・control-room）と明暗のどれでも同じに働く。glass では、半透明の
+  ウィンドウ越しに背景がぼけて見える。
 
 ## Pagination（#1070）
 
