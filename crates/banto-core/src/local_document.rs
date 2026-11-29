@@ -197,6 +197,28 @@ pub fn check_relative_path(relative: &str) -> Result<Vec<&str>, LocalDocumentErr
     Ok(segments)
 }
 
+/// The folder itself: an absolute path to an existing directory, as its
+/// canonical path. The part of steps 1-3 that does not look at a file - also
+/// what the settings screen checks before it stores the folder
+/// ([`check_document_root`]). Blocking (file IO).
+fn canonical_document_root(root: &Path) -> Result<PathBuf, LocalDocumentError> {
+    if !root.is_absolute() {
+        return Err(LocalDocumentError::RootUnavailable);
+    }
+    let canonical = std::fs::canonicalize(root).map_err(|_| LocalDocumentError::RootUnavailable)?;
+    if !canonical.is_dir() {
+        return Err(LocalDocumentError::RootUnavailable);
+    }
+    Ok(canonical)
+}
+
+/// Is `root` usable as the documents folder (absolute, an existing
+/// directory)? For checking a value before it is stored; every open checks
+/// the folder again. Blocking (file IO).
+pub fn check_document_root(root: &Path) -> Result<(), LocalDocumentError> {
+    canonical_document_root(root).map(|_| ())
+}
+
 /// Steps 1-3: where `relative` is, if it is a `.pdf` inside `root`.
 /// `root: None` = no folder configured.
 pub fn resolve_local_document(
@@ -207,14 +229,7 @@ pub fn resolve_local_document(
     // The text first: a refused path never reaches the file system, whatever
     // the folder's state.
     let segments = check_relative_path(relative)?;
-    if !root.is_absolute() {
-        return Err(LocalDocumentError::RootUnavailable);
-    }
-    let canonical_root =
-        std::fs::canonicalize(root).map_err(|_| LocalDocumentError::RootUnavailable)?;
-    if !canonical_root.is_dir() {
-        return Err(LocalDocumentError::RootUnavailable);
-    }
+    let canonical_root = canonical_document_root(root)?;
     let mut candidate = canonical_root.clone();
     for segment in &segments {
         // One checked name at a time: `push` with a plain name can only go
@@ -414,6 +429,24 @@ mod tests {
         ] {
             assert_eq!(
                 resolve_local_document(Some(&root), "a.pdf"),
+                Err(LocalDocumentError::RootUnavailable),
+                "root {root:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn check_document_root_accepts_only_an_absolute_existing_folder() {
+        let f = fixture();
+        assert_eq!(check_document_root(&f.root), Ok(()));
+        for root in [
+            PathBuf::from("docs"),
+            PathBuf::from(""),
+            f.base.join("no-such-folder"),
+            f.root.join("a.pdf"),
+        ] {
+            assert_eq!(
+                check_document_root(&root),
                 Err(LocalDocumentError::RootUnavailable),
                 "root {root:?}"
             );

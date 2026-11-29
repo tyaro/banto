@@ -340,6 +340,8 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
   独自 scheme の origin はアプリのコマンドを呼べるため）。フロントの `checkLocalDocumentPath` は同じ文字列の規則の
   事前の検査で、共通の fixture `crates/banto-core/testdata/local-document-paths.json` を両方の試験が読む。
   開ける種類を足すときは ADR-0040 §4 に照らす（HTML・SVG は不可）。
+  フォルダ自体を決める設定画面の `documents_dir_set` も管理者だけの口で、受け取るのは設定値の絶対パスだけ（存在するフォルダかを
+  保存の前に確かめるが、守りは要求ごとの検査のまま。監査はキーだけ）。
 - **重い検証（argon2）の前にスロットルする。** `auth/state.rs` `login_rate_limited` は
   per-(IP+username) と per-IP の2次元スロットルを argon2 verifier の**前**に通す
   （username ローテーション flood での DoS 対策）。回帰テスト

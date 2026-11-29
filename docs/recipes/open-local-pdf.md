@@ -74,7 +74,7 @@
 設定のキー **`documents.dir`** に、フォルダの**絶対パス**を入れる（例 `D:\banto-docs`、`\\fileserver\share\manuals`）。
 無い・空白だけなら機能は無効（`not-configured`）。読むのは要求のたびなので、変えた後の再起動は要らない。
 
-入れ方は 2 つ:
+入れ方は 2 つ（既定は **b**。テンプレートの設定画面に欄がある）:
 
 **a. 初回起動の seed**（置き場所が決まっている専用機向け）。`apps/admin-template/core/src/first_boot.rs`:
 
@@ -84,8 +84,14 @@ pub const FIRST_BOOT_SETTINGS: &[(&str, &str)] = &[("documents.dir", r"D:\banto-
 
 新しい DB の最初の起動で 1 回だけ入る（既に起動した DB には入らない）。
 
-**b. 管理者の画面から**。既存のコマンド `settings_set`（管理者だけ・デスクトップだけ。監査にはキーだけが残り、
-パスは残らない）を provider 層から呼ぶ:
+**b. 管理者の画面から**。**設定 → データ管理 →「資料のフォルダ」**の欄に絶対パスを入れて保存する（管理者だけ・
+デスクトップだけ。LAN のブラウザには出ない）。保存の前に、絶対パスで、存在するフォルダ（ファイルは不可）かを
+確かめ、だめなら保存せず理由を画面に出す。空にして保存すると機能は無効になる。実体は `apps/admin-template/src-tauri/src/documents_setting.rs`
+の `documents_dir_get` / `documents_dir_set`（監査は `settings_set` と同じ `settings_change` で、キーだけが残り、
+パスは残らない）、画面は `src/routes/(app)/settings/DocumentsDirCard.svelte`、呼び出しは `src/lib/banto/documentsDir.ts`。
+
+自分の画面から値を入れたいときは、これらをそのまま使うか、既存のコマンド `settings_set`（フォルダの検査は付かない）を
+provider 層から呼ぶ:
 
 ```ts
 // src/lib/banto/documentsAdmin.ts（アプリ側に作る）
@@ -97,7 +103,7 @@ export const getDocumentsDir = () =>
 	invoke<string | null>('settings_get', { key: 'documents.dir' });
 ```
 
-テンプレートは設定の画面を持たない（どこに置くか・誰が選ぶかはアプリの運用）。`settings` を書く REST の口は
+フォルダを選ぶダイアログ（`tauri-plugin-dialog`）は依存が増えるので持たない。パスは手入力。`settings` を書く REST の口は
 無いので、LAN のクライアントからフォルダは変えられない。
 
 **保存・印刷を出す**（Windows）。資料の窓のビューアは、既定で**保存・印刷を隠す**: ツールバーの保存・

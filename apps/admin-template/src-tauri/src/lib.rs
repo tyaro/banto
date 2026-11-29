@@ -18,6 +18,7 @@
 //! half (`packages/admin-core/src/events.ts`) - and auto-starts the server
 //! if it was left enabled on a previous run.
 
+mod documents_setting;
 mod elevated_launch;
 mod firewall_change;
 mod firewall_status;
@@ -5412,6 +5413,25 @@ async fn local_document_open(
     local_documents::open(&window, &state, &documents, path).await
 }
 
+/// `admin`-only: the documents folder (`documents.dir`) for the settings
+/// screen. "" = the feature is off. See `documents_setting`.
+#[tauri::command]
+async fn documents_dir_get(state: State<'_, AppState>) -> Result<String, BantoError> {
+    documents_setting::get(&state).await
+}
+
+/// `admin`-only: stores the documents folder after checking that it is an
+/// absolute path to an existing folder (a refusal is a code in `result`, and
+/// nothing is written). Audited like `settings_set` (the key only). See
+/// `documents_setting`.
+#[tauri::command]
+async fn documents_dir_set(
+    state: State<'_, AppState>,
+    dir: String,
+) -> Result<documents_setting::DocumentsDirSetResult, BantoError> {
+    documents_setting::set(&state, &dir).await
+}
+
 /// Stops a start that the setup closure refuses: one "起動できません" line on
 /// stderr, then exit code 1, like `banto-serve`. Not `return Err(..)` from
 /// `setup`: Tauri turns that into `panic!("Failed to setup app: ..")`.
@@ -5959,6 +5979,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ping,
             local_document_open,
+            documents_dir_get,
+            documents_dir_set,
             // [scaffold:items] begin
             items_list,
             items_get,
