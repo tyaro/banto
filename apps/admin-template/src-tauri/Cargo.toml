@@ -133,4 +133,4 @@ windows-sys = { workspace = true, features = [
 # and wry already build (0.39.1 / 0.62.2 in Cargo.lock), so no new crate
 # enters the build.
 webview2-com = "0.39"
-windows-core = "0.62"
+windows-core = "0.100"
