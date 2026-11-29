@@ -179,6 +179,7 @@ switches them on. Windows (WebView2) only; on macOS and Linux nothing is done (t
 - **If the settings cannot be applied, the document is not opened** (a WebView2 runtime too old to have
   `ICoreWebView2Settings7`, for one). The window is destroyed and the command answers an error (`open-failed` in
   the frontend). The default is "hidden", so a failure fails closed.
+- **A window brought forward is held to the same rule.** The settings are applied first, then the document is loaded again, and only when both went through is the window unminimized and focused. If either fails (on Windows), the window is destroyed and its registration removed, and the command answers the same error; a window with the previous setting is never left in front.
 - **The setting is read each time a document is opened** (a new window, or an open window brought forward and
   loaded again). A change shows from the next document opened. An open window keeps the keys and the right-click
   menu it was opened with until that document is opened again. The toolbar buttons alone are passed by WebView2

@@ -458,23 +458,33 @@ pub(crate) async fn open<R: Runtime>(
             return Ok(LocalDocumentOpenResult::OPENED);
         }
         if let Some(existing) = existing {
-            let _ = existing.unminimize();
-            let _ = existing.set_focus();
             // Read through the name checked just now: the one registered may
             // be a link that is gone.
             windows.update_relative(&label, &relative);
-            // The viewer follows the setting of now, before the reload below.
-            set_up_viewer(&existing, allow_save_and_print)
-                .await
-                .map_err(viewer_failure)?;
-            // Load the document again: a reload while logged out (or while
-            // the share was down) left the refusal text on screen, and the
-            // window would keep showing it. A failed navigation changes
-            // nothing the user can act on, so it is ignored.
-            if let Some(url) = reload_url(&label, &resolved.file_name) {
-                let _ = existing.navigate(navigable(&url));
-            }
-            return Ok(LocalDocumentOpenResult::OPENED);
+            // The viewer follows the setting of now, then the document is
+            // loaded again: a reload while logged out (or while the share was
+            // down) left the refusal text on screen. Only when both went
+            // through is the window brought forward; if not, it is closed
+            // (never left in front with the previous setting) - fail closed.
+            let setup = set_up_viewer(&existing, allow_save_and_print).await;
+            let reused = reuse_steps(setup, || match reload_url(&label, &resolved.file_name) {
+                Some(url) => existing
+                    .navigate(navigable(&url))
+                    .map_err(|err| err.to_string()),
+                None => Ok(()),
+            });
+            return match reused {
+                Ok(()) => {
+                    let _ = existing.unminimize();
+                    let _ = existing.set_focus();
+                    Ok(LocalDocumentOpenResult::OPENED)
+                }
+                Err(err) => {
+                    let _ = existing.destroy();
+                    windows.remove(&label);
+                    Err(viewer_failure(err))
+                }
+            };
         }
         windows.remove(&label);
     }
@@ -518,6 +528,22 @@ pub(crate) async fn open<R: Runtime>(
             windows.remove(&label);
             Err(viewer_failure(err))
         }
+    }
+}
+
+/// The steps that make a reused window ready: the viewer's settings, then (only
+/// if they went through) the navigation to the document. An `Err` means the
+/// window must not be shown: the caller closes it. Where the navigation does
+/// not wait on the settings (not Windows) its failure changes nothing the user
+/// can act on and is ignored, as before.
+pub(crate) fn reuse_steps(
+    setup: Result<(), String>,
+    navigate: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    setup?;
+    match navigate() {
+        Err(err) if LOADS_AFTER_SETUP => Err(err),
+        _ => Ok(()),
     }
 }
 

@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::local_documents::{
-    blank_url, check_open, http_spelling, is_document_url, reload_url, respond,
+    blank_url, check_open, http_spelling, is_document_url, reload_url, respond, reuse_steps,
     save_and_print_allowed, save_and_print_allowed_from_setting, LocalDocumentWindows,
     OpenDocument, ALLOW_SAVE_AND_PRINT_KEY, DOCUMENTS_DIR_KEY, SCHEME, WINDOW_LABEL_PREFIX,
 };
@@ -629,4 +629,28 @@ fn the_windows_spelling_of_a_document_url_is_the_same_document() {
     assert_eq!(number, 7);
     assert!(windows.document_for_request(&label, http.path()).is_some());
     assert!(is_document_url(&http_spelling(&blank_url())));
+}
+
+#[test]
+fn a_reused_window_is_not_navigated_when_its_setup_failed() {
+    let mut navigated = false;
+    let out = reuse_steps(Err("no settings".into()), || {
+        navigated = true;
+        Ok(())
+    });
+    assert_eq!(out, Err("no settings".to_string()));
+    assert!(!navigated, "navigation must wait for a successful setup");
+}
+
+#[test]
+fn a_reused_window_is_brought_forward_only_when_setup_and_navigation_went_through() {
+    assert_eq!(reuse_steps(Ok(()), || Ok(())), Ok(()));
+    // Where the navigation follows the setup (Windows) its failure closes the
+    // window; elsewhere it is ignored as before.
+    let failed = reuse_steps(Ok(()), || Err("nav".into()));
+    if cfg!(windows) {
+        assert_eq!(failed, Err("nav".to_string()));
+    } else {
+        assert_eq!(failed, Ok(()));
+    }
 }
