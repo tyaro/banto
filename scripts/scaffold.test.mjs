@@ -552,6 +552,25 @@ test('チャートと dock を外す minimal では、ダッシュボードの�
 			);
 		for (const gone of ['dashboardLayout.ts', 'dashboardLayout.test.ts'])
 			assert.ok(!fs.existsSync(path.join(app, 'lib/banto', gone)), `${gone} が残っている`);
+		// #1000: 背景レイヤーの見本（DockHost を使う）は dock と一緒に消え、/theme-lab にリンクが残らない。
+		assert.ok(
+			!fs.existsSync(path.join(app, 'routes/(app)/theme-lab/workspace')),
+			'背景レイヤーの見本のルートが残っている'
+		);
+		assert.ok(
+			!fs.existsSync(path.join(dir, 'e2e/demo/workspace-background.spec.ts')),
+			'背景レイヤーの demo の spec が残っている'
+		);
+		const lab = read('routes/(app)/theme-lab/+page.svelte');
+		for (const gone of ['themeLab.workspace', 'theme-lab/workspace', '[scaffold:dock]', 'resolve('])
+			assert.ok(!lab.includes(gone), `/theme-lab に ${gone} が残っている`);
+		for (const locale of ['ja', 'en'])
+			assert.ok(
+				!fs
+					.readFileSync(path.join(dir, `apps/admin-template/messages/${locale}.json`), 'utf8')
+					.includes('themeLab.workspace.'),
+				`messages/${locale}.json に themeLab.workspace.* が残っている`
+			);
 		for (const gone of ['updatesByMonth', 'sparkline: '])
 			assert.ok(!files.kpis.includes(gone), `KPI の定義に ${gone} が残っている`);
 		assert.ok(!files.strip.includes('<Sparkline'), 'KPI の帯に Sparkline の描画が残っている');

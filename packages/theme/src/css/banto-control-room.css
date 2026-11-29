@@ -89,8 +89,9 @@
 			var(--banto-control-room-accent),
 		var(--banto-control-room-glow);
 
-	/* Opaque, flat page: no blur and no page image (the background layer is a
-	   later step of #1000). */
+	/* Opaque, flat page: no blur and no page image. The workspace background
+	   layer of #1000 is a part (@banto/ui WorkspaceBackground), not a token:
+	   it is independent of these two. */
 	--banto-backdrop: none;
 	--banto-bg-image: none;
 }

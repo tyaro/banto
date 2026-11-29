@@ -572,6 +572,18 @@ function removeDock() {
 		[MSG_EN, 'messages/en']
 	])
 		removeMessageKeys(file, `${label}: tree.workspaceDock.* キー除去`, ['tree.workspaceDock']);
+	// #1000: ワークスペースの背景レイヤーの見本（`DockHost` の `background` に `@banto/ui` の
+	// `WorkspaceBackground` を渡す）。/theme-lab 配下のルート 1 つ（見本の SVG ごと）と、/theme-lab の
+	// リンクカード（import と markup の `[scaffold:dock]` の領域 2 つ）・文言キー・demo の spec を外す。
+	// `WorkspaceBackground` 自体は `@banto/ui`（コア）の部品なので残る。
+	removeDir(`${APP}/src/routes/(app)/theme-lab/workspace`, '背景レイヤーの見本ルート削除');
+	cutEveryMarked(THEME_LAB, 'theme-lab: 背景レイヤーの見本へのリンク除去', 'dock', 2);
+	removeFile('e2e/demo/workspace-background.spec.ts', 'e2e/demo/workspace-background.spec.ts 削除');
+	for (const [file, label] of [
+		[MSG_JA, 'messages/ja'],
+		[MSG_EN, 'messages/en']
+	])
+		removeMessageKeys(file, `${label}: themeLab.workspace.* キー除去`, ['themeLab.workspace']);
 	removeAppDep('@banto/dock-svelte');
 	// dock-svelte は .svelte.ts を持つので optimizeDeps.exclude（issue #150 / ADR-0007）に
 	// も載っている。依存を外すと verify:architecture の optimizedeps-svelte-source が

@@ -40,6 +40,10 @@ Architecture overview (Japanese, Mermaid diagrams):
   total — line/area, bar (incl. stacked), pie/donut, scatter, sparkline,
   combo (bar + line), radar, heatmap, gauge, SPC charts (histogram, Pareto,
   box plot), stacked area, and Gantt.
+- **Workspace background** (next version, prototype, Issue #1000): `DockHost`'s `background`
+  snippet takes `@banto/ui`'s `<WorkspaceBackground src={image} dim={0.5} />` as the rearmost,
+  decorative layer (no image by default; an unloadable image falls back to the theme colour; it
+  takes no pointer or focus). Demo: `/theme-lab/workspace`.
 - **Docking layout** (`@banto/dock-svelte`): floating windows, split/tab
   panes, drag-to-rearrange with snapping, layout persisted as JSON.
 - **Refine-like headless core** (`@banto/admin-core`): resource definitions,

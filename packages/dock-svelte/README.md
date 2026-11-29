@@ -39,6 +39,26 @@ Banto のフローティングウィンドウ/ドッキングレイアウト（s
 </DockHost>
 ```
 
+### 背景（`background`、次の版から。試作）
+
+`DockHost` に `background` snippet を渡すと、host の最背面（ドッキングした区画・浮動 window の下）に
+アプリの飾りを描ける（Issue #1000「ワークスペースの背景レイヤー」）。見えるのは、区画も window も無い場所だけ。
+snippet の中身は、host を埋める箱（`aria-hidden`・`inert`・`pointer-events: none`）の中に描くので、
+クリック・タッチ・フォーカスを受け取らず、ドラッグ・リサイズ・前面への切替・Tab の順は変わらない。
+省略すると箱は作らず、host の面は今までどおり `--banto-bg`。
+
+```svelte
+<DockHost {dock} {panel}>
+	{#snippet background()}
+		<WorkspaceBackground src={plan} dim={0.6} />
+	{/snippet}
+</DockHost>
+```
+
+`WorkspaceBackground` は `@banto/ui` の部品（画像のあり・なし・読み込めないとき・暗さ。
+[@banto/ui の README](../ui/README.md#workspacebackground次の版から試作)）。このパッケージは `@banto/ui` に
+依存しないので、アプリが渡す（自前の飾りを描いてもよい）。`ThreePaneDock` には、まだ口が無い。
+
 ## host の縮小と浮動 window の到達性
 
 浮動 window は「保存してある希望の配置（layout の x / y / width / height）」と「いま描く配置」を分けて扱う

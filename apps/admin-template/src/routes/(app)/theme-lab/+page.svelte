@@ -62,6 +62,9 @@
 	// [scaffold:charts] begin
 	import ThemeLabCharts from './ThemeLabCharts.svelte';
 	// [scaffold:charts] end
+	// [scaffold:dock] begin
+	import { resolve } from '$app/paths';
+	// [scaffold:dock] end
 
 	let hue = $state(DEFAULT_STATE.hue);
 	let radiusMd = $state(DEFAULT_STATE.radiusMd);
@@ -247,6 +250,16 @@
 
 <div class="page">
 	<PageHeader hideTitle title={m['nav.themeLab']()} description={m['themeLab.intro']()} />
+	<!-- [scaffold:dock] begin -->
+	<SurfaceCard
+		title={m['themeLab.workspace.linkTitle']()}
+		description={m['themeLab.workspace.linkHint']()}
+	>
+		<a class="banto-btn banto-btn--secondary" href={resolve('theme-lab/workspace')}>
+			{m['themeLab.workspace.linkOpen']()}
+		</a>
+	</SurfaceCard>
+	<!-- [scaffold:dock] end -->
 
 	<div class="lab">
 		<div class="side">

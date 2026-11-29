@@ -212,6 +212,10 @@ export {
 } from './threePane';
 export { default as ToastHost } from './ToastHost.svelte';
 export { default as Tooltip } from './Tooltip.svelte';
+// Issue #1000: the rearmost, decorative layer of a workspace (an optional image, taken back toward
+// the theme's background colour by `dim`; no pointer, no focus, not read).
+export { default as WorkspaceBackground } from './WorkspaceBackground.svelte';
+export { clampWorkspaceDim, DEFAULT_WORKSPACE_DIM } from './workspaceBackground';
 export {
 	createToastStore,
 	DEFAULT_TOAST_DURATION_MS,
