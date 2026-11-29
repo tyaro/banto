@@ -171,6 +171,14 @@ dock の高さも 1 行ぶん = 300px になる。`dashboardLayout.ts`）。dock
 `src-tauri/src/lib.rs` の `vibrancy_apply`/`vibrancy_status`/
 `set_window_vibrancy` と `window-vibrancy` 依存
 （`src-tauri/Cargo.toml`）、設定画面のvibrancyトグルを削除する。
+`apps/admin-template/src/app.html` の初回描画のスクリプトでは、許可リストから `glass` を外す
+（control-room が残るなら `preset === 'control-room' ? preset : 'standard'`、両方外れたら
+`var preset = ...` ごと消して `dataset.bantoPreset = 'standard'` 固定にする）。
+`banto-glass.css` を読むテストも外す: `e2e/demo/theme-lab.spec.ts` の Glass 専用の 1 本
+（`glass shell: ...`、直前の `// The same boundary for glass:` のコメントごと）と、
+`packages/theme/tests/contrast.test.ts` の Glass の検査一式（`Glass (banto-glass.css) does not redefine` の
+コメントから `glass: state text ...` の `describe` の末尾まで。中の helper はほかで使われない）。
+残すと消えたファイルを読んで落ちる。
 プリセット未選択（`standard`のみ）ならCSSは不活性のため、見た目だけ
 気にしないなら削除自体は必須ではない。
 
@@ -189,10 +197,13 @@ dock の高さも 1 行ぶん = 300px になる。`dashboardLayout.ts`）。dock
 （`presetOptions` と「プリセット」の `knob`）。`src/lib/themeLab.test.ts` の
 `banto-control-room.css` の `?raw` import と `control-room in the lab` の `describe`、
 `e2e/demo/theme-lab.spec.ts` の control-room の 2 本も外す。
+`app.html` の初回描画のスクリプトは、許可リストから `control-room` を外す
+（glass が残るなら `preset === 'glass' ? preset : 'standard'`、両方外れたら `var preset = ...` ごと消して
+`'standard'` 固定にする）。残すと、外したあとも保存値が初回描画で属性に付く。
 
 **残してよいもの**（`data-banto-preset="control-room"` が付かなければ当たらず、編集が減る）:
 `packages/ui` の部品（`SurfaceCard` / `OverlayPanel` / `PageHeader` / `LauncherBar`）と `Header.svelte` の
-`[data-banto-preset='control-room']` のセレクタ、`app.html` の復元の分岐、`theme-lab` 内部の `LabPreset` 型と
+`[data-banto-preset='control-room']` のセレクタ、`theme-lab` 内部の `LabPreset` 型と
 角の変数、`messages/{ja,en}.json` の control-room のキー、`banto.css` の control-room の行。
 `pnpm scaffold` は残すものには触れない。
 
