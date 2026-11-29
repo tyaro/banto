@@ -190,6 +190,17 @@ describe('control-room: a nested preset is a boundary', () => {
 	});
 });
 
+// The tokens of the preset axis are declared on :root only, so a nested
+// data-theme does not re-derive them. Glass puts them back on its boundary
+// (glass-boundary.test.ts); control-room needs no such rule, it sets both on
+// its own element.
+describe('control-room: sets the preset-axis tokens itself', () => {
+	it('--banto-backdrop and --banto-bg-image are none', () => {
+		expect(raw(PRESET, '--banto-backdrop')).toBe('none');
+		expect(raw(PRESET, '--banto-bg-image')).toBe('none');
+	});
+});
+
 describe('control-room: always dark, corners B by default', () => {
 	it('banto.css lists the preset on its dark block and on color-scheme', () => {
 		expect(base).toContain("\n[data-banto-preset='control-room'],\n[data-theme='dark'] {");

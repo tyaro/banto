@@ -325,3 +325,62 @@ test('glass shell: the grid in the Standard preview keeps the roles of its own t
 	});
 	expect(roles.grid).toEqual(roles.preview);
 });
+
+// The tokens only the preset sets are not re-derived by a nested data-theme
+// (#1092 review, P3): glass's blur was inherited by the Standard preview, so a
+// card there kept `backdrop-filter`. The boundary puts them back, and the
+// shell's own card keeps the blur.
+test('glass shell: the Standard preview has no blur and no page image', async ({ page }) => {
+	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
+	await page.goto('/theme-lab');
+	const preview = page.getByTestId('theme-lab-preview');
+	await expect(page.locator('html')).toHaveAttribute('data-banto-preset', 'glass', {
+		timeout: 60_000
+	});
+	await expect(preview).toHaveAttribute('data-banto-preset', 'standard');
+	await expect(preview.locator('.surface-card').first()).toHaveCSS('backdrop-filter', 'none');
+	const tokens = (el: Element) =>
+		['--banto-backdrop', '--banto-bg-image'].map((name) =>
+			getComputedStyle(el).getPropertyValue(name).trim()
+		);
+	expect(await preview.evaluate(tokens)).toEqual(['none', 'none']);
+	// outside the preview the shell is still glass
+	await expect(page.locator('.side .surface-card').first()).toHaveCSS('backdrop-filter', /blur/);
+});
+
+// The modal is not in the preview's flow but still inside it, and its panel
+// reads the same token (OverlayPanel's `.panel`): a card is not the only path.
+test('glass shell: the modal of the Standard preview has no blur', async ({ page }) => {
+	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
+	await page.goto('/theme-lab');
+	const preview = page.getByTestId('theme-lab-preview');
+	await expect(page.locator('html')).toHaveAttribute('data-banto-preset', 'glass', {
+		timeout: 60_000
+	});
+	await expect(preview).toHaveAttribute('data-banto-preset', 'standard');
+	const dialog = page.getByRole('dialog', { name: '表示設定' });
+	await expect(async () => {
+		await page.getByTestId('theme-lab-modal-open').click({ timeout: 2_000 });
+		await expect(dialog).toBeVisible({ timeout: 2_000 });
+	}).toPass({ timeout: 60_000 });
+	await expect(dialog).toHaveCSS('backdrop-filter', 'none');
+});
+
+// ---- control-room + glass (asset boundary: remove this region with
+// control-room, keep the glass tests above when only control-room goes) ----
+// Control Room in the preview of a glass shell sets the same two tokens on its
+// own element, so the blur is gone there as well.
+test('glass shell: Control Room in the preview has no blur either', async ({ page }) => {
+	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
+	await page.goto('/theme-lab');
+	const preview = page.getByTestId('theme-lab-preview');
+	await expect(page.locator('html')).toHaveAttribute('data-banto-preset', 'glass', {
+		timeout: 60_000
+	});
+	await expect(async () => {
+		await page.getByText('コントロールルーム', { exact: true }).click({ timeout: 2_000 });
+		await expect(preview).toHaveAttribute('data-banto-preset', 'control-room', { timeout: 2_000 });
+	}).toPass({ timeout: 60_000 });
+	await expect(preview.locator('.surface-card').first()).toHaveCSS('backdrop-filter', 'none');
+});
+// ---- end control-room + glass ----

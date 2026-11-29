@@ -174,11 +174,18 @@ dock の高さも 1 行ぶん = 300px になる。`dashboardLayout.ts`）。dock
 `apps/admin-template/src/app.html` の初回描画のスクリプトでは、許可リストから `glass` を外す
 （control-room が残るなら `preset === 'control-room' ? preset : 'standard'`、両方外れたら
 `var preset = ...` ごと消して `dataset.bantoPreset = 'standard'` 固定にする）。
-`banto-glass.css` を読むテストも外す: `e2e/demo/theme-lab.spec.ts` の Glass 専用の 1 本
-（`glass shell: ...`、直前の `// The same boundary for glass:` のコメントごと）と、
+`banto-glass.css` を読むテストも外す: `packages/theme/tests/glass-boundary.test.ts`（ファイルごと）と、
+`e2e/demo/theme-lab.spec.ts` の Glass を前提とする試験（`// The same boundary for glass:` から
+`glass shell: the modal of the Standard preview has no blur` の終わりまでの 3 本。コメントごと）、
 `packages/theme/tests/contrast.test.ts` の Glass の検査一式（`Glass (banto-glass.css) does not redefine` の
 コメントから `glass: state text ...` の `describe` の末尾まで。中の helper はほかで使われない）。
-残すと消えたファイルを読んで落ちる。
+同じファイルの `---- control-room + glass ... ----` から `---- end control-room + glass ----` の区画
+（glass の殻の中の Control Room の見本）も、Glass を外すなら一緒に外す（Control Room を外すときも同じ区画が消える。
+どちらが先でも 1 度だけ消える）。残すと消えたファイルを読んで落ちる。
+`packages/theme/tests/control-room.test.ts`（Control Room を残す場合）は、`banto-glass.css` を読む 2 箇所も外す:
+`banto-title-plate` の検査の中の `readFileSync(... banto-glass.css ...)` の 3 行（`expect(base).not.toContain('banto-title-plate');` は残す）と、
+`it('the glass grid opt-out stops at the same boundary'` の 1 本（前の空行ごと）。
+範囲は `scripts/scaffold.mjs` の `removeGlass` の該当 `cutRegion` / `swapText` を grep で見て合わせる。
 プリセット未選択（`standard`のみ）ならCSSは不活性のため、見た目だけ
 気にしないなら削除自体は必須ではない。
 
@@ -196,7 +203,13 @@ dock の高さも 1 行ぶん = 300px になる。`dashboardLayout.ts`）。dock
 `/theme-lab`（`routes/(app)/theme-lab/+page.svelte`）はプリセットの切替ごと外す
 （`presetOptions` と「プリセット」の `knob`）。`src/lib/themeLab.test.ts` の
 `banto-control-room.css` の `?raw` import と `control-room in the lab` の `describe`、
-`e2e/demo/theme-lab.spec.ts` の control-room の 2 本も外す。
+`e2e/demo/theme-lab.spec.ts` の control-room の 2 本も外す。さらに、同じファイルの
+`---- control-room + glass ... ----` の共用区画（Glass と Control Room の両方を前提とする 1 本）と、
+`e2e/visual/visual.spec.ts` の末尾の `---- control-room ... ----` から `---- end control-room ----` までの区画（基準画像 5 本）、
+その基準画像の PNG 5 枚（`e2e/visual/visual.spec.ts-snapshots/` の名前に `control-room` を含むもの）も外す。
+区画の helper だけが使う `Locator` と `Page` の型 import も、`e2e/visual/visual.spec.ts` の先頭の
+`import { expect, test, type Locator, type Page } from '@playwright/test';` から外す（`import { expect, test } from '@playwright/test';` にする。残すと lint の未使用警告）。
+Glass を残すなら、同じファイルの `glass shell: ...` の 3 本（Glass の殻の中の Standard の見本）は残す。
 `app.html` の初回描画のスクリプトは、許可リストから `control-room` を外す
 （glass が残るなら `preset === 'glass' ? preset : 'standard'`、両方外れたら `var preset = ...` ごと消して
 `'standard'` 固定にする）。残すと、外したあとも保存値が初回描画で属性に付く。

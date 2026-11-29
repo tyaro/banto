@@ -332,6 +332,19 @@ applyPreset('control-room'); // <html data-banto-preset="control-room">
 プレビューがこの形で、シェルが control-room でもスタンダードの見た目を確かめられる。逆（standard の中の
 control-room）も同じ属性で効く。その先（別のプリセットの中に、もう一度 control-room を入れる）は扱わない。
 
+境界で戻るもの・戻らないもの（`data-theme` が作り直さない、プリセットだけが置くトークン）:
+
+- **glass の `--banto-backdrop`・`--banto-bg-image` は境界で `none` に戻る**（`banto-glass.css`。glass の中の
+  別のプリセットの要素では、カードなどのぼかしが消える）。この 2 つは `banto.css` の `:root` だけが持つので、
+  戻さないと外側の値を継承する。詳細度は属性 1 つ分（`:where()`）で、`[data-theme]` と同じ。
+- **control-room の角（`--banto-radius-sm`/`-md`/`-lg`・`--banto-radius`）は戻らない。** 標準の値は利用側が
+  `:root` で上書きできるので、境界で決め打ちの値に戻すことはしていない。入れ子の要素で角も変えるなら、その
+  要素に 4 つを自分で書く（`/theme-lab` のプレビューは inline で書いている）。`--banto-control-room-*` は
+  継承されるが、読むのは control-room の規則だけなので見た目には出ない。
+- **`color-scheme` は継承される**（プリセットに限らない。暗いシェルの中の明るい `data-theme` でも同じ）。
+  スクロールバーや `<select>` の一覧など、ブラウザが描く部分は外側の明暗のままになる。
+- glass の `--banto-shell-*`（ヘッダー・ドックのぼかし）は戻さない。シェルの部品だけが読む。
+
 **見出しの板（公開の装飾クラス）。** 下流の独自のパネルでも、見出しに次のクラスを当てると、control-room
 のときだけ左上の青い板になる（standard・glass では何も足さない）。板の幅は文字に合わせ、右端だけ斜めに
 切る。長い見出しは板の中で折り返す。監視の状態を表すものではなく、**装飾**として使うこと（状態は
