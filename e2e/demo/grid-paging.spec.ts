@@ -90,12 +90,34 @@ test('the pager follows the grid: filter, sort and page size', async ({ page }) 
 });
 
 test('a page of five rows needs no scrolling at 320px wide either', async ({ page }) => {
-	// #1070: the width where the columns overflow sideways.
+	// #1070: the width where the columns overflow sideways. The headless browser draws no
+	// scrollbar (not even a styled ::-webkit-scrollbar), so this cannot see the case where
+	// the horizontal one takes room (17px on WebView2 / Windows, which hid the fifth row of
+	// a sample sized for five rows): the next test checks that the sample grows instead.
 	await page.setViewportSize({ width: 320, height: 900 });
 	await page.goto('/ui-demo');
 	const grid = page.getByTestId('ui-demo-grid-paging').getByRole('grid');
 	await expect(grid).toBeVisible({ timeout: 60_000 });
 	await expect.poll(() => grid.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+	await expect
+		.poll(() => grid.evaluate((el) => el.scrollHeight - el.clientHeight))
+		.toBeLessThanOrEqual(0);
+});
+
+test('every row of a longer page is on screen without scrolling inside', async ({ page }) => {
+	await page.goto('/ui-demo');
+	const card = page.getByTestId('ui-demo-grid-paging');
+	const grid = card.getByRole('grid');
+	await expect(grid).toBeVisible({ timeout: 60_000 });
+	await grid.scrollIntoViewIfNeeded();
+	const sizes = card.getByRole('navigation', { name: '一覧のページ送り' }).getByLabel('表示件数');
+	// Hydration is late on the dev server: retry until the select reacts.
+	await expect(async () => {
+		await sizes.selectOption('20');
+		await expect(grid.locator('[data-cell-row][data-cell-field="code"]')).toHaveCount(20, {
+			timeout: 2_000
+		});
+	}).toPass({ timeout: 60_000 });
 	await expect
 		.poll(() => grid.evaluate((el) => el.scrollHeight - el.clientHeight))
 		.toBeLessThanOrEqual(0);

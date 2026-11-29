@@ -2103,14 +2103,13 @@
 		height: 12rem;
 	}
 
-	/* The paged sample: the header and a page of five rows fit exactly, in any
-	   density (the grid's own row heights plus its top and bottom border); a
-	   longer page scrolls inside. */
+	/* The paged sample grows with its page: every row of the page is on screen
+	   with no scrolling inside, in any density and page size. A fixed height
+	   for five rows lost the fifth row under the horizontal scrollbar where
+	   the columns overflow sideways (a narrow width or 200% text) and the
+	   scrollbar takes room (WebView2 / Windows; a headless browser has none). */
 	.grid-sample--paged {
-		height: calc(
-			var(--banto-grid-header-height) + 5 * var(--banto-grid-row-height) + 2 *
-				var(--banto-border-width)
-		);
+		height: auto;
 	}
 
 	.sample--frame {
