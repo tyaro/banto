@@ -182,6 +182,10 @@ dock の高さも 1 行ぶん = 300px になる。`dashboardLayout.ts`）。dock
 同じファイルの `---- control-room + glass ... ----` から `---- end control-room + glass ----` の区画
 （glass の殻の中の Control Room の見本）も、Glass を外すなら一緒に外す（Control Room を外すときも同じ区画が消える。
 どちらが先でも 1 度だけ消える）。残すと消えたファイルを読んで落ちる。
+`packages/theme/tests/control-room.test.ts`（Control Room を残す場合）は、`banto-glass.css` を読む 2 箇所も外す:
+`banto-title-plate` の検査の中の `readFileSync(... banto-glass.css ...)` の 3 行（`expect(base).not.toContain('banto-title-plate');` は残す）と、
+`it('the glass grid opt-out stops at the same boundary'` の 1 本（前の空行ごと）。
+範囲は `scripts/scaffold.mjs` の `removeGlass` の該当 `cutRegion` / `swapText` を grep で見て合わせる。
 プリセット未選択（`standard`のみ）ならCSSは不活性のため、見た目だけ
 気にしないなら削除自体は必須ではない。
 
@@ -203,6 +207,8 @@ dock の高さも 1 行ぶん = 300px になる。`dashboardLayout.ts`）。dock
 `---- control-room + glass ... ----` の共用区画（Glass と Control Room の両方を前提とする 1 本）と、
 `e2e/visual/visual.spec.ts` の末尾の `---- control-room ... ----` から `---- end control-room ----` までの区画（基準画像 5 本）、
 その基準画像の PNG 5 枚（`e2e/visual/visual.spec.ts-snapshots/` の名前に `control-room` を含むもの）も外す。
+区画の helper だけが使う `Locator` と `Page` の型 import も、`e2e/visual/visual.spec.ts` の先頭の
+`import { expect, test, type Locator, type Page } from '@playwright/test';` から外す（`import { expect, test } from '@playwright/test';` にする。残すと lint の未使用警告）。
 Glass を残すなら、同じファイルの `glass shell: ...` の 3 本（Glass の殻の中の Standard の見本）は残す。
 `app.html` の初回描画のスクリプトは、許可リストから `control-room` を外す
 （glass が残るなら `preset === 'glass' ? preset : 'standard'`、両方外れたら `var preset = ...` ごと消して
