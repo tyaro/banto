@@ -162,6 +162,16 @@ impl LocalDocumentWindows {
         (label, number)
     }
 
+    /// Points the registration `label` at the relative path just checked for
+    /// the same file (`path` stays). A link inside the folder can be gone or
+    /// repointed while another name of the same file still resolves; the
+    /// window must read through the name that works now.
+    pub(crate) fn update_relative(&self, label: &str, relative: &str) {
+        if let Some(open) = self.lock().open.get_mut(label) {
+            open.relative = relative.to_string();
+        }
+    }
+
     /// The window for `label` finished building (`build()` returned Ok).
     pub(crate) fn mark_ready(&self, label: &str) {
         self.lock().building.remove(label);
@@ -297,6 +307,12 @@ pub(crate) async fn open<R: Runtime>(
         if let Some(existing) = &existing {
             let _ = existing.unminimize();
             let _ = existing.set_focus();
+            // Read through the name checked just now: the one registered may
+            // be a link that is gone. A registration still being built is
+            // left alone - its first request is in flight.
+            if !building {
+                windows.update_relative(&label, &relative);
+            }
             // Load the document again: a reload while logged out (or while
             // the share was down) left the refusal text on screen, and the
             // window would keep showing it. A failed navigation changes

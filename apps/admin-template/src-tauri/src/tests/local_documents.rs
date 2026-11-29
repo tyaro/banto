@@ -270,6 +270,29 @@ fn a_reused_window_is_sent_to_a_url_it_is_answered_for() {
 }
 
 #[test]
+fn a_reused_window_reads_through_the_name_checked_now() {
+    let windows = LocalDocumentWindows::default();
+    let file = Path::new("/docs/real.pdf");
+    let (label, _) = windows.register("alias.pdf", file);
+    windows.mark_ready(&label);
+    windows.update_relative(&label, "real.pdf");
+    let url = reload_url(&label, "real.pdf").expect("a document label");
+    let shown = windows.document_for(&label).expect("registered");
+    assert_eq!(shown.relative, "real.pdf");
+    assert_eq!(shown.path, file);
+    assert_eq!(
+        windows
+            .document_for_request(&label, url.path())
+            .map(|open| open.relative)
+            .as_deref(),
+        Some("real.pdf")
+    );
+    // An unknown label changes nothing and does not panic.
+    windows.update_relative("doc-999", "x.pdf");
+    assert!(windows.document_for("doc-999").is_none());
+}
+
+#[test]
 fn a_registration_still_being_built_is_not_a_leftover() {
     let windows = LocalDocumentWindows::default();
     let file = Path::new("/docs/a.pdf");
