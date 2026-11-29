@@ -11,7 +11,9 @@
 //!   Windows WebView2 shows it as `http://banto-doc.localhost/...`), answered
 //!   by [`handle_request`] with `Content-Type: application/pdf`, so the
 //!   webview's built-in PDF viewer draws it. The window closes with its own
-//!   close button.
+//!   close button. Opening a document that already has a window brings it
+//!   forward and loads its URL again (so a refusal left on screen by an
+//!   earlier reload is replaced by the document).
 //!
 //! What keeps this narrow:
 //!
@@ -245,6 +247,13 @@ pub(crate) fn document_url(number: u64, file_name: &str) -> Url {
     url
 }
 
+/// The URL a reused window `label` is sent to again: its own `/<n>/<name>`,
+/// which [`LocalDocumentWindows::document_for_request`] answers.
+pub(crate) fn reload_url(label: &str, file_name: &str) -> Option<Url> {
+    let number = label.strip_prefix(WINDOW_LABEL_PREFIX)?.parse().ok()?;
+    Some(document_url(number, file_name))
+}
+
 /// Is `url` on the document scheme? Both spellings: `banto-doc://localhost/`
 /// (macOS, Linux) and `http(s)://banto-doc.localhost/` (Windows, Android).
 pub(crate) fn is_document_url(url: &Url) -> bool {
@@ -288,6 +297,13 @@ pub(crate) async fn open<R: Runtime>(
         if let Some(existing) = &existing {
             let _ = existing.unminimize();
             let _ = existing.set_focus();
+            // Load the document again: a reload while logged out (or while
+            // the share was down) left the refusal text on screen, and the
+            // window would keep showing it. A failed navigation changes
+            // nothing the user can act on, so it is ignored.
+            if let Some(url) = reload_url(&label, &resolved.file_name) {
+                let _ = existing.navigate(url);
+            }
         }
         if existing.is_some() || building {
             return Ok(LocalDocumentOpenResult::OPENED);

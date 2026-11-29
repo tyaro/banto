@@ -31,7 +31,7 @@ and a separate way of limiting the range". This ADR is that entry.
   `Content-Type: application/pdf`, and WebView2's built-in PDF viewer shows them. **It closes with the window's own
   close button** (an OS control, so it works by touch).
 - The window is owned by the window that asked. It cannot be buried behind a fullscreen / kiosk main window and it
-  closes with the main window. Opening the same document again brings the open window forward instead of making a
+  closes with the main window. Opening the same document again brings the open window forward (and loads its document again) instead of making a
   second one. "The same" is compared by **the canonical file it resolved to**, not by the relative text (the same
   name after the folder setting changed is another document and gets a new window). A window shows the file it was
   opened for only: a reload after its name resolves elsewhere answers `not-found` instead of switching files.

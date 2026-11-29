@@ -10,8 +10,8 @@
 
 use super::*;
 use crate::local_documents::{
-    check_open, is_document_url, respond, LocalDocumentWindows, OpenDocument, DOCUMENTS_DIR_KEY,
-    SCHEME, WINDOW_LABEL_PREFIX,
+    check_open, is_document_url, reload_url, respond, LocalDocumentWindows, OpenDocument,
+    DOCUMENTS_DIR_KEY, SCHEME, WINDOW_LABEL_PREFIX,
 };
 use banto_core::local_document::LocalDocumentError;
 use std::path::{Path, PathBuf};
@@ -250,6 +250,23 @@ fn reuse_is_by_the_resolved_file_not_by_the_spelling() {
     assert_eq!(windows.label_showing(Path::new("/other/sub/a.pdf")), None);
     windows.remove(&label);
     assert_eq!(windows.label_showing(file), None);
+}
+
+#[test]
+fn a_reused_window_is_sent_to_a_url_it_is_answered_for() {
+    let windows = LocalDocumentWindows::default();
+    let (label, _) = windows.register("sub/a.pdf", Path::new("/docs/sub/a.pdf"));
+    let url = reload_url(&label, "a.pdf").expect("a document label");
+    assert!(is_document_url(&url));
+    assert_eq!(
+        windows
+            .document_for_request(&label, url.path())
+            .map(|open| open.relative)
+            .as_deref(),
+        Some("sub/a.pdf")
+    );
+    assert!(reload_url("main", "a.pdf").is_none());
+    assert!(reload_url("doc-x", "a.pdf").is_none());
 }
 
 #[test]
