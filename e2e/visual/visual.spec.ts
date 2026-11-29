@@ -563,6 +563,7 @@ test.describe('grid row tone', () => {
 	}
 });
 
+// ---- control-room (asset boundary: everything from here to the end of the file belongs to control-room) ----
 // control-room preset (Issue #1000). Five shots, each for something no other
 // one shows:
 // - the theme lab's preview as Control Room with the default corners (B /
@@ -674,3 +675,4 @@ test.describe('control-room: whole app', () => {
 		await expect(page).toHaveScreenshot('dashboard-launcher-control-room-1440x900.png');
 	});
 });
+// ---- end control-room ----

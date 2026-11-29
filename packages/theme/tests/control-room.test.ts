@@ -191,26 +191,11 @@ describe('control-room: a nested preset is a boundary', () => {
 });
 
 // The tokens of the preset axis are declared on :root only, so a nested
-// data-theme does not re-derive them: glass puts them back on the boundary
-// element (#1092 review, P3). One attribute of specificity, like [data-theme].
-describe('glass: a nested preset gets the preset-axis tokens back', () => {
-	const glass = readFileSync(new URL('../src/css/banto-glass.css', import.meta.url), 'utf8');
-	const own = "[data-banto-preset='glass']";
-	const reset = block(glass, `:where(${own}) [data-banto-preset]:where(:not(${own}))`);
-	const root = block(base, ':root');
-
-	it('with the values of banto.css :root', () => {
-		for (const name of ['--banto-backdrop', '--banto-bg-image']) {
-			expect(raw(root, name)).toBe('none');
-			expect(raw(reset, name)).toBe(raw(root, name));
-		}
-	});
-
-	it('and nothing else (the role colours are the nested data-theme’s job)', () => {
-		expect(reset.match(/--banto-[\w-]+:/g)).toEqual(['--banto-backdrop:', '--banto-bg-image:']);
-	});
-
-	it('control-room needs no such rule: it sets both on its own element', () => {
+// data-theme does not re-derive them. Glass puts them back on its boundary
+// (glass-boundary.test.ts); control-room needs no such rule, it sets both on
+// its own element.
+describe('control-room: sets the preset-axis tokens itself', () => {
+	it('--banto-backdrop and --banto-bg-image are none', () => {
 		expect(raw(PRESET, '--banto-backdrop')).toBe('none');
 		expect(raw(PRESET, '--banto-bg-image')).toBe('none');
 	});
