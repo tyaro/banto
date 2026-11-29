@@ -35,6 +35,11 @@ test('the pager follows the grid: filter, sort and page size', async ({ page }) 
 	await expect(pager).toContainText('全 23 件');
 	await expect(codes).toHaveText(['AL-001', 'AL-002', 'AL-003', 'AL-004', 'AL-005']);
 	await expect(grid).toHaveAttribute('aria-rowcount', '24');
+	// The sample is sized for a page: the fifth row is wholly inside the frame,
+	// so a page needs no scrolling.
+	const frame = await grid.boundingBox();
+	const fifth = await grid.locator('[data-cell-row="4"][data-cell-field="code"]').boundingBox();
+	expect(frame && fifth && fifth.y + fifth.height <= frame.y + frame.height).toBe(true);
 
 	// Hydration is late on the dev server: retry until the button reacts.
 	await expect(async () => {

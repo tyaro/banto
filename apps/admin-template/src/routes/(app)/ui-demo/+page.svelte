@@ -2103,10 +2103,14 @@
 		height: 12rem;
 	}
 
-	/* The paged sample: the header and a page of five rows fit (a longer page
-	   scrolls inside). */
+	/* The paged sample: the header and a page of five rows fit exactly, in any
+	   density (the grid's own row heights plus its top and bottom border); a
+	   longer page scrolls inside. */
 	.grid-sample--paged {
-		height: 15rem;
+		height: calc(
+			var(--banto-grid-header-height) + 5 * var(--banto-grid-row-height) + 2 *
+				var(--banto-border-width)
+		);
 	}
 
 	.sample--frame {
