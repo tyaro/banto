@@ -27,6 +27,8 @@
 - fix(theme, ui): 入れ子の `data-banto-preset` を**プリセットの境界**にした。control-room の中に別のプリセット（`standard` など）を付けた要素を置くと、その要素と中身には control-room の装飾（主ボタン・タブ・セグメント・`.banto-title-plate`・カードやモーダルの枠）が当たらない。glass の grid の面の固定（`[data-banto-preset='glass'] .banto-grid`）も同じ境界で止まる（明暗が違う入れ子の standard で、外側の明暗の面が当たっていた）。詳細度は変えていない（`:where()`）。`/theme-lab` のプレビューは常に自分の `data-banto-preset` を持つので、シェルが control-room・glass でもスタンダードの見た目を確かめられる。
 - fix(theme): glass の中に別の `data-banto-preset`（`standard` など）を付けた要素を置いたとき、その要素と中身にぼかしが残っていたのを直した（#1092 のレビュー）。`--banto-backdrop`・`--banto-bg-image` は `:root` だけが持ち、入れ子の `data-theme` は作り直さないので、glass の値を継承していた（`SurfaceCard` などの `backdrop-filter` が `none` に戻らなかった）。`banto-glass.css` がプリセットの境界でこの 2 つを `none` に戻す（詳細度は属性 1 つ分の `:where()`。glass だけの画面、standard・control-room だけの画面の見た目は変わらない）。境界で戻らないもの（control-room の角のトークン・`color-scheme`）は README「control-room プリセット」に書いた。
 
+- feat(scaffold): control-room を、Glass と同じ**オプション資産**（`controlRoom`）として `pnpm scaffold` に足した（Issue #1000）。`minimal`・`display` が外し、`standard`・`full` は残す。`banto-control-room.css`・`ThemePreset` / `isThemePreset` の語・設定とコマンドパレットの選択肢・`/theme-lab` のプリセット切替・control-room だけを検査するテストを外す（`packages/ui` の部品と `Header.svelte` のセレクタは、属性が付かなければ当たらないので残す）。Glass と control-room はどちらを先に外しても（`--interactive` の個別選択も）同じ結果になる。手順は [docs/recipes/remove-optional-assets.md](docs/recipes/remove-optional-assets.md)。
+
 - chore(fixtures): v10.1.0 のタグ後の外部利用 fixture の ref を `v10.1.0` に更新した。[10.1.0] に「検証した組み合わせ」を追記。
 
 ## [10.1.0] - 2026-11-29
