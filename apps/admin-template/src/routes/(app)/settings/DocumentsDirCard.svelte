@@ -1,0 +1,128 @@
+<script lang="ts">
+	/**
+	 * 資料のフォルダ（設定 `documents.dir`、Issue #1071 後半・ADR-0040）。
+	 * 手元の PDF を別窓で開く機能の元のフォルダを、管理者がデスクトップで決める。
+	 * 保存の前に Rust 側（`documents_dir_set`）が「絶対パスで、存在するフォルダか」を
+	 * 確かめ、だめなら保存せず理由の符号を返す（文言はここ、conventions §13）。
+	 * LAN のブラウザには出さない（設定を書く REST の口が無い）。呼び出し側
+	 * （data/+page.svelte）が desktop かつ管理者のときだけ描く。
+	 */
+	import { onMount } from 'svelte';
+	import { FolderOpen } from '@lucide/svelte';
+	import { Button, SurfaceCard } from '@banto/ui';
+	import { isProviderError } from '@banto/admin-core';
+	import * as m from '#lib/paraglide/messages.js';
+	import {
+		getDocumentsDir,
+		setDocumentsDir,
+		type DocumentsDirRefusal
+	} from '#lib/banto/documentsDir.js';
+	import { errorMessage } from './shared';
+
+	let dir = $state('');
+	let loading = $state(true);
+	let loadFailed = $state(false);
+	let saving = $state(false);
+	let saved = $state('');
+	let problem = $state('');
+
+	function refusalText(code: DocumentsDirRefusal): string {
+		return code === 'not-absolute'
+			? m['settings.documentsDirNotAbsolute']()
+			: m['settings.documentsDirRootUnavailable']();
+	}
+
+	function failureText(error: unknown): string {
+		if (isProviderError(error) && error.body.kind === 'unauthorized') {
+			return m['settings.documentsDirSignInAgain']();
+		}
+		return errorMessage(error);
+	}
+
+	async function load(): Promise<void> {
+		loading = true;
+		loadFailed = false;
+		problem = '';
+		try {
+			dir = await getDocumentsDir();
+		} catch (error) {
+			loadFailed = true;
+			problem = failureText(error);
+		} finally {
+			loading = false;
+		}
+	}
+
+	onMount(() => {
+		void load();
+	});
+
+	async function save(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		if (saving || loading || loadFailed) return;
+		saving = true;
+		saved = '';
+		problem = '';
+		try {
+			const answer = await setDocumentsDir(dir);
+			if (answer.result === 'saved') {
+				dir = answer.dir;
+				saved = answer.dir
+					? m['settings.documentsDirSaved']()
+					: m['settings.documentsDirSavedOff']();
+			} else {
+				problem = refusalText(answer.result);
+			}
+		} catch (error) {
+			problem = failureText(error);
+		} finally {
+			saving = false;
+		}
+	}
+</script>
+
+<SurfaceCard>
+	<div class="card-head">
+		<FolderOpen size={20} aria-hidden="true" />
+		<div>
+			<h3>{m['settings.documentsDirHeading']()}</h3>
+			<p>{m['settings.documentsDirDesc']()}</p>
+		</div>
+	</div>
+	<form onsubmit={save}>
+		<label class="banto-field banto-field--stacked">
+			<input
+				class="banto-field-control"
+				type="text"
+				bind:value={dir}
+				disabled={loading || saving || loadFailed}
+				autocomplete="off"
+				spellcheck="false"
+				aria-invalid={problem && !loadFailed ? 'true' : undefined}
+				aria-describedby={problem && !loadFailed
+					? 'documents-dir-hint documents-dir-problem'
+					: 'documents-dir-hint'}
+				oninput={() => {
+					saved = '';
+					if (!loadFailed) problem = '';
+				}}
+			/>
+			<span class="banto-field-label">{m['settings.documentsDirLabel']()}</span>
+		</label>
+		<p id="documents-dir-hint" class="note">{m['settings.documentsDirHint']()}</p>
+		{#if problem}
+			<p id="documents-dir-problem" class="error" role="alert">{problem}</p>
+		{/if}
+		<div class="save-row">
+			<Button type="submit" variant="primary" loading={saving} disabled={loading || loadFailed}>
+				{m['settings.documentsDirSave']()}
+			</Button>
+			{#if loadFailed}
+				<Button type="button" variant="secondary" onclick={load}>
+					{m['settings.documentsDirRetry']()}
+				</Button>
+			{/if}
+		</div>
+		{#if saved}<p class="note" role="status">{saved}</p>{/if}
+	</form>
+</SurfaceCard>

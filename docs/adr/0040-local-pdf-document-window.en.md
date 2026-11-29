@@ -107,11 +107,15 @@ origin runs script.**
 - An absolute path under the key `documents.dir` of the `settings` table (the key rule of conventions §6). Absent
   or blank = off, answered as `not-configured`. A folder that is missing, not a directory or an unreachable share
   is `root-unavailable`.
-- It is written with the existing `settings_set` (admin only, desktop only, audited by key only - the path is not
-  in the audit row). **No REST route writes `settings`**, so a LAN client cannot move the folder.
+- It is written by an admin on the desktop only (`settings_set`, or `documents_dir_set` of the settings screen;
+  both are audited by key only - the path is not in the audit row). **No REST route writes `settings`**, so a LAN client cannot move the folder.
 - It is read on every request: a change takes effect on the next request, without a restart.
-- This PR adds no settings screen for it (where to put it and who chooses is the downstream app's operation; the
-  recipe shows how to set it).
+- The settings screen (Settings > Data > "Documents folder") is shown to an admin on the desktop only. Before it
+  saves, `banto_core::local_document::check_document_root` checks that the path is absolute and an existing folder;
+  otherwise nothing is saved and the reason is returned (blank = off). A folder-picker dialog would be a new
+  dependency (`tauri-plugin-dialog`), so the path is typed by hand. The check is guidance for the admin; the
+  protection stays the check on every request (a value written straight with `settings_set` is checked again when a
+  document is opened).
 
 ### 6. Authorization and audit
 

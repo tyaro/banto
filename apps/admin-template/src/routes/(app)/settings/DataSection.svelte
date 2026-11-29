@@ -39,6 +39,7 @@
 	import { sessionStore } from '#lib/session.svelte.js';
 	import { isAdmin } from '#lib/permissions.js';
 	import { errorMessage, formatBytes, tauri } from './shared';
+	import DocumentsDirCard from './DocumentsDirCard.svelte';
 	import { systemInfoStore } from './systemInfoStore.svelte';
 
 	// --- M14: audit-log retention policy (Tauri + LAN browser) --------------
@@ -413,5 +414,11 @@
 				{/if}
 			</SurfaceCard>
 		</div>
+	{/if}
+
+	<!-- Issue #1071 / ADR-0040: 手元の PDF の元のフォルダ。設定を書く REST の口は無いので
+	     デスクトップの管理者だけ（LAN のブラウザには出さない）。 -->
+	{#if tauri && isAdmin(sessionStore.role)}
+		<DocumentsDirCard />
 	{/if}
 </div>
