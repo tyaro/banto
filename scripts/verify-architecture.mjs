@@ -522,6 +522,11 @@ const isAllowedPackageImport = (spec) =>
 		// window of the app (any role, a read - not audited). A browser has no
 		// local folder to show, so there is no REST twin by design.
 		'local_document_open',
+		// Issue #1071: the settings screen's documents folder (`documents.dir`), admin,
+		// audited like `settings_set` (the key only). Desktop-only - no REST route writes
+		// `settings`, so a LAN client cannot move the folder. `documents_dir_get` is in
+		// TAURI_READ below.
+		'documents_dir_set',
 		// pop-out のパネルの窓を開くコマンドは、ここには無い（ADR-0037）。plugin
 		// `banto-tauri-panel` の `open`（`plugin:banto-tauri-panel|open`。開いている窓の id を返す `list`、窓を閉じる `close` も同じ）で、lib.rs の
 		// トップレベルのコマンドではないので rule 8 の走査に入らない。データを書かず監査も無い
@@ -546,6 +551,9 @@ const isAllowedPackageImport = (spec) =>
 		'auth_status',
 		'backups_list',
 		'backups_pending',
+		// Issue #1071: reads `documents.dir` for the settings screen (admin, like
+		// `settings_get`). Desktop-only by nature - no REST twin.
+		'documents_dir_get',
 		// Issue #219 PR-B: reads this PC's Windows Firewall (admin, like
 		// server_status). Desktop-only by nature - no REST twin.
 		'firewall_rule_status',

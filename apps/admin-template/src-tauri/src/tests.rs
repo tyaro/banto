@@ -15,6 +15,9 @@ mod server_writes;
 // Issue #1071 / ADR-0040: the `banto-doc` scheme and `local_document_open`
 // (`src/tests/local_documents.rs`).
 mod local_documents;
+// Issue #1071: the settings screen's documents folder
+// (`src/tests/documents_setting.rs`).
+mod documents_setting;
 
 /// [`auth_config_apply_with_permissions_body`] without permissions,
 /// returning just the settings (most tests do not care about them).
