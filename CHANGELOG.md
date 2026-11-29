@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v10.1.0 のタグ後の外部利用 fixture の ref を `v10.1.0` に更新した。[10.1.0] に「検証した組み合わせ」を追記。
+
 ## [10.1.0] - 2026-11-29
 
 **v10.1.0 — `BantoGrid` をページ単位で表示できるようにし（`pageSize`・`page`、#1070）、前後とページの表示だけのページ送り `Pagination` を `@banto/ui` に足した（#1070）。行全体の地を役割の色で塗る `rowTone`（#1069）、状態を色で 5 段に分けるトークン（黄の caution と、ランプ用の fill 5 段、#1068）、外部の URL を既定のブラウザで開く `openExternalUrl`（#1071、[ADR-0039](docs/adr/0039-external-url-opener.md)）、手元の PDF を資料のフォルダの中だけアプリの別窓で開く `openLocalDocument`（#1071、[ADR-0040](docs/adr/0040-local-pdf-document-window.md)）を足した。グループ見出しの件数と組み込みの集計を表示言語の書き方にし（#1075）、Glass の面で状態の文字色が 4.5:1 を割っていたのを直した（#1074）。** 既存の公開 API の削除・改名は無く、公開の union に種類も足していない（`crates/*/src`・`apps/*/core/src` の `pub` の行の削除も、`packages/*/src/index.ts` の export の削除も 0 件）。migration も増えない（v10.0.0 の DB はそのまま使える）。**minor にした理由**: 新しい部品・props・関数・トークン・省略できるメッセージのキーを足しただけで、既存のコードはそのままコンパイルでき、渡さなければ・呼ばなければ見た目も DOM も変わらない。タグを上げるだけで変わるのは次の 3 つで、どれも不具合の修正として「消費側への注意」に挙げる。
@@ -128,6 +130,24 @@
 - feat(admin-template): リソースの一覧から開く行の詳細（編集・履歴。新規作成は今までどおりページで開く）を**ドロワーで出すかダイアログで出すか**を、設定 → 外観の「入力の表示」で利用者ごとに選べるようにした（追加。既定は従来どおりドロワーで、既定のままなら見た目も挙動も変わらない）。`ResourceListPage.svelte` が設定に応じて `Drawer` と `Modal`（同じ props）を出し分ける。保存先は localStorage `banto.formPresentation` と UI 設定キー `ui.formPresentation`（値 `drawer` | `dialog`。不正な値は既定に戻る）。共通パッケージ（packages/*）の変更なし。テンプレートを写したアプリ（経路 B）が取り込むファイル: `apps/admin-template/src/lib/settings.svelte.ts`・`apps/admin-template/src/lib/resource/ResourceListPage.svelte`・`apps/admin-template/src/routes/(app)/settings/AppearanceSection.svelte`・`apps/admin-template/messages/{ja,en}.json`（`settings.formPresentation*` の 4 キー）。
 - chore(fixtures): v10.0.0 のタグ後の外部利用 fixture の ref を `v10.0.0` に更新した。[10.0.0] に「検証した組み合わせ」を追記。
 - feat(grid): `BantoGrid` に、**行全体の地を役割の色で塗る** `rowTone?: (row) => CellTone | undefined` を足した（#1069。追加。指定しなければ見た目も DOM も変わらない）。警報・履歴の一覧で、行を重要度で塗るための物。地は theme の tint のトークン（`--banto-<tone>-tint`、neutral は `--banto-surface-subtle`）で、行の文字は `--banto-text` のまま（明・暗・Glass で 4.5:1 以上を試験で固定）。ホバーは tint を面の色へ 40% 戻す（地が淡くなる）。選択中の行は、ほかの選択中の行と同じ選択の地にし、tone はチェックボックスのセルの左端の帯（`--banto-<tone>`）で残す。固定したセルにも同じ地を重ねる（`rowClass` の独自の背景は今までどおり固定したセルに出ない）。tone 付きの行（選択中を除く）では、セルの `tone` の文字は `-tint-text` に、`link` は本文の色と下線に、バッジは面の色の地に替わる。行には `data-row-tone` が付く（セルの `data-tone` とは別）。見た目だけで、ARIA は変えない: 状態は列の文字やアイコンでも伝えること。`rowClass` と併用できる。ui-demo の出荷のグリッドは `/ui-demo?rowTone=1` のときだけ行を塗る（基準画像の場面 `ui-demo-grid-row-tone-*` を追加。既存の基準画像は変わらない）。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `e5a6101f`、`workflow_dispatch`）: [run 46235890504](https://github.com/tyaro/banto/actions/runs/46235890504)（success）。
+  - タグの push（`v10.1.0`、main の `e5a6101fcaa27171295a5169a46fcf8a2dd13e73`）: [run 46236050901](https://github.com/tyaro/banto/actions/runs/46236050901)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 2 つの run の版は同じ（ubuntu-latest、ログの install 行と toolchain 行から取った。v10.0.0 から変わっていない）。
+
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.59.1                          |
+    | SvelteKit          | 3.4.0                           |
+    | Vite               | 8.3.8                           |
+    | vite-plugin-svelte | 7.3.1                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [10.0.0] - 2026-11-28
 
