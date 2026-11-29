@@ -12,7 +12,7 @@ Banto のテーマ基盤。`--banto-*` の CSS 変数トークン一式（`./css
 import { applyTheme, watchSystemTheme, applyPreset, applyDensity } from '@banto/theme';
 
 applyTheme('system'); // <html data-theme="light|dark"> を反映
-applyPreset('standard'); // <html data-banto-preset="...">
+applyPreset('standard'); // <html data-banto-preset="standard|glass|control-room">
 applyDensity('standard'); // <html data-banto-density="standard|compact|touch">
 
 const stop = watchSystemTheme((resolved) => {
@@ -299,6 +299,52 @@ glass の面では 4.1〜4.3:1 まで下がるので、`banto-glass.css` が gla
 動かした値に上書きする（標準の値と見た目は変わらない）。`@banto/ui` の `StatusBadge` と `@banto/grid-svelte` の
 `tone` には caution の段を足していない。条件は `packages/theme/tests/contrast.test.ts` が CSS から読んで確かめる。
 値と実測は [visual-refresh-plan.md](../../docs/design/visual-refresh-plan.md) の付録 A.3。
+
+## control-room プリセット（次の版から。試作）
+
+濃紺の面に、細い青の境界線と控えめなシアンの発光を合わせた外観（Issue #1000 の最初の試作。見た目と
+トークンの名前は、試作を見て変わることがある）。`banto.css` と一緒に読み込まれ（`banto-control-room.css`）、
+属性が無ければ何も変えない。
+
+```ts
+import { applyPreset } from '@banto/theme';
+
+applyPreset('control-room'); // <html data-banto-preset="control-room">
+```
+
+- **明暗の設定に関係なく、常に濃色。** `data-theme` が `light` でも `dark` でも同じ見た目になる
+  （`color-scheme: dark`）。暗いテーマの値（状態色・チャートの色・影）をそのまま使い、ニュートラルの 12 段を
+  濃紺に、primary の系統をシアンに置き換えている。
+- **色相は固定**で、`--banto-brand-hue` に追従しない。シアンは装飾と選択の表示だけに使い、状態色
+  （success / caution / warning / danger / info）の値は暗いテーマのまま変えていない。
+- **面は不透明**（ぼかし・背景の絵は無い）。背景のレイヤーは別の段で足す。
+- **フォーカス**は、発光だけでなく 2px のシアンの輪（ボタンは `outline`）で示す。
+- 動きは足していない（既存の遷移は `prefers-reduced-motion` で 0ms になる）。
+
+外観が当たる部品: `SurfaceCard`（左上の青い見出しの板。右端だけ斜めに切り、板の下辺からカードの右端へ
+細い線を引く。長い見出しは板の中で折り返す）・`PageHeader`・`Button`・`Tabs`・`SegmentedControl`・入力・
+`Modal` / `Drawer`・grid・`StatusBadge`、シェルのヘッダーと `LauncherBar`。部品の props・操作は変わらない。
+
+| トークン                                                        | 既定                  | 役割                                                      |
+| --------------------------------------------------------------- | --------------------- | --------------------------------------------------------- |
+| `--banto-control-room-glow-strength`                            | `1`                   | 発光の強さ。`0` で発光なし、`1` より大きくすると強くなる  |
+| `--banto-control-room-hue` / `--banto-control-room-accent-hue`  | `252` / `215`         | 面・板・線の色相と、シアンの色相                          |
+| `--banto-control-room-plate-cut`                                | `0.9em`               | 見出しの板の、右端の斜めの幅                              |
+| `--banto-radius-sm` / `--banto-radius-md` / `--banto-radius-lg` | `2px` / `2px` / `0px` | 角。既定は **A シャープ**（パネル 0px、ボタン・入力 2px） |
+
+角を **B ラウンド**（パネル 12px、ボタン・入力 8px）にするときは、角丸のトークン 3 つだけを上書きする
+（配色・見出しの板・線は A と同じ）。プリセットの規則と同じ詳細度で、`@banto/theme/css` の後に書く:
+
+```css
+:root[data-banto-preset='control-room'] {
+	--banto-radius-sm: 8px;
+	--banto-radius-md: 8px;
+	--banto-radius-lg: 12px;
+}
+```
+
+A と B は、テンプレートの `/theme-lab`（プリセットを「コントロールルーム」にすると「角」の切替が出る）で
+見比べられる。文字と面のコントラストは `packages/theme/tests/control-room.test.ts` が CSS から読んで確かめる。
 
 ## 依存
 

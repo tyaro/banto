@@ -47,8 +47,13 @@ export function isThemeMode(value: unknown): value is ThemeMode {
  * shell surfaces to translucent + backdrop-filter via the variable
  * overrides in css/banto-glass.css (loaded together with banto.css;
  * inert unless the attribute says `glass`).
+ *
+ * `control-room` (Issue #1000, a first prototype) is a dark navy look with
+ * thin blue borders and a restrained cyan glow (css/banto-control-room.css,
+ * loaded the same way). It is dark whatever `data-theme` says: the mode axis
+ * keeps its value, but this preset paints the dark steps for both.
  */
-export type ThemePreset = 'standard' | 'glass';
+export type ThemePreset = 'standard' | 'glass' | 'control-room';
 
 /** Apply the preset to the document root (`data-banto-preset`). */
 export function applyPreset(preset: ThemePreset): void {
@@ -56,7 +61,7 @@ export function applyPreset(preset: ThemePreset): void {
 }
 
 export function isThemePreset(value: unknown): value is ThemePreset {
-	return value === 'standard' || value === 'glass';
+	return value === 'standard' || value === 'glass' || value === 'control-room';
 }
 
 /**

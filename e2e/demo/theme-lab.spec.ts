@@ -165,3 +165,61 @@ test('density: compact, standard and reset in the preview hold while the shell i
 	await page.getByRole('button', { name: '既定に戻す', exact: true }).click();
 	await expectStandard();
 });
+
+// control-room preset (Issue #1000): the lab scopes it to the preview, it is
+// dark under light and dark alike, and A / B differ only in the radius tokens.
+test('control-room: the preview is dark in both themes, and the corners switch A / B', async ({
+	page
+}) => {
+	await page.goto('/theme-lab');
+	const preview = page.getByTestId('theme-lab-preview');
+	await expect(async () => {
+		await page.getByText('コントロールルーム', { exact: true }).click({ timeout: 2_000 });
+		await expect(preview).toHaveAttribute('data-banto-preset', 'control-room', { timeout: 2_000 });
+	}).toPass({ timeout: 60_000 });
+	// the shell keeps its own preset
+	await expect(page.locator('html')).toHaveAttribute('data-banto-preset', 'standard');
+
+	const looks = () =>
+		preview.evaluate((el) => {
+			const style = getComputedStyle(el);
+			return {
+				scheme: style.colorScheme,
+				bg: style.backgroundColor,
+				radii: ['sm', 'md', 'lg'].map((s) => style.getPropertyValue(`--banto-radius-${s}`).trim())
+			};
+		});
+	await expect(preview).toHaveAttribute('data-theme', 'light');
+	const light = await looks();
+	expect(light.scheme).toBe('dark');
+	expect(light.radii).toEqual(['2px', '2px', '0px']);
+	await page.getByText('ダーク', { exact: true }).click();
+	await expect(preview).toHaveAttribute('data-theme', 'dark');
+	expect((await looks()).bg).toBe(light.bg);
+
+	await page.getByText('B ラウンド', { exact: true }).click();
+	expect((await looks()).radii).toEqual(['8px', '8px', '12px']);
+	const css = page.getByTestId('theme-lab-css');
+	await expect(css).toContainText(":root[data-banto-preset='control-room'] {");
+	await expect(css).toContainText('--banto-radius-lg: 12px;');
+	await expect(css).not.toContainText('--banto-brand-hue');
+
+	// the card title is a plate narrower than the card, and a long title wraps inside it
+	const plates = await preview.locator('.surface-card h2 .title').evaluateAll((els) =>
+		els.map((el) => {
+			const plate = el.getBoundingClientRect();
+			const card = el.closest('.surface-card')!.getBoundingClientRect();
+			return plate.right <= card.right && plate.left >= card.left && plate.width < card.width;
+		})
+	);
+	expect(plates.length).toBeGreaterThanOrEqual(2);
+	expect(plates.every(Boolean)).toBe(true);
+
+	// the modal opened from the preview takes the preview's preset
+	await page.getByTestId('theme-lab-modal-open').click();
+	const dialog = page.getByRole('dialog', { name: '表示設定' });
+	await expect(dialog).toBeVisible();
+	expect(await dialog.evaluate((el) => el.closest('[data-banto-preset]')?.tagName)).toBe('DIV');
+	await dialog.getByRole('button', { name: '適用する', exact: true }).click();
+	await expect(dialog).toBeHidden();
+});

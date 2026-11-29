@@ -588,14 +588,14 @@ function removeGlass() {
 	swapText(
 		THEME_INDEX,
 		"ThemePreset union から 'glass' 除去",
-		`export type ThemePreset = 'standard' | 'glass';`,
-		`export type ThemePreset = 'standard';`
+		`export type ThemePreset = 'standard' | 'glass' | 'control-room';`,
+		`export type ThemePreset = 'standard' | 'control-room';`
 	);
 	swapText(
 		THEME_INDEX,
 		"isThemePreset から 'glass' 除去",
-		`return value === 'standard' || value === 'glass';`,
-		`return value === 'standard';`
+		`return value === 'standard' || value === 'glass' || value === 'control-room';`,
+		`return value === 'standard' || value === 'control-room';`
 	);
 	drop(THEME_CSS, 'banto-glass.css の @import 除去', `@import './banto-glass.css';\n`);
 	removeFile('packages/theme/src/css/banto-glass.css', 'banto-glass.css 削除');
@@ -611,7 +611,7 @@ function removeGlass() {
 	drop(
 		SETTINGS_APPEARANCE,
 		'プリセット選択肢からガラス除去',
-		`\t\t{ value: 'glass', label: m['settings.presetGlass']() }\n`
+		`\t\t{ value: 'glass', label: m['settings.presetGlass']() },\n`
 	);
 	drop(
 		SETTINGS_APPEARANCE,

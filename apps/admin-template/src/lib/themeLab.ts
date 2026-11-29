@@ -9,10 +9,29 @@
 
 export type LabTheme = 'light' | 'dark';
 export type LabDensity = 'standard' | 'compact' | 'touch';
+/** The presets the lab can scope to its preview (glass acts on the shell, so it is not here). */
+export type LabPreset = 'standard' | 'control-room';
+/** Corner variants of the control-room preset (Issue #1000): A = sharp, B = round. */
+export type LabCorners = 'sharp' | 'round';
 
 export const DEFAULT_HUE = 258;
 export const DEFAULT_RADIUS = { sm: 4, md: 6, lg: 10 } as const;
 export const MAX_RADIUS_MD = 16;
+
+/**
+ * The two corner variants of control-room, as the three radius tokens and
+ * nothing else. `sharp` mirrors `banto-control-room.css` (a test reads it);
+ * `round` is what an app sets on top to get variant B.
+ */
+export const CONTROL_ROOM_CORNERS: Readonly<
+	Record<LabCorners, { sm: number; md: number; lg: number }>
+> = {
+	sharp: { sm: 2, md: 2, lg: 0 },
+	round: { sm: 8, md: 8, lg: 12 }
+};
+
+/** Selector of the control-room rule in the exported CSS (as specific as the preset's own rule, so a later rule wins). */
+export const CONTROL_ROOM_SELECTOR = ":root[data-banto-preset='control-room']";
 
 /** `--banto-font-family` of banto.css (the "system" choice exports nothing). */
 export const DEFAULT_FONT_STACK =
@@ -48,6 +67,9 @@ export interface LabState {
 	density: LabDensity;
 	font: LabFontId;
 	theme: LabTheme;
+	preset: LabPreset;
+	/** Only read while `preset` is `control-room` (it then replaces `radiusMd`). */
+	corners: LabCorners;
 }
 
 export const DEFAULT_STATE: LabState = {
@@ -55,7 +77,9 @@ export const DEFAULT_STATE: LabState = {
 	radiusMd: DEFAULT_RADIUS.md,
 	density: 'standard',
 	font: 'system',
-	theme: 'light'
+	theme: 'light',
+	preset: 'standard',
+	corners: 'sharp'
 };
 
 /** A hue is a whole number of degrees, 0..359 (a unit or a fraction would not survive `@property <number>` usefully). */
@@ -79,15 +103,31 @@ function fontStack(id: LabFontId): string {
 	return (LAB_FONTS.find((f) => f.id === id) ?? LAB_FONTS[0]).stack;
 }
 
-/** The variables that differ from banto.css, in a stable order. */
+/**
+ * The radii the preview shows. Under control-room the corner variant decides
+ * them (the radius knob is off); otherwise the knob does.
+ */
+export function labRadii(state: LabState): { sm: number; md: number; lg: number } {
+	return state.preset === 'control-room'
+		? CONTROL_ROOM_CORNERS[state.corners]
+		: radiusScale(state.radiusMd);
+}
+
+/**
+ * The variables that differ from the preset's own CSS, in a stable order.
+ * Under control-room the hue is left out (the preset has fixed hues) and the
+ * radii are compared with the preset's own (variant A).
+ */
 export function changedVariables(state: LabState): [string, string][] {
 	const out: [string, string][] = [];
-	if (clampHue(state.hue) !== DEFAULT_HUE)
+	const controlRoom = state.preset === 'control-room';
+	if (!controlRoom && clampHue(state.hue) !== DEFAULT_HUE)
 		out.push(['--banto-brand-hue', String(clampHue(state.hue))]);
-	const r = radiusScale(state.radiusMd);
-	if (r.sm !== DEFAULT_RADIUS.sm) out.push(['--banto-radius-sm', `${r.sm}px`]);
-	if (r.md !== DEFAULT_RADIUS.md) out.push(['--banto-radius-md', `${r.md}px`]);
-	if (r.lg !== DEFAULT_RADIUS.lg) out.push(['--banto-radius-lg', `${r.lg}px`]);
+	const r = labRadii(state);
+	const base = controlRoom ? CONTROL_ROOM_CORNERS.sharp : DEFAULT_RADIUS;
+	if (r.sm !== base.sm) out.push(['--banto-radius-sm', `${r.sm}px`]);
+	if (r.md !== base.md) out.push(['--banto-radius-md', `${r.md}px`]);
+	if (r.lg !== base.lg) out.push(['--banto-radius-lg', `${r.lg}px`]);
 	if (state.font !== 'system') out.push(['--banto-font-family', fontStack(state.font)]);
 	return out;
 }
@@ -95,7 +135,10 @@ export function changedVariables(state: LabState): [string, string][] {
 /** True when nothing differs from the defaults (the page then says so instead of showing an empty rule). */
 export function isDefaultState(state: LabState): boolean {
 	return (
-		changedVariables(state).length === 0 && state.density === 'standard' && state.theme === 'light'
+		changedVariables(state).length === 0 &&
+		state.density === 'standard' &&
+		state.theme === 'light' &&
+		state.preset === 'standard'
 	);
 }
 
@@ -106,8 +149,11 @@ export function isDefaultState(state: LabState): boolean {
  */
 export function exportCss(state: LabState): string {
 	const lines = changedVariables(state).map(([name, value]) => `\t${name}: ${value};`);
-	const out = [`:root {`, ...lines, `}`];
+	const controlRoom = state.preset === 'control-room';
+	const out = [`${controlRoom ? CONTROL_ROOM_SELECTOR : ':root'} {`, ...lines, `}`];
 	const notes: string[] = [];
+	if (controlRoom)
+		notes.push(`/* preset: applyPreset('control-room') sets data-banto-preset on <html> */`);
 	if (state.density !== 'standard')
 		notes.push(`/* density: applyDensity('${state.density}') sets data-banto-density on <html> */`);
 	if (state.theme !== 'light')
@@ -211,7 +257,7 @@ function remToLab(value: string): string {
  * through `--lab-rem`), so it holds whatever density the shell has.
  */
 export function previewStyle(state: LabState): string {
-	const r = radiusScale(state.radiusMd);
+	const r = labRadii(state);
 	const vars = densityVars(state.density);
 	return [
 		`--lab-rem: ${vars['--banto-font-size']}`,

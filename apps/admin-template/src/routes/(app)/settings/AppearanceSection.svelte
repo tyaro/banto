@@ -49,7 +49,8 @@
 	// switched from the header's sun/moon button, not on this page).
 	const presets: { value: ThemePreset; label: string }[] = [
 		{ value: 'standard', label: m['settings.presetStandard']() },
-		{ value: 'glass', label: m['settings.presetGlass']() }
+		{ value: 'glass', label: m['settings.presetGlass']() },
+		{ value: 'control-room', label: m['settings.presetControlRoom']() }
 	];
 
 	// Density axis (visual-refresh-design.md §4.3), orthogonal to
@@ -169,7 +170,15 @@
 						checked={settings.themePreset === preset.value}
 						onchange={() => settings.setThemePreset(preset.value)}
 					/>
-					<span class="preset-preview" data-preset={preset.value} aria-hidden="true"></span>
+					<!-- control-room: the swatch carries the preset itself (with a
+					     data-theme, so the roles re-derive there) and shows its real colours. -->
+					<span
+						class="preset-preview"
+						data-preset={preset.value}
+						data-theme={preset.value === 'control-room' ? 'dark' : undefined}
+						data-banto-preset={preset.value === 'control-room' ? 'control-room' : undefined}
+						aria-hidden="true"
+					></span>
 					{preset.label}
 					{#if settings.themePreset === preset.value}
 						<Check size={14} aria-hidden="true" />

@@ -14,7 +14,7 @@ export default defineConfig({
 	plugins: [sveltekit()],
 	test: {
 		environment: 'node',
-		// themeLab.test.ts reads banto.css with ?raw; vitest empties CSS it does not process.
-		css: { include: [/theme\/src\/css\/banto\.css/] }
+		// themeLab.test.ts reads banto.css and banto-control-room.css with ?raw; vitest empties CSS it does not process.
+		css: { include: [/theme\/src\/css\/banto(-control-room)?\.css/] }
 	}
 });
