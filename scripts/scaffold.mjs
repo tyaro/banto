@@ -477,8 +477,31 @@ function removeCharts() {
 		removeMessageKeys(file, `${label}: chartGallery.* / nav.chartGallery キー除去`, [
 			'chartGallery',
 			'nav.chartGallery',
-			'themeLab.charts'
+			'themeLab.charts',
+			'themeLab.workspace.panel.trend',
+			'themeLab.workspace.trend'
 		]);
+	// #1000: 背景レイヤーの見本（/theme-lab/workspace。dock の資産）のトレンドの窓だけを charts と
+	// 一緒に外す（一覧と入力の窓は残る）。WorkspaceTrend.svelte と、ページの `[scaffold:charts]` の
+	// 領域 3 つ（import・floating の定義・snippet の分岐）、文言キー（上の 2 つの接頭辞）を消す。
+	// demo の spec のトレンドの試験（`[scaffold:charts]` の領域 1 つ）も外す。dock を先に外した後
+	// （ディレクトリも spec も無い）は、どれも適用済みの扱いになる。
+	cutEveryMarked(
+		`${APP}/src/routes/(app)/theme-lab/workspace/+page.svelte`,
+		'背景レイヤーの見本: トレンドの窓除去',
+		'charts',
+		3
+	);
+	cutEveryMarked(
+		'e2e/demo/workspace-background.spec.ts',
+		'e2e 背景レイヤーの見本: トレンドの試験除去',
+		'charts',
+		1
+	);
+	removeFile(
+		`${APP}/src/routes/(app)/theme-lab/workspace/WorkspaceTrend.svelte`,
+		'WorkspaceTrend.svelte 削除'
+	);
 	// dashboard.ts（stat タイル用に残すが M24 集計だけは `@banto/charts` の GanttTask に
 	// 依存するので切り離す）。GanttTask import と M24 セクション（EOFまで）を外す。
 	drop(

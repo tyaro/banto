@@ -159,7 +159,11 @@ dock の高さも 1 行ぶん = 300px になる。`dashboardLayout.ts`）。dock
 `messages/{ja,en}.json` の `chartGallery.*`・`nav.chartGallery` を外す。
 テーマを試すページ `src/routes/(app)/theme-lab/` は残し、チャートの部分だけを外す
 （`ThemeLabCharts.svelte` の削除、`+page.svelte` の `ThemeLabCharts` の import と
-`[scaffold:charts]` の印で挟んだ節、`messages/{ja,en}.json` の `themeLab.charts.*`）。`items`
+`[scaffold:charts]` の印で挟んだ節、`messages/{ja,en}.json` の `themeLab.charts.*`）。
+dock を残すときは、背景レイヤーの見本 `src/routes/(app)/theme-lab/workspace/` もトレンドの窓だけを外す
+（`WorkspaceTrend.svelte` の削除、`+page.svelte` と `e2e/demo/workspace-background.spec.ts` の
+`[scaffold:charts]` の印で挟んだ領域、`messages/{ja,en}.json` の `themeLab.workspace.panel.trend`・
+`themeLab.workspace.trend.*`。一覧と入力の窓は残る）。`items`
 自体は他機能（CSVエクスポート等）で使うため残してよい。
 `package.json` の `@banto/charts` 依存を外す（外した後に `@banto/charts` を参照する
 ファイルが残らないこと）。
