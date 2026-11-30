@@ -1078,7 +1078,31 @@ test('tidyForPrettier: 閉じのない template literal・NUL を含む入力は
 	assert.equal(tidyForPrettier('a.ts', open2), open2);
 	const nul = 'a\n\n\n\nb\0\n';
 	assert.equal(tidyForPrettier('a.ts', nul), nul);
-	// `${ }` の中の正規表現（`}` を含む）で範囲を取り違えない: `/` があれば諦める。
-	const re = "a\n\n\n\nconst f = () => `${/}/.test('}') ? `x\n\n\nz` : ''}`;\n";
-	assert.equal(tidyForPrettier('a.ts', re), re);
+	// `${ }` の中の正規表現（`}` を含む）で範囲を取り違えない: 正規表現を飛ばし、literal は守る。
+	const lit = "`${/}/.test('}') ? `x\n\n\nz` : ''}`";
+	assert.equal(
+		tidyForPrettier('a.ts', `a\n\n\n\nconst f = () => ${lit};\n`),
+		`a\n\nconst f = () => ${lit};\n`
+	);
+	// キーワードの後の正規表現（`typeof /}/`）も飛ばす。`)` の後など見分けられない `/` は諦める。
+	const kw = 'a\n\n\n\nconst a = `${typeof /}/ && "`"}\n\n\nraw\n\'`;\n';
+	assert.equal(tidyForPrettier('a.ts', kw), kw.replace('a\n\n\n\n', 'a\n\n'));
+	const paren = 'a\n\n\n\nconst a = `${(x) / 2}\n\n\nraw`;\n';
+	assert.equal(tidyForPrettier('a.ts', paren), paren);
+	// 行の中で閉じない正規表現（と見なした `/`）は読み取れないので、そのまま返す。
+	const unclosed = 'a\n\n\n\nconst f = `${(/x\n}`;\n';
+	assert.equal(tidyForPrettier('a.ts', unclosed), unclosed);
+});
+
+test('tidyEditedRegion: `${ }` の中の割り算・正規表現があっても、窓がまたぐ literal を変えない', () => {
+	const pad = Array.from({ length: 20 }, (_, i) => `line${i}`).join('\n');
+	for (const expr of ['6 / 2', "s.replace(/[{}]/g, '')"]) {
+		const before = `const a = \`${pad}\nX\n\n\nY \${${expr}}\`;\nconst drop = 1;\nconst b = \`${pad}\nP\n\n\nQ\`;\n`;
+		const after = before.replace('const drop = 1;\n', '');
+		assert.equal(tidyEditedRegion('a.ts', before, after), after, expr);
+	}
+	// 全文を読み取れない（閉じない正規表現）なら、窓の中だけでも整えない。
+	const bad = `const a = \`${pad}\nX\n\n\nY \${(/x\n}\`;\nconst drop = 1;\nconst b = \`${pad}\nP\n\n\nQ\`;\n`;
+	const badAfter = bad.replace('const drop = 1;\n', '');
+	assert.equal(tidyEditedRegion('a.ts', bad, badAfter), badAfter);
 });

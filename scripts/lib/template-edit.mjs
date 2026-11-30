@@ -109,12 +109,30 @@ export function tidyForPrettier(relPath, text) {
 	return restored.includes('\0') ? text : restored;
 }
 
+/** この後に来る `/` は割り算ではなく正規表現リテラルになるキーワード。 */
+const REGEX_PRECEDING_KEYWORDS = new Set([
+	'typeof',
+	'return',
+	'void',
+	'delete',
+	'in',
+	'of',
+	'instanceof',
+	'new',
+	'case',
+	'do',
+	'else',
+	'yield',
+	'await',
+	'throw'
+]);
+
 /**
  * `text` の template literal（バッククォートの文字列。`${ }` の中身ごと）を、改行を含まない
  * 目印 `\0T<番号>\0` に置き換えた文字列と、元の断片の一覧を返す。小さな手書きのスキャナで、
  * `//` 行コメント・ブロックコメント・`'` `"` の文字列（エスケープ考慮、改行で打ち切り）を飛ばし、
  * バックスラッシュのエスケープと `${ }` の入れ子（括弧の深さ・中の文字列・入れ子の
- * template literal）を数える。正規表現リテラルは扱わない。閉じが見つからないなどの異常は
+ * template literal）を数える。正規表現リテラルは `${ }` の中だけ見分ける（`skipExpr`）。閉じが見つからないなどの異常は
  * `null`（呼び出し側は後処理を諦める）。
  * @param {string} text
  * @returns {{ masked: string, literals: string[], ranges: [number, number][] } | null}
@@ -176,9 +194,37 @@ function extractTemplateLiterals(text) {
 				i = e + 2;
 				continue;
 			} else if (c === '/') {
-				// `${ }` の中の `/` は正規表現リテラルか割り算か見分けられない。正規表現の中の
-				// `}` や引用符で範囲を取り違えると、文字列の値を整形してしまうので、諦める（安全側）。
-				return -1;
+				// `${ }` の中の `/` を、直前（空白を除く）の字句で見分ける。
+				// - 正規表現リテラル: 先頭・演算子・開き括弧・区切り、または `typeof` `return` などの
+				//   キーワードの後。正規表現の中の `}` や引用符で範囲を取り違えないよう、閉じの `/` まで
+				//   （文字クラス・エスケープ考慮）飛ばす。行の中で閉じないなら諦める。
+				// - 割り算: キーワードでない識別子・数字・`]`・引用符の後。
+				// - それ以外（`)` の後は `if (x) /re/` もありうる・コメントの直後など）は見分けられない
+				//   ので諦める（安全側。後処理をしないだけで、値は変えない）。
+				let k = i - 1;
+				while (k >= start && /\s/.test(text[k])) k--;
+				let regex = k < start || '(,=:[!&|?{};+-*%<>~^'.includes(text[k]);
+				if (!regex) {
+					if (/[\w$]/.test(text[k])) {
+						let w = k;
+						while (w > start && /[\w$]/.test(text[w - 1])) w--;
+						regex = REGEX_PRECEDING_KEYWORDS.has(text.slice(w, k + 1));
+					} else if (!`]'"\``.includes(text[k])) return -1;
+				}
+				if (regex) {
+					let inClass = false;
+					let j = i + 1;
+					for (; j < n && text[j] !== '\n'; j++) {
+						const r = text[j];
+						if (r === '\\') j++;
+						else if (r === '[') inClass = true;
+						else if (r === ']') inClass = false;
+						else if (r === '/' && !inClass) break;
+					}
+					if (j >= n || text[j] !== '/') return -1;
+					i = j + 1;
+					continue;
+				}
 			}
 			i++;
 		}
@@ -295,7 +341,9 @@ export function tidyEditedRegion(relPath, before, after) {
 	// 端が literal の中なら、その literal を丸ごと覆うよう窓を行単位で広げる。
 	if (/\.(?:ts|js|mjs|svelte)$/.test(relPath)) {
 		const found = extractTemplateLiterals(after);
-		if (found) {
+		// 全文を読み取れないなら、窓の中だけでは literal の範囲がわからないので整えない（安全側）。
+		if (!found) return after;
+		{
 			for (const [a, b] of found.ranges) {
 				if (w.start > a && w.start < b) w.start = after.lastIndexOf('\n', a - 1) + 1;
 				if (w.end > a && w.end < b) {
