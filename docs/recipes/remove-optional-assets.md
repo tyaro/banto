@@ -193,6 +193,9 @@ dock を残すときは、背景レイヤーの見本 `src/routes/(app)/theme-la
 `packages/theme/tests/control-room.test.ts`（Control Room を残す場合）は、`banto-glass.css` を読む 2 箇所も外す:
 `banto-title-plate` の検査の中の `readFileSync(... banto-glass.css ...)` の 3 行（`expect(base).not.toContain('banto-title-plate');` は残す）と、
 `it('the glass grid opt-out stops at the same boundary'` の 1 本（前の空行ごと）。
+dock（背景レイヤーの見本）を残すなら、`e2e/demo/workspace-background.spec.ts` の `// [scaffold:glass] begin` から
+`// [scaffold:glass] end` までの区画（Glass 専用の試験 1 本）を外し、`const PRESETS = ['standard', 'glass', 'control-room'] as const;` から `'glass'` も外す
+（残すと存在しないプリセットで `data-banto-preset` の確認が落ちる。`removeGlass` の `cutEveryMarked` と `dropSpecPreset` と同じ）。
 範囲は `scripts/scaffold.mjs` の `removeGlass` の該当 `cutRegion` / `swapText` を grep で見て合わせる。
 プリセット未選択（`standard`のみ）ならCSSは不活性のため、見た目だけ
 気にしないなら削除自体は必須ではない。
@@ -221,6 +224,8 @@ Glass を残すなら、同じファイルの `glass shell: ...` の 3 本（Gla
 `app.html` の初回描画のスクリプトは、許可リストから `control-room` を外す
 （glass が残るなら `preset === 'glass' ? preset : 'standard'`、両方外れたら `var preset = ...` ごと消して
 `'standard'` 固定にする）。残すと、外したあとも保存値が初回描画で属性に付く。
+dock（背景レイヤーの見本）を残すなら、`e2e/demo/workspace-background.spec.ts` の `const PRESETS = [...] as const;` から
+`'control-room'` も外す（残すと存在しないプリセットで `data-banto-preset` の確認が落ちる。`dropSpecPreset('control-room')` と同じ）。
 
 **残してよいもの**（`data-banto-preset="control-room"` が付かなければ当たらず、編集が減る）:
 `packages/ui` の部品（`SurfaceCard` / `OverlayPanel` / `PageHeader` / `LauncherBar`）と `Header.svelte` の
