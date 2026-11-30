@@ -1043,3 +1043,39 @@ test('tidyWindow: 変わった範囲を行の境目に揃えて前後に広げ�
 		'y\n' + lines.join('\n') + '\n\n'
 	);
 });
+
+test('tidyEditedRegion: 窓の中・縫い目のすぐ近くの複数行の template literal は一字一句変えない', () => {
+	const tpl = "const tpl = `\nA\n\n\nB,\n}\nx = [\n\t'a',\n\t'b'\n]\nfn(a,\n)\n`;\n";
+	const before = 'const gone = 1;\nconst keep = 2;\n' + tpl + 'const z = 3;\n';
+	const after = 'const keep = 2;\n' + tpl + 'const z = 3;\n';
+	assert.equal(tidyEditedRegion('a.ts', before, after), after);
+	// 縫い目そのもの（直前の配列）は整うが、template literal は触らない。
+	const seamBefore = "const list = [\n\t'a',\n\t'drop'\n];\n" + tpl;
+	const seamAfter = "const list = [\n\t'a',\n];\n" + tpl;
+	assert.equal(tidyEditedRegion('a.ts', seamBefore, seamAfter), "const list = ['a'];\n" + tpl);
+});
+
+test('tidyForPrettier: ${} の入れ子・コメント・引用符の中のバッククォートを含む template literal も変えない', () => {
+	const nested =
+		"const a = `\nx ${fn({ k: '}' }, `in\n\n\ner ${1}`)}\n\n\n[\n\t'a',\n\t'b'\n]\n`;\n" +
+		'// `not a literal\nconst b = \'`\' + "`";\n/* ` */\n';
+	assert.equal(tidyForPrettier('a.ts', nested), nested);
+	assert.equal(
+		tidyForPrettier('a.svelte', '<p title={`a\n\n\nb`}>x</p>\n'),
+		'<p title={`a\n\n\nb`}>x</p>\n'
+	);
+	// template literal の外は従来どおり整う。
+	assert.equal(
+		tidyForPrettier('a.ts', 'a\n\n\n\nconst t = `x\n\n\ny`;\n'),
+		'a\n\nconst t = `x\n\n\ny`;\n'
+	);
+});
+
+test('tidyForPrettier: 閉じのない template literal・NUL を含む入力はそのまま返す', () => {
+	const open = 'a\n\n\n\nconst t = `x ${1\n\n\n';
+	assert.equal(tidyForPrettier('a.ts', open), open);
+	const open2 = 'a\n\n\n\nconst t = `x\n';
+	assert.equal(tidyForPrettier('a.ts', open2), open2);
+	const nul = 'a\n\n\n\nb\0\n';
+	assert.equal(tidyForPrettier('a.ts', nul), nul);
+});

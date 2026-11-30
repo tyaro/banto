@@ -92,6 +92,117 @@ export function cutToEnd(s, marker) {
  */
 export function tidyForPrettier(relPath, text) {
 	if (!/\.(?:ts|js|mjs|svelte|css)$/.test(relPath)) return text;
+	if (!/\.(?:ts|js|mjs|svelte)$/.test(relPath)) return tidyText(text, relPath);
+	// template literal の中は文字列の値なので、後処理（空行・カンマ・配列の 1 行化）で変えない。
+	// 改行を含まない目印に置き換えてから整え、終わったら元へ戻す。異常なら入力をそのまま返す。
+	if (text.includes('\0')) return text;
+	const found = extractTemplateLiterals(text);
+	if (!found) return text;
+	if (found.literals.length === 0) return tidyText(text, relPath);
+	let restored = tidyText(found.masked, relPath);
+	for (let i = found.literals.length - 1; i >= 0; i--) {
+		const mark = `\0T${i}\0`;
+		const at = restored.indexOf(mark);
+		if (at === -1 || restored.indexOf(mark, at + 1) !== -1) return text;
+		restored = restored.slice(0, at) + found.literals[i] + restored.slice(at + mark.length);
+	}
+	return restored.includes('\0') ? text : restored;
+}
+
+/**
+ * `text` の template literal（バッククォートの文字列。`${ }` の中身ごと）を、改行を含まない
+ * 目印 `\0T<番号>\0` に置き換えた文字列と、元の断片の一覧を返す。小さな手書きのスキャナで、
+ * `//` 行コメント・ブロックコメント・`'` `"` の文字列（エスケープ考慮、改行で打ち切り）を飛ばし、
+ * バックスラッシュのエスケープと `${ }` の入れ子（括弧の深さ・中の文字列・入れ子の
+ * template literal）を数える。正規表現リテラルは扱わない。閉じが見つからないなどの異常は
+ * `null`（呼び出し側は後処理を諦める）。
+ * @param {string} text
+ * @returns {{ masked: string, literals: string[], ranges: [number, number][] } | null}
+ */
+function extractTemplateLiterals(text) {
+	const n = text.length;
+	const literals = [];
+	/** @type {[number, number][]} */
+	const ranges = [];
+	let masked = '';
+	let last = 0;
+	// 引用符の文字列を飛ばした次の位置（改行で打ち切る。マークアップの `don't` で迷子にならないため）。
+	const skipQuoted = (start, q) => {
+		for (let i = start + 1; i < n; i++) {
+			if (text[i] === '\\') i++;
+			else if (text[i] === q || text[i] === '\n') return i + 1;
+		}
+		return n;
+	};
+	const skipLine = (start) => {
+		const e = text.indexOf('\n', start);
+		return e === -1 ? n : e;
+	};
+	// i は開きのバッククォートの位置。閉じのバッククォートの次の位置を返す（異常は -1）。
+	const skipTemplate = (start) => {
+		for (let i = start + 1; i < n; i++) {
+			const c = text[i];
+			if (c === '\\') i++;
+			else if (c === '`') return i + 1;
+			else if (c === '$' && text[i + 1] === '{') {
+				i = skipExpr(i + 2);
+				if (i === -1) return -1;
+				i--;
+			}
+		}
+		return -1;
+	};
+	// `${` の次の位置から、対応する `}` の次の位置を返す（異常は -1）。
+	const skipExpr = (start) => {
+		let depth = 1;
+		let i = start;
+		while (i < n) {
+			const c = text[i];
+			if (c === '{') depth++;
+			else if (c === '}' && --depth === 0) return i + 1;
+			else if (c === "'" || c === '"') {
+				i = skipQuoted(i, c);
+				continue;
+			} else if (c === '`') {
+				i = skipTemplate(i);
+				if (i === -1) return -1;
+				continue;
+			} else if (c === '/' && text[i + 1] === '/') {
+				i = skipLine(i);
+				continue;
+			} else if (c === '/' && text[i + 1] === '*') {
+				const e = text.indexOf('*/', i + 2);
+				if (e === -1) return -1;
+				i = e + 2;
+				continue;
+			}
+			i++;
+		}
+		return -1;
+	};
+	let i = 0;
+	while (i < n) {
+		const c = text[i];
+		if (c === "'" || c === '"') i = skipQuoted(i, c);
+		else if (c === '/' && text[i + 1] === '/') i = skipLine(i);
+		else if (c === '/' && text[i + 1] === '*') {
+			const e = text.indexOf('*/', i + 2);
+			if (e === -1) return null;
+			i = e + 2;
+		} else if (c === '`') {
+			const end = skipTemplate(i);
+			if (end === -1) return null;
+			masked += text.slice(last, i) + `\0T${literals.length}\0`;
+			literals.push(text.slice(i, end));
+			ranges.push([i, end]);
+			last = i = end;
+		} else i++;
+	}
+	return { masked: masked + text.slice(last), literals, ranges };
+}
+
+/** `tidyForPrettier` の正規表現の後処理の本体（template literal の保護は呼び出し側）。 */
+function tidyText(text, relPath) {
 	let s = text
 		.replace(/\n{3,}/g, '\n\n')
 		// ブロックの先頭の空行・閉じ括弧/閉じタグの直前の空行
@@ -176,6 +287,20 @@ export function tidyWindow(before, after, margin = TIDY_WINDOW_MARGIN_LINES) {
 export function tidyEditedRegion(relPath, before, after) {
 	const w = tidyWindow(before, after);
 	if (!w) return after;
+	// 窓の端が template literal の途中に掛かると、窓の中だけでは閉じが見えず保護できない。
+	// 端が literal の中なら、その literal を丸ごと覆うよう窓を行単位で広げる。
+	if (/\.(?:ts|js|mjs|svelte)$/.test(relPath)) {
+		const found = extractTemplateLiterals(after);
+		if (found) {
+			for (const [a, b] of found.ranges) {
+				if (w.start > a && w.start < b) w.start = after.lastIndexOf('\n', a - 1) + 1;
+				if (w.end > a && w.end < b) {
+					const e = after.indexOf('\n', b);
+					w.end = e === -1 ? after.length : e + 1;
+				}
+			}
+		}
+	}
 	const head = after.slice(0, w.start);
 	const tail = after.slice(w.end);
 	const mid = after.slice(w.start, w.end);
