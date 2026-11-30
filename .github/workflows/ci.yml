@@ -635,7 +635,9 @@ jobs:
     # 基準画像だけの差分でも走らせる（full ではなく docs だけで判断する）。
     if: ${{ !cancelled() && needs.changes.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # visual・visual-ui・demo の 3 段で、速い runner で 11〜12 分、遅い runner だと
+    # 各段が 4〜5 割伸びて 15 分では demo の途中で打ち切られる（2026-11-30、#1103・#1105）。
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
