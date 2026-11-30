@@ -154,6 +154,9 @@ apps/admin-template/build/
 # intent explicit and survives the dir being deleted.
 apps/admin-template/src/lib/paraglide/
 
+# paraglide の生成キャッシュ（絶対パス入りの <hash>.json）。コンパイルのたびに出るので追跡しない。
+apps/admin-template/project.inlang/cache/
+
 # Tauri generated schemas
 apps/admin-template/src-tauri/gen/
 # build-fw-elev.mjs の出力（Tauri の externalBin、#219 段階 2）
