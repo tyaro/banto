@@ -137,6 +137,11 @@ jobs:
         with:
           node-version: 26
 
+      # scaffold.test.mjs は生成先の整形を prettier の API で確かめるので、ルートの依存が要る。
+      # （後ろのコピーは node_modules を除くので、リネーム後のコピーには影響しない）
+      - name: Install root deps (prettier for the scaffold format tests)
+        run: pnpm install --frozen-lockfile
+
       # 軽量ガード: rename/scaffold が約束どおりの書き換えを行い、--dry-run が無変更なこと。
       - name: rename / scaffold integration tests
         run: node --test scripts/rename.test.mjs scripts/scaffold.test.mjs
