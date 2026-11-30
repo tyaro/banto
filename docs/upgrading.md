@@ -1620,3 +1620,83 @@ migration もない。**minor**: 追加だけで、既存のコードはその�
    PDF が別窓で開き、フォルダの外・`.pdf` 以外は拒まれること。保存・印刷のボタンが既定で出ないこと（Windows）。
 5. `pnpm scaffold --dry-run` が 4 プリセットで通ること（scaffold を使う派生アプリ）。visual の基準画像を Linux で作り直す。
 6. 同期記録に「v10.1.0 取込済（`formatNumber` の要否・資料を開く口の有無・Glass の基準画像）」を書く。
+
+### 例 19: v10.1.x → v10.2.0（外観のプリセット control-room・ワークスペースの背景レイヤー・入れ子のプリセットの境界・tauri 2.13。A と B・挙動の変更）
+
+外観のプリセット control-room（濃紺の面・細い青の境界線・控えめなシアンの発光。明暗に関係なく常に濃色。試作、#1000）と、
+ワークスペースの最背面に画像を置く `WorkspaceBackground`・`DockHost` の `background`（試作、#1000）を足した。
+入れ子の `data-banto-preset` をプリセットの境界にし、glass の grid の面とぼかしが中の別のプリセットへ漏れていたのを直した。
+テンプレートの依存を tauri 2.13.0・vite 8.4.0・svelte 5.59.2 などに上げた。API の削除・改名はなく、migration もない。
+**minor**: 追加だけで、属性を付けなければ・渡さなければ見た目は変わらない。ただし公開の union `ThemePreset` に
+`'control-room'` を足したので、網羅の書き方は型エラーになる（消費側への注意を明記して minor。種類を足した union はこの 1 つ）。
+タグを上げるだけで変わるのは次の 2 つ。
+
+1. `SurfaceCard` の見出しの `<h2>` と、`Modal`・`Drawer` の見出しの `<h3>` の中に `<span>` が 1 つ増える（#1092。
+   見た目・読み上げは同じ）。
+2. 入れ子の `data-banto-preset` がプリセットの境界になる（#1092・#1094）。glass の中に別のプリセットを置いたときの
+   grid の面とぼかしの不具合の修正。入れ子にしていない画面は変わらない。
+
+| 経路 | 項目 | 取り込み |
+| ---- | ---- | -------- |
+| A | `@banto/theme` を上げる | **`ThemePreset` に `'control-room'`**（`switch` の網羅・`Record<ThemePreset, …>` は `'control-room'` の分を足す）。**入れ子のプリセットの境界**（glass の grid の面・ぼかしが、中の別のプリセットで止まる）。追加: `banto-control-room.css`（`banto.css` と一緒に入る。属性が無ければ効かない）、`--banto-control-room-*`、装飾クラス `.banto-title-plate`・`__text`・`--rule` |
+| A | `@banto/ui` を上げる | **見出しの `<h2>`・`<h3>` の中に `<span class="banto-title-plate__text">`**（`SurfaceCard`・`Modal`・`Drawer`。子セレクタ・DOM のスナップショットを直す）。追加: `WorkspaceBackground`（`src?`・`dim?`・`fit?`・`onerror?`）・`clampWorkspaceDim`・`DEFAULT_WORKSPACE_DIM` |
+| A | `@banto/dock-svelte` を上げる | 追加だけ: `DockHost` の `background` snippet（渡さなければ今までと同じ。`ThreePaneDock` にはまだ口が無い） |
+| B | `package.json`・`Cargo.lock`（tauri） | 上げるなら、Rust の tauri の crate と npm の `@tauri-apps/api`・`@tauri-apps/cli` の major・minor を**一緒に** 2.13 へ（tauri の CLI がずれを断る）。Cargo の範囲指定（`"2"`）は変えていない。`windows-core`・`webview2-com` は 0.62・0.39 のまま |
+| B | `src/app.html`・`src/lib/commands.ts`・`settings/AppearanceSection.svelte`・`src/lib/components/Header.svelte`・`messages/{ja,en}.json` | control-room の選択肢（起動時の復元・コマンドパレット・設定の外観・ヘッダーの線）。取り込みは任意。出すならまとめて写す。写すと `settings` の基準画像は作り直し |
+| B | `src/lib/themeLab.ts`・`themeLab.test.ts`・`theme-lab/+page.svelte`・`vitest.config.ts` | `/theme-lab` のプリセットと角の切替・見本。取り込みは任意 |
+| B | `theme-lab/workspace/`（`+page.svelte`・`WorkspaceTrend.svelte`・`demo-background.svg`） | 背景レイヤーの見本。取り込みは任意（dock・grid・charts を使う） |
+| B | `scripts/scaffold.mjs`・`scripts/lib/template-edit.mjs`・`scripts/scaffold.test.mjs` | オプション資産 `controlRoom`（`minimal`・`display` が外す）と、生成先が `prettier --check` を通る修正。scaffold を写している下流は取り込む |
+| C | DB・設定キー・配布物 | migration なし。設定キーの追加なし（B を取り込むと、既存の `theme.preset` の値に `control-room` が増える）。capability・CSP の変更なし。`tauri.conf.json` は版数のみ |
+
+`ThemePreset` を網羅しているコードの直し方の例:
+
+```ts
+import type { ThemePreset } from '@banto/theme';
+
+const presetLabel: Record<ThemePreset, string> = {
+	standard: 'スタンダード',
+	glass: 'グラス',
+	'control-room': 'コントロールルーム' // v10.2.0 で足す
+};
+```
+
+下流の独自のパネルの見出しを、control-room のときだけ青い板にする例（standard・glass では何も足さない）:
+
+```html
+<h2 class="banto-title-plate banto-title-plate--rule">
+	<span class="banto-title-plate__text">ライン 1 の状況</span>
+</h2>
+```
+
+ワークスペースの背景の例（画像はアプリが渡す。読む面は不透明な面の上に置く）:
+
+```svelte
+<DockHost {dock} {panel}>
+	{#snippet background()}
+		<WorkspaceBackground src={plan} dim={0.6} />
+	{/snippet}
+</DockHost>
+```
+
+進め方:
+
+1. A のタグを上げ、`pnpm check`・`cargo test` を通す。型エラーが出るのは `ThemePreset` の網羅だけ。
+2. `SurfaceCard`・`Modal`・`Drawer` の見出しを指す自前の CSS・試験（子セレクタ・直下のテキストノード・`innerHTML`・
+   DOM のスナップショット）を、増えた `<span>` に合わせて直す。文字・ロール・名前で探している試験はそのまま通る。
+3. glass の中に別のプリセットを入れ子にしている画面があれば、基準画像を作り直す。
+4. コピーしたテンプレートで tauri を上げるなら、`Cargo.lock` の tauri と `package.json` の `@tauri-apps/api`・`@tauri-apps/cli` を
+   一緒に上げる（片方だけ上げない）。
+5. control-room を出すなら、B の差分をまとめて写す。出さないなら、選択肢の差分を取り込まない（scaffold は `controlRoom` を外す。
+   [remove-optional-assets.md](recipes/remove-optional-assets.md)）。
+6. 監視用の部品に control-room を当てる下流は、[control-room-downstream.md](recipes/control-room-downstream.md) の責任分担に沿う
+   （状態ランプ・監視数値は下流の部品、色は Banto のトークン）。
+
+確認項目:
+
+1. `pnpm check`・`pnpm build`・`pnpm verify:architecture`・`cargo test`。
+2. `SurfaceCard`・`Modal`・`Drawer` の見出しの見た目が変わらないこと。
+3. tauri を上げたなら: デスクトップ版の起動・ビルドが、crate と npm の版のずれで断られないこと。
+4. 取り込んだなら: 設定 → 外観とコマンドパレットで control-room に切り替わり、再読み込みの後も保たれること。
+   明暗を切り替えても濃色のままであること。
+5. `pnpm scaffold --dry-run` が 4 プリセットで通ること（scaffold を使う派生アプリ）。visual の基準画像を Linux で作り直す。
+6. 同期記録に「v10.2.0 取込済（`ThemePreset` の網羅の有無・見出しのセレクタ・tauri の版・control-room を出すか）」を書く。

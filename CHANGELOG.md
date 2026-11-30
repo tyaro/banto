@@ -22,6 +22,93 @@
 
 ## [Unreleased]
 
+## [10.2.0] - 2026-11-30
+
+**v10.2.0 — 外観のプリセット control-room（濃紺の面・細い青の境界線・控えめなシアンの発光。明暗の設定に関係なく常に濃色。試作、#1000）と、ワークスペースの最背面に画像を置く `WorkspaceBackground`・`DockHost` の `background`（試作、#1000）を足した。control-room は Glass と同じく `pnpm scaffold` のオプション資産として外せる。入れ子の `data-banto-preset` をプリセットの境界にし、glass の grid の面とぼかしが、中に置いた別のプリセットへ漏れていたのを直した。`pnpm scaffold` の生成先が `prettier --check` を通るようにした。tauri 2.13.0・wry 0.58.2・`@tauri-apps/api`・`@tauri-apps/cli` 2.13.0・vite 8.4.0・svelte 5.59.2 などに依存を上げた。** 既存の公開 API の削除・改名は無い（`crates/*/src`・`apps/*/core/src` の `pub` の行の削除も、`packages/*/src/index.ts` の export の削除も 0 件。`ThemePreset` の union の行と `isThemePreset` の本体が置き換わっただけ）。migration も増えない（v10.1.0 の DB はそのまま使える）。**minor にした理由**: 新しいプリセット・部品・snippet・トークン・装飾クラスを足しただけで、属性を付けなければ・渡さなければ見た目は変わらない。ただし**公開の union `ThemePreset` に `'control-room'` を足した**ので、網羅の書き方（`switch` の網羅・`Record<ThemePreset, …>`）は型エラーになる。公開 API の削除・改名を伴わないソース互換の破壊で、[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の 1.x 系の例外（消費側への注意を明記して minor）に当て、下の A の「移行注意」に書いた。種類を足した公開の union はこの 1 つだけ。タグを上げるだけで変わるのは次の 2 つで、「消費側への注意」に挙げる。
+
+1. **`SurfaceCard` の見出しの `<h2>` と、`Modal`・`Drawer` の見出しの `<h3>` の中に `<span>` が 1 つ増える（#1092）**: 見出しの文字は `<span class="banto-title-plate__text">` の中に入り、`<h2>`・`<h3>` に class `banto-title-plate` が付く。standard・glass の見た目と読み上げは変わらない。見出しの中身を子孫セレクタ・子セレクタで指している CSS・試験と、DOM のスナップショットの試験に影響しうる。
+2. **入れ子の `data-banto-preset` がプリセットの境界になる（#1092・#1094）**: glass の中に別のプリセット（`standard` など）を付けた要素を置いたとき、その中に glass の grid の面の固定とぼかし（`--banto-backdrop`・`--banto-bg-image`）が残っていた不具合の修正。プリセットを入れ子にしていない画面（glass だけ・standard だけ）の見た目は変わらない。
+
+移行の手順（v10.1.0 から）:
+
+1. 依存のタグを `v10.1.0` から `v10.2.0` に上げる（npm と Rust を同じタグに）。
+2. **`ThemePreset` を網羅しているコード**（`switch` の網羅・`Record<ThemePreset, …>`）は、`'control-room'` の分を足す（下の A の「移行注意」）。
+3. **`SurfaceCard`・`Modal`・`Drawer` の見出しの中身をセレクタで指している CSS・試験**（`h2 > …`・`h3` の直下のテキストノードなど）と、**DOM のスナップショットの試験**は、増えた `<span>` に合わせて直す・作り直す。
+4. **コピーしたテンプレートの依存を上げるなら、tauri の Rust の crate と npm の `@tauri-apps/api`・`@tauri-apps/cli` の major・minor を揃える**（この版のテンプレートはどちらも 2.13。tauri の CLI がずれを断る）。Cargo の範囲指定（`"2"`）は変えていないので、今の組のまま留まることもできる。`windows-core`・`webview2-com` を直接の依存にしている下流は 0.62・0.39 のままにする（#1103）。
+5. コピーしたテンプレートを取り込むなら下の B。DB・既存の設定は変更なし。詳しい手順は [docs/upgrading.md](docs/upgrading.md) の例 19。
+
+派生アプリへの影響: 依存のタグを上げるだけで動きが変わるのは、上の 2 つ（下の A の「挙動の変化」）。型エラーになるのは、下の A の「移行注意」に挙げた `ThemePreset` の網羅の書き方だけ。
+
+| 経路                             | 影響                           | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A. 依存（`@banto/*`・`banto-*`） | あり                           | `v10.1.0` → `v10.2.0`（npm と Rust を同じタグに）。API の削除・改名は無い。追加: theme（`ThemePreset` の `'control-room'`・`banto-control-room.css`・`--banto-control-room-*`・装飾クラス `.banto-title-plate`）、ui（`WorkspaceBackground`・`clampWorkspaceDim`・`DEFAULT_WORKSPACE_DIM`）、dock-svelte（`DockHost` の `background` snippet）。型エラー: `ThemePreset` の網羅。挙動の変化: 見出しの `<h2>`・`<h3>` の中の `<span>`、入れ子のプリセットの境界。Rust のクレートは版数のみ。 |
+| B. コピーしたテンプレート        | あり                           | control-room の選択肢（設定の外観 `AppearanceSection.svelte`・コマンドパレット `commands.ts`・起動時の復元 `app.html`・ヘッダーの線 `Header.svelte`）、`/theme-lab` のプリセットと角の切替・見本（`themeLab.ts`・`theme-lab/+page.svelte`）、背景レイヤーの見本 `/theme-lab/workspace`、辞書、`pnpm scaffold` のオプション資産 `controlRoom` と生成先の整形、依存の更新（tauri 2.13.0・vite 8.4.0・svelte 5.59.2 ほか）。取り込みは任意。                                                  |
+| C. DB・設定・配布資産            | あり（B を取り込んだ場合だけ） | migration は増えない。設定キーの追加は無く、既存の `theme.preset`（localStorage `banto.preset`）の値に `control-room` が増える。capability・CSP の変更なし。`tauri.conf.json` は版数のみ。テンプレートの依存は tauri 2.13.0・`@tauri-apps/api`・`@tauri-apps/cli` 2.13.0 ほか。                                                                                                                                                                                                            |
+
+### A. 共通パッケージ・クレート
+
+- 対象: `@banto/theme`・`@banto/ui`・`@banto/dock-svelte`（ほかのパッケージと Rust のクレートは版数のみ）。
+- 更新: `v10.1.0` → `v10.2.0`（npm と Rust を同じタグに）。
+- 追加 API（いずれも任意。属性を付けなければ・渡さなければ今までどおり）:
+  - theme: `ThemePreset` の `'control-room'`（`isThemePreset`・`applyPreset` も受け取る）、`banto.css` と一緒に読み込まれる `banto-control-room.css`（`data-banto-preset="control-room"` が無ければ効かない）、トークン `--banto-control-room-*`（`--banto-control-room-glow-strength`・`--banto-control-room-hue`・`--banto-control-room-accent-hue`・`--banto-control-room-plate-cut` ほか）、公開の装飾クラス `.banto-title-plate`・`.banto-title-plate__text`・`.banto-title-plate--rule`（control-room のときだけ効く）。一覧は [packages/theme/README.md](packages/theme/README.md) の「control-room プリセット」。
+  - ui: `WorkspaceBackground`（`src?`・`dim?`・`fit?`・`onerror?`）、`clampWorkspaceDim`・`DEFAULT_WORKSPACE_DIM`。
+  - dock-svelte: `DockHost` の `background` snippet（host の最背面。`ThreePaneDock` にはまだ口が無い）。
+  - control-room も背景レイヤーも**試作**で、見た目・トークンの名前・props の名前は変わることがある。
+- 挙動の変化（タグを上げるだけで変わるもの。コードの書き換えは要らない）:
+  - **ui（#1092）**: `SurfaceCard` の見出しは `<h2 class="banto-title-plate banto-title-plate--rule"><span class="banto-title-plate__text">…</span></h2>`、`Modal`・`Drawer` の見出しは `<h3 class="banto-title-plate"><span class="banto-title-plate__text">…</span></h3>` になる（`<span>` が 1 つ増える）。standard・glass の見た目と読み上げは変わらない。
+  - **theme・ui（#1092）**: 入れ子の `data-banto-preset` はプリセットの境界になる。glass の grid の面の固定（`[data-banto-preset='glass'] .banto-grid`）は、中に置いた別のプリセットの要素で止まる（明暗が違う入れ子の standard で、外側の明暗の面が当たっていた）。詳細度は変えていない（`:where()`）。
+  - **theme（#1094）**: glass の中に別の `data-banto-preset` を付けた要素を置くと、`banto-glass.css` がその境界で `--banto-backdrop`・`--banto-bg-image` を `none` に戻す（これまでは glass の値を継承し、`SurfaceCard` などの `backdrop-filter` が残っていた）。
+- 移行注意（ソース互換の破壊。網羅の書き方に限る）:
+  1. **`ThemePreset` を網羅しているコード**: `switch (preset)` を `never` で締めている・`Record<ThemePreset, …>` で全部の種類を書いている、などは `'control-room'` が足りず型エラーになる。`'control-room'` の分を足す（使わないアプリは、`standard` と同じ扱いにするか、選択肢に出さない）。種類を足した公開の union はこの 1 つだけ（`WorkspaceBackground` の `fit` の `'cover' | 'contain'` は新しい props の型）。
+- 消費側への注意（確かめるもの）:
+  1. **`SurfaceCard`・`Modal`・`Drawer` の見出しを指す CSS・試験（#1092）**: 見出しの文字は `<span>` の中に入った。`h2`・`h3` の文字（`textContent`）・ロール・名前で探している試験はそのまま通る。子セレクタ・直下のテキストノード・`innerHTML` を見ているものと、DOM のスナップショットは直す。`.banto-title-plate` という名前のクラスを自分で定義していれば、名前がぶつかる。
+  2. **glass の中に別のプリセットを入れ子にしている画面（#1092・#1094）**: 入れ子の中の grid の面とぼかしが、入れ子のプリセットのものになる。該当する画面の基準画像は作り直す。入れ子にしていない画面は変わらない。
+  3. **control-room を使い始めるアプリ**: `applyPreset('control-room')` はブラウザでだけ走る場所から呼ぶ（テンプレートは設定の外観に任せればよい）。明暗の設定に関係なく常に濃色で、色相はブランドに追従しない。状態色は暗いテーマのまま変えていない（状態の意味に装飾のシアンを使わない）。入れ子のプリセットの境界で止まるのは装飾だけで、面や文字の役割色まで戻すには、その要素に `data-theme` も付ける。角のトークン（`--banto-radius-*`）と `color-scheme` は戻らない（README「control-room プリセット」）。下流の部品に当てる手順と責任分担は [docs/recipes/control-room-downstream.md](docs/recipes/control-room-downstream.md)。
+  4. **`WorkspaceBackground` を使い始めるアプリ**: 画像はアプリが渡す（Banto は同梱しない）。画像がない・読み込めないときはテーマの背景色だけになる。背景は `aria-hidden`・`inert`・`pointer-events: none`。一覧・入力・トレンド・ダイアログなど読む面は不透明な面の上に置く（背景の画像に可読性を左右させない）。
+  5. **`ThemePreset` の値を自分で保存・検証しているアプリ**: 保存した `control-room` は、v10.1.0 以前の `isThemePreset` では受け取られない（旧版へ戻すと、テンプレートは `standard` に戻る）。
+- 依存を上げずに留まれるか: できる（`v10.1.0` のタグに固定したまま使える）。
+
+### B. コピーしたテンプレート
+
+- 変更あり（取り込みは任意。取り込まなくても、A のタグを上げたテンプレートは今までどおり動く。ただし A の「挙動の変化」「移行注意」は写しの有無によらず当たる。`git diff --stat v10.1.0 v10.2.0 -- apps/admin-template/src` の 10 ファイルと、`src` の外（`apps/admin-template` の `messages`・`package.json`・`vitest.config.ts`・`project.inlang`、ルートの `scripts`・`e2e`・`.gitignore`・`.github`）の差分で洗った一式。`apps/admin-template/src-tauri` は `tauri.conf.json` の版数だけ）:
+  - **control-room の選択肢（#1092）**: `src/app.html`（起動時の復元が `control-room` を受け取る）、`src/lib/commands.ts`（コマンドパレットの `theme.preset.controlRoom`）、`src/routes/(app)/settings/AppearanceSection.svelte`（プリセットの選択肢と見本の色）、`src/lib/components/Header.svelte`（control-room のときのヘッダーの下の線。属性が無ければ当たらない）。
+  - **`/theme-lab` のプリセットと角の切替・見本（#1092）**: `src/lib/themeLab.ts`・`themeLab.test.ts`（書き出す CSS が control-room のとき `:root[data-banto-preset='control-room']` の規則になる）、`src/routes/(app)/theme-lab/+page.svelte`（プリセットの切替、角の B ラウンド / A シャープ、タブ・長い見出しのカード・状態の段のランプ・行の地の色・モーダルの見本、背景レイヤーの見本へのリンクカード）、`vitest.config.ts`（`themeLab.test.ts` が `banto-control-room.css` も `?raw` で読むための 1 行）。
+  - **背景レイヤーの見本 `/theme-lab/workspace`（#1095・#1098）**: `src/routes/(app)/theme-lab/workspace/+page.svelte`・`WorkspaceTrend.svelte`・`demo-background.svg`（どれも新。dock・grid・charts を使う）。
+  - **辞書**: `messages/{ja,en}.json`（`commandPalette.presetControlRoom`・`settings.presetControlRoom`・`themeLab.preset.*`・`themeLab.corners.*`・`themeLab.preview.*`・`themeLab.workspace.*` ほか。足すだけ）。
+  - **paraglide の生成キャッシュ（#1099）**: `project.inlang/cache/` を git の管理から外した（ルートの `.gitignore` に 1 項目）。同じものをコミットしている写しは外す。
+  - **依存の更新（#1102・#1105）**: `apps/admin-template/package.json`（`@tauri-apps/api`・`@tauri-apps/cli` 2.13.0、vite 8.4.0、svelte 5.59.2、`@sveltejs/kit` 3.4.1、`@sveltejs/vite-plugin-svelte` 7.3.2、vitest 5.1.2、`@lucide/svelte` 1.81.0、`@inlang/plugin-m-function-matcher` 2.4.4・`@inlang/plugin-message-format` 4.6.2）、ルートの `Cargo.lock`（tauri 2.13.0・wry 0.58.2・tauri-build と tauri-plugin 2.8.0・tao 0.38.0・Linux の webkit2gtk 3.0.0）。`src-tauri/Cargo.toml` の範囲指定（`"2"`）は変えていない。
+  - **ルートのスクリプト（#1093・#1100・#1101）**: `scripts/scaffold.mjs`（オプション資産 `controlRoom`。`minimal`・`display` が外し、`standard`・`full` は残す。`removeDock` が背景レイヤーの見本も外す）、`scripts/lib/template-edit.mjs`（`tidyForPrettier()`・`tidyEditedRegion()`・`dropAppHtmlPreset`）、`scripts/scaffold.test.mjs`。
+  - **E2E**: `e2e/demo/theme-lab.spec.ts`・`workspace-background.spec.ts`・`control-room-zoom.spec.ts`（新）、`e2e/visual/theme.ts`・`visual.spec.ts`、visual の基準画像（control-room の場面 5 つ `dashboard-control-room-*`・`dashboard-launcher-control-room-*`・`theme-lab-control-room-round-*`・`-sharp-*`・`-modal-*` が増え、`settings-light-standard-*`・`settings-dark-glass-*` が変わる）。
+  - **CI**: `.github/workflows/template-acceptance.yml`（`scaffold.test.mjs` が prettier を使うので、ルートの依存を入れる手順を足した）。
+- 写している下流への注意:
+  - **tauri を上げる写し（#1105）**: tauri の CLI は、Rust の crate と npm の `@tauri-apps/api` の major・minor がずれていると断る。`Cargo.lock` の tauri と、`package.json` の `@tauri-apps/api`・`@tauri-apps/cli` を同じ 2.13 に揃える（片方だけ上げない）。`windows-core`・`webview2-com` は 0.62・0.39 のまま（webview2-com の最新 0.39.1 が windows-core 0.62 のため。#1103 で dependabot の minor・major の追従を止めた）。
+  - **`settings` の画面を写している下流**: 外観のプリセットの選択肢が 1 つ増え、`settings` の基準画像は作り直しになる。control-room を出さないなら、`AppearanceSection.svelte`・`commands.ts`・`app.html` の該当の差分を取り込まない（scaffold を使うなら `controlRoom` を外す。手順は [docs/recipes/remove-optional-assets.md](docs/recipes/remove-optional-assets.md)）。
+  - **control-room を取り込む写し**: `app.html`（起動時の復元）・`AppearanceSection.svelte`・`commands.ts`・辞書の 2 キーをまとめて写す（`app.html` を写さないと、起動時の復元が `control-room` を受け取らず `standard` を当てる）。`themeLab.test.ts` を写すなら `vitest.config.ts` の 1 行も写す。
+  - **`/theme-lab/workspace` を写す下流**: dock・grid・charts を使う。charts を外しているなら `WorkspaceTrend.svelte` と `[scaffold:charts]` の領域・`themeLab.workspace.trend.*` を除く。見本の文言 `themeLab.workspace.row.a`〜`c` は `themeLab.workspace.row.sample` に置き換わった（この版の中での置き換えで、v10.1.0 には無いキー）。
+  - **scaffold で生成済みのアプリ**: 生成先の整形の修正（#1100・#1101）は、これから生成するツリーに効く。生成済みのツリーは自分で `prettier --write` を掛ければ同じになる。
+- 取り込む手順: ① 依存を `v10.2.0` に上げる。② tauri を上げるなら、Rust の crate と npm の `@tauri-apps/api`・`@tauri-apps/cli` を一緒に上げる。③ control-room を出すなら、`app.html`・`AppearanceSection.svelte`・`commands.ts`・`Header.svelte`・辞書をまとめて写す。④ 見本（`/theme-lab`・`/theme-lab/workspace`）は要るものだけ写す。
+- 詳しい手順と確認項目は [upgrading.md の例 19](docs/upgrading.md)。
+
+### C. DB・設定・配布資産
+
+- マイグレーション: 追加なし（v10.1.0 の DB をそのまま使え、旧版のバイナリへそのまま戻せる）。
+- 設定キー: 追加なし。B を取り込んだテンプレートでは、既存の UI 設定キー `theme.preset`（localStorage は `banto.preset`）の値に `control-room` が増える（旧版はこの値を受け取らず `standard` に戻る）。`tauri.conf.json` は版数のみ。
+- capability・CSP: 変更なし。
+- 依存: Cargo の範囲指定は変えていない（tauri は `"2"` のまま。`Cargo.lock` が tauri 2.13.0・wry 0.58.2・tauri-build と tauri-plugin 2.8.0・tao 0.38.0・Linux の webkit2gtk 3.0.0 になった）。`windows-core`・`webview2-com` は 0.62・0.39 のまま。npm は、テンプレートの `@tauri-apps/api` `^2.13.0`・`@tauri-apps/cli` `^2.13.0`・vite `^8.4.0`・svelte `^5.59.2` ほか（B の「依存の更新」）。`packages/*` の変更は開発用の依存だけで、依存の追加は無い。
+- 配布物: 変更なし。
+- 配布物に影響しないもの: CI の E2E の上限（#1106）、paraglide の生成キャッシュの管理（#1099）、dependabot の設定（#1103）。
+
+### 更新後の確認（この版に関係する範囲）
+
+1. `pnpm check` / `pnpm build` / `pnpm verify:architecture` / `cargo test` / `pnpm dev`（画面が描画される）。型エラーが出るのは `ThemePreset` の網羅だけ。
+2. **`SurfaceCard`・`Modal`・`Drawer` を使う画面で**: 見出しの見た目が変わらないこと。見出しを指す自前の CSS・試験が外れていないこと。
+3. **glass の中に別のプリセットを入れ子にしている画面で**: 入れ子の中にぼかしと glass の grid の面が残らないこと。基準画像を作り直す。
+4. tauri を上げたなら: デスクトップ版の起動・ビルド（`tauri dev`・`tauri build`）が、crate と npm の版のずれで断られないこと。
+5. 取り込んだなら: 設定 → 外観とコマンドパレットで control-room に切り替わり、再読み込みの後も保たれること。明暗を切り替えても濃色のままであること。`/theme-lab` でプリセットと角が切り替わること。`/theme-lab/workspace` で背景の画像のあり・なし・読み込めない画像と暗さが切り替わること。
+6. scaffold を使う派生アプリは、4 プリセットの `pnpm scaffold --dry-run` が通ること。visual の基準画像（Linux で生成）は作り直しが要ることがある。
+
+### 変更の一覧
+
 - chore(deps): tauri を 2.12.7 から 2.13.0（wry 0.57.0 → 0.58.2、tauri-build・tauri-plugin 2.8.0、tao 0.38.0、Linux の webkit2gtk 3.0.0）に、`@tauri-apps/api`・`@tauri-apps/cli` を 2.13.0 に上げた。Cargo の範囲指定（`"2"`）は変えていない。テンプレートを取り込む派生アプリは、tauri の CLI が Rust の crate と npm の `@tauri-apps/api` の major・minor のずれを断るので、両方を 2.13 に揃える。`windows-core`・`webview2-com` は 0.62・0.39 のまま（webview2-com の最新 0.39.1 が windows-core 0.62 のため）。
 - fix(scaffold): `pnpm scaffold` で生成したツリーが `prettier --check` を通るようにした。区画やトークンを文字列で外した縫い目に残っていた空行の二重化・最後の要素の後ろのカンマ・1 行に収まるのに折れたままの配列/ユニオン・空になったコンポーネントの折り返し（`AppearanceSection.svelte`・`app.css`・`navigation.ts`・`vite.config.ts`・`verify-architecture.mjs`・`app.html`・items の `+page.svelte` など）を、`scripts/lib/template-edit.mjs` の `tidyForPrettier()` と `dropAppHtmlPreset` で整えた。minimal・standard・display・glass だけ外す・control-room だけ外す生成先の整形を `scripts/scaffold.test.mjs` で確かめる。後処理は編集した所の近く（変わった範囲の上下 12 行）だけに当て（`tidyEditedRegion()`）、template literal の中の文字列など縫い目と無関係な所は変えない。窓の中にある template literal（`${}` の入れ子を含む）は、改行を含まない目印に置き換えてから整えて元へ戻し、中は触らない（閉じが見つからないなど読み取れない入力は後処理を諦めてそのまま返す）。
 
