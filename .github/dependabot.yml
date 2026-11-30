@@ -59,3 +59,12 @@ updates:
         versions: ['>=0.6.0']
       - dependency-name: 'argon2'
         versions: ['>=0.6.0']
+      # webview2-com と windows-core は、tauri・wry が使っている版に合わせて固定する
+      # （apps/admin-template/src-tauri/Cargo.toml のコメント、ADR-0040 決定 9）。
+      # 単独で上げると windows-core が 2 版並び、webview2-com の型と合わずに
+      # コンパイルできない（#1090）。0.x の minor は破壊的なので、patch 以外は
+      # dependabot に出させず、tauri・wry を上げるときに一緒に追従する。
+      - dependency-name: 'windows-core'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'webview2-com'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
