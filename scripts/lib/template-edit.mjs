@@ -80,6 +80,241 @@ export function cutToEnd(s, marker) {
 }
 
 /**
+ * 削除・置換の結果を prettier の整形（リポジトリの `.prettierrc.json`: タブ・幅 100・
+ * trailingComma none）に寄せる、縫い目の後始末。区画やトークンを文字列で外すと、
+ * 空行の二重化・ブロック末尾の空行・最後の要素の後ろに残ったカンマ・短くなって 1 行に
+ * 収まるのに折れたままの文字列配列/ユニオンが残り、生成先が `prettier --check` に通らない。
+ * 整形済みのファイルには起き得ない形だけを直すので、縫い目のないところには触れない。
+ * 対象は prettier が整形する拡張子（.ts/.js/.mjs/.svelte/.css）だけ（Rust 等には当てない。
+ * rustfmt は末尾カンマを要る）。
+ * @param {string} relPath
+ * @param {string} text
+ */
+export function tidyForPrettier(relPath, text) {
+	if (!/\.(?:ts|js|mjs|svelte|css)$/.test(relPath)) return text;
+	if (!/\.(?:ts|js|mjs|svelte)$/.test(relPath)) return tidyText(text, relPath);
+	// template literal の中は文字列の値なので、後処理（空行・カンマ・配列の 1 行化）で変えない。
+	// 改行を含まない目印に置き換えてから整え、終わったら元へ戻す。異常なら入力をそのまま返す。
+	if (text.includes('\0')) return text;
+	const found = extractTemplateLiterals(text);
+	if (!found) return text;
+	if (found.literals.length === 0) return tidyText(text, relPath);
+	let restored = tidyText(found.masked, relPath);
+	for (let i = found.literals.length - 1; i >= 0; i--) {
+		const mark = `\0T${i}\0`;
+		const at = restored.indexOf(mark);
+		if (at === -1 || restored.indexOf(mark, at + 1) !== -1) return text;
+		restored = restored.slice(0, at) + found.literals[i] + restored.slice(at + mark.length);
+	}
+	return restored.includes('\0') ? text : restored;
+}
+
+/**
+ * `text` の template literal（バッククォートの文字列。`${ }` の中身ごと）を、改行を含まない
+ * 目印 `\0T<番号>\0` に置き換えた文字列と、元の断片の一覧を返す。小さな手書きのスキャナで、
+ * `//` 行コメント・ブロックコメント・`'` `"` の文字列（エスケープ考慮、改行で打ち切り）を飛ばし、
+ * バックスラッシュのエスケープと `${ }` の入れ子（括弧の深さ・中の文字列・入れ子の
+ * template literal）を数える。正規表現リテラルは扱わない。閉じが見つからないなどの異常は
+ * `null`（呼び出し側は後処理を諦める）。
+ * @param {string} text
+ * @returns {{ masked: string, literals: string[], ranges: [number, number][] } | null}
+ */
+function extractTemplateLiterals(text) {
+	const n = text.length;
+	const literals = [];
+	/** @type {[number, number][]} */
+	const ranges = [];
+	let masked = '';
+	let last = 0;
+	// 引用符の文字列を飛ばした次の位置（改行で打ち切る。マークアップの `don't` で迷子にならないため）。
+	const skipQuoted = (start, q) => {
+		for (let i = start + 1; i < n; i++) {
+			if (text[i] === '\\') i++;
+			else if (text[i] === q || text[i] === '\n') return i + 1;
+		}
+		return n;
+	};
+	const skipLine = (start) => {
+		const e = text.indexOf('\n', start);
+		return e === -1 ? n : e;
+	};
+	// i は開きのバッククォートの位置。閉じのバッククォートの次の位置を返す（異常は -1）。
+	const skipTemplate = (start) => {
+		for (let i = start + 1; i < n; i++) {
+			const c = text[i];
+			if (c === '\\') i++;
+			else if (c === '`') return i + 1;
+			else if (c === '$' && text[i + 1] === '{') {
+				i = skipExpr(i + 2);
+				if (i === -1) return -1;
+				i--;
+			}
+		}
+		return -1;
+	};
+	// `${` の次の位置から、対応する `}` の次の位置を返す（異常は -1）。
+	const skipExpr = (start) => {
+		let depth = 1;
+		let i = start;
+		while (i < n) {
+			const c = text[i];
+			if (c === '{') depth++;
+			else if (c === '}' && --depth === 0) return i + 1;
+			else if (c === "'" || c === '"') {
+				i = skipQuoted(i, c);
+				continue;
+			} else if (c === '`') {
+				i = skipTemplate(i);
+				if (i === -1) return -1;
+				continue;
+			} else if (c === '/' && text[i + 1] === '/') {
+				i = skipLine(i);
+				continue;
+			} else if (c === '/' && text[i + 1] === '*') {
+				const e = text.indexOf('*/', i + 2);
+				if (e === -1) return -1;
+				i = e + 2;
+				continue;
+			} else if (c === '/') {
+				// `${ }` の中の `/` は正規表現リテラルか割り算か見分けられない。正規表現の中の
+				// `}` や引用符で範囲を取り違えると、文字列の値を整形してしまうので、諦める（安全側）。
+				return -1;
+			}
+			i++;
+		}
+		return -1;
+	};
+	let i = 0;
+	while (i < n) {
+		const c = text[i];
+		if (c === "'" || c === '"') i = skipQuoted(i, c);
+		else if (c === '/' && text[i + 1] === '/') i = skipLine(i);
+		else if (c === '/' && text[i + 1] === '*') {
+			const e = text.indexOf('*/', i + 2);
+			if (e === -1) return null;
+			i = e + 2;
+		} else if (c === '`') {
+			const end = skipTemplate(i);
+			if (end === -1) return null;
+			masked += text.slice(last, i) + `\0T${literals.length}\0`;
+			literals.push(text.slice(i, end));
+			ranges.push([i, end]);
+			last = i = end;
+		} else i++;
+	}
+	return { masked: masked + text.slice(last), literals, ranges };
+}
+
+/** `tidyForPrettier` の正規表現の後処理の本体（template literal の保護は呼び出し側）。 */
+function tidyText(text, relPath) {
+	let s = text
+		.replace(/\n{3,}/g, '\n\n')
+		// ブロックの先頭の空行・閉じ括弧/閉じタグの直前の空行
+		.replace(/([{[(])\n\n+/g, '$1\n')
+		.replace(/\n\n+(?=[ \t]*(?:[}\])]|<\/|\{\/|\{:))/g, '\n')
+		// 最後の要素の後ろのカンマ（trailingComma: none）
+		.replace(/,((?:\n[ \t]*\/\/[^\n]*)*\n[ \t]*[}\])])/g, '$1')
+		.replace(/\n+$/, '\n');
+	// 中身が空になったコンポーネント（`<Comp ...>\n</Comp>`）は prettier が 1 行 `<Comp ...></Comp>` にする。
+	if (relPath.endsWith('.svelte'))
+		s = s.replace(/(<([A-Z][\w.]*)(?=[\s>])[^<>\n]*(?<!\/)>)\n[ \t]*(<\/\2>)/g, '$1$3');
+	// 1 行に収まるようになった「文字列だけの配列」と「文字列リテラルのユニオン」を 1 行へ戻す。
+	// 幅は prettier と同じく、タブ = 2・全角（東アジアの広い文字）= 2 で数える。
+	const fits = (line) =>
+		line
+			.replace(/\t/g, '  ')
+			.replace(/[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/g, '  ').length <= 100;
+	s = s.replace(
+		/^([^\n]*\[)\n((?:[ \t]+'[^'\n]*',?\n)+)([ \t]*\][^\n]*)$/gm,
+		(whole, head, items, tail) => {
+			const list = items
+				.trim()
+				.split('\n')
+				.map((l) => l.trim().replace(/,$/, ''))
+				.join(', ');
+			const line = `${head}${list}${tail.trim()}`;
+			return fits(line) ? line : whole;
+		}
+	);
+	s = s.replace(/^([^\n]*=)\n[ \t]+('[^'\n]*'(?: \| '[^'\n]*')*;)$/gm, (whole, head, union) => {
+		const line = `${head} ${union}`;
+		return fits(line) ? line : whole;
+	});
+	return s;
+}
+
+/**
+ * 後処理の窓を、変わった範囲から前後に広げる行数。1 行化する配列（`[` 行・要素・`]` 行）や
+ * 閉じ括弧の前の空行・末尾カンマは、変わった所に掛かる括弧のまとまりに収まる。そのまとまりが
+ * 縫い目の上下に少し伸びる分（整形済みの配列・オブジェクトは数行〜十数行）を覆えば足りる。
+ * 広げすぎると、縫い目と無関係な所（template literal の中の文字列など）まで変えてしまう。
+ */
+export const TIDY_WINDOW_MARGIN_LINES = 12;
+
+/**
+ * 編集前 `before` と結果 `after` の共通の接頭辞・接尾辞から、変わった範囲を含む
+ * 「行の境目に揃えた窓」`[start, end)`（`after` 上の位置）を返す。離れた複数の置換は
+ * その間をまとめて 1 範囲になる。変わっていなければ `null`。
+ * @param {string} before
+ * @param {string} after
+ * @param {number} [margin]
+ * @returns {{ start: number, end: number } | null}
+ */
+export function tidyWindow(before, after, margin = TIDY_WINDOW_MARGIN_LINES) {
+	if (before === after) return null;
+	const max = Math.min(before.length, after.length);
+	let p = 0;
+	while (p < max && before[p] === after[p]) p++;
+	let q = 0;
+	while (q < max - p && before[before.length - 1 - q] === after[after.length - 1 - q]) q++;
+	// 行の境目へ。start は行頭へ、end は行末（改行の後ろ）へ。
+	let start = after.lastIndexOf('\n', p - 1) + 1;
+	let end = after.length - q;
+	const eol = after.indexOf('\n', Math.max(end, start));
+	end = eol === -1 ? after.length : eol + 1;
+	for (let i = 0; i < margin && start > 0; i++) start = after.lastIndexOf('\n', start - 2) + 1;
+	for (let i = 0; i < margin && end < after.length; i++) {
+		const n = after.indexOf('\n', end);
+		end = n === -1 ? after.length : n + 1;
+	}
+	return { start, end };
+}
+
+/**
+ * `tidyForPrettier` を、編集で変わった所の近く（`tidyWindow`）だけに当てる。窓の外は
+ * そのまま残す（template literal の中の文字列など、縫い目と無関係な所を変えない）。
+ * ファイル末尾の改行の整えは、窓がファイル末尾に掛かるときだけ。
+ * @param {string} relPath
+ * @param {string} before
+ * @param {string} after
+ */
+export function tidyEditedRegion(relPath, before, after) {
+	const w = tidyWindow(before, after);
+	if (!w) return after;
+	// 窓の端が template literal の途中に掛かると、窓の中だけでは閉じが見えず保護できない。
+	// 端が literal の中なら、その literal を丸ごと覆うよう窓を行単位で広げる。
+	if (/\.(?:ts|js|mjs|svelte)$/.test(relPath)) {
+		const found = extractTemplateLiterals(after);
+		if (found) {
+			for (const [a, b] of found.ranges) {
+				if (w.start > a && w.start < b) w.start = after.lastIndexOf('\n', a - 1) + 1;
+				if (w.end > a && w.end < b) {
+					const e = after.indexOf('\n', b);
+					w.end = e === -1 ? after.length : e + 1;
+				}
+			}
+		}
+	}
+	const head = after.slice(0, w.start);
+	const tail = after.slice(w.end);
+	const mid = after.slice(w.start, w.end);
+	if (tail === '') return head + tidyForPrettier(relPath, mid);
+	// 窓の後ろに続きがあるので、末尾の改行は整えず、窓の最後の改行だけ外して当てる。
+	const nl = mid.endsWith('\n');
+	return head + tidyForPrettier(relPath, nl ? mid.slice(0, -1) : mid) + (nl ? '\n' : '') + tail;
+}
+
+/**
  * 変換系エディット向けの純関数: `from` を `to` に置換するが、**冪等**。
  * - `from` があれば置換（1回目）。
  * - `from` が無く `to` があれば `null`（適用済み・2回目以降）。
@@ -101,9 +336,10 @@ export function swap(s, from, to) {
  * アンカードリフト（対象ファイル側の変更に scaffold が追随していない）の
  * 兆候になる。再実行安全性が要る通常運用では strict を付けないこと
  * （template-acceptance の presets ジョブが唯一の想定利用者）。
- * @param {{ repoRoot: string, dryRun?: boolean, strict?: boolean }} options
+ * `tidy` は編集結果を `tidyForPrettier()` で prettier の整形に寄せる（scaffold 用）。
+ * @param {{ repoRoot: string, dryRun?: boolean, strict?: boolean, tidy?: boolean }} options
  */
-export function createEditor({ repoRoot, dryRun = false, strict = false }) {
+export function createEditor({ repoRoot, dryRun = false, strict = false, tidy = false }) {
 	/** 実行予定/実行済みの変更ログ（`--dry-run` 共用）。 */
 	const changes = [];
 	/**
@@ -166,7 +402,7 @@ export function createEditor({ repoRoot, dryRun = false, strict = false }) {
 			return;
 		}
 		changes.push(`  ✔ ${relPath}: ${label}`);
-		if (!dryRun) fs.writeFileSync(abs, result);
+		if (!dryRun) fs.writeFileSync(abs, tidy ? tidyEditedRegion(relPath, before, result) : result);
 	}
 
 	/**
