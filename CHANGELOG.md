@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v10.2.0 のタグ後の外部利用 fixture の ref を `v10.2.0` に更新した。[10.2.0] に「検証した組み合わせ」を追記。
+
 ## [10.2.0] - 2026-11-30
 
 **v10.2.0 — 外観のプリセット control-room（濃紺の面・細い青の境界線・控えめなシアンの発光。明暗の設定に関係なく常に濃色。試作、#1000）と、ワークスペースの最背面に画像を置く `WorkspaceBackground`・`DockHost` の `background`（試作、#1000）を足した。control-room は Glass と同じく `pnpm scaffold` のオプション資産として外せる。入れ子の `data-banto-preset` をプリセットの境界にし、glass の grid の面とぼかしが、中に置いた別のプリセットへ漏れていたのを直した。`pnpm scaffold` の生成先が `prettier --check` を通るようにした。tauri 2.13.0・wry 0.58.2・`@tauri-apps/api`・`@tauri-apps/cli` 2.13.0・vite 8.4.0・svelte 5.59.2 などに依存を上げた。** 既存の公開 API の削除・改名は無い（`crates/*/src`・`apps/*/core/src` の `pub` の行の削除も、`packages/*/src/index.ts` の export の削除も 0 件。`ThemePreset` の union の行と `isThemePreset` の本体が置き換わっただけ）。migration も増えない（v10.1.0 の DB はそのまま使える）。**minor にした理由**: 新しいプリセット・部品・snippet・トークン・装飾クラスを足しただけで、属性を付けなければ・渡さなければ見た目は変わらない。ただし**公開の union `ThemePreset` に `'control-room'` を足した**ので、網羅の書き方（`switch` の網羅・`Record<ThemePreset, …>`）は型エラーになる。公開 API の削除・改名を伴わないソース互換の破壊で、[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の 1.x 系の例外（消費側への注意を明記して minor）に当て、下の A の「移行注意」に書いた。種類を足した公開の union はこの 1 つだけ。タグを上げるだけで変わるのは次の 2 つで、「消費側への注意」に挙げる。
@@ -126,6 +128,24 @@
 - docs(recipes): control-room を下流の部品に当てる手順と、Banto・下流・利用アプリの責任分担をまとめた [docs/recipes/control-room-downstream.md](docs/recipes/control-room-downstream.md) を足した（Issue #1000。文書のみ）。
 
 - chore(fixtures): v10.1.0 のタグ後の外部利用 fixture の ref を `v10.1.0` に更新した。[10.1.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `bffd2963`、`workflow_dispatch`）: [run 46368070280](https://github.com/tyaro/banto/actions/runs/46368070280)（success）。
+  - タグの push（`v10.2.0`、main の `bffd2963ed5467d5685c599f1b0efe465c792bf3`）: [run 46368392467](https://github.com/tyaro/banto/actions/runs/46368392467)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 2 つの run の版は同じ（ubuntu-latest、ログの install 行と toolchain 行から取った）。v10.1.0 から変わったのは Svelte・SvelteKit・Vite・vite-plugin-svelte（#1102・#1105）。
+
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.59.2                          |
+    | SvelteKit          | 3.4.1                           |
+    | Vite               | 8.4.0                           |
+    | vite-plugin-svelte | 7.3.2                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [10.1.0] - 2026-11-29
 
