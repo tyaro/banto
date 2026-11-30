@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- chore(deps): tauri を 2.12.7 から 2.13.0（wry 0.57.0 → 0.58.2、tauri-build・tauri-plugin 2.8.0、tao 0.38.0、Linux の webkit2gtk 3.0.0）に、`@tauri-apps/api`・`@tauri-apps/cli` を 2.13.0 に上げた。Cargo の範囲指定（`"2"`）は変えていない。テンプレートを取り込む派生アプリは、tauri の CLI が Rust の crate と npm の `@tauri-apps/api` の major・minor のずれを断るので、両方を 2.13 に揃える。`windows-core`・`webview2-com` は 0.62・0.39 のまま（webview2-com の最新 0.39.1 が windows-core 0.62 のため）。
 - fix(scaffold): `pnpm scaffold` で生成したツリーが `prettier --check` を通るようにした。区画やトークンを文字列で外した縫い目に残っていた空行の二重化・最後の要素の後ろのカンマ・1 行に収まるのに折れたままの配列/ユニオン・空になったコンポーネントの折り返し（`AppearanceSection.svelte`・`app.css`・`navigation.ts`・`vite.config.ts`・`verify-architecture.mjs`・`app.html`・items の `+page.svelte` など）を、`scripts/lib/template-edit.mjs` の `tidyForPrettier()` と `dropAppHtmlPreset` で整えた。minimal・standard・display・glass だけ外す・control-room だけ外す生成先の整形を `scripts/scaffold.test.mjs` で確かめる。後処理は編集した所の近く（変わった範囲の上下 12 行）だけに当て（`tidyEditedRegion()`）、template literal の中の文字列など縫い目と無関係な所は変えない。窓の中にある template literal（`${}` の入れ子を含む）は、改行を含まない目印に置き換えてから整えて元へ戻し、中は触らない（閉じが見つからないなど読み取れない入力は後処理を諦めてそのまま返す）。
 
 - chore: paraglide の生成キャッシュ `apps/admin-template/project.inlang/cache/`（絶対パス入りの `<hash>.json`）を git の管理から外し、`.gitignore` に足した（#1095・#1097 で誤ってコミットされていた）。挙動は変えない。
