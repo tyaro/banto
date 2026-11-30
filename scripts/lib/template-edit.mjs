@@ -104,7 +104,11 @@ export function tidyForPrettier(relPath, text) {
 	if (relPath.endsWith('.svelte'))
 		s = s.replace(/(<([A-Z][\w.]*)(?=[\s>])[^<>\n]*(?<!\/)>)\n[ \t]*(<\/\2>)/g, '$1$3');
 	// 1 行に収まるようになった「文字列だけの配列」と「文字列リテラルのユニオン」を 1 行へ戻す。
-	const fits = (line) => line.replace(/\t/g, '  ').length <= 100;
+	// 幅は prettier と同じく、タブ = 2・全角（東アジアの広い文字）= 2 で数える。
+	const fits = (line) =>
+		line
+			.replace(/\t/g, '  ')
+			.replace(/[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/g, '  ').length <= 100;
 	s = s.replace(
 		/^([^\n]*\[)\n((?:[ \t]+'[^'\n]*',?\n)+)([ \t]*\][^\n]*)$/gm,
 		(whole, head, items, tail) => {

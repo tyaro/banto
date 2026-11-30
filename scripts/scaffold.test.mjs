@@ -921,7 +921,12 @@ async function prettierViolations(dir) {
 		const orig = path.join(repoRoot, rel);
 		if (!fs.existsSync(orig)) continue; // scaffold が足したファイルは雛形側で整形を担保する
 		const text = fs.readFileSync(file, 'utf8');
-		if (text === fs.readFileSync(orig, 'utf8')) continue;
+		const origText = fs.readFileSync(orig, 'utf8');
+		if (text === origText) continue;
+		// tidyForPrettier は縫い目だけを直す前提。整形済みの元に当てて変わるなら、縫い目でない所
+		// （template literal の中の Rust の末尾カンマ・全角を含む行の幅など）まで書き換えている。
+		if (tidyForPrettier(rel, origText) !== origText)
+			bad.push(`${rel}（tidy が整形済みの元を変える）`);
 		// 設定とパーサーは元の位置から引く（コピー先には node_modules が無くプラグインを解決できない）。
 		const info = await prettier.getFileInfo(orig);
 		if (info.ignored || !info.inferredParser) continue;
@@ -979,6 +984,9 @@ test('tidyForPrettier: 縫い目の空行・末尾カンマ・1 行に収まる�
 	// 収まらないものは折ったまま。
 	const long = `x = [\n${Array.from({ length: 12 }, (_, i) => `\t'item-number-${i}'`).join(',\n')}\n];\n`;
 	assert.equal(tidyForPrettier('a.ts', long), long);
+	// 全角は幅 2 で数える（文字数では 100 に収まっても、prettier は折ったままにする）。
+	const wide = `const x = [\n${Array.from({ length: 8 }, () => "\t'在庫の棚卸準備'").join(',\n')}\n];\n`;
+	assert.equal(tidyForPrettier('a.ts', wide), wide);
 	// 空になったコンポーネントは 1 行へ。自己終了タグの子や入れ子は巻き込まない。
 	assert.equal(tidyForPrettier('a.svelte', '<A x={1}>\n</A>\n'), '<A x={1}></A>\n');
 	const nested = '<Menu>\n\t<MenuItem />\n</Menu>\n';
