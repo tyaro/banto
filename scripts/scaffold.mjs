@@ -642,6 +642,40 @@ function dropPresetToken(name) {
 }
 
 /**
+ * dock を先に外すと spec ごと無い（REMOVERS の順は dock が glass / control-room より前）。--strict は
+ * 「ファイルが無い」を失敗にするので、無いときは呼ばずに通す。
+ */
+function workspaceBackgroundSpecExists() {
+	return fs.existsSync(path.join(repoRoot, 'e2e/demo/workspace-background.spec.ts'));
+}
+
+/**
+ * e2e/demo/workspace-background.spec.ts の `PRESETS` の 1 行から 1 つのプリセット名を外す
+ * （glass / control-room 共用。どちらが先でも、別々の実行でも一致する）。残る名前の loop の試験は
+ * そのまま走る。ファイルが無ければ（dock ごと外した）適用済み扱い。
+ * ドリフト注意: spec の `const PRESETS = [...] as const;` の書き方を変えたらこの正規表現も更新する。
+ */
+function dropSpecPreset(name) {
+	const line = /const PRESETS = \[([^\]]*)\] as const;/;
+	editRemoval(
+		'e2e/demo/workspace-background.spec.ts',
+		`workspace-background.spec: PRESETS から '${name}' 除去`,
+		(s) => {
+			const m = line.exec(s);
+			if (!m) return undefined;
+			const tok = `'${name}'`;
+			const names = m[1]
+				.split(',')
+				.map((x) => x.trim())
+				.filter(Boolean);
+			if (!names.includes(tok)) return null;
+			const rest = names.filter((n) => n !== tok).join(', ');
+			return s.replace(line, () => `const PRESETS = [${rest}] as const;`);
+		}
+	);
+}
+
+/**
  * app.html の初回描画のスクリプト（`banto.preset` の保存値を `data-banto-preset` に写す部分）から
  * 1 つのプリセット名を外す。ThemePreset / isThemePreset とは別の許可リストなので、残すと
  * 外したあとも localStorage の保存値が初回描画で属性に付き、残った CSS で効いてしまう。
@@ -694,6 +728,16 @@ function removeGlass() {
 	// --- テーマパッケージ ---
 	dropPresetToken('glass');
 	dropAppHtmlPreset('glass');
+	// 背景レイヤーの見本の demo の spec（dock を残したとき）: Glass 固有の試験と PRESETS の glass。
+	if (workspaceBackgroundSpecExists()) {
+		cutEveryMarked(
+			'e2e/demo/workspace-background.spec.ts',
+			'workspace-background.spec: glass の試験除去',
+			'glass',
+			1
+		);
+		dropSpecPreset('glass');
+	}
 	drop(THEME_CSS, 'banto-glass.css の @import 除去', `@import './banto-glass.css';\n`);
 	removeFile('packages/theme/src/css/banto-glass.css', 'banto-glass.css 削除');
 
@@ -846,6 +890,7 @@ function removeControlRoom() {
 	// --- テーマパッケージ ---
 	dropPresetToken('control-room');
 	dropAppHtmlPreset('control-room');
+	if (workspaceBackgroundSpecExists()) dropSpecPreset('control-room');
 	drop(
 		THEME_CSS,
 		'banto-control-room.css の @import 除去',

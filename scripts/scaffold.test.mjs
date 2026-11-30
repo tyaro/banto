@@ -732,6 +732,31 @@ function expectedUnion({ glass, controlRoom }) {
 	};
 }
 
+function assertBackgroundSpec(bgSpec, sel, where) {
+	assert.equal(
+		bgSpec.includes('Glass: the body of a window stays opaque'),
+		!sel.glass,
+		`${where}: spec の Glass 固有の試験`
+	);
+	assert.equal(bgSpec.includes('[scaffold:glass]'), !sel.glass, `${where}: spec の glass の印`);
+	const presets = /const PRESETS = \[([^\]]*)\] as const;/.exec(bgSpec)?.[1];
+	assert.equal(
+		presets,
+		[
+			"'standard'",
+			...(sel.glass ? [] : ["'glass'"]),
+			...(sel.controlRoom ? [] : ["'control-room'"])
+		].join(', '),
+		`${where}: spec の PRESETS`
+	);
+	for (const kept of [
+		'the image loads behind the windows',
+		'the list is read on an opaque surface',
+		'the trend is read on an opaque surface'
+	])
+		assert.ok(bgSpec.includes(kept), `${where}: spec から ${kept} が消えた`);
+}
+
 function assertThemeState(dir, sel, where) {
 	const index = readIn(dir, 'packages/theme/src/index.ts');
 	const want = expectedUnion(sel);
@@ -782,6 +807,11 @@ function assertThemeState(dir, sel, where) {
 		`${where}: 共用試験`
 	);
 	assert.equal(labSpec.includes('control-room: the preview is dark'), !sel.controlRoom, where);
+	// 背景レイヤーの見本の spec（dock を残す組み合わせ）: 外したプリセットの試験と PRESETS の名前は消え、
+	// ほかの試験（standard の loop・背景の基本）は残る。
+	// dock ごと外した minimal / display では spec 自体が無い。
+	const bgSpec = readIn(dir, 'e2e/demo/workspace-background.spec.ts');
+	if (bgSpec) assertBackgroundSpec(bgSpec, sel, where);
 	assert.equal(
 		exists('packages/theme/tests/glass-boundary.test.ts'),
 		!sel.glass,

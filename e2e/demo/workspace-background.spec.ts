@@ -113,11 +113,12 @@ test('no image and an unloadable image leave the theme background colour', async
 	await page.getByTestId('workspace-bg-dim').fill('80');
 	await expect(image(page)).toHaveCSS('opacity', '0.2');
 });
-
+// [scaffold:glass] begin
 test('Glass: the body of a window stays opaque with and without a background', async ({ page }) => {
 	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
 	await page.goto('/theme-lab/workspace');
 	await expect(host(page)).toBeVisible({ timeout: 60_000 });
+	await expect(page.locator('html')).toHaveAttribute('data-banto-preset', 'glass');
 
 	const alpha = (): Promise<number> =>
 		page.getByTestId('workspace-bg-input').evaluate((el) => {
@@ -134,6 +135,7 @@ test('Glass: the body of a window stays opaque with and without a background', a
 	await expect(layer(page)).toHaveAttribute('data-state', 'none');
 	expect(await alpha()).toBe(1);
 });
+// [scaffold:glass] end
 
 test('selecting the same broken image again after none loads it again', async ({ page }) => {
 	await open(page);
@@ -208,6 +210,9 @@ async function openWith(page: Page, preset: (typeof PRESETS)[number]): Promise<v
 	await primeThemeAndAuth(page, { theme: 'light', preset });
 	await page.goto('/theme-lab/workspace');
 	await expect(host(page)).toBeVisible({ timeout: 60_000 });
+	// The preset really applied: a stored value the theme does not know falls back to Standard, and
+	// the checks below would then pass on the wrong theme.
+	await expect(page.locator('html')).toHaveAttribute('data-banto-preset', preset);
 	await expect(layer(page)).toHaveAttribute('data-state', 'loaded');
 }
 
@@ -349,6 +354,10 @@ for (const preset of PRESETS) {
 		expect(await onOpaqueSurface(trend)).toBe(true);
 		await pick(page, 'なし');
 		await expect(layer(page)).toHaveAttribute('data-state', 'none');
+		expect(await onOpaqueSurface(trend)).toBe(true);
+		await pick(page, '読み込めない画像');
+		await expect(layer(page)).toHaveAttribute('data-state', 'error');
+		await expect(trend.getByRole('img', { name: '汎用の値のトレンド（見本）' })).toBeVisible();
 		expect(await onOpaqueSurface(trend)).toBe(true);
 		await pick(page, '見本');
 		await expect(layer(page)).toHaveAttribute('data-state', 'loaded');
