@@ -188,7 +188,7 @@ if (args.preset && !Object.prototype.hasOwnProperty.call(PRESETS, args.preset))
 
 // --- 編集エンジン -----------------------------------------------------------
 
-const editor = createEditor({ repoRoot, dryRun: args.dryRun, strict: args.strict });
+const editor = createEditor({ repoRoot, dryRun: args.dryRun, strict: args.strict, tidy: true });
 const { addFile, beginStep, editFile, editRemoval, removeFile, removeDir } = editor;
 
 // 削除系（cutRegion / drop / cutEnd / removeMessageKeys）は editRemoval を通す。
@@ -704,12 +704,17 @@ function dropAppHtmlPreset(name) {
 		if (!names.includes(name)) return null;
 		const rest = names.filter((n) => n !== name);
 		const ind = m[1];
+		// prettier は 1 行が幅 100（タブ = 2）に収まれば 1 行、溢れれば `=` の後ろで折る。
+		const assign = 'document.documentElement.dataset.bantoPreset =';
+		const expr = `${rest.map((n) => `preset === '${n}'`).join(' || ')} ? preset : 'standard';`;
+		const oneLine = `${ind}${assign} ${expr}`;
 		const out =
 			rest.length === 0
 				? `${ind}document.documentElement.dataset.bantoPreset = 'standard';\n`
 				: `${ind}var preset = localStorage.getItem('banto.preset');\n` +
-					`${ind}document.documentElement.dataset.bantoPreset =\n` +
-					`${ind}\t${rest.map((n) => `preset === '${n}'`).join(' || ')} ? preset : 'standard';\n`;
+					(oneLine.replace(/\t/g, '  ').length <= 100
+						? `${oneLine}\n`
+						: `${ind}${assign}\n${ind}\t${expr}\n`);
 		return s.replace(stmt, () => out);
 	});
 }
@@ -1489,8 +1494,8 @@ function removeReport() {
 	cutRegion(
 		ITEMS,
 		'items 一覧の日報ボタン（actions snippet）除去',
-		`\n\t<!-- [scaffold:report] begin -->`,
-		// 続く空行も消す（開きタグの直後に空行を残さない）。
+		`\t<!-- [scaffold:report] begin -->`,
+		// 開始は行頭から（前の行の改行を残し、次の区画が開きタグの行に繋がらないようにする）。
 		`<!-- [scaffold:report] end -->\n`
 	);
 	removeDir(`${APP}/src/routes/(app)/items/report`, 'items/report ルート削除');
@@ -2563,8 +2568,8 @@ function applyDisplayDefaults() {
 	swapText(
 		NAV,
 		'nav: NavLabelKey union を nav.monitor に',
-		`\n\t'nav.dashboard' | `,
-		`\n\t'nav.monitor' | `
+		`'nav.dashboard' | `,
+		`'nav.monitor' | `
 	);
 	swapText(
 		NAV,

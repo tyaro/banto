@@ -80,6 +80,51 @@ export function cutToEnd(s, marker) {
 }
 
 /**
+ * 削除・置換の結果を prettier の整形（リポジトリの `.prettierrc.json`: タブ・幅 100・
+ * trailingComma none）に寄せる、縫い目の後始末。区画やトークンを文字列で外すと、
+ * 空行の二重化・ブロック末尾の空行・最後の要素の後ろに残ったカンマ・短くなって 1 行に
+ * 収まるのに折れたままの文字列配列/ユニオンが残り、生成先が `prettier --check` に通らない。
+ * 整形済みのファイルには起き得ない形だけを直すので、縫い目のないところには触れない。
+ * 対象は prettier が整形する拡張子（.ts/.js/.mjs/.svelte/.css）だけ（Rust 等には当てない。
+ * rustfmt は末尾カンマを要る）。
+ * @param {string} relPath
+ * @param {string} text
+ */
+export function tidyForPrettier(relPath, text) {
+	if (!/\.(?:ts|js|mjs|svelte|css)$/.test(relPath)) return text;
+	let s = text
+		.replace(/\n{3,}/g, '\n\n')
+		// ブロックの先頭の空行・閉じ括弧/閉じタグの直前の空行
+		.replace(/([{[(])\n\n+/g, '$1\n')
+		.replace(/\n\n+(?=[ \t]*(?:[}\])]|<\/|\{\/|\{:))/g, '\n')
+		// 最後の要素の後ろのカンマ（trailingComma: none）
+		.replace(/,((?:\n[ \t]*\/\/[^\n]*)*\n[ \t]*[}\])])/g, '$1')
+		.replace(/\n+$/, '\n');
+	// 中身が空になったコンポーネント（`<Comp ...>\n</Comp>`）は prettier が 1 行 `<Comp ...></Comp>` にする。
+	if (relPath.endsWith('.svelte'))
+		s = s.replace(/(<([A-Z][\w.]*)(?=[\s>])[^<>\n]*(?<!\/)>)\n[ \t]*(<\/\2>)/g, '$1$3');
+	// 1 行に収まるようになった「文字列だけの配列」と「文字列リテラルのユニオン」を 1 行へ戻す。
+	const fits = (line) => line.replace(/\t/g, '  ').length <= 100;
+	s = s.replace(
+		/^([^\n]*\[)\n((?:[ \t]+'[^'\n]*',?\n)+)([ \t]*\][^\n]*)$/gm,
+		(whole, head, items, tail) => {
+			const list = items
+				.trim()
+				.split('\n')
+				.map((l) => l.trim().replace(/,$/, ''))
+				.join(', ');
+			const line = `${head}${list}${tail.trim()}`;
+			return fits(line) ? line : whole;
+		}
+	);
+	s = s.replace(/^([^\n]*=)\n[ \t]+('[^'\n]*'(?: \| '[^'\n]*')*;)$/gm, (whole, head, union) => {
+		const line = `${head} ${union}`;
+		return fits(line) ? line : whole;
+	});
+	return s;
+}
+
+/**
  * 変換系エディット向けの純関数: `from` を `to` に置換するが、**冪等**。
  * - `from` があれば置換（1回目）。
  * - `from` が無く `to` があれば `null`（適用済み・2回目以降）。
@@ -101,9 +146,10 @@ export function swap(s, from, to) {
  * アンカードリフト（対象ファイル側の変更に scaffold が追随していない）の
  * 兆候になる。再実行安全性が要る通常運用では strict を付けないこと
  * （template-acceptance の presets ジョブが唯一の想定利用者）。
- * @param {{ repoRoot: string, dryRun?: boolean, strict?: boolean }} options
+ * `tidy` は編集結果を `tidyForPrettier()` で prettier の整形に寄せる（scaffold 用）。
+ * @param {{ repoRoot: string, dryRun?: boolean, strict?: boolean, tidy?: boolean }} options
  */
-export function createEditor({ repoRoot, dryRun = false, strict = false }) {
+export function createEditor({ repoRoot, dryRun = false, strict = false, tidy = false }) {
 	/** 実行予定/実行済みの変更ログ（`--dry-run` 共用）。 */
 	const changes = [];
 	/**
@@ -166,7 +212,7 @@ export function createEditor({ repoRoot, dryRun = false, strict = false }) {
 			return;
 		}
 		changes.push(`  ✔ ${relPath}: ${label}`);
-		if (!dryRun) fs.writeFileSync(abs, result);
+		if (!dryRun) fs.writeFileSync(abs, tidy ? tidyForPrettier(relPath, result) : result);
 	}
 
 	/**

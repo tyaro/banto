@@ -17,7 +17,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
-import { createEditor, dropBlock } from './lib/template-edit.mjs';
+import * as prettier from 'prettier';
+import { createEditor, dropBlock, tidyForPrettier } from './lib/template-edit.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scaffold = path.join(repoRoot, 'scripts/scaffold.mjs');
@@ -899,4 +900,89 @@ test('control-room を外す minimal / display では、CSS・union の語・選
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	}
+});
+
+// --- 生成先の整形（prettier --check が通ること） ------------------------------
+//
+// template-acceptance は format を見ないので、scaffold が文字列で外した縫い目の空行・末尾カンマ・
+// 折り返しのずれは気づかれなかった。scaffold が書き換えたファイルは、リポジトリの prettier 設定で
+// 整形済みでなければならない（`pnpm format:check` が派生先で通る）。
+
+/** scaffold が書き換えたファイル（コピー元と中身が違うもの）のうち、prettier の整形とずれるものを返す。 */
+async function prettierViolations(dir) {
+	const bad = [];
+	const walk = (d) =>
+		fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+			const p = path.join(d, e.name);
+			return e.isDirectory() ? walk(p) : [p];
+		});
+	for (const file of walk(dir)) {
+		const rel = path.relative(dir, file);
+		const orig = path.join(repoRoot, rel);
+		if (!fs.existsSync(orig)) continue; // scaffold が足したファイルは雛形側で整形を担保する
+		const text = fs.readFileSync(file, 'utf8');
+		if (text === fs.readFileSync(orig, 'utf8')) continue;
+		// 設定とパーサーは元の位置から引く（コピー先には node_modules が無くプラグインを解決できない）。
+		const info = await prettier.getFileInfo(orig);
+		if (info.ignored || !info.inferredParser) continue;
+		const config = await prettier.resolveConfig(orig);
+		if (!(await prettier.check(text, { ...config, filepath: orig }))) bad.push(rel);
+	}
+	return bad;
+}
+
+test('scaffold が書き換えたファイルは prettier の整形を満たす（minimal / standard / display）', async () => {
+	for (const preset of ['minimal', 'standard', 'display']) {
+		const dir = copyRepo();
+		try {
+			const res = runIn(dir, ['--preset', preset, '--strict']);
+			assert.equal(res.status, 0, `${preset} が失敗:\n${res.stdout}\n${res.stderr}`);
+			assert.deepEqual(await prettierViolations(dir), [], `${preset} の生成先が整形とずれている`);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}
+});
+
+test('glass だけ・control-room だけを外した生成先も prettier の整形を満たす', async () => {
+	for (const sel of [
+		{ glass: true, controlRoom: false },
+		{ glass: false, controlRoom: true }
+	]) {
+		const dir = copyRepo();
+		try {
+			const res = runIn(dir, ['--interactive'], customAnswers(sel));
+			assert.equal(res.status, 0, `失敗:\n${res.stdout}\n${res.stderr}`);
+			assert.deepEqual(
+				await prettierViolations(dir),
+				[],
+				`${JSON.stringify(sel)} の生成先が整形とずれている`
+			);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}
+});
+
+test('tidyForPrettier: 縫い目の空行・末尾カンマ・1 行に収まる配列/ユニオンを整える', () => {
+	// 整形済みの入力には触れない。
+	assert.equal(tidyForPrettier('a.ts', 'a\n\nb\n'), 'a\n\nb\n');
+	// 空行の二重化・ブロック末尾/先頭の空行・ファイル末尾の空行。
+	assert.equal(tidyForPrettier('a.ts', 'f() {\n\n\ta;\n\n\n}\n\n'), 'f() {\n\ta;\n}\n');
+	// 末尾カンマ（間に印のコメントが挟まっていても）。
+	assert.equal(tidyForPrettier('a.mjs', '[\n\ta,\n\t// end\n]\n'), '[\n\ta\n\t// end\n]\n');
+	// 収まる配列/ユニオンは 1 行へ。
+	assert.equal(
+		tidyForPrettier('a.ts', "export type A =\n\t'aaa' | 'b';\nconst x = [\n\t'a',\n\t'b'\n];\n"),
+		"export type A = 'aaa' | 'b';\nconst x = ['a', 'b'];\n"
+	);
+	// 収まらないものは折ったまま。
+	const long = `x = [\n${Array.from({ length: 12 }, (_, i) => `\t'item-number-${i}'`).join(',\n')}\n];\n`;
+	assert.equal(tidyForPrettier('a.ts', long), long);
+	// 空になったコンポーネントは 1 行へ。自己終了タグの子や入れ子は巻き込まない。
+	assert.equal(tidyForPrettier('a.svelte', '<A x={1}>\n</A>\n'), '<A x={1}></A>\n');
+	const nested = '<Menu>\n\t<MenuItem />\n</Menu>\n';
+	assert.equal(tidyForPrettier('a.svelte', nested), nested);
+	// Rust など prettier の対象外は触らない（rustfmt は末尾カンマを要る）。
+	assert.equal(tidyForPrettier('a.rs', 'f(a,\n\n)\n\n'), 'f(a,\n\n)\n\n');
 });
