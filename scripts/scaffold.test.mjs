@@ -18,7 +18,13 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
 import * as prettier from 'prettier';
-import { createEditor, dropBlock, tidyForPrettier } from './lib/template-edit.mjs';
+import {
+	createEditor,
+	dropBlock,
+	tidyEditedRegion,
+	tidyForPrettier,
+	tidyWindow
+} from './lib/template-edit.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scaffold = path.join(repoRoot, 'scripts/scaffold.mjs');
@@ -993,4 +999,47 @@ test('tidyForPrettier: 縫い目の空行・末尾カンマ・1 行に収まる�
 	assert.equal(tidyForPrettier('a.svelte', nested), nested);
 	// Rust など prettier の対象外は触らない（rustfmt は末尾カンマを要る）。
 	assert.equal(tidyForPrettier('a.rs', 'f(a,\n\n)\n\n'), 'f(a,\n\n)\n\n');
+});
+
+// --- 後処理は編集した所の近くだけに当てる ---------------------------------------
+
+test('tidyEditedRegion: 縫い目から離れた template literal の配列風テキスト・末尾カンマは変えない', () => {
+	const far = "const tpl = `\ncolumns: [\n\t'lot',\n\t'count'\n]\nfn(a,\n)\n`;\n";
+	const filler = Array.from({ length: 30 }, (_, i) => `const v${i} = ${i};`).join('\n') + '\n';
+	const seam = "const list = [\n\t'a',\n\t'b',\n\t'drop'\n];\n";
+	const before = far + filler + seam + filler;
+	const dir = tmpTree({ 'a.ts': before });
+	try {
+		const editor = createEditor({ repoRoot: dir, tidy: true });
+		editor.beginStep('marker.ts');
+		quiet(() => editor.editRemoval('a.ts', 'drop', (s) => dropBlock(s, "\t'drop'\n")));
+		const out = fs.readFileSync(path.join(dir, 'a.ts'), 'utf8');
+		// 縫い目（配列の末尾カンマ・1 行化）は整う。
+		assert.ok(out.includes("const list = ['a', 'b'];\n"), out);
+		// 縫い目から離れた所は元のまま。
+		assert.ok(out.startsWith(far + filler), out.slice(0, 120));
+		assert.ok(out.endsWith(filler));
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('tidyWindow: 変わった範囲を行の境目に揃えて前後に広げる・変化なしは null', () => {
+	assert.equal(tidyWindow('a\nb\n', 'a\nb\n'), null);
+	const lines = Array.from({ length: 40 }, (_, i) => `l${i}`);
+	const before = lines.join('\n') + '\n';
+	const after = lines.filter((_, i) => i !== 20).join('\n') + '\n';
+	const w = tidyWindow(before, after, 3);
+	assert.deepEqual(after.slice(w.start, w.end).split('\n').slice(0, -1), [
+		...lines.slice(17, 20),
+		...lines.slice(21, 25)
+	]);
+	// ファイル末尾に掛かる編集は、窓が末尾まで届く（末尾改行の整えはそのときだけ）。
+	const tail = tidyWindow('a\nb\nc\n', 'a\nb\n', 3);
+	assert.equal(tail.end, 'a\nb\n'.length);
+	// 窓が末尾に掛からなければ、離れた所の余分な末尾改行は触れない。
+	assert.equal(
+		tidyEditedRegion('a.ts', 'x\n' + lines.join('\n') + '\n\n', 'y\n' + lines.join('\n') + '\n\n'),
+		'y\n' + lines.join('\n') + '\n\n'
+	);
 });

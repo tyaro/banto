@@ -129,6 +129,63 @@ export function tidyForPrettier(relPath, text) {
 }
 
 /**
+ * 後処理の窓を、変わった範囲から前後に広げる行数。1 行化する配列（`[` 行・要素・`]` 行）や
+ * 閉じ括弧の前の空行・末尾カンマは、変わった所に掛かる括弧のまとまりに収まる。そのまとまりが
+ * 縫い目の上下に少し伸びる分（整形済みの配列・オブジェクトは数行〜十数行）を覆えば足りる。
+ * 広げすぎると、縫い目と無関係な所（template literal の中の文字列など）まで変えてしまう。
+ */
+export const TIDY_WINDOW_MARGIN_LINES = 12;
+
+/**
+ * 編集前 `before` と結果 `after` の共通の接頭辞・接尾辞から、変わった範囲を含む
+ * 「行の境目に揃えた窓」`[start, end)`（`after` 上の位置）を返す。離れた複数の置換は
+ * その間をまとめて 1 範囲になる。変わっていなければ `null`。
+ * @param {string} before
+ * @param {string} after
+ * @param {number} [margin]
+ * @returns {{ start: number, end: number } | null}
+ */
+export function tidyWindow(before, after, margin = TIDY_WINDOW_MARGIN_LINES) {
+	if (before === after) return null;
+	const max = Math.min(before.length, after.length);
+	let p = 0;
+	while (p < max && before[p] === after[p]) p++;
+	let q = 0;
+	while (q < max - p && before[before.length - 1 - q] === after[after.length - 1 - q]) q++;
+	// 行の境目へ。start は行頭へ、end は行末（改行の後ろ）へ。
+	let start = after.lastIndexOf('\n', p - 1) + 1;
+	let end = after.length - q;
+	const eol = after.indexOf('\n', Math.max(end, start));
+	end = eol === -1 ? after.length : eol + 1;
+	for (let i = 0; i < margin && start > 0; i++) start = after.lastIndexOf('\n', start - 2) + 1;
+	for (let i = 0; i < margin && end < after.length; i++) {
+		const n = after.indexOf('\n', end);
+		end = n === -1 ? after.length : n + 1;
+	}
+	return { start, end };
+}
+
+/**
+ * `tidyForPrettier` を、編集で変わった所の近く（`tidyWindow`）だけに当てる。窓の外は
+ * そのまま残す（template literal の中の文字列など、縫い目と無関係な所を変えない）。
+ * ファイル末尾の改行の整えは、窓がファイル末尾に掛かるときだけ。
+ * @param {string} relPath
+ * @param {string} before
+ * @param {string} after
+ */
+export function tidyEditedRegion(relPath, before, after) {
+	const w = tidyWindow(before, after);
+	if (!w) return after;
+	const head = after.slice(0, w.start);
+	const tail = after.slice(w.end);
+	const mid = after.slice(w.start, w.end);
+	if (tail === '') return head + tidyForPrettier(relPath, mid);
+	// 窓の後ろに続きがあるので、末尾の改行は整えず、窓の最後の改行だけ外して当てる。
+	const nl = mid.endsWith('\n');
+	return head + tidyForPrettier(relPath, nl ? mid.slice(0, -1) : mid) + (nl ? '\n' : '') + tail;
+}
+
+/**
  * 変換系エディット向けの純関数: `from` を `to` に置換するが、**冪等**。
  * - `from` があれば置換（1回目）。
  * - `from` が無く `to` があれば `null`（適用済み・2回目以降）。
@@ -216,7 +273,7 @@ export function createEditor({ repoRoot, dryRun = false, strict = false, tidy = 
 			return;
 		}
 		changes.push(`  ✔ ${relPath}: ${label}`);
-		if (!dryRun) fs.writeFileSync(abs, tidy ? tidyForPrettier(relPath, result) : result);
+		if (!dryRun) fs.writeFileSync(abs, tidy ? tidyEditedRegion(relPath, before, result) : result);
 	}
 
 	/**
