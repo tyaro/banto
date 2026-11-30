@@ -386,6 +386,9 @@ control-room）も同じ属性で効く。その先（別のプリセットの�
 A と B は、テンプレートの `/theme-lab`（プリセットを「コントロールルーム」にすると「角」の切替が出る）で
 見比べられる。文字と面のコントラストは `packages/theme/tests/control-room.test.ts` が CSS から読んで確かめる。
 
+下流（temp-scada・banto-industrial など）の部品に当てる手順と、Banto・下流・利用アプリの責任分担は
+[docs/recipes/control-room-downstream.md](../../docs/recipes/control-room-downstream.md)。
+
 ## 依存
 
 `dependencies`/`peerDependencies` は空。`@banto/*` 間の import もゼロ
