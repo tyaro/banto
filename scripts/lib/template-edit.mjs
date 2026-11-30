@@ -176,9 +176,26 @@ function extractTemplateLiterals(text) {
 				i = e + 2;
 				continue;
 			} else if (c === '/') {
-				// `${ }` の中の `/` は正規表現リテラルか割り算か見分けられない。正規表現の中の
-				// `}` や引用符で範囲を取り違えると、文字列の値を整形してしまうので、諦める（安全側）。
-				return -1;
+				// `${ }` の中の `/` は、直前（空白を除く）が演算子・開き括弧・区切りなら正規表現
+				// リテラル、そうでなければ割り算とみなす（JS の字句解析の慣用の見分け方）。正規表現の
+				// 中の `}` や引用符で範囲を取り違えないよう、閉じの `/` まで（文字クラス・エスケープ
+				// 考慮）飛ばす。行の中で閉じないなら諦める（安全側）。
+				let k = i - 1;
+				while (k >= start && /\s/.test(text[k])) k--;
+				if (k < start || '(,=:[!&|?{};+-*%<>~^'.includes(text[k])) {
+					let inClass = false;
+					let j = i + 1;
+					for (; j < n && text[j] !== '\n'; j++) {
+						const r = text[j];
+						if (r === '\\') j++;
+						else if (r === '[') inClass = true;
+						else if (r === ']') inClass = false;
+						else if (r === '/' && !inClass) break;
+					}
+					if (j >= n || text[j] !== '/') return -1;
+					i = j + 1;
+					continue;
+				}
 			}
 			i++;
 		}
@@ -295,7 +312,9 @@ export function tidyEditedRegion(relPath, before, after) {
 	// 端が literal の中なら、その literal を丸ごと覆うよう窓を行単位で広げる。
 	if (/\.(?:ts|js|mjs|svelte)$/.test(relPath)) {
 		const found = extractTemplateLiterals(after);
-		if (found) {
+		// 全文を読み取れないなら、窓の中だけでは literal の範囲がわからないので整えない（安全側）。
+		if (!found) return after;
+		{
 			for (const [a, b] of found.ranges) {
 				if (w.start > a && w.start < b) w.start = after.lastIndexOf('\n', a - 1) + 1;
 				if (w.end > a && w.end < b) {
