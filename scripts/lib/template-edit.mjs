@@ -175,6 +175,10 @@ function extractTemplateLiterals(text) {
 				if (e === -1) return -1;
 				i = e + 2;
 				continue;
+			} else if (c === '/') {
+				// `${ }` の中の `/` は正規表現リテラルか割り算か見分けられない。正規表現の中の
+				// `}` や引用符で範囲を取り違えると、文字列の値を整形してしまうので、諦める（安全側）。
+				return -1;
 			}
 			i++;
 		}

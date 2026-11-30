@@ -1078,4 +1078,7 @@ test('tidyForPrettier: 閉じのない template literal・NUL を含む入力は
 	assert.equal(tidyForPrettier('a.ts', open2), open2);
 	const nul = 'a\n\n\n\nb\0\n';
 	assert.equal(tidyForPrettier('a.ts', nul), nul);
+	// `${ }` の中の正規表現（`}` を含む）で範囲を取り違えない: `/` があれば諦める。
+	const re = "a\n\n\n\nconst f = () => `${/}/.test('}') ? `x\n\n\nz` : ''}`;\n";
+	assert.equal(tidyForPrettier('a.ts', re), re);
 });
