@@ -529,6 +529,16 @@ function removeCharts() {
  * 既定の配置・dock の高さ・保存値の確かめ（`dashboardLayout.ts`）は dock と一緒に消える。
  * ページの CSS（`.page-measure`・`.dock-wrapper`・`.dock-panel`）は残る（未使用のセレクタは害が無い）。
  */
+/**
+ * e2e/demo/control-room-zoom.spec.ts（#1000: 表示倍率 200% の試験）は control-room のプリセットと
+ * 背景レイヤーの見本（dock）の両方を前提にする。どちらを外しても成り立たないので、先に外れた
+ * 側で消す（両方外すときの 2 回目は、既に無いので strict でも失敗させない）。
+ */
+function removeControlRoomZoomSpec() {
+	const rel = 'e2e/demo/control-room-zoom.spec.ts';
+	if (fs.existsSync(path.join(repoRoot, rel))) removeFile(rel, `${rel} 削除`);
+}
+
 function removeDock() {
 	// ページ: script の 2 領域（import / 本体）と markup の 5 領域
 	// （表示メニュー / 幅の計測 / dock / メモを閉じるときの確認 / snippet）。
@@ -602,6 +612,7 @@ function removeDock() {
 	removeDir(`${APP}/src/routes/(app)/theme-lab/workspace`, '背景レイヤーの見本ルート削除');
 	cutEveryMarked(THEME_LAB, 'theme-lab: 背景レイヤーの見本へのリンク除去', 'dock', 2);
 	removeFile('e2e/demo/workspace-background.spec.ts', 'e2e/demo/workspace-background.spec.ts 削除');
+	removeControlRoomZoomSpec();
 	for (const [file, label] of [
 		[MSG_JA, 'messages/ja'],
 		[MSG_EN, 'messages/en']
@@ -898,6 +909,7 @@ function removeControlRoom() {
 	);
 	removeFile('packages/theme/src/css/banto-control-room.css', 'banto-control-room.css 削除');
 	removeFile('packages/theme/tests/control-room.test.ts', 'control-room.test.ts 削除');
+	removeControlRoomZoomSpec();
 
 	// --- 設定画面: プリセット選択肢 + スウォッチ ---
 	// スウォッチは `preset.value === 'control-room'` と比べるので、union から外れると

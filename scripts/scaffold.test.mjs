@@ -561,6 +561,10 @@ test('チャートと dock を外す minimal では、ダッシュボードの�
 			!fs.existsSync(path.join(dir, 'e2e/demo/workspace-background.spec.ts')),
 			'背景レイヤーの demo の spec が残っている'
 		);
+		assert.ok(
+			!fs.existsSync(path.join(dir, 'e2e/demo/control-room-zoom.spec.ts')),
+			'表示倍率 200% の demo の spec が残っている'
+		);
 		const lab = read('routes/(app)/theme-lab/+page.svelte');
 		for (const gone of ['themeLab.workspace', 'theme-lab/workspace', '[scaffold:dock]', 'resolve('])
 			assert.ok(!lab.includes(gone), `/theme-lab に ${gone} が残っている`);
