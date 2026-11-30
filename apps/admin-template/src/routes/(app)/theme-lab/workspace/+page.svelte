@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
 	 * Demo of the workspace background layer (Issue #1000 "ワークスペースの背景レイヤー"; deletable
-	 * together with `@banto/dock-svelte`, docs/template-scope.md §3): a `DockHost` with two floating
-	 * windows over `@banto/ui`'s `WorkspaceBackground`, passed as the host's `background` snippet.
+	 * together with `@banto/dock-svelte`, docs/template-scope.md §3): a `DockHost` with floating
+	 * windows (a list, a trend, an input) over `@banto/ui`'s `WorkspaceBackground`, passed as the
+	 * host's `background` snippet.
 	 *
 	 * - The knobs switch the image (none = the default, the generic demo picture, one that cannot be
 	 *   loaded) and its `dim`. With no image, or one that failed, the workspace shows the theme's
@@ -11,9 +12,14 @@
 	 *   app passes its own asset the same way.
 	 * - The look follows the app's own appearance settings (standard / Glass / Control Room, light /
 	 *   dark): nothing here is specific to one preset. Nothing is saved.
+	 * - The list (`@banto/grid-svelte`) and the trend (`@banto/charts`; `pnpm scaffold` removes the
+	 *   marked regions with it) show generic, fixed values: nothing is read from a server or a
+	 *   device. They are there to see that what is read does not depend on the picture: each
+	 *   window's body is opaque.
 	 */
 	import { resolve } from '$app/paths';
 	import { DockHost, createDockState, type PanelContent } from '@banto/dock-svelte';
+	import { BantoGrid, type GridColumn } from '@banto/grid-svelte';
 	import {
 		PageHeader,
 		SegmentedControl,
@@ -21,8 +27,12 @@
 		type SegmentedOption
 	} from '@banto/ui';
 	import { dockMessages } from '#lib/banto/dockMessages.js';
+	import { gridMessages } from '#lib/banto/i18n.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import demoBackground from './demo-background.svg';
+	// [scaffold:charts] begin
+	import WorkspaceTrend from './WorkspaceTrend.svelte';
+	// [scaffold:charts] end
 
 	type ImageChoice = 'none' | 'demo' | 'broken';
 
@@ -68,6 +78,17 @@
 				height: 220,
 				open: true
 			},
+			// [scaffold:charts] begin
+			{
+				id: 'trend',
+				title: m['themeLab.workspace.panel.trend'](),
+				x: 32,
+				y: 264,
+				width: 360,
+				height: 230,
+				open: true
+			},
+			// [scaffold:charts] end
 			{
 				id: 'form',
 				title: m['themeLab.workspace.panel.form'](),
@@ -81,10 +102,30 @@
 		docked: null
 	});
 
-	const rows = $derived([
-		{ name: m['themeLab.workspace.row.a'](), value: '12.4' },
-		{ name: m['themeLab.workspace.row.b'](), value: '8.0' },
-		{ name: m['themeLab.workspace.row.c'](), value: '31.7' }
+	interface SampleRow {
+		id: string;
+		name: string;
+		value: number;
+	}
+
+	// Generic rows ("Sample A" ...) with fixed values.
+	const SAMPLE_VALUES = [12.4, 8.0, 31.7, 20.5, 4.2, 17.9, 26.3, 9.6];
+	const rows: SampleRow[] = $derived(
+		SAMPLE_VALUES.map((value, i) => {
+			const id = String.fromCharCode(65 + i);
+			return { id, name: m['themeLab.workspace.row.sample']({ id }), value };
+		})
+	);
+	const columns: GridColumn<SampleRow>[] = $derived([
+		{ id: 'name', header: m['themeLab.workspace.col.name'](), accessor: 'name', width: 160 },
+		{
+			id: 'value',
+			header: m['themeLab.workspace.col.value'](),
+			accessor: 'value',
+			width: 100,
+			align: 'right',
+			format: (value) => Number(value).toFixed(1)
+		}
 	]);
 </script>
 
@@ -142,22 +183,13 @@
 {#snippet panel(content: PanelContent)}
 	<div class="panel-body">
 		{#if content.id === 'list'}
-			<table class="rows">
-				<thead>
-					<tr>
-						<th scope="col">{m['themeLab.workspace.col.name']()}</th>
-						<th scope="col" class="num">{m['themeLab.workspace.col.value']()}</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each rows as row (row.name)}
-						<tr>
-							<td>{row.name}</td>
-							<td class="num">{row.value}</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
+			<div class="grid" data-testid="workspace-bg-grid">
+				<BantoGrid {rows} {columns} getRowId={(row) => row.id} messages={gridMessages()} />
+			</div>
+			<!-- [scaffold:charts] begin -->
+		{:else if content.id === 'trend'}
+			<WorkspaceTrend />
+			<!-- [scaffold:charts] end -->
 		{:else}
 			<div class="knob">
 				<label for="workspace-bg-note">{m['themeLab.workspace.field.label']()}</label>
@@ -208,13 +240,13 @@
 		font-size: var(--banto-font-size-sm);
 	}
 
-	/* The workspace's shape: tall enough to move the two windows around. */
+	/* The workspace's shape: tall enough to move the windows around. */
 	.stage {
-		height: 32rem;
+		height: 36rem;
 		min-width: 0;
 	}
 
-	/* Opaque on purpose: what is read (a list, an input) never sits on the picture. Not
+	/* Opaque on purpose: what is read (a list, a trend, an input) never sits on the picture. Not
 	   `--banto-surface`: Glass makes that translucent (the window frame keeps it). */
 	.panel-body {
 		display: flex;
@@ -228,21 +260,11 @@
 		background: var(--banto-surface-overlay);
 	}
 
-	.rows {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: var(--banto-font-size-md);
-	}
-
-	.rows th,
-	.rows td {
-		padding: var(--banto-space-1) var(--banto-space-2);
-		border-bottom: var(--banto-border-width) solid var(--banto-border);
-		text-align: start;
-	}
-
-	.rows .num {
-		text-align: end;
-		font-variant-numeric: tabular-nums;
+	/* The grid fills what the window leaves and scrolls inside itself. */
+	.grid {
+		flex: 1;
+		align-self: stretch;
+		min-height: 0;
+		min-width: 0;
 	}
 </style>

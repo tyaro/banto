@@ -603,6 +603,48 @@ test('チャートと dock を外す minimal では、ダッシュボードの�
 	}
 });
 
+test('charts だけを外して dock を残すと、背景レイヤーの見本はトレンドの窓だけを失う（#1000）', () => {
+	// 見本（/theme-lab/workspace）は dock の資産だが、トレンドの窓だけが `@banto/charts` を使う。
+	// custom で charts だけ外したとき、ページと demo の spec に charts の参照が残らず、一覧と入力は残る。
+	const dir = copyRepo();
+	try {
+		const answers = ['5', 'n', ...Array(9).fill('Y'), 'y'].join('\n') + '\n';
+		const res = runIn(dir, ['--interactive'], answers);
+		assert.equal(res.status, 0, `charts だけの削除が失敗:\n${res.stdout}\n${res.stderr}`);
+		assert.match(res.stdout, /削除する資産: charts\n/);
+		const demo = path.join(dir, 'apps/admin-template/src/routes/(app)/theme-lab/workspace');
+		const page = fs.readFileSync(path.join(demo, '+page.svelte'), 'utf8');
+		const spec = fs.readFileSync(path.join(dir, 'e2e/demo/workspace-background.spec.ts'), 'utf8');
+		assert.ok(
+			!fs.existsSync(path.join(demo, 'WorkspaceTrend.svelte')),
+			'トレンドの部品が残っている'
+		);
+		for (const gone of ['WorkspaceTrend', '[scaffold:charts]', "'trend'", 'panel.trend'])
+			assert.ok(!page.includes(gone), `見本のページに ${gone} が残っている`);
+		for (const gone of ['workspace-bg-trend', '[scaffold:charts]', 'トレンド'])
+			assert.ok(!spec.includes(gone), `demo の spec に ${gone} が残っている`);
+		for (const kept of ['<BantoGrid', "id: 'list'", "id: 'form'", '<WorkspaceBackground'])
+			assert.ok(page.includes(kept), `見本のページから ${kept} が消えた`);
+		for (const kept of ['workspace-bg-grid', 'onOpaqueSurface', 'PRESETS'])
+			assert.ok(spec.includes(kept), `demo の spec から ${kept} が消えた`);
+		assert.ok(!spec.endsWith('\n\n'), 'demo の spec の末尾に空行が残っている');
+		for (const locale of ['ja', 'en']) {
+			const messages = JSON.parse(
+				fs.readFileSync(path.join(dir, `apps/admin-template/messages/${locale}.json`), 'utf8')
+			);
+			const keys = Object.keys(messages).filter((k) => k.startsWith('themeLab.workspace.'));
+			assert.ok(keys.includes('themeLab.workspace.panel.list'), `${locale}: 一覧の文言が消えた`);
+			assert.deepEqual(
+				keys.filter((k) => k.includes('trend')),
+				[],
+				`messages/${locale}.json にトレンドの文言が残っている`
+			);
+		}
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('ガラスを外すプリセットでは AppearanceSection に vibrancy 専用の import が残らない', () => {
 	// 残ると生成物の `pnpm lint`（--max-warnings=0）が未使用警告で落ちる。
 	const section = 'apps/admin-template/src/routes/(app)/settings/AppearanceSection.svelte';
@@ -690,6 +732,31 @@ function expectedUnion({ glass, controlRoom }) {
 	};
 }
 
+function assertBackgroundSpec(bgSpec, sel, where) {
+	assert.equal(
+		bgSpec.includes('Glass: the body of a window stays opaque'),
+		!sel.glass,
+		`${where}: spec の Glass 固有の試験`
+	);
+	assert.equal(bgSpec.includes('[scaffold:glass]'), !sel.glass, `${where}: spec の glass の印`);
+	const presets = /const PRESETS = \[([^\]]*)\] as const;/.exec(bgSpec)?.[1];
+	assert.equal(
+		presets,
+		[
+			"'standard'",
+			...(sel.glass ? [] : ["'glass'"]),
+			...(sel.controlRoom ? [] : ["'control-room'"])
+		].join(', '),
+		`${where}: spec の PRESETS`
+	);
+	for (const kept of [
+		'the image loads behind the windows',
+		'the list is read on an opaque surface',
+		'the trend is read on an opaque surface'
+	])
+		assert.ok(bgSpec.includes(kept), `${where}: spec から ${kept} が消えた`);
+}
+
 function assertThemeState(dir, sel, where) {
 	const index = readIn(dir, 'packages/theme/src/index.ts');
 	const want = expectedUnion(sel);
@@ -740,6 +807,11 @@ function assertThemeState(dir, sel, where) {
 		`${where}: 共用試験`
 	);
 	assert.equal(labSpec.includes('control-room: the preview is dark'), !sel.controlRoom, where);
+	// 背景レイヤーの見本の spec（dock を残す組み合わせ）: 外したプリセットの試験と PRESETS の名前は消え、
+	// ほかの試験（standard の loop・背景の基本）は残る。
+	// dock ごと外した minimal / display では spec 自体が無い。
+	const bgSpec = readIn(dir, 'e2e/demo/workspace-background.spec.ts');
+	if (bgSpec) assertBackgroundSpec(bgSpec, sel, where);
 	assert.equal(
 		exists('packages/theme/tests/glass-boundary.test.ts'),
 		!sel.glass,
