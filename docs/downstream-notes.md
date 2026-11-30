@@ -11,6 +11,43 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## v10.2.0
+
+CHANGELOG [10.2.0] の移行の手順・消費側への注意 5 項目と、upgrading の例 19 を正とする。以下は下流向けの補足
+（banto-industrial・temp-scada に共通。宛先があるものは見出しに書く）。どちらもまだ v9.1.1 なので、
+先に下の v10.0.0・v10.1.0 の節を済ませる（v10.2.0 までまとめて上げてもよい。その場合も 3 つの節を順に確かめる）。
+
+- **`ThemePreset` の網羅**: `'control-room'` が増えた。`switch` を網羅している・`Record<ThemePreset, …>` を書いている所は
+  型エラーになるので、`'control-room'` の分を足す（control-room を出さないアプリは `standard` と同じ扱いでよい）。
+- **見出しの `<span>`（#1092）**: `SurfaceCard` の見出しの `<h2>`、`Modal`・`Drawer` の見出しの `<h3>` の中に `<span>` が
+  1 つ増えた。見た目・読み上げは同じ。見出しを子セレクタで指している自前の CSS と、DOM のスナップショット・`innerHTML` を
+  見ている試験だけ直す。文字・ロール・名前で探している E2E はそのまま通る。
+- **入れ子のプリセット（#1092・#1094）**: glass の画面の中に、別の `data-banto-preset` を付けた要素を置いていれば、
+  その中の grid の面とぼかしが変わる（直る）ので基準画像を作り直す。入れ子にしていなければ変わらない。
+- **tauri 2.13（#1105）**: 自前の `Cargo.lock`・`package.json` を持つ下流は、tauri の Rust の crate と npm の
+  `@tauri-apps/api`・`@tauri-apps/cli` の major・minor を一緒に上げる（tauri の CLI がずれを断る）。Cargo の範囲指定は
+  `"2"` のままなので、上げずに今の組のまま留まることもできる。`local_documents.rs` を写して `webview2-com`・`windows-core` を
+  直接の依存にした下流は、0.39・0.62 のままにする（webview2-com の最新 0.39.1 が windows-core 0.62 のため。
+  版がずれると crate が二重に入る）。
+- **control-room（#1000）→ 監視用の部品を持つ下流（temp-scada・banto-industrial）**: 手順と責任分担は
+  [recipes/control-room-downstream.md](recipes/control-room-downstream.md) が正。要点だけ:
+  - Banto が持つのは配色・枠・発光のテーマ、公開の装飾クラス `.banto-title-plate`、汎用 UI 部品の見た目まで。
+    状態ランプ・監視数値・状態の集計・対象の選択やクリックの通知・設備図やキャンバスの背景は下流の部品で、
+    その部品が Banto のトークンと装飾クラスを**使う**。Banto から下流への依存は足さない。
+  - 状態の色は v10.1.0 の状態の段のトークン（`--banto-<段>`・`-fill`・`-tint`）で示し、装飾のシアン・発光を
+    状態の意味に使わない。control-room でも状態色は暗いテーマのまま。色だけに頼らず、状態名・アイコンを併記する。
+  - 明暗の設定に関係なく常に濃色。自前の部品が `data-theme` の `light` を前提に値を直書きしていれば、トークンに寄せる。
+  - 入れ子のプリセットの境界で止まるのは装飾だけ。面や文字の役割色まで戻すには `data-theme` も付ける。
+    角のトークン（`--banto-radius-*`）と `color-scheme` は戻らない。
+  - control-room も背景レイヤーも**試作**で、トークンの名前・props の名前・見た目は変わることがある。
+    名前を広く使う前に、下流の側で 1 か所（自前の CSS の変数など）にまとめておく。
+- **`WorkspaceBackground`（#1095）→ dock に監視画面を載せる下流**: `DockHost` の `background` に渡す。画像はアプリが配る
+  （Banto は実設備の画像を同梱しない）。SCADA のキャンバス・設備図の背景は下流のもので、このレイヤーは触れない。
+  一覧・入力・トレンドの描画面・ダイアログは不透明な面（`--banto-surface-overlay`）の上に置く。`ThreePaneDock` にはまだ口が無い。
+- **scaffold で作った下流**: control-room はオプション資産 `controlRoom`（`minimal`・`display` が外す）。外したアプリには
+  `applyPreset('control-room')` と `ThemePreset` の `'control-room'` が無い。生成先が `prettier --check` を通る修正
+  （#1100・#1101）は、これから生成するツリーに効く。
+
 ## v10.1.0
 
 CHANGELOG [10.1.0] の移行の手順・消費側への注意 7 項目と、upgrading の例 18 を正とする。以下は下流向けの補足
