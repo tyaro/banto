@@ -1084,6 +1084,11 @@ test('tidyForPrettier: 閉じのない template literal・NUL を含む入力は
 		tidyForPrettier('a.ts', `a\n\n\n\nconst f = () => ${lit};\n`),
 		`a\n\nconst f = () => ${lit};\n`
 	);
+	// キーワードの後の正規表現（`typeof /}/`）も飛ばす。`)` の後など見分けられない `/` は諦める。
+	const kw = 'a\n\n\n\nconst a = `${typeof /}/ && "`"}\n\n\nraw\n\'`;\n';
+	assert.equal(tidyForPrettier('a.ts', kw), kw.replace('a\n\n\n\n', 'a\n\n'));
+	const paren = 'a\n\n\n\nconst a = `${(x) / 2}\n\n\nraw`;\n';
+	assert.equal(tidyForPrettier('a.ts', paren), paren);
 	// 行の中で閉じない正規表現（と見なした `/`）は読み取れないので、そのまま返す。
 	const unclosed = 'a\n\n\n\nconst f = `${(/x\n}`;\n';
 	assert.equal(tidyForPrettier('a.ts', unclosed), unclosed);

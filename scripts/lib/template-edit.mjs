@@ -109,12 +109,30 @@ export function tidyForPrettier(relPath, text) {
 	return restored.includes('\0') ? text : restored;
 }
 
+/** この後に来る `/` は割り算ではなく正規表現リテラルになるキーワード。 */
+const REGEX_PRECEDING_KEYWORDS = new Set([
+	'typeof',
+	'return',
+	'void',
+	'delete',
+	'in',
+	'of',
+	'instanceof',
+	'new',
+	'case',
+	'do',
+	'else',
+	'yield',
+	'await',
+	'throw'
+]);
+
 /**
  * `text` の template literal（バッククォートの文字列。`${ }` の中身ごと）を、改行を含まない
  * 目印 `\0T<番号>\0` に置き換えた文字列と、元の断片の一覧を返す。小さな手書きのスキャナで、
  * `//` 行コメント・ブロックコメント・`'` `"` の文字列（エスケープ考慮、改行で打ち切り）を飛ばし、
  * バックスラッシュのエスケープと `${ }` の入れ子（括弧の深さ・中の文字列・入れ子の
- * template literal）を数える。正規表現リテラルは扱わない。閉じが見つからないなどの異常は
+ * template literal）を数える。正規表現リテラルは `${ }` の中だけ見分ける（`skipExpr`）。閉じが見つからないなどの異常は
  * `null`（呼び出し側は後処理を諦める）。
  * @param {string} text
  * @returns {{ masked: string, literals: string[], ranges: [number, number][] } | null}
@@ -176,13 +194,24 @@ function extractTemplateLiterals(text) {
 				i = e + 2;
 				continue;
 			} else if (c === '/') {
-				// `${ }` の中の `/` は、直前（空白を除く）が演算子・開き括弧・区切りなら正規表現
-				// リテラル、そうでなければ割り算とみなす（JS の字句解析の慣用の見分け方）。正規表現の
-				// 中の `}` や引用符で範囲を取り違えないよう、閉じの `/` まで（文字クラス・エスケープ
-				// 考慮）飛ばす。行の中で閉じないなら諦める（安全側）。
+				// `${ }` の中の `/` を、直前（空白を除く）の字句で見分ける。
+				// - 正規表現リテラル: 先頭・演算子・開き括弧・区切り、または `typeof` `return` などの
+				//   キーワードの後。正規表現の中の `}` や引用符で範囲を取り違えないよう、閉じの `/` まで
+				//   （文字クラス・エスケープ考慮）飛ばす。行の中で閉じないなら諦める。
+				// - 割り算: キーワードでない識別子・数字・`]`・引用符の後。
+				// - それ以外（`)` の後は `if (x) /re/` もありうる・コメントの直後など）は見分けられない
+				//   ので諦める（安全側。後処理をしないだけで、値は変えない）。
 				let k = i - 1;
 				while (k >= start && /\s/.test(text[k])) k--;
-				if (k < start || '(,=:[!&|?{};+-*%<>~^'.includes(text[k])) {
+				let regex = k < start || '(,=:[!&|?{};+-*%<>~^'.includes(text[k]);
+				if (!regex) {
+					if (/[\w$]/.test(text[k])) {
+						let w = k;
+						while (w > start && /[\w$]/.test(text[w - 1])) w--;
+						regex = REGEX_PRECEDING_KEYWORDS.has(text.slice(w, k + 1));
+					} else if (!`]'"\``.includes(text[k])) return -1;
+				}
+				if (regex) {
 					let inClass = false;
 					let j = i + 1;
 					for (; j < n && text[j] !== '\n'; j++) {
