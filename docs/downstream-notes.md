@@ -11,6 +11,22 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## v10.3.0
+
+CHANGELOG [10.3.0] の移行の手順・消費側への注意と、upgrading の例 20 を正とする。以下は下流向けの補足
+（宛先があるものは見出しに書く）。
+
+- **`Builder` の型の書き方（banto-industrial・temp-scada に共通）**: `banto-tauri-panel` の `Builder` が型引数 `R` を持つ
+  ようになり、`build` は型引数を受けなくなった。`.plugin(Builder::new()...build())` は推論されるので変更不要。
+  `Builder` を型として書いている所は `Builder<tauri::Wry>`、`build::<tauri::Wry>()` は `Builder::<tauri::Wry>::new()...build()`。
+  capability は増えず、コマンドの引数・戻り値も変わらない。migration は増えない（v10.2.0 の DB はそのまま）。
+- **banto-industrial（Hub の pop-out）**: パネルの窓の URL を決める口 `Builder::url`・`url_on_main_origin` と、窓を作った
+  直後・最初の読み込みの前に手を入れる口 `Builder::on_window_created` は、Hub の pop-out で使う口。使い方は
+  [recipes/panel-windows.md](recipes/panel-windows.md)。外の origin のパネルの窓は IPC を使わない前提なので、capability は不要。
+  口の経路（`about:blank` → 口 → navigate、証明書 pin が最初の読み込みに間に合うこと、口が失敗したとき窓が残らないこと）の
+  実機は Hub 側（banto-industrial#1281）で確かめる。
+- **temp-scada**: pop-out を使っていなければ版上げだけ（`Builder` の型の書き方も当たらない）。
+
 ## v10.2.0
 
 CHANGELOG [10.2.0] の移行の手順・消費側への注意 5 項目と、upgrading の例 19 を正とする。以下は下流向けの補足

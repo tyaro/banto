@@ -22,8 +22,67 @@
 
 ## [Unreleased]
 
-- chore(fixtures): v10.2.0 のタグ後の外部利用 fixture の ref を `v10.2.0` に更新した。[10.2.0] に「検証した組み合わせ」を追記。
+## [10.3.0] - 2026-12-02
+
+**v10.3.0 — `banto-tauri-panel` に、パネルの窓の URL をアプリが決める口（`Builder::url`・`url_on_main_origin`）と、窓を作った直後・最初の読み込みの前に手を入れる口（`Builder::on_window_created`）を足した（下流 Hub の要請、#1110）。** 12 月に入って落ちていた `DateRangePicker` の試験の日付を固定した（試験のみ、#1111 に同梱）。既存の公開 API の削除・改名は無い（`crates/*/src` の `pub` の行の削除は `pub struct Builder {` → `pub struct Builder<R: Runtime> {` と `pub fn build<R: Runtime>(self)` → `pub fn build(self)` の書き直しだけ、`packages/*/src/index.ts` の export の削除は 0 件）。migration も増えない（v10.2.0 の DB はそのまま使える）。**minor にした理由**: 口を足しただけで、使わなければ挙動は変わらない。ただし `Builder` が型引数 `R` を持ち、`build` が型引数を受けなくなったのはソース互換の破壊で、公開 API の削除・改名を伴わないので、[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の 1.x 系の例外（消費側への注意を明記して minor）に当て、下の A の「移行注意」に書いた。タグを上げるだけで挙動が変わるものは無い。
+
+移行の手順（v10.2.0 から）:
+
+1. 依存のタグを `v10.2.0` から `v10.3.0` に上げる（npm と Rust を同じタグに）。
+2. **`banto-tauri-panel` の `Builder` を型として書いている所**は `Builder<tauri::Wry>` に、**`build::<tauri::Wry>()` と型引数を付けて呼んでいる所**は `Builder::<tauri::Wry>::new()...build()` にする（下の A の「移行注意」）。`.plugin(Builder::new()...build())` と渡すだけなら推論されて変更不要。
+3. コピーしたテンプレートは変更なし。DB・既存の設定も変更なし。詳しい手順は [docs/upgrading.md](docs/upgrading.md) の例 20。
+
+派生アプリへの影響: 依存のタグを上げるだけで動きが変わるものは無い。型エラーになるのは、下の A の「移行注意」に挙げた `Builder` の型の書き方だけ。
+
+| 経路                             | 影響              | 内容                                                                                                                                                                                                                                             |
+| -------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A. 依存（`@banto/*`・`banto-*`） | あり（Rust のみ） | `v10.2.0` → `v10.3.0`（npm と Rust を同じタグに）。API の削除・改名は無い。追加: `banto-tauri-panel` の `Builder::url`・`url_on_main_origin`・`on_window_created`。`Builder` が型引数 `R` を持つようになった（型の書き方に影響）。npm は版数のみ |
+| B. コピーしたテンプレート        | なし              | 版数のみ（`package.json`・`tauri.conf.json`）。`git diff --stat v10.2.0 v10.3.0 -- apps/admin-template/src` は空                                                                                                                                 |
+| C. DB・設定・配布資産            | なし              | migration は増えない。設定キーの追加なし。capability・CSP の変更なし。`tauri.conf.json` は版数のみ                                                                                                                                               |
+
+### A. 共通パッケージ・クレート
+
+- 対象: `banto-tauri-panel`（ほかのパッケージと Rust のクレートは版数のみ）。
+- 更新: `v10.2.0` → `v10.3.0`（npm と Rust を同じタグに）。
+- 追加 API（いずれも任意。使わなければ今までどおり）:
+  - `Builder::url`・`Builder::url_on_main_origin`: パネルの窓の URL をアプリが決める。Hub のように実行時の origin を読むシェル向け。
+  - `Builder::on_window_created`: 窓を作った直後・最初の読み込みの前に、窓へ手を入れる（証明書 pin を最初の読み込みの前に掛けられる）。
+  - 使い方は [docs/recipes/panel-windows.md](docs/recipes/panel-windows.md)、設計は ADR-0037 §8。
+- 挙動の変化（タグを上げるだけで変わるもの）: なし。口を使わなければ挙動は変わらない。
+- 移行注意（ソース互換の破壊。型の書き方に限る）:
+  1. **`Builder` を型として書いている所**: `Builder` が型引数 `R` を持つようになった（`pub struct Builder<R: Runtime>`）。`Builder<tauri::Wry>` と書く。
+  2. **`build::<tauri::Wry>()` と型引数を付けて呼んでいる所**: `build` は型引数を受けなくなった（`pub fn build(self)`）。`Builder::<tauri::Wry>::new()...build()` にする。
+  - `.plugin(Builder::new()...build())` と渡すだけなら、推論されるので変更不要。
+- 消費側への注意（確かめるもの）:
+  1. **capability は増えない**。コマンドの引数・戻り値も変わらない。
+  2. **口を使わないアプリは挙動が変わらない**。
+- 依存を上げずに留まれるか: できる（`v10.2.0` のタグに固定したまま使える）。
+
+### B. コピーしたテンプレート
+
+- 変更なし（版数のみ）。
+
+### C. DB・設定・配布資産
+
+- マイグレーション: 追加なし（v10.2.0 の DB をそのまま使え、旧版のバイナリへそのまま戻せる）。
+- 設定キー: 追加なし。`tauri.conf.json` は版数のみ。
+- capability・CSP: 変更なし（外の origin のパネルの窓は IPC を使わない前提）。
+- 配布物: 変更なし。
+- 配布物に影響しないもの: `DateRangePicker` の試験の日付の固定（#1111）、外部利用 fixture の ref 更新。
+
+### 更新後の確認（この版に関係する範囲）
+
+1. `pnpm check` / `pnpm build` / `cargo test`。型エラーが出るのは `Builder` の型の書き方だけ。
+2. pop-out のパネルの窓を使うアプリは、`Builder` の型の書き方を確かめ、窓が今までどおり開くこと。
+3. 口（`url`・`on_window_created`）を使い始めるアプリは、窓の URL・証明書 pin が最初の読み込みに間に合うこと、口が失敗したとき窓が残らないことを実機で確かめる。
+
+**未検証**: 口の経路（`about:blank` → 口 → navigate、証明書 pin が最初の読み込みに間に合うこと、口が失敗したとき窓が残らないこと）の実機は、Hub 側（banto-industrial#1281）で確かめる。
+
+### 変更の一覧
+
 - feat(banto-tauri-panel): 窓の URL を決める口 `Builder::url`・`url_on_main_origin` と、読み込み前に窓へ手を入れる口 `Builder::on_window_created` を足した（Hub のように実行時の origin を読むシェル向け。証明書 pin を最初の読み込みの前に掛けられる）。未設定なら挙動は変わらない。**消費側への注意**: `Builder` が型引数 `R` を持つようになった。`Builder::new()...build()` を `.plugin(...)` に渡すだけなら推論されて変更不要、`Builder` を型として書いている所は `Builder<tauri::Wry>` に、`build::<tauri::Wry>()` と型引数を付けて呼んでいる所は `Builder::<tauri::Wry>::new()...build()` にする（`build` は型引数を受けなくなった）。capability は増えず、コマンドの引数・戻り値も変わらない。ADR-0037 §8（#1110）。
+
+- chore(fixtures): v10.2.0 のタグ後の外部利用 fixture の ref を `v10.2.0` に更新した。[10.2.0] に「検証した組み合わせ」を追記。
 
 ## [10.2.0] - 2026-11-30
 

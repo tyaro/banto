@@ -1700,3 +1700,39 @@ const presetLabel: Record<ThemePreset, string> = {
    明暗を切り替えても濃色のままであること。
 5. `pnpm scaffold --dry-run` が 4 プリセットで通ること（scaffold を使う派生アプリ）。visual の基準画像を Linux で作り直す。
 6. 同期記録に「v10.2.0 取込済（`ThemePreset` の網羅の有無・見出しのセレクタ・tauri の版・control-room を出すか）」を書く。
+
+### 例 20: v10.2.x → v10.3.0（`banto-tauri-panel` のパネルの窓の URL を決める口と読み込み前の口。A だけ・Rust の型の書き方）
+
+`banto-tauri-panel` に、パネルの窓の URL をアプリが決める口（`Builder::url`・`url_on_main_origin`）と、窓を作った直後・
+最初の読み込みの前に手を入れる口（`Builder::on_window_created`）を足した（下流 Hub の要請、#1110）。API の削除・改名はなく、
+migration もない。**minor**: 口を足しただけで、使わなければ挙動は変わらない。ただし `Builder` が型引数 `R` を持ち、
+`build` が型引数を受けなくなったので、型の書き方によってはソース互換が壊れる（消費側への注意を明記して minor）。
+タグを上げるだけで変わる挙動は無い。
+
+| 経路 | 項目 | 取り込み |
+| ---- | ---- | -------- |
+| A | `banto-tauri-panel` を上げる | **`Builder` が型引数 `R` を持つ**（`Builder<tauri::Wry>`）。**`build` が型引数を受けない**（`build::<tauri::Wry>()` は `Builder::<tauri::Wry>::new()...build()`）。`.plugin(Builder::new()...build())` は推論されるので変更不要。追加: `Builder::url`・`url_on_main_origin`・`on_window_created`（任意） |
+| B | コピーしたテンプレート | 変更なし（版数のみ） |
+| C | DB・設定・配布物 | migration なし。設定キーの追加なし。capability・CSP の変更なし。`tauri.conf.json` は版数のみ |
+
+型の書き方の直し方の例:
+
+```rust
+// Builder を型として書いている所
+let builder: banto_tauri_panel::Builder<tauri::Wry> = banto_tauri_panel::Builder::new();
+
+// build に型引数を付けていた所
+tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new().build());
+```
+
+進め方:
+
+1. A のタグを上げ、`cargo check`・`cargo test` を通す。型エラーが出るのは `Builder` の型の書き方だけ。
+2. 口を使うなら [recipes/panel-windows.md](recipes/panel-windows.md) に沿う。
+
+確認項目:
+
+1. `pnpm check`・`pnpm build`・`cargo test`。
+2. pop-out のパネルの窓を使うアプリは、窓が今までどおり開くこと。
+3. 口を使い始めたアプリは、証明書 pin が最初の読み込みに間に合うこと、口が失敗したとき窓が残らないことを実機で確かめる。
+4. 同期記録に「v10.3.0 取込済（`Builder` の型の書き方・口を使うか）」を書く。
