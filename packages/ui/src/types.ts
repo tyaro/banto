@@ -22,6 +22,17 @@ export interface TabItem {
 	icon?: UiIconComponent;
 	/** Announced but never selected, and skipped by the arrow keys. */
 	disabled?: boolean;
+	/**
+	 * Document tabs (#1114): draw a close button beside the tab and let Delete
+	 * on the tab ask to close it. Both go through `Tabs`' `requestClose(id)`
+	 * (`confirmClose`, then `onclose`). Default `false`.
+	 */
+	closable?: boolean;
+	/**
+	 * Document tabs (#1114): unsaved changes. A dot on the tab, and the text of
+	 * `messages.tabUnsaved` in the tab's accessible name. Default `false`.
+	 */
+	dirty?: boolean;
 }
 
 /**

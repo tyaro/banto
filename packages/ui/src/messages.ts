@@ -6,7 +6,7 @@
  * verbatim, so passing nothing reproduces the stock output.
  *
  * Components with their own text take `messages?: UiMessages` and merge it
- * over the defaults (CommandPalette, ToastHost, Modal, Drawer, ConfirmDialog, DateInput, TimeInput, DateTimeInput, DateRangeInput, DatePicker, DateRangePicker, ThreePaneLayout, Pagination). Apps that localise (admin-template
+ * over the defaults (CommandPalette, ToastHost, Modal, Drawer, ConfirmDialog, DateInput, TimeInput, DateTimeInput, DateRangeInput, DatePicker, DateRangePicker, ThreePaneLayout, Pagination, Tabs). Apps that localise (admin-template
  * does, via Paraglide) pass their own text explicitly - see `LoadingState`'s
  * `label` and admin-template's CommandPalette wrapper.
  */
@@ -126,6 +126,12 @@ export interface UiMessages {
 	paginationPageSizeOption?: (size: number) => string;
 	/** Pagination: the total number of rows (`totalCount`). */
 	paginationTotal?: (count: number) => string;
+	/** Tabs (#1114): a closable tab's close button; `label` is the tab's label. */
+	tabClose?: (label: string) => string;
+	/** Tabs (#1114): the close button of a closable tab with unsaved changes (`dirty`). */
+	tabCloseUnsaved?: (label: string) => string;
+	/** Tabs (#1114): hidden text after the label of a tab with unsaved changes (`dirty`), part of the tab's accessible name. */
+	tabUnsaved?: () => string;
 }
 
 export const defaultUiMessages: Required<UiMessages> = {
@@ -187,5 +193,8 @@ export const defaultUiMessages: Required<UiMessages> = {
 	paginationPageChangedUnknown: (page) => `${page.toLocaleString('ja')} ページ目`,
 	paginationPageSize: () => '表示件数',
 	paginationPageSizeOption: (size) => `${size.toLocaleString('ja')} 件`,
-	paginationTotal: (count) => `全 ${count.toLocaleString('ja')} 件`
+	paginationTotal: (count) => `全 ${count.toLocaleString('ja')} 件`,
+	tabClose: (label) => `${label} を閉じる`,
+	tabCloseUnsaved: (label) => `${label} を閉じる（未保存）`,
+	tabUnsaved: () => '未保存'
 };

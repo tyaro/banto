@@ -246,6 +246,15 @@ export function paginationMessages(): UiMessages {
 	};
 }
 
+/** @banto/ui `Tabs` `messages` (#1114): the close button's name and the unsaved text of document tabs. */
+export function tabsMessages(): UiMessages {
+	return {
+		tabClose: (label) => m['tabs.close']({ label }),
+		tabCloseUnsaved: (label) => m['tabs.closeUnsaved']({ label }),
+		tabUnsaved: () => m['tabs.unsaved']()
+	};
+}
+
 /** @banto/ui `DateTimeInput` `messages` (date-time-pickers §5.5, PR-5): the calendar's copy, the time list's and its own. */
 export function dateTimeInputMessages(): UiMessages {
 	return {

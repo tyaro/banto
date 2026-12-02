@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- feat(ui): `Tabs` に文書タブの任意機能を足した（下流 SCAN-monitor の要請、#1114）。`TabItem` に `closable`（閉じるボタンと、タブ上の Delete）・`dirty`（未保存の印と、タブの名前の「未保存」）、`Tabs` に `confirmClose`（アプリの非同期の確認。`false` と reject は閉じない）・`onclose`（確定して要求が古くないときだけ。アプリが `tabs` から取り除く）・`emptyFocus`（最後のタブを閉じた後のフォーカス先）・`messages`（`tabClose`・`tabCloseUnsaved`・`tabUnsaved`）と、`bind:this` で呼ぶ `requestClose(id)` を足した。選択中を閉じると次（無ければ前）の有効なタブを選び、確認の間にタブが消えた・`closable` でなくなった要求では閉じない。変換中のキー（`isComposing`・`keyCode` 229）は閉じる操作にしない。閉じるボタンは tablist の外に置き（外枠 `.banto-doc-tabs`、`@banto/theme`）、CSS の `order` でタブの直後に並べる。`closable`・`dirty` を付けない既存の使い方は DOM・見た目・挙動とも変わらない。見本は `/ui-demo/document-tabs`（`/ui-demo` の基準画像は変わらない）。使い方は [packages/ui/README.md「文書タブ」](packages/ui/README.md#文書タブtabs-の閉じる操作未保存1114)。
 - chore(fixtures): v10.3.0 のタグ後の外部利用 fixture の ref を `v10.3.0` に更新した。[10.3.0] に「検証した組み合わせ」を追記。
 
 ## [10.3.0] - 2026-12-02
