@@ -165,6 +165,37 @@ id は webview から来て、窓のラベル・読み込むルート・記憶�
   `walkdir` など）は `tauri-build` の経路で既に入っている。feature `tauri` の内側（optional）なので、headless のビルドには入らない。
 - 窓の位置を覚える既製の plugin（`tauri-plugin-window-state`）は引かない（下の案 C）。
 
+### 8. 窓の URL と読み込み前の口（Issue #1110）
+
+下流の Hub（Tauri シェル）は自前の `frontendDist` を持たず、メインの窓を実行時に決まる loopback の HTTPS origin へ
+navigate する。窓ごとの WebView2 の証明書 pin は「最初の読み込みの前」に掛ける必要があるが、plugin は窓を必ず
+`WebviewUrl::App(route)` で作り、作った窓に読み込み前に手を入れる口も無かった。口を 2 つ足す（どちらも未設定なら
+今の挙動のまま）。
+
+- **`Builder::url(f)`**: `f(&AppHandle<R>, id, route) -> Result<WebviewUrl, String>`。窓の URL を決める。`Err` は `open` の
+  エラーで、窓は作らない。`Builder::url_on_main_origin()` はよく使う形（メインの窓の今の URL の path を `/` + route にし、
+  query・fragment を消した `External`）。後から呼んだ方が勝つ。
+- **`Builder::on_window_created(f)`**: `f(&WebviewWindow<R>) -> Result<(), String>`。**設定したときだけ**、窓を
+  `about:blank` で作り、`f` を呼び、`Ok` なら `navigate` で本来の URL へ移す。`f` か `navigate` が `Err` なら窓を
+  `destroy` して `Err` を返す。窓は `track` の前なので、`Destroyed` は id を引けず `panel-closed` は出ない
+  （開けなかった扱い）。`f` の中の `with_webview` の処理はメインスレッドへ順に積まれるので `navigate` より先に走る
+  （WebView2 の `ServerCertificateErrorDetected` の登録を想定）。
+
+**`about:blank` 経由にした理由**: `WebviewWindowBuilder` は build が窓の作成と最初の読み込みを一度に行い、その間に
+`WebviewWindow` を渡す口が無い。いったん空の頁で作り、手を入れてから `navigate` するのが、最初の読み込みの前に
+手を入れられる唯一の経路。既定（未設定）は URL で直接 build し、今の挙動を一切変えない。title の script・背景色・
+`visible(false)` からの復元の流れは両方の経路で同じ（復元の `show` は `navigate` の後）。URL が `App` の path のとき
+（既定の route）は、`navigate` には素の URL が要るので、メインの窓の origin に載せる。
+
+**`Builder` が `R` を持つようになった理由**: hook が `AppHandle<R>` / `WebviewWindow<R>` を受けるため、`Builder<R: Runtime>`
+になり、plugin の内部の state も `PanelState<R>` になった。`Default`・`Clone`・`Debug` は手で書き（`R` に制約を課さない）、
+hook は `Arc<dyn Fn + Send + Sync>`。`Builder::new()...build()` を `.plugin(...)` に渡すだけなら `R` は推論され、変更は要らない。
+`Builder` を型として書いている所は `Builder<tauri::Wry>` に、`build::<tauri::Wry>()` と書いている所は `Builder::<tauri::Wry>::new()...build()` にする（`build` は型引数を受けなくなった）。capability・コマンドの引数・戻り値は変わらない。
+
+**IPC と capability の注意**: 外の origin を読む窓には、Tauri は既定で IPC を許さない（使うなら capability の `remote.urls` が
+要る。安全上は勧めない）。パネルの画面は IPC を使わない前提にする。閉じた知らせ `banto://panel-closed` はメインの窓が
+受けるので、パネルの窓に capability は要らない。`initialization_script`（題名）は外の origin でも効く。
+
 ## 検討した代替案
 
 - **案 A（採用）**: 新しい crate（plugin）+ 純粋な部分を feature で分ける。

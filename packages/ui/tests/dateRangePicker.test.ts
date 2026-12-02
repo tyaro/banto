@@ -10,7 +10,7 @@
  */
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import DateRangePickerHarness from './fixtures/DateRangePickerHarness.svelte';
 
 type PopoverElement = HTMLElement & { showPopover(): void; hidePopover(): void };
@@ -26,7 +26,15 @@ beforeAll(() => {
 		this.style.removeProperty('display');
 	};
 });
-afterEach(cleanup);
+// The calendar opens on today's month; pin "today" into 2026-11, where the cells below live.
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(new Date(2026, 10, 20, 10, 0));
+});
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+});
 
 function setup(props: Record<string, unknown> = {}) {
 	const handlers = {
