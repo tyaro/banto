@@ -22,7 +22,57 @@
 
 ## [Unreleased]
 
+## [10.4.0] - 2026-12-02
+
+**v10.4.0 — `@banto/ui` の `Tabs` に、文書タブの任意機能（閉じる操作・未保存の印・閉じる前の確認・閉じた後のフォーカス先）を足した（下流 SCAN-monitor の要請、#1114）。** 追加のみで、既存の公開 API の削除・改名は無い（`packages/*/src/index.ts` の export の削除は 0 件、`crates/*/src` の `pub` の行の削除も 0 件）。migration も増えない（v10.3.0 の DB はそのまま使える）。**minor にした理由**: 任意のプロパティ・メソッドを足しただけで、`closable`・`dirty` を付けない既存の使い方は DOM・見た目・挙動とも変わらない。
+
+移行の手順（v10.3.0 から）:
+
+1. 依存のタグを `v10.3.0` から `v10.4.0` に上げる（npm と Rust を同じタグに）。
+2. 追従は不要。文書タブを使うなら [packages/ui/README.md](packages/ui/README.md#文書タブtabs-の閉じる操作未保存1114) の節に沿う。
+3. コピーしたテンプレートは見本の追加のみ（取り込みは任意）。DB・既存の設定も変更なし。詳しい手順は [docs/upgrading.md](docs/upgrading.md) の例 21。
+
+派生アプリへの影響: 依存のタグを上げるだけで動きが変わるものは無い。
+
+| 経路                             | 影響 | 内容                                                                                                                                                        |
+| -------------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. 依存（`@banto/*`・`banto-*`） | あり | `v10.3.0` → `v10.4.0`（npm と Rust を同じタグに）。API の削除・改名は無い。追加: `@banto/ui` の `Tabs` の文書タブの任意機能。`@banto/theme` に CSS を追加。 |
+| B. コピーしたテンプレート        | 任意 | 見本 `/ui-demo/document-tabs` と、`messages/{ja,en}.json`・`src/lib/banto/i18n.ts`（`tabsMessages`）の追加。                                                |
+| C. DB・設定・配布資産            | なし | migration は増えない。設定キーの追加なし。capability・CSP の変更なし。`tauri.conf.json` は版数のみ                                                          |
+
+### A. 共通パッケージ・クレート
+
+- 対象: `@banto/ui`（`Tabs`・`TabItem`・メッセージ）、`@banto/theme`（`banto.css`・`banto-control-room.css` に `.banto-doc-tabs` の CSS）。ほかのパッケージとクレートは版数のみ。
+- 更新: `v10.3.0` → `v10.4.0`（npm と Rust を同じタグに）。
+- 追加 API（いずれも任意。使わなければ今までどおり）: `TabItem` の `closable`・`dirty`、`Tabs` の `confirmClose`・`onclose`・`emptyFocus`・`messages`（`tabClose`・`tabCloseUnsaved`・`tabUnsaved`）、`bind:this` で呼ぶ `requestClose(id)`。
+- 挙動の変化（タグを上げるだけで変わるもの）: なし。`closable`・`dirty` を付けない `Tabs` は DOM・見た目・挙動とも変わらない（`/ui-demo` の基準画像も変わらない）。
+- 消費側への注意（確かめるもの）: 追加のみ、追従は不要。使う場合は [packages/ui/README.md](packages/ui/README.md#文書タブtabs-の閉じる操作未保存1114) の文書タブの節に沿う。
+- 依存を上げずに留まれるか: できる（`v10.3.0` のタグに固定したまま使える）。
+
+### B. コピーしたテンプレート
+
+- 追加（取り込みは任意）: 見本 `apps/admin-template/src/routes/(app)/ui-demo/document-tabs/+page.svelte`、`messages/ja.json`・`messages/en.json`（`tabs.close`・`tabs.closeUnsaved`・`tabs.unsaved`）、`src/lib/banto/i18n.ts`（`tabsMessages`）。
+- 既存のファイルの変更: 上記の `messages` と `i18n.ts` への追記のみ。
+
+### C. DB・設定・配布資産
+
+- マイグレーション: 追加なし（v10.3.0 の DB をそのまま使え、旧版のバイナリへそのまま戻せる）。
+- 設定キー: 追加なし。`tauri.conf.json` は版数のみ。
+- capability・CSP: 変更なし。
+- 配布物: 変更なし。
+- 配布物に影響しないもの: 外部利用 fixture の ref 更新（#1113）。
+
+### 更新後の確認（この版に関係する範囲）
+
+1. `pnpm check` / `pnpm build` / `cargo test`。
+2. 文書タブを使い始めるアプリは、閉じる操作・未保存の印・確認の間にタブが消えた場合・最後のタブを閉じた後のフォーカスを確かめる。
+
+**未検証**: WKWebView（macOS の Tauri）での IME の変換中のキー、`display: contents` の tablist の支援技術での読みは、下流（SCAN-monitor）の実機で確かめる。
+
+### 変更の一覧
+
 - feat(ui): `Tabs` に文書タブの任意機能を足した（下流 SCAN-monitor の要請、#1114）。`TabItem` に `closable`（閉じるボタンと、タブ上の Delete）・`dirty`（未保存の印と、タブの名前の「未保存」）、`Tabs` に `confirmClose`（アプリの非同期の確認。`false` と reject は閉じない）・`onclose`（確定して要求が古くないときだけ。アプリが `tabs` から取り除く）・`emptyFocus`（最後のタブを閉じた後のフォーカス先）・`messages`（`tabClose`・`tabCloseUnsaved`・`tabUnsaved`）と、`bind:this` で呼ぶ `requestClose(id)` を足した。選択中を閉じると次（無ければ前）の有効なタブを選び、確認の間にタブが消えた・`closable` でなくなった要求では閉じない。変換中のキー（`isComposing`・`keyCode` 229）は閉じる操作にしない。閉じるボタンは tablist の外に置き（外枠 `.banto-doc-tabs`、`@banto/theme`）、CSS の `order` でタブの直後に並べる。`closable`・`dirty` を付けない既存の使い方は DOM・見た目・挙動とも変わらない。見本は `/ui-demo/document-tabs`（`/ui-demo` の基準画像は変わらない）。使い方は [packages/ui/README.md「文書タブ」](packages/ui/README.md#文書タブtabs-の閉じる操作未保存1114)。
+
 - chore(fixtures): v10.3.0 のタグ後の外部利用 fixture の ref を `v10.3.0` に更新した。[10.3.0] に「検証した組み合わせ」を追記。
 
 ## [10.3.0] - 2026-12-02

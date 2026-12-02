@@ -11,6 +11,23 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## v10.4.0
+
+CHANGELOG [10.4.0] の移行の手順・消費側への注意と、upgrading の例 21 を正とする。以下は下流向けの補足
+（宛先があるものは見出しに書く）。
+
+- **SCAN-monitor（文書タブの要請、#1114）**: `@banto/ui` の `Tabs` に文書タブの任意機能（`TabItem` の `closable`・`dirty`、
+  `Tabs` の `confirmClose`・`onclose`・`emptyFocus`・`messages`、`requestClose(id)`）を足した。使い方は
+  [packages/ui/README.md「文書タブ」](../packages/ui/README.md#文書タブtabs-の閉じる操作未保存1114)、見本は
+  `/ui-demo/document-tabs`（`tabsMessages` を `messages` に渡す）。追加のみで、タグを上げるだけなら追従は不要。
+  migration は増えない（v10.3.0 の DB はそのまま）。capability・CSP も変わらない。
+- **未確認（下流の実機で確かめてほしい）**:
+  - WKWebView（macOS の Tauri）での IME: 変換中のキー（`isComposing`・`keyCode` 229）を閉じる操作にしていないが、
+    実機の WKWebView での変換確定の Enter・Delete は未確認。
+  - `display: contents` の tablist の、支援技術（VoiceOver・NVDA など）での読み。閉じるボタンを tablist の外に置き
+    CSS の `order` で並べているので、読む順と見た目の順が合っているかを確かめる。
+- **banto-industrial・temp-scada**: 文書タブを使わなければ版上げだけ。
+
 ## v10.3.0
 
 CHANGELOG [10.3.0] の移行の手順・消費側への注意と、upgrading の例 20 を正とする。以下は下流向けの補足

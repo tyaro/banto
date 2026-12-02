@@ -1736,3 +1736,27 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 2. pop-out のパネルの窓を使うアプリは、窓が今までどおり開くこと。
 3. 口を使い始めたアプリは、証明書 pin が最初の読み込みに間に合うこと、口が失敗したとき窓が残らないことを実機で確かめる。
 4. 同期記録に「v10.3.0 取込済（`Builder` の型の書き方・口を使うか）」を書く。
+
+### 例 21: v10.3.x → v10.4.0（`@banto/ui` の `Tabs` の文書タブの任意機能。A は追加のみ・B は見本の追加）
+
+`@banto/ui` の `Tabs` に、文書タブの任意機能（閉じる操作・未保存の印・閉じる前の確認・閉じた後のフォーカス先）を足した
+（下流 SCAN-monitor の要請、#1114）。API の削除・改名はなく、migration もない。**minor**: 任意のプロパティ・メソッドを
+足しただけで、`closable`・`dirty` を付けない既存の使い方は DOM・見た目・挙動とも変わらない。追従は不要。
+
+| 経路 | 項目 | 取り込み |
+| ---- | ---- | -------- |
+| A | `@banto/ui`・`@banto/theme` を上げる | 追加のみ。使うなら [packages/ui/README.md「文書タブ」](../packages/ui/README.md#文書タブtabs-の閉じる操作未保存1114) |
+| B | コピーしたテンプレート | 取り込みは任意。見本 `routes/(app)/ui-demo/document-tabs/+page.svelte`、`messages/{ja,en}.json`（`tabs.*`）、`src/lib/banto/i18n.ts`（`tabsMessages`） |
+| C | DB・設定・配布物 | migration なし。設定キーの追加なし。capability・CSP の変更なし。`tauri.conf.json` は版数のみ |
+
+進め方:
+
+1. A のタグを上げ、`pnpm check`・`pnpm build` を通す（追従は不要）。
+2. 文書タブを使うなら、見本とマニュアルに沿って `closable`・`dirty`・`confirmClose`・`onclose` を渡す。`messages` には `tabsMessages()` を渡す。
+
+確認項目:
+
+1. `pnpm check`・`pnpm build`・`cargo test`。
+2. 文書タブを使い始めたアプリは、閉じる操作・未保存の印・確認の間にタブが消えた場合・最後のタブを閉じた後のフォーカスを確かめる。
+3. WKWebView の IME・`display: contents` の tablist の支援技術での読みは実機で確かめる。
+4. 同期記録に「v10.4.0 取込済（文書タブを使うか）」を書く。
