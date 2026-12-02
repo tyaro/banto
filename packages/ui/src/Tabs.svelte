@@ -331,10 +331,13 @@
 	function focusPanel(id: string): void {
 		const el = panelEls[id];
 		if (!el) return;
-		const target = el.querySelector<HTMLElement>(FOCUSABLE);
-		if (target) {
-			target.focus();
-			return;
+		// Try each candidate in turn: skip hidden inputs and anything inside a
+		// `hidden`/`inert` region, and only stop once focus really moved.
+		for (const candidate of el.querySelectorAll<HTMLElement>(FOCUSABLE)) {
+			if (candidate.matches('input[type="hidden"]') || candidate.closest('[inert], [hidden]'))
+				continue;
+			candidate.focus();
+			if (document.activeElement === candidate) return;
 		}
 		if (!el.hasAttribute('tabindex')) {
 			el.setAttribute('tabindex', '-1');

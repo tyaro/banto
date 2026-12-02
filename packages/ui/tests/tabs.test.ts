@@ -773,6 +773,20 @@ describe('Tabs document tabs (#1114)', () => {
 				expect(document.activeElement).toBe(panel);
 			});
 
+			it.each(['hidden-input', 'inert', 'hidden-attr'] as const)(
+				'hideSingleTab: skips unreachable controls (%s) and focuses the next visible one',
+				async (lead) => {
+					render(DocTabsHarness, {
+						initial: [DOCS[0], DOCS[1]],
+						value: 'd1',
+						hideSingleTab: true,
+						lead
+					});
+					await closeBy(how, 'd1');
+					expect(document.activeElement).toBe(screen.getByTestId('field-d2'));
+				}
+			);
+
 			it("moves to the app's empty-state control when no tab is left", async () => {
 				render(DocTabsHarness, { initial: [DOCS[0]] });
 				await closeBy(how, 'd1');

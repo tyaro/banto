@@ -19,6 +19,7 @@
 		remove = true,
 		hideSingleTab = false,
 		bare = false,
+		lead = 'none',
 		messages
 	}: {
 		initial: TabItem[];
@@ -31,6 +32,8 @@
 		hideSingleTab?: boolean;
 		/** Panels without a focusable control. */
 		bare?: boolean;
+		/** Unreachable controls placed before the panel's visible input. */
+		lead?: 'none' | 'hidden-input' | 'inert' | 'hidden-attr';
 		messages?: UiMessages;
 	} = $props();
 
@@ -67,6 +70,9 @@
 >
 	{#snippet panel(id)}
 		<p>Panel {id}</p>
+		{#if lead === 'hidden-input'}<input type="hidden" name="h-{id}" />{/if}
+		{#if lead === 'inert'}<div inert><button type="button">Inert {id}</button></div>{/if}
+		{#if lead === 'hidden-attr'}<div hidden><button type="button">Hidden {id}</button></div>{/if}
 		{#if !bare}<input data-testid="field-{id}" />{/if}
 	{/snippet}
 </Tabs>
