@@ -1175,13 +1175,21 @@ input.banto-switch[type='checkbox'][role='switch']:disabled {
    close button an `order` so a button follows its tab. */
 .banto-doc-tabs {
 	display: flex;
-	flex-wrap: wrap;
+	/* No wrapping: a close button would land alone at the start of the next
+	   row and read as the next tab's. What does not fit scrolls sideways. */
+	flex-wrap: nowrap;
+	overflow-x: auto;
 	gap: var(--banto-space-1) var(--banto-space-2);
 	border-bottom: var(--banto-border-width) solid var(--banto-border);
 }
 
 .banto-doc-tabs > .banto-tabs {
 	display: contents;
+}
+
+.banto-doc-tabs > .banto-tabs > [role='tab'],
+.banto-doc-tabs > .banto-doc-tabs__close {
+	flex-shrink: 0;
 }
 
 .banto-doc-tabs__close {

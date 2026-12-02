@@ -753,6 +753,26 @@ describe('Tabs document tabs (#1114)', () => {
 				expect(document.activeElement).toBe(tabOf('d2'));
 			});
 
+			it('hideSingleTab: moves into the remaining panel when the list drops to one tab', async () => {
+				render(DocTabsHarness, { initial: [DOCS[0], DOCS[1]], value: 'd1', hideSingleTab: true });
+				await closeBy(how, 'd1');
+				expect(screen.queryByRole('tablist')).toBeNull();
+				expect(document.activeElement).toBe(screen.getByTestId('field-d2'));
+			});
+
+			it('hideSingleTab: focuses the panel itself when it has no focusable control', async () => {
+				const { container } = render(DocTabsHarness, {
+					initial: [DOCS[0], DOCS[1]],
+					value: 'd1',
+					hideSingleTab: true,
+					bare: true
+				});
+				await closeBy(how, 'd1');
+				const panel = container.querySelector<HTMLElement>('.banto-tabs__panel:not([hidden])');
+				expect(panel).not.toBeNull();
+				expect(document.activeElement).toBe(panel);
+			});
+
 			it("moves to the app's empty-state control when no tab is left", async () => {
 				render(DocTabsHarness, { initial: [DOCS[0]] });
 				await closeBy(how, 'd1');

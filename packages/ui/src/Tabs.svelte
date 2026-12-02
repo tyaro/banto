@@ -27,7 +27,8 @@
 	 *   element, so changing the number of tabs never recreates its content. A
 	 *   lone disabled tab stays hidden as before (and, unless `keepMounted`,
 	 *   unrendered). `value` / `onchange` behave as usual. With two or more
-	 *   tabs nothing changes.
+	 *   tabs nothing changes. Closing a tab down to one (focus restore) moves
+	 *   focus into the remaining panel, as there is no tab button to land on.
 	 * - Disabled tabs carry `aria-disabled` (still announced, never selected).
 	 *
 	 * Document tabs (#1114) - optional, nothing below applies unless a tab sets
@@ -302,9 +303,31 @@
 			await tick();
 			if (destroyed) return true;
 			if (selected === undefined) emptyFocus?.()?.focus();
+			else if (single) focusPanel(selected);
 			else document.getElementById(tabId(selected))?.focus();
 		}
 		return true;
+	}
+
+	// With one tab left under `hideSingleTab` there is no tab button: focus goes
+	// into the remaining panel (its first focusable control, else the panel
+	// itself, made focusable only until it loses focus).
+	const panelEls: Record<string, HTMLElement | null> = {};
+	const FOCUSABLE =
+		'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+	function focusPanel(id: string): void {
+		const el = panelEls[id];
+		if (!el) return;
+		const target = el.querySelector<HTMLElement>(FOCUSABLE);
+		if (target) {
+			target.focus();
+			return;
+		}
+		if (!el.hasAttribute('tabindex')) {
+			el.setAttribute('tabindex', '-1');
+			el.addEventListener('blur', () => el.removeAttribute('tabindex'), { once: true });
+		}
+		el.focus();
 	}
 
 	function closeName(tab: TabItem): string {
@@ -393,6 +416,7 @@
 		aria-labelledby={single ? undefined : tabId(tab.id)}
 		tabindex={single ? undefined : 0}
 		hidden={tab.id !== selected}
+		bind:this={panelEls[tab.id]}
 	>
 		{#if keepMounted || tab.id === selected}
 			{@render panel(tab.id)}

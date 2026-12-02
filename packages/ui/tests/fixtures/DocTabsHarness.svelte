@@ -17,6 +17,8 @@
 		onclose,
 		onchange,
 		remove = true,
+		hideSingleTab = false,
+		bare = false,
 		messages
 	}: {
 		initial: TabItem[];
@@ -26,6 +28,9 @@
 		onclose?: (id: string) => void;
 		onchange?: (id: string) => void;
 		remove?: boolean;
+		hideSingleTab?: boolean;
+		/** Panels without a focusable control. */
+		bare?: boolean;
 		messages?: UiMessages;
 	} = $props();
 
@@ -53,6 +58,7 @@
 	bind:value
 	label="Documents"
 	{activation}
+	{hideSingleTab}
 	{confirmClose}
 	onclose={handleClose}
 	{onchange}
@@ -61,7 +67,7 @@
 >
 	{#snippet panel(id)}
 		<p>Panel {id}</p>
-		<input data-testid="field-{id}" />
+		{#if !bare}<input data-testid="field-{id}" />{/if}
 	{/snippet}
 </Tabs>
 {#if tabs.length === 0}
