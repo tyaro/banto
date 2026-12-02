@@ -82,6 +82,17 @@
 - 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
   - タグの前（main の `ab2b1b9c`、`workflow_dispatch`）: [run 46883046233](https://github.com/tyaro/banto/actions/runs/46883046233)（success）。
   - タグの push（`v10.4.0`、main の `ab2b1b9c9dba7f08bd917599db6bdb47d8a92d50`）: [run 46883698330](https://github.com/tyaro/banto/actions/runs/46883698330)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 版は v10.3.0 と同じ（ubuntu-latest、タグの run のログの install 行と toolchain 行から取った）。
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.59.2                          |
+    | SvelteKit          | 3.4.1                           |
+    | Vite               | 8.4.0                           |
+    | vite-plugin-svelte | 7.3.2                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [10.3.0] - 2026-12-02
 
