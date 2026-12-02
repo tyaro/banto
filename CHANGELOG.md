@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v10.4.0 のタグ後の外部利用 fixture の ref を `v10.4.0` に更新した。[10.4.0] に「検証した組み合わせ」を追記。
+
 ## [10.4.0] - 2026-12-02
 
 **v10.4.0 — `@banto/ui` の `Tabs` に、文書タブの任意機能（閉じる操作・未保存の印・閉じる前の確認・閉じた後のフォーカス先）を足した（下流 SCAN-monitor の要請、#1114）。** 追加のみで、既存の公開 API の削除・改名は無い（`packages/*/src/index.ts` の export の削除は 0 件、`crates/*/src` の `pub` の行の削除も 0 件）。migration も増えない（v10.3.0 の DB はそのまま使える）。**minor にした理由**: 任意のプロパティ・メソッドを足しただけで、`closable`・`dirty` を付けない既存の使い方は DOM・見た目・挙動とも変わらない。
@@ -74,6 +76,12 @@
 - feat(ui): `Tabs` に文書タブの任意機能を足した（下流 SCAN-monitor の要請、#1114）。`TabItem` に `closable`（閉じるボタンと、タブ上の Delete）・`dirty`（未保存の印と、タブの名前の「未保存」）、`Tabs` に `confirmClose`（アプリの非同期の確認。`false` と reject は閉じない）・`onclose`（確定して要求が古くないときだけ。アプリが `tabs` から取り除く）・`emptyFocus`（最後のタブを閉じた後のフォーカス先）・`messages`（`tabClose`・`tabCloseUnsaved`・`tabUnsaved`）と、`bind:this` で呼ぶ `requestClose(id)` を足した。選択中を閉じると次（無ければ前）の有効なタブを選び、確認の間にタブが消えた・`closable` でなくなった要求では閉じない。変換中のキー（`isComposing`・`keyCode` 229）は閉じる操作にしない。閉じるボタンは tablist の外に置き（外枠 `.banto-doc-tabs`、`@banto/theme`）、CSS の `order` でタブの直後に並べる。`closable`・`dirty` を付けない既存の使い方は DOM・見た目・挙動とも変わらない。見本は `/ui-demo/document-tabs`（`/ui-demo` の基準画像は変わらない）。使い方は [packages/ui/README.md「文書タブ」](packages/ui/README.md#文書タブtabs-の閉じる操作未保存1114)。
 
 - chore(fixtures): v10.3.0 のタグ後の外部利用 fixture の ref を `v10.3.0` に更新した。[10.3.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `ab2b1b9c`、`workflow_dispatch`）: [run 46883046233](https://github.com/tyaro/banto/actions/runs/46883046233)（success）。
+  - タグの push（`v10.4.0`、main の `ab2b1b9c9dba7f08bd917599db6bdb47d8a92d50`）: [run 46883698330](https://github.com/tyaro/banto/actions/runs/46883698330)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
 
 ## [10.3.0] - 2026-12-02
 
