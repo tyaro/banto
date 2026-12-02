@@ -204,6 +204,34 @@
 		color-mix(in srgb, var(--banto-control-room-accent) 60%, transparent);
 }
 
+/* Document tabs (#1114): the frame draws the line, and the selected tab's
+   cyan line runs on under its close button. */
+[data-banto-preset='control-room']
+	.banto-doc-tabs:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	border-bottom-color: var(--banto-control-room-line);
+}
+
+[data-banto-preset='control-room']
+	.banto-doc-tabs__close[data-selected='true']:not(
+		:where(
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room']),
+			[data-banto-preset='control-room']
+				[data-banto-preset]:not([data-banto-preset='control-room'])
+				*
+		)
+	) {
+	border-bottom-color: var(--banto-control-room-accent);
+}
+
 /* Selected segment: the same deep fill and cyan edge as the primary button. */
 [data-banto-preset='control-room']
 	.banto-segmented:not(

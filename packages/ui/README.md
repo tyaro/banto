@@ -14,21 +14,21 @@ props / snippet / コールバックで受け取り、アプリのストア・`$
 （層の補助の後の節。ADR-0018 §11）。段階 6 でヘッダーの行に入れるナビ `HeaderNav` を足した
 （`LauncherBar` の後の節。ADR-0018 §12）。
 
-| 部品                  | 役割                                                                                                            | props / snippet                                                                                                                          |
-| --------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `PageHeader`          | ページの `<h1>` + 説明 + 操作（`view-transition-name`）                                                         | `title` `hideTitle?` `description?` `actions?`(snippet)                                                                                  |
-| `SurfaceCard`         | 区画・カードの面（`<h2>` 見出し + 本文 + フッタ）                                                               | `title?` `description?` `children` `footer?`                                                                                             |
-| `StatusBadge`         | 状態/ロールのバッジ（色だけに頼らず常にアイコンを出す）                                                         | `variant` `label` `icon?`                                                                                                                |
-| `IconButton`          | アイコンだけのボタン（`label` が `aria-label` と `Tooltip`。`title` は付けない）                                | `label` `icon` `size?`(`'sm'`/`'md'`) `onclick`                                                                                          |
-| `Tooltip`             | ホバー・キーボードのフォーカスで出る短い説明（`role="tooltip"`。吹き出しに乗っても消えない、Esc で閉じる）      | `text` `describe?`(既定 `true` = `aria-describedby`) `delay?` `children`(snippet。受け取った props をトリガーに展開)                     |
-| `Tabs`                | 同じページの中で表示を切り替えるタブ（`.banto-tabs`。ページのリンクは `.banto-section-nav`）                    | `tabs`(`TabItem[]`) `value?`(bindable) `label?`/`labelledby?` `activation?` `onchange?` `keepMounted?` `hideSingleTab?` `panel`(snippet) |
-| `SegmentedControl`    | 少しの選択肢から 1 つ（`.banto-segmented`。中身はネイティブのラジオ、外枠は `radiogroup`）                      | `options`(`SegmentedOption[]`) `value?`(bindable) `name` `label?`/`labelledby?` `size?` `disabled?` `onchange?`                          |
-| `Pagination`          | 前・次とページの表示だけのページ送り（[Pagination](#pagination1070)。制御された部品、件数の選択と全件数は任意） | `page` `pageCount?` `hasNext?` `onPageChange` `pageSize?` `pageSizeOptions?` `onPageSizeChange?` `totalCount?` `label?` `messages?`      |
-| `Button`              | 文字のボタン（`@banto/theme` の `.banto-btn`。`loading` は幅を変えずスピナー）                                  | `variant?` `size?` `loading?` `icon?` `type?` `disabled?` `onclick` `children`                                                           |
-| `EmptyState`          | ページ単位の「データなし」                                                                                      | `icon?` `title` `description?` `action?`(snippet)                                                                                        |
-| `ErrorState`          | ページ単位のエラー（`role="alert"`）                                                                            | `icon?` `title` `description?` `action?`(snippet)                                                                                        |
-| `LoadingState`        | ページ単位の読み込み中（スケルトン + `aria-live` の文言）                                                       | `label?` `lines?`                                                                                                                        |
-| `WorkspaceBackground` | ワークスペースの最背面の飾りの層（[WorkspaceBackground](#workspacebackground次の版から試作)）                   | `src?` `dim?` `fit?` `onerror?`                                                                                                          |
+| 部品                  | 役割                                                                                                                                                                   | props / snippet                                                                                                                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PageHeader`          | ページの `<h1>` + 説明 + 操作（`view-transition-name`）                                                                                                                | `title` `hideTitle?` `description?` `actions?`(snippet)                                                                                                                                       |
+| `SurfaceCard`         | 区画・カードの面（`<h2>` 見出し + 本文 + フッタ）                                                                                                                      | `title?` `description?` `children` `footer?`                                                                                                                                                  |
+| `StatusBadge`         | 状態/ロールのバッジ（色だけに頼らず常にアイコンを出す）                                                                                                                | `variant` `label` `icon?`                                                                                                                                                                     |
+| `IconButton`          | アイコンだけのボタン（`label` が `aria-label` と `Tooltip`。`title` は付けない）                                                                                       | `label` `icon` `size?`(`'sm'`/`'md'`) `onclick`                                                                                                                                               |
+| `Tooltip`             | ホバー・キーボードのフォーカスで出る短い説明（`role="tooltip"`。吹き出しに乗っても消えない、Esc で閉じる）                                                             | `text` `describe?`(既定 `true` = `aria-describedby`) `delay?` `children`(snippet。受け取った props をトリガーに展開)                                                                          |
+| `Tabs`                | 同じページの中で表示を切り替えるタブ（`.banto-tabs`。ページのリンクは `.banto-section-nav`）。閉じる操作・未保存の印は[文書タブ](#文書タブtabs-の閉じる操作未保存1114) | `tabs`(`TabItem[]`) `value?`(bindable) `label?`/`labelledby?` `activation?` `onchange?` `keepMounted?` `hideSingleTab?` `confirmClose?` `onclose?` `emptyFocus?` `messages?` `panel`(snippet) |
+| `SegmentedControl`    | 少しの選択肢から 1 つ（`.banto-segmented`。中身はネイティブのラジオ、外枠は `radiogroup`）                                                                             | `options`(`SegmentedOption[]`) `value?`(bindable) `name` `label?`/`labelledby?` `size?` `disabled?` `onchange?`                                                                               |
+| `Pagination`          | 前・次とページの表示だけのページ送り（[Pagination](#pagination1070)。制御された部品、件数の選択と全件数は任意）                                                        | `page` `pageCount?` `hasNext?` `onPageChange` `pageSize?` `pageSizeOptions?` `onPageSizeChange?` `totalCount?` `label?` `messages?`                                                           |
+| `Button`              | 文字のボタン（`@banto/theme` の `.banto-btn`。`loading` は幅を変えずスピナー）                                                                                         | `variant?` `size?` `loading?` `icon?` `type?` `disabled?` `onclick` `children`                                                                                                                |
+| `EmptyState`          | ページ単位の「データなし」                                                                                                                                             | `icon?` `title` `description?` `action?`(snippet)                                                                                                                                             |
+| `ErrorState`          | ページ単位のエラー（`role="alert"`）                                                                                                                                   | `icon?` `title` `description?` `action?`(snippet)                                                                                                                                             |
+| `LoadingState`        | ページ単位の読み込み中（スケルトン + `aria-live` の文言）                                                                                                              | `label?` `lines?`                                                                                                                                                                             |
+| `WorkspaceBackground` | ワークスペースの最背面の飾りの層（[WorkspaceBackground](#workspacebackground次の版から試作)）                                                                          | `src?` `dim?` `fit?` `onerror?`                                                                                                                                                               |
 
 `PageHeader` の `hideTitle` は既定 `false`。シェルに同じタイトルがある画面では `true` にすると、
 内容側の `<h1>` を読み上げ用に残し、説明と操作だけを表示する。説明も操作もない場合は可視の行を作らない。
@@ -388,6 +388,96 @@ formatShortcut('Mod+S', 'mac'); // '⌘S'（記号だけ。文言は持たない
 - テーマとの関係: `--banto-bg-image`（glass のページ全体のグラデーション。シェルの `body` が描く）とは別のもの。
   この層はプリセット（standard・glass・control-room）と明暗のどれでも同じに働く。glass では、半透明の
   ウィンドウ越しに背景がぼけて見える。
+
+## 文書タブ（Tabs の閉じる操作・未保存、#1114）
+
+エディタのように「開いている文書」をタブで並べるときの、`Tabs` の任意の機能。`TabItem` に `closable`・`dirty` を
+付けたタブだけに効き、付けなければ `Tabs` の DOM・見た目・挙動は変わらない。
+
+```svelte
+<script lang="ts">
+	import { Tabs, type TabItem } from '@banto/ui';
+
+	let docs = $state([{ id: 'sheet-12', name: 'Sheet1', dirty: false }]);
+	let selected = $state<string>();
+	const tabs: TabItem[] = $derived(
+		docs.map((d) => ({ id: d.id, label: d.name, closable: true, dirty: d.dirty }))
+	);
+	let tabsRef: Tabs;
+	let openButton: HTMLButtonElement | undefined = $state();
+
+	// 保存・破棄・中止はアプリが聞く。false と reject は「閉じない」。
+	async function confirmClose(id: string): Promise<boolean> {
+		const doc = docs.find((d) => d.id === id);
+		if (!doc?.dirty) return true;
+		const choice = await askSaveDiscardCancel(doc); // アプリの確認
+		if (choice === 'cancel') return false;
+		if (choice === 'save') await save(doc); // 失敗したら throw。エラーの表示はアプリ
+		return true;
+	}
+</script>
+
+<svelte:window
+	onkeydown={(e) => {
+		// アプリのショートカットも同じ経路を通す
+		if (e.ctrlKey && e.key === 'w' && selected) {
+			e.preventDefault();
+			void tabsRef.requestClose(selected);
+		}
+	}}
+/>
+
+<Tabs
+	bind:this={tabsRef}
+	{tabs}
+	bind:value={selected}
+	label="開いている文書"
+	{confirmClose}
+	onclose={(id) => (docs = docs.filter((d) => d.id !== id))}
+	emptyFocus={() => openButton}
+>
+	{#snippet panel(id)}<Editor docId={id} />{/snippet}
+</Tabs>
+{#if docs.length === 0}
+	<button bind:this={openButton} type="button" onclick={openDocument}>文書を開く</button>
+{/if}
+```
+
+- **`TabItem.closable`**: タブの隣に閉じるボタンを出し、タブの上の Delete でも閉じられる（`aria-keyshortcuts="Delete"`）。
+  **`TabItem.dirty`**: 未保存の印（点）を出し、タブのアクセシブルな名前に「未保存」を足す（閉じるボタンの名前も
+  「〜 を閉じる（未保存）」になる）。`dirty` だけを付けてもよい（閉じられないタブの未保存の印）。
+- **閉じる経路は 1 つ**。閉じるボタン・Delete・`requestClose(id)`（`bind:this` で呼ぶ。アプリのショートカット用）は
+  どれも「`confirmClose(id)` → 次の選択 → `onclose(id)`」を通る。
+  - `confirmClose?: (id) => boolean | Promise<boolean>` — アプリの確認。`true` だけが「閉じる」。`false`（中止）と
+    reject（保存の失敗など）は閉じない。**reject は `Tabs` が握りつぶす**ので、エラーの表示は `confirmClose` の中で
+    アプリが行う。省略するとすぐ閉じる。
+  - `onclose?: (id) => void` — 確定して、要求が古くなっていないときだけ呼ばれる。**ここでアプリが `tabs` から
+    取り除く**（`Tabs` は配列を持たない）。
+  - `requestClose(id): Promise<boolean>` — 閉じたら `true`、閉じなかったら `false`（reject しない）。
+- **古い要求では閉じない**。確認を待つ間に、そのタブが `tabs` から消えた・`closable` でなくなったら、答えが
+  `true` でも `onclose` を呼ばない（同じ id のタブが開き直されていても同じ）。確認中のタブへの 2 回目の要求は、
+  新しい確認を出さず 1 回目の要求に合流する（同じ Promise を返す）。対象は id で決まるので、確認の間に `tabs` が
+  入れ替わっても、選択中の別の文書を閉じることはない。**id は文書ごとに安定した値にする**（同名の文書があってよい）。
+- **選択**: 選択中のタブを閉じると、次の有効なタブ、無ければ前の有効なタブを選ぶ（`onclose` の前に `value` を
+  書き換え、`onchange` を呼ぶ）。選択していないタブを閉じても選択は変わらない。閉じる操作以外でタブが消えたときは、
+  従来どおり最初の有効なタブになる（`onchange` は呼ばない）。
+- **フォーカス**: 閉じる操作のときフォーカスがタブの列（タブ・閉じるボタン）か、閉じるタブのパネルの中に
+  あったら、閉じた後に選択中のタブへ移す。タブが残らないときは `emptyFocus?: () => HTMLElement | null | undefined` が
+  返す要素（アプリの空状態の操作）へ移す。それ以外の場所から `requestClose` を呼んだときは、フォーカスを動かさない
+  （`await requestClose(id)` の後にアプリが決めてよい）。
+- **閉じるボタン**はマウスと、スクリーンリーダーの読み進め用（`tabindex="-1"`。名前は「{タブの名前} を閉じる」）。
+  キーボードは Delete を使う。クリックしてもタブは選択されない。タブの中にも tablist の中にも置かない
+  （tablist の子はタブだけにする）ので、closable なタブがあるときは外枠が `.banto-doc-tabs` になり、その中の
+  tablist（`.banto-tabs`）は `display: contents` になる。閉じるボタンは CSS の `order` でタブの直後に並ぶ。
+  外枠に自分の CSS を当てるときは `.banto-doc-tabs` を対象にする。
+- **IME**: 変換中のキー（`isComposing`、または `keyCode` が 229）は閉じる操作にしない。Mac のキーボードで
+  Delete が無い機種は Fn+Delete になるので、アプリのショートカット（Cmd+W など）を `requestClose` に結ぶとよい。
+- **文言**: `messages` の `tabClose(label)`・`tabCloseUnsaved(label)`・`tabUnsaved()`（既定は日本語）。
+- **アプリの責任**: 下書きの本文、保存の確認の文言と画面、保存の失敗の表示、スクロール位置・カーソル・Undo の
+  履歴と、閉じた文書の復元。`Tabs` が持つのは、閉じる要求の経路・選択・フォーカスだけ。
+
+見本は admin-template の `/ui-demo/document-tabs`（同名の 3 文書。中止・保存の失敗・破棄／保存して閉じる・最後の
+タブを閉じたときの空状態）。
 
 ## Pagination（#1070）
 

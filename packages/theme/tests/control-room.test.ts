@@ -167,7 +167,7 @@ describe('control-room: a nested preset is a boundary', () => {
 		.filter((s) => s.includes(OWN) && !s.startsWith(':is(:root'));
 
 	it('covers every rule that matches through an ancestor with the preset', () => {
-		expect(selectors.length).toBe(14);
+		expect(selectors.length).toBe(16);
 		for (const s of selectors) {
 			expect(s.startsWith(`${OWN} .`)).toBe(true);
 			expect(s.replace(/::[a-z-]+$/, '').endsWith(BOUNDARY)).toBe(true);

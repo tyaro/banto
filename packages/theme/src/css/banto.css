@@ -1150,6 +1150,96 @@ input.banto-switch[type='checkbox'][role='switch']:disabled {
 	outline-offset: var(--banto-border-width);
 }
 
+/* A tab with unsaved changes (#1114): a dot after the label, and hidden text
+   that is part of the tab's accessible name. */
+.banto-tabs__dirty {
+	flex: none;
+	width: 0.5em;
+	height: 0.5em;
+	border-radius: 50%;
+	background: currentColor;
+}
+
+.banto-tabs__sr {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* Document tabs (#1114): tabs that can be closed. The close buttons are not in
+   the tablist (it may only own tabs): this frame takes over the tablist's
+   layout, the tablist is `display: contents`, and <Tabs> gives each tab and
+   close button an `order` so a button follows its tab. */
+.banto-doc-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--banto-space-1) var(--banto-space-2);
+	border-bottom: var(--banto-border-width) solid var(--banto-border);
+}
+
+.banto-doc-tabs > .banto-tabs {
+	display: contents;
+}
+
+.banto-doc-tabs__close {
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	/* The shape of the button: a narrow column right after its tab. */
+	width: var(--banto-control-height-sm);
+	min-height: var(--banto-control-height-lg);
+	margin: 0;
+	/* Takes back the row gap, so the tab and its close button read as one. */
+	margin-inline-start: calc(-1 * var(--banto-space-2));
+	padding: 0;
+	border: none;
+	border-bottom: var(--banto-border-width-strong) solid transparent;
+	border-radius: 0;
+	background: transparent;
+	color: var(--banto-text-muted);
+	font: inherit;
+	font-size: var(--banto-font-size-lg);
+	line-height: 1;
+	cursor: pointer;
+	transition:
+		background var(--banto-duration-fast) var(--banto-ease-out),
+		color var(--banto-duration-fast) var(--banto-ease-out);
+}
+
+.banto-doc-tabs__close:hover {
+	background: var(--banto-surface-hover);
+	color: var(--banto-text);
+}
+
+.banto-doc-tabs__close:focus-visible {
+	outline: var(--banto-border-width-strong) solid currentColor;
+	outline-offset: calc(-1 * var(--banto-border-width-strong));
+}
+
+/* The selected tab's underline runs on under its close button. */
+.banto-doc-tabs__close[data-selected='true'] {
+	border-bottom-color: var(--banto-primary-hover);
+}
+
+@media (forced-colors: active) {
+	.banto-tabs__dirty {
+		forced-color-adjust: none;
+		background: CanvasText;
+	}
+
+	.banto-doc-tabs__close:not([data-selected='true']) {
+		border-bottom-style: none;
+	}
+
+	.banto-doc-tabs__close[data-selected='true'] {
+		border-bottom-color: Highlight;
+	}
+}
+
 @media (forced-colors: active) {
 	/* Same as .banto-section-nav: only the selected tab keeps its underline. */
 	.banto-tabs > [role='tab']:not([aria-selected='true']) {
