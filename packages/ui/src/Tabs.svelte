@@ -47,8 +47,10 @@
 	 * - Closing the selected tab selects the next enabled tab, else the previous
 	 *   one (`value` and `onchange`, before `onclose`); closing another tab
 	 *   keeps the selection. When focus was in the tab row (or in the closing
-	 *   tab's panel) it moves to the selected tab afterwards, and with no tab
-	 *   left to `emptyFocus()`'s element.
+	 *   tab's panel) when asked, and is still there (or lost) once the tab is
+	 *   gone, it moves to the selected tab, and with no tab left to
+	 *   `emptyFocus()`'s element; focus the user moved elsewhere meanwhile
+	 *   stays.
 	 * - The close button is not inside the tab (no nested controls) and not
 	 *   inside the tablist either (a tablist may only own tabs): the tablist is
 	 *   `display: contents` in a `.banto-doc-tabs` frame, the close buttons are
@@ -248,19 +250,22 @@
 	export function requestClose(id: string): Promise<boolean> {
 		const active = document.activeElement;
 		const inRow = !!active && !!listEl?.contains(active);
-		const inClosingPanel =
-			!!active && id === selected && !!document.getElementById(panelId(id))?.contains(active);
-		return startClose(id, inRow || inClosingPanel);
+		const inClosingPanel = !!active && id === selected && !!panelEls[id]?.contains(active);
+		return startClose(id, inRow || inClosingPanel, panelEls[id] ?? null);
 	}
 
-	function startClose(id: string, restoreFocus: boolean): Promise<boolean> {
+	function startClose(
+		id: string,
+		restoreFocus: boolean,
+		panel: HTMLElement | null = null
+	): Promise<boolean> {
 		const current = pending.get(id);
 		if (current) return current.promise;
 		if (!isClosable(id)) return Promise.resolve(false);
 		const request: CloseRequest = { promise: Promise.resolve(false), stale: false };
 		pending.set(id, request);
 		pendingCount = pending.size;
-		request.promise = runClose(id, request, restoreFocus).finally(() => {
+		request.promise = runClose(id, request, restoreFocus, panel).finally(() => {
 			pending.delete(id);
 			pendingCount = pending.size;
 		});
@@ -270,7 +275,8 @@
 	async function runClose(
 		id: string,
 		request: CloseRequest,
-		restoreFocus: boolean
+		restoreFocus: boolean,
+		panel: HTMLElement | null
 	): Promise<boolean> {
 		let confirmed = true;
 		if (confirmClose) {
@@ -302,6 +308,13 @@
 		if (restoreFocus) {
 			await tick();
 			if (destroyed) return true;
+			// Only when focus is still lost (a closed element's focus falls to the
+			// body) or still in the tab row / the closed panel: a user who moved on
+			// to another input while the app was confirming stays there.
+			const active = document.activeElement;
+			const lost = !active || active === document.body;
+			const inScope = !!active && (!!listEl?.contains(active) || !!panel?.contains(active));
+			if (!lost && !inScope) return true;
 			if (selected === undefined) emptyFocus?.()?.focus();
 			else if (single) focusPanel(selected);
 			else document.getElementById(tabId(selected))?.focus();

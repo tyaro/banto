@@ -831,6 +831,51 @@ describe('Tabs document tabs (#1114)', () => {
 			expect(document.activeElement).toBe(field);
 		});
 
+		it('hideSingleTab: a shortcut closing the last document from its panel moves to the empty-state control', async () => {
+			const view = render(DocTabsHarness, {
+				initial: [DOCS[0]],
+				value: 'd1',
+				hideSingleTab: true
+			});
+			screen.getByTestId('field-d1').focus();
+			expect(await view.component.requestClose('d1')).toBe(true);
+			await tick();
+			expect(document.activeElement).toBe(screen.getByTestId('empty'));
+		});
+
+		it('leaves focus on another input the user moved to while the app was confirming', async () => {
+			let answer: (ok: boolean) => void = () => {};
+			const view = render(DocTabsHarness, {
+				initial: DOCS,
+				value: 'd1',
+				confirmClose: () => new Promise<boolean>((resolve) => (answer = resolve))
+			});
+			const tab = tabOf('d1');
+			tab.focus();
+			const result = view.component.requestClose('d1');
+			const outside = screen.getByTestId('outside');
+			outside.focus();
+			answer(true);
+			expect(await result).toBe(true);
+			await tick();
+			expect(document.activeElement).toBe(outside);
+		});
+
+		it('still moves to the selected tab when focus stayed in the tab row while confirming', async () => {
+			let answer: (ok: boolean) => void = () => {};
+			const view = render(DocTabsHarness, {
+				initial: DOCS,
+				value: 'd1',
+				confirmClose: () => new Promise<boolean>((resolve) => (answer = resolve))
+			});
+			tabOf('d1').focus();
+			const result = view.component.requestClose('d1');
+			answer(true);
+			expect(await result).toBe(true);
+			await tick();
+			expect(document.activeElement).toBe(tabOf('d2'));
+		});
+
 		it('does not move focus when the close was cancelled', async () => {
 			render(DocTabsHarness, { initial: DOCS, confirmClose: () => false });
 			const tab = tabOf('d1');
