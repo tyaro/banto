@@ -32,12 +32,40 @@ pub const PLUGIN_NAME: &str = "banto-tauri-panel";
 type UrlHook<R> =
     Arc<dyn Fn(&AppHandle<R>, &str, &str) -> Result<WebviewUrl, String> + Send + Sync + 'static>;
 
+/// Where a panel window's URL comes from. The main window's label is looked
+/// up when the panel opens, so the order of the `Builder` calls does not matter.
+enum UrlSource<R: Runtime> {
+    /// [`Builder::url`].
+    Custom(UrlHook<R>),
+    /// [`Builder::url_on_main_origin`].
+    MainOrigin,
+}
+
+// By hand: the derive would ask `R: Clone`.
+impl<R: Runtime> Clone for UrlSource<R> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Custom(hook) => Self::Custom(hook.clone()),
+            Self::MainOrigin => Self::MainOrigin,
+        }
+    }
+}
+
+impl<R: Runtime> fmt::Debug for UrlSource<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Custom(_) => f.write_str("<fn>"),
+            Self::MainOrigin => f.write_str("MainOrigin"),
+        }
+    }
+}
+
 /// Runs on a panel window before its first load. See [`Builder::on_window_created`].
 type CreatedHook<R> = Arc<dyn Fn(&WebviewWindow<R>) -> Result<(), String> + Send + Sync + 'static>;
 
 struct PanelState<R: Runtime> {
     config: PanelConfig,
-    url: Option<UrlHook<R>>,
+    url: Option<UrlSource<R>>,
     on_created: Option<CreatedHook<R>>,
     /// `None` when the memory is off, or no place to keep it was found.
     store: Mutex<Option<GeometryStore>>,
@@ -218,7 +246,10 @@ async fn open<R: Runtime>(
     let title_script = document_title_script(&title);
     let route = config.route_for(&id);
     let url = match &state.url {
-        Some(hook) => hook(&app, &id, &route)?,
+        Some(UrlSource::Custom(hook)) => hook(&app, &id, &route)?,
+        Some(UrlSource::MainOrigin) => {
+            main_origin_url(&app, &config.main_label, &route).map(WebviewUrl::External)?
+        }
         None => WebviewUrl::App(route.clone().into()),
     };
     // With an `on_window_created` hook the window is built on `about:blank`
@@ -397,7 +428,7 @@ fn on_window_event<R: Runtime>(app: &AppHandle<R>, label: &str, event: &WindowEv
 /// name the type as `Builder<tauri::Wry>` where it is written out.
 pub struct Builder<R: Runtime> {
     config: PanelConfig,
-    url: Option<UrlHook<R>>,
+    url: Option<UrlSource<R>>,
     on_created: Option<CreatedHook<R>>,
 }
 
@@ -427,7 +458,7 @@ impl<R: Runtime> fmt::Debug for Builder<R> {
         let hook = |set: bool| if set { "<fn>" } else { "None" };
         f.debug_struct("Builder")
             .field("config", &self.config)
-            .field("url", &format_args!("{}", hook(self.url.is_some())))
+            .field("url", &self.url)
             .field(
                 "on_created",
                 &format_args!("{}", hook(self.on_created.is_some())),
@@ -451,7 +482,7 @@ impl<R: Runtime> Builder<R> {
     where
         F: Fn(&AppHandle<R>, &str, &str) -> Result<WebviewUrl, String> + Send + Sync + 'static,
     {
-        self.url = Some(Arc::new(f));
+        self.url = Some(UrlSource::Custom(Arc::new(f)));
         self
     }
 
@@ -459,12 +490,12 @@ impl<R: Runtime> Builder<R> {
     /// URL at run time (no `frontendDist` of its own): the main window's
     /// current URL, its path set to `/` + the route, its query and fragment
     /// dropped. An `Err` when the main window is missing, has no URL, or the
-    /// URL cannot be a base.
-    pub fn url_on_main_origin(self) -> Self {
-        let main_label = self.config.main_label.clone();
-        self.url(move |app, _id, route| {
-            main_origin_url(app, &main_label, route).map(WebviewUrl::External)
-        })
+    /// URL cannot be a base. The main window's label is the one set when the
+    /// panel opens ([`PanelConfig::main_label`]), not when this is called, so
+    /// the order of the `Builder` calls does not matter.
+    pub fn url_on_main_origin(mut self) -> Self {
+        self.url = Some(UrlSource::MainOrigin);
+        self
     }
 
     /// Runs `f` on a panel window after it is built and before it loads its
