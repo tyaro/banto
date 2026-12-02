@@ -74,7 +74,7 @@ banto_tauri_panel::Builder::new()
     .build()
 ```
 
-未設定なら今までどおり `WebviewUrl::App(route)`。`Builder` を型として書くなら `Builder<tauri::Wry>`（`.plugin(...)` に渡すだけなら推論される）。
+未設定なら今までどおり `WebviewUrl::App(route)`。`Builder` を型として書くなら `Builder<tauri::Wry>`、型を明示して作るなら `Builder::<tauri::Wry>::new()...build()`（`build` は型引数を受けない。`.plugin(...)` に渡すだけなら推論される）。
 
 読み込みの前に窓へ手を入れたいとき（証明書 pin など）は `on_window_created`。**設定したときだけ**、窓を `about:blank` で作り、
 hook を呼び、`Ok` なら本来の URL へ `navigate` する。`Err` なら窓を壊して `open` がエラーを返す（`panel-closed` は出ない）:

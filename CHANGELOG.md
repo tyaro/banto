@@ -23,7 +23,7 @@
 ## [Unreleased]
 
 - chore(fixtures): v10.2.0 のタグ後の外部利用 fixture の ref を `v10.2.0` に更新した。[10.2.0] に「検証した組み合わせ」を追記。
-- feat(banto-tauri-panel): 窓の URL を決める口 `Builder::url`・`url_on_main_origin` と、読み込み前に窓へ手を入れる口 `Builder::on_window_created` を足した（Hub のように実行時の origin を読むシェル向け。証明書 pin を最初の読み込みの前に掛けられる）。未設定なら挙動は変わらない。**消費側への注意**: `Builder` が型引数 `R` を持つようになった。`Builder::new()...build()` を `.plugin(...)` に渡すだけなら推論されて変更不要、`Builder` を型として書いている所は `Builder<tauri::Wry>` にする。capability は増えず、コマンドの引数・戻り値も変わらない。ADR-0037 §8（#1110）。
+- feat(banto-tauri-panel): 窓の URL を決める口 `Builder::url`・`url_on_main_origin` と、読み込み前に窓へ手を入れる口 `Builder::on_window_created` を足した（Hub のように実行時の origin を読むシェル向け。証明書 pin を最初の読み込みの前に掛けられる）。未設定なら挙動は変わらない。**消費側への注意**: `Builder` が型引数 `R` を持つようになった。`Builder::new()...build()` を `.plugin(...)` に渡すだけなら推論されて変更不要、`Builder` を型として書いている所は `Builder<tauri::Wry>` に、`build::<tauri::Wry>()` と型引数を付けて呼んでいる所は `Builder::<tauri::Wry>::new()...build()` にする（`build` は型引数を受けなくなった）。capability は増えず、コマンドの引数・戻り値も変わらない。ADR-0037 §8（#1110）。
 
 ## [10.2.0] - 2026-11-30
 

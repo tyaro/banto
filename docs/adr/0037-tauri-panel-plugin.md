@@ -190,7 +190,7 @@ navigate する。窓ごとの WebView2 の証明書 pin は「最初の読み�
 **`Builder` が `R` を持つようになった理由**: hook が `AppHandle<R>` / `WebviewWindow<R>` を受けるため、`Builder<R: Runtime>`
 になり、plugin の内部の state も `PanelState<R>` になった。`Default`・`Clone`・`Debug` は手で書き（`R` に制約を課さない）、
 hook は `Arc<dyn Fn + Send + Sync>`。`Builder::new()...build()` を `.plugin(...)` に渡すだけなら `R` は推論され、変更は要らない。
-`Builder` を型として書いている所だけ `Builder<tauri::Wry>` にする。capability・コマンドの引数・戻り値は変わらない。
+`Builder` を型として書いている所は `Builder<tauri::Wry>` に、`build::<tauri::Wry>()` と書いている所は `Builder::<tauri::Wry>::new()...build()` にする（`build` は型引数を受けなくなった）。capability・コマンドの引数・戻り値は変わらない。
 
 **IPC と capability の注意**: 外の origin を読む窓には、Tauri は既定で IPC を許さない（使うなら capability の `remote.urls` が
 要る。安全上は勧めない）。パネルの画面は IPC を使わない前提にする。閉じた知らせ `banto://panel-closed` はメインの窓が

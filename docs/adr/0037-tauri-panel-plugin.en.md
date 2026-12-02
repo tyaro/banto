@@ -219,7 +219,8 @@ needs a plain URL.
 **Why `Builder` now has `R`**: the hooks take `AppHandle<R>` / `WebviewWindow<R>`, so `Builder<R: Runtime>` and the internal
 state is `PanelState<R>`. `Default`, `Clone` and `Debug` are written by hand (no bound on `R`), and a hook is an
 `Arc<dyn Fn + Send + Sync>`. Passing `Builder::new()...build()` straight to `.plugin(...)` infers `R`, so nothing changes; only
-where `Builder` is written out as a type does it become `Builder<tauri::Wry>`. Capabilities and the commands' arguments and
+where `Builder` is written out as a type does it become `Builder<tauri::Wry>`, and a call written as
+`build::<tauri::Wry>()` becomes `Builder::<tauri::Wry>::new()...build()` (`build` no longer takes a type argument). Capabilities and the commands' arguments and
 return values are unchanged.
 
 **IPC and capabilities**: Tauri does not allow IPC to a window on an external origin by default (it would need
