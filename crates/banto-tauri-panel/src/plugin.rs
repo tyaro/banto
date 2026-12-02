@@ -6,13 +6,14 @@
 //! behaviour is checked on a real desktop (the PR's checklist).
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::fmt;
+use std::sync::{Arc, Mutex};
 
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 use tauri::window::Color;
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, Runtime, State,
-    WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, Runtime, State, Url,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 use crate::config::{parse_background, validate_panel_id, PanelConfig, DEFAULT_STORE_FILE};
@@ -27,8 +28,17 @@ use crate::PANEL_CLOSED_EVENT;
 /// `links` in Cargo.toml (Tauri derives the ACL's plugin name from it).
 pub const PLUGIN_NAME: &str = "banto-tauri-panel";
 
-struct PanelState {
+/// Decides the URL of a panel window: (app, panel id, route). See [`Builder::url`].
+type UrlHook<R> =
+    Arc<dyn Fn(&AppHandle<R>, &str, &str) -> Result<WebviewUrl, String> + Send + Sync + 'static>;
+
+/// Runs on a panel window before its first load. See [`Builder::on_window_created`].
+type CreatedHook<R> = Arc<dyn Fn(&WebviewWindow<R>) -> Result<(), String> + Send + Sync + 'static>;
+
+struct PanelState<R: Runtime> {
     config: PanelConfig,
+    url: Option<UrlHook<R>>,
+    on_created: Option<CreatedHook<R>>,
     /// `None` when the memory is off, or no place to keep it was found.
     store: Mutex<Option<GeometryStore>>,
     /// Windows this plugin built: label -> panel id. Only these are focused,
@@ -37,7 +47,7 @@ struct PanelState {
     windows: Mutex<HashMap<String, String>>,
 }
 
-impl PanelState {
+impl<R: Runtime> PanelState<R> {
     fn track(&self, label: &str, id: &str) {
         let mut guard = self.windows.lock().unwrap_or_else(|e| e.into_inner());
         guard.insert(label.to_string(), id.to_string());
@@ -97,6 +107,50 @@ impl PanelState {
     }
 }
 
+/// `about:blank`, the page a window sits on while `on_window_created` runs.
+fn about_blank() -> WebviewUrl {
+    WebviewUrl::External("about:blank".parse().expect("about:blank is a valid URL"))
+}
+
+/// The main window's URL with its path set to `/` + `route`, and its query
+/// and fragment dropped: the origin the panel windows share with it.
+fn main_origin_url<R: Runtime>(
+    app: &AppHandle<R>,
+    main_label: &str,
+    route: &str,
+) -> Result<Url, String> {
+    let main = app
+        .get_webview_window(main_label)
+        .ok_or_else(|| format!("main window {main_label} not found"))?;
+    let mut url = main
+        .url()
+        .map_err(|err| format!("main window url unavailable: {err}"))?;
+    if url.cannot_be_a_base() {
+        return Err(format!("main window url {url} cannot be a base"));
+    }
+    url.set_path(&format!("/{}", route.trim_start_matches('/')));
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url)
+}
+
+/// A [`WebviewUrl`] as the plain URL `navigate` takes. An app path (the
+/// default route) has no URL of its own before the window exists, so it is
+/// taken on the main window's origin.
+fn navigable_url<R: Runtime>(
+    app: &AppHandle<R>,
+    main_label: &str,
+    url: &WebviewUrl,
+) -> Result<Url, String> {
+    match url {
+        WebviewUrl::External(url) | WebviewUrl::CustomProtocol(url) => Ok(url.clone()),
+        WebviewUrl::App(path) => {
+            main_origin_url(app, main_label, &path.to_string_lossy().replace('\\', "/"))
+        }
+        _ => Err("unsupported WebviewUrl".to_string()),
+    }
+}
+
 /// Opens panel `id` in its own window, or brings the window to the front if
 /// it is already open. `async` on purpose: creating a window from a
 /// synchronous command deadlocks on Windows.
@@ -114,7 +168,7 @@ impl PanelState {
 #[tauri::command]
 async fn open<R: Runtime>(
     app: AppHandle<R>,
-    state: State<'_, PanelState>,
+    state: State<'_, PanelState<R>>,
     id: String,
     title: String,
     background: Option<String>,
@@ -162,12 +216,27 @@ async fn open<R: Runtime>(
     // run (Issue #1024; the script and its reason are in `title.rs`). An
     // initialization script needs no permission of its own.
     let title_script = document_title_script(&title);
-    let mut builder =
-        WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(config.route_for(&id).into()))
-            .title(title)
-            .initialization_script(title_script)
-            .inner_size(config.default_size.0, config.default_size.1)
-            .min_inner_size(config.min_size.0, config.min_size.1);
+    let route = config.route_for(&id);
+    let url = match &state.url {
+        Some(hook) => hook(&app, &id, &route)?,
+        None => WebviewUrl::App(route.clone().into()),
+    };
+    // With an `on_window_created` hook the window is built on `about:blank`
+    // and sent to its real URL once the hook has run (the hook's work is in
+    // place before the first load). Without one, the URL is used directly,
+    // as before.
+    let hooked = state.on_created.is_some();
+    let (initial_url, target) = if hooked {
+        let target = navigable_url(&app, &config.main_label, &url)?;
+        (about_blank(), Some(target))
+    } else {
+        (url, None)
+    };
+    let mut builder = WebviewWindowBuilder::new(&app, &label, initial_url)
+        .title(title)
+        .initialization_script(title_script)
+        .inner_size(config.default_size.0, config.default_size.1)
+        .min_inner_size(config.min_size.0, config.min_size.1);
     if let Some((r, g, b)) = background {
         builder = builder.background_color(Color(r, g, b, 255));
     }
@@ -178,6 +247,17 @@ async fn open<R: Runtime>(
         builder = builder.visible(false);
     }
     let window = builder.build().map_err(|err| err.to_string())?;
+    if let (Some(hook), Some(target)) = (&state.on_created, target) {
+        // The window is not tracked yet: if the hook or the navigation
+        // fails it is destroyed and counts as never opened (no
+        // `panel-closed` notice - `Destroyed` finds no id for it).
+        let prepared =
+            hook(&window).and_then(|()| window.navigate(target).map_err(|e| e.to_string()));
+        if let Err(err) = prepared {
+            let _ = window.destroy();
+            return Err(err);
+        }
+    }
     state.track(&label, &id);
 
     if let Some(geometry) = restore {
@@ -198,7 +278,7 @@ async fn open<R: Runtime>(
 /// Read-only, like `open` outside conventions §1: no data is written, there
 /// is no REST twin.
 #[tauri::command]
-fn list(state: State<'_, PanelState>) -> Vec<String> {
+fn list<R: Runtime>(_app: AppHandle<R>, state: State<'_, PanelState<R>>) -> Vec<String> {
     state.tracked_ids()
 }
 
@@ -224,7 +304,7 @@ fn list(state: State<'_, PanelState>) -> Vec<String> {
 #[tauri::command]
 async fn close<R: Runtime>(
     app: AppHandle<R>,
-    state: State<'_, PanelState>,
+    state: State<'_, PanelState<R>>,
     id: String,
 ) -> Result<bool, String> {
     validate_panel_id(&id).map_err(|err| err.to_string())?;
@@ -242,7 +322,7 @@ async fn close<R: Runtime>(
 /// Takes the window's current place into the memory. Skipped while the
 /// window is hidden (the restore above is still moving it), minimised,
 /// maximised or fullscreen - none of those is a place to reopen at.
-fn record<R: Runtime>(app: &AppHandle<R>, state: &PanelState, label: &str, id: &str) {
+fn record<R: Runtime>(app: &AppHandle<R>, state: &PanelState<R>, label: &str, id: &str) {
     if !state.config.remember_geometry {
         return;
     }
@@ -271,7 +351,7 @@ fn record<R: Runtime>(app: &AppHandle<R>, state: &PanelState, label: &str, id: &
 }
 
 fn on_window_event<R: Runtime>(app: &AppHandle<R>, label: &str, event: &WindowEvent) {
-    let Some(state) = app.try_state::<PanelState>() else {
+    let Some(state) = app.try_state::<PanelState<R>>() else {
         return;
     };
     let config = &state.config;
@@ -311,14 +391,100 @@ fn on_window_event<R: Runtime>(app: &AppHandle<R>, label: &str, event: &WindowEv
 
 /// Configures the plugin. Every setter has the template's behaviour as its
 /// default ([`PanelConfig::default`]).
-#[derive(Debug, Clone, Default)]
-pub struct Builder {
+///
+/// `R` is the runtime the hooks ([`Builder::url`], [`Builder::on_window_created`])
+/// work with. `Builder::new()...build()` handed to `.plugin(...)` infers it;
+/// name the type as `Builder<tauri::Wry>` where it is written out.
+pub struct Builder<R: Runtime> {
     config: PanelConfig,
+    url: Option<UrlHook<R>>,
+    on_created: Option<CreatedHook<R>>,
 }
 
-impl Builder {
+// By hand: the derives would ask `R: Default` / `R: Clone` / `R: Debug`.
+impl<R: Runtime> Default for Builder<R> {
+    fn default() -> Self {
+        Self {
+            config: PanelConfig::default(),
+            url: None,
+            on_created: None,
+        }
+    }
+}
+
+impl<R: Runtime> Clone for Builder<R> {
+    fn clone(&self) -> Self {
+        Self {
+            config: self.config.clone(),
+            url: self.url.clone(),
+            on_created: self.on_created.clone(),
+        }
+    }
+}
+
+impl<R: Runtime> fmt::Debug for Builder<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let hook = |set: bool| if set { "<fn>" } else { "None" };
+        f.debug_struct("Builder")
+            .field("config", &self.config)
+            .field("url", &format_args!("{}", hook(self.url.is_some())))
+            .field(
+                "on_created",
+                &format_args!("{}", hook(self.on_created.is_some())),
+            )
+            .finish()
+    }
+}
+
+impl<R: Runtime> Builder<R> {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Decides the URL a panel window loads. `f` gets the app, the panel id
+    /// (already checked) and the route ([`PanelConfig::route_for`], no
+    /// leading `/`), and answers the [`WebviewUrl`]; an `Err` is returned
+    /// from `open` and no window is built. Without it the window loads
+    /// `WebviewUrl::App(route)`, as before. The last of `url` and
+    /// [`Builder::url_on_main_origin`] wins.
+    pub fn url<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&AppHandle<R>, &str, &str) -> Result<WebviewUrl, String> + Send + Sync + 'static,
+    {
+        self.url = Some(Arc::new(f));
+        self
+    }
+
+    /// The usual [`Builder::url`] for a shell whose main window was sent to a
+    /// URL at run time (no `frontendDist` of its own): the main window's
+    /// current URL, its path set to `/` + the route, its query and fragment
+    /// dropped. An `Err` when the main window is missing, has no URL, or the
+    /// URL cannot be a base.
+    pub fn url_on_main_origin(self) -> Self {
+        let main_label = self.config.main_label.clone();
+        self.url(move |app, _id, route| {
+            main_origin_url(app, &main_label, route).map(WebviewUrl::External)
+        })
+    }
+
+    /// Runs `f` on a panel window after it is built and before it loads its
+    /// page. Only when this is set, the window is built on `about:blank`,
+    /// `f` runs, and on `Ok` the window navigates to its real URL; on `Err`
+    /// (from `f` or the navigation) the window is destroyed and `open`
+    /// returns the error - no `panel-closed` notice, the panel never opened.
+    /// Unset, the window is built on its URL directly.
+    ///
+    /// Work `f` hands to the main thread (`with_webview`) is queued in order
+    /// and so runs before the navigation: a handler registered there (e.g.
+    /// WebView2's `ServerCertificateErrorDetected`) is in place for the first
+    /// load. With an app-path URL (the default route) the navigation target is
+    /// taken on the main window's origin.
+    pub fn on_window_created<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&WebviewWindow<R>) -> Result<(), String> + Send + Sync + 'static,
+    {
+        self.on_created = Some(Arc::new(f));
+        self
     }
 
     /// Starts from a whole [`PanelConfig`].
@@ -385,8 +551,12 @@ impl Builder {
         self
     }
 
-    pub fn build<R: Runtime>(self) -> TauriPlugin<R> {
-        let config = self.config;
+    pub fn build(self) -> TauriPlugin<R> {
+        let Self {
+            config,
+            url,
+            on_created,
+        } = self;
         PluginBuilder::new(PLUGIN_NAME)
             .invoke_handler(tauri::generate_handler![open, list, close])
             .setup(move |app, _api| {
@@ -407,8 +577,10 @@ impl Builder {
                 } else {
                     None
                 };
-                app.manage(PanelState {
+                app.manage(PanelState::<R> {
                     config,
+                    url,
+                    on_created,
                     store: Mutex::new(store),
                     windows: Mutex::new(HashMap::new()),
                 });
@@ -425,5 +597,5 @@ impl Builder {
 
 /// The plugin with the default settings.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
-    Builder::new().build()
+    Builder::<R>::new().build()
 }

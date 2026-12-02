@@ -26,6 +26,17 @@
 //!   the window is built with, so a window opened in a dark theme is not
 //!   white until its page is drawn (Issue #1015). `Builder::background` sets
 //!   a default for calls that pass none.
+//! - **url / on_window_created** (Issue #1110): `Builder::url` (and
+//!   `url_on_main_origin`) decides the URL a panel window loads - a shell that
+//!   navigates its main window to a run-time origin can open its own screens.
+//!   `Builder::on_window_created` runs on a window before its first load
+//!   (e.g. a certificate pin): only when set, the window is built on
+//!   `about:blank`, the hook runs, then it navigates. Both unset: unchanged.
+//!   A window on an external origin gets no IPC from Tauri by default, so its
+//!   screen must not use IPC (a capability `remote.urls` would allow it; not
+//!   recommended). `banto://panel-closed` goes to the main window, so the panel
+//!   window needs no capability. `initialization_script` (the title) works on
+//!   an external origin too.
 //!
 //! Register it in the app's `tauri::Builder`:
 //!

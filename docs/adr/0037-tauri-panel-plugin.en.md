@@ -193,6 +193,40 @@ so rule 8 of `verify:architecture` does not scan it.
   (optional), so it is not part of a headless build.
 - The ready-made plugin that remembers window positions (`tauri-plugin-window-state`) is not used (option C below).
 
+### 8. The window's URL and a hook before the first load (Issue #1110)
+
+A downstream Hub (a Tauri shell) has no `frontendDist` of its own: it navigates the main window to a loopback HTTPS origin
+decided at run time. The WebView2 certificate pin of each window has to be set "before the first load", but the plugin always built
+a window on `WebviewUrl::App(route)` and gave no way to touch it before it loaded. Two hooks are added (both unset means
+the behaviour is unchanged).
+
+- **`Builder::url(f)`**: `f(&AppHandle<R>, id, route) -> Result<WebviewUrl, String>` decides the window's URL. An `Err` is
+  `open`'s error and no window is built. `Builder::url_on_main_origin()` is the common form (the main window's current URL
+  with its path set to `/` + route and query / fragment dropped, as an `External`). The later call wins.
+- **`Builder::on_window_created(f)`**: `f(&WebviewWindow<R>) -> Result<(), String>`. **Only when set**, the window is built on
+  `about:blank`, `f` runs, and on `Ok` the window `navigate`s to its real URL. If `f` or `navigate` returns `Err` the window is
+  `destroy`ed and the error returned. The window is not yet tracked, so `Destroyed` finds no id and no `panel-closed` is
+  emitted (it counts as never opened). Work `f` hands to the main thread with `with_webview` is queued in order and so runs
+  before `navigate` (meant for registering WebView2's `ServerCertificateErrorDetected`).
+
+**Why `about:blank`**: `WebviewWindowBuilder`'s build creates the window and starts its first load in one step, with no point
+in between to hand out the `WebviewWindow`. Building on an empty page, working on it and then navigating is the only way to
+act before the first load. The default (unset) builds directly on the URL and changes nothing. The title script, the
+background colour and the restore from `visible(false)` work the same on both paths (the restore's `show` comes after
+`navigate`). When the URL is an `App` path (the default route) it is placed on the main window's origin, because `navigate`
+needs a plain URL.
+
+**Why `Builder` now has `R`**: the hooks take `AppHandle<R>` / `WebviewWindow<R>`, so `Builder<R: Runtime>` and the internal
+state is `PanelState<R>`. `Default`, `Clone` and `Debug` are written by hand (no bound on `R`), and a hook is an
+`Arc<dyn Fn + Send + Sync>`. Passing `Builder::new()...build()` straight to `.plugin(...)` infers `R`, so nothing changes; only
+where `Builder` is written out as a type does it become `Builder<tauri::Wry>`. Capabilities and the commands' arguments and
+return values are unchanged.
+
+**IPC and capabilities**: Tauri does not allow IPC to a window on an external origin by default (it would need
+`remote.urls` in a capability, which is not recommended for safety). Such a panel's screen must not use IPC. The closed notice
+`banto://panel-closed` goes to the main window, so the panel window needs no capability. `initialization_script` (the title) works
+on an external origin too.
+
 ## Alternatives considered
 
 - **Option A (chosen)**: a new crate (plugin) with the pure half separated by a feature.

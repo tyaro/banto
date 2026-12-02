@@ -59,6 +59,34 @@ tauri::Builder::default()
 )
 ```
 
+窓の URL をアプリが決めるとき（Hub のように、メインの窓が実行時に決まる origin へ navigate するシェル）:
+
+```rust
+// メインの窓の今の origin に、ルートを載せる（path = /ルート、query・fragment は消す）
+banto_tauri_panel::Builder::new().url_on_main_origin().build()
+
+// 自分で決める（id と route を受け、Err なら窓は作らない）
+banto_tauri_panel::Builder::new()
+    .url(|app, id, route| {
+        let url = format!("https://127.0.0.1:8443/{route}").parse().map_err(|e| format!("{e}"))?;
+        Ok(tauri::WebviewUrl::External(url))
+    })
+    .build()
+```
+
+未設定なら今までどおり `WebviewUrl::App(route)`。`Builder` を型として書くなら `Builder<tauri::Wry>`（`.plugin(...)` に渡すだけなら推論される）。
+
+読み込みの前に窓へ手を入れたいとき（証明書 pin など）は `on_window_created`。**設定したときだけ**、窓を `about:blank` で作り、
+hook を呼び、`Ok` なら本来の URL へ `navigate` する。`Err` なら窓を壊して `open` がエラーを返す（`panel-closed` は出ない）:
+
+```rust
+.on_window_created(|window| {
+    // with_webview の処理はメインスレッドへ順に積まれ、navigate より先に走る
+    // （WebView2 の ServerCertificateErrorDetected の登録などをここで）
+    window.with_webview(|webview| { /* ... */ }).map_err(|e| e.to_string())
+})
+```
+
 ## 2. Tauri: capability
 
 `src-tauri/capabilities/default.json` の `permissions` に、plugin のコマンドの許可を足す（`open`・`list`・`close` の 3 つ）。
@@ -91,6 +119,11 @@ tauri::Builder::default()
 始まる、のいずれかだと plugin の `setup` が `Err` を返し、アプリは理由つきで起動に失敗する（panic はしない）。
 plugin は自分が作った窓だけを扱う: 同じ接頭辞のアプリ自身の窓があっても、前に出す・記憶する・メインと一緒に閉じる、の
 どれの対象にもならない（その窓と同じラベルのパネルを開こうとすると、窓は作らずエラーを返す）。
+
+**外の origin を読むパネルの窓**（`url` / `url_on_main_origin` で `External` を指したとき）: Tauri は外の origin に IPC を
+既定で許さない。パネルの画面は IPC を使わない前提にする（使うなら capability の `remote.urls` が要るが、安全上は勧めない）。
+閉じた知らせ `banto://panel-closed` はメインの窓が受けるので、パネルの窓に capability は要らない。
+`initialization_script`（題名）は外の origin でも効く。
 
 ## 3. フロント: パネルの窓のルート
 
