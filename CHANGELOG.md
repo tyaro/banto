@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v10.3.0 のタグ後の外部利用 fixture の ref を `v10.3.0` に更新した。[10.3.0] に「検証した組み合わせ」を追記。
+
 ## [10.3.0] - 2026-12-02
 
 **v10.3.0 — `banto-tauri-panel` に、パネルの窓の URL をアプリが決める口（`Builder::url`・`url_on_main_origin`）と、窓を作った直後・最初の読み込みの前に手を入れる口（`Builder::on_window_created`）を足した（下流 Hub の要請、#1110）。** 12 月に入って落ちていた `DateRangePicker` の試験の日付を固定した（試験のみ、#1111 に同梱）。既存の公開 API の削除・改名は無い（`crates/*/src` の `pub` の行の削除は `pub struct Builder {` → `pub struct Builder<R: Runtime> {` と `pub fn build<R: Runtime>(self)` → `pub fn build(self)` の書き直しだけ、`packages/*/src/index.ts` の export の削除は 0 件）。migration も増えない（v10.2.0 の DB はそのまま使える）。**minor にした理由**: 口を足しただけで、使わなければ挙動は変わらない。ただし `Builder` が型引数 `R` を持ち、`build` が型引数を受けなくなったのはソース互換の破壊で、公開 API の削除・改名を伴わないので、[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の 1.x 系の例外（消費側への注意を明記して minor）に当て、下の A の「移行注意」に書いた。タグを上げるだけで挙動が変わるものは無い。
@@ -83,6 +85,24 @@
 - feat(banto-tauri-panel): 窓の URL を決める口 `Builder::url`・`url_on_main_origin` と、読み込み前に窓へ手を入れる口 `Builder::on_window_created` を足した（Hub のように実行時の origin を読むシェル向け。証明書 pin を最初の読み込みの前に掛けられる）。未設定なら挙動は変わらない。**消費側への注意**: `Builder` が型引数 `R` を持つようになった。`Builder::new()...build()` を `.plugin(...)` に渡すだけなら推論されて変更不要、`Builder` を型として書いている所は `Builder<tauri::Wry>` に、`build::<tauri::Wry>()` と型引数を付けて呼んでいる所は `Builder::<tauri::Wry>::new()...build()` にする（`build` は型引数を受けなくなった）。capability は増えず、コマンドの引数・戻り値も変わらない。ADR-0037 §8（#1110）。
 
 - chore(fixtures): v10.2.0 のタグ後の外部利用 fixture の ref を `v10.2.0` に更新した。[10.2.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `88b87085`、`workflow_dispatch`）: [run 46851412329](https://github.com/tyaro/banto/actions/runs/46851412329)（success）。
+  - タグの push（`v10.3.0`、main の `88b87085339a5a11756dd19acb70a6f8fd723dc8`）: [run 46851854287](https://github.com/tyaro/banto/actions/runs/46851854287)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 版は v10.2.0 と同じ（ubuntu-latest、タグの run のログの install 行と toolchain 行から取った）。
+
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.59.2                          |
+    | SvelteKit          | 3.4.1                           |
+    | Vite               | 8.4.0                           |
+    | vite-plugin-svelte | 7.3.2                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [10.2.0] - 2026-11-30
 
