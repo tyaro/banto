@@ -341,7 +341,15 @@
 		}
 		if (!el.hasAttribute('tabindex')) {
 			el.setAttribute('tabindex', '-1');
-			el.addEventListener('blur', () => el.removeAttribute('tabindex'), { once: true });
+			// Only drop our own temporary tabindex: if the app added a tab while the
+			// panel held focus, Svelte has since set `tabindex="0"` on it.
+			el.addEventListener(
+				'blur',
+				() => {
+					if (el.getAttribute('tabindex') === '-1') el.removeAttribute('tabindex');
+				},
+				{ once: true }
+			);
 		}
 		el.focus();
 	}

@@ -773,6 +773,23 @@ describe('Tabs document tabs (#1114)', () => {
 				expect(document.activeElement).toBe(panel);
 			});
 
+			it('hideSingleTab: keeps tabindex="0" when a tab is added while the panel holds focus', async () => {
+				const view = render(DocTabsHarness, {
+					initial: [DOCS[0], DOCS[1]],
+					value: 'd1',
+					hideSingleTab: true,
+					bare: true
+				});
+				await closeBy(how, 'd1');
+				const panel = view.container.querySelector<HTMLElement>('.banto-tabs__panel:not([hidden])');
+				expect(document.activeElement).toBe(panel);
+				view.component.setTabs([DOCS[1], DOCS[2]]);
+				await tick();
+				expect(panel?.getAttribute('tabindex')).toBe('0');
+				await fireEvent.blur(panel as HTMLElement);
+				expect(panel?.getAttribute('tabindex')).toBe('0');
+			});
+
 			it.each(['hidden-input', 'inert', 'hidden-attr'] as const)(
 				'hideSingleTab: skips unreachable controls (%s) and focuses the next visible one',
 				async (lead) => {
