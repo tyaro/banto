@@ -549,6 +549,30 @@ describe('userWinsOverLoad (Issue #1118)', () => {
 		expect(provider.set).not.toHaveBeenCalled();
 	});
 
+	it("a 'user' change that arms nothing (provider() throws) does not make the answer lose", async () => {
+		const read = deferred<string | null>();
+		const provider = fakeProvider(() => read.promise);
+		let broken = false;
+		const { dock, store } = setup({
+			provider,
+			userWinsOverLoad: true,
+			getProvider: () => {
+				if (broken) throw new Error('no provider');
+				return provider;
+			}
+		});
+		const loading = store.load();
+		dock.layout = floating('moved');
+		broken = true;
+		await expect(store.commit(JSON.parse(dock.serialize()), 'user')).resolves.toBe('failed');
+		broken = false;
+		read.resolve(json(floating('remote')));
+		await loading;
+		expect(dock.layout.floating.map((w) => w.id)).toEqual(['remote']);
+		vi.runAllTimers();
+		expect(provider.set).not.toHaveBeenCalled();
+	});
+
 	it('without a change meanwhile, a null answer still restores the default', async () => {
 		const storage = new MemoryStorage();
 		storage.setItem(`${STORAGE_KEY}:acct:1`, json(floating('cached')));

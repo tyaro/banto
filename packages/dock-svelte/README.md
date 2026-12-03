@@ -960,10 +960,15 @@ $effect(() => () => store.dispose()); // 残りの書き込みを flush
     何も変えない。今の表示・localStorage の写し・基準・待っている書き込みをそのまま残し（既定で上書きしない。
     読み込みの前や途中に利用者が変えた配置は、そのまま書かれる）、`onLoadError(error)` を 1 回呼ぶ（セッションが
     替わった・`dispose()` 済みなら呼ばない。中で投げた例外は無視する）。再試行はしない（`load()` は 1 回だけ。
-    知らせる・ページを開き直してもらうのはアプリの役目）。表示が空のまま（写しが無く、まだ既定を入れていない）なら、
+    知らせる・ページを開き直してもらうのはアプリの役目）。
+    失敗のときに既定を見せたいアプリは、`onLoadError` の中で `createThreePaneLayoutTarget` の
+    `target.layout = target.defaultLayout`（`restoreLayout(undefined)`）を使う。`onApplied` で store の基準になり、
+    書かれない。**`resetLayout()`・`replaceLayout(…, { commit: 'reset' })` は使わない**（`'reset'` は保存値を既定で
+    上書き・削除する。GET が一時的に失敗しただけで保存済みの配置を失う）。`DockState` へ `dock.layout = 既定` と直接
+    入れるのも避ける（`DockHost` が `'user'` で報告し、基準と違えば書く）。表示が空のまま（写しが無く、まだ既定を入れていない）なら、
     既定は `seedIfEmpty()` が入れる。
   - **`userWinsOverLoad: true`**（#1118。既定は `false` で、上のとおり provider が勝つ）: `load()` を始めてから
-    答えが届くまでの間に、利用者の変更（基準と違う `commit(…, 'user')`）があったら、答えのほうを捨てる。何も
+    答えが届くまでの間に、利用者の変更（基準と違い、書き込みを予約できた `commit(…, 'user')`）があったら、答えのほうを捨てる。何も
     入れ直さず、写しと待っている書き込みはそのまま（書き込みが既に送られた後でも、答えは捨てる）。
     `'narrow-switch'`（自動の切り替え）と、基準と同じで `'unchanged'` になった報告は数えない。
 - **`'reset'`**（`replaceLayout(既定, { saved: true, commit: 'reset' })`、`ThreePaneDock` の `resetLayout()`）:

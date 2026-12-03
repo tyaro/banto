@@ -149,7 +149,7 @@ export interface DockLayoutStoreOptions<S extends DockLayoutScope = DockLayoutSc
 	 */
 	onLoadError?: (error: unknown) => void;
 	/**
-	 * `true`: a user's change (`commit(…, 'user')` that differs from the baseline) made between the
+	 * `true`: a user's change (`commit(…, 'user')` that differs from the baseline, and whose write could be armed) made between the
 	 * start of `load()` and its answer wins - the answer is dropped, nothing is applied, and the
 	 * change is saved (also when its write was already sent). A `'narrow-switch'` does not count.
 	 * Default `false`: the provider's value wins over such a change (Issue #1118).
@@ -383,7 +383,11 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 		});
 	}
 
-	function arm(json: string, wantRemove: boolean): Promise<DockLayoutSaveOutcome> {
+	function arm(
+		json: string,
+		wantRemove: boolean,
+		onArmed?: () => void
+	): Promise<DockLayoutSaveOutcome> {
 		let provider: DockLayoutSettings;
 		try {
 			provider = options.provider();
@@ -397,6 +401,7 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 		const waiters = pending?.waiters ?? [];
 		const outcome = new Promise<DockLayoutSaveOutcome>((resolve) => waiters.push(resolve));
 		pending = { json, remove, provider, sameSession: guardNow(provider), waiters };
+		onArmed?.();
 		clearTimeout(timer);
 		// After `dispose` nothing would flush a timer's write: send it now.
 		if (disposed) flush();
@@ -554,8 +559,8 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 				dropPending();
 				return Promise.resolve('unchanged');
 			}
-			if (reason === 'user') userChanges++;
-			return arm(json, false);
+			// Counted only when a write was really armed (a `provider()` that throws arms nothing).
+			return arm(json, false, reason === 'user' ? () => void userChanges++ : undefined);
 		},
 
 		dispose() {
