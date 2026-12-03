@@ -27,8 +27,13 @@
  *
  * The provider read wins over the first paint (and over a move made before it answered) - but
  * not over a `'reset'` reported meanwhile: an explicit reset is kept and the answer is dropped.
- * A `null`, an error or a rejected value restores the default; the local copy is never kept as a
- * substitute.
+ * With `userWinsOverLoad`, not over a user's change armed meanwhile either. A `null` or a
+ * rejected value restores the default; the local copy is never kept as a substitute.
+ *
+ * A read that FAILED (Issue #1118: `provider()` or `get` threw, `get` rejected) is not "nothing
+ * saved": the store leaves everything as it is - the layout shown, the local copy, the baseline
+ * and a write that waits (a change the user made before or during the read is still saved) - and
+ * tells the app once (`onLoadError`). It does not retry: `load()` reads once.
  *
  * What gets saved: a layout APPLIED by the store (the local copy, the provider value, a seeded
  * or restored default) is the baseline and is not written back; a `commit` whose layout differs
@@ -136,6 +141,20 @@ export interface DockLayoutStoreOptions<S extends DockLayoutScope = DockLayoutSc
 	 * dock's own `hydrate` validation still runs after it. Default: as stored.
 	 */
 	validate?: (json: string) => string | null;
+	/**
+	 * Called once when the read of `load()` failed (Issue #1118: `provider()` or `get` threw, or
+	 * `get` rejected) - not for a `null` or an unusable value, and not when the session changed or
+	 * the store was disposed meanwhile. The store has changed nothing: what is shown, the local copy
+	 * and a waiting write stay. What it throws is ignored.
+	 */
+	onLoadError?: (error: unknown) => void;
+	/**
+	 * `true`: a user's change (`commit(…, 'user')` that differs from the baseline) made between the
+	 * start of `load()` and its answer wins - the answer is dropped, nothing is applied, and the
+	 * change is saved (also when its write was already sent). A `'narrow-switch'` does not count.
+	 * Default `false`: the provider's value wins over such a change (Issue #1118).
+	 */
+	userWinsOverLoad?: boolean;
 	/** Debounce of the provider write. Default 500ms. */
 	debounceMs?: number;
 	/** Defaults to the global `localStorage` (`null` = none). */
@@ -149,11 +168,13 @@ export interface DockLayoutStoreOptions<S extends DockLayoutScope = DockLayoutSc
  *   or, for a reset with `reset: 'remove'`, the deletion.
  * - `'unchanged'`: nothing was sent, because the layout is the one the store itself applied (the
  *   provider's value, the local copy or the default). It does NOT say the provider holds it: the
- *   default drawn after a failed read is "unchanged" too.
+ *   local copy shown after a failed read, or the default drawn over a stored value that could not
+ *   be used, is "unchanged" too.
  * - `'failed'`: the provider refused the write (it rejected or threw), or could not be reached.
  *   Nothing is retried.
  * - `'dropped'`: the write was not sent - the session it was armed for is gone, or the answer of
- *   `load()` replaced what was waiting (the read wins).
+ *   `load()` replaced what was waiting (the read wins; not with `userWinsOverLoad`, and not when
+ *   the read failed).
  */
 export type DockLayoutSaveOutcome = 'saved' | 'unchanged' | 'failed' | 'dropped';
 
@@ -266,6 +287,8 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 	let sending: Promise<void> | null = null;
 	/** Counts the `'reset'` reports: one made while a read is pending wins over its answer. */
 	let resets = 0;
+	/** Counts the user's changes armed (`userWinsOverLoad`: one made while a read is pending wins). */
+	let userChanges = 0;
 	let seeded = false;
 	let loading = false;
 	let disposed = false;
@@ -462,27 +485,41 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 			if (loading || !live()) return;
 			loading = true;
 			const resetsBefore = resets;
-			let remote: string | null;
+			const userChangesBefore = userChanges;
+			let remote: string | null = null;
+			let failure: { error: unknown } | null = null;
 			let sameSession: () => boolean = () => true;
 			try {
 				const provider = options.provider();
 				sameSession = guardNow(provider);
 				remote = (await provider.get(settingKey)).value;
-			} catch {
-				remote = null;
+			} catch (error) {
+				failure = { error };
 			}
 			// Read for a session that is gone (or a page already unmounted): drop it.
 			if (!live() || !sameSession()) return;
+			if (failure !== null) {
+				// A failed read is not "nothing saved" (Issue #1118): what is shown, the local copy, the
+				// baseline and a waiting write all stay. An empty dock is still seeded by `seedIfEmpty`.
+				try {
+					options.onLoadError?.(failure.error);
+				} catch {
+					// The app's hook.
+				}
+				return;
+			}
 			// An explicit reset made while the read was pending stays: the answer is the layout the
 			// user just asked to drop, and the reset's write (or deletion) is still to be sent.
 			if (resets !== resetsBefore) return;
+			// `userWinsOverLoad`: so does a user's change armed meanwhile - its write waits, or was sent.
+			if (options.userWinsOverLoad === true && userChanges !== userChangesBefore) return;
 			// The read wins over the first paint and over a move made meanwhile.
 			dropPending();
 			if (remote !== null && applyStored(remote)) {
 				writeLocal(baseline!);
 				return;
 			}
-			// Nothing saved, unusable or unreadable: the default, never this browser's copy.
+			// Nothing saved or unusable: the default, never this browser's copy.
 			applyDefault();
 		},
 
@@ -504,8 +541,8 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 			const json = typeof layout === 'string' ? layout : JSON.stringify(layout);
 			if (reason === 'reset') {
 				// An explicit reset is saved even when the default is what is shown already (e.g. the
-				// read failed and the default was drawn): otherwise the next good read brings the old
-				// layout back.
+				// stored value could not be used and the default was drawn): otherwise the next read
+				// meets the old value again.
 				resets++;
 				if (removeOnReset && canRemove()) removeKey(localKey);
 				else writeLocal(json);
@@ -517,6 +554,7 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 				dropPending();
 				return Promise.resolve('unchanged');
 			}
+			if (reason === 'user') userChanges++;
 			return arm(json, false);
 		},
 

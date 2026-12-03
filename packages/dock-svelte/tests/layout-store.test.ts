@@ -102,6 +102,10 @@ function setup(
 		validate?: DockLayoutStoreOptions['validate'];
 		reset?: DockLayoutStoreOptions['reset'];
 		beforeBaseline?: (dock: ReturnType<typeof createDockState>) => void;
+		onLoadError?: DockLayoutStoreOptions['onLoadError'];
+		userWinsOverLoad?: boolean;
+		/** Replaces `() => provider` (e.g. a `provider()` that throws). */
+		getProvider?: () => DockLayoutSettings;
 	} = {}
 ) {
 	const storage = opts.storage ?? new MemoryStorage();
@@ -112,10 +116,12 @@ function setup(
 		dock,
 		storageKey: STORAGE_KEY,
 		settingKey: SETTING_KEY,
-		provider: () => provider,
+		provider: opts.getProvider ?? (() => provider),
 		defaultLayout: opts.defaultLayout ?? (() => DEFAULT),
 		validate: opts.validate,
 		reset: opts.reset,
+		onLoadError: opts.onLoadError,
+		userWinsOverLoad: opts.userWinsOverLoad,
 		beforeBaseline: opts.beforeBaseline && (() => opts.beforeBaseline!(dock)),
 		storage,
 		scope: session.scope(),
@@ -212,12 +218,6 @@ describe('provider read', () => {
 
 	it.each([
 		['null', async () => null],
-		[
-			'an error',
-			async () => {
-				throw new Error('offline');
-			}
-		],
 		['a rejected value', async () => '{"version":99}']
 	])('restores the default on %s, not the local copy', async (_label, get) => {
 		const storage = new MemoryStorage();
@@ -363,10 +363,8 @@ describe('saving', () => {
 		expect(provider.remove).not.toHaveBeenCalled();
 	});
 
-	it('saves an explicit reset even when the default is already shown (read failed)', async () => {
-		const provider = fakeProvider(async () => {
-			throw new Error('offline');
-		});
+	it('saves an explicit reset even when the default is already shown (the stored value was unusable)', async () => {
+		const provider = fakeProvider(async () => '{"version":99}');
 		const { dock, store, report, reset } = setup({ provider });
 		await store.load();
 		report();
@@ -377,6 +375,187 @@ describe('saving', () => {
 		vi.advanceTimersByTime(500);
 		expect(provider.set).toHaveBeenCalledTimes(1);
 		expect(provider.set).toHaveBeenCalledWith(SETTING_KEY, json(DEFAULT));
+	});
+});
+
+describe('a failed read is not "nothing saved" (Issue #1118)', () => {
+	const offline = new Error('offline');
+	const failing = () =>
+		fakeProvider(async () => {
+			throw offline;
+		});
+
+	it('keeps the layout shown and its copy, tells onLoadError, and saves a later change', async () => {
+		const storage = new MemoryStorage();
+		storage.setItem(`${STORAGE_KEY}:acct:1`, json(floating('cached')));
+		const provider = failing();
+		const onLoadError = vi.fn();
+		const { dock, store, report } = setup({ storage, provider, onLoadError });
+		await store.load();
+		expect(onLoadError).toHaveBeenCalledTimes(1);
+		expect(onLoadError).toHaveBeenCalledWith(offline);
+		expect(dock.layout.floating.map((w) => w.id)).toEqual(['cached']);
+		expect(storage.getItem(`${STORAGE_KEY}:acct:1`)).toBe(json(floating('cached')));
+		// What is shown is still the applied copy: nothing is written for it.
+		await expect(report()).resolves.toBe('unchanged');
+		dock.layout = floating('moved');
+		const outcome = report();
+		vi.advanceTimersByTime(500);
+		await expect(outcome).resolves.toBe('saved');
+		expect(provider.set).toHaveBeenCalledTimes(1);
+		expect(provider.set).toHaveBeenCalledWith(SETTING_KEY, json(floating('moved')));
+	});
+
+	it('does not put the default in when nothing is shown (seedIfEmpty does, later)', async () => {
+		const provider = failing();
+		const onLoadError = vi.fn();
+		const { dock, store, storage } = setup({ provider, onLoadError });
+		await store.load();
+		expect(onLoadError).toHaveBeenCalledTimes(1);
+		expect(dock.layout.floating).toEqual([]);
+		expect(storage.getItem(`${STORAGE_KEY}:acct:1`)).toBeNull();
+		store.seedIfEmpty();
+		expect(dock.layout.floating.map((w) => w.id)).toEqual(['default']);
+		vi.runAllTimers();
+		expect(provider.set).not.toHaveBeenCalled();
+	});
+
+	it('keeps a write armed while the read was pending (it is saved, not dropped)', async () => {
+		const read = deferred<string | null>();
+		const provider = fakeProvider(() => read.promise);
+		const { dock, store, storage, report } = setup({ provider });
+		const loading = store.load();
+		dock.layout = floating('moved');
+		const outcome = report();
+		read.reject(offline);
+		await loading;
+		expect(dock.layout.floating.map((w) => w.id)).toEqual(['moved']);
+		expect(storage.getItem(`${STORAGE_KEY}:acct:1`)).toBe(json(floating('moved')));
+		vi.advanceTimersByTime(500);
+		await expect(outcome).resolves.toBe('saved');
+		expect(provider.set).toHaveBeenCalledWith(SETTING_KEY, json(floating('moved')));
+	});
+
+	it('treats a provider() that throws as a failed read', async () => {
+		const storage = new MemoryStorage();
+		storage.setItem(`${STORAGE_KEY}:acct:1`, json(floating('cached')));
+		const onLoadError = vi.fn();
+		const { dock, store } = setup({
+			storage,
+			onLoadError,
+			getProvider: () => {
+				throw offline;
+			}
+		});
+		await store.load();
+		expect(onLoadError).toHaveBeenCalledTimes(1);
+		expect(onLoadError).toHaveBeenCalledWith(offline);
+		expect(dock.layout.floating.map((w) => w.id)).toEqual(['cached']);
+		expect(storage.getItem(`${STORAGE_KEY}:acct:1`)).toBe(json(floating('cached')));
+	});
+
+	it('does not call onLoadError when the session changed, or after unmount', async () => {
+		const onLoadError = vi.fn();
+		const changed = deferred<string | null>();
+		const first = setup({ provider: fakeProvider(() => changed.promise), onLoadError });
+		const loadingChanged = first.store.load();
+		first.session.switchTo('acct:2');
+		changed.reject(offline);
+		await loadingChanged;
+
+		const unmounted = deferred<string | null>();
+		const second = setup({ provider: fakeProvider(() => unmounted.promise), onLoadError });
+		const loadingUnmounted = second.store.load();
+		second.store.dispose();
+		unmounted.reject(offline);
+		await loadingUnmounted;
+		expect(onLoadError).not.toHaveBeenCalled();
+	});
+
+	it('ignores what onLoadError throws, and does not read again', async () => {
+		const provider = failing();
+		const onLoadError = vi.fn(() => {
+			throw new Error('in the hook');
+		});
+		const { store } = setup({ provider, onLoadError });
+		await expect(store.load()).resolves.toBeUndefined();
+		await store.load();
+		expect(provider.get).toHaveBeenCalledTimes(1);
+		expect(onLoadError).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('userWinsOverLoad (Issue #1118)', () => {
+	it("a user's change made while the read is pending wins, and is saved", async () => {
+		const read = deferred<string | null>();
+		const provider = fakeProvider(() => read.promise);
+		const { dock, store, storage, report } = setup({ provider, userWinsOverLoad: true });
+		const loading = store.load();
+		dock.layout = floating('moved');
+		const outcome = report();
+		read.resolve(json(floating('old')));
+		await loading;
+		expect(dock.layout.floating.map((w) => w.id)).toEqual(['moved']);
+		expect(storage.getItem(`${STORAGE_KEY}:acct:1`)).toBe(json(floating('moved')));
+		vi.advanceTimersByTime(500);
+		await expect(outcome).resolves.toBe('saved');
+		expect(provider.set).toHaveBeenCalledTimes(1);
+		expect(provider.set).toHaveBeenCalledWith(SETTING_KEY, json(floating('moved')));
+	});
+
+	it('... also when its write was sent before the answer came', async () => {
+		const read = deferred<string | null>();
+		const provider = fakeProvider(() => read.promise);
+		const { dock, store, storage, report } = setup({ provider, userWinsOverLoad: true });
+		const loading = store.load();
+		dock.layout = floating('moved');
+		const outcome = report();
+		vi.advanceTimersByTime(500);
+		await expect(outcome).resolves.toBe('saved');
+		read.resolve(json(floating('old')));
+		await loading;
+		expect(dock.layout.floating.map((w) => w.id)).toEqual(['moved']);
+		expect(storage.getItem(`${STORAGE_KEY}:acct:1`)).toBe(json(floating('moved')));
+		vi.runAllTimers();
+		expect(provider.set).toHaveBeenCalledTimes(1);
+		expect(provider.set).toHaveBeenCalledWith(SETTING_KEY, json(floating('moved')));
+	});
+
+	it("a 'narrow-switch' alone does not count: the provider's value wins", async () => {
+		const read = deferred<string | null>();
+		const provider = fakeProvider(() => read.promise);
+		const { dock, store } = setup({ provider, userWinsOverLoad: true });
+		const loading = store.load();
+		dock.layout = floating('narrow');
+		const outcome = store.commit(JSON.parse(dock.serialize()), 'narrow-switch');
+		read.resolve(json(floating('remote')));
+		await loading;
+		await expect(outcome).resolves.toBe('dropped');
+		expect(dock.layout.floating.map((w) => w.id)).toEqual(['remote']);
+		vi.runAllTimers();
+		expect(provider.set).not.toHaveBeenCalled();
+	});
+
+	it("a 'user' report of the baseline does not count: the provider's value wins", async () => {
+		const read = deferred<string | null>();
+		const provider = fakeProvider(() => read.promise);
+		const { dock, store, report } = setup({ provider, userWinsOverLoad: true });
+		const loading = store.load();
+		await expect(report()).resolves.toBe('unchanged');
+		read.resolve(json(floating('remote')));
+		await loading;
+		expect(dock.layout.floating.map((w) => w.id)).toEqual(['remote']);
+		vi.runAllTimers();
+		expect(provider.set).not.toHaveBeenCalled();
+	});
+
+	it('without a change meanwhile, a null answer still restores the default', async () => {
+		const storage = new MemoryStorage();
+		storage.setItem(`${STORAGE_KEY}:acct:1`, json(floating('cached')));
+		const { dock, store } = setup({ storage, userWinsOverLoad: true });
+		await store.load();
+		expect(dock.layout.floating.map((w) => w.id)).toEqual(['default']);
+		expect(storage.getItem(`${STORAGE_KEY}:acct:1`)).toBe(json(DEFAULT));
 	});
 });
 

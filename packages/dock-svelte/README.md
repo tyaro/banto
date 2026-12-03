@@ -947,15 +947,25 @@ $effect(() => () => store.dispose()); // 残りの書き込みを flush
   `onLayoutCommit={store.commit}` のように受けずに渡してよい）。`'saved'` = その配置か、それより後の配置を運ぶ書き込みを
   provider が受けた（debounce の間の報告は 1 回の書き込みにまとまり、同じ答えになる。`reset: 'remove'` の削除も
   `'saved'`）。`'unchanged'` = 部品が入れた配置と同じなので送っていない（provider にその値がある、とは限らない:
-  読み込みに失敗して出した既定も同じ答え）。`'failed'` = provider が断った（reject・例外）。再試行はしない（次の
+  読み込みに失敗して残った写しの配置も、保存値が使えずに出した既定も同じ答え）。`'failed'` = provider が断った（reject・例外）。再試行はしない（次の
   報告が次の書き込み）。`'dropped'` = 送らなかった（セッションが替わった、`load()` の答えが待っていた書き込みに
-  勝った）。`dispose()` の flush と、その後に届いた報告の分も解決する。配置が保存できるまで何かを残しておきたい
+  勝った。読み込みが失敗したとき・`userWinsOverLoad` で利用者が勝ったときは捨てない）。`dispose()` の flush と、その後に届いた報告の分も解決する。配置が保存できるまで何かを残しておきたい
   アプリ（pop-out で dock に戻したパネルの覚え。[panel-windows.md](../../docs/recipes/panel-windows.md)）が使う。
 - **読み込み**: `load()` は 1 回だけ。provider の値が、最初の描画にも、答えが届く前の利用者の操作にも勝つ。
   ただし、答えを待つ間に届いた `'reset'`（利用者の「既定に戻す」）には勝たない: 答えを捨て、reset の書き込み
   （または削除）をそのまま送る。
-  `null`・エラー・検証に通らない値は既定に戻す（localStorage の写しで代用しない）。`validate(json)` で保存値を
-  直す・断ることができる（その後に dock 自身の `hydrate` の検証が走る）。
+  読めて `null`（保存値なし）・検証に通らない値は既定に戻す（localStorage の写しで代用しない）。`validate(json)` で
+  保存値を直す・断ることができる（その後に dock 自身の `hydrate` の検証が走る）。
+  - **読み込みの失敗は「保存値なし」と分ける**（#1118）: `provider()` が投げた、`get` が reject・例外を出したときは、
+    何も変えない。今の表示・localStorage の写し・基準・待っている書き込みをそのまま残し（既定で上書きしない。
+    読み込みの前や途中に利用者が変えた配置は、そのまま書かれる）、`onLoadError(error)` を 1 回呼ぶ（セッションが
+    替わった・`dispose()` 済みなら呼ばない。中で投げた例外は無視する）。再試行はしない（`load()` は 1 回だけ。
+    知らせる・ページを開き直してもらうのはアプリの役目）。表示が空のまま（写しが無く、まだ既定を入れていない）なら、
+    既定は `seedIfEmpty()` が入れる。
+  - **`userWinsOverLoad: true`**（#1118。既定は `false` で、上のとおり provider が勝つ）: `load()` を始めてから
+    答えが届くまでの間に、利用者の変更（基準と違う `commit(…, 'user')`）があったら、答えのほうを捨てる。何も
+    入れ直さず、写しと待っている書き込みはそのまま（書き込みが既に送られた後でも、答えは捨てる）。
+    `'narrow-switch'`（自動の切り替え）と、基準と同じで `'unchanged'` になった報告は数えない。
 - **`'reset'`**（`replaceLayout(既定, { saved: true, commit: 'reset' })`、`ThreePaneDock` の `resetLayout()`）:
   既定（`reset: 'save'`）では、届いた配置を利用者の変更として書く（既定が出ている間でも書く。書かないと、次に
   読めたときに古い配置が戻る）。`reset: 'remove'` は provider の `remove(settingKey)` と localStorage の写しの削除に
