@@ -58,6 +58,10 @@
  *        対象外になる）と apps/admin-template/src の .svelte <style> と .css で、
  *        font-size / font と border・outline 系の幅に生の絶対値が無いこと。
  *        余白は見ない。判定は scripts/lib/raw-dimensions.mjs（テストあり）
+ *  17. §1 添付の読み取り・削除は親の判定（attachment_wiring のガード）を通る
+ *      … REST（core/src/rest）と Tauri（src-tauri/src/lib.rs）が
+ *        AttachmentsService の list_for_record / read_body / read_thumbnail を
+ *        直接呼ばず、delete の前に deletable_attachment を呼ぶこと（Issue #1129）
  *  16. §4 app 層の `lib/resource/`（リソースの画面の共通部品、ADR-0030）はオプションの
  *      資産を import しない … `@banto/*` はコアのパッケージだけ、`#lib`・相対の import は
  *      scaffold のどれかのプリセットが消すファイルを指さない（後者は banto 本体だけ）
@@ -1522,6 +1526,88 @@ const isAllowedPackageImport = (spec) =>
 					: '（scaffold が消すファイルの照合は banto 本体だけ）'
 			}`
 		);
+}
+
+// --- 17. 添付の読み取り・削除は親の判定を通る（conventions §1、Issue #1129） ----
+//
+// 添付の id は連番なので、ロールの床だけで読ませると「親のレコードを見られない人」
+// にも添付が読める。親の判定は `attachment_wiring` の 2 つのフック
+// （authorize_attachment_read / authorize_attachment_delete）にあり、両経路は
+// 同じモジュールのガード（list_attachments / read_attachment_body /
+// read_attachment_thumbnail / deletable_attachment）だけを通してそれを呼ぶ。
+// ここは、どちらかの経路が AttachmentsService の読み取りを直接呼んでガードを
+// 迂回していないことを静的に見る（`src-tauri` はコンパイルできないため）。
+// 添付を外したアプリ（scaffold）では attachment_wiring.rs が無いので飛ばす。
+{
+	const rule = 'attachment-guard';
+	const wiringFile = 'apps/admin-template/core/src/attachment_wiring.rs';
+	if (!fs.existsSync(path.join(repoRoot, wiringFile))) {
+		skip(rule, 'attachment_wiring.rs が無い（添付を外したアプリ）');
+	} else {
+		const stripComments = (src) => src.replace(/\/\/[^\n]*/g, '');
+		const wiring = stripComments(read(wiringFile));
+		// フックの定義と、ガードからの呼び出しの両方があること（定義 1 + 呼び出し 1 以上）。
+		for (const hook of ['authorize_attachment_read', 'authorize_attachment_delete']) {
+			const uses = wiring.match(new RegExp(`\\b${hook}\\s*\\(`, 'g')) ?? [];
+			if (uses.length < 2)
+				fail(
+					rule,
+					wiringFile,
+					`フック \`${hook}\` の定義か、ガードからの呼び出しが無い（検査の前提が変わったなら検査を更新）`
+				);
+		}
+		const GUARDS = [
+			'list_attachments',
+			'read_attachment_body',
+			'read_attachment_thumbnail',
+			'deletable_attachment'
+		];
+		const restFile = 'apps/admin-template/core/src/rest/attachments.rs';
+		const tauriFile = 'apps/admin-template/src-tauri/src/lib.rs';
+		const pathFiles = [
+			...[...walk('apps/admin-template/core/src/rest', ['.rs'])].filter(
+				(file) => !/\/tests(?:\.rs$|\/)/.test(file.replaceAll('\\', '/'))
+			),
+			...(fs.existsSync(path.join(repoRoot, tauriFile)) ? [tauriFile] : [])
+		];
+		for (const file of pathFiles) {
+			const src = stripComments(read(file));
+			// 読み取りの直接呼び出し（`state.attachments.read_body(id)` など。rustfmt の改行も拾う）。
+			for (const m of src.matchAll(
+				/\battachments\s*\.\s*(list_for_record|read_body|read_thumbnail)\s*\(/g
+			))
+				fail(
+					rule,
+					file,
+					`AttachmentsService::${m[1]} を直接呼んでいる — attachment_wiring のガード（${GUARDS.slice(0, 3).join(' / ')}）を通す（§1、親の判定を迂回しない）`
+				);
+			// 削除: 同じ関数の中で、先に deletable_attachment を呼んでいること。
+			for (const seg of src.split(/\bfn /).slice(1)) {
+				const at = seg.search(/\battachments\s*\.\s*delete\s*\(/);
+				if (at < 0) continue;
+				const guardAt = seg.search(/\bdeletable_attachment\s*\(/);
+				if (guardAt < 0 || guardAt > at)
+					fail(
+						rule,
+						file,
+						`\`fn ${seg.match(/^\w+/)?.[0] ?? '?'}\` が deletable_attachment を呼ぶ前に AttachmentsService::delete を呼んでいる（§1、削除も親で判定する）`
+					);
+			}
+		}
+		// 両経路が 4 つのガードを全部使っていること（片方だけ素通しにしない）。
+		for (const file of [restFile, tauriFile]) {
+			if (!fs.existsSync(path.join(repoRoot, file))) continue;
+			const src = stripComments(read(file));
+			for (const guard of GUARDS)
+				if (!new RegExp(`\\b${guard}\\s*\\(`).test(src))
+					fail(rule, file, `ガード \`${guard}\` を呼んでいない（§1、両経路で同じ親の判定）`);
+		}
+		if (!results.some((r) => r.includes(`[${rule}]`)))
+			pass(
+				rule,
+				`添付の読み取り 3 経路と削除は REST / Tauri とも attachment_wiring のガード（${GUARDS.length} つ）を通る`
+			);
+	}
 }
 
 // --- 結果 -------------------------------------------------------------------

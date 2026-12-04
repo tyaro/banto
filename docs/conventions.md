@@ -143,6 +143,20 @@ maintenance-review-2026-08 §5.3 で実測・是正済み）:
   `items` のみを許可し、対象の実在を調べてから監査 detail を作る。
   旧版の添付を削除する場合も親を再検証し、無効なら detail に親キーを付けない。
   派生アプリが添付先を増やすときは、この検証も増やす。
+- **添付の読み取りと削除も、親で判定する（Issue #1129）。** 添付の id は連番なので、
+  ロールの床だけでは「親のレコードを見られない人」にも添付が読める。一覧・本体・
+  縮小画像は `attachment_wiring::authorize_attachment_read`、削除は
+  `authorize_attachment_delete` に聞く。REST と Tauri は、同じモジュールのガード
+  （`list_attachments`・`read_attachment_body`・`read_attachment_thumbnail`・
+  `deletable_attachment`）だけを通してこの 2 つを呼び、`AttachmentsService` の
+  読み取りを直接呼ばない（`verify:architecture` の `attachment-guard`）。id 指定の口は、
+  要求の値ではなく保存してあるメタから親を引く。拒否の答えは存在の有無を漏らさない形に
+  揃える: 一覧は空、本体・縮小画像・削除は存在しない id と同じ `NotFound`（403 に
+  しない）。削除の拒否は、両経路とも `attachment_delete_denied_detail` を detail にして
+  `denied` を 1 行残す（読み取りは他の読み取りと同じく監査しない）。テンプレートの
+  2 つのフックは常に許可を返す（`items` は全員が見られるため）。**派生アプリが、
+  レコード単位の閲覧制限を持つリソースを添付先にするときは、この 2 つのフックを
+  書き換える**（[recipes/add-attachment-target.md](recipes/add-attachment-target.md)）。
 - **denied の `detail` は経路で非対称を許容する。** REST は RoleGuard
   ミドルウェアの都合で `{method, path}` が付くが Tauri は `None`。denied は
   「操作が実行されなかった」記録なので監査の主眼は「誰がどの `resource` へ

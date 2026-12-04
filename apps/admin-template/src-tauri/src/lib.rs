@@ -2742,7 +2742,7 @@ async fn start_embedded_server(
     // same as `banto-serve.rs`'s equivalent composition, so every response
     // this embedded server produces carries the baseline security headers.
     // The resources added by `pnpm banto add resource` (none in the template).
-    let added_resources = resources_router(resources, audit.clone(), auth.clone());
+    let added_resources = resources_router(resources.clone(), audit.clone(), auth.clone());
     // [scaffold:config-drafts] begin
     // `/api/config/*` (Issue #938), next to `api_router` like the added
     // resources - the same `config_router` `banto-serve` merges.
@@ -2764,6 +2764,7 @@ async fn start_embedded_server(
         attachments,
         system_info,
         metrics,
+        resources,
     };
     // Issue #219 (`docs/design/lan-reach-check-design.md` §5.2): the one
     // unauthenticated reach-check route, bound to THIS listener's generation
@@ -5073,6 +5074,47 @@ async fn backups_cancel_restore(state: State<'_, AppState>) -> Result<(), BantoE
 
 // --- M20: attachments --------------------------------------------------------
 
+/// What the parent rules of `admin_template_core::attachment_wiring` read
+/// (Issue #1129) - the Tauri twin of the value `rest::api_router` builds, and
+/// the one place this path builds it.
+fn attachment_parents(
+    state: &AppState,
+) -> admin_template_core::attachment_wiring::AttachmentParents {
+    admin_template_core::attachment_wiring::AttachmentParents::new(
+        state.items.clone(),
+        state.resources.clone(),
+    )
+}
+
+/// The caller those rules judge: the one [`require_role`] just authorized.
+fn attachment_caller(
+    caller: &Caller,
+) -> admin_template_core::attachment_wiring::AttachmentCaller<'_> {
+    admin_template_core::attachment_wiring::AttachmentCaller {
+        username: &caller.identity.username,
+        role: caller.identity.role,
+    }
+}
+
+/// Body of [`attachments_list`] (spec M14 pattern), testable with a plain
+/// `&AppState`. A parent the caller may not read answers an empty list
+/// (`attachment_wiring::list_attachments`, the same guard REST uses).
+async fn attachments_list_body(
+    state: &AppState,
+    resource: &str,
+    resource_id: &str,
+) -> Result<Vec<AttachmentMeta>, BantoError> {
+    let caller = require_role(state, Role::Viewer, "attachments").await?;
+    admin_template_core::attachment_wiring::list_attachments(
+        &state.attachments,
+        &attachment_parents(state),
+        &attachment_caller(&caller),
+        resource,
+        resource_id,
+    )
+    .await
+}
+
 /// `viewer`+ (attachments-plan §3.5): every attachment for one record, newest first.
 #[tauri::command]
 async fn attachments_list(
@@ -5080,11 +5122,35 @@ async fn attachments_list(
     resource: String,
     resource_id: String,
 ) -> Result<Vec<AttachmentMeta>, BantoError> {
-    require_role(&state, Role::Viewer, "attachments").await?;
-    state
-        .attachments
-        .list_for_record(&resource, &resource_id)
-        .await
+    attachments_list_body(&state, &resource, &resource_id).await
+}
+
+/// Body of [`attachments_read_thumbnail`] (spec M14 pattern). An attachment
+/// whose parent the caller may not read is `NotFound`, like an id that does
+/// not exist (`attachment_wiring::read_attachment_thumbnail`).
+async fn attachments_read_thumbnail_body(state: &AppState, id: i64) -> Result<Vec<u8>, BantoError> {
+    let caller = require_role(state, Role::Viewer, "attachments").await?;
+    admin_template_core::attachment_wiring::read_attachment_thumbnail(
+        &state.attachments,
+        &attachment_parents(state),
+        &attachment_caller(&caller),
+        id,
+    )
+    .await
+}
+
+/// Body of [`attachments_read_body`] (spec M14 pattern). Same refusal as
+/// [`attachments_read_thumbnail_body`] (`attachment_wiring::read_attachment_body`).
+async fn attachments_read_body_body(state: &AppState, id: i64) -> Result<Vec<u8>, BantoError> {
+    let caller = require_role(state, Role::Viewer, "attachments").await?;
+    let (_meta, bytes) = admin_template_core::attachment_wiring::read_attachment_body(
+        &state.attachments,
+        &attachment_parents(state),
+        &attachment_caller(&caller),
+        id,
+    )
+    .await?;
+    Ok(bytes)
 }
 
 /// `viewer`+ (attachments-plan §3.5): raw thumbnail JPEG bytes, for the panel to wrap in
@@ -5099,11 +5165,10 @@ async fn attachments_read_thumbnail(
     state: State<'_, AppState>,
     id: i64,
 ) -> Result<tauri::ipc::Response, BantoError> {
-    require_role(&state, Role::Viewer, "attachments").await?;
     // Raw Response for symmetry with `attachments_read_body` (thumbnails are
     // small, but the frontend then handles both reads with one ArrayBuffer
     // code path instead of a JSON number-array special case).
-    let bytes = state.attachments.read_thumbnail(id).await?;
+    let bytes = attachments_read_thumbnail_body(&state, id).await?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -5122,8 +5187,7 @@ async fn attachments_read_body(
     state: State<'_, AppState>,
     id: i64,
 ) -> Result<tauri::ipc::Response, BantoError> {
-    require_role(&state, Role::Viewer, "attachments").await?;
-    let (_meta, bytes) = state.attachments.read_body(id).await?;
+    let bytes = attachments_read_body_body(&state, id).await?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -5220,7 +5284,7 @@ async fn attachments_upload_body(
 ) -> Result<AttachmentMeta, BantoError> {
     let actor = require_role(state, Role::Editor, "attachments").await?;
     admin_template_core::attachment_wiring::validate_attachment_parent(
-        &state.items,
+        &attachment_parents(state),
         &resource,
         &resource_id,
     )
@@ -5276,9 +5340,32 @@ async fn attachments_upload(
 /// audit + event behavior is testable with a plain `&AppState`.
 async fn attachments_delete_body(state: &AppState, id: i64) -> Result<(), BantoError> {
     let actor = require_role(state, Role::Editor, "attachments").await?;
+    // The parent rule (`attachment_wiring::authorize_attachment_delete`), on
+    // top of the role floor. A refusal is recorded as `denied` and answered
+    // like an id that does not exist - the same as REST's `attachments_delete`.
+    let parents = attachment_parents(state);
+    if admin_template_core::attachment_wiring::deletable_attachment(
+        &state.attachments,
+        &parents,
+        &attachment_caller(&actor),
+        id,
+    )
+    .await?
+    .is_none()
+    {
+        record_denied_as(
+            &state.audit,
+            &actor.actor,
+            "tauri",
+            "attachments",
+            Some(admin_template_core::attachment_wiring::attachment_delete_denied_detail(id)),
+        )
+        .await;
+        return Err(admin_template_core::attachment_wiring::attachment_not_found(id));
+    }
     let meta = state.attachments.delete(id).await?;
     let detail =
-        admin_template_core::attachment_wiring::attachment_delete_audit_detail(&state.items, &meta)
+        admin_template_core::attachment_wiring::attachment_delete_audit_detail(&parents, &meta)
             .await;
     record_ok(
         &state.audit,

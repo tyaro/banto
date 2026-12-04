@@ -1,7 +1,11 @@
 use super::*;
 use crate::attachment_wiring::{
-    attachment_audit_detail, attachment_delete_audit_detail, validate_attachment_parent,
+    attachment_audit_detail, attachment_delete_audit_detail, attachment_delete_denied_detail,
+    attachment_not_found, deletable_attachment, list_attachments, read_attachment_body,
+    read_attachment_thumbnail, validate_attachment_parent, AttachmentCaller, AttachmentParents,
 };
+use banto_server::AuthenticatedSession;
+use std::str::FromStr;
 
 // --- M20: attachments -------------------------------------------------------
 
@@ -17,14 +21,42 @@ struct AttachmentsListRequest {
     resource_id: String,
 }
 
+/// State of the attachments READ handlers: the service, and what the parent
+/// rule of `crate::attachment_wiring` reads (Issue #1129).
+#[derive(Clone)]
+struct AttachmentsReadState {
+    attachments: AttachmentsService,
+    parents: AttachmentParents,
+}
+
+/// The caller the parent rules judge (`crate::attachment_wiring`), from the
+/// session `require_auth` validated for this request. A role this build does
+/// not know is refused, like `require_role_at_least` does.
+fn attachment_caller(session: &AuthenticatedSession) -> Result<AttachmentCaller<'_>, BantoError> {
+    let role = Role::from_str(&session.identity.role).map_err(|_| BantoError::Forbidden)?;
+    Ok(AttachmentCaller {
+        username: &session.identity.id,
+        role,
+    })
+}
+
+/// `POST /api/attachments/list`. A parent the caller may not read answers an
+/// empty list (`attachment_wiring::list_attachments`).
 async fn attachments_list(
-    State(attachments): State<AttachmentsService>,
+    State(state): State<AttachmentsReadState>,
+    axum::Extension(session): axum::Extension<AuthenticatedSession>,
     Json(params): Json<AttachmentsListRequest>,
 ) -> Result<Json<Vec<AttachmentMeta>>, ApiError> {
+    let caller = attachment_caller(&session)?;
     Ok(Json(
-        attachments
-            .list_for_record(&params.resource, &params.resource_id)
-            .await?,
+        list_attachments(
+            &state.attachments,
+            &state.parents,
+            &caller,
+            &params.resource,
+            &params.resource_id,
+        )
+        .await?,
     ))
 }
 
@@ -87,12 +119,17 @@ fn content_disposition_header_value(file_name: &str) -> String {
 /// `GET /api/attachments/{id}/download` (attachments-plan §3.5): full attachment body.
 /// `mime` is always the server-detected value from `AttachmentsService::upload`
 /// (attachments-plan §3.4), never client-supplied. Not audited - "read routes are never
-/// audited" (see this module's doc comment).
+/// audited" (see this module's doc comment). An attachment whose parent the
+/// caller may not read is `404`, like an id that does not exist
+/// (`attachment_wiring::read_attachment_body`).
 async fn attachments_download(
-    State(attachments): State<AttachmentsService>,
+    State(state): State<AttachmentsReadState>,
+    axum::Extension(session): axum::Extension<AuthenticatedSession>,
     Path(id): Path<i64>,
 ) -> Result<Response, ApiError> {
-    let (meta, bytes) = attachments.read_body(id).await?;
+    let caller = attachment_caller(&session)?;
+    let (meta, bytes) =
+        read_attachment_body(&state.attachments, &state.parents, &caller, id).await?;
     let response = Response::builder()
         .status(StatusCode::OK)
         .header(axum::http::header::CONTENT_TYPE, meta.mime)
@@ -109,12 +146,15 @@ async fn attachments_download(
 /// or a `NotFound` (-> `404`) when the attachment has none -
 /// `AttachmentsService::read_thumbnail`'s doc comment covers why "no such
 /// attachment" and "attachment exists but has no thumbnail" are not
-/// distinguished here.
+/// distinguished here - nor is "the caller may not read its parent"
+/// (`attachment_wiring::read_attachment_thumbnail`).
 async fn attachments_thumbnail(
-    State(attachments): State<AttachmentsService>,
+    State(state): State<AttachmentsReadState>,
+    axum::Extension(session): axum::Extension<AuthenticatedSession>,
     Path(id): Path<i64>,
 ) -> Result<Response, ApiError> {
-    let bytes = attachments.read_thumbnail(id).await?;
+    let caller = attachment_caller(&session)?;
+    let bytes = read_attachment_thumbnail(&state.attachments, &state.parents, &caller, id).await?;
     let response = Response::builder()
         .status(StatusCode::OK)
         .header(axum::http::header::CONTENT_TYPE, "image/jpeg")
@@ -124,8 +164,14 @@ async fn attachments_thumbnail(
 }
 
 /// Read-only `attachments` routes (attachments-plan §3.5: `viewer` and up, same RBAC
-/// floor as `items_read_router`).
-fn attachments_read_router(attachments: AttachmentsService, auth: AuthState) -> Router {
+/// floor as `items_read_router`). On top of that floor every handler asks
+/// the parent rule (`attachment_wiring::authorize_attachment_read`) through
+/// the guards of that module.
+fn attachments_read_router(
+    attachments: AttachmentsService,
+    parents: AttachmentParents,
+    auth: AuthState,
+) -> Router {
     Router::new()
         .route("/api/attachments/list", post(attachments_list))
         .route("/api/attachments/{id}/download", get(attachments_download))
@@ -133,7 +179,10 @@ fn attachments_read_router(attachments: AttachmentsService, auth: AuthState) -> 
             "/api/attachments/{id}/thumbnail",
             get(attachments_thumbnail),
         )
-        .with_state(attachments)
+        .with_state(AttachmentsReadState {
+            attachments,
+            parents,
+        })
         .layer(middleware::from_fn_with_state(auth, require_auth))
 }
 
@@ -147,7 +196,7 @@ fn attachments_read_router(attachments: AttachmentsService, auth: AuthState) -> 
 #[derive(Clone)]
 struct AttachmentsWriteState {
     attachments: AttachmentsService,
-    items: ItemsService,
+    parents: AttachmentParents,
     audit: AuditLogService,
     auth: AuthState,
     events: broadcast::Sender<ServerEvent>,
@@ -199,7 +248,7 @@ async fn attachments_upload(
     // ADR-0034 section 3: the actor of the session re-validated just above.
     let actor = state.auth.audit_actor(&session);
     let created_by = Some(session.identity.id);
-    validate_attachment_parent(&state.items, &query.resource, &query.resource_id).await?;
+    validate_attachment_parent(&state.parents, &query.resource, &query.resource_id).await?;
     let meta = state
         .attachments
         .upload(NewAttachment {
@@ -227,10 +276,29 @@ async fn attachments_upload(
 async fn attachments_delete(
     State(state): State<AttachmentsWriteState>,
     axum::Extension(actor): axum::Extension<AuditActor>,
+    axum::Extension(session): axum::Extension<AuthenticatedSession>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
+    // The parent rule (`attachment_wiring::authorize_attachment_delete`), on
+    // top of the router's `editor`+ guard. A refusal is recorded as `denied`
+    // and answered like an id that does not exist.
+    let caller = attachment_caller(&session)?;
+    if deletable_attachment(&state.attachments, &state.parents, &caller, id)
+        .await?
+        .is_none()
+    {
+        banto_server::routes::record_denied_as(
+            &state.audit,
+            &actor,
+            "rest",
+            "attachments",
+            Some(attachment_delete_denied_detail(id)),
+        )
+        .await;
+        return Err(attachment_not_found(id).into());
+    }
     let meta = state.attachments.delete(id).await?;
-    let detail = attachment_delete_audit_detail(&state.items, &meta).await;
+    let detail = attachment_delete_audit_detail(&state.parents, &meta).await;
     record_write(
         &state.audit,
         &actor,
@@ -253,14 +321,14 @@ async fn attachments_delete(
 /// not spread over the router.
 fn attachments_write_router(
     attachments: AttachmentsService,
-    items: ItemsService,
+    parents: AttachmentParents,
     audit: AuditLogService,
     auth: AuthState,
     events: broadcast::Sender<ServerEvent>,
 ) -> Router {
     let state = AttachmentsWriteState {
         attachments,
-        items,
+        parents,
         audit: audit.clone(),
         auth: auth.clone(),
         events,
@@ -293,16 +361,12 @@ fn attachments_write_router(
 /// (`editor`+) sub-routers, mirroring [`items_router`].
 pub(super) fn attachments_router(
     attachments: AttachmentsService,
-    items: ItemsService,
+    parents: AttachmentParents,
     audit: AuditLogService,
     auth: AuthState,
     events: broadcast::Sender<ServerEvent>,
 ) -> Router {
-    attachments_read_router(attachments.clone(), auth.clone()).merge(attachments_write_router(
-        attachments,
-        items,
-        audit,
-        auth,
-        events,
-    ))
+    attachments_read_router(attachments.clone(), parents.clone(), auth.clone()).merge(
+        attachments_write_router(attachments, parents, audit, auth, events),
+    )
 }

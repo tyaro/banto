@@ -1906,6 +1906,185 @@ async fn attachments_upload_decides_on_the_account_as_it_is_when_the_bytes_are_i
     );
 }
 
+// Issue #1129: the parent rule on the read and delete commands.
+
+fn refuse_the_first_item(
+    _access: admin_template_core::attachment_wiring::AttachmentAccess,
+    resource: &str,
+    resource_id: &str,
+) -> bool {
+    resource == "items" && resource_id == "1"
+}
+
+/// An [`AppState`] signed in as `editor`, with a PNG attachment (so a
+/// thumbnail exists) on item `1` and one on a second item. Returns the two
+/// attachment ids and the second item's id.
+async fn state_with_two_attached_items() -> (AppState, tempfile::TempDir, i64, i64, String) {
+    let (state, dir) = app_state_with_tempdir().await;
+    let editor = state
+        .users
+        .create_user("editor", "password123", "編集者", Role::Editor)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(editor)));
+    let other_item = seed_item(&state, "another parent").await.id.to_string();
+    assert_ne!(other_item, "1");
+    let png: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0x10,
+        0x50, 0x30, 0xF8, 0x0F, 0x00, 0x02, 0x04, 0x01, 0x60, 0x52, 0xE2, 0xA9, 0x61, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let mut ids = Vec::new();
+    for resource_id in ["1", other_item.as_str()] {
+        let meta = attachments_upload_body(
+            &state,
+            "items".to_string(),
+            resource_id.to_string(),
+            "p.png".to_string(),
+            png.clone(),
+        )
+        .await
+        .expect("seed upload");
+        assert!(meta.has_thumbnail);
+        ids.push(meta.id);
+    }
+    (state, dir, ids[0], ids[1], other_item)
+}
+
+/// The template's hooks allow everything: the three read bodies serve an
+/// attachment of any parent, as the commands did before the guards existed.
+#[tokio::test]
+async fn attachments_read_commands_serve_every_parent_by_default() {
+    let (state, _dir, first, second, other_item) = state_with_two_attached_items().await;
+    assert_eq!(
+        attachments_list_body(&state, "items", "1")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        attachments_list_body(&state, "items", &other_item)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    for id in [first, second] {
+        attachments_read_body_body(&state, id).await.expect("body");
+        attachments_read_thumbnail_body(&state, id)
+            .await
+            .expect("thumbnail");
+    }
+}
+
+/// When the parent rule refuses a read (injected - see
+/// `attachment_wiring::with_attachment_refusal_for_tests`), the list is empty
+/// and body / thumbnail are the `NotFound` of an id that does not exist; the
+/// other parent is served as before. The REST twin is
+/// `read_routes_hide_attachments_whose_parent_the_rule_refuses`.
+#[tokio::test]
+async fn attachments_read_commands_hide_what_the_parent_rule_refuses() {
+    let (state, _dir, hidden, visible, other_item) = state_with_two_attached_items().await;
+    admin_template_core::attachment_wiring::with_attachment_refusal_for_tests(
+        refuse_the_first_item,
+        async {
+            assert!(attachments_list_body(&state, "items", "1")
+                .await
+                .unwrap()
+                .is_empty());
+            let body = attachments_read_body_body(&state, hidden).await;
+            let thumbnail = attachments_read_thumbnail_body(&state, hidden).await;
+            for result in [body, thumbnail] {
+                assert!(
+                    matches!(&result, Err(BantoError::NotFound { resource, id })
+                        if resource == "attachments" && *id == hidden.to_string()),
+                    "{result:?}"
+                );
+            }
+            // The same value a missing id gets.
+            let missing = attachments_read_body_body(&state, 999_999).await;
+            assert!(
+                matches!(&missing, Err(BantoError::NotFound { resource, id })
+                    if resource == "attachments" && id == "999999"),
+                "{missing:?}"
+            );
+
+            assert_eq!(
+                attachments_list_body(&state, "items", &other_item)
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
+            attachments_read_body_body(&state, visible)
+                .await
+                .expect("another parent's body");
+            attachments_read_thumbnail_body(&state, visible)
+                .await
+                .expect("another parent's thumbnail");
+        },
+    )
+    .await;
+}
+
+/// When the parent rule refuses a delete, [`attachments_delete_body`] answers
+/// `NotFound`, deletes nothing and records one `denied` row with the shared
+/// detail. The REST twin is
+/// `delete_route_refuses_an_attachment_whose_parent_the_rule_refuses`.
+#[tokio::test]
+async fn attachments_delete_refused_by_the_parent_rule_is_denied_and_not_found() {
+    let (state, _dir, guarded, other, _other_item) = state_with_two_attached_items().await;
+    admin_template_core::attachment_wiring::with_attachment_refusal_for_tests(
+        refuse_the_first_item,
+        async {
+            let refused = attachments_delete_body(&state, guarded).await;
+            assert!(
+                matches!(&refused, Err(BantoError::NotFound { resource, id })
+                    if resource == "attachments" && *id == guarded.to_string()),
+                "{refused:?}"
+            );
+            attachments_delete_body(&state, other)
+                .await
+                .expect("another parent's attachment is deleted");
+        },
+    )
+    .await;
+
+    attachments_read_body_body(&state, guarded)
+        .await
+        .expect("the refused delete removed nothing");
+
+    let audit = state.audit.list(ListParams::default()).await.unwrap();
+    let denied: Vec<_> = audit
+        .rows
+        .iter()
+        .filter(|r| r.resource == "attachments" && r.action == "denied")
+        .collect();
+    assert_eq!(denied.len(), 1, "{:?}", audit.rows);
+    assert_eq!(denied[0].actor_username.as_deref(), Some("editor"));
+    assert_eq!(denied[0].origin, "tauri");
+    assert_eq!(denied[0].result, "denied");
+    let detail: serde_json::Value =
+        serde_json::from_str(denied[0].detail.as_deref().expect("detail")).unwrap();
+    assert_eq!(
+        detail,
+        serde_json::json!({ "attachmentId": guarded.to_string(), "reason": "parent" })
+    );
+    let deleted: Vec<_> = audit
+        .rows
+        .iter()
+        .filter(|r| r.resource == "attachments" && r.action == "delete")
+        .collect();
+    assert_eq!(deleted.len(), 1, "only the allowed delete is recorded");
+    assert_eq!(
+        deleted[0].entity_id.as_deref(),
+        Some(other.to_string().as_str())
+    );
+}
+
 // --- end M20 attachments command tests ---------------------------------
 
 // --- Issue #204: session revocation across transports and processes ----

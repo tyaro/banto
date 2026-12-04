@@ -92,6 +92,7 @@ async fn router_with_role_tokens() -> (Router, String, String, String) {
     let backup = unused_backup_service(pool.clone());
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
 
     users
@@ -147,6 +148,7 @@ async fn router_with_role_tokens() -> (Router, String, String, String) {
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     (
         api_router(services, auth, tx),
@@ -165,6 +167,7 @@ async fn router_with_token() -> (Router, String) {
     let backup = unused_backup_service(pool.clone());
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
     let auth = demo_auth();
     let token = auth
@@ -180,6 +183,7 @@ async fn router_with_token() -> (Router, String) {
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     (api_router(services, auth, tx), token)
 }
@@ -383,6 +387,7 @@ async fn update_via_rest_is_observable_on_the_event_channel() {
     let backup = unused_backup_service(pool.clone());
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
     let auth = demo_auth();
     let token = auth.login("admin", "admin").await.unwrap();
@@ -395,6 +400,7 @@ async fn update_via_rest_is_observable_on_the_event_channel() {
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     let router = api_router(services, auth, tx);
 
@@ -1501,6 +1507,7 @@ async fn router_with_demo_auth() -> Router {
     let backup = unused_backup_service(pool.clone());
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
     let auth = demo_auth();
     let services = Services {
@@ -1512,6 +1519,7 @@ async fn router_with_demo_auth() -> Router {
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     api_router(services, auth, tx)
 }
@@ -1599,6 +1607,7 @@ async fn router_with_real_login() -> (Router, AuditLogService) {
     let backup = unused_backup_service(pool.clone());
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
     users
         .create_user("owner", "password123", "オーナー", Role::Admin)
@@ -1617,6 +1626,7 @@ async fn router_with_real_login() -> (Router, AuditLogService) {
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     (api_router(services, auth, tx), audit)
 }
@@ -2336,6 +2346,7 @@ async fn router_with_role_tokens_and_audit() -> (Router, AuditLogService, String
     let backup = unused_backup_service(pool.clone());
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
 
     users
@@ -2377,6 +2388,7 @@ async fn router_with_role_tokens_and_audit() -> (Router, AuditLogService, String
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     let router = api_router(services, auth, tx);
     (router, audit, admin_token, editor_token, viewer_token)
@@ -2431,6 +2443,7 @@ async fn router_with_role_tokens_and_backup() -> (Router, tempfile::TempDir, Str
         .with_migrations(crate::db::sqlite_migration_manifest());
     let attachments = AttachmentsService::new(db.clone(), dir.path().join("attachments"));
     let system_info = SystemInfoService::new(db.clone());
+    let resources = AppResources::new(&db, &tx);
     let audit = AuditLogService::new(db);
 
     users
@@ -2472,6 +2485,7 @@ async fn router_with_role_tokens_and_backup() -> (Router, tempfile::TempDir, Str
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     let router = api_router(services, auth, tx);
     (router, dir, admin_token, editor_token, viewer_token)
@@ -2831,6 +2845,7 @@ async fn system_info_reports_metrics_when_probe_is_present() {
     let backup = unused_backup_service(pool.clone());
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
     let auth = demo_auth();
     let token = auth.login("admin", "admin").await.unwrap();
@@ -2859,6 +2874,7 @@ async fn system_info_reports_metrics_when_probe_is_present() {
         attachments,
         system_info,
         metrics: Some(metrics),
+        resources,
     };
     let router = api_router(services, auth, tx);
 
@@ -4176,6 +4192,7 @@ async fn attachment_upload_and_delete_are_observable_on_the_event_channel() {
     let dir = tempdir().expect("tempdir");
     let attachments = AttachmentsService::new(pool.clone(), dir.path().join("attachments"));
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
     let auth = demo_auth();
     let token = auth.login("admin", "admin").await.unwrap();
@@ -4188,6 +4205,7 @@ async fn attachment_upload_and_delete_are_observable_on_the_event_channel() {
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     let router = api_router(services, auth, tx);
 
@@ -4239,6 +4257,7 @@ async fn attachment_upload_survives_a_thumbnail_flag_update_failure_with_audit_a
     let dir = tempdir().expect("tempdir");
     let attachments = AttachmentsService::new(pool.clone(), dir.path().join("attachments"));
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool.clone());
     let auth = demo_auth();
     let token = auth.login("admin", "admin").await.unwrap();
@@ -4257,6 +4276,7 @@ async fn attachment_upload_survives_a_thumbnail_flag_update_failure_with_audit_a
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     let router = api_router(services, auth, tx);
 
@@ -4404,6 +4424,209 @@ async fn an_attachment_upload_is_refused_when_its_editor_is_demoted_while_the_up
     assert_eq!(creates[0]["actorRole"], "editor");
 }
 
+// --- Issue #1129: the parent rule on the read and delete routes --------------
+
+use crate::attachment_wiring::{with_attachment_refusal_for_tests, AttachmentAccess};
+
+fn refuse_item_42(_access: AttachmentAccess, resource: &str, resource_id: &str) -> bool {
+    resource == "items" && resource_id == "42"
+}
+
+/// Uploads a 1x1 PNG (so a thumbnail exists) to `items/{resource_id}` as
+/// `editor` and returns the attachment id.
+async fn upload_png_for_item(router: &Router, editor: &str, resource_id: &str) -> i64 {
+    let png: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0x10,
+        0x50, 0x30, 0xF8, 0x0F, 0x00, 0x02, 0x04, 0x01, 0x60, 0x52, 0xE2, 0xA9, 0x61, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let response = router
+        .clone()
+        .oneshot(post_bytes_auth(
+            &format!("/api/attachments?resource=items&resourceId={resource_id}&fileName=p.png"),
+            editor,
+            png,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let created = body_json(response).await;
+    assert_eq!(created["hasThumbnail"], true);
+    created["id"].as_i64().unwrap()
+}
+
+/// When the parent rule refuses a read (`attachment_wiring::
+/// authorize_attachment_read` - injected here, the template's hook allows
+/// everything), all three read routes answer as if nothing were there: the
+/// list is empty and download / thumbnail are the `404` of an id that does
+/// not exist. Another parent's attachments are served as before.
+#[tokio::test]
+async fn read_routes_hide_attachments_whose_parent_the_rule_refuses() {
+    let (router, _dir, _admin, editor, viewer) = router_with_role_tokens_and_backup().await;
+    let hidden = upload_png_for_item(&router, &editor, "42").await;
+    let visible = upload_png_for_item(&router, &editor, "7").await;
+
+    // Template default: every route serves both.
+    for id in [hidden, visible] {
+        for route in ["download", "thumbnail"] {
+            let response = router
+                .clone()
+                .oneshot(get_auth(&format!("/api/attachments/{id}/{route}"), &viewer))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{route} of {id}");
+        }
+    }
+
+    with_attachment_refusal_for_tests(refuse_item_42, async {
+        let list = router
+            .clone()
+            .oneshot(post_json_auth(
+                "/api/attachments/list",
+                &viewer,
+                json!({ "resource": "items", "resourceId": "42" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(list.status(), StatusCode::OK);
+        assert_eq!(body_json(list).await, json!([]));
+
+        for route in ["download", "thumbnail"] {
+            let refused = router
+                .clone()
+                .oneshot(get_auth(
+                    &format!("/api/attachments/{hidden}/{route}"),
+                    &viewer,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(refused.status(), StatusCode::NOT_FOUND, "{route}");
+            let refused_body = body_json(refused).await.to_string();
+
+            // Byte-for-byte the answer of an id that does not exist (ids aside).
+            let missing = router
+                .clone()
+                .oneshot(get_auth(
+                    &format!("/api/attachments/999999/{route}"),
+                    &viewer,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+            let missing_body = body_json(missing).await.to_string();
+            assert_eq!(
+                refused_body.replace(&hidden.to_string(), "ID"),
+                missing_body.replace("999999", "ID"),
+                "{route}: a refusal must not differ from a missing id"
+            );
+
+            let served = router
+                .clone()
+                .oneshot(get_auth(
+                    &format!("/api/attachments/{visible}/{route}"),
+                    &viewer,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(served.status(), StatusCode::OK, "{route} of another parent");
+        }
+
+        let other_list = router
+            .clone()
+            .oneshot(post_json_auth(
+                "/api/attachments/list",
+                &viewer,
+                json!({ "resource": "items", "resourceId": "7" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(body_json(other_list).await.as_array().unwrap().len(), 1);
+    })
+    .await;
+}
+
+/// When the parent rule refuses a delete, `DELETE /api/attachments/{id}`
+/// answers the `404` of a missing id, deletes nothing, and leaves a `denied`
+/// audit row (no `delete` row).
+#[tokio::test]
+async fn delete_route_refuses_an_attachment_whose_parent_the_rule_refuses() {
+    let (router, _dir, admin, editor, viewer) = router_with_role_tokens_and_backup().await;
+    let guarded = upload_png_for_item(&router, &editor, "42").await;
+    let other = upload_png_for_item(&router, &editor, "7").await;
+
+    with_attachment_refusal_for_tests(refuse_item_42, async {
+        let refused = router
+            .clone()
+            .oneshot(delete_auth(&format!("/api/attachments/{guarded}"), &editor))
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+        let refused_body = body_json(refused).await.to_string();
+        let missing = router
+            .clone()
+            .oneshot(delete_auth("/api/attachments/999999", &editor))
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            refused_body.replace(&guarded.to_string(), "ID"),
+            body_json(missing).await.to_string().replace("999999", "ID"),
+        );
+
+        let allowed = router
+            .clone()
+            .oneshot(delete_auth(&format!("/api/attachments/{other}"), &editor))
+            .await
+            .unwrap();
+        assert_eq!(allowed.status(), StatusCode::NO_CONTENT);
+    })
+    .await;
+
+    // Still there once the rule allows again.
+    let still = router
+        .clone()
+        .oneshot(get_auth(
+            &format!("/api/attachments/{guarded}/download"),
+            &viewer,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(still.status(), StatusCode::OK);
+
+    let audit_response = router
+        .clone()
+        .oneshot(post_json_auth(
+            "/api/audit-log/list",
+            &admin,
+            json!(ListParams::default()),
+        ))
+        .await
+        .unwrap();
+    let rows = body_json(audit_response).await["rows"].clone();
+    let rows = rows.as_array().unwrap();
+    let denied: Vec<_> = rows
+        .iter()
+        .filter(|r| r["resource"] == "attachments" && r["action"] == "denied")
+        .collect();
+    assert_eq!(denied.len(), 1, "{rows:?}");
+    assert_eq!(denied[0]["actorUsername"], "editor");
+    assert_eq!(denied[0]["result"], "denied");
+    let detail: serde_json::Value =
+        serde_json::from_str(denied[0]["detail"].as_str().expect("detail")).unwrap();
+    assert_eq!(
+        detail,
+        json!({ "attachmentId": guarded.to_string(), "reason": "parent" })
+    );
+    let deleted: Vec<_> = rows
+        .iter()
+        .filter(|r| r["resource"] == "attachments" && r["action"] == "delete")
+        .collect();
+    assert_eq!(deleted.len(), 1, "only the allowed delete is recorded");
+    assert_eq!(deleted[0]["entityId"], other.to_string());
+}
+
 // --- end M20 attachments -----------------------------------------------------
 //
 // `scripts/scaffold.mjs`'s attachments remover cuts the block above BETWEEN
@@ -4446,6 +4669,7 @@ async fn router_with_viewer_public(
     let backup = unused_backup_service(pool.clone());
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
 
     settings
@@ -4469,6 +4693,7 @@ async fn router_with_viewer_public(
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     (api_router(services, auth, tx), settings, audit, users)
 }
@@ -5312,6 +5537,7 @@ async fn router_with_user_sessions() -> (Router, UsersService) {
     let backup = unused_backup_service(pool.clone());
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
 
     users
@@ -5337,6 +5563,7 @@ async fn router_with_user_sessions() -> (Router, UsersService) {
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     (api_router(services, auth, tx), users)
 }
@@ -5672,6 +5899,7 @@ async fn router_with_permission_catalog() -> (Router, UsersService, AuditLogServ
     let backup = unused_backup_service(pool.clone());
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
     let auth = user_auth_state(users.clone(), audit.clone());
     let services = Services {
@@ -5683,6 +5911,7 @@ async fn router_with_permission_catalog() -> (Router, UsersService, AuditLogServ
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     (api_router(services, auth, tx), users, audit)
 }
@@ -5930,6 +6159,7 @@ async fn router_with_public_viewing_and_auth() -> (Router, AuthState, UsersServi
     let backup = unused_backup_service(pool.clone());
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
     let audit = AuditLogService::new(pool);
     settings
         .set_server_config(&crate::settings::ServerSettings {
@@ -5948,6 +6178,7 @@ async fn router_with_public_viewing_and_auth() -> (Router, AuthState, UsersServi
         attachments,
         system_info,
         metrics: None,
+        resources,
     };
     (api_router(services, auth.clone(), tx), auth, users)
 }
