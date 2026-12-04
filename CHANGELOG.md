@@ -22,12 +22,68 @@
 
 ## [Unreleased]
 
+## [11.2.0] - 2026-12-04
+
+**v11.2.0 — 後方互換の機能追加。** テンプレートの添付の配線に、添付のフックへ渡す `AttachmentCaller` へのセッションの権限キー `permissions`（#1140）と、削除の後に親の側を片付けるフック `after_attachment_delete`・削除の入口 `delete_attachment`（#1141）を足し、`banto-server` に公開関数 `routes::recheck_role_at_least_with_permissions` を足した。あわせて `--preset display` の後の `src-tauri` の clippy の警告（#1137）と不安定な試験（#1138）を直した。**minor** の根拠は次のとおり: `git diff -U0 v11.1.0 origin/main -- 'crates/*/src'` の `^-\s*pub` は 0 件、`packages/*/src/index.ts` の export の削除は 0 件、migration なし。旧版（`v11.1.0`）へそのまま戻せる。ただし `AttachmentCaller` に欄 `permissions` が増えたので、構造体リテラルで作っている派生アプリにはソース互換の破壊になる。[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の「フィールド追加…消費側への注意を明記して minor」に当たるとして、下の消費側への注意に明記して minor と判断した（オーナー判断）。挙動の変化は、Tauri の添付の 5 コマンドが、セッションの照合の間にスロットが付け替わったとき `Unauthorized`（`require_permission` と同じ）で終えること。下流 banto-industrial の要請 #1140・#1141 の対応がこの版に入った。
+
+**消費側への注意**:
+
+1. **`AttachmentCaller { … }` を構造体リテラルで作っている派生アプリ**（#1140。試験の定数など）は、欄 `permissions` を足す（権限キーを使わなければ `&SessionPermissions::none()` 相当）。自前で `AttachmentCaller` に権限の欄を足していたアプリは、その欄とハンドラ・コマンドの受け渡しを外して `caller.permissions` に置き換えられる。
+2. **経路から `state.attachments.delete(..)`（`AttachmentsService::delete`）を直接呼んでいるアプリ**（#1141）は、`attachment_wiring::delete_attachment` に差し替える（`pnpm verify:architecture` の `attachment-guard` で落ちる）。両経路に手で足していた削除後の「添付 id を持つ親の側の行を消す」後始末は、フック `after_attachment_delete` へ移せる（ベストエフォートで、完了や再試行は保証しない）。
+3. **Tauri の添付の 5 コマンド**は、照合の間にセッションのスロットが付け替わったとき（ログアウト・別ユーザーのログインと同時）`Unauthorized` で終える（#1140。`require_permission` と同じ）。
+4. **下流 banto-industrial の要請 #1140・#1141** の対応がこの版に入った（上の 1・2）。
+
+移行の手順（v11.1.0 から）:
+
+1. 依存のタグを `v11.1.0` から `v11.2.0` に上げる（npm と Rust を同じタグに）。
+2. コピーしたテンプレートを追従しているアプリは、下の B の一覧のファイルを取り込む（上の 1・2）。
+3. DB・設定は変更なし。
+
+派生アプリへの影響:
+
+| 経路                             | 影響                 | 内容                                                                                                         |
+| -------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------ |
+| A. 依存（`@banto/*`・`banto-*`） | あり（追加）         | `v11.1.0` → `v11.2.0`。API の削除・改名は無い。追加: `routes::recheck_role_at_least_with_permissions`。      |
+| B. コピーしたテンプレート        | あり（取り込むとき） | 添付の `AttachmentCaller` の `permissions`（#1140）・削除のフック（#1141）・clippy（#1137）・試験（#1138）。 |
+| C. DB・設定・配布資産            | なし                 | migration なし。                                                                                             |
+
+### A. 共通パッケージ・クレート
+
+- 対象: `banto-server`（公開関数の追加）。ほかのパッケージとクレートは版数のみ。
+- 更新: `v11.1.0` → `v11.2.0`（npm と Rust を同じタグに）。
+- 依存を上げずに留まれるか: できる（`v11.1.0` のタグに固定したまま使える）。
+
+### B. コピーしたテンプレート
+
+取り込むファイル（`git diff --stat v11.1.0 HEAD -- apps/admin-template/src apps/admin-template/core apps/admin-template/src-tauri scripts` で洗った）:
+
+- `apps/admin-template/core/src/attachment_wiring.rs`・`rest/attachments.rs`（#1140・#1141。`AttachmentCaller` の `permissions`、`after_attachment_delete`・`delete_attachment`）
+- `apps/admin-template/src-tauri/src/lib.rs`・`tests.rs`（#1140・#1141・#1137。`require_role_with_permissions`）、`instance_guard.rs`（#1138）
+- `scripts/scaffold.mjs`・`scaffold.test.mjs`（#1137）、`verify-architecture.mjs`・`lib/attachment-caller.mjs`・`attachment-caller.test.mjs`（#1140・#1141。`attachment-guard` の検査を足す）
+- レシピ `docs/recipes/add-attachment-target.md`（権限キーで判定するフックの書き方）
+
+### C. DB・設定・配布資産
+
+- マイグレーション: 追加なし（migration なし）。設定キー: 追加なし。capability・CSP: 変更なし。配布物: 変更なし。
+- 配布物に影響しないもの: 外部利用 fixture の ref 更新。
+
+### 変更の一覧
+
 - feat(admin-template): 添付を削除した後に親の側を片付けるフック `attachment_wiring::after_attachment_delete(parents, meta)` を足した（#1141）。テンプレートは何もしない。フックはメタデータの削除が成功し処理がそこまで到達したときに呼ばれるベストエフォートで、ファイルの削除・親の側の後始末の完了や再試行は保証しない（参照の整合性が必須のアプリはフックだけに任せない）。削除は `attachment_wiring::delete_attachment`（`AttachmentsService::delete` → 監査の detail → フック）に 1 つにまとめ、REST の `attachments_delete` と Tauri の `attachments_delete_body` の両方がそれを通る。`attachment-guard` は経路から `AttachmentsService::delete` を直接呼ぶことを落とす。派生アプリが両経路に手で足していた「添付 id を持つ親の側の行を消す」後始末は、フックへ移せる（経路側の `state.attachments.delete(..)` の直接呼びは検査で落ちるので `delete_attachment` に差し替える）。親の削除でまとめて消す `sweep_item_attachments` / `sweep_items_attachments` では呼ばれない。
+
 - feat(admin-template): 添付のフック（`authorize_attachment_upload` / `_read` / `_delete`）に渡す `attachment_wiring::AttachmentCaller` に、経路が認可したセッションの権限キー `permissions: &SessionPermissions` を足した（#1140）。親のレコードの可否を権限キーで決めるリソースでも、フックだけを書き換えれば親のサービスと同じ判定ができる（今までは両経路のガードの呼び出し 10 か所に手が要った）。権限キーはロールと同じ 1 回の認可で読んだものを渡す: REST は `require_auth` が載せた `SessionPermissions`（無ければ権限なし）、upload は本文を待った後の照合し直しで読み直したもの（`banto-server` に `routes::recheck_role_at_least_with_permissions` を追加。`recheck_role_at_least` と同じ判定で、セッションと権限を 1 回の認可 `authenticate_with_permissions` で返す）、Tauri は新しいガード `require_role_with_permissions`（`require_role` と同じ床と `denied` の記録で、`authorized_session` の 1 回の認可から呼んだ人と権限を返す。`require_role` の後で権限を読み直すと、その間のログアウト・別ユーザーのログインで別のセッションの権限と組になるため）。テンプレートのフックは常に許可のままで、挙動は変わらない。`pnpm verify:architecture` の `attachment-guard` は、`AttachmentCaller { … }` を各経路の `fn attachment_caller` 1 つだけが作ることも見る（判定は `scripts/lib/attachment-caller.mjs`、テストあり）。**消費側への注意**: テンプレートを取り込む派生アプリで `AttachmentCaller { … }` を自分で作っている所（試験の定数など）は、欄 `permissions` を足す（権限キーを使わなければ `&SessionPermissions::none()` 相当）。自前で `AttachmentCaller` に権限の欄を足していたアプリは、その欄と、ハンドラ・コマンドに足した受け渡しを外して `caller.permissions` に置き換えられる。添付のコマンドは、セッションの照合の間にスロットが付け替わったとき（ログアウト・別ユーザーのログインと同時）、`require_permission` と同じく未認証で終える。レシピ `docs/recipes/add-attachment-target.md` に、権限キーで判定するフックの書き方と、`validate_attachment_parent` 用に実在確認の読み取りを別に持つ書き方を足した。
+
 - fix(scaffold): `--preset display`（items を外す）の後の `apps/admin-template/src-tauri` で `cargo clippy -- -D warnings` が落ちる件を直した（#1137）。`lib.rs` の `ListResult` の import を scaffold が外し、`AppState.exports_dir`（欄・setup の作成・構築リテラル・tests.rs の 2 か所）を `[scaffold:items]` の区画へ移した。素のテンプレートの挙動は変わらない。
+
 - test(admin-template): `instance_guard` の試験 `held_key_that_never_gets_a_window_is_no_answer` が負荷時に落ちる不安定さを直した（#1138）。後半の問い合わせの待ちが 60ms で、1 回目の問い合わせが遅いと 1 回だけで締め切りを過ぎ、「2 回以上聞いた」の確認が落ちた。待ちを 1 秒にした。本体のコードは変えない。
+
 - test(scaffold): `--preset display` の後に items 専用の import・欄（`ListResult`・`exports_dir`）が items 区画の外に残らないことを静的に固定した（#1137）
+
 - chore(fixtures): v11.1.0 のタグ後の外部利用 fixture の ref を `v11.1.0` に更新した。[11.1.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認する。タグの後の後片付け PR で、run と版を追記する。
 
 ## [11.1.0] - 2026-12-04
 
