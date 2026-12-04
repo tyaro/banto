@@ -153,7 +153,10 @@ maintenance-review-2026-08 §5.3 で実測・是正済み）:
   Tauri は、同じモジュールのガード（`uploadable_attachment_parent`・
   `list_attachments`・`read_attachment_body`・`read_attachment_thumbnail`・
   `deletable_attachment`）だけを通してこの 3 つを呼び、`AttachmentsService` の
-  読み取りを直接呼ばず、`upload`・`delete` の前に必ずそのガードを呼ぶ
+  読み取りを直接呼ばず、`upload` の前に必ずそのガードを呼ぶ。削除は
+  `AttachmentsService::delete` を直接呼ばず、`deletable_attachment` の後に
+  `attachment_wiring::delete_attachment`（delete → 監査の detail → 削除後のフック
+  `after_attachment_delete`）を通す。親の側の後始末を両経路で同じに走らせるため
   （`verify:architecture` の `attachment-guard`）。フックに渡す `AttachmentCaller`
   （呼んだ人の名前・ロール・権限キー）は、経路が認可したセッションのものを、各経路の
   `attachment_caller` 1 つだけが作る（同じ検査が見る）。権限キーは、ロールと同じ 1 回の認可で

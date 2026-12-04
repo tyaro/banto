@@ -5434,10 +5434,11 @@ async fn attachments_delete_body(state: &AppState, id: i64) -> Result<(), BantoE
         .await;
         return Err(admin_template_core::attachment_wiring::attachment_not_found(id));
     }
-    let meta = state.attachments.delete(id).await?;
+    // Delete + audit detail + the derived app's `after_attachment_delete`
+    // hook, in one place shared with REST.
     let detail =
-        admin_template_core::attachment_wiring::attachment_delete_audit_detail(&parents, &meta)
-            .await;
+        admin_template_core::attachment_wiring::delete_attachment(&state.attachments, &parents, id)
+            .await?;
     record_ok(
         &state.audit,
         &actor,

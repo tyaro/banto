@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import {
 	attachmentCallerLiteralsOutsideBuilder,
 	countAttachmentCallerBuilders,
+	directAttachmentDeleteCalls,
 	withoutTestModules
 } from './lib/attachment-caller.mjs';
 
@@ -140,6 +141,30 @@ test('許可がなければ attachment_caller の中のリテラルも違反（�
 	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(BUILDER, { allowBuilder: true }), []);
 });
 
+test('経路が AttachmentsService::delete を直接呼ぶと数えられる（改行ありも）', () => {
+	const direct = `
+async fn attachments_delete(state: State<AttachmentsWriteState>) -> Result<(), ApiError> {
+    let meta = state.attachments.delete(id).await?;
+    let again = state
+        .attachments
+        .delete(id)
+        .await?;
+}
+`;
+	assert.equal(directAttachmentDeleteCalls(direct), 2);
+});
+
+test('delete_attachment 経由・sweep の delete_for_record・読み取りは直接呼びではない', () => {
+	const ok = `
+async fn attachments_delete(state: State<AttachmentsWriteState>) -> Result<(), ApiError> {
+    let detail = delete_attachment(&state.attachments, &state.parents, id).await?;
+    let n = state.attachments.delete_for_record("items", "1").await?;
+    let bytes = state.attachments.read_body(id).await?;
+}
+`;
+	assert.equal(directAttachmentDeleteCalls(ok), 0);
+});
+
 const WIRING = 'apps/admin-template/core/src/attachment_wiring.rs';
 const hasAttachments = fs.existsSync(new URL(`../${WIRING}`, import.meta.url));
 
@@ -168,6 +193,7 @@ test(
 				rel
 			);
 			assert.equal(countAttachmentCallerBuilders(src), 1, rel);
+			assert.equal(directAttachmentDeleteCalls(src), 0, rel);
 		}
 	}
 );

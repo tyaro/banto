@@ -54,3 +54,14 @@ export function countAttachmentCallerBuilders(src) {
 		({ name, body }) => name === ATTACHMENT_CALLER_BUILDER && body.search(LITERAL) >= 0
 	).length;
 }
+
+/**
+ * 経路から `AttachmentsService::delete` を直接呼んでいる箇所の数（Issue #1141）。
+ * 削除は `attachment_wiring::delete_attachment`（delete → 監査の detail → 削除後のフック
+ * `after_attachment_delete`）だけを通す。直接呼ぶと、派生アプリがフックに足した親の側の後始末が
+ * その経路でだけ走らない。`delete_for_record`（親の削除に伴う sweep）は別のメソッドで、当たらない。
+ * 入力はコメントと試験のモジュールを除いたソース。
+ */
+export function directAttachmentDeleteCalls(src) {
+	return (src.match(/\battachments\s*\.\s*delete\s*\(/g) ?? []).length;
+}

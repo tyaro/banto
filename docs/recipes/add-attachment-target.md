@@ -24,6 +24,7 @@ REST と Tauri はどちらもここを通るので、**書き換えるのはこ
 | `authorize_attachment_upload` | この人は、この親に添付を付けてよいか（`editor` 以上の床と、上の実在確認の後） | 常に許可（`items` は `editor` なら誰でも編集可） |
 | `authorize_attachment_read`   | この人は、この親の添付を読んでよいか（一覧・本体・縮小画像）                  | 常に許可（`items` は全員が見られる）             |
 | `authorize_attachment_delete` | この人は、この親の添付を消してよいか（`editor` 以上の床の後）                 | 常に許可                                         |
+| `after_attachment_delete`     | 添付を消した後の、親の側の後始末（下の「消した後の後始末」）                  | 何もしない                                       |
 
 ## チェックリスト（実施順）
 
@@ -90,6 +91,40 @@ pub async fn authorize_attachment_read(
   足した人が判定を書き忘れても、漏れずに「見えない」で気づける。テンプレートが
   常に許可なのは、旧版の DB に残った `items` 以外の添付を掃除できるようにするため。
 
+### 消した後の後始末
+
+添付の id を持つ行が親の側にある場合（例: 画像の添付を、レコード内の決まった位置に
+「図」として並べる表）は、添付を消したらその行も消す。`after_attachment_delete(parents, meta)`
+に書く。`meta.resource` / `meta.resource_id` / `meta.id` で、消した添付と親が分かる。
+
+```rust
+pub async fn after_attachment_delete(parents: &AttachmentParents, meta: &AttachmentMeta) {
+    if meta.resource == "reports" {
+        // `forget_figure` は派生アプリが親のサービスに足す想定の例（テンプレートには無い）。
+        if let Err(err) = parents.resources.reports.forget_figure(meta.id).await {
+            eprintln!(
+                "banto: 添付 {}（{} / {}）の図の行の削除に失敗しました: {err}",
+                meta.id, meta.resource, meta.resource_id
+            );
+        }
+    }
+}
+```
+
+- REST も Tauri も `attachment_wiring::delete_attachment`（`AttachmentsService::delete` →
+  監査の detail → このフック）を通るので、経路ごとに足さなくてよい。
+- 呼ばれるのは「メタデータの削除が成功し、処理がそこまで到達したとき」。ファイルの削除の完了、
+  親の側の後始末の完了、再試行は保証しない（ベストエフォート）。`AttachmentsService::delete` は
+  先にメタデータを消し、ファイルの削除に失敗してもログを出して成功を返す。メタデータの削除の後に
+  処理が中断するとフックは走らず、同じ id で再試行しても `NotFound` でフックに届かない。
+  拒否された削除と、失敗した削除（存在しない id など）でも呼ばれない。
+- 参照の整合性が必須のアプリは、このフックだけに任せない（例: 親の側の読み取りで消えた添付を
+  無視する、定期的に掃除する）。
+- 失敗のログには添付 id と親（`resource`・`resource_id`）を残す（上の例のとおり）。
+- 失敗は記録して返さない（添付はもう消えているので、呼んだ側には成功を返し、監査も残す）。
+- 親のレコードを消すときの掃除（`sweep_item_attachments` / `sweep_items_attachments`）では
+  呼ばれない。親の行は親と一緒に消える。
+
 ### 拒否したときの答え
 
 フックが `Ok(false)` を返したあとの応答は、同じファイルのガード
@@ -154,9 +189,9 @@ pnpm check
 ```
 
 `pnpm verify:architecture` の `attachment-guard` は、REST と Tauri が
-`AttachmentsService` の `list_for_record`・`read_body`・`read_thumbnail` を直接
-呼んでいないこと、`upload` の前に `uploadable_attachment_parent` を、`delete` の前に
-`deletable_attachment` を呼んでいること、`AttachmentCaller { … }` を各経路の
+`AttachmentsService` の `list_for_record`・`read_body`・`read_thumbnail`・`delete` を直接
+呼んでいないこと、`upload` の前に `uploadable_attachment_parent` を、
+`delete_attachment` の前に `deletable_attachment` を呼んでいること、`AttachmentCaller { … }` を各経路の
 `attachment_caller` だけが作っていることを見る。
 判定の中身（規則が正しいか）は見ないので、上の試験で確かめる。
 
@@ -165,6 +200,8 @@ pnpm check
 - REST のハンドラや Tauri のコマンドに判定を直接書く（片方の経路だけが守られる）。
   判定は `attachment_wiring.rs` の関数に書く。
 - 添付の口から `AttachmentsService` の読み取りを直接呼ぶ（親の判定を通らない）。
+- 添付の口から `AttachmentsService::delete` を直接呼ぶ（`after_attachment_delete` が走らない。
+  `delete_attachment` を通す）。
 - upload の口から `validate_attachment_parent` だけを呼ぶ（実在確認は呼んだ人を
   見ない。`uploadable_attachment_parent` を通す）。
 - 拒否を 403 にする、拒否の理由を応答に書く（id が使われていることが漏れる）。
