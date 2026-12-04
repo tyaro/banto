@@ -35,7 +35,7 @@ export const CONTROL_ROOM_SELECTOR = ":root[data-banto-preset='control-room']";
 
 /** `--banto-font-family` of banto.css (the "system" choice exports nothing). */
 export const DEFAULT_FONT_STACK =
-	"system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif";
+	"system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Yu Gothic UI', 'Meiryo', 'Noto Sans JP', 'Noto Sans CJK JP', 'IPAPGothic', sans-serif";
 
 export type LabFontId = 'system' | 'gothic' | 'mincho' | 'rounded' | 'mono';
 
