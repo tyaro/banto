@@ -350,6 +350,11 @@ pub struct Services {
     /// they only pass the already-type-erased closure through to
     /// [`system_info_router`].
     pub metrics: Option<MetricsProbe>,
+    /// The resources added by `pnpm banto add resource` - the same value
+    /// [`resources_router`] gets. Here so the attachment parent checks
+    /// (`AttachmentParents` of the attachment wiring, Issue #1129) can look
+    /// a parent record up in any of them without a new field per resource.
+    pub resources: AppResources,
 }
 
 /// ADR-0017: the grant kinds this app issues without credentials - THE list,
@@ -404,6 +409,7 @@ pub fn api_router(
         attachments,
         system_info,
         metrics,
+        resources,
     } = services;
 
     let audited_auth_routes = auth_routes(auth.clone()).layer(middleware::from_fn_with_state(
@@ -457,7 +463,7 @@ pub fn api_router(
         ))
         .merge(attachments_router(
             attachments,
-            items,
+            crate::attachment_wiring::AttachmentParents::new(items, resources),
             audit,
             auth.clone(),
             events,

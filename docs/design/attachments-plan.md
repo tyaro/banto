@@ -3,7 +3,8 @@
 作成日: 2026-07-15  
 状態: 実装済み（単位A〜D完了。単位Dで検出した effect ループは §9 のとおり解消済み。
 2026-09-24: PostgreSQL の保存先を §3.3 のとおり変更、#208。
-2026-11-15: upload の親検証を §3.5 に追加、#608）
+2026-11-15: upload の親検証を §3.5 に追加、#608。
+2026-12-04: 読み取りと削除の親の判定を §3.5 に追加、#1129）
 提供形態: `banto-attachments` クレート + `@banto/attachments` パッケージ +
 削除可能なデモ配線（roadmap.md「M19〜M21 の提供形態」の決定に従う）
 
@@ -144,6 +145,13 @@ REST（`attachments_router`、read = Viewer / write = Editor の RoleGuard、
   REST/Tauri 共通の `attachment_wiring::validate_attachment_parent` を role check の後、
   ファイル書き込みの前に通す。別リソースへ添付する派生アプリは許可先と実在確認を
   ここで拡張する（クレート自体のリソース非依存は維持）。
+- upload・読み取り（list / download / thumbnail）・削除は、ロールの床に加えて、呼んだ人と
+  親で判定する（#1129）。REST/Tauri とも `attachment_wiring` のガードを通し、判定は
+  同じモジュールの `authorize_attachment_upload`・`authorize_attachment_read`・
+  `authorize_attachment_delete`（テンプレートは常に許可）。上の実在確認も、upload の
+  ガード `uploadable_attachment_parent` が呼ぶ。拒否は、一覧なら空、id 指定なら
+  存在しない id と同じ 404、upload なら存在しない親と同じ 404。手順は
+  [recipes/add-attachment-target.md](../recipes/add-attachment-target.md)。
 - サイズ上限: `DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES)` =
   **25MB/ファイル**（定数。備考として計画書に明記し、変更はコード1箇所）
 

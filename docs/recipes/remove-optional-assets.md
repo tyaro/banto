@@ -270,7 +270,10 @@ dock（背景レイヤーの見本）を残すなら、`e2e/demo/workspace-backg
    `axum::extract::Query`・`axum::response::Response`・`banto_core::BantoError`・
    `serde::Deserialize`）も外す（残すと unused import 警告で、`-D warnings` の
    ビルドが落ちる）。`mod.rs` の `api_router` からは `attachments_router`
-   一式（`attachments_list`/`attachments_upload`/`attachments_delete`等）と
+   一式（`attachments_list`/`attachments_upload`/`attachments_delete`等。引数の
+   `AttachmentParents::new(items, resources)` ごと）を外し、冒頭の destructure の
+   `resources,` は `resources: _,` にする（添付の親の判定だけが読む欄。束縛を残すと
+   unused variable で落ちる。`Services` の `resources` 欄と各呼び出しはそのままでよい）。あわせて
    `items_delete` からの `sweep_item_attachments` 呼び出し・`items_bulk_delete` からの
    `sweep_items_attachments` 呼び出し・`ItemsWriteState`
    の `attachments` フィールドを外す（`detail` は `None` にする）。`src-tauri/src/lib.rs` も同様に
