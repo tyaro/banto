@@ -22,13 +22,76 @@
 
 ## [Unreleased]
 
-- fix(theme, admin-template): 既定の `--banto-font-family` に Windows・Linux の日本語フォント（`'Yu Gothic UI'`・`'Meiryo'`・`'Noto Sans CJK JP'`・`'IPAPGothic'`）を足した。漢字が中国語の字形になる環境があったため（#1130）。`themeLab.ts` の `DEFAULT_FONT_STACK` も同じ値に揃えた。見た目の基準画像（visual）はフォントの違いで変わりうる。
-- feat(admin-core, banto-tauri-panel): パネルの窓へログインのセッションを渡す口を足した（足すだけ。**既定では何もしない**。#1128）。`banto-tauri-panel` が HTTP の origin に開くパネルの窓（`url_on_main_origin`。IPC が無く、`sessionStorage` も窓ごと）は、メインの窓のトークンが届かず常に「ログインが必要」になっていた。メインの窓で `sharePanelSession({ authProvider, sessionController })` を呼んで結果を `createPanelPopOut` の `session` に渡し、パネルの窓で `createPanelSessionAuthProvider({ panelId, ticket: panelSessionTicketFromFragment(location.hash) })` を使うと、同じ origin の `BroadcastChannel` でセッションを渡す。**答えるのは、そのパネルの窓を開いた文書だけ**: pop-out のたびに、その窓のための切符（128 bit の乱数。認証情報ではない）を出し、plugin の `open` の新しい引数 `fragment`（任意。英数字・`-`・`_`・`.`・`=`、128 字まで。作る窓の URL の fragment に載せる）で渡す。メインの窓は自分が出した（パネルの id、切符）の組にだけ答え、パネルは自分の切符が載った答えだけを受け取る。手で開いた `/panel/{id}`・切符の無い窓・ほかの窓が開いたパネルには何も渡らない。**パネルは乗り換えない**: 同じブラウザにほかのログイン済みのタブ・窓（別のアカウントでも）があっても、そのセッションでは表示しない。開いた窓がログアウトした・閉じた・黙った（15 秒）ら「ログインが必要」になり、その窓がログインし直すまで戻らない（ログインし直せば、別の利用者でも、そのセッションを受け取る）。パネルの窓はトークンをメモリだけに持ち（web storage を読まず・書かない）、受け取ったトークンを自分でサーバーに確かめる。応答が無ければ 1.5 秒で「ログインが必要」に落ちる。`ticketStorage`（メインの窓の `sessionStorage`）を渡すと、メインの窓の再読み込みの後も、開いているパネルの窓へ答える。**前提: その origin のすべてのページがアプリ自身のもの**（`BroadcastChannel` は同じ origin のすべての文書に届く。同じ origin にほかのアプリを置く配信では使わない）。**admin-template は配線していない**（`lib/banto/setup.ts` は変わらない）: Tauri 版のパネルの窓は IPC でセッションを共有し、ブラウザには pop-out が無いので、使う場面が無い。使うのは HTTP の provider で動くデスクトップのシェル（下流の Hub の形）で、手順は [docs/recipes/panel-windows.md](docs/recipes/panel-windows.md)。テンプレートのパネルの画面（`routes/panel/[id]`）は、最初の確認の後もセッションに従う（メインのログアウトで「ログインが必要」になり、ログインし直すと戻る。Tauri の窓は、その窓の controller がセッションを確かめ直したときに従う）。そのとき**データはセッションの世代（`generation`）ごとに作り直す**（`sessionData.ts`）: 別の利用者でログインし直しても、前の利用者の行を描かない。設計は [docs/design/panel-session-design.md](docs/design/panel-session-design.md)。`session` を渡して切符を作れないとき（`admit` が `undefined`）は、`open` を呼ばず `onError` で失敗にする（切符の無い窓が「ログインが必要」のまま開くのを防ぐ）。実機の Tauri での `BroadcastChannel` の到達と `fragment` の受け渡しは未確認。
-- fix(admin-template): 添付の upload・読み取り（一覧・本体・縮小画像）・削除を、呼んだ人と親のレコードで判定できるようにした（#1129）。今までは upload だけが親を検証し（`attachment_wiring::validate_attachment_parent`。ただし実在確認だけで、呼んだ人は見ない）、読み取りはログインだけ、削除は `editor` 以上というロールの床だけだった。添付の id は連番なので、レコード単位の閲覧制限を持つリソースを添付先に足した派生アプリでは、見えないはずのレコードの添付を id の総当たりで取れ、`editor` なら編集できないはずのレコードにもファイルを付けられた。`attachment_wiring` に 3 つのフック `authorize_attachment_upload`・`authorize_attachment_read`・`authorize_attachment_delete` を置き、REST の 5 つの口（`POST /api/attachments`・`POST /api/attachments/list`・`GET …/{id}/download`・`GET …/{id}/thumbnail`・`DELETE /api/attachments/{id}`）と Tauri の 5 つのコマンド（`attachments_upload`・`attachments_list`・`attachments_read_body`・`attachments_read_thumbnail`・`attachments_delete`）は、同じモジュールのガード（`uploadable_attachment_parent`・`list_attachments`・`read_attachment_body`・`read_attachment_thumbnail`・`deletable_attachment`）を通る。upload のガードは、親の実在確認（`validate_attachment_parent`）の後にフックを呼び、どちらもファイルの書き込みと成功の監査より前に済む。id 指定の口は、保存してあるメタから親を引いて判定する。拒否の答えは存在の有無を漏らさない形にした: 一覧は空、本体・縮小画像・削除は存在しない id と同じ 404（`NotFound`）、upload は存在しない親と同じ 404（`NotFound`）。upload と削除の拒否は両経路とも監査ログに `denied` を 1 行残す（detail は、削除が `{ attachmentId, reason: "parent" }`、upload が `{ resource, resourceId, reason: "parent" }`）。**テンプレートの 3 つのフックは常に許可を返すので、テンプレートのままの動きは変わらない**（`items` は全員が見られ、`editor` なら誰でも編集できる）。添付先を増やした派生アプリは、この 3 つのフックを書き換える。手順は新しいレシピ [docs/recipes/add-attachment-target.md](docs/recipes/add-attachment-target.md)、規約は conventions §1。`pnpm verify:architecture` に `attachment-guard`（両経路が `AttachmentsService` の読み取りを直接呼ばず、`upload` の前に `uploadable_attachment_parent` を、`delete` の前に `deletable_attachment` を呼ぶこと）を足した。テンプレート（B）の形の変更: (1) `validate_attachment_parent` と `attachment_delete_audit_detail` の第 1 引数が `&ItemsService` から `&AttachmentParents`（親を調べるサービスの束。`items` と `AppResources`）になった。(2) `rest::Services` に欄 `resources: AppResources` が増えた（`resources_router` に渡すのと同じ値。`pnpm banto add resource` で足したリソースを親の判定から読むため）。取り込む派生アプリは、`Services { … }` を作る箇所（`banto-serve.rs`・`src-tauri/src/lib.rs`・`rest/tests.rs`）に `resources` を足す。以後、判定に要るサービスが増えても `Services`・`AppState` の呼び出し箇所は変わらない（`AttachmentParents` を作る 2 か所だけ）。(3) upload の口は `validate_attachment_parent` を直接呼ばず、`uploadable_attachment_parent`（引数に `&AttachmentCaller` が増える）を通す。upload の口を自分で書き足した派生アプリは同じ形に直す（`attachment-guard` が見つける）。(4) `scripts/scaffold.mjs` の添付を外す処理を同じ形に合わせた。`crates/*` と `packages/*` の変更は無い。migration なし。
+## [11.1.0] - 2026-12-04
+
+**v11.1.0 — 後方互換の機能追加と修正。** `@banto/admin-core`・`banto-tauri-panel` にパネルの窓へログインのセッションを渡す口（`sharePanelSession`・`createPanelSessionAuthProvider`・plugin `open` の任意の引数 `fragment`、#1128）、`@banto/dock-svelte` にパネルの caps `popOut`（#1127）を足し、`banto-tauri-panel` の窓の登録順（#1122）と `@banto/theme` の既定のフォントスタック（#1130）、テンプレートの添付の認可（#1129）・リネーム（#1123・#1124）を直した。いずれも足すか直すだけで、**minor** の根拠は次のとおり: `crates/*/src` の `pub` の削除は 0 件、`packages/*/src/index.ts` の export の削除は 0 件、migration なし。旧版（`v11.0.0`）へそのまま戻せる。ただし #1122 は `Builder::on_window_created` を使うアプリには観測できる挙動の変更（準備中の窓の id が `list` に載る・準備中の同じ id の `open` が `Err`）を含む。hook なしの構成では変わらず、hook の利用者にも API の削除・改名は無いので、この範囲の挙動変更を許容する前提で minor と判断した（オーナー判断）。下流 banto-industrial の要請 #1122・#1127・#1128 の対応がこの版に入った。
+
+**消費側への注意**:
+
+1. **#1129 のテンプレートを取り込む派生アプリ**は、`Services { … }` を作る箇所（`banto-serve.rs`・`src-tauri/src/lib.rs`・`rest/tests.rs`）に欄 `resources` を足す。添付先を足したアプリは、`attachment_wiring` の 3 つのフック（`authorize_attachment_upload`・`authorize_attachment_read`・`authorize_attachment_delete`）を書き換える（テンプレートのままなら常に許可で、動きは変わらない）。
+2. **visual の基準画像**は、既定のフォントスタックの変更（#1130）で変わりうる。更新して差分を確かめる。
+3. **`banto-tauri-panel` の `Builder::on_window_created` を使うアプリ**（#1122）は、`list` に id が載ったことを「準備完了」とみなさない（hook と `navigate` の実行中の窓も載る）。準備中の同じ id への `open` は `Err`（`panel <id> is still opening`）になる。hook を使わない構成では動きは変わらない。
+4. **下流 banto-industrial の要請 #1122・#1127・#1128** の対応がこの版に入った（依存のタグを上げるだけで、hook なしの構成の既定の動きは変わらない。#1122 の hook の利用者は上の 3）。
+
+移行の手順（v11.0.0 から）:
+
+1. 依存のタグを `v11.0.0` から `v11.1.0` に上げる（npm と Rust を同じタグに）。
+2. コピーしたテンプレートを追従しているアプリは、下の B の一覧のファイルを取り込む（`resources` の追加は上の 1）。
+3. DB・設定は変更なし。
+
+派生アプリへの影響:
+
+| 経路                             | 影響                 | 内容                                                                                                                                                 |
+| -------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. 依存（`@banto/*`・`banto-*`） | あり（追加・修正）   | `v11.0.0` → `v11.1.0`。API の削除・改名は無い。追加: `sharePanelSession`・`createPanelSessionAuthProvider`・`open` の `fragment`・caps の `popOut`。 |
+| B. コピーしたテンプレート        | あり（取り込むとき） | 添付の認可（#1129）・パネルのセッション（#1128）・フォントスタック（#1130）・リネーム（#1123・#1124）。                                              |
+| C. DB・設定・配布資産            | なし                 | migration なし。                                                                                                                                     |
+
+### A. 共通パッケージ・クレート
+
+- 対象: `@banto/admin-core`・`@banto/dock-svelte`・`@banto/theme`・`banto-tauri-panel`。ほかのパッケージとクレートは版数のみ。
+- 更新: `v11.0.0` → `v11.1.0`（npm と Rust を同じタグに）。
+- 依存を上げずに留まれるか: できる（`v11.0.0` のタグに固定したまま使える）。
+
+### B. コピーしたテンプレート
+
+取り込むファイル（`git diff --stat v11.0.0 HEAD -- apps/admin-template/src apps/admin-template/core apps/admin-template/src-tauri scripts` で洗った）:
+
+- `apps/admin-template/core/src/attachment_wiring.rs`・`rest/attachments.rs`・`rest/mod.rs`・`rest/tests.rs`・`bin/banto-serve.rs`（#1129。`Services` に `resources` が増える）
+- `apps/admin-template/src-tauri/src/lib.rs`・`tests.rs`（#1129）
+- `apps/admin-template/src/lib/components/Header.svelte`・`Sidebar.svelte`（#1123。`loginBrand.name` を表示）
+- `apps/admin-template/src/lib/themeLab.ts`（#1130）
+- `apps/admin-template/src/routes/panel/[id]/+page.svelte`・`sessionData.ts`・`sessionData.test.ts`（#1128）
+- `scripts/rename.mjs`・`rename.test.mjs`・`lib/template-edit.mjs`（#1123・#1124）、`scripts/scaffold.mjs`・`verify-architecture.mjs`（#1129。`attachment-guard` を追加）
+
+### C. DB・設定・配布資産
+
+- マイグレーション: 追加なし（migration なし）。設定キー: 追加なし。capability・CSP: 変更なし。配布物: 変更なし。
+- 配布物に影響しないもの: 外部利用 fixture の ref 更新。
+
+### 変更の一覧
+
+- feat(admin-core, banto-tauri-panel): パネルの窓へログインのセッションを渡す口を足した（足すだけ。**既定では何もしない**。#1128）。`banto-tauri-panel` が HTTP の origin に開くパネルの窓（`url_on_main_origin`。IPC が無く、`sessionStorage` も窓ごと）は、メインの窓のトークンが届かず常に「ログインが必要」になっていた。メインの窓で `sharePanelSession({ authProvider, sessionController })` を呼んで結果を `createPanelPopOut` の `session` に渡し、パネルの窓で `createPanelSessionAuthProvider({ panelId, ticket: panelSessionTicketFromFragment(location.hash) })` を使うと、同じ origin の `BroadcastChannel` でセッションを渡す。**答えるのは、そのパネルの窓を開いた文書だけ**: pop-out のたびに、その窓のための切符（128 bit の乱数。認証情報ではない）を出し、plugin の `open` の新しい引数 `fragment`（任意。英数字・`-`・`_`・`.`・`=`、128 字まで。作る窓の URL の fragment に載せる）で渡す。メインの窓は自分が出した（パネルの id、切符）の組にだけ答え、パネルは自分の切符が載った答えだけを受け取る。手で開いた `/panel/{id}`・切符の無い窓・ほかの窓が開いたパネルには何も渡らない。**パネルは乗り換えない**: 同じブラウザにほかのログイン済みのタブ・窓（別のアカウントでも）があっても、そのセッションでは表示しない。開いた窓がログアウトした・閉じた・黙った（15 秒）ら「ログインが必要」になり、その窓がログインし直すまで戻らない（ログインし直せば、別の利用者でも、そのセッションを受け取る）。パネルの窓はトークンをメモリだけに持ち（web storage を読まず・書かない）、受け取ったトークンを自分でサーバーに確かめる。応答が無ければ 1.5 秒で「ログインが必要」に落ちる。`ticketStorage`（メインの窓の `sessionStorage`）を渡すと、メインの窓の再読み込みの後も、開いているパネルの窓へ答える。**前提: その origin のすべてのページがアプリ自身のもの**（`BroadcastChannel` は同じ origin のすべての文書に届く。同じ origin にほかのアプリを置く配信では使わない）。**admin-template は配線していない**（`lib/banto/setup.ts` は変わらない）: Tauri 版のパネルの窓は IPC でセッションを共有し、ブラウザには pop-out が無いので、使う場面が無い。使うのは HTTP の provider で動くデスクトップのシェル（下流の Hub の形）で、手順は [docs/recipes/panel-windows.md](docs/recipes/panel-windows.md)。テンプレートのパネルの画面（`routes/panel/[id]`）は、最初の確認の後もセッションに従う（メインのログアウトで「ログインが必要」になり、ログインし直すと戻る。Tauri の窓は、その窓の controller がセッションを確かめ直したときに従う）。そのとき**データはセッションの世代（`generation`）ごとに作り直す**（`sessionData.ts`）: 別の利用者でログインし直しても、前の利用者の行を描かない。設計は [docs/design/panel-session-design.md](docs/design/panel-session-design.md)。`session` を渡して切符を作れないとき（`admit` が `undefined`）は、`open` を呼ばず `onError` で失敗にする（切符の無い窓が「ログインが必要」のまま開くのを防ぐ）。実機（Windows の Tauri・WebView2）で、窓をまたぐ `BroadcastChannel` の到達と `fragment` の受け渡しを確かめた（#757 に記録）。
+
+- feat(admin-template): パネルの画面 `routes/panel/[id]/+page.svelte` が、最初の確認の後もセッションに従い、データをセッションの世代（`generation`）ごとに作り直すようにした（#1128。`sessionData.ts` を新設、`sessionData.test.ts` を追加）。別の利用者でログインし直しても前の利用者の行を描かない。`lib/banto/setup.ts` は変わらない（admin-template は `sharePanelSession` を配線しない）。
+
 - feat(dock-svelte): パネルの caps に `popOut?: boolean` を足した（下流 banto-industrial の Hub の要請 #1127。追加のみで、既定は `true`＝今までどおり ⧉ は `undock` に従う）。`false` にすると、`onPopOut` を渡していても、そのパネルの pop-out ボタン（⧉）だけを出さない（`DockedTree` の単独パネル・タブ、`DockWindow`）。`undock` は変えないので、画面の中で浮かせることは止まらない。`arrange: false` では他の caps と同じく `false`。見た目は変わらない。
-- fix(rename): `scripts/rename.mjs` の 2 件を直した。(1) 日本語の `--title` でリネームすると `Sidebar.svelte` に名前が直書きされ、`pnpm verify:architecture` の `raw-jp-in-app` が落ちていた（#1123）。`Sidebar.svelte` と `Header.svelte` は `loginBrand.name`（`loginBrand.ts`）を表示する形にし、リネームは現在のブランド名を `loginBrand.ts` から読む。見た目は変わらない。(2) ルート `package.json` の `scripts` のキー `banto` まで新しい名前に書き換わり、`pnpm banto add resource` が動かなくなっていた（#1124）。`jsonField` が `"field": "値"` の対だけを書き換えるようにし、キー `banto` は残る。
+
 - fix(banto-tauri-panel): `Builder::on_window_created` を使う `open` が、窓を hook と `navigate` の前に登録するようにした（今までは `navigate` の後）。最初の読み込みが断られた・失敗したときにアプリが窓を `destroy` しても、`Destroyed` が登録より先に処理されて、無くなった窓の id が `list` に残る（`banto://panel-closed` も出ない）ことがなくなる。hook か `navigate` が `Err` のときは、今までどおり窓を壊して `open` が `Err` を返し、`panel-closed` は出さない（登録を外してから壊す）。hook と `navigate` が済むまでの窓は「準備中」で、その間に同じ id の `open` がもう 1 件来たら `Err`（`panel <id> is still opening`）を返す（準備中の窓を見せて `Ok` を返すと、最初の `open` が失敗して窓が通知なしに壊れたとき、成功を受けたのに窓が無いことになるため。待たない）。`list` は準備中の窓の id も返す。登録は `open` 1 回ごとの世代で見分けるので、hook の実行中にアプリが窓を `destroy` して同じ id がもう一度 `open` されても、最初の `open` の失敗・成功が新しい窓の登録を外したり、早すぎる準備済みにしたりしない。API の変更はない（下流 banto-industrial の要請、#1122）。
+
+- fix(theme): 既定の `--banto-font-family` に Windows・Linux の日本語フォント（`'Yu Gothic UI'`・`'Meiryo'`・`'Noto Sans CJK JP'`・`'IPAPGothic'`）を足した。漢字が中国語の字形になる環境があったため（#1130）。見た目の基準画像（visual）はフォントの違いで変わりうる。
+
+- fix(admin-template): `themeLab.ts` の `DEFAULT_FONT_STACK` を、`@banto/theme` の既定の `--banto-font-family`（#1130）と同じ値に揃えた。取り込むとテーマラボの既定のフォントが theme と一致する。
+
+- fix(admin-template): 添付の upload・読み取り（一覧・本体・縮小画像）・削除を、呼んだ人と親のレコードで判定できるようにした（#1129）。今までは upload だけが親を検証し（`attachment_wiring::validate_attachment_parent`。ただし実在確認だけで、呼んだ人は見ない）、読み取りはログインだけ、削除は `editor` 以上というロールの床だけだった。添付の id は連番なので、レコード単位の閲覧制限を持つリソースを添付先に足した派生アプリでは、見えないはずのレコードの添付を id の総当たりで取れ、`editor` なら編集できないはずのレコードにもファイルを付けられた。`attachment_wiring` に 3 つのフック `authorize_attachment_upload`・`authorize_attachment_read`・`authorize_attachment_delete` を置き、REST の 5 つの口（`POST /api/attachments`・`POST /api/attachments/list`・`GET …/{id}/download`・`GET …/{id}/thumbnail`・`DELETE /api/attachments/{id}`）と Tauri の 5 つのコマンド（`attachments_upload`・`attachments_list`・`attachments_read_body`・`attachments_read_thumbnail`・`attachments_delete`）は、同じモジュールのガード（`uploadable_attachment_parent`・`list_attachments`・`read_attachment_body`・`read_attachment_thumbnail`・`deletable_attachment`）を通る。upload のガードは、親の実在確認（`validate_attachment_parent`）の後にフックを呼び、どちらもファイルの書き込みと成功の監査より前に済む。id 指定の口は、保存してあるメタから親を引いて判定する。拒否の答えは存在の有無を漏らさない形にした: 一覧は空、本体・縮小画像・削除は存在しない id と同じ 404（`NotFound`）、upload は存在しない親と同じ 404（`NotFound`）。upload と削除の拒否は両経路とも監査ログに `denied` を 1 行残す（detail は、削除が `{ attachmentId, reason: "parent" }`、upload が `{ resource, resourceId, reason: "parent" }`）。**テンプレートの 3 つのフックは常に許可を返すので、テンプレートのままの動きは変わらない**（`items` は全員が見られ、`editor` なら誰でも編集できる）。添付先を増やした派生アプリは、この 3 つのフックを書き換える。手順は新しいレシピ [docs/recipes/add-attachment-target.md](docs/recipes/add-attachment-target.md)、規約は conventions §1。`pnpm verify:architecture` に `attachment-guard`（両経路が `AttachmentsService` の読み取りを直接呼ばず、`upload` の前に `uploadable_attachment_parent` を、`delete` の前に `deletable_attachment` を呼ぶこと）を足した。テンプレート（B）の形の変更: (1) `validate_attachment_parent` と `attachment_delete_audit_detail` の第 1 引数が `&ItemsService` から `&AttachmentParents`（親を調べるサービスの束。`items` と `AppResources`）になった。(2) `rest::Services` に欄 `resources: AppResources` が増えた（`resources_router` に渡すのと同じ値。`pnpm banto add resource` で足したリソースを親の判定から読むため）。取り込む派生アプリは、`Services { … }` を作る箇所（`banto-serve.rs`・`src-tauri/src/lib.rs`・`rest/tests.rs`）に `resources` を足す。以後、判定に要るサービスが増えても `Services`・`AppState` の呼び出し箇所は変わらない（`AttachmentParents` を作る 2 か所だけ）。(3) upload の口は `validate_attachment_parent` を直接呼ばず、`uploadable_attachment_parent`（引数に `&AttachmentCaller` が増える）を通す。upload の口を自分で書き足した派生アプリは同じ形に直す（`attachment-guard` が見つける）。(4) `scripts/scaffold.mjs` の添付を外す処理を同じ形に合わせた。`crates/*` と `packages/*` の変更は無い。migration なし。
+
+- fix(rename): `scripts/rename.mjs` の 2 件を直した。(1) 日本語の `--title` でリネームすると `Sidebar.svelte` に名前が直書きされ、`pnpm verify:architecture` の `raw-jp-in-app` が落ちていた（#1123）。`Sidebar.svelte` と `Header.svelte` は `loginBrand.name`（`loginBrand.ts`）を表示する形にし、リネームは現在のブランド名を `loginBrand.ts` から読む。見た目は変わらない。(2) ルート `package.json` の `scripts` のキー `banto` まで新しい名前に書き換わり、`pnpm banto add resource` が動かなくなっていた（#1124）。`jsonField` が `"field": "値"` の対だけを書き換えるようにし、キー `banto` は残る。
+
 - chore(fixtures): v11.0.0 のタグ後の外部利用 fixture の ref を `v11.0.0` に更新した。[11.0.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認する。タグの後の後片付け PR で、run と版を追記する。
 
 ## [11.0.0] - 2026-12-04
 
