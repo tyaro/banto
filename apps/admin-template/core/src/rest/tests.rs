@@ -4627,6 +4627,97 @@ async fn delete_route_refuses_an_attachment_whose_parent_the_rule_refuses() {
     assert_eq!(deleted[0]["entityId"], other.to_string());
 }
 
+fn refuse_uploading_to_item_42(
+    access: AttachmentAccess,
+    resource: &str,
+    resource_id: &str,
+) -> bool {
+    access == AttachmentAccess::Upload && resource == "items" && resource_id == "42"
+}
+
+/// When the parent rule refuses an upload (`attachment_wiring::
+/// authorize_attachment_upload` - injected here, the template's hook allows
+/// everything), `POST /api/attachments` by the same `editor` answers the `404`
+/// of a parent that does not exist, stores nothing and leaves a `denied`
+/// audit row (no `create` row). Another parent takes the upload as before.
+#[tokio::test]
+async fn upload_route_refuses_a_parent_the_rule_refuses() {
+    let (router, _dir, admin, editor, viewer) = router_with_role_tokens_and_backup().await;
+    let upload = |resource_id: &'static str| {
+        router.clone().oneshot(post_bytes_auth(
+            &format!("/api/attachments?resource=items&resourceId={resource_id}&fileName=n.txt"),
+            &editor,
+            b"hello attachment".to_vec(),
+        ))
+    };
+
+    let allowed_id = with_attachment_refusal_for_tests(refuse_uploading_to_item_42, async {
+        let refused = upload("42").await.unwrap();
+        assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+        let refused_body = body_json(refused).await.to_string();
+        // Byte-for-byte the answer of a parent that does not exist (ids aside).
+        let missing = upload("999999").await.unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            refused_body.replace("42", "ID"),
+            body_json(missing).await.to_string().replace("999999", "ID"),
+            "a refusal must not differ from a missing parent"
+        );
+
+        let allowed = upload("7").await.unwrap();
+        assert_eq!(allowed.status(), StatusCode::OK, "another parent");
+        body_json(allowed).await["id"].as_i64().unwrap()
+    })
+    .await;
+
+    // Nothing was stored for the refused parent.
+    let list = router
+        .clone()
+        .oneshot(post_json_auth(
+            "/api/attachments/list",
+            &viewer,
+            json!({ "resource": "items", "resourceId": "42" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(body_json(list).await, json!([]));
+
+    let audit_response = router
+        .clone()
+        .oneshot(post_json_auth(
+            "/api/audit-log/list",
+            &admin,
+            json!(ListParams::default()),
+        ))
+        .await
+        .unwrap();
+    let rows = body_json(audit_response).await["rows"].clone();
+    let rows = rows.as_array().unwrap();
+    let denied: Vec<_> = rows
+        .iter()
+        .filter(|r| r["resource"] == "attachments" && r["action"] == "denied")
+        .collect();
+    assert_eq!(denied.len(), 1, "{rows:?}");
+    assert_eq!(denied[0]["actorUsername"], "editor");
+    assert_eq!(denied[0]["result"], "denied");
+    let detail: serde_json::Value =
+        serde_json::from_str(denied[0]["detail"].as_str().expect("detail")).unwrap();
+    assert_eq!(
+        detail,
+        json!({ "resource": "items", "resourceId": "42", "reason": "parent" })
+    );
+    let created: Vec<_> = rows
+        .iter()
+        .filter(|r| r["resource"] == "attachments" && r["action"] == "create")
+        .collect();
+    assert_eq!(created.len(), 1, "only the allowed upload is recorded");
+    assert_eq!(created[0]["entityId"], allowed_id.to_string());
+
+    // Template default (no injected refusal): the same editor attaches to 42.
+    let by_default = upload("42").await.unwrap();
+    assert_eq!(by_default.status(), StatusCode::OK);
+}
+
 // --- end M20 attachments -----------------------------------------------------
 //
 // `scripts/scaffold.mjs`'s attachments remover cuts the block above BETWEEN

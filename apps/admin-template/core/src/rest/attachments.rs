@@ -1,8 +1,9 @@
 use super::*;
 use crate::attachment_wiring::{
     attachment_audit_detail, attachment_delete_audit_detail, attachment_delete_denied_detail,
-    attachment_not_found, deletable_attachment, list_attachments, read_attachment_body,
-    read_attachment_thumbnail, validate_attachment_parent, AttachmentCaller, AttachmentParents,
+    attachment_not_found, attachment_parent_not_found, attachment_upload_denied_detail,
+    deletable_attachment, list_attachments, read_attachment_body, read_attachment_thumbnail,
+    uploadable_attachment_parent, AttachmentCaller, AttachmentParents,
 };
 use banto_server::AuthenticatedSession;
 use std::str::FromStr;
@@ -247,8 +248,28 @@ async fn attachments_upload(
     .await?;
     // ADR-0034 section 3: the actor of the session re-validated just above.
     let actor = state.auth.audit_actor(&session);
-    let created_by = Some(session.identity.id);
-    validate_attachment_parent(&state.parents, &query.resource, &query.resource_id).await?;
+    let created_by = Some(session.identity.id.clone());
+    // The parent: a supported, existing one, and one this caller may attach
+    // to (`attachment_wiring::authorize_attachment_upload`), on top of the
+    // `editor`+ floor. A refusal writes nothing, is recorded as `denied` and
+    // answered like a parent that does not exist.
+    let caller = attachment_caller(&session)?;
+    if !uploadable_attachment_parent(&state.parents, &caller, &query.resource, &query.resource_id)
+        .await?
+    {
+        banto_server::routes::record_denied_as(
+            &state.audit,
+            &actor,
+            "rest",
+            "attachments",
+            Some(attachment_upload_denied_detail(
+                &query.resource,
+                &query.resource_id,
+            )),
+        )
+        .await;
+        return Err(attachment_parent_not_found(&query.resource, &query.resource_id).into());
+    }
     let meta = state
         .attachments
         .upload(NewAttachment {

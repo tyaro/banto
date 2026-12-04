@@ -145,10 +145,12 @@ REST（`attachments_router`、read = Viewer / write = Editor の RoleGuard、
   REST/Tauri 共通の `attachment_wiring::validate_attachment_parent` を role check の後、
   ファイル書き込みの前に通す。別リソースへ添付する派生アプリは許可先と実在確認を
   ここで拡張する（クレート自体のリソース非依存は維持）。
-- 読み取り（list / download / thumbnail）と削除は、ロールの床に加えて親で判定する
-  （#1129）。REST/Tauri とも `attachment_wiring` のガードを通し、判定は同じモジュールの
-  `authorize_attachment_read`・`authorize_attachment_delete`（テンプレートは常に許可）。
-  拒否は、一覧なら空、id 指定なら存在しない id と同じ 404。手順は
+- upload・読み取り（list / download / thumbnail）・削除は、ロールの床に加えて、呼んだ人と
+  親で判定する（#1129）。REST/Tauri とも `attachment_wiring` のガードを通し、判定は
+  同じモジュールの `authorize_attachment_upload`・`authorize_attachment_read`・
+  `authorize_attachment_delete`（テンプレートは常に許可）。上の実在確認も、upload の
+  ガード `uploadable_attachment_parent` が呼ぶ。拒否は、一覧なら空、id 指定なら
+  存在しない id と同じ 404、upload なら存在しない親と同じ 404。手順は
   [recipes/add-attachment-target.md](../recipes/add-attachment-target.md)。
 - サイズ上限: `DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES)` =
   **25MB/ファイル**（定数。備考として計画書に明記し、変更はコード1箇所）

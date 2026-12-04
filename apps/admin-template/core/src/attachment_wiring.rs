@@ -8,18 +8,20 @@
 //! # Adding an attachment target (docs/recipes/add-attachment-target.md)
 //!
 //! An attachment belongs to a parent record (`resource` + `resource_id`).
-//! The three functions a derived app rewrites are next to each other below:
+//! The four functions a derived app rewrites are next to each other below:
 //!
 //! - [`validate_attachment_parent`] - which parents an upload may name.
+//! - [`authorize_attachment_upload`] - who may attach a file to a parent.
 //! - [`authorize_attachment_read`] - who may list / download / see the
 //!   thumbnail of a parent's attachments.
 //! - [`authorize_attachment_delete`] - who may delete them.
 //!
-//! All three receive [`AttachmentParents`], the bundle of the services a
-//! parent check reads. Both paths call the two `authorize_*` hooks only
-//! through the guards further down ([`list_attachments`],
+//! All four receive [`AttachmentParents`], the bundle of the services a
+//! parent check reads. Both paths call them only through the guards further
+//! down ([`uploadable_attachment_parent`], [`list_attachments`],
 //! [`read_attachment_body`], [`read_attachment_thumbnail`],
-//! [`deletable_attachment`]), never the `AttachmentsService` reads directly
+//! [`deletable_attachment`]), never the `AttachmentsService` reads directly,
+//! and never `upload` / `delete` before the guard
 //! (`pnpm verify:architecture`, rule `attachment-guard`).
 
 use banto_attachments::{AttachmentMeta, AttachmentsService};
@@ -31,8 +33,8 @@ use crate::resources::AppResources;
 use crate::users::Role;
 
 /// The services the parent checks of this module read: what
-/// [`validate_attachment_parent`], [`authorize_attachment_read`] and
-/// [`authorize_attachment_delete`] need to look a parent record up.
+/// [`validate_attachment_parent`] and the three `authorize_attachment_*`
+/// hooks need to look a parent record up.
 ///
 /// Built in ONE place per path - `rest::api_router` and `src-tauri`'s
 /// `attachment_parents` - from handles both already hold, so a check that
@@ -65,10 +67,16 @@ pub struct AttachmentCaller<'a> {
 
 /// The template wires attachments to items only. A derived app that adds an
 /// attachment target must extend this allowlist and its existence check -
-/// and, when the new parent is not visible to everyone, the two
-/// `authorize_*` hooks below.
-/// Run this after the route/command's role check and before writing the file
-/// or audit detail, so untrusted target text cannot redirect record history.
+/// and, when the new parent is not visible to (or editable by) everyone, the
+/// three `authorize_*` hooks below.
+///
+/// This is the existence check only - it does not know who is asking. The
+/// paths do not call it directly: [`uploadable_attachment_parent`] runs it
+/// and then [`authorize_attachment_upload`], after the route/command's role
+/// check and before the file or the audit detail is written, so untrusted
+/// target text cannot redirect record history. A parent that does not exist
+/// should be `NotFound { resource, id: resource_id }` (what `ItemsService::get`
+/// answers), because that is what a refused upload answers too.
 pub async fn validate_attachment_parent(
     parents: &AttachmentParents,
     resource: &str,
@@ -89,6 +97,26 @@ pub async fn validate_attachment_parent(
     }
     parents.items.get(id).await?;
     Ok(())
+}
+
+/// HOOK: may `caller` attach a file to the parent `resource` /
+/// `resource_id`? Runs after the path's `editor`+ role check and after
+/// [`validate_attachment_parent`] (so the parent is a supported, existing
+/// one). `Ok(false)` refuses; `Err` is for a failed lookup only.
+///
+/// The template allows it for every parent: any `editor` may edit any item.
+/// A derived app whose parent is editable by some callers only (a draft only
+/// its author edits, ...) decides it here, by the same rule the parent's own
+/// write path uses - the role floor alone would let any `editor` attach a
+/// file to a record they can neither see nor edit.
+pub async fn authorize_attachment_upload(
+    parents: &AttachmentParents,
+    caller: &AttachmentCaller<'_>,
+    resource: &str,
+    resource_id: &str,
+) -> Result<bool, BantoError> {
+    let _ = (parents, caller, resource, resource_id);
+    Ok(true)
 }
 
 /// HOOK: may `caller` read the attachments of the parent `resource` /
@@ -129,7 +157,7 @@ pub async fn authorize_attachment_delete(
     Ok(true)
 }
 
-// --- Guards: the only way the two paths read or delete an attachment --------
+// --- Guards: the only way the two paths upload, read or delete --------------
 //
 // Not meant to be rewritten per app: they fix WHERE the hooks run and what a
 // refusal looks like, identically on REST and Tauri (conventions §1).
@@ -145,9 +173,21 @@ pub fn attachment_not_found(id: i64) -> BantoError {
     }
 }
 
-/// Which of the two hooks a guard is about to ask.
+/// The answer for an upload to a parent the caller may not attach to - the
+/// same value a parent that does not exist gets from
+/// [`validate_attachment_parent`], so a refusal does not tell the caller
+/// which (sequential) parent ids are in use.
+pub fn attachment_parent_not_found(resource: &str, resource_id: &str) -> BantoError {
+    BantoError::NotFound {
+        resource: resource.to_string(),
+        id: resource_id.to_string(),
+    }
+}
+
+/// Which of the three hooks a guard is about to ask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttachmentAccess {
+    Upload,
     Read,
     Delete,
 }
@@ -184,6 +224,9 @@ async fn access_allowed(
         return Ok(false);
     }
     match access {
+        AttachmentAccess::Upload => {
+            authorize_attachment_upload(parents, caller, resource, resource_id).await
+        }
         AttachmentAccess::Read => {
             authorize_attachment_read(parents, caller, resource, resource_id).await
         }
@@ -191,6 +234,30 @@ async fn access_allowed(
             authorize_attachment_delete(parents, caller, resource, resource_id).await
         }
     }
+}
+
+/// The guard of an upload: `Ok(true)` when `resource` / `resource_id` is a
+/// parent attachments may hang on ([`validate_attachment_parent`]; its `Err`
+/// passes through) AND `caller` may attach to it
+/// ([`authorize_attachment_upload`]). On `Ok(false)` the path writes nothing,
+/// records a `denied` entry with [`attachment_upload_denied_detail`] and
+/// answers [`attachment_parent_not_found`] - the same shape as a refused
+/// delete ([`deletable_attachment`]).
+pub async fn uploadable_attachment_parent(
+    parents: &AttachmentParents,
+    caller: &AttachmentCaller<'_>,
+    resource: &str,
+    resource_id: &str,
+) -> Result<bool, BantoError> {
+    validate_attachment_parent(parents, resource, resource_id).await?;
+    access_allowed(
+        AttachmentAccess::Upload,
+        parents,
+        caller,
+        resource,
+        resource_id,
+    )
+    .await
 }
 
 /// Metadata of attachment `id` if `caller` may read it; otherwise
@@ -293,6 +360,15 @@ pub async fn deletable_attachment(
 /// attachment they may not see is not copied into the row.
 pub fn attachment_delete_denied_detail(id: i64) -> Value {
     json!({ "attachmentId": id.to_string(), "reason": "parent" })
+}
+
+/// Audit `detail` of the `denied` entry for an upload the parent rule refused
+/// (the same on both paths). The parent is the one the caller named, already
+/// checked by [`validate_attachment_parent`] (so it is not free text). The
+/// keys are deliberately not `parentResource` / `parentId`: a refusal does
+/// not belong to the history of a record the caller may not edit.
+pub fn attachment_upload_denied_detail(resource: &str, resource_id: &str) -> Value {
+    json!({ "resource": resource, "resourceId": resource_id, "reason": "parent" })
 }
 
 /// Audit `detail` of an attachment `create`/`delete` entry.
@@ -403,6 +479,91 @@ mod tests {
 
     fn refuse_deleting_item_7(access: AttachmentAccess, resource: &str, resource_id: &str) -> bool {
         access == AttachmentAccess::Delete && resource == "items" && resource_id == "7"
+    }
+
+    fn refuse_uploading_to_item_1(
+        access: AttachmentAccess,
+        resource: &str,
+        resource_id: &str,
+    ) -> bool {
+        access == AttachmentAccess::Upload && resource == "items" && resource_id == "1"
+    }
+
+    const EDITOR: AttachmentCaller<'static> = AttachmentCaller {
+        username: "editor",
+        role: Role::Editor,
+    };
+
+    /// The upload guard (Issue #1129): the template's hook allows every
+    /// existing item; a refusal is `Ok(false)` for that parent only and leaves
+    /// reads alone; an unsupported or missing parent is the existence check's
+    /// own error, and a missing parent's error is exactly what a refused
+    /// upload answers ([`attachment_parent_not_found`]).
+    #[tokio::test]
+    async fn upload_guard_checks_the_parent_and_then_the_caller() {
+        let db = crate::db::migrate_memory().await.unwrap();
+        let parents = parents_over(&db);
+        let dir = tempfile::tempdir().unwrap();
+        let attachments = AttachmentsService::new(db, dir.path().join("attachments"));
+        for name in ["one", "two"] {
+            parents
+                .items
+                .create(crate::items::ItemInput {
+                    name: name.to_string(),
+                    price: 1,
+                    stock: 1,
+                    version: None,
+                })
+                .await
+                .unwrap();
+        }
+        assert!(parents.items.get(1).await.is_ok(), "item 1");
+        assert!(parents.items.get(2).await.is_ok(), "item 2");
+
+        assert!(
+            uploadable_attachment_parent(&parents, &EDITOR, "items", "1")
+                .await
+                .unwrap()
+        );
+
+        with_attachment_refusal_for_tests(refuse_uploading_to_item_1, async {
+            assert!(
+                !uploadable_attachment_parent(&parents, &EDITOR, "items", "1")
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                uploadable_attachment_parent(&parents, &EDITOR, "items", "2")
+                    .await
+                    .unwrap()
+            );
+            // The upload refusal is not a read refusal.
+            list_attachments(&attachments, &parents, &EDITOR, "items", "1")
+                .await
+                .unwrap();
+            // The existence check still answers first.
+            let unsupported = uploadable_attachment_parent(&parents, &EDITOR, "users", "1")
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(unsupported, BantoError::BadRequest(_)),
+                "{unsupported:?}"
+            );
+        })
+        .await;
+
+        let missing = uploadable_attachment_parent(&parents, &EDITOR, "items", "999999")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            format!("{missing:?}"),
+            format!("{:?}", attachment_parent_not_found("items", "999999")),
+            "a refused upload must not differ from a missing parent"
+        );
+        assert_eq!(
+            attachment_upload_denied_detail("items", "1"),
+            json!({ "resource": "items", "resourceId": "1", "reason": "parent" })
+        );
     }
 
     /// The template's hooks allow everything (Issue #1129): the guards answer

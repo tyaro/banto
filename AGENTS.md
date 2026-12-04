@@ -67,7 +67,7 @@ Banto（番頭）は **PC1台から始めて、必要に応じて LAN 内へ共�
   [docs/recipes/add-role.md](docs/recipes/add-role.md)。
 - **添付先のリソースを増やす（`items` 以外のレコードにファイルを付ける）** →
   [docs/recipes/add-attachment-target.md](docs/recipes/add-attachment-target.md)。
-  読み取りと削除の親の判定（`attachment_wiring` のフック）もここ。
+  upload・読み取り・削除の親の判定（`attachment_wiring` のフック）もここ。
 - **利用パッケージをアプリへ組み込む**（scan-wedge / 通知トースト / tree-svelte / 画像の取込）→
   [docs/recipes/](docs/recipes/)（README から切り出したトラックB レシピ群）。
 - **オプション資産を一括で外す（dock/charts/glass/コマンドパレット/添付/帳票/ツリー）** →

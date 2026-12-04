@@ -5283,12 +5283,39 @@ async fn attachments_upload_body(
     bytes: Vec<u8>,
 ) -> Result<AttachmentMeta, BantoError> {
     let actor = require_role(state, Role::Editor, "attachments").await?;
-    admin_template_core::attachment_wiring::validate_attachment_parent(
+    // The parent: a supported, existing one, and one this caller may attach
+    // to (`attachment_wiring::authorize_attachment_upload`), on top of the
+    // role floor. A refusal writes nothing, is recorded as `denied` and
+    // answered like a parent that does not exist - the same as REST's
+    // `attachments_upload`.
+    if !admin_template_core::attachment_wiring::uploadable_attachment_parent(
         &attachment_parents(state),
+        &attachment_caller(&actor),
         &resource,
         &resource_id,
     )
-    .await?;
+    .await?
+    {
+        record_denied_as(
+            &state.audit,
+            &actor.actor,
+            "tauri",
+            "attachments",
+            Some(
+                admin_template_core::attachment_wiring::attachment_upload_denied_detail(
+                    &resource,
+                    &resource_id,
+                ),
+            ),
+        )
+        .await;
+        return Err(
+            admin_template_core::attachment_wiring::attachment_parent_not_found(
+                &resource,
+                &resource_id,
+            ),
+        );
+    }
     let meta = state
         .attachments
         .upload(NewAttachment {

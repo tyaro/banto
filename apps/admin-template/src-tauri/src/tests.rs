@@ -2085,6 +2085,112 @@ async fn attachments_delete_refused_by_the_parent_rule_is_denied_and_not_found()
     );
 }
 
+fn refuse_uploading_to_the_first_item(
+    access: admin_template_core::attachment_wiring::AttachmentAccess,
+    resource: &str,
+    resource_id: &str,
+) -> bool {
+    access == admin_template_core::attachment_wiring::AttachmentAccess::Upload
+        && resource == "items"
+        && resource_id == "1"
+}
+
+/// When the parent rule refuses an upload, [`attachments_upload_body`] by the
+/// same `editor` answers the `NotFound` of a parent that does not exist,
+/// stores nothing and records one `denied` row with the shared detail (no
+/// `create` row); another parent takes the upload, and so does the refused
+/// one once nothing is injected (the template's hook allows everything). The
+/// REST twin is `upload_route_refuses_a_parent_the_rule_refuses`.
+#[tokio::test]
+async fn attachments_upload_refused_by_the_parent_rule_is_denied_and_not_found() {
+    let (state, dir) = app_state_with_tempdir().await;
+    let editor = state
+        .users
+        .create_user("editor", "password123", "編集者", Role::Editor)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(editor)));
+    let other_item = seed_item(&state, "another parent").await.id.to_string();
+    assert_ne!(other_item, "1");
+    let upload = |resource_id: String| {
+        attachments_upload_body(
+            &state,
+            "items".to_string(),
+            resource_id,
+            "note.txt".to_string(),
+            b"hello attachment".to_vec(),
+        )
+    };
+
+    let allowed = admin_template_core::attachment_wiring::with_attachment_refusal_for_tests(
+        refuse_uploading_to_the_first_item,
+        async {
+            let refused = upload("1".to_string()).await;
+            assert!(
+                matches!(&refused, Err(BantoError::NotFound { resource, id })
+                    if resource == "items" && id == "1"),
+                "{refused:?}"
+            );
+            // The same answer as a parent that does not exist.
+            let missing = upload("999999".to_string()).await;
+            assert!(
+                matches!(&missing, Err(BantoError::NotFound { resource, id })
+                    if resource == "items" && id == "999999"),
+                "{missing:?}"
+            );
+            let attachment_dir = dir.path().join("attachments");
+            assert!(
+                !attachment_dir.exists()
+                    || std::fs::read_dir(attachment_dir).unwrap().next().is_none(),
+                "a refused upload must not write an attachment body"
+            );
+            upload(other_item.clone())
+                .await
+                .expect("another parent takes the upload")
+        },
+    )
+    .await;
+
+    assert!(
+        attachments_list_body(&state, "items", "1")
+            .await
+            .unwrap()
+            .is_empty(),
+        "the refused upload stored nothing"
+    );
+
+    let audit = state.audit.list(ListParams::default()).await.unwrap();
+    let denied: Vec<_> = audit
+        .rows
+        .iter()
+        .filter(|r| r.resource == "attachments" && r.action == "denied")
+        .collect();
+    assert_eq!(denied.len(), 1, "{:?}", audit.rows);
+    assert_eq!(denied[0].actor_username.as_deref(), Some("editor"));
+    assert_eq!(denied[0].origin, "tauri");
+    assert_eq!(denied[0].result, "denied");
+    let detail: serde_json::Value =
+        serde_json::from_str(denied[0].detail.as_deref().expect("detail")).unwrap();
+    assert_eq!(
+        detail,
+        serde_json::json!({ "resource": "items", "resourceId": "1", "reason": "parent" })
+    );
+    let created: Vec<_> = audit
+        .rows
+        .iter()
+        .filter(|r| r.resource == "attachments" && r.action == "create")
+        .collect();
+    assert_eq!(created.len(), 1, "only the allowed upload is recorded");
+    assert_eq!(
+        created[0].entity_id.as_deref(),
+        Some(allowed.id.to_string().as_str())
+    );
+
+    upload("1".to_string())
+        .await
+        .expect("template default: the same editor attaches to item 1");
+}
+
 // --- end M20 attachments command tests ---------------------------------
 
 // --- Issue #204: session revocation across transports and processes ----
