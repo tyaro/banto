@@ -60,7 +60,9 @@ async fn attachments_delete(session: AuthenticatedSession) -> Result<StatusCode,
     Ok(StatusCode::NO_CONTENT)
 }
 `;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), ['attachments_delete']);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), [
+		'attachments_delete'
+	]);
 });
 
 test('パス付き・改行ありのリテラルも拾い、複数あれば全部返る', () => {
@@ -76,7 +78,7 @@ async fn attachments_list_body(state: &AppState) -> Result<(), BantoError> {
     Ok(())
 }
 `;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), [
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), [
 		'attachments_list_body',
 		'attachments_list_body'
 	]);
@@ -87,7 +89,7 @@ test('関数の外（static など）のリテラルは null で返る', () => {
 	const src = `
 static LOCAL: AttachmentCaller<'static> = AttachmentCaller { username: "local", role: Role::Admin, permissions: &NONE };
 ${BUILDER}`;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), [null]);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), [null]);
 });
 
 test('型としての言及と構造体の定義はリテラルではない', () => {
@@ -122,8 +124,11 @@ mod tests {
     }
 }
 `;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(withoutTestModules(src)), []);
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), ['viewer']);
+	assert.deepEqual(
+		attachmentCallerLiteralsOutsideBuilder(withoutTestModules(src), { allowBuilder: true }),
+		[]
+	);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), ['viewer']);
 });
 
 test('許可がなければ attachment_caller の中のリテラルも違反（別の REST モジュールの同名関数）', () => {
