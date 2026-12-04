@@ -961,9 +961,13 @@ $effect(() => () => store.dispose()); // 残りの書き込みを flush
     読み込みの前や途中に利用者が変えた配置は、そのまま書かれる）、`onLoadError(error)` を 1 回呼ぶ（セッションが
     替わった・`dispose()` 済みなら呼ばない。中で投げた例外は無視する）。再試行はしない（`load()` は 1 回だけ。
     知らせる・ページを開き直してもらうのはアプリの役目）。
-    失敗のときに既定を見せたいアプリは、`onLoadError` の中で `createThreePaneLayoutTarget` の
+    失敗のときに既定を見せたいアプリのうち、**読み込み中に配置を操作させない画面**（答えが届くまで利用者が配置を
+    変えられない）は、`onLoadError` の中で `createThreePaneLayoutTarget` の
     `target.layout = target.defaultLayout`（`restoreLayout(undefined)`）を使う。`onApplied` で store の基準になり、
-    書かれない。**`resetLayout()`・`replaceLayout(…, { commit: 'reset' })` は使わない**（`'reset'` は保存値を既定で
+    書かれない。**読み込み中の操作を許す画面**（banto-industrial の Hub など）では使わない: 読み込みの前や途中に
+    利用者が配置を変えて書き込みが予約されていると、`arm` が基準を `null` にするので `onApplied` は基準を取り直さず、
+    表示だけ既定に戻って予約した変更はそのまま保存され、表示と保存値がずれる。そういう画面は既定に戻さず、
+    今の表示を残して知らせるだけにする（`onLoadError` は通知に使う）。**`resetLayout()`・`replaceLayout(…, { commit: 'reset' })` は使わない**（`'reset'` は保存値を既定で
     上書き・削除する。GET が一時的に失敗しただけで保存済みの配置を失う）。`DockState` へ `dock.layout = 既定` と直接
     入れるのも避ける（`DockHost` が `'user'` で報告し、基準と違えば書く）。表示が空のまま（写しが無く、まだ既定を入れていない）なら、
     既定は `seedIfEmpty()` が入れる。
