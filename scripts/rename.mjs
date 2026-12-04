@@ -28,6 +28,7 @@
  *     Sidebar・ログイン画面のブランド表示 … --title
  *   - static/manifest.webmanifest name / short_name（PWA インストール名）… --title
  *   - e2e のログイン見出しアサーション（first-admin / visual / a11y）… --title
+ *   - e2e のヘッダー/サイドバーのブランド名アサーション（menubar / launcher / sidebar）… --title
  *   - Cargo.toml workspace.package.repository /
  *     packages/星/package.json repository.url … --repo（指定時のみ）
  *
@@ -229,6 +230,25 @@ for (const rel of [
 		const step = byRole(s);
 		if (step !== undefined) return step;
 		return swapBrand(new RegExp(`(name: 'login',[^}]*?heading: ')${q}(')`), to)(s);
+	});
+}
+
+// Sidebar / Header が loginBrand.name を表示するので、そのブランド名を期待する e2e
+// （header / aside に絞った getByText('…', { exact: true })）も追随させる（#1126）。
+// 他の getByText（ボタン名など）は文脈（header / aside）で除外される。現在値は各ファイルから読む。
+for (const rel of [
+	'e2e/visual/menubar.spec.ts',
+	'e2e/visual/launcher.spec.ts',
+	'e2e/visual/sidebar.spec.ts'
+]) {
+	editFile(rel, `ヘッダー/サイドバーのブランド名 → '${args.title}'`, (s) => {
+		const to = escapeTsSingleQuoted(args.title);
+		const re =
+			/((?:\bheader|\baside|locator\('header'\))\.getByText\(')((?:[^'\x5c]|\x5c.)*)(', \{ exact: true \}\))/g;
+		if (!re.test(s)) return undefined;
+		re.lastIndex = 0;
+		const next = s.replace(re, (_m, a, _cur, c) => a + to + c);
+		return next === s ? null : next;
 	});
 }
 

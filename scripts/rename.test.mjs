@@ -125,6 +125,24 @@ test('rename.mjs はサンプル引数で成功し、約束どおりの書き換
 	}
 });
 
+// Header / Sidebar のブランド名を期待する e2e も新しい名前に追随し、旧名が残らない（#1126）。
+// header / aside 以外の getByText（ボタン名など）は書き換えない。
+function assertHeaderBrandSpecs(dir, title) {
+	for (const rel of ['menubar', 'launcher', 'sidebar']) {
+		const src = fs.readFileSync(path.join(dir, `e2e/visual/${rel}.spec.ts`), 'utf8');
+		assert.ok(
+			src.includes(`.getByText('${title}', { exact: true })`),
+			`${rel}.spec.ts のブランド名の期待が ${title} になっていない`
+		);
+		assert.doesNotMatch(src, /getByText\('Banto', \{ exact: true \}\)/);
+	}
+	const launcher = fs.readFileSync(path.join(dir, 'e2e/visual/launcher.spec.ts'), 'utf8');
+	assert.ok(
+		launcher.includes("getByText('ドック', { exact: true })"),
+		'無関係な getByText を壊した'
+	);
+}
+
 test('rename.mjs は日本語の --title でも raw-jp-in-app を通し、2 回目のリネームも通る', () => {
 	const dir = copyRepo();
 	try {
@@ -159,6 +177,7 @@ ${res.stdout}
 ${res.stderr}`
 			);
 			assert.match(fs.readFileSync(brandPath, 'utf8'), new RegExp(`name: '${title}',`));
+			assertHeaderBrandSpecs(dir, title);
 			const arch = verify();
 			assert.equal(
 				arch.status,
@@ -284,6 +303,7 @@ test('rename.mjs は手で変更したログインブランド名も置き換え
 		);
 		assert.equal(res.status, 0, `rename.mjs が非0終了:\n${res.stdout}\n${res.stderr}`);
 		assert.match(fs.readFileSync(brandPath, 'utf8'), /name: 'Widget Admin',/);
+		assertHeaderBrandSpecs(dir, SAMPLE.title);
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
