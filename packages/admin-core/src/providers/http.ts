@@ -415,6 +415,24 @@ function isIdentity(value: unknown): value is Identity {
 export function createHttpAuthProvider(
 	options: HttpAuthProviderOptions = {}
 ): AuthProvider & { getToken(): string | null } {
+	return buildHttpAuthProvider(options).provider;
+}
+
+/**
+ * Internal (not exported from the package): {@link createHttpAuthProvider}
+ * plus `adoptToken`, the one way a token enters the provider from outside a
+ * login / grant of its own. Only `createPanelSessionAuthProvider`
+ * (`panelSession.ts`, Issue #1128) uses it, with `storage: 'memory'`: the
+ * token a panel window is handed by the main window. `adoptToken` replaces
+ * (or, with `null`, drops) the held token, advances the revision and tells
+ * the `onCredentialChanged` listeners when the token actually changed, and
+ * answers whether it did. An operation in flight is overtaken like by any
+ * other credential change (its compare-and-set no longer matches).
+ */
+export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
+	provider: AuthProvider & { getToken(): string | null };
+	adoptToken(token: string | null): boolean;
+} {
 	const baseUrl = options.baseUrl ?? '';
 	const fetchFn = options.fetchFn ?? fetch;
 	const storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY;
@@ -546,7 +564,13 @@ export function createHttpAuthProvider(
 		return writeToken(null);
 	}
 
-	return {
+	function adoptToken(token: string | null): boolean {
+		if (!writeToken(token)) return false;
+		emitCredentialChanged();
+		return true;
+	}
+
+	const provider: AuthProvider & { getToken(): string | null } = {
 		async login(params: Record<string, unknown>): Promise<AuthOperationResult> {
 			const start = startOperation();
 			// Issue #838: `remember` also selects the server's session lifetime.
@@ -775,4 +799,5 @@ export function createHttpAuthProvider(
 
 		getToken
 	};
+	return { provider, adoptToken };
 }

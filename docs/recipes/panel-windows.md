@@ -130,6 +130,11 @@ plugin は自分が作った窓だけを扱う: 同じ接頭辞のアプリ自�
 既定で許さない。パネルの画面は IPC を使わない前提にする（使うなら capability の `remote.urls` が要るが、安全上は勧めない）。
 閉じた知らせ `banto://panel-closed` はメインの窓が受けるので、パネルの窓に capability は要らない。
 `initialization_script`（題名）は外の origin でも効く。
+**ログインのセッションは、メインの窓から渡す**: この窓は `sessionStorage` も自分のもの（空）なので、メインの窓の
+トークンは届かない。メインの窓で `sharePanelSession`、パネルの窓で `createPanelSessionAuthProvider`
+（`@banto/admin-core`、#1128）を使う。前提（同じ origin のすべてのページがアプリ自身のもの）と働きは
+[`@banto/admin-core` の README](../../packages/admin-core/README.md#パネルの窓へログインのセッションを渡すsharepanelsessioncreatepanelsessionauthprovider)。
+テンプレートは `lib/banto/setup.ts` の `server` の枝で配線済み。
 
 ## 3. フロント: パネルの窓のルート
 

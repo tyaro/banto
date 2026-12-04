@@ -398,6 +398,51 @@ const auth = createHttpAuthProvider({ storage: 'memory' });
   テーマ、一覧の表示状態など）はそのまま。`createLocalUiSettings` には `storage`（`Storage`）を渡せる。
 - Tauri の provider（`createTauriAuthProvider`）には対の口が無い（web storage にトークンを持たないため）。
 
+## パネルの窓へログインのセッションを渡す（`sharePanelSession`・`createPanelSessionAuthProvider`）
+
+`banto-tauri-panel` が開くパネルの窓は別の文書で、HTTP の origin を読む窓（メインの窓が実行時に決まる origin へ
+navigate するシェル、`url_on_main_origin`）は IPC を持たず、`sessionStorage` も自分のもの（空）になる。メインの窓の
+トークンは届かないので、何もしないと常に「ログインが必要」になる（#1128）。この 2 つで、同じ origin の
+`BroadcastChannel` を通してメインの窓からセッションを渡す
+（設計: [docs/design/panel-session-design.md](../../docs/design/panel-session-design.md)）。
+
+```ts
+// メインの窓（パネルの窓では呼ばない）
+const authProvider = createHttpAuthProvider();
+initBanto({ authProvider /* ... */ });
+const stop = sharePanelSession({ authProvider, sessionController: getSessionController() });
+
+// パネルの窓
+const authProvider = createPanelSessionAuthProvider();
+initBanto({ authProvider /* ... */ });
+// データ・SSE の provider には、今までどおり getToken: authProvider.getToken を渡す
+```
+
+- **前提: その origin のすべてのページがアプリ自身のものであること。** `BroadcastChannel` は同じ origin（同じブラウザの
+  プロファイル）のすべての文書に届くので、同じ origin のスクリプトはトークンを頼めるし、聞ける。同じ origin に
+  ほかのアプリや信頼できないページがある配信（GitHub Pages のデモなど）では使わない。同じ origin に自分のアプリを
+  複数置くときは `channelName` をアプリごとに変える（取り違えを防ぐだけで、聞かれることは防げない）。
+- **トークンを送るのは `sharePanelSession` を呼んだ窓だけ。** トークンを持っているときだけ答える（ログインして
+  いない窓は黙る）。パネルの provider は頼むだけで、パネルの窓同士は答えない。受け取るメッセージは形を確かめ、
+  外れたものは捨てる。
+- **パネルの窓はトークンをメモリだけに持つ**（`storage: 'memory'` と同じ。`localStorage`・`sessionStorage` を読まず、
+  書かない）。受け取ったトークンは、自分の `GET /api/auth/identity` で確かめる。
+- **応答待ち**: パネルの provider は作られたときに頼み、`resolve()` は最初の応答を最長 `requestTimeoutMs`（既定
+  1.5 秒）待つ。応答が無ければログインしていない扱い（`none`）。後からメインの窓でログインすれば届く。
+- **追従**: メインの窓のログアウト・失効・トークンの差し替えは、そのたびにパネルへ知らせる（パネルの
+  `onCredentialChanged` → `SessionController` が確かめ直す）。メインの窓が閉じるとき（`pagehide`）も知らせ、
+  知らせずに消えたときのために、パネルは `heartbeatMs`（既定 5 秒）ごとに頼み直して、`livenessTimeoutMs`（既定
+  15 秒）聞こえなければトークンを捨てる。`sessionController` を渡すと、失効（`resolve()` が `401` で捨てた
+  トークン）をすぐ知らせる。
+- **パネルの画面は controller の snapshot に従う形にする**（最初の答えを持ち続けない）。メインのログアウトで
+  「ログインが必要」になり、ログインし直すと戻る。
+- パネルの provider の `login`・`enterGrant`・`changePassword` は断る。`logout` は自分の写しを捨てるだけで、
+  サーバーへは送らない（セッションを終わらせるのはメインの窓）。`dispose()` で頼むのをやめる。
+- `BroadcastChannel` が無い環境では、共有は何もせず、パネルは待たずに `none` になる。`createChannel` で経路を
+  差し替えられる（試験など）。
+- IPC を持つ窓（Tauri 自身の origin を読むパネルの窓）には要らない: `createTauriAuthProvider` は、プロセスに
+  1 つのセッションを窓の間で共有する。
+
 ## 依存
 
 `dependencies`/`peerDependencies` は空。`@banto/*` 間の import もゼロ

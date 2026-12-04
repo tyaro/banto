@@ -35,20 +35,41 @@
 	// Issue #260 (v2.0.0): confirmed through this window's SessionController
 	// (`resolveSettled` never rejects) - the provider has no `check()` any
 	// more.
-	let authState: 'checking' | 'ok' | 'unauthenticated' | 'unverified' = $state('checking');
+	//
+	// Issue #1128: after that first check the window FOLLOWS the controller's
+	// snapshot instead of keeping the first answer. The session is the main
+	// window's: its logout (or its closing) must take this window's session
+	// away, and its login must bring it back. In a window without IPC the
+	// hand-over (`createPanelSessionAuthProvider`, wired in `setup.ts`) tells
+	// the controller right away; a Tauri window (IPC, the process's one
+	// session) follows whenever its controller confirms the session again.
+	const controller = getSessionController();
+	let firstCheck: 'pending' | 'done' | 'unverified' = $state('pending');
 
 	$effect(() => {
 		void (async () => {
 			await bantoReady; // provider selection (spec §11.1's three-way probe) must finish first
-			const result = await resolveSettled(getSessionController());
-			if (result.outcome === 'unverified') authState = 'unverified';
-			else authState = result.snapshot.status === 'active' ? 'ok' : 'unauthenticated';
+			const result = await resolveSettled(controller);
+			firstCheck = result.outcome === 'unverified' ? 'unverified' : 'done';
 		})();
 	});
 
+	const authState: 'checking' | 'ok' | 'unauthenticated' | 'unverified' = $derived.by(() => {
+		if (firstCheck === 'pending') return 'checking';
+		const snapshot = controller.snapshot;
+		if (snapshot.status === 'active') return 'ok';
+		if (snapshot.status === 'none') return 'unauthenticated';
+		// `unknown`: the check could not be made, or a change of the session is
+		// being confirmed (the controller does that by itself).
+		return firstCheck === 'unverified' || snapshot.verification.state === 'failed'
+			? 'unverified'
+			: 'checking';
+	});
+
 	// This window is its own document (its own JS heap, no cache shared with the main window), so
-	// it reads its own copy of the data - once, and only once the session is confirmed. The
-	// widget gets it as a prop, like on the dashboard page (dashboardData.svelte.ts, #716 W1).
+	// it reads its own copy of the data - only once the session is confirmed (again after the
+	// session came back, #1128). The widget gets it as a prop, like on the dashboard page
+	// (dashboardData.svelte.ts, #716 W1).
 	const data = createDashboardData();
 	$effect(() => {
 		if (authState !== 'ok') return;
