@@ -177,8 +177,11 @@ navigate する。窓ごとの WebView2 の証明書 pin は「最初の読み�
   query・fragment を消した `External`）。後から呼んだ方が勝つ。
 - **`Builder::on_window_created(f)`**: `f(&WebviewWindow<R>) -> Result<(), String>`。**設定したときだけ**、窓を
   `about:blank` で作り、`f` を呼び、`Ok` なら `navigate` で本来の URL へ移す。`f` か `navigate` が `Err` なら窓を
-  `destroy` して `Err` を返す。窓は `track` の前なので、`Destroyed` は id を引けず `panel-closed` は出ない
-  （開けなかった扱い）。`f` の中の `with_webview` の処理はメインスレッドへ順に積まれるので `navigate` より先に走る
+  `destroy` して `Err` を返す。`destroy` の前に `untrack` するので、`Destroyed` は id を引けず `panel-closed` は出ない
+  （開けなかった扱い）。窓は `f` を呼ぶ前に `track` する（Issue #1122）。`open` は `navigate` を始めた時点で `Ok` を返し、
+  読み込みの完了は待たない。最初の読み込みが後から断られた・失敗したと分かったアプリは、`f` で受け取った窓をいつ
+  `destroy` してもよく、そのとき窓は `list` から消え、`panel-closed` が出る（`navigate` の後で `track` していた
+  v11.0.0 までは、`Destroyed` が `track` より先に処理されると、無くなった窓の id が `list` に残った）。`f` の中の `with_webview` の処理はメインスレッドへ順に積まれるので `navigate` より先に走る
   （WebView2 の `ServerCertificateErrorDetected` の登録を想定）。
 
 **`about:blank` 経由にした理由**: `WebviewWindowBuilder` は build が窓の作成と最初の読み込みを一度に行い、その間に

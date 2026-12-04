@@ -205,8 +205,12 @@ the behaviour is unchanged).
   with its path set to `/` + route and query / fragment dropped, as an `External`). The later call wins.
 - **`Builder::on_window_created(f)`**: `f(&WebviewWindow<R>) -> Result<(), String>`. **Only when set**, the window is built on
   `about:blank`, `f` runs, and on `Ok` the window `navigate`s to its real URL. If `f` or `navigate` returns `Err` the window is
-  `destroy`ed and the error returned. The window is not yet tracked, so `Destroyed` finds no id and no `panel-closed` is
-  emitted (it counts as never opened). Work `f` hands to the main thread with `with_webview` is queued in order and so runs
+  `destroy`ed and the error returned. It is untracked before the `destroy`, so `Destroyed` finds no id and no `panel-closed` is
+  emitted (it counts as never opened). The window is tracked before `f` runs (Issue #1122). `open` returns `Ok` once
+  `navigate` has started and does not wait for the load. An app that learns later that the first load was refused or failed
+  may `destroy` the window it got in `f` at any time; the window then leaves `list` and `panel-closed` is emitted (up to
+  v11.0.0 the window was tracked after `navigate`, so a `Destroyed` handled before that left the id of a window that was
+  gone in `list`). Work `f` hands to the main thread with `with_webview` is queued in order and so runs
   before `navigate` (meant for registering WebView2's `ServerCertificateErrorDetected`).
 
 **Why `about:blank`**: `WebviewWindowBuilder`'s build creates the window and starts its first load in one step, with no point

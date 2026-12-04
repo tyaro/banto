@@ -32,6 +32,9 @@
 //!   `Builder::on_window_created` runs on a window before its first load
 //!   (e.g. a certificate pin): only when set, the window is built on
 //!   `about:blank`, the hook runs, then it navigates. Both unset: unchanged.
+//!   The window is tracked before the hook runs (Issue #1122): if the app
+//!   destroys it later (its first load was refused), it leaves `list` and
+//!   `banto://panel-closed` is sent.
 //!   A window on an external origin gets no IPC from Tauri by default, so its
 //!   screen must not use IPC (a capability `remote.urls` would allow it; not
 //!   recommended). `banto://panel-closed` goes to the main window, so the panel
@@ -58,7 +61,8 @@
 //! where Tauri cannot be built (CI's headless containers):
 //!
 //! - [`config`], [`geometry`], [`store`], [`title`] - pure (std + serde).
-//!   Built and tested with `--no-default-features`.
+//!   Built and tested with `--no-default-features`. So is the private
+//!   `tracked` (which windows are the plugin's: label -> panel id).
 //! - `plugin` (feature `tauri`, on by default) - the wiring only: it asks
 //!   Tauri for windows / monitors / events and hands the values to the pure
 //!   half. Covered by code review, `tauri-check.yml` (compile + clippy) and a
@@ -80,6 +84,9 @@ pub mod title;
 
 #[cfg(feature = "tauri")]
 mod plugin;
+// Only the plugin (and the tests) use it: without either it would be dead code.
+#[cfg(any(feature = "tauri", test))]
+mod tracked;
 
 pub use config::{
     parse_background, validate_panel_id, BackgroundError, ConfigError, PanelConfig, PanelIdError,

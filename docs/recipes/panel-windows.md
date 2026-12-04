@@ -87,6 +87,10 @@ hook を呼び、`Ok` なら本来の URL へ `navigate` する。`Err` なら�
 })
 ```
 
+`open` は `navigate` を始めた時点で `Ok` を返し、読み込みの完了は待たない。最初の読み込みが後から断られた・失敗したと
+分かったら（ナビゲーションの制限・証明書 pin など）、hook で受け取った窓をアプリが `destroy` してよい。窓は hook を呼ぶ前に
+plugin の管理に入っているので、いつ壊しても `list` から消え、メインの窓へ `banto://panel-closed` が届く（画面はパネルを dock に戻せる）。
+
 ## 2. Tauri: capability
 
 `src-tauri/capabilities/default.json` の `permissions` に、plugin のコマンドの許可を足す（`open`・`list`・`close` の 3 つ）。
