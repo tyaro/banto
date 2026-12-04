@@ -212,6 +212,55 @@ test('rename.mjs は引用符を含む旧ブランド名を再リネームでき
 	}
 });
 
+test('rename.mjs は manifest・app.html の名前の特殊文字を正しく扱い、再リネームも通る', () => {
+	const dir = copyRepo();
+	try {
+		const manifestPath = path.join(dir, 'apps/admin-template/static/manifest.webmanifest');
+		const htmlPath = path.join(dir, 'apps/admin-template/src/app.html');
+		const run = (title) =>
+			spawnSync(
+				process.execPath,
+				[
+					path.join(dir, 'scripts/rename.mjs'),
+					'--name',
+					SAMPLE.name,
+					'--title',
+					title,
+					'--identifier',
+					SAMPLE.identifier
+				],
+				{ cwd: dir, encoding: 'utf8' }
+			);
+		const readManifest = () => JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+		// 既存の manifest 名に " を含む状態から始める。
+		const quoted = 'Field "Lab"';
+		const seeded = fs
+			.readFileSync(manifestPath, 'utf8')
+			.replace(/("name": )"[^"]*"/, `$1${JSON.stringify(quoted)}`)
+			.replace(/("short_name": )"[^"]*"/, `$1${JSON.stringify(quoted)}`);
+		fs.writeFileSync(manifestPath, seeded);
+		assert.equal(readManifest().name, quoted);
+
+		for (const title of ['Plain Name', 'A "B" & <C> \\ D', 'Next Name']) {
+			const res = run(title);
+			assert.equal(res.status, 0, `rename.mjs が非0終了 (${title}):\n${res.stdout}\n${res.stderr}`);
+			const manifest = readManifest();
+			assert.equal(manifest.name, title);
+			assert.equal(manifest.short_name, title);
+			const html = fs.readFileSync(htmlPath, 'utf8');
+			const text = title.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+			const attr = text.replaceAll('"', '&quot;');
+			assert.ok(html.includes(`<title>${text}</title>`), `title が不正: ${title}`);
+			assert.ok(
+				html.includes(`name="apple-mobile-web-app-title" content="${attr}"`),
+				`apple-title が不正: ${title}`
+			);
+		}
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('rename.mjs は手で変更したログインブランド名も置き換える', () => {
 	const dir = copyRepo();
 	try {

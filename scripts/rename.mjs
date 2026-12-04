@@ -172,6 +172,10 @@ editFile(
 // ファイルから読む。loginBrand.ts だけを手で直した後でも他の面が失敗しない。
 // Sidebar / Header は loginBrand.name を表示するだけで書き換え不要（.svelte に
 // 日本語を直書きすると raw-jp-in-app で落ちる、#1123）。
+// app.html に埋め込む文脈別のエスケープ。title の本文は & < >、属性値は加えて "。
+const escapeHtmlText = (value) =>
+	value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const escapeHtmlAttr = (value) => escapeHtmlText(value).replaceAll('"', '&quot;');
 const escapeTsSingleQuoted = (value) => value.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
 
 /**
@@ -188,7 +192,7 @@ const swapBrand = (re, to) => (s) => {
 editFile(
 	'apps/admin-template/src/app.html',
 	`<title> → ${args.title}`,
-	swapBrand(/(<title>)([^<]*)(<\/title>)/, args.title)
+	swapBrand(/(<title>)([^<]*)(<\/title>)/, escapeHtmlText(args.title))
 );
 // PWA (M-review 2026-08 §2.8): the install/home-screen name comes from the
 // manifest's name/short_name and the apple-mobile-web-app-title meta, so those
@@ -196,19 +200,12 @@ editFile(
 editFile(
 	'apps/admin-template/src/app.html',
 	`apple-mobile-web-app-title → ${args.title}`,
-	swapBrand(/(name="apple-mobile-web-app-title" content=")([^"]*)(")/, args.title)
+	swapBrand(/(name="apple-mobile-web-app-title" content=")([^"]*)(")/, escapeHtmlAttr(args.title))
 );
-editFile(
-	'apps/admin-template/static/manifest.webmanifest',
-	`PWA name/short_name → ${args.title}`,
-	(s) => {
-		const step1 = swapBrand(/(^\s*"name": ")([^"]*)(")/m, args.title)(s);
-		if (step1 === undefined) return step1;
-		const step2 = swapBrand(/(^\s*"short_name": ")([^"]*)(")/m, args.title)(step1 ?? s);
-		if (step2 === undefined) return step2;
-		return step1 === null && step2 === null ? null : (step2 ?? step1);
-	}
-);
+// manifest は JSON の文字列値として読み書きする（`"` や `\` を含む名前でも壊さない）。
+for (const field of ['name', 'short_name']) {
+	jsonField('apps/admin-template/static/manifest.webmanifest', field, args.title);
+}
 editFile('apps/admin-template/src/lib/banto/loginBrand.ts', 'ログイン画面のブランド名', (s) => {
 	const current = /\bname: '((?:[^'\\]|\\.)*)',/.exec(s);
 	if (!current) return undefined;
