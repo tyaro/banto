@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v11.0.0 のタグ後の外部利用 fixture の ref を `v11.0.0` に更新した。[11.0.0] に「検証した組み合わせ」を追記。
+
 ## [11.0.0] - 2026-12-04
 
 **v11.0.0 — `@banto/dock-svelte` の `createDockLayoutStore` の `load()` が、読み込みの失敗（`provider()` が投げた・`get` が reject・例外）のとき、既定では何も上書きしないようにした（下流 banto-industrial の Hub の要請 #1394、#1118）。** 今までは失敗を「保存値なし」と同じに扱い、既定で表示と localStorage の写しを上書きし、待っている書き込みを捨てていた。既存の機能のままで実行時の意味が変わるので、[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の「既存の機能のままで実行時の値・意味が変わるものは `major`」に従い major（オーナーが 2026-12-04 に判断）。API の削除・改名は無い（`packages/*/src/index.ts` の export の削除・`crates/*/src` の `pub` の行の削除は 0 件）。追加: `createDockLayoutStore` の任意の option `onLoadError`・`userWinsOverLoad`。migration は増えない（v10.4.0 の DB はそのまま使え、旧版のバイナリへそのまま戻せる）。
@@ -78,6 +80,23 @@
 - feat(dock-svelte): **既定の動きの変更** `createDockLayoutStore` の `load()` が、**読み込みの失敗を「保存値なし」と分ける**ようにした（同じ要請、#1118。既定の動きが変わる）。`provider()` が投げた・`provider.get()` が reject／例外を出したときは、今の表示・localStorage の写し・基準・待っている書き込みに触らない（今までは `null` と同じに扱い、既定で上書きして写しも既定にし、待っている書き込みを `'dropped'` で捨てていた）。読み込みの前や途中に利用者が変えた配置は、そのまま書かれる。新しい任意の option `onLoadError?: (error: unknown) => void` を、失敗のときに 1 回呼ぶ（セッションが替わった・`dispose()` 済みなら呼ばない）。再試行はしない。読めて `null`・検証に通らない値は今までどおり既定に戻す。**追従**: 失敗のときに既定へ戻ることに頼っていたアプリのうち、読み込み中に配置を操作させない画面（答えが届くまで利用者が配置を変えられない）は、`onLoadError` の中で `createThreePaneLayoutTarget` の `target.layout = target.defaultLayout` で既定を入れる（store の基準になり、書かれない）。読み込み中の操作を許す画面（banto-industrial の Hub など）では使わない（予約済みの書き込みがあると `arm` が基準を `null` にして `onApplied` が取り直さないため、表示だけ既定に戻り、予約した変更が保存されて表示と保存値がずれる）。そういう画面は既定に戻さず、今の表示を残して `onLoadError` で知らせるだけにする。**`resetLayout()`・`replaceLayout(…, { commit: 'reset' })` は使わない**（`'reset'` は保存値を既定で上書き・削除するので、GET が一時的に失敗しただけで利用者の保存済みの配置を失う）。`DockState` に `dock.layout = 既定` と直接入れるのも避ける（`DockHost` が `'user'` として報告し、基準と違えば書く）。手順は [packages/dock-svelte/README.md](packages/dock-svelte/README.md) の「配置の保存」の「読み込み」。
 
 - chore(fixtures): v10.4.0 のタグ後の外部利用 fixture の ref を `v10.4.0` に更新した。[10.4.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `4cc3c8bc`、`workflow_dispatch`）: [run 47238665488](https://github.com/tyaro/banto/actions/runs/47238665488)（success）。
+  - タグの push（`v11.0.0`、main の `4cc3c8bc0e37db633a59804586f94364d87c3934`）: [run 47239856775](https://github.com/tyaro/banto/actions/runs/47239856775)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 版は v10.4.0 と同じ（ubuntu-latest、タグの run のログの install 行と toolchain 行から取った）。
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.59.2                          |
+    | SvelteKit          | 3.4.1                           |
+    | Vite               | 8.4.0                           |
+    | vite-plugin-svelte | 7.3.2                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [10.4.0] - 2026-12-02
 
