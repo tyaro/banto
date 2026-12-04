@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v11.2.0 のタグ後の外部利用 fixture の ref を `v11.2.0` に更新した。[11.2.0] に「検証した組み合わせ」を追記。
+
 ## [11.2.0] - 2026-12-04
 
 **v11.2.0 — 後方互換の機能追加。** テンプレートの添付の配線に、添付のフックへ渡す `AttachmentCaller` へのセッションの権限キー `permissions`（#1140）と、削除の後に親の側を片付けるフック `after_attachment_delete`・削除の入口 `delete_attachment`（#1141）を足し、`banto-server` に公開関数 `routes::recheck_role_at_least_with_permissions` を足した。あわせて `--preset display` の後の `src-tauri` の clippy の警告（#1137）と不安定な試験（#1138）を直した。**minor** の根拠は次のとおり: `git diff -U0 v11.1.0 origin/main -- 'crates/*/src'` の `^-\s*pub` は 0 件、`packages/*/src/index.ts` の export の削除は 0 件、migration なし。DB の変換は無いので、旧版（`v11.1.0`）のバイナリで同じ DB を開ける。ただし、テンプレートを取り込んだアプリをソースから戻すときは、テンプレートの変更と依存のタグを一緒に戻す（テンプレートを v11.2.0 のまま依存だけ `v11.1.0` にすると、`recheck_role_at_least_with_permissions` が無くてビルドできない）。また `AttachmentCaller` に欄 `permissions` が増えたので、構造体リテラルで作っている派生アプリにはソース互換の破壊になる。[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の「フィールド追加…消費側への注意を明記して minor」に当たるとして、下の消費側への注意に明記して minor と判断した（オーナー判断）。挙動の変化は、Tauri の添付の 5 コマンドが、セッションの照合の間にスロットが付け替わったとき `Unauthorized`（`require_permission` と同じ）で終えること。下流の派生アプリからの要請 #1140・#1141 の対応がこの版に入った。
@@ -83,7 +85,20 @@
 
 ### 検証した組み合わせ
 
-- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認する。タグの後の後片付け PR で、run と版を追記する。
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `7a98d282`、`workflow_dispatch`）: [run 47344777284](https://github.com/tyaro/banto/actions/runs/47344777284)（success）。
+  - タグの push（`v11.2.0`、main の `7a98d2821ecec51d1c8f78f1e940482ce114161c`）: [run 47345219463](https://github.com/tyaro/banto/actions/runs/47345219463)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 版は v11.1.0 と同じ（ubuntu-latest、タグの run のログの install 行と toolchain 行から取った）。
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.59.2                          |
+    | SvelteKit          | 3.4.1                           |
+    | Vite               | 8.4.0                           |
+    | vite-plugin-svelte | 7.3.2                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [11.1.0] - 2026-12-04
 
