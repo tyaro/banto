@@ -21,7 +21,7 @@ vi.mock('./setup', () => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
-import { UPLOAD_REFUSED_MESSAGE, uploadAttachment } from './attachmentsAdmin';
+import { UPLOAD_REFUSED_MESSAGE, getAttachmentBlob, uploadAttachment } from './attachmentsAdmin';
 
 const meta = { id: 1, fileName: 'a.txt' };
 
@@ -114,5 +114,22 @@ describe.each(['server', 'tauri'] as const)('uploadAttachment canSend (%s)', (mo
 		await upload;
 		expect(canSend).toHaveBeenCalledTimes(1);
 		expect(sent()).toBe(1);
+	});
+});
+
+describe('getAttachmentBlob', () => {
+	it('returns the body typed with the meta MIME (tauri)', async () => {
+		setupMock.mode = 'tauri';
+		invokeMock.mockResolvedValue(new TextEncoder().encode('%PDF-1.7').buffer);
+		const blob = await getAttachmentBlob({ id: 1, mime: 'application/pdf' } as never);
+		expect(blob.type).toBe('application/pdf');
+		expect(blob.size).toBe(8);
+	});
+
+	it('is refused in demo mode', async () => {
+		setupMock.mode = 'demo';
+		await expect(
+			getAttachmentBlob({ id: 1, mime: 'application/pdf' } as never)
+		).rejects.toBeDefined();
 	});
 });

@@ -90,10 +90,12 @@ const THUMBNAIL_JPEG_QUALITY: u8 = 80;
 /// thumbnail (`has_thumbnail = 0`) - the upload itself still succeeds.
 const THUMBNAIL_MAX_SOURCE_EDGE: u32 = 10_000;
 const THUMBNAIL_MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
-/// MIME assigned to anything `image::guess_format` does not recognize as one
-/// of the four supported image formats (attachments-plan §3.4: "非画像はクライアント
-/// 申告に依存せず application/octet-stream とする").
+/// MIME assigned to anything that is neither one of the four supported image
+/// formats nor a PDF (attachments-plan §3.4: "非画像はクライアント申告に
+/// 依存せず application/octet-stream とする"; PDF only is the exception, #1144).
 const DEFAULT_MIME: &str = "application/octet-stream";
+/// MIME for a body whose first bytes are `%PDF-` (#1144).
+const PDF_MIME: &str = "application/pdf";
 
 fn required_message() -> String {
     "必須項目です".to_string()
@@ -302,13 +304,19 @@ fn validate_bytes(bytes: &[u8]) -> Result<(), BantoError> {
 }
 
 /// Detect the true MIME type from magic bytes (attachments-plan §3.4: "クライアント申告
-/// MIME は信用しない"). Anything `image::guess_format` does not resolve to
-/// one of the four supported image formats becomes [`DEFAULT_MIME`] -
+/// MIME は信用しない"). A body starting with `%PDF-`
+/// ([`banto_core::local_document::PDF_MAGIC`]) is `application/pdf` (#1144;
+/// still not thumbnail-able, and downloads stay `attachment`). Anything else
+/// `image::guess_format` does not resolve to one of the four supported image
+/// formats becomes [`DEFAULT_MIME`] -
 /// including formats `image` itself can detect (e.g. BMP) but this service
 /// does not treat as a thumbnail-able image (spec: "image クレートの安定
 /// サポート範囲" is JPEG/PNG/WebP/GIF only, per the crate's enabled codec
 /// features).
 fn detect_mime(bytes: &[u8]) -> String {
+    if bytes.starts_with(banto_core::local_document::PDF_MAGIC) {
+        return PDF_MIME.to_string();
+    }
     match image::guess_format(bytes) {
         Ok(ImageFormat::Jpeg) => "image/jpeg".to_string(),
         Ok(ImageFormat::Png) => "image/png".to_string(),
@@ -1194,6 +1202,39 @@ mod tests {
             .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
             .expect("encode png fixture");
         out
+    }
+
+    #[tokio::test]
+    async fn upload_detects_pdf_by_magic_bytes_without_thumbnail() {
+        let (svc, _dir) = service().await;
+        let created = svc
+            .upload(new_attachment(
+                "items",
+                "42",
+                "a.bin",
+                b"%PDF-1.7
+%body"
+                    .to_vec(),
+            ))
+            .await
+            .expect("upload should succeed");
+        assert_eq!(created.mime, "application/pdf");
+        assert!(!created.has_thumbnail);
+    }
+
+    #[tokio::test]
+    async fn upload_pdf_magic_requires_the_dash() {
+        let (svc, _dir) = service().await;
+        let created = svc
+            .upload(new_attachment(
+                "items",
+                "42",
+                "a.pdf",
+                b"%PDF1.7 not quite".to_vec(),
+            ))
+            .await
+            .expect("upload should succeed");
+        assert_eq!(created.mime, DEFAULT_MIME);
     }
 
     // --- upload / list / read round trip ------------------------------------

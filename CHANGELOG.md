@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- feat(attachments): `detect_mime` が先頭 `%PDF-` の本体を `application/pdf` と判定する（#1144）。クライアント申告は引き続き使わない。サムネイル対象外・ダウンロードは `attachment` のまま・既存の行の mime は移行しない（新規アップロードから効く）。あわせて admin-template の `attachmentsAdmin.ts` に公開関数 `getAttachmentBlob(meta)`（型付き Blob を返す。CSP の `connect-src 'self'` が `blob:` の fetch を拒むため、`getDownloadUrl` の結果を pdf.js などに読ませられない代わり）を足し、`getDownloadUrl` はそれを使う形にした。
 - chore(fixtures): v11.2.0 のタグ後の外部利用 fixture の ref を `v11.2.0` に更新した。[11.2.0] に「検証した組み合わせ」を追記。
 
 ## [11.2.0] - 2026-12-04
