@@ -1,0 +1,54 @@
+/**
+ * 添付のフックに渡す `AttachmentCaller` を、各経路が 1 つの関数でだけ作ること
+ * （conventions §1、Issue #1140）。
+ *
+ * `scripts/verify-architecture.mjs` の rule `attachment-guard` が使う小さな純粋関数。
+ * `AttachmentCaller` は「経路が認可したセッション」の名前・ロール・権限キーを運ぶ。
+ * REST は `rest/attachments.rs` の `fn attachment_caller`、Tauri は `src-tauri/src/lib.rs` の
+ * `fn attachment_caller` だけがこの構造体リテラルを書く。ハンドラやコマンドがその場で
+ * `AttachmentCaller { … }` を書くと、欄（権限キーなど）の渡し方が口ごとにずれ、片方の経路や
+ * 1 つの口だけが別のセッションの値・空の権限を渡す事故を型では止められない。
+ *
+ * 入力はコメントを除いた Rust のソース（呼ぶ側が除く）。依存を足さない文化（conventions §3）に
+ * 従い Node 標準のみ（ここでは何も import しない）。
+ */
+
+/** 経路ごとに 1 つだけ置く、`AttachmentCaller` を作る関数の名前。 */
+export const ATTACHMENT_CALLER_BUILDER = 'attachment_caller';
+
+/** 構造体リテラル `AttachmentCaller {`（パス付きも可）。定義 `struct AttachmentCaller<'a> {` は当たらない。 */
+const LITERAL = /\bAttachmentCaller\s*\{/g;
+
+/** 末尾の `#[cfg(test)] mod <name> { … }` より前（試験は自分で作ってよい）。 */
+export function withoutTestModules(src) {
+	return src.split(/\n#\[cfg\(test\)\]\s*\nmod \w+ \{/)[0];
+}
+
+/** `src` を `fn` ごとに分ける: `[{ name, body }]`。最初の `fn` より前は `name: null`。 */
+function functionSegments(src) {
+	const [head, ...rest] = src.split(/\bfn /);
+	return [
+		{ name: null, body: head },
+		...rest.map((body) => ({ name: body.match(/^\w+/)?.[0] ?? '?', body }))
+	];
+}
+
+/**
+ * `AttachmentCaller { … }` を、`fn attachment_caller` の外で書いている場所を返す。
+ * 戻り値は関数名（関数の外なら `null`）の配列。リテラル 1 つにつき 1 要素。
+ */
+export function attachmentCallerLiteralsOutsideBuilder(src) {
+	const out = [];
+	for (const { name, body } of functionSegments(src)) {
+		if (name === ATTACHMENT_CALLER_BUILDER) continue;
+		for (const _ of body.matchAll(LITERAL)) out.push(name);
+	}
+	return out;
+}
+
+/** `AttachmentCaller { … }` を書いている `fn attachment_caller` の数（経路ごとに 1 のはず）。 */
+export function countAttachmentCallerBuilders(src) {
+	return functionSegments(src).filter(
+		({ name, body }) => name === ATTACHMENT_CALLER_BUILDER && body.search(LITERAL) >= 0
+	).length;
+}

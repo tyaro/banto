@@ -2191,6 +2191,60 @@ async fn attachments_upload_refused_by_the_parent_rule_is_denied_and_not_found()
         .expect("template default: the same editor attaches to item 1");
 }
 
+/// Issue #1140: the caller the parent rules judge carries the per-user
+/// permissions of the session the guard authorized - read in the same
+/// authorization as the role floor ([`require_role_with_permissions`]), which
+/// stays the floor whatever the session holds. The REST twin is
+/// `attachment_caller_carries_the_permissions_of_the_request`.
+#[tokio::test]
+async fn attachment_caller_carries_the_permissions_of_the_authorized_session() {
+    let (state, op) = permission_app_state().await;
+    let operate = perm("equipment.operate");
+
+    // The admin holds none.
+    let (admin, held) = require_role_with_permissions(&state, Role::Viewer, "attachments")
+        .await
+        .unwrap();
+    assert!(attachment_caller(&admin, &held).permissions.is_empty());
+
+    users_update_body(
+        &state,
+        op.id,
+        "Op",
+        Role::Viewer,
+        Some(1),
+        Some(&["equipment.operate".to_string()]),
+    )
+    .await
+    .unwrap();
+    desktop_login(&state, "op").await;
+    let (viewer, held) = require_role_with_permissions(&state, Role::Viewer, "attachments")
+        .await
+        .unwrap();
+    let caller = attachment_caller(&viewer, &held);
+    assert_eq!(caller.username, "op");
+    assert_eq!(caller.role, Role::Viewer);
+    assert!(caller.permissions.has(&operate));
+
+    // A permission does not lift the role floor: refused and recorded.
+    let denied_before = audit_action_count(&state, "denied").await;
+    assert!(matches!(
+        require_role_with_permissions(&state, Role::Editor, "attachments").await,
+        Err(BantoError::Forbidden)
+    ));
+    assert_eq!(
+        audit_action_count(&state, "denied").await,
+        denied_before + 1
+    );
+
+    // No session: `Unauthorized`.
+    state.set_session_for_test(None);
+    assert!(matches!(
+        require_role_with_permissions(&state, Role::Viewer, "attachments").await,
+        Err(BantoError::Unauthorized)
+    ));
+}
+
 // --- end M20 attachments command tests ---------------------------------
 
 // --- Issue #204: session revocation across transports and processes ----

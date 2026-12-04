@@ -76,6 +76,16 @@ pub async fn authorize_attachment_read(
   規則にする（上の例なら「下書きは作成者と admin だけが編集できる」）。読み取りの
   フックを正しく書いても、これを常に許可のままにすると、`editor` なら誰でも他人の
   下書きにファイルを付けられる。
+- 親の規則が**権限キー**（[add-permission.md](add-permission.md)）のときは、
+  `caller.permissions`（`SessionPermissions`）を読む。経路が認可したセッションのもので、
+  ロールと同じ 1 回の認可で読んである。親のサービスが「名前・ロール・権限キー」から
+  可否を決めるなら、その 3 つをそのまま渡す。
+
+  ```rust
+  // 閲覧制限つきの報告は、権限キー `reports.restricted` を持つ人だけが読める。
+  Ok(report) => Ok(!report.restricted || caller.permissions.has(&perms::REPORTS_RESTRICTED)),
+  ```
+
 - 添付先を増やしたら、最後の枝（知らない種類）は `Ok(false)` にしておく。次に添付先を
   足した人が判定を書き忘れても、漏れずに「見えない」で気づける。テンプレートが
   常に許可なのは、旧版の DB に残った `items` 以外の添付を掃除できるようにするため。
@@ -111,8 +121,14 @@ pub async fn authorize_attachment_read(
   `AttachmentParents::new` の引数を 1 つ増やす。呼び出しは 2 か所だけ
   （`core/src/rest/mod.rs` の `api_router` と、`src-tauri/src/lib.rs` の
   `attachment_parents`）。`rest::Services` と `AppState` の呼び出し箇所は変わらない。
-- 呼んだ人は `AttachmentCaller`（`username` と `role`）。`username` は、upload が
-  添付の `createdBy` に入れる値と同じ。
+- 呼んだ人は `AttachmentCaller`（`username`・`role`・`permissions`）。`username` は、upload が
+  添付の `createdBy` に入れる値と同じ。`permissions` はそのセッションの権限キー
+  （権限キーを登録していないアプリでは常に空）。`AttachmentCaller` を作るのは各経路の
+  `attachment_caller` だけで、ハンドラやコマンドは触らない。
+- `validate_attachment_parent` は呼んだ人を受け取らない（実在確認だけ）。親のサービスの
+  `get` が「呼んだ人に見えるか」まで含めて答える作り（見えないものは `NotFound`）なら、
+  「全部見える人」の値を作って渡さず、**実在確認用の読み取り**（`exists(id)` など、
+  可視性を見ないもの）を親のサービスに別に持ち、ここからはそれを呼ぶ。
 
 ### 試験
 
@@ -140,7 +156,8 @@ pnpm check
 `pnpm verify:architecture` の `attachment-guard` は、REST と Tauri が
 `AttachmentsService` の `list_for_record`・`read_body`・`read_thumbnail` を直接
 呼んでいないこと、`upload` の前に `uploadable_attachment_parent` を、`delete` の前に
-`deletable_attachment` を呼んでいることを見る。
+`deletable_attachment` を呼んでいること、`AttachmentCaller { … }` を各経路の
+`attachment_caller` だけが作っていることを見る。
 判定の中身（規則が正しいか）は見ないので、上の試験で確かめる。
 
 ## やってはいけないこと

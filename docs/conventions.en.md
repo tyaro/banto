@@ -585,7 +585,8 @@ without a runtime guard are **upheld by reviewing every call site**.
     `seq` and `auth_config_lock` (`install_account_unless_auth_disabled`,
     `settle_session`; S-94, S-95, S-99). A guard that reads both the session
     and its permissions goes through `authorized_session`
-    (`require_permission`, `session_permissions`). It takes the settled
+    (`require_permission`, `session_permissions`,
+    `require_role_with_permissions`). It takes the settled
     session together with the `seq` from the settle's own lock (never a later
     `read_slot`) and compares that `seq` after the permissions read. If it
     moved - during its first store read as well - the guard **ends as
