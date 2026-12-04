@@ -28,6 +28,7 @@
  *     Sidebar・ログイン画面のブランド表示 … --title
  *   - static/manifest.webmanifest name / short_name（PWA インストール名）… --title
  *   - e2e のログイン見出しアサーション（first-admin / visual / a11y）… --title
+ *   - e2e のヘッダー/サイドバーのブランド名アサーション（menubar / launcher / sidebar）… --title
  *   - Cargo.toml workspace.package.repository /
  *     packages/星/package.json repository.url … --repo（指定時のみ）
  *
@@ -166,44 +167,46 @@ editFile(
 	}
 );
 
-// --- 3. 表示ブランド（現在の Sidebar 表記を正として全 UI を追随） -----------
+// --- 3. 表示ブランド（各面の現在値を個別に読んで追随） ---------------------
 
-const sidebarSrc = fs.readFileSync(
-	path.join(repoRoot, 'apps/admin-template/src/lib/components/Sidebar.svelte'),
-	'utf8'
-);
-const brandMatch = sidebarSrc.match(/class="brand-name">([^<]+)</);
-if (!brandMatch) fail('Sidebar.svelte から現在のブランド名を検出できません');
-const oldBrand = brandMatch[1];
+// 各表示面（app.html・manifest・loginBrand.ts・e2e）の現在のブランド名は、それぞれの
+// ファイルから読む。loginBrand.ts だけを手で直した後でも他の面が失敗しない。
+// Sidebar / Header は loginBrand.name を表示するだけで書き換え不要（.svelte に
+// 日本語を直書きすると raw-jp-in-app で落ちる、#1123）。
+// app.html に埋め込む文脈別のエスケープ。title の本文は & < >、属性値は加えて "。
+const escapeHtmlText = (value) =>
+	value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const escapeHtmlAttr = (value) => escapeHtmlText(value).replaceAll('"', '&quot;');
 const escapeTsSingleQuoted = (value) => value.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
 
-editFile('apps/admin-template/src/app.html', `<title> → ${args.title}`, (s) =>
-	replaceAll(s, `<title>${oldBrand}</title>`, `<title>${args.title}</title>`)
+/**
+ * `re` は `(前の文脈)(現在の値)(後ろの文脈)` の 3 グループ。最初の 1 か所の現在値だけを
+ * `to` に置き換える。見つからなければ undefined（失敗）、既に同じなら null。
+ */
+const swapBrand = (re, to) => (s) => {
+	const m = re.exec(s);
+	if (!m) return undefined;
+	if (m[2] === to) return null;
+	return s.slice(0, m.index) + m[1] + to + m[3] + s.slice(m.index + m[0].length);
+};
+
+editFile(
+	'apps/admin-template/src/app.html',
+	`<title> → ${args.title}`,
+	swapBrand(/(<title>)([^<]*)(<\/title>)/, escapeHtmlText(args.title))
 );
 // PWA (M-review 2026-08 §2.8): the install/home-screen name comes from the
 // manifest's name/short_name and the apple-mobile-web-app-title meta, so those
 // must follow --title too or a renamed app still installs as "Banto".
-editFile('apps/admin-template/src/app.html', `apple-mobile-web-app-title → ${args.title}`, (s) =>
-	replaceAll(
-		s,
-		`name="apple-mobile-web-app-title" content="${oldBrand}"`,
-		`name="apple-mobile-web-app-title" content="${args.title}"`
-	)
-);
 editFile(
-	'apps/admin-template/static/manifest.webmanifest',
-	`PWA name/short_name → ${args.title}`,
-	(s) => {
-		const step1 = replaceAll(s, `"name": "${oldBrand}"`, `"name": "${args.title}"`);
-		if (step1 === undefined || step1 === null) return step1;
-		return (
-			replaceAll(step1, `"short_name": "${oldBrand}"`, `"short_name": "${args.title}"`) ?? step1
-		);
-	}
+	'apps/admin-template/src/app.html',
+	`apple-mobile-web-app-title → ${args.title}`,
+	swapBrand(/(name="apple-mobile-web-app-title" content=")([^"]*)(")/, escapeHtmlAttr(args.title))
 );
-editFile('apps/admin-template/src/lib/components/Sidebar.svelte', 'ブランド表示', (s) =>
-	replaceAll(s, `class="brand-name">${oldBrand}<`, `class="brand-name">${args.title}<`)
-);
+// manifest は JSON の文字列値として読み書きする（`"` や `\` を含む名前でも壊さない）。
+for (const field of ['name', 'short_name']) {
+	jsonField('apps/admin-template/static/manifest.webmanifest', field, args.title);
+}
 editFile('apps/admin-template/src/lib/banto/loginBrand.ts', 'ログイン画面のブランド名', (s) => {
 	const current = /\bname: '((?:[^'\\]|\\.)*)',/.exec(s);
 	if (!current) return undefined;
@@ -219,10 +222,33 @@ for (const rel of [
 	'e2e/visual/visual.spec.ts',
 	'e2e/visual/a11y.spec.ts'
 ]) {
-	editFile(rel, `ログイン見出し '${oldBrand}' → '${args.title}'`, (s) => {
-		const step = replaceAll(s, `name: '${oldBrand}'`, `name: '${args.title}'`);
+	editFile(rel, `ログイン見出し → '${args.title}'`, (s) => {
+		const to = escapeTsSingleQuoted(args.title);
+		const q = String.raw`((?:[^'\\]|\\.)*)`;
+		// getByRole('heading', { name: '…' }) か、a11y の `{ name: 'login', …, heading: '…' }`。
+		const byRole = swapBrand(new RegExp(`(getByRole\\('heading', \\{ name: ')${q}(' \\}\\))`), to);
+		const step = byRole(s);
 		if (step !== undefined) return step;
-		return replaceAll(s, `heading: '${oldBrand}'`, `heading: '${args.title}'`);
+		return swapBrand(new RegExp(`(name: 'login',[^}]*?heading: ')${q}(')`), to)(s);
+	});
+}
+
+// Sidebar / Header が loginBrand.name を表示するので、そのブランド名を期待する e2e
+// （header / aside に絞った getByText('…', { exact: true })）も追随させる（#1126）。
+// 他の getByText（ボタン名など）は文脈（header / aside）で除外される。現在値は各ファイルから読む。
+for (const rel of [
+	'e2e/visual/menubar.spec.ts',
+	'e2e/visual/launcher.spec.ts',
+	'e2e/visual/sidebar.spec.ts'
+]) {
+	editFile(rel, `ヘッダー/サイドバーのブランド名 → '${args.title}'`, (s) => {
+		const to = escapeTsSingleQuoted(args.title);
+		const re =
+			/((?:\bheader|\baside|locator\('header'\))\.getByText\(')((?:[^'\x5c]|\x5c.)*)(', \{ exact: true \}\))/g;
+		if (!re.test(s)) return undefined;
+		re.lastIndex = 0;
+		const next = s.replace(re, (_m, a, _cur, c) => a + to + c);
+		return next === s ? null : next;
 	});
 }
 

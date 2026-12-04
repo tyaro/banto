@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createEditor } from './lib/template-edit.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -60,6 +61,9 @@ test('rename.mjs はサンプル引数で成功し、約束どおりの書き換
 
 		// ルート package.json の name（--name が -app で終わらないので workspace 名は素の name）。
 		assert.equal(readJson('package.json').name, SAMPLE.name);
+
+		// スクリプトのキー `banto` は残る（`pnpm banto add resource` の入口、#1124）。
+		assert.equal(readJson('package.json').scripts.banto, 'node scripts/banto.mjs');
 
 		// アプリ package.json の name は `<name>-app`。
 		assert.equal(
@@ -121,6 +125,82 @@ test('rename.mjs はサンプル引数で成功し、約束どおりの書き換
 	}
 });
 
+// Header / Sidebar のブランド名を期待する e2e も新しい名前に追随し、旧名が残らない（#1126）。
+// header / aside 以外の getByText（ボタン名など）は書き換えない。
+function assertHeaderBrandSpecs(dir, title) {
+	for (const rel of ['menubar', 'launcher', 'sidebar']) {
+		const src = fs.readFileSync(path.join(dir, `e2e/visual/${rel}.spec.ts`), 'utf8');
+		assert.ok(
+			src.includes(`.getByText('${title}', { exact: true })`),
+			`${rel}.spec.ts のブランド名の期待が ${title} になっていない`
+		);
+		assert.doesNotMatch(src, /getByText\('Banto', \{ exact: true \}\)/);
+	}
+	const launcher = fs.readFileSync(path.join(dir, 'e2e/visual/launcher.spec.ts'), 'utf8');
+	assert.ok(
+		launcher.includes("getByText('ドック', { exact: true })"),
+		'無関係な getByText を壊した'
+	);
+}
+
+test('rename.mjs は日本語の --title でも raw-jp-in-app を通し、2 回目のリネームも通る', () => {
+	const dir = copyRepo();
+	try {
+		const run = (title) =>
+			spawnSync(
+				process.execPath,
+				[
+					path.join(dir, 'scripts/rename.mjs'),
+					'--name',
+					SAMPLE.name,
+					'--title',
+					title,
+					'--identifier',
+					SAMPLE.identifier
+				],
+				{ cwd: dir, encoding: 'utf8' }
+			);
+		const verify = () =>
+			spawnSync(process.execPath, ['scripts/verify-architecture.mjs'], {
+				cwd: dir,
+				encoding: 'utf8'
+			});
+		const brandPath = path.join(dir, 'apps/admin-template/src/lib/banto/loginBrand.ts');
+
+		for (const title of ['在庫管理', '出荷管理']) {
+			const res = run(title);
+			assert.equal(
+				res.status,
+				0,
+				`rename.mjs が非0終了:
+${res.stdout}
+${res.stderr}`
+			);
+			assert.match(fs.readFileSync(brandPath, 'utf8'), new RegExp(`name: '${title}',`));
+			assertHeaderBrandSpecs(dir, title);
+			const arch = verify();
+			assert.equal(
+				arch.status,
+				0,
+				`verify-architecture が失敗:
+${arch.stdout}
+${arch.stderr}`
+			);
+			assert.match(arch.stdout, /✔ \[raw-jp-in-app\]/);
+		}
+		// Sidebar / Header は名前を直書きせず loginBrand.name を出す。
+		for (const f of ['Sidebar', 'Header']) {
+			const src = fs.readFileSync(
+				path.join(dir, `apps/admin-template/src/lib/components/${f}.svelte`),
+				'utf8'
+			);
+			assert.match(src, /class="brand-name">\{loginBrand\.name\}</);
+		}
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('rename.mjs は引用符を含む旧ブランド名を再リネームできる', () => {
 	const dir = copyRepo();
 	try {
@@ -151,6 +231,55 @@ test('rename.mjs は引用符を含む旧ブランド名を再リネームでき
 	}
 });
 
+test('rename.mjs は manifest・app.html の名前の特殊文字を正しく扱い、再リネームも通る', () => {
+	const dir = copyRepo();
+	try {
+		const manifestPath = path.join(dir, 'apps/admin-template/static/manifest.webmanifest');
+		const htmlPath = path.join(dir, 'apps/admin-template/src/app.html');
+		const run = (title) =>
+			spawnSync(
+				process.execPath,
+				[
+					path.join(dir, 'scripts/rename.mjs'),
+					'--name',
+					SAMPLE.name,
+					'--title',
+					title,
+					'--identifier',
+					SAMPLE.identifier
+				],
+				{ cwd: dir, encoding: 'utf8' }
+			);
+		const readManifest = () => JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+		// 既存の manifest 名に " を含む状態から始める。
+		const quoted = 'Field "Lab"';
+		const seeded = fs
+			.readFileSync(manifestPath, 'utf8')
+			.replace(/("name": )"[^"]*"/, `$1${JSON.stringify(quoted)}`)
+			.replace(/("short_name": )"[^"]*"/, `$1${JSON.stringify(quoted)}`);
+		fs.writeFileSync(manifestPath, seeded);
+		assert.equal(readManifest().name, quoted);
+
+		for (const title of ['Plain Name', 'A "B" & <C> \\ D', 'Next Name']) {
+			const res = run(title);
+			assert.equal(res.status, 0, `rename.mjs が非0終了 (${title}):\n${res.stdout}\n${res.stderr}`);
+			const manifest = readManifest();
+			assert.equal(manifest.name, title);
+			assert.equal(manifest.short_name, title);
+			const html = fs.readFileSync(htmlPath, 'utf8');
+			const text = title.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+			const attr = text.replaceAll('"', '&quot;');
+			assert.ok(html.includes(`<title>${text}</title>`), `title が不正: ${title}`);
+			assert.ok(
+				html.includes(`name="apple-mobile-web-app-title" content="${attr}"`),
+				`apple-title が不正: ${title}`
+			);
+		}
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('rename.mjs は手で変更したログインブランド名も置き換える', () => {
 	const dir = copyRepo();
 	try {
@@ -174,6 +303,7 @@ test('rename.mjs は手で変更したログインブランド名も置き換え
 		);
 		assert.equal(res.status, 0, `rename.mjs が非0終了:\n${res.stdout}\n${res.stderr}`);
 		assert.match(fs.readFileSync(brandPath, 'utf8'), /name: 'Widget Admin',/);
+		assertHeaderBrandSpecs(dir, SAMPLE.title);
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
@@ -217,6 +347,25 @@ test('rename.mjs --repo は Cargo.toml と全パッケージの repository を�
 				`packages/${d} の repository.url が書き換わっていない`
 			);
 		}
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('jsonField はトップレベルのキーだけを書き換える（入れ子の同名キー・scripts.banto は不変）', () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'banto-jsonfield-'));
+	try {
+		const src =
+			'{\n\t"config": { "name": "banto" },\n\t"name": "banto",\n\t"scripts": { "banto": "node scripts/banto.mjs" }\n}\n';
+		fs.writeFileSync(path.join(dir, 'package.json'), src);
+		const { jsonField } = createEditor({ repoRoot: dir });
+		jsonField('package.json', 'name', 'inventory');
+		const out = fs.readFileSync(path.join(dir, 'package.json'), 'utf8');
+		assert.equal(out, src.replace('"name": "banto",', '"name": "inventory",'));
+		const json = JSON.parse(out);
+		assert.equal(json.name, 'inventory');
+		assert.equal(json.config.name, 'banto');
+		assert.equal(json.scripts.banto, 'node scripts/banto.mjs');
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}

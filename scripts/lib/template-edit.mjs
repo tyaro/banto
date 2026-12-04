@@ -376,6 +376,50 @@ export function swap(s, from, to) {
 }
 
 /**
+ * JSON テキストを先頭から走査し、深さ 1 のキー `field` の値が文字列のとき、
+ * その文字列リテラル（引用符込み）の `[開始, 終了)` を返す。無ければ undefined。
+ * 文字列リテラル（エスケープ込み）と `{` `[` の深さを追う。
+ */
+export function findTopLevelStringValue(s, field) {
+	let depth = 0;
+	let i = 0;
+	let key = null; // 深さ 1 で直前に読んだキー
+	let valueOf = null; // `:` の直後で、値が属するキー
+	while (i < s.length) {
+		const c = s[i];
+		if (c === '"') {
+			let j = i + 1;
+			while (j < s.length && s[j] !== '"') j += s[j] === '\\' ? 2 : 1;
+			const end = j + 1;
+			if (depth === 1) {
+				if (valueOf !== null) {
+					if (valueOf === field) return [i, end];
+					valueOf = null;
+				} else {
+					key = JSON.parse(s.slice(i, end));
+				}
+			}
+			i = end;
+			continue;
+		}
+		if (c === '{' || c === '[') {
+			depth++;
+			valueOf = null;
+		} else if (c === '}' || c === ']') {
+			depth--;
+			valueOf = null;
+		} else if (c === ':' && depth === 1) {
+			valueOf = key;
+		} else if (c === ',' && depth === 1) {
+			valueOf = null;
+			key = null;
+		}
+		i++;
+	}
+	return undefined;
+}
+
+/**
  * 変更ログと失敗数を閉じ込めたエディタを生成する。
  *
  * `strict` は「pristine なコピー上での適用」専用モード: 削除系の
@@ -506,13 +550,17 @@ export function createEditor({ repoRoot, dryRun = false, strict = false, tidy = 
 		});
 	}
 
-	/** JSON ファイルの文字列フィールドを、整形を保ったまま書き換える。 */
+	/**
+	 * JSON ファイルの、トップレベル（オブジェクトの深さ 1）の文字列フィールドを、
+	 * 整形を保ったまま書き換える。入れ子の同名キーや `scripts` のキーなど、
+	 * 他の場所には触れない（#1123・#1124）。
+	 */
 	function jsonField(relPath, field, to) {
 		editFile(relPath, `${field} → "${to}"`, (s) => {
-			const current = JSON.parse(s)[field];
-			if (typeof current !== 'string') return undefined;
-			if (current === to) return null;
-			return replaceAll(s, JSON.stringify(current), JSON.stringify(to));
+			const range = findTopLevelStringValue(s, field);
+			if (range === undefined) return undefined;
+			if (JSON.parse(s.slice(range[0], range[1])) === to) return null;
+			return s.slice(0, range[0]) + JSON.stringify(to) + s.slice(range[1]);
 		});
 	}
 
