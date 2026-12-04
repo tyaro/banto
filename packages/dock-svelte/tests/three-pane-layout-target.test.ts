@@ -271,9 +271,38 @@ describe('ThreePaneDock + dockLayoutStore: applying a layout never writes to the
 		vi.useRealTimers();
 	});
 
-	it('the cached custom layout, then a failed read: the default is shown and nothing is written', async () => {
+	it('the cached custom layout, then a failed read: it stays shown, and nothing is written (Issue #1118)', async () => {
 		const custom = { schema: 1, name: 'custom' };
 		const w = wire({ local: custom, shown: custom, get: () => Promise.reject(new Error('down')) });
+		w.start();
+		await flushAsync();
+		// A failed read is not "nothing saved": no default is asked for, the copy is kept.
+		expect(w.state.restored).toEqual([]);
+		w.report();
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(w.provider.set).not.toHaveBeenCalled();
+		expect(w.local()).toBe(JSON.stringify(custom));
+	});
+
+	it('a failed read, then onLoadError puts the default in with target.layout = defaultLayout: nothing is written (Issue #1118)', async () => {
+		const custom = { schema: 1, name: 'custom' };
+		const w = wire({ local: custom, shown: custom, get: () => Promise.reject(new Error('down')) });
+		w.start();
+		await flushAsync();
+		// The app's `onLoadError`: the same route the store takes for its own default.
+		w.target.layout = w.target.defaultLayout;
+		expect(w.state.restored).toEqual([undefined]);
+		w.queue[0].finish();
+		await flushAsync();
+		w.report();
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(w.provider.set).not.toHaveBeenCalled();
+		expect(w.provider.remove).not.toHaveBeenCalled();
+	});
+
+	it('the cached custom layout, then nothing saved: the default is shown and nothing is written', async () => {
+		const custom = { schema: 1, name: 'custom' };
+		const w = wire({ local: custom, shown: custom, get: async () => null });
 		expect(w.target.initialLayout).toBe(JSON.stringify(custom));
 		w.start();
 		await flushAsync();
