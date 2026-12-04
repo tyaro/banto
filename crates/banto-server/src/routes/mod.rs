@@ -336,13 +336,55 @@ pub async fn recheck_role_at_least(
     let Some(session) = auth.authenticate(token).await? else {
         return Err(BantoError::Unauthorized);
     };
+    recheck_floor(auth, audit, &session, min, resource, detail).await?;
+    Ok(session)
+}
+
+/// [`recheck_role_at_least`] for a handler that also decides on the session's
+/// per-user permissions after the wait (Issue #1140: an upload whose parent
+/// rule reads them). The session and its permissions are ONE authorization
+/// as of now ([`AuthState::authenticate_with_permissions`]) - never the
+/// `Extension<SessionPermissions>` `require_auth` read before the body
+/// arrived (a permission revoked during the wait would still count), and
+/// never `authenticate` and `session_permissions` paired by hand. The
+/// verdicts are [`recheck_role_at_least`]'s; the role is not replaced by a
+/// permission (a session below `min` is refused whatever it holds).
+pub async fn recheck_role_at_least_with_permissions(
+    auth: &AuthState,
+    audit: &AuditLogService,
+    headers: &HeaderMap,
+    min: Role,
+    resource: &str,
+    detail: serde_json::Value,
+) -> Result<(AuthenticatedSession, SessionPermissions), BantoError> {
+    let Some(token) = bearer_token(headers) else {
+        return Err(BantoError::Unauthorized);
+    };
+    let Some((session, permissions)) = auth.authenticate_with_permissions(token).await? else {
+        return Err(BantoError::Unauthorized);
+    };
+    recheck_floor(auth, audit, &session, min, resource, detail).await?;
+    Ok((session, permissions))
+}
+
+/// The role floor of the two rechecks above, for the session they just
+/// authorized: `Ok` at or above `min`, otherwise the `denied` audit row and
+/// `Forbidden`.
+async fn recheck_floor(
+    auth: &AuthState,
+    audit: &AuditLogService,
+    session: &AuthenticatedSession,
+    min: Role,
+    resource: &str,
+    detail: serde_json::Value,
+) -> Result<(), BantoError> {
     let role = Role::from_str(&session.identity.role).ok();
     if role.is_some_and(|role| role.at_least(min)) {
-        return Ok(session);
+        return Ok(());
     }
     record_denied_as(
         audit,
-        &auth.audit_actor(&session),
+        &auth.audit_actor(session),
         "rest",
         resource,
         Some(detail),
@@ -1219,6 +1261,63 @@ mod tests {
         assert!(matches!(err, BantoError::Other(_)), "{err:?}");
         assert!(auth.verify(&token), "the session is kept");
         assert!(rows(&audit).await.is_empty());
+    }
+
+    /// Issue #1140: the recheck that also hands back the permissions answers
+    /// with the ones held NOW (not the ones the guards saw), keeps the role
+    /// floor whatever the session holds, and refuses an ended session.
+    #[tokio::test]
+    async fn recheck_with_permissions_reads_them_as_of_now_and_keeps_the_floor() {
+        async fn recheck(
+            auth: &AuthState,
+            audit: &AuditLogService,
+            headers: &HeaderMap,
+        ) -> Result<(AuthenticatedSession, SessionPermissions), BantoError> {
+            recheck_role_at_least_with_permissions(
+                auth,
+                audit,
+                headers,
+                Role::Editor,
+                "attachments",
+                json!({ "method": "POST", "path": "/api/attachments" }),
+            )
+            .await
+        }
+
+        let audit = service().await;
+        let held = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::from([
+            (1, vec!["equipment.operate"]),
+            (2, vec!["alarm.ack"]),
+        ])));
+        let auth = permission_auth(held.clone());
+
+        let admin = auth.issue_account_token(account(2, "admin"), false);
+        let (session, permissions) = recheck(&auth, &audit, &bearer(&admin)).await.unwrap();
+        assert_eq!(session.identity.id, "admin-user");
+        assert!(permissions.has(&key("alarm.ack")));
+
+        // Revoked while the handler waited: the next recheck no longer has it.
+        held.lock().unwrap().insert(2, vec![]);
+        let (_session, permissions) = recheck(&auth, &audit, &bearer(&admin)).await.unwrap();
+        assert!(permissions.is_empty());
+        assert!(rows(&audit).await.is_empty(), "a pass records nothing");
+
+        // A permission does not replace the role floor.
+        let viewer = auth.issue_account_token(account(1, "viewer"), false);
+        let err = recheck(&auth, &audit, &bearer(&viewer)).await.unwrap_err();
+        assert!(matches!(err, BantoError::Forbidden), "{err:?}");
+        let recorded = rows(&audit).await;
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].result, "denied");
+        assert_eq!(recorded[0].resource, "attachments");
+
+        // A session that ended, and no token at all.
+        auth.logout(&admin);
+        let err = recheck(&auth, &audit, &bearer(&admin)).await.unwrap_err();
+        assert!(matches!(err, BantoError::Unauthorized), "{err:?}");
+        let err = recheck(&auth, &audit, &HeaderMap::new()).await.unwrap_err();
+        assert!(matches!(err, BantoError::Unauthorized), "{err:?}");
+        assert_eq!(rows(&audit).await.len(), 1);
     }
 
     #[tokio::test]

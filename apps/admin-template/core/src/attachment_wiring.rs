@@ -30,7 +30,7 @@ use serde_json::{json, Value};
 
 use crate::items::ItemsService;
 use crate::resources::AppResources;
-use crate::users::Role;
+use crate::users::{Role, SessionPermissions};
 
 /// The services the parent checks of this module read: what
 /// [`validate_attachment_parent`] and the three `authorize_attachment_*`
@@ -59,10 +59,21 @@ impl AttachmentParents {
 /// `username` is the value uploads store as `AttachmentMeta.created_by`.
 /// A session issued without an account (a grant such as viewer-public, the
 /// no-login desktop session) carries that session's fixed name here.
+///
+/// `permissions` are the per-user permission keys of that same session, read
+/// as part of the same authorization (Issue #1140) - for a parent whose own
+/// read / write rule is a permission key rather than the role. The template
+/// registers no permission and its hooks do not read them.
+///
+/// Each path builds this in ONE function (`attachment_caller` in
+/// `rest/attachments.rs` and in `src-tauri`), so a field added here reaches
+/// every guard call of both paths (`pnpm verify:architecture`, rule
+/// `attachment-guard`).
 #[derive(Debug, Clone, Copy)]
 pub struct AttachmentCaller<'a> {
     pub username: &'a str,
     pub role: Role,
+    pub permissions: &'a SessionPermissions,
 }
 
 /// The template wires attachments to items only. A derived app that adds an
@@ -451,10 +462,16 @@ mod tests {
         )
     }
 
-    const VIEWER: AttachmentCaller<'static> = AttachmentCaller {
-        username: "viewer",
-        role: Role::Viewer,
-    };
+    // `static`s, not `const`s: `SessionPermissions::none()` is not a `const fn`.
+    static NO_PERMISSIONS: std::sync::LazyLock<SessionPermissions> =
+        std::sync::LazyLock::new(SessionPermissions::none);
+
+    static VIEWER: std::sync::LazyLock<AttachmentCaller<'static>> =
+        std::sync::LazyLock::new(|| AttachmentCaller {
+            username: "viewer",
+            role: Role::Viewer,
+            permissions: &NO_PERMISSIONS,
+        });
 
     async fn upload_for(
         attachments: &AttachmentsService,
@@ -489,10 +506,12 @@ mod tests {
         access == AttachmentAccess::Upload && resource == "items" && resource_id == "1"
     }
 
-    const EDITOR: AttachmentCaller<'static> = AttachmentCaller {
-        username: "editor",
-        role: Role::Editor,
-    };
+    static EDITOR: std::sync::LazyLock<AttachmentCaller<'static>> =
+        std::sync::LazyLock::new(|| AttachmentCaller {
+            username: "editor",
+            role: Role::Editor,
+            permissions: &NO_PERMISSIONS,
+        });
 
     /// The upload guard (Issue #1129): the template's hook allows every
     /// existing item; a refusal is `Ok(false)` for that parent only and leaves

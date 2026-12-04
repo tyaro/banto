@@ -875,6 +875,41 @@ async fn require_role(state: &AppState, min: Role, resource: &str) -> Result<Cal
     Err(BantoError::Forbidden)
 }
 
+/// [`require_role`] for a command that, past the role floor, decides
+/// something finer on the session's per-user permissions (Issue #1140: the
+/// attachment commands hand them to the parent rules of
+/// `admin_template_core::attachment_wiring`). The verdicts and the `denied`
+/// row are [`require_role`]'s; the role is not replaced by a permission.
+///
+/// The caller and the permissions are ONE authorization
+/// ([`authorized_session`], ADR-0034 §6) - the Tauri twin of the pair REST's
+/// `require_auth` puts into a request. They are NOT read with
+/// [`session_permissions`] after [`require_role`] returned: that would settle
+/// the session a second time, and a logout or another account's login between
+/// the two would pair this caller with someone else's permissions. Like
+/// [`require_permission`], a slot re-bound while this was reading is "no
+/// session" (`Unauthorized`), not adopted.
+///
+/// A separate guard rather than a field of [`Caller`]: the other commands do
+/// not read permissions, and [`require_role`] keeps its one store read and
+/// its answer for a re-bound slot ([`OnStale::Adopt`], Issue #260).
+#[allow(dead_code)] // Its only callers are the attachment commands, which a scaffold preset removes.
+async fn require_role_with_permissions(
+    state: &AppState,
+    min: Role,
+    resource: &str,
+) -> Result<(Caller, SessionPermissions), BantoError> {
+    let Some((session, permissions)) = authorized_session(state).await? else {
+        return Err(BantoError::Unauthorized);
+    };
+    let caller = Caller::of(state, &session);
+    if caller.identity.role.at_least(min) {
+        return Ok((caller, permissions));
+    }
+    record_denied_as(&state.audit, &caller.actor, "tauri", resource, None).await;
+    Err(BantoError::Forbidden)
+}
+
 /// The caller of a command, as [`require_role`] / [`require_permission`]
 /// authorized it: the session's [`UserIdentity`] (read through `Deref`, so
 /// `caller.username` / `caller.id` work as before) and the audit actor of
@@ -5086,13 +5121,17 @@ fn attachment_parents(
     )
 }
 
-/// The caller those rules judge: the one [`require_role`] just authorized.
-fn attachment_caller(
-    caller: &Caller,
-) -> admin_template_core::attachment_wiring::AttachmentCaller<'_> {
+/// The caller those rules judge: the pair [`require_role_with_permissions`]
+/// just authorized (Issue #1140). The ONE place this path builds an
+/// `AttachmentCaller` (`pnpm verify:architecture`, rule `attachment-guard`).
+fn attachment_caller<'a>(
+    caller: &'a Caller,
+    permissions: &'a SessionPermissions,
+) -> admin_template_core::attachment_wiring::AttachmentCaller<'a> {
     admin_template_core::attachment_wiring::AttachmentCaller {
         username: &caller.identity.username,
         role: caller.identity.role,
+        permissions,
     }
 }
 
@@ -5104,11 +5143,12 @@ async fn attachments_list_body(
     resource: &str,
     resource_id: &str,
 ) -> Result<Vec<AttachmentMeta>, BantoError> {
-    let caller = require_role(state, Role::Viewer, "attachments").await?;
+    let (caller, permissions) =
+        require_role_with_permissions(state, Role::Viewer, "attachments").await?;
     admin_template_core::attachment_wiring::list_attachments(
         &state.attachments,
         &attachment_parents(state),
-        &attachment_caller(&caller),
+        &attachment_caller(&caller, &permissions),
         resource,
         resource_id,
     )
@@ -5129,11 +5169,12 @@ async fn attachments_list(
 /// whose parent the caller may not read is `NotFound`, like an id that does
 /// not exist (`attachment_wiring::read_attachment_thumbnail`).
 async fn attachments_read_thumbnail_body(state: &AppState, id: i64) -> Result<Vec<u8>, BantoError> {
-    let caller = require_role(state, Role::Viewer, "attachments").await?;
+    let (caller, permissions) =
+        require_role_with_permissions(state, Role::Viewer, "attachments").await?;
     admin_template_core::attachment_wiring::read_attachment_thumbnail(
         &state.attachments,
         &attachment_parents(state),
-        &attachment_caller(&caller),
+        &attachment_caller(&caller, &permissions),
         id,
     )
     .await
@@ -5142,11 +5183,12 @@ async fn attachments_read_thumbnail_body(state: &AppState, id: i64) -> Result<Ve
 /// Body of [`attachments_read_body`] (spec M14 pattern). Same refusal as
 /// [`attachments_read_thumbnail_body`] (`attachment_wiring::read_attachment_body`).
 async fn attachments_read_body_body(state: &AppState, id: i64) -> Result<Vec<u8>, BantoError> {
-    let caller = require_role(state, Role::Viewer, "attachments").await?;
+    let (caller, permissions) =
+        require_role_with_permissions(state, Role::Viewer, "attachments").await?;
     let (_meta, bytes) = admin_template_core::attachment_wiring::read_attachment_body(
         &state.attachments,
         &attachment_parents(state),
-        &attachment_caller(&caller),
+        &attachment_caller(&caller, &permissions),
         id,
     )
     .await?;
@@ -5282,7 +5324,8 @@ async fn attachments_upload_body(
     file_name: String,
     bytes: Vec<u8>,
 ) -> Result<AttachmentMeta, BantoError> {
-    let actor = require_role(state, Role::Editor, "attachments").await?;
+    let (actor, permissions) =
+        require_role_with_permissions(state, Role::Editor, "attachments").await?;
     // The parent: a supported, existing one, and one this caller may attach
     // to (`attachment_wiring::authorize_attachment_upload`), on top of the
     // role floor. A refusal writes nothing, is recorded as `denied` and
@@ -5290,7 +5333,7 @@ async fn attachments_upload_body(
     // `attachments_upload`.
     if !admin_template_core::attachment_wiring::uploadable_attachment_parent(
         &attachment_parents(state),
-        &attachment_caller(&actor),
+        &attachment_caller(&actor, &permissions),
         &resource,
         &resource_id,
     )
@@ -5366,7 +5409,8 @@ async fn attachments_upload(
 /// Body of [`attachments_delete`] (spec M14 pattern) so its authz + delete +
 /// audit + event behavior is testable with a plain `&AppState`.
 async fn attachments_delete_body(state: &AppState, id: i64) -> Result<(), BantoError> {
-    let actor = require_role(state, Role::Editor, "attachments").await?;
+    let (actor, permissions) =
+        require_role_with_permissions(state, Role::Editor, "attachments").await?;
     // The parent rule (`attachment_wiring::authorize_attachment_delete`), on
     // top of the role floor. A refusal is recorded as `denied` and answered
     // like an id that does not exist - the same as REST's `attachments_delete`.
@@ -5374,7 +5418,7 @@ async fn attachments_delete_body(state: &AppState, id: i64) -> Result<(), BantoE
     if admin_template_core::attachment_wiring::deletable_attachment(
         &state.attachments,
         &parents,
-        &attachment_caller(&actor),
+        &attachment_caller(&actor, &permissions),
         id,
     )
     .await?

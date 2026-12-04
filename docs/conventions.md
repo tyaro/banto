@@ -154,7 +154,12 @@ maintenance-review-2026-08 §5.3 で実測・是正済み）:
   `list_attachments`・`read_attachment_body`・`read_attachment_thumbnail`・
   `deletable_attachment`）だけを通してこの 3 つを呼び、`AttachmentsService` の
   読み取りを直接呼ばず、`upload`・`delete` の前に必ずそのガードを呼ぶ
-  （`verify:architecture` の `attachment-guard`）。upload のガードは、実在確認の後、
+  （`verify:architecture` の `attachment-guard`）。フックに渡す `AttachmentCaller`
+  （呼んだ人の名前・ロール・権限キー）は、経路が認可したセッションのものを、各経路の
+  `attachment_caller` 1 つだけが作る（同じ検査が見る）。権限キーは、ロールと同じ 1 回の認可で
+  読んだものを渡す（REST は `require_auth` が載せた `SessionPermissions`、upload は
+  `recheck_role_at_least_with_permissions` の戻り値。Tauri は `require_role_with_permissions`）。
+  upload のガードは、実在確認の後、
   ファイルの書き込みと成功の監査より前に判定する。id 指定の口は、
   要求の値ではなく保存してあるメタから親を引く。拒否の答えは存在の有無を漏らさない形に
   揃える: 一覧は空、本体・縮小画像・削除は存在しない id と同じ `NotFound`、upload は
@@ -547,7 +552,7 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
     認可したときの主体で最後まで走る（§1 の「認可はガードを通った時点で決まる」と同じ。切り替えは待たない）。
   - **Tauri の画面のセッション**は、スロットの `seq` と `auth_config_lock` が同じ直列を保つ
     （`install_account_unless_auth_disabled`・`settle_session`。S-94・S-95・S-99）。セッションと権限を両方読む所は
-    `authorized_session` を通す（`require_permission`・`session_permissions`）。確定したセッションと、その確定の
+    `authorized_session` を通す（`require_permission`・`session_permissions`・`require_role_with_permissions`）。確定したセッションと、その確定の
     ロックの中の `seq` を組で受け取り（後から `read_slot` で読まない）、権限の読み取りの後にその `seq` を比べる。
     動いていたら**未認証で終える**（最初の照合の間に付け替わった場合も同じ。今のスロットから認可し直さない。まだガードを通っていない要求が、別の主体の
     権限と監査の名義で通ってしまう）。画面に出すための `auth_identity` だけは読み直してよく（`displayed_session`）、

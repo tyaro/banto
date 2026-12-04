@@ -83,6 +83,12 @@ import {
 	collectTauriPermissionGuards,
 	findSseHandlersWithoutPermission
 } from './lib/permission-guards.mjs';
+import {
+	ATTACHMENT_CALLER_BUILDER,
+	attachmentCallerLiteralsOutsideBuilder,
+	countAttachmentCallerBuilders,
+	withoutTestModules
+} from './lib/attachment-caller.mjs';
 import { collectConfigDraftsGates } from './lib/config-drafts-gates.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -716,11 +722,15 @@ const isAllowedPackageImport = (spec) =>
 	if (fs.existsSync(path.join(repoRoot, tauriLib))) {
 		const libSrc = read(tauriLib);
 		// Tauri: 全 async fn → その本体で最初に現れる require_role の Role。
+		// `require_role_with_permissions`（同じ床に加えてセッションの権限を返す。添付のコマンド、
+		// Issue #1140）も同じ床として読む。
 		const tauriRoles = {};
 		for (const seg of libSrc.split(/\basync fn /).slice(1)) {
 			const nm = seg.match(/^(\w+)/);
 			if (!nm) continue;
-			const rm = seg.match(/require_role\(\s*&?\s*state\s*,\s*Role::(\w+)\s*,/);
+			const rm = seg.match(
+				/require_role(?:_with_permissions)?\(\s*&?\s*state\s*,\s*Role::(\w+)\s*,/
+			);
 			tauriRoles[nm[1]] = rm ? rm[1] : null;
 		}
 		const tauriRoleOf = (cmd) => tauriRoles[cmd] ?? tauriRoles[`${cmd}_body`] ?? null;
@@ -1540,6 +1550,10 @@ const isAllowedPackageImport = (spec) =>
 // read_attachment_thumbnail / deletable_attachment）だけを通してそれを呼ぶ。
 // ここは、どちらかの経路が AttachmentsService を直接呼んでガードを
 // 迂回していないことを静的に見る（`src-tauri` はコンパイルできないため）。
+// フックに渡す `AttachmentCaller`（呼んだ人の名前・ロール・権限キー、Issue #1140）は、
+// 各経路の `fn attachment_caller` 1 つだけが作る。口ごとにその場で作ると、片方の経路や
+// 1 つの口だけが権限キーを渡し忘れても型では止まらない
+// （判定は scripts/lib/attachment-caller.mjs、テストあり）。
 // 添付を外したアプリ（scaffold）では attachment_wiring.rs が無いので飛ばす。
 {
 	const rule = 'attachment-guard';
@@ -1616,10 +1630,38 @@ const isAllowedPackageImport = (spec) =>
 				if (!new RegExp(`\\b${guard}\\s*\\(`).test(src))
 					fail(rule, file, `ガード \`${guard}\` を呼んでいない（§1、両経路で同じ親の判定）`);
 		}
+		// `AttachmentCaller { … }` を書くのは、各経路の `fn attachment_caller` だけ
+		// （配線層は作らない。試験のモジュールは自分で作ってよい）。
+		const literalFail = (file, fnName) =>
+			fail(
+				rule,
+				file,
+				`${fnName ? `\`fn ${fnName}\`` : '関数の外'} が \`AttachmentCaller { … }\` を直接作っている — この経路の \`fn ${ATTACHMENT_CALLER_BUILDER}\` を通す（§1、呼んだ人の名前・ロール・権限キーを両経路の全部の口で同じに渡す）`
+			);
+		for (const fnName of attachmentCallerLiteralsOutsideBuilder(withoutTestModules(wiring)))
+			literalFail(wiringFile, fnName);
+		// `fn attachment_caller` の中で作ってよいのは、その 2 つの経路のファイルだけ。
+		// 別の REST モジュールが同名のローカル関数を作っても通さない。
+		for (const file of pathFiles)
+			for (const fnName of attachmentCallerLiteralsOutsideBuilder(
+				withoutTestModules(stripComments(read(file))),
+				{ allowBuilder: file === restFile || file === tauriFile }
+			))
+				literalFail(file, fnName);
+		for (const file of [restFile, tauriFile]) {
+			if (!fs.existsSync(path.join(repoRoot, file))) continue;
+			const builders = countAttachmentCallerBuilders(withoutTestModules(stripComments(read(file))));
+			if (builders !== 1)
+				fail(
+					rule,
+					file,
+					`\`AttachmentCaller\` を作る \`fn ${ATTACHMENT_CALLER_BUILDER}\` が ${builders} 個（経路ごとに 1 つ。検査の前提が変わったなら検査を更新）`
+				);
+		}
 		if (!results.some((r) => r.includes(`[${rule}]`)))
 			pass(
 				rule,
-				`添付の upload・読み取り 3 経路・削除は REST / Tauri とも attachment_wiring のガード（${GUARDS.length} つ）を通る`
+				`添付の upload・読み取り 3 経路・削除は REST / Tauri とも attachment_wiring のガード（${GUARDS.length} つ）を通り、AttachmentCaller は各経路の ${ATTACHMENT_CALLER_BUILDER} だけが作る`
 			);
 	}
 }

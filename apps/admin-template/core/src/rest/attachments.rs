@@ -5,6 +5,7 @@ use crate::attachment_wiring::{
     deletable_attachment, list_attachments, read_attachment_body, read_attachment_thumbnail,
     uploadable_attachment_parent, AttachmentCaller, AttachmentParents,
 };
+use crate::users::SessionPermissions;
 use banto_server::AuthenticatedSession;
 use std::str::FromStr;
 
@@ -30,15 +31,44 @@ struct AttachmentsReadState {
     parents: AttachmentParents,
 }
 
-/// The caller the parent rules judge (`crate::attachment_wiring`), from the
-/// session `require_auth` validated for this request. A role this build does
-/// not know is refused, like `require_role_at_least` does.
-fn attachment_caller(session: &AuthenticatedSession) -> Result<AttachmentCaller<'_>, BantoError> {
+/// The per-user permissions `require_auth` read for this request, as the
+/// handlers take them. `require_auth` inserts them together with the
+/// [`AuthenticatedSession`]; `Option` only so that a router assembled without
+/// them answers as a session that holds none (never as an error, and never as
+/// more than none).
+type RequestPermissions = Option<axum::Extension<SessionPermissions>>;
+
+/// No permissions, for [`attachment_caller`] to borrow when the request
+/// carries none.
+static NO_PERMISSIONS: std::sync::LazyLock<SessionPermissions> =
+    std::sync::LazyLock::new(SessionPermissions::none);
+
+/// The caller the parent rules judge (`crate::attachment_wiring`): the
+/// session `require_auth` validated for this request and the per-user
+/// permissions it read in the same authorization (Issue #1140) - or, for the
+/// upload, the pair its recheck authorized. The ONE place this path builds an
+/// `AttachmentCaller` (`pnpm verify:architecture`, rule `attachment-guard`).
+/// A role this build does not know is refused, like `require_role_at_least`
+/// does.
+fn attachment_caller<'a>(
+    session: &'a AuthenticatedSession,
+    permissions: Option<&'a SessionPermissions>,
+) -> Result<AttachmentCaller<'a>, BantoError> {
     let role = Role::from_str(&session.identity.role).map_err(|_| BantoError::Forbidden)?;
     Ok(AttachmentCaller {
         username: &session.identity.id,
         role,
+        permissions: permissions.unwrap_or(&NO_PERMISSIONS),
     })
+}
+
+/// [`attachment_caller`] from the two request extensions of a handler behind
+/// `require_auth`.
+fn request_caller<'a>(
+    session: &'a AuthenticatedSession,
+    permissions: &'a RequestPermissions,
+) -> Result<AttachmentCaller<'a>, BantoError> {
+    attachment_caller(session, permissions.as_ref().map(|held| &held.0))
 }
 
 /// `POST /api/attachments/list`. A parent the caller may not read answers an
@@ -46,9 +76,10 @@ fn attachment_caller(session: &AuthenticatedSession) -> Result<AttachmentCaller<
 async fn attachments_list(
     State(state): State<AttachmentsReadState>,
     axum::Extension(session): axum::Extension<AuthenticatedSession>,
+    permissions: RequestPermissions,
     Json(params): Json<AttachmentsListRequest>,
 ) -> Result<Json<Vec<AttachmentMeta>>, ApiError> {
-    let caller = attachment_caller(&session)?;
+    let caller = request_caller(&session, &permissions)?;
     Ok(Json(
         list_attachments(
             &state.attachments,
@@ -126,9 +157,10 @@ fn content_disposition_header_value(file_name: &str) -> String {
 async fn attachments_download(
     State(state): State<AttachmentsReadState>,
     axum::Extension(session): axum::Extension<AuthenticatedSession>,
+    permissions: RequestPermissions,
     Path(id): Path<i64>,
 ) -> Result<Response, ApiError> {
-    let caller = attachment_caller(&session)?;
+    let caller = request_caller(&session, &permissions)?;
     let (meta, bytes) =
         read_attachment_body(&state.attachments, &state.parents, &caller, id).await?;
     let response = Response::builder()
@@ -152,9 +184,10 @@ async fn attachments_download(
 async fn attachments_thumbnail(
     State(state): State<AttachmentsReadState>,
     axum::Extension(session): axum::Extension<AuthenticatedSession>,
+    permissions: RequestPermissions,
     Path(id): Path<i64>,
 ) -> Result<Response, ApiError> {
-    let caller = attachment_caller(&session)?;
+    let caller = request_caller(&session, &permissions)?;
     let bytes = read_attachment_thumbnail(&state.attachments, &state.parents, &caller, id).await?;
     let response = Response::builder()
         .status(StatusCode::OK)
@@ -236,8 +269,10 @@ async fn attachments_upload(
     // Issue #793 S2: a file over 2 MiB is streamed to this handler after the
     // guards have passed, for as long as the client takes. Decide again
     // before storing it (see `recheck_role_at_least`) - for every body size,
-    // so the route has one rule.
-    let session = banto_server::routes::recheck_role_at_least(
+    // so the route has one rule. The parent rule below may read the session's
+    // per-user permissions, so they are re-read in the same authorization
+    // (Issue #1140): the ones `require_auth` read are as old as the session.
+    let (session, permissions) = banto_server::routes::recheck_role_at_least_with_permissions(
         &state.auth,
         &state.audit,
         &headers,
@@ -253,7 +288,7 @@ async fn attachments_upload(
     // to (`attachment_wiring::authorize_attachment_upload`), on top of the
     // `editor`+ floor. A refusal writes nothing, is recorded as `denied` and
     // answered like a parent that does not exist.
-    let caller = attachment_caller(&session)?;
+    let caller = attachment_caller(&session, Some(&permissions))?;
     if !uploadable_attachment_parent(&state.parents, &caller, &query.resource, &query.resource_id)
         .await?
     {
@@ -298,12 +333,13 @@ async fn attachments_delete(
     State(state): State<AttachmentsWriteState>,
     axum::Extension(actor): axum::Extension<AuditActor>,
     axum::Extension(session): axum::Extension<AuthenticatedSession>,
+    permissions: RequestPermissions,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     // The parent rule (`attachment_wiring::authorize_attachment_delete`), on
     // top of the router's `editor`+ guard. A refusal is recorded as `denied`
     // and answered like an id that does not exist.
-    let caller = attachment_caller(&session)?;
+    let caller = request_caller(&session, &permissions)?;
     if deletable_attachment(&state.attachments, &state.parents, &caller, id)
         .await?
         .is_none()
@@ -390,4 +426,55 @@ pub(super) fn attachments_router(
     attachments_read_router(attachments.clone(), parents.clone(), auth.clone()).merge(
         attachments_write_router(attachments, parents, audit, auth, events),
     )
+}
+
+#[cfg(test)]
+mod caller_tests {
+    use super::*;
+    use crate::users::PermissionKey;
+
+    fn session(role: &str) -> AuthenticatedSession {
+        AuthenticatedSession {
+            identity: banto_server::Identity {
+                id: format!("{role}-user"),
+                name: role.to_string(),
+                role: role.to_string(),
+                account_id: None,
+            },
+            grant: None,
+            stamp: None,
+            audit_as_builtin_admin: false,
+        }
+    }
+
+    /// Issue #1140: the caller the hooks judge carries the per-user
+    /// permissions of the request - the ones given, none when the request
+    /// has none - next to the session's name and role.
+    #[test]
+    fn attachment_caller_carries_the_permissions_of_the_request() {
+        let key = PermissionKey::parse("reports.restricted").unwrap();
+        let held = SessionPermissions::new([key.clone()].into_iter().collect());
+        let editor = session("editor");
+
+        let caller = attachment_caller(&editor, Some(&held)).unwrap();
+        assert_eq!(caller.username, "editor-user");
+        assert_eq!(caller.role, Role::Editor);
+        assert!(caller.permissions.has(&key));
+
+        let extension: RequestPermissions = Some(axum::Extension(held.clone()));
+        assert!(request_caller(&editor, &extension)
+            .unwrap()
+            .permissions
+            .has(&key));
+        assert!(request_caller(&editor, &None)
+            .unwrap()
+            .permissions
+            .is_empty());
+
+        let unknown = session("nobody");
+        assert!(matches!(
+            attachment_caller(&unknown, Some(&held)),
+            Err(BantoError::Forbidden)
+        ));
+    }
 }
