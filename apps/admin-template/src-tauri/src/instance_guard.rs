@@ -1641,7 +1641,11 @@ mod tests {
         // An endpoint, but never a window.
         let (endpoint, asked) = serving_with(Arc::new(AtomicBool::new(false)));
         write_endpoint_file(&endpoint_path, &endpoint).unwrap();
-        let got = acquire_or_activate(&lock_path, &endpoint_path, RETRY * 3, RETRY).unwrap();
+        // The wait must be long enough that even a loaded machine (a slow
+        // TCP connect + reply) still gets two or more asks before the
+        // deadline; `RETRY * 3` (60 ms) let a single slow ask end the loop.
+        let got =
+            acquire_or_activate(&lock_path, &endpoint_path, Duration::from_secs(1), RETRY).unwrap();
         assert!(matches!(got, SingleInstance::NoAnswer));
         // It was asked more than once before giving up.
         assert!(!asked.recv_timeout(CALLBACK_WAIT).unwrap());

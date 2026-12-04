@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- test(admin-template): `instance_guard` の試験 `held_key_that_never_gets_a_window_is_no_answer` が負荷時に落ちる不安定さを直した（#1138）。後半の問い合わせの待ちが 60ms で、1 回目の問い合わせが遅いと 1 回だけで締め切りを過ぎ、「2 回以上聞いた」の確認が落ちた。待ちを 1 秒にした。本体のコードは変えない。
 - chore(fixtures): v11.1.0 のタグ後の外部利用 fixture の ref を `v11.1.0` に更新した。[11.1.0] に「検証した組み合わせ」を追記。
 
 ## [11.1.0] - 2026-12-04
