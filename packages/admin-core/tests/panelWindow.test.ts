@@ -1614,3 +1614,164 @@ describe('createPanelPopOut: closeWindows (Issue #1021)', () => {
 		expect(plugin.invoke).not.toHaveBeenCalled();
 	});
 });
+
+describe('openPanelWindow: fragment (Issue #1128)', () => {
+	it('passes the fragment of the id, and none when there is none', async () => {
+		const invoke = vi.fn(async () => undefined);
+		const fragment = vi.fn((id: string): string | undefined =>
+			id === 'memo' ? 'panel-session=abc' : undefined
+		);
+		const options = { isTauri: () => true, invoke, fragment };
+		await openPanelWindow(MEMO, options);
+		await openPanelWindow({ id: 'other', title: 'Other' }, options);
+		expect(fragment.mock.calls).toEqual([['memo'], ['other']]);
+		expect(invoke.mock.calls).toEqual([
+			[PANEL_OPEN_COMMAND, { id: 'memo', title: 'Memo', fragment: 'panel-session=abc' }],
+			[PANEL_OPEN_COMMAND, { id: 'other', title: 'Other' }]
+		]);
+	});
+});
+
+describe('createPanelPopOut: session (Issue #1128)', () => {
+	/** What `sharePanelSession(...)` returns, as far as the pop-out uses it. */
+	function fakeSession() {
+		let minted = 0;
+		const tickets = new Map<string, string>();
+		return {
+			tickets,
+			admit: vi.fn((id: string): string | undefined => {
+				if (!tickets.has(id)) tickets.set(id, `ticket-${(minted += 1)}`);
+				return tickets.get(id);
+			}),
+			revoke: vi.fn((id: string) => void tickets.delete(id))
+		};
+	}
+
+	function setup(overrides: Partial<Parameters<typeof createPanelPopOut>[0]> = {}) {
+		const events = fakeListen();
+		const windows = new Set<string>();
+		const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+			if (command === PANEL_LIST_COMMAND) return [...windows];
+			if (command === PANEL_OPEN_COMMAND) return void windows.add(args?.id as string);
+			if (command === PANEL_CLOSE_COMMAND) return windows.delete(args?.id as string);
+			return undefined;
+		});
+		const restore = vi.fn();
+		const session = fakeSession();
+		const popOut = createPanelPopOut({
+			isTauri: () => true,
+			invoke,
+			listen: events.listen,
+			restore,
+			session,
+			...overrides
+		});
+		const opened = () =>
+			invoke.mock.calls.filter((call) => call[0] === PANEL_OPEN_COMMAND).map((call) => call[1]);
+		return { popOut, invoke, restore, events, session, windows, opened };
+	}
+
+	it('without it no fragment is passed', async () => {
+		const { popOut, opened } = setup({ session: undefined });
+		popOut.onPopOut!(MEMO);
+		await tick();
+		await tick();
+		expect(opened()).toEqual([MEMO]);
+	});
+
+	it('a pop-out admits the panel and opens its window with the ticket in the fragment', async () => {
+		const { popOut, session, opened } = setup();
+		popOut.onPopOut!(MEMO);
+		await tick();
+		await tick();
+		expect(session.admit).toHaveBeenCalledWith('memo');
+		expect(opened()).toEqual([{ ...MEMO, fragment: 'panel-session=ticket-1' }]);
+	});
+
+	it('the closed notice withdraws the ticket; the next pop-out gets another one', async () => {
+		const { popOut, session, events, restore, opened } = setup();
+		const stop = popOut.connect();
+		await tick();
+		popOut.onPopOut!(MEMO);
+		await tick();
+		await tick();
+		expect(session.revoke).not.toHaveBeenCalled();
+
+		events.fire('memo');
+		expect(session.revoke).toHaveBeenCalledWith('memo');
+		expect(restore).toHaveBeenCalledWith('memo');
+
+		popOut.onPopOut!(MEMO);
+		await tick();
+		await tick();
+		expect(opened().map((args) => args?.fragment)).toEqual([
+			'panel-session=ticket-1',
+			'panel-session=ticket-2'
+		]);
+		stop();
+	});
+
+	it('focus() of an open window shows the same ticket', async () => {
+		const { popOut, opened } = setup();
+		popOut.onPopOut!(MEMO);
+		await tick();
+		await tick();
+		await popOut.focus(MEMO);
+		expect(opened().map((args) => args?.fragment)).toEqual([
+			'panel-session=ticket-1',
+			'panel-session=ticket-1'
+		]);
+	});
+
+	it('with a session that cannot make a ticket, open is not called and the pop-out fails', async () => {
+		const onError = vi.fn();
+		const detach = vi.fn(() => true);
+		const { popOut, session, opened, restore } = setup({ onError, detach });
+		session.admit.mockImplementation(() => undefined);
+		popOut.onPopOut!(MEMO);
+		await tick();
+		await tick();
+		expect(opened()).toEqual([]);
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(onError.mock.calls[0][1]).toEqual(MEMO);
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+		expect(restore).toHaveBeenCalledWith('memo');
+	});
+
+	it('a window that could not be opened leaves no ticket behind', async () => {
+		const { popOut, invoke, session } = setup({ onError: () => {} });
+		invoke.mockImplementationOnce(async () => {
+			throw new Error('refused');
+		});
+		popOut.onPopOut!(MEMO);
+		await tick();
+		await tick();
+		expect(session.admit).toHaveBeenCalledWith('memo');
+		expect(session.tickets.size).toBe(0);
+	});
+
+	it('closeWindows withdraws the tickets of the windows it closed', async () => {
+		const { popOut, session } = setup();
+		popOut.onPopOut!(MEMO);
+		await tick();
+		await tick();
+		await expect(popOut.closeWindows(['memo'])).resolves.toEqual({ closed: ['memo'], failed: [] });
+		expect(session.revoke).toHaveBeenCalledWith('memo');
+		expect(session.tickets.size).toBe(0);
+	});
+
+	it('a revoke that throws does not keep the panel from going back', async () => {
+		const { popOut, events, restore, session } = setup();
+		session.revoke.mockImplementation(() => {
+			throw new Error('boom');
+		});
+		const stop = popOut.connect();
+		await tick();
+		popOut.onPopOut!(MEMO);
+		await tick();
+		await tick();
+		events.fire('memo');
+		expect(restore).toHaveBeenCalledWith('memo');
+		stop();
+	});
+});

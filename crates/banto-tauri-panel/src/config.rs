@@ -38,6 +38,56 @@ impl fmt::Display for PanelIdError {
 
 impl std::error::Error for PanelIdError {}
 
+/// Longest fragment `open` accepts (see [`validate_fragment`]).
+pub const MAX_FRAGMENT_LEN: usize = 128;
+
+/// Why a URL fragment was refused by [`validate_fragment`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FragmentError {
+    Empty,
+    TooLong,
+    /// Something other than ASCII letters, digits, `-`, `_`, `.` and `=`.
+    InvalidCharacter,
+}
+
+impl fmt::Display for FragmentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FragmentError::Empty => write!(f, "fragment is empty"),
+            FragmentError::TooLong => {
+                write!(f, "fragment is longer than {MAX_FRAGMENT_LEN} characters")
+            }
+            FragmentError::InvalidCharacter => write!(
+                f,
+                "fragment may only contain ASCII letters, digits, '-', '_', '.' and '='"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FragmentError {}
+
+/// The fragment `open` may put on a panel window's URL (Issue #1128) comes
+/// from the webview, like the id. Only ASCII letters, digits, `-`, `_`, `.`
+/// and `=` pass (`key=value` at most), so it stays a fragment whatever URL it
+/// is put on: it cannot start a path, a query or another fragment, and needs
+/// no escaping.
+pub fn validate_fragment(fragment: &str) -> Result<(), FragmentError> {
+    if fragment.is_empty() {
+        return Err(FragmentError::Empty);
+    }
+    if fragment.len() > MAX_FRAGMENT_LEN {
+        return Err(FragmentError::TooLong);
+    }
+    if !fragment
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'='))
+    {
+        return Err(FragmentError::InvalidCharacter);
+    }
+    Ok(())
+}
+
 /// Why a [`PanelConfig`] was refused by [`PanelConfig::validate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
@@ -250,6 +300,26 @@ mod tests {
             assert_eq!(validate_panel_id(id), Ok(()), "{id}");
         }
         assert_eq!(validate_panel_id(&"a".repeat(MAX_PANEL_ID_LEN)), Ok(()));
+    }
+
+    #[test]
+    fn a_fragment_is_a_key_value_at_most() {
+        for fragment in ["panel-session=0123456789abcdef", "a", "A_b-c.d=1"] {
+            assert_eq!(validate_fragment(fragment), Ok(()), "{fragment}");
+        }
+        assert_eq!(validate_fragment(&"a".repeat(MAX_FRAGMENT_LEN)), Ok(()));
+        assert_eq!(validate_fragment(""), Err(FragmentError::Empty));
+        assert_eq!(
+            validate_fragment(&"a".repeat(MAX_FRAGMENT_LEN + 1)),
+            Err(FragmentError::TooLong)
+        );
+        for fragment in ["a#b", "a/b", "a?b", "a b", "a&b", "a%20", "a\"b", "日本"] {
+            assert_eq!(
+                validate_fragment(fragment),
+                Err(FragmentError::InvalidCharacter),
+                "{fragment}"
+            );
+        }
     }
 
     #[test]

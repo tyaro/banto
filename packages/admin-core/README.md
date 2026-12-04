@@ -398,6 +398,82 @@ const auth = createHttpAuthProvider({ storage: 'memory' });
   テーマ、一覧の表示状態など）はそのまま。`createLocalUiSettings` には `storage`（`Storage`）を渡せる。
 - Tauri の provider（`createTauriAuthProvider`）には対の口が無い（web storage にトークンを持たないため）。
 
+## パネルの窓へログインのセッションを渡す（`sharePanelSession`・`createPanelSessionAuthProvider`）
+
+`banto-tauri-panel` が開くパネルの窓は別の文書で、HTTP の origin を読む窓（メインの窓が実行時に決まる origin へ
+navigate するシェル、`url_on_main_origin`）は IPC を持たず、`sessionStorage` も自分のもの（空）になる。メインの窓の
+トークンは届かないので、何もしないと常に「ログインが必要」になる（#1128）。この口は、同じ origin の
+`BroadcastChannel` を通して、**そのパネルの窓を開いたメインの窓から、その窓にだけ**セッションを渡す
+（設計: [docs/design/panel-session-design.md](../../docs/design/panel-session-design.md)）。
+
+**既定では何もしない。** 使うのは「HTTP の provider で動くデスクトップのシェル ＋ `banto-tauri-panel` の pop-out」
+だけで、admin-template は配線していない（Tauri 版のパネルの窓は IPC でセッションを共有し、ブラウザには pop-out が
+無いので、使う場面が無い）。`banto-tauri-panel` は `open` の `fragment` を受ける版が要る。
+
+```ts
+// メインの窓（パネルの窓では呼ばない）
+const authProvider = createHttpAuthProvider();
+initBanto({ authProvider /* ... */ });
+const share = sharePanelSession({
+	authProvider,
+	sessionController: getSessionController(),
+	// 任意: メインの窓を再読み込みしても、開いているパネルの窓へ答え続ける。
+	// sessionStorage に置く（localStorage には置かない）
+	ticketStorage: {
+		load: () => JSON.parse(sessionStorage.getItem('myapp.panel-tickets') ?? '{}'),
+		save: (tickets) => sessionStorage.setItem('myapp.panel-tickets', JSON.stringify(tickets))
+	}
+});
+// pop-out のたびに、その窓のための切符を出して URL の fragment で渡す
+const popOut = createPanelPopOut({ isTauri, invoke, listen, restore, session: share });
+
+// パネルの窓（ルート panel/{id}）
+const authProvider = createPanelSessionAuthProvider({
+	panelId, // ルートの {id}
+	ticket: panelSessionTicketFromFragment(location.hash) // 切符が無ければ誰にも頼まない
+});
+initBanto({ authProvider /* ... */ });
+// データ・SSE の provider には、今までどおり getToken: authProvider.getToken を渡す
+```
+
+- **前提: その origin のすべてのページがアプリ自身のものであること。** `BroadcastChannel` は同じ origin（同じブラウザの
+  プロファイル）のすべての文書に届くので、同じ origin のスクリプトは切符もトークンも聞ける。同じ origin に
+  ほかのアプリや信頼できないページがある配信（GitHub Pages のデモなど）では使わない。同じ origin に自分のアプリを
+  複数置くときは `channelName` をアプリごとに変える（取り違えを防ぐだけで、聞かれることは防げない）。
+- **答えるのは、そのパネルを開いた窓だけ。** `sharePanelSession` を呼んだだけでは何も答えない。`admit(panelId)`
+  （`createPanelPopOut` の `session` が pop-out のたびに呼ぶ）が、その窓のための**切符**（128 bit の乱数）を出し、
+  plugin が窓の URL の fragment（`#panel-session=<切符>`）に載せる。メインの窓は、自分が出した（パネルの id、切符）の
+  組を見せた頼みにだけ答える。手で開いた `/panel/{id}`・ほかの窓が開いたパネル・古い切符には黙る。
+  切符は認証情報ではない（サーバーは知らない）が、開いた元との結びつけなので、`localStorage` には置かない。
+- **パネルは乗り換えない。** パネルが受け取るのは、自分の切符が載った答え（= 開いた窓の答え）だけ。同じブラウザに
+  ほかのログイン済みのタブ・窓があっても（別のアカウントでも）、そのセッションでは表示しない。開いた窓が
+  ログアウトした・閉じた・黙ったら「ログインが必要」になり、**その窓**がログインし直すまで戻らない。
+- **開いた窓がログインし直すと、パネルはその新しいセッションを受け取る**（別の利用者でも）。パネルの
+  `SessionController` の `generation` が変わるので、**パネルの画面は、データを `generation` ごとに作り直す**
+  （前の利用者のデータを新しいセッションの下で描かない。テンプレートの `routes/panel/[id]` の `sessionData.ts`）。
+- **パネルの窓はトークンをメモリだけに持つ**（`storage: 'memory'` と同じ。`localStorage`・`sessionStorage` を読まず、
+  書かない）。受け取ったトークンは、自分の `GET /api/auth/identity` で確かめる。
+- **応答待ち**: パネルの provider は作られたときに頼み、`resolve()` は最初の応答を最長 `requestTimeoutMs`（既定
+  1.5 秒）待つ。応答が無ければログインしていない扱い（`none`）。開いた窓がログインしていなければ、待たずに `none`。
+- **追従**: 開いた窓のログアウト・失効・トークンの差し替えは、そのたびにパネルへ知らせる（パネルの
+  `onCredentialChanged` → `SessionController` が確かめ直す）。窓が閉じるとき（`pagehide`）も知らせ、
+  知らせずに消えたときのために、パネルは `heartbeatMs`（既定 5 秒）ごとに頼み直して、`livenessTimeoutMs`（既定
+  15 秒）聞こえなければトークンを捨てる。`sessionController` を渡すと、失効（`resolve()` が `401` で捨てた
+  トークン）をすぐ知らせる。
+- **パネルの画面は controller の snapshot に従う形にする**（最初の答えを持ち続けない）。
+- **メインの窓の再読み込み**: 切符はメインの文書のメモリにある。`ticketStorage`（メインの窓の `sessionStorage`）を
+  渡すと、再読み込みの後も開いているパネルの窓へ答える。渡さないと、そのパネルの窓は閉じて開き直すまで
+  「ログインが必要」のまま。
+- 切符の寿命は窓が開いている間: パネルがドックへ戻ると `revoke` され、次の pop-out は新しい切符になる。
+  `createPanelPopOut` を使わずに `openPanelWindow` で開くなら、`fragment: (id) => panelSessionFragment(share.admit(id))`
+  を渡し、窓が閉じたら `share.revoke(id)` を呼ぶ。
+- パネルの provider の `login`・`enterGrant`・`changePassword` は断る。`logout` は自分の写しを捨てるだけで、
+  サーバーへは送らない（セッションを終わらせるのはメインの窓）。`dispose()` で頼むのをやめる。
+- `BroadcastChannel` が無い環境では、共有は何もせず（`admit` は `undefined`）、パネルは待たずに `none` になる。
+  `createChannel` で経路を差し替えられる（試験など）。
+- IPC を持つ窓（Tauri 自身の origin を読むパネルの窓）には要らない: `createTauriAuthProvider` は、プロセスに
+  1 つのセッションを窓の間で共有する。
+
 ## 依存
 
 `dependencies`/`peerDependencies` は空。`@banto/*` 間の import もゼロ

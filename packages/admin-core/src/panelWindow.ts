@@ -30,6 +30,7 @@
  * this module reads.
  */
 import type { TauriEventListenOptions } from './events';
+import { panelSessionFragment } from './panelSession';
 
 /**
  * Tauri event the main window receives when a panel window is gone; the
@@ -80,6 +81,17 @@ export interface OpenPanelWindowOptions extends PanelWindowEnvironment {
 	 * `createPanelPopOut`) uses it; the plugin refuses any other shape.
 	 */
 	background?: () => string | undefined;
+	/**
+	 * The fragment (no `#`) of the URL a new window is built with - the one
+	 * way to hand a window something per opening (Issue #1128: the ticket of
+	 * the login session, see `createPanelPopOut`'s `session`). Called each
+	 * time a window is asked for; return `undefined` for none. The plugin
+	 * accepts 1-128 characters of ASCII letters, digits, `-`, `_`, `.` and
+	 * `=`, and refuses anything else. It only applies to a window that is
+	 * built: one already open keeps its URL. A fragment is never sent to a
+	 * server.
+	 */
+	fragment?: (id: string) => string | undefined;
 }
 
 export interface ListenPanelClosedOptions extends PanelWindowEnvironment {
@@ -112,6 +124,11 @@ export async function openPanelWindow(
 		background = undefined;
 	}
 	if (typeof background === 'string' && background !== '') args.background = background;
+	// Not swallowed like the colour: what the fragment carries (a session
+	// ticket) is not a nicety, and a window opened without it would look
+	// broken ("not logged in") with no error to explain it.
+	const fragment = options.fragment?.(content.id);
+	if (typeof fragment === 'string' && fragment !== '') args.fragment = fragment;
 	await options.invoke(PANEL_OPEN_COMMAND, args);
 }
 
@@ -289,6 +306,22 @@ export interface PanelPopOutOptions<C extends PanelWindowContent = PanelWindowCo
 	 * is open.
 	 */
 	storage?: PanelPopOutStorage;
+	/**
+	 * Hands this document's login session to the panel windows it opens
+	 * (Issue #1128): pass what `sharePanelSession(...)` returned. For a shell
+	 * whose windows are on an HTTP origin and have no IPC of their own - a
+	 * window on the Tauri origin shares the process's session and needs none.
+	 * Each time a window is asked for, `admit(id)` gives the ticket that goes
+	 * into the window's URL fragment (it replaces `fragment`); when the panel
+	 * is back in the dock (its window is gone) `revoke(id)` withdraws it.
+	 * If `admit` cannot make a ticket (`undefined`) the window is not opened:
+	 * the pop-out fails like an `open` that failed (`onError`, panel stays).
+	 * Omitted = no session is handed over.
+	 */
+	session?: {
+		admit(panelId: string): string | undefined;
+		revoke(panelId: string): void;
+	};
 	/**
 	 * `connect()` could not ask which panel windows are open (the `list`
 	 * command failed - typically the capability lacks
@@ -490,6 +523,33 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 ): PanelPopOut<C> {
 	let subscription: Promise<SubscriptionResult> | null = null;
 
+	// #1128: the window is opened with the ticket of this document's session.
+	const session = options.session;
+	const openOptions: OpenPanelWindowOptions = session
+		? {
+				...options,
+				fragment: (id) => {
+					const ticket = session.admit(id);
+					// No ticket (no channel, no random source, stopped): a window opened
+					// without it would only ever say "login required", while the source
+					// window saw a success. Fail like an `open` that failed instead - the
+					// panel stays in the dock and `onError` gets the reason.
+					if (ticket === undefined) {
+						throw new Error(`panel session: no ticket could be made for panel "${id}"`);
+					}
+					return panelSessionFragment(ticket);
+				}
+			}
+		: options;
+	/** The panel has no window any more: its ticket is withdrawn. Never keeps the panel from going back. */
+	const withdraw = (id: string) => {
+		try {
+			session?.revoke(id);
+		} catch {
+			// The app's bug; the dock still gets its panel back.
+		}
+	};
+
 	// The panels that are out of the dock because of a pop-out. Outside Tauri
 	// nothing is ever popped out, and a memory another runtime left is not read.
 	const popped = new Set<string>();
@@ -641,6 +701,7 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 	const putBack = (id: string) => {
 		const call = { epoch: popOutEpochOf(id) };
 		const wasPopped = popped.delete(id);
+		withdraw(id);
 		unsaved.set(id, call);
 		// Already stored when it was popped out; a notice for a panel this
 		// object did not know is stored now.
@@ -719,6 +780,7 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 			return { error: new Error(`panel "${id}" was popped out again meanwhile`) };
 		}
 		const wasPopped = popped.delete(id);
+		withdraw(id);
 		if (keep !== undefined && (wasPopped || gone)) {
 			// The dock has the panel again, but the layout that says so is not
 			// known to be saved (the saved one lacks it since the pop-out): the
@@ -821,7 +883,7 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 				remember(id);
 			}
 			try {
-				await openPanelWindow(content, options);
+				await openPanelWindow(content, openOptions);
 			} catch (error) {
 				// The panel has left the dock but has no window: put it back rather
 				// than leave it nowhere.
@@ -868,7 +930,7 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 			opening.add(id);
 			startOpening(id);
 			try {
-				await openPanelWindow(content, options);
+				await openPanelWindow(content, openOptions);
 			} catch (error) {
 				// No window came of it: do not leave the panel nowhere. Ask again
 				// (it may have been opened by someone else) and put it back if not.

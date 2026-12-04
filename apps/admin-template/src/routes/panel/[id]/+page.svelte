@@ -17,14 +17,19 @@
 	 *    `banto-tauri-panel` plugin opens (its default route `panel/{id}`,
 	 *    ADR-0037) - not verifiable here, verify on a machine with webkit2gtk.
 	 */
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { getSessionController, resolveSettled } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
 	import { bantoReady } from '#lib/banto/setup.js';
-	import { createDashboardData } from '#lib/banto/dashboardData.svelte.js';
+	import {
+		createDashboardData,
+		type DashboardDataSource
+	} from '#lib/banto/dashboardData.svelte.js';
 	import { findDashboardWidget } from '#lib/banto/dashboardWidgets.js';
 	import PanelIcon from '#lib/components/PanelIcon.svelte';
 	import DashboardWidgetFrame from '#lib/components/dashboard/DashboardWidgetFrame.svelte';
+	import { createSessionData } from './sessionData.js';
 
 	const id = $derived(page.params.id ?? '');
 	const def = $derived(findDashboardWidget(id));
@@ -35,26 +40,76 @@
 	// Issue #260 (v2.0.0): confirmed through this window's SessionController
 	// (`resolveSettled` never rejects) - the provider has no `check()` any
 	// more.
-	let authState: 'checking' | 'ok' | 'unauthenticated' | 'unverified' = $state('checking');
+	//
+	// Issue #1128: after that first check the window FOLLOWS the controller's
+	// snapshot instead of keeping the first answer. The session is the main
+	// window's: its logout (or its closing) must take this window's session
+	// away, and its login must bring it back. A Tauri window (IPC, the
+	// process's one session) follows whenever its controller confirms the
+	// session again; in a window without IPC (a shell on an HTTP origin that
+	// wires `createPanelSessionAuthProvider` - the template does not, see
+	// docs/recipes/panel-windows.md) the hand-over tells the controller right
+	// away.
+	const controller = getSessionController();
+	let firstCheck: 'pending' | 'done' | 'unverified' = $state('pending');
 
 	$effect(() => {
 		void (async () => {
 			await bantoReady; // provider selection (spec §11.1's three-way probe) must finish first
-			const result = await resolveSettled(getSessionController());
-			if (result.outcome === 'unverified') authState = 'unverified';
-			else authState = result.snapshot.status === 'active' ? 'ok' : 'unauthenticated';
+			const result = await resolveSettled(controller);
+			firstCheck = result.outcome === 'unverified' ? 'unverified' : 'done';
 		})();
 	});
 
-	// This window is its own document (its own JS heap, no cache shared with the main window), so
-	// it reads its own copy of the data - once, and only once the session is confirmed. The
-	// widget gets it as a prop, like on the dashboard page (dashboardData.svelte.ts, #716 W1).
-	const data = createDashboardData();
-	$effect(() => {
-		if (authState !== 'ok') return;
-		void data.load();
+	const authState: 'checking' | 'ok' | 'unauthenticated' | 'unverified' = $derived.by(() => {
+		if (firstCheck === 'pending') return 'checking';
+		const snapshot = controller.snapshot;
+		if (snapshot.status === 'active') return 'ok';
+		if (snapshot.status === 'none') return 'unauthenticated';
+		// `unknown`: the check could not be made, or a change of the session is
+		// being confirmed (the controller does that by itself).
+		return firstCheck === 'unverified' || snapshot.verification.state === 'failed'
+			? 'unverified'
+			: 'checking';
 	});
-	$effect(() => () => data.dispose());
+
+	// This window is its own document (its own JS heap, no cache shared with the main window), so
+	// it reads its own copy of the data - only once the session is confirmed (again after the
+	// session came back, #1128). The widget gets it as a prop, like on the dashboard page
+	// (dashboardData.svelte.ts, #716 W1).
+	//
+	// The data belongs to the session it was read in (#1128, review of PR #1132). The session
+	// that comes back may be another user's (the main window logged out and somebody else logged
+	// in), and a data source keeps its rows while it reads again and after a failed read - so it
+	// is not reused: one source per session GENERATION (`sessionData.ts`), like the generation key
+	// of `routes/(app)/+layout.svelte`. A logout disposes it; a session that is only being
+	// confirmed again (`unknown`) keeps it, and it is drawn again only for the same generation.
+	const sessionData = createSessionData(createDashboardData, (source) => source.dispose());
+	let read = $state.raw<{ generation: number; source: DashboardDataSource } | null>(null);
+	// Read one by one: the effect below runs again when one of them changes, not at every commit
+	// of the controller (a session confirmed again as the same one reads nothing again).
+	const sessionStatus = $derived(controller.snapshot.status);
+	const sessionGeneration = $derived(controller.snapshot.generation);
+	$effect(() => {
+		const generation = sessionGeneration;
+		if (sessionStatus === 'none') {
+			read = null;
+			untrack(() => sessionData.drop());
+		} else if (authState === 'ok') {
+			// Untracked: what creating and loading the source reads is not this effect's business.
+			const source = untrack(() => sessionData.of(generation));
+			read = { generation, source };
+			untrack(() => void source.load());
+		}
+	});
+	$effect(() => () => sessionData.drop());
+	// Only the data of the session that is active NOW is ever drawn: `null` until the effect above
+	// has made this generation's (the template then says "loading").
+	const data = $derived(
+		authState === 'ok' && read !== null && read.generation === sessionGeneration
+			? read.source
+			: null
+	);
 
 	// The route's own viewport is the widget's height budget (no dashboard chrome around it
 	// here): `DashboardWidgetFrame` measures the body's content box, as in a pane of the dock.
@@ -80,7 +135,7 @@
 			<span class="title">{def?.title ?? id}</span>
 		</header>
 		<div class="panel-body">
-			{#if data.loading && data.rows.length === 0}
+			{#if data === null || (data.loading && data.rows.length === 0)}
 				<p class="panel-status">{m['common.loading']()}</p>
 			{:else if def}
 				<DashboardWidgetFrame widget={def} {data} />
