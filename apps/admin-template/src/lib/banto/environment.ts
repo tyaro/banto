@@ -135,14 +135,3 @@ export async function isEmbeddedServer(): Promise<boolean> {
 	if (isTauri()) return false;
 	return (await probeBackend()) === 'server';
 }
-
-/**
- * Is `pathname` the route of a pop-out panel window (`routes/panel/[id]`,
- * Issue #1128)? Its last two segments are `panel/<id>`, whatever base path
- * comes before them. The composition root asks this to decide which side of
- * the session hand-over (`@banto/admin-core`'s `panelSession.ts`) a
- * document is: a panel window receives the session and never shares it.
- */
-export function isPanelWindowPath(pathname: string): boolean {
-	return /(?:^|\/)panel\/[^/]+\/?$/.test(pathname);
-}

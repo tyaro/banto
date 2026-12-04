@@ -268,11 +268,14 @@ export {
 } from './panelWindow';
 
 // The login session of a panel window that has no IPC (Issue #1128,
-// docs/design/panel-session-design.md): handed over from the main window.
+// docs/design/panel-session-design.md): handed over by the window that
+// opened it, to that window only. Off unless an app wires it.
 export type {
 	PanelSessionMessage,
 	PanelSessionChannel,
+	PanelSessionTicketStorage,
 	SharePanelSessionOptions,
+	PanelSessionShare,
 	PanelSessionAuthProviderOptions,
 	PanelSessionAuthProvider
 } from './panelSession';
@@ -281,7 +284,10 @@ export {
 	DEFAULT_PANEL_SESSION_REQUEST_TIMEOUT_MS,
 	DEFAULT_PANEL_SESSION_HEARTBEAT_MS,
 	DEFAULT_PANEL_SESSION_LIVENESS_TIMEOUT_MS,
+	PANEL_SESSION_FRAGMENT_KEY,
 	parsePanelSessionMessage,
+	panelSessionFragment,
+	panelSessionTicketFromFragment,
 	sharePanelSession,
 	createPanelSessionAuthProvider
 } from './panelSession';

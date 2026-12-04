@@ -15,7 +15,9 @@ use tauri::{
     WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::config::{parse_background, validate_panel_id, PanelConfig, DEFAULT_STORE_FILE};
+use crate::config::{
+    parse_background, validate_fragment, validate_panel_id, PanelConfig, DEFAULT_STORE_FILE,
+};
 use crate::geometry::{restorable, MonitorRect, PanelGeometry};
 use crate::store::GeometryStore;
 use crate::title::document_title_script;
@@ -146,6 +148,28 @@ fn navigable_url<R: Runtime>(
     }
 }
 
+/// `url` with its fragment set to `fragment` (already validated: it needs no
+/// escaping and cannot be anything but a fragment). An app path gets it
+/// appended - Tauri joins the path onto the app's URL, which reads the `#`.
+fn with_fragment(url: WebviewUrl, fragment: &str) -> WebviewUrl {
+    match url {
+        WebviewUrl::External(mut url) => {
+            url.set_fragment(Some(fragment));
+            WebviewUrl::External(url)
+        }
+        WebviewUrl::CustomProtocol(mut url) => {
+            url.set_fragment(Some(fragment));
+            WebviewUrl::CustomProtocol(url)
+        }
+        WebviewUrl::App(path) => {
+            let path = path.to_string_lossy().replace('\\', "/");
+            let path = path.split('#').next().unwrap_or_default();
+            WebviewUrl::App(format!("{path}#{fragment}").into())
+        }
+        other => other,
+    }
+}
+
 /// Opens panel `id` in its own window, or brings the window to the front if
 /// it is already open. `async` on purpose: creating a window from a
 /// synchronous command deadlocks on Windows.
@@ -160,6 +184,12 @@ fn navigable_url<R: Runtime>(
 /// A malformed value is an error, like a bad id. It only applies to a window
 /// that is built here: one already open keeps its colour. Always opaque -
 /// WebView2 only knows an alpha of 0 or 255 (Issue #1015).
+///
+/// `fragment` (optional, [`validate_fragment`]) is put on the URL a window
+/// is built with, replacing a fragment that URL had (Issue #1128: the one
+/// thing the frontend can hand a window per opening - `@banto/admin-core`
+/// passes the ticket of the login session). A malformed value is an error.
+/// Like `background` it only applies to a window that is built here.
 #[tauri::command]
 async fn open<R: Runtime>(
     app: AppHandle<R>,
@@ -167,8 +197,12 @@ async fn open<R: Runtime>(
     id: String,
     title: String,
     background: Option<String>,
+    fragment: Option<String>,
 ) -> Result<(), String> {
     validate_panel_id(&id).map_err(|err| err.to_string())?;
+    if let Some(fragment) = fragment.as_deref() {
+        validate_fragment(fragment).map_err(|err| err.to_string())?;
+    }
     let background = match background.as_deref().or(state.config.background.as_deref()) {
         Some(value) => Some(parse_background(value).map_err(|err| err.to_string())?),
         None => None,
@@ -231,9 +265,16 @@ async fn open<R: Runtime>(
     // as before.
     let hooked = state.on_created.is_some();
     let (initial_url, target) = if hooked {
-        let target = navigable_url(&app, &config.main_label, &url)?;
+        let mut target = navigable_url(&app, &config.main_label, &url)?;
+        if let Some(fragment) = fragment.as_deref() {
+            target.set_fragment(Some(fragment));
+        }
         (about_blank(), Some(target))
     } else {
+        let url = match fragment.as_deref() {
+            Some(fragment) => with_fragment(url, fragment),
+            None => url,
+        };
         (url, None)
     };
     let mut builder = WebviewWindowBuilder::new(&app, &label, initial_url)

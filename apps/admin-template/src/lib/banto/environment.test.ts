@@ -7,13 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import tauriConf from '../../../src-tauri/tauri.conf.json';
-import {
-	TAURI_DEV_ORIGIN,
-	TAURI_ORIGINS,
-	isPanelWindowPath,
-	isTauri,
-	isTauriOrigin
-} from './environment';
+import { TAURI_DEV_ORIGIN, TAURI_ORIGINS, isTauri, isTauriOrigin } from './environment';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -99,20 +93,4 @@ describe('isTauri()', () => {
 		});
 		expect(isTauri()).toBe(false);
 	});
-});
-
-describe('isPanelWindowPath (#1128)', () => {
-	it.each(['/panel/monthly', '/panel/monthly/', '/base/app/panel/kpi-1', 'panel/x'])(
-		'%s is a panel window',
-		(pathname) => {
-			expect(isPanelWindowPath(pathname)).toBe(true);
-		}
-	);
-
-	it.each(['/', '/dashboard', '/panel', '/panel/', '/panels/monthly', '/panel/a/b', '/xpanel/a'])(
-		'%s is not',
-		(pathname) => {
-			expect(isPanelWindowPath(pathname)).toBe(false);
-		}
-	);
 });

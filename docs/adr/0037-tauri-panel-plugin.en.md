@@ -46,6 +46,12 @@ capability. The plugin owns:
   `Builder::background` sets a default, and the argument wins. The frontend passes the current screen's colour at
   every open (`createPanelPopOut`'s `background`), so a theme change is followed. A window that is already open keeps
   its colour. It is the same `open`, so no new capability permission.
+  `fragment` (optional; added with #1128) is put on the URL the window is built with. It is the one thing the
+  frontend can hand a window per opening: `@banto/admin-core` passes the ticket of the login session
+  (`panel-session=<ticket>`, [panel-session-design](../design/panel-session-design.md)). Its shape is checked by the
+  pure `validate_fragment` (ASCII letters, digits, `-`, `_`, `.`, `=`; at most 128) and a bad value is an error; the
+  plugin does not know what it means. It replaces a fragment the URL from a `url` hook had. A window that is
+  already open keeps its URL.
   When it builds the window it also hands it, through `initialization_script`, a script that puts `title` in the
   document's title (#1024): it runs before the page's own scripts and replaces the title once, when the `<title>` has
   been read; a title the page sets later goes through. No permission is added.

@@ -26,6 +26,13 @@
 //!   the window is built with, so a window opened in a dark theme is not
 //!   white until its page is drawn (Issue #1015). `Builder::background` sets
 //!   a default for calls that pass none.
+//! - **fragment**: `open` takes an optional `fragment` (ASCII letters, digits,
+//!   `-`, `_`, `.`, `=`; at most 128) that is put on the URL the window is
+//!   built with - the one thing a frontend can hand a window per opening
+//!   (Issue #1128: `@banto/admin-core` passes the ticket of the login
+//!   session, `panel-session=<ticket>`). It replaces a fragment the URL
+//!   already had. Like `background`, a window that is already open keeps
+//!   what it has.
 //! - **url / on_window_created** (Issue #1110): `Builder::url` (and
 //!   `url_on_main_origin`) decides the URL a panel window loads - a shell that
 //!   navigates its main window to a run-time origin can open its own screens.
@@ -91,7 +98,8 @@ mod plugin;
 mod tracked;
 
 pub use config::{
-    parse_background, validate_panel_id, BackgroundError, ConfigError, PanelConfig, PanelIdError,
+    parse_background, validate_fragment, validate_panel_id, BackgroundError, ConfigError,
+    FragmentError, PanelConfig, PanelIdError,
 };
 pub use geometry::{is_on_screen, restorable, MonitorRect, PanelGeometry};
 pub use store::GeometryStore;

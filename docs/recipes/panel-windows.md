@@ -130,11 +130,21 @@ plugin は自分が作った窓だけを扱う: 同じ接頭辞のアプリ自�
 既定で許さない。パネルの画面は IPC を使わない前提にする（使うなら capability の `remote.urls` が要るが、安全上は勧めない）。
 閉じた知らせ `banto://panel-closed` はメインの窓が受けるので、パネルの窓に capability は要らない。
 `initialization_script`（題名）は外の origin でも効く。
-**ログインのセッションは、メインの窓から渡す**: この窓は `sessionStorage` も自分のもの（空）なので、メインの窓の
-トークンは届かない。メインの窓で `sharePanelSession`、パネルの窓で `createPanelSessionAuthProvider`
-（`@banto/admin-core`、#1128）を使う。前提（同じ origin のすべてのページがアプリ自身のもの）と働きは
-[`@banto/admin-core` の README](../../packages/admin-core/README.md#パネルの窓へログインのセッションを渡すsharepanelsessioncreatepanelsessionauthprovider)。
-テンプレートは `lib/banto/setup.ts` の `server` の枝で配線済み。
+**ログインのセッションは、その窓を開いたメインの窓から渡す**（既定では渡らない）: この窓は `sessionStorage` も
+自分のもの（空）なので、メインの窓のトークンは届かず、何もしないと「ログインが必要」になる（#1128）。
+
+1. メインの窓: `const share = sharePanelSession({ authProvider, sessionController, ticketStorage })`
+   （`@banto/admin-core`）。`createPanelPopOut` に `session: share` を渡す。pop-out のたびに、その窓のための
+   切符が URL の fragment（`#panel-session=<切符>`）で渡る（plugin の `open` の `fragment`）。
+2. パネルの窓: `createPanelSessionAuthProvider({ panelId, ticket: panelSessionTicketFromFragment(location.hash) })`
+   を auth provider にする。データは `SessionController` の `generation` ごとに作り直す
+   （テンプレートの `routes/panel/[id]` の `sessionData.ts`）。
+
+答えるのは**その窓を開いたメインの窓だけ**で、パネルは同じブラウザのほかのログイン済みのタブ・窓へ乗り換えない
+（開いた窓がログアウト・閉じたら「ログインが必要」）。前提（同じ origin のすべてのページがアプリ自身のもの）と
+働きは [`@banto/admin-core` の README](../../packages/admin-core/README.md#パネルの窓へログインのセッションを渡すsharepanelsessioncreatepanelsessionauthprovider)。
+**テンプレートは配線していない**: Tauri 版のパネルの窓は IPC でセッションを共有し、ブラウザには pop-out が
+無いので、使う場面が無い。HTTP の provider で動くシェルが、自分の composition root で配線する。
 
 ## 3. フロント: パネルの窓のルート
 

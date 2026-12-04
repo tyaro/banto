@@ -40,6 +40,11 @@ plugin が持つもの:
   （WebView2 は背景の alpha を 0 と 255 しか扱えない。`#rrggbbaa` は受けない）。`Builder::background` の既定があり、引数の
   値が優先。フロントは開くたびに今の画面の色を渡す（`createPanelPopOut` の `background`）ので、テーマの切り替えに追従する。
   すでに開いている窓の色は変えない。同じ `open` なので capability の追加は要らない。
+  `fragment`（省略可。#1128 で追加）は、作る窓の URL の fragment に載せる文字列。フロントが窓ごとに値を渡せる
+  唯一の口で、`@banto/admin-core` はログインのセッションを渡すための切符（`panel-session=<切符>`）を載せる
+  （[panel-session-design](../design/panel-session-design.md)）。形は純粋な `validate_fragment` で検査し
+  （英数字・`-`・`_`・`.`・`=`、128 字まで）、違えばエラー。plugin は意味を知らない。`url` hook が返した URL に
+  fragment があれば置き換える。すでに開いている窓の URL は変えない。
   窓を作るとき、`title` を文書の題名にも入れる script を `initialization_script` で渡す（#1024。ページの script が
   動く前に走り、`<title>` を読み終えた時点で 1 回だけ置き換える。ページが後から付ける題名はそのまま通る。
   権限は増えない）。

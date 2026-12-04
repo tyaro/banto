@@ -41,15 +41,12 @@ import {
 	createHttpUiSettings,
 	createInMemoryDataProvider,
 	createLocalUiSettings,
-	createPanelSessionAuthProvider,
 	createSseEventProvider,
 	createTauriAuthProvider,
 	createTauriDataProvider,
 	createTauriEventProvider,
 	createTauriUiSettings,
-	getSessionController,
-	initBanto,
-	sharePanelSession
+	initBanto
 } from '@banto/admin-core';
 import type { Notifier, UiSettingsProvider } from '@banto/admin-core';
 // Safe to import in a plain browser (no Tauri runtime): only ever *called*
@@ -57,7 +54,7 @@ import type { Notifier, UiSettingsProvider } from '@banto/admin-core';
 import { invoke } from '@tauri-apps/api/core';
 import { toastStore } from '#lib/toast.svelte.js';
 import { startConnectionMonitor } from './connection.svelte';
-import { CSRF_HEADER, isDemoBuild, isPanelWindowPath, isTauri, probeBackend } from './environment';
+import { CSRF_HEADER, isDemoBuild, isTauri, probeBackend } from './environment';
 import { demoAuthProvider } from './providers/demo';
 import { resources } from './resources';
 import { sampleItems } from './sampleData';
@@ -158,40 +155,13 @@ export const bantoReady: Promise<void> = (async () => {
 		const connection = startConnectionMonitor();
 		// The page lives as long as the monitor; only a dev hot-reload replaces the module.
 		import.meta.hot?.dispose(() => connection.dispose());
-		const webAuthProvider = createHttpAuthProvider({ onRequestResult: connection.reportRequest });
-		// Issue #1128 (docs/design/panel-session-design.md): a pop-out panel
-		// window opened on this HTTP origin (a shell whose main window was sent
-		// to a local service) has no IPC and its own, empty `sessionStorage` -
-		// it takes the session the main window hands over and keeps it in
-		// memory. A panel route whose document already holds a token of its
-		// own (the route opened in a logged-in tab, or Remember me) keeps
-		// using that one, as before.
-		const panelWindow =
-			typeof location !== 'undefined' &&
-			typeof location.pathname === 'string' &&
-			isPanelWindowPath(location.pathname);
-		const authProvider =
-			panelWindow && webAuthProvider.getToken() === null
-				? createPanelSessionAuthProvider({ onRequestResult: connection.reportRequest })
-				: webAuthProvider;
+		const authProvider = createHttpAuthProvider({ onRequestResult: connection.reportRequest });
 		const dataProvider = createHttpDataProvider({
 			getToken: authProvider.getToken,
 			onRequestResult: connection.reportRequest
 		});
 		uiSettings = createHttpUiSettings({ getToken: authProvider.getToken });
 		initBanto({ dataProvider, authProvider, notifier, resources });
-		// The other side of #1128: every document that is NOT a panel window
-		// answers panel windows of this origin with its session and announces
-		// its logout / token changes. A panel window never shares (panels do
-		// not answer each other). Relies on every page of this origin being
-		// this app's own (design §4.1).
-		if (!panelWindow) {
-			const stopSharing = sharePanelSession({
-				authProvider: webAuthProvider,
-				sessionController: getSessionController()
-			});
-			import.meta.hot?.dispose(stopSharing);
-		}
 		connectEvents(createSseEventProvider({ getToken: authProvider.getToken }), {
 			connection: connection.stream
 		});
