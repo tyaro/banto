@@ -1208,8 +1208,14 @@ mod tests {
     async fn upload_detects_pdf_by_magic_bytes_without_thumbnail() {
         let (svc, _dir) = service().await;
         let created = svc
-            .upload(new_attachment("items", "42", "a.bin", b"%PDF-1.7
-%body".to_vec()))
+            .upload(new_attachment(
+                "items",
+                "42",
+                "a.bin",
+                b"%PDF-1.7
+%body"
+                    .to_vec(),
+            ))
             .await
             .expect("upload should succeed");
         assert_eq!(created.mime, "application/pdf");
@@ -1220,7 +1226,12 @@ mod tests {
     async fn upload_pdf_magic_requires_the_dash() {
         let (svc, _dir) = service().await;
         let created = svc
-            .upload(new_attachment("items", "42", "a.pdf", b"%PDF1.7 not quite".to_vec()))
+            .upload(new_attachment(
+                "items",
+                "42",
+                "a.pdf",
+                b"%PDF1.7 not quite".to_vec(),
+            ))
             .await
             .expect("upload should succeed");
         assert_eq!(created.mime, DEFAULT_MIME);
