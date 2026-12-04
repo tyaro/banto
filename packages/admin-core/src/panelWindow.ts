@@ -314,6 +314,8 @@ export interface PanelPopOutOptions<C extends PanelWindowContent = PanelWindowCo
 	 * Each time a window is asked for, `admit(id)` gives the ticket that goes
 	 * into the window's URL fragment (it replaces `fragment`); when the panel
 	 * is back in the dock (its window is gone) `revoke(id)` withdraws it.
+	 * If `admit` cannot make a ticket (`undefined`) the window is not opened:
+	 * the pop-out fails like an `open` that failed (`onError`, panel stays).
 	 * Omitted = no session is handed over.
 	 */
 	session?: {
@@ -528,7 +530,14 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 				...options,
 				fragment: (id) => {
 					const ticket = session.admit(id);
-					return ticket === undefined ? undefined : panelSessionFragment(ticket);
+					// No ticket (no channel, no random source, stopped): a window opened
+					// without it would only ever say "login required", while the source
+					// window saw a success. Fail like an `open` that failed instead - the
+					// panel stays in the dock and `onError` gets the reason.
+					if (ticket === undefined) {
+						throw new Error(`panel session: no ticket could be made for panel "${id}"`);
+					}
+					return panelSessionFragment(ticket);
 				}
 			}
 		: options;

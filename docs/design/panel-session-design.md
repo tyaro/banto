@@ -207,6 +207,7 @@ const authProvider = createPanelSessionAuthProvider({
 - `panelWindow.ts`: `openPanelWindow` の options に `fragment?: (id) => string | undefined`（plugin の `open` の
   `fragment` へ）。`createPanelPopOut` の `session?: { admit, revoke }` は、窓を頼むたびに `admit` して
   `panel-session=<切符>` を fragment にし、パネルがドックへ戻るときに `revoke` する。
+  切符を作れない（`admit` が `undefined`）ときは `open` を呼ばず、`open` の失敗と同じ経路（`onError`・パネルはドックに残る）に乗せる。
 - `banto-tauri-panel`: `open` に `fragment: Option<String>`（`validate_fragment`: 英数字・`-`・`_`・`.`・`=`、
   1〜128 字）。作る窓の URL の fragment に載せる（`url` hook が返した URL に fragment があれば置き換える。
   `on_window_created` があるときは、navigate する先に載せる）。ほかの挙動は変わらない。

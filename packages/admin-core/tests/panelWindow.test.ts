@@ -1723,6 +1723,21 @@ describe('createPanelPopOut: session (Issue #1128)', () => {
 		]);
 	});
 
+	it('with a session that cannot make a ticket, open is not called and the pop-out fails', async () => {
+		const onError = vi.fn();
+		const detach = vi.fn(() => true);
+		const { popOut, session, opened, restore } = setup({ onError, detach });
+		session.admit.mockImplementation(() => undefined);
+		popOut.onPopOut!(MEMO);
+		await tick();
+		await tick();
+		expect(opened()).toEqual([]);
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(onError.mock.calls[0][1]).toEqual(MEMO);
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+		expect(restore).toHaveBeenCalledWith('memo');
+	});
+
 	it('a window that could not be opened leaves no ticket behind', async () => {
 		const { popOut, invoke, session } = setup({ onError: () => {} });
 		invoke.mockImplementationOnce(async () => {
