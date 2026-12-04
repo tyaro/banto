@@ -22,8 +22,57 @@
 
 ## [Unreleased]
 
+## [11.3.0] - 2026-12-04
+
+**v11.3.0 — 後方互換の機能追加と、1 つの運用上の挙動変更。** `banto-attachments` の `detect_mime` が、先頭が `%PDF-` の本体を `application/pdf` と判定するようになった（#1144。これまでは `application/octet-stream`）。あわせて admin-template の `attachmentsAdmin.ts` に公開関数 `getAttachmentBlob(meta)` を足した。**minor** の根拠は次のとおり: 公開 API（`crates/*/src` の `pub`、`packages/*/src/index.ts` の export）の削除・改名は無く、migration なし。DB の変換は無いので、旧版（`v11.2.0`）のバイナリで同じ DB をそのまま開ける。ただし、新しい PDF のアップロードの mime が `application/octet-stream` から `application/pdf` に変わる。既存の行は移行しないので変わらない。[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の「2.x 以降の運用上の挙動変更」として、下の消費側への注意に明記して minor と判断した（オーナー判断）。下流の派生アプリからの要請 #1144 の対応がこの版に入った。
+
+**消費側への注意**:
+
+1. **mime が `application/octet-stream` であることを前提に「一般のファイル」と扱うコード**（アイコンの出し分けなど）は、`application/pdf` も扱うよう見直す（#1144）。
+2. **既存の行の mime は変わらない**。v11.3.0 より前にアップロードした PDF は `application/octet-stream` のまま（移行しない）。拡張子での判定を残すならそのため。
+3. ダウンロードは引き続き `Content-Disposition: attachment`。PDF はサムネイルの対象外。
+4. admin-template を取り込んだアプリは `getAttachmentBlob(meta)` を使える。CSP の `connect-src 'self'` が `blob:` の fetch を拒むため、`getDownloadUrl` の結果を pdf.js などに読ませることはできない。型付きの Blob はこちらで渡す。
+
+移行の手順（v11.2.0 から）:
+
+1. 依存のタグを `v11.2.0` から `v11.3.0` に上げる（npm と Rust を同じタグに）。
+2. コピーしたテンプレートを追従しているアプリは、下の B の一覧のファイルを取り込む。
+3. DB・設定は変更なし（migration なし）。戻すときは、依存のタグを `v11.2.0` に戻すだけでよい（DB はそのまま旧版で開ける。v11.3.0 の間に PDF として `application/pdf` で保存された行は、旧版でも一般のファイルとして扱われるだけで読める）。テンプレートの `getAttachmentBlob` を使うコードを入れたアプリは、そのコードも一緒に戻す。
+
+派生アプリへの影響:
+
+| 経路                             | 影響                 | 内容                                                                         |
+| -------------------------------- | -------------------- | ---------------------------------------------------------------------------- |
+| A. 依存（`@banto/*`・`banto-*`） | あり（挙動）         | `v11.2.0` → `v11.3.0`。API の削除・改名は無い。新しい PDF の mime が変わる。 |
+| B. コピーしたテンプレート        | あり（取り込むとき） | `attachmentsAdmin.ts` の `getAttachmentBlob`（#1144）。                      |
+| C. DB・設定・配布資産            | なし                 | migration なし。既存の行の mime は変わらない。                               |
+
+### A. 共通パッケージ・クレート
+
+- 対象: `banto-attachments`（`detect_mime` の判定）。ほかのパッケージとクレートは版数のみ。
+- 更新: `v11.2.0` → `v11.3.0`（npm と Rust を同じタグに）。
+- 依存を上げずに留まれるか: できる（`v11.2.0` のタグに固定したまま使える）。
+
+### B. コピーしたテンプレート
+
+取り込むファイル:
+
+- `apps/admin-template/src/lib/banto/attachmentsAdmin.ts`（#1144。`getAttachmentBlob`）
+
+### C. DB・設定・配布資産
+
+- マイグレーション: 追加なし（migration なし）。設定キー: 追加なし。capability・CSP: 変更なし。配布物: 変更なし。
+- 配布物に影響しないもの: 外部利用 fixture の ref 更新。
+
+### 変更の一覧
+
 - feat(attachments): `detect_mime` が先頭 `%PDF-` の本体を `application/pdf` と判定する（#1144）。クライアント申告は引き続き使わない。サムネイル対象外・ダウンロードは `attachment` のまま・既存の行の mime は移行しない（新規アップロードから効く）。あわせて admin-template の `attachmentsAdmin.ts` に公開関数 `getAttachmentBlob(meta)`（型付き Blob を返す。CSP の `connect-src 'self'` が `blob:` の fetch を拒むため、`getDownloadUrl` の結果を pdf.js などに読ませられない代わり）を足し、`getDownloadUrl` はそれを使う形にした。
+
 - chore(fixtures): v11.2.0 のタグ後の外部利用 fixture の ref を `v11.2.0` に更新した。[11.2.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認する。タグの後の後片付け PR で、run と版を追記する。
 
 ## [11.2.0] - 2026-12-04
 

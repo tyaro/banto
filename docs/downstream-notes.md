@@ -11,6 +11,17 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## v11.3.0
+
+CHANGELOG [11.3.0] の消費側への注意を正とする。以下は下流向けの補足（宛先があるものは見出しに書く）。
+
+- **派生アプリからの要請 #1144**: この版に入った。
+  - `detect_mime` が先頭 `%PDF-` の本体を `application/pdf` と判定する。これまでは `application/octet-stream`。`application/octet-stream` を前提に「一般のファイル」と扱うコード（アイコンの出し分けなど）は `application/pdf` も扱うよう見直す。
+  - 既存の行の mime は変わらない（移行しない）。v11.3.0 より前にアップロードした PDF は `application/octet-stream` のまま。拡張子での判定を残すならそのため。
+  - ダウンロードは引き続き `Content-Disposition: attachment`。PDF はサムネイルの対象外。
+  - admin-template を取り込んだアプリは `getAttachmentBlob(meta)` を使える。CSP の `connect-src 'self'` が `blob:` の fetch を拒むため、pdf.js などにはこちらで Blob を渡す。
+  - migration は増えない（v11.2.0 の DB はそのまま）。capability・CSP も変わらない。旧版（v11.2.0）のバイナリで同じ DB を開ける。
+
 ## v11.2.0
 
 CHANGELOG [11.2.0] の消費側への注意を正とする。以下は下流向けの補足（宛先があるものは見出しに書く）。
