@@ -32,7 +32,8 @@
 		isStructureChangeDeferred,
 		messages,
 		onLayoutCommit,
-		background
+		background,
+		onPopOut
 	}: {
 		dock: DockState;
 		clamp?: ClampOptions;
@@ -46,6 +47,7 @@
 		messages?: HostProps['messages'];
 		onLayoutCommit?: HostProps['onLayoutCommit'];
 		background?: HostProps['background'];
+		onPopOut?: HostProps['onPopOut'];
 	} = $props();
 
 	let hostRef: ReturnType<typeof DockHost> | undefined = $state();
@@ -71,6 +73,7 @@
 	{messages}
 	{onLayoutCommit}
 	{background}
+	{onPopOut}
 />
 
 {#snippet panel(content: PanelContent)}

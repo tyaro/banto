@@ -523,7 +523,7 @@
 					{collapsed ? '▸' : '▾'}
 				</button>
 			{/if}
-			{#if !collapsed && onPopOut && capsOf(node.id).undock}
+			{#if !collapsed && onPopOut && capsOf(node.id).undock && capsOf(node.id).popOut}
 				<button
 					type="button"
 					class="popout-btn"
@@ -617,7 +617,7 @@
 							style:--_icon={child.icon ? 1 : 0}
 							style:--_controls={i === node.activeIndex
 								? 1 +
-									(onPopOut && capsOf(child.id).undock ? 1 : 0) +
+									(onPopOut && capsOf(child.id).undock && capsOf(child.id).popOut ? 1 : 0) +
 									(capsOf(child.id).close ? 1 : 0)
 								: 0}
 							onpointerdown={(event) =>
@@ -642,7 +642,7 @@
 							<span class="title" title={child.title}>{child.title}</span>
 							{#if i === node.activeIndex}
 								<DockPanelMenu panelId={child.id} title={child.title} {t} />
-								{#if onPopOut && capsOf(child.id).undock}
+								{#if onPopOut && capsOf(child.id).undock && capsOf(child.id).popOut}
 									<button
 										type="button"
 										class="popout-btn"
