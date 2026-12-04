@@ -44,7 +44,7 @@ async fn attachments_list(
 
 test('1 つの attachment_caller だけが作る経路は通る', () => {
 	const src = BUILDER + GOOD_HANDLER;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), []);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), []);
 	assert.equal(countAttachmentCallerBuilders(src), 1);
 });
 
@@ -61,7 +61,9 @@ async fn attachments_delete(session: AuthenticatedSession) -> Result<StatusCode,
     Ok(StatusCode::NO_CONTENT)
 }
 `;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), ['attachments_delete']);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), [
+		'attachments_delete'
+	]);
 });
 
 test('パス付き・改行ありのリテラルも拾い、複数あれば全部返る', () => {
@@ -77,7 +79,7 @@ async fn attachments_list_body(state: &AppState) -> Result<(), BantoError> {
     Ok(())
 }
 `;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), [
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), [
 		'attachments_list_body',
 		'attachments_list_body'
 	]);
@@ -88,7 +90,7 @@ test('関数の外（static など）のリテラルは null で返る', () => {
 	const src = `
 static LOCAL: AttachmentCaller<'static> = AttachmentCaller { username: "local", role: Role::Admin, permissions: &NONE };
 ${BUILDER}`;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), [null]);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), [null]);
 });
 
 test('型としての言及と構造体の定義はリテラルではない', () => {
@@ -106,7 +108,7 @@ pub async fn authorize_attachment_read(
     Ok(true)
 }
 `;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), []);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), []);
 	assert.equal(countAttachmentCallerBuilders(src), 0);
 });
 
@@ -123,8 +125,20 @@ mod tests {
     }
 }
 `;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(withoutTestModules(src)), []);
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), ['viewer']);
+	assert.deepEqual(
+		attachmentCallerLiteralsOutsideBuilder(withoutTestModules(src), { allowBuilder: true }),
+		[]
+	);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), ['viewer']);
+});
+
+test('許可がなければ attachment_caller の中のリテラルも違反（別の REST モジュールの同名関数）', () => {
+	// rest/ の別ファイルに同名のローカル関数を作ってもすり抜けない。
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(BUILDER), ['attachment_caller']);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(BUILDER, { allowBuilder: false }), [
+		'attachment_caller'
+	]);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(BUILDER, { allowBuilder: true }), []);
 });
 
 test('経路が AttachmentsService::delete を直接呼ぶと数えられる（改行ありも）', () => {
@@ -173,7 +187,11 @@ test(
 			'apps/admin-template/src-tauri/src/lib.rs'
 		]) {
 			const src = read(rel);
-			assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), [], rel);
+			assert.deepEqual(
+				attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }),
+				[],
+				rel
+			);
 			assert.equal(countAttachmentCallerBuilders(src), 1, rel);
 			assert.equal(directAttachmentDeleteCalls(src), 0, rel);
 		}
