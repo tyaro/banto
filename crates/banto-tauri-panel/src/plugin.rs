@@ -19,7 +19,7 @@ use crate::config::{parse_background, validate_panel_id, PanelConfig, DEFAULT_ST
 use crate::geometry::{restorable, MonitorRect, PanelGeometry};
 use crate::store::GeometryStore;
 use crate::title::document_title_script;
-use crate::tracked::TrackedWindows;
+use crate::tracked::{Stage, TrackedWindows};
 use crate::PANEL_CLOSED_EVENT;
 
 /// The plugin's name: the frontend invokes `plugin:banto-tauri-panel|open`
@@ -177,9 +177,15 @@ async fn open<R: Runtime>(
     let label = config.label_for(&id);
 
     if let Some(window) = app.get_webview_window(&label) {
-        if !state.windows.is_tracked(&label) {
+        match state.windows.stage_of(&label) {
             // A window of the app's own with this label: not ours to focus.
-            return Err(format!("window label {label} is already in use"));
+            None => return Err(format!("window label {label} is already in use")),
+            // Another `open` of this panel is between the build and the end
+            // of its hook and navigation. That one may still fail and destroy
+            // the window without a `panel-closed`, so this call must not
+            // answer `Ok` for it - and it does not wait either.
+            Some(Stage::Preparing) => return Err(format!("panel {id} is still opening")),
+            Some(Stage::Ready) => {}
         }
         let _ = window.unminimize();
         let _ = window.show();
@@ -250,8 +256,10 @@ async fn open<R: Runtime>(
     // the handle, e.g. when its first load is refused - finds the id, takes
     // it out of `list` and sends `panel-closed`. Tracked after them, such a
     // `Destroyed` could be handled first and the id would stay in `list` for
-    // a window that is gone.
-    state.windows.track(&label, &id);
+    // a window that is gone. Tracked as "preparing": until the hook and the
+    // navigation are through, a second `open` of this panel is refused
+    // instead of being handed a window that may still be destroyed below.
+    state.windows.track_preparing(&label, &id);
     if let (Some(hook), Some(target)) = (&state.on_created, target) {
         let prepared =
             hook(&window).and_then(|()| window.navigate(target).map_err(|e| e.to_string()));
@@ -263,6 +271,10 @@ async fn open<R: Runtime>(
             return Err(err);
         }
     }
+    // Nothing can fail from here on: the window is the panel's, and a later
+    // `open` of it shows this window. (`false` - the app destroyed the window
+    // meanwhile - needs nothing: `Destroyed` has announced it.)
+    state.windows.mark_ready(&label);
 
     if let Some(geometry) = restore {
         let _ = window.set_position(PhysicalPosition::new(geometry.x, geometry.y));
@@ -490,6 +502,11 @@ impl<R: Runtime> Builder<R> {
     /// window gets `panel-closed`, like any closed panel. Only if the app
     /// destroys the window while `f` or the navigation is failing anyway
     /// can `open` answer `Err` with the notice already sent.
+    ///
+    /// Until `f` and the navigation are through, the window is only being
+    /// prepared: a second `open` of the same panel in that time answers
+    /// `Err` (`panel <id> is still opening`) instead of showing a window
+    /// that may still be destroyed. `list` has the panel from the build on.
     ///
     /// Work `f` hands to the main thread (`with_webview`) is queued in order
     /// and so runs before the navigation: a handler registered there (e.g.

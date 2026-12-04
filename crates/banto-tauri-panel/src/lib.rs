@@ -34,7 +34,9 @@
 //!   `about:blank`, the hook runs, then it navigates. Both unset: unchanged.
 //!   The window is tracked before the hook runs (Issue #1122): if the app
 //!   destroys it later (its first load was refused), it leaves `list` and
-//!   `banto://panel-closed` is sent.
+//!   `banto://panel-closed` is sent. While the hook and the navigation run,
+//!   a second `open` of the same panel answers `Err` (it is not handed a
+//!   window that may still be destroyed); `list` already has the panel.
 //!   A window on an external origin gets no IPC from Tauri by default, so its
 //!   screen must not use IPC (a capability `remote.urls` would allow it; not
 //!   recommended). `banto://panel-closed` goes to the main window, so the panel

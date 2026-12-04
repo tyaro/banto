@@ -210,7 +210,7 @@ the behaviour is unchanged).
   `navigate` has started and does not wait for the load. An app that learns later that the first load was refused or failed
   may `destroy` the window it got in `f` at any time; the window then leaves `list` and `panel-closed` is emitted (up to
   v11.0.0 the window was tracked after `navigate`, so a `Destroyed` handled before that left the id of a window that was
-  gone in `list`). Work `f` hands to the main thread with `with_webview` is queued in order and so runs
+  gone in `list`). Until `f` and `navigate` are through the window is tracked as "preparing", then as "ready". A second `open` of the same id that arrives while it is preparing gets an `Err` and is not shown the window (if the first `open` fails, the window is destroyed without a notice, so an `Ok` would leave that caller with a success but no window and no `panel-closed`; it does not wait). `list` includes a preparing window (so that a caller whose `open` was refused and that checks `list` does not take a panel that is still opening for one without a window and put it back into the dock). Work `f` hands to the main thread with `with_webview` is queued in order and so runs
   before `navigate` (meant for registering WebView2's `ServerCertificateErrorDetected`).
 
 **Why `about:blank`**: `WebviewWindowBuilder`'s build creates the window and starts its first load in one step, with no point
