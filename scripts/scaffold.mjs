@@ -1285,12 +1285,21 @@ function removeAttachments() {
 		'rest: attachments_router の合流除去',
 		`        .merge(attachments_router(
             attachments,
-            items,
+            crate::attachment_wiring::AttachmentParents::new(items, resources),
             audit,
             auth.clone(),
             events,
         ))
 `
+	);
+	// `Services.resources` は添付の親の判定（AttachmentParents、Issue #1129）だけが読む。
+	// 欄そのものはコア（`AppResources`）なので残し、destructure では捨てる
+	// （束縛を残すと unused variable で `-D warnings` が落ちる）。
+	swapText(
+		REST_MOD,
+		'rest: api_router destructure の resources を読み捨てに',
+		`        metrics,\n        resources,\n    } = services;`,
+		`        metrics,\n        resources: _,\n    } = services;`
 	);
 	editFile(REST_MOD, 'rest: 添付除去後に items_router の clone を外す', (s) => {
 		// display の再実行では items_router 自体を既に除去している。

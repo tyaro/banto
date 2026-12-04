@@ -55,7 +55,8 @@ Banto（番頭）は **PC1台から始めて、必要に応じて LAN 内へ共�
   （rename / add-resource / remove-optional-assets / consume-as-git-dependency /
   lan-access / database-backup / windows-setup / no-login-app / scan-wedge /
   notifications / tree-svelte / three-pane-screen / image-assets / add-role /
-  dashboard-widgets / touch-keys / panel-windows / open-external-url / open-local-pdf）。
+  dashboard-widgets / touch-keys / panel-windows / open-external-url / open-local-pdf /
+  add-attachment-target）。
 
 ## タスク別の入り口
 
@@ -64,6 +65,9 @@ Banto（番頭）は **PC1台から始めて、必要に応じて LAN 内へ共�
   定型コードは `pnpm banto add resource <name>` が Rust 側まで生成する（同レシピ「生成器で足す」）。
 - **RBAC ロールを追加する（admin/editor/viewer に足す）** →
   [docs/recipes/add-role.md](docs/recipes/add-role.md)。
+- **添付先のリソースを増やす（`items` 以外のレコードにファイルを付ける）** →
+  [docs/recipes/add-attachment-target.md](docs/recipes/add-attachment-target.md)。
+  upload・読み取り・削除の親の判定（`attachment_wiring` のフック）もここ。
 - **利用パッケージをアプリへ組み込む**（scan-wedge / 通知トースト / tree-svelte / 画像の取込）→
   [docs/recipes/](docs/recipes/)（README から切り出したトラックB レシピ群）。
 - **オプション資産を一括で外す（dock/charts/glass/コマンドパレット/添付/帳票/ツリー）** →

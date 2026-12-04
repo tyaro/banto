@@ -533,7 +533,7 @@ async fn main() {
     // so every response - static UI, `/api/*` JSON, and SSE alike - gets
     // the baseline security headers, regardless of which inner router
     // produced it.
-    let added_resources = resources_router(resources, audit.clone(), auth.clone());
+    let added_resources = resources_router(resources.clone(), audit.clone(), auth.clone());
     // [scaffold:config-drafts] begin
     // `/api/config/*` (Issue #938), next to `api_router` like the added
     // resources.
@@ -554,6 +554,7 @@ async fn main() {
         attachments,
         system_info,
         metrics,
+        resources,
     };
     let app = with_security_headers(
         api_router(services, auth, events)
