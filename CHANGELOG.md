@@ -24,14 +24,14 @@
 
 ## [11.2.0] - 2026-12-04
 
-**v11.2.0 — 後方互換の機能追加。** テンプレートの添付の配線に、添付のフックへ渡す `AttachmentCaller` へのセッションの権限キー `permissions`（#1140）と、削除の後に親の側を片付けるフック `after_attachment_delete`・削除の入口 `delete_attachment`（#1141）を足し、`banto-server` に公開関数 `routes::recheck_role_at_least_with_permissions` を足した。あわせて `--preset display` の後の `src-tauri` の clippy の警告（#1137）と不安定な試験（#1138）を直した。**minor** の根拠は次のとおり: `git diff -U0 v11.1.0 origin/main -- 'crates/*/src'` の `^-\s*pub` は 0 件、`packages/*/src/index.ts` の export の削除は 0 件、migration なし。旧版（`v11.1.0`）へそのまま戻せる。ただし `AttachmentCaller` に欄 `permissions` が増えたので、構造体リテラルで作っている派生アプリにはソース互換の破壊になる。[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の「フィールド追加…消費側への注意を明記して minor」に当たるとして、下の消費側への注意に明記して minor と判断した（オーナー判断）。挙動の変化は、Tauri の添付の 5 コマンドが、セッションの照合の間にスロットが付け替わったとき `Unauthorized`（`require_permission` と同じ）で終えること。下流 banto-industrial の要請 #1140・#1141 の対応がこの版に入った。
+**v11.2.0 — 後方互換の機能追加。** テンプレートの添付の配線に、添付のフックへ渡す `AttachmentCaller` へのセッションの権限キー `permissions`（#1140）と、削除の後に親の側を片付けるフック `after_attachment_delete`・削除の入口 `delete_attachment`（#1141）を足し、`banto-server` に公開関数 `routes::recheck_role_at_least_with_permissions` を足した。あわせて `--preset display` の後の `src-tauri` の clippy の警告（#1137）と不安定な試験（#1138）を直した。**minor** の根拠は次のとおり: `git diff -U0 v11.1.0 origin/main -- 'crates/*/src'` の `^-\s*pub` は 0 件、`packages/*/src/index.ts` の export の削除は 0 件、migration なし。DB の変換は無いので、旧版（`v11.1.0`）のバイナリで同じ DB を開ける。ただし、テンプレートを取り込んだアプリをソースから戻すときは、テンプレートの変更と依存のタグを一緒に戻す（テンプレートを v11.2.0 のまま依存だけ `v11.1.0` にすると、`recheck_role_at_least_with_permissions` が無くてビルドできない）。また `AttachmentCaller` に欄 `permissions` が増えたので、構造体リテラルで作っている派生アプリにはソース互換の破壊になる。[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の「フィールド追加…消費側への注意を明記して minor」に当たるとして、下の消費側への注意に明記して minor と判断した（オーナー判断）。挙動の変化は、Tauri の添付の 5 コマンドが、セッションの照合の間にスロットが付け替わったとき `Unauthorized`（`require_permission` と同じ）で終えること。下流の派生アプリからの要請 #1140・#1141 の対応がこの版に入った。
 
 **消費側への注意**:
 
 1. **`AttachmentCaller { … }` を構造体リテラルで作っている派生アプリ**（#1140。試験の定数など）は、欄 `permissions` を足す（権限キーを使わなければ `&SessionPermissions::none()` 相当）。自前で `AttachmentCaller` に権限の欄を足していたアプリは、その欄とハンドラ・コマンドの受け渡しを外して `caller.permissions` に置き換えられる。
 2. **経路から `state.attachments.delete(..)`（`AttachmentsService::delete`）を直接呼んでいるアプリ**（#1141）は、`attachment_wiring::delete_attachment` に差し替える（`pnpm verify:architecture` の `attachment-guard` で落ちる）。両経路に手で足していた削除後の「添付 id を持つ親の側の行を消す」後始末は、フック `after_attachment_delete` へ移せる（ベストエフォートで、完了や再試行は保証しない）。
 3. **Tauri の添付の 5 コマンド**は、照合の間にセッションのスロットが付け替わったとき（ログアウト・別ユーザーのログインと同時）`Unauthorized` で終える（#1140。`require_permission` と同じ）。
-4. **下流 banto-industrial の要請 #1140・#1141** の対応がこの版に入った（上の 1・2）。
+4. **下流の派生アプリからの要請 #1140・#1141** の対応がこの版に入った（上の 1・2）。
 
 移行の手順（v11.1.0 から）:
 

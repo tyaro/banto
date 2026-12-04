@@ -15,10 +15,10 @@
 
 CHANGELOG [11.2.0] の消費側への注意を正とする。以下は下流向けの補足（宛先があるものは見出しに書く）。
 
-- **banto-industrial（要請 #1140・#1141）**: 2 件ともこの版に入った。
+- **派生アプリからの要請 #1140・#1141**: 2 件ともこの版に入った。
   - **#1140**: `attachment_wiring::AttachmentCaller` に `permissions: &SessionPermissions` が増えた。`AttachmentCaller { … }` を構造体リテラルで作っている所は欄を足す（`&SessionPermissions::none()` 等）。権限キーで親のレコードの可否を決めるリソースは、両経路のガードを触らずフックだけで判定できる。Tauri の添付の 5 コマンドは、照合の間にスロットが付け替わると `Unauthorized`。
   - **#1141**: 削除の後のフック `after_attachment_delete` と入口 `delete_attachment` が増えた。経路で `state.attachments.delete(..)` を直接呼んでいたら `delete_attachment` に差し替える（`attachment-guard` で落ちる）。両経路に手で足していた削除後の後始末はフックへ移せる（ベストエフォート。完了・再試行は保証しない）。
-  - migration は増えない（v11.1.0 の DB はそのまま）。capability・CSP も変わらない。旧版（v11.1.0）へそのまま戻せる。
+  - migration は増えない（v11.1.0 の DB はそのまま）。capability・CSP も変わらない。旧版（v11.1.0）のバイナリで同じ DB を開ける。テンプレートを取り込んだアプリをソースから戻すときは、テンプレートの変更と依存のタグを一緒に戻す（依存だけ v11.1.0 にすると `recheck_role_at_least_with_permissions` が無くてビルドできない）。
 
 ## v11.1.0
 
