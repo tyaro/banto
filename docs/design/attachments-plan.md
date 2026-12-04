@@ -107,7 +107,8 @@ CREATE INDEX idx_attachments_record ON attachments(resource, resource_id);
 
 - 対象: `image::guess_format` がマジックバイトで JPEG/PNG/WebP/GIF と
   判定したもの（クライアント申告 MIME は信用しない。判定結果を `mime` に
-  正規化して保存）
+  正規化して保存）。なお先頭が `%PDF-` のものは `mime = application/pdf`
+  にするが、サムネイル対象外（#1144）
 - 非対象ファイルは汎用ファイル扱い（`has_thumbnail = 0`、UI は種別
   アイコン表示）
 - 生成: 長辺 256px に縮小、JPEG（品質 80）で `{id}.thumb.jpg` に保存。

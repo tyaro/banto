@@ -339,7 +339,9 @@ without a runtime guard are **upheld by reviewing every call site**.
 
 - **Detect MIME by magic bytes. Do not use the client's declaration.**
   `banto-attachments` `detect_mime` limits to four formats via the magic bytes
-  of `image::guess_format`; anything else is `application/octet-stream`.
+  of `image::guess_format`, plus `application/pdf` when the body starts with
+  `%PDF-` (#1144; no thumbnail, downloads stay `attachment`); anything else is
+  `application/octet-stream`.
   `NewAttachment` has no `mime` field (it does not even receive a declaration).
   **[machine-checked: `NewAttachment` has no mime field (rule 9)]**
 - **Do not use user input in file paths.** The attachment body is named by the

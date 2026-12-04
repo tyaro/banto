@@ -314,15 +314,24 @@ export async function getThumbnailUrl(meta: AttachmentMeta): Promise<string> {
 }
 
 /**
+ * `viewer`+: `meta`'s full body as a `Blob` typed with its MIME (attachments-plan
+ * §3.5/§3.6). For handing the bytes to something that reads them itself (e.g.
+ * pdf.js): the CSP's `connect-src 'self'` rejects `fetch()` of a `blob:` URL, so
+ * the result of `getDownloadUrl` cannot be read back - use this instead.
+ */
+export async function getAttachmentBlob(meta: AttachmentMeta): Promise<Blob> {
+	if (!isAttachmentsAvailable()) throw demoModeError();
+	const { blob, mime } = await fetchAttachmentBlob(meta);
+	return mime && blob.type !== mime ? blob.slice(0, blob.size, mime) : blob;
+}
+
+/**
  * `viewer`+: an object URL for `meta`'s full body (attachments-plan §3.5/§3.6) - for
  * in-panel image display or wiring up an `<a download>`. Same object-URL
  * lifetime contract as `getThumbnailUrl`.
  */
 export async function getDownloadUrl(meta: AttachmentMeta): Promise<string> {
-	if (!isAttachmentsAvailable()) throw demoModeError();
-	const { blob, mime } = await fetchAttachmentBlob(meta);
-	const typed = mime && blob.type !== mime ? blob.slice(0, blob.size, mime) : blob;
-	return URL.createObjectURL(typed);
+	return URL.createObjectURL(await getAttachmentBlob(meta));
 }
 
 /** `editor`+, Tauri only: open the `attachments/` directory in the OS file explorer (attachments-plan §3.6). */

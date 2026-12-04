@@ -829,7 +829,7 @@ const isAllowedPackageImport = (spec) =>
 	const rule = 'security-invariants';
 
 	// A) `NewAttachment` は mime フィールドを持たない。MIME はクライアント申告を
-	//    受け取らず、`detect_mime`（image::guess_format のマジックバイト）でのみ
+	//    受け取らず、`detect_mime`（image::guess_format と `%PDF-` のマジックバイト）でのみ
 	//    判定する（§6）。mime フィールドの再導入 = 申告 MIME を受け取る退行。
 	const attFile = 'crates/banto-attachments/src/lib.rs';
 	const attSrc = read(attFile);
