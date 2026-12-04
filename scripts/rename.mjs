@@ -166,41 +166,47 @@ editFile(
 	}
 );
 
-// --- 3. 表示ブランド（現在の Sidebar 表記を正として全 UI を追随） -----------
+// --- 3. 表示ブランド（各面の現在値を個別に読んで追随） ---------------------
 
-// 正は loginBrand.ts の name。Sidebar / Header はそれを表示するだけ（.svelte に
+// 各表示面（app.html・manifest・loginBrand.ts・e2e）の現在のブランド名は、それぞれの
+// ファイルから読む。loginBrand.ts だけを手で直した後でも他の面が失敗しない。
+// Sidebar / Header は loginBrand.name を表示するだけで書き換え不要（.svelte に
 // 日本語を直書きすると raw-jp-in-app で落ちる、#1123）。
-const brandSrc = fs.readFileSync(
-	path.join(repoRoot, 'apps/admin-template/src/lib/banto/loginBrand.ts'),
-	'utf8'
-);
-const brandMatch = /\bname: '((?:[^'\\]|\\.)*)',/.exec(brandSrc);
-if (!brandMatch) fail('loginBrand.ts から現在のブランド名を検出できません');
-const oldBrand = brandMatch[1].replace(/\\(.)/g, '$1');
 const escapeTsSingleQuoted = (value) => value.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
 
-editFile('apps/admin-template/src/app.html', `<title> → ${args.title}`, (s) =>
-	replaceAll(s, `<title>${oldBrand}</title>`, `<title>${args.title}</title>`)
+/**
+ * `re` は `(前の文脈)(現在の値)(後ろの文脈)` の 3 グループ。最初の 1 か所の現在値だけを
+ * `to` に置き換える。見つからなければ undefined（失敗）、既に同じなら null。
+ */
+const swapBrand = (re, to) => (s) => {
+	const m = re.exec(s);
+	if (!m) return undefined;
+	if (m[2] === to) return null;
+	return s.slice(0, m.index) + m[1] + to + m[3] + s.slice(m.index + m[0].length);
+};
+
+editFile(
+	'apps/admin-template/src/app.html',
+	`<title> → ${args.title}`,
+	swapBrand(/(<title>)([^<]*)(<\/title>)/, args.title)
 );
 // PWA (M-review 2026-08 §2.8): the install/home-screen name comes from the
 // manifest's name/short_name and the apple-mobile-web-app-title meta, so those
 // must follow --title too or a renamed app still installs as "Banto".
-editFile('apps/admin-template/src/app.html', `apple-mobile-web-app-title → ${args.title}`, (s) =>
-	replaceAll(
-		s,
-		`name="apple-mobile-web-app-title" content="${oldBrand}"`,
-		`name="apple-mobile-web-app-title" content="${args.title}"`
-	)
+editFile(
+	'apps/admin-template/src/app.html',
+	`apple-mobile-web-app-title → ${args.title}`,
+	swapBrand(/(name="apple-mobile-web-app-title" content=")([^"]*)(")/, args.title)
 );
 editFile(
 	'apps/admin-template/static/manifest.webmanifest',
 	`PWA name/short_name → ${args.title}`,
 	(s) => {
-		const step1 = replaceAll(s, `"name": "${oldBrand}"`, `"name": "${args.title}"`);
-		if (step1 === undefined || step1 === null) return step1;
-		return (
-			replaceAll(step1, `"short_name": "${oldBrand}"`, `"short_name": "${args.title}"`) ?? step1
-		);
+		const step1 = swapBrand(/(^\s*"name": ")([^"]*)(")/m, args.title)(s);
+		if (step1 === undefined) return step1;
+		const step2 = swapBrand(/(^\s*"short_name": ")([^"]*)(")/m, args.title)(step1 ?? s);
+		if (step2 === undefined) return step2;
+		return step1 === null && step2 === null ? null : (step2 ?? step1);
 	}
 );
 editFile('apps/admin-template/src/lib/banto/loginBrand.ts', 'ログイン画面のブランド名', (s) => {
@@ -218,10 +224,14 @@ for (const rel of [
 	'e2e/visual/visual.spec.ts',
 	'e2e/visual/a11y.spec.ts'
 ]) {
-	editFile(rel, `ログイン見出し '${oldBrand}' → '${args.title}'`, (s) => {
-		const step = replaceAll(s, `name: '${oldBrand}'`, `name: '${args.title}'`);
+	editFile(rel, `ログイン見出し → '${args.title}'`, (s) => {
+		const to = escapeTsSingleQuoted(args.title);
+		const q = String.raw`((?:[^'\\]|\\.)*)`;
+		// getByRole('heading', { name: '…' }) か、a11y の `{ name: 'login', …, heading: '…' }`。
+		const byRole = swapBrand(new RegExp(`(getByRole\\('heading', \\{ name: ')${q}(' \\}\\))`), to);
+		const step = byRole(s);
 		if (step !== undefined) return step;
-		return replaceAll(s, `heading: '${oldBrand}'`, `heading: '${args.title}'`);
+		return swapBrand(new RegExp(`(name: 'login',[^}]*?heading: ')${q}(')`), to)(s);
 	});
 }
 

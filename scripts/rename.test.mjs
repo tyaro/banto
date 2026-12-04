@@ -220,18 +220,6 @@ test('rename.mjs は手で変更したログインブランド名も置き換え
 			brandPath,
 			fs.readFileSync(brandPath, 'utf8').replace("name: 'Banto',", "name: 'Hand Edited',")
 		);
-		// 現在のブランド名は loginBrand.ts が正。他の面（app.html・manifest・e2e）は
-		// 同じ名前を持つ前提なので、手で直した名前に合わせておく。
-		for (const rel of [
-			'apps/admin-template/src/app.html',
-			'apps/admin-template/static/manifest.webmanifest',
-			'e2e/first-admin.ts',
-			'e2e/visual/visual.spec.ts',
-			'e2e/visual/a11y.spec.ts'
-		]) {
-			const abs = path.join(dir, rel);
-			fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replaceAll('Banto', 'Hand Edited'));
-		}
 		const res = spawnSync(
 			process.execPath,
 			[
