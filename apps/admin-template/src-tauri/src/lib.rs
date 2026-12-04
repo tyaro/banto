@@ -96,6 +96,13 @@ struct AppState {
     firewall_change_running: std::sync::atomic::AtomicBool,
     // [scaffold:items] begin
     items: ItemsService,
+    /// `exports/` directory (sibling of `attachments/`/`backups/` under the
+    /// app's data dir) - the desktop counterpart of the LAN browser's
+    /// `<a download>` CSV export (finding⑤ Option A): `items_export_csv_to_folder`
+    /// writes the exported file here and reveals it in the OS file explorer,
+    /// same "no native save dialog in v1" fallback as
+    /// `backups_open_folder`/`attachments_open_folder`.
+    exports_dir: PathBuf,
     // [scaffold:items] end
     /// The services of the resources added by `pnpm banto add resource`
     /// (`admin_template_core::resources`, empty in the template). The
@@ -230,13 +237,6 @@ struct AppState {
     /// `AttachmentsService` (unlike `BackupService::backups_dir_display`)
     /// exposes no accessor for its own `base_dir`.
     attachments_dir: PathBuf,
-    /// `exports/` directory (sibling of `attachments/`/`backups/` under the
-    /// app's data dir) - the desktop counterpart of the LAN browser's
-    /// `<a download>` CSV export (finding⑤ Option A): `items_export_csv_to_folder`
-    /// writes the exported file here and reveals it in the OS file explorer,
-    /// same "no native save dialog in v1" fallback as
-    /// `backups_open_folder`/`attachments_open_folder`.
-    exports_dir: PathBuf,
     /// System diagnostics probe (M-review 2026-08 §2.4), backing the admin
     /// `system_info` command and its symmetric `GET /api/system/info` route.
     /// DB-only (dialect/latency/migration version/attachment size); the
@@ -5678,6 +5678,15 @@ pub fn run() {
             let events = event_channel();
             // [scaffold:items] begin
             let items = ItemsService::new(db.clone()).with_events(events.clone());
+            // Desktop CSV export (finding⑤ Option A): same sibling-directory
+            // convention as `attachments/`/`backups/` above.
+            let exports_dir = data_dir.join("exports");
+            if let Err(err) = std::fs::create_dir_all(&exports_dir) {
+                exit_startup_refused(format_args!(
+                    "書き出し用フォルダ {} を作れません: {err}",
+                    exports_dir.display()
+                ));
+            }
             // [scaffold:items] end
             let resources = AppResources::new(&db, &events);
             // Issue #697: the app's one catalog (`admin_template_core::
@@ -5764,15 +5773,6 @@ pub fn run() {
             // DB file inside the app's own data directory.
             let attachments_dir = data_dir.join("attachments");
             let attachments = AttachmentsService::new(db.clone(), attachments_dir.clone());
-            // Desktop CSV export (finding⑤ Option A): same sibling-directory
-            // convention as `attachments/`/`backups/` above.
-            let exports_dir = data_dir.join("exports");
-            if let Err(err) = std::fs::create_dir_all(&exports_dir) {
-                exit_startup_refused(format_args!(
-                    "書き出し用フォルダ {} を作れません: {err}",
-                    exports_dir.display()
-                ));
-            }
             // System diagnostics probe (M-review 2026-08 §2.4). Built before
             // `audit` moves `db`, same as the other services above.
             let system_info = SystemInfoService::new(db.clone());
@@ -6056,6 +6056,7 @@ pub fn run() {
             app.manage(AppState {
                 // [scaffold:items] begin
                 items,
+                exports_dir,
                 // [scaffold:items] end
                 resources,
                 // [scaffold:config-drafts] begin
@@ -6082,7 +6083,6 @@ pub fn run() {
                 backup,
                 attachments,
                 attachments_dir,
-                exports_dir,
                 system_info,
                 metrics,
                 started_at,
