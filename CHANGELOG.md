@@ -24,13 +24,14 @@
 
 ## [11.1.0] - 2026-12-04
 
-**v11.1.0 — 後方互換の機能追加と修正。** `@banto/admin-core`・`banto-tauri-panel` にパネルの窓へログインのセッションを渡す口（`sharePanelSession`・`createPanelSessionAuthProvider`・plugin `open` の任意の引数 `fragment`、#1128）、`@banto/dock-svelte` にパネルの caps `popOut`（#1127）を足し、`banto-tauri-panel` の窓の登録順（#1122）と `@banto/theme` の既定のフォントスタック（#1130）、テンプレートの添付の認可（#1129）・リネーム（#1123・#1124）を直した。いずれも足すか直すだけで、**minor** の根拠は次のとおり: `crates/*/src` の `pub` の削除は 0 件、`packages/*/src/index.ts` の export の削除は 0 件、migration なし。旧版（`v11.0.0`）へそのまま戻せる。下流 banto-industrial の要請 #1122・#1127・#1128 の対応がこの版に入った。
+**v11.1.0 — 後方互換の機能追加と修正。** `@banto/admin-core`・`banto-tauri-panel` にパネルの窓へログインのセッションを渡す口（`sharePanelSession`・`createPanelSessionAuthProvider`・plugin `open` の任意の引数 `fragment`、#1128）、`@banto/dock-svelte` にパネルの caps `popOut`（#1127）を足し、`banto-tauri-panel` の窓の登録順（#1122）と `@banto/theme` の既定のフォントスタック（#1130）、テンプレートの添付の認可（#1129）・リネーム（#1123・#1124）を直した。いずれも足すか直すだけで、**minor** の根拠は次のとおり: `crates/*/src` の `pub` の削除は 0 件、`packages/*/src/index.ts` の export の削除は 0 件、migration なし。旧版（`v11.0.0`）へそのまま戻せる。ただし #1122 は `Builder::on_window_created` を使うアプリには観測できる挙動の変更（準備中の窓の id が `list` に載る・準備中の同じ id の `open` が `Err`）を含む。hook なしの構成では変わらず、hook の利用者にも API の削除・改名は無いので、この範囲の挙動変更を許容する前提で minor と判断した（オーナー判断）。下流 banto-industrial の要請 #1122・#1127・#1128 の対応がこの版に入った。
 
 **消費側への注意**:
 
 1. **#1129 のテンプレートを取り込む派生アプリ**は、`Services { … }` を作る箇所（`banto-serve.rs`・`src-tauri/src/lib.rs`・`rest/tests.rs`）に欄 `resources` を足す。添付先を足したアプリは、`attachment_wiring` の 3 つのフック（`authorize_attachment_upload`・`authorize_attachment_read`・`authorize_attachment_delete`）を書き換える（テンプレートのままなら常に許可で、動きは変わらない）。
 2. **visual の基準画像**は、既定のフォントスタックの変更（#1130）で変わりうる。更新して差分を確かめる。
-3. **下流 banto-industrial の要請 #1122・#1127・#1128** の対応がこの版に入った（依存のタグを上げるだけで、既定の動きは変わらない）。
+3. **`banto-tauri-panel` の `Builder::on_window_created` を使うアプリ**（#1122）は、`list` に id が載ったことを「準備完了」とみなさない（hook と `navigate` の実行中の窓も載る）。準備中の同じ id への `open` は `Err`（`panel <id> is still opening`）になる。hook を使わない構成では動きは変わらない。
+4. **下流 banto-industrial の要請 #1122・#1127・#1128** の対応がこの版に入った（依存のタグを上げるだけで、hook なしの構成の既定の動きは変わらない。#1122 の hook の利用者は上の 3）。
 
 移行の手順（v11.0.0 から）:
 
