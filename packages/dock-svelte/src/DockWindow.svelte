@@ -466,7 +466,7 @@
 					{locked ? '🔒' : '🔓'}
 				</button>
 			{/if}
-			{#if onPopOut && caps.undock}
+			{#if onPopOut && caps.undock && caps.popOut}
 				<button
 					type="button"
 					class="popout-btn"

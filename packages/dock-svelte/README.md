@@ -97,6 +97,7 @@ export している。
 - `close: false` — 閉じるボタンを出さない。
 - `move: false` — タイトルバー / タブのドラッグによる移動・再配置をしない（浮動 window の resize は別）。
 - `undock: false` — docked pane を浮動化・pop-out しない（空き領域へのドロップは無視され、pop-out ボタンも出ない）。
+- `popOut: false` — pop-out ボタン（⧉。ホストが `onPopOut` を渡したときだけ出る）だけを出さない（#1127）。画面の中で浮かせるのは `undock` のまま。別ウィンドウに出せないパネル向け。既定は今までどおり（⧉ は `undock` に従う）。⧉ は `onPopOut` あり・`undock` が真・`popOut` が `false` でない、の三つがそろったときだけ出る。
 - `dropCenter: false` — **ドロップ先として**、その pane の十字のガイドに中央のボタンを出さない（ほかの pane をタブとして
   入れさせない。メイン区画向け）。タブの組は、中の pane がすべて許すときだけ出す。
 - `dropSplit: false` — **ドロップ先として**、その pane の十字のガイドに上下左右のボタンを出さない（その pane の横に分割で
