@@ -27,6 +27,8 @@ export interface DockCapabilities {
 	move?: boolean;
 	/** Allow a docked pane to be floated or popped out: drop onto free space is ignored (the pane stays docked) and the pop-out button is hidden. Re-docking within the tree is governed by `move`. */
 	undock?: boolean;
+	/** Offer the pop-out button (⧉, shown when the host passes `onPopOut`) on this pane (#1127). `false` hides only that button: floating it inside the screen stays governed by `undock`. Default `true` (the button follows `undock`). */
+	popOut?: boolean;
 	/**
 	 * As a drop TARGET (#694 PR-2): offer the centre button of the cross guide on this pane, i.e. let
 	 * a dragged pane join it as a tab. `false` hides that button (e.g. the main region). On a tab group
@@ -78,6 +80,7 @@ const FIXED: Required<DockCapabilities> = {
 	close: false,
 	move: false,
 	undock: false,
+	popOut: false,
 	dropCenter: false,
 	dropSplit: false,
 	autoHide: false,
@@ -99,6 +102,7 @@ export function resolveCapabilities(
 		close: c?.close ?? true,
 		move: c?.move ?? true,
 		undock: c?.undock ?? true,
+		popOut: c?.popOut ?? true,
 		dropCenter: c?.dropCenter ?? true,
 		dropSplit: c?.dropSplit ?? true,
 		autoHide: c?.autoHide ?? true,
