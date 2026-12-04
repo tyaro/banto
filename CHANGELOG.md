@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v11.3.0 のタグ後の外部利用 fixture の ref を `v11.3.0` に更新した。[11.3.0] に「検証した組み合わせ」を追記。
+
 ## [11.3.0] - 2026-12-04
 
 **v11.3.0 — 後方互換の機能追加と、1 つの運用上の挙動変更。** `banto-attachments` の `detect_mime` が、先頭が `%PDF-` の本体を `application/pdf` と判定するようになった（#1144。これまでは `application/octet-stream`）。あわせて admin-template の `attachmentsAdmin.ts` に公開関数 `getAttachmentBlob(meta)` を足した。**minor** の根拠は次のとおり: 公開 API（`crates/*/src` の `pub`、`packages/*/src/index.ts` の export）の削除・改名は無く、migration なし。DB の変換は無いので、旧版（`v11.2.0`）のバイナリで同じ DB をそのまま開ける。ただし、新しい PDF のアップロードの mime が `application/octet-stream` から `application/pdf` に変わる。既存の行は移行しないので変わらない。[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の「2.x 以降の運用上の挙動変更」として、下の消費側への注意に明記して minor と判断した（オーナー判断）。下流の派生アプリからの要請 #1144 の対応がこの版に入った。
@@ -72,7 +74,20 @@
 
 ### 検証した組み合わせ
 
-- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認する。タグの後の後片付け PR で、run と版を追記する。
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `7976835c`、`workflow_dispatch`）: [run 47367642452](https://github.com/tyaro/banto/actions/runs/47367642452)（success）。
+  - タグの push（`v11.3.0`、main の `7976835ca5d5869034259a3f1484c5b56ccbb594`）: [run 47368146362](https://github.com/tyaro/banto/actions/runs/47368146362)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 版は v11.2.0 と同じ（ubuntu-latest、タグの run のログの install 行と toolchain 行から取った）。
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.59.2                          |
+    | SvelteKit          | 3.4.1                           |
+    | Vite               | 8.4.0                           |
+    | vite-plugin-svelte | 7.3.2                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [11.2.0] - 2026-12-04
 
