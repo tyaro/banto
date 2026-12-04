@@ -1,8 +1,8 @@
 use super::*;
 use crate::attachment_wiring::{
-    attachment_audit_detail, attachment_delete_audit_detail, attachment_delete_denied_detail,
-    attachment_not_found, attachment_parent_not_found, attachment_upload_denied_detail,
-    deletable_attachment, list_attachments, read_attachment_body, read_attachment_thumbnail,
+    attachment_audit_detail, attachment_delete_denied_detail, attachment_not_found,
+    attachment_parent_not_found, attachment_upload_denied_detail, deletable_attachment,
+    delete_attachment, list_attachments, read_attachment_body, read_attachment_thumbnail,
     uploadable_attachment_parent, AttachmentCaller, AttachmentParents,
 };
 use crate::users::SessionPermissions;
@@ -354,8 +354,9 @@ async fn attachments_delete(
         .await;
         return Err(attachment_not_found(id).into());
     }
-    let meta = state.attachments.delete(id).await?;
-    let detail = attachment_delete_audit_detail(&state.parents, &meta).await;
+    // Delete + audit detail + the derived app's `after_attachment_delete`
+    // hook, in one place shared with Tauri.
+    let detail = delete_attachment(&state.attachments, &state.parents, id).await?;
     record_write(
         &state.audit,
         &actor,

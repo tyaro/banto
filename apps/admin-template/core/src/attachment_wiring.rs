@@ -221,6 +221,22 @@ pub async fn with_attachment_refusal_for_tests<F: std::future::Future>(
     TEST_REFUSAL.scope(refuse, future).await
 }
 
+tokio::task_local! {
+    static TEST_AFTER_DELETE: std::sync::Arc<std::sync::Mutex<Vec<i64>>>;
+}
+
+/// TESTS ONLY: runs `future` and returns the ids [`delete_attachment`] handed
+/// to [`after_attachment_delete`] meanwhile (the template's hook does nothing,
+/// so a test cannot see the call otherwise). Nothing in the app calls it.
+pub async fn with_after_delete_probe_for_tests<F: std::future::Future>(
+    future: F,
+) -> (F::Output, Vec<i64>) {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let out = TEST_AFTER_DELETE.scope(seen.clone(), future).await;
+    let ids = seen.lock().unwrap().clone();
+    (out, ids)
+}
+
 async fn access_allowed(
     access: AttachmentAccess,
     parents: &AttachmentParents,
@@ -408,6 +424,43 @@ pub async fn attachment_delete_audit_detail(
     }
 }
 
+/// HOOK: tidy up the parent's side after attachment `meta` was deleted - e.g.
+/// remove the row of a table that holds the attachment id (a "figure" placed
+/// at a fixed position in a record). The template does nothing.
+///
+/// Runs once per delete, from [`delete_attachment`] (so identically on REST
+/// and Tauri), after the file and its metadata are gone. A failure is logged
+/// by the hook and not returned: the attachment is already deleted, so the
+/// caller still answers success and records the audit entry. NOT called when
+/// the delete was refused ([`deletable_attachment`]) or failed.
+///
+/// Not called for the attachments swept up with their parent record
+/// ([`sweep_item_attachments`] / [`sweep_items_attachments`]): the parent's
+/// own rows go with the record.
+pub async fn after_attachment_delete(parents: &AttachmentParents, meta: &AttachmentMeta) {
+    let _ = (parents, meta);
+}
+
+/// The delete itself, once [`deletable_attachment`] returned `Some`: removes
+/// attachment `id` (`AttachmentsService::delete`, whose `Err` passes through
+/// and skips the hook), builds the audit `detail`
+/// ([`attachment_delete_audit_detail`]) and then runs
+/// [`after_attachment_delete`]. Returns that `detail` for the path's `delete`
+/// audit entry. Both paths call this and never `AttachmentsService::delete`
+/// directly (`attachment-guard`), so a derived app's cleanup runs on every
+/// delete.
+pub async fn delete_attachment(
+    attachments: &AttachmentsService,
+    parents: &AttachmentParents,
+    id: i64,
+) -> Result<Value, BantoError> {
+    let meta = attachments.delete(id).await?;
+    let detail = attachment_delete_audit_detail(parents, &meta).await;
+    let _ = TEST_AFTER_DELETE.try_with(|seen| seen.lock().unwrap().push(meta.id));
+    after_attachment_delete(parents, &meta).await;
+    Ok(detail)
+}
+
 /// Removes the attachments left pointing at the just-deleted item `id` and
 /// returns the audit `detail` of its `delete` entry (`None` when nothing was
 /// removed).
@@ -496,6 +549,10 @@ mod tests {
 
     fn refuse_deleting_item_7(access: AttachmentAccess, resource: &str, resource_id: &str) -> bool {
         access == AttachmentAccess::Delete && resource == "items" && resource_id == "7"
+    }
+
+    fn refuse_deleting_item_9(access: AttachmentAccess, resource: &str, resource_id: &str) -> bool {
+        access == AttachmentAccess::Delete && resource == "items" && resource_id == "9"
     }
 
     fn refuse_uploading_to_item_1(
@@ -715,6 +772,43 @@ mod tests {
             attachment_delete_denied_detail(guarded.id),
             json!({ "attachmentId": guarded.id.to_string(), "reason": "parent" })
         );
+    }
+
+    #[tokio::test]
+    async fn the_after_delete_hook_runs_once_after_a_successful_delete_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::migrate_memory().await.unwrap();
+        let parents = parents_over(&db);
+        let attachments = AttachmentsService::new(db, dir.path().join("attachments"));
+        let meta = upload_for(&attachments, "7", "figure.txt").await;
+        let other = upload_for(&attachments, "9", "other.txt").await;
+
+        let (results, seen) = with_after_delete_probe_for_tests(async {
+            let missing = delete_attachment(&attachments, &parents, 9999).await;
+            let first = delete_attachment(&attachments, &parents, meta.id).await;
+            let again = delete_attachment(&attachments, &parents, meta.id).await;
+            (missing, first, again)
+        })
+        .await;
+        assert!(matches!(results.0, Err(BantoError::NotFound { .. })));
+        assert_eq!(results.1.unwrap()["fileName"], "figure.txt");
+        assert!(matches!(results.2, Err(BantoError::NotFound { .. })));
+        assert_eq!(seen, vec![meta.id], "once, for the delete that succeeded");
+
+        // A refused delete never reaches `delete_attachment`: the path stops at
+        // the guard, so the hook is not asked and the attachment stays.
+        let (guarded, seen) = with_after_delete_probe_for_tests(with_attachment_refusal_for_tests(
+            refuse_deleting_item_9,
+            async {
+                deletable_attachment(&attachments, &parents, &VIEWER, other.id)
+                    .await
+                    .unwrap()
+            },
+        ))
+        .await;
+        assert!(guarded.is_none());
+        assert!(seen.is_empty());
+        attachments.get(other.id).await.expect("still there");
     }
 
     #[tokio::test]

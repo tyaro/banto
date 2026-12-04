@@ -86,6 +86,7 @@ import {
 import {
 	ATTACHMENT_CALLER_BUILDER,
 	attachmentCallerLiteralsOutsideBuilder,
+	directAttachmentDeleteCalls,
 	countAttachmentCallerBuilders,
 	withoutTestModules
 } from './lib/attachment-caller.mjs';
@@ -1583,7 +1584,8 @@ const isAllowedPackageImport = (spec) =>
 			'list_attachments',
 			'read_attachment_body',
 			'read_attachment_thumbnail',
-			'deletable_attachment'
+			'deletable_attachment',
+			'delete_attachment'
 		];
 		const restFile = 'apps/admin-template/core/src/rest/attachments.rs';
 		const tauriFile = 'apps/admin-template/src-tauri/src/lib.rs';
@@ -1604,20 +1606,33 @@ const isAllowedPackageImport = (spec) =>
 					file,
 					`AttachmentsService::${m[1]} を直接呼んでいる — attachment_wiring のガード（${GUARDS.slice(1, 4).join(' / ')}）を通す（§1、親の判定を迂回しない）`
 				);
+			// 削除は `AttachmentsService::delete` を直接呼ばず、配線層の `delete_attachment`
+			// （delete → 監査の detail → 削除後のフック）を通す（Issue #1141）。
+			if (directAttachmentDeleteCalls(withoutTestModules(src)) > 0)
+				fail(
+					rule,
+					file,
+					'AttachmentsService::delete を直接呼んでいる — attachment_wiring::delete_attachment を通す（§1、削除後のフック after_attachment_delete が両経路で走るように）'
+				);
 			// upload・削除: 同じ関数の中で、先にそのガードを呼んでいること。
 			for (const seg of src.split(/\bfn /).slice(1)) {
 				for (const [method, guard, what] of [
 					['upload', 'uploadable_attachment_parent', 'upload も親で判定する'],
 					['delete', 'deletable_attachment', '削除も親で判定する']
 				]) {
-					const at = seg.search(new RegExp(`\\battachments\\s*\\.\\s*${method}\\s*\\(`));
+					// 削除は `delete_attachment`（配線層）を呼ぶ位置で見る（直接呼びは上で別に落とす）。
+					const at = seg.search(
+						method === 'delete'
+							? /\bdelete_attachment\s*\(/
+							: new RegExp(`\\battachments\\s*\\.\\s*${method}\\s*\\(`)
+					);
 					if (at < 0) continue;
 					const guardAt = seg.search(new RegExp(`\\b${guard}\\s*\\(`));
 					if (guardAt < 0 || guardAt > at)
 						fail(
 							rule,
 							file,
-							`\`fn ${seg.match(/^\w+/)?.[0] ?? '?'}\` が ${guard} を呼ぶ前に AttachmentsService::${method} を呼んでいる（§1、${what}）`
+							`\`fn ${seg.match(/^\w+/)?.[0] ?? '?'}\` が ${guard} を呼ぶ前に ${method === 'delete' ? 'delete_attachment' : `AttachmentsService::${method}`} を呼んでいる（§1、${what}）`
 						);
 				}
 			}
