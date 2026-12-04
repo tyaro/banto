@@ -367,6 +367,30 @@ test('minimal と display は 2 回適用しても成功する（再実行安全
 		try {
 			const first = runIn(dir, ['--preset', preset]);
 			assert.equal(first.status, 0, `${preset} 1 回目が失敗:\n${first.stdout}\n${first.stderr}`);
+			// 1 回目の生成物で、items 専用の名前の残り方を見る（#1137）。display は items を外すので
+			// 残ると clippy の未使用の警告になる。minimal は items を外さないので exports_dir が残る。
+			const tauriSrc = path.join(dir, 'apps/admin-template/src-tauri/src');
+			for (const name of ['lib.rs', 'tests.rs']) {
+				const body = fs.readFileSync(path.join(tauriSrc, name), 'utf8');
+				if (preset === 'display') {
+					assert.doesNotMatch(
+						body,
+						/\bListResult\b/,
+						`display: ${name} に ListResult が残っている（#1137）`
+					);
+					assert.doesNotMatch(
+						body,
+						/\bexports_dir\b/,
+						`display: ${name} に exports_dir が残っている（#1137）`
+					);
+				} else {
+					assert.match(
+						body,
+						/\bexports_dir\b/,
+						`minimal: ${name} から exports_dir が消えている（#1137）`
+					);
+				}
+			}
 			const second = runIn(dir, ['--preset', preset]);
 			assert.equal(second.status, 0, `${preset} 2 回目が失敗:\n${second.stdout}\n${second.stderr}`);
 			assert.doesNotMatch(second.stdout, /^ {2}✔/m, `${preset} 2 回目に変更が出た`);
@@ -1105,4 +1129,44 @@ test('tidyEditedRegion: `${ }` の中の割り算・正規表現があっても�
 	const bad = `const a = \`${pad}\nX\n\n\nY \${(/x\n}\`;\nconst drop = 1;\nconst b = \`${pad}\nP\n\n\nQ\`;\n`;
 	const badAfter = bad.replace('const drop = 1;\n', '');
 	assert.equal(tidyEditedRegion('a.ts', bad, badAfter), badAfter);
+});
+
+test('src-tauri の lib.rs・tests.rs で、items 専用の `ListResult` と `exports_dir` が items 区画の外に出ていない（#1137）', () => {
+	// display は items を外す。items 区画の外に items 専用の名前が残ると、外した後に
+	// clippy の未使用の警告になる。実際に scaffold を当てると重いので、静的に確かめる。
+	// minimal は items を外さない（素のテンプレートで使われていることは cargo が見ている）。
+	const dir = 'apps/admin-template/src-tauri/src';
+	const outside = (file) => {
+		const src = fs.readFileSync(path.join(repoRoot, dir, file), 'utf8');
+		// `// [scaffold:items] begin` … `end`（インデント付きも含む）を全部除く
+		return src.replace(
+			/^[ \t]*\/\/ \[scaffold:items\] begin\r?\n[\s\S]*?^[ \t]*\/\/ \[scaffold:items\] end\r?\n/gm,
+			''
+		);
+	};
+	const lib = outside('lib.rs');
+	const tests = outside('tests.rs');
+	for (const [name, body] of [
+		['lib.rs', lib],
+		['tests.rs', tests]
+	]) {
+		assert.doesNotMatch(
+			body,
+			/exports_dir/,
+			`${name}: exports_dir が items 区画の外に残っている。display（items を外す）の後に clippy の未使用の警告になる（#1137）`
+		);
+	}
+	// これは早期警報にすぎない: lib.rs で区画の外に `ListResult` が出るのは import の 1 行だけで、
+	// scaffold.mjs の swapText の置換元の文字列がずれたら早く知らせる。置換が実際に効くことは、
+	// 「minimal と display は 2 回適用しても成功する」が生成物で見ている。
+	const lines = lib.split('\n').filter((l) => /\bListResult\b/.test(l));
+	const script = fs.readFileSync(scaffold, 'utf8');
+	for (const line of lines) {
+		assert.ok(
+			script.includes(line.trim()),
+			`lib.rs の items 区画の外に ListResult を使う行が残っている: ${line.trim()}。` +
+				`scaffold.mjs の swapText が外さないと、display の後に clippy の未使用の警告になる（#1137）`
+		);
+	}
+	assert.ok(lines.length >= 1, 'lib.rs の banto_core の import の行が見つからない（検査のずれ）');
 });
