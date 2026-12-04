@@ -5,7 +5,6 @@
 //! build this file; `tauri-check.yml` compiles and lints it, and the
 //! behaviour is checked on a real desktop (the PR's checklist).
 
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -20,6 +19,7 @@ use crate::config::{parse_background, validate_panel_id, PanelConfig, DEFAULT_ST
 use crate::geometry::{restorable, MonitorRect, PanelGeometry};
 use crate::store::GeometryStore;
 use crate::title::document_title_script;
+use crate::tracked::{Stage, TrackedWindows};
 use crate::PANEL_CLOSED_EVENT;
 
 /// The plugin's name: the frontend invokes `plugin:banto-tauri-panel|open`
@@ -72,43 +72,10 @@ struct PanelState<R: Runtime> {
     /// Windows this plugin built: label -> panel id. Only these are focused,
     /// remembered, announced and closed with the main window; a window of
     /// the app that merely shares the prefix is not ours.
-    windows: Mutex<HashMap<String, String>>,
+    windows: TrackedWindows,
 }
 
 impl<R: Runtime> PanelState<R> {
-    fn track(&self, label: &str, id: &str) {
-        let mut guard = self.windows.lock().unwrap_or_else(|e| e.into_inner());
-        guard.insert(label.to_string(), id.to_string());
-    }
-
-    fn is_tracked(&self, label: &str) -> bool {
-        let guard = self.windows.lock().unwrap_or_else(|e| e.into_inner());
-        guard.contains_key(label)
-    }
-
-    fn id_of(&self, label: &str) -> Option<String> {
-        let guard = self.windows.lock().unwrap_or_else(|e| e.into_inner());
-        guard.get(label).cloned()
-    }
-
-    fn untrack(&self, label: &str) {
-        let mut guard = self.windows.lock().unwrap_or_else(|e| e.into_inner());
-        guard.remove(label);
-    }
-
-    fn tracked_labels(&self) -> Vec<String> {
-        let guard = self.windows.lock().unwrap_or_else(|e| e.into_inner());
-        guard.keys().cloned().collect()
-    }
-
-    /// The panel ids of the tracked windows, sorted (the map has no order).
-    fn tracked_ids(&self) -> Vec<String> {
-        let guard = self.windows.lock().unwrap_or_else(|e| e.into_inner());
-        let mut ids: Vec<String> = guard.values().cloned().collect();
-        ids.sort();
-        ids
-    }
-
     fn saved(&self, id: &str) -> Option<PanelGeometry> {
         let guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
         guard.as_ref().and_then(|store| store.get(id))
@@ -210,9 +177,15 @@ async fn open<R: Runtime>(
     let label = config.label_for(&id);
 
     if let Some(window) = app.get_webview_window(&label) {
-        if !state.is_tracked(&label) {
+        match state.windows.stage_of(&label) {
             // A window of the app's own with this label: not ours to focus.
-            return Err(format!("window label {label} is already in use"));
+            None => return Err(format!("window label {label} is already in use")),
+            // Another `open` of this panel is between the build and the end
+            // of its hook and navigation. That one may still fail and destroy
+            // the window without a `panel-closed`, so this call must not
+            // answer `Ok` for it - and it does not wait either.
+            Some(Stage::Preparing) => return Err(format!("panel {id} is still opening")),
+            Some(Stage::Ready) => {}
         }
         let _ = window.unminimize();
         let _ = window.show();
@@ -278,18 +251,48 @@ async fn open<R: Runtime>(
         builder = builder.visible(false);
     }
     let window = builder.build().map_err(|err| err.to_string())?;
+    // Tracked before the hook and the navigation (Issue #1122): from here on
+    // a `Destroyed` of this window - the app may destroy it as soon as it has
+    // the handle, e.g. when its first load is refused - finds the id, takes
+    // it out of `list` and sends `panel-closed`. Tracked after them, such a
+    // `Destroyed` could be handled first and the id would stay in `list` for
+    // a window that is gone. Tracked as "preparing": until the hook and the
+    // navigation are through, a second `open` of this panel is refused
+    // instead of being handed a window that may still be destroyed below.
+    //
+    // The tracking has a generation, and what follows names it: while the
+    // hook runs the app may destroy this window (`Destroyed` untracks it) and
+    // open the panel again, and then the label is tracked for that new
+    // window - which this call must neither untrack nor mark ready.
+    //
+    // `Destroyed` itself knows the label alone and untracks whatever is
+    // there. That is always the destroyed window's own tracking: Tauri frees
+    // a label inside the very main-thread callback that then hands
+    // `Destroyed` to this plugin, and a new window is created by a later
+    // message to that thread, so the next `track_preparing` of the label
+    // (after its `build` has returned) comes after the old `Destroyed` is
+    // through.
+    let generation = state.windows.track_preparing(&label, &id);
     if let (Some(hook), Some(target)) = (&state.on_created, target) {
-        // The window is not tracked yet: if the hook or the navigation
-        // fails it is destroyed and counts as never opened (no
-        // `panel-closed` notice - `Destroyed` finds no id for it).
         let prepared =
             hook(&window).and_then(|()| window.navigate(target).map_err(|e| e.to_string()));
         if let Err(err) = prepared {
+            // Untracked before it is destroyed: the panel counts as never
+            // opened, so `Destroyed` finds no id and sends no `panel-closed`.
+            // Only this call's own tracking: if the window was destroyed
+            // during the hook and the panel opened again, the label is
+            // tracked for the new window (and `destroy` below, which goes by
+            // the window and not by the label, finds nothing left to do).
+            state.windows.untrack_if(&label, generation);
             let _ = window.destroy();
             return Err(err);
         }
     }
-    state.track(&label, &id);
+    // Nothing can fail from here on: the window is the panel's, and a later
+    // `open` of it shows this window. (`false` - the app destroyed the window
+    // meanwhile - needs nothing: `Destroyed` has announced it, and a window
+    // opened since under the same label is marked by its own `open`.)
+    state.windows.mark_ready(&label, generation);
 
     if let Some(geometry) = restore {
         let _ = window.set_position(PhysicalPosition::new(geometry.x, geometry.y));
@@ -310,7 +313,7 @@ async fn open<R: Runtime>(
 /// is no REST twin.
 #[tauri::command]
 fn list<R: Runtime>(_app: AppHandle<R>, state: State<'_, PanelState<R>>) -> Vec<String> {
-    state.tracked_ids()
+    state.windows.ids()
 }
 
 /// Closes the window of panel `id`, if this plugin has one open. Answers
@@ -340,7 +343,7 @@ async fn close<R: Runtime>(
 ) -> Result<bool, String> {
     validate_panel_id(&id).map_err(|err| err.to_string())?;
     let label = state.config.label_for(&id);
-    if !state.is_tracked(&label) {
+    if !state.windows.is_tracked(&label) {
         return Ok(false);
     }
     let Some(window) = app.get_webview_window(&label) else {
@@ -389,15 +392,19 @@ fn on_window_event<R: Runtime>(app: &AppHandle<R>, label: &str, event: &WindowEv
 
     // Only windows this plugin built (`validate` keeps the main label out
     // of that set).
-    if let Some(id) = state.id_of(label) {
+    if let Some(id) = state.windows.id_of(label) {
         match event {
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => record(app, &state, label, &id),
             WindowEvent::Destroyed => {
-                state.untrack(label);
-                state.persist();
-                // Best effort: the main window may already be gone (the app
-                // is closing) - then nobody needs the notice.
-                let _ = app.emit_to(config.main_label.as_str(), PANEL_CLOSED_EVENT, id);
+                // The id is taken out in one step: an `open` that failed may
+                // have untracked the window since the look-up above, and
+                // then there is nothing to announce (Issue #1122).
+                if let Some(id) = state.windows.untrack(label) {
+                    state.persist();
+                    // Best effort: the main window may already be gone (the
+                    // app is closing) - then nobody needs the notice.
+                    let _ = app.emit_to(config.main_label.as_str(), PANEL_CLOSED_EVENT, id);
+                }
             }
             _ => {}
         }
@@ -411,7 +418,7 @@ fn on_window_event<R: Runtime>(app: &AppHandle<R>, label: &str, event: &WindowEv
         // Written here as well: the app may exit before the panels'
         // own `Destroyed` events are delivered.
         state.persist();
-        for other in state.tracked_labels() {
+        for other in state.windows.labels() {
             if let Some(window) = app.get_webview_window(&other) {
                 // `destroy`, not `close`: nothing in a panel can veto it.
                 let _ = window.destroy();
@@ -504,6 +511,20 @@ impl<R: Runtime> Builder<R> {
     /// (from `f` or the navigation) the window is destroyed and `open`
     /// returns the error - no `panel-closed` notice, the panel never opened.
     /// Unset, the window is built on its URL directly.
+    ///
+    /// The window is tracked before `f` runs (Issue #1122), and `open`
+    /// answers `Ok` once the navigation has started - it does not wait for
+    /// the load. An app that finds the first load refused or failed later
+    /// (a navigation filter, a certificate pin) can `destroy` the window it
+    /// got in `f`, at any time: the panel then leaves `list` and the main
+    /// window gets `panel-closed`, like any closed panel. Only if the app
+    /// destroys the window while `f` or the navigation is failing anyway
+    /// can `open` answer `Err` with the notice already sent.
+    ///
+    /// Until `f` and the navigation are through, the window is only being
+    /// prepared: a second `open` of the same panel in that time answers
+    /// `Err` (`panel <id> is still opening`) instead of showing a window
+    /// that may still be destroyed. `list` has the panel from the build on.
     ///
     /// Work `f` hands to the main thread (`with_webview`) is queued in order
     /// and so runs before the navigation: a handler registered there (e.g.
@@ -613,7 +634,7 @@ impl<R: Runtime> Builder<R> {
                     url,
                     on_created,
                     store: Mutex::new(store),
-                    windows: Mutex::new(HashMap::new()),
+                    windows: TrackedWindows::default(),
                 });
                 Ok(())
             })
