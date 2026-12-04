@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- fix(scaffold): `--preset display`（items を外す）の後の `apps/admin-template/src-tauri` で `cargo clippy -- -D warnings` が落ちる件を直した（#1137）。`lib.rs` の `ListResult` の import を scaffold が外し、`AppState.exports_dir`（欄・setup の作成・構築リテラル・tests.rs の 2 か所）を `[scaffold:items]` の区画へ移した。素のテンプレートの挙動は変わらない。
 - chore(fixtures): v11.1.0 のタグ後の外部利用 fixture の ref を `v11.1.0` に更新した。[11.1.0] に「検証した組み合わせ」を追記。
 
 ## [11.1.0] - 2026-12-04
