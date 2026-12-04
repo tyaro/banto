@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createEditor } from './lib/template-edit.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -289,6 +290,25 @@ test('rename.mjs --repo は Cargo.toml と全パッケージの repository を�
 				`packages/${d} の repository.url が書き換わっていない`
 			);
 		}
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('jsonField はトップレベルのキーだけを書き換える（入れ子の同名キー・scripts.banto は不変）', () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'banto-jsonfield-'));
+	try {
+		const src =
+			'{\n\t"config": { "name": "banto" },\n\t"name": "banto",\n\t"scripts": { "banto": "node scripts/banto.mjs" }\n}\n';
+		fs.writeFileSync(path.join(dir, 'package.json'), src);
+		const { jsonField } = createEditor({ repoRoot: dir });
+		jsonField('package.json', 'name', 'inventory');
+		const out = fs.readFileSync(path.join(dir, 'package.json'), 'utf8');
+		assert.equal(out, src.replace('"name": "banto",', '"name": "inventory",'));
+		const json = JSON.parse(out);
+		assert.equal(json.name, 'inventory');
+		assert.equal(json.config.name, 'banto');
+		assert.equal(json.scripts.banto, 'node scripts/banto.mjs');
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
