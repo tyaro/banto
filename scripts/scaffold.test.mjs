@@ -367,6 +367,30 @@ test('minimal と display は 2 回適用しても成功する（再実行安全
 		try {
 			const first = runIn(dir, ['--preset', preset]);
 			assert.equal(first.status, 0, `${preset} 1 回目が失敗:\n${first.stdout}\n${first.stderr}`);
+			// 1 回目の生成物で、items 専用の名前の残り方を見る（#1137）。display は items を外すので
+			// 残ると clippy の未使用の警告になる。minimal は items を外さないので exports_dir が残る。
+			const tauriSrc = path.join(dir, 'apps/admin-template/src-tauri/src');
+			for (const name of ['lib.rs', 'tests.rs']) {
+				const body = fs.readFileSync(path.join(tauriSrc, name), 'utf8');
+				if (preset === 'display') {
+					assert.doesNotMatch(
+						body,
+						/\bListResult\b/,
+						`display: ${name} に ListResult が残っている（#1137）`
+					);
+					assert.doesNotMatch(
+						body,
+						/\bexports_dir\b/,
+						`display: ${name} に exports_dir が残っている（#1137）`
+					);
+				} else {
+					assert.match(
+						body,
+						/\bexports_dir\b/,
+						`minimal: ${name} から exports_dir が消えている（#1137）`
+					);
+				}
+			}
 			const second = runIn(dir, ['--preset', preset]);
 			assert.equal(second.status, 0, `${preset} 2 回目が失敗:\n${second.stdout}\n${second.stderr}`);
 			assert.doesNotMatch(second.stdout, /^ {2}✔/m, `${preset} 2 回目に変更が出た`);
@@ -1132,8 +1156,9 @@ test('src-tauri の lib.rs・tests.rs で、items 専用の `ListResult` と `ex
 			`${name}: exports_dir が items 区画の外に残っている。display（items を外す）の後に clippy の未使用の警告になる（#1137）`
 		);
 	}
-	// lib.rs で区画の外に `ListResult` が出るのは import の 1 行だけで、
-	// scaffold.mjs の swapText がその行を書き換える（元の文字列が scaffold.mjs に在る）。
+	// これは早期警報にすぎない: lib.rs で区画の外に `ListResult` が出るのは import の 1 行だけで、
+	// scaffold.mjs の swapText の置換元の文字列がずれたら早く知らせる。置換が実際に効くことは、
+	// 「minimal と display は 2 回適用しても成功する」が生成物で見ている。
 	const lines = lib.split('\n').filter((l) => /\bListResult\b/.test(l));
 	const script = fs.readFileSync(scaffold, 'utf8');
 	for (const line of lines) {
