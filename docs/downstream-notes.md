@@ -11,6 +11,17 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## v11.1.0
+
+CHANGELOG [11.1.0] の消費側への注意を正とする。以下は下流向けの補足（宛先があるものは見出しに書く）。
+
+- **banto-industrial の Hub（要請 #1122・#1127・#1128）**: 3 件ともこの版に入った。いずれも足すか直すだけで、既定の動きは変わらない。
+  - **#1122**（`banto-tauri-panel`）: `on_window_created` を使う `open` が、窓を hook と `navigate` の前に登録する。最初の読み込みが失敗した窓の id が `list` に残らない。API の変更はない。
+  - **#1127**（`@banto/dock-svelte`）: パネルの caps `popOut: false` で、そのパネルの ⧉ だけを出さない（`undock` は変わらない）。
+  - **#1128**（`@banto/admin-core`・`banto-tauri-panel`）: `sharePanelSession` と `createPanelSessionAuthProvider`、plugin `open` の `fragment` で、HTTP の origin に開くパネルの窓へセッションを渡せる。手順は [recipes/panel-windows.md](recipes/panel-windows.md)。実機（Windows の Tauri・WebView2）で窓をまたぐ `BroadcastChannel` の到達と `fragment` の受け渡しを確かめた（#757）。
+  - migration は増えない（v11.0.0 の DB はそのまま）。capability・CSP も変わらない。
+- **テンプレートを取り込む下流**: #1129 で `Services` に `resources` が増える。添付先を足したアプリは 3 つの認可フックを書き換える（CHANGELOG の消費側への注意 1）。
+
 ## v11.0.0
 
 CHANGELOG [11.0.0] の移行の手順・消費側への注意と、upgrading の例 22 を正とする。以下は下流向けの補足
