@@ -1106,3 +1106,42 @@ test('tidyEditedRegion: `${ }` の中の割り算・正規表現があっても�
 	const badAfter = bad.replace('const drop = 1;\n', '');
 	assert.equal(tidyEditedRegion('a.ts', bad, badAfter), badAfter);
 });
+
+test('src-tauri の lib.rs・tests.rs で、items 専用の `ListResult` と `exports_dir` が items 区画の外に出ていない（#1137）', () => {
+	// display は items を外す。items 区画の外に items 専用の名前が残ると、外した後に
+	// clippy の未使用の警告になる。実際に scaffold を当てると重いので、静的に確かめる。
+	// minimal は items を外さない（素のテンプレートで使われていることは cargo が見ている）。
+	const dir = 'apps/admin-template/src-tauri/src';
+	const outside = (file) => {
+		const src = fs.readFileSync(path.join(repoRoot, dir, file), 'utf8');
+		// `// [scaffold:items] begin` … `end`（インデント付きも含む）を全部除く
+		return src.replace(
+			/^[ \t]*\/\/ \[scaffold:items\] begin\r?\n[\s\S]*?^[ \t]*\/\/ \[scaffold:items\] end\r?\n/gm,
+			''
+		);
+	};
+	const lib = outside('lib.rs');
+	const tests = outside('tests.rs');
+	for (const [name, body] of [
+		['lib.rs', lib],
+		['tests.rs', tests]
+	]) {
+		assert.doesNotMatch(
+			body,
+			/exports_dir/,
+			`${name}: exports_dir が items 区画の外に残っている。display（items を外す）の後に clippy の未使用の警告になる（#1137）`
+		);
+	}
+	// lib.rs で区画の外に `ListResult` が出るのは import の 1 行だけで、
+	// scaffold.mjs の swapText がその行を書き換える（元の文字列が scaffold.mjs に在る）。
+	const lines = lib.split('\n').filter((l) => /\bListResult\b/.test(l));
+	const script = fs.readFileSync(scaffold, 'utf8');
+	for (const line of lines) {
+		assert.ok(
+			script.includes(line.trim()),
+			`lib.rs の items 区画の外に ListResult を使う行が残っている: ${line.trim()}。` +
+				`scaffold.mjs の swapText が外さないと、display の後に clippy の未使用の警告になる（#1137）`
+		);
+	}
+	assert.ok(lines.length >= 1, 'lib.rs の banto_core の import の行が見つからない（検査のずれ）');
+});
