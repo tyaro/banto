@@ -20,7 +20,7 @@ CHANGELOG [11.3.0] の消費側への注意を正とする。以下は下流向�
   - 既存の行の mime は変わらない（移行しない）。v11.3.0 より前にアップロードした PDF は `application/octet-stream` のまま。拡張子での判定を残すならそのため。
   - ダウンロードは引き続き `Content-Disposition: attachment`。PDF はサムネイルの対象外。
   - admin-template を取り込んだアプリは `getAttachmentBlob(meta)` を使える。CSP の `connect-src 'self'` が `blob:` の fetch を拒むため、pdf.js などにはこちらで Blob を渡す。
-  - migration は増えない（v11.2.0 の DB はそのまま）。capability・CSP も変わらない。旧版（v11.2.0）のバイナリで同じ DB を開ける。
+  - migration は増えない（v11.2.0 の DB はそのまま）。capability・CSP も変わらない。旧版（v11.2.0）のバイナリで同じ DB を開ける。ただし v11.3.0 の間に登録した PDF の行の mime は `application/pdf` のまま戻らない（旧版のダウンロードも保存済みの mime を `Content-Type` に使う）。
 
 ## v11.2.0
 
