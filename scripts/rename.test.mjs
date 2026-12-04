@@ -61,6 +61,9 @@ test('rename.mjs はサンプル引数で成功し、約束どおりの書き換
 		// ルート package.json の name（--name が -app で終わらないので workspace 名は素の name）。
 		assert.equal(readJson('package.json').name, SAMPLE.name);
 
+		// スクリプトのキー `banto` は残る（`pnpm banto add resource` の入口、#1124）。
+		assert.equal(readJson('package.json').scripts.banto, 'node scripts/banto.mjs');
+
 		// アプリ package.json の name は `<name>-app`。
 		assert.equal(
 			readJson('apps/admin-template/package.json').name,
@@ -121,6 +124,63 @@ test('rename.mjs はサンプル引数で成功し、約束どおりの書き換
 	}
 });
 
+test('rename.mjs は日本語の --title でも raw-jp-in-app を通し、2 回目のリネームも通る', () => {
+	const dir = copyRepo();
+	try {
+		const run = (title) =>
+			spawnSync(
+				process.execPath,
+				[
+					path.join(dir, 'scripts/rename.mjs'),
+					'--name',
+					SAMPLE.name,
+					'--title',
+					title,
+					'--identifier',
+					SAMPLE.identifier
+				],
+				{ cwd: dir, encoding: 'utf8' }
+			);
+		const verify = () =>
+			spawnSync(process.execPath, ['scripts/verify-architecture.mjs'], {
+				cwd: dir,
+				encoding: 'utf8'
+			});
+		const brandPath = path.join(dir, 'apps/admin-template/src/lib/banto/loginBrand.ts');
+
+		for (const title of ['在庫管理', '出荷管理']) {
+			const res = run(title);
+			assert.equal(
+				res.status,
+				0,
+				`rename.mjs が非0終了:
+${res.stdout}
+${res.stderr}`
+			);
+			assert.match(fs.readFileSync(brandPath, 'utf8'), new RegExp(`name: '${title}',`));
+			const arch = verify();
+			assert.equal(
+				arch.status,
+				0,
+				`verify-architecture が失敗:
+${arch.stdout}
+${arch.stderr}`
+			);
+			assert.match(arch.stdout, /✔ \[raw-jp-in-app\]/);
+		}
+		// Sidebar / Header は名前を直書きせず loginBrand.name を出す。
+		for (const f of ['Sidebar', 'Header']) {
+			const src = fs.readFileSync(
+				path.join(dir, `apps/admin-template/src/lib/components/${f}.svelte`),
+				'utf8'
+			);
+			assert.match(src, /class="brand-name">\{loginBrand\.name\}</);
+		}
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('rename.mjs は引用符を含む旧ブランド名を再リネームできる', () => {
 	const dir = copyRepo();
 	try {
@@ -159,6 +219,18 @@ test('rename.mjs は手で変更したログインブランド名も置き換え
 			brandPath,
 			fs.readFileSync(brandPath, 'utf8').replace("name: 'Banto',", "name: 'Hand Edited',")
 		);
+		// 現在のブランド名は loginBrand.ts が正。他の面（app.html・manifest・e2e）は
+		// 同じ名前を持つ前提なので、手で直した名前に合わせておく。
+		for (const rel of [
+			'apps/admin-template/src/app.html',
+			'apps/admin-template/static/manifest.webmanifest',
+			'e2e/first-admin.ts',
+			'e2e/visual/visual.spec.ts',
+			'e2e/visual/a11y.spec.ts'
+		]) {
+			const abs = path.join(dir, rel);
+			fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replaceAll('Banto', 'Hand Edited'));
+		}
 		const res = spawnSync(
 			process.execPath,
 			[

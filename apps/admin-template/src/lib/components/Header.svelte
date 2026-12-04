@@ -22,6 +22,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import * as m from '#lib/paraglide/messages.js';
+	import { loginBrand } from '#lib/banto/loginBrand.js';
 	import { logoutAndLeave } from '#lib/banto/logout.svelte.js';
 	import { notifyLogoutOutcome } from '#lib/banto/logoutNotice.js';
 	import { pageTitle } from '#lib/navigation.js';
@@ -280,9 +281,8 @@
 					<rect x="10" y="19" width="4" height="2" rx="1" />
 				</svg>
 			</span>
-			<!-- "Banto" is the product brand (owner-fixed): a component constant,
-			     never keyed - same as Sidebar.svelte. -->
-			<span class="brand-name">Banto</span>
+			<!-- Brand name from loginBrand.ts - same as Sidebar.svelte. -->
+			<span class="brand-name">{loginBrand.name}</span>
 		</div>
 	{/if}
 	{#if showBar}

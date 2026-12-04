@@ -168,13 +168,15 @@ editFile(
 
 // --- 3. 表示ブランド（現在の Sidebar 表記を正として全 UI を追随） -----------
 
-const sidebarSrc = fs.readFileSync(
-	path.join(repoRoot, 'apps/admin-template/src/lib/components/Sidebar.svelte'),
+// 正は loginBrand.ts の name。Sidebar / Header はそれを表示するだけ（.svelte に
+// 日本語を直書きすると raw-jp-in-app で落ちる、#1123）。
+const brandSrc = fs.readFileSync(
+	path.join(repoRoot, 'apps/admin-template/src/lib/banto/loginBrand.ts'),
 	'utf8'
 );
-const brandMatch = sidebarSrc.match(/class="brand-name">([^<]+)</);
-if (!brandMatch) fail('Sidebar.svelte から現在のブランド名を検出できません');
-const oldBrand = brandMatch[1];
+const brandMatch = /\bname: '((?:[^'\\]|\\.)*)',/.exec(brandSrc);
+if (!brandMatch) fail('loginBrand.ts から現在のブランド名を検出できません');
+const oldBrand = brandMatch[1].replace(/\\(.)/g, '$1');
 const escapeTsSingleQuoted = (value) => value.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
 
 editFile('apps/admin-template/src/app.html', `<title> → ${args.title}`, (s) =>
@@ -200,9 +202,6 @@ editFile(
 			replaceAll(step1, `"short_name": "${oldBrand}"`, `"short_name": "${args.title}"`) ?? step1
 		);
 	}
-);
-editFile('apps/admin-template/src/lib/components/Sidebar.svelte', 'ブランド表示', (s) =>
-	replaceAll(s, `class="brand-name">${oldBrand}<`, `class="brand-name">${args.title}<`)
 );
 editFile('apps/admin-template/src/lib/banto/loginBrand.ts', 'ログイン画面のブランド名', (s) => {
 	const current = /\bname: '((?:[^'\\]|\\.)*)',/.exec(s);

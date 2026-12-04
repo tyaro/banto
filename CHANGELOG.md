@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- fix(rename): `scripts/rename.mjs` の 2 件を直した。(1) 日本語の `--title` でリネームすると `Sidebar.svelte` に名前が直書きされ、`pnpm verify:architecture` の `raw-jp-in-app` が落ちていた（#1123）。`Sidebar.svelte` と `Header.svelte` は `loginBrand.name`（`loginBrand.ts`）を表示する形にし、リネームは現在のブランド名を `loginBrand.ts` から読む。見た目は変わらない。(2) ルート `package.json` の `scripts` のキー `banto` まで新しい名前に書き換わり、`pnpm banto add resource` が動かなくなっていた（#1124）。`jsonField` が `"field": "値"` の対だけを書き換えるようにし、キー `banto` は残る。
 - chore(fixtures): v11.0.0 のタグ後の外部利用 fixture の ref を `v11.0.0` に更新した。[11.0.0] に「検証した組み合わせ」を追記。
 
 ## [11.0.0] - 2026-12-04

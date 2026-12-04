@@ -512,7 +512,13 @@ export function createEditor({ repoRoot, dryRun = false, strict = false, tidy = 
 			const current = JSON.parse(s)[field];
 			if (typeof current !== 'string') return undefined;
 			if (current === to) return null;
-			return replaceAll(s, JSON.stringify(current), JSON.stringify(to));
+			// 値の文字列だけを一括置換すると、同じ文字列のキー（package.json の
+			// scripts の "banto" など）まで巻き込む（#1124）。`"field": "値"` の対だけを
+			// 先頭の 1 か所置き換える。
+			const quoted = JSON.stringify(current).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+			const pair = new RegExp(`("${field}"\\s*:\\s*)${quoted}`);
+			if (!pair.test(s)) return undefined;
+			return s.replace(pair, (_, head) => head + JSON.stringify(to));
 		});
 	}
 

@@ -22,6 +22,7 @@
 		type AppPath,
 		type NavItem
 	} from '#lib/navigation.js';
+	import { loginBrand } from '#lib/banto/loginBrand.js';
 	import { navIcon } from './navIcons';
 	import { navBadges } from '#lib/navBadges.svelte.js';
 	import { settings } from '#lib/settings.svelte.js';
@@ -137,9 +138,9 @@
 					<rect x="10" y="19" width="4" height="2" rx="1" />
 				</svg>
 			</span>
-			<!-- "Banto" is the product brand (owner-fixed): kept as a component
-			     constant, never keyed (PR-B2 scope rule). -->
-			<span class="brand-name">Banto</span>
+			<!-- The brand name comes from loginBrand.ts (the one place rename.mjs
+			     rewrites), so a non-ASCII --title never lands in this .svelte. -->
+			<span class="brand-name">{loginBrand.name}</span>
 		</div>
 	</div>
 
