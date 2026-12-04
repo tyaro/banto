@@ -11,6 +11,27 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## v11.0.0
+
+CHANGELOG [11.0.0] の移行の手順・消費側への注意と、upgrading の例 22 を正とする。以下は下流向けの補足
+（宛先があるものは見出しに書く）。
+
+- **banto-industrial の Hub（#1394、`createDockLayoutStore` の `load()` の失敗）**: 失敗（`provider()` が投げた・`get` が reject・例外）のとき、
+  既定では今の表示・localStorage の写し・基準・待っている書き込みに触らなくなった（今までは「保存値なし」と同じに扱い、
+  既定で上書きしていた。major の理由）。失敗は新しい任意の `onLoadError(error)` で 1 回知らされる（再試行はしない）。
+  - **失敗のときは表示を残し、`onLoadError` で知らせる。** 読み込みの前や途中に利用者が変えた配置は、そのまま書かれる。
+  - **`userWinsOverLoad: true`** の使いどころ: 答えが届くまでの間に利用者が配置を変えられる画面（Hub）で、利用者の操作を
+    provider の答えで巻き戻したくないとき。`load()` を始めてから答えが届くまでの間に利用者の変更があれば、答えを捨てて
+    利用者の配置を残し、そのまま書く。既定は `false`（今までどおり provider の値が勝つ）。
+  - **読み込み中の操作を許す画面では、`onLoadError` で既定に戻さない。** 予約済みの書き込みがあると、表示だけ既定に戻り、
+    予約した変更が保存されて表示と保存値がずれる。今の表示を残して知らせるだけにする。
+    読み込み中に操作させない画面だけが、`onLoadError` の中で `target.layout = target.defaultLayout` を入れてよい。
+  - **`resetLayout()`・`replaceLayout(…, { commit: 'reset' })` は使わない**（保存値を既定で上書き・削除するので、GET が一時的に
+    失敗しただけで保存済みの配置を失う）。
+  - 正は [packages/dock-svelte/README.md「配置の保存」の「読み込み」](../packages/dock-svelte/README.md)。
+  - migration は増えない（v10.4.0 の DB はそのまま）。capability・CSP も変わらない。
+- **SCAN-monitor・temp-scada**: `createDockLayoutStore` を使わなければ版上げだけ。
+
 ## v10.4.0
 
 CHANGELOG [10.4.0] の移行の手順・消費側への注意と、upgrading の例 21 を正とする。以下は下流向けの補足

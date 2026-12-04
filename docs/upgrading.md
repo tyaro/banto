@@ -1760,3 +1760,38 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 2. 文書タブを使い始めたアプリは、閉じる操作・未保存の印・確認の間にタブが消えた場合・最後のタブを閉じた後のフォーカスを確かめる。
 3. WKWebView の IME・`display: contents` の tablist の支援技術での読みは実機で確かめる。
 4. 同期記録に「v10.4.0 取込済（文書タブを使うか）」を書く。
+
+### 例 22: v10.4.x → v11.0.0（`createDockLayoutStore` の `load()` が失敗のとき既定で上書きしない。A だけ・挙動の変更）
+
+`@banto/dock-svelte` の `createDockLayoutStore` の `load()` が、読み込みの失敗（`provider()` が投げた・`get` が reject・例外）を
+「保存値なし」と分けるようにした（下流 banto-industrial の Hub の要請 #1394、#1118）。API の削除・改名はなく、migration もない。
+それでも **major**: 既存のコードを書き換えずにタグだけ上げても、失敗のときの実行時の意味が変わる
+（[publishing.md「バージョニング規約」](publishing.md#バージョニング規約)の「既存の機能のままで実行時の値・意味が変わるものは `major`」）。
+
+- 今まで: 失敗は `null`（保存値なし）と同じ。既定で表示と localStorage の写しを上書きし、待っている書き込みを `'dropped'` で捨てた。
+- これから: 失敗のときは、今の表示・写し・基準・待っている書き込みに触らない。`onLoadError(error)` を 1 回呼ぶ。再試行はしない。
+  読めて `null`・検証に通らない値は今までどおり既定に戻す。
+
+| 経路 | 項目 | 取り込み |
+| ---- | ---- | -------- |
+| A | `@banto/dock-svelte` を上げる | **`load()` の失敗のとき既定に戻らない。** `createDockLayoutStore` を使うアプリは、失敗のときの画面を確かめ、直す（下の手順）。追加は任意の `onLoadError`・`userWinsOverLoad` |
+| A | ほかのパッケージ・クレートを上げる | 版数のみ |
+| B | コピーしたテンプレート | 変更なし |
+| C | DB・設定・配布物 | migration なし。設定キーの追加なし。capability・CSP の変更なし。`tauri.conf.json` は版数のみ |
+
+進め方:
+
+1. A のタグを上げ、`pnpm check`・`pnpm build` を通す。`createDockLayoutStore` を使わないアプリは、ここまで。
+2. 使うアプリは、失敗のときに既定へ戻ることに頼っていないかを洗う。
+   - **読み込み中に配置を操作させない画面**で失敗のとき既定を見せたいなら、`onLoadError` の中で `createThreePaneLayoutTarget` の
+     `target.layout = target.defaultLayout` を入れる（store の基準になり、書かれない）。
+   - **読み込み中の操作を許す画面**（banto-industrial の Hub など）は、`onLoadError` で既定に戻さない。今の表示を残して知らせるだけにする。
+     利用者の操作を答えで巻き戻したくないなら `userWinsOverLoad: true`。
+   - **`resetLayout()`・`replaceLayout(…, { commit: 'reset' })` は使わない**（保存済みの配置を失う）。`dock.layout = 既定` と直接入れるのも避ける。
+3. 失敗を想定したテスト（provider を reject させる）の期待値を、「既定で上書きされる」から「表示と保存値が残る」に直す。
+
+確認項目:
+
+1. `pnpm check`・`pnpm build`・`cargo test`。
+2. `load()` が失敗する状況で、表示が残ること・`onLoadError` で知らせること・保存値が上書きされないことを確かめる。
+3. 同期記録に「v11.0.0 取込済（`createDockLayoutStore` の失敗時の扱い）」を書く。

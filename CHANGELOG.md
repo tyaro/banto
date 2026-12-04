@@ -22,8 +22,61 @@
 
 ## [Unreleased]
 
+## [11.0.0] - 2026-12-04
+
+**v11.0.0 — `@banto/dock-svelte` の `createDockLayoutStore` の `load()` が、読み込みの失敗（`provider()` が投げた・`get` が reject・例外）のとき、既定では何も上書きしないようにした（下流 banto-industrial の Hub の要請 #1394、#1118）。** 今までは失敗を「保存値なし」と同じに扱い、既定で表示と localStorage の写しを上書きし、待っている書き込みを捨てていた。既存の機能のままで実行時の意味が変わるので、[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の「既存の機能のままで実行時の値・意味が変わるものは `major`」に従い major（オーナーが 2026-12-04 に判断）。API の削除・改名は無い（`packages/*/src/index.ts` の export の削除・`crates/*/src` の `pub` の行の削除は 0 件）。追加: `createDockLayoutStore` の任意の option `onLoadError`・`userWinsOverLoad`。migration は増えない（v10.4.0 の DB はそのまま使え、旧版のバイナリへそのまま戻せる）。
+
+**消費側への注意**: `load()` の失敗のときに既定へ戻ることに頼っていたアプリは、タグを上げると、失敗のとき今の表示が残る（既定にならない）。
+
+1. **失敗のときは今の表示を残し、`onLoadError(error)` で知らせる。** 今の表示・localStorage の写し・基準・待っている書き込みは変えない。読み込みの前や途中に利用者が変えた配置は、そのまま書かれる。再試行はしない。読めて `null`・検証に通らない値は今までどおり既定に戻す。
+2. **読み込み中に配置を操作させない画面**（答えが届くまで利用者が配置を変えられない）で失敗のとき既定を見せたいなら、`onLoadError` の中で `createThreePaneLayoutTarget` の `target.layout = target.defaultLayout` を入れる（store の基準になり、書かれない）。
+3. **読み込み中の操作を許す画面**（banto-industrial の Hub など）では、`onLoadError` で既定に戻さない。予約済みの書き込みがあると表示だけ既定に戻り、保存値とずれる。今の表示を残して知らせるだけにする。
+4. **`resetLayout()`・`replaceLayout(…, { commit: 'reset' })` は使わない**（`'reset'` は保存値を既定で上書き・削除するので、GET が一時的に失敗しただけで保存済みの配置を失う）。`dock.layout = 既定` と直接入れるのも避ける。
+5. **`userWinsOverLoad: true`**（任意。既定は `false`＝provider の値が勝つ）: `load()` を始めてから答えが届くまでの間に利用者の変更があったとき、答えを捨てて利用者の配置を残す。読み込み中の操作を許す画面で、利用者の操作を答えで巻き戻したくないときに使う。
+
+移行の手順（v10.4.0 から）:
+
+1. 依存のタグを `v10.4.0` から `v11.0.0` に上げる（npm と Rust を同じタグに）。
+2. **`createDockLayoutStore` を使うアプリは、`load()` が失敗したときの画面を確かめ、直す**（上の 1〜4）。使わないアプリは追従不要（版上げだけ）。
+3. コピーしたテンプレート・DB・設定は変更なし。詳しい手順は [docs/upgrading.md](docs/upgrading.md) の例 22。
+
+派生アプリへの影響: 依存のタグを上げるだけで動きが変わるのは、`createDockLayoutStore` の `load()` が失敗したときだけ。
+
+| 経路                             | 影響 | 内容                                                                                                                                                                               |
+| -------------------------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. 依存（`@banto/*`・`banto-*`） | あり | `v10.4.0` → `v11.0.0`（npm と Rust を同じタグに）。**`load()` の失敗のとき既定で上書きしない（major の理由）。** API の削除・改名は無い。追加: `onLoadError`・`userWinsOverLoad`。 |
+| B. コピーしたテンプレート        | なし | 変更なし                                                                                                                                                                           |
+| C. DB・設定・配布資産            | なし | migration は増えない。設定キーの追加なし。capability・CSP の変更なし。`tauri.conf.json` は版数のみ                                                                                 |
+
+### A. 共通パッケージ・クレート
+
+- 対象: `@banto/dock-svelte`（`createDockLayoutStore`）。ほかのパッケージとクレートは版数のみ。
+- 更新: `v10.4.0` → `v11.0.0`（npm と Rust を同じタグに）。
+- 追加 API（いずれも任意）: `createDockLayoutStore` の `onLoadError?: (error: unknown) => void`・`userWinsOverLoad?: boolean`。
+- 挙動の変化（タグを上げるだけで変わるもの）: `load()` の失敗のとき、表示・写し・基準・待っている書き込みに触らない（今までは既定で上書き・写しも既定・待っている書き込みを `'dropped'`）。
+- 消費側への注意（確かめるもの）: 上の 1〜5 と [packages/dock-svelte/README.md](packages/dock-svelte/README.md) の「配置の保存」の「読み込み」。
+- 依存を上げずに留まれるか: できる（`v10.4.0` のタグに固定したまま使える）。
+
+### B. コピーしたテンプレート
+
+- 変更なし。
+
+### C. DB・設定・配布資産
+
+- マイグレーション: 追加なし。設定キー: 追加なし。`tauri.conf.json` は版数のみ。capability・CSP: 変更なし。配布物: 変更なし。
+- 配布物に影響しないもの: 外部利用 fixture の ref 更新（#1117）。
+
+### 更新後の確認（この版に関係する範囲）
+
+1. `pnpm check` / `pnpm build` / `cargo test`。
+2. `createDockLayoutStore` を使うアプリは、`load()` が失敗する状況（GET の失敗）で、表示が残ること・`onLoadError` で知らせること・保存値が上書きされないことを確かめる。
+
+### 変更の一覧
+
 - feat(dock-svelte): `createDockLayoutStore` に `userWinsOverLoad?: boolean` を足した（下流 banto-industrial の Hub の要請 #1394、#1118。追加のみで、既定は `false`＝今までどおり provider の値が勝つ）。`true` にすると、`load()` を始めてから答えが届くまでの間に利用者の変更（基準と違い、書き込みを予約できた `commit(…, 'user')`）があったとき、provider の答えを捨てて利用者の配置を残し、そのまま書く（書き込みが debounce を過ぎて送られた後でも同じ）。`'narrow-switch'` と、基準と同じ（`'unchanged'`）の報告は数えない。
+
 - feat(dock-svelte): **既定の動きの変更** `createDockLayoutStore` の `load()` が、**読み込みの失敗を「保存値なし」と分ける**ようにした（同じ要請、#1118。既定の動きが変わる）。`provider()` が投げた・`provider.get()` が reject／例外を出したときは、今の表示・localStorage の写し・基準・待っている書き込みに触らない（今までは `null` と同じに扱い、既定で上書きして写しも既定にし、待っている書き込みを `'dropped'` で捨てていた）。読み込みの前や途中に利用者が変えた配置は、そのまま書かれる。新しい任意の option `onLoadError?: (error: unknown) => void` を、失敗のときに 1 回呼ぶ（セッションが替わった・`dispose()` 済みなら呼ばない）。再試行はしない。読めて `null`・検証に通らない値は今までどおり既定に戻す。**追従**: 失敗のときに既定へ戻ることに頼っていたアプリのうち、読み込み中に配置を操作させない画面（答えが届くまで利用者が配置を変えられない）は、`onLoadError` の中で `createThreePaneLayoutTarget` の `target.layout = target.defaultLayout` で既定を入れる（store の基準になり、書かれない）。読み込み中の操作を許す画面（banto-industrial の Hub など）では使わない（予約済みの書き込みがあると `arm` が基準を `null` にして `onApplied` が取り直さないため、表示だけ既定に戻り、予約した変更が保存されて表示と保存値がずれる）。そういう画面は既定に戻さず、今の表示を残して `onLoadError` で知らせるだけにする。**`resetLayout()`・`replaceLayout(…, { commit: 'reset' })` は使わない**（`'reset'` は保存値を既定で上書き・削除するので、GET が一時的に失敗しただけで利用者の保存済みの配置を失う）。`DockState` に `dock.layout = 既定` と直接入れるのも避ける（`DockHost` が `'user'` として報告し、基準と違えば書く）。手順は [packages/dock-svelte/README.md](packages/dock-svelte/README.md) の「配置の保存」の「読み込み」。
+
 - chore(fixtures): v10.4.0 のタグ後の外部利用 fixture の ref を `v10.4.0` に更新した。[10.4.0] に「検証した組み合わせ」を追記。
 
 ## [10.4.0] - 2026-12-02
