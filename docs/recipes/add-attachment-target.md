@@ -102,7 +102,10 @@ pub async fn after_attachment_delete(parents: &AttachmentParents, meta: &Attachm
     if meta.resource == "reports" {
         // `forget_figure` は派生アプリが親のサービスに足す想定の例（テンプレートには無い）。
         if let Err(err) = parents.resources.reports.forget_figure(meta.id).await {
-            eprintln!("banto: 添付 {} の図の行の削除に失敗しました: {err}", meta.id);
+            eprintln!(
+                "banto: 添付 {}（{} / {}）の図の行の削除に失敗しました: {err}",
+                meta.id, meta.resource, meta.resource_id
+            );
         }
     }
 }
@@ -110,7 +113,14 @@ pub async fn after_attachment_delete(parents: &AttachmentParents, meta: &Attachm
 
 - REST も Tauri も `attachment_wiring::delete_attachment`（`AttachmentsService::delete` →
   監査の detail → このフック）を通るので、経路ごとに足さなくてよい。
-- 消した後に 1 回呼ばれる。拒否された削除と、失敗した削除（存在しない id など）では呼ばれない。
+- 呼ばれるのは「メタデータの削除が成功し、処理がそこまで到達したとき」。ファイルの削除の完了、
+  親の側の後始末の完了、再試行は保証しない（ベストエフォート）。`AttachmentsService::delete` は
+  先にメタデータを消し、ファイルの削除に失敗してもログを出して成功を返す。メタデータの削除の後に
+  処理が中断するとフックは走らず、同じ id で再試行しても `NotFound` でフックに届かない。
+  拒否された削除と、失敗した削除（存在しない id など）でも呼ばれない。
+- 参照の整合性が必須のアプリは、このフックだけに任せない（例: 親の側の読み取りで消えた添付を
+  無視する、定期的に掃除する）。
+- 失敗のログには添付 id と親（`resource`・`resource_id`）を残す（上の例のとおり）。
 - 失敗は記録して返さない（添付はもう消えているので、呼んだ側には成功を返し、監査も残す）。
 - 親のレコードを消すときの掃除（`sweep_item_attachments` / `sweep_items_attachments`）では
   呼ばれない。親の行は親と一緒に消える。

@@ -428,11 +428,18 @@ pub async fn attachment_delete_audit_detail(
 /// remove the row of a table that holds the attachment id (a "figure" placed
 /// at a fixed position in a record). The template does nothing.
 ///
-/// Runs once per delete, from [`delete_attachment`] (so identically on REST
-/// and Tauri), after the file and its metadata are gone. A failure is logged
-/// by the hook and not returned: the attachment is already deleted, so the
-/// caller still answers success and records the audit entry. NOT called when
-/// the delete was refused ([`deletable_attachment`]) or failed.
+/// Runs from [`delete_attachment`] (so identically on REST and Tauri) once the
+/// metadata delete has succeeded and execution got that far. Best effort, no
+/// stronger: `AttachmentsService::delete` removes the metadata first and only
+/// logs a failed file removal (still `Ok`), so the file may remain; if the
+/// process stops after the metadata delete the hook never runs, and a retry
+/// with the same id is `NotFound` and does not reach it. A failure is logged
+/// by the hook (include `meta.id`, `meta.resource` and `meta.resource_id` in
+/// the log) and not returned: the caller still answers success and records the
+/// audit entry. NOT called when the delete was refused
+/// ([`deletable_attachment`]) or failed. An app that needs the parent's
+/// references to stay consistent must not rely on this hook alone (e.g. ignore
+/// deleted attachments when reading the parent, or sweep periodically).
 ///
 /// Not called for the attachments swept up with their parent record
 /// ([`sweep_item_attachments`] / [`sweep_items_attachments`]): the parent's
