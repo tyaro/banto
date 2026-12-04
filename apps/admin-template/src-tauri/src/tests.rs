@@ -170,6 +170,7 @@ async fn app_state() -> AppState {
     AppState {
         // [scaffold:items] begin
         items: ItemsService::new(pool.clone()).with_events(events.clone()),
+        exports_dir: PathBuf::from("unused-in-tests").join("exports"),
         // [scaffold:items] end
         resources: AppResources::new(&pool, &events),
         // [scaffold:config-drafts] begin
@@ -203,7 +204,6 @@ async fn app_state() -> AppState {
             PathBuf::from("unused-in-tests").join("attachments"),
         ),
         attachments_dir: PathBuf::from("unused-in-tests").join("attachments"),
-        exports_dir: PathBuf::from("unused-in-tests").join("exports"),
         started_at: std::time::Instant::now(),
     }
 }
@@ -237,6 +237,7 @@ async fn app_state_in(dir: &tempfile::TempDir) -> AppState {
     AppState {
         // [scaffold:items] begin
         items: ItemsService::new(pool.clone()).with_events(events.clone()),
+        exports_dir: dir.path().join("exports"),
         // [scaffold:items] end
         resources: AppResources::new(&pool, &events),
         // [scaffold:config-drafts] begin
@@ -263,7 +264,6 @@ async fn app_state_in(dir: &tempfile::TempDir) -> AppState {
         metrics: None,
         attachments: AttachmentsService::new(pool, dir.path().join("attachments")),
         attachments_dir: dir.path().join("attachments"),
-        exports_dir: dir.path().join("exports"),
         started_at: std::time::Instant::now(),
     }
 }

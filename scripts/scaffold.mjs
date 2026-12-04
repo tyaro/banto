@@ -2127,6 +2127,13 @@ function removeItemsFromRestModImports() {
 
 /** `src-tauri/src/lib.rs` と `tests.rs` の items 区画（マーカー15箇所）を出現順に外す。 */
 function removeItemsFromLibRs() {
+	// ListResult を使うのは items_list（items 区画）だけ（#1137: 未使用 import の clippy 警告）
+	swapText(
+		LIB_RS,
+		'lib.rs: banto_core import から ListResult 除去',
+		`use banto_core::{BantoError, FieldError, ListParams, ListResult};`,
+		`use banto_core::{BantoError, FieldError, ListParams};`
+	);
 	// 列0（3）: use・items_* コマンド群・items_export_csv_to_folder
 	cutMarked(LIB_RS, 'lib.rs: items use 除去', 'items');
 	cutMarked(LIB_RS, 'lib.rs: items_* コマンド群除去', 'items');
