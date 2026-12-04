@@ -43,7 +43,7 @@ async fn attachments_list(
 
 test('1 つの attachment_caller だけが作る経路は通る', () => {
 	const src = BUILDER + GOOD_HANDLER;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), []);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), []);
 	assert.equal(countAttachmentCallerBuilders(src), 1);
 });
 
@@ -105,7 +105,7 @@ pub async fn authorize_attachment_read(
     Ok(true)
 }
 `;
-	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), []);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }), []);
 	assert.equal(countAttachmentCallerBuilders(src), 0);
 });
 
@@ -124,6 +124,15 @@ mod tests {
 `;
 	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(withoutTestModules(src)), []);
 	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), ['viewer']);
+});
+
+test('許可がなければ attachment_caller の中のリテラルも違反（別の REST モジュールの同名関数）', () => {
+	// rest/ の別ファイルに同名のローカル関数を作ってもすり抜けない。
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(BUILDER), ['attachment_caller']);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(BUILDER, { allowBuilder: false }), [
+		'attachment_caller'
+	]);
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(BUILDER, { allowBuilder: true }), []);
 });
 
 const WIRING = 'apps/admin-template/core/src/attachment_wiring.rs';
@@ -148,7 +157,11 @@ test(
 			'apps/admin-template/src-tauri/src/lib.rs'
 		]) {
 			const src = read(rel);
-			assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), [], rel);
+			assert.deepEqual(
+				attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder: true }),
+				[],
+				rel
+			);
 			assert.equal(countAttachmentCallerBuilders(src), 1, rel);
 		}
 	}

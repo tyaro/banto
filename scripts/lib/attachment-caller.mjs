@@ -34,13 +34,15 @@ function functionSegments(src) {
 }
 
 /**
- * `AttachmentCaller { … }` を、`fn attachment_caller` の外で書いている場所を返す。
- * 戻り値は関数名（関数の外なら `null`）の配列。リテラル 1 つにつき 1 要素。
+ * `AttachmentCaller { … }` を書いている場所を返す。戻り値は関数名（関数の外なら `null`）の配列。
+ * リテラル 1 つにつき 1 要素。`allowBuilder` が真のとき（REST の `rest/attachments.rs` と Tauri の
+ * `src-tauri/src/lib.rs` だけが渡す）は `fn attachment_caller` の中を除く。既定は偽で、
+ * 他のファイルでは同名の関数の中でも違反にする（別の REST モジュールのローカル関数のすり抜けを防ぐ）。
  */
-export function attachmentCallerLiteralsOutsideBuilder(src) {
+export function attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder = false } = {}) {
 	const out = [];
 	for (const { name, body } of functionSegments(src)) {
-		if (name === ATTACHMENT_CALLER_BUILDER) continue;
+		if (allowBuilder && name === ATTACHMENT_CALLER_BUILDER) continue;
 		for (const _ of body.matchAll(LITERAL)) out.push(name);
 	}
 	return out;

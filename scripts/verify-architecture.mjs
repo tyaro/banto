@@ -1640,9 +1640,12 @@ const isAllowedPackageImport = (spec) =>
 			);
 		for (const fnName of attachmentCallerLiteralsOutsideBuilder(withoutTestModules(wiring)))
 			literalFail(wiringFile, fnName);
+		// `fn attachment_caller` の中で作ってよいのは、その 2 つの経路のファイルだけ。
+		// 別の REST モジュールが同名のローカル関数を作っても通さない。
 		for (const file of pathFiles)
 			for (const fnName of attachmentCallerLiteralsOutsideBuilder(
-				withoutTestModules(stripComments(read(file)))
+				withoutTestModules(stripComments(read(file))),
+				{ allowBuilder: file === restFile || file === tauriFile }
 			))
 				literalFail(file, fnName);
 		for (const file of [restFile, tauriFile]) {
