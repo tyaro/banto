@@ -259,22 +259,40 @@ async fn open<R: Runtime>(
     // a window that is gone. Tracked as "preparing": until the hook and the
     // navigation are through, a second `open` of this panel is refused
     // instead of being handed a window that may still be destroyed below.
-    state.windows.track_preparing(&label, &id);
+    //
+    // The tracking has a generation, and what follows names it: while the
+    // hook runs the app may destroy this window (`Destroyed` untracks it) and
+    // open the panel again, and then the label is tracked for that new
+    // window - which this call must neither untrack nor mark ready.
+    //
+    // `Destroyed` itself knows the label alone and untracks whatever is
+    // there. That is always the destroyed window's own tracking: Tauri frees
+    // a label inside the very main-thread callback that then hands
+    // `Destroyed` to this plugin, and a new window is created by a later
+    // message to that thread, so the next `track_preparing` of the label
+    // (after its `build` has returned) comes after the old `Destroyed` is
+    // through.
+    let generation = state.windows.track_preparing(&label, &id);
     if let (Some(hook), Some(target)) = (&state.on_created, target) {
         let prepared =
             hook(&window).and_then(|()| window.navigate(target).map_err(|e| e.to_string()));
         if let Err(err) = prepared {
             // Untracked before it is destroyed: the panel counts as never
             // opened, so `Destroyed` finds no id and sends no `panel-closed`.
-            state.windows.untrack(&label);
+            // Only this call's own tracking: if the window was destroyed
+            // during the hook and the panel opened again, the label is
+            // tracked for the new window (and `destroy` below, which goes by
+            // the window and not by the label, finds nothing left to do).
+            state.windows.untrack_if(&label, generation);
             let _ = window.destroy();
             return Err(err);
         }
     }
     // Nothing can fail from here on: the window is the panel's, and a later
     // `open` of it shows this window. (`false` - the app destroyed the window
-    // meanwhile - needs nothing: `Destroyed` has announced it.)
-    state.windows.mark_ready(&label);
+    // meanwhile - needs nothing: `Destroyed` has announced it, and a window
+    // opened since under the same label is marked by its own `open`.)
+    state.windows.mark_ready(&label, generation);
 
     if let Some(geometry) = restore {
         let _ = window.set_position(PhysicalPosition::new(geometry.x, geometry.y));
