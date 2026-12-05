@@ -22,8 +22,44 @@
 
 ## [Unreleased]
 
+## [11.3.2] - 2026-12-05
+
+**v11.3.2 — 依存のロックファイルの更新（#1158）。** 公開の API の追加・削除・改名は無い。
+
 - chore(deps): eslint 経由の `cross-spawn`（7.0.6→7.1.2）・`minimatch`（11.0.9→11.0.10）の勧告と、yank 済み・unsound の crate（`sha2` 0.11.2→0.11.3・`rustix` 1.1.4→1.1.6・`pin-project-lite` 0.2.17→0.2.19）を、ロックファイルの更新で解消した（#1158）。あわせて `eslint` 10.16.0・`eslint-config-prettier` 10.1.9・`svelte-check` 4.7.9・`@lucide/svelte` 1.88.0 に範囲を上げた。公開の API の変更は無い。
 - chore(fixtures): v11.3.1 のタグ後の外部利用 fixture の ref を `v11.3.1` に更新した。[11.3.1] に「検証した組み合わせ」を追記。
+
+**消費側への注意**: コードの追従は不要。依存のタグを上げるだけでよい。eslint 経由の `cross-spawn`・`minimatch` の勧告と、yank 済み・unsound の crate を、ロックファイルの更新で解消した。派生アプリは `Cargo.lock`・`pnpm-lock.yaml` を上流に合わせると、`pnpm audit`・`cargo audit` の警告が消える。
+
+移行の手順（v11.3.1 から）:
+
+1. 依存のタグを `v11.3.1` から `v11.3.2` に上げる（npm と Rust を同じタグに）。
+2. コピーしたテンプレートは、`package.json` の依存の範囲だけ取り込む（下の B）。DB は変更なし（下の C）。
+3. 戻すときは、依存のタグを `v11.3.1` に戻すだけでよい。
+
+派生アプリへの影響: 型エラーになる変更は無い。
+
+| 経路                             | 影響 | 内容                                                                                                                                |
+| -------------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| A. 依存（`@banto/*`・`banto-*`） | あり | `v11.3.1` → `v11.3.2`（npm と Rust を同じタグに）。版数と、ロックファイルの更新のみ。                                               |
+| B. コピーしたテンプレート        | あり | `apps/admin-template/package.json` の依存の範囲（`@lucide/svelte`・`svelte-check`）と版数。`src-tauri/tauri.conf.json` は版数のみ。 |
+| C. DB・設定・配布資産            | なし | migration の追加は無い。設定キーの追加・変更なし。`tauri.conf.json` は版数のみ。                                                    |
+
+### A. 共通パッケージ・クレート
+
+- 対象: 全パッケージ・クレートが版数のみ。`package.json` の開発用の依存の範囲（`eslint`・`eslint-config-prettier`・`svelte-check`）と、`Cargo.lock`・`pnpm-lock.yaml` を更新した。
+- 更新: `v11.3.1` → `v11.3.2`（npm と Rust を同じタグに）。
+- 追加 API: なし。移行注意（ソース互換の破壊）: なし。
+- 依存を上げずに留まれるか: できる（`v11.3.1` のタグに固定したまま使える）。
+
+### B. コピーしたテンプレート
+
+- `git diff v11.3.1 -- apps/admin-template` に出るのは、`package.json` の依存の範囲（`@lucide/svelte` `^1.81.0` → `^1.88.0`、`svelte-check` `^4.7.8` → `^4.7.9`）と版数、`src-tauri/tauri.conf.json` の版数。ソースの取り込みは無い。`eslint`・`eslint-config-prettier` の範囲はルートの `package.json` のみ（テンプレートには無い）。
+
+### C. DB・設定・配布資産
+
+- マイグレーション: **なし**。旧版のバイナリへそのまま戻せる。
+- 応答の形・設定キー・配布物: 変更なし。`tauri.conf.json` は版数のみ。
 
 ## [11.3.1] - 2026-12-05
 
