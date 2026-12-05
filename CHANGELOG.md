@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- chore(deps): eslint 経由の `cross-spawn`（7.0.6→7.1.2）・`minimatch`（11.0.9→11.0.10）の勧告と、yank 済み・unsound の crate（`sha2` 0.11.2→0.11.3・`rustix` 1.1.4→1.1.6・`pin-project-lite` 0.2.17→0.2.19）を、ロックファイルの更新で解消した（#1158）。あわせて `eslint` 10.16.0・`eslint-config-prettier` 10.1.9・`svelte-check` 4.7.9・`@lucide/svelte` 1.88.0 に範囲を上げた。公開の API の変更は無い。
 - chore(fixtures): v11.3.1 のタグ後の外部利用 fixture の ref を `v11.3.1` に更新した。[11.3.1] に「検証した組み合わせ」を追記。
 
 ## [11.3.1] - 2026-12-05
