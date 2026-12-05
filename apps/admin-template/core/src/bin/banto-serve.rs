@@ -84,7 +84,7 @@ use admin_template_core::items::ItemsService;
 use admin_template_core::resources::AppResources;
 use admin_template_core::rest::{api_router, resources_router, user_auth_state, Services};
 use admin_template_core::settings::SettingsService;
-use admin_template_core::startup::{self, sqlite_restore_manifest, Wiring};
+use admin_template_core::startup::{self, sqlite_attachments_dir, sqlite_restore_manifest, Wiring};
 use admin_template_core::system_info::SystemInfoService;
 #[cfg(feature = "system-metrics")]
 use admin_template_core::system_metrics::SystemMetricsSampler;
@@ -282,9 +282,12 @@ async fn main() {
         // that stop a startup (`startup::check`, this server's listening
         // condition included) are run on it - a refused candidate leaves the
         // current database in place.
-        match BackupService::apply_pending_restore_at_startup(
+        // Issue #1162: a backup that carries attachment files puts them back
+        // into the attachments directory together with the database.
+        match BackupService::apply_pending_restore_at_startup_with_attachments(
             &db_path_buf,
             &sqlite_restore_manifest(wiring),
+            sqlite_attachments_dir(&db_path_buf).as_deref(),
         )
         .await
         {
@@ -387,8 +390,16 @@ async fn main() {
         }
     };
     // [scaffold:config-drafts] end
+    // Issue #1162: with the attachments directory, a backup carries the files
+    // its `attachments` rows point at. (PostgreSQL: the service refuses every
+    // operation, and `db_path` is a URL - no directory to hand over.)
     let backup = BackupService::new(db_path_buf.clone(), db.clone())
-        .with_migrations(sqlite_restore_manifest(wiring));
+        .with_migrations(sqlite_restore_manifest(wiring))
+        .with_attachments_dir(if is_postgres_url(&db_path) {
+            None
+        } else {
+            sqlite_attachments_dir(&db_path_buf)
+        });
     // M20 attachments (spec docs/design/attachments-plan.md §3.3): base_dir is the
     // directory `banto_attachments::base_dir_for_target` picks (Issue #208):
     // - SQLite: the DB file's own parent directory + `attachments` (same
@@ -503,6 +514,7 @@ async fn main() {
             None,
             Some(serde_json::json!({
                 "preRestoreBackupFileName": applied.pre_restore_backup_file_name,
+                "restoredAttachmentCount": applied.restored_attachment_count,
             })),
         )
         .await;

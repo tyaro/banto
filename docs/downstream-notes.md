@@ -11,6 +11,31 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## 次の版（未リリース。minor の見込み）
+
+- **内蔵バックアップに添付ファイルが入る（#1162）**。足すだけで、今までの呼び方はそのまま動く（その場合は今までどおり DB だけ）。
+  - **配線を足す**: 自分で `BackupService` を組み立てているアプリ（banto-industrial の各アプリ）は、添付を使うなら
+    `BackupService::new(..).with_migrations(..).with_attachments_dir(<添付フォルダ>)` と、起動時の
+    `apply_pending_restore_at_startup_with_attachments(db_path, manifest, Some(<添付フォルダ>))` に替える。
+    添付フォルダは `AttachmentsService::new` に渡しているのと同じもの（SQLite は `banto_attachments::sqlite_base_dir(db_path)`）。
+    テンプレートを取り込んだアプリは `startup::sqlite_attachments_dir` ごと取り込めばよい。
+    替えなければ、添付の行がある DB のバックアップは一覧に「添付を含まない」と出る。
+  - **バックアップのファイルが大きくなる**: 添付の合計の分だけ増える。保存先の空き容量と、世代の残し方を見直す。
+    LAN のブラウザからのアップロード（256 MB まで）・ダウンロード（全体をメモリに読む）の上限は変えていない。超えるものは
+    サーバの `backups/<DBファイル名>/` に直接置いて「このバックアップからリストア」を使う。
+  - **古いバックアップは添付を戻さない**: この版より前に取ったバックアップ（一覧に「添付を含まない」）は、今までどおり
+    DB だけを戻し、添付フォルダには触らない。
+  - **作成が失敗することがある**: 添付の行はあるのに実体が無い・サイズや SHA-256 が違うと、その回のバックアップは失敗する
+    （一覧に出ない。監査ログに `backup`・結果 `failed`）。実体を手で消した・別の所へ移した DB では、先に行を片付ける。
+  - **リストアは添付フォルダを入れ替える**: 適用のとき、`attachments` の隣に `attachments.restore-staging`・
+    `attachments.restore-old` を一時的に作る（終われば消える）。今の DB と添付が食い違っていて適用前の自動バックアップに
+    添付を入れられないときは、`attachments.pre-restore-<日時>` に今の添付のコピーが残る。行の無い実体（孤児）は入れ替えで消える。
+  - **型の欄が増えた**: `BackupInfo`・`PendingRestoreInfo` に `attachment_count`（JSON は `attachmentCount`）、
+    `AppliedRestoreInfo` に `restored_attachment_count`。構造体リテラルで作っている所があれば欄を足す。
+    `banto_server::routes::record_failed_as` が増えた。
+  - migration は増えない。PostgreSQL は今までどおり対象外。旧版のバイナリは、この版で取ったバックアップも DB として
+    リストアできる（埋め込みの表が DB に残るだけで、添付は戻らない）。
+
 ## v11.3.2
 
 CHANGELOG [11.3.2] を正とする。固有の追従作業は無い（依存のタグを上げるだけ）。

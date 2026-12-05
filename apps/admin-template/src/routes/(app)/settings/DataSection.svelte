@@ -191,8 +191,25 @@
 		});
 	}
 
-	async function handleRestoreFromExisting(fileName: string): Promise<void> {
-		if (!(await confirmRestore(m['backup.restoreSourceExisting']({ fileName }), fileName))) return;
+	// Issue #1162: what a backup holds besides the database. `null` (no
+	// attachment files at all - restoring it leaves the current ones alone) is
+	// said out loud; a count is shown when there is something to count.
+	function attachmentsLabel(count: number | null | undefined): string | null {
+		if (count === null || count === undefined) return m['backup.noAttachments']();
+		return count > 0 ? m['backup.attachmentCount']({ count }) : null;
+	}
+
+	function metaLine(...parts: (string | null)[]): string {
+		return parts.filter((part) => part !== null).join(' ・ ');
+	}
+
+	async function handleRestoreFromExisting(backup: BackupInfo): Promise<void> {
+		const fileName = backup.fileName;
+		let source: string = m['backup.restoreSourceExisting']({ fileName });
+		if (backup.attachmentCount === null || backup.attachmentCount === undefined) {
+			source += `\n\n${m['backup.restoreNoAttachments']()}`;
+		}
+		if (!(await confirmRestore(source, fileName))) return;
 		stagingRestore = true;
 		try {
 			await stageRestoreFromBackup(fileName);
@@ -344,7 +361,10 @@
 						<p class="pending-restore">
 							{m['backup.pendingApplied']()}<strong>
 								{pendingRestore.stagedAt}
-							</strong>（{formatBytes(pendingRestore.sizeBytes)}）
+							</strong>（{metaLine(
+								formatBytes(pendingRestore.sizeBytes),
+								attachmentsLabel(pendingRestore.attachmentCount)
+							)}）
 							<Button variant="secondary" onclick={handleCancelRestore} loading={cancellingRestore}>
 								{m['backup.cancel']()}
 							</Button>
@@ -361,7 +381,13 @@
 								<li>
 									<div class="backup-info">
 										<span class="file-name">{backup.fileName}</span>
-										<span class="meta">{formatBytes(backup.sizeBytes)} ・ {backup.createdAt}</span>
+										<span class="meta">
+											{metaLine(
+												formatBytes(backup.sizeBytes),
+												backup.createdAt,
+												attachmentsLabel(backup.attachmentCount)
+											)}
+										</span>
 									</div>
 									<div class="backup-actions">
 										{#if !tauri}
@@ -376,7 +402,7 @@
 										<button
 											type="button"
 											class="banto-btn banto-btn--danger"
-											onclick={() => handleRestoreFromExisting(backup.fileName)}
+											onclick={() => handleRestoreFromExisting(backup)}
 											disabled={stagingRestore}
 										>
 											{m['backup.restoreFromThis']()}

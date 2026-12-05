@@ -283,6 +283,9 @@ dock（背景レイヤーの見本）を残すなら、`e2e/demo/workspace-backg
    `attachment_wiring` の `use` を外す。共通部品の
    `apps/admin-template/core/src/attachment_wiring.rs` と `core/src/lib.rs` の
    `pub mod attachment_wiring;` も削除する。
+   バックアップへ渡す添付フォルダ（#1162）は `core/src/startup.rs` の `sqlite_attachments_dir` の 1 か所で決めている。
+   本体を `None` を返す形にする（`let _ = db_path; None`）。両エントリの呼び出しはそのままでよく、バックアップは
+   DB だけになる。添付つきの往復テスト `core/tests/backup_attachments_sqlite.rs` も削除する。
 4. `apps/admin-template/core/src/rest/tests.rs` から attachments 参照を外す
    （`api_router` から attachments 引数が消えるのに追随。外さないと
    `cargo test` がコンパイルできない）: `unused_attachments_service` ヘルパと

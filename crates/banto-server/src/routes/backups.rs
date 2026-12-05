@@ -29,7 +29,25 @@ async fn backups_create_handler(
     State(state): State<BackupsState>,
     axum::Extension(actor): axum::Extension<AuditActor>,
 ) -> Result<Json<BackupInfo>, ApiError> {
-    let info = state.backup.create().await?;
+    let info = match state.backup.create().await {
+        Ok(info) => info,
+        Err(err) => {
+            // Issue #1162: a run that failed (an attachment file missing or
+            // not matching its row, among others) leaves no backup behind;
+            // the audit log is where it is kept.
+            record_failed_as(
+                &state.audit,
+                &actor,
+                "rest",
+                "backup",
+                "backups",
+                None,
+                Some(json!({ "error": err.to_string() })),
+            )
+            .await;
+            return Err(err.into());
+        }
+    };
     record_write(
         &state.audit,
         &actor,

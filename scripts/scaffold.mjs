@@ -365,6 +365,7 @@ const MSG_EN = `${APP}/messages/en.json`;
 const CORE_LIB = `${APP}/core/src/lib.rs`;
 const PG_SMOKE = `${APP}/core/tests/pg_smoke.rs`;
 const CORE_DB = `${APP}/core/src/db.rs`;
+const CORE_STARTUP = `${APP}/core/src/startup.rs`;
 const FIRST_BOOT = `${APP}/core/src/first_boot.rs`;
 const SETUP_TS = `${APP}/src/lib/banto/setup.ts`;
 const RESOURCES_INDEX = `${APP}/src/lib/banto/resources/index.ts`;
@@ -1343,6 +1344,20 @@ function removeAttachments() {
 	//   core の共通部品（item 削除の掃除 + 監査 detail。REST/Tauri の両方から使う）
 	drop(CORE_LIB, 'core/lib.rs: pub mod attachment_wiring 除去', `pub mod attachment_wiring;\n`);
 	removeFile(`${APP}/core/src/attachment_wiring.rs`, 'core/src/attachment_wiring.rs 削除');
+	//   startup.rs（Issue #1162）: バックアップへ渡す添付フォルダ。両エントリ（banto-serve・
+	//   src-tauri）と rest/tests.rs はこの関数を呼ぶだけなので、ここを `None` にすれば、
+	//   バックアップは今までどおり DB だけになる（crate への参照もここ 1 か所）。
+	swapText(
+		CORE_STARTUP,
+		'startup: sqlite_attachments_dir を None に',
+		`    Some(banto_attachments::sqlite_base_dir(db_path))\n`,
+		`    let _ = db_path;\n    None\n`
+	);
+	//   添付つきのバックアップ/リストアの往復テスト（実 AttachmentsService を使う）
+	removeFile(
+		`${APP}/core/tests/backup_attachments_sqlite.rs`,
+		'core/tests/backup_attachments_sqlite.rs 削除'
+	);
 	//   rest/tests.rs（cargo test 対象。api_router の attachments 引数除去に追随）
 	removeAttachmentsFromRestTests();
 	//   banto-serve.rs（AttachmentsService の構築 + api_router 実引数）

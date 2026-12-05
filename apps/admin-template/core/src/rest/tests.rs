@@ -2439,8 +2439,11 @@ async fn router_with_role_tokens_and_backup() -> (Router, tempfile::TempDir, Str
     let items = ItemsService::new(db.clone()).with_events(tx.clone());
     let users = reserved_users(&db);
     let settings = SettingsService::new(db.clone());
-    let backup = BackupService::new(db_path, db.clone())
-        .with_migrations(crate::db::sqlite_migration_manifest());
+    // Issue #1162: wired like the entry points - the backup carries the
+    // attachment files when the app has the feature.
+    let backup = BackupService::new(db_path.clone(), db.clone())
+        .with_migrations(crate::db::sqlite_migration_manifest())
+        .with_attachments_dir(crate::startup::sqlite_attachments_dir(&db_path));
     let attachments = AttachmentsService::new(db.clone(), dir.path().join("attachments"));
     let system_info = SystemInfoService::new(db.clone());
     let resources = AppResources::new(&db, &tx);
@@ -3422,6 +3425,53 @@ async fn admin_can_create_list_and_download_backups() {
     assert!(disposition.contains(&file_name));
     let bytes = body_bytes(download_response).await;
     assert_eq!(&bytes[0..16], b"SQLite format 3\0");
+}
+
+/// Issue #1162: a backup that cannot be completed leaves no file behind, so
+/// the audit log keeps the attempt - the same `backup` action, `result`
+/// `"failed"`, the reason in `detail`. (Here the backup directory cannot be
+/// created; an attachment file that does not match its row ends the same way.)
+#[tokio::test]
+async fn a_failed_backup_is_recorded_in_the_audit_log_and_not_listed() {
+    let (router, dir, admin, _editor, _viewer) = router_with_role_tokens_and_backup().await;
+    std::fs::write(
+        dir.path().join("backups"),
+        b"a file where the directory goes",
+    )
+    .unwrap();
+
+    let create_response = router
+        .clone()
+        .oneshot(post_bytes_auth("/api/backups", &admin, Vec::new()))
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    let audit_response = router
+        .clone()
+        .oneshot(post_json_auth(
+            "/api/audit-log/list",
+            &admin,
+            json!(ListParams::default()),
+        ))
+        .await
+        .unwrap();
+    let rows = body_json(audit_response).await["rows"].clone();
+    let rows = rows.as_array().unwrap();
+    let failed: Vec<_> = rows.iter().filter(|r| r["action"] == "backup").collect();
+    assert_eq!(failed.len(), 1, "{rows:?}");
+    assert_eq!(failed[0]["result"], "failed");
+    assert_eq!(failed[0]["resource"], "backups");
+    assert_eq!(failed[0]["actorUsername"], "manager");
+    assert_eq!(failed[0]["entityId"], serde_json::Value::Null);
+
+    // With the directory usable again, nothing of the failed run is listed.
+    std::fs::remove_file(dir.path().join("backups")).unwrap();
+    let list_response = router
+        .oneshot(get_auth("/api/backups", &admin))
+        .await
+        .unwrap();
+    assert_eq!(body_json(list_response).await, json!([]));
 }
 
 /// `editor`/`viewer` cannot reach ANY `/api/backups/*` route (spec M17:
