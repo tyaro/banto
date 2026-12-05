@@ -795,6 +795,35 @@ async fn entries_without_a_row_are_moved_aside_and_the_restore_goes_on() {
     }
 }
 
+/// A thumbnail the row does not promise (`has_thumbnail` false) is not in a
+/// backup either, so it counts as an entry without a row: moved aside, not
+/// deleted by the swap.
+#[tokio::test]
+async fn a_thumbnail_the_row_does_not_promise_is_moved_aside() {
+    let fx = fixture().await;
+    let id = add_attachment(fx.pool(), &fx.attachments, b"body", None).await;
+    assert_eq!(id, 1);
+    let backup = fx.svc.create().await.unwrap();
+    std::fs::write(fx.attachments.join("1.thumb.jpg"), b"old thumb").unwrap();
+
+    fx.svc
+        .stage_restore_from_file(&backup.file_name)
+        .await
+        .unwrap();
+    let applied = fx.restart().await.expect("applied");
+    assert_eq!(applied.restored_attachment_count, Some(1));
+    assert_eq!(names_in(&fx.attachments), vec!["1".to_string()]);
+    let dirs = attachment_dirs(fx.dir.path());
+    assert_eq!(dirs.len(), 2, "{dirs:?}");
+    assert!(dirs[1].starts_with("attachments.pre-restore-"), "{dirs:?}");
+    let aside = fx.dir.path().join(&dirs[1]);
+    assert_eq!(names_in(&aside), vec!["1.thumb.jpg".to_string()]);
+    assert_eq!(
+        std::fs::read(aside.join("1.thumb.jpg")).unwrap(),
+        b"old thumb"
+    );
+}
+
 /// When an entry without a row cannot be moved aside, the restore is refused:
 /// the ones already moved go back, nothing is deleted, the reservation stays.
 #[tokio::test]

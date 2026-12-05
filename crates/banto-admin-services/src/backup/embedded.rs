@@ -16,7 +16,7 @@
 //! `attachments` table (the scaffold removes that migration with the
 //! feature) simply has no rows.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -605,23 +605,26 @@ pub(super) async fn dir_has_entries(dir: &Path) -> bool {
     }
 }
 
-/// The ids of the `attachments` rows of the database behind `conn` - the
-/// files that database owns in its attachments directory.
+/// The `attachments` rows of the database behind `conn` as `id ->
+/// has_thumbnail` - the files that database owns in its attachments
+/// directory (`{id}` always, `{id}.thumb.jpg` only when the flag is set).
 pub(super) async fn attachment_ids(
     conn: &mut SqliteConnection,
-) -> Result<BTreeSet<i64>, sqlx::Error> {
+) -> Result<BTreeMap<i64, bool>, sqlx::Error> {
     Ok(attachment_rows(conn)
         .await?
         .into_iter()
-        .map(|row| row.id)
+        .map(|row| (row.id, row.has_thumbnail))
         .collect())
 }
 
 /// [`attachment_ids`] of the database file at `db_path`, opened read-only
 /// with a connection of its own. A file that does not exist owns nothing.
-pub(super) async fn attachment_ids_of_file(db_path: &Path) -> Result<BTreeSet<i64>, sqlx::Error> {
+pub(super) async fn attachment_ids_of_file(
+    db_path: &Path,
+) -> Result<BTreeMap<i64, bool>, sqlx::Error> {
     if !tokio::fs::try_exists(db_path).await? {
-        return Ok(BTreeSet::new());
+        return Ok(BTreeMap::new());
     }
     let options = SqliteConnectOptions::new()
         .filename(db_path)
@@ -633,23 +636,29 @@ pub(super) async fn attachment_ids_of_file(db_path: &Path) -> Result<BTreeSet<i6
     ids
 }
 
-/// The id a file name inside an attachments directory belongs to: `{id}` or
-/// `{id}.thumb.jpg`, written exactly the way the directory's owner writes it.
-fn owner_id_of(name: &str) -> Option<i64> {
-    let digits = name.strip_suffix(".thumb.jpg").unwrap_or(name);
+/// The id a file name inside an attachments directory belongs to, and
+/// whether it is the thumbnail: `{id}` or `{id}.thumb.jpg`, written exactly
+/// the way the directory's owner writes it.
+fn owner_of(name: &str) -> Option<(i64, bool)> {
+    let (digits, is_thumb) = match name.strip_suffix(".thumb.jpg") {
+        Some(digits) => (digits, true),
+        None => (name, false),
+    };
     let id: i64 = digits.parse().ok()?;
-    (id.to_string() == digits).then_some(id)
+    (id.to_string() == digits).then_some((id, is_thumb))
 }
 
 /// The names of the entries of `dir` that no row in `owned` accounts for
-/// (sorted): a file of another id, any other name, a sub-directory. Replacing
+/// (sorted): a file of another id, any other name, a sub-directory, and a
+/// thumbnail of a row whose `has_thumbnail` is false (a backup does not carry
+/// it either). Replacing
 /// the directory would delete them with nothing holding a copy - they are in
 /// no backup of this database - so a restore moves them aside first (owner
 /// decision on #1164; another database's files are ruled out before that by
 /// [`sqlite_neighbours`]). A directory that does not exist has none.
 pub(super) async fn unowned_entries(
     dir: &Path,
-    owned: &BTreeSet<i64>,
+    owned: &BTreeMap<i64, bool>,
 ) -> Result<Vec<String>, std::io::Error> {
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(entries) => entries,
@@ -660,7 +669,11 @@ pub(super) async fn unowned_entries(
     while let Some(entry) = entries.next_entry().await? {
         let name = entry.file_name().to_string_lossy().to_string();
         let is_owned_file = entry.file_type().await?.is_file()
-            && owner_id_of(&name).is_some_and(|id| owned.contains(&id));
+            && owner_of(&name).is_some_and(|(id, is_thumb)| {
+                owned
+                    .get(&id)
+                    .is_some_and(|has_thumbnail| !is_thumb || *has_thumbnail)
+            });
         if !is_owned_file {
             unowned.push(name);
         }
