@@ -707,15 +707,19 @@ fn import_too_large_err() -> BantoError {
 /// replaces an existing file on both Windows and Unix. `std` has no
 /// rename-without-replace (Windows' `MoveFileExW` without
 /// `MOVEFILE_REPLACE_EXISTING` would need a new dependency or `unsafe` FFI),
-/// so: a hard link, which is atomic and fails with `AlreadyExists`; and where
-/// the file system has no links (exFAT, FAT32, some network shares), an
-/// exclusive create ([`publish_by_copy`]).
+/// so: a hard link, which is atomic and fails with `AlreadyExists`.
+///
+/// Where the file system cannot link (exFAT, FAT32, some network shares) the
+/// import is refused rather than copied in place: a copy writes straight to
+/// the final name, so a crash mid-copy would leave a half-written file in the
+/// list. The folder is normally the NTFS volume next to the DB, so refusing
+/// costs little.
 async fn publish_without_replacing(temp: &Path, candidate: &Path) -> std::io::Result<bool> {
-    match publish_by_link(temp, candidate).await {
-        Ok(published) => Ok(published),
-        // Links unsupported / not permitted here: the exclusive create decides.
-        Err(_) => publish_by_copy(temp, candidate).await,
-    }
+    publish_by_link(temp, candidate).await.map_err(|err| {
+        std::io::Error::other(format!(
+            "このフォルダでは安全に取り込めません。「フォルダを開く」で開いたバックアップフォルダへ手でコピーしてください（{err}）"
+        ))
+    })
 }
 
 /// [`publish_without_replacing`] by hard link: the whole, already checked file
@@ -731,38 +735,6 @@ async fn publish_by_link(temp: &Path, candidate: &Path) -> std::io::Result<bool>
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
         Err(err) => Err(err),
     }
-}
-
-/// [`publish_without_replacing`] for file systems without hard links:
-/// `create_new` takes the name exclusively (fails if anything is there), then
-/// the bytes are copied in. Not atomic in content: while the copy runs, the
-/// list can show the file half-written (a restore from it in that moment is
-/// refused by validation, never applied). A failed copy removes what it made.
-async fn publish_by_copy(temp: &Path, candidate: &Path) -> std::io::Result<bool> {
-    let mut target = match tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(candidate)
-        .await
-    {
-        Ok(file) => file,
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
-        Err(err) => return Err(err),
-    };
-    let copied = async {
-        let mut source = tokio::fs::File::open(temp).await?;
-        tokio::io::copy(&mut source, &mut target).await?;
-        target.sync_all().await
-    }
-    .await;
-    drop(target);
-    if let Err(err) = copied {
-        // Ours alone: `create_new` succeeded, so nobody else's file is here.
-        let _ = tokio::fs::remove_file(candidate).await;
-        return Err(err);
-    }
-    let _ = tokio::fs::remove_file(temp).await;
-    Ok(true)
 }
 
 /// Publish `temp` in `dir` as `{stem}.sqlite3`, or the first free of
@@ -2951,7 +2923,7 @@ mod tests {
 
     /// Review of #1170 (P2): the publication itself refuses a taken name, so
     /// a file another process put there after any "is it free" look is not
-    /// replaced - by link and by the no-links fallback alike.
+    /// replaced - by link.
     #[tokio::test]
     async fn publishing_never_replaces_a_file_that_is_already_there() {
         let dir = tempdir().unwrap();
@@ -2961,7 +2933,6 @@ mod tests {
         tokio::fs::write(&taken, b"theirs").await.unwrap();
 
         assert!(!publish_by_link(&temp, &taken).await.unwrap());
-        assert!(!publish_by_copy(&temp, &taken).await.unwrap());
         assert!(!publish_without_replacing(&temp, &taken).await.unwrap());
         assert_eq!(tokio::fs::read(&taken).await.unwrap(), b"theirs");
         assert_eq!(tokio::fs::read(&temp).await.unwrap(), b"new");
@@ -2973,20 +2944,6 @@ mod tests {
         assert_eq!(path.file_name().unwrap().to_string_lossy(), "a-2.sqlite3");
         assert_eq!(tokio::fs::read(&path).await.unwrap(), b"new");
         assert_eq!(tokio::fs::read(&taken).await.unwrap(), b"theirs");
-        assert!(!temp.exists());
-    }
-
-    /// The fallback for file systems without hard links publishes the whole
-    /// file and removes the temp.
-    #[tokio::test]
-    async fn publish_by_copy_publishes_a_free_name() {
-        let dir = tempdir().unwrap();
-        let temp = dir.path().join(".t.tmp");
-        let free = dir.path().join("b.sqlite3");
-        tokio::fs::write(&temp, b"new").await.unwrap();
-
-        assert!(publish_by_copy(&temp, &free).await.unwrap());
-        assert_eq!(tokio::fs::read(&free).await.unwrap(), b"new");
         assert!(!temp.exists());
     }
 
