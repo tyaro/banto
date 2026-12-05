@@ -955,6 +955,25 @@ impl BackupService {
         Ok(self.scope_dir()?.join(PENDING_RESTORE_FILE_NAME))
     }
 
+    /// No new reservation while `restore-in-progress` is still there (Codex
+    /// review of #1164): the last restore's cleanup is not finished (the
+    /// start could not record `committed`, drop the embedded table or delete
+    /// the moved-out directory), and the next start has to settle that first
+    /// (with nothing else in play). A marker that cannot be looked at counts
+    /// as there.
+    async fn refuse_while_a_restore_is_unfinished(&self) -> Result<(), BantoError> {
+        let marker_path = self.scope_dir()?.join(RESTORE_IN_PROGRESS_FILE_NAME);
+        match tokio::fs::try_exists(&marker_path).await {
+            Ok(false) => Ok(()),
+            _ => Err(BantoError::Other(format!(
+                "前回のリストアの後片付けがまだ終わっていないため、新しいリストアを予約できません（進行の記録 {} が残っています）。\
+                 アプリを再起動すると後片付けの続きを行います。再起動しても残る場合は、起動時のログに出る原因\
+                 （ファイルやフォルダを開いているほかのプログラム・権限・空き容量）を取り除いてください",
+                marker_path.display()
+            ))),
+        }
+    }
+
     /// Reject anything that is not a plain `backups/`-relative file name:
     /// path separators, `..`, and any character outside
     /// `[A-Za-z0-9._-]` are all refused (spec M17: "パストラバーサル防止
@@ -1158,6 +1177,7 @@ impl BackupService {
     pub async fn stage_restore_from_file(&self, file_name: &str) -> Result<(), BantoError> {
         self.sqlite_pool()?; // SQLite-only feature; Postgres handle -> explicit error.
         let manifest = self.migrations()?;
+        self.refuse_while_a_restore_is_unfinished().await?;
         let source_path = self.safe_backup_path(file_name)?;
         if !tokio::fs::try_exists(&source_path).await.unwrap_or(false) {
             return Err(BantoError::NotFound {
@@ -1189,6 +1209,7 @@ impl BackupService {
     pub async fn stage_restore_from_bytes(&self, bytes: &[u8]) -> Result<(), BantoError> {
         self.sqlite_pool()?; // SQLite-only feature; Postgres handle -> explicit error.
         let manifest = self.migrations()?;
+        self.refuse_while_a_restore_is_unfinished().await?;
         let dir = self.scope_dir()?;
         tokio::fs::create_dir_all(&dir)
             .await
@@ -1454,7 +1475,7 @@ impl BackupService {
         embedded::sweep_temp_backups(&scope_dir).await;
 
         let pending_exists = tokio::fs::try_exists(&pending_path).await.unwrap_or(false);
-        recover_interrupted_restore(db_path, &marker_path, pending_exists, swap.as_ref())
+        recover_interrupted_restore(db_path, &marker_path, &pending_path, swap.as_ref())
             .await
             .map_err(Unrecovered)?;
         if !pending_exists {
@@ -1602,7 +1623,12 @@ impl BackupService {
         // From here on a killed process is picked up by
         // `recover_interrupted_restore` at the next start.
         if embedded_count.is_some() {
-            if let Err(err) = write_marker(&marker_path, RESTORE_STATE_SWAPPING).await {
+            // With which reservation: see `pending_identity`.
+            let state = match pending_identity(&pending_path).await {
+                Some(id) => format!("{RESTORE_STATE_SWAPPING} {id}"),
+                None => RESTORE_STATE_SWAPPING.to_string(),
+            };
+            if let Err(err) = write_marker(&marker_path, &state).await {
                 if let Some(swap) = restore_attachments {
                     swap.discard_staging().await;
                 }
@@ -1859,12 +1885,47 @@ enum MarkerState {
 
 impl MarkerState {
     fn parse(content: &str) -> Self {
-        match content.trim() {
-            RESTORE_STATE_SWAPPING => Self::Swapping,
-            RESTORE_STATE_COMMITTED => Self::Committed,
-            _ => Self::Unknown,
+        let content = content.trim();
+        match content.split_once(' ') {
+            Some((RESTORE_STATE_SWAPPING, id)) if is_pending_identity(id) => Self::Swapping,
+            Some(_) => Self::Unknown,
+            None => match content {
+                RESTORE_STATE_SWAPPING => Self::Swapping,
+                RESTORE_STATE_COMMITTED => Self::Committed,
+                _ => Self::Unknown,
+            },
         }
     }
+}
+
+/// What tells one pending restore file from another: its size and its
+/// modification time, as `{bytes}-{nanoseconds since the epoch}`. A rename
+/// keeps both; staging again (even the same backup) writes a new file with a
+/// new time. Written into the `swapping` marker (`swapping {identity}`), so
+/// that a start which finds a pending file can tell the reservation the
+/// interrupted restore was applying from one made AFTERWARDS (Codex review of
+/// #1164): only the former proves the database was not swapped. `None` when
+/// the file's metadata cannot be read.
+async fn pending_identity(pending_path: &Path) -> Option<String> {
+    let metadata = tokio::fs::metadata(pending_path).await.ok()?;
+    let modified = metadata
+        .modified()
+        .ok()?
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()?;
+    Some(format!("{}-{}", metadata.len(), modified.as_nanos()))
+}
+
+fn is_pending_identity(id: &str) -> bool {
+    id.split_once('-').is_some_and(|(len, nanos)| {
+        let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        digits(len) && digits(nanos)
+    })
+}
+
+/// The identity a `swapping` marker carries, if any.
+fn marker_pending_identity(content: &str) -> Option<&str> {
+    content.trim().split_once(' ').map(|(_, id)| id)
 }
 
 /// Write `restore-in-progress` so that it is never seen half-written (Codex
@@ -1907,7 +1968,9 @@ async fn write_marker(marker_path: &Path, state: &str) -> std::io::Result<()> {
 ///   directory, `Err` (nothing is deleted); without one, as `swapping`.
 /// - `swapping` with the pending file still there: the database is the old
 ///   one, so the old attachments directory is moved back. The pending restore
-///   is then applied from the start by the caller.
+///   is then applied from the start by the caller. ("The pending file" is the
+///   one whose identity the marker recorded - [`pending_identity`]. Another
+///   one, staged later, is as good as none for this decision.)
 /// - `swapping` without the pending file: it was renamed onto the database
 ///   and the process died before writing `committed` - or it was removed by
 ///   hand with the old database still in place. The database tells which: one
@@ -1922,7 +1985,7 @@ async fn write_marker(marker_path: &Path, state: &str) -> std::io::Result<()> {
 async fn recover_interrupted_restore(
     db_path: &Path,
     marker_path: &Path,
-    pending_exists: bool,
+    pending_path: &Path,
     swap: Option<&AttachmentsSwap>,
 ) -> Result<(), BantoError> {
     let state = match tokio::fs::read_to_string(marker_path).await {
@@ -1941,7 +2004,16 @@ async fn recover_interrupted_restore(
             };
         }
     };
-    let state = MarkerState::parse(&state);
+    let content = state;
+    let state = MarkerState::parse(&content);
+    // A pending file proves "the database was not swapped" only when it is
+    // the one the interrupted restore was applying. One staged afterwards
+    // (staging refuses while the marker is there, but a file can be placed by
+    // hand) proves nothing: the database itself is asked, as without one.
+    let pending_exists = match pending_identity(pending_path).await {
+        None => tokio::fs::try_exists(pending_path).await.unwrap_or(false),
+        Some(found) => marker_pending_identity(&content).is_none_or(|recorded| recorded == found),
+    };
     // An empty or damaged marker says nothing about which database is in
     // place (the writes are atomic, so this is not a write cut short - but a
     // disk or a hand can do it). With a moved-out directory next to it (or

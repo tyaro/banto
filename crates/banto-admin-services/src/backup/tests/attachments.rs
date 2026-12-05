@@ -1204,6 +1204,93 @@ async fn a_marker_that_cannot_be_replaced_keeps_its_previous_content() {
     assert_eq!(names_in(&fx.attachments), vec![id.to_string()]);
 }
 
+/// Codex review of #1164: the start could not record `committed` after the
+/// database swap, so the marker still says `swapping` while the app runs.
+/// Reserving another restore is refused until the cleanup is finished - a
+/// new pending file must not be there for the next start to misread.
+#[tokio::test]
+async fn staging_is_refused_while_a_restore_is_unfinished() {
+    let fx = fixture().await;
+    add_attachment(fx.pool(), &fx.attachments, b"body", None).await;
+    let backup = fx.svc.create().await.unwrap();
+    for content in ["swapping 10-20", "committed", ""] {
+        tokio::fs::write(fx.marker(), content).await.unwrap();
+        let err = fx
+            .svc
+            .stage_restore_from_file(&backup.file_name)
+            .await
+            .unwrap_err();
+        assert!(
+            other_message(err).contains("後片付けがまだ終わっていない"),
+            "{content:?}"
+        );
+        let bytes = std::fs::read(fx.backup_path(&backup)).unwrap();
+        assert!(fx.svc.stage_restore_from_bytes(&bytes).await.is_err());
+        assert!(fx.svc.pending_restore().await.is_none(), "{content:?}");
+    }
+    tokio::fs::remove_file(fx.marker()).await.unwrap();
+    fx.svc
+        .stage_restore_from_file(&backup.file_name)
+        .await
+        .unwrap();
+}
+
+/// The same hole from the start's side: the database was swapped, `committed`
+/// could not be recorded (the marker still says `swapping`, with the identity
+/// of the reservation that was applied), and a pending file is there all the
+/// same (placed by hand). It is not the reservation the marker recorded, so
+/// it does not prove "the database was not swapped": the old attachments are
+/// NOT moved back under the restored database. The cleanup is finished, then
+/// the new reservation is applied.
+#[tokio::test]
+async fn a_reservation_made_after_an_unfinished_restore_does_not_roll_it_back() {
+    let fx = fixture().await;
+    let id = killed_after_the_database_swap(&fx, "swapping 1-1").await;
+    let backups = names_in(&fx.scope());
+    let backup = backups.iter().find(|n| n.starts_with("banto-")).unwrap();
+    tokio::fs::copy(fx.scope().join(backup), fx.pending())
+        .await
+        .unwrap();
+
+    let applied = fx.try_restart().await.unwrap();
+    assert!(applied.is_some(), "the new reservation is applied");
+    // Never rolled back: the old directory's file did not return.
+    assert_eq!(names_in(&fx.attachments), vec![id.to_string()]);
+    assert!(!fx.old_dir().exists());
+    assert!(!fx.marker().exists());
+    assert!(!has_embedded_table(&fx.db_path).await);
+}
+
+/// The reservation the marker recorded, still there: the database was not
+/// swapped, and the old directory is moved back (as before).
+#[tokio::test]
+async fn the_reservation_a_swapping_marker_recorded_rolls_the_swap_back() {
+    let fx = fixture().await;
+    let id = add_attachment(fx.pool(), &fx.attachments, b"body", None).await;
+    let backup = fx.svc.create().await.unwrap();
+    fx.svc
+        .stage_restore_from_file(&backup.file_name)
+        .await
+        .unwrap();
+    fx.pool().close().await;
+
+    // Stopped after the directory was moved out, before the database swap.
+    let faults = RenameFaults(fx.dir.path());
+    faults.fail(&fx.pending(), &fx.db_path);
+    faults.fail(&fx.old_dir(), &fx.attachments);
+    let err = fx.try_restart().await.unwrap_err();
+    assert!(err.must_stop_startup(), "{err}");
+    let marker = std::fs::read_to_string(fx.marker()).unwrap();
+    assert!(marker.starts_with("swapping "), "{marker}");
+    assert!(fx.old_dir().exists());
+
+    faults.clear();
+    assert!(fx.try_restart().await.unwrap().is_some());
+    assert_eq!(names_in(&fx.attachments), vec![id.to_string()]);
+    assert!(!fx.old_dir().exists());
+    assert!(!fx.marker().exists());
+}
+
 /// An empty or damaged marker says nothing about which database is in place.
 /// With a moved-out directory next to it the start is refused and nothing is
 /// deleted or moved - in particular the old files are NOT moved back under
