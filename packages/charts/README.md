@@ -157,7 +157,7 @@ Banto のチャート。依存ライブラリなしの SVG フルスクラッチ
 - 矢印キーの移動先を決める関数（`nextMarkIndex`・`clampMarkIndex`）は、`core/mark-nav.ts` の純関数で、パッケージからも export する。
 - ほかのチャート（`ParetoChart`・`Histogram`・`ScatterChart`・`Heatmap` など）はまだ対応しない。
 
-### 系列の色（16 枠。次の版から）
+### 系列の色（16 枠。v8.0.0 から）
 
 系列は並び順に `--banto-chart-1`〜`16` を使う（`seriesColorVar(index)`、`MAX_CHART_SERIES = 16`）。
 折り返さないので、17 本目以降は 16 番の色に固定する。`PieChart` の切れ目と、`colorIndex` を渡していない
