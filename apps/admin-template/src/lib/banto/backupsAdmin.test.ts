@@ -15,7 +15,7 @@ vi.mock('./setup', () => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
-import { importBackupFile } from './backupsAdmin';
+import { importBackupFile, isTooLargeToImport, MAX_BACKUP_IMPORT_BYTES } from './backupsAdmin';
 
 const info = {
 	fileName: 'a.sqlite3',
@@ -51,6 +51,28 @@ describe('importBackupFile', () => {
 		await expect(importBackupFile(new File(['x'], 'a.sqlite3'))).rejects.toBeInstanceOf(
 			ProviderError
 		);
+	});
+
+	it('refuses a file over the size limit before reading it', async () => {
+		const file = new File(['x'], 'big.sqlite3');
+		Object.defineProperty(file, 'size', { value: MAX_BACKUP_IMPORT_BYTES + 1 });
+		const read = vi.spyOn(file, 'arrayBuffer');
+
+		expect(isTooLargeToImport(file)).toBe(true);
+		const err = await importBackupFile(file).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ProviderError);
+		expect((err as ProviderError).body.kind).toBe('validation');
+		expect(read).not.toHaveBeenCalled();
+		expect(invokeMock).not.toHaveBeenCalled();
+	});
+
+	it('takes a file exactly at the size limit', async () => {
+		invokeMock.mockResolvedValue(info);
+		const file = new File(['x'], 'edge.sqlite3');
+		Object.defineProperty(file, 'size', { value: MAX_BACKUP_IMPORT_BYTES });
+
+		expect(isTooLargeToImport(file)).toBe(false);
+		await expect(importBackupFile(file)).resolves.toEqual(info);
 	});
 
 	it('is for the desktop only', async () => {

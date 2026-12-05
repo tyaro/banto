@@ -282,16 +282,41 @@ export async function uploadAndStageRestore(file: File): Promise<void> {
 }
 
 /**
+ * The largest backup file `importBackupFile` takes in (256 MiB). The same
+ * value as the Rust side's `banto_admin_services::backup::MAX_BACKUP_UPLOAD_BYTES`
+ * (which also caps LAN's `POST /api/backups/restore`) - Rust decides, this one
+ * only spares reading a file that would be refused anyway. Keep the two equal.
+ */
+export const MAX_BACKUP_IMPORT_BYTES = 256 * 1024 * 1024;
+
+/** Whether `file` is over `MAX_BACKUP_IMPORT_BYTES` (checked before it is read). */
+export function isTooLargeToImport(file: File): boolean {
+	return file.size > MAX_BACKUP_IMPORT_BYTES;
+}
+
+// Same text as the Rust side's refusal. The settings screen checks first and
+// shows the translated `backup.importTooLarge` instead.
+const IMPORT_TOO_LARGE_MESSAGE = `ファイルが大きすぎます（上限 ${MAX_BACKUP_IMPORT_BYTES / (1024 * 1024)} MB）。「フォルダを開く」で開いたバックアップフォルダへ手でコピーしてください`;
+
+/**
  * `admin`-only, Tauri only (issue #1169): take a backup file chosen anywhere
  * into `backups/` so it shows in the list and can be restored from there. The
  * desktop's pair of `uploadAndStageRestore`; this one does not reserve a
  * restore. The raw bytes go as the invoke body (same shape as
  * `attachmentsAdmin.ts`'s `attachments_upload`), the file name rides in a
  * percent-encoded header. Resolves with the saved backup, whose name may differ
- * from `file.name` (a name that is already taken, or not safe to keep).
+ * from `file.name` (a name that is already taken, or not safe to keep). A file
+ * over `MAX_BACKUP_IMPORT_BYTES` is refused before it is read.
  */
 export async function importBackupFile(file: File): Promise<BackupInfo> {
 	if (!isBackupsAvailable()) throw demoModeError();
+	// Before `arrayBuffer()`: the WebView would hold the whole file in memory.
+	if (isTooLargeToImport(file)) {
+		throw new ProviderError({
+			kind: 'validation',
+			field_errors: [{ field: 'file', message: IMPORT_TOO_LARGE_MESSAGE }]
+		});
+	}
 	if (getBantoMode() !== 'tauri') {
 		throw new ProviderError({
 			kind: 'other',

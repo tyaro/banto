@@ -27,6 +27,8 @@
 		createBackup,
 		downloadBackup,
 		importBackupFile,
+		isTooLargeToImport,
+		MAX_BACKUP_IMPORT_BYTES,
 		getPendingRestore,
 		isBackupsAvailable,
 		listBackups,
@@ -260,6 +262,15 @@
 		const file = input.files?.[0];
 		input.value = ''; // allow re-selecting the same file later
 		if (!file) return;
+		// Refused before the file is read into memory; the way in for a big
+		// file is a copy by hand into the folder.
+		if (isTooLargeToImport(file)) {
+			toastStore.push(
+				'error',
+				m['backup.importTooLarge']({ maxMb: MAX_BACKUP_IMPORT_BYTES / (1024 * 1024) })
+			);
+			return;
+		}
 		importingBackup = true;
 		try {
 			const info = await importBackupFile(file);

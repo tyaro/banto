@@ -757,7 +757,7 @@ async fn backups_import_saves_the_file_and_records_it() {
     let made = backups_create_body(&state).await.expect("create");
     let bytes = state.backup.read(&made.file_name).await.expect("read");
 
-    let info = backups_import_body(&state, "from-usb.sqlite3".to_string(), bytes.clone())
+    let info = backups_import_body(&state, "from-usb.sqlite3".to_string(), &bytes)
         .await
         .expect("import should succeed");
     assert_eq!(info.file_name, "from-usb.sqlite3");
@@ -765,7 +765,7 @@ async fn backups_import_saves_the_file_and_records_it() {
     assert!(listed.iter().any(|b| b.file_name == "from-usb.sqlite3"));
 
     // A second one with the same name is saved beside it, not over it.
-    let again = backups_import_body(&state, "from-usb.sqlite3".to_string(), bytes.clone())
+    let again = backups_import_body(&state, "from-usb.sqlite3".to_string(), &bytes)
         .await
         .expect("import should succeed");
     assert_eq!(again.file_name, "from-usb-2.sqlite3");
@@ -807,7 +807,7 @@ async fn backups_import_is_for_admins_only() {
         .await
         .expect("create_user");
     state.set_session_for_test(Some(DesktopSession::Account(editor)));
-    let err = backups_import_body(&state, "x.sqlite3".to_string(), bytes)
+    let err = backups_import_body(&state, "x.sqlite3".to_string(), &bytes)
         .await
         .unwrap_err();
     assert!(matches!(err, BantoError::Forbidden));
@@ -829,7 +829,7 @@ async fn backups_import_refuses_a_broken_file_without_an_audit_success() {
     let err = backups_import_body(
         &state,
         "broken.sqlite3".to_string(),
-        b"not a sqlite file at all".to_vec(),
+        b"not a sqlite file at all",
     )
     .await
     .unwrap_err();
@@ -841,6 +841,32 @@ async fn backups_import_refuses_a_broken_file_without_an_audit_success() {
         "got {:?}",
         audit.rows
     );
+}
+
+/// A file over the cap shared with LAN's restore upload is refused (field
+/// `file`), saved nowhere, and leaves no success row in the audit log.
+#[tokio::test]
+async fn backups_import_refuses_a_file_over_the_size_limit() {
+    let (state, _dir) = app_state_with_tempdir().await;
+    let admin = state
+        .users
+        .create_user("manager", "password123", "管理者", Role::Admin)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    // Zeroed and never touched: the length alone decides.
+    let bytes = vec![0u8; admin_template_core::backup::MAX_BACKUP_UPLOAD_BYTES + 1];
+
+    let err = backups_import_body(&state, "big.sqlite3".to_string(), &bytes)
+        .await
+        .unwrap_err();
+    match err {
+        BantoError::Validation { field_errors } => assert_eq!(field_errors[0].field, "file"),
+        other => panic!("expected Validation, got {other:?}"),
+    }
+    assert!(state.backup.list().await.unwrap().is_empty());
+    let audit = state.audit.list(ListParams::default()).await.unwrap();
+    assert!(!audit.rows.iter().any(|r| r.action == "import"));
 }
 
 // [scaffold:items] begin

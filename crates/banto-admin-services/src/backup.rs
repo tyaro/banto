@@ -98,6 +98,22 @@ const RESTORE_STATE_COMMITTED: &str = "committed";
 /// (and, in the pre-#280 layout, directly in the DB's parent folder).
 const PENDING_RESTORE_FILE_NAME: &str = "restore-pending.sqlite3";
 
+/// Whether `file_name` is the reserved name of the staged restore. Compared
+/// without regard to ASCII case: on Windows (and other case-insensitive file
+/// systems) `RESTORE-PENDING.sqlite3` IS that file, so a differently-cased
+/// spelling must never be listed, read, deleted or written as a backup.
+fn is_pending_restore_name(file_name: &str) -> bool {
+    file_name.eq_ignore_ascii_case(PENDING_RESTORE_FILE_NAME)
+}
+
+/// The largest backup file taken in as one in-memory body: LAN's
+/// `POST /api/backups/restore` upload (`banto-server`'s `backups_router`
+/// body limit, spec M17: "サイズ上限（例256MB）を設ける") and the desktop's
+/// [`BackupService::import_from_bytes`] (issue #1169). One constant so the
+/// two entrances cannot drift. A bigger file is copied into the backups
+/// folder by hand ("フォルダを開く").
+pub const MAX_BACKUP_UPLOAD_BYTES: usize = 256 * 1024 * 1024;
+
 /// Validate a DB file name for use as a directory name under `backups/`
 /// (issue #280). The name comes from the configured DB path, not from a
 /// request, but it is still checked like [`BackupService::safe_backup_path`]
@@ -654,7 +670,7 @@ fn is_keepable_import_name(file_name: &str) -> bool {
         return false;
     };
     let plain = !stem.is_empty()
-        && file_name != PENDING_RESTORE_FILE_NAME
+        && !is_pending_restore_name(file_name)
         && !file_name.starts_with('.')
         && file_name
             .chars()
@@ -667,6 +683,109 @@ fn is_keepable_import_name(file_name: &str) -> bool {
             && device.as_bytes()[3].is_ascii_digit()
             && device.as_bytes()[3] != b'0');
     plain && !is_device
+}
+
+fn import_too_large_err() -> BantoError {
+    BantoError::Validation {
+        field_errors: vec![FieldError {
+            field: "file".to_string(),
+            message: format!(
+                "ファイルが大きすぎます（上限 {} MB）。「フォルダを開く」で開いたバックアップフォルダへ手でコピーしてください",
+                MAX_BACKUP_UPLOAD_BYTES / (1024 * 1024)
+            ),
+        }],
+    }
+}
+
+/// Give `temp` the name `candidate` only if nothing has that name: `Ok(true)`
+/// when published (and `temp` is gone), `Ok(false)` when the name is taken
+/// (`temp` untouched, the existing file untouched).
+///
+/// The check and the publication are ONE file-system operation, so a file put
+/// there by another process (Explorer, a sync tool) between "look" and "move"
+/// cannot be replaced - an in-process mutex cannot promise that, and `rename`
+/// replaces an existing file on both Windows and Unix. `std` has no
+/// rename-without-replace (Windows' `MoveFileExW` without
+/// `MOVEFILE_REPLACE_EXISTING` would need a new dependency or `unsafe` FFI),
+/// so: a hard link, which is atomic and fails with `AlreadyExists`; and where
+/// the file system has no links (exFAT, FAT32, some network shares), an
+/// exclusive create ([`publish_by_copy`]).
+async fn publish_without_replacing(temp: &Path, candidate: &Path) -> std::io::Result<bool> {
+    match publish_by_link(temp, candidate).await {
+        Ok(published) => Ok(published),
+        // Links unsupported / not permitted here: the exclusive create decides.
+        Err(_) => publish_by_copy(temp, candidate).await,
+    }
+}
+
+/// [`publish_without_replacing`] by hard link: the whole, already checked file
+/// appears under `candidate` at once, or not at all.
+async fn publish_by_link(temp: &Path, candidate: &Path) -> std::io::Result<bool> {
+    match tokio::fs::hard_link(temp, candidate).await {
+        Ok(()) => {
+            // The data now lives under `candidate`; a leftover temp name is
+            // hidden from the list (leading `.`) and harmless.
+            let _ = tokio::fs::remove_file(temp).await;
+            Ok(true)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+/// [`publish_without_replacing`] for file systems without hard links:
+/// `create_new` takes the name exclusively (fails if anything is there), then
+/// the bytes are copied in. Not atomic in content: while the copy runs, the
+/// list can show the file half-written (a restore from it in that moment is
+/// refused by validation, never applied). A failed copy removes what it made.
+async fn publish_by_copy(temp: &Path, candidate: &Path) -> std::io::Result<bool> {
+    let mut target = match tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(candidate)
+        .await
+    {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    let copied = async {
+        let mut source = tokio::fs::File::open(temp).await?;
+        tokio::io::copy(&mut source, &mut target).await?;
+        target.sync_all().await
+    }
+    .await;
+    drop(target);
+    if let Err(err) = copied {
+        // Ours alone: `create_new` succeeded, so nobody else's file is here.
+        let _ = tokio::fs::remove_file(candidate).await;
+        return Err(err);
+    }
+    let _ = tokio::fs::remove_file(temp).await;
+    Ok(true)
+}
+
+/// Publish `temp` in `dir` as `{stem}.sqlite3`, or the first free of
+/// `{stem}-2.sqlite3`, `{stem}-3.sqlite3`, ... - never over an existing file
+/// ([`publish_without_replacing`]) and never under the reserved name of the
+/// staged restore (such a candidate is skipped, whatever its case).
+async fn publish_under_free_name(temp: &Path, dir: &Path, stem: &str) -> std::io::Result<PathBuf> {
+    let mut n = 1u32;
+    loop {
+        let name = if n == 1 {
+            format!("{stem}.sqlite3")
+        } else {
+            format!("{stem}-{n}.sqlite3")
+        };
+        n += 1;
+        if is_pending_restore_name(&name) {
+            continue;
+        }
+        let candidate = dir.join(name);
+        if publish_without_replacing(temp, &candidate).await? {
+            return Ok(candidate);
+        }
+    }
 }
 
 /// `"YYYY-MM-DD HH:MM:SS"` -> `"YYYYMMDD-HHMMSS"`, the compact stamp used in
@@ -1018,7 +1137,7 @@ impl BackupService {
     /// device names (`CON`, `NUL`, ...) incidentally never match either.
     fn safe_backup_path(&self, file_name: &str) -> Result<PathBuf, BantoError> {
         let ok = !file_name.is_empty()
-            && file_name != PENDING_RESTORE_FILE_NAME
+            && !is_pending_restore_name(file_name)
             && file_name.ends_with(".sqlite3")
             && file_name
                 .chars()
@@ -1156,7 +1275,10 @@ impl BackupService {
         {
             let path = entry.path();
             if path.extension().and_then(|ext| ext.to_str()) != Some("sqlite3")
-                || path.file_name().and_then(|n| n.to_str()) == Some(PENDING_RESTORE_FILE_NAME)
+                || path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(is_pending_restore_name)
             {
                 continue;
             }
@@ -1247,9 +1369,14 @@ impl BackupService {
     /// `file_name` is outside input. A name with a path separator, `..`, `:`
     /// or NUL is refused. A name that is plain (same rule as
     /// [`safe_backup_path`](Self::safe_backup_path), not hidden, not a Windows
-    /// device name) is kept; any other becomes `imported-YYYYMMDD-HHMMSS.sqlite3`
-    /// (UTC). It never overwrites: a taken name gets `-2`, `-3`, ... before
-    /// `.sqlite3`.
+    /// device name, not the reserved `restore-pending.sqlite3` in any case) is
+    /// kept; any other becomes `imported-YYYYMMDD-HHMMSS.sqlite3` (UTC). It
+    /// never overwrites, a file another program put there included: a taken
+    /// name gets `-2`, `-3`, ... before `.sqlite3`
+    /// ([`publish_without_replacing`]).
+    ///
+    /// `bytes` over [`MAX_BACKUP_UPLOAD_BYTES`] is refused (Validation, field
+    /// `file`) before anything is written.
     pub async fn import_from_bytes(
         &self,
         file_name: &str,
@@ -1269,6 +1396,9 @@ impl BackupService {
     ) -> Result<BackupInfo, BantoError> {
         self.sqlite_pool()?; // SQLite-only feature; Postgres handle -> explicit error.
         let manifest = self.migrations()?;
+        if bytes.len() > MAX_BACKUP_UPLOAD_BYTES {
+            return Err(import_too_large_err());
+        }
         if file_name.contains(['/', '\\', ':', '\0']) || file_name.contains("..") {
             return Err(file_name_err());
         }
@@ -1299,39 +1429,26 @@ impl BackupService {
             return Err(refusal.into_error());
         }
 
-        let stem = if is_keepable_import_name(file_name) {
-            file_name.trim_end_matches(".sqlite3").to_string()
-        } else {
-            format!("imported-{}", compact_stamp(now_iso))
+        // The extension comes off exactly once ("x.sqlite3.sqlite3" keeps
+        // its inner ".sqlite3"; stripping repeatedly would turn
+        // "restore-pending.sqlite3.sqlite3" into the reserved name).
+        let stem = match file_name.strip_suffix(".sqlite3") {
+            Some(stem) if is_keepable_import_name(file_name) => stem.to_string(),
+            _ => format!("imported-{}", compact_stamp(now_iso)),
         };
 
-        // Never overwrite: `rename` replaces an existing file on Windows, so
-        // "is the name free" and "move it there" must not be separated by
-        // another writer. `create` also names its file under `create_lock`,
-        // so holding it here keeps the two apart. (A file dropped into the
-        // folder by another program in between is not covered; `hard_link`
-        // would be, but it fails on file systems without links, e.g. exFAT.)
+        // `create` also names its file under `create_lock`; holding it keeps
+        // the two from racing for one name inside this process. Other
+        // processes are covered by the publication itself, which refuses a
+        // taken name instead of replacing it.
         let _one_at_a_time = self.create_lock.lock().await;
-        let mut n = 1u32;
-        let path = loop {
-            let candidate = if n == 1 {
-                dir.join(format!("{stem}.sqlite3"))
-            } else {
-                dir.join(format!("{stem}-{n}.sqlite3"))
-            };
-            match tokio::fs::try_exists(&candidate).await {
-                Ok(false) => break candidate,
-                Ok(true) => n += 1,
-                Err(err) => {
-                    let _ = tokio::fs::remove_file(&temp_path).await;
-                    return Err(io_err("バックアップ一覧の読み取りに失敗しました", err));
-                }
+        let path = match publish_under_free_name(&temp_path, &dir, &stem).await {
+            Ok(path) => path,
+            Err(err) => {
+                let _ = tokio::fs::remove_file(&temp_path).await;
+                return Err(io_err("バックアップファイルの配置に失敗しました", err));
             }
         };
-        if let Err(err) = tokio::fs::rename(&temp_path, &path).await {
-            let _ = tokio::fs::remove_file(&temp_path).await;
-            return Err(io_err("バックアップファイルの配置に失敗しました", err));
-        }
 
         let metadata = tokio::fs::metadata(&path).await.map_err(|err| {
             io_err(
@@ -2751,6 +2868,148 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ok.file_name, "console.sqlite3");
+    }
+
+    /// Review of #1170 (P1): no spelling of the reserved name may end up as
+    /// the staged restore - neither by stripping the extension twice nor by
+    /// case (one file on Windows).
+    #[tokio::test]
+    async fn import_never_becomes_the_pending_restore() {
+        let (svc, _dir) = service().await;
+        let bytes = valid_backup_bytes().await;
+        let now = "2026-03-04 05:06:07";
+
+        let doubled = svc
+            .import_from_bytes_at("restore-pending.sqlite3.sqlite3", &bytes, now)
+            .await
+            .unwrap();
+        assert_eq!(doubled.file_name, "restore-pending.sqlite3.sqlite3");
+        assert!(svc.pending_restore().await.is_none());
+
+        for name in ["RESTORE-PENDING.sqlite3", "Restore-Pending.sqlite3"] {
+            let info = svc.import_from_bytes_at(name, &bytes, now).await.unwrap();
+            assert!(
+                info.file_name.starts_with("imported-20260304-050607"),
+                "{name:?} -> {}",
+                info.file_name
+            );
+            assert!(svc.pending_restore().await.is_none(), "{name:?}");
+        }
+        assert!(!names_in_backups_dir(&svc)
+            .await
+            .iter()
+            .any(|n| is_pending_restore_name(n)));
+    }
+
+    /// The reserved name is refused as a backup name in any case (on Windows
+    /// `RESTORE-PENDING.sqlite3` opens the staged restore itself).
+    #[tokio::test]
+    async fn the_pending_restore_name_is_reserved_in_any_case() {
+        let (svc, _dir) = service().await;
+        let bytes = valid_backup_bytes().await;
+        svc.import_from_bytes("old.sqlite3", &bytes).await.unwrap();
+        svc.stage_restore_from_file("old.sqlite3").await.unwrap();
+
+        for name in ["RESTORE-PENDING.sqlite3", "Restore-Pending.SQLITE3"] {
+            assert!(is_pending_restore_name(name));
+        }
+        let name = "RESTORE-PENDING.sqlite3";
+        assert!(matches!(
+            svc.read(name).await,
+            Err(BantoError::Validation { .. })
+        ));
+        assert!(matches!(
+            svc.stage_restore_from_file(name).await,
+            Err(BantoError::Validation { .. })
+        ));
+        // A stray differently-cased file (case-sensitive file systems only;
+        // elsewhere this is the staged file itself) is not listed either.
+        let _ = tokio::fs::write(svc.scope_dir().unwrap().join(name), &bytes).await;
+        let listed = svc.list().await.unwrap();
+        assert!(listed
+            .iter()
+            .all(|b| !is_pending_restore_name(&b.file_name)));
+        assert!(svc.pending_restore().await.is_some());
+    }
+
+    /// The candidate loop skips a reserved name instead of publishing under it.
+    #[tokio::test]
+    async fn publish_under_free_name_skips_the_reserved_name() {
+        let dir = tempdir().unwrap();
+        let temp = dir.path().join(".t.tmp");
+        tokio::fs::write(&temp, b"new").await.unwrap();
+
+        let path = publish_under_free_name(&temp, dir.path(), "RESTORE-PENDING")
+            .await
+            .unwrap();
+        assert_eq!(
+            path.file_name().unwrap().to_string_lossy(),
+            "RESTORE-PENDING-2.sqlite3"
+        );
+        assert!(!dir.path().join(PENDING_RESTORE_FILE_NAME).exists());
+    }
+
+    /// Review of #1170 (P2): the publication itself refuses a taken name, so
+    /// a file another process put there after any "is it free" look is not
+    /// replaced - by link and by the no-links fallback alike.
+    #[tokio::test]
+    async fn publishing_never_replaces_a_file_that_is_already_there() {
+        let dir = tempdir().unwrap();
+        let temp = dir.path().join(".t.tmp");
+        let taken = dir.path().join("a.sqlite3");
+        tokio::fs::write(&temp, b"new").await.unwrap();
+        tokio::fs::write(&taken, b"theirs").await.unwrap();
+
+        assert!(!publish_by_link(&temp, &taken).await.unwrap());
+        assert!(!publish_by_copy(&temp, &taken).await.unwrap());
+        assert!(!publish_without_replacing(&temp, &taken).await.unwrap());
+        assert_eq!(tokio::fs::read(&taken).await.unwrap(), b"theirs");
+        assert_eq!(tokio::fs::read(&temp).await.unwrap(), b"new");
+
+        // The loop moves on to the next name.
+        let path = publish_under_free_name(&temp, dir.path(), "a")
+            .await
+            .unwrap();
+        assert_eq!(path.file_name().unwrap().to_string_lossy(), "a-2.sqlite3");
+        assert_eq!(tokio::fs::read(&path).await.unwrap(), b"new");
+        assert_eq!(tokio::fs::read(&taken).await.unwrap(), b"theirs");
+        assert!(!temp.exists());
+    }
+
+    /// The fallback for file systems without hard links publishes the whole
+    /// file and removes the temp.
+    #[tokio::test]
+    async fn publish_by_copy_publishes_a_free_name() {
+        let dir = tempdir().unwrap();
+        let temp = dir.path().join(".t.tmp");
+        let free = dir.path().join("b.sqlite3");
+        tokio::fs::write(&temp, b"new").await.unwrap();
+
+        assert!(publish_by_copy(&temp, &free).await.unwrap());
+        assert_eq!(tokio::fs::read(&free).await.unwrap(), b"new");
+        assert!(!temp.exists());
+    }
+
+    /// Review of #1170 (P2): a body over the shared cap is refused before
+    /// anything is written.
+    #[tokio::test]
+    async fn import_refuses_a_file_over_the_size_limit() {
+        let (svc, _dir) = service().await;
+        // Zeroed and never touched: the length alone decides.
+        let bytes = vec![0u8; MAX_BACKUP_UPLOAD_BYTES + 1];
+
+        let err = svc
+            .import_from_bytes("big.sqlite3", &bytes)
+            .await
+            .unwrap_err();
+        match err {
+            BantoError::Validation { field_errors } => {
+                assert_eq!(field_errors[0].field, "file");
+                assert!(field_errors[0].message.contains("256 MB"));
+            }
+            other => panic!("expected Validation, got {other:?}"),
+        }
+        assert!(names_in_backups_dir(&svc).await.is_empty());
     }
 
     #[tokio::test]
