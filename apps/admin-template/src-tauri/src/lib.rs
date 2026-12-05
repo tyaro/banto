@@ -67,7 +67,8 @@ use banto_attachments::{AttachmentMeta, AttachmentsService, NewAttachment};
 use banto_core::{BantoError, FieldError, ListParams, ListResult};
 use banto_server::routes::{
     list_users_with_permissions, permission_catalog_entries, record_as, record_denied_as,
-    record_login_failed_as, record_write_as, MetricsProbe, SystemInfo, UserWithPermissions,
+    record_failed_as, record_login_failed_as, record_write_as, MetricsProbe, SystemInfo,
+    UserWithPermissions,
 };
 use banto_server::{
     bind as bind_listener, bind_with_port_fallback, bind_without_fallback, lan_addrs_for_bind,
@@ -4972,7 +4973,26 @@ async fn audit_config_apply(
 /// test` - `tauri::State` cannot be constructed outside a running tauri app.
 async fn backups_create_body(state: &AppState) -> Result<BackupInfo, BantoError> {
     let actor = require_role(state, Role::Admin, "backups").await?;
-    let info = state.backup.create().await?;
+    let info = match state.backup.create().await {
+        Ok(info) => info,
+        Err(err) => {
+            // Issue #1162: a run that failed (an attachment file missing or
+            // not matching its row, among others) leaves no backup behind;
+            // the audit log is where it is kept. Same row as REST's
+            // `POST /api/backups` (conventions section 1).
+            record_failed_as(
+                &state.audit,
+                AsRef::<AuditActor>::as_ref(&actor),
+                "tauri",
+                "backup",
+                "backups",
+                None,
+                Some(serde_json::json!({ "error": err.to_string() })),
+            )
+            .await;
+            return Err(err);
+        }
+    };
     record_ok(
         &state.audit,
         &actor,
@@ -5682,23 +5702,37 @@ pub fn run() {
             // created - see `BackupService::apply_pending_restore_at_startup`'s
             // doc comment for why this must run first (no pool may exist yet
             // when a restore is applied). Best-effort at this top level: a
-            // failure here must never prevent the desktop app from starting
-            // at all - the current db (if any) is left untouched on error,
-            // per that function's own per-step safety notes.
+            // restore that was not applied must never prevent the desktop app
+            // from starting at all - the current db and its attachment files
+            // are left untouched or put back (`StartupRestoreError::NotApplied`).
+            // The one exception is `StartupRestoreError::Unrecovered`, which
+            // stops the start below.
             let applied_restore = match tauri::async_runtime::block_on(
                 // ADR-0034 §9: before anything is swapped, the candidate's
                 // migration history is checked against this app's migrations
                 // and the checks that stop a startup (`startup::check`) are
                 // run on it - a refused candidate leaves the current
                 // database in place.
-                BackupService::apply_pending_restore_at_startup(
+                // Issue #1162: a backup that carries attachment files puts
+                // them back into the attachments directory together with
+                // the database.
+                BackupService::apply_pending_restore_at_startup_with_attachments(
                     &db_path,
                     &admin_template_core::startup::sqlite_restore_manifest(
                         admin_template_core::startup::Wiring::Desktop,
                     ),
+                    admin_template_core::startup::sqlite_attachments_dir(&db_path).as_deref(),
                 ),
             ) {
                 Ok(applied) => applied,
+                // A restore that stopped half-way and could not be undone:
+                // the attachments directory may not belong to the database.
+                // Do not open the app on that state (Codex review of #1164) -
+                // stop like the other refused starts; the next start tries
+                // the recovery again.
+                Err(err) if err.must_stop_startup() => {
+                    exit_startup_refused(err);
+                }
                 Err(err) => {
                     eprintln!("banto: 起動時のリストア適用に失敗しました: {err}");
                     None
@@ -5808,11 +5842,17 @@ pub fn run() {
                 }
             };
             // [scaffold:config-drafts] end
-            let backup = BackupService::new(db_path.clone(), db.clone()).with_migrations(
-                admin_template_core::startup::sqlite_restore_manifest(
+            // Issue #1162: with the attachments directory (the same
+            // `{data_dir}/attachments` `AttachmentsService` is built on
+            // below), a backup carries the files its `attachments` rows
+            // point at.
+            let backup = BackupService::new(db_path.clone(), db.clone())
+                .with_migrations(admin_template_core::startup::sqlite_restore_manifest(
                     admin_template_core::startup::Wiring::Desktop,
-                ),
-            );
+                ))
+                .with_attachments_dir(admin_template_core::startup::sqlite_attachments_dir(
+                    &db_path,
+                ));
             // M20 attachments (spec docs/design/attachments-plan.md §3.3): same
             // sibling-directory convention as `backups/` above, next to the
             // DB file inside the app's own data directory.
@@ -5866,6 +5906,7 @@ pub fn run() {
                     None,
                     Some(serde_json::json!({
                         "preRestoreBackupFileName": applied.pre_restore_backup_file_name,
+                        "restoredAttachmentCount": applied.restored_attachment_count,
                     })),
                 ));
             }

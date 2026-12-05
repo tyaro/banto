@@ -56,6 +56,11 @@ tokio = { workspace = true, features = ["fs", "rt", "time", "sync"] }
 # (`pending_id`, also the spool file name). Already a workspace dependency
 # (`banto-server`'s session tokens); adds no new external crate (ADR-0002).
 uuid = { workspace = true }
+# `backup` checks every attachment file it copies into / out of a backup
+# against the SHA-256 its `attachments` row records (Issue #1162). Already a
+# workspace dependency (`banto-attachments` hashes uploads with it); adds no
+# new external crate (ADR-0002).
+sha2 = { workspace = true }
 # `system_metrics::SystemMetricsSampler` (ADR-0013, Issue #185), optional
 # behind the `system-metrics` feature above - see the workspace `Cargo.toml`'s
 # comment on this dependency for the ADR-0002 exception reasoning.

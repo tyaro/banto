@@ -840,6 +840,20 @@ ordinary sessions.
   (`db::sqlite_migration_manifest()` into `BackupService::with_migrations` and `apply_pending_restore_at_startup`;
   the service layer owns no migrations). A `BackupService` without it refuses to stage. A derived app's own
   migrations are in the list as long as they live in the same `migrations-sqlite/`.
+- **A backup carries the attachment files too** (Issue #1162, [design/backup-attachments-design.md](design/backup-attachments-design.md)).
+  Only the backup FILE gets the table `banto_backup_attachment_files` (not a migration: the app's database never has
+  it, and applying a restore drops it). `BackupService` does not depend on `banto-attachments` (§2, §4); the
+  attachments directory is **handed over by the wiring layer** (`startup::sqlite_attachments_dir` into
+  `BackupService::with_attachments_dir` and `apply_pending_restore_at_startup_with_attachments`, the same shape as
+  `with_migrations`). A wiring that hands over nothing gets database-only backups, and
+  refuses to restore a backup that carries one or more files. A restore replaces the whole attachments directory, so
+  it is refused when the database's folder holds another SQLite file (the files of databases that share the
+  attachments directory cannot be told apart by id). Whatever the current database has no row for is not deleted
+  but moved to `attachments.pre-restore-<timestamp>` (the restore is refused when it cannot be moved). The progress
+  marker (`restore-in-progress`) is replaced by a rename, and an empty or damaged marker is "unknown": nothing is
+  deleted. A swap that could not be undone is `StartupRestoreError::Unrecovered`, and **both entry points stop
+  the start** (§1). A file without the table (a backup
+  from an earlier version) is accepted: the database is restored and the attachments directory is left alone.
 - **The first-boot seed runs once, guarded by a marker row** (ADR-0034 decision §5).
   `first_boot::seed_first_boot_settings` writes `FIRST_BOOT_SETTINGS` only while `settings` has no
   `first_boot.seeded` row, and writes the marker in the same transaction (also when the list is empty). It writes

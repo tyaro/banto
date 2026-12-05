@@ -620,6 +620,42 @@ async fn backups_create_records_a_backup_audit_entry() {
     assert_eq!(entry.result, "ok");
 }
 
+/// Issue #1162: a backup that cannot be completed is recorded as the same
+/// `backup` action with `result: "failed"` - the row REST's `POST
+/// /api/backups` writes (conventions section 1).
+#[tokio::test]
+async fn a_failed_backup_is_recorded_in_the_audit_log() {
+    let (state, dir) = app_state_with_tempdir().await;
+    let admin = state
+        .users
+        .create_user("manager", "password123", "管理者", Role::Admin)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    // A file where the backup directory goes: the run cannot even start.
+    std::fs::write(dir.path().join("backups"), b"in the way").expect("block the directory");
+
+    backups_create_body(&state)
+        .await
+        .expect_err("the backup must fail");
+
+    let audit = state
+        .audit
+        .list(ListParams::default())
+        .await
+        .expect("audit list");
+    let entry = audit
+        .rows
+        .iter()
+        .find(|r| r.action == "backup")
+        .unwrap_or_else(|| panic!("expected a backup entry, got {:?}", audit.rows));
+    assert_eq!(entry.actor_username.as_deref(), Some("manager"));
+    assert_eq!(entry.resource, "backups");
+    assert_eq!(entry.entity_id, None);
+    assert_eq!(entry.origin, "tauri");
+    assert_eq!(entry.result, "failed");
+}
+
 /// A `viewer` cannot create a backup (spec M17: "admin以外は全API 403"
 /// on the Tauri side too).
 #[tokio::test]

@@ -94,7 +94,14 @@ Architecture overview (Japanese, Mermaid diagrams):
   without it (#208).
   Backup/restore is SQLite-only (PostgreSQL returns an explicit error). A
   backup restores only into the same version of the app (the migration history
-  is checked; databases and backups from before v8.0.0 are refused).
+  is checked; databases and backups from before v8.0.0 are refused). A backup
+  is one file that also holds the attachment files as of that moment, and a
+  restore puts them back together with the database (#1162; a backup made by
+  an earlier version holds no attachments and restores the database only; a
+  restore is refused while the database's folder holds another SQLite file,
+  since the two may share the attachments folder; files in the attachments
+  folder that the current database has no record of are not deleted but moved
+  to `attachments.pre-restore-<timestamp>`).
 - **PostgreSQL backup**: the built-in backup/restore (Settings page backup
   section) is SQLite-only and returns an explicit error on PostgreSQL. Back
   it up with `pg_dump` (e.g. `pg_dump -Fc banto > banto.dump`) and restore

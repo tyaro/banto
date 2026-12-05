@@ -40,12 +40,21 @@ export interface BackupInfo {
 	fileName: string;
 	sizeBytes: number;
 	createdAt: string;
+	/**
+	 * How many attachment files the backup holds (Issue #1162). `null`: none at
+	 * all (a backup made before attachments were included) - restoring it
+	 * leaves the attachment files as they are. `0`: a complete backup of a
+	 * database without attachments.
+	 */
+	attachmentCount: number | null;
 }
 
 /** Mirrors `admin_template_core::backup::PendingRestoreInfo` (camelCase on the wire). */
 export interface PendingRestoreInfo {
 	sizeBytes: number;
 	stagedAt: string;
+	/** Same meaning as {@link BackupInfo.attachmentCount}. */
+	attachmentCount: number | null;
 }
 
 /** Mirrors the Tauri `backups_open_folder` command's `OpenFolderResult` (`src-tauri/src/lib.rs`). */

@@ -150,6 +150,33 @@ pub async fn record_write_as(
     .await;
 }
 
+/// Record a write that was allowed and then FAILED in a way worth keeping
+/// (Issue #1162: a backup that could not be completed leaves no file, so the
+/// audit log is the only trace): the same `action` its success would have,
+/// `result` `"failed"`. `detail` carries the reason - never a secret
+/// (conventions section 6).
+pub async fn record_failed_as(
+    audit: &AuditLogService,
+    actor: &AuditActor,
+    origin: &str,
+    action: &str,
+    resource: &str,
+    entity_id: Option<&str>,
+    detail: Option<serde_json::Value>,
+) {
+    record_as(
+        audit,
+        Some(actor),
+        origin,
+        action,
+        resource,
+        entity_id,
+        detail,
+        "failed",
+    )
+    .await;
+}
+
 /// Record an RBAC denial (spec M14) in the shape [`require_role_at_least`]
 /// writes: `action` `"denied"`, no `entity_id`, `result` `"denied"`. The
 /// caller supplies the `detail` (REST: `{ "method", "path" }`; the desktop

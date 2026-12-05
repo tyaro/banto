@@ -784,6 +784,16 @@ LAN 閲覧公開（#189）の `publicViewer` は**4番目のモードではな�
   `BackupService::with_migrations` と `apply_pending_restore_at_startup` へ。サービス層は migration を持たない）。
   渡していない `BackupService` は予約を断る。派生アプリが自分の migration を足すときは、同じ `migrations-sqlite/` に
   置けば一覧に入る。
+- **バックアップは添付の実体も運ぶ**（Issue #1162、[design/backup-attachments-design.md](design/backup-attachments-design.md)）。
+  バックアップのファイルにだけ表 `banto_backup_attachment_files` を足す（migration ではない。アプリの DB には無く、
+  リストアの適用で消す）。`BackupService` は `banto-attachments` に依存せず（§2・§4）、添付フォルダは**配線の層が渡す**
+  （`startup::sqlite_attachments_dir` を `BackupService::with_attachments_dir` と
+  `apply_pending_restore_at_startup_with_attachments` へ。`with_migrations` と同じ形）。渡さない配線では DB だけの
+  バックアップになり、添付を 1 件以上含むバックアップのリストアは断る。リストアは添付フォルダを丸ごと入れ替えるので、
+  DB と同じフォルダに自分以外の SQLite ファイルがあれば断る（添付フォルダを共有する DB の添付は id では見分けられない）。
+  今の DB の行が指さないものは消さずに `attachments.pre-restore-<日時>` へ移す（移せなければ断る）。
+  進行の印（`restore-in-progress`）は rename で置き換え、空・壊れた印は「不明」として何も消さない。入れ替えを元に戻せなかったときは
+  `StartupRestoreError::Unrecovered` で、**両方の入口が起動を止める**（§1）。この表が無いファイル（それより前の版のバックアップ）は受け付け、DB だけを戻して添付フォルダに触らない。
 - **初回の seed は「seed 済みの印」で 1 回だけ**（ADR-0034 決定 §5）。`first_boot::seed_first_boot_settings` は
   `settings` の `first_boot.seeded` が無いときだけ `FIRST_BOOT_SETTINGS` を書き、同じトランザクションで印を書く
   （一覧が空でも印は書く）。migration が先に入れた行があっても書き、同じキーは seed の値が勝つ。

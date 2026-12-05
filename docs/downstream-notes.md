@@ -11,6 +11,48 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## 次の版（未リリース。minor の見込み）
+
+- **内蔵バックアップに添付ファイルが入る（#1162）**。足すだけで、今までの呼び方はそのまま動く（その場合は今までどおり DB だけ。
+  ただし、添付を 1 件以上含むバックアップは、添付フォルダを渡していない配線では予約も適用も断る。下の「断る場合」）。
+  - **配線を足す**: 自分で `BackupService` を組み立てているアプリ（banto-industrial の各アプリ）は、添付を使うなら
+    `BackupService::new(..).with_migrations(..).with_attachments_dir(<添付フォルダ>)` と、起動時の
+    `apply_pending_restore_at_startup_with_attachments(db_path, manifest, Some(<添付フォルダ>))` に替える。
+    添付フォルダは `AttachmentsService::new` に渡しているのと同じもの（SQLite は `banto_attachments::sqlite_base_dir(db_path)`）。
+    テンプレートを取り込んだアプリは `startup::sqlite_attachments_dir` ごと取り込めばよい。
+    替えなければ、添付の行がある DB のバックアップは一覧に「添付を含まない」と出る。
+  - **バックアップのファイルが大きくなる**: 添付の合計の分だけ増える。保存先の空き容量と、世代の残し方を見直す。
+    LAN のブラウザからのアップロード（256 MB まで）・ダウンロード（全体をメモリに読む）の上限は変えていない。超えるものは
+    サーバの `backups/<DBファイル名>/` に直接置いて「このバックアップからリストア」を使う。
+  - **古いバックアップは添付を戻さない**: この版より前に取ったバックアップ（一覧に「添付を含まない」）は、今までどおり
+    DB だけを戻し、添付フォルダには触らない。
+  - **作成が失敗することがある**: 添付の行はあるのに実体が無い・サイズや SHA-256 が違うと、その回のバックアップは失敗する
+    （一覧に出ない。監査ログに `backup`・結果 `failed`）。実体を手で消した・別の所へ移した DB では、先に行を片付ける。
+  - **リストアは添付フォルダを入れ替える**: 適用のとき、`attachments` の隣に `attachments.restore-staging`・
+    `attachments.restore-old` を一時的に作る（終われば消える）。今の DB と添付が食い違っていて適用前の自動バックアップに
+    添付を入れられないときは、`attachments.pre-restore-<日時>` に今の添付のコピーが残る。
+  - **断る場合（予約は残り、今の DB と添付には触らない）**: ① 添付を 1 件以上含むバックアップを、添付フォルダを渡していない
+    配線（今までの `apply_pending_restore_at_startup`、`with_attachments_dir` なしの `BackupService`）で戻そうとしたとき。
+    ② DB と同じフォルダの直下に、自分の DB（と `-wal`・`-shm`・`-journal`・`*.lock`）以外の SQLite ファイル（先頭が
+    `SQLite format 3` のもの。名前は問わない）か、中身を読めないファイルがあるとき。同じフォルダの DB は添付フォルダを
+    共有するので、片方のリストアがもう片方の添付を入れ替えてしまう。**DB のフォルダに別の SQLite ファイル（自前の DB・
+    DB のコピー）を置いているアプリは、置き場所を別のフォルダに変える。**
+  - **後片付けが終わるまで予約できない**: 前回のリストアの後片付けが終わっていない間（`backups/<DB名>/restore-in-progress` が残っている間）は、
+    `stage_restore_from_file`・`stage_restore_from_bytes` が理由付きのエラーを返す（再起動で続きを行う）。
+  - **添付フォルダの、行の無いものは移される**: 今の DB の `attachments` の行が指さないもの（行の無い実体、ほかの名前の
+    ファイル、サブフォルダ）は、適用のときに消さずに `attachments.pre-restore-<日時>` へ移す（移せなければ適用しない）。
+    添付フォルダに自前のファイルを置いているアプリは、リストアのたびにそれが移されるので、置き場所を変える。
+  - **起動時の適用のエラーの型が変わった**: `apply_pending_restore_at_startup_with_attachments` は
+    `Result<_, StartupRestoreError>` を返す。`NotApplied` は今までどおりログに出して起動を続けてよい。
+    **`Unrecovered`（`err.must_stop_startup()` が真）のときは起動を止める**（添付フォルダを入れ替えた後で元に戻せず、
+    DB と添付が食い違っている。印と `attachments.restore-old` は残っていて、次の起動が巻き戻す）。テンプレートの
+    `banto-serve` と Tauri の `run()` が見本。今までの `apply_pending_restore_at_startup` の戻り値は `BantoError` のまま。
+  - **型の欄が増えた**: `BackupInfo`・`PendingRestoreInfo` に `attachment_count`（JSON は `attachmentCount`）、
+    `AppliedRestoreInfo` に `restored_attachment_count`。構造体リテラルで作っている所があれば欄を足す。
+    `banto_server::routes::record_failed_as` が増えた。
+  - migration は増えない。PostgreSQL は今までどおり対象外。旧版のバイナリは、この版で取ったバックアップも DB として
+    リストアできる（埋め込みの表が DB に残るだけで、添付は戻らない）。
+
 ## v11.3.2
 
 CHANGELOG [11.3.2] を正とする。固有の追従作業は無い（依存のタグを上げるだけ）。

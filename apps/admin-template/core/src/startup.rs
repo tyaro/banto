@@ -146,6 +146,20 @@ pub fn sqlite_restore_manifest(wiring: Wiring) -> MigrationManifest {
     ))
 }
 
+/// Where this database's attachment files live, for backup/restore (Issue
+/// #1162): what both entry points pass to `BackupService::with_attachments_dir`
+/// and `apply_pending_restore_at_startup_with_attachments`, so a backup
+/// carries the files its rows point at and a restore puts them back.
+/// `{DB file's parent}/attachments` (attachments-plan §3.3) - the directory
+/// `AttachmentsService` is built on. SQLite only: backup/restore refuses a
+/// PostgreSQL target.
+///
+/// `pnpm scaffold` makes this return `None` when it removes the attachments
+/// feature: a backup is then the database alone, as before #1162.
+pub fn sqlite_attachments_dir(db_path: &Path) -> Option<PathBuf> {
+    Some(banto_attachments::sqlite_base_dir(db_path))
+}
+
 /// Run [`check`] on a restore candidate the way the next startup would see
 /// it: on a COPY, after everything a start does first ([`prepare_like_a_startup`]:
 /// the migrations and the app's own seed, the first-boot settings seed, and
