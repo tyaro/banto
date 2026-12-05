@@ -448,6 +448,94 @@ pub struct AppliedRestoreInfo {
     pub restored_attachment_count: Option<u64>,
 }
 
+/// Why [`BackupService::apply_pending_restore_at_startup_with_attachments`]
+/// did not apply a restore. The two cases ask opposite things of the entry
+/// point (Codex review of #1164).
+#[derive(Debug)]
+pub enum StartupRestoreError {
+    /// The restore was not applied and nothing is out of place: the database
+    /// and the attachments directory are the pair they were before (untouched,
+    /// or put back). The start may go on with them; report the reason.
+    NotApplied(BantoError),
+    /// A restore stopped half-way and could not be undone: the attachments
+    /// directory may not belong to the database (or may be missing). **The
+    /// start must stop** - opening the app would serve wrong or missing files
+    /// and write on top of them. Nothing was deleted: `restore-in-progress`
+    /// and `{attachments}.restore-old` are still there, and the next start
+    /// tries the recovery again.
+    Unrecovered(BantoError),
+}
+
+impl StartupRestoreError {
+    /// Whether the entry point must refuse to start
+    /// ([`Unrecovered`](Self::Unrecovered)).
+    pub fn must_stop_startup(&self) -> bool {
+        matches!(self, Self::Unrecovered(_))
+    }
+}
+
+impl std::fmt::Display for StartupRestoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotApplied(err) => write!(f, "{err}"),
+            Self::Unrecovered(err) => write!(
+                f,
+                "前回のリストアが途中で止まり、添付フォルダを元に戻せませんでした。\
+                 データベースと添付ファイルが食い違ったまま動かさないために、起動を止めます。\
+                 何も消していません。原因（ファイルやフォルダを開いているほかのプログラム・権限・空き容量）を\
+                 取り除いて、もう一度起動してください: {err}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for StartupRestoreError {}
+
+impl StartupRestoreError {
+    /// As the plain error the older entry point returns. (A method, not a
+    /// `From` impl: a second `From<_> for BantoError` makes `?` ambiguous in
+    /// code that relies on the identity conversion.)
+    fn into_banto_error(self) -> BantoError {
+        match self {
+            Self::NotApplied(inner) => inner,
+            unrecovered @ Self::Unrecovered(_) => BantoError::Other(unrecovered.to_string()),
+        }
+    }
+}
+
+/// The refusal for a backup whose attachment files have nowhere to go (cross-
+/// review of #1164): applied as its database alone, the rows would come back
+/// without their files.
+fn attachments_dir_not_wired(count: u64) -> BantoError {
+    BantoError::Other(format!(
+        "このバックアップは添付ファイルを {count} 件含みますが、このアプリの配線は添付フォルダを渡していないため、\
+         リストアできません（データベースだけを戻すと、添付の記録だけが戻って実体が戻りません）。\
+         BackupService::with_attachments_dir と apply_pending_restore_at_startup_with_attachments に添付フォルダを渡してください"
+    ))
+}
+
+/// The refusal for an attachments directory that holds something the current
+/// database has no row for (cross-review of #1164). `unowned` is not empty.
+fn attachments_dir_has_unowned(dir: &Path, unowned: &[String]) -> BantoError {
+    const SHOWN: usize = 5;
+    let mut names = unowned
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("、");
+    if unowned.len() > SHOWN {
+        names.push_str(&format!(" ほか {} 件", unowned.len() - SHOWN));
+    }
+    BantoError::Other(format!(
+        "添付フォルダ {} に、今のデータベースの添付の記録に無いファイルがあるため、添付を含むバックアップはリストアできません（{names}）。\
+         リストアは添付フォルダを丸ごと入れ替えるので、これらは失われます。\
+         このフォルダを別のデータベースと共有しているか、記録の無いファイルが残っています。\
+         該当のファイルを別の場所へ移してから、もう一度お試しください",
+        dir.display()
+    ))
+}
+
 fn validation_err(message: impl Into<String>) -> BantoError {
     BantoError::Validation {
         field_errors: vec![FieldError {
@@ -1007,9 +1095,10 @@ impl BackupService {
             });
         }
 
-        validate_sqlite_file(&source_path, manifest)
+        let embedded_count = validate_sqlite_file(&source_path, manifest)
             .await
             .map_err(CandidateRefusal::into_error)?;
+        self.check_attachments_target(embedded_count).await?;
 
         let dir = self.scope_dir()?;
         tokio::fs::create_dir_all(&dir)
@@ -1051,9 +1140,16 @@ impl BackupService {
             .await
             .map_err(|err| io_err("アップロードされたファイルの書き込みに失敗しました", err))?;
 
-        if let Err(refusal) = validate_sqlite_file(&temp_path, manifest).await {
+        let embedded_count = match validate_sqlite_file(&temp_path, manifest).await {
+            Ok(count) => count,
+            Err(refusal) => {
+                let _ = tokio::fs::remove_file(&temp_path).await;
+                return Err(refusal.into_error());
+            }
+        };
+        if let Err(err) = self.check_attachments_target(embedded_count).await {
             let _ = tokio::fs::remove_file(&temp_path).await;
-            return Err(refusal.into_error());
+            return Err(err);
         }
 
         if let Err(err) = tokio::fs::rename(&temp_path, self.pending_restore_path()?).await {
@@ -1061,6 +1157,55 @@ impl BackupService {
             return Err(io_err("リストア予約ファイルの配置に失敗しました", err));
         }
         Ok(())
+    }
+
+    /// What staging asks about where a candidate's attachment files would go
+    /// (cross-review of #1164), so the operator hears the reason now and not
+    /// from a log line at the next start. `embedded_count` is what
+    /// [`validate_sqlite_file`] returned. The start asks the same again
+    /// before it touches anything.
+    ///
+    /// - The candidate carries files and no directory was handed over: refused
+    ///   (its rows would come back without their files).
+    /// - The directory holds an entry the current database has no row for:
+    ///   refused - the restore replaces the whole directory, and that entry is
+    ///   in no backup of this database (another database's file when two
+    ///   share a folder, or a leftover).
+    ///
+    /// A candidate without embedded files (the pre-#1162 format) never touches
+    /// the directory, so neither applies.
+    async fn check_attachments_target(
+        &self,
+        embedded_count: Option<u64>,
+    ) -> Result<(), BantoError> {
+        let Some(count) = embedded_count else {
+            return Ok(());
+        };
+        let Some(dir) = &self.attachments_dir else {
+            return if count > 0 {
+                Err(attachments_dir_not_wired(count))
+            } else {
+                Ok(())
+            };
+        };
+        let owned = {
+            let mut conn = self
+                .sqlite_pool()?
+                .acquire()
+                .await
+                .map_err(banto_storage::storage_error)?;
+            embedded::attachment_ids(&mut conn)
+                .await
+                .map_err(banto_storage::storage_error)?
+        };
+        let unowned = embedded::unowned_entries(dir, &owned)
+            .await
+            .map_err(|err| io_err("添付フォルダを読めませんでした", err))?;
+        if unowned.is_empty() {
+            Ok(())
+        } else {
+            Err(attachments_dir_has_unowned(dir, &unowned))
+        }
     }
 
     /// Current staged restore, if any. Best-effort: any I/O error reading
@@ -1162,15 +1307,21 @@ impl BackupService {
     ///    log - no pool exists yet to write one with).
     ///
     /// Issue #1162: this entry point is given no attachments directory, so it
-    /// never touches one - a backup that carries attachment files is applied
-    /// as its database only. A wiring that has attachments calls
+    /// never touches one. A backup that carries one or more attachment files
+    /// is therefore **refused** (`Err`; the pending restore is kept and the
+    /// current database is not touched) - applied as its database alone, the
+    /// attachment rows would come back without their files. A backup without
+    /// embedded files, or with an empty set, is applied as before. A wiring
+    /// that has attachments calls
     /// [`apply_pending_restore_at_startup_with_attachments`](Self::apply_pending_restore_at_startup_with_attachments)
     /// instead.
     pub async fn apply_pending_restore_at_startup(
         db_path: &Path,
         manifest: &MigrationManifest,
     ) -> Result<Option<AppliedRestoreInfo>, BantoError> {
-        Self::apply_pending_restore_at_startup_with_attachments(db_path, manifest, None).await
+        Self::apply_pending_restore_at_startup_with_attachments(db_path, manifest, None)
+            .await
+            .map_err(StartupRestoreError::into_banto_error)
     }
 
     /// [`apply_pending_restore_at_startup`](Self::apply_pending_restore_at_startup)
@@ -1184,8 +1335,9 @@ impl BackupService {
     /// - **Before anything**: finish or roll back what an interrupted earlier
     ///   run left (`recover_interrupted_restore`), and delete `.backup-*.tmp`
     ///   leftovers.
-    /// - **After validating `P`** (which now includes its embedded files): if
-    ///   `P` carries attachment files, write them into `A.restore-staging`.
+    /// - **After validating `P`** (which now includes its embedded files): the
+    ///   two refusals below, then, if `P` carries attachment files, they are
+    ///   written into `A.restore-staging`.
     /// - **The pre-restore backup** carries the CURRENT attachment files, like
     ///   any backup. If the current database and directory disagree (or the
     ///   current database cannot be opened), the restore still goes ahead: the
@@ -1200,11 +1352,26 @@ impl BackupService {
     /// `P` is renamed the next start moves the old directory back and starts
     /// over, afterwards it only finishes the cleanup. A backup WITHOUT
     /// embedded files (the pre-#1162 format) never touches `A`.
+    ///
+    /// **Refused, with `P` kept and nothing changed**
+    /// ([`StartupRestoreError::NotApplied`]):
+    /// - `P` carries one or more attachment files and `attachments_dir` is
+    ///   `None`.
+    /// - `A` holds an entry the current database has no `attachments` row for
+    ///   (a file of another database sharing the folder, a leftover, a
+    ///   sub-directory): replacing `A` would delete it, and it is in no backup
+    ///   of this database.
+    ///
+    /// **[`StartupRestoreError::Unrecovered`]**: `A` was moved out and could
+    /// not be moved back (now, or by the recovery of an earlier run). The
+    /// caller must not start the app; see the variant.
     pub async fn apply_pending_restore_at_startup_with_attachments(
         db_path: &Path,
         manifest: &MigrationManifest,
         attachments_dir: Option<&Path>,
-    ) -> Result<Option<AppliedRestoreInfo>, BantoError> {
+    ) -> Result<Option<AppliedRestoreInfo>, StartupRestoreError> {
+        use StartupRestoreError::{NotApplied, Unrecovered};
+
         warn_legacy_shared_area(db_path);
         // Same resolution as every service method (issue #280). An unusable
         // DB file name can never have a staged restore (staging refuses it),
@@ -1224,7 +1391,9 @@ impl BackupService {
         embedded::sweep_temp_backups(&scope_dir).await;
 
         let pending_exists = tokio::fs::try_exists(&pending_path).await.unwrap_or(false);
-        recover_interrupted_restore(db_path, &marker_path, pending_exists, swap.as_ref()).await?;
+        recover_interrupted_restore(db_path, &marker_path, pending_exists, swap.as_ref())
+            .await
+            .map_err(Unrecovered)?;
         if !pending_exists {
             return Ok(None);
         }
@@ -1248,6 +1417,12 @@ impl BackupService {
                 return Ok(None);
             }
         };
+        // Files with nowhere to go: the rows would come back without them.
+        // (Staging refuses the same; this covers a wiring that changed since,
+        // and a pending file placed by hand.)
+        if let (Some(count @ 1..), None) = (embedded_count, attachments_dir) {
+            return Err(NotApplied(attachments_dir_not_wired(count)));
+        }
         // The attachments directory is replaced only when the backup carries
         // attachment files AND the wiring said where they live.
         let restore_attachments = swap.as_ref().filter(|_| embedded_count.is_some());
@@ -1267,13 +1442,41 @@ impl BackupService {
             }
         }
 
+        // Everything in the directory about to be replaced must be a file of
+        // the CURRENT database: only those are in the pre-restore backup.
+        // Anything else would be deleted with no copy anywhere, so the
+        // restore is refused instead.
+        let mut current_files_are_known = true;
+        if let Some(swap) = restore_attachments {
+            match embedded::attachment_ids_of_file(db_path).await {
+                Ok(owned) => {
+                    let unowned = embedded::unowned_entries(&swap.dir, &owned)
+                        .await
+                        .map_err(|err| NotApplied(io_err("添付フォルダを読めませんでした", err)))?;
+                    if !unowned.is_empty() {
+                        return Err(NotApplied(attachments_dir_has_unowned(&swap.dir, &unowned)));
+                    }
+                }
+                // A current database that cannot be read is what a restore
+                // repairs, so this does not stop it - but then nothing says
+                // whose files these are: the whole directory is copied aside
+                // below, whatever the pre-restore backup manages to hold.
+                Err(err) => {
+                    eprintln!(
+                        "banto: 今のデータベースの添付の記録を読めませんでした（今の添付フォルダは丸ごとコピーして残します）: {err}"
+                    );
+                    current_files_are_known = false;
+                }
+            }
+        }
+
         // Issue #1162: the files to put in place, next to the directory they
         // will replace. Nothing visible changes yet.
         if let Some(swap) = restore_attachments {
-            swap.clear_leftovers().await?;
+            swap.clear_leftovers().await.map_err(NotApplied)?;
             if let Err(err) = embedded::extract_embedded(&pending_path, &swap.staging).await {
                 swap.discard_staging().await;
-                return Err(err);
+                return Err(NotApplied(err));
             }
         }
 
@@ -1287,13 +1490,13 @@ impl BackupService {
             match write_pre_restore_backup(db_path, &scope_dir, &stamp, attachments_dir).await {
                 Ok((file_name, with_attachments)) => {
                     pre_restore_backup_file_name = Some(file_name);
-                    current_attachments_saved = with_attachments;
+                    current_attachments_saved = with_attachments && current_files_are_known;
                 }
                 Err(err) => {
                     if let Some(swap) = restore_attachments {
                         swap.discard_staging().await;
                     }
-                    return Err(err);
+                    return Err(NotApplied(err));
                 }
             }
         }
@@ -1309,7 +1512,10 @@ impl BackupService {
                 if let Err(err) = embedded::copy_dir(&swap.dir, &aside).await {
                     let _ = tokio::fs::remove_dir_all(&aside).await;
                     swap.discard_staging().await;
-                    return Err(io_err("今の添付ファイルの退避に失敗しました", err));
+                    return Err(NotApplied(io_err(
+                        "今の添付ファイルの退避に失敗しました",
+                        err,
+                    )));
                 }
             }
         }
@@ -1321,15 +1527,25 @@ impl BackupService {
                 if let Some(swap) = restore_attachments {
                     swap.discard_staging().await;
                 }
-                return Err(io_err("リストアの進行の記録に失敗しました", err));
+                return Err(NotApplied(io_err(
+                    "リストアの進行の記録に失敗しました",
+                    err,
+                )));
             }
         }
         if let Some(swap) = restore_attachments {
-            // `swap_in` puts the old directory back itself when it fails.
-            if let Err(err) = swap.swap_in().await {
-                let _ = tokio::fs::remove_file(&marker_path).await;
-                swap.discard_staging().await;
-                return Err(err);
+            match swap.swap_in().await {
+                Ok(()) => {}
+                // The old directory is back in place: nothing is in flight.
+                Err(SwapFailure::PutBack(err)) => {
+                    let _ = tokio::fs::remove_file(&marker_path).await;
+                    swap.discard_staging().await;
+                    return Err(NotApplied(err));
+                }
+                // The current files sit in `.restore-old`. The marker must
+                // stay: it is what makes the next start move them back
+                // instead of treating that directory as a leftover.
+                Err(SwapFailure::Stuck(err)) => return Err(Unrecovered(err)),
             }
         }
 
@@ -1341,21 +1557,23 @@ impl BackupService {
         let _ = tokio::fs::remove_file(&shm_path).await;
 
         // Step 6: the actual swap.
-        if let Err(err) = tokio::fs::rename(&pending_path, db_path).await {
+        if let Err(err) = rename_path(&pending_path, db_path).await {
+            let err = io_err("リストアの適用（ファイルの入れ替え）に失敗しました", err);
             // The database stays the old one, so the attachments must too. If
             // they cannot be moved back now, the marker stays and the next
-            // start tries again.
-            let rolled_back = match restore_attachments {
-                Some(swap) => swap.roll_back().await.is_ok(),
-                None => true,
-            };
-            if rolled_back {
+            // start tries again - and this start must not go on.
+            let Some(swap) = restore_attachments else {
                 let _ = tokio::fs::remove_file(&marker_path).await;
-            }
-            return Err(io_err(
-                "リストアの適用（ファイルの入れ替え）に失敗しました",
-                err,
-            ));
+                return Err(NotApplied(err));
+            };
+            return Err(match swap.roll_back().await {
+                Ok(()) => {
+                    let _ = tokio::fs::remove_file(&marker_path).await;
+                    swap.discard_staging().await;
+                    NotApplied(err)
+                }
+                Err(undo) => Unrecovered(BantoError::Other(format!("{err}（{undo}）"))),
+            });
         }
         if embedded_count.is_some() {
             finish_committed_restore(db_path, &marker_path, swap.as_ref()).await;
@@ -1396,12 +1614,70 @@ fn unique_dir(path: PathBuf) -> PathBuf {
     candidate
 }
 
+/// The renames of the swap (the three directories, and the pending file onto
+/// the database). One function so that a test can make a chosen one fail
+/// (`rename_faults`): what matters here is what is left behind when a rename
+/// in the MIDDLE of the sequence fails, which no real file system state
+/// reproduces portably.
+async fn rename_path(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if rename_faults::hits(from, to) {
+        return Err(std::io::Error::other("injected rename failure"));
+    }
+    tokio::fs::rename(from, to).await
+}
+
+/// Test-only: renames [`rename_path`] refuses. Keyed by the full paths, which
+/// live in each test's own temporary directory, so tests running in parallel
+/// do not see each other's entries.
+#[cfg(test)]
+mod rename_faults {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static FAULTS: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+
+    pub(super) fn fail(from: &Path, to: &Path) {
+        FAULTS
+            .lock()
+            .unwrap()
+            .push((from.to_path_buf(), to.to_path_buf()));
+    }
+
+    /// Remove every entry whose source is under `root`.
+    pub(super) fn clear(root: &Path) {
+        FAULTS
+            .lock()
+            .unwrap()
+            .retain(|(from, _)| !from.starts_with(root));
+    }
+
+    pub(super) fn hits(from: &Path, to: &Path) -> bool {
+        FAULTS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(f, t)| f == from && t == to)
+    }
+}
+
 /// The three directories of an attachments swap (Issue #1162): the live one,
 /// the files about to go in, and the live one moved out of the way.
 struct AttachmentsSwap {
     dir: PathBuf,
     staging: PathBuf,
     old: PathBuf,
+}
+
+/// How [`AttachmentsSwap::swap_in`] failed - by where the current files are
+/// now.
+#[derive(Debug)]
+enum SwapFailure {
+    /// In the live directory: they were never moved, or were moved back.
+    PutBack(BantoError),
+    /// In `.restore-old`: moving them back failed too. The live directory is
+    /// missing or holds other files.
+    Stuck(BantoError),
 }
 
 impl AttachmentsSwap {
@@ -1413,20 +1689,27 @@ impl AttachmentsSwap {
         }
     }
 
-    /// Remove a staging/old directory an earlier run left behind. Called
-    /// only after `recover_interrupted_restore`, so an `old` still here holds
-    /// nothing that is needed - but it must be gone before the next swap.
+    /// Make room for a swap. The staging directory only ever holds files
+    /// written from a backup, so one an earlier run left is deleted. An `old`
+    /// directory is removed only when it is EMPTY: nothing in flight needs it
+    /// (this runs after `recover_interrupted_restore`), but files in it are
+    /// somebody's attachment files and nothing here knows whose - the restore
+    /// is refused and they stay.
     async fn clear_leftovers(&self) -> Result<(), BantoError> {
-        for leftover in [&self.staging, &self.old] {
-            match tokio::fs::remove_dir_all(leftover).await {
-                Ok(()) => {}
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => {
-                    return Err(io_err("添付の入れ替えの準備に失敗しました", err));
-                }
-            }
+        match tokio::fs::remove_dir_all(&self.staging).await {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(io_err("添付の入れ替えの準備に失敗しました", err)),
         }
-        Ok(())
+        match tokio::fs::remove_dir(&self.old).await {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(BantoError::Other(format!(
+                "前のリストアが退避した添付フォルダ {} が残っているため、リストアを適用できません。\
+                 中身を確かめて、別の場所へ移すか消してから、もう一度起動してください: {err}",
+                self.old.display()
+            ))),
+        }
     }
 
     async fn discard_staging(&self) {
@@ -1436,39 +1719,46 @@ impl AttachmentsSwap {
     /// Move the live directory to `old` and the staging one in. `old` always
     /// exists afterwards (empty when there was no live directory): it is what
     /// tells a later rollback that a swap happened.
-    async fn swap_in(&self) -> Result<(), BantoError> {
-        let had_dir = tokio::fs::try_exists(&self.dir).await.unwrap_or(false);
-        let moved_out = if had_dir {
-            tokio::fs::rename(&self.dir, &self.old).await
+    ///
+    /// On a failure the live directory is put back before returning, and the
+    /// error says whether that worked ([`SwapFailure`]) - the caller may drop
+    /// the recovery marker only when it did.
+    async fn swap_in(&self) -> Result<(), SwapFailure> {
+        let not_moved =
+            |err| SwapFailure::PutBack(io_err("今の添付フォルダの退避に失敗しました", err));
+        if tokio::fs::try_exists(&self.dir).await.map_err(not_moved)? {
+            rename_path(&self.dir, &self.old).await.map_err(not_moved)?;
         } else {
-            tokio::fs::create_dir_all(&self.old).await
-        };
-        moved_out.map_err(|err| io_err("今の添付フォルダの退避に失敗しました", err))?;
-        if let Err(err) = tokio::fs::rename(&self.staging, &self.dir).await {
-            if let Err(undo) = self.roll_back().await {
-                eprintln!("banto: 添付フォルダを元に戻せませんでした: {undo}");
-            }
-            return Err(io_err("添付フォルダの入れ替えに失敗しました", err));
+            tokio::fs::create_dir_all(&self.old)
+                .await
+                .map_err(not_moved)?;
+        }
+        if let Err(err) = rename_path(&self.staging, &self.dir).await {
+            let err = io_err("添付フォルダの入れ替えに失敗しました", err);
+            return Err(match self.roll_back().await {
+                Ok(()) => SwapFailure::PutBack(err),
+                Err(undo) => SwapFailure::Stuck(BantoError::Other(format!("{err}（{undo}）"))),
+            });
         }
         Ok(())
     }
 
     /// Put the directory `swap_in` moved out back. Renames only: the files
     /// that had gone in return to the staging directory. A no-op when no
-    /// swap happened.
+    /// swap happened. `Ok` means the live directory IS the old one again; a
+    /// state that could not even be looked at is an error, not "no swap".
     async fn roll_back(&self) -> Result<(), BantoError> {
-        if !tokio::fs::try_exists(&self.old).await.unwrap_or(false) {
+        let failed = |err| io_err("添付フォルダの巻き戻しに失敗しました", err);
+        if !tokio::fs::try_exists(&self.old).await.map_err(failed)? {
             return Ok(());
         }
-        if tokio::fs::try_exists(&self.dir).await.unwrap_or(false) {
+        if tokio::fs::try_exists(&self.dir).await.map_err(failed)? {
             self.discard_staging().await;
-            tokio::fs::rename(&self.dir, &self.staging)
+            rename_path(&self.dir, &self.staging)
                 .await
-                .map_err(|err| io_err("添付フォルダの巻き戻しに失敗しました", err))?;
+                .map_err(failed)?;
         }
-        tokio::fs::rename(&self.old, &self.dir)
-            .await
-            .map_err(|err| io_err("添付フォルダの巻き戻しに失敗しました", err))
+        rename_path(&self.old, &self.dir).await.map_err(failed)
     }
 }
 
@@ -1476,36 +1766,65 @@ impl AttachmentsSwap {
 /// (Issue #1162). `restore-in-progress` exists from just before the swap
 /// until the restore is finished:
 ///
-/// - absent: nothing was in flight. (A leftover `old` directory whose removal
-///   failed is removed now.)
-/// - `committed`, or the pending file is gone (it is renamed onto the
-///   database, so its absence means the database IS the restored one): only
-///   cleanup is left - [`finish_committed_restore`].
+/// - absent: nothing was in flight, and nothing is touched.
+/// - `committed`: the database is the restored one; only cleanup is left -
+///   [`finish_committed_restore`].
 /// - `swapping` with the pending file still there: the database is the old
 ///   one, so the old attachments directory is moved back. The pending restore
 ///   is then applied from the start by the caller.
+/// - `swapping` without the pending file: it was renamed onto the database
+///   and the process died before writing `committed` - or it was removed by
+///   hand with the old database still in place. The database tells which: one
+///   a restore just put in place still carries the embedded table (it is
+///   dropped only after `committed` is written). With the table: cleanup.
+///   Without: the old directory is moved back.
 ///
-/// `Err` only when the old directory could not be moved back; the marker
-/// stays, so the next start tries again.
+/// `Err` when the old directory could not be moved back, or when the state
+/// could not be read while a moved-out directory may exist. Nothing is
+/// deleted then and the marker stays, so the next start tries again; the
+/// caller reports it as [`StartupRestoreError::Unrecovered`].
 async fn recover_interrupted_restore(
     db_path: &Path,
     marker_path: &Path,
     pending_exists: bool,
     swap: Option<&AttachmentsSwap>,
 ) -> Result<(), BantoError> {
-    let Ok(state) = tokio::fs::read_to_string(marker_path).await else {
-        if let Some(swap) = swap {
-            let _ = tokio::fs::remove_dir_all(&swap.old).await;
+    let state = match tokio::fs::read_to_string(marker_path).await {
+        Ok(state) => state,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        // Not "no marker": whether a swap is in flight is unknown. Without a
+        // moved-out directory there is nothing to put back either way; with
+        // one (or when even that cannot be seen), stop.
+        Err(err) => {
+            let Some(swap) = swap else {
+                return Ok(());
+            };
+            return match tokio::fs::try_exists(&swap.old).await {
+                Ok(false) => Ok(()),
+                _ => Err(io_err("リストアの進行の記録を読めませんでした", err)),
+            };
         }
-        return Ok(());
     };
-    if state.trim() == RESTORE_STATE_COMMITTED || !pending_exists {
+    let committed = if state.trim() == RESTORE_STATE_COMMITTED {
+        true
+    } else if pending_exists {
+        false
+    } else if swap.is_some() {
+        embedded::has_embedded_table(db_path).await.map_err(|err| {
+            BantoError::Storage(format!(
+                "リストアが済んだデータベースかどうかを確かめられませんでした: {err}"
+            ))
+        })?
+    } else {
+        // No directory to move either way; the cleanup is a no-op on a
+        // database without the table.
+        true
+    };
+    if committed {
         finish_committed_restore(db_path, marker_path, swap).await;
         return Ok(());
     }
-    eprintln!(
-        "banto: 前回のリストアの適用が途中で止まっていました。添付フォルダを元に戻してやり直します"
-    );
+    eprintln!("banto: 前回のリストアの適用が途中で止まっていました。添付フォルダを元に戻します");
     if let Some(swap) = swap {
         swap.roll_back().await?;
     }
@@ -1516,13 +1835,23 @@ async fn recover_interrupted_restore(
 /// The cleanup after the database was swapped (Issue #1162): drop the
 /// embedded table from it, and delete the attachments directory that was
 /// moved out. Never fails the start - whatever could not be done leaves the
-/// marker (as `committed`) for the next start.
+/// marker for the next start.
+///
+/// `committed` is written BEFORE the table is dropped, and nothing is cleaned
+/// up when that write fails: a `swapping` marker next to a database without
+/// the table must keep meaning "the old database" (see
+/// `recover_interrupted_restore`).
 async fn finish_committed_restore(
     db_path: &Path,
     marker_path: &Path,
     swap: Option<&AttachmentsSwap>,
 ) {
-    let _ = tokio::fs::write(marker_path, RESTORE_STATE_COMMITTED).await;
+    if let Err(err) = tokio::fs::write(marker_path, RESTORE_STATE_COMMITTED).await {
+        eprintln!(
+            "banto: リストアの進行の記録を更新できなかったため、後片付けは次の起動で行います: {err}"
+        );
+        return;
+    }
     let mut finished = true;
     if let Err(err) = embedded::strip_embedded_table(db_path).await {
         eprintln!(

@@ -13,7 +13,8 @@
 
 ## 次の版（未リリース。minor の見込み）
 
-- **内蔵バックアップに添付ファイルが入る（#1162）**。足すだけで、今までの呼び方はそのまま動く（その場合は今までどおり DB だけ）。
+- **内蔵バックアップに添付ファイルが入る（#1162）**。足すだけで、今までの呼び方はそのまま動く（その場合は今までどおり DB だけ。
+  ただし、添付を 1 件以上含むバックアップは、添付フォルダを渡していない配線では予約も適用も断る。下の「断る場合」）。
   - **配線を足す**: 自分で `BackupService` を組み立てているアプリ（banto-industrial の各アプリ）は、添付を使うなら
     `BackupService::new(..).with_migrations(..).with_attachments_dir(<添付フォルダ>)` と、起動時の
     `apply_pending_restore_at_startup_with_attachments(db_path, manifest, Some(<添付フォルダ>))` に替える。
@@ -29,7 +30,17 @@
     （一覧に出ない。監査ログに `backup`・結果 `failed`）。実体を手で消した・別の所へ移した DB では、先に行を片付ける。
   - **リストアは添付フォルダを入れ替える**: 適用のとき、`attachments` の隣に `attachments.restore-staging`・
     `attachments.restore-old` を一時的に作る（終われば消える）。今の DB と添付が食い違っていて適用前の自動バックアップに
-    添付を入れられないときは、`attachments.pre-restore-<日時>` に今の添付のコピーが残る。行の無い実体（孤児）は入れ替えで消える。
+    添付を入れられないときは、`attachments.pre-restore-<日時>` に今の添付のコピーが残る。
+  - **断る場合（予約は残り、今の DB と添付には触らない）**: ① 添付を 1 件以上含むバックアップを、添付フォルダを渡していない
+    配線（今までの `apply_pending_restore_at_startup`、`with_attachments_dir` なしの `BackupService`）で戻そうとしたとき。
+    ② 添付フォルダに、今の DB の `attachments` の行が指さないもの（行の無い実体、ほかの名前のファイル、サブフォルダ、
+    同じフォルダの別の SQLite DB の添付）があるとき。入れ替えで消えてしまうので、別の場所へ移してから予約する。
+    添付フォルダに自前のファイルを置いているアプリは、置き場所を変える。
+  - **起動時の適用のエラーの型が変わった**: `apply_pending_restore_at_startup_with_attachments` は
+    `Result<_, StartupRestoreError>` を返す。`NotApplied` は今までどおりログに出して起動を続けてよい。
+    **`Unrecovered`（`err.must_stop_startup()` が真）のときは起動を止める**（添付フォルダを入れ替えた後で元に戻せず、
+    DB と添付が食い違っている。印と `attachments.restore-old` は残っていて、次の起動が巻き戻す）。テンプレートの
+    `banto-serve` と Tauri の `run()` が見本。今までの `apply_pending_restore_at_startup` の戻り値は `BantoError` のまま。
   - **型の欄が増えた**: `BackupInfo`・`PendingRestoreInfo` に `attachment_count`（JSON は `attachmentCount`）、
     `AppliedRestoreInfo` に `restored_attachment_count`。構造体リテラルで作っている所があれば欄を足す。
     `banto_server::routes::record_failed_as` が増えた。

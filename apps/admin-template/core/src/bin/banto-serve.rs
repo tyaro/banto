@@ -263,9 +263,10 @@ async fn main() {
     // Apply any staged restore (spec M17) BEFORE `init_db`/the pool is
     // created - see `BackupService::apply_pending_restore_at_startup`'s doc
     // comment for why this must run first. Best-effort at the top level:
-    // a failure here must not prevent the server from starting at all (the
-    // old db, if any, is left untouched on error - see that function's
-    // per-step safety notes).
+    // a restore that was not applied must not prevent the server from
+    // starting at all (the old db and its attachment files are left untouched
+    // or put back - `StartupRestoreError::NotApplied`). The one exception is
+    // `StartupRestoreError::Unrecovered`, which stops the start below.
     //
     // V2 (backup owner decision D3): the startup restore is a SQLite-file-only
     // concept. When `BANTO_DB` is a `postgres://`/`postgresql://` URL the whole
@@ -292,6 +293,14 @@ async fn main() {
         .await
         {
             Ok(applied) => applied,
+            // A restore that stopped half-way and could not be undone: the
+            // attachments directory may not belong to the database. Do not
+            // serve from that state (Codex review of #1164) - stop like the
+            // other refused starts; the next start tries the recovery again.
+            Err(err) if err.must_stop_startup() => {
+                eprintln!("banto-serve: 起動できません: {err}");
+                std::process::exit(1);
+            }
             Err(err) => {
                 eprintln!("banto-serve: 起動時のリストア適用に失敗しました: {err}");
                 None

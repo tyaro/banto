@@ -5702,9 +5702,11 @@ pub fn run() {
             // created - see `BackupService::apply_pending_restore_at_startup`'s
             // doc comment for why this must run first (no pool may exist yet
             // when a restore is applied). Best-effort at this top level: a
-            // failure here must never prevent the desktop app from starting
-            // at all - the current db (if any) is left untouched on error,
-            // per that function's own per-step safety notes.
+            // restore that was not applied must never prevent the desktop app
+            // from starting at all - the current db and its attachment files
+            // are left untouched or put back (`StartupRestoreError::NotApplied`).
+            // The one exception is `StartupRestoreError::Unrecovered`, which
+            // stops the start below.
             let applied_restore = match tauri::async_runtime::block_on(
                 // ADR-0034 §9: before anything is swapped, the candidate's
                 // migration history is checked against this app's migrations
@@ -5723,6 +5725,14 @@ pub fn run() {
                 ),
             ) {
                 Ok(applied) => applied,
+                // A restore that stopped half-way and could not be undone:
+                // the attachments directory may not belong to the database.
+                // Do not open the app on that state (Codex review of #1164) -
+                // stop like the other refused starts; the next start tries
+                // the recovery again.
+                Err(err) if err.must_stop_startup() => {
+                    exit_startup_refused(err);
+                }
                 Err(err) => {
                     eprintln!("banto: 起動時のリストア適用に失敗しました: {err}");
                     None
