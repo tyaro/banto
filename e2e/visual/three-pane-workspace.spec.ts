@@ -423,6 +423,19 @@ test.describe('three-pane workspace: viewport fit', () => {
 		expect(m.scrollHeight).toBeLessThanOrEqual(m.clientHeight);
 		expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
 		await expectSideBySide(page);
+		// kiosk (compact) really took effect, not only stored
+		await expect(page.locator('.shell.kiosk')).toHaveCount(1);
+		// the panes reach the bottom of the available area (viewport minus main's bottom padding)
+		const fit = await page.evaluate(() => {
+			const main = document.querySelector('.shell main') as HTMLElement;
+			const pane = document.querySelector('.three-pane') as HTMLElement;
+			return {
+				bottom: pane.getBoundingClientRect().bottom,
+				viewport: window.innerHeight,
+				padBottom: parseFloat(getComputedStyle(main).paddingBottom)
+			};
+		});
+		expect(Math.abs(fit.bottom - (fit.viewport - fit.padBottom))).toBeLessThanOrEqual(2);
 	});
 
 	test('text at 200%: the page has no horizontal scroll and keeps three panes side by side', async ({
@@ -438,5 +451,14 @@ test.describe('three-pane workspace: viewport fit', () => {
 		const m = await pageScroll(page);
 		expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
 		await expectSideBySide(page);
+		// `.three-pane` clips (overflow: hidden): the right pane must lie inside it
+		const container = await page.locator('.three-pane').boundingBox();
+		const right = await page.locator('.three-pane__side--right').boundingBox();
+		if (!container || !right) throw new Error('three-pane is not laid out');
+		expect(right.x + right.width).toBeLessThanOrEqual(container.x + container.width + 1);
+		// and a tab can still be operated after the zoom
+		const settings = tab(page, '設定');
+		await settings.click();
+		await expect(settings).toHaveAttribute('aria-selected', 'true');
 	});
 });
