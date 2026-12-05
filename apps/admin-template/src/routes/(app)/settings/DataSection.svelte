@@ -26,6 +26,7 @@
 		cancelPendingRestore,
 		createBackup,
 		downloadBackup,
+		importBackupFile,
 		getPendingRestore,
 		isBackupsAvailable,
 		listBackups,
@@ -107,9 +108,11 @@
 	let loadingBackups = $state(false);
 	let creatingBackup = $state(false);
 	let stagingRestore = $state(false);
+	let importingBackup = $state(false);
 	let cancellingRestore = $state(false);
 	let backupsError: string | null = $state(null);
 	let restoreFileInput: HTMLInputElement | undefined = $state();
+	let importFileInput: HTMLInputElement | undefined = $state();
 
 	// Built-in backup/restore is SQLite-only (V2 added PostgreSQL support to the
 	// rest of the app, but not to the backup service, which errors explicitly on
@@ -246,6 +249,29 @@
 		}
 	}
 
+	function handleImportFileButtonClick(): void {
+		importFileInput?.click();
+	}
+
+	// Issue #1169 (desktop): bring a backup file from anywhere into the list.
+	// It only saves the file; restoring stays a separate step from the list.
+	async function handleImportFileChange(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = ''; // allow re-selecting the same file later
+		if (!file) return;
+		importingBackup = true;
+		try {
+			const info = await importBackupFile(file);
+			toastStore.push('success', m['backup.imported']({ fileName: info.fileName }));
+			await reloadBackups();
+		} catch (err) {
+			toastStore.push('error', errorMessage(err));
+		} finally {
+			importingBackup = false;
+		}
+	}
+
 	async function handleCancelRestore(): Promise<void> {
 		cancellingRestore = true;
 		try {
@@ -350,8 +376,27 @@
 							>
 								{m['backup.openFolder']()}
 							</button>
+							<button
+								type="button"
+								class="banto-btn banto-btn--secondary"
+								onclick={handleImportFileButtonClick}
+								disabled={importingBackup}
+							>
+								{m['backup.importFromFile']()}
+							</button>
+							<input
+								class="file-input"
+								type="file"
+								accept=".sqlite3"
+								aria-label={m['backup.importFromFile']()}
+								bind:this={importFileInput}
+								onchange={handleImportFileChange}
+							/>
 						{/if}
 					</div>
+					{#if tauri}
+						<p class="note">{m['backup.copyHint']()}</p>
+					{/if}
 
 					{#if backupsError}
 						<p class="error">{backupsError}</p>

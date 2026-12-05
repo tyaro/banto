@@ -22,9 +22,11 @@
  *   `openBackupsFolder` (Windows Explorer on the real `backups/` dir), so
  *   this rejects with a message pointing the caller at that button instead.
  * - `uploadAndStageRestore` only works in REST/LAN mode (spec: "アップロード
- *   or 一覧から選択" but only the LAN browser can arbitrarily pick a local
- *   file to upload over HTTP). Tauri restores are staged from the existing
- *   `backups/` list only, via `stageRestoreFromBackup`.
+ *   or 一覧から選択": the LAN browser picks a local file and uploads it over
+ *   HTTP, which reserves the restore directly). Tauri restores are staged
+ *   from the existing `backups/` list via `stageRestoreFromBackup`; a file
+ *   from anywhere gets into that list with `importBackupFile` (Tauri only,
+ *   issue #1169 - the desktop's pair of the LAN upload).
  *
  * Plain `vite dev`/`vite preview` (spec §11.1's third environment, no Rust
  * backend at all): there is no database file to back up, so every export
@@ -277,6 +279,34 @@ export async function uploadAndStageRestore(file: File): Promise<void> {
 		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
 	}
 	if (!response.ok) throw await errorFromResponse(response);
+}
+
+/**
+ * `admin`-only, Tauri only (issue #1169): take a backup file chosen anywhere
+ * into `backups/` so it shows in the list and can be restored from there. The
+ * desktop's pair of `uploadAndStageRestore`; this one does not reserve a
+ * restore. The raw bytes go as the invoke body (same shape as
+ * `attachmentsAdmin.ts`'s `attachments_upload`), the file name rides in a
+ * percent-encoded header. Resolves with the saved backup, whose name may differ
+ * from `file.name` (a name that is already taken, or not safe to keep).
+ */
+export async function importBackupFile(file: File): Promise<BackupInfo> {
+	if (!isBackupsAvailable()) throw demoModeError();
+	if (getBantoMode() !== 'tauri') {
+		throw new ProviderError({
+			kind: 'other',
+			message:
+				'ファイルからの取り込みはデスクトップ版でのみ利用できます。LANブラウザでは「ファイルからリストア」を使ってください'
+		});
+	}
+	const bytes = await file.arrayBuffer();
+	try {
+		return await invoke<BackupInfo>('backups_import', new Uint8Array(bytes), {
+			headers: { 'x-banto-file-name': encodeURIComponent(file.name) }
+		});
+	} catch (err) {
+		throw toProviderError(err);
+	}
 }
 
 /** `admin`-only: the currently-staged restore, if any. */

@@ -530,6 +530,12 @@ const isAllowedPackageImport = (spec) =>
 		'firewall_rule_change',
 		'settings_set',
 		'auth_config_apply',
+		// Issue #1169: takes a backup file the administrator picked on this PC into
+		// `backups/` (admin, audited as `import`). LAN gets the file to the server with
+		// `POST /api/backups/restore`, which reserves the restore directly; this is the
+		// desktop's pair of that upload and has no REST twin (the picked file is local
+		// to this PC, and a LAN client has no need to put a file in `backups/` first).
+		'backups_import',
 		// Issue #1071 / ADR-0040: shows a PDF of this PC's documents folder in a
 		// window of the app (any role, a read - not audited). A browser has no
 		// local folder to show, so there is no REST twin by design.

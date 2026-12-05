@@ -5095,6 +5095,59 @@ async fn backups_stage_restore(
     backups_stage_restore_body(&state, &file_name).await
 }
 
+/// Body of [`backups_import`] (spec M14 split-function pattern, see
+/// [`backups_create_body`]). The service checks the file in full and never
+/// overwrites a backup already there.
+async fn backups_import_body(
+    state: &AppState,
+    file_name: String,
+    bytes: Vec<u8>,
+) -> Result<BackupInfo, BantoError> {
+    let actor = require_role(state, Role::Admin, "backups").await?;
+    let info = state.backup.import_from_bytes(&file_name, &bytes).await?;
+    record_ok(
+        &state.audit,
+        &actor,
+        "import",
+        "backups",
+        // The name it was saved under. The name of the chosen file is outside
+        // input, so it stays out of `detail` (only whether it was changed).
+        Some(&info.file_name),
+        Some(serde_json::json!({
+            "sizeBytes": bytes.len(),
+            "renamed": info.file_name != file_name,
+        })),
+    )
+    .await;
+    Ok(info)
+}
+
+/// `admin`-only (issue #1169): take a backup file chosen anywhere into
+/// `backups/`, so it can be restored from the list. The desktop's pair of
+/// LAN's `POST /api/backups/restore` upload (see `DESKTOP_ONLY` in
+/// `scripts/verify-architecture.mjs`). Same raw-body shape as
+/// [`attachments_upload`]: the file is the body, its name rides in the
+/// percent-encoded `x-banto-file-name` header.
+#[tauri::command]
+async fn backups_import(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<BackupInfo, BantoError> {
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err(BantoError::Validation {
+                field_errors: vec![FieldError {
+                    field: "file".to_string(),
+                    message: "ファイルのバイナリボディが必要です".to_string(),
+                }],
+            });
+        }
+    };
+    let file_name = required_header_field(&request, "x-banto-file-name", "fileName")?;
+    backups_import_body(&state, file_name, bytes).await
+}
+
 /// `admin`-only (spec M17): the currently-staged restore, if any. Read-only,
 /// not audited.
 #[tauri::command]
@@ -6247,6 +6300,7 @@ pub fn run() {
             backups_create,
             backups_list,
             backups_open_folder,
+            backups_import,
             backups_stage_restore,
             backups_pending,
             backups_cancel_restore,
