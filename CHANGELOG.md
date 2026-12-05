@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v11.3.1 のタグ後の外部利用 fixture の ref を `v11.3.1` に更新した。[11.3.1] に「検証した組み合わせ」を追記。
+
 ## [11.3.1] - 2026-12-05
 
 **v11.3.1 — `@banto/ui` の `watchAnchoredPopover` の修正（#1153）と、e2e の道具の修正（#1152）。** 公開の API の追加・削除・改名は無い。
@@ -61,6 +63,23 @@
 
 - マイグレーション: **なし**。旧版のバイナリへそのまま戻せる。
 - 応答の形・設定キー・配布物: 変更なし。`tauri.conf.json` は版数のみ。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `eac059a0`、`workflow_dispatch`）: [run 47464713019](https://github.com/tyaro/banto/actions/runs/47464713019)（success）。
+  - タグの push（`v11.3.1`、main の `eac059a045dd7a7a9d8997af354403e9705a568c`）: [run 47464974683](https://github.com/tyaro/banto/actions/runs/47464974683)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 版は v11.3.0 と同じ（ubuntu-latest、タグの run のログの install 行と toolchain 行から取った）。
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.59.2                          |
+    | SvelteKit          | 3.4.1                           |
+    | Vite               | 8.4.0                           |
+    | vite-plugin-svelte | 7.3.2                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [11.3.0] - 2026-12-04
 
