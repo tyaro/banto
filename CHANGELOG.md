@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v11.4.0 のタグ後の外部利用 fixture の ref を `v11.4.0` に更新した。[11.4.0] に「検証した組み合わせ」を追記。
+
 ## [11.4.0] - 2026-12-06
 
 **v11.4.0 — 内蔵バックアップ（SQLite）に添付ファイルが入る（#1162）。** 公開の API は追加のみ（`BackupService::with_attachments_dir`・`apply_pending_restore_at_startup_with_attachments`・`StartupRestoreError`・`banto_server::routes::record_failed_as`、`BackupInfo`・`PendingRestoreInfo` の `attachmentCount` など）で、削除・改名は無い。運用上の挙動が変わる（バックアップのファイルが大きくなる、配線によってはリストアを断る）ので minor。
@@ -64,6 +66,23 @@
 
 - マイグレーション: **なし**。旧版のバイナリへそのまま戻せる（この版で取ったバックアップを旧版でリストアすると、埋め込みの表が DB に残るだけ）。ただし旧版のリストアは添付を戻さないので、添付込みの復旧は上の移行の手順 5 のとおり、この版で戻してから切り戻すか、上げる前に同じ時点の DB と添付を残しておく。
 - 応答の形・設定キー・配布物: バックアップ一覧と予約の応答に `attachmentCount` が増える（`null` は添付を含まない古いバックアップ）。設定キーの追加・変更なし。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `20051314`、`workflow_dispatch`）: [run 47550066112](https://github.com/tyaro/banto/actions/runs/47550066112)（success）。
+  - タグの push（`v11.4.0`、main の `20051314c2d68cc9f26033674019635f498edbf5`）: [run 47550309337](https://github.com/tyaro/banto/actions/runs/47550309337)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 版は v11.3.2 と同じ（ubuntu-latest、タグの run のログの install 行と toolchain 行から取った）。
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.59.2                          |
+    | SvelteKit          | 3.4.1                           |
+    | Vite               | 8.4.0                           |
+    | vite-plugin-svelte | 7.3.2                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [11.3.2] - 2026-12-05
 
