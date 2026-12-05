@@ -28,7 +28,7 @@ props / snippet / コールバックで受け取り、アプリのストア・`$
 | `EmptyState`          | ページ単位の「データなし」                                                                                                                                             | `icon?` `title` `description?` `action?`(snippet)                                                                                                                                             |
 | `ErrorState`          | ページ単位のエラー（`role="alert"`）                                                                                                                                   | `icon?` `title` `description?` `action?`(snippet)                                                                                                                                             |
 | `LoadingState`        | ページ単位の読み込み中（スケルトン + `aria-live` の文言）                                                                                                              | `label?` `lines?`                                                                                                                                                                             |
-| `WorkspaceBackground` | ワークスペースの最背面の飾りの層（[WorkspaceBackground](#workspacebackground次の版から試作)）                                                                          | `src?` `dim?` `fit?` `onerror?`                                                                                                                                                               |
+| `WorkspaceBackground` | ワークスペースの最背面の飾りの層（[WorkspaceBackground](#workspacebackgroundv1020-から試作)）                                                                          | `src?` `dim?` `fit?` `onerror?`                                                                                                                                                               |
 
 `PageHeader` の `hideTitle` は既定 `false`。シェルに同じタイトルがある画面では `true` にすると、
 内容側の `<h1>` を読み上げ用に残し、説明と操作だけを表示する。説明も操作もない場合は可視の行を作らない。
@@ -346,7 +346,7 @@ formatShortcut('Mod+S', 'mac'); // '⌘S'（記号だけ。文言は持たない
 | `mod: 'either'`                                        | `Mod` を Ctrl・Meta のどちらでも一致させる（両方押しは不一致。表示は platform のまま）。既定は `'platform'` |
 | `isEditableTarget(target)`・`detectShortcutPlatform()` | 入力欄の判定・`'mac' \| 'other'`                                                                            |
 
-## WorkspaceBackground（次の版から。試作）
+## WorkspaceBackground（v10.2.0 から。試作）
 
 ワークスペースの最背面に置く、飾りだけの層（Issue #1000「ワークスペースの背景レイヤー」）。パネルが無い
 場所（フローティングパネルを動かした跡など）に見える。試作なので、props の名前と見た目は変わることがある。

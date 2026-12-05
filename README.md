@@ -248,11 +248,11 @@ PC1台で使う間は何も設定しない（組み込み Web サーバは既定
 - **ドッキングレイアウト**（`@banto/dock-svelte`）: フローティングウィンドウ + 分割・タブ化・
   ドラッグでの再配置・スナップ、レイアウトの JSON 保存/復元。3 ペインの画面を dock に並べる
   `ThreePaneDock`（左右を浮かせる・ドッキングし直す、中央は作り直さない）。
-  ワークスペースの最背面に任意の背景を置ける（次の版から。試作、Issue #1000）: `DockHost` の
+  ワークスペースの最背面に任意の背景を置ける（v10.2.0 から。試作、Issue #1000）: `DockHost` の
   `background` snippet に `@banto/ui` の `<WorkspaceBackground src={画像} dim={0.5} />` を渡す。
   既定は画像なし（テーマの背景色）で、読み込めない画像も背景色になる。背景はクリック・タッチ・
   フォーカスを受け取らない。画像はアプリが用意する（Banto は同梱しない）。見本は
-  `/theme-lab/workspace`、使い方は [packages/ui/README.md](packages/ui/README.md#workspacebackground次の版から試作)。
+  `/theme-lab/workspace`、使い方は [packages/ui/README.md](packages/ui/README.md#workspacebackgroundv1020-から試作)。
 - **refine ライクなコア**（`@banto/admin-core`）: リソース定義、`DataProvider`/`AuthProvider`
   抽象、`createListResource`/`createFormResource` コンポーザブル。バックエンドは Tauri
   `invoke()`（ローカル Rust）を既定に、InMemory/HTTP を差し替え可能。

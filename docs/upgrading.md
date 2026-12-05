@@ -79,7 +79,7 @@ cargo check --workspace
   含む版からは `.svelte.ts` を持つので、`optimizeDeps.exclude` に `'@banto/ui'` を必ず足す**（足さないと `pnpm dev` が 500 になる。
   ADR-0007）。ストアを使わなくても、`@banto/ui` を足すなら exclude に入れておく。使わなければ何も要らない
   （既存の `@banto/*` の API は変わらない）。
-- 次の版から `@banto/theme` に余白・文字サイズ・枠線幅の段階のトークン（`--banto-space-1`〜`-8`・
+- v6.9.0 から `@banto/theme` に余白・文字サイズ・枠線幅の段階のトークン（`--banto-space-1`〜`-8`・
   `--banto-font-size-xs`/`sm`/`md`/`lg`/`xl`・`--banto-border-width`/`-strong`。後の版で本文の大きさの `--banto-font-size-base` を追加）がある。**追加のみ・後方互換**で、
   タグを上げても画面は変わらない。派生側の CSS の生の `rem` / `px` は、**任意で**これらに置き換えられる
   （値と丸めの目安は [design/theme-dimension-tokens.md](design/theme-dimension-tokens.md) §5.2、一覧は
@@ -249,7 +249,7 @@ admin-template の `components/menu/` は無くなった。派生側が写した
 重なり順に生の `rgba()` や z-index を直書きしているなら、`@banto/theme` の新しいトークン `--banto-scrim`・`--banto-z-*` に
 置き換えられる（任意）。
 
-**コマンドパレットの表示と操作も次の版から `@banto/ui` の `CommandPalette` にある**（#220 段階 2b）。admin-template の
+**コマンドパレットの表示と操作も v6.2.0 から `@banto/ui` の `CommandPalette` にある**（#220 段階 2b）。admin-template の
 `components/CommandPalette.svelte` は、コマンドの一覧（`#lib/commands`）・admin-core の `searchCommands`・セッションの
 スコープで閉じる処理（#258）・最近使った記録・失敗の通知・Paraglide の文言だけを持つ薄い包みになり、`@banto/ui` の
 `CommandPalette` を `open`・`items`・`search`・`onExecute`・`onClose`・`messages` で呼ぶ。`commandPalette.svelte.ts`
@@ -260,7 +260,7 @@ admin-template の `components/menu/` は無くなった。派生側が写した
 写しは段階 3 で `@banto/ui` に置き換える（banto-hub の層の印 `role="dialog"`・`data-esc-layer`・`data-layer-inactive` は
 そのまま読む）。
 
-**トーストのストアと表示（`createToastStore()`・`ToastHost`）も次の版から `@banto/ui` にある**（#220 段階 2c）。admin-template の
+**トーストのストアと表示（`createToastStore()`・`ToastHost`）も v6.2.0 から `@banto/ui` にある**（#220 段階 2c）。admin-template の
 `lib/toast.svelte.ts` は `export const toastStore = createToastStore();` の 1 行になり、`components/ToastHost.svelte` は
 `@banto/ui` の `ToastHost` を `store`・`messages`（`toastClose` に Paraglide の「閉じる」）で呼ぶ薄い包みになった。
 `setup.ts` の `notify: (kind, message) => toastStore.push(kind, message)` の配線と、各画面の `toastStore.push(...)` は変わらない。

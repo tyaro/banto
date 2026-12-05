@@ -34,7 +34,7 @@ TS / Svelte の `<script>` から副作用の import（`import '@banto/theme/css
 型の解決は exports の条件を読む `moduleResolution: "bundler"`（SvelteKit 3 の
 `$app/tsconfig` の既定）を前提にしている。
 
-## チャートの系列色（9〜16 は次の版から）
+## チャートの系列色（9〜16 は v8.0.0 から）
 
 `--banto-chart-1`〜`16`（ライト・ダーク。固定の sRGB 値で `--banto-brand-hue` に追従しない）。
 `@banto/charts` が系列の並び順に使う。
@@ -186,7 +186,7 @@ forms と列表示メニューのネイティブ checkbox は `--banto-checkbox-
 半透明の 4 つは、`prefers-reduced-transparency: reduce` のときと `backdrop-filter` が使えないブラウザでは不透明（ぼかし無し）に戻る。
 ルート要素に `data-banto-shell-nav="launcher"` が付いているあいだは、`--banto-toast-bottom` をバー（900px 以下はタブバー）の上に上げる（アプリのシェルがドック表示のときに付ける）。あわせて `data-banto-shell-launcher-position` が `top` / `left` / `right` のときは下を空けたままにし、`right` ではトーストを `--banto-toast-right` でバーの左へ逃がす（900px 以下はどの位置でもタブバーの上）。
 
-## メニューバーのトークン（次の版から）
+## メニューバーのトークン（v7.2.0 から）
 
 `@banto/ui` の `HeaderNav`（ヘッダーの行に入れるナビ、[nav-menubar-plan.md](../../docs/design/nav-menubar-plan.md) §5.3）が
 使う寸法。色は足さない（ドロップダウンの地・枠・影は `Menu` と同じ既存のトークン）。ドロップダウンは
@@ -200,7 +200,7 @@ popover の最上位の層に出すので、重なり順のトークンも要ら
 | `--banto-shell-menubar-title-max`         | `12rem`                | メニューバー表示のときのページ名の最大幅（超えた分は省略記号で切る） |
 | `--banto-shell-menubar-popover-min-width` | `12rem`                | ドロップダウンの最小幅                                               |
 
-## 寸法のトークン（次の版から）
+## 寸法のトークン（v6.9.0 から）
 
 余白・文字サイズ・枠線幅の段階（[theme-dimension-tokens.md](../../docs/design/theme-dimension-tokens.md) §5.2）。
 追加のみで、既存の値と画面は変わらない。生の `rem` / `px` から**任意で**置き換えられる。値はすべて `rem`
@@ -238,7 +238,7 @@ popover の最上位の層に出すので、重なり順のトークンも要ら
 }
 ```
 
-## 状態の段のトークン（次の版から）
+## 状態の段のトークン（v10.1.0 から）
 
 状態を色で段に分けるためのトークン（#1068）。段は 5 つで、並びは
 **neutral < success < caution < warning < danger**（灰・緑・黄・オレンジ・赤）。黄の段 `caution` を足したので、
@@ -300,7 +300,7 @@ glass の面では 4.1〜4.3:1 まで下がるので、`banto-glass.css` が gla
 `tone` には caution の段を足していない。条件は `packages/theme/tests/contrast.test.ts` が CSS から読んで確かめる。
 値と実測は [visual-refresh-plan.md](../../docs/design/visual-refresh-plan.md) の付録 A.3。
 
-## control-room プリセット（次の版から。試作）
+## control-room プリセット（v10.2.0 から。試作）
 
 濃紺の面に、細い青の境界線と控えめなシアンの発光を合わせた外観（Issue #1000 の最初の試作。見た目と
 トークンの名前は、試作を見て変わることがある）。`banto.css` と一緒に読み込まれ（`banto-control-room.css`）、
