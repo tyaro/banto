@@ -8,7 +8,7 @@
  * admin, reduced motion). No pixels: the screenshots are in visual.spec.ts.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { DIAGONAL_MATRIX, primeThemeAndAuth } from './theme';
+import { DIAGONAL_MATRIX, primeKiosk, primeThemeAndAuth } from './theme';
 
 const PATH = '/tree/workspace';
 
@@ -375,5 +375,68 @@ test.describe('three-pane workspace', () => {
 		await expect.poll(() => search(page)).toBe('?target=line-a-paint');
 		await expect(row(page, '塗装炉')).toHaveAttribute('aria-selected', 'true');
 		await expect(tree(page).locator('[aria-selected="true"]')).toHaveCount(1);
+	});
+});
+
+// #757: the checks that were done by hand (kiosk fills the viewport, text at 200%).
+test.describe('three-pane workspace: viewport fit', () => {
+	/** The page itself must not scroll: the panes scroll inside, not the document. */
+	async function pageScroll(page: Page) {
+		return page.evaluate(() => {
+			const el = document.scrollingElement ?? document.documentElement;
+			return {
+				scrollHeight: el.scrollHeight,
+				clientHeight: el.clientHeight,
+				scrollWidth: el.scrollWidth,
+				clientWidth: el.clientWidth
+			};
+		});
+	}
+
+	/** Left, centre and right panes are all laid out, left to right, on one row. */
+	async function expectSideBySide(page: Page): Promise<void> {
+		const boxes = [
+			page.locator('.three-pane__side--left'),
+			page.locator('.three-pane__center'),
+			page.locator('.three-pane__side--right')
+		];
+		const [l, c, r] = await Promise.all(boxes.map((b) => b.boundingBox()));
+		if (!l || !c || !r) throw new Error('a pane is not laid out');
+		expect(l.width).toBeGreaterThan(0);
+		expect(c.width).toBeGreaterThan(0);
+		expect(r.width).toBeGreaterThan(0);
+		expect(l.x + l.width).toBeLessThanOrEqual(c.x + 1);
+		expect(c.x + c.width).toBeLessThanOrEqual(r.x + 1);
+		expect(Math.abs(l.y - c.y)).toBeLessThan(2);
+		expect(Math.abs(c.y - r.y)).toBeLessThan(2);
+	}
+
+	test('kiosk: the page fills the viewport with no page scroll and keeps three panes side by side', async ({
+		page
+	}) => {
+		await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
+		await primeKiosk(page);
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await open(page, '?target=line-a-press');
+		await expect(page.getByRole('tab', { name: '設定', exact: true })).toBeVisible();
+		const m = await pageScroll(page);
+		expect(m.scrollHeight).toBeLessThanOrEqual(m.clientHeight);
+		expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
+		await expectSideBySide(page);
+	});
+
+	test('text at 200%: the page has no horizontal scroll and keeps three panes side by side', async ({
+		page
+	}) => {
+		await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await open(page, '?target=line-a-press');
+		await page.evaluate(() => {
+			document.documentElement.style.fontSize = '200%';
+		});
+		await expect(page.getByRole('tab', { name: '設定', exact: true })).toBeVisible();
+		const m = await pageScroll(page);
+		expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
+		await expectSideBySide(page);
 	});
 });
