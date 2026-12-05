@@ -29,13 +29,14 @@
 - chore(deps): eslint 経由の `cross-spawn`（7.0.6→7.1.2）・`minimatch`（11.0.9→11.0.10）の勧告と、yank 済み・unsound の crate（`sha2` 0.11.2→0.11.3・`rustix` 1.1.4→1.1.6・`pin-project-lite` 0.2.17→0.2.19）を、ロックファイルの更新で解消した（#1158）。あわせて `eslint` 10.16.0・`eslint-config-prettier` 10.1.9・`svelte-check` 4.7.9・`@lucide/svelte` 1.88.0 に範囲を上げた。公開の API の変更は無い。
 - chore(fixtures): v11.3.1 のタグ後の外部利用 fixture の ref を `v11.3.1` に更新した。[11.3.1] に「検証した組み合わせ」を追記。
 
-**消費側への注意**: コードの追従は不要。依存のタグを上げるだけでよい。eslint 経由の `cross-spawn`・`minimatch` の勧告と、yank 済み・unsound の crate を、ロックファイルの更新で解消した。派生アプリは `Cargo.lock`・`pnpm-lock.yaml` を上流に合わせると、`pnpm audit`・`cargo audit` の警告が消える。
+**消費側への注意**: 公開の API と DB の追従は不要。依存のタグを上げるだけでよい。この版は、banto 自身のロックファイルで、eslint 経由の `cross-spawn`・`minimatch` の勧告と、yank 済み・unsound の crate を解消した。派生アプリが解決する依存は、派生アプリ自身のマニフェストとロックファイルで決まるので、タグを上げても派生アプリの `pnpm audit`・`cargo audit` の警告は消えない。上流のロックファイルを丸ごと写すのではなく、自分の側で該当する依存を更新してロックファイルを解決し直し（例: `eslint` を直接の依存に持つなら 10.16.0 以上に上げる、`cargo update -p sha2 -p rustix -p pin-project-lite`）、`pnpm audit`・`cargo audit` で対象の警告が消えたことを確かめる（移行の手順の 3）。
 
 移行の手順（v11.3.1 から）:
 
 1. 依存のタグを `v11.3.1` から `v11.3.2` に上げる（npm と Rust を同じタグに）。
 2. コピーしたテンプレートは、`package.json` の依存の範囲だけ取り込む（下の B）。DB は変更なし（下の C）。
-3. 戻すときは、依存のタグを `v11.3.1` に戻すだけでよい。
+3. 依存の警告を消したいときは、自分の側で該当する依存を更新してロックファイルを解決し直し、`pnpm audit`・`cargo audit` で確かめる（上の「消費側への注意」）。
+4. 戻すときは、依存のタグを `v11.3.1` に戻すだけでよい。
 
 派生アプリへの影響: 型エラーになる変更は無い。
 

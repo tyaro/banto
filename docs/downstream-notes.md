@@ -15,7 +15,7 @@
 
 CHANGELOG [11.3.2] を正とする。固有の追従作業は無い（依存のタグを上げるだけ）。
 
-- 派生アプリ: `Cargo.lock`・`pnpm-lock.yaml` を上流に合わせると、eslint 経由の `cross-spawn`・`minimatch` の勧告と、yank 済み・unsound の crate の警告（`pnpm audit`・`cargo audit`）が消える（#1158）。
+- 依存の警告（#1158）: 上流は自身のロックファイルで、eslint 経由の `cross-spawn`・`minimatch` の勧告と、yank 済み・unsound の crate（`sha2`・`rustix`・`pin-project-lite`）を解消した。派生アプリの依存は自身のマニフェストとロックファイルで決まるので、タグを上げても派生アプリの警告は消えない。上流のロックファイルを丸ごと写さず、自分の側で該当する依存を更新してロックファイルを解決し直し、`pnpm audit`・`cargo audit` で消えたことを確かめる。
 
 ## v11.3.1
 
