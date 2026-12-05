@@ -22,9 +22,48 @@
 
 ## [Unreleased]
 
+## [11.4.0] - 2026-12-06
+
+**v11.4.0 — 内蔵バックアップ（SQLite）に添付ファイルが入る（#1162）。** 公開の API は追加のみ（`BackupService::with_attachments_dir`・`apply_pending_restore_at_startup_with_attachments`・`StartupRestoreError`・`banto_server::routes::record_failed_as`、`BackupInfo`・`PendingRestoreInfo` の `attachmentCount` など）で、削除・改名は無い。運用上の挙動が変わる（バックアップのファイルが大きくなる、配線によってはリストアを断る）ので minor。
+
 - docs(backup): 内蔵バックアップに添付ファイルが含まれないことを、設定 → データの説明（`backup.note`）と [docs/recipes/database-backup.md](docs/recipes/database-backup.md) に明記した。PostgreSQL では `pg_dump` と添付フォルダを同じ時点で取る手順を追記（Refs #1162）。
 - feat(backup): 内蔵バックアップ（SQLite）に添付ファイルを含める（#1162）。バックアップは今までどおり `.sqlite3` 1 本で、`VACUUM INTO` のスナップショットに表 `banto_backup_attachment_files` を足し、そのスナップショットの `attachments` の行が指す本体とサムネイルを、行の `size_bytes`・`sha256` と照らしながら入れる。実体が無い・合わないときはその回は失敗し、一覧に出ない（一時名で書いてから rename。監査に `backup`・結果 `failed`）。リストアは予約と適用の直前にバックアップ内の行と実体の対応（件数・サイズ・SHA-256）を検査し、起動時に DB と添付フォルダを一緒に差し替える（途中で落ちても次の起動で巻き戻すか仕上げる）。適用前の自動バックアップ（`pre-restore-*`）にも添付が入る。**添付を含まない今までのバックアップも受け付け**、DB だけを戻して添付フォルダには触らない（一覧と予約に「添付を含まない」と出る）。添付フォルダは配線の層が `BackupService::with_attachments_dir`・`apply_pending_restore_at_startup_with_attachments` へ渡す（渡さなければ今までどおり DB だけ。今までの `apply_pending_restore_at_startup` は残る）。**安全側に断る場合**: 添付を 1 件以上含むバックアップは、添付フォルダを渡していない配線では予約も適用も断る（DB だけ戻すと行だけが戻るため）。DB と同じフォルダの直下に自分以外の SQLite ファイル（先頭が `SQLite format 3` のもの。自分の `-wal`・`-shm`・`-journal`・`*.lock` は除く）か、中身を読めないファイルがあるときも断る（同じフォルダの DB は添付フォルダを共有し、id では誰のファイルか見分けられないため。どちらも理由とファイル名を出し、予約は残り、今の DB と添付に触らない）。添付フォルダにある、今の DB の行が指さないもの（行の無い実体、`.import-*.tmp` の残り、ほかの名前のファイル、サブフォルダ）は、断らずに `attachments.pre-restore-<日時>` へ移してリストアを続ける（消さない。移せなければ適用しない）。復旧の印（`restore-in-progress`）は一時ファイルに書いて rename で置き換え、`committed` の印は書き直さない。空・壊れた印は、退避したフォルダがあれば何も消さずに起動を止める。印が残っている間（前回のリストアの後片付けが終わっていない間）は新しい予約を断り、`swapping` の印には適用した予約の識別（サイズと更新時刻）を記録して、後から置かれた別の予約を「DB を入れ替えていない証拠」と読まない。添付を入れ替えた後で元に戻せなかったときは、復旧の印と退避したフォルダを残し、`StartupRestoreError::Unrecovered` を返して `banto-serve`・デスクトップの両方が起動を止める（次の起動が巻き戻す）。`apply_pending_restore_at_startup_with_attachments` の戻り値のエラーは `StartupRestoreError`。`BackupInfo`・`PendingRestoreInfo` に `attachmentCount`、`AppliedRestoreInfo` に `restored_attachment_count`、`banto_server::routes::record_failed_as` を追加。新しい crate は無い（`banto-admin-services` が workspace の `sha2` を使う）。migration も無い。設計は [docs/design/backup-attachments-design.md](docs/design/backup-attachments-design.md)、運用は [docs/recipes/database-backup.md](docs/recipes/database-backup.md)、下流への注意は [docs/downstream-notes.md](docs/downstream-notes.md)。上の注記（#1163 の「添付は含まれない」）は、SQLite についてはこの振る舞いに合わせて書き直した（PostgreSQL の手順はそのまま）。
 - chore(fixtures): v11.3.2 のタグ後の外部利用 fixture の ref を `v11.3.2` に更新した。[11.3.2] に「検証した組み合わせ」を追記。
+
+**消費側への注意**: 配線を足さなければ今までどおり DB だけのバックアップで、呼び出しの変更は要らない。ただし添付を使うアプリは、`BackupService` に `with_attachments_dir` を渡し、起動時の適用を `apply_pending_restore_at_startup_with_attachments` に替え、戻り値の `StartupRestoreError` の `must_stop_startup()` が真なら起動を止める（添付を入れ替えた後で元に戻せなかった状態で、次の起動が巻き戻す）。添付を含むバックアップは、添付フォルダを渡さない配線では予約も適用も断る。DB と同じフォルダの直下に別の SQLite ファイルがあるときも断る（置き場所を変える）。バックアップのファイルは添付の合計の分だけ大きくなる。この版より前のバックアップは今までどおり DB だけを戻す。DB の migration は無い。詳しくは [docs/downstream-notes.md](docs/downstream-notes.md) の v11.4.0。
+
+移行の手順（v11.3.2 から）:
+
+1. 依存のタグを `v11.3.2` から `v11.4.0` に上げる（npm と Rust を同じタグに）。
+2. 自分で `BackupService` を組み立てているアプリは、添付を使うなら `.with_attachments_dir(<添付フォルダ>)` と、起動時の `apply_pending_restore_at_startup_with_attachments(db_path, manifest, Some(<添付フォルダ>))` に替え、`must_stop_startup()` が真のときは起動を止める。
+3. DB と同じフォルダに別の SQLite ファイルを置いていないか、添付フォルダに自前のファイルを置いていないかを確かめる（あれば置き場所を変える）。バックアップの保存先の空き容量と世代の残し方を見直す。
+4. コピーしたテンプレートは、下の B のファイルを取り込む。DB は変更なし（下の C）。
+5. 戻すときは、依存のタグを `v11.3.2` に戻す。この版で取ったバックアップは、旧版でも DB としてリストアできる（添付は戻らない）。
+
+派生アプリへの影響: 型エラーになる変更は無い（`BackupInfo` などの構造体リテラルを自前で作っている所は、欄を足す）。
+
+| 経路                             | 影響 | 内容                                                                                                                                                                                                                |
+| -------------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. 依存（`@banto/*`・`banto-*`） | あり | `v11.3.2` → `v11.4.0`（npm と Rust を同じタグに）。バックアップの API の追加と、添付が入る挙動。                                                                                                                    |
+| B. コピーしたテンプレート        | あり | `core/src/startup.rs`・`core/src/bin/banto-serve.rs`・`src-tauri/src/lib.rs`・`src/lib/banto/backupsAdmin.ts`・設定 → データの画面（`DataSection.svelte`）・メッセージ（`messages/ja.json`・`en.json`）と、テスト。 |
+| C. DB・設定・配布資産            | なし | migration の追加は無い。設定キーの追加・変更なし。`tauri.conf.json` は版数のみ。                                                                                                                                    |
+
+### A. 共通パッケージ・クレート
+
+- 対象: `banto-admin-services`（バックアップ・リストア。`sha2` は workspace の既存の依存）、`banto-server`（`routes::record_failed_as`）、`banto-attachments`。ほかは版数のみ。
+- 更新: `v11.3.2` → `v11.4.0`（npm と Rust を同じタグに）。
+- 追加 API: 上のリード文のとおり。移行注意（ソース互換の破壊）: なし（`BackupInfo` などの欄の追加のみ）。
+- 依存を上げずに留まれるか: できる（`v11.3.2` のタグに固定したまま使える）。
+
+### B. コピーしたテンプレート
+
+- `git diff v11.3.2 -- apps/admin-template` に出るのは、`core/src/startup.rs`（`sqlite_attachments_dir` の追加）、`core/src/bin/banto-serve.rs` と `src-tauri/src/lib.rs`（添付フォルダを渡す配線と、`StartupRestoreError` で起動を止める処理）、`src/lib/banto/backupsAdmin.ts`（`attachmentCount`）、`src/routes/(app)/settings/DataSection.svelte`（「添付を含まない」の表示と、リストア前の確認）、`messages/ja.json`・`en.json`（`backup.note` ほか）、テスト（`core/src/rest/tests.rs`・`core/tests/backup_attachments_sqlite.rs`・`src-tauri/src/tests.rs`）と、版数（`package.json`・`src-tauri/tauri.conf.json`）。依存の範囲の変更は無い。
+- 取り込み: 添付を使うアプリは上のファイルを取り込む。`pnpm scaffold` で添付を外したときは `sqlite_attachments_dir` が `None` を返し、バックアップは今までどおり DB だけ。
+
+### C. DB・設定・配布資産
+
+- マイグレーション: **なし**。旧版のバイナリへそのまま戻せる（この版で取ったバックアップに入る埋め込みの表が DB に残るだけ）。
+- 応答の形・設定キー・配布物: バックアップ一覧と予約の応答に `attachmentCount` が増える（`null` は添付を含まない古いバックアップ）。設定キーの追加・変更なし。
 
 ## [11.3.2] - 2026-12-05
 
