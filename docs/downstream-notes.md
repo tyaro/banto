@@ -50,10 +50,14 @@ CHANGELOG [11.4.0] を正とする。
     DB と添付が食い違っている。印と `attachments.restore-old` は残っていて、次の起動が巻き戻す）。テンプレートの
     `banto-serve` と Tauri の `run()` が見本。今までの `apply_pending_restore_at_startup` の戻り値は `BantoError` のまま。
   - **型の欄が増えた**: `BackupInfo`・`PendingRestoreInfo` に `attachment_count`（JSON は `attachmentCount`）、
-    `AppliedRestoreInfo` に `restored_attachment_count`。構造体リテラルで作っている所があれば欄を足す。
-    `banto_server::routes::record_failed_as` が増えた。
+    `AppliedRestoreInfo` に `restored_attachment_count`。構造体リテラルで作っている所と、`..` の無い分解パターンは
+    欄を足す（ソース互換の例外。既存の関数の呼び出しは変更不要）。`banto_server::routes::record_failed_as` が増えた。
   - migration は増えない。PostgreSQL は今までどおり対象外。旧版のバイナリは、この版で取ったバックアップも DB として
     リストアできる（埋め込みの表が DB に残るだけで、添付は戻らない）。
+  - **バイナリの切り戻しと、バックアップからの復旧は分けて考える**: 旧版は埋め込みの添付を展開しないので、旧版の機能
+    だけでは添付込みの復旧にならない（戻した DB と残った添付フォルダが別の時点になりうる）。上げる前にアプリを止めて
+    同じ時点の DB ファイルと `attachments` フォルダを一緒にコピーして残しておくか、添付入りのバックアップはこの版で
+    DB と添付を一緒に戻してから旧版へ切り戻す。
 
 ## v11.3.2
 
