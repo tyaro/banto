@@ -5095,6 +5095,64 @@ async fn backups_stage_restore(
     backups_stage_restore_body(&state, &file_name).await
 }
 
+/// Body of [`backups_import`] (spec M14 split-function pattern, see
+/// [`backups_create_body`]). The service checks the file in full, never
+/// overwrites a backup already there, and refuses a body over
+/// `admin_template_core::backup::MAX_BACKUP_UPLOAD_BYTES` (the same cap as
+/// LAN's restore upload). `bytes` is borrowed from the invoke body, so the
+/// file is not duplicated in memory here.
+async fn backups_import_body(
+    state: &AppState,
+    file_name: String,
+    bytes: &[u8],
+) -> Result<BackupInfo, BantoError> {
+    let actor = require_role(state, Role::Admin, "backups").await?;
+    let info = state.backup.import_from_bytes(&file_name, bytes).await?;
+    record_ok(
+        &state.audit,
+        &actor,
+        "import",
+        "backups",
+        // The name it was saved under. The name of the chosen file is outside
+        // input, so it stays out of `detail` (only whether it was changed).
+        Some(&info.file_name),
+        Some(serde_json::json!({
+            "sizeBytes": bytes.len(),
+            "renamed": info.file_name != file_name,
+        })),
+    )
+    .await;
+    Ok(info)
+}
+
+/// `admin`-only (issue #1169): take a backup file chosen anywhere into
+/// `backups/`, so it can be restored from the list. The desktop's pair of
+/// LAN's `POST /api/backups/restore` upload (see `DESKTOP_ONLY` in
+/// `scripts/verify-architecture.mjs`). Same raw-body shape as
+/// [`attachments_upload`]: the file is the body, its name rides in the
+/// percent-encoded `x-banto-file-name` header.
+#[tauri::command]
+async fn backups_import(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<BackupInfo, BantoError> {
+    // Borrowed, not cloned: a backup can be hundreds of MB (the service caps
+    // it), and the request outlives the call.
+    let bytes: &[u8] = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes,
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err(BantoError::Validation {
+                field_errors: vec![FieldError {
+                    field: "file".to_string(),
+                    message: "ファイルのバイナリボディが必要です".to_string(),
+                }],
+            });
+        }
+    };
+    let file_name = required_header_field(&request, "x-banto-file-name", "fileName")?;
+    backups_import_body(&state, file_name, bytes).await
+}
+
 /// `admin`-only (spec M17): the currently-staged restore, if any. Read-only,
 /// not audited.
 #[tauri::command]
@@ -5125,6 +5183,76 @@ async fn backups_cancel_restore_body(state: &AppState) -> Result<(), BantoError>
 #[tauri::command]
 async fn backups_cancel_restore(state: State<'_, AppState>) -> Result<(), BantoError> {
     backups_cancel_restore_body(&state).await
+}
+
+// --- Raw-body commands: metadata in percent-encoded headers ------------------
+// Shared by `backups_import` (core, issue #1169) and `attachments_upload`
+// (optional). Kept OUTSIDE the M20 attachments region below on purpose: the
+// scaffold presets that drop attachments (minimal / standard / display) cut
+// that whole region, and `backups_import` must still compile.
+
+/// Decode a `%XX`-percent-encoded header value back to UTF-8 (attachments-plan §3.5:
+/// the metadata of a raw-body command - `attachments_upload`, `backups_import` -
+/// rides `http::HeaderValue`s, which -
+/// unlike a JSON string - can only hold visible ASCII; the frontend
+/// `encodeURIComponent`s `fileName`/etc. before setting them as headers, so
+/// this is the matching decode step). No dependency added for this - same
+/// "small fixed alphabet, a dozen lines of code" reasoning as
+/// `admin_template_core::rest`'s RFC 5987 encoder. Any `%` not followed by
+/// two hex digits, or a final byte sequence that is not valid UTF-8, is
+/// treated as a malformed header value.
+fn percent_decode(value: &str) -> Result<String, BantoError> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .ok()
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+            match hex {
+                Some(byte) => {
+                    out.push(byte);
+                    i += 3;
+                }
+                None => {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| BantoError::Validation {
+        field_errors: vec![FieldError {
+            field: "header".to_string(),
+            message: "ヘッダー値の文字コードが不正です".to_string(),
+        }],
+    })
+}
+
+/// Read one required, percent-encoded header off an upload [`Request`]
+/// (attachments-plan §3.5) - see [`percent_decode`]'s doc comment for why the decode
+/// step exists at all.
+fn required_header_field(
+    request: &tauri::ipc::Request<'_>,
+    header_name: &str,
+    field_name: &str,
+) -> Result<String, BantoError> {
+    let raw = request
+        .headers()
+        .get(header_name)
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| BantoError::Validation {
+            field_errors: vec![FieldError {
+                field: field_name.to_string(),
+                message: "必須項目です".to_string(),
+            }],
+        })?;
+    percent_decode(raw)
 }
 
 // --- M20: attachments --------------------------------------------------------
@@ -5251,69 +5379,6 @@ async fn attachments_read_body(
 ) -> Result<tauri::ipc::Response, BantoError> {
     let bytes = attachments_read_body_body(&state, id).await?;
     Ok(tauri::ipc::Response::new(bytes))
-}
-
-/// Decode a `%XX`-percent-encoded header value back to UTF-8 (attachments-plan §3.5:
-/// [`attachments_upload`]'s metadata rides `http::HeaderValue`s, which -
-/// unlike a JSON string - can only hold visible ASCII; the frontend
-/// `encodeURIComponent`s `fileName`/etc. before setting them as headers, so
-/// this is the matching decode step). No dependency added for this - same
-/// "small fixed alphabet, a dozen lines of code" reasoning as
-/// `admin_template_core::rest`'s RFC 5987 encoder. Any `%` not followed by
-/// two hex digits, or a final byte sequence that is not valid UTF-8, is
-/// treated as a malformed header value.
-fn percent_decode(value: &str) -> Result<String, BantoError> {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
-                .ok()
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-            match hex {
-                Some(byte) => {
-                    out.push(byte);
-                    i += 3;
-                }
-                None => {
-                    out.push(bytes[i]);
-                    i += 1;
-                }
-            }
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).map_err(|_| BantoError::Validation {
-        field_errors: vec![FieldError {
-            field: "header".to_string(),
-            message: "ヘッダー値の文字コードが不正です".to_string(),
-        }],
-    })
-}
-
-/// Read one required, percent-encoded header off an upload [`Request`]
-/// (attachments-plan §3.5) - see [`percent_decode`]'s doc comment for why the decode
-/// step exists at all.
-fn required_header_field(
-    request: &tauri::ipc::Request<'_>,
-    header_name: &str,
-    field_name: &str,
-) -> Result<String, BantoError> {
-    let raw = request
-        .headers()
-        .get(header_name)
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| BantoError::Validation {
-            field_errors: vec![FieldError {
-                field: field_name.to_string(),
-                message: "必須項目です".to_string(),
-            }],
-        })?;
-    percent_decode(raw)
 }
 
 /// `editor`+ (attachments-plan §3.5): upload a new attachment.
@@ -6247,6 +6312,7 @@ pub fn run() {
             backups_create,
             backups_list,
             backups_open_folder,
+            backups_import,
             backups_stage_restore,
             backups_pending,
             backups_cancel_restore,

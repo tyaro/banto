@@ -6,8 +6,9 @@ use super::*;
 /// 上限（例256MB）を設ける"). Applied via `DefaultBodyLimit` on
 /// [`backups_router`] - axum's own built-in default is 2MB
 /// (`axum::extract::DefaultBodyLimit`), far too small for an uploaded DB
-/// backup.
-const MAX_RESTORE_UPLOAD_BYTES: usize = 256 * 1024 * 1024;
+/// backup. The value is `banto-admin-services`'s one constant, shared with the
+/// desktop's import of a backup file (issue #1169) so the two cannot drift.
+const MAX_RESTORE_UPLOAD_BYTES: usize = banto_admin_services::backup::MAX_BACKUP_UPLOAD_BYTES;
 
 /// State for the `/api/backups/*` handlers (spec M17): `BackupService` for
 /// the operation itself, plus `AuditLogService`/`AuthState` so

@@ -742,6 +742,133 @@ async fn stage_restore_then_pending_reports_it() {
     );
 }
 
+/// Issue #1169: an admin takes a backup file from outside into `backups/`;
+/// it is listed, and the audit row carries the saved name but not the chosen
+/// file's own name.
+#[tokio::test]
+async fn backups_import_saves_the_file_and_records_it() {
+    let (state, _dir) = app_state_with_tempdir().await;
+    let admin = state
+        .users
+        .create_user("manager", "password123", "管理者", Role::Admin)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    let made = backups_create_body(&state).await.expect("create");
+    let bytes = state.backup.read(&made.file_name).await.expect("read");
+
+    let info = backups_import_body(&state, "from-usb.sqlite3".to_string(), &bytes)
+        .await
+        .expect("import should succeed");
+    assert_eq!(info.file_name, "from-usb.sqlite3");
+    let listed = state.backup.list().await.unwrap();
+    assert!(listed.iter().any(|b| b.file_name == "from-usb.sqlite3"));
+
+    // A second one with the same name is saved beside it, not over it.
+    let again = backups_import_body(&state, "from-usb.sqlite3".to_string(), &bytes)
+        .await
+        .expect("import should succeed");
+    assert_eq!(again.file_name, "from-usb-2.sqlite3");
+
+    let audit = state.audit.list(ListParams::default()).await.unwrap();
+    let entry = audit
+        .rows
+        .iter()
+        .find(|r| r.action == "import" && r.entity_id.as_deref() == Some("from-usb-2.sqlite3"))
+        .unwrap_or_else(|| panic!("expected an import entry, got {:?}", audit.rows));
+    assert_eq!(entry.actor_username.as_deref(), Some("manager"));
+    assert_eq!(entry.resource, "backups");
+    assert_eq!(entry.origin, "tauri");
+    assert_eq!(entry.result, "ok");
+    let detail: serde_json::Value =
+        serde_json::from_str(entry.detail.as_deref().expect("detail present")).unwrap();
+    assert_eq!(
+        detail,
+        serde_json::json!({ "sizeBytes": bytes.len(), "renamed": true })
+    );
+}
+
+/// Only an `admin` may import a backup file; nothing is saved otherwise.
+#[tokio::test]
+async fn backups_import_is_for_admins_only() {
+    let (state, _dir) = app_state_with_tempdir().await;
+    let admin = state
+        .users
+        .create_user("manager", "password123", "管理者", Role::Admin)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    let made = backups_create_body(&state).await.expect("create");
+    let bytes = state.backup.read(&made.file_name).await.expect("read");
+
+    let editor = state
+        .users
+        .create_user("editor", "password123", "編集者", Role::Editor)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(editor)));
+    let err = backups_import_body(&state, "x.sqlite3".to_string(), &bytes)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Forbidden));
+    assert_eq!(state.backup.list().await.unwrap().len(), 1);
+}
+
+/// A file that is not a restorable backup is refused, saved nowhere, and
+/// leaves no success row in the audit log.
+#[tokio::test]
+async fn backups_import_refuses_a_broken_file_without_an_audit_success() {
+    let (state, _dir) = app_state_with_tempdir().await;
+    let admin = state
+        .users
+        .create_user("manager", "password123", "管理者", Role::Admin)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+
+    let err = backups_import_body(
+        &state,
+        "broken.sqlite3".to_string(),
+        b"not a sqlite file at all",
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, BantoError::Validation { .. }), "{err:?}");
+    assert!(state.backup.list().await.unwrap().is_empty());
+    let audit = state.audit.list(ListParams::default()).await.unwrap();
+    assert!(
+        !audit.rows.iter().any(|r| r.action == "import"),
+        "got {:?}",
+        audit.rows
+    );
+}
+
+/// A file over the cap shared with LAN's restore upload is refused (field
+/// `file`), saved nowhere, and leaves no success row in the audit log.
+#[tokio::test]
+async fn backups_import_refuses_a_file_over_the_size_limit() {
+    let (state, _dir) = app_state_with_tempdir().await;
+    let admin = state
+        .users
+        .create_user("manager", "password123", "管理者", Role::Admin)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    // Zeroed and never touched: the length alone decides.
+    let bytes = vec![0u8; admin_template_core::backup::MAX_BACKUP_UPLOAD_BYTES + 1];
+
+    let err = backups_import_body(&state, "big.sqlite3".to_string(), &bytes)
+        .await
+        .unwrap_err();
+    match err {
+        BantoError::Validation { field_errors } => assert_eq!(field_errors[0].field, "file"),
+        other => panic!("expected Validation, got {other:?}"),
+    }
+    assert!(state.backup.list().await.unwrap().is_empty());
+    let audit = state.audit.list(ListParams::default()).await.unwrap();
+    assert!(!audit.rows.iter().any(|r| r.action == "import"));
+}
+
 // [scaffold:items] begin
 /// Issue #638: [`items_delete_body`] with a stale `version` answers a
 /// `Conflict`, deletes nothing and records nothing - the same as REST's

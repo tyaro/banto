@@ -591,6 +591,13 @@ async fn app_layer_crud_round_trips_on_postgres() {
         "stage_restore_from_bytes must error on Postgres"
     );
     assert!(
+        backup
+            .import_from_bytes("banto-anything.sqlite3", b"anything")
+            .await
+            .is_err(),
+        "import_from_bytes must error on Postgres"
+    );
+    assert!(
         backup.cancel_pending_restore().await.is_err(),
         "cancel_pending_restore must error on Postgres"
     );
