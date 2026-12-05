@@ -22,12 +22,31 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v11.5.0 のタグ後の外部利用 fixture の ref を `v11.5.0` に更新した。[11.5.0] に「検証した組み合わせ」を追記。
+
 ## [11.5.0] - 2026-12-06
 
 **v11.5.0 — デスクトップ版で、任意の場所のバックアップファイルを取り込める（#1169）。** 公開の API は追加のみ（`BackupService::import_from_bytes`・`backup::MAX_BACKUP_UPLOAD_BYTES`・Tauri コマンド `backups_import`）で、削除・改名は無い。予約ファイル名の照合を大小文字を区別しないものにした（挙動の厳格化）が、機能追加が中心なので minor。派生アプリでの取り込み方と移行の確認点は [docs/downstream-notes.md の v11.5.0](docs/downstream-notes.md#v1150) を見る。
 
 - feat(backup): デスクトップ版で、任意の場所のバックアップファイルを `backups/` へ取り込めるようにした（#1169）。設定 → データに「ファイルから取り込む」を足した。`BackupService::import_from_bytes` が整合性・必須の表・マイグレーション履歴・埋め込み添付を検査してから、非公開の一時ファイル経由で保存する（壊れたものは何も残さず断る）。名前は安全なものだけ残し、それ以外は `imported-YYYYMMDD-HHMMSS.sqlite3`、同名があれば `-2`・`-3` … を付けて上書きしない（ほかのプログラムが置いたファイルも置き換えない。ハードリンクを作れない保存先では、途中のファイルを一覧に出さないため取り込みを断り、手でのコピーを案内する。予約専用の `restore-pending.sqlite3` は大小文字が違っても使わない）。取り込めるのは 256 MB まで（LAN のアップロードと同じ上限 `backup::MAX_BACKUP_UPLOAD_BYTES`）で、超えるものは「フォルダを開く」からの手でのコピーを案内する。取り込んだだけではリストアは予約されない（一覧から行う）。任意の場所への書き出しは作らない方針で、保管は「フォルダを開く」からのコピー（案内を 1 行足した）。**消費側への注意**: 新しい Tauri コマンド `backups_import`、監査の action `import`（resource `backups`）。派生アプリが同じものを `apps/` に作っていれば、上流のものに置き換えられる。`src-tauri/src/lib.rs` の `percent_decode`・`required_header_field` は、添付（M20）の区画の外（直前の「Raw-body commands」の区画）へ移した。`backups_import` が使うため、添付を外す構成でも残す（派生アプリで M20 の区画を手で外している場合は、この 2 つを消さない）。
 - chore(fixtures): v11.4.0 のタグ後の外部利用 fixture の ref を `v11.4.0` に更新した。[11.4.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `ff5edd36`、`workflow_dispatch`）: [run 47576575301](https://github.com/tyaro/banto/actions/runs/47576575301)（success）。
+  - タグの push（`v11.5.0`、main の `ff5edd3640dcf19311b017725a1e5ea30f79c535`）: [run 47576714813](https://github.com/tyaro/banto/actions/runs/47576714813)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 版は v11.4.0 と同じ（ubuntu-latest、タグの run のログの install 行と toolchain 行から取った）。
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.59.2                          |
+    | SvelteKit          | 3.4.1                           |
+    | Vite               | 8.4.0                           |
+    | vite-plugin-svelte | 7.3.2                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [11.4.0] - 2026-12-06
 
