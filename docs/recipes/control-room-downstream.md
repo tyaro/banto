@@ -6,8 +6,8 @@ temp-scada・banto-industrial など、監視用の部品を持つ**下流のア
 細い青の線・控えめなシアンの発光）を自分の部品に当てるときの手順と、**Banto と下流の持ち分の境目**。
 control-room は**試作**で、トークンの名前と見た目は変わることがある（実際にあるものは各 README が正）。
 
-**前提の版:** control-room と `WorkspaceBackground` を含む Banto の版が要る。v10.1.0 にはまだ無く、**v10.1.0 の次の版から**
-入る（CHANGELOG の Unreleased）。
+**前提の版:** control-room と `WorkspaceBackground` を含む Banto の版が要る。v10.1.0 には無く、**v10.2.0 から**
+入る。
 
 ## 責任分担
 
