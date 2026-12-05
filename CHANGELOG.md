@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- fix(e2e): `serveOnTauriOrigin` が、テスト本体の終了後に残った `/favicon.svg` の要求で `route.fulfill: Fetch response has been disposed` を投げ、通ったテストが赤になる件を直した（#1152）。`/favicon.svg` に限りこの例外を握りつぶし、ほかの要求では投げ直す。テストの道具のみの変更。
 - chore(fixtures): v11.3.0 のタグ後の外部利用 fixture の ref を `v11.3.0` に更新した。[11.3.0] に「検証した組み合わせ」を追記。
 
 ## [11.3.0] - 2026-12-04

@@ -15,7 +15,17 @@ export async function serveOnTauriOrigin(page: Page, baseURL: string | undefined
 	await page.route(`${TAURI_ORIGIN}/**`, async (route) => {
 		const url = new URL(route.request().url());
 		const response = await route.fetch({ url: new URL(url.pathname + url.search, baseURL).href });
-		await route.fulfill({ response });
+		try {
+			await route.fulfill({ response });
+		} catch (error) {
+			// Issue #1152: a `/favicon.svg` request still pending after the test body
+			// finishes loses its response to teardown ("response has been disposed").
+			// Only that request is known to do so; rethrow anything else (HTML/JS/CSS)
+			// so a real failure keeps its diagnostics.
+			const disposed =
+				error instanceof Error && error.message.includes('response has been disposed');
+			if (!(disposed && url.pathname === '/favicon.svg')) throw error;
+		}
 	});
 }
 
