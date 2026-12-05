@@ -824,7 +824,7 @@
   "backup.download": "Download",
   "backup.restoreFromThis": "Restore from this backup",
   "backup.restoreFromFile": "Restore from file",
-  "backup.note": "Creates an online backup in the backups/ directory next to the DB file (safe while running). Restore verifies the uploaded/selected file (integrity check + schema check), prepares it, and applies it automatically at the next startup (it never swaps the running DB). The current DB just before applying is backed up automatically.",
+  "backup.note": "Creates an online backup in the backups/ directory next to the DB file (safe while running). Restore verifies the uploaded/selected file (integrity check + schema check), prepares it, and applies it automatically at the next startup (it never swaps the running DB). The current DB just before applying is backed up automatically. Attachments are not included: if your app uses attachments, stop the server (app) and copy the DB file and the attachments folder together.",
   "backup.created": "Created a backup",
   "backup.restoreStaged": "Staged the restore (applied after restart)",
   "backup.restoreCancelled": "Cancelled the scheduled restore",

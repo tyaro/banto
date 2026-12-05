@@ -57,9 +57,10 @@ Banto の対応 DB は **SQLite（既定）と PostgreSQL**。V2 でアプリ全
 
 ### バックアップの対象外
 
-添付ファイルの実体（`attachments` ディレクトリ）は内蔵バックアップの対象外
-（[design/attachments-plan.md §8](../design/attachments-plan.md) 既知の制限）。ファイルごと
-別途コピーする。
+添付ファイルの実体（DB ファイルの隣の `attachments/{id}` と `{id}.thumb.jpg`）は内蔵バックアップの対象外
+（[design/attachments-plan.md §8](../design/attachments-plan.md) 既知の制限）。DB だけを戻すと、
+添付の行はあるのに実体が無い（または実体だけ残る）状態になる。添付を使うアプリは、サーバ（アプリ）を
+止めてから、DB ファイルと `attachments` ディレクトリを**一緒に**コピーする。
 
 ## PostgreSQL 利用時のバックアップ運用
 
@@ -67,6 +68,17 @@ Banto の対応 DB は **SQLite（既定）と PostgreSQL**。V2 でアプリ全
 バックアップは `pg_dump`（例: `pg_dump -Fc banto > banto.dump`）、復元は `pg_restore`
 （または平文形式なら `psql`）を使う。理由（`VACUUM INTO` / 起動時ファイル差し替えの
 PG 対応物が無い）は [roadmap.md](../roadmap.md) §3 の V2 テーマA 項（D3）参照。
+
+**添付ファイルの実体は `pg_dump` に入らない**。実体は DB の外、`BANTO_ATTACHMENTS_DIR` の下の
+この DB 用のサブディレクトリ（`pg_<ホスト>_<ポート>_<DB名>_<ハッシュ>`）にある。DB の行と実体は
+同じ時点のものを揃えて取る。添付を使うアプリは、次の順で行う。
+
+1. サーバ（アプリ）を止めるか、書き込みが無い状態にする（添付の追加・削除が途中でないようにする）。
+2. `pg_dump` を取る。
+3. 同じ状態のまま、上のサブディレクトリを丸ごとコピーする（`BANTO_ATTACHMENTS_DIR` 全体でもよい）。
+4. サーバを再開する。
+
+復元は、`pg_restore` と、コピーしたサブディレクトリの書き戻しを同じ組で行う。
 
 ## 監査ログに残る値と保持
 
