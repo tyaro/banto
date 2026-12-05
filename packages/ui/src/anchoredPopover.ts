@@ -103,7 +103,10 @@ export function computeAnchoredPosition(
  * While a popover is open: recompute on window resize, and close on any
  * ancestor scroll (popovers are short-lived; re-tracking the anchor is not
  * worth the complexity, §7.4). The popover's own scroll (a long menu: wheel,
- * or the browser bringing a focused item into view, #427) does not count.
+ * or the browser bringing a focused item into view, #427) does not count, and
+ * neither does the scroll of an `<input>` / `<textarea>` itself (a value longer
+ * than the field scrolls horizontally when focus moves): it moves nothing else
+ * on the page (#1153).
  * Returns the detach function (call it from the `$effect` teardown).
  */
 export function watchAnchoredPopover(
@@ -115,6 +118,9 @@ export function watchAnchoredPopover(
 	}
 	function handleScroll(event: Event): void {
 		if (event.target instanceof Node && popover?.contains(event.target)) return;
+		if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+			return;
+		}
 		handlers.close();
 	}
 	window.addEventListener('resize', handleResize);

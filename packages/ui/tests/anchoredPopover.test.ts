@@ -3,8 +3,12 @@
  * computeAnchoredPosition horizontal clamp (#668). jsdom has no layout, so
  * the rects and the viewport width are stubbed.
  */
-import { describe, expect, it } from 'vitest';
-import { ANCHORED_POPOVER_GAP, computeAnchoredPosition } from '../src/anchoredPopover';
+import { describe, expect, it, vi } from 'vitest';
+import {
+	ANCHORED_POPOVER_GAP,
+	computeAnchoredPosition,
+	watchAnchoredPopover
+} from '../src/anchoredPopover';
 
 const GAP = ANCHORED_POPOVER_GAP;
 
@@ -66,5 +70,56 @@ describe('computeAnchoredPosition horizontal clamp', () => {
 	it('centres under the anchor for bottom-center', () => {
 		const { left } = place(800, rect(300, 10, 100, 20), 200, 'bottom-center');
 		expect(left).toBe(250);
+	});
+});
+
+describe('watchAnchoredPopover scroll handling (#1153)', () => {
+	function setup() {
+		const popover = document.createElement('div');
+		document.body.append(popover);
+		const close = vi.fn();
+		const detach = watchAnchoredPopover(popover, { reposition: vi.fn(), close });
+		return { popover, close, detach };
+	}
+	// `scroll` on an element does not bubble, but the capture listener on
+	// window still sees it.
+	function scrollOn(target: EventTarget): void {
+		target.dispatchEvent(new Event('scroll', { bubbles: false }));
+	}
+
+	it('does not close on the scroll of an outside <input>', () => {
+		const { close, detach } = setup();
+		const input = document.createElement('input');
+		document.body.append(input);
+		scrollOn(input);
+		expect(close).not.toHaveBeenCalled();
+		detach();
+	});
+
+	it('does not close on the scroll of an outside <textarea>', () => {
+		const { close, detach } = setup();
+		const textarea = document.createElement('textarea');
+		document.body.append(textarea);
+		scrollOn(textarea);
+		expect(close).not.toHaveBeenCalled();
+		detach();
+	});
+
+	it('still closes on the scroll of an outside div or the document', () => {
+		const { close, detach } = setup();
+		const div = document.createElement('div');
+		document.body.append(div);
+		scrollOn(div);
+		expect(close).toHaveBeenCalledTimes(1);
+		scrollOn(document);
+		expect(close).toHaveBeenCalledTimes(2);
+		detach();
+	});
+
+	it('does not close on the popover own scroll', () => {
+		const { popover, close, detach } = setup();
+		scrollOn(popover);
+		expect(close).not.toHaveBeenCalled();
+		detach();
 	});
 });
