@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- fix(e2e): `serveOnTauriOrigin` が、テスト本体の終了後に残った `/favicon.svg` の要求で `route.fulfill: Fetch response has been disposed` を投げ、通ったテストが赤になる件を直した（#1152）。`/favicon.svg` に限りこの例外を握りつぶし、ほかの要求では投げ直す。テストの道具のみの変更。
 - fix(ui): `watchAnchoredPopover` が、`<input>`／`<textarea>` 自身の中身のスクロール（欄より長い値）を親のスクロールと見なして閉じていたのを直した。長い値の入った狭い入力欄からキーボードでピッカーを開くと、開いた直後に閉じていた（#1153）。
 - chore(fixtures): v11.3.0 のタグ後の外部利用 fixture の ref を `v11.3.0` に更新した。[11.3.0] に「検証した組み合わせ」を追記。
 
