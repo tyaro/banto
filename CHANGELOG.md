@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- docs(backup): 内蔵バックアップに添付ファイルが含まれないことを、設定 → データの説明（`backup.note`）と [docs/recipes/database-backup.md](docs/recipes/database-backup.md) に明記した。PostgreSQL では `pg_dump` と添付フォルダを同じ時点で取る手順を追記（Refs #1162）。
 - chore(fixtures): v11.3.2 のタグ後の外部利用 fixture の ref を `v11.3.2` に更新した。[11.3.2] に「検証した組み合わせ」を追記。
 
 ## [11.3.2] - 2026-12-05
