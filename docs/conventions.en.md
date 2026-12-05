@@ -847,8 +847,11 @@ ordinary sessions.
   `BackupService::with_attachments_dir` and `apply_pending_restore_at_startup_with_attachments`, the same shape as
   `with_migrations`). A wiring that hands over nothing gets database-only backups, and
   refuses to restore a backup that carries one or more files. A restore replaces the whole attachments directory, so
-  it is refused when the directory holds anything the current database has no row for (what cannot be told apart is
-  not deleted). A swap that could not be undone is `StartupRestoreError::Unrecovered`, and **both entry points stop
+  it is refused when the database's folder holds another SQLite file (the files of databases that share the
+  attachments directory cannot be told apart by id). Whatever the current database has no row for is not deleted
+  but moved to `attachments.pre-restore-<timestamp>` (the restore is refused when it cannot be moved). The progress
+  marker (`restore-in-progress`) is replaced by a rename, and an empty or damaged marker is "unknown": nothing is
+  deleted. A swap that could not be undone is `StartupRestoreError::Unrecovered`, and **both entry points stop
   the start** (§1). A file without the table (a backup
   from an earlier version) is accepted: the database is restored and the attachments directory is left alone.
 - **The first-boot seed runs once, guarded by a marker row** (ADR-0034 decision §5).

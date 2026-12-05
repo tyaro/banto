@@ -58,7 +58,8 @@
 //! - `{dir}/backups/{name}/restore-in-progress` - written before the
 //!   attachments directory and the database are swapped, removed when the
 //!   restore is finished; what the next start reads to roll an interrupted
-//!   swap back or to finish a committed one.
+//!   swap back or to finish a committed one. Replaced by a rename of
+//!   `restore-in-progress.tmp`, never written in place.
 //! - `{attachments}.restore-staging` / `{attachments}.restore-old` - the
 //!   files about to go in / the directory just moved out, siblings of the
 //!   attachments directory so the swap is two renames.
@@ -514,26 +515,96 @@ fn attachments_dir_not_wired(count: u64) -> BantoError {
     ))
 }
 
-/// The refusal for an attachments directory that holds something the current
-/// database has no row for (cross-review of #1164). `unowned` is not empty.
-fn attachments_dir_has_unowned(dir: &Path, unowned: &[String]) -> BantoError {
+/// `names` for a message: the first few, then how many more.
+fn shown_names(names: &[String]) -> String {
     const SHOWN: usize = 5;
-    let mut names = unowned
+    let mut shown = names
         .iter()
         .take(SHOWN)
         .cloned()
         .collect::<Vec<_>>()
         .join("、");
-    if unowned.len() > SHOWN {
-        names.push_str(&format!(" ほか {} 件", unowned.len() - SHOWN));
+    if names.len() > SHOWN {
+        shown.push_str(&format!(" ほか {} 件", names.len() - SHOWN));
+    }
+    shown
+}
+
+/// The refusal for a database that has other SQLite files in its folder
+/// (cross-review of #1164, owner decision): they may share the attachments
+/// directory, and ids alone cannot tell whose file is whose. `found` is not
+/// empty.
+fn attachments_dir_may_be_shared(db_path: &Path, found: &embedded::SqliteNeighbours) -> BantoError {
+    let folder = db_path
+        .parent()
+        .map(|parent| parent.display().to_string())
+        .unwrap_or_default();
+    let mut reasons = Vec::new();
+    if !found.databases.is_empty() {
+        reasons.push(format!(
+            "ほかの SQLite ファイルがあります（{}）",
+            shown_names(&found.databases)
+        ));
+    }
+    if !found.unreadable.is_empty() {
+        let names = found
+            .unreadable
+            .iter()
+            .map(|(name, err)| format!("{name}: {err}"))
+            .collect::<Vec<_>>();
+        reasons.push(format!(
+            "SQLite のデータベースかどうかを確かめられないファイルがあります（{}）",
+            shown_names(&names)
+        ));
     }
     BantoError::Other(format!(
-        "添付フォルダ {} に、今のデータベースの添付の記録に無いファイルがあるため、添付を含むバックアップはリストアできません（{names}）。\
-         リストアは添付フォルダを丸ごと入れ替えるので、これらは失われます。\
-         このフォルダを別のデータベースと共有しているか、記録の無いファイルが残っています。\
-         該当のファイルを別の場所へ移してから、もう一度お試しください",
-        dir.display()
+        "データベースと同じフォルダ {folder} に{}。添付を含むバックアップはリストアできません。\
+         別のデータベースが同じ添付フォルダを使っていると、リストアがその添付まで入れ替えてしまうためです。\
+         該当のファイルを別のフォルダへ移してから、もう一度お試しください（予約は残っています）",
+        reasons.join("。また、")
     ))
+}
+
+/// Refuse when the folder of `db_path` holds another SQLite file
+/// ([`embedded::sqlite_neighbours`]).
+async fn refuse_shared_attachments_dir(db_path: &Path) -> Result<(), BantoError> {
+    let found = embedded::sqlite_neighbours(db_path).await.map_err(|err| {
+        io_err(
+            "データベースのフォルダを読めなかったため、添付フォルダをほかのデータベースと共有していないことを確かめられませんでした",
+            err,
+        )
+    })?;
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(attachments_dir_may_be_shared(db_path, &found))
+    }
+}
+
+/// Move the entries `names` of the attachments directory `dir` into the new
+/// directory `aside` (owner decision on #1164: what the current database has
+/// no row for is kept, not deleted and not a reason to refuse). Renames only.
+/// When one cannot be moved, the ones already moved are put back and the
+/// error is returned - nothing is deleted either way.
+async fn move_unowned_aside(dir: &Path, names: &[String], aside: &Path) -> Result<(), BantoError> {
+    let failed = |err| {
+        io_err(
+            "添付フォルダの、記録の無いファイルの退避に失敗しました",
+            err,
+        )
+    };
+    tokio::fs::create_dir_all(aside).await.map_err(failed)?;
+    for (done, name) in names.iter().enumerate() {
+        if let Err(err) = rename_path(&dir.join(name), &aside.join(name)).await {
+            for name in &names[..done] {
+                let _ = tokio::fs::rename(aside.join(name), dir.join(name)).await;
+            }
+            // Only when everything went back (the directory is empty).
+            let _ = tokio::fs::remove_dir(aside).await;
+            return Err(failed(err));
+        }
+    }
+    Ok(())
 }
 
 fn validation_err(message: impl Into<String>) -> BantoError {
@@ -1167,10 +1238,12 @@ impl BackupService {
     ///
     /// - The candidate carries files and no directory was handed over: refused
     ///   (its rows would come back without their files).
-    /// - The directory holds an entry the current database has no row for:
-    ///   refused - the restore replaces the whole directory, and that entry is
-    ///   in no backup of this database (another database's file when two
-    ///   share a folder, or a leftover).
+    /// - The folder of the database holds another SQLite file: refused - the
+    ///   two may share the attachments directory, and the restore replaces
+    ///   the whole directory (owner decision on #1164).
+    ///
+    /// Entries of the directory the current database has no row for are NOT
+    /// a reason to refuse: the start moves them aside.
     ///
     /// A candidate without embedded files (the pre-#1162 format) never touches
     /// the directory, so neither applies.
@@ -1181,31 +1254,14 @@ impl BackupService {
         let Some(count) = embedded_count else {
             return Ok(());
         };
-        let Some(dir) = &self.attachments_dir else {
+        if self.attachments_dir.is_none() {
             return if count > 0 {
                 Err(attachments_dir_not_wired(count))
             } else {
                 Ok(())
             };
-        };
-        let owned = {
-            let mut conn = self
-                .sqlite_pool()?
-                .acquire()
-                .await
-                .map_err(banto_storage::storage_error)?;
-            embedded::attachment_ids(&mut conn)
-                .await
-                .map_err(banto_storage::storage_error)?
-        };
-        let unowned = embedded::unowned_entries(dir, &owned)
-            .await
-            .map_err(|err| io_err("添付フォルダを読めませんでした", err))?;
-        if unowned.is_empty() {
-            Ok(())
-        } else {
-            Err(attachments_dir_has_unowned(dir, &unowned))
         }
+        refuse_shared_attachments_dir(&self.db_path).await
     }
 
     /// Current staged restore, if any. Best-effort: any I/O error reading
@@ -1343,6 +1399,8 @@ impl BackupService {
     ///   current database cannot be opened), the restore still goes ahead: the
     ///   backup is the database alone, and the directory about to be replaced
     ///   is COPIED to `A.pre-restore-<stamp>` first.
+    ///   Otherwise, entries of `A` without a row are MOVED to
+    ///   `A.pre-restore-<stamp>`.
     /// - **The swap**: write `restore-in-progress` (`swapping`); rename `A` to
     ///   `A.restore-old` and the staging directory to `A`; rename `P` to `D`;
     ///   then mark `committed`, drop the embedded table from `D`, delete
@@ -1357,10 +1415,15 @@ impl BackupService {
     /// ([`StartupRestoreError::NotApplied`]):
     /// - `P` carries one or more attachment files and `attachments_dir` is
     ///   `None`.
-    /// - `A` holds an entry the current database has no `attachments` row for
-    ///   (a file of another database sharing the folder, a leftover, a
-    ///   sub-directory): replacing `A` would delete it, and it is in no backup
-    ///   of this database.
+    /// - The folder of `D` holds another SQLite file (any regular file with
+    ///   the SQLite header other than `D` and its sidecars, or one that cannot
+    ///   be read): the two may share `A`, and ids cannot tell whose file is
+    ///   whose (owner decision on #1164).
+    /// - An entry of `A` the current database has no `attachments` row for (a
+    ///   leftover, another name, a sub-directory) cannot be moved to
+    ///   `A.pre-restore-<stamp>`. (Normally it is moved there and the restore
+    ///   goes on - it is in no backup of this database, so it is kept, not
+    ///   deleted.)
     ///
     /// **[`StartupRestoreError::Unrecovered`]**: `A` was moved out and could
     /// not be moved back (now, or by the recovery of an earlier run). The
@@ -1442,20 +1505,24 @@ impl BackupService {
             }
         }
 
-        // Everything in the directory about to be replaced must be a file of
-        // the CURRENT database: only those are in the pre-restore backup.
-        // Anything else would be deleted with no copy anywhere, so the
-        // restore is refused instead.
+        // The directory about to be replaced must be this database's alone:
+        // with another SQLite file in the database's folder the restore is
+        // refused before anything is touched (staging refuses the same).
+        //
+        // Within it, only the files of the CURRENT database's rows are in the
+        // pre-restore backup. Anything else (`unowned`) would be deleted with
+        // no copy anywhere, so it is moved aside below.
         let mut current_files_are_known = true;
+        let mut unowned: Vec<String> = Vec::new();
         if let Some(swap) = restore_attachments {
+            refuse_shared_attachments_dir(db_path)
+                .await
+                .map_err(NotApplied)?;
             match embedded::attachment_ids_of_file(db_path).await {
                 Ok(owned) => {
-                    let unowned = embedded::unowned_entries(&swap.dir, &owned)
+                    unowned = embedded::unowned_entries(&swap.dir, &owned)
                         .await
                         .map_err(|err| NotApplied(io_err("添付フォルダを読めませんでした", err)))?;
-                    if !unowned.is_empty() {
-                        return Err(NotApplied(attachments_dir_has_unowned(&swap.dir, &unowned)));
-                    }
                 }
                 // A current database that cannot be read is what a restore
                 // repairs, so this does not stop it - but then nothing says
@@ -1517,13 +1584,25 @@ impl BackupService {
                         err,
                     )));
                 }
+            } else if !unowned.is_empty() {
+                // (The copy above holds them too, so this is the other case.)
+                let aside = unique_dir(sibling_path(&swap.dir, &format!("pre-restore-{stamp}")));
+                eprintln!(
+                    "banto: 添付フォルダに、今のデータベースの添付の記録に無いものがありました（{}）。消さずに {} へ移します",
+                    shown_names(&unowned),
+                    aside.display()
+                );
+                if let Err(err) = move_unowned_aside(&swap.dir, &unowned, &aside).await {
+                    swap.discard_staging().await;
+                    return Err(NotApplied(err));
+                }
             }
         }
 
         // From here on a killed process is picked up by
         // `recover_interrupted_restore` at the next start.
         if embedded_count.is_some() {
-            if let Err(err) = tokio::fs::write(&marker_path, RESTORE_STATE_SWAPPING).await {
+            if let Err(err) = write_marker(&marker_path, RESTORE_STATE_SWAPPING).await {
                 if let Some(swap) = restore_attachments {
                     swap.discard_staging().await;
                 }
@@ -1635,13 +1714,20 @@ mod rename_faults {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
-    static FAULTS: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+    /// `(from, to)`; without `to`, a rename of `from` to anywhere.
+    static FAULTS: Mutex<Vec<(PathBuf, Option<PathBuf>)>> = Mutex::new(Vec::new());
 
     pub(super) fn fail(from: &Path, to: &Path) {
         FAULTS
             .lock()
             .unwrap()
-            .push((from.to_path_buf(), to.to_path_buf()));
+            .push((from.to_path_buf(), Some(to.to_path_buf())));
+    }
+
+    /// Fail every rename of `from`, wherever to (for a destination whose
+    /// name carries a time stamp).
+    pub(super) fn fail_from(from: &Path) {
+        FAULTS.lock().unwrap().push((from.to_path_buf(), None));
     }
 
     /// Remove every entry whose source is under `root`.
@@ -1657,7 +1743,7 @@ mod rename_faults {
             .lock()
             .unwrap()
             .iter()
-            .any(|(f, t)| f == from && t == to)
+            .any(|(f, t)| f == from && t.as_deref().is_none_or(|t| t == to))
     }
 }
 
@@ -1762,6 +1848,54 @@ impl AttachmentsSwap {
     }
 }
 
+/// What `restore-in-progress` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MarkerState {
+    Swapping,
+    Committed,
+    /// Empty, or anything else: not something this code wrote.
+    Unknown,
+}
+
+impl MarkerState {
+    fn parse(content: &str) -> Self {
+        match content.trim() {
+            RESTORE_STATE_SWAPPING => Self::Swapping,
+            RESTORE_STATE_COMMITTED => Self::Committed,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// Write `restore-in-progress` so that it is never seen half-written (Codex
+/// review of #1164): the state goes into a file next to it, is flushed to the
+/// disk, and that file is renamed onto the marker. A process killed at any
+/// point leaves the marker absent, with its previous content, or with the new
+/// one - never empty. (An empty marker read as "not committed" would move the
+/// old attachments back under a restored database.)
+async fn write_marker(marker_path: &Path, state: &str) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut tmp_name = marker_path
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_default();
+    tmp_name.push(".tmp");
+    let tmp_path = marker_path.with_file_name(tmp_name);
+    let written = async {
+        let mut file = tokio::fs::File::create(&tmp_path).await?;
+        file.write_all(state.as_bytes()).await?;
+        file.sync_all().await?;
+        drop(file);
+        rename_path(&tmp_path, marker_path).await
+    }
+    .await;
+    if written.is_err() {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+    }
+    written
+}
+
 /// What a start does first about a restore an earlier process did not finish
 /// (Issue #1162). `restore-in-progress` exists from just before the swap
 /// until the restore is finished:
@@ -1769,6 +1903,8 @@ impl AttachmentsSwap {
 /// - absent: nothing was in flight, and nothing is touched.
 /// - `committed`: the database is the restored one; only cleanup is left -
 ///   [`finish_committed_restore`].
+/// - empty or anything else ([`MarkerState::Unknown`]): with a moved-out
+///   directory, `Err` (nothing is deleted); without one, as `swapping`.
 /// - `swapping` with the pending file still there: the database is the old
 ///   one, so the old attachments directory is moved back. The pending restore
 ///   is then applied from the start by the caller.
@@ -1805,7 +1941,27 @@ async fn recover_interrupted_restore(
             };
         }
     };
-    let committed = if state.trim() == RESTORE_STATE_COMMITTED {
+    let state = MarkerState::parse(&state);
+    // An empty or damaged marker says nothing about which database is in
+    // place (the writes are atomic, so this is not a write cut short - but a
+    // disk or a hand can do it). With a moved-out directory next to it (or
+    // when even that cannot be seen), deciding wrongly would delete or
+    // misplace somebody's files: stop, and delete nothing. Without one there
+    // is nothing to put back, and the database itself tells the rest below.
+    if state == MarkerState::Unknown {
+        if let Some(swap) = swap {
+            if !matches!(tokio::fs::try_exists(&swap.old).await, Ok(false)) {
+                return Err(BantoError::Other(format!(
+                    "リストアの進行の記録 {} の中身が空か壊れていて、リストアがどこまで進んだかを判断できません。\
+                     何も消していません。{} が入れ替え前の添付フォルダです。今のデータベースに合うほうを添付フォルダに置き、\
+                     もう一方を別の場所へ移してから、記録のファイルを消して起動してください",
+                    marker_path.display(),
+                    swap.old.display()
+                )));
+            }
+        }
+    }
+    let committed = if state == MarkerState::Committed {
         true
     } else if pending_exists {
         false
@@ -1846,11 +2002,18 @@ async fn finish_committed_restore(
     marker_path: &Path,
     swap: Option<&AttachmentsSwap>,
 ) {
-    if let Err(err) = tokio::fs::write(marker_path, RESTORE_STATE_COMMITTED).await {
-        eprintln!(
-            "banto: リストアの進行の記録を更新できなかったため、後片付けは次の起動で行います: {err}"
-        );
-        return;
+    // A marker that already says `committed` is left alone (Codex review of
+    // #1164): this also runs at a later start, to finish the cleanup.
+    let already_committed = tokio::fs::read_to_string(marker_path)
+        .await
+        .is_ok_and(|state| MarkerState::parse(&state) == MarkerState::Committed);
+    if !already_committed {
+        if let Err(err) = write_marker(marker_path, RESTORE_STATE_COMMITTED).await {
+            eprintln!(
+                "banto: リストアの進行の記録を更新できなかったため、後片付けは次の起動で行います: {err}"
+            );
+            return;
+        }
     }
     let mut finished = true;
     if let Err(err) = embedded::strip_embedded_table(db_path).await {

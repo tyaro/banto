@@ -89,6 +89,10 @@ impl RenameFaults<'_> {
         rename_faults::fail(from, to);
     }
 
+    fn fail_from(&self, from: &Path) {
+        rename_faults::fail_from(from);
+    }
+
     fn clear(&self) {
         rename_faults::clear(self.0);
     }
@@ -574,95 +578,258 @@ async fn a_service_without_the_directory_refuses_to_stage_a_backup_that_carries_
         .unwrap();
 }
 
-/// Cross-review of #1164: two SQLite databases in one folder share
-/// `{folder}/attachments`. Restoring one must not replace the directory the
-/// other's files are in - not even with a backup of zero files.
+/// Cross-review of #1164 (owner decision): two SQLite databases in one folder
+/// share `{folder}/attachments`, and both can have a row with the same id -
+/// the directory alone cannot tell whose file is whose. So a restore that
+/// replaces the directory is refused while the database's folder holds
+/// another SQLite file: whether the ids differ, or A and B both point at the
+/// same `1`. Not even a backup of zero files goes through.
 #[tokio::test]
-async fn a_restore_is_refused_when_the_directory_holds_another_databases_files() {
+async fn a_restore_is_refused_when_another_database_is_in_the_folder() {
+    for same_id in [true, false] {
+        let fx = fixture().await;
+        // The same id in both: A's row 1 and B's row 1 are the one file `1`.
+        // Different ids: A has no attachments, B has `1`.
+        if same_id {
+            add_attachment(fx.pool(), &fx.attachments, b"shared body", None).await;
+        }
+        let b_path = fx.dir.path().join("other.sqlite3");
+        let b_pool = migrated_file_db(&b_path).await;
+        sqlx::query(ATTACHMENTS_DDL).execute(&b_pool).await.unwrap();
+        let b_id = add_attachment(&b_pool, &fx.attachments, b"shared body", None).await;
+        assert_eq!(b_id, 1);
+        b_pool.close().await;
+
+        let backup = fx.svc.create().await.unwrap();
+        assert_eq!(backup.attachment_count, Some(u64::from(same_id)));
+        // After the backup A drops its attachment (the row and - as far as A
+        // knows - its file), which is what restoring A alone would undo...
+        // and what, applied, would leave B's row 1 at the mercy of A.
+        if same_id {
+            sqlx::query("DELETE FROM attachments")
+                .execute(fx.pool())
+                .await
+                .unwrap();
+        }
+
+        // Reserving it is refused, by selection and by upload, and the
+        // message names the file.
+        let err = fx
+            .svc
+            .stage_restore_from_file(&backup.file_name)
+            .await
+            .unwrap_err();
+        let message = other_message(err);
+        assert!(message.contains("ほかの SQLite ファイル"), "{message}");
+        assert!(message.contains("other.sqlite3"), "{message}");
+        let bytes = std::fs::read(fx.backup_path(&backup)).unwrap();
+        assert!(fx.svc.stage_restore_from_bytes(&bytes).await.is_err());
+        assert!(fx.svc.pending_restore().await.is_none());
+        assert_eq!(names_in(&fx.scope()), vec![backup.file_name.clone()]);
+
+        // A reservation that is there all the same (placed by hand, or made
+        // before B arrived) is not applied: nothing changes, and it stays.
+        tokio::fs::copy(fx.backup_path(&backup), fx.pending())
+            .await
+            .unwrap();
+        fx.pool().close().await;
+        let db_before = std::fs::read(&fx.db_path).unwrap();
+        let err = fx.try_restart().await.unwrap_err();
+        assert!(!err.must_stop_startup(), "{err}");
+        assert!(err.to_string().contains("other.sqlite3"), "{err}");
+        assert_eq!(std::fs::read(&fx.db_path).unwrap(), db_before);
+        assert_eq!(names_in(&fx.attachments), vec!["1"]);
+        assert_eq!(
+            std::fs::read(fx.attachments.join("1")).unwrap(),
+            b"shared body"
+        );
+        assert!(fx.pending().exists());
+        assert_eq!(attachment_dirs(fx.dir.path()), vec!["attachments"]);
+        assert!(!fx.marker().exists());
+        assert_eq!(names_in(&fx.scope()).len(), 2, "no pre-restore backup");
+
+        // Once the other database is moved out of the folder, the same
+        // reservation is applied.
+        let elsewhere = tempdir().unwrap();
+        tokio::fs::rename(&b_path, elsewhere.path().join("other.sqlite3"))
+            .await
+            .unwrap();
+        assert!(fx.try_restart().await.unwrap().is_some());
+    }
+}
+
+/// What counts as "another SQLite file" is the header, not the name: a copy
+/// kept under any name counts; text, an empty file, a `*.lock` file and
+/// sub-directories do not.
+#[tokio::test]
+async fn only_files_with_the_sqlite_header_count_as_another_database() {
     let fx = fixture().await;
-    // Database A (the fixture's) has no attachments. B has one.
-    let b_path = fx.dir.path().join("other.sqlite3");
-    let b_pool = migrated_file_db(&b_path).await;
-    sqlx::query(ATTACHMENTS_DDL).execute(&b_pool).await.unwrap();
-    let b_id = add_attachment(&b_pool, &fx.attachments, b"B's file", None).await;
-    b_pool.close().await;
-
+    add_attachment(fx.pool(), &fx.attachments, b"body", None).await;
     let backup = fx.svc.create().await.unwrap();
-    assert_eq!(backup.attachment_count, Some(0));
+    let header = b"SQLite format 3\0 and whatever follows";
 
-    // Reserving it is refused, by selection and by upload.
+    std::fs::write(fx.dir.path().join("notes.txt"), b"SQLite format 2").unwrap();
+    std::fs::write(fx.dir.path().join("empty.sqlite3"), b"").unwrap();
+    std::fs::write(fx.dir.path().join("app.lock"), header).unwrap();
+    std::fs::create_dir(fx.dir.path().join("sub.sqlite3")).unwrap();
+    fx.svc
+        .stage_restore_from_file(&backup.file_name)
+        .await
+        .unwrap();
+    fx.svc.cancel_pending_restore().await.unwrap();
+
+    std::fs::write(fx.dir.path().join("copy of the database.bak"), header).unwrap();
+    let err = fx
+        .svc
+        .stage_restore_from_file(&backup.file_name)
+        .await
+        .unwrap_err();
+    assert!(other_message(err).contains("copy of the database.bak"));
+}
+
+/// A file next to the database that cannot be read may be a database: the
+/// restore is refused (nothing is touched) and the message names the file and
+/// the reason.
+#[tokio::test]
+async fn a_file_next_to_the_database_that_cannot_be_read_refuses_the_restore() {
+    let fx = fixture().await;
+    add_attachment(fx.pool(), &fx.attachments, b"body", None).await;
+    let backup = fx.svc.create().await.unwrap();
+    let locked = fx.dir.path().join("locked.bin");
+    std::fs::write(&locked, b"who knows").unwrap();
+
+    // Held so that nobody else can read it.
+    #[cfg(windows)]
+    let _held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&locked)
+            .unwrap()
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    if std::fs::read(&locked).is_ok() {
+        // Running as a user no permission stops (root): nothing to test.
+        return;
+    }
+
     let err = fx
         .svc
         .stage_restore_from_file(&backup.file_name)
         .await
         .unwrap_err();
     let message = other_message(err);
-    assert!(message.contains("今のデータベースの添付の記録に無いファイル"));
-    assert!(message.contains(&format!("（{b_id}）")), "{message}");
-    let bytes = std::fs::read(fx.backup_path(&backup)).unwrap();
-    assert!(fx.svc.stage_restore_from_bytes(&bytes).await.is_err());
-    assert!(fx.svc.pending_restore().await.is_none());
-    assert_eq!(names_in(&fx.scope()), vec![backup.file_name.clone()]);
+    assert!(message.contains("確かめられないファイル"), "{message}");
+    assert!(message.contains("locked.bin"), "{message}");
 
-    // A reservation that is there all the same (placed by hand, or made
-    // before B's file arrived) is not applied: nothing changes, it stays.
     tokio::fs::copy(fx.backup_path(&backup), fx.pending())
         .await
         .unwrap();
-    fx.pool().close().await;
-    let db_before = std::fs::read(&fx.db_path).unwrap();
     let err = fx.try_restart().await.unwrap_err();
     assert!(!err.must_stop_startup(), "{err}");
-    assert!(err.to_string().contains("別のデータベースと共有"));
-    assert_eq!(std::fs::read(&fx.db_path).unwrap(), db_before);
-    assert_eq!(names_in(&fx.attachments), vec![b_id.to_string()]);
-    assert_eq!(
-        std::fs::read(fx.attachments.join(b_id.to_string())).unwrap(),
-        b"B's file"
-    );
     assert!(fx.pending().exists());
+    assert_eq!(names_in(&fx.attachments), vec!["1"]);
     assert_eq!(attachment_dirs(fx.dir.path()), vec!["attachments"]);
-    assert!(!fx.marker().exists());
-    assert_eq!(names_in(&fx.scope()).len(), 2, "no pre-restore backup");
 }
 
-/// Whatever the current database has no row for stops the swap: a file of an
-/// id it does not have, a name that is no attachment file, a sub-directory, a
-/// thumbnail of an id it does not have.
+/// Owner decision on #1164: what the current database has no row for (a file
+/// a failed delete left, an import's temporary file, any other name, a
+/// sub-directory, a thumbnail of an id it does not have) neither stops the
+/// restore nor is deleted - it is moved to `attachments.pre-restore-<stamp>`.
 #[tokio::test]
-async fn a_restore_is_refused_when_the_directory_holds_anything_without_a_row() {
-    for stray in ["999", "notes.txt", "sub/", "999.thumb.jpg", "01"] {
+async fn entries_without_a_row_are_moved_aside_and_the_restore_goes_on() {
+    for stray in [
+        "999",
+        "notes.txt",
+        "sub/",
+        "999.thumb.jpg",
+        "01",
+        ".import-1.tmp",
+    ] {
         let fx = fixture().await;
         let id = add_attachment(fx.pool(), &fx.attachments, b"body", Some(b"thumb")).await;
         assert_eq!(id, 1);
         let backup = fx.svc.create().await.unwrap();
-        // The directory as the service leaves it is fine.
+
+        match stray.strip_suffix('/') {
+            Some(sub) => {
+                std::fs::create_dir(fx.attachments.join(sub)).unwrap();
+                std::fs::write(fx.attachments.join(sub).join("inner"), b"stray").unwrap();
+            }
+            None => std::fs::write(fx.attachments.join(stray), b"stray").unwrap(),
+        }
+        let name = stray.trim_end_matches('/');
+
+        // Reserving does not look at them (and moves nothing).
         fx.svc
             .stage_restore_from_file(&backup.file_name)
             .await
             .unwrap();
-        fx.svc.cancel_pending_restore().await.unwrap();
-
-        match stray.strip_suffix('/') {
-            Some(sub) => std::fs::create_dir(fx.attachments.join(sub)).unwrap(),
-            None => std::fs::write(fx.attachments.join(stray), b"stray").unwrap(),
-        }
-        let name = stray.trim_end_matches('/');
-        let err = fx
-            .svc
-            .stage_restore_from_file(&backup.file_name)
-            .await
-            .unwrap_err();
-        assert!(other_message(err).contains(name), "{stray}");
-
-        tokio::fs::copy(fx.backup_path(&backup), fx.pending())
-            .await
-            .unwrap();
-        let err = fx.try_restart().await.unwrap_err();
-        assert!(!err.must_stop_startup(), "{stray}: {err}");
         assert!(fx.attachments.join(name).exists(), "{stray}");
-        assert!(fx.pending().exists(), "{stray}");
+
+        let applied = fx.restart().await.expect("applied");
+        assert_eq!(applied.restored_attachment_count, Some(1), "{stray}");
+        assert_eq!(
+            names_in(&fx.attachments),
+            vec!["1".to_string(), "1.thumb.jpg".to_string()],
+            "{stray}"
+        );
+        let dirs = attachment_dirs(fx.dir.path());
+        assert_eq!(dirs.len(), 2, "{stray}: {dirs:?}");
+        assert!(dirs[1].starts_with("attachments.pre-restore-"), "{dirs:?}");
+        let aside = fx.dir.path().join(&dirs[1]);
+        // Only the stray: the files of the rows are in the pre-restore backup.
+        assert_eq!(names_in(&aside), vec![name.to_string()], "{stray}");
+        let moved = if stray.ends_with('/') {
+            aside.join(name).join("inner")
+        } else {
+            aside.join(name)
+        };
+        assert_eq!(std::fs::read(moved).unwrap(), b"stray", "{stray}");
+        assert!(!fx.marker().exists());
     }
+}
+
+/// When an entry without a row cannot be moved aside, the restore is refused:
+/// the ones already moved go back, nothing is deleted, the reservation stays.
+#[tokio::test]
+async fn a_restore_is_refused_when_an_entry_without_a_row_cannot_be_moved_aside() {
+    let fx = fixture().await;
+    add_attachment(fx.pool(), &fx.attachments, b"body", None).await;
+    let backup = fx.svc.create().await.unwrap();
+    std::fs::write(fx.attachments.join("998"), b"first stray").unwrap();
+    std::fs::write(fx.attachments.join("999"), b"second stray").unwrap();
+    fx.svc
+        .stage_restore_from_file(&backup.file_name)
+        .await
+        .unwrap();
+    fx.pool().close().await;
+    let db_before = std::fs::read(&fx.db_path).unwrap();
+
+    let faults = RenameFaults(fx.dir.path());
+    faults.fail_from(&fx.attachments.join("999"));
+    let err = fx.try_restart().await.unwrap_err();
+    assert!(!err.must_stop_startup(), "{err}");
+    assert!(err.to_string().contains("退避に失敗"), "{err}");
+    assert_eq!(std::fs::read(&fx.db_path).unwrap(), db_before);
+    assert_eq!(names_in(&fx.attachments), vec!["1", "998", "999"]);
+    assert_eq!(
+        std::fs::read(fx.attachments.join("998")).unwrap(),
+        b"first stray"
+    );
+    assert_eq!(attachment_dirs(fx.dir.path()), vec!["attachments"]);
+    assert!(fx.pending().exists());
+    assert!(!fx.marker().exists());
+
+    // The cause gone, the next start applies it.
+    faults.clear();
+    assert!(fx.try_restart().await.unwrap().is_some());
+    assert_eq!(names_in(&fx.attachments), vec!["1"]);
 }
 
 #[tokio::test]
@@ -973,6 +1140,102 @@ async fn a_database_swap_that_fails_puts_the_files_back_or_stops_the_start() {
     assert_eq!(attachment_dirs(fx.dir.path()), vec!["attachments"]);
     assert!(!fx.marker().exists());
     assert!(fx.pending().exists());
+}
+
+/// What a process killed between the database swap and the cleanup leaves,
+/// with the marker's content as given: the backup as the database (table and
+/// all), the old directory with a file, no pending file.
+async fn killed_after_the_database_swap(fx: &Fixture, marker: &str) -> i64 {
+    let id = add_attachment(fx.pool(), &fx.attachments, b"body", None).await;
+    let backup = fx.svc.create().await.unwrap();
+    fx.pool().close().await;
+    tokio::fs::copy(fx.backup_path(&backup), &fx.db_path)
+        .await
+        .unwrap();
+    tokio::fs::create_dir_all(fx.old_dir()).await.unwrap();
+    tokio::fs::write(fx.old_dir().join("7"), b"old file")
+        .await
+        .unwrap();
+    tokio::fs::write(fx.marker(), marker).await.unwrap();
+    id
+}
+
+/// Codex review of #1164: a start that finds `committed` must not write the
+/// marker again - a process killed in the middle of that write used to leave
+/// it empty, and the start after that read "not committed" and moved the old
+/// attachments back under the restored database. Here every write of the
+/// marker fails, and the cleanup still completes: it was not attempted.
+#[tokio::test]
+async fn a_committed_marker_is_not_written_again() {
+    let fx = fixture().await;
+    let id = killed_after_the_database_swap(&fx, "committed").await;
+    let faults = RenameFaults(fx.dir.path());
+    faults.fail_from(&fx.scope().join("restore-in-progress.tmp"));
+
+    assert!(fx.try_restart().await.unwrap().is_none());
+    assert!(!has_embedded_table(&fx.db_path).await);
+    assert!(!fx.old_dir().exists());
+    assert!(!fx.marker().exists());
+    assert_eq!(names_in(&fx.attachments), vec![id.to_string()]);
+}
+
+/// The marker is replaced by a rename, never written in place: when the
+/// rename fails, the marker still says what it said (`swapping`), the
+/// database keeps the embedded table that tells the next start the swap
+/// happened, and nothing is deleted. No temporary file is left either.
+#[tokio::test]
+async fn a_marker_that_cannot_be_replaced_keeps_its_previous_content() {
+    let fx = fixture().await;
+    let id = killed_after_the_database_swap(&fx, "swapping").await;
+    let faults = RenameFaults(fx.dir.path());
+    faults.fail_from(&fx.scope().join("restore-in-progress.tmp"));
+
+    assert!(fx.try_restart().await.unwrap().is_none());
+    assert_eq!(std::fs::read_to_string(fx.marker()).unwrap(), "swapping");
+    assert!(has_embedded_table(&fx.db_path).await);
+    assert_eq!(names_in(&fx.old_dir()), vec!["7"]);
+    assert!(!fx.scope().join("restore-in-progress.tmp").exists());
+
+    faults.clear();
+    assert!(fx.try_restart().await.unwrap().is_none());
+    assert!(!has_embedded_table(&fx.db_path).await);
+    assert!(!fx.old_dir().exists());
+    assert!(!fx.marker().exists());
+    assert_eq!(names_in(&fx.attachments), vec![id.to_string()]);
+}
+
+/// An empty or damaged marker says nothing about which database is in place.
+/// With a moved-out directory next to it the start is refused and nothing is
+/// deleted or moved - in particular the old files are NOT moved back under
+/// what may be the restored database.
+#[tokio::test]
+async fn an_empty_or_damaged_marker_next_to_a_moved_out_directory_stops_the_start() {
+    for content in ["", "commi", "\0\0\0\0"] {
+        let fx = fixture().await;
+        let id = killed_after_the_database_swap(&fx, content).await;
+
+        let err = fx.try_restart().await.unwrap_err();
+        assert!(err.must_stop_startup(), "{content:?}: {err}");
+        assert!(err.to_string().contains("空か壊れて"), "{err}");
+        assert_eq!(std::fs::read_to_string(fx.marker()).unwrap(), content);
+        assert_eq!(names_in(&fx.old_dir()), vec!["7"]);
+        assert_eq!(names_in(&fx.attachments), vec![id.to_string()]);
+        assert!(has_embedded_table(&fx.db_path).await);
+    }
+}
+
+/// Without a moved-out directory there is nothing an empty marker could get
+/// wrong: the start goes on (and finishes what the database shows is left).
+#[tokio::test]
+async fn an_empty_marker_without_a_moved_out_directory_does_not_stop_the_start() {
+    let fx = fixture().await;
+    let id = killed_after_the_database_swap(&fx, "").await;
+    tokio::fs::remove_dir_all(fx.old_dir()).await.unwrap();
+
+    assert!(fx.try_restart().await.unwrap().is_none());
+    assert!(!has_embedded_table(&fx.db_path).await);
+    assert!(!fx.marker().exists());
+    assert_eq!(names_in(&fx.attachments), vec![id.to_string()]);
 }
 
 /// A marker that cannot be read is not "no marker": with a moved-out

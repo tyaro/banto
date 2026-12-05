@@ -98,8 +98,10 @@ Architecture overview (Japanese, Mermaid diagrams):
   is one file that also holds the attachment files as of that moment, and a
   restore puts them back together with the database (#1162; a backup made by
   an earlier version holds no attachments and restores the database only; a
-  restore is refused, so that nothing is deleted, while the attachments folder
-  holds files the current database has no record of).
+  restore is refused while the database's folder holds another SQLite file,
+  since the two may share the attachments folder; files in the attachments
+  folder that the current database has no record of are not deleted but moved
+  to `attachments.pre-restore-<timestamp>`).
 - **PostgreSQL backup**: the built-in backup/restore (Settings page backup
   section) is SQLite-only and returns an explicit error on PostgreSQL. Back
   it up with `pg_dump` (e.g. `pg_dump -Fc banto > banto.dump`) and restore

@@ -644,9 +644,9 @@ fn owner_id_of(name: &str) -> Option<i64> {
 /// The names of the entries of `dir` that no row in `owned` accounts for
 /// (sorted): a file of another id, any other name, a sub-directory. Replacing
 /// the directory would delete them with nothing holding a copy - they are in
-/// no backup of THIS database (cross-review of #1164: two databases in one
-/// folder share `{folder}/attachments`). A directory that does not exist has
-/// none.
+/// no backup of this database - so a restore moves them aside first (owner
+/// decision on #1164; another database's files are ruled out before that by
+/// [`sqlite_neighbours`]). A directory that does not exist has none.
 pub(super) async fn unowned_entries(
     dir: &Path,
     owned: &BTreeSet<i64>,
@@ -667,6 +667,108 @@ pub(super) async fn unowned_entries(
     }
     unowned.sort();
     Ok(unowned)
+}
+
+/// What [`sqlite_neighbours`] found next to a database file.
+#[derive(Debug, Default)]
+pub(super) struct SqliteNeighbours {
+    /// Regular files that start with the SQLite header (sorted names).
+    pub(super) databases: Vec<String>,
+    /// Regular files whose first bytes could not be read, with the reason
+    /// (sorted by name). Whether they are databases is unknown.
+    pub(super) unreadable: Vec<(String, String)>,
+}
+
+impl SqliteNeighbours {
+    pub(super) fn is_empty(&self) -> bool {
+        self.databases.is_empty() && self.unreadable.is_empty()
+    }
+}
+
+/// The first 16 bytes of every SQLite database file.
+const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
+
+/// The other SQLite databases in the folder of `db_path` (cross-review of
+/// #1164, owner decision): two databases in one folder share
+/// `{folder}/attachments`, and both can have a row with the same id, so no
+/// look at the attachments directory can tell whose file `1` is. A restore
+/// that replaces the directory is refused when this is not empty.
+///
+/// Looked at: the regular files directly in the folder, except the database
+/// itself, its `-wal` / `-shm` / `-journal` sidecars and `*.lock` files. A
+/// file counts when its first 16 bytes are the SQLite header (so a copy kept
+/// under any name counts, and an empty or shorter file does not). A file that
+/// cannot be opened or read is reported as `unreadable` - the caller refuses
+/// on those too, since nothing says it is not a database. Sub-directories
+/// (`backups/`, the attachments directory) are not entered.
+pub(super) async fn sqlite_neighbours(db_path: &Path) -> Result<SqliteNeighbours, std::io::Error> {
+    use tokio::io::AsyncReadExt;
+
+    let folder = match db_path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let own = db_path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let same_name = |a: &str, b: &str| {
+        if cfg!(windows) {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    let is_own = |name: &str| {
+        same_name(name, &own)
+            || ["-wal", "-shm", "-journal"]
+                .iter()
+                .any(|suffix| same_name(name, &format!("{own}{suffix}")))
+            || name.ends_with(".lock")
+    };
+
+    let mut found = SqliteNeighbours::default();
+    let mut entries = match tokio::fs::read_dir(folder).await {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+        Err(err) => return Err(err),
+    };
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if is_own(&name) {
+            continue;
+        }
+        // Follows links: a link to a database is a database in this folder.
+        match tokio::fs::metadata(entry.path()).await {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => continue,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => {
+                found.unreadable.push((name, err.to_string()));
+                continue;
+            }
+        }
+        let header = async {
+            let mut file = tokio::fs::File::open(entry.path()).await?;
+            let mut header = Vec::with_capacity(SQLITE_HEADER.len());
+            (&mut file)
+                .take(SQLITE_HEADER.len() as u64)
+                .read_to_end(&mut header)
+                .await?;
+            Ok::<_, std::io::Error>(header)
+        }
+        .await;
+        match header {
+            Ok(header) if header == SQLITE_HEADER => found.databases.push(name),
+            Ok(_) => {}
+            // Gone between the listing and the read.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => found.unreadable.push((name, err.to_string())),
+        }
+    }
+    found.databases.sort();
+    found.unreadable.sort();
+    Ok(found)
 }
 
 /// Whether the database file at `db_path` carries the embedded table - true
