@@ -88,7 +88,7 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # added to the build; when bumping, keep them equal to the transitive
 # versions. No default features here - each user lists the windows-sys
 # features it calls (see `apps/admin-template/elev/Cargo.toml`).
-windows-sys = "0.61"
+windows-sys = "0.101"
 embed-resource = "3.0"
 # Issue #866 (ADR-0002): termios for the echo-off password entry of `banto-serve
 # create-admin` (admin-template-core, Unix only). Already in Cargo.lock as a
