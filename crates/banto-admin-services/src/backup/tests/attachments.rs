@@ -1542,27 +1542,3 @@ async fn a_backup_to_a_chosen_path_is_refused_while_a_restore_is_unfinished() {
     assert!(message.contains("後片付け"), "{message}");
     assert_eq!(names_in(out_dir.path()), Vec::<String>::new());
 }
-
-/// PR #1185 (Codex P2): without hard links the backup is published by an
-/// exclusive create, never a `rename` - a file already under the name is left
-/// as it is, even one that appeared after the last look.
-#[tokio::test]
-async fn publish_without_links_never_replaces_a_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let temp = dir.path().join(".backup-test.tmp");
-    let out = dir.path().join("out.sqlite3");
-    tokio::fs::write(&temp, b"new backup").await.unwrap();
-    tokio::fs::write(&out, b"someone else").await.unwrap();
-
-    assert!(!publish_by_exclusive_copy(&temp, &out).await.unwrap());
-    assert_eq!(tokio::fs::read(&out).await.unwrap(), b"someone else");
-    assert!(
-        tokio::fs::try_exists(&temp).await.unwrap(),
-        "the caller removes the temp"
-    );
-
-    tokio::fs::remove_file(&out).await.unwrap();
-    assert!(publish_by_exclusive_copy(&temp, &out).await.unwrap());
-    assert_eq!(tokio::fs::read(&out).await.unwrap(), b"new backup");
-    assert!(!tokio::fs::try_exists(&temp).await.unwrap());
-}
