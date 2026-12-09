@@ -304,7 +304,8 @@ git log --oneline vFROM..vTO -- apps/admin-template e2e scripts   # 関連コミ
 **順序（要対応の版）**:
 
 1. **バックアップ**: SQLite は、アプリを止めて DB ファイル（`-wal`・`-shm` があればそれも）をコピーする
-   （または設定画面のバックアップ節。SQLite 専用）。PostgreSQL は `pg_dump -Fc <db> > before-upgrade.dump`。
+   （または設定画面のバックアップ節。SQLite 専用）。PostgreSQL は `pg_dump --format=custom --file=before-upgrade.dump --dbname=<db>`
+   （`>` で書かない。Windows PowerShell 5.1 でダンプが壊れる。[database-backup.md](recipes/database-backup.md) 参照）。
    設定ファイル、`tauri.conf.json`、配布物（インストーラ・同梱資産）も取っておく。
 2. **コード（A と B）を先に完成させる。** 型検査・build・テストが通る状態にしてから DB に触る。
 3. **マイグレーション SQL を取り込む**（B の一部）。sqlite・postgres の**両方言**に同じ番号で入れる

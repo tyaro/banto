@@ -118,9 +118,17 @@ Banto の対応 DB は **SQLite（既定）と PostgreSQL**。V2 でアプリ全
 ## PostgreSQL 利用時のバックアップ運用
 
 内蔵バックアップ/リストアは PostgreSQL では明示エラーになる。PostgreSQL の
-バックアップは `pg_dump`（例: `pg_dump -Fc banto > banto.dump`）、復元は `pg_restore`
+バックアップは `pg_dump`（例: `pg_dump --format=custom --file=banto.dump --dbname=banto`）、復元は `pg_restore`
 （または平文形式なら `psql`）を使う。理由（`VACUUM INTO` / 起動時ファイル差し替えの
 PG 対応物が無い）は [roadmap.md](../roadmap.md) §3 の V2 テーマA 項（D3）参照。
+
+出力はシェルのリダイレクト（`pg_dump -Fc banto > banto.dump`）ではなく、`--file` で `pg_dump` 自身に書かせる。
+Windows PowerShell 5.1（Windows の既定の PowerShell）は、`>` で受けたネイティブのコマンドの出力を文字列として
+UTF-16 で書き直すので、バイナリのカスタム形式（`--format=custom`）のダンプが壊れ、`pg_restore` で読めなくなる
+（PowerShell 7.4 以降はバイトのまま書くので起きない）。`--file` ならどのシェルでも同じ結果になる。
+
+ダンプを取ったら、隔離した DB（本番とは別の空の DB）に一度 `pg_restore` して読めることを確かめる。壊れたダンプは、
+復元が要るときまで気づけない。
 
 **添付ファイルの実体は `pg_dump` に入らない**。実体は DB の外、`BANTO_ATTACHMENTS_DIR` の下の
 この DB 用のサブディレクトリ（`pg_<ホスト>_<ポート>_<DB名>_<ハッシュ>`）にある。DB の行と実体は
