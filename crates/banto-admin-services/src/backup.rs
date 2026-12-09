@@ -651,6 +651,14 @@ fn backup_unsupported_on_postgres() -> BantoError {
     )
 }
 
+/// [`BackupService::create_to`] never replaces a file.
+fn out_exists_err(out: &Path) -> BantoError {
+    BantoError::Other(format!(
+        "出力先 {} は既にあります。上書きしません。別の名前を指定するか、先にそのファイルを移してください",
+        out.display()
+    ))
+}
+
 fn file_name_err() -> BantoError {
     BantoError::Validation {
         field_errors: vec![FieldError {
@@ -1207,8 +1215,9 @@ impl BackupService {
         temp_path: &Path,
     ) -> Result<Option<u64>, BantoError> {
         // AssertSqlSafe: `temp_path` is built from `self.scope_dir()`
-        // (server-configured backup directory), the process id and a clock
-        // reading - never from external/caller-controlled text - and
+        // (server-configured backup directory) or, for `create_to`, from the
+        // folder the operator named on the command line, plus the process id
+        // and a clock reading - never from a request - and
         // `vacuum_into_sql` already escapes embedded `'` per the SQL
         // string-literal rule (see its doc comment on why `VACUUM INTO` can't
         // use a bound parameter for its destination).
@@ -1219,6 +1228,113 @@ impl BackupService {
         embedded::embed_attachments(temp_path, self.attachments_dir.as_deref())
             .await
             .map_err(embedded::EmbedError::into_error)
+    }
+
+    /// Write a backup to `out` - a path the caller chose, outside the backup
+    /// folder (Issue #1176: `banto-serve backup --out`). The content is what
+    /// [`create`](Self::create) writes (`write_backup`: the snapshot, then
+    /// the files its rows point at), so the file passes
+    /// [`import_from_bytes`](Self::import_from_bytes) and restores like any
+    /// other backup. Nothing is added to the backup folder.
+    ///
+    /// - `out` is never replaced: a path that exists is refused, and the
+    ///   finished file gets its name by a hard link, which fails when the
+    ///   name was taken meanwhile (`publish_by_link`). Where the file system
+    ///   cannot link (exFAT, FAT32, some shares - a USB stick is a likely
+    ///   target here), the run is refused, as the import is: a `rename`
+    ///   could replace a file that appeared meanwhile, and a copy into a
+    ///   name created first would leave a half-written file under the
+    ///   finished name if the run stopped. The operator writes to a local
+    ///   disk and copies by hand.
+    /// - It is written under an in-progress name in `out`'s folder first, so
+    ///   a run that fails leaves nothing under `out`. The folder must exist.
+    /// - Refused while a restore is unfinished (the marker is there): the
+    ///   database and the attachments directory may then be of two different
+    ///   points in time, and only a start settles that.
+    ///
+    /// Not for a request handler: `out` is an operator's path, used as given
+    /// (conventions section 6 keeps request input out of file paths).
+    pub async fn create_to(&self, out: &Path) -> Result<BackupInfo, BantoError> {
+        let pool = self.sqlite_pool()?;
+        let marker_path = self.scope_dir()?.join(RESTORE_IN_PROGRESS_FILE_NAME);
+        if !matches!(tokio::fs::try_exists(&marker_path).await, Ok(false)) {
+            return Err(BantoError::Other(format!(
+                "前回のリストアの後片付けがまだ終わっていないため、バックアップを作成できません（進行の記録 {} が残っています）。\
+                 アプリを起動すると後片付けの続きを行います。そのあとでもう一度実行してください",
+                marker_path.display()
+            )));
+        }
+        let Some(file_name) = out.file_name() else {
+            return Err(BantoError::Other(format!(
+                "出力先 {} はファイルの名前で終わっていません",
+                out.display()
+            )));
+        };
+        let file_name = file_name.to_string_lossy().to_string();
+        let dir = match out.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        if !tokio::fs::metadata(dir)
+            .await
+            .is_ok_and(|meta| meta.is_dir())
+        {
+            return Err(BantoError::Other(format!(
+                "出力先のフォルダ {} がありません。先に作ってください",
+                dir.display()
+            )));
+        }
+        // `symlink_metadata`: a link that points nowhere is a name in use too.
+        if tokio::fs::symlink_metadata(out).await.is_ok() {
+            return Err(out_exists_err(out));
+        }
+
+        let temp_path = embedded::temp_backup_path(dir);
+        let attachment_count = match self.write_backup(pool, &temp_path).await {
+            Ok(count) => count,
+            Err(err) => {
+                embedded::remove_temp_backup(&temp_path).await;
+                return Err(err);
+            }
+        };
+        let published = match publish_by_link(&temp_path, out).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(out_exists_err(out)),
+            // No hard links here (exFAT, FAT32, some shares). Refused, like
+            // the import (#1169): `rename` would replace a file that appeared
+            // meanwhile, and creating the name first and copying in would
+            // leave a half-written backup under the finished name if the run
+            // stops (PR #1185 review).
+            Err(err) => Err(BantoError::Other(format!(
+                "出力先のフォルダ {} では、上書きせず途中のファイルも残さない書き出しを保証できないため、書き出しません\
+                 （ハードリンクを作れないファイルシステムです。USB メモリ・一部の共有フォルダなど）。\
+                 内蔵ディスク（NTFS など）のフォルダへ書き出してから、手でコピーしてください（{err}）",
+                dir.display()
+            ))),
+        };
+        if let Err(err) = published {
+            embedded::remove_temp_backup(&temp_path).await;
+            return Err(err);
+        }
+
+        let metadata = tokio::fs::metadata(out)
+            .await
+            .map_err(|err| io_err("作成したバックアップファイルの読み取りに失敗しました", err))?;
+        Ok(BackupInfo {
+            file_name,
+            size_bytes: metadata.len(),
+            created_at: iso_datetime_from_system_time(
+                metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            ),
+            attachment_count,
+        })
+    }
+
+    /// The error every operation of this service returns on a PostgreSQL
+    /// handle. For a caller that knows the target is PostgreSQL before it has
+    /// a handle (`banto-serve backup`): the same words, without connecting.
+    pub fn unsupported_on_postgres() -> BantoError {
+        backup_unsupported_on_postgres()
     }
 
     /// List every `*.sqlite3` file directly inside `backups/`, newest first

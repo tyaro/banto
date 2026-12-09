@@ -56,6 +56,19 @@
 //! The same command repairs a database the startup refuses for its auth
 //! settings. Details: `admin_template_core::first_account` (ADR-0034 §7).
 //!
+//! ## A backup without a running app: `banto-serve backup --out <path>`
+//!
+//! ```text
+//! BANTO_DB=./app.sqlite3 banto-serve backup --out ./demo.sqlite3
+//! ```
+//!
+//! Writes the built-in backup of `BANTO_DB` (the snapshot plus its attachment
+//! files, the file the settings screen makes) to `<path>`, without listening,
+//! and exits (0 = written; 1 = not written, nothing left at `<path>`; 2 = bad
+//! arguments). `<path>` is never replaced. The app may be running. It applies
+//! no migration and no staged restore, and writes one audit row. SQLite only.
+//! Details: `admin_template_core::offline_backup` (Issue #1176).
+//!
 //! `BANTO_VIEWER_PUBLIC` is a dev/e2e entry point: it WRITES the persisted
 //! setting (rather than overriding it per-process) because the flag is read live from
 //! `SettingsService` by `/api/auth/status` and `/api/auth/grant/publicViewer`, so
@@ -81,6 +94,7 @@ use admin_template_core::events::event_channel;
 use admin_template_core::first_account::{create_admin_and_require_login, NewAdmin};
 use admin_template_core::first_boot::seed_first_boot_settings;
 use admin_template_core::items::ItemsService;
+use admin_template_core::offline_backup::backup_to_file;
 use admin_template_core::resources::AppResources;
 use admin_template_core::rest::{api_router, resources_router, user_auth_state, Services};
 use admin_template_core::settings::SettingsService;
@@ -106,7 +120,11 @@ const USAGE: &str = "使い方:
       BANTO_DB の DB に管理者のアカウントを作り、同時にログイン必須にします。
       パスワードは、端末からなら非表示で 2 回入力、パイプ・ファイルからなら標準入力の
       1 行目から読みます（引数では受け取りません）。
-      アプリとサーバーを止めてから実行してください。";
+      アプリとサーバーを止めてから実行してください。
+  banto-serve backup --out <出力先のファイル>
+      BANTO_DB の DB（SQLite）と、その隣の添付ファイルから、設定画面のバックアップと
+      同じ形のファイルを作ります。アプリやサーバーが動いていても実行できます。
+      出力先が既にあれば上書きせずに止まります。出力先のフォルダは先に作っておいてください。";
 
 /// `create-admin`'s arguments. The password is not among them on purpose.
 struct CreateAdminArgs {
@@ -225,6 +243,61 @@ async fn create_admin(args: &[String], db_target: &str) -> i32 {
     }
 }
 
+/// `backup`'s one argument: where to write the file.
+fn parse_backup_args(args: &[String]) -> Result<PathBuf, String> {
+    let mut out = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--out" => match rest.next() {
+                Some(value) if !value.is_empty() => out = Some(PathBuf::from(value)),
+                _ => return Err("--out に値がありません".to_string()),
+            },
+            other => return Err(format!("知らない引数です: {other}")),
+        }
+    }
+    out.ok_or_else(|| "--out が必要です".to_string())
+}
+
+/// `banto-serve backup --out <path>` (Issue #1176): no socket, no router.
+/// Returns the process exit code.
+async fn backup(args: &[String], db_target: &str) -> i32 {
+    let out = match parse_backup_args(args) {
+        Ok(out) => out,
+        Err(message) => {
+            eprintln!("banto-serve: {message}\n\n{USAGE}");
+            return 2;
+        }
+    };
+    match backup_to_file(db_target, &out).await {
+        Ok(done) => {
+            let attachments = match done.info.attachment_count {
+                Some(count) => format!("添付 {count} 件を含む"),
+                None => "添付は含まない".to_string(),
+            };
+            println!(
+                "banto-serve: バックアップを {} に作りました（{} バイト、{attachments}。DB: {}）",
+                out.display(),
+                done.info.size_bytes,
+                display_target(db_target)
+            );
+            if let Some(err) = done.audit_error {
+                eprintln!(
+                    "banto-serve: バックアップは作りましたが、監査ログには記録できませんでした: {err}"
+                );
+            }
+            0
+        }
+        Err(err) => {
+            eprintln!(
+                "banto-serve: バックアップを作れませんでした: {err}\n\
+                 banto-serve: 出力先には何も残していません"
+            );
+            1
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let db_path = std::env::var("BANTO_DB").unwrap_or_else(|_| DEFAULT_DB_PATH.to_string());
@@ -235,6 +308,7 @@ async fn main() {
     match args.first().map(String::as_str) {
         None => {}
         Some("create-admin") => std::process::exit(create_admin(&args[1..], &db_path).await),
+        Some("backup") => std::process::exit(backup(&args[1..], &db_path).await),
         Some("--help" | "-h") => {
             println!("{USAGE}");
             return;
