@@ -68,3 +68,9 @@ updates:
         update-types: ['version-update:semver-major', 'version-update:semver-minor']
       - dependency-name: 'webview2-com'
         update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      # windows-sys の直接依存（ルートの Cargo.toml）は、tokio・mio などが推移的に
+      # 使っている版と揃える（ADR-0021、Cargo.toml のコメント）。単独で上げると
+      # 0.61 と新しい版が並び、windows-link も増える（#1175）。tokio・mio が
+      # 新しい版へ移ったら、それに合わせて手で上げる。
+      - dependency-name: 'windows-sys'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
