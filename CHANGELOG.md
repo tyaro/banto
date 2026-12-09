@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v11.6.0 のタグ後の外部利用 fixture の ref を `v11.6.0` に更新した。[11.6.0] に「検証した組み合わせ」を追記。
+
 ## [11.6.0] - 2026-12-10
 
 **v11.6.0 — `banto-serve backup --out` で、アプリを起動せずにバックアップをファイルへ書き出せる（#1176）。** 公開の API は追加のみ（`BackupService::create_to`・`BackupService::unsupported_on_postgres`・`admin_template_core::offline_backup`）で、削除・改名は無いので minor。あわせて、ログイン不要モードのバックアップのリストアを断るときの案内の修正（#1177）、`serde_json` の勧告の lock 更新、pg_dump の例の docs の修正（#1178）が入る。派生アプリでの扱いは [docs/downstream-notes.md の v11.6.0](docs/downstream-notes.md#v1160) を見る。
@@ -30,6 +32,23 @@
 - fix(restore): ログイン不要モードのバックアップを `banto-serve` のリストアが断るときの理由を、取り込みでは使えない `create-admin` の案内から、「バックアップを作った側で先に管理者を作ってログイン必須に切り替え、バックアップを作り直す」へ直した。移す手順は `docs/recipes/database-backup.md` に追記（#1177）
 - chore(deps): `serde_json` の勧告（RUSTSEC-2026-0649・0650・0659）と yank 済みの `serde` 1.0.229 を、ロックファイルの更新で解消した（`serde_json` 1.0.154→1.0.157・`serde`／`serde_core`／`serde_derive` 1.0.229→1.0.230）。公開の API の変更は無い。派生アプリは自分の側で `cargo update -p serde_json -p serde` をして `cargo audit` で確かめる。
 - chore(fixtures): v11.5.0 のタグ後の外部利用 fixture の ref を `v11.5.0` に更新した。[11.5.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `645bfd73`、`workflow_dispatch`）: [run 48360752428](https://github.com/tyaro/banto/actions/runs/48360752428)（success）。
+  - タグの push（`v11.6.0`、main の `645bfd7327403d3f852c1eb8bf6afb607fa8010d`）: [run 48361291169](https://github.com/tyaro/banto/actions/runs/48361291169)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 版は v11.5.0 と同じ（ubuntu-latest、タグの run のログの install 行と toolchain 行から取った）。
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.59.2                          |
+    | SvelteKit          | 3.4.1                           |
+    | Vite               | 8.4.0                           |
+    | vite-plugin-svelte | 7.3.2                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [11.5.0] - 2026-12-06
 
