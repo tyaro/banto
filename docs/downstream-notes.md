@@ -11,6 +11,24 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## v11.6.0
+
+CHANGELOG [11.6.0] を正とする。
+
+- **`banto-serve backup --out <path>` で、アプリを起動せずにバックアップをファイルへ書き出せる（#1176）**。足すだけで、今までの呼び方はそのまま動く。
+  - **終了コード**: 0 = 作成、1 = 失敗、2 = 引数の誤り。
+  - 出力先が既にあれば上書きしない。ハードリンクを作れないファイルシステム（exFAT など）の出力先は断るので、内蔵ディスクへ書き出してから手でコピーする。
+  - migration は適用しない。DB が無ければエラーにする（新しい DB は作らない）。
+  - 監査に `backup` を `cli` で 1 行残す。PostgreSQL は明示エラーにする。
+  - 公開 API は追加のみ: `BackupService::create_to`・`BackupService::unsupported_on_postgres`・`admin_template_core::offline_backup`。
+  - **派生アプリが `banto-serve` を自前の bin で包んでいる場合**は、この新しいサブコマンドを取り込める。
+    詳細は [database-backup.md](recipes/database-backup.md) の「アプリを起動せずにファイルへ書き出す」。
+- **ログイン不要モードのバックアップのリストアを断るときの文言を直した（#1177）**。挙動は同じ（断る）で、案内だけが、
+  取り込みでは使えない `create-admin` から、「バックアップを作った側で先に管理者を作ってログイン必須に切り替え、
+  バックアップを作り直す」に変わった。移す手順は [database-backup.md](recipes/database-backup.md) に足した。
+- **`serde_json` の勧告（RUSTSEC-2026-0649・0650・0659）と yank 済みの `serde` を、lock の更新で解消した**。
+  派生アプリは `cargo update -p serde_json -p serde` を実行し、`cargo audit` で確かめる。
+
 ## v11.5.0
 
 CHANGELOG [11.5.0] を正とする。

@@ -22,6 +22,10 @@
 
 ## [Unreleased]
 
+## [11.6.0] - 2026-12-10
+
+**v11.6.0 — `banto-serve backup --out` で、アプリを起動せずにバックアップをファイルへ書き出せる（#1176）。** 公開の API は追加のみ（`BackupService::create_to`・`BackupService::unsupported_on_postgres`・`admin_template_core::offline_backup`）で、削除・改名は無いので minor。あわせて、ログイン不要モードのバックアップのリストアを断るときの案内の修正（#1177）、`serde_json` の勧告の lock 更新、pg_dump の例の docs の修正（#1178）が入る。派生アプリでの扱いは [docs/downstream-notes.md の v11.6.0](docs/downstream-notes.md#v1160) を見る。
+
 - feat(backup): `banto-serve backup --out <path>` を足した（#1176）。アプリを起動・ログインせずに、設定画面のバックアップと同じ中身のファイル（`VACUUM INTO` の写し + 添付）を指定した場所に作る。動いているアプリの DB にも使える。出力先が既にあれば上書きせず、失敗したら何も残さない。migration は適用せず、監査ログに `backup`（`origin`・`actor_kind` は `cli`）を 1 行残す。PostgreSQL は今までどおり明示エラー。公開の API は追加のみ（`BackupService::create_to`・`BackupService::unsupported_on_postgres`・`admin_template_core::offline_backup`）。使い方は [docs/recipes/database-backup.md](docs/recipes/database-backup.md) の「アプリを起動せずにファイルへ書き出す」。
 - fix(restore): ログイン不要モードのバックアップを `banto-serve` のリストアが断るときの理由を、取り込みでは使えない `create-admin` の案内から、「バックアップを作った側で先に管理者を作ってログイン必須に切り替え、バックアップを作り直す」へ直した。移す手順は `docs/recipes/database-backup.md` に追記（#1177）
 - chore(deps): `serde_json` の勧告（RUSTSEC-2026-0649・0650・0659）と yank 済みの `serde` 1.0.229 を、ロックファイルの更新で解消した（`serde_json` 1.0.154→1.0.157・`serde`／`serde_core`／`serde_derive` 1.0.229→1.0.230）。公開の API の変更は無い。派生アプリは自分の側で `cargo update -p serde_json -p serde` をして `cargo audit` で確かめる。
