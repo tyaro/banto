@@ -70,8 +70,40 @@ pub struct Startup {
     pub auth: AuthSettings,
 }
 
-const FIRST_ACCOUNT_REMEDY: &str = "banto-serve の create-admin で管理者のアカウントを作ると、\
-     同時にログイン必須になります（アプリとサーバーを止めてから実行してください）";
+/// Where a refusal is shown decides what it can tell the reader to do.
+#[derive(Clone, Copy)]
+enum Remedy {
+    /// A start of the app on its own database: `create-admin` works on it.
+    Startup,
+    /// A restore candidate (Issue #1177): the file is imported through the
+    /// restore, which unpacks the embedded attachments - putting it in place
+    /// as a database does not - so `create-admin` is no remedy here. The fix
+    /// is on the side that made the backup.
+    Restore,
+}
+
+impl Remedy {
+    fn first_account(self) -> &'static str {
+        match self {
+            Remedy::Startup => {
+                "banto-serve の create-admin で管理者のアカウントを作ると、\
+                 同時にログイン必須になります（アプリとサーバーを止めてから実行してください）"
+            }
+            Remedy::Restore => {
+                "バックアップを作った側（デスクトップ版など）で、先に管理者のアカウントを作って\
+                 ログイン必須に切り替え、「今すぐバックアップ」を作り直してから取り込んでください"
+            }
+        }
+    }
+
+    /// Only a start can say "restore a backup" - a restore is already one.
+    fn no_admin_tail(self) -> &'static str {
+        match self {
+            Remedy::Startup => "。バックアップから戻すこともできます",
+            Remedy::Restore => "",
+        }
+    }
+}
 
 /// Everything that must hold for this app to start on `db` (read-only):
 ///
@@ -94,6 +126,10 @@ const FIRST_ACCOUNT_REMEDY: &str = "banto-serve の create-admin で管理者の
 /// The settings are read as they are stored, so the caller runs this after
 /// the migrations and the first-boot seed (the effective settings).
 pub async fn check(db: &Db, wiring: Wiring) -> Result<Startup, BantoError> {
+    check_for(db, wiring, Remedy::Startup).await
+}
+
+async fn check_for(db: &Db, wiring: Wiring, remedy: Remedy) -> Result<Startup, BantoError> {
     let settings = SettingsService::new(db.clone());
     let users_service =
         UsersService::new(db.clone()).with_reserved_usernames(reserved_usernames(&settings));
@@ -102,8 +138,9 @@ pub async fn check(db: &Db, wiring: Wiring) -> Result<Startup, BantoError> {
     if !auth.disabled && !users_service.has_admin().await? {
         return Err(BantoError::Other(format!(
             "ログイン必須の設定なのに、ログインできる管理者のアカウントがありません。\
-             この DB は直接書き換えられた可能性があります。{FIRST_ACCOUNT_REMEDY}。\
-             バックアップから戻すこともできます"
+             この DB は直接書き換えられた可能性があります。{}{}",
+            remedy.first_account(),
+            remedy.no_admin_tail()
         )));
     }
     if let Wiring::Headless { .. } = wiring {
@@ -111,7 +148,8 @@ pub async fn check(db: &Db, wiring: Wiring) -> Result<Startup, BantoError> {
         if !auth_server_combination_allowed(auth.disabled, true, viewer_public) {
             return Err(BantoError::Other(format!(
                 "ログインなしの設定で、閲覧公開も無効です。この状態ではネットワークから誰も使えないので、\
-                 待ち受けを始めません。{FIRST_ACCOUNT_REMEDY}"
+                 待ち受けを始めません。{}",
+                remedy.first_account()
             )));
         }
     }
@@ -259,7 +297,7 @@ where
 {
     let db = Db::connect_sqlite(copy).await?;
     let result = match prepare(db.clone()).await {
-        Ok(()) => verdict_of(check(&db, wiring).await.map(|_| ())),
+        Ok(()) => verdict_of(check_for(&db, wiring, Remedy::Restore).await.map(|_| ())),
         // Not a verdict: see `check_restore_candidate`.
         Err(err) => Err(BantoError::Other(format!(
             "リストア候補の検査用コピーで、起動の準備（migration・seed）を終えられませんでした: {err}"
@@ -860,6 +898,13 @@ mod tests {
             .unwrap();
         assert!(
             matches!(&verdict, CandidateVerdict::Rejected(why) if why.contains("待ち受け")),
+            "{verdict:?}"
+        );
+        // Issue #1177: a restore never points at `create-admin` (it cannot
+        // unpack the attachments); it names the side that made the backup.
+        assert!(
+            matches!(&verdict, CandidateVerdict::Rejected(why)
+                if !why.contains("create-admin") && why.contains("作り直して")),
             "{verdict:?}"
         );
     }

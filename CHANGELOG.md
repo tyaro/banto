@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- fix(restore): ログイン不要モードのバックアップを `banto-serve` のリストアが断るときの理由を、取り込みでは使えない `create-admin` の案内から、「バックアップを作った側で先に管理者を作ってログイン必須に切り替え、バックアップを作り直す」へ直した。移す手順は `docs/recipes/database-backup.md` に追記（#1177）
 - chore(deps): `serde_json` の勧告（RUSTSEC-2026-0649・0650・0659）と yank 済みの `serde` 1.0.229 を、ロックファイルの更新で解消した（`serde_json` 1.0.154→1.0.157・`serde`／`serde_core`／`serde_derive` 1.0.229→1.0.230）。公開の API の変更は無い。派生アプリは自分の側で `cargo update -p serde_json -p serde` をして `cargo audit` で確かめる。
 - chore(fixtures): v11.5.0 のタグ後の外部利用 fixture の ref を `v11.5.0` に更新した。[11.5.0] に「検証した組み合わせ」を追記。
 
