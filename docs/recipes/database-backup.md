@@ -128,7 +128,9 @@ UTF-16 で書き直すので、バイナリのカスタム形式（`--format=cus
 （PowerShell 7.4 以降はバイトのまま書くので起きない）。`--file` ならどのシェルでも同じ結果になる。
 
 ダンプを取ったら、隔離した DB（本番とは別の空の DB）に一度 `pg_restore` して読めることを確かめる。壊れたダンプは、
-復元が要るときまで気づけない。
+復元が要るときまで気づけない。たとえば空の DB `banto_restore_check` を先に作っておき、
+`pg_restore --exit-on-error --dbname=banto_restore_check banto.dump` の終了コードが 0 であることを見る
+（確かめたら `banto_restore_check` は消す）。
 
 **添付ファイルの実体は `pg_dump` に入らない**。実体は DB の外、`BANTO_ATTACHMENTS_DIR` の下の
 この DB 用のサブディレクトリ（`pg_<ホスト>_<ポート>_<DB名>_<ハッシュ>`）にある。DB の行と実体は
