@@ -745,6 +745,40 @@ async fn publish_by_link(temp: &Path, candidate: &Path) -> std::io::Result<bool>
     }
 }
 
+/// Publish `temp` as `out` where the file system has no hard links: take the
+/// name with an exclusive create (`create_new` - the OS decides a race, so a
+/// file that is there, or appears, is never replaced) and copy the bytes in.
+/// `Ok(false)` = the name is taken. A copy that fails removes the file it
+/// created (it is ours: the create was exclusive), so nothing is left under
+/// `out`. Unlike a link, the name exists while the copy runs.
+async fn publish_by_exclusive_copy(temp: &Path, out: &Path) -> std::io::Result<bool> {
+    // Blocking std I/O: this crate's tokio has only `fs` (no `io-util` for an
+    // async copy), and the one caller is the `banto-serve backup` CLI.
+    let mut dest = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out)
+    {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    let copied = std::fs::File::open(temp)
+        .and_then(|mut src| std::io::copy(&mut src, &mut dest))
+        .and_then(|_| dest.sync_all());
+    drop(dest);
+    match copied {
+        Ok(()) => {
+            let _ = tokio::fs::remove_file(temp).await;
+            Ok(true)
+        }
+        Err(err) => {
+            let _ = tokio::fs::remove_file(out).await;
+            Err(err)
+        }
+    }
+}
+
 /// Publish `temp` in `dir` as `{stem}.sqlite3`, or the first free of
 /// `{stem}-2.sqlite3`, `{stem}-3.sqlite3`, ... - never over an existing file
 /// ([`publish_without_replacing`]) and never under the reserved name of the
@@ -1241,7 +1275,9 @@ impl BackupService {
     ///   finished file gets its name by a hard link, which fails when the
     ///   name was taken meanwhile (`publish_by_link`). Where the file system
     ///   cannot link (exFAT, FAT32, some shares - a USB stick is a likely
-    ///   target here), it is renamed after a last look instead.
+    ///   target here), the name is taken by an exclusive create and the
+    ///   bytes are copied in (`publish_by_exclusive_copy`): never a `rename`,
+    ///   which would replace a file that appeared meanwhile.
     /// - It is written under an in-progress name in `out`'s folder first, so
     ///   a run that fails leaves nothing under `out`. The folder must exist.
     /// - Refused while a restore is unfinished (the marker is there): the
@@ -1296,12 +1332,14 @@ impl BackupService {
         let published = match publish_by_link(&temp_path, out).await {
             Ok(true) => Ok(()),
             Ok(false) => Err(out_exists_err(out)),
-            // No hard links here. `rename` would replace a file, so look
-            // once more first; what is left is the instant between the two.
-            Err(_) if tokio::fs::symlink_metadata(out).await.is_ok() => Err(out_exists_err(out)),
-            Err(_) => tokio::fs::rename(&temp_path, out)
-                .await
-                .map_err(|err| io_err("バックアップファイルの配置に失敗しました", err)),
+            // No hard links here (exFAT, FAT32, some shares). `rename` would
+            // replace a file that appeared meanwhile, so the name is taken by
+            // an exclusive create instead and the bytes are copied in.
+            Err(_) => match publish_by_exclusive_copy(&temp_path, out).await {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(out_exists_err(out)),
+                Err(err) => Err(io_err("バックアップファイルの配置に失敗しました", err)),
+            },
         };
         if let Err(err) = published {
             embedded::remove_temp_backup(&temp_path).await;
