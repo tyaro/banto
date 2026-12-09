@@ -104,7 +104,9 @@ Architecture overview (Japanese, Mermaid diagrams):
   to `attachments.pre-restore-<timestamp>`).
 - **PostgreSQL backup**: the built-in backup/restore (Settings page backup
   section) is SQLite-only and returns an explicit error on PostgreSQL. Back
-  it up with `pg_dump` (e.g. `pg_dump -Fc banto > banto.dump`) and restore
+  it up with `pg_dump` (e.g.
+  `pg_dump --format=custom --file=banto.dump --dbname=banto`; use `--file`
+  rather than `>`, which corrupts the dump in Windows PowerShell 5.1) and restore
   with `pg_restore` (or `psql` for the plain-text format) — PostgreSQL has
   no equivalent of SQLite's `VACUUM INTO` or the startup-time file swap the
   built-in restore relies on.
