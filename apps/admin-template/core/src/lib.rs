@@ -10,6 +10,7 @@ pub mod db;
 pub mod events;
 pub mod first_account;
 pub mod first_boot;
+pub mod offline_backup;
 // [scaffold:items] begin
 pub mod items;
 // [scaffold:items] end

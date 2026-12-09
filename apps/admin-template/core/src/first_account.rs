@@ -29,8 +29,9 @@ use crate::first_boot::FIRST_BOOT_SETTINGS;
 use crate::settings::SettingsService;
 use crate::users::{user_create_detail, Role, UserIdentity, UsersService, BUILTIN_ADMIN_USERNAME};
 
-/// `origin` of the audit rows this module writes.
-const ORIGIN_CLI: &str = "cli";
+/// `origin` of the audit rows the offline CLI writes (this module and
+/// `offline_backup`).
+pub(crate) const ORIGIN_CLI: &str = "cli";
 
 /// The account to create. The password is never taken from a command line
 /// (process lists and shell histories keep those): `banto-serve` reads it from

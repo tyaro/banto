@@ -1432,3 +1432,113 @@ async fn a_stuck_swap_whose_pending_file_was_removed_puts_the_old_files_back() {
     assert_eq!(attachment_dirs(fx.dir.path()), vec!["attachments"]);
     assert!(!fx.marker().exists());
 }
+
+/// Issue #1176 (`banto-serve backup --out`): a backup written to a path of
+/// the caller's choice has the content of `create`'s, and the import accepts
+/// it.
+#[tokio::test]
+async fn a_backup_written_to_a_chosen_path_carries_the_files_and_imports() {
+    let fx = fixture().await;
+    let with_thumb =
+        add_attachment(fx.pool(), &fx.attachments, b"first body", Some(b"thumb")).await;
+    let plain = add_attachment(fx.pool(), &fx.attachments, b"second", None).await;
+    let out_dir = tempdir().unwrap();
+    let out = out_dir.path().join("demo.sqlite3");
+
+    let created = fx.svc.create_to(&out).await.expect("create_to");
+    assert_eq!(created.file_name, "demo.sqlite3");
+    assert_eq!(created.attachment_count, Some(2));
+    let bytes = tokio::fs::read(&out).await.unwrap();
+    assert_eq!(created.size_bytes, bytes.len() as u64);
+    // Only the finished file is in the folder, and the backup folder of the
+    // database got nothing.
+    assert_eq!(names_in(out_dir.path()), vec!["demo.sqlite3".to_string()]);
+    assert_eq!(names_in(&fx.scope()), Vec::<String>::new());
+
+    let pool = banto_storage::connect_sqlite(&out).await.unwrap();
+    let entries: Vec<(i64, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT attachment_id, kind, content FROM banto_backup_attachment_files \
+         ORDER BY attachment_id, kind",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert_eq!(
+        entries,
+        vec![
+            (with_thumb, "body".to_string(), b"first body".to_vec()),
+            (with_thumb, "thumb".to_string(), b"thumb".to_vec()),
+            (plain, "body".to_string(), b"second".to_vec()),
+        ]
+    );
+    assert!(!has_embedded_table(&fx.db_path).await);
+
+    // The checks of the import (the same as a restore's) pass.
+    let bytes = tokio::fs::read(&out).await.unwrap();
+    let imported = fx
+        .svc
+        .import_from_bytes("demo.sqlite3", &bytes)
+        .await
+        .expect("import");
+    assert_eq!(imported.attachment_count, Some(2));
+}
+
+#[tokio::test]
+async fn a_backup_to_a_chosen_path_fails_like_create_when_a_file_does_not_match() {
+    let fx = fixture().await;
+    let id = add_attachment(fx.pool(), &fx.attachments, b"the body", None).await;
+    tokio::fs::remove_file(fx.attachments.join(id.to_string()))
+        .await
+        .unwrap();
+    let out_dir = tempdir().unwrap();
+    let out = out_dir.path().join("demo.sqlite3");
+
+    let from_create = other_message(fx.svc.create().await.unwrap_err());
+    let from_create_to = other_message(fx.svc.create_to(&out).await.unwrap_err());
+    assert_eq!(from_create_to, from_create);
+    assert!(
+        from_create_to.contains("実体がありません"),
+        "{from_create_to}"
+    );
+    // Nothing is left: neither the file nor an in-progress one.
+    assert_eq!(names_in(out_dir.path()), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_backup_to_a_chosen_path_never_replaces_a_file() {
+    let fx = fixture().await;
+    let out_dir = tempdir().unwrap();
+    let out = out_dir.path().join("demo.sqlite3");
+    tokio::fs::write(&out, b"mine").await.unwrap();
+
+    let message = other_message(fx.svc.create_to(&out).await.unwrap_err());
+    assert!(message.contains("既にあります"), "{message}");
+    assert_eq!(tokio::fs::read(&out).await.unwrap(), b"mine");
+    assert_eq!(names_in(out_dir.path()), vec!["demo.sqlite3".to_string()]);
+
+    // The database file itself is a file that exists, too.
+    let message = other_message(fx.svc.create_to(&fx.db_path).await.unwrap_err());
+    assert!(message.contains("既にあります"), "{message}");
+
+    // A folder that is not there is said so, and not created.
+    let missing = out_dir.path().join("nowhere").join("demo.sqlite3");
+    let message = other_message(fx.svc.create_to(&missing).await.unwrap_err());
+    assert!(message.contains("フォルダ"), "{message}");
+    assert!(!out_dir.path().join("nowhere").exists());
+}
+
+#[tokio::test]
+async fn a_backup_to_a_chosen_path_is_refused_while_a_restore_is_unfinished() {
+    let fx = fixture().await;
+    tokio::fs::create_dir_all(fx.scope()).await.unwrap();
+    tokio::fs::write(fx.marker(), RESTORE_STATE_SWAPPING)
+        .await
+        .unwrap();
+    let out_dir = tempdir().unwrap();
+    let out = out_dir.path().join("demo.sqlite3");
+
+    let message = other_message(fx.svc.create_to(&out).await.unwrap_err());
+    assert!(message.contains("後片付け"), "{message}");
+    assert_eq!(names_in(out_dir.path()), Vec::<String>::new());
+}
