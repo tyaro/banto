@@ -33,6 +33,8 @@ pnpm install                       # 外れた依存の反映（lockfile も更�
   （下記「`@banto/image-assets`」、[ADR-0020](../adr/0020-image-assets-package.md)）。
 - `@banto/touch-keys-svelte` の配線は `/ui-demo` のカード 1 枚だけで、`full` 以外のプリセットが外す
   （下記「`@banto/touch-keys-svelte`」、[ADR-0036](../adr/0036-touch-keys-package.md)）。パッケージ本体は残る。
+- `@banto/pdf-viewer-svelte` もテンプレート未配線（アプリが依存しない）のため scaffold は触れない
+  （下記「`@banto/pdf-viewer-svelte`」、[ADR-0041](../adr/0041-pdf-viewer-package.md)）。
 - 設計は [design/scaffold-presets-plan.md](../design/scaffold-presets-plan.md)、
   受け入れ検査は `.github/workflows/template-acceptance.yml`（4 プリセットの
   scaffold → verify:architecture → check → build → cargo test）。
@@ -348,6 +350,23 @@ DB/バックエンド配線を持たない最小デモ。`pnpm scaffold` の min
    `package.json` の依存・`src/routes/+page.svelte` の import・`vite.config.ts` の
    `optimizeDeps.exclude` からも外す（`verify:architecture` の rule `external-consumer-fixture`。
    scaffold した派生アプリでは fixture ごと除去済み）。
+
+### `@banto/pdf-viewer-svelte`（画面の中の PDF の表示、Issue #1189）
+
+テンプレートのアプリには配線していない（`apps/admin-template/package.json` に依存が無い）ので、
+アプリ側に外す配線は無く、`pnpm scaffold` もどのプリセットでも触れない。パッケージ本体を
+同梱のままにしても、使わないアプリのバンドルには何も入らない。ただし `@banto/*` で唯一、実行時の依存
+（`pdfjs-dist`）を持つ（[ADR-0041](../adr/0041-pdf-viewer-package.md)）ので、依存ごと消したい場合は以下。
+
+1. `packages/pdf-viewer-svelte/` を削除する。
+2. ルートの `package.json` の `pnpm.ignoredOptionalDependencies` から `@napi-rs/canvas` を外し、
+   `pnpm install` で lockfile を更新する（`pdfjs-dist` が lockfile から消える）。
+3. `scripts/verify-architecture.mjs` の `PACKAGE_DEPENDENCY_ALLOWLIST` から `packages/pdf-viewer-svelte` の
+   項目を外す（残すと rule `empty-deps` が「項目のパッケージが無い」で落ちる）。`scripts/scaffold.test.mjs` の
+   `EXCLUDED` からも外す。
+4. `docs/` と README の `@banto/pdf-viewer-svelte` の参照（template-scope §3 の行・本節・ADR-0041・
+   conventions §3〜§5 の例外の記述など）を消すか、スコープ無しの書き方に直す（`verify:architecture` の
+   rule `docs-package-refs` が実在しないパッケージの参照を落とす）。
 
 ### `@banto/touch-keys-svelte`（タッチ向けの画面内キー、Issue #937）
 

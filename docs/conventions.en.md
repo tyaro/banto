@@ -292,7 +292,13 @@ enumeration here — duplication is a drift source; machine checks rule 2/6 walk
 
 Current guarantees:
 
-- The `dependencies` / `peerDependencies` of all `packages/@banto/*` are empty.
+- The `dependencies` / `peerDependencies` of all `packages/@banto/*` are empty. **One exception**:
+  `pdfjs-dist` in the `dependencies` of `@banto/pdf-viewer-svelte` (the tenth "add it" exception of §3 in the
+  Japanese text, [ADR-0041](adr/0041-pdf-viewer-package.en.md)). The machine check (rule `empty-deps`) allows only
+  the dependencies named in `PACKAGE_DEPENDENCY_ALLOWLIST` in `scripts/verify-architecture.mjs` (it fails when one is
+  added, and when the dependency is gone but the entry stays), and only
+  `packages/pdf-viewer-svelte/src/pdfjs.ts` may import it (rule `package-bare-imports`). `peerDependencies` stay
+  empty without exception. Core packages take no dependency; only an optional package may, and it needs an ADR.
 - There are zero `from '@banto/...'` imports between packages.
   When several core packages need the same rule, do not hand-copy it: keep one original and a
   generated copy in each package. The date/time string rules have `packages/ui/src/datetime-core.ts` as the

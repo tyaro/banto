@@ -292,6 +292,13 @@ tauri を含まない headless のビルドには入らない。窓の位置を�
 [ADR-0040](adr/0040-local-pdf-document-window.md) §9（9 件目。Tauri の `with_webview` が渡す WebView2 の設定を触るため。
 どちらも tauri・wry が既に引いている版に揃え、`Cargo.lock` の crate は増えない。使うのは `local_documents.rs` の
 `apply_viewer_settings` の 1 か所で、`unsafe` もそこだけ）。
+画面の中で PDF を描く（Issue #1189）ために、オプションのパッケージ `@banto/pdf-viewer-svelte` が `pdfjs-dist` を
+実行時の依存にする判断は [ADR-0041](adr/0041-pdf-viewer-package.md)（10 件目。**`@banto/*` のパッケージが
+`dependencies` を持つ唯一の例外**。§4 の「依存は空」と §5 の「素の import は `svelte` だけ」に、名前を挙げた 1 件の
+許可を足す。根拠は、複数の下流が使うこと、PDF の解釈は自前で持てない大きさとセキュリティ境界であること、
+ブラウザーの表示は CSP と bearer token で使えないこと。pdf.js は使うときに動的 import で読み、worker・CMap・
+標準フォントの URL は呼び出し側が渡す。lockfile に増えるのは `pdfjs-dist` の 1 つ。増加量の測定と、ADR-0040 が
+同じ pdf.js を採らなかった場面との違いは ADR に書いた。コアとテンプレートのアプリには入れない）。
 
 ## 4. コア → オプションの逆依存禁止 [機械検査済み]
 
@@ -304,7 +311,11 @@ tauri を含まない headless のビルドには入らない。窓の位置を�
 
 現状の担保:
 
-- 全 `packages/@banto/*` の `dependencies` / `peerDependencies` は空。
+- 全 `packages/@banto/*` の `dependencies` / `peerDependencies` は空。**例外は 1 件**:
+  `@banto/pdf-viewer-svelte` の `dependencies` の `pdfjs-dist`（§3 の 10 件目、[ADR-0041](adr/0041-pdf-viewer-package.md)）。
+  機械検査（rule `empty-deps`）は `scripts/verify-architecture.mjs` の `PACKAGE_DEPENDENCY_ALLOWLIST` に
+  名前を挙げた依存だけを許す（増えても、宣言から消えたのに項目が残っても落ちる）。`peerDependencies` は例外なく空。
+  コアは依存を持たない。例外を足せるのはオプションのパッケージだけで、ADR が要る。
 - パッケージ間の `from '@banto/...'` import はゼロ。
   複数のコアパッケージで同じ決まりが要るときは、手で複製せず、1 つの原本から生成した写しを
   各パッケージに置く。日付・時刻の文字列の決まりは `packages/ui/src/datetime-core.ts` が原本で、
@@ -337,7 +348,8 @@ transport は `client: XxxClient` のように注入する（例: `AttachmentsPa
 アプリのエイリアス（SvelteKit 3 の subpath imports `#lib`。SvelteKit 2 までの `$lib`
 も引き続き検出する）が無いことを grep で確かめる（#325）。あわせて rule
 `package-bare-imports` が、`packages/*/src` の素の import 指定子を `svelte`・`svelte/*`
-（と相対パス）だけに限る（コメントは除いて検査。`$app/`・`@tauri-apps/`・`@lucide/svelte` などで落ちる。
+（と相対パス）だけに限る（例外は §4 の `PACKAGE_DEPENDENCY_ALLOWLIST` の 1 件: `pdfjs-dist` を
+`packages/pdf-viewer-svelte/src/pdfjs.ts` の 1 ファイルからだけ import できる。ADR-0041。コメントは除いて検査。`$app/`・`@tauri-apps/`・`@lucide/svelte` などで落ちる。
 依存を宣言できない§4 のもとで、モノレポでは巻き上げで通り、依存を持たない派生アプリでだけ壊れるのを防ぐ。
 ADR-0018 §5）。transport の注入の形はレビューで担保する。
 

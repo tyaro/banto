@@ -366,6 +366,7 @@ npm パッケージ（`packages/`、すべて `@banto/*`、ライセンスはリ
 | `@banto/ui`                | 汎用 UI 部品（PageHeader・SurfaceCard（`tone` で主役／標準／補助の 3 段）・StatusBadge・IconButton・Empty/Error/LoadingState） |
 | `@banto/image-assets`      | ブラウザ側の画像の原本・取込検査・object URL の寿命（ADR-0020、オプション・未配線）                                            |
 | `@banto/touch-keys-svelte` | タッチ向けの画面内テンキー・文字キーボード（ADR-0036、オプション。配線は `/ui-demo` の見本だけ）                               |
+| `@banto/pdf-viewer-svelte` | 画面の中の PDF の表示（バイト列を canvas に 1 ページずつ。ADR-0041、オプション・未配線。`pdfjs-dist` に依存）                  |
 
 Rust クレート（`crates/`、MIT）:
 

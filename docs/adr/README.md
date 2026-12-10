@@ -86,6 +86,7 @@ conventions.md の各不変条件の背後にある判断は、対応する ADR 
 | [0038](0038-modal-backdrop-inert.md)                | モーダルな層の外側は、`layering.ts` の 1 か所が `inert` にする（Issue #1055。いちばん上の層が背景を決める・付けた `inert` だけ外す・知らせの要素は止めず中の操作部を止める・`ThreePaneLayout` の重ねたペインを真のモーダルに） | Accepted                   |
 | [0039](0039-external-url-opener.md)                 | 外部の URL は、scheme を限った 1 つの関数と、範囲を絞った opener plugin で開く（Issue #1071 の前半。既定は https だけ、capability は scope つきの `opener:allow-open-url` だけ、`isTauri`・`invoke` は注入）                   | Accepted                   |
 | [0040](0040-local-pdf-document-window.md)           | 手元の PDF は、資料のフォルダの中だけを、アプリの別窓で開く（Issue #1071 の後半。独自 scheme `banto-doc` + 組み込みの PDF ビューア、URL にパスを載せない、検査は Rust で要求ごと、フォルダは設定 `documents.dir`）             | Accepted                   |
+| [0041](0041-pdf-viewer-package.md)                  | 画面の中の PDF の表示は、pdf.js に依存する新しいオプションのパッケージ `@banto/pdf-viewer-svelte` に置く（Issue #1189。`@banto/*` で実行時の依存を持つ唯一の例外、使うときに読む、テンプレート未配線）                         | Accepted                   |
 
 ## ADR 化候補（未着手・バックフィルはしない）
 
