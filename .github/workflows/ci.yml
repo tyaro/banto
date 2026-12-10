@@ -34,12 +34,13 @@ jobs:
   # （HEAD^1 = 検証した base、HEAD^2 = 検証した head）と full を artifact
   # `ci-verified-base` に残す。REST の pull_requests[].base.sha は使わない
   # （merge commit の base 親と一致する保証が無いため）。
-  # 判定: head の祖先（first-parent、最大 10 個）を近い順に見て、ci.yml の run が
-  # 成功（= 全ジョブ成功）し、その記録が full=true・記録した head がそのコミット・
+  # 判定: head の祖先（first-parent、最大 10 個）を近い順に見て、ci.yml の完了した run で
+  # E2E (visual + axe-core) 以外のジョブが全部 success / skipped（visual だけの失敗は許す。
+  # 作り直しの前の run は visual が落ちているため）、その記録が full=true・記録した head がそのコミット・
   # 記録した base が今の HEAD^1 と一致するもっとも近いものを基準にする。基準からの
   # 差分が `e2e/visual/**/*-snapshots/*.png` だけなら full=false にし、
   # E2E (visual + axe-core) 以外を飛ばす。飛ばした run の記録は full=false なので
-  # 次の基準にはならない（全部走って成功した run だけが基準）。
+  # 次の基準にはならない（全部走って visual 以外が成功した run だけが基準）。
   # 安全側: pull_request 以外・fork・API / git / artifact の失敗・記録なし・
   # base の不一致（旧 base で成功 → main が進む → 基準画像だけ、を含む）・
   # それ以外のパスの差分は、どれも full=true。判定の理由はログに出す。
@@ -155,8 +156,16 @@ jobs:
           ancestors=$(git rev-list --first-parent --max-count=11 "$VHEAD" | tail -n +2) || full "git rev-list に失敗"
           ref=""
           for c in $ancestors; do
-            ids=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$c&event=pull_request&status=success&per_page=20"               --jq '.workflow_runs[].id') || full "workflow run の取得に失敗"
+            # 成功した run に限らない: 基準画像を作り直す前の run は visual が落ちて失敗している（#740 の
+            # 当初の status=success では基準が一度も見つからなかった）。完了した run を取り、visual 以外の
+            # ジョブが全部 success / skipped のものだけを基準にする（下の jobs の検査）。
+            ids=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$c&event=pull_request&status=completed&per_page=20" \
+              --jq '.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure") | .id') || full "workflow run の取得に失敗"
             for id in $ids; do
+              bad=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
+                --jq '[.jobs[] | select(.name != "E2E (visual + axe-core)") | select(.conclusion != "success" and .conclusion != "skipped") | .name] | join(", ")') \
+                || { echo "run $id（$c）: ジョブの取得に失敗"; continue; }
+              if [ -n "$bad" ]; then echo "run $id（$c）: visual 以外に成功していないジョブ: $bad"; continue; fi
               d="$RUNNER_TEMP/rec-$id"
               if ! gh run download "$id" -R "$REPO" -n ci-verified-base -D "$d" >/dev/null 2>&1; then
                 echo "run $id（$c）: 記録なし"; continue
@@ -165,10 +174,10 @@ jobs:
               if [ "$rf" != true ]; then echo "run $id（$c）: 一部を飛ばした run なので基準にしない"; continue; fi
               if [ "$rh" != "$c" ]; then echo "run $id（$c）: 記録した head が $rh で不一致"; continue; fi
               if [ "$rb" != "$VBASE" ]; then echo "run $id（$c）: 検証した base が $rb で今の $VBASE と不一致"; continue; fi
-              ref=$c; echo "基準: run $id（head $c、base $rb、全部成功）"; break 2
+              ref=$c; echo "基準: run $id（head $c、base $rb、visual 以外は成功）"; break 2
             done
           done
-          [ -n "$ref" ] || full "直近 10 コミットに、同じ base を全部検証して成功した run の記録が無い"
+          [ -n "$ref" ] || full "直近 10 コミットに、同じ base を全部検証して visual 以外が成功した run の記録が無い"
           files=$(git diff --no-renames --name-only "$ref" "$VHEAD") || full "git diff に失敗"
           echo "差分のファイル:"; echo "${files:-（なし）}"
           other=$(printf '%s\n' "$files" | grep -v -E '^$|^e2e/visual/(.+/)?[^/]+-snapshots/[^/]+\.png$' || true)
