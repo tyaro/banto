@@ -13,10 +13,15 @@
     ".": {
       "svelte": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./vite": {
+      "types": "./vite/index.d.ts",
+      "default": "./vite/index.js"
     }
   },
   "files": [
-    "src"
+    "src",
+    "vite"
   ],
   "publishConfig": {
     "registry": "https://npm.pkg.github.com",

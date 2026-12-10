@@ -23,6 +23,7 @@ pnpm install                       # 外れた依存の反映（lockfile も更�
 | `@banto/charts` / `@banto/dock-svelte` / Glass テーマ / control-room テーマ / コマンドパレット |    ✗    |    ✓     |  ✓   |       ✗       |
 | `@banto/attachments` / `@banto/report` / `@banto/tree-svelte` のデモ                           |    ✗    |    ✗     |  ✓   |       ✗       |
 | `@banto/touch-keys-svelte` の見本（`/ui-demo` のカード）                                       |    ✗    |    ✗     |  ✓   |       ✗       |
+| `@banto/pdf-viewer-svelte` の見本（`/ui-demo` のカード）                                       |    ✗    |    ✗     |  ✓   |       ✗       |
 | `items` デモリソース一式                                                                       |    ✓    |    ✓     |  ✓   | ✗（追加削除） |
 
 - テンプレートは `full` 相当で出荷され、scaffold は基本「引く」だけ。`display` だけが
@@ -33,8 +34,8 @@ pnpm install                       # 外れた依存の反映（lockfile も更�
   （下記「`@banto/image-assets`」、[ADR-0020](../adr/0020-image-assets-package.md)）。
 - `@banto/touch-keys-svelte` の配線は `/ui-demo` のカード 1 枚だけで、`full` 以外のプリセットが外す
   （下記「`@banto/touch-keys-svelte`」、[ADR-0036](../adr/0036-touch-keys-package.md)）。パッケージ本体は残る。
-- `@banto/pdf-viewer-svelte` もテンプレート未配線（アプリが依存しない）のため scaffold は触れない
-  （下記「`@banto/pdf-viewer-svelte`」、[ADR-0041](../adr/0041-pdf-viewer-package.md)）。
+- `@banto/pdf-viewer-svelte` の配線も `/ui-demo` のカード 1 枚だけで、`full` 以外のプリセットが外す
+  （下記「`@banto/pdf-viewer-svelte`」、[ADR-0041](../adr/0041-pdf-viewer-package.md)）。パッケージ本体は残る。
 - 設計は [design/scaffold-presets-plan.md](../design/scaffold-presets-plan.md)、
   受け入れ検査は `.github/workflows/template-acceptance.yml`（4 プリセットの
   scaffold → verify:architecture → check → build → cargo test）。
@@ -353,19 +354,38 @@ DB/バックエンド配線を持たない最小デモ。`pnpm scaffold` の min
 
 ### `@banto/pdf-viewer-svelte`（画面の中の PDF の表示、Issue #1189）
 
-テンプレートのアプリには配線していない（`apps/admin-template/package.json` に依存が無い）ので、
-アプリ側に外す配線は無く、`pnpm scaffold` もどのプリセットでも触れない。パッケージ本体を
-同梱のままにしても、使わないアプリのバンドルには何も入らない。ただし `@banto/*` で唯一、実行時の依存
-（`pdfjs-dist`）を持つ（[ADR-0041](../adr/0041-pdf-viewer-package.md)）ので、依存ごと消したい場合は以下。
+`pnpm scaffold --preset minimal|standard|display` は自動で外す（`full` は残す。`--interactive` の
+custom では `pdfViewer`）。テンプレートの配線は `/ui-demo` のカード 1 枚だけで（#1189 PR2）、ナビは変わらない。
+手で外すなら以下（scaffold の `removePdfViewer` と 1 対 1）。
+
+1. `apps/admin-template/src/routes/(app)/ui-demo/+page.svelte` の `[scaffold:pdf-viewer]` の印で囲んだ
+   3 つの領域（script の import と状態、markup のカード、カードの外の `<Modal>`）を消す。
+2. `apps/admin-template/vite.config.ts` の `[scaffold:pdf-viewer]` の 2 つの領域（`pdfjsAssets` の import と、
+   `plugins` の `pdfjsAssets()`）を消す。ビルドの出力から `pdfjs/`（worker・CMap・標準フォント、約 3.5 MB）が無くなる。
+3. `apps/admin-template/src/lib/banto/pdfViewerMessages.ts`（Paraglide の束）を消す。
+4. `apps/admin-template/messages/{ja,en}.json` の `pdfViewer.*` と `uiDemo.pdfViewer.*` のキーを消す。
+5. `apps/admin-template/package.json` の `@banto/pdf-viewer-svelte` の依存を消し、`pnpm install` で
+   lockfile を更新する（`.svelte.ts` を持たないパッケージなので、`optimizeDeps.exclude` には元から載っていない）。
+6. 見本の PDF の 2 つのファイル（`apps/admin-template/static/ui-demo/pdf/sample.pdf` と
+   `apps/admin-template/static/ui-demo/pdf/cjk-no-embed.pdf`）と、それを作る `scripts/make-ui-demo-pdfs.mjs` を消す。
+   **`static/ui-demo/` をフォルダごと消さない**（自分で置いたほかの見本や画像も消えてしまう）。`pdf/` と
+   `ui-demo/` は、空になったときだけ消す（scaffold も同じ）。
+7. `e2e/tests/pdf-viewer.spec.ts` を消す。`ui-demo` の基準画像（`e2e/visual`）を使い続けるなら、
+   `visual-baselines.yml` で作り直す。
+
+パッケージ本体（`packages/pdf-viewer-svelte`）は scaffold では消えない。同梱のままにしても、使わないアプリの
+バンドルには何も入らない。ただし `@banto/*` で唯一、実行時の依存（`pdfjs-dist`）を持つ
+（[ADR-0041](../adr/0041-pdf-viewer-package.md)）ので、依存ごと消したい場合は、上に続けて以下。
 
 1. `packages/pdf-viewer-svelte/` を削除する。
 2. ルートの `package.json` の `pnpm.ignoredOptionalDependencies` から `@napi-rs/canvas` を外し、
    `pnpm install` で lockfile を更新する（`pdfjs-dist` が lockfile から消える）。
 3. `scripts/verify-architecture.mjs` の `PACKAGE_DEPENDENCY_ALLOWLIST` から `packages/pdf-viewer-svelte` の
-   項目を外す（残すと rule `empty-deps` が「項目のパッケージが無い」で落ちる）。`scripts/scaffold.test.mjs` の
-   `EXCLUDED` からも外す。
+   項目を外す（残すと rule `empty-deps` が「項目のパッケージが無い」で落ちる）。`scripts/scaffold.mjs` の
+   `pdfViewer`（remover・`OPTIONAL_ASSETS`・`PRESETS`・`ORDER`・`STEP_MARKERS`）と、`scripts/scaffold.test.mjs` の
+   `ASSET_PACKAGES`・期待値からも外す。
 4. `docs/` と README の `@banto/pdf-viewer-svelte` の参照（template-scope §3 の行・本節・ADR-0041・
-   conventions §3〜§5 の例外の記述など）を消すか、スコープ無しの書き方に直す（`verify:architecture` の
+   レシピ [pdf-viewer.md](pdf-viewer.md)・conventions §3〜§5 の例外の記述など）を消すか、スコープ無しの書き方に直す（`verify:architecture` の
    rule `docs-package-refs` が実在しないパッケージの参照を落とす）。
 
 ### `@banto/touch-keys-svelte`（タッチ向けの画面内キー、Issue #937）

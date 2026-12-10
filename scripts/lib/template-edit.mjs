@@ -605,6 +605,29 @@ export function createEditor({ repoRoot, dryRun = false, strict = false, tidy = 
 	}
 
 	/**
+	 * ディレクトリを、**中身が空のときに限って**削除する（再帰はしない）。派生アプリが同じ
+	 * フォルダに置いたほかのファイルを巻き込まないためで、`removeFile` で banto の物だけを
+	 * 消した後に呼ぶ。ほかの物が残っていれば、消さずに報告だけする（失敗ではない）。
+	 * 既に無ければ静かにスキップ（`--strict` でも失敗にしない。空かどうかは前提ではない）。
+	 * `--dry-run` では消さないので、「この実行で消す予定の物」を除いて空かを見る。
+	 */
+	function removeDirIfEmpty(relPath, label) {
+		const abs = path.join(repoRoot, relPath);
+		if (!fs.existsSync(abs)) {
+			changes.push(`  = ${relPath}: ${label}（削除済み）`);
+			return;
+		}
+		const left = fs.readdirSync(abs).filter((name) => !removed.has(`${relPath}/${name}`));
+		if (left.length > 0) {
+			changes.push(`  = ${relPath}: ${label}（ほかのファイルがあるので残す: ${left.join(', ')}）`);
+			return;
+		}
+		removed.add(relPath);
+		changes.push(`  ✔ ${relPath}: ${label}（空のディレクトリ削除）`);
+		if (!dryRun) fs.rmdirSync(abs);
+	}
+
+	/**
 	 * ファイルを冪等に**作成**する（プリセットの「足す」工程用。
 	 * display-preset-plan.md §3.2 / scaffold.mjs の `applyDisplayDefaults`）。
 	 *
@@ -661,6 +684,7 @@ export function createEditor({ repoRoot, dryRun = false, strict = false, tidy = 
 		jsonField,
 		removeFile,
 		removeDir,
+		removeDirIfEmpty,
 		report,
 		get failures() {
 			return failures;

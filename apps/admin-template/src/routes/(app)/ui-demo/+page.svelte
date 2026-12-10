@@ -211,6 +211,72 @@
 		);
 	}
 	// [scaffold:touch-keys] end
+	// [scaffold:pdf-viewer] begin
+	// PdfViewer card (#1189, ADR-0041): the optional `@banto/pdf-viewer-svelte`.
+	// The page reads the bytes (here the bundled samples, with `fetch`; a real app
+	// reads an authenticated API with `apiFetch`) and hands them to the viewer in a
+	// Modal. The pdf.js worker, CMaps and standard fonts come from the app's own
+	// origin: `pdfjsAssets()` in vite.config.ts serves them under
+	// `/pdfjs/<pdf.js version>/`, and `pdfjsAssetUrls()` builds the matching URLs -
+	// a page loaded before an update never gets the worker of another version
+	// (docs/recipes/pdf-viewer.md).
+	//
+	// `pdfRun` is the generation of the request. Every open and every close bumps
+	// it, and an answer is used only while its generation is still the current
+	// one - so a slow answer that arrives after another PDF is shown, or after the
+	// dialog was closed, is dropped instead of replacing what is on screen.
+	// `pnpm scaffold` removes the three `[scaffold:pdf-viewer]` regions of this file.
+	import { resolve as resolvePath } from '$app/paths';
+	import { PdfViewer, pdfjsAssetUrls } from '@banto/pdf-viewer-svelte';
+	import { pdfViewerMessages } from '#lib/banto/pdfViewerMessages.js';
+
+	// Base-path aware (`/` or `/<base>/`).
+	const pdfAppRoot = resolvePath('/');
+	const pdfAssets = pdfjsAssetUrls(`${pdfAppRoot}pdfjs/`);
+	// `missing.pdf` is not shipped, on purpose.
+	const pdfSamples = {
+		sample: 'sample.pdf',
+		cjk: 'cjk-no-embed.pdf',
+		missing: 'missing.pdf'
+	} as const;
+	const pdfMessagesText = pdfViewerMessages();
+	let pdfOpen = $state(false);
+	let pdfStatus = $state<'loading' | 'ready' | 'missing' | 'failed'>('loading');
+	let pdfData = $state.raw<ArrayBuffer | null>(null);
+	let pdfRun = 0;
+
+	async function openPdf(name: keyof typeof pdfSamples): Promise<void> {
+		const run = ++pdfRun;
+		pdfOpen = true;
+		pdfStatus = 'loading';
+		pdfData = null;
+		try {
+			const res = await fetch(`${pdfAppRoot}ui-demo/pdf/${pdfSamples[name]}`);
+			if (run !== pdfRun) return;
+			// A static file that is not there: 404, or the SPA fallback page with 200
+			// (banto-serve and vite answer every unknown path with index.html). An API
+			// answers 404 - there, `res.status` alone is enough.
+			const type = res.headers.get('content-type') ?? '';
+			if (res.status === 404 || type.startsWith('text/html')) {
+				pdfStatus = 'missing';
+				return;
+			}
+			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			const bytes = await res.arrayBuffer();
+			if (run !== pdfRun) return;
+			pdfData = bytes;
+			pdfStatus = 'ready';
+		} catch {
+			if (run === pdfRun) pdfStatus = 'failed';
+		}
+	}
+
+	function closePdf(): void {
+		pdfRun += 1;
+		pdfOpen = false;
+		pdfData = null;
+	}
+	// [scaffold:pdf-viewer] end
 
 	// HeaderNav card (nav-menubar-plan PR-2): one set of entries drawn twice -
 	// in a wide frame (groups, a badge) and a narrow one (entries moved into
@@ -1921,6 +1987,37 @@
 			/>
 		</div>
 	</SurfaceCard>
+	<!-- [scaffold:pdf-viewer] begin -->
+	<!-- Last on the page, so the cards above keep their place in the screenshots. -->
+	<SurfaceCard title="PdfViewer" description={m['uiDemo.pdfViewer.desc']()}>
+		<div class="row" data-testid="ui-demo-pdf-viewer">
+			<button
+				type="button"
+				class="banto-btn banto-btn--secondary"
+				data-testid="ui-demo-pdf-open-sample"
+				onclick={() => openPdf('sample')}
+			>
+				{m['uiDemo.pdfViewer.openSample']()}
+			</button>
+			<button
+				type="button"
+				class="banto-btn banto-btn--secondary"
+				data-testid="ui-demo-pdf-open-cjk"
+				onclick={() => openPdf('cjk')}
+			>
+				{m['uiDemo.pdfViewer.openCjk']()}
+			</button>
+			<button
+				type="button"
+				class="banto-btn banto-btn--secondary"
+				data-testid="ui-demo-pdf-open-missing"
+				onclick={() => openPdf('missing')}
+			>
+				{m['uiDemo.pdfViewer.openMissing']()}
+			</button>
+		</div>
+	</SurfaceCard>
+	<!-- [scaffold:pdf-viewer] end -->
 </div>
 
 <!-- Outside the cards: under the glass preset SurfaceCard has a
@@ -2008,6 +2105,30 @@
 		<p class="body-text">{m['uiDemo.overlay.hostedBody']()}</p>
 	</Modal>
 </div>
+<!-- [scaffold:pdf-viewer] begin -->
+<!-- The viewer fills its container (`height: 100%`), so the wrapper sets the height.
+     It is mounted only once the bytes are here; closing the dialog unmounts it, which
+     closes the document. -->
+<Modal
+	open={pdfOpen}
+	title={m['uiDemo.pdfViewer.dialogTitle']()}
+	width="960px"
+	messages={overlayMessages}
+	onclose={closePdf}
+>
+	<div data-testid="ui-demo-pdf-dialog" data-status={pdfStatus} style:height="min(70vh, 720px)">
+		{#if pdfStatus === 'ready'}
+			<PdfViewer data={pdfData} {...pdfAssets} messages={pdfMessagesText} />
+		{:else if pdfStatus === 'loading'}
+			<p class="body-text" role="status">{m['uiDemo.pdfViewer.loading']()}</p>
+		{:else if pdfStatus === 'missing'}
+			<p class="body-text" role="alert">{m['uiDemo.pdfViewer.missing']()}</p>
+		{:else}
+			<p class="body-text" role="alert">{m['uiDemo.pdfViewer.failed']()}</p>
+		{/if}
+	</div>
+</Modal>
+<!-- [scaffold:pdf-viewer] end -->
 
 <CommandPalette
 	bind:open={paletteOpen}

@@ -26,6 +26,7 @@
     "@banto/dock-svelte": "workspace:*",
     "@banto/forms": "workspace:*",
     "@banto/grid-svelte": "workspace:*",
+    "@banto/pdf-viewer-svelte": "workspace:*",
     "@banto/report": "workspace:*",
     "@banto/theme": "workspace:*",
     "@banto/touch-keys-svelte": "workspace:*",

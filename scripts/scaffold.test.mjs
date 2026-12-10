@@ -59,14 +59,14 @@ test('--interactive --dry-run はプリセット選択（1=minimal）を pipe st
 });
 
 test('--interactive --dry-run は custom（5）で資産ごとの残す/削除を pipe stdin から読む', () => {
-	// charts/dock は残す(Y)、それ以外（glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys）は
-	// 削除する(n)。custom で聞かれるのは**オプション資産10種だけ**（display の items/画面削除は
+	// charts/dock は残す(Y)、それ以外（glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys/pdfViewer）は
+	// 削除する(n)。custom で聞かれるのは**オプション資産11種だけ**（display の items/画面削除は
 	// 一括適用なので個別トグルの対象外 — scaffold.mjs の `CUSTOM_TOGGLEABLE`）。
-	const res = run(['--interactive', '--dry-run'], '5\nY\nY\nn\nn\nn\nn\nn\nn\nn\nn\n');
+	const res = run(['--interactive', '--dry-run'], '5\nY\nY\nn\nn\nn\nn\nn\nn\nn\nn\nn\n');
 	assert.equal(res.status, 0, `非0終了:\n${res.stdout}\n${res.stderr}`);
 	assert.match(
 		res.stdout,
-		/削除する資産: glass, controlRoom, commandPalette, attachments, report, tree, configDrafts, touchKeys/
+		/削除する資産: glass, controlRoom, commandPalette, attachments, report, tree, configDrafts, touchKeys, pdfViewer/
 	);
 });
 
@@ -92,10 +92,10 @@ test('--interactive は確認で n を選ぶと変更せずに正常終了する
 test('--preset display --dry-run --strict が全アンカー一致で通り、削除と追加の両方を計画する', () => {
 	const res = run(['--preset', 'display', '--dry-run', '--strict'], '');
 	assert.equal(res.status, 0, `非0終了:\n${res.stdout}\n${res.stderr}`);
-	// minimal の10資産 + display 固有の3 remover、そして唯一の「足す」工程。
+	// minimal の11資産 + display 固有の3 remover、そして唯一の「足す」工程。
 	assert.match(
 		res.stdout,
-		/削除する資産: charts, dock, glass, controlRoom, commandPalette, attachments, report, tree, configDrafts, touchKeys, items, adminPages, dashboard/
+		/削除する資産: charts, dock, glass, controlRoom, commandPalette, attachments, report, tree, configDrafts, touchKeys, pdfViewer, items, adminPages, dashboard/
 	);
 	assert.match(res.stdout, /足す工程: displayDefaults/);
 	// display の「足す」側の要（plan §3.2）。どれが欠けても表示専用アプリとして
@@ -133,19 +133,20 @@ test('packages/ の全パッケージが scaffold の判断（remover / コア /
 	const CORE = new Set(['admin-core', 'forms', 'theme', 'grid-svelte', 'ui']);
 	// 資産 → 対応パッケージ（アプリ内資産のみの glass/commandPalette はパッケージ無し）
 	// touch-keys-svelte（ADR-0036、#937 T7）は `/ui-demo` のカードとして配線したので、remover（touchKeys）を持つ。
+	// pdf-viewer-svelte（ADR-0041、#1189 PR2）も同じ（remover は pdfViewer）。
 	const ASSET_PACKAGES = new Set([
 		'charts',
 		'dock-svelte',
 		'attachments',
 		'report',
 		'tree-svelte',
-		'touch-keys-svelte'
+		'touch-keys-svelte',
+		'pdf-viewer-svelte'
 	]);
 	// 意図的な除外（レシピのみ・未配線。scaffold.mjs 冒頭 doc と plan §3 の決定）。
 	// image-assets（ADR-0020 §6）もアプリが依存しない未配線のオプションで、外すアプリ側の配線が無い。
 	// パッケージ本体は他の remover と同じく同梱のまま（消すと docs の参照が rule docs-package-refs に落ちる）。
-	// pdf-viewer-svelte（ADR-0041、#1189）も未配線（アプリが依存しない。`/ui-demo` への配線は次の PR で、そのとき remover に移す）。
-	const EXCLUDED = new Set(['scan-wedge', 'image-assets', 'pdf-viewer-svelte']);
+	const EXCLUDED = new Set(['scan-wedge', 'image-assets']);
 
 	const source = fs.readFileSync(path.join(repoRoot, 'scripts/scaffold.mjs'), 'utf8');
 	const dirs = fs
@@ -187,9 +188,10 @@ test('各プリセットの全工程が ORDER に載っていて、計画出力�
 			'report',
 			'tree',
 			'configDrafts',
-			'touchKeys'
+			'touchKeys',
+			'pdfViewer'
 		],
-		standard: ['attachments', 'report', 'tree', 'touchKeys'],
+		standard: ['attachments', 'report', 'tree', 'touchKeys', 'pdfViewer'],
 		full: [],
 		display: [
 			'charts',
@@ -202,6 +204,7 @@ test('各プリセットの全工程が ORDER に載っていて、計画出力�
 			'tree',
 			'configDrafts',
 			'touchKeys',
+			'pdfViewer',
 			'items',
 			'adminPages',
 			'dashboard',
@@ -644,7 +647,7 @@ test('charts だけを外して dock を残すと、背景レイヤーの見本�
 	// custom で charts だけ外したとき、ページと demo の spec に charts の参照が残らず、一覧と入力は残る。
 	const dir = copyRepo();
 	try {
-		const answers = ['5', 'n', ...Array(9).fill('Y'), 'y'].join('\n') + '\n';
+		const answers = ['5', 'n', ...Array(10).fill('Y'), 'y'].join('\n') + '\n';
 		const res = runIn(dir, ['--interactive'], answers);
 		assert.equal(res.status, 0, `charts だけの削除が失敗:\n${res.stdout}\n${res.stderr}`);
 		assert.match(res.stdout, /削除する資産: charts\n/);
@@ -710,7 +713,7 @@ const SETTINGS_APPEARANCE =
 /** custom の回答（OPTIONAL_ASSETS の順: charts, dock, glass, controlRoom, パレット, …）。n=外す。 */
 function customAnswers({ glass, controlRoom }) {
 	const keep = (removed) => (removed ? 'n' : 'Y');
-	const answers = ['5', 'Y', 'Y', keep(glass), keep(controlRoom), ...Array(6).fill('Y'), 'y'];
+	const answers = ['5', 'Y', 'Y', keep(glass), keep(controlRoom), ...Array(7).fill('Y'), 'y'];
 	return answers.join('\n') + '\n';
 }
 
@@ -997,6 +1000,85 @@ test('glass だけ・control-room だけを外した生成先も prettier の整
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
+	}
+});
+
+// PDF の表示（#1189 PR2）: custom で pdfViewer だけを外す。`/ui-demo` の 3 領域と `vite.config.ts` の
+// 2 領域が消え、隣の touch-keys のカードは残り、生成先は整形を満たす（縫い目の空行が残らない）。
+test('pdfViewer だけを外すと、/ui-demo と vite.config から PDF の配線だけが消える', async () => {
+	const dir = copyRepo();
+	try {
+		const answers = ['5', ...Array(10).fill('Y'), 'n', 'y'].join('\n') + '\n';
+		const res = runIn(dir, ['--interactive'], answers);
+		assert.equal(res.status, 0, `pdfViewer だけの削除が失敗:\n${res.stdout}\n${res.stderr}`);
+		assert.match(res.stdout, /削除する資産: pdfViewer\n/);
+		const app = path.join(dir, 'apps/admin-template');
+		const read = (rel) => fs.readFileSync(path.join(app, rel), 'utf8');
+		const page = read('src/routes/(app)/ui-demo/+page.svelte');
+		for (const gone of ['PdfViewer', 'pdfViewer', 'openPdf', '[scaffold:pdf-viewer]', '$app/paths'])
+			assert.ok(!page.includes(gone), `/ui-demo に ${gone} が残っている`);
+		for (const kept of ['[scaffold:touch-keys] begin', '<TouchKeysHost', '<CommandPalette'])
+			assert.ok(page.includes(kept), `/ui-demo から ${kept} が消えた`);
+		const vite = read('vite.config.ts');
+		for (const gone of ['pdfjsAssets', 'pdf-viewer'])
+			assert.ok(!vite.includes(gone), `vite.config.ts に ${gone} が残っている`);
+		assert.ok(vite.includes('tailwindcss(),'), 'vite.config.ts の plugins が壊れた');
+		assert.ok(!read('package.json').includes('pdf-viewer'), '依存が残っている');
+		for (const locale of ['ja', 'en']) {
+			const keys = Object.keys(JSON.parse(read(`messages/${locale}.json`)));
+			assert.deepEqual(
+				keys.filter((key) => /^(uiDemo\.)?pdfViewer\./.test(key)),
+				[],
+				`messages/${locale}.json に文言が残っている`
+			);
+			assert.ok(keys.includes('uiDemo.touchKeys.desc'), `messages/${locale}.json が壊れた`);
+		}
+		for (const rel of [
+			'apps/admin-template/src/lib/banto/pdfViewerMessages.ts',
+			'apps/admin-template/static/ui-demo',
+			'scripts/make-ui-demo-pdfs.mjs',
+			'e2e/tests/pdf-viewer.spec.ts'
+		])
+			assert.ok(!fs.existsSync(path.join(dir, rel)), `${rel} が残っている`);
+		assert.ok(
+			fs.existsSync(path.join(dir, 'packages/pdf-viewer-svelte/package.json')),
+			'パッケージ本体が消えた'
+		);
+		assert.deepEqual(await prettierViolations(dir), [], '生成先が整形とずれている');
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// 見本の PDF は 2 つのファイルだけを消す（#1192 のレビュー）。`static/ui-demo/` は派生アプリが
+// ほかの見本や画像を置ける場所なので、関係の無いファイルとそのフォルダは残す。
+test('pdfViewer を外しても、static/ui-demo に置いたほかのファイルは残る', () => {
+	const dir = copyRepo();
+	try {
+		const demo = path.join(dir, 'apps/admin-template/static/ui-demo');
+		fs.writeFileSync(path.join(demo, 'logo.png'), 'not ours');
+		fs.writeFileSync(path.join(demo, 'pdf/manual.pdf'), 'not ours');
+		fs.mkdirSync(path.join(demo, 'images'));
+		fs.writeFileSync(path.join(demo, 'images/photo.jpg'), 'not ours');
+		const answers = ['5', ...Array(10).fill('Y'), 'n', 'y'].join('\n') + '\n';
+		const res = runIn(dir, ['--interactive'], answers);
+		assert.equal(res.status, 0, `pdfViewer だけの削除が失敗:\n${res.stdout}\n${res.stderr}`);
+		for (const gone of ['pdf/sample.pdf', 'pdf/cjk-no-embed.pdf'])
+			assert.ok(!fs.existsSync(path.join(demo, gone)), `${gone} が残っている`);
+		for (const kept of ['logo.png', 'pdf/manual.pdf', 'images/photo.jpg'])
+			assert.equal(
+				fs.readFileSync(path.join(demo, kept), 'utf8'),
+				'not ours',
+				`${kept} が消えた（または書き換わった）`
+			);
+		assert.match(res.stdout, /static\/ui-demo\/pdf: .*ほかのファイルがあるので残す: manual\.pdf/);
+
+		// もう一度走らせても（PDF は消えた後）、残したファイルに触らない。
+		const again = runIn(dir, ['--interactive'], answers);
+		assert.equal(again.status, 0, `2 回目が失敗:\n${again.stdout}\n${again.stderr}`);
+		assert.ok(fs.existsSync(path.join(demo, 'pdf/manual.pdf')), '2 回目で manual.pdf が消えた');
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
 	}
 });
 

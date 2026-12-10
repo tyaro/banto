@@ -201,6 +201,7 @@ PC1台で使う間は何も設定しない（組み込み Web サーバは既定
 | ユーザーへ個別の権限を足す（ロールの段では表せない許可）                                               | [docs/recipes/add-permission.md](docs/recipes/add-permission.md)                                                                                                                                                                                                                                                                                                                                                               |
 | LAN の他端末に配信する / 閲覧公開 / TLS / PWA                                                          | [docs/recipes/lan-access.md](docs/recipes/lan-access.md)                                                                                                                                                                                                                                                                                                                                                                       |
 | DB の切り替え（SQLite / PostgreSQL）・バックアップ                                                     | [docs/recipes/database-backup.md](docs/recipes/database-backup.md)                                                                                                                                                                                                                                                                                                                                                             |
+| 画面の中で PDF を表示する（認証つきの API から読んでダイアログで開く。worker・CMap の配り方と CSP）    | [docs/recipes/pdf-viewer.md](docs/recipes/pdf-viewer.md)                                                                                                                                                                                                                                                                                                                                                                       |
 | スキャナ入力 / 通知トースト / ツリービュー / 画像の取り込み / タッチ端末の画面内キーを組み込む         | [docs/recipes/scan-wedge.md](docs/recipes/scan-wedge.md) / [notifications.md](docs/recipes/notifications.md) / [tree-svelte.md](docs/recipes/tree-svelte.md) / [three-pane-screen.md](docs/recipes/three-pane-screen.md) / [three-pane-dock.md](docs/recipes/three-pane-dock.md) / [image-assets.md](docs/recipes/image-assets.md) / [touch-keys.md](docs/recipes/touch-keys.md)（タッチ端末の画面内テンキー・文字キーボード） |
 | Tauri で dock のパネルを OS の別ウィンドウへ出す（位置と大きさを覚える）                               | [docs/recipes/panel-windows.md](docs/recipes/panel-windows.md)                                                                                                                                                                                                                                                                                                                                                                 |
 | 外部の URL を既定のブラウザで開く（scheme を限る。デスクトップとブラウザで同じ呼び出し）               | [docs/recipes/open-external-url.md](docs/recipes/open-external-url.md)                                                                                                                                                                                                                                                                                                                                                         |
@@ -351,22 +352,22 @@ npm パッケージ（`packages/`、すべて `@banto/*`、ライセンスはリ
 （2026-07-12 公開化に伴い統一）。モノレポ内ではソース直接参照、外部からは git 依存
 （サブディレクトリ指定）で消費する — 詳細は [docs/publishing.md](docs/publishing.md)）:
 
-| パッケージ                 | 内容                                                                                                                           |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `@banto/admin-core`        | リソース定義・データ/認証プロバイダ・Runesコンポーザブル                                                                       |
-| `@banto/grid-svelte`       | データグリッド（仮想化・編集・ソート/フィルタ・グルーピング）                                                                  |
-| `@banto/forms`             | スキーマ駆動フォーム + 入力コンポーネント                                                                                      |
-| `@banto/charts`            | SVGチャート（折れ線/棒/円/散布図/スパークライン/積立エリア/ガント 他）                                                         |
-| `@banto/dock-svelte`       | ドッキング/フローティングレイアウト                                                                                            |
-| `@banto/theme`             | CSS変数テーマ + ライト/ダーク/システム切替 + Glassプリセット                                                                   |
-| `@banto/report`            | 帳票/印刷（Markdownテンプレート + データバインド、M19）                                                                        |
-| `@banto/attachments`       | 添付ファイル/画像管理UI（M20）                                                                                                 |
-| `@banto/scan-wedge`        | バーコード/QRスキャナ（キーボードウェッジ）入力検出（M21）                                                                     |
-| `@banto/tree-svelte`       | ツリービュー（展開/選択/チェックボックス/遅延/ドラッグ/リネーム/tree-grid/tree-select）                                        |
-| `@banto/ui`                | 汎用 UI 部品（PageHeader・SurfaceCard（`tone` で主役／標準／補助の 3 段）・StatusBadge・IconButton・Empty/Error/LoadingState） |
-| `@banto/image-assets`      | ブラウザ側の画像の原本・取込検査・object URL の寿命（ADR-0020、オプション・未配線）                                            |
-| `@banto/touch-keys-svelte` | タッチ向けの画面内テンキー・文字キーボード（ADR-0036、オプション。配線は `/ui-demo` の見本だけ）                               |
-| `@banto/pdf-viewer-svelte` | 画面の中の PDF の表示（バイト列を canvas に 1 ページずつ。ADR-0041、オプション・未配線。`pdfjs-dist` に依存）                  |
+| パッケージ                 | 内容                                                                                                                                |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `@banto/admin-core`        | リソース定義・データ/認証プロバイダ・Runesコンポーザブル                                                                            |
+| `@banto/grid-svelte`       | データグリッド（仮想化・編集・ソート/フィルタ・グルーピング）                                                                       |
+| `@banto/forms`             | スキーマ駆動フォーム + 入力コンポーネント                                                                                           |
+| `@banto/charts`            | SVGチャート（折れ線/棒/円/散布図/スパークライン/積立エリア/ガント 他）                                                              |
+| `@banto/dock-svelte`       | ドッキング/フローティングレイアウト                                                                                                 |
+| `@banto/theme`             | CSS変数テーマ + ライト/ダーク/システム切替 + Glassプリセット                                                                        |
+| `@banto/report`            | 帳票/印刷（Markdownテンプレート + データバインド、M19）                                                                             |
+| `@banto/attachments`       | 添付ファイル/画像管理UI（M20）                                                                                                      |
+| `@banto/scan-wedge`        | バーコード/QRスキャナ（キーボードウェッジ）入力検出（M21）                                                                          |
+| `@banto/tree-svelte`       | ツリービュー（展開/選択/チェックボックス/遅延/ドラッグ/リネーム/tree-grid/tree-select）                                             |
+| `@banto/ui`                | 汎用 UI 部品（PageHeader・SurfaceCard（`tone` で主役／標準／補助の 3 段）・StatusBadge・IconButton・Empty/Error/LoadingState）      |
+| `@banto/image-assets`      | ブラウザ側の画像の原本・取込検査・object URL の寿命（ADR-0020、オプション・未配線）                                                 |
+| `@banto/touch-keys-svelte` | タッチ向けの画面内テンキー・文字キーボード（ADR-0036、オプション。配線は `/ui-demo` の見本だけ）                                    |
+| `@banto/pdf-viewer-svelte` | 画面の中の PDF の表示（バイト列を canvas に 1 ページずつ。ADR-0041、オプション。配線は `/ui-demo` の見本だけ。`pdfjs-dist` に依存） |
 
 Rust クレート（`crates/`、MIT）:
 

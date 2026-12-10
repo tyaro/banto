@@ -73,7 +73,7 @@ PDF を描くには、この決まりに例外が要る。
 - `pdfjs-dist` を import できるのは `packages/pdf-viewer-svelte/src/pdfjs.ts` だけ。
 - ほかのパッケージの決まりは変わらない（依存は空、素の import は `svelte`・`svelte/*` だけ）。
 
-### 4. テンプレートのアプリには、今は配線しない
+### 4. テンプレートのアプリには、今は配線しない（PR1 の時点。PR2 で `/ui-demo` に配線した。§6）
 
 この ADR の PR（PR1）は、パッケージ本体・単体試験・登録まで。admin-template は依存しない。scaffold は
 どのプリセットでも触れず、基準画像も変わらない（image-assets と同じ形、template-scope §3.1）。
@@ -87,6 +87,57 @@ PDF を描くには、この決まりに例外が要る。
 （v11.6.0）で、このパッケージはそのタグに無いので、今は fixture に足さない（ADR-0036 §3 と同じ）。
 依存を持つ初めてのパッケージなので、このパッケージを含むタグを切った後、fixture の依存と import に足して、
 外から入れたときに `pdfjs-dist` が付いてくることを確かめる。
+
+### 6. `/ui-demo` への配線と、worker・CMap・標準フォントの配り方（PR2、2026-12-10 追記）
+
+**配線**: テンプレートの配線は `/ui-demo` のカード 1 枚だけ（touch-keys と同じ形）。同梱の見本の PDF を `fetch` で
+読み、`@banto/ui` の Modal の中の `PdfViewer` に渡す。scaffold は remover `pdfViewer` を持ち、`minimal`・`standard`・
+`display` で外す（`full` は残す）。取得中に別の PDF へ切り替えた・閉じた後に届いた応答は、**呼び出し側が世代番号で
+照合して捨てる**（部品は渡された `data` の追い越しは捨てるが、アプリの取得の順番は知らない）。レシピも同じ形で書く。
+
+**配り方**: パッケージが Vite のプラグイン `pdfjsAssets()`（`@banto/pdf-viewer-svelte/vite`）を持つ。
+
+- `vite dev` では、`/pdfjs/<版>/...` への要求に `pdfjs-dist` のファイルを返す。`vite build` では、同じファイルを
+  クライアントの出力に `pdfjs/<版>/...`（ハッシュなしの名前）で出す。`adapter-static` の出力・`banto-serve`
+  （`embed-ui`）・Tauri のバンドルに、ほかの静的なファイルと同じように入る。
+- **URL に `pdfjs-dist` の版を入れる**（`/pdfjs/6.5.438/pdf.worker.min.mjs`。PR #1192 のレビュー）。アプリを更新しても、
+  更新の前から開いている画面は古い版の本体を持ったままでいる。版の入らない固定の URL で配ると、その画面が次に PDF を
+  開いたとき、新しい版の worker と組み合わさって開けない。版をフォルダの名前にすれば、古い画面は古い版の URL を指す。
+  サーバーにその版が無ければ要求が失敗し、既存の「開けない」の知らせになる（黙って壊れない。読み込み直すと直る）。
+  版の入らない URL では配らない。
+- URL は、パッケージの `pdfjsAssetUrls(base)` が作る。版は `src/pdfjs.ts` が `pdfjs-dist/package.json` から取る
+  （版の文字列だけがバンドルに入る。§3 の「import できるのは `src/pdfjs.ts` だけ」のまま）。アプリのバンドルに入った
+  本体と同じパッケージの版なので、画面が持つ本体と URL の版は必ず合う。プラグインは同じファイルをディスクから読む
+  （`pdfjsVersion()`）。検討した別の形: 実行時に `pdfjs.version` を読む（URL が `loadPdfjs()` の後でしか作れず、部品の
+  プロパティを作り直すことになる）、呼び出し側が版を自分で書く（書き忘れと書き間違いが起きる）。
+- ファイルは、このパッケージが依存している `pdfjs-dist` から読む。**本体と worker の版がずれない**（ずれると pdf.js は
+  開けない）。ソースの木には写さない。`LICENSE` と、`cmaps/`・`standard_fonts/` の中の LICENSE も一緒に出す。
+- 下流は `vite.config.ts` に 1 行足せば同じことができる。Vite で作らないアプリのために、ファイルの表を返す
+  `pdfjsAssetFiles()` も出す。
+- **依存は増えない**。プラグインは Node の標準のモジュールだけを import する（`vite` も import しない）。
+  `pdfjs-dist` は import せず、場所を解決してファイルを読むだけなので、「`pdfjs-dist` を import できるのは
+  `src/pdfjs.ts` だけ」（§3）は変わらない。
+- プラグインは `src/` の外（`packages/pdf-viewer-svelte/vite/index.js` と `.d.ts`）に、素の JavaScript で置く。
+  ビルドのときに Node で動くコードで、ブラウザーのバンドルには入らない。`vite.config.ts` は Node が読み、Node は
+  `node_modules` の下の `.ts` の型を剥がさないので、`.ts` では Git のタグで入れた下流で読めない。
+  rule `package-bare-imports` が見るのは `packages/*/src` で、ここは対象の外（`node:` の import を許すための
+  例外は足していない）。
+- 検討した別の形: (a) `pdfjs-dist` から `static/pdfjs/` へ写すスクリプト。写しが古くなる（本体と worker の版がずれる）、
+  `.gitignore` と「ビルドの前に写す」手順がアプリごとに要る。(b) worker だけ `?url` で import する。Vite が worker を
+  アセットとして出せるが、CMap・標準フォントのフォルダは扱えず、配り方が 2 つに分かれる。
+- ビルドの出力は約 3.5 MB（187 ファイル: worker 1.3 MB、CMap 1.5 MB、標準フォント 0.8 MB）増える。読むのは、
+  PDF を開いたときに要る分だけ。外すと（scaffold の `pdfViewer`）出力からも無くなる。
+
+**CSP は変えない**（`banto_server::security_headers` と `tauri.conf.json`）。`banto-serve` が返す CSP の下で確かめた
+（`e2e/tests/pdf-viewer.spec.ts`、Chromium）。
+
+- worker は `script-src 'self'` で起動する（`worker-src` を書いていないので `script-src` が使われる）。pdf.js の
+  「worker を起動できないときに同じスレッドで動かす」代わりの道ではなく、本物の worker で動く。
+- CMap と標準フォントのファイルは `fetch` で読む（`connect-src 'self'`）。
+- 標準フォントは、読んだバイト列から `FontFace` を作る。URL から読むフォントではないので、`font-src` を足さなくても
+  描ける（ZapfDingbats で確かめた）。Helvetica などは、pdf.js の既定では端末のフォントで描く。
+- フォントを埋め込んでいない日本語の PDF（Type0、`UniJIS-UTF16-H`）の文字が出る。CMap を止めると出ない。
+- `'wasm-unsafe-eval'` は足さない（§2 のとおり、`wasmUrl` を渡さなければ WebAssembly を使わない）。
 
 ## ADR-0040 と判断が分かれる理由
 
@@ -188,16 +239,18 @@ conventions §3 の判断基準（P1-5）との照合: 自前実装が肥大化�
   説明を、その形に直した。2 件目を足すには、同じく ADR と許可リストの項目が要る。
 - 下流は、このパッケージを依存に足すと `pdfjs-dist` も入る。worker・CMap・標準フォントのファイルを自分の
   配信元に置くのは下流の仕事（Apache-2.0 などのファイルを配ることになるので、`pdfjs-dist` の `LICENSE` と、
-  `cmaps/`・`standard_fonts/` の中の LICENSE のファイルを一緒に置く。手順は PR2 のレシピ）。
+  `cmaps/`・`standard_fonts/` の中の LICENSE のファイルを一緒に置く。パッケージの Vite のプラグイン
+  `pdfjsAssets()` がまとめて配る。決定 §6、[レシピ](../recipes/pdf-viewer.md)）。
 - **できないこと**: 文字の選択・検索、スクリーンリーダーでの本文の読み上げ（canvas の絵だけで、文字の
   レイヤーが無い。ページには `aria-label` が付くだけ）、PDF の中のリンク・フォーム、印刷・保存、パスワードつきの
   PDF、連続スクロール・サムネイル、ピンチでの拡大。本文を読み上げる必要がある資料は、PDF 以外の形でも出す。
 - worker の URL は pdf.js が全体で 1 つ持つ（`GlobalWorkerOptions.workerSrc`）。1 つのアプリで違う URL を混ぜない。
 - 渡したバイト列は部品が写しを取る（pdf.js は受け取ったバイト列を worker に移し、元のバッファを使えなくする）。
   大きな PDF では、読み込みの間メモリを 2 倍使う。
-- **まだ確かめていないこと**（PR2 と下流で）: banto の CSP の下での動作（worker・フォントの読み込み）、
-  フォントを埋め込んでいない CJK の PDF の表示、WebView2。**タッチの実機での確かめは banto ではしない**
-  （2026-12-06 の決定で対象外）。下流に確かめてもらう。
+- **まだ確かめていないこと**（下流で）: WebView2（デスクトップの配布版。Tauri の asset protocol が worker の
+  `.mjs` を返す MIME を含む）、Chromium 以外のブラウザー。**タッチの実機での確かめは banto ではしない**
+  （2026-12-06 の決定で対象外）。下流に確かめてもらう。banto の CSP の下での動作と、フォントを埋め込んでいない
+  CJK の PDF の表示は、PR2 の e2e で確かめた（決定 §6）。
 - 確かめたこと（2026-12-10、開発機のブラウザー、CSP なし）: 本物の `pdfjs-dist` 6.5.438 で、2 ページの PDF の
   表示・ページ送り・拡大（`devicePixelRatio` 1.5 で canvas が 1.5 倍の画素）・壊れたデータの知らせ・開き直し。
   部品の単体試験は pdf.js を差し替えて行う（寿命と、追い越された結果を描かないこと）。
