@@ -6,7 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 // [scaffold:pdf-viewer] begin
 // The pdf.js worker, CMaps and standard fonts for the `/ui-demo` PdfViewer card,
-// served from the app's own origin under `/pdfjs/` (ADR-0041, docs/recipes/pdf-viewer.md).
+// served from the app's own origin under `/pdfjs/<pdf.js version>/` (ADR-0041, docs/recipes/pdf-viewer.md).
 import { pdfjsAssets } from '@banto/pdf-viewer-svelte/vite';
 // [scaffold:pdf-viewer] end
 

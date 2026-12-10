@@ -1050,6 +1050,38 @@ test('pdfViewer だけを外すと、/ui-demo と vite.config から PDF の配�
 	}
 });
 
+// 見本の PDF は 2 つのファイルだけを消す（#1192 のレビュー）。`static/ui-demo/` は派生アプリが
+// ほかの見本や画像を置ける場所なので、関係の無いファイルとそのフォルダは残す。
+test('pdfViewer を外しても、static/ui-demo に置いたほかのファイルは残る', () => {
+	const dir = copyRepo();
+	try {
+		const demo = path.join(dir, 'apps/admin-template/static/ui-demo');
+		fs.writeFileSync(path.join(demo, 'logo.png'), 'not ours');
+		fs.writeFileSync(path.join(demo, 'pdf/manual.pdf'), 'not ours');
+		fs.mkdirSync(path.join(demo, 'images'));
+		fs.writeFileSync(path.join(demo, 'images/photo.jpg'), 'not ours');
+		const answers = ['5', ...Array(10).fill('Y'), 'n', 'y'].join('\n') + '\n';
+		const res = runIn(dir, ['--interactive'], answers);
+		assert.equal(res.status, 0, `pdfViewer だけの削除が失敗:\n${res.stdout}\n${res.stderr}`);
+		for (const gone of ['pdf/sample.pdf', 'pdf/cjk-no-embed.pdf'])
+			assert.ok(!fs.existsSync(path.join(demo, gone)), `${gone} が残っている`);
+		for (const kept of ['logo.png', 'pdf/manual.pdf', 'images/photo.jpg'])
+			assert.equal(
+				fs.readFileSync(path.join(demo, kept), 'utf8'),
+				'not ours',
+				`${kept} が消えた（または書き換わった）`
+			);
+		assert.match(res.stdout, /static\/ui-demo\/pdf: .*ほかのファイルがあるので残す: manual\.pdf/);
+
+		// もう一度走らせても（PDF は消えた後）、残したファイルに触らない。
+		const again = runIn(dir, ['--interactive'], answers);
+		assert.equal(again.status, 0, `2 回目が失敗:\n${again.stdout}\n${again.stderr}`);
+		assert.ok(fs.existsSync(path.join(demo, 'pdf/manual.pdf')), '2 回目で manual.pdf が消えた');
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('tidyForPrettier: 縫い目の空行・末尾カンマ・1 行に収まる配列/ユニオンを整える', () => {
 	// 整形済みの入力には触れない。
 	assert.equal(tidyForPrettier('a.ts', 'a\n\nb\n'), 'a\n\nb\n');

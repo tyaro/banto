@@ -8,8 +8,11 @@
  *
  * What it pins down:
  * - the worker, the CMaps and the standard fonts come from the app's own origin
- *   (`/pdfjs/`, emitted by the `pdfjsAssets()` plugin), and the page logs no CSP
- *   violation while it draws;
+ *   (`/pdfjs/<pdf.js version>/`, emitted by the `pdfjsAssets()` plugin), and the
+ *   page logs no CSP violation while it draws;
+ * - the files exist only under the version folder, and a page whose pdf.js is of
+ *   a version the server no longer has shows the load error (it never gets the
+ *   worker of another version);
  * - the first page is drawn, page turning and zoom work;
  * - broken bytes and a missing file each show their notice;
  * - a CJK PDF that embeds no font shows its text, and does not without the CMaps;
@@ -29,6 +32,11 @@ let page: Page;
 let cspMessages: string[] = [];
 /** URLs the page (and its workers) asked for, since the last reset. */
 let requested: string[] = [];
+
+/** Path of a pdf.js file: `/pdfjs/<version>/<name>` (the version folder of the installed pdfjs-dist). */
+const pdfjsPath = (name: string): RegExp =>
+	new RegExp(`^/pdfjs/\\d+\\.\\d+\\.\\d+[^/]*/${name.replace(/[.]/g, '\\.')}$`);
+const requestedPaths = (): string[] => requested.map((url) => new URL(url).pathname);
 
 const dialog = (): Locator => page.getByRole('dialog', { name: 'PDF の見本' });
 const canvas = (): Locator => dialog().getByTestId('page-canvas');
@@ -103,16 +111,66 @@ test('draws the first page with the worker and the standard fonts from the same 
 	await expect(canvas()).toBeVisible();
 	await expect.poll(ink).toBeGreaterThan(5_000);
 
-	// A real worker (not pdf.js's main-thread fallback), from `/pdfjs/`.
-	expect(page.workers().map((worker) => new URL(worker.url()).pathname)).toContain(
-		'/pdfjs/pdf.worker.min.mjs'
+	// A real worker (not pdf.js's main-thread fallback), from `/pdfjs/<version>/`.
+	expect(page.workers().map((worker) => new URL(worker.url()).pathname)).toContainEqual(
+		expect.stringMatching(pdfjsPath('pdf.worker.min.mjs'))
 	);
 	// No font is embedded in the sample. Helvetica is drawn with a font of the device
 	// (pdf.js's default); the ZapfDingbats marks need the file from standard_fonts/, which
 	// pdf.js turns into a font in the page (`FontFace` from bytes: no `font-src` needed).
 	await expect
-		.poll(() => requested.map((url) => new URL(url).pathname))
-		.toContain('/pdfjs/standard_fonts/FoxitDingbats.pfb');
+		.poll(requestedPaths)
+		.toContainEqual(expect.stringMatching(pdfjsPath('standard_fonts/FoxitDingbats.pfb')));
+});
+
+// The files sit in a folder named after the pdf.js version, so that a page loaded before the
+// app was updated (old pdf.js code in memory) cannot be handed the new worker under the same
+// URL - pdf.js refuses a worker of another version. It asks for its own version instead.
+test('a page with another pdf.js version gets the load error, not a mismatched worker', async () => {
+	// The server has the worker under the version folder only.
+	await open('ui-demo-pdf-open-sample');
+	await expect.poll(ink).toBeGreaterThan(5_000);
+	const workerUrl = page
+		.workers()
+		.map((worker) => worker.url())
+		.find((url) => pdfjsPath('pdf.worker.min.mjs').test(new URL(url).pathname));
+	expect(workerUrl).toBeDefined();
+	await close();
+	const isScript = async (url: string): Promise<boolean> => {
+		const response = await page.request.get(url);
+		return response.ok() && /javascript/.test(response.headers()['content-type'] ?? '');
+	};
+	expect(await isScript(workerUrl!)).toBe(true);
+	const stale = workerUrl!.replace(/\/pdfjs\/[^/]+\//, '/pdfjs/0.0.1/');
+	expect(await isScript(stale)).toBe(false);
+	expect(await isScript(workerUrl!.replace(/\/pdfjs\/[^/]+\//, '/pdfjs/'))).toBe(false);
+
+	// The old page: its pdf.js asks for the folder of its own version, which the updated server
+	// no longer has. Every request of this page for the pdf.js files gets what the server
+	// answers for that folder.
+	await page.route('**/pdfjs/**', async (route) => {
+		const url = route
+			.request()
+			.url()
+			.replace(/\/pdfjs\/[^/]+\//, '/pdfjs/0.0.1/');
+		const response = await route.fetch({ url });
+		await route.fulfill({ response });
+	});
+	await open('ui-demo-pdf-open-sample');
+	await expect(dialog().getByRole('alert')).toHaveText(
+		'PDF を開けません。ファイルが壊れているか、PDF ではありません。'
+	);
+	await expect(canvas()).toBeHidden();
+	await close();
+
+	// The way out is a reload: the page then runs the pdf.js of the server's version and asks
+	// for that folder. (Without one it keeps failing: pdf.js remembers that its worker could
+	// not be set up.)
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await page.reload();
+	await open('ui-demo-pdf-open-sample');
+	await expect(pageOf()).toHaveText('1 / 2 ページ');
+	await expect.poll(ink).toBeGreaterThan(5_000);
 });
 
 test('turns the page, zooms, and reopens after closing', async () => {
@@ -177,13 +235,13 @@ test('shows the text of a CJK PDF that embeds no font, and needs the CMaps for i
 	await expect(pageOf()).toHaveText('1 / 1 ページ');
 	// The page holds nothing but text, so any ink is glyphs.
 	await expect.poll(ink).toBeGreaterThan(2_000);
-	expect(requested.map((url) => new URL(url).pathname)).toContain(
-		'/pdfjs/cmaps/UniJIS-UTF16-H.bcmap'
+	expect(requestedPaths()).toContainEqual(
+		expect.stringMatching(pdfjsPath('cmaps/UniJIS-UTF16-H.bcmap'))
 	);
 	await close();
 
 	// Without the CMaps the character codes cannot be read: no glyph is drawn.
-	await page.route('**/pdfjs/cmaps/**', (route) => route.abort());
+	await page.route('**/pdfjs/*/cmaps/**', (route) => route.abort());
 	await open('ui-demo-pdf-open-cjk');
 	await expect(pageOf()).toHaveText('1 / 1 ページ');
 	// The page is drawn (the canvas is shown only once a page is on it) - and blank.

@@ -40,12 +40,18 @@
 pdf.js は、本体のほかに 3 種類のファイルを実行時に読む。**どれも自分のアプリの配信元に置く**（CDN は使わない。
 CSP の `script-src 'self'`・`connect-src 'self'` のまま動く）。
 
-| ファイル（`pdfjs-dist` の中）       | 配る URL（既定）            | 要るとき                                                                                        |
-| ----------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------- |
-| `build/pdf.worker.min.mjs`          | `/pdfjs/pdf.worker.min.mjs` | 常に（PDF の解釈は worker でする）                                                              |
-| `cmaps/*.bcmap`（169 個）           | `/pdfjs/cmaps/`             | **フォントを埋め込んでいない日本語などの PDF**（文字コードを読むのに要る。無いと文字が出ない）  |
-| `standard_fonts/*`                  | `/pdfjs/standard_fonts/`    | 標準 14 フォントを埋め込んでいない PDF のうち、端末のフォントで代えられないもの（下の注）       |
-| `LICENSE`（と各フォルダの LICENSE） | `/pdfjs/LICENSE` ほか       | 配るファイルのライセンス（Apache-2.0、Adobe の CMap、Foxit・Liberation のフォント）。一緒に配る |
+| ファイル（`pdfjs-dist` の中）       | 配る URL（既定。`<版>` は `pdfjs-dist` の版） | 要るとき                                                                                        |
+| ----------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `build/pdf.worker.min.mjs`          | `/pdfjs/<版>/pdf.worker.min.mjs`              | 常に（PDF の解釈は worker でする）                                                              |
+| `cmaps/*.bcmap`（169 個）           | `/pdfjs/<版>/cmaps/`                          | **フォントを埋め込んでいない日本語などの PDF**（文字コードを読むのに要る。無いと文字が出ない）  |
+| `standard_fonts/*`                  | `/pdfjs/<版>/standard_fonts/`                 | 標準 14 フォントを埋め込んでいない PDF のうち、端末のフォントで代えられないもの（下の注）       |
+| `LICENSE`（と各フォルダの LICENSE） | `/pdfjs/<版>/LICENSE` ほか                    | 配るファイルのライセンス（Apache-2.0、Adobe の CMap、Foxit・Liberation のフォント）。一緒に配る |
+
+**URL に `pdfjs-dist` の版が入る**（例: `/pdfjs/6.5.438/pdf.worker.min.mjs`）。pdf.js は、本体と worker の版が違うと
+開けない。アプリを更新しても、更新の前から開いている画面は古い版の本体を持ったままなので、版の入らない同じ URL で
+配ると、新しい版の worker と組み合わさって開けなくなる。版をフォルダの名前にしておけば、古い画面は古い版の URL を
+指す。サーバーにその版がもう無ければ、要求が失敗して「PDF を開けません」の知らせが出る（黙って壊れない。画面を
+読み込み直すと、新しい版で開ける）。URL は手で書かず、パッケージの `pdfjsAssetUrls()` で作る（§3）。
 
 注: pdf.js の既定では、Helvetica・Times・Courier などは**端末のフォント**で描く（`standard_fonts/` は読まない）。
 `standard_fonts/` のファイルを読むのは Symbol と ZapfDingbats（記号）。`/ui-demo` の見本の PDF はこの両方を含む。
@@ -62,18 +68,21 @@ export default defineConfig({
 });
 ```
 
-- `vite dev` では、`/pdfjs/...` への要求に `node_modules` の `pdfjs-dist` のファイルを返す。
-- `vite build` では、同じファイルをクライアントの出力に `pdfjs/...` の名前（ハッシュなし）で出す。`adapter-static` の
+- `vite dev` では、`/pdfjs/<版>/...` への要求に `node_modules` の `pdfjs-dist` のファイルを返す。
+- `vite build` では、同じファイルをクライアントの出力に `pdfjs/<版>/...` の名前（ハッシュなし）で出す。`adapter-static` の
   `build/`、それを埋め込む `banto-serve`（`embed-ui`）、Tauri のバンドルに、ほかの静的なファイルと同じように入る。
 - ファイルは `@banto/pdf-viewer-svelte` が依存している `pdfjs-dist` から読むので、**本体と worker の版がずれない**
   （版がずれると pdf.js は開けない）。ソースの木には何も写さない。
 - プラグインは Node の標準のモジュールだけで書いてあり、依存は増えない。
-- オプション: `pdfjsAssets({ dir: 'assets/pdfjs' })`（URL のフォルダを変える）、`pdfjsAssets({ wasm: true })`（§5）。
+- オプション: `pdfjsAssets({ dir: 'assets/pdfjs' })`（URL のフォルダを変える。版のフォルダはその下にできる）、
+  `pdfjsAssets({ wasm: true })`（§5）。
 - ビルドの出力は約 3.5 MB（187 ファイル）増える。読むのは PDF を開いたときに要る分だけ（worker と、その PDF が使う CMap・フォント）。
 
 ### 2.2 Vite を使わない・自分で写す
 
-`pdfjsAssetFiles()` が「URL の下の名前 → ファイルの場所」の表を返す。ビルドの前に、静的なファイルのフォルダへ写す:
+`pdfjsAssetFiles()` が「URL の下の名前 → ファイルの場所」の表を返す。名前は版のフォルダから始まる
+（`6.5.438/pdf.worker.min.mjs`）ので、そのまま写せば `pdfjsAssetUrls()` の URL と合う。ビルドの前に、静的なファイルの
+フォルダへ写す:
 
 ```js
 // scripts/copy-pdfjs.mjs（例）
@@ -88,7 +97,8 @@ for (const [name, file] of pdfjsAssetFiles()) {
 }
 ```
 
-写した先（`static/pdfjs/`）は `.gitignore` に入れ、`pdfjs-dist` を上げたら写し直す。
+写した先（`static/pdfjs/`）は `.gitignore` に入れ、`pdfjs-dist` を上げたら写し直す（古い版のフォルダは消してよい。
+残しておけば、更新の前から開いている画面もそのまま開ける）。版だけが要るときは `pdfjsVersion()` で取れる。
 
 ### 2.3 サーバーの MIME
 
@@ -103,29 +113,27 @@ for (const [name, file] of pdfjsAssetFiles()) {
 ```svelte
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { PdfViewer } from '@banto/pdf-viewer-svelte';
+	import { PdfViewer, pdfjsAssetUrls } from '@banto/pdf-viewer-svelte';
 	import { pdfViewerMessages } from '#lib/banto/pdfViewerMessages.js';
 
 	let { data }: { data: ArrayBuffer | null } = $props();
 
+	// worker・CMap・標準フォントの URL（`/pdfjs/<版>/...`）。プラグインが配るフォルダを渡す。
 	// base path つきの配信（`/<base>/pdfjs/...`）でも合うように、アプリの根から作る。
-	const root = resolve('/');
+	const assets = pdfjsAssetUrls(`${resolve('/')}pdfjs/`);
 	const messages = pdfViewerMessages();
 </script>
 
 <div style:height="70vh">
-	<PdfViewer
-		{data}
-		workerSrc={`${root}pdfjs/pdf.worker.min.mjs`}
-		cMapUrl={`${root}pdfjs/cmaps/`}
-		standardFontDataUrl={`${root}pdfjs/standard_fonts/`}
-		{messages}
-	/>
+	<PdfViewer {data} {...assets} {messages} />
 </div>
 ```
 
 - **高さは置き場所に従う**（`height: 100%`）。包みに高さを与える。
 - `data` に新しい値を渡すと、前の文書を閉じて読み直す。`null` を渡すか、部品を外すと閉じる。
+- **URL は `pdfjsAssetUrls(フォルダ)` で作る**（`workerSrc`・`cMapUrl`・`standardFontDataUrl` を返す。`{ wasm: true }` で
+  `wasmUrl`・`iccUrl` も）。版は、そのアプリのバンドルに入った `pdfjs-dist` のもの（`PDFJS_VERSION`）なので、開いている
+  画面の本体と必ず合う（§2）。`/pdfjs/pdf.worker.min.mjs` のように版の無い URL を手で書かない（配られていない）。
 - `workerSrc` は 1 つのアプリで 1 つにする（pdf.js が全体で 1 つ持つ）。
 - 文言は `messages` で渡す（Paraglide の束）。テンプレートの束は `src/lib/banto/pdfViewerMessages.ts` と
   `messages/{ja,en}.json` の `pdfViewer.*`。渡さなかった項目は、パッケージの日本語の既定になる。
@@ -148,12 +156,12 @@ for (const [name, file] of pdfjsAssetFiles()) {
 ```svelte
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { PdfViewer } from '@banto/pdf-viewer-svelte';
+	import { PdfViewer, pdfjsAssetUrls } from '@banto/pdf-viewer-svelte';
 	import { Modal } from '@banto/ui';
 	import { pdfViewerMessages } from '#lib/banto/pdfViewerMessages.js';
 	import * as m from '#lib/paraglide/messages.js';
 
-	const root = resolve('/');
+	const assets = pdfjsAssetUrls(`${resolve('/')}pdfjs/`);
 	const messages = pdfViewerMessages();
 
 	let open = $state(false);
@@ -194,13 +202,7 @@ for (const [name, file] of pdfjsAssetFiles()) {
 <Modal {open} title={m['documents.viewerTitle']()} width="960px" onclose={close}>
 	<div style:height="min(70vh, 720px)">
 		{#if status === 'ready'}
-			<PdfViewer
-				{data}
-				workerSrc={`${root}pdfjs/pdf.worker.min.mjs`}
-				cMapUrl={`${root}pdfjs/cmaps/`}
-				standardFontDataUrl={`${root}pdfjs/standard_fonts/`}
-				{messages}
-			/>
+			<PdfViewer {data} {...assets} {messages} />
 		{:else if status === 'loading'}
 			<p role="status">{m['documents.loading']()}</p>
 		{:else if status === 'missing'}
@@ -238,8 +240,9 @@ for (const [name, file] of pdfjsAssetFiles()) {
 | 描画                           | （指定は要らない）                         | canvas だけ。iframe・object・blob の URL を使わない。`eval` も使わない                       |
 
 確かめ方: `e2e/tests/pdf-viewer.spec.ts`（`banto-serve` が実際に CSP を返す構成）で、応答の CSP が既定のままであること、
-worker が `/pdfjs/pdf.worker.min.mjs` から起動すること、描画中に CSP の違反がコンソールに出ないこと、外の配信元への要求が
-無いことを見ている。
+worker が `/pdfjs/<版>/pdf.worker.min.mjs` から起動すること、描画中に CSP の違反がコンソールに出ないこと、外の配信元への
+要求が無いことを見ている。版のフォルダの外（`/pdfjs/pdf.worker.min.mjs` や別の版）には worker が無いこと、サーバーに無い版を
+指す画面では「PDF を開けません」が出ることも見ている。
 
 **WebAssembly（`wasmUrl`）は既定で使わない。** 渡すと、JPEG 2000・JBIG2 の画像の復号と色の管理に WebAssembly を使うが、
 CSP の `script-src` に `'wasm-unsafe-eval'` が要る。banto の CSP は許しておらず、`SecurityHeaders` で広げられるのは

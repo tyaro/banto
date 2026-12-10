@@ -19,7 +19,7 @@ pdf.js は最初の PDF を渡したときに動的 import で読むので、PDF
 
 ```svelte
 <script lang="ts">
-	import { PdfViewer } from '@banto/pdf-viewer-svelte';
+	import { PdfViewer, pdfjsAssetUrls } from '@banto/pdf-viewer-svelte';
 
 	// 例: 認証つきの API から読む（apiFetch はアプリのもの）
 	let data = $state<ArrayBuffer | null>(null);
@@ -29,12 +29,8 @@ pdf.js は最初の PDF を渡したときに動的 import で読むので、PDF
 	}
 </script>
 
-<PdfViewer
-	{data}
-	workerSrc="/pdfjs/pdf.worker.min.mjs"
-	cMapUrl="/pdfjs/cmaps/"
-	standardFontDataUrl="/pdfjs/standard_fonts/"
-/>
+<!-- pdfjsAssetUrls('/pdfjs/') = workerSrc・cMapUrl・standardFontDataUrl（`/pdfjs/<版>/...`） -->
+<PdfViewer {data} {...pdfjsAssetUrls('/pdfjs/')} />
 ```
 
 - `data` — `ArrayBuffer` / `Uint8Array` / `null`。**新しい値を渡すと、前の文書を閉じて読み直す**（`null` で閉じる。
@@ -54,7 +50,15 @@ pdf.js は最初の PDF を渡したときに動的 import で読むので、PDF
   知らせ自体は部品が出す。
 
 URL はどれも呼び出し側が渡す。パッケージは場所を推測せず、CDN も使わない。ファイルは同じ配信元から配る
-（CSP の `script-src 'self'` のまま）。下の Vite のプラグインが配る。
+（CSP の `script-src 'self'` のまま）。下の Vite のプラグインが配り、URL は `pdfjsAssetUrls()` で作る。
+
+- `pdfjsAssetUrls(base, { wasm })` — プラグインが配るフォルダ（`'/pdfjs/'`。base path つきなら
+  `` `${resolve('/')}pdfjs/` ``）から、`workerSrc`・`cMapUrl`・`standardFontDataUrl`（`wasm: true` で `wasmUrl`・`iccUrl` も）を
+  作る。**URL には `pdfjs-dist` の版が入る**（`/pdfjs/6.5.438/pdf.worker.min.mjs`）。pdf.js は本体と worker の版が違うと
+  開けないので、アプリを更新する前から開いている画面（古い版の本体）が、新しい版の worker を同じ URL で受け取らない
+  ようにしている。古い画面は古い版の URL を指し、サーバーにもう無ければ要求が失敗して「開けない」の知らせが出る
+  （読み込み直すと開ける）。版の無い URL を手で書かない。
+- `PDFJS_VERSION` — そのアプリのバンドルに入った `pdfjs-dist` の版（URL のフォルダの名前）。
 
 ## worker・CMap・標準フォントを配る（Vite のプラグイン）
 
@@ -65,13 +69,15 @@ import { pdfjsAssets } from '@banto/pdf-viewer-svelte/vite';
 export default defineConfig({ plugins: [pdfjsAssets() /* , sveltekit(), ... */] });
 ```
 
-- `vite dev` では `/pdfjs/...` への要求に `pdfjs-dist` のファイルを返し、`vite build` では同じファイルをクライアントの
-  出力に `pdfjs/...`（ハッシュなし）で出す: `pdf.worker.min.mjs`、`cmaps/`、`standard_fonts/`、`LICENSE`（各フォルダの
-  LICENSE も）。このパッケージが依存している `pdfjs-dist` から読むので、本体と worker の版がずれない。
-- `pdfjsAssets({ dir, wasm })` — `dir` は URL のフォルダ（既定 `pdfjs`）、`wasm: true` で `wasm/`・`iccs/` も配る
-  （`wasmUrl` を渡すとき。CSP に `'wasm-unsafe-eval'` が要る）。
-- `pdfjsAssetFiles({ wasm })` — 「URL の下の名前 → ファイルの場所」の `Map`。Vite で作らないアプリが、自分の
-  ビルドで静的なファイルのフォルダへ写すのに使う。
+- `vite dev` では `/pdfjs/<版>/...` への要求に `pdfjs-dist` のファイルを返し、`vite build` では同じファイルをクライアントの
+  出力に `pdfjs/<版>/...`（ハッシュなし）で出す: `pdf.worker.min.mjs`、`cmaps/`、`standard_fonts/`、`LICENSE`（各フォルダの
+  LICENSE も）。このパッケージが依存している `pdfjs-dist` から読むので、本体と worker の版がずれない。`<版>` はその
+  `pdfjs-dist` の版で、版の入らない URL では配らない（上の `pdfjsAssetUrls()` の理由）。
+- `pdfjsAssets({ dir, wasm })` — `dir` は URL のフォルダ（既定 `pdfjs`。版のフォルダはその下）、`wasm: true` で
+  `wasm/`・`iccs/` も配る（`pdfjsAssetUrls(base, { wasm: true })` と組で使う。CSP に `'wasm-unsafe-eval'` が要る）。
+- `pdfjsAssetFiles({ wasm })` — 「URL の下の名前（版のフォルダから始まる）→ ファイルの場所」の `Map`。Vite で作らない
+  アプリが、自分のビルドで静的なファイルのフォルダへ写すのに使う。
+- `pdfjsVersion()` — 入っている `pdfjs-dist` の版（`PDFJS_VERSION` と同じ文字列）。
 - Node の標準のモジュールだけで書いた素の JavaScript（`vite/index.js`）。依存は増えない。
 - `pdf.js` の既定では、Helvetica・Times・Courier などは端末のフォントで描く。`standard_fonts/` を読むのは
   Symbol と ZapfDingbats。

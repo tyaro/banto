@@ -97,9 +97,19 @@ PDF を描くには、この決まりに例外が要る。
 
 **配り方**: パッケージが Vite のプラグイン `pdfjsAssets()`（`@banto/pdf-viewer-svelte/vite`）を持つ。
 
-- `vite dev` では、`/pdfjs/...` への要求に `pdfjs-dist` のファイルを返す。`vite build` では、同じファイルをクライアントの
-  出力に `pdfjs/...`（ハッシュなしの名前）で出す。`adapter-static` の出力・`banto-serve`（`embed-ui`）・Tauri の
-  バンドルに、ほかの静的なファイルと同じように入る。
+- `vite dev` では、`/pdfjs/<版>/...` への要求に `pdfjs-dist` のファイルを返す。`vite build` では、同じファイルを
+  クライアントの出力に `pdfjs/<版>/...`（ハッシュなしの名前）で出す。`adapter-static` の出力・`banto-serve`
+  （`embed-ui`）・Tauri のバンドルに、ほかの静的なファイルと同じように入る。
+- **URL に `pdfjs-dist` の版を入れる**（`/pdfjs/6.5.438/pdf.worker.min.mjs`。PR #1192 のレビュー）。アプリを更新しても、
+  更新の前から開いている画面は古い版の本体を持ったままでいる。版の入らない固定の URL で配ると、その画面が次に PDF を
+  開いたとき、新しい版の worker と組み合わさって開けない。版をフォルダの名前にすれば、古い画面は古い版の URL を指す。
+  サーバーにその版が無ければ要求が失敗し、既存の「開けない」の知らせになる（黙って壊れない。読み込み直すと直る）。
+  版の入らない URL では配らない。
+- URL は、パッケージの `pdfjsAssetUrls(base)` が作る。版は `src/pdfjs.ts` が `pdfjs-dist/package.json` から取る
+  （版の文字列だけがバンドルに入る。§3 の「import できるのは `src/pdfjs.ts` だけ」のまま）。アプリのバンドルに入った
+  本体と同じパッケージの版なので、画面が持つ本体と URL の版は必ず合う。プラグインは同じファイルをディスクから読む
+  （`pdfjsVersion()`）。検討した別の形: 実行時に `pdfjs.version` を読む（URL が `loadPdfjs()` の後でしか作れず、部品の
+  プロパティを作り直すことになる）、呼び出し側が版を自分で書く（書き忘れと書き間違いが起きる）。
 - ファイルは、このパッケージが依存している `pdfjs-dist` から読む。**本体と worker の版がずれない**（ずれると pdf.js は
   開けない）。ソースの木には写さない。`LICENSE` と、`cmaps/`・`standard_fonts/` の中の LICENSE も一緒に出す。
 - 下流は `vite.config.ts` に 1 行足せば同じことができる。Vite で作らないアプリのために、ファイルの表を返す

@@ -104,9 +104,22 @@ own requests). The recipe is written the same way.
 
 **Serving**: the package has a Vite plugin, `pdfjsAssets()` (`@banto/pdf-viewer-svelte/vite`).
 
-- Under `vite dev` it answers requests for `/pdfjs/...` with the files of `pdfjs-dist`. Under `vite build` it emits
-  the same files into the client output as `pdfjs/...` (fixed names, no hash), so they end up in the
+- Under `vite dev` it answers requests for `/pdfjs/<version>/...` with the files of `pdfjs-dist`. Under `vite build`
+  it emits the same files into the client output as `pdfjs/<version>/...` (no hash), so they end up in the
   `adapter-static` output, in `banto-serve` (`embed-ui`) and in the Tauri bundle like any other static file.
+- **The URL carries the version of `pdfjs-dist`** (`/pdfjs/6.5.438/pdf.worker.min.mjs`; review of PR #1192). After
+  an app is updated, a page that was opened before the update still holds the old pdf.js code. With a fixed URL
+  that has no version in it, the next PDF that page opens would pair that code with the new worker, and pdf.js
+  refuses the pair. With the version as a folder name, the old page asks for the URL of its own version. If the
+  server no longer has that version, the request fails and the existing "cannot open" notice is shown (no silent
+  breakage; a reload fixes it). Nothing is served under a URL without the version.
+- The URLs are built by `pdfjsAssetUrls(base)` of the package. `src/pdfjs.ts` takes the version from
+  `pdfjs-dist/package.json` (only the version string enters the bundle; "only `src/pdfjs.ts` may import
+  `pdfjs-dist`" of §3 still holds). It is the version of the same package whose code is in the app's bundle, so the
+  code a page holds and the version in its URLs always agree. The plugin reads the same file from disk
+  (`pdfjsVersion()`). Alternatives considered: reading `pdfjs.version` at run time (the URLs could only be built
+  after `loadPdfjs()`, which means reworking the component's props), and letting the caller write the version
+  (easy to forget or get wrong).
 - The files are read from the `pdfjs-dist` this package depends on, so **the library and the worker cannot drift
   apart** (pdf.js refuses to open when they do). Nothing is copied into the source tree. The `LICENSE` and the
   licence files inside `cmaps/` and `standard_fonts/` are emitted with them.

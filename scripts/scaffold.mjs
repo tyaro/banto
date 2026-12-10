@@ -193,7 +193,8 @@ if (args.preset && !Object.prototype.hasOwnProperty.call(PRESETS, args.preset))
 // --- 編集エンジン -----------------------------------------------------------
 
 const editor = createEditor({ repoRoot, dryRun: args.dryRun, strict: args.strict, tidy: true });
-const { addFile, beginStep, editFile, editRemoval, removeFile, removeDir } = editor;
+const { addFile, beginStep, editFile, editRemoval, removeFile, removeDir, removeDirIfEmpty } =
+	editor;
 
 // 削除系（cutRegion / drop / cutEnd / removeMessageKeys）は editRemoval を通す。
 // 見つからないときは、工程の印（STEP_MARKERS）がまだ在る＝初回適用なら失敗、
@@ -1929,7 +1930,7 @@ function removeTouchKeys() {
 // ダイアログ）、`vite.config.ts` の 2 つの領域（pdf.js の worker・CMap・標準フォントを配る
 // プラグイン `pdfjsAssets()` の import と登録）。どれも `[scaffold:pdf-viewer]` の印で囲む。
 // ほかに、Paraglide の束（`pdfViewerMessages.ts`）、文言キー（`pdfViewer.*` と
-// `uiDemo.pdfViewer.*`）、アプリの依存、見本の PDF（`static/ui-demo/pdf`）とそれを作る
+// `uiDemo.pdfViewer.*`）、アプリの依存、見本の PDF（`static/ui-demo/pdf` の 2 つのファイルだけ）とそれを作る
 // スクリプト、CSP の下での e2e（`e2e/tests/pdf-viewer.spec.ts`）。
 //
 // 残す物: パッケージ本体（`packages/pdf-viewer-svelte`。他の remover と同じ）。`.svelte.ts` を
@@ -1954,7 +1955,13 @@ function removePdfViewer() {
 	removeAppDep('@banto/pdf-viewer-svelte');
 
 	// (5) 見本の PDF と、それを作るスクリプト
-	removeDir(`${APP}/static/ui-demo`, 'static/ui-demo（見本の PDF）削除');
+	// 消すのは banto が置いた 2 つのファイルだけ。`static/ui-demo/` は派生アプリがほかの見本や
+	// 画像を置ける場所なので、フォルダごとは消さない（空になったときだけ片付ける）。
+	const pdfDir = `${APP}/static/ui-demo/pdf`;
+	for (const name of ['sample.pdf', 'cjk-no-embed.pdf'])
+		removeFile(`${pdfDir}/${name}`, `static/ui-demo/pdf/${name}（見本の PDF）削除`);
+	removeDirIfEmpty(pdfDir, 'static/ui-demo/pdf の片付け');
+	removeDirIfEmpty(`${APP}/static/ui-demo`, 'static/ui-demo の片付け');
 	removeFile('scripts/make-ui-demo-pdfs.mjs', 'scripts/make-ui-demo-pdfs.mjs 削除');
 
 	// (6) CSP の下での e2e（カードが無いと落ちる）

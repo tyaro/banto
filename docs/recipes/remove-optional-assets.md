@@ -366,7 +366,10 @@ custom では `pdfViewer`）。テンプレートの配線は `/ui-demo` のカ�
 4. `apps/admin-template/messages/{ja,en}.json` の `pdfViewer.*` と `uiDemo.pdfViewer.*` のキーを消す。
 5. `apps/admin-template/package.json` の `@banto/pdf-viewer-svelte` の依存を消し、`pnpm install` で
    lockfile を更新する（`.svelte.ts` を持たないパッケージなので、`optimizeDeps.exclude` には元から載っていない）。
-6. 見本の PDF（`apps/admin-template/static/ui-demo/`）と、それを作る `scripts/make-ui-demo-pdfs.mjs` を消す。
+6. 見本の PDF の 2 つのファイル（`apps/admin-template/static/ui-demo/pdf/sample.pdf` と
+   `apps/admin-template/static/ui-demo/pdf/cjk-no-embed.pdf`）と、それを作る `scripts/make-ui-demo-pdfs.mjs` を消す。
+   **`static/ui-demo/` をフォルダごと消さない**（自分で置いたほかの見本や画像も消えてしまう）。`pdf/` と
+   `ui-demo/` は、空になったときだけ消す（scaffold も同じ）。
 7. `e2e/tests/pdf-viewer.spec.ts` を消す。`ui-demo` の基準画像（`e2e/visual`）を使い続けるなら、
    `visual-baselines.yml` で作り直す。
 

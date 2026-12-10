@@ -216,7 +216,9 @@
 	// The page reads the bytes (here the bundled samples, with `fetch`; a real app
 	// reads an authenticated API with `apiFetch`) and hands them to the viewer in a
 	// Modal. The pdf.js worker, CMaps and standard fonts come from the app's own
-	// origin: `pdfjsAssets()` in vite.config.ts serves them under `/pdfjs/`
+	// origin: `pdfjsAssets()` in vite.config.ts serves them under
+	// `/pdfjs/<pdf.js version>/`, and `pdfjsAssetUrls()` builds the matching URLs -
+	// a page loaded before an update never gets the worker of another version
 	// (docs/recipes/pdf-viewer.md).
 	//
 	// `pdfRun` is the generation of the request. Every open and every close bumps
@@ -225,16 +227,12 @@
 	// dialog was closed, is dropped instead of replacing what is on screen.
 	// `pnpm scaffold` removes the three `[scaffold:pdf-viewer]` regions of this file.
 	import { resolve as resolvePath } from '$app/paths';
-	import { PdfViewer } from '@banto/pdf-viewer-svelte';
+	import { PdfViewer, pdfjsAssetUrls } from '@banto/pdf-viewer-svelte';
 	import { pdfViewerMessages } from '#lib/banto/pdfViewerMessages.js';
 
 	// Base-path aware (`/` or `/<base>/`).
 	const pdfAppRoot = resolvePath('/');
-	const pdfAssets = {
-		workerSrc: `${pdfAppRoot}pdfjs/pdf.worker.min.mjs`,
-		cMapUrl: `${pdfAppRoot}pdfjs/cmaps/`,
-		standardFontDataUrl: `${pdfAppRoot}pdfjs/standard_fonts/`
-	};
+	const pdfAssets = pdfjsAssetUrls(`${pdfAppRoot}pdfjs/`);
 	// `missing.pdf` is not shipped, on purpose.
 	const pdfSamples = {
 		sample: 'sample.pdf',
