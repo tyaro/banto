@@ -132,8 +132,9 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           RECORD_DIR: ${{ runner.temp }}/ci-verified-base
           # 基準の run で、揃って success でなければならないジョブ（visual 以外の全部。ジョブの一覧が
-          # 空・一部しか返らない run を基準にしないため）。skipped を許すのは、full=true でも
-          # touch=false で飛ぶ touch-keys (browser fixture) だけ。ジョブを足したらここにも足す。
+          # 空・一部しか返らない run を基準にしないため）。これとは別に touch-keys (browser fixture) も
+          # 一覧にあることを求め、このジョブだけは success か skipped（full=true でも touch=false で
+          # 飛ぶ）を許す。ジョブを足したらここにも足す。
           REQUIRED_JOBS: >-
             ["Changes (visual baselines only?)",
              "Frontend (check / test / build)",
@@ -176,11 +177,15 @@ jobs:
               --jq '.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure") | .id') || full "workflow run の取得に失敗"
             for id in $ids; do
               # ジョブの一覧は最新の実行（attempt）の結果。必須のジョブが 1 つでも無い・未成功、
-              # またはそれ以外のジョブが success でも（touch-keys の）skipped でもなければ基準にしない。
+              # touch-keys が無い・success / skipped でない、またはそれ以外のジョブが success でも
+              # （touch-keys の）skipped でもなければ基準にしない。
               bad=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '
                 ($ENV.REQUIRED_JOBS | fromjson) as $req
                 | (.jobs | map(select(.name != "E2E (visual + axe-core)"))) as $j
                 | ([ $req[] as $r | select([ $j[] | select(.name == $r and .conclusion == "success") ] | length == 0) | "\($r)=無いか未成功" ]
+                   + [ "touch-keys (browser fixture)" as $t
+                       | select([ $j[] | select(.name == $t and (.conclusion == "success" or .conclusion == "skipped")) ] | length == 0)
+                       | "\($t)=無いか success / skipped でない" ]
                    + [ $j[] | select(.name as $n | $req | index($n) | not)
                        | select(.conclusion != "success" and (.conclusion != "skipped" or .name != "touch-keys (browser fixture)"))
                        | "\(.name)=\(.conclusion)" ])
