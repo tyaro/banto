@@ -102,6 +102,11 @@
 	// (keeping its height) rather than show it under the new page number. A redraw of the
 	// same page (zoom, width) cannot mix pages up, so it keeps the old picture to avoid flicker.
 	const changingPage = $derived(shown !== null && shown.page !== current);
+	/** A render run is in flight (set when it starts, cleared when it draws, fails or is skipped). */
+	let drawing = $state(false);
+	// Nothing for this page is on screen yet (first page, or again after a failure) or a
+	// different page is being drawn: say "loading" until the drawing succeeds or fails.
+	const waitingForPage = $derived(drawing && (shown === null || changingPage));
 	const step = $derived(nearestZoomStep(zoom, zoomSteps));
 
 	// --- load: one run per `data` (and per set of URLs) ------------------------
@@ -116,6 +121,7 @@
 			pageCount = 0;
 			shown = null;
 			renderFailed = false;
+			drawing = false;
 			status = source ? 'loading' : 'empty';
 		});
 		if (!source) return;
@@ -165,6 +171,11 @@
 
 		let stale = false;
 		let task: { cancel(): void } | null = null;
+		untrack(() => {
+			drawing = true;
+			// A new try: the notice of an earlier failure gives way to "loading".
+			renderFailed = false;
+		});
 
 		void (async () => {
 			// Rendered off screen, then copied: see the component comment.
@@ -180,7 +191,10 @@
 					zoom: factor,
 					devicePixelRatio: ratio
 				});
-				if (!size) return;
+				if (!size) {
+					drawing = false;
+					return;
+				}
 				buffer.width = size.pixelWidth;
 				buffer.height = size.pixelHeight;
 				const rendering = pdfPage.render({
@@ -197,12 +211,14 @@
 				context.drawImage(buffer, 0, 0);
 				shown = { page: number, width: size.cssWidth, height: size.cssHeight };
 				renderFailed = false;
+				drawing = false;
 			} catch (error) {
 				// A cancelled render rejects too; that is this run being overtaken, not a failure.
 				if (stale) return;
 				// The old picture belongs to another page (or size): hide it, do not mislabel it.
 				shown = null;
 				renderFailed = true;
+				drawing = false;
 				onerror?.({ kind: 'render', error });
 			} finally {
 				// Give the backing store back now instead of waiting for GC.
@@ -318,7 +334,7 @@
 				style:height={shown ? `${shown.height}px` : undefined}
 			></canvas>
 		</div>
-		{#if status === 'loading' || (ready && changingPage)}
+		{#if status === 'loading' || (ready && waitingForPage)}
 			<p class="message" role="status">{t.loading()}</p>
 		{:else if status === 'open-failed'}
 			<p class="message error" role="alert">{t.openFailed()}</p>

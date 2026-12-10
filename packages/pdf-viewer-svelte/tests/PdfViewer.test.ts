@@ -369,6 +369,39 @@ describe('PdfViewer', () => {
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 
+	it('says loading until the first page is drawn', async () => {
+		pdfjs.holdRenders = true;
+		render(PdfViewer, props(bytes(1)));
+		await taskCount(1);
+		tasks[0].open('A', 2);
+		await vi.waitFor(() => expect(renders).toHaveLength(1));
+		// The document is open but nothing is drawn yet: still "loading", not a blank viewer.
+		expect(screen.getByRole('status').textContent).toContain('読み込み中');
+
+		renders[0].gate.resolve();
+		await vi.waitFor(() => expect(drawn).toEqual(['A:1']));
+		await vi.waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+	});
+
+	it('says loading instead of the old failure while drawing again after an error', async () => {
+		pdfjs.holdRenders = true;
+		render(PdfViewer, props(bytes(1)));
+		await taskCount(1);
+		tasks[0].open('A', 2);
+		await vi.waitFor(() => expect(renders).toHaveLength(1));
+		renders[0].gate.reject(new Error('bad page'));
+		await screen.findByRole('alert');
+
+		await fireEvent.click(button('次のページ'));
+		await vi.waitFor(() => expect(renders).toHaveLength(2));
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.getByRole('status').textContent).toContain('読み込み中');
+
+		renders[1].gate.resolve();
+		await vi.waitFor(() => expect(drawn).toEqual(['A:2']));
+		await vi.waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+	});
+
 	it('does not label the old page with the new number while the new page is drawn', async () => {
 		render(PdfViewer, props(bytes(1)));
 		await taskCount(1);
