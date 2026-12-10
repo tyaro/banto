@@ -89,9 +89,12 @@ worker and the CMaps.
 ### 5. The external-consumer fixture (rule `external-consumer-fixture`)
 
 The package has no `.svelte.ts`, so the rule does not apply (and no `optimizeDeps.exclude` is needed). The fixture's
-ref is the latest tag (v11.6.0), which does not contain this package, so it is not added to the fixture now (as in
-ADR-0036 §3). Because it is the first package with a dependency, once a tag contains it, it is added to the
-fixture's dependencies and imports, to confirm that `pdfjs-dist` comes along when installed from outside.
+ref was the latest tag (v11.6.0), which does not contain this package, so the preparation PR did not add it to the
+fixture (as in ADR-0036 §3). Because it is the first package with a dependency, it was added to the fixture's
+dependencies and imports in the cleanup PR after tag v11.7.0, which contains it. This confirms that `pdfjs-dist`
+comes along when installed from outside, that `PdfViewer` / `pdfjsAssetUrls` type-check, and that the build with
+`pdfjsAssets()` (`@banto/pdf-viewer-svelte/vite`) in `vite.config` passes. The fixture's `package.json` also has
+`pnpm.ignoredOptionalDependencies: ["@napi-rs/canvas"]`, as the recipe recommends.
 
 ### 6. Wiring into `/ui-demo`, and how the worker, CMaps and standard fonts are served (PR2, added 2026-12-10)
 

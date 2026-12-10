@@ -28,8 +28,10 @@ test('@banto/* を Git 依存で導入した dev サーバでページが描画�
 			.or(page.getByRole('heading', { level: 1, name: /^\d{3}$/ }))
 			.first()
 			.waitFor({ timeout: 90_000 });
+		// `@banto/pdf-viewer-svelte` の `pdfjsAssetUrls` が返す worker の URL には `pdfjs-dist` の版が入る
+		// （ADR-0041 §6）。版の更新でこの試験を直さなくて済むよう、版の部分だけ形で見る。
 		await expect(page.getByTestId('banto-loaded')).toHaveText(
-			'function,function,function,function,function,function,function,function,function,function,function,function,0,light',
+			/^(function,){11}\/pdfjs\/\d+\.\d+\.\d+[^/]*\/pdf\.worker\.min\.mjs,function,function,0,light$/,
 			{ timeout: 5_000 }
 		);
 		// @banto/ui のストア（.svelte.ts）が積んだトーストが ToastHost に描画される。

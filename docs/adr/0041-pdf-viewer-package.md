@@ -84,9 +84,11 @@ PDF を描くには、この決まりに例外が要る。
 ### 5. 外部利用 fixture（rule `external-consumer-fixture`）の扱い
 
 `.svelte.ts` を持たないので、rule の対象外（`optimizeDeps.exclude` も要らない）。fixture の ref は直近のタグ
-（v11.6.0）で、このパッケージはそのタグに無いので、今は fixture に足さない（ADR-0036 §3 と同じ）。
-依存を持つ初めてのパッケージなので、このパッケージを含むタグを切った後、fixture の依存と import に足して、
-外から入れたときに `pdfjs-dist` が付いてくることを確かめる。
+（v11.6.0）で、このパッケージはそのタグに無いので、準備の PR では fixture に足さなかった（ADR-0036 §3 と同じ）。
+依存を持つ初めてのパッケージなので、このパッケージを含むタグ v11.7.0 を切った後（後片付けの PR）、fixture の依存と
+import に足した。外から入れたときに `pdfjs-dist` が付いてくること、`PdfViewer`・`pdfjsAssetUrls` の型の確認と、
+`vite.config` の `pdfjsAssets()`（`@banto/pdf-viewer-svelte/vite`）を含むビルドが通ることを確かめる。fixture の
+`package.json` には、レシピの勧めどおり `pnpm.ignoredOptionalDependencies: ["@napi-rs/canvas"]` も置いた。
 
 ### 6. `/ui-demo` への配線と、worker・CMap・標準フォントの配り方（PR2、2026-12-10 追記）
 

@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v11.7.0 のタグ後の外部利用 fixture の ref を `v11.7.0` に更新し、`@banto/pdf-viewer-svelte`（依存 `pdfjs-dist`）を fixture の依存・import・`vite.config` に足した（ADR-0041 §5）。[11.7.0] に「検証した組み合わせ」を追記。
+
 ## [11.7.0] - 2026-12-10
 
 **v11.7.0 — 画面の中で PDF を描くオプションのパッケージ `@banto/pdf-viewer-svelte` を足した（#1189）。** 新しいパッケージと Vite のプラグインの追加のみで、既存の公開 API の削除・改名は無いので minor。`@banto/*` で初めて実行時の依存（`pdfjs-dist`）を持つ。派生アプリでの扱いは [docs/downstream-notes.md の v11.7.0](docs/downstream-notes.md#v1170) を見る。
@@ -29,6 +31,23 @@
 - feat(pdf-viewer): 新しいオプションのパッケージ `@banto/pdf-viewer-svelte` を足した（#1189 PR1、[ADR-0041](docs/adr/0041-pdf-viewer-package.md)）。`PdfViewer` は PDF のバイト列（`ArrayBuffer`）を受け取り、pdf.js で 1 ページずつ canvas に描く（ページ送り、「幅に合わせる」を基準にした倍率の段、`devicePixelRatio`、幅が変わったら描き直し、中身が替わったら前の文書を閉じる、開けないときの知らせ）。読み出しと認証は呼び出し側が持つ。**`@banto/*` で初めて実行時の依存（`pdfjs-dist` 6.5 系、Apache-2.0）を持つ**（conventions §3 の例外。`verify:architecture` の `PACKAGE_DEPENDENCY_ALLOWLIST` に 1 項目）。pdf.js は使うときに読み、worker・CMap・標準フォントの URL は呼び出し側が渡す。テンプレートには配線していない（`/ui-demo` の見本、CSP の下での e2e、レシピは次の PR）。既存のアプリに影響は無い。
 - feat(pdf-viewer): `@banto/pdf-viewer-svelte` を `/ui-demo` の見本のカードに配線し、pdf.js の worker・CMap・標準フォントを同じ配信元から配る Vite のプラグイン `pdfjsAssets()`（`@banto/pdf-viewer-svelte/vite`。依存は増えない）と、レシピ [docs/recipes/pdf-viewer.md](docs/recipes/pdf-viewer.md) を足した（#1189 PR2、ADR-0041 §6）。**CSP は変えていない**: `banto-serve` が返す CSP の下の e2e（`e2e/tests/pdf-viewer.spec.ts`）で、描画・ページ送り・拡大・知らせ・フォントを埋め込んでいない日本語の PDF・遅れた応答を捨てることを確かめた。テンプレートから作ったアプリ（`full`）は、ビルドの出力に `pdfjs/<pdfjs-dist の版>/`（約 3.5 MB）が増える。**配る URL には `pdfjs-dist` の版が入る**（`/pdfjs/6.5.438/pdf.worker.min.mjs`）: アプリを更新する前から開いている画面が、新しい版の worker と組み合わさって開けなくなるのを防ぐ。URL はパッケージの `pdfjsAssetUrls(base)` で作る（`PDFJS_VERSION`、プラグイン側の `pdfjsVersion()` も出した）。`pnpm scaffold --preset minimal|standard|display` は見本と一緒に外す（remover `pdfViewer`。見本の PDF は 2 つのファイルだけを消し、`static/ui-demo/` に置いたほかのファイルは残す）。`/ui-demo` の基準画像が変わる。WebView2 とタッチの実機は下流で確かめる。
 - chore(fixtures): v11.6.0 のタグ後の外部利用 fixture の ref を `v11.6.0` に更新した。[11.6.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグを打つ前に main の SHA で `workflow_dispatch` し、タグの push でも `external-consumer.yml` を確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（main の `dbb9b58b`、`workflow_dispatch`）: [run 48535674775](https://github.com/tyaro/banto/actions/runs/48535674775)（success）。
+  - タグの push（`v11.7.0`、main の `dbb9b58b048c748cbbe072035d7c1c139dccbf85`）: [run 48536117727](https://github.com/tyaro/banto/actions/runs/48536117727)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。この時点の fixture に `@banto/pdf-viewer-svelte` は無い（後片付けの PR で足した）。
+  - 版（ubuntu-latest、タグの run のログの install 行と toolchain 行から取った）。
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.60.2                          |
+    | SvelteKit          | 3.5.2                           |
+    | Vite               | 8.4.2                           |
+    | vite-plugin-svelte | 7.3.3                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [11.6.0] - 2026-12-10
 
