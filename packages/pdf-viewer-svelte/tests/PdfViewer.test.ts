@@ -443,6 +443,23 @@ describe('PdfViewer', () => {
 		expect(screen.queryByRole('status')).toBeNull();
 	});
 
+	it('starts another page at the top but keeps the place on a zoom of the same page', async () => {
+		const { container } = render(PdfViewer, props(bytes(1)));
+		await taskCount(1);
+		tasks[0].open('A', 3);
+		await vi.waitFor(() => expect(drawn).toEqual(['A:1']));
+		const viewport = container.querySelector('.viewport') as HTMLDivElement;
+
+		viewport.scrollTop = 500;
+		viewport.scrollLeft = 40;
+		await fireEvent.click(button('拡大'));
+		await vi.waitFor(() => expect(renders).toHaveLength(2));
+		expect([viewport.scrollTop, viewport.scrollLeft]).toEqual([500, 40]);
+
+		await fireEvent.click(button('次のページ'));
+		await vi.waitFor(() => expect([viewport.scrollTop, viewport.scrollLeft]).toEqual([0, 0]));
+	});
+
 	it('hides the old picture when the next page fails to draw', async () => {
 		render(PdfViewer, props(bytes(1)));
 		await taskCount(1);

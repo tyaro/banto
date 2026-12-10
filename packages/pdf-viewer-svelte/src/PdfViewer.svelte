@@ -159,6 +159,20 @@
 		};
 	});
 
+	// --- another page (or document) starts at its top-left ----------------------
+	// The canvas is reused and only hidden while the next page is drawn, so the
+	// viewport would keep the old scroll offset. A redraw of the same page (zoom,
+	// width) does not run this, so it keeps the reader's place.
+	$effect(() => {
+		void current;
+		void doc;
+		untrack(() => {
+			if (!viewport) return;
+			viewport.scrollTop = 0;
+			viewport.scrollLeft = 0;
+		});
+	});
+
 	// --- render: one run per (document, page, zoom, width, pixel ratio) --------
 	$effect(() => {
 		const opened = doc;
