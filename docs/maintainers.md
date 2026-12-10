@@ -47,7 +47,8 @@
 ### 2.1 必須チェックと `changes` ジョブ
 
 - PR の CI は `changes` ジョブが、検証した merge commit の base/head を artifact `ci-verified-base`
-  （7 日保持）に記録する。前の全部成功した run の記録の base が今と一致し、差分が基準画像だけなら、
+  （7 日保持）に記録する。前の run（visual 以外のジョブが全部成功・skipped。作り直しの前の run は visual が
+  落ちているので visual の失敗は許す）の記録の base が今と一致し、差分が基準画像だけなら、
   e2e-visual 以外を飛ばす（#740。Rust は matrix のため中身だけ飛ばしてチェック名を保つ）。
   template-acceptance は範囲外。
 - 差分が docs だけ（`^docs/`・ルート直下の `*.md`・任意の場所の `README*.md`。帳票の DSL
