@@ -174,7 +174,7 @@ flowchart TB
     O1["dock-svelte / charts / Glass / コマンドパレット"]
     O2["attachments / report / tree-svelte"]
     O3["items デモリソース一式"]
-    O4["scan-wedge / image-assets（未配線）/ touch-keys-svelte（/ui-demo の見本だけ）"]
+    O4["scan-wedge / image-assets / pdf-viewer-svelte（未配線）/ touch-keys-svelte（/ui-demo の見本だけ）"]
   end
 
   subgraph display["display プリセットが追加で動かす"]
@@ -196,10 +196,10 @@ flowchart TB
 |---|:---:|:---:|:---:|:---:|
 | charts / dock / Glass / コマンドパレット | ✗ | ✓ | ✓ | ✗ |
 | attachments / report / tree | ✗ | ✗ | ✓ | ✗ |
-| scan-wedge / image-assets | ✗ | ✗ | ※ | ✗ |
+| scan-wedge / image-assets / pdf-viewer-svelte | ✗ | ✗ | ※ | ✗ |
 | items デモ一式 | ✓ | ✓ | ✓ | ✗（追加削除） |
 
-※ `scan-wedge` と `image-assets` は現状テンプレート未配線（アプリが依存しない）。`full` でも自動配線しない想定。パッケージ本体はどのプリセットでも同梱のまま（scaffold は触れない。[ADR-0020](adr/0020-image-assets-package.md) §6）。
+※ `scan-wedge`・`image-assets`・`pdf-viewer-svelte`（[ADR-0041](adr/0041-pdf-viewer-package.md)）は現状テンプレート未配線（アプリが依存しない）。`full` でも自動配線しない想定。パッケージ本体はどのプリセットでも同梱のまま（scaffold は触れない。[ADR-0020](adr/0020-image-assets-package.md) §6）。
 
 **display だけが「足す」プリセット**: `/monitor` 追加と、閲覧公開・キオスク・`banto.i18n = "raw"` の既定反転。users / audit-log は**画面だけ**外し、サービス層・REST・Tauri は残る。
 
@@ -240,6 +240,7 @@ flowchart TB
 
   SW["@banto/scan-wedge<br/>（レシピのみ・アプリ未依存）"]
   IA["@banto/image-assets<br/>（アプリ未依存、ADR-0020）"]
+  PV["@banto/pdf-viewer-svelte<br/>（アプリ未依存、ADR-0041。pdfjs-dist に依存）"]
 
   APP --> AC
   APP --> GR
@@ -285,8 +286,8 @@ flowchart BT
 ### 読み方
 
 - **対象読者**: パッケージを外す・足すときに「誰が誰を import してよいか」を知りたい人。
-- **フロント**: `@banto/*` 同士に `dependencies` はない（単体ライブラリとしても使える）。依存はすべて `admin-template` が持つ。外すときはアプリ側の依存とデモ配線を切ればよい。
-- **`scan-wedge`・`image-assets`**: パッケージはモノレポにあるが、アプリの `package.json` には入っていない（使うアプリが直接組み込む）。
+- **フロント**: `@banto/*` 同士に `dependencies` はない（単体ライブラリとしても使える。外部への実行時の依存も、`pdf-viewer-svelte` の `pdfjs-dist` の 1 件だけ。ADR-0041）。依存はすべて `admin-template` が持つ。外すときはアプリ側の依存とデモ配線を切ればよい。
+- **`scan-wedge`・`image-assets`・`pdf-viewer-svelte`**: パッケージはモノレポにあるが、アプリの `package.json` には入っていない（使うアプリが直接組み込む）。
 - **`touch-keys-svelte`**: アプリの配線は `/ui-demo` の見本のカードだけ（ルートのレイアウトにホストは置かない。使うアプリがレシピに沿って組み込む）。
 - **Rust**: 矢印は「依存する先」（下位）。`banto-core` が最下位。`admin-template-core` がサービス＋REST 組み立て、`src-tauri` がその上の Tauri 配線。
 - **図の省略**: 開発用バイナリ `banto-serve` は `admin-template-core` の bin で、同じクレート DAG に乗る（別ノードとしては描いていない）。

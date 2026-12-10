@@ -15,12 +15,16 @@
  *      無いこと（rule `package-bare-imports`、ADR-0018 §5）。依存を宣言できない
  *      （empty-deps）のに `@lucide/svelte` 等を import すると、モノレポでは
  *      admin-template の依存が巻き上げで見えて通り、依存を持たない派生アプリでだけ
- *      壊れる。`$app/`・`@tauri-apps/`・`#lib` もここで落ちる。コメントは除いて検査
+ *      壊れる。`$app/`・`@tauri-apps/`・`#lib` もここで落ちる。コメントは除いて検査。
+ *      例外は `PACKAGE_DEPENDENCY_ALLOWLIST`（ADR つきの実行時の依存。宣言した
+ *      パッケージの、決めたファイルからだけ import できる）
  *   4. §7 {@html} は許可リストの2箇所のみ
  *   5. §9 コンポーネント CSS に生の色値を書かない
  *      … packages（theme を除く）の .svelte <style> ブロックに hex/rgb()/hsl()
  *        がない（コメントは除去してから検査。許可リストは理由付きで下記）
  *   6. §4 パッケージの dependencies / peerDependencies は空
+ *      （例外は `PACKAGE_DEPENDENCY_ALLOWLIST` の 1 件: `@banto/pdf-viewer-svelte` の
+ *      `pdfjs-dist`、ADR-0041。許した依存が宣言から消えても落ちる）
  *   7. ドキュメント整合性: docs/・README・AGENTS・CLAUDE の `@banto/*` 参照が
  *      実在パッケージのみ（conventions の不変条件ではなくドキュメントと実装の
  *      ドリフト対策。実在しない `@banto/grid-core` 等の掲載を防ぐ）
@@ -95,6 +99,31 @@ import { collectConfigDraftsGates } from './lib/config-drafts-gates.mjs';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** conventions §7: {@html} を書いてよいファイル（全エスケープ済み出力のみ）。 */
+/**
+ * 実行時の依存を持ってよいパッケージ（conventions §3 の「足す」側の例外。ADR が要る）。
+ * rule 6（empty-deps）と rule 3 の `package-bare-imports` の両方がここを見る。
+ *   - `dependencies` は、ここに書いた名前とちょうど同じであること（増えても減っても落ちる。
+ *     外したのに項目が残る、を防ぐ）。`peerDependencies` は例外なく空。
+ *   - その依存を import できるのは `importers` のファイルだけ（依存に触る所を 1 か所に保つ）。
+ * 項目を足すのは、ADR で代替案と増加量を比べてから。小さく保つ。
+ */
+const PACKAGE_DEPENDENCY_ALLOWLIST = new Map([
+	[
+		// ADR-0041: PDF の解釈と描画（pdf.js）。自前では持てない大きさと攻撃面で、複数の下流が使う。
+		'packages/pdf-viewer-svelte',
+		{ dependencies: ['pdfjs-dist'], importers: ['packages/pdf-viewer-svelte/src/pdfjs.ts'] }
+	]
+]);
+
+/** `file` が `spec` を import してよいか（`PACKAGE_DEPENDENCY_ALLOWLIST` の importers と依存名で判定）。 */
+function isAllowlistedDependencyImport(file, spec) {
+	for (const { dependencies, importers } of PACKAGE_DEPENDENCY_ALLOWLIST.values()) {
+		if (!importers.includes(file)) continue;
+		if (dependencies.some((dep) => spec === dep || spec.startsWith(`${dep}/`))) return true;
+	}
+	return false;
+}
+
 const HTML_ALLOWLIST = new Set([
 	// 自前エンジン renderHtml の出力のみ（html.ts が全 text/attribute をエスケープ）
 	'packages/report/src/ReportView.svelte',
@@ -284,10 +313,11 @@ const isAllowedPackageImport = (spec) =>
 		checked++;
 		for (const spec of importSpecifiers(read(file))) {
 			if (isAllowedPackageImport(spec)) continue;
+			if (isAllowlistedDependencyImport(file, spec)) continue;
 			fail(
 				rule,
 				file,
-				`素の import \`${spec}\` — packages/*/src は \`svelte\`・\`svelte/*\`・相対パスしか import できない（依存は空、ADR-0018 §5）`
+				`素の import \`${spec}\` — packages/*/src は \`svelte\`・\`svelte/*\`・相対パスしか import できない（依存は空、ADR-0018 §5。例外は PACKAGE_DEPENDENCY_ALLOWLIST）`
 			);
 		}
 	}
@@ -346,13 +376,39 @@ const isAllowedPackageImport = (spec) =>
 		const rel = `packages/${dir}/package.json`;
 		if (!fs.existsSync(path.join(repoRoot, rel))) continue;
 		const pkg = JSON.parse(read(rel));
-		for (const field of ['dependencies', 'peerDependencies']) {
-			if (pkg[field] && Object.keys(pkg[field]).length > 0)
-				fail(rule, rel, `${field} は空であること（§4）: ${Object.keys(pkg[field]).join(', ')}`);
-		}
+		const allowed = PACKAGE_DEPENDENCY_ALLOWLIST.get(`packages/${dir}`)?.dependencies ?? [];
+		const declared = Object.keys(pkg.dependencies ?? {});
+		const extra = declared.filter((name) => !allowed.includes(name));
+		const missing = allowed.filter((name) => !declared.includes(name));
+		if (extra.length > 0)
+			fail(
+				rule,
+				rel,
+				allowed.length > 0
+					? `dependencies は許可リストの ${allowed.join(', ')} だけであること（§3・§4）: ${extra.join(', ')}`
+					: `dependencies は空であること（§4）: ${extra.join(', ')}`
+			);
+		if (missing.length > 0)
+			fail(
+				rule,
+				rel,
+				`許可リストの依存 ${missing.join(', ')} が dependencies に無い — もう使わないなら PACKAGE_DEPENDENCY_ALLOWLIST から外す`
+			);
+		if (pkg.peerDependencies && Object.keys(pkg.peerDependencies).length > 0)
+			fail(
+				rule,
+				rel,
+				`peerDependencies は空であること（§4）: ${Object.keys(pkg.peerDependencies).join(', ')}`
+			);
 	}
+	for (const dir of PACKAGE_DEPENDENCY_ALLOWLIST.keys())
+		if (!fs.existsSync(path.join(repoRoot, dir, 'package.json')))
+			fail(rule, dir, 'PACKAGE_DEPENDENCY_ALLOWLIST の項目のパッケージが無い — 項目を外す');
 	if (!results.some((r) => r.includes(`[${rule}]`)))
-		pass(rule, '全パッケージの dependencies/peerDependencies が空');
+		pass(
+			rule,
+			`全パッケージの dependencies/peerDependencies が空（ADR つきの例外 ${PACKAGE_DEPENDENCY_ALLOWLIST.size} 件を除く）`
+		);
 }
 
 // --- 7. docs 内の @banto/* 参照は実在パッケージのみ（ドキュメント整合性） ----

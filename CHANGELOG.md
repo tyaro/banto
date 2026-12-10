@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- feat(pdf-viewer): 新しいオプションのパッケージ `@banto/pdf-viewer-svelte` を足した（#1189 PR1、[ADR-0041](docs/adr/0041-pdf-viewer-package.md)）。`PdfViewer` は PDF のバイト列（`ArrayBuffer`）を受け取り、pdf.js で 1 ページずつ canvas に描く（ページ送り、「幅に合わせる」を基準にした倍率の段、`devicePixelRatio`、幅が変わったら描き直し、中身が替わったら前の文書を閉じる、開けないときの知らせ）。読み出しと認証は呼び出し側が持つ。**`@banto/*` で初めて実行時の依存（`pdfjs-dist` 6.5 系、Apache-2.0）を持つ**（conventions §3 の例外。`verify:architecture` の `PACKAGE_DEPENDENCY_ALLOWLIST` に 1 項目）。pdf.js は使うときに読み、worker・CMap・標準フォントの URL は呼び出し側が渡す。テンプレートには配線していない（`/ui-demo` の見本、CSP の下での e2e、レシピは次の PR）。既存のアプリに影響は無い。
 - chore(fixtures): v11.6.0 のタグ後の外部利用 fixture の ref を `v11.6.0` に更新した。[11.6.0] に「検証した組み合わせ」を追記。
 
 ## [11.6.0] - 2026-12-10

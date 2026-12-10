@@ -144,7 +144,8 @@ test('packages/ の全パッケージが scaffold の判断（remover / コア /
 	// 意図的な除外（レシピのみ・未配線。scaffold.mjs 冒頭 doc と plan §3 の決定）。
 	// image-assets（ADR-0020 §6）もアプリが依存しない未配線のオプションで、外すアプリ側の配線が無い。
 	// パッケージ本体は他の remover と同じく同梱のまま（消すと docs の参照が rule docs-package-refs に落ちる）。
-	const EXCLUDED = new Set(['scan-wedge', 'image-assets']);
+	// pdf-viewer-svelte（ADR-0041、#1189）も未配線（アプリが依存しない。`/ui-demo` への配線は次の PR で、そのとき remover に移す）。
+	const EXCLUDED = new Set(['scan-wedge', 'image-assets', 'pdf-viewer-svelte']);
 
 	const source = fs.readFileSync(path.join(repoRoot, 'scripts/scaffold.mjs'), 'utf8');
 	const dirs = fs
