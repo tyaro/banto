@@ -91,8 +91,11 @@
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let containerWidth = $state(0);
 	let pixelRatio = $state(1);
-	/** Size on screen of the page now on the visible canvas. */
-	let shown = $state<{ width: number; height: number } | null>(null);
+	/**
+	 * The page now on the visible canvas, with its size on screen. Set together
+	 * with the drawing, so the label of the image always names what is drawn.
+	 */
+	let shown = $state<{ page: number; width: number; height: number } | null>(null);
 
 	const current = $derived(clampPage(page, pageCount));
 	const step = $derived(nearestZoomStep(zoom, zoomSteps));
@@ -183,14 +186,18 @@
 				task = rendering;
 				await rendering.promise;
 				if (stale) return;
+				const context = target.getContext('2d');
+				if (!context) throw new Error('2D canvas context is not available');
 				target.width = size.pixelWidth;
 				target.height = size.pixelHeight;
-				target.getContext('2d')?.drawImage(buffer, 0, 0);
-				shown = { width: size.cssWidth, height: size.cssHeight };
+				context.drawImage(buffer, 0, 0);
+				shown = { page: number, width: size.cssWidth, height: size.cssHeight };
 				renderFailed = false;
 			} catch (error) {
 				// A cancelled render rejects too; that is this run being overtaken, not a failure.
 				if (stale) return;
+				// The old picture belongs to another page (or size): hide it, do not mislabel it.
+				shown = null;
 				renderFailed = true;
 				onerror?.({ kind: 'render', error });
 			} finally {
@@ -295,7 +302,7 @@
 		<!-- Always mounted so the render has a target; hidden until a page is on it. -->
 		<div
 			role="img"
-			aria-label={ready ? t.pageImage(current, pageCount) : undefined}
+			aria-label={ready && shown ? t.pageImage(shown.page, pageCount) : undefined}
 			hidden={!ready || !shown}
 		>
 			<canvas

@@ -369,6 +369,63 @@ describe('PdfViewer', () => {
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 
+	it('does not label the old page with the new number while the new page is drawn', async () => {
+		render(PdfViewer, props(bytes(1)));
+		await taskCount(1);
+		tasks[0].open('A', 2);
+		await vi.waitFor(() => expect(drawn).toEqual(['A:1']));
+		pdfjs.holdRenders = true;
+
+		await fireEvent.click(button('次のページ'));
+		await vi.waitFor(() => expect(renders).toHaveLength(2));
+		// Page 1 is still on the canvas, so the image still says page 1.
+		expect(drawn).toEqual(['A:1']);
+		expect(screen.getByRole('img').getAttribute('aria-label')).toBe(
+			'PDF の 1 ページ目（全 2 ページ）'
+		);
+
+		renders[1].gate.resolve();
+		await vi.waitFor(() => expect(drawn).toEqual(['A:1', 'A:2']));
+		await vi.waitFor(() =>
+			expect(screen.getByRole('img').getAttribute('aria-label')).toBe(
+				'PDF の 2 ページ目（全 2 ページ）'
+			)
+		);
+	});
+
+	it('hides the old picture when the next page fails to draw', async () => {
+		render(PdfViewer, props(bytes(1)));
+		await taskCount(1);
+		tasks[0].open('A', 2);
+		await vi.waitFor(() => expect(drawn).toEqual(['A:1']));
+		expect(screen.getByRole('img').getAttribute('aria-label')).toContain('1 ページ目');
+		pdfjs.holdRenders = true;
+
+		await fireEvent.click(button('次のページ'));
+		await vi.waitFor(() => expect(renders).toHaveLength(2));
+		renders[1].gate.reject(new Error('bad page'));
+
+		await screen.findByRole('alert');
+		// No picture is left to be read as page 2 (or as an unlabeled page 1).
+		expect(screen.getByTestId('page-canvas').parentElement?.hidden).toBe(true);
+		expect(screen.getByTestId('page-canvas').parentElement?.hasAttribute('aria-label')).toBe(false);
+		expect(pageOf()).toBe('2 / 2 ページ');
+	});
+
+	it('reports an error when there is no 2D context to draw with', async () => {
+		vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => null);
+		const onerror = vi.fn();
+		render(PdfViewer, props(bytes(1), { onerror }));
+		await taskCount(1);
+		tasks[0].open('A', 1);
+
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toBe('このページを表示できません。');
+		expect(onerror).toHaveBeenCalledOnce();
+		expect(onerror.mock.calls[0][0]).toMatchObject({ kind: 'render' });
+		expect(screen.getByTestId('page-canvas').parentElement?.hidden).toBe(true);
+	});
+
 	it('takes its wording from the messages prop', async () => {
 		render(
 			PdfViewer,

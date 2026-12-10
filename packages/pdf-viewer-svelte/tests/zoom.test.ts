@@ -3,6 +3,7 @@ import {
 	DEFAULT_ZOOM_STEPS,
 	FIT_WIDTH_ZOOM,
 	MAX_CANVAS_PIXELS,
+	MAX_CANVAS_SIDE,
 	canZoomIn,
 	canZoomOut,
 	canvasSize,
@@ -126,6 +127,46 @@ describe('canvasSize', () => {
 		expect(size.pixelWidth * size.pixelHeight).toBeGreaterThan(MAX_CANVAS_PIXELS * 0.99);
 		expect(size.pixelWidth / size.pixelHeight).toBeCloseTo(595 / 842, 2);
 		expect(size.renderScale).toBeCloseTo(size.pixelWidth / 595, 2);
+	});
+
+	it('keeps both sides under the side limit for a very tall or wide page', () => {
+		const tall = canvasSize({
+			pageWidth: 100,
+			pageHeight: 10_000,
+			containerWidth: 1000,
+			zoom: 1,
+			devicePixelRatio: 1
+		})!;
+		expect(tall.pixelHeight).toBeLessThanOrEqual(MAX_CANVAS_SIDE);
+		expect(tall.pixelHeight).toBeGreaterThan(MAX_CANVAS_SIDE - 2);
+		expect(tall.pixelWidth).toBeLessThanOrEqual(MAX_CANVAS_SIDE);
+		expect(tall.cssHeight).toBeCloseTo(100_000);
+		expect(tall.renderScale).toBeCloseTo(tall.pixelHeight / 10_000, 3);
+
+		const wide = canvasSize({
+			pageWidth: 10_000,
+			pageHeight: 100,
+			containerWidth: 20_000,
+			zoom: 3,
+			devicePixelRatio: 2
+		})!;
+		expect(wide.pixelWidth).toBeLessThanOrEqual(MAX_CANVAS_SIDE);
+		expect(wide.pixelHeight).toBeLessThanOrEqual(MAX_CANVAS_SIDE);
+		expect(wide.pixelWidth).toBeGreaterThan(MAX_CANVAS_SIDE - 2);
+		expect(wide.cssWidth).toBeCloseTo(60_000);
+	});
+
+	it('honours a custom side limit', () => {
+		const size = canvasSize({
+			pageWidth: 100,
+			pageHeight: 400,
+			containerWidth: 100,
+			zoom: 1,
+			devicePixelRatio: 1,
+			maxSide: 200
+		})!;
+		expect(size.pixelHeight).toBe(200);
+		expect(size.pixelWidth).toBe(50);
 	});
 
 	it('honours a custom pixel limit', () => {

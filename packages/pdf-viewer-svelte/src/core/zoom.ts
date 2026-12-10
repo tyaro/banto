@@ -19,6 +19,14 @@ export const FIT_WIDTH_ZOOM = 1;
  */
 export const MAX_CANVAS_PIXELS = 4096 * 4096;
 
+/**
+ * Upper bound of one canvas side in device pixels. Browsers also cap each side,
+ * not only the area: Safari / iOS WebKit allow 16384, Chrome and Firefox 32767.
+ * 16384 is the lowest common one, so a very tall or wide page (a long receipt,
+ * a drawing strip) stays drawable at a lower density instead of coming out blank.
+ */
+export const MAX_CANVAS_SIDE = 16384;
+
 /** Steps closer than this are the same step (float noise from callers). */
 const EPSILON = 1e-6;
 
@@ -86,6 +94,8 @@ export interface CanvasSizeInput {
 	devicePixelRatio: number;
 	/** Canvas area limit in device pixels. Default {@link MAX_CANVAS_PIXELS}. */
 	maxPixels?: number;
+	/** Canvas side limit in device pixels. Default {@link MAX_CANVAS_SIDE}. */
+	maxSide?: number;
 }
 
 export interface CanvasSize {
@@ -102,7 +112,8 @@ export interface CanvasSize {
 /**
  * Canvas size for one page: the backing store is `devicePixelRatio` times the
  * size on screen so the page stays sharp on dense displays, and the density
- * drops (never the size on screen) when the area would pass `maxPixels`.
+ * drops (never the size on screen) when the area would pass `maxPixels` or
+ * one side would pass `maxSide`.
  * Returns null when nothing can be drawn (no width yet, a degenerate page).
  */
 export function canvasSize(input: CanvasSizeInput): CanvasSize | null {
@@ -117,12 +128,19 @@ export function canvasSize(input: CanvasSizeInput): CanvasSize | null {
 		input.maxPixels !== undefined && Number.isFinite(input.maxPixels) && input.maxPixels > 0
 			? input.maxPixels
 			: MAX_CANVAS_PIXELS;
+	const maxSide =
+		input.maxSide !== undefined && Number.isFinite(input.maxSide) && input.maxSide > 0
+			? input.maxSide
+			: MAX_CANVAS_SIDE;
 
 	const cssScale = (containerWidth / pageWidth) * zoom;
 	const cssWidth = pageWidth * cssScale;
 	const cssHeight = pageHeight * cssScale;
 	const area = cssWidth * ratio * cssHeight * ratio;
-	const density = area > maxPixels ? ratio * Math.sqrt(maxPixels / area) : ratio;
+	const byArea = area > maxPixels ? ratio * Math.sqrt(maxPixels / area) : ratio;
+	// The longer side decides: neither side may pass `maxSide`.
+	const longSide = Math.max(cssWidth, cssHeight);
+	const density = Math.min(byArea, maxSide / longSide);
 	return {
 		renderScale: cssScale * density,
 		pixelWidth: Math.max(1, Math.floor(cssWidth * density)),

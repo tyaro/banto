@@ -25,6 +25,7 @@ export {
 	DEFAULT_ZOOM_STEPS,
 	FIT_WIDTH_ZOOM,
 	MAX_CANVAS_PIXELS,
+	MAX_CANVAS_SIDE,
 	normalizeZoomSteps,
 	nearestZoomStep,
 	zoomIn,
