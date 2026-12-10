@@ -98,6 +98,10 @@
 	let shown = $state<{ page: number; width: number; height: number } | null>(null);
 
 	const current = $derived(clampPage(page, pageCount));
+	// A different page is being drawn: the canvas still holds the old one, so hide it
+	// (keeping its height) rather than show it under the new page number. A redraw of the
+	// same page (zoom, width) cannot mix pages up, so it keeps the old picture to avoid flicker.
+	const changingPage = $derived(shown !== null && shown.page !== current);
 	const step = $derived(nearestZoomStep(zoom, zoomSteps));
 
 	// --- load: one run per `data` (and per set of URLs) ------------------------
@@ -304,6 +308,7 @@
 			role="img"
 			aria-label={ready && shown ? t.pageImage(shown.page, pageCount) : undefined}
 			hidden={!ready || !shown}
+			style:visibility={changingPage ? 'hidden' : undefined}
 		>
 			<canvas
 				bind:this={canvas}
@@ -313,7 +318,7 @@
 				style:height={shown ? `${shown.height}px` : undefined}
 			></canvas>
 		</div>
-		{#if status === 'loading'}
+		{#if status === 'loading' || (ready && changingPage)}
 			<p class="message" role="status">{t.loading()}</p>
 		{:else if status === 'open-failed'}
 			<p class="message error" role="alert">{t.openFailed()}</p>

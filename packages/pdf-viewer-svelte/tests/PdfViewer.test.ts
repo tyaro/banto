@@ -380,9 +380,11 @@ describe('PdfViewer', () => {
 		await vi.waitFor(() => expect(renders).toHaveLength(2));
 		// Page 1 is still on the canvas, so the image still says page 1.
 		expect(drawn).toEqual(['A:1']);
-		expect(screen.getByRole('img').getAttribute('aria-label')).toBe(
-			'PDF の 1 ページ目（全 2 ページ）'
-		);
+		const image = screen.getByRole('img', { hidden: true });
+		expect(image.getAttribute('aria-label')).toBe('PDF の 1 ページ目（全 2 ページ）');
+		// The old picture is not shown under the new number, and the wait is announced.
+		expect(image.style.visibility).toBe('hidden');
+		expect(screen.getByRole('status').textContent).toContain('読み込み中');
 
 		renders[1].gate.resolve();
 		await vi.waitFor(() => expect(drawn).toEqual(['A:1', 'A:2']));
@@ -391,6 +393,21 @@ describe('PdfViewer', () => {
 				'PDF の 2 ページ目（全 2 ページ）'
 			)
 		);
+		expect(screen.getByRole('img').style.visibility).toBe('');
+		expect(screen.queryByRole('status')).toBeNull();
+	});
+
+	it('keeps the picture while the same page is redrawn at another zoom', async () => {
+		render(PdfViewer, props(bytes(1)));
+		await taskCount(1);
+		tasks[0].open('A', 2);
+		await vi.waitFor(() => expect(drawn).toEqual(['A:1']));
+		pdfjs.holdRenders = true;
+
+		await fireEvent.click(button('拡大'));
+		await vi.waitFor(() => expect(renders).toHaveLength(2));
+		expect(screen.getByRole('img').style.visibility).toBe('');
+		expect(screen.queryByRole('status')).toBeNull();
 	});
 
 	it('hides the old picture when the next page fails to draw', async () => {
