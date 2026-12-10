@@ -11,6 +11,26 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## v11.7.0
+
+CHANGELOG [11.7.0] を正とする。
+
+- **画面の中で PDF を描くオプションのパッケージ `@banto/pdf-viewer-svelte` を足した（#1189、ADR-0041）**。足すだけで、使わなければ何も変わらない。
+  - **入れ方**: 他の `@banto/*` と同じ git タグ＋ `path:` 指定（例: `github:tyaro/banto#v11.7.0&path:packages/pdf-viewer-svelte`）。
+    実行時の依存として **`pdfjs-dist`（Apache-2.0）が一緒に入る**（`@banto/*` で唯一）。
+  - **worker・CMap・標準フォントは自分の配信元から配る**（CDN は使わない）。Vite のプラグイン
+    `pdfjsAssets()`（`@banto/pdf-viewer-svelte/vite`）を `vite.config.ts` の `plugins` に足すと、`/pdfjs/<pdfjs-dist の版>/` に出る。
+    コンポーネント側は `pdfjsAssetUrls('/pdfjs/')`（`resolve('/')` を前に付ける書き方はレシピを見る）で URL を作る。
+    URL に版が入るのは、更新前から開いていた画面が新しい版の worker と組み合わさって開けなくなるのを防ぐため。
+  - **CSP は変えなくてよい**（`banto-serve` の CSP の下の e2e で確かめ済み）。
+  - **`@napi-rs/canvas` を入れない設定を勧める**: pnpm のワークスペースのルートの `package.json` に
+    `{ "pnpm": { "ignoredOptionalDependencies": ["@napi-rs/canvas"] } }` を足す（Node で描くときだけ使う大きなネイティブのバイナリで、ブラウザーでは要らない）。
+  - **`banto-serve` で配るアプリでは WebAssembly（`wasmUrl`）は使えない**: `'wasm-unsafe-eval'` が CSP で許されていないため。
+    `wasmUrl` を渡さなければ pdf.js は WebAssembly なしで動く（JPEG 2000・JBIG2 の復号などに使うだけ）。自前のサーバーで CSP を決めているアプリだけ `pdfjsAssets({ wasm: true })` で配れる。
+  - テンプレートから作ったアプリ（`full`）は、ビルドの出力に `pdfjs/<版>/`（約 3.5 MB）が増え、`/ui-demo` の基準画像が変わる。
+    `pnpm scaffold --preset minimal|standard|display` は見本と一緒に外す。WebView2 とタッチの実機は下流で確かめる。
+  - 詳細は [pdf-viewer.md](recipes/pdf-viewer.md)。
+
 ## v11.6.0
 
 CHANGELOG [11.6.0] を正とする。
