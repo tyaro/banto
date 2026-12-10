@@ -131,6 +131,19 @@ jobs:
           REPO: ${{ github.repository }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           RECORD_DIR: ${{ runner.temp }}/ci-verified-base
+          # 基準の run で、揃って success でなければならないジョブ（visual 以外の全部。ジョブの一覧が
+          # 空・一部しか返らない run を基準にしないため）。skipped を許すのは、full=true でも
+          # touch=false で飛ぶ touch-keys (browser fixture) だけ。ジョブを足したらここにも足す。
+          REQUIRED_JOBS: >-
+            ["Changes (visual baselines only?)",
+             "Frontend (check / test / build)",
+             "i18n (CDN-blocked reproducibility)",
+             "Rust (fmt / clippy / check / test) (ubuntu-latest)",
+             "Rust (fmt / clippy / check / test) (windows-latest)",
+             "banto-storage (PostgreSQL integration)",
+             "admin-template-core (PostgreSQL smoke)",
+             "E2E (Playwright smoke)",
+             "Dependency audit (pnpm audit / cargo audit)"]
         run: |
           mkdir -p "$RECORD_DIR"
           record() { # 検証した merge commit の親と full を残す（取れなければ残さない）
@@ -162,10 +175,17 @@ jobs:
             ids=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$c&event=pull_request&status=completed&per_page=20" \
               --jq '.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure") | .id') || full "workflow run の取得に失敗"
             for id in $ids; do
-              bad=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
-                --jq '[.jobs[] | select(.name != "E2E (visual + axe-core)") | select(.conclusion != "success" and .conclusion != "skipped") | .name] | join(", ")') \
-                || { echo "run $id（$c）: ジョブの取得に失敗"; continue; }
-              if [ -n "$bad" ]; then echo "run $id（$c）: visual 以外に成功していないジョブ: $bad"; continue; fi
+              # ジョブの一覧は最新の実行（attempt）の結果。必須のジョブが 1 つでも無い・未成功、
+              # またはそれ以外のジョブが success でも（touch-keys の）skipped でもなければ基準にしない。
+              bad=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '
+                ($ENV.REQUIRED_JOBS | fromjson) as $req
+                | (.jobs | map(select(.name != "E2E (visual + axe-core)"))) as $j
+                | ([ $req[] as $r | select([ $j[] | select(.name == $r and .conclusion == "success") ] | length == 0) | "\($r)=無いか未成功" ]
+                   + [ $j[] | select(.name as $n | $req | index($n) | not)
+                       | select(.conclusion != "success" and (.conclusion != "skipped" or .name != "touch-keys (browser fixture)"))
+                       | "\(.name)=\(.conclusion)" ])
+                | join(", ")') || { echo "run $id（$c）: ジョブの取得・判定に失敗"; continue; }
+              if [ -n "$bad" ]; then echo "run $id（$c）: visual 以外が揃って成功していない: $bad"; continue; fi
               d="$RUNNER_TEMP/rec-$id"
               if ! gh run download "$id" -R "$REPO" -n ci-verified-base -D "$d" >/dev/null 2>&1; then
                 echo "run $id（$c）: 記録なし"; continue
