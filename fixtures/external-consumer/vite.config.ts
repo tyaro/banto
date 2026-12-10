@@ -1,6 +1,7 @@
 import adapter from '@sveltejs/adapter-static';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { sveltekit } from '@sveltejs/kit/vite';
+import { pdfjsAssets } from '@banto/pdf-viewer-svelte/vite';
 import { defineConfig } from 'vite';
 
 // 派生アプリが置く `optimizeDeps.exclude`（ADR-0007、#150）。`.svelte.ts` を
@@ -19,7 +20,10 @@ export default defineConfig({
 		sveltekit({
 			preprocess: vitePreprocess(),
 			adapter: adapter({ pages: 'build', assets: 'build', fallback: 'index.html' })
-		})
+		}),
+		// ADR-0041 §5: pdf.js の worker・CMap・標準フォントを自分の配信元から配るプラグイン。
+		// Git 依存で入ったパッケージの `./vite` が読め、ビルドで配れることを確かめる。
+		pdfjsAssets()
 	],
 	optimizeDeps: noExclude
 		? {}
