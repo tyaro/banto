@@ -1,0 +1,64 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >> >> /Contents 8 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >> >> /Contents 9 0 R >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>
+endobj
+8 0 obj
+<< /Length 670 >>
+stream
+0.13 0.32 0.60 rg 0 742 595 100 re f
+0.92 0.94 0.97 rg 56 420 483 260 re f
+0.13 0.32 0.60 RG 2 w 56 420 483 260 re S
+BT 1 1 1 rg /F2 28 Tf 56 782 Td (PDF viewer sample) Tj ET
+BT 0 0 0 rg /F1 16 Tf 56 700 Td (Page 1 of 2) Tj ET
+BT /F1 13 Tf 72 640 Td 20 TL (This file is drawn on a canvas by pdf.js.) Tj T* (No font is embedded: Helvetica comes from the device,) Tj T* (and the four marks below, ZapfDingbats, from standard_fonts/.) Tj T* (Use the buttons above to turn the page and to zoom.) Tj ET
+BT 0.13 0.32 0.60 rg /F3 30 Tf 72 530 Td (4  H  l  n) Tj ET
+0.85 0.33 0.10 rg 72 450 120 60 re f
+0.20 0.55 0.30 rg 212 450 120 60 re f
+0.55 0.30 0.65 rg 352 450 120 60 re f
+endstream
+endobj
+9 0 obj
+<< /Length 246 >>
+stream
+0.20 0.55 0.30 rg 0 742 595 100 re f
+BT 1 1 1 rg /F2 28 Tf 56 782 Td (Second page) Tj ET
+BT 0 0 0 rg /F1 16 Tf 56 700 Td (Page 2 of 2) Tj ET
+0.13 0.32 0.60 RG 3 w 56 300 483 340 re S
+0.13 0.32 0.60 RG 1 w 56 300 m 539 640 l S 56 640 m 539 300 l S
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000267 00000 n 
+0000000413 00000 n 
+0000000510 00000 n 
+0000000612 00000 n 
+0000000685 00000 n 
+0000001406 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+1703
+%%EOF

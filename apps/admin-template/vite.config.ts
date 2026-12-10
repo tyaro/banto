@@ -4,6 +4,11 @@ import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
+// [scaffold:pdf-viewer] begin
+// The pdf.js worker, CMaps and standard fonts for the `/ui-demo` PdfViewer card,
+// served from the app's own origin under `/pdfjs/` (ADR-0041, docs/recipes/pdf-viewer.md).
+import { pdfjsAssets } from '@banto/pdf-viewer-svelte/vite';
+// [scaffold:pdf-viewer] end
 
 // The app has no `@types/node` (conventions §3), and SvelteKit 3's
 // `$app/tsconfig` (TypeScript 6) loads only `$app/types`. This file reads one
@@ -20,6 +25,9 @@ const base = (process.env.BASE_PATH ?? '') as '' | `/${string}`;
 
 export default defineConfig({
 	plugins: [
+		// [scaffold:pdf-viewer] begin
+		pdfjsAssets(),
+		// [scaffold:pdf-viewer] end
 		tailwindcss(),
 		// i18n compile (ADR-0005). Runs on dev/build and
 		// (re)generates src/lib/paraglide/ from project.inlang + messages/*.json.

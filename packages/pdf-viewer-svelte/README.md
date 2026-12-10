@@ -1,6 +1,7 @@
 # @banto/pdf-viewer-svelte
 
-PDF を画面の中で表示する部品。**オプション**。テンプレートのアプリには配線していない。
+PDF を画面の中で表示する部品。**オプション**。テンプレートの配線は `/ui-demo` の見本のカード 1 枚だけ。
+使い方・配り方・CSP の手順は [レシピ](../../docs/recipes/pdf-viewer.md)。
 判断（依存を足す例外・代替案・バンドルの増加量）は [ADR-0041](../../docs/adr/0041-pdf-viewer-package.md)。
 
 `@banto/*` で唯一、実行時の依存（[`pdfjs-dist`](https://github.com/mozilla/pdf.js)、Apache-2.0）を持つ。
@@ -8,8 +9,9 @@ pdf.js は最初の PDF を渡したときに動的 import で読むので、PDF
 
 ## 状態
 
-PR1（#1189）: パッケージ本体と単体試験まで。**`/ui-demo` の見本、CSP の下での e2e（フォントを埋め込んでいない
-CJK の PDF）、worker・CMap の配り方のレシピは次の PR**。タッチの実機での確かめは banto ではしない（下流で確かめる）。
+#1189 の PR1（パッケージ本体と単体試験）と PR2（`/ui-demo` の見本、worker・CMap・標準フォントを配る Vite の
+プラグイン、CSP の下での e2e、レシピ）まで。**WebView2（デスクトップの配布版）とタッチの実機での確かめは banto では
+していない**（下流で確かめる）。
 
 ## 使い方
 
@@ -51,9 +53,28 @@ CJK の PDF）、worker・CMap の配り方のレシピは次の PR**。タッ�
 - `onload({ pageCount })`・`onerror({ kind: 'open' | 'render', error })` — 開けた・開けない（または描けない）の通知。
   知らせ自体は部品が出す。
 
-URL はどれも呼び出し側が渡す。パッケージは場所を推測せず、CDN も使わない。ファイルは `pdfjs-dist` から
-アプリの静的ファイル（例: `static/pdfjs/`）へ写し、同じ配信元から配る（CSP の `script-src 'self'` のまま）。
-`pdfjs-dist` の `LICENSE` と、`cmaps/`・`standard_fonts/` の中の LICENSE のファイルも一緒に置く。
+URL はどれも呼び出し側が渡す。パッケージは場所を推測せず、CDN も使わない。ファイルは同じ配信元から配る
+（CSP の `script-src 'self'` のまま）。下の Vite のプラグインが配る。
+
+## worker・CMap・標準フォントを配る（Vite のプラグイン）
+
+```ts
+// vite.config.ts
+import { pdfjsAssets } from '@banto/pdf-viewer-svelte/vite';
+
+export default defineConfig({ plugins: [pdfjsAssets() /* , sveltekit(), ... */] });
+```
+
+- `vite dev` では `/pdfjs/...` への要求に `pdfjs-dist` のファイルを返し、`vite build` では同じファイルをクライアントの
+  出力に `pdfjs/...`（ハッシュなし）で出す: `pdf.worker.min.mjs`、`cmaps/`、`standard_fonts/`、`LICENSE`（各フォルダの
+  LICENSE も）。このパッケージが依存している `pdfjs-dist` から読むので、本体と worker の版がずれない。
+- `pdfjsAssets({ dir, wasm })` — `dir` は URL のフォルダ（既定 `pdfjs`）、`wasm: true` で `wasm/`・`iccs/` も配る
+  （`wasmUrl` を渡すとき。CSP に `'wasm-unsafe-eval'` が要る）。
+- `pdfjsAssetFiles({ wasm })` — 「URL の下の名前 → ファイルの場所」の `Map`。Vite で作らないアプリが、自分の
+  ビルドで静的なファイルのフォルダへ写すのに使う。
+- Node の標準のモジュールだけで書いた素の JavaScript（`vite/index.js`）。依存は増えない。
+- `pdf.js` の既定では、Helvetica・Times・Courier などは端末のフォントで描く。`standard_fonts/` を読むのは
+  Symbol と ZapfDingbats。
 
 高さは置き場所に従う（`height: 100%`）。ダイアログなどに入れるときは、包みに高さを与える。
 
@@ -89,9 +110,12 @@ IO も DOM も無い。部品を使わずに自分の画面を組むときにも
 
 - `pnpm --filter @banto/pdf-viewer-svelte test` — 純粋な関数と、jsdom の部品の試験。部品の試験は pdf.js を差し替えて、
   文書の寿命（替える・閉じる・外すと destroy）、追い越された読み込み・描画を描かないこと、壊れたデータの知らせを確かめる。
-  本物の PDF と CSP の下での確かめは次の PR の e2e。
+  Vite のプラグインの試験（配るファイルの表、dev の応答、build の出力）もここ。
+- `e2e/tests/pdf-viewer.spec.ts`（`pnpm e2e`）— 本物の PDF を、`banto-serve` が返す CSP の下で `/ui-demo` のカードから開く
+  （描画、ページ送り、拡大、知らせ、フォントを埋め込んでいない日本語の PDF、遅れた応答を捨てること）。
 
 ## 外す
 
-テンプレートには配線していないので、アプリ側に外すものは無い。パッケージごと消す手順（依存・検査の許可リストを含む）は
+テンプレートの配線（`/ui-demo` のカードと `vite.config.ts` の `pdfjsAssets()`）は、`pnpm scaffold --preset minimal|standard|display`
+が外す。手で外す手順と、パッケージごと消す手順（依存・検査の許可リストを含む）は
 [remove-optional-assets](../../docs/recipes/remove-optional-assets.md)。

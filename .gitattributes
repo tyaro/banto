@@ -19,3 +19,6 @@
 *.pdb binary
 *.sqlite3 binary
 *.db binary
+
+# PDF fixtures are hand-written with byte offsets (xref): never touch line endings.
+*.pdf binary

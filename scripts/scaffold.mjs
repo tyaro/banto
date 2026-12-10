@@ -9,8 +9,8 @@
  * 決定）。コア（auth/RBAC/audit/settings/backup/CSV/shell）には一切触れない。
  *
  * プリセット（✓＝残す / ✗＝削除。plan §3）:
- *   - minimal  … コアのみ（charts/dock/glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys を全削除）
- *   - standard … ダッシュボード体験を残す（attachments/report/tree/touchKeys を削除。configDrafts は残す）
+ *   - minimal  … コアのみ（charts/dock/glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys/pdfViewer を全削除）
+ *   - standard … ダッシュボード体験を残す（attachments/report/tree/touchKeys/pdfViewer を削除。configDrafts は残す）
  *   - full     … 何も削除しない（検証のみ）
  *   - display  … 表示専用アプリ（カンバン/常設ダッシュボード/展示デモ）。
  *                minimal が外すもの全部 + items デモリソース一式 + users /
@@ -18,7 +18,7 @@
  *                既定値を反転する（docs/design/display-preset-plan.md §3.2、Issue #190）。
  *   ※ scan-wedge は現状レシピのみ・未配線なので scaffold は一切触れない（plan §3）。
  *     image-assets（ADR-0020 §6）も同じく未配線（アプリが依存しない）なので触れない。
- *     pdf-viewer-svelte（ADR-0041）も今は未配線なので触れない。
+ *     pdf-viewer-svelte（ADR-0041）は `/ui-demo` のカードとして配線したので、remover（pdfViewer）を持つ。
  *
  * 各資産の削除は docs/recipes/remove-optional-assets.md（旧 README「3. オプション
  * 資産の削除」）の手動手順を 1 対 1 で自動化した
@@ -107,13 +107,16 @@ const OPTIONAL_ASSETS = [
 	'configDrafts',
 	// タッチ向けの画面内キー（Issue #937 T7）。`/ui-demo` のカードとその配線だけ（パッケージは残す）。
 	// full だけが残す（touch-keypad-design §4.2・§16）。
-	'touchKeys'
+	'touchKeys',
+	// PDF の表示（Issue #1189）。`/ui-demo` のカードとその配線だけ（パッケージは残す）。
+	// full だけが残す（ADR-0041）。
+	'pdfViewer'
 ];
 
 const PRESETS = {
 	// 値 = 削除する資産の集合（残すものは書かない）。
 	minimal: [...OPTIONAL_ASSETS],
-	standard: ['attachments', 'report', 'tree', 'touchKeys'],
+	standard: ['attachments', 'report', 'tree', 'touchKeys', 'pdfViewer'],
 	full: [],
 	// display だけ「デモ資産」（items / 管理画面 / ダッシュボード）にも及ぶ。
 	// 末尾の `displayDefaults` は唯一の「足す」工程（ファイル冒頭 doc 参照）。
@@ -126,7 +129,7 @@ function usage(code) {
 			'       node scripts/scaffold.mjs --interactive|-i [--dry-run]\n' +
 			'  minimal     … コアのみ（全オプション資産を削除）\n' +
 			'  standard    … dock/charts/コマンドパレット/Glass/control-room・設定の下書きを残し、添付・帳票・ツリー・\n' +
-			'                画面内キーの見本を削除\n' +
+			'                画面内キー・PDF の表示の見本を削除\n' +
 			'  full        … オプション資産を何も削除しない（banto 本体専用の検証\n' +
 			'                fixture の除去だけ。全プリセット共通）\n' +
 			'  display     … 表示専用アプリ: minimal の削除 + items デモ一式 + users/audit-log 画面\n' +
@@ -376,6 +379,7 @@ const LOGIN = `${APP}/src/routes/login/+page.svelte`;
 const THEME_LAB = `${APP}/src/routes/(app)/theme-lab/+page.svelte`;
 const UI_DEMO = `${APP}/src/routes/(app)/ui-demo/+page.svelte`;
 const TOUCH_KEYS_MESSAGES = `${APP}/src/lib/banto/touchKeysMessages.ts`;
+const PDF_VIEWER_MESSAGES = `${APP}/src/lib/banto/pdfViewerMessages.ts`;
 const ROOT_PKG = 'package.json';
 const PLAYWRIGHT_CONFIG = 'e2e/playwright.config.ts';
 const E2E_SMOKE = 'e2e/tests/smoke.spec.ts';
@@ -1917,6 +1921,46 @@ function removeTouchKeys() {
 	removeFile('e2e/demo/touch-keys-grid.spec.ts', 'e2e/demo/touch-keys-grid.spec.ts 削除');
 }
 
+// --- PDF の表示（Issue #1189 PR2）----------------------------------------------
+//
+// ADR-0041 と docs/recipes/remove-optional-assets.md の「`@banto/pdf-viewer-svelte`」を
+// 1 対 1 で自動化する。テンプレートの配線は `/ui-demo` のカード 1 枚だけ（ナビは変わらない）:
+// `+page.svelte` の 3 つの領域（script の import と状態、markup のカード、カードの外に置いた
+// ダイアログ）、`vite.config.ts` の 2 つの領域（pdf.js の worker・CMap・標準フォントを配る
+// プラグイン `pdfjsAssets()` の import と登録）。どれも `[scaffold:pdf-viewer]` の印で囲む。
+// ほかに、Paraglide の束（`pdfViewerMessages.ts`）、文言キー（`pdfViewer.*` と
+// `uiDemo.pdfViewer.*`）、アプリの依存、見本の PDF（`static/ui-demo/pdf`）とそれを作る
+// スクリプト、CSP の下での e2e（`e2e/tests/pdf-viewer.spec.ts`）。
+//
+// 残す物: パッケージ本体（`packages/pdf-viewer-svelte`。他の remover と同じ）。`.svelte.ts` を
+// 持たないので、`optimizeDeps.exclude` には元から載っていない（conventions §14）。
+// プラグインを外すと、ビルドの出力から `pdfjs/`（約 3.6 MB）も無くなる。
+function removePdfViewer() {
+	// (1) /ui-demo のカード（script・カード・ダイアログの 3 領域）と Paraglide の束
+	cutEveryMarked(UI_DEMO, 'ui-demo: PdfViewer のカードと import・状態を除去', 'pdf-viewer', 3);
+	removeFile(PDF_VIEWER_MESSAGES, 'pdfViewerMessages.ts 削除');
+
+	// (2) pdf.js のファイルを配るプラグイン（import と登録の 2 領域）
+	cutEveryMarked(VITE, 'vite.config: pdfjsAssets() の import と登録を除去', 'pdf-viewer', 2);
+
+	// (3) 文言キー（部品の文言とカードの文言）
+	for (const rel of [MSG_JA, MSG_EN])
+		removeMessageKeys(rel, `${path.basename(rel)}: pdfViewer.* / uiDemo.pdfViewer.* キー除去`, [
+			'pdfViewer',
+			'uiDemo.pdfViewer'
+		]);
+
+	// (4) 依存
+	removeAppDep('@banto/pdf-viewer-svelte');
+
+	// (5) 見本の PDF と、それを作るスクリプト
+	removeDir(`${APP}/static/ui-demo`, 'static/ui-demo（見本の PDF）削除');
+	removeFile('scripts/make-ui-demo-pdfs.mjs', 'scripts/make-ui-demo-pdfs.mjs 削除');
+
+	// (6) CSP の下での e2e（カードが無いと落ちる）
+	removeFile('e2e/tests/pdf-viewer.spec.ts', 'e2e/tests/pdf-viewer.spec.ts 削除');
+}
+
 // --- items（デモリソース一式、display プリセット専用）------------------------
 //
 // docs/design/display-preset-plan.md §3.2 / template-scope §3。items は長らく「コア」
@@ -2650,6 +2694,7 @@ const REMOVERS = {
 	tree: removeTree,
 	configDrafts: removeConfigDrafts,
 	touchKeys: removeTouchKeys,
+	pdfViewer: removePdfViewer,
 	// display 専用（PRESETS.display からのみ選ばれる）。
 	items: removeItems,
 	adminPages: removeAdminPages,
@@ -2664,7 +2709,8 @@ const REMOVERS = {
 //   - `items` は attachments / report / tree より後（それらが items のファイル
 //     やマニフェスト行を先に触るアンカーを持つ）。configDrafts も items より前に置く
 //     （同じ Rust のファイルを触るが、印の領域は重ならない）。touchKeys も items より前
-//     （display の e2e の置き換えが `e2e/demo` を丸ごと消す前に、自分の spec を消す）。
+//     （display の e2e の置き換えが `e2e/demo` を丸ごと消す前に、自分の spec を消す）。pdfViewer も同じ並び
+//     （touchKeys の後。`/ui-demo` の印の領域は重ならない）。
 //   - `adminPages` / `dashboard` は `items` より後（navigation.ts の union を
 //     順番に縮めていくため）。
 //   - `displayDefaults` は最後（縮み切った union に /monitor を足す）。
@@ -2679,6 +2725,7 @@ const ORDER = [
 	'tree',
 	'configDrafts',
 	'touchKeys',
+	'pdfViewer',
 	'items',
 	'adminPages',
 	'dashboard',
@@ -2710,6 +2757,7 @@ const STEP_MARKERS = {
 	tree: `${APP}/src/lib/banto/treeSample.ts`,
 	configDrafts: `${APP}/core/migrations-sqlite/0016_config_drafts.sql`,
 	touchKeys: TOUCH_KEYS_MESSAGES,
+	pdfViewer: PDF_VIEWER_MESSAGES,
 	items: `${APP}/core/src/items.rs`,
 	adminPages: `${APP}/src/lib/banto/usersAdmin.ts`,
 	dashboard: `${APP}/src/routes/(app)/dashboard`,
@@ -2743,9 +2791,9 @@ function describeSelection(toRemove) {
 
 const PRESET_DESCRIPTIONS = {
 	minimal:
-		'コアのみ（charts/dock/Glass/control-room/コマンドパレット/添付/帳票/ツリー/画面内キーの見本を全削除）',
+		'コアのみ（charts/dock/Glass/control-room/コマンドパレット/添付/帳票/ツリー/画面内キー・PDF の表示の見本を全削除）',
 	standard:
-		'dock+charts+パレット+Glass+control-room 同梱（添付・帳票・ツリー・画面内キーの見本を削除）',
+		'dock+charts+パレット+Glass+control-room 同梱（添付・帳票・ツリー・画面内キー・PDF の表示の見本を削除）',
 	full: '全オプション同梱（何も削除しない）',
 	display:
 		'表示専用（minimal + items デモ/users・audit-log 画面/ダッシュボードを削除、' +

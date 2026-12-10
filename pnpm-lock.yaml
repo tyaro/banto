@@ -68,6 +68,9 @@ importers:
       '@banto/grid-svelte':
         specifier: workspace:*
         version: link:../../packages/grid-svelte
+      '@banto/pdf-viewer-svelte':
+        specifier: workspace:*
+        version: link:../../packages/pdf-viewer-svelte
       '@banto/report':
         specifier: workspace:*
         version: link:../../packages/report

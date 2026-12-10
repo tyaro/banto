@@ -56,7 +56,7 @@ Banto（番頭）は **PC1台から始めて、必要に応じて LAN 内へ共�
   lan-access / database-backup / windows-setup / no-login-app / scan-wedge /
   notifications / tree-svelte / three-pane-screen / image-assets / add-role /
   dashboard-widgets / touch-keys / panel-windows / open-external-url / open-local-pdf /
-  add-attachment-target）。
+  add-attachment-target / pdf-viewer）。
 
 ## タスク別の入り口
 

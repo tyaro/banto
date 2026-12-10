@@ -77,7 +77,7 @@ and machine checks have kept it that way (§4, §5). Drawing a PDF needs an exce
 - Only `packages/pdf-viewer-svelte/src/pdfjs.ts` may import `pdfjs-dist`.
 - Nothing changes for the other packages (empty dependencies; bare imports of `svelte` and `svelte/*` only).
 
-### 4. Not wired into the template app for now
+### 4. Not wired into the template app for now (as of PR1; PR2 wired it into `/ui-demo`, §6)
 
 The PR of this ADR (PR1) is the package, its unit tests and the registrations. admin-template does not depend on it.
 scaffold touches it in no preset, and no visual baseline changes (the same shape as image-assets, template-scope §3.1).
@@ -92,6 +92,53 @@ The package has no `.svelte.ts`, so the rule does not apply (and no `optimizeDep
 ref is the latest tag (v11.6.0), which does not contain this package, so it is not added to the fixture now (as in
 ADR-0036 §3). Because it is the first package with a dependency, once a tag contains it, it is added to the
 fixture's dependencies and imports, to confirm that `pdfjs-dist` comes along when installed from outside.
+
+### 6. Wiring into `/ui-demo`, and how the worker, CMaps and standard fonts are served (PR2, added 2026-12-10)
+
+**Wiring**: the template has one card on `/ui-demo` (the same shape as the touch keys). It reads the bundled sample
+PDFs with `fetch` and hands them to a `PdfViewer` inside the Modal of `@banto/ui`. scaffold has the remover
+`pdfViewer`: `minimal`, `standard` and `display` remove the wiring, `full` keeps it. An answer that arrives after
+the user switched to another PDF, or closed the dialog, is **matched by the caller with a generation number and
+dropped** (the component drops overtaken loads of the `data` it was given, but does not know the order of the app's
+own requests). The recipe is written the same way.
+
+**Serving**: the package has a Vite plugin, `pdfjsAssets()` (`@banto/pdf-viewer-svelte/vite`).
+
+- Under `vite dev` it answers requests for `/pdfjs/...` with the files of `pdfjs-dist`. Under `vite build` it emits
+  the same files into the client output as `pdfjs/...` (fixed names, no hash), so they end up in the
+  `adapter-static` output, in `banto-serve` (`embed-ui`) and in the Tauri bundle like any other static file.
+- The files are read from the `pdfjs-dist` this package depends on, so **the library and the worker cannot drift
+  apart** (pdf.js refuses to open when they do). Nothing is copied into the source tree. The `LICENSE` and the
+  licence files inside `cmaps/` and `standard_fonts/` are emitted with them.
+- A downstream app does the same with one line in its `vite.config.ts`. For apps not built with Vite,
+  `pdfjsAssetFiles()` returns the table of files.
+- **No dependency is added.** The plugin imports Node built-ins only (not even `vite`). It does not import
+  `pdfjs-dist`; it resolves its location and reads files, so "only `src/pdfjs.ts` may import `pdfjs-dist`" (§3)
+  still holds.
+- The plugin lives outside `src/` (`packages/pdf-viewer-svelte/vite/index.js` and its `.d.ts`), in plain
+  JavaScript. It is build-time code that runs in Node and never enters the browser bundle. `vite.config.ts` is
+  loaded by Node, and Node does not strip types from `.ts` files under `node_modules`, so a `.ts` plugin could not
+  be loaded by a downstream app that installs from a Git tag. The rule `package-bare-imports` looks at
+  `packages/*/src`, so this file is outside it (no exception was added to allow `node:` imports).
+- Alternatives considered: (a) a script that copies from `pdfjs-dist` into `static/pdfjs/`: the copy goes stale
+  (library and worker drift apart), and every app needs a `.gitignore` entry and a copy-before-build step. (b)
+  importing only the worker with `?url`: Vite can emit the worker as an asset, but not the CMap and standard-font
+  folders, so there would be two ways of serving.
+- The build output grows by about 3.5 MB (187 files: worker 1.3 MB, CMaps 1.5 MB, standard fonts 0.8 MB). Only what
+  an opened PDF needs is downloaded. Removing the wiring (scaffold's `pdfViewer`) removes them from the output.
+
+**The CSP does not change** (`banto_server::security_headers` and `tauri.conf.json`). Confirmed under the CSP that
+`banto-serve` sends (`e2e/tests/pdf-viewer.spec.ts`, Chromium):
+
+- The worker starts under `script-src 'self'` (there is no `worker-src`, so `script-src` applies). It is a real
+  worker, not pdf.js's fallback that runs on the main thread when a worker cannot start.
+- The CMap and standard-font files are read with `fetch` (`connect-src 'self'`).
+- A standard font is turned into a `FontFace` from the bytes read. It is not a font loaded from a URL, so it draws
+  without adding `font-src` (confirmed with ZapfDingbats). By default pdf.js draws Helvetica and the like with a
+  font of the device.
+- The text of a Japanese PDF that embeds no font (Type0, `UniJIS-UTF16-H`) is shown, and is not when the CMaps are
+  blocked.
+- `'wasm-unsafe-eval'` is not added (as in §2, WebAssembly is not used unless `wasmUrl` is passed).
 
 ## Why this decision differs from ADR-0040
 
@@ -197,8 +244,9 @@ by "several downstream apps use it" (as with image-assets and the touch keys).
   entry in the same way.
 - A downstream app that adds this package also gets `pdfjs-dist`. Putting the worker, CMap and standard-font files
   on its own origin is the downstream app's job (it then distributes Apache-2.0 and other licensed files, so the
-  `LICENSE` of `pdfjs-dist` and the licence files inside `cmaps/` and `standard_fonts/` go with them; the steps are
-  in the recipe of PR2).
+  `LICENSE` of `pdfjs-dist` and the licence files inside `cmaps/` and `standard_fonts/` go with them; the package's
+  Vite plugin `pdfjsAssets()` serves them together: decision §6 and the
+  [recipe](../recipes/pdf-viewer.md)).
 - **What it cannot do**: selecting or searching text, having a screen reader read the body (it is a picture on a
   canvas with no text layer; a page only carries an `aria-label`), links and forms inside the PDF, printing and
   saving, password-protected PDFs, continuous scrolling and thumbnails, pinch zoom. Material that must be readable
@@ -206,9 +254,10 @@ by "several downstream apps use it" (as with image-assets and the touch keys).
 - pdf.js keeps one worker URL globally (`GlobalWorkerOptions.workerSrc`). Do not mix different URLs in one app.
 - The component copies the bytes it is given (pdf.js moves the bytes it receives to its worker and makes the
   original buffer unusable). A large PDF uses twice its size in memory while it loads.
-- **Not confirmed yet** (PR2 and downstream): behaviour under banto's CSP (loading the worker and fonts), a CJK PDF
-  that does not embed its fonts, WebView2. **banto does not check on a real touch device** (out of scope by the
-  decision of 2026-12-06); downstream apps are asked to confirm it.
+- **Not confirmed yet** (downstream): WebView2 (the packaged desktop app, including the MIME type the Tauri asset
+  protocol returns for the worker's `.mjs`) and browsers other than Chromium. **banto does not check on a real
+  touch device** (out of scope by the decision of 2026-12-06); downstream apps are asked to confirm it. Behaviour
+  under banto's CSP and a CJK PDF that does not embed its fonts were confirmed by the e2e of PR2 (decision §6).
 - Confirmed (2026-12-10, a browser on the development machine, without a CSP): with the real `pdfjs-dist` 6.5.438, a
   two-page PDF is shown, pages turn, zooming in works (at `devicePixelRatio` 1.5 the canvas has 1.5 times the
   pixels), broken data shows the notice, and a document reopens. The component's unit tests replace pdf.js (they
