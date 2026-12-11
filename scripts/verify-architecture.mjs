@@ -70,6 +70,9 @@
  *  16. §4 app 層の `lib/resource/`（リソースの画面の共通部品、ADR-0030）はオプションの
  *      資産を import しない … `@banto/*` はコアのパッケージだけ、`#lib`・相対の import は
  *      scaffold のどれかのプリセットが消すファイルを指さない（後者は banto 本体だけ）
+ *  18. §3・§4 `crates/banto-identity`（ADR-0042）は純粋な部品 … 依存は名前を挙げた一覧だけ、
+ *      src に unsafe・ファイル・通信・時計なし。`ed25519-dalek` を直接引くのはこの crate だけ。
+ *      この crate に依存してよいのは banto-admin-services・banto-server の optional な依存だけ
  *
  * 許可リストへの追加は「設計判断としてコード内コメントで正当化されている」
  * ことを条件とし、理由をここに1行で書く（レビュー対象）。
@@ -1739,6 +1742,96 @@ const isAllowedPackageImport = (spec) =>
 			pass(
 				rule,
 				`添付の upload・読み取り 3 経路・削除は REST / Tauri とも attachment_wiring のガード（${GUARDS.length} つ）を通り、AttachmentCaller は各経路の ${ATTACHMENT_CALLER_BUILDER} だけが作る`
+			);
+	}
+}
+
+// --- 18. banto-identity は純粋な部品で、コアから依存されない（conventions §3・§4、ADR-0042 §1・§2） --
+//
+// - `crates/banto-identity` の依存は、名前を挙げたものだけ（tokio・axum・sqlx・tauri を足さない。
+//   増やすときは ADR とこの一覧を直す）。src は unsafe・ファイル・通信・時計に触らない。
+// - 署名の crate `ed25519-dalek` を直接の依存に持つのは `banto-identity` だけ。
+// - `banto-identity` に依存してよいのは `banto-admin-services`・`banto-server` だけで、
+//   `optional = true`（既定で off の feature `identity` の内側）に限る。コアは依存しない。
+
+{
+	const rule = 'identity-pure';
+	const IDENTITY = 'crates/banto-identity';
+	const IDENTITY_DEPS = ['ed25519-dalek', 'serde', 'serde_json', 'sha2', 'thiserror'];
+	const MAY_USE_IDENTITY = ['crates/banto-admin-services', 'crates/banto-server'];
+	if (!fs.existsSync(path.join(repoRoot, IDENTITY, 'Cargo.toml'))) {
+		skip(rule, `${IDENTITY} が無い（派生アプリ）`);
+	} else {
+		/** `[dependencies]`・`[dev-dependencies]`・`[build-dependencies]`・target ごとの表の、依存の名前。 */
+		const depNames = (toml) => {
+			const names = [];
+			let inDeps = false;
+			for (const line of toml.split(/\r?\n/)) {
+				const table = line.match(/^\s*\[([^\]]+)\]/);
+				if (table) inDeps = /(^|\.)(dev-|build-)?dependencies$/.test(table[1].trim());
+				else if (inDeps) {
+					const dep = line.match(/^\s*([A-Za-z0-9_-]+)\s*(=|\.)/);
+					if (dep) names.push({ name: dep[1], line });
+				}
+			}
+			return names;
+		};
+		const manifest = `${IDENTITY}/Cargo.toml`;
+		const own = depNames(read(manifest)).map((d) => d.name);
+		for (const name of own.filter((n) => !IDENTITY_DEPS.includes(n)))
+			fail(
+				rule,
+				manifest,
+				`依存 ${name} は一覧に無い（純粋な部品に依存を足すなら ADR-0042 と一覧を直す）`
+			);
+		for (const name of IDENTITY_DEPS.filter((n) => !own.includes(n)))
+			fail(rule, manifest, `一覧の依存 ${name} が宣言に無い（一覧から消す）`);
+
+		let sources = 0;
+		for (const file of walk(`${IDENTITY}/src`, ['.rs'])) {
+			sources++;
+			const src = read(file);
+			const hit = src.match(
+				/\bunsafe\s*(\{|fn|impl)|\bstd::(fs|net|env|process)\b|\b(SystemTime|Instant)\b|^\s*use (tokio|axum|sqlx|tauri)\b/m
+			);
+			if (hit) fail(rule, file, `\`${hit[0].trim()}\` は純粋な部品に持ち込まない（ADR-0042 §1）`);
+		}
+		if (!/^#!\[forbid\(unsafe_code\)\]/m.test(read(`${IDENTITY}/src/lib.rs`)))
+			fail(rule, `${IDENTITY}/src/lib.rs`, '`#![forbid(unsafe_code)]` が無い');
+
+		const manifests = ['Cargo.toml'];
+		for (const dir of ['crates', 'apps/admin-template'])
+			for (const d of fs.readdirSync(path.join(repoRoot, dir), { withFileTypes: true }))
+				if (d.isDirectory() && fs.existsSync(path.join(repoRoot, dir, d.name, 'Cargo.toml')))
+					manifests.push(`${dir}/${d.name}/Cargo.toml`);
+		for (const file of manifests.filter((f) => f !== manifest)) {
+			for (const { name, line } of depNames(read(file))) {
+				if (name === 'ed25519-dalek')
+					fail(
+						rule,
+						file,
+						'`ed25519-dalek` を直接の依存に持つのは banto-identity だけ（ADR-0042 §1）'
+					);
+				if (name !== 'banto-identity') continue;
+				if (file === 'Cargo.toml') continue; // [workspace.dependencies] の宣言
+				if (!MAY_USE_IDENTITY.some((dir) => file === `${dir}/Cargo.toml`))
+					fail(
+						rule,
+						file,
+						'banto-identity に依存してよいのは banto-admin-services・banto-server だけ（§4）'
+					);
+				else if (!/optional\s*=\s*true/.test(line))
+					fail(
+						rule,
+						file,
+						'banto-identity は `optional = true`（feature `identity` の内側）で引く'
+					);
+			}
+		}
+		if (!results.some((r) => r.includes(`[${rule}]`)))
+			pass(
+				rule,
+				`banto-identity の依存は ${IDENTITY_DEPS.length} 個の一覧どおり、src ${sources} ファイルに unsafe・IO・時計なし、ほかの ${manifests.length - 1} の Cargo.toml からの依存は規約どおり`
 			);
 	}
 }

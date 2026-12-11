@@ -1,0 +1,22 @@
+[package]
+name = "banto-identity"
+description = "Banto identity: signed identity assertions (Ed25519), key lists and handover chains, and the refresh rules for sharing users across apps (ADR-0042). Pure - no IO, clock or randomness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# ADR-0042 決定 §2（conventions §3 の「足す」側の例外、11 件目）: 証明の Ed25519 の署名と確かめ。
+# この crate だけが直接の依存に持つ（ほかの crate は `banto-identity` の型だけを使う）。
+# `default-features = false` で `zeroize` だけ。`rand_core`・`pkcs8`・`pem`・`serde`・`fast` は
+# 使わない（鍵は呼び出し側が渡す 32 バイトの種から作る）。
+# ADR は 2 系と書いたが、3 系にした: 2 系が引く `curve25519-dalek` 4.1.3 に RUSTSEC-2026-0620 が
+# 出ていて（直ったのは 5.1.0 以上）、3 系は `digest` 0.11 の系統なので `sha2` も 1 つの版で済む
+# （ADR-0042 決定 §2 の「段 B1 での変更」）。
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# `kid`（公開鍵の SHA-256 の先頭 16 バイト）。既にある 0.11 の系統。
+sha2 = { workspace = true }
+thiserror = { workspace = true }
