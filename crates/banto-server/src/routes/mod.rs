@@ -69,6 +69,8 @@ pub use audit::{
     audit_log_router, audit_logout_middleware, audited_credential_verifier, user_auth_state,
     user_permission_reader, user_session_lookup, LogoutAuditState,
 };
+#[cfg(feature = "identity")]
+pub(crate) use auth::auth_status_router;
 pub use auth::{extra_auth_router, AuthStatusExtras};
 pub use backups::backups_router;
 pub use config_drafts::{

@@ -186,6 +186,23 @@ pub enum LoginOutcome {
     /// credentials were right). Accounts cannot log in until the mode is
     /// switched back.
     LoginDisabled,
+    /// ADR-0042 (stage B5a): a joining app could not REACH the issuer that
+    /// holds its users (no connection, or no answer in time - outcome 3 of
+    /// decision 6). Nothing was judged and nothing was counted; the client
+    /// may retry once the issuer is back. Only produced by a state whose
+    /// sessions are validated against an issuer (feature `identity`); the
+    /// variant itself exists in every build, so an exhaustive `match` does
+    /// not change with the feature.
+    IdentityUnreachable,
+    /// ADR-0042 (stage B5a): something answered a joining app's login in
+    /// the issuer's place, but the answer could NOT BE VERIFIED (an
+    /// unexpected status, an unreadable body, a signature / `aud` / `nonce`
+    /// that does not match - outcome 4 of decision 6). Never mixed with
+    /// [`LoginOutcome::IdentityUnreachable`]: retrying does not help, an
+    /// operator has to look (the app was told through its alert sink).
+    /// Nothing was counted. Only produced by a state whose sessions are
+    /// validated against an issuer (feature `identity`).
+    IdentityUnverified,
 }
 
 /// Result of [`AuthState::verify_and_stamp`] (Issue #204).

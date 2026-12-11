@@ -320,6 +320,46 @@ describe('createHttpAuthProvider', () => {
 		expect(provider.getToken()).toBeNull();
 	});
 
+	it('login shows the message of a refusal, also when its kind is not an ErrorBody kind (ADR-0042 段 B5a)', async () => {
+		const refusals: [number, unknown, string][] = [
+			// The own account 503 (Issue #204) and the lockout: as before.
+			[
+				503,
+				{ kind: 'other', message: 'アカウントの状態を確認できませんでした。' },
+				'アカウントの状態を確認できませんでした。'
+			],
+			[
+				429,
+				{ kind: 'other', message: '一時的にロックされています。' },
+				'一時的にロックされています。'
+			],
+			// A joining app's two kinds: unknown to `ErrorBody`, the message still shows.
+			[
+				503,
+				{ kind: 'identity_unreachable', message: '利用者管理につながりません。' },
+				'利用者管理につながりません。'
+			],
+			[
+				503,
+				{ kind: 'identity_unverified', message: '利用者管理の応答を確かめられません。' },
+				'利用者管理の応答を確かめられません。'
+			],
+			// Nothing to show: the status line, as before.
+			[503, { kind: 'identity_unreachable' }, '503 Service Unavailable'],
+			[503, { message: 'no kind' }, '503 Service Unavailable'],
+			[503, 'plain text', '503 Service Unavailable']
+		];
+		for (const [status, body, error] of refusals) {
+			const fetchFn = vi.fn().mockResolvedValue(jsonResponse(status, body, 'Service Unavailable'));
+			const provider = createHttpAuthProvider({ fetchFn });
+
+			const result = await provider.login({ username: 'admin', password: 'admin' });
+
+			expect(result).toEqual({ success: false, error });
+			expect(provider.getToken()).toBeNull();
+		}
+	});
+
 	it('login posts to /api/auth/login with the CSRF header and JSON credentials', async () => {
 		const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, { success: true, token: 't' }));
 		const provider = createHttpAuthProvider({ baseUrl: 'http://h', fetchFn });

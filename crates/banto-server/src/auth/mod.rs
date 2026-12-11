@@ -145,7 +145,11 @@ pub use policy::{
     MAX_IN_FLIGHT_PER_IP,
 };
 pub(crate) use routes::MaybePeerAddr;
-pub use routes::{auth_routes, require_auth, LOGIN_DISABLED_MESSAGE};
+pub use routes::{
+    auth_routes, require_auth, IDENTITY_UNREACHABLE_KIND, IDENTITY_UNVERIFIED_KIND,
+    LOGIN_DISABLED_MESSAGE, LOGIN_IDENTITY_UNREACHABLE_MESSAGE, LOGIN_IDENTITY_UNVERIFIED_MESSAGE,
+    SESSION_IDENTITY_UNVERIFIED_MESSAGE,
+};
 pub use session::{
     AuthenticatedSession, CredentialVerifier, Identity, PermissionReader, SessionAccount,
     SessionLookup, SessionPermissions, SessionStamp, SessionValidation,

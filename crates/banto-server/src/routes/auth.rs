@@ -19,17 +19,24 @@ use crate::grant::{grant_router, GrantKind, GrantRegistry};
 pub type AuthStatusExtras =
     std::sync::Arc<dyn Fn() -> serde_json::Map<String, serde_json::Value> + Send + Sync>;
 
-/// State shared by `/api/auth/status` and `/api/auth/change-password` (see
-/// [`extra_auth_router`]): these need `UsersService` (the credential store,
-/// spec §8.2), `AuthState` (to resolve the calling account on
-/// `change-password`) and the [`GrantRegistry`] (`status` reports which
-/// grant kinds may be issued to this peer, ADR-0017) - none of which
-/// [`crate::auth`] knows about on its own.
+/// State of `/api/auth/change-password` (see [`extra_auth_router`]): it
+/// needs `UsersService` (the credential store, spec §8.2) and `AuthState`
+/// (to resolve the calling account) - neither of which [`crate::auth`]
+/// knows about on its own.
 #[derive(Clone)]
 struct UsersAuthState {
     users: UsersService,
     auth: AuthState,
     audit: AuditLogService,
+}
+
+/// State of `/api/auth/status` ([`auth_status_router`]): the
+/// [`GrantRegistry`] (`status` reports which grant kinds may be issued to
+/// this peer, ADR-0017) and the app's extra fields. No account store: the
+/// route reads no account state, so a joining app (ADR-0042, which has no
+/// `UsersService` to give) serves the very same route.
+#[derive(Clone)]
+struct AuthStatusState {
     registry: Arc<GrantRegistry>,
     status_extras: Option<AuthStatusExtras>,
 }
@@ -55,7 +62,7 @@ struct AuthStatusResponse {
 /// soon as its migrations have run (ADR-0034 §5). The per-kind grant judgment
 /// is fail-closed to `false`.
 async fn auth_status_handler(
-    State(state): State<UsersAuthState>,
+    State(state): State<AuthStatusState>,
     MaybePeerAddr(peer): MaybePeerAddr,
 ) -> Result<Json<AuthStatusResponse>, ApiError> {
     let grants = state.registry.availability(peer).await;
@@ -199,15 +206,32 @@ pub fn extra_auth_router(
         users,
         auth: auth.clone(),
         audit,
-        registry: registry.clone(),
-        status_extras,
     };
+    auth_status_router(registry.clone(), status_extras)
+        .merge(
+            Router::new()
+                .route(
+                    "/api/auth/change-password",
+                    post(auth_change_password_handler),
+                )
+                .with_state(state),
+        )
+        .merge(grant_router(auth, registry))
+}
+
+/// `GET /api/auth/status` alone: `{ grants, ...extras }`, the route
+/// [`extra_auth_router`] serves. Crate-internal: the template gets it through
+/// `extra_auth_router`, a joining app (feature `identity`) through
+/// `banto_server::identity::joiner_auth_status_router`, which adds where its
+/// users are managed.
+pub(crate) fn auth_status_router(
+    registry: Arc<GrantRegistry>,
+    status_extras: Option<AuthStatusExtras>,
+) -> Router {
     Router::new()
         .route("/api/auth/status", get(auth_status_handler))
-        .route(
-            "/api/auth/change-password",
-            post(auth_change_password_handler),
-        )
-        .with_state(state)
-        .merge(grant_router(auth, registry))
+        .with_state(AuthStatusState {
+            registry,
+            status_extras,
+        })
 }
