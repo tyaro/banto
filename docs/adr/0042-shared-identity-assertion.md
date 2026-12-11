@@ -565,6 +565,45 @@
 - **版**: `LoginOutcome` の variant の追加は、網羅の `match` を書いている下流のソースを壊す（段 B4 で既に
   major）。feature `identity` の中の追加（`JoinerConfig` の欄）は、未リリースの段 B3 からの変更。
 
+**段 B5c で決めたこと（2026-12-12、参加のアプリの画面の部品の PR。`@banto/ui`・`@banto/admin-core`。Rust は
+変えていない）**:
+
+- **置き場**: 見た目の部品は `@banto/ui`（`UserManagementNotice`・`IdentityLoginNotice`・`IdentityLinkBanner`、
+  関数 `identityLoginText`）、値の読み取りと読み直しは `@banto/admin-core`（`AuthOperationResult.errorKind`・
+  `status()` の `userManagement`・`AuthProvider.identityLink()`・`createIdentityLinkMonitor`）。`@banto/ui` は
+  ほかのパッケージを import しない（conventions §5）ので、値は props で受ける。テンプレートの本物の画面
+  （users・ログイン・レイアウト）には配線しない（「オーナーの決定」3）。見本は模擬のデータの `/ui-demo/joiner`。
+- **ログイン画面**: `kind` は `AuthOperationResult.errorKind` で渡す（`error` はサーバーの文言のまま）。画面は
+  `identityLoginText(errorKind, messages) ?? error` で、③・④ のときだけ自分の文言（i18n）に置き換える。ほかの
+  失敗は `undefined` が返るので、**自前のアカウントの 503 の表示は変わらない**。
+- **管理先のリンク**: URL はサーバーが検査しているが、リンクにする所（`parseUserManagement`・
+  `safeManagementUrl`）でも、資格を含まない `http(s)` だけを通す。
+- **帯の読み直し（`createIdentityLinkMonitor`）**: 状態を押して知らせる口は無いので、`GET /api/auth/identity` を
+  読み直す。
+  - **間隔は 60 秒**（参加の見直しの既定の間隔。それより細かく読んでも新しいことは分からない）。前の読み取りが
+    終わってから数える。
+  - **タブが見えていて、前の読み取りの後に利用者の操作（キー・ポインター・タブへ戻る）があったときだけ読む**。
+    期限が来ても操作が無ければ、次の操作のときに読む。`GET /api/auth/identity` は、ほかの要求と同じに
+    セッションの無操作の期限を延ばす（`IdleWindow::Slide`）。タイマーだけで読み続けると、開いたまま放置した
+    画面のセッションが無操作の期限で切れなくなるので、そうしない。
+  - 読み取りは同時に 1 つ。`refresh()`（画面の移動など）は間隔を待たない。
+  - **失敗した読み取り（届かない・500・古い応答）は表示を変えない**。サーバーそのものに届かないことは接続の
+    表示（`createConnectionMonitor`）の役目で、帯は「発行元との間」だけを言う。
+  - **世代**: `reset()`（ログアウト・ログイン・別のタブの変更。`onCredentialChanged` につなぐ）と `stop()`
+    （アンマウント）は世代を進め、表示をすぐ消し、途中の読み取りを中断する。古い世代の応答は、後から届いても
+    反映しない（前の利用者の「つながらない」が次の利用者の画面に出ない）。HTTP の読み取りも、途中でトークンが
+    替わった応答を捨てる。読み取りはトークンを消さない（セッションの終わりを決めるのは `resolve` だけ）。
+  - **④ の時刻**: 503 には時刻が無いので、同じ世代で前に読めた時刻があればそれを出し、無ければ時刻の行を出さない。
+- **読み上げ**: 帯そのものは live region にしない。見えない `role="status"`（polite）の領域に、状態が**変わった
+  ときだけ**文言を入れる（③・④ になった・つながり直した）。同じ状態の読み直しと時刻は読まない。ログインの案内は
+  送信への答えなので `role="alert"`。
+- **REST と Tauri（conventions §1）**: mutating な操作は無い。Tauri の参加のアプリは、同じ形
+  （`IdentityLinkReading`）を返す `read` を自分のコマンドで渡す（`AuthState::identity_link` は無操作の期限を
+  延ばさない）。
+- **この段に入れていないこと**: `igen` を進める・鍵の作り直しの画面と確認、無操作の期限を延ばさない読み取りの
+  REST の口（あれば、操作の有無によらず読める）、Tauri の provider の `errorKind`・`identityLink`。
+- **版**: 追加だけ（任意の欄・新しい export）。minor。
+
 版の判定（major か minor か）は、各段の PR で [publishing.md](../publishing.md) の規約に照らす。見込み:
 `AuditActor` の公開フィールドの追加（B4）と `SessionValidation` の形の追加（B3）は、struct リテラルや網羅の
 `match` を書いている下流のソースを壊す。

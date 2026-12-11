@@ -425,6 +425,50 @@ parts are step B5c)**:
   major since step B4). The additions inside the feature `identity` (a `JoinerConfig` field) change the unreleased
   step B3.
 
+**Decided in step B5c (2026-12-12, the PR for the screen parts of a joining app; `@banto/ui` and
+`@banto/admin-core`. No Rust change)**:
+
+- **Where they live**: the visual parts are in `@banto/ui` (`UserManagementNotice`, `IdentityLoginNotice`,
+  `IdentityLinkBanner`, the function `identityLoginText`); reading the values and re-reading them is in
+  `@banto/admin-core` (`AuthOperationResult.errorKind`, `status()`'s `userManagement`,
+  `AuthProvider.identityLink()`, `createIdentityLinkMonitor`). `@banto/ui` imports no other package (conventions
+  §5), so the values arrive as props. The template's real screens (users, login, layout) are not wired (owner's
+  decision 3). The sample is `/ui-demo/joiner`, on mock data.
+- **Login screen**: the `kind` is handed on as `AuthOperationResult.errorKind` (`error` stays the server's words).
+  A screen writes `identityLoginText(errorKind, messages) ?? error`, replacing the text with its own (i18n) only
+  for outcomes 3 and 4. Every other failure gives `undefined`, so **what an own account's 503 shows does not
+  change**.
+- **The link to where users are managed**: the server checks the URL; the places that make a link of it
+  (`parseUserManagement`, `safeManagementUrl`) also let only an `http(s)` URL without credentials through.
+- **Re-reading for the banner (`createIdentityLinkMonitor`)**: nothing pushes the state, so `GET
+/api/auth/identity` is re-read.
+  - **Every 60 seconds** (the joiner's default review interval; reading more often shows nothing new), counted from
+    the end of the previous read.
+  - **Only while the tab is visible and the user did something (a key, a pointer press, coming back to the tab)
+    since the previous read.** A read that is due without that runs at the next such thing. `GET
+/api/auth/identity` slides the session's idle window like any request (`IdleWindow::Slide`); a timer alone
+    would keep the session of a screen left open from ever idling out, so it does not read on a timer alone.
+  - One read at a time. `refresh()` (a navigation, for example) does not wait for the interval.
+  - **A failed read (unreachable, a 500, a stale answer) changes nothing shown.** That the server itself is
+    unreachable is the connection indicator's to say (`createConnectionMonitor`); the banner speaks only about the
+    link to the issuer.
+  - **Generations**: `reset()` (logout, login, another tab's change; wired to `onCredentialChanged`) and `stop()`
+    (unmount) start a new generation, clear what is shown at once and abort the read in flight. An answer of an
+    older generation is never applied, however late it arrives (the previous user's "unreachable" does not show on
+    the next user's screen). The HTTP reader also drops an answer whose token was replaced meanwhile. Reading never
+    clears the token (ending a session stays `resolve`'s alone).
+  - **The time for outcome 4**: the 503 carries none, so the time read earlier in the same generation is shown if
+    there is one; otherwise the time line is left out.
+- **Announcing**: the banner itself is not a live region. A visually hidden `role="status"` (polite) region gets
+  text **only when the state changes** (became 3 or 4, became healthy again). A re-read with the same state and the
+  time are not announced. The login notice answers a submit, so it is `role="alert"`.
+- **REST and Tauri (conventions §1)**: nothing is mutating. A Tauri joining app passes a `read` of the same shape
+  (`IdentityLinkReading`) from its own command (`AuthState::identity_link` does not slide the idle window).
+- **Not in this step**: the screens and confirmation for advancing `igen` / making the keys again, a REST route
+  that reads the link without sliding the idle window (with one, it could be read whether or not the user is
+  active), and `errorKind` / `identityLink` in the Tauri provider.
+- **Version**: additions only (optional fields, new exports). A minor.
+
 Whether each step is a major or a minor release is judged in its PR against the rules in
 [publishing.md](../publishing.md). Expected: the new public field of `AuditActor` (B4) and the new form of
 `SessionValidation` (B3) break downstream sources that write struct literals or exhaustive `match`es.

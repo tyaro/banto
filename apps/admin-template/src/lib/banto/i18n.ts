@@ -285,6 +285,31 @@ export function tabsMessages(): UiMessages {
 	};
 }
 
+/**
+ * @banto/ui `UserManagementNotice` / `IdentityLoginNotice` / `IdentityLinkBanner` `messages` and
+ * `identityLoginText` (#1195 段 B5c): the texts of a joining app's screens. The template itself is
+ * not a joining app; `/ui-demo/joiner` uses them.
+ */
+export function joinerMessages(): UiMessages {
+	return {
+		userManagementNotice: (name) => m['joiner.userManagement.notice']({ name }),
+		userManagementOpen: (name) => m['joiner.userManagement.open']({ name }),
+		identityLoginUnreachable: () => m['joiner.login.unreachable'](),
+		identityLoginUnverified: () => m['joiner.login.unverified'](),
+		identityLinkUnreachable: () => m['joiner.link.unreachable'](),
+		identityLinkUnverified: () => m['joiner.link.unverified'](),
+		identityLinkVerifiedAt: (time) => m['joiner.link.verifiedAt']({ time }),
+		identityLinkRestored: () => m['joiner.link.restored']()
+	};
+}
+
+/** `formatTime` of `IdentityLinkBanner`: date and time in the display language (not the device's). */
+export function formatVerifiedAt(at: number): string {
+	return new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(
+		at
+	);
+}
+
 /** @banto/ui `DateTimeInput` `messages` (date-time-pickers §5.5, PR-5): the calendar's copy, the time list's and its own. */
 export function dateTimeInputMessages(): UiMessages {
 	return {

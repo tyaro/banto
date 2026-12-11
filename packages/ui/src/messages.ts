@@ -132,6 +132,22 @@ export interface UiMessages {
 	tabCloseUnsaved?: (label: string) => string;
 	/** Tabs (#1114): hidden text after the label of a tab with unsaved changes (`dirty`), part of the tab's accessible name. */
 	tabUnsaved?: () => string;
+	/** UserManagementNotice (#1195 段 B5c): where the users are managed; `name` is the place's display name. */
+	userManagementNotice?: (name: string) => string;
+	/** UserManagementNotice: the link to that place (only with a URL). */
+	userManagementOpen?: (name: string) => string;
+	/** IdentityLoginNotice / `identityLoginText`: the issuer was not reached, nobody can log in for now. */
+	identityLoginUnreachable?: () => string;
+	/** IdentityLoginNotice / `identityLoginText`: the issuer's answer could not be verified. */
+	identityLoginUnverified?: () => string;
+	/** IdentityLinkBanner: the issuer is not reached, permission changes have not arrived. */
+	identityLinkUnreachable?: () => string;
+	/** IdentityLinkBanner: the issuer's answer cannot be verified, requests are refused. */
+	identityLinkUnverified?: () => string;
+	/** IdentityLinkBanner: when the issuer last vouched for the session; `time` is already formatted. */
+	identityLinkVerifiedAt?: (time: string) => string;
+	/** IdentityLinkBanner: announced (not shown) when the link is healthy again. */
+	identityLinkRestored?: () => string;
 }
 
 export const defaultUiMessages: Required<UiMessages> = {
@@ -196,5 +212,16 @@ export const defaultUiMessages: Required<UiMessages> = {
 	paginationTotal: (count) => `全 ${count.toLocaleString('ja')} 件`,
 	tabClose: (label) => `${label} を閉じる`,
 	tabCloseUnsaved: (label) => `${label} を閉じる（未保存）`,
-	tabUnsaved: () => '未保存'
+	tabUnsaved: () => '未保存',
+	userManagementNotice: (name) => `利用者は ${name} で管理しています。`,
+	userManagementOpen: (name) => `${name} を開く`,
+	identityLoginUnreachable: () =>
+		'利用者管理につながらないため、ログインできません。しばらくしてからもう一度お試しください。',
+	identityLoginUnverified: () =>
+		'利用者管理の応答を確かめられないため、ログインできません。管理者に連絡してください。',
+	identityLinkUnreachable: () => '利用者管理につながらないため、権限の変更は反映されていません。',
+	identityLinkUnverified: () =>
+		'利用者管理の応答を確かめられないため、操作を受け付けられません。管理者に連絡してください。',
+	identityLinkVerifiedAt: (time) => `最後に確かめた時刻: ${time}`,
+	identityLinkRestored: () => '利用者管理につながりました。'
 };
