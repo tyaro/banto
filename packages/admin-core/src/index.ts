@@ -153,6 +153,21 @@ export {
 export { adaptLegacyAuthProvider, ADAPTER_REVISION } from './providers/legacyAdapter';
 
 export {
+	createHttpIssuerAdmin,
+	createTauriIssuerAdmin,
+	permissionKind,
+	DEFAULT_ISSUER_ADMIN_COMMANDS,
+	type HttpIssuerAdminOptions,
+	type TauriIssuerAdminOptions,
+	type IssuerAdminClient,
+	type IssuerAdminCommands,
+	type IssuerRegisteredApp,
+	type IssuerPermissionEntry,
+	type IssuerPermissionDiff,
+	type SetAccountPermissionsInput
+} from './providers/issuerAdmin';
+
+export {
 	createHttpDataProvider,
 	createHttpAuthProvider,
 	DEFAULT_REQUEST_TIMEOUT_MS,

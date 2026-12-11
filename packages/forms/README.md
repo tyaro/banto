@@ -529,6 +529,47 @@ const schema: FormSchema = {
 
 - **消費側の注意**: `FieldType` の union に `'file'` が増えるので、網羅 switch をしている利用側は型エラーになる。
 
+## アプリごとの権限（`AppPermissionsField`、Issue #1195 段 B5b、ADR-0042）
+
+複数のアプリで利用者を共有する**発行元**が、利用者の画面に置く部品。参加のアプリが届けた権限を、アプリの種類
+（権限名の先頭の区切り。`wh.stock.read` の `wh`）ごとに 1 つの `fieldset` にまとめ、付け外しして、種類ごとに保存する。
+スキーマ駆動のフォーム（`BantoForm`）の欄ではなく、単独で置く部品（テンプレートの利用者の画面には置かない。
+下流が自分の画面に import する。見本は `/ui-demo/issuer-permissions`）。
+
+```svelte
+<script lang="ts">
+	import { createHttpIssuerAdmin } from '@banto/admin-core';
+	import { AppPermissionsField } from '@banto/forms';
+
+	const client = createHttpIssuerAdmin({ getToken: () => auth.getToken() });
+	// account: 利用者の一覧から読んだ { id, version, permissions }（全部の種類の権限）
+</script>
+
+<AppPermissionsField
+	{client}
+	{account}
+	{messages}
+	{entryText}
+	onsaved={reloadAccount}
+	onreload={reloadAccount}
+/>
+```
+
+- **`client`**: `listApps`・`appPermissions(aud)`・`setAccountPermissions(id, {kind, permissions, version})` の 3 つ
+  （`AppPermissionsClient`）。`@banto/admin-core` の `createHttpIssuerAdmin`（REST）と `createTauriIssuerAdmin`（Tauri。
+  banto はコマンドを持たないので、下流が同じ `IssuerAdmin` のメソッドを呼ぶコマンドを作り、名前は `commands` で渡す）が
+  そのまま合う。forms は admin-core を import しない（型は構造で合わせる）。
+- **`account`**: 画面が読んだ利用者（`{id, version, permissions}`）。保存の応答は新しい `version` を返さないので、
+  **変更があった保存のあとは `onsaved` が呼ばれ、画面は利用者を読み直して新しい `account` を渡す**（`version` が変わるまで
+  部品は操作を止める）。ほかの管理者が先に書いたとき（409）は、ドラフトを捨て、操作を止めたまま「読み直す」を出す
+  （`onreload` で読み直して `account` を渡す）。422（届いていない名前・種類）は、サーバーの欄のメッセージをそのまま出す。
+- **届いていない権限**: 利用者が持っているが、アプリがもう届けていない権限は「届いていません」を付けて残す。
+  サーバーは届いていない名前を断るので、保存するには外す。
+- **文言**: `messages`（`AppPermissionsMessages`、既定は日本語）。権限の表示名・説明の `labelKey`・`descriptionKey` は
+  **届けたアプリの**メッセージのキーで、発行元は解決できない。`entryText(entry)` で対応づけなければ、権限名をそのまま出す。
+- アクセシビリティ: 種類ごとに `fieldset`/`legend`、チェックボックスは `<label>` の中で、説明は `aria-describedby`。
+  結果は `role="status"`（失敗は `role="alert"`）。保存のボタンは処理中も `aria-disabled` でフォーカスを残す。
+
 ## 依存
 
 `dependencies`/`peerDependencies` は空。`@banto/*` 間の import もゼロ
