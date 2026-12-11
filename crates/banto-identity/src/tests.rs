@@ -684,6 +684,45 @@ fn nonce_table_is_bounded_and_forgets_expired_entries() {
     assert_eq!(table.len(), 2);
 }
 
+/// 後始末: 確かめに通らずに終わった要求の控えを外すと、枠が空く。外した値の応答は、後から届いても
+/// 受けない（1 回限りは崩れない）。使い切った後・2 回目の後始末は何もしない。
+#[test]
+fn a_released_request_frees_its_slot_and_is_never_accepted() {
+    let key = key_a();
+    let keys = [key.verifying_key()];
+    let claims = claims(&key);
+    let token = issue(&key, &claims).unwrap();
+    let lifetime = Duration::from_secs(DEFAULT_TTL_SECS);
+    let mut table = NonceTable::new(1);
+
+    // 外すと、容量 1 の表に次の要求が入る。別の要求の控えで外しても、ほかの値は消えない。
+    let abandoned = table.remember(claims.nonce, at(0), lifetime).unwrap();
+    assert_eq!(
+        table.remember(nonce(2), at(1), lifetime).unwrap_err(),
+        NonceTableFull
+    );
+    table.release(&abandoned);
+    assert!(table.is_empty());
+    let other = table.remember(nonce(2), at(1), lifetime).unwrap();
+    table.release(&abandoned);
+    assert_eq!(table.len(), 1);
+
+    // 外した要求の応答は、後から届いても受けない。並んでいる別の要求の値も減らさない。
+    let verify = |request: &PendingRequest, table: &mut NonceTable| {
+        joiner(&aud(), &keys).verify_exchange(token.as_str(), request, table, at(2), at(2))
+    };
+    assert_eq!(verify(&abandoned, &mut table), Err(VerifyError::Nonce));
+    assert_eq!(table.len(), 1);
+    table.release(&other);
+
+    // 使い切った値は、後始末の後も、もう一度は通らない。
+    let used = table.remember(claims.nonce, at(3), lifetime).unwrap();
+    assert!(verify(&used, &mut table).is_ok());
+    table.release(&used);
+    assert!(table.is_empty());
+    assert_eq!(verify(&used, &mut table), Err(VerifyError::Nonce));
+}
+
 #[test]
 fn issue_rejects_invalid_claims_and_oversized_tokens() {
     let key = key_a();

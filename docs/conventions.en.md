@@ -672,6 +672,31 @@ without a runtime guard are **upheld by reviewing every call site**.
     `AuthDisabledLocal`). It is read only through `current_session`, and
     synthetic sessions are never recognized by a value such as their `id`.
   - A store failure fails the request; it neither revokes nor passes.
+  - **Joined sessions read these two rules differently
+    ([ADR-0042](adr/0042-shared-identity-assertion.en.md) decisions 6 and 7, Issue #1195 stage B3).**
+    Only for the sessions of a joining app's `AuthState` (`SessionValidation::External`, built with
+    `banto_server::identity::JoinerRole::auth_state`, feature `identity`). Sessions of local accounts
+    (`Lookup`) are unchanged.
+    - "Re-checked against the account on every request" becomes "**checked against the issuer within
+      60 seconds**". The session is bound to the last assertion the issuer signed, not to a `users` row.
+      When to refresh, the retry gap and the limits live in `banto_identity::RefreshPolicy` only; a result
+      is applied at the time the answer was **received**, to the token as it is after the wait. One
+      refresh per session at a time.
+    - "A store failure" becomes the four outcomes of a refresh: (1) a new assertion that verifies ->
+      replace role and permissions; (2) the issuer said "revoked" (only `200` with `result:"revoked"`)
+      -> end the session; (3) **the issuer cannot be reached** (no connection, timeout) -> **pass with
+      the last assertion**, up to the session's expiry for a regular session and 24 hours since the last
+      successful refresh for a remembered one, then end it; (4) **an answer came but cannot be verified**
+      (401, any non-200 status, an unreadable body, an assertion whose signature, `aud` or `nonce` does
+      not match) -> **fail that request**, change no permission, keep the session, and tell operations
+      (`JoinerAlertSink`, stderr by default).
+    - **Only (3) passes. Never fold (4) into (3)** (that would let a forged or mixed-up answer
+      through). The transport (`IssuerTransport`) may return `Unreachable` only for "no connection" and
+      "timeout". Recovery (advancing the refresh time) is decided by a verified answer only.
+    - A new login is 503 for both (3) and (4). **Never fall back to a local account table.** The login
+      throttle (`RateLimitPolicy`) runs before the relay to the issuer.
+    - An account token with no assertion behind it is rejected. Assertions, nonces and passwords never
+      reach a log, an alert or `Debug`.
 - **An app's own SSE stream uses `SseContext` + `sse_response` (Issue #935,
   [sse-stream-design](design/sse-stream-design.md), [recipe](recipes/app-sse-stream.md), both Japanese).**
   Streams other than `/api/events` (current values and the like) are not hand-built with a bare

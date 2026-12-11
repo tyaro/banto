@@ -40,7 +40,8 @@ pub struct NonceTableFull;
 /// しない（ログインが並行しても、取り違えた応答を別のログインに結び付けない）。
 ///
 /// 複製できない。要求を出した処理（そのログイン・そのセッションの見直し）が持ち、応答を待つ間だけ
-/// 生かす。`Debug` に `nonce` の中身は出ない。
+/// 生かす。確かめに通らずに終わるとき（失敗・取り消し）は、[`NonceTable::release`] で表から外す
+/// （drop では外れない。表を持つのは呼び出し側）。`Debug` に `nonce` の中身は出ない。
 #[derive(Debug)]
 pub struct PendingRequest {
     nonce: Nonce,
@@ -92,6 +93,18 @@ impl NonceTable {
         };
         let (_, expires) = self.entries.swap_remove(index);
         now < expires
+    }
+
+    /// 応答を待つのをやめた要求の控えを、表から外す（後始末）。確かめに通った後・期限で消えた後・
+    /// 2 回目に呼んでも何もしない。
+    ///
+    /// 確かめに通らなかった要求（違う資格情報の答え・確かめられない応答・届かない・取り消された交換）
+    /// の値は、期限まで表に残って枠を塞ぐ。呼び出し側は、**応答の確かめ（鍵の追いつきの後の確かめ直しを
+    /// 含む）を終えるまで**控えを保ち、それ以外のどの終わり方でもこれを呼ぶ（drop で呼ぶ guard に包むと
+    /// 漏れない）。外した値は未使用のまま捨てる: 後から届いたその `nonce` の応答は、
+    /// [`Joiner::verify_exchange`] が [`VerifyError::Nonce`] で断る（1 回限りは崩れない）。
+    pub fn release(&mut self, request: &PendingRequest) {
+        self.entries.retain(|(n, _)| *n != request.nonce);
     }
 
     pub fn len(&self) -> usize {

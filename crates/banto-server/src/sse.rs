@@ -69,6 +69,10 @@
 //!   checks again. The abandoned lookup future is dropped, and since
 //!   `authenticate` only changes the session after its lookup returns, an
 //!   abandoned check never changes it later.
+//!   A joining app's session (feature `identity`) is the exception: its
+//!   check waits for the conclusion of the issuer exchange instead of being
+//!   cut at [`REVALIDATE_TIMEOUT`], and a check without a conclusion ends
+//!   the stream (see `guarded_stream`).
 //! - A session re-bound while its check was in flight (its own password
 //!   change) is judged on its current binding, exactly as for a request
 //!   ([`AuthState::authenticate`]'s `settle_lookup`).
@@ -695,11 +699,38 @@ async fn stopped(shutdown: &mut Option<ShutdownSignal>) {
 ///
 /// Without conditions this is `AuthState::revalidate` alone - the
 /// permissions are not read.
+///
+/// A joining app's session (feature `identity`, ADR-0042 section 6) only
+/// keeps its stream on a CONCLUSION of the authentication layer that passes
+/// it: a renewed assertion (case 1), or an unreachable issuer (case 3 - not
+/// an error at all: the session passes with its last assertion until the
+/// outage limit). Everything else is `Ok(false)`, never the transient `Err`,
+/// so the stream ends even without a condition:
+/// - revoked or gone (case 2);
+/// - an issuer answer that cannot be verified (case 4): a forged or
+///   mixed-up answer must not keep a stream open;
+/// - "busy" (the nonce table is full, or the wait for another request's
+///   review passed its limit): no conclusion was reached. Unlike case 3 it
+///   has no outage limit, so keeping the stream would keep it without bound
+///   on an authorization nobody confirmed. The client reconnects, and
+///   `require_auth` decides again.
 async fn recheck(
     auth: &AuthState,
     token: &str,
     conditions: &[Condition],
 ) -> Result<bool, BantoError> {
+    #[cfg(feature = "identity")]
+    {
+        use crate::auth::identity_joiner::ExternalRefusal;
+        if let Some(verdict) = auth.revalidate_external(token).await {
+            return match verdict {
+                Ok(Some((session, permissions))) => {
+                    Ok(conditions.iter().all(|allow| allow(&session, &permissions)))
+                }
+                Ok(None) | Err(ExternalRefusal::Unverifiable | ExternalRefusal::Busy) => Ok(false),
+            };
+        }
+    }
     if conditions.is_empty() {
         return Ok(auth.revalidate(token).await?.is_some());
     }
@@ -729,6 +760,27 @@ where
             // Moved into the stream's state, so it lives exactly as long as it.
             counted: _counted,
         } = guard;
+        // A joining app's session (feature `identity`, ADR-0042 section 6):
+        // the check asks the issuer, whose answer may take longer than
+        // `timeout` (`JoinerConfig::request_timeout`, 10 s by default, per
+        // round trip). Abandoning the check at `timeout` would drop a
+        // revocation or an unverifiable answer that was on its way, and keep
+        // an unconditioned stream on the old authorization until the next
+        // check (review of #1200). So such a check is NOT cut at `timeout`:
+        // the authentication layer reaches its own conclusion in bounded
+        // time (an unanswered round trip is "unreachable" after
+        // `request_timeout`, and the stream then stays open up to the outage
+        // limit, as before), and the stream waits for it - no frame is
+        // delivered meanwhile. `external_recheck_limit` is longer than every
+        // bound of that layer; it is only a backstop, and a check cut there
+        // has no conclusion, so the stream ends (below).
+        #[cfg(feature = "identity")]
+        let (timeout, external) = match auth.external_recheck_limit() {
+            Some(limit) => (limit, true),
+            None => (timeout, false),
+        };
+        #[cfg(not(feature = "identity"))]
+        let external = false;
         let mut frames = std::pin::pin!(frames);
         loop {
             // Every branch is cancel-safe (a frame not taken stays in
@@ -770,8 +822,11 @@ where
                         // (the lookup is dropped). Without a condition: keep
                         // the stream (#230) and check again next time. With
                         // one: the authorization could not be confirmed, so
-                        // the stream ends (design §4.3.1).
-                        Ok(Err(_)) | Err(_) => conditions.is_empty(),
+                        // the stream ends (design §4.3.1). A joining app's
+                        // session never gets here with `Err` (`recheck`),
+                        // and a check of it that was cut has no conclusion:
+                        // the stream ends.
+                        Ok(Err(_)) | Err(_) => !external && conditions.is_empty(),
                     };
                     if !keep {
                         break;
@@ -787,4 +842,4 @@ where
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

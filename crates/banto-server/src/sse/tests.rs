@@ -383,7 +383,7 @@ const PLANT_PATH: &str = "/api/plant/stream";
 /// What the app's handler is built from: the values it streams (as the
 /// named event `values`), and how it sets its context up.
 #[derive(Clone)]
-struct Plant {
+pub(crate) struct Plant {
     values: watch::Sender<u32>,
     /// How many values `encode` was asked for (0 = not one frame was made).
     encoded: Arc<AtomicUsize>,
@@ -392,7 +392,7 @@ struct Plant {
 }
 
 impl Plant {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             values: watch::channel(0).0,
             encoded: Arc::default(),
@@ -481,7 +481,7 @@ async fn get_with(router: Router, path: &str, token: Option<&str>) -> Response {
 }
 
 /// An open plant stream on a manual schedule.
-struct Open {
+pub(crate) struct Open {
     body: Body,
     ticks: mpsc::UnboundedSender<()>,
     plant: Plant,
@@ -497,7 +497,7 @@ impl Open {
     /// One re-check, then a value: the value arrives, so the stream
     /// survived the check (the loop is `biased` towards a due re-check, so
     /// the check runs before the frame is taken).
-    async fn recheck_keeps_open(&mut self, value: u32) {
+    pub(crate) async fn recheck_keeps_open(&mut self, value: u32) {
         self.ticks.send(()).unwrap();
         self.plant.values.send_replace(value);
         assert_eq!(
@@ -507,8 +507,33 @@ impl Open {
         );
     }
 
+    /// [`Open::recheck_keeps_open`] for a check that is slow to answer
+    /// (the wait for the frame is `limit`).
+    #[cfg(feature = "identity")]
+    pub(crate) async fn slow_recheck_keeps_open(&mut self, value: u32, limit: Duration) {
+        self.ticks.send(()).unwrap();
+        self.plant.values.send_replace(value);
+        assert_eq!(
+            next_frame_within(&mut self.body, limit).await,
+            Some(format!("event: values\ndata: {value}\n\n")),
+            "the stream must survive the re-check"
+        );
+    }
+
+    /// [`Open::recheck_closes`] for a check that is slow to answer.
+    #[cfg(feature = "identity")]
+    pub(crate) async fn slow_recheck_closes(&mut self, limit: Duration) {
+        self.ticks.send(()).unwrap();
+        self.plant.values.send_replace(999);
+        assert_eq!(
+            next_frame_within(&mut self.body, limit).await,
+            None,
+            "the stream must end at the re-check, before the next frame"
+        );
+    }
+
     /// One re-check, then a value: the stream ends without delivering it.
-    async fn recheck_closes(&mut self) {
+    pub(crate) async fn recheck_closes(&mut self) {
         self.ticks.send(()).unwrap();
         self.plant.values.send_replace(999);
         assert_eq!(
@@ -520,7 +545,11 @@ impl Open {
 }
 
 async fn next_frame(body: &mut Body) -> Option<String> {
-    tokio::time::timeout(Duration::from_secs(5), body.frame())
+    next_frame_within(body, Duration::from_secs(5)).await
+}
+
+async fn next_frame_within(body: &mut Body, limit: Duration) -> Option<String> {
+    tokio::time::timeout(limit, body.frame())
         .await
         .expect("timed out waiting for the stream")
         .map(|frame| {
@@ -563,7 +592,7 @@ async fn open_plant_with(auth: &AuthState, plant: Plant, token: &str, timeout: D
     open
 }
 
-async fn open_plant(auth: &AuthState, plant: Plant, token: &str) -> Open {
+pub(crate) async fn open_plant(auth: &AuthState, plant: Plant, token: &str) -> Open {
     open_plant_with(auth, plant, token, REVALIDATE_TIMEOUT).await
 }
 
