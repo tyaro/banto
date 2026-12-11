@@ -35,7 +35,7 @@ impl Clock {
     }
 
     /// Current time on this clock's monotonic scale.
-    fn now(&self) -> Duration {
+    pub(super) fn now(&self) -> Duration {
         #[cfg(test)]
         if let Some(frozen) = &self.frozen {
             return *frozen.read().expect("auth clock lock poisoned");
@@ -72,6 +72,11 @@ pub(super) struct Inner {
     /// serialize on. Lock order: `grants` before `tokens`; never the reverse.
     grants: Mutex<HashMap<GrantKind, GrantQueue>>,
     failures: RwLock<HashMap<String, FailureRecord>>,
+    /// ADR-0042 section 7: `Some` for [`SessionValidation::External`] - the
+    /// sessions of this state belong to another app's accounts (the issuer)
+    /// and are checked against it, never against a local account store.
+    #[cfg(feature = "identity")]
+    pub(super) external: Option<super::identity_joiner::JoinerRole>,
     /// Verification slots reserved right now (Issue #279). Lock order: this
     /// before `failures`; never the reverse.
     pub(super) in_flight: Mutex<InFlight>,
@@ -87,19 +92,19 @@ pub(super) struct Inner {
     /// The id of the built-in `admin` row ([`AuthState::with_builtin_admin_id`],
     /// ADR-0034 section 3). Set once while the state is built.
     builtin_admin_id: RwLock<Option<i64>>,
-    token_policy: TokenPolicy,
+    pub(super) token_policy: TokenPolicy,
     /// Long-lived policy applied to tokens issued with "Remember me" (spec
     /// M11) instead of `token_policy` - see [`TokenRecord::remembered`].
-    remembered_policy: TokenPolicy,
-    rate_limit: RateLimitPolicy,
-    clock: Clock,
+    pub(super) remembered_policy: TokenPolicy,
+    pub(super) rate_limit: RateLimitPolicy,
+    pub(super) clock: Clock,
 }
 
 impl Inner {
     /// Which [`TokenPolicy`] `record` is evaluated against: its own grant
     /// policy when it has one, else the "remembered" or the regular policy by
     /// its `remembered` flag (spec M11).
-    fn policy_for(&self, record: &TokenRecord) -> TokenPolicy {
+    pub(super) fn policy_for(&self, record: &TokenRecord) -> TokenPolicy {
         record.policy.unwrap_or(if record.remembered {
             self.remembered_policy
         } else {
@@ -108,7 +113,7 @@ impl Inner {
     }
 
     /// Drop every expired record (the opportunistic sweep on each write).
-    fn sweep_expired(&self, tokens: &mut TokenTable, now: Duration) {
+    pub(super) fn sweep_expired(&self, tokens: &mut TokenTable, now: Duration) {
         tokens
             .records
             .retain(|_, record| !record.is_expired(now, &self.policy_for(record)));
@@ -215,9 +220,16 @@ impl AuthState {
         rate_limit: RateLimitPolicy,
         clock: Clock,
     ) -> Self {
+        #[cfg(feature = "identity")]
+        let mut external = None;
         let session_lookup = match validation {
             SessionValidation::Lookup(lookup) => Some(lookup),
             SessionValidation::DisabledNoRevocation => None,
+            #[cfg(feature = "identity")]
+            SessionValidation::External(sessions) => {
+                external = Some(sessions);
+                None
+            }
         };
         Self {
             inner: Arc::new(Inner {
@@ -225,6 +237,8 @@ impl AuthState {
                 grants: Mutex::new(HashMap::new()),
                 failures: RwLock::new(HashMap::new()),
                 in_flight: Mutex::new(InFlight::default()),
+                #[cfg(feature = "identity")]
+                external,
                 verify_credentials,
                 session_lookup,
                 permission_reader: RwLock::new(None),
@@ -325,6 +339,11 @@ impl AuthState {
     /// when no reader is installed ([`AuthState::with_permission_reader`]);
     /// otherwise what the reader returns for the session's account right
     /// now. `Err` = the store could not answer (fail the request).
+    ///
+    /// A joining app's session (ADR-0042, `SessionValidation::External`)
+    /// has no account stamp, so this returns none for it (fail closed): its
+    /// permissions come from the assertion and are returned by
+    /// [`AuthState::authenticate_with_permissions`] only.
     pub async fn session_permissions(
         &self,
         session: &AuthenticatedSession,
@@ -392,6 +411,17 @@ impl AuthState {
         if mode == AuthMode::NoLogin {
             return None;
         }
+        // ADR-0042: a joining app's login is the exchange with the issuer.
+        #[cfg(feature = "identity")]
+        if let Some(external) = self.inner.external.clone() {
+            return match self
+                .external_login(&external, None, username, password, false, entered)
+                .await
+            {
+                LoginOutcome::Success(token) => Some(token),
+                _ => None,
+            };
+        }
         match self.verify_and_stamp(username, password).await {
             StampedLogin::Accepted(identity, stamp) => self
                 .issue_token_with(identity, false, stamp, Some(entered))
@@ -458,6 +488,35 @@ impl AuthState {
             Ok(slot) => slot,
             Err(retry_after) => return LoginOutcome::RateLimited { retry_after },
         };
+
+        // ADR-0042 section 6: a joining app relays the credentials to the
+        // issuer AFTER its own throttle (above) let the attempt through, and
+        // counts the issuer's "wrong credentials" answer like its own.
+        #[cfg(feature = "identity")]
+        if let Some(external) = self.inner.external.clone() {
+            let outcome = self
+                .external_login(&external, ip, username, password, remember, entered)
+                .await;
+            match &outcome {
+                LoginOutcome::Success(_) => {
+                    self.reset_failures(&account_key);
+                    if let Some(ip_key) = &ip_key {
+                        self.reset_failures(ip_key);
+                    }
+                }
+                LoginOutcome::InvalidCredentials => {
+                    self.record_failure(&account_key, policy.max_failures);
+                    if let Some(ip_key) = &ip_key {
+                        self.record_failure(ip_key, policy.max_ip_failures);
+                    }
+                }
+                // Unreachable / not verifiable / the issuer's own lockout:
+                // the password was not judged here, so the streak is left
+                // as it is.
+                _ => {}
+            }
+            return outcome;
+        }
 
         match self.verify_and_stamp(username, password).await {
             StampedLogin::Accepted(identity, stamp) => {
@@ -551,7 +610,7 @@ impl AuthState {
     }
 
     /// The mode and its generation, read together.
-    fn mode_now(&self) -> (AuthMode, u64) {
+    pub(super) fn mode_now(&self) -> (AuthMode, u64) {
         let tokens = self.inner.tokens.read().expect("auth token lock poisoned");
         (tokens.mode, tokens.mode_generation)
     }
@@ -622,6 +681,13 @@ impl AuthState {
         token: &str,
         idle: IdleWindow,
     ) -> Result<Option<(AuthenticatedSession, SessionPermissions)>, BantoError> {
+        // ADR-0042 section 7: a joining app's session carries its permissions
+        // in its own binding, read under the same lock that settles the
+        // session - after the last await, against the mode as it is then.
+        #[cfg(feature = "identity")]
+        if let Some(external) = self.inner.external.clone() {
+            return self.authenticate_external(&external, token, idle).await;
+        }
         let entered = self.mode_generation();
         // One extra round only for a token that was re-bound while its
         // permissions were being read; every other case is decided in the
@@ -753,6 +819,8 @@ impl AuthState {
                 stamp: None,
                 audit_as_builtin_admin: spec.audit_as_builtin_admin,
                 mode_generation,
+                #[cfg(feature = "identity")]
+                external: None,
             },
         );
         queue.tokens.push_back(token.clone());
@@ -837,6 +905,8 @@ impl AuthState {
                 stamp,
                 audit_as_builtin_admin: false,
                 mode_generation,
+                #[cfg(feature = "identity")]
+                external: None,
             },
         );
         Ok(token)
@@ -979,6 +1049,13 @@ impl AuthState {
         token: &str,
         idle: IdleWindow,
     ) -> Result<Option<AuthenticatedSession>, BantoError> {
+        #[cfg(feature = "identity")]
+        if let Some(external) = self.inner.external.clone() {
+            return Ok(self
+                .authenticate_external(&external, token, idle)
+                .await?
+                .map(|(session, _)| session));
+        }
         // One extra round only for a token that was re-bound while its lookup
         // was in flight (see `settle_lookup`); every other case is decided in
         // the first round.
@@ -1263,7 +1340,7 @@ impl AuthState {
     /// dimension - `RateLimitPolicy::max_failures` for the per-account key,
     /// `max_ip_failures` for the per-IP key). Sweeps aged-out records under
     /// the same write lock.
-    fn record_failure(&self, key: &str, max_failures: u32) {
+    pub(super) fn record_failure(&self, key: &str, max_failures: u32) {
         let now = self.inner.clock.now();
         let policy = self.inner.rate_limit;
         let mut failures = self
@@ -1296,7 +1373,7 @@ impl AuthState {
     }
 
     /// Clear `key`'s failure streak after a successful login.
-    fn reset_failures(&self, key: &str) {
+    pub(super) fn reset_failures(&self, key: &str) {
         self.inner
             .failures
             .write()

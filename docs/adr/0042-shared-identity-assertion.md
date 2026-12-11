@@ -371,6 +371,47 @@
 - **秘密を出さない**: 本文の読み取りに失敗したときの文言は固定（serde の文言は、型の違う値をそのまま写す
   ことがある）。秘密と証明を運ぶ応答は `Cache-Control: no-store`。
 
+**段 B3 で決めたこと（2026-12-11、参加のアプリの `AuthState` の PR。`banto-server` の feature `identity`）**:
+
+- **名前**: `SessionValidation::External(JoinerRole)`。組み立ては `banto_server::identity::JoinerRole::open(JoinerConfig,
+通信の口)` → `JoinerRole::auth_state()`（発行元の `IssuerRole` の対）。`iss` は、固定した `KeyList` の中の値を使う
+  （別の引数にしない。食い違った組を作れないように）。
+- **通信の口は 1 往復の関数 1 つ**（決定 §3 のとおり）: `IssuerTransport` = `Fn(IssuerRequest) -> IssuerReply`。
+  要求は「メソッド・パス・JSON の本文・資格を付けるか」で、本文は banto が組み立てる（段 B2b の口と同じ crate に
+  あるので、形がずれない）。アプリごとの資格はアプリが持ち、`credential` が `true` の要求に `Authorization: Bearer`
+  で付ける（banto には渡さない）。応答は「状態・本文・`Retry-After`」か「届かない」。**「届かない」は接続できない・
+  時間切れだけ**で、接続先の身元（TLS の証明書）が合わないときは、発行元が返さない状態を入れた応答として返す（④ になる）。
+- **応答から結果の 4 通りへ**: ①200 `issued`／`renewed` で証明を確かめられた。②200 `revoked`（見直しだけ）。
+  ③届かない・待ち時間の上限（既定 10 秒）切れ。④それ以外の全部（401・429 を除く 200 でない状態・読めない本文・
+  知らない `result`・確かめられない証明・要求と合わない `remember`）。ログインの 429 は、`Retry-After` を写した
+  429（`RateLimited`）。ログインの ③・④ はどちらも 503（今の `LoginOutcome::Unavailable`。variant は足さない）。
+- **④ の要求の断り方**: `authenticate` が `Err(BantoError::Other(固定の文言))` を返す（`require_auth` は 500）。
+  `BantoError` に 503 に当たる variant は足さない。④ は見直しの状態を変えないので、次の要求でまた見直しに出る。
+- **運用への知らせ**: 受け口 `JoinerAlertSink`（`JoinerAlert` = どのやり取りか＋理由。秘密は含まない）。既定は
+  標準エラーへの 1 行（ADR-0004 の流儀）で、60 秒に 1 行まで（省いた件数を次の行に書く）。監査には書かない
+  （要求ごとに起こりうるので、監査を増幅させない。流したいアプリは受け口を差し替える）。
+- **参加の側のログインの失敗の上限は、今の `RateLimitPolicy` をそのまま掛ける**（決定 §6 のとおり、中継の前）。
+  発行元の `invalid_credentials` は失敗に数え、③・④・発行元の 429 は数えない（パスワードを判定していない）。
+  発行元の側の上限と二重になるが、参加の側は「発行元へ中継する数」を抑える役で、鍵も違う（こちらは接続元、
+  発行元は `aud`＋申告の IP）。接続元が分からないログイン（`ConnectInfo` なし・上限なしの `login`）は、発行元へ
+  `0.0.0.0` を申告する。
+- **鍵の一覧の追いつきを入れた**（決定 §5）: 通信の口で `GET /api/identity/keys/chain?from=<今の kid>` と
+  `GET /api/identity/keys` を取り、`KeyList::verify_with_chain` で確かめて、信じる一覧を入れ替える
+  （`JoinerRole::catch_up_keys`）。証明の署名が、信じている鍵（今の鍵と次の鍵）のどれでも通らないときに、中で
+  1 回だけ試み（続けては試みない）、通れば**同じ控えで**確かめ直す（署名で落ちた証明は `nonce` を使い切らない）。
+  これが無いと、2 回目の予定した更新で全部の要求が ④ になる。入れ替えるのはメモリの中だけで、置き場に書き戻すのは
+  アプリ（`JoinerRole::key_list`）。鎖が切れていたら（`ChainBroken`）、アプリが固定からやり直す。
+- **`nonce` の乱数は `uuid` v4 の 16 バイト**（予測できない 122 ビット。セッションのトークンと同じ源。依存は増えない）。
+  控えは、応答を待つ間 `ttl` の既定（120 秒）だけ覚え、表は既定 4096 件。いっぱいの間は、新しいログインは 503、
+  見直しの要る要求は失敗（状態は変えない）。
+- **セッションの identity**: `id` = 証明の `name`、`name` = `dn`、`role` = `role`、`accountId` = `sub`。
+  `SessionStamp` は持たないので、監査の `actor_id` は NULL（`actor_uid` は段 B4）。権限は、証明の `perms` のうち
+  参加のアプリの `PermissionCatalog` にあるものだけ。**権限は `authenticate_with_permissions` が束ねから返す**
+  （`session_permissions` を手で呼ぶと、参加のセッションは権限なし＝閉じる側）。
+- **この段に入れていないこと**: `GET /api/auth/status` の「利用者の管理先」（段 B5 で画面と合わせて）、参加の側の
+  ログイン・ログアウトの監査（今の `audited_credential_verifier` に当たるもの。段 B4 の `actor_uid` と合わせて）、
+  Tauri のセッション（下流）。
+
 版の判定（major か minor か）は、各段の PR で [publishing.md](../publishing.md) の規約に照らす。見込み:
 `AuditActor` の公開フィールドの追加（B4）と `SessionValidation` の形の追加（B3）は、struct リテラルや網羅の
 `match` を書いている下流のソースを壊す。

@@ -131,6 +131,17 @@ pub enum SessionValidation {
     /// account store behind them - tests with a fixed verifier, or a server
     /// that only ever issues grant sessions. Never use it for real accounts.
     DisabledNoRevocation,
+    /// **A joining app** (ADR-0042 section 7, feature `identity`): the
+    /// accounts live in another app (the issuer). Login is the exchange of
+    /// the credentials for a signed assertion, and a session is checked
+    /// against the issuer within the refresh interval (60 s by default)
+    /// instead of against a local account on every request. The credential
+    /// verifier of such a state is never called, the state never falls back
+    /// to a local account store, and an account token without an assertion
+    /// behind it is rejected. Build the state with
+    /// `banto_server::identity::JoinerRole::auth_state`.
+    #[cfg(feature = "identity")]
+    External(crate::identity::JoinerRole),
 }
 
 impl SessionValidation {

@@ -5,6 +5,10 @@
 //! 待ち受けはアプリが持ち、ここは `Router` を返すだけ（決定 §3）。テンプレートのアプリには配線しない
 //! （「オーナーの決定」3）。
 //!
+//! **参加のアプリの側**（段 B3）もここから出す: [`JoinerRole`]（`AuthState` の組み立て）・
+//! [`JoinerConfig`]・通信の口 [`IssuerTransport`]。中身と規則は `auth/identity_joiner.rs` の
+//! モジュールの説明（応答から結果の 4 通りへの写し方の表つき）。以下は発行元の側。
+//!
 //! ## 口の一覧
 //!
 //! **参加のアプリ（別のプロセス）が呼ぶ口** — [`issuer_app_router`]。セッションではなく、
@@ -93,8 +97,13 @@ use serde::{Deserialize, Serialize};
 use crate::routes::{bearer_token, require_role_at_least, RoleGuard};
 use crate::{require_auth, ApiError, AuthState};
 
+pub use crate::auth::identity_joiner::{
+    IssuerMethod, IssuerReply, IssuerRequest, IssuerResponse, IssuerTransport, JoinerAlert,
+    JoinerAlertSink, JoinerConfig, JoinerExchange, JoinerRole, KeyCatchUpError, UnverifiableCause,
+};
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// 発行元のアプリの `UsersService` に、証明の文法に合う名前だけを書かせる規則を配線する
 /// （`identity::assertion_name_check`。ADR-0042「段 B2a で決めたこと」）。

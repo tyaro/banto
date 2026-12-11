@@ -19,14 +19,14 @@ use tower::ServiceExt;
 use super::*;
 use crate::routes::{user_auth_state, users_router};
 
-const PASSWORD: &str = "correct horse battery";
+pub(crate) const PASSWORD: &str = "correct horse battery";
 const IP: &str = "192.0.2.10";
 const OTHER_IP: &str = "192.0.2.11";
 const NONCE: &str = "000102030405060708090a0b0c0d0e0f";
 /// 見直しの要求に付ける、別の使い捨ての値。
 const REVIEW_NONCE: &str = "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
 const HUB: &str = "hub:00112233aabbccdd";
-const SCADA: &str = "scada:00112233aabbccdd";
+pub(crate) const SCADA: &str = "scada:00112233aabbccdd";
 
 const BASE: &[&str] = &[
     "CREATE TABLE users (
@@ -96,10 +96,10 @@ fn test_config() -> IssuerConfig {
 }
 
 /// 発行元の役で組み立てたサーバ: 参加のアプリの口・管理者の口・利用者の管理の口を 1 つの `Router` に。
-struct Bench {
+pub(crate) struct Bench {
     db: Db,
-    role: IssuerRole,
-    audit: AuditLogService,
+    pub(crate) role: IssuerRole,
+    pub(crate) audit: AuditLogService,
     router: Router,
     /// `admin` のセッション（利用者 `boss`）。
     admin: String,
@@ -107,10 +107,10 @@ struct Bench {
     editor: String,
 }
 
-struct Reply {
-    status: StatusCode,
+pub(crate) struct Reply {
+    pub(crate) status: StatusCode,
     headers: HeaderMap,
-    text: String,
+    pub(crate) text: String,
 }
 
 impl Reply {
@@ -119,7 +119,7 @@ impl Reply {
     }
 }
 
-async fn call(
+pub(crate) async fn call(
     router: &Router,
     method: Method,
     path: &str,
@@ -171,7 +171,7 @@ async fn audit_rows(db: &Db) -> Vec<AuditRow> {
 }
 
 impl Bench {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let db = database().await;
         let audit = AuditLogService::new(db.clone());
         let role = IssuerRole::open(
@@ -221,7 +221,7 @@ impl Bench {
     }
 
     /// 管理者の口で登録し、秘密を返す。
-    async fn register(&self, aud: &str) -> String {
+    pub(crate) async fn register(&self, aud: &str) -> String {
         let reply = self
             .post(
                 "/api/identity/apps",
@@ -259,7 +259,7 @@ impl Bench {
         .await
     }
 
-    async fn deliver(&self, secret: Option<&str>, keys: &[&str]) -> Reply {
+    pub(crate) async fn deliver(&self, secret: Option<&str>, keys: &[&str]) -> Reply {
         let permissions: Vec<Value> = keys
             .iter()
             .map(|key| json!({ "key": key, "labelKey": "perm.label", "descriptionKey": "perm.desc" }))

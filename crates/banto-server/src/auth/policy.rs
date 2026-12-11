@@ -259,6 +259,15 @@ pub(super) struct TokenRecord {
     /// token authorizes only while it is still the current one; not looked at
     /// for a grant token.
     pub(super) mode_generation: u64,
+    /// ADR-0042 section 7: what a joining app's session is bound to instead
+    /// of a [`SessionStamp`] - the last assertion the issuer gave for it, the
+    /// permissions it carried and when it was last verified. `None` for a
+    /// grant session and for every token of a state that is not
+    /// [`SessionValidation::External`]; an account token WITHOUT one is
+    /// rejected by an `External` state (the same direction as "a token with
+    /// no stamp is rejected" under a lookup).
+    #[cfg(feature = "identity")]
+    pub(super) external: Option<super::identity_joiner::ExternalBinding>,
 }
 
 impl TokenRecord {

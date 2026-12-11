@@ -131,6 +131,8 @@
 //! generation guards them). A state nobody switched stays login-required,
 //! which is the behavior before this section existed.
 
+#[cfg(feature = "identity")]
+pub(crate) mod identity_joiner;
 mod policy;
 mod routes;
 mod session;
@@ -157,4 +159,6 @@ use policy::{
     FailureRecord, GrantQueue, IdleWindow, InFlight, InFlightGuard, IssueRefusal, Settled,
     StampedLogin, TokenRecord, TokenTable,
 };
+#[cfg(feature = "identity")]
+use state::Clock;
 use state::Inner;

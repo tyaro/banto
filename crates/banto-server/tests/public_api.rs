@@ -282,3 +282,18 @@ fn config_drafts_api_is_public(
 
     config_drafts_router(service, access, audit, auth, events)
 }
+
+/// ADR-0042 (Issue #1195 stage B3): a joining app builds its `AuthState` from
+/// `banto_server::identity`. Narrowing any of these must fail compilation
+/// (feature `identity` only).
+#[cfg(feature = "identity")]
+fn joiner_role_api_is_public(
+    config: banto_server::identity::JoinerConfig,
+    transport: banto_server::identity::IssuerTransport,
+) -> AuthState {
+    use banto_server::identity::{IssuerReply, IssuerRequest, JoinerRole};
+    let role = JoinerRole::open(config, move |request: IssuerRequest| transport(request));
+    let _: fn(IssuerReply) = |_| {};
+    let _ = banto_server::SessionValidation::External(role.clone());
+    role.auth_state()
+}
