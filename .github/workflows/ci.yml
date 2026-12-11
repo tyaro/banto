@@ -421,6 +421,17 @@ jobs:
         if: needs.changes.outputs.full != 'false'
         run: cargo test -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p banto-identity -p admin-template-core -p admin-template-fw-elev
 
+      # ADR-0042（Issue #1195 段 B2a）: `banto-admin-services` の発行元のサービスは、既定で off の
+      # feature `identity` の内側にあり、上の step（既定の feature）ではビルドも試験もされない。
+      # `--features` は選んだ全 `-p` に効くので、step を分ける。
+      - name: Clippy (banto-admin-services, feature identity)
+        if: needs.changes.outputs.full != 'false'
+        run: cargo clippy -p banto-admin-services --features identity --all-targets -- -D warnings
+
+      - name: Cargo test (banto-admin-services, feature identity)
+        if: needs.changes.outputs.full != 'false'
+        run: cargo test -p banto-admin-services --features identity identity
+
       # ADR-0037: `banto-tauri-panel`（pop-out のパネルの窓の plugin）は、既定の feature
       # `tauri` で tauri をリンクするので、上の一覧には入れない（入れると webkit2gtk が要る）。
       # 規則のある純粋な半分（id・ルート・画面の外の判定・位置と大きさの記憶の読み書き）は
@@ -545,6 +556,14 @@ jobs:
         env:
           BANTO_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/banto_app_test
         run: cargo test -p banto-admin-services --features postgres pg_config_drafts
+
+      # ADR-0042（Issue #1195 段 B2a）: 発行元のサービス（feature `identity`）。SQLite と同じ本文
+      # （`identity/tests.rs`）を PostgreSQL で通す: 登録と資格・証明を出す・見直す・失効・
+      # 失敗の上限・権限の一覧・監査。試験ごとに専用スキーマを作るので public には触れない。
+      - name: Cargo test (banto-admin-services, postgres identity)
+        env:
+          BANTO_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/banto_app_test
+        run: cargo test -p banto-admin-services --features postgres,identity pg_identity
 
   e2e:
     name: E2E (Playwright smoke)

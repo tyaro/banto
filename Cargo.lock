@@ -379,6 +379,7 @@ version = "11.7.0"
 dependencies = [
  "argon2",
  "banto-core",
+ "banto-identity",
  "banto-storage",
  "password-hash",
  "serde",

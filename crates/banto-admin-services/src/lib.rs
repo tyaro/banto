@@ -46,6 +46,8 @@
 pub mod audit;
 pub mod backup;
 pub mod config_drafts;
+#[cfg(feature = "identity")]
+pub mod identity;
 pub mod permissions;
 pub mod rbac;
 pub mod settings;
