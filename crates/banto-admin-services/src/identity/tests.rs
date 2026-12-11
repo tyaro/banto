@@ -979,6 +979,174 @@ async fn set_app_permissions_replaces_one_kind_and_refuses_the_rest(b: &Bench) {
     assert!(held().await.is_empty());
 }
 
+/// 開いたままの書き込みのトランザクション。権限の付与の「一覧の読み取り」と「保存」の間に、別の
+/// 書き手（一覧の差し替え・資格の失効）を挟むために使う。PostgreSQL は、届け・失効と同じく、その
+/// アプリの `identity_apps` の行を先に取る。
+enum HeldWrite {
+    Sqlite(sqlx::Transaction<'static, sqlx::Sqlite>),
+    #[cfg(feature = "postgres")]
+    Postgres(sqlx::Transaction<'static, sqlx::Postgres>),
+}
+
+impl HeldWrite {
+    /// `statement` の `{aud}` は、`aud` を bind する場所。
+    async fn begin(db: &Db, aud: &Audience, statement: &str) -> Self {
+        let aud = aud.to_string();
+        let sql = statement.replace("{aud}", &db.dialect().placeholder(1));
+        match db {
+            Db::Sqlite(pool) => {
+                let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(&aud)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                Self::Sqlite(tx)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => {
+                let mut tx = pool.begin().await.unwrap();
+                sqlx::query("SELECT aud FROM identity_apps WHERE aud = $1 FOR UPDATE")
+                    .bind(&aud)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(&aud)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                Self::Postgres(tx)
+            }
+        }
+    }
+
+    async fn commit(self) {
+        match self {
+            Self::Sqlite(tx) => tx.commit().await.unwrap(),
+            #[cfg(feature = "postgres")]
+            Self::Postgres(tx) => tx.commit().await.unwrap(),
+        }
+    }
+}
+
+/// 権限の付与は、一覧と資格を**保存と同じトランザクションの中で**読む。付与が走っている間に確定する
+/// 一覧の差し替え・資格の失効（まだ確定していない書き手を開いたままにして、付与を始めてから確定する）
+/// の後の状態で確かめるので、古い一覧・失効する前の資格に基づく新しい付与は保存されない。既に付いて
+/// いる権限は残せる（一覧から消えたものも）。
+///
+/// PostgreSQL では、付与は `identity_apps` の行の `FOR UPDATE` で書き手の確定を待つ（一覧を先に別の
+/// トランザクションで読む作りだと、確定の前の一覧で通ってしまう）。SQLite の試験の DB は接続が 1 つ
+/// なので、付与は接続（書き手）が空くのを待つ。
+async fn grants_see_a_list_or_a_credential_that_changed_while_they_waited(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    let aud = &alarm.app.aud;
+    let entries: Vec<_> = ["alarm.a", "alarm.b", "alarm.c", "alarm.d"]
+        .into_iter()
+        .map(entry)
+        .collect();
+    b.issuer
+        .deliver_permissions(alarm.secret.expose(), &entries)
+        .await
+        .unwrap()
+        .expect("stored");
+    let alice = b.user("alice", Role::Editor).await;
+    let keys = |raw: &[&str]| {
+        raw.iter()
+            .map(|key| PermissionKey::parse(key).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let version = || async {
+        b.users
+            .list_users()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|user| user.id == alice.id)
+            .unwrap()
+            .version
+    };
+    let held = || async {
+        b.users
+            .permissions_of(alice.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|key| key.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // 付与を始めてから、開いたままの書き手を確定する。
+    let grant_while = |write: HeldWrite, wanted: Vec<PermissionKey>, at: i64| async move {
+        let (granted, ()) = tokio::join!(
+            b.issuer
+                .set_app_permissions(alice.id, "alarm", &wanted, at, "admin"),
+            async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                write.commit().await;
+            },
+        );
+        granted
+    };
+    let start = version().await;
+    b.issuer
+        .set_app_permissions(alice.id, "alarm", &keys(&["alarm.a"]), start, "admin")
+        .await
+        .unwrap();
+
+    // 一覧の差し替え（`a`・`b` が消える）が、付与の間に確定する。`b` は新しくは付けられない。
+    let at = version().await;
+    let replace = HeldWrite::begin(
+        &b.db,
+        aud,
+        "DELETE FROM identity_app_permissions \
+         WHERE aud = {aud} AND permission IN ('alarm.a', 'alarm.b')",
+    )
+    .await;
+    let err = grant_while(replace, keys(&["alarm.a", "alarm.b"]), at)
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert_eq!(held().await, ["alarm.a"]);
+    assert_eq!(version().await, at);
+    // 付いている `a` は一覧から消えても残せる。今の一覧の `c` は付けられる。
+    let done = b
+        .issuer
+        .set_app_permissions(
+            alice.id,
+            "alarm",
+            &keys(&["alarm.a", "alarm.c"]),
+            at,
+            "admin",
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.value.added, keys(&["alarm.c"]));
+    assert!(done.value.removed.is_empty());
+
+    // 資格の失効が、付与の間に確定する。今の一覧にある `d` も、新しくは付けられない。
+    let at = version().await;
+    let revoke = HeldWrite::begin(
+        &b.db,
+        aud,
+        "UPDATE identity_apps SET secret_hash = NULL WHERE aud = {aud}",
+    )
+    .await;
+    let err = grant_while(revoke, keys(&["alarm.a", "alarm.c", "alarm.d"]), at)
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert_eq!(held().await, ["alarm.a", "alarm.c"]);
+    assert_eq!(version().await, at);
+    // 失効したアプリの権限も、付いているものは残せる・外せる。
+    let done = b
+        .issuer
+        .set_app_permissions(alice.id, "alarm", &keys(&["alarm.c"]), at, "admin")
+        .await
+        .unwrap();
+    assert_eq!(done.value.removed, keys(&["alarm.a"]));
+    assert_eq!(held().await, ["alarm.c"]);
+}
+
 /// 資格を照合した後、署名の前に `igen` が進んだ要求には、証明を出さない（古い世代の資格で、新しい
 /// 世代の証明は出ない）。`igen` を進めるのは、差し替えた時計（資格の照合の後に初めて読まれる）。
 async fn an_igen_advance_during_a_request_stops_the_assertion(b: &Bench) {
@@ -1793,6 +1961,7 @@ on_both_backends!(
     permission_delivery_is_bounded_by_the_assertion_size,
     permission_budget_counts_the_whole_set_an_assertion_carries,
     set_app_permissions_replaces_one_kind_and_refuses_the_rest,
+    grants_see_a_list_or_a_credential_that_changed_while_they_waited,
     an_igen_advance_during_a_request_stops_the_assertion,
     issuer_name_rules_follow_the_assertion_grammar,
     review_checks_the_signing_key_again_just_before_signing,

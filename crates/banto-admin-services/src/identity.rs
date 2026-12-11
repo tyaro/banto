@@ -81,7 +81,10 @@ use sha2::{Digest, Sha256};
 
 use crate::audit::{AuditActor, AuditEntry};
 use crate::permissions::{PermissionCatalog, PermissionDiff, PermissionEntry, PermissionKey};
-use crate::users::{bound_username_for_audit, AccountName, UserIdentity, UsersService};
+use crate::users::{
+    bound_username_for_audit, AccountName, PermissionWriteReads, PermissionWriteRows, UserIdentity,
+    UsersService,
+};
 
 pub use keys::{IssuerKeyStore, IssuerSecrets, MemoryIssuerKeyStore};
 pub use throttle::IssuerThrottlePolicy;
@@ -614,6 +617,21 @@ fn app_from_row(
         created_at: unsigned(created_at, "created_at")?,
         credential_at: unsigned(credential_at, "credential_at")?,
     })
+}
+
+/// 種類 `{kind}:%`（bind 1 つ）の `identity_apps` の行を、`aud` の順に取る文。PostgreSQL は
+/// `FOR UPDATE`（同じ種類の一覧の届け・その種類の権限の付与・資格の書き換えを直列にする）。SQLite は
+/// `BEGIN IMMEDIATE` が書き手を 1 つにしているので、行のロックの句は要らない（文法にも無い）。
+fn kind_lock_sql(dialect: Dialect) -> String {
+    format!(
+        "SELECT aud, secret_hash, credential_igen FROM identity_apps \
+         WHERE aud LIKE {} ORDER BY aud{}",
+        dialect.placeholder(1),
+        match dialect {
+            Dialect::Sqlite => "",
+            Dialect::Postgres => " FOR UPDATE",
+        }
+    )
 }
 
 const APP_COLUMNS: &str = "aud, label, secret_hash, created_at, credential_at, credential_igen";
@@ -1201,15 +1219,7 @@ impl IssuerService {
         // 同じ種類のアプリの届けを直列にする）。SQLite は `BEGIN IMMEDIATE` が書き手を 1 つにしているので、
         // 行のロックの句は要らない（文法にも無い）。`LIKE` の `_` は 1 文字に当たるので、種類の名前に
         // `_` があると別の種類の行も取れる。取った後に、種類が同じものだけを使う。
-        let lock_sql = format!(
-            "SELECT aud, secret_hash, credential_igen FROM identity_apps \
-             WHERE aud LIKE {} ORDER BY aud{}",
-            dialect.placeholder(1),
-            match dialect {
-                Dialect::Sqlite => "",
-                Dialect::Postgres => " FOR UPDATE",
-            }
-        );
+        let lock_sql = kind_lock_sql(dialect);
         let siblings_sql = format!(
             "SELECT aud, permission FROM identity_app_permissions WHERE aud LIKE {} AND aud <> {}",
             dialect.placeholder(1),
@@ -1366,44 +1376,55 @@ impl IssuerService {
         &self,
         base: &PermissionCatalog,
     ) -> Result<PermissionCatalog, BantoError> {
-        let mut catalog = base.clone();
-        let mut kinds = BTreeSet::new();
-        for app in self.app_permission_catalogs().await? {
-            kinds.insert(app.app.aud.kind().to_owned());
-            if !app.app.active {
-                continue;
-            }
-            for entry in app.entries {
-                if !catalog.contains(&entry.key) {
-                    catalog = catalog.register(
-                        entry.key.as_str(),
-                        &entry.label_key,
-                        &entry.description_key,
-                    )?;
-                }
+        catalog_with_apps(base, self.app_permission_catalogs().await?)
+    }
+}
+
+/// [`IssuerService::permission_catalog_with_apps`] の中身（`apps` は `aud` の順）。権限を付ける
+/// トランザクションの中で読んだ行からも、同じ規則で作る（[`IssuerService::set_app_permissions`]）。
+fn catalog_with_apps(
+    base: &PermissionCatalog,
+    apps: Vec<AppPermissionCatalog>,
+) -> Result<PermissionCatalog, BantoError> {
+    let mut catalog = base.clone();
+    let mut kinds = BTreeSet::new();
+    for app in apps {
+        kinds.insert(app.app.aud.kind().to_owned());
+        if !app.app.active {
+            continue;
+        }
+        for entry in app.entries {
+            if !catalog.contains(&entry.key) {
+                catalog = catalog.register(
+                    entry.key.as_str(),
+                    &entry.label_key,
+                    &entry.description_key,
+                )?;
             }
         }
-        Ok(catalog.with_grant_check(move |desired| {
-            let fits = kinds.iter().all(|kind| {
-                assertion_budget_fits(
-                    kind,
-                    desired
-                        .iter()
-                        .map(PermissionKey::as_str)
-                        .filter(|key| permission_kind(key) == kind),
-                )
-            });
-            if fits {
-                Ok(())
-            } else {
-                Err(validation(
-                    "permissions",
-                    "権限が多すぎます（同じ種類のアプリの権限を全部載せた証明が上限を超えます）",
-                ))
-            }
-        }))
     }
+    Ok(catalog.with_grant_check(move |desired| {
+        let fits = kinds.iter().all(|kind| {
+            assertion_budget_fits(
+                kind,
+                desired
+                    .iter()
+                    .map(PermissionKey::as_str)
+                    .filter(|key| permission_kind(key) == kind),
+            )
+        });
+        if fits {
+            Ok(())
+        } else {
+            Err(validation(
+                "permissions",
+                "権限が多すぎます（同じ種類のアプリの権限を全部載せた証明が上限を超えます）",
+            ))
+        }
+    }))
+}
 
+impl IssuerService {
     /// 参加のアプリ `aud` が届けた権限の一覧（届いた順）。登録されていない `aud` は `NotFound`。
     /// 失効したアプリの一覧も返す（付いている権限を見るため。新しくは付けられない）。読み取りなので監査しない。
     pub async fn app_permissions(
@@ -1426,8 +1447,18 @@ impl IssuerService {
     ///
     /// - `kind` は、登録された参加のアプリのどれかの種類でなければ `Validation`（欄 `kind`）。
     /// - `permissions` の名前は、どれも先頭の区切りが `kind` でなければ `Validation`（欄 `permissions`）。
-    /// - `expected_version` は**必須**（`users.version` の楽観ロック）。ほかの種類の権限を読んでから書く
-    ///   ので、読んだ後の他の管理者の変更を黙って上書きしないため。違えば `Conflict`。
+    /// - `expected_version` は**必須**（`users.version` の楽観ロック）。違えば `Conflict`。
+    ///
+    /// **一覧の読み取りと、付与の確かめ・保存は、1 つのトランザクションの中**
+    /// （[`UsersService::write_permissions`]）。`version` が守るのは利用者の行だけなので、一覧と資格は
+    /// 行のロックで守る: 書き手を取った後（SQLite は `BEGIN IMMEDIATE`、PostgreSQL は `users` の表の
+    /// ロック）、その種類の `identity_apps` の行を [`IssuerService::deliver_permissions`] と同じ文
+    /// （[`kind_lock_sql`]。PostgreSQL は `FOR UPDATE`）で取ってから、アプリ・届いた一覧・利用者の今の
+    /// 権限を読み、登録簿を作って確かめ、書く。一覧の差し替え（同じ行を `FOR UPDATE` で取る）も資格の
+    /// 失効・作り直し（同じ行の `UPDATE`）も、この読み取りの前に確定しているか、この書き込みの確定を
+    /// 待つ。古い一覧・失効する前の資格に基づく**新しい付与**は保存されない。既に付いている権限は
+    /// 残せる（減らすだけの書き込みは確かめない。[`PermissionCatalog::with_grant_check`] の規則）。
+    /// `igen` は DB の外にあるので、行を取った後に今の値を読む。
     ///
     /// 監査の行は `users` の `update`（利用者の管理の権限変更と同じ形の `changes`）。
     pub async fn set_app_permissions(
@@ -1438,48 +1469,68 @@ impl IssuerService {
         expected_version: i64,
         actor: &str,
     ) -> Result<Audited<PermissionDiff>, BantoError> {
-        let apps = self.list_apps().await?;
-        if !apps.iter().any(|app| app.aud.kind() == kind) {
-            return Err(validation(
-                "kind",
-                "登録された参加のアプリの種類ではありません",
-            ));
-        }
-        if permissions
-            .iter()
-            .any(|key| permission_kind(key.as_str()) != kind)
-        {
-            return Err(validation(
-                "permissions",
-                "権限の名前の先頭は、アプリの種類と同じにしてください",
-            ));
-        }
-        let username = self
-            .users
-            .list_users()
-            .await?
-            .into_iter()
-            .find(|user| user.id == user_id)
-            .map(|user| user.username)
-            .ok_or_else(|| BantoError::NotFound {
-                resource: "users".to_string(),
-                id: user_id.to_string(),
+        let dialect = self.db.dialect();
+        let reads = PermissionWriteReads {
+            lock_sql: kind_lock_sql(dialect),
+            lock_bind: format!("{kind}:%"),
+            sources_sql: format!("SELECT {APP_COLUMNS} FROM identity_apps ORDER BY aud"),
+            entries_sql: "SELECT aud, permission, label_key, description_key \
+                          FROM identity_app_permissions ORDER BY aud, position"
+                .to_string(),
+        };
+        let base = self.users.permission_catalog();
+        let plan = |rows: Option<PermissionWriteRows>, before: &[PermissionKey]| {
+            let rows = rows.ok_or_else(|| {
+                BantoError::Other("identity: 権限の付与が一覧を読まずに呼ばれた".to_string())
             })?;
-        let catalog = self
-            .permission_catalog_with_apps(self.users.permission_catalog())
+            // 行を取った後の `igen`（資格の有効・無効は、今の世代で決める）。
+            let igen = self.igen();
+            let mut entries: BTreeMap<String, Vec<PermissionEntry>> = BTreeMap::new();
+            for (aud, permission, label_key, description_key) in rows.entries {
+                if let Some(key) = PermissionKey::parse(&permission) {
+                    entries.entry(aud).or_default().push(PermissionEntry {
+                        key,
+                        label_key,
+                        description_key,
+                    });
+                }
+            }
+            let mut apps = Vec::with_capacity(rows.sources.len());
+            for row in rows.sources {
+                let app = app_from_row(row, igen)?;
+                let entries = entries.remove(&app.aud.to_string()).unwrap_or_default();
+                apps.push(AppPermissionCatalog { app, entries });
+            }
+            if !apps.iter().any(|app| app.app.aud.kind() == kind) {
+                return Err(validation(
+                    "kind",
+                    "登録された参加のアプリの種類ではありません",
+                ));
+            }
+            if permissions
+                .iter()
+                .any(|key| permission_kind(key.as_str()) != kind)
+            {
+                return Err(validation(
+                    "permissions",
+                    "権限の名前の先頭は、アプリの種類と同じにしてください",
+                ));
+            }
+            let catalog = catalog_with_apps(base, apps)?;
+            // ほかの種類の権限は、同じトランザクションで読んだ今のものを残す。
+            let mut desired: BTreeSet<PermissionKey> = before
+                .iter()
+                .filter(|key| permission_kind(key.as_str()) != kind)
+                .cloned()
+                .collect();
+            desired.extend(permissions.iter().cloned());
+            Ok((catalog, desired))
+        };
+        let (diff, account) = self
+            .users
+            .write_permissions(user_id, Some(expected_version), actor, Some(reads), plan)
             .await?;
-        let users = self.users.clone().with_permission_catalog(catalog);
-        let mut desired: BTreeSet<PermissionKey> = users
-            .permissions_of(user_id)
-            .await?
-            .into_iter()
-            .filter(|key| permission_kind(key.as_str()) != kind)
-            .collect();
-        desired.extend(permissions.iter().cloned());
-        let desired: Vec<PermissionKey> = desired.into_iter().collect();
-        let diff = users
-            .set_permissions(user_id, &desired, Some(expected_version), actor)
-            .await?;
+        let username = account.username;
         let audit = IssuerAuditEvent::new("update", "users", user_id.to_string()).detail(json!({
             "username": username,
             "changes": [{
