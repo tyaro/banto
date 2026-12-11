@@ -6,7 +6,8 @@
 //! - [`issue`]・[`Claims`]・[`Assertion`]: 証明の形 `bia1.<payload>.<署名>`（方式は固定。JWT ではない）。
 //! - [`SigningKey`]・[`VerifyingKey`]・[`Kid`]: 鍵と `kid`。
 //! - [`KeyList`]・[`Handover`]・[`follow_chain`]・[`chain_from`]: 鍵の一覧と、作り直しの引き継ぎの鎖。
-//! - [`Joiner`]・[`NonceTable`]: 参加の側の確かめ（`aud`・`iss`・`kid`・`nonce`・`ttl`）。
+//! - [`Joiner`]・[`NonceTable`]・[`PendingRequest`]: 参加の側の確かめ（`aud`・`iss`・`kid`・`nonce`・`ttl`）。
+//!   `nonce` は、要求ごとの控えに結び付けて確かめる。
 //! - [`open_for_review`]・[`ReviewCandidate`]・[`Renewal`]: 発行元の側の見直しの規則。
 //! - [`RefreshPolicy`] は、参加の側の、見直しの時期と、発行元が止まっている間の規則。
 //!
@@ -35,7 +36,7 @@ mod tests;
 
 pub use assertion::{issue, Assertion, Audience, Claims, Nonce, DEFAULT_TTL_SECS};
 pub use error::{InvalidField, IssueError, VerifyError};
-pub use joiner::{Joiner, MonotonicTime, NonceTable, NonceTableFull};
+pub use joiner::{Joiner, MonotonicTime, NonceTable, NonceTableFull, PendingRequest};
 pub use key::{Kid, SigningKey, VerifyingKey};
 pub use keylist::{chain_from, follow_chain, Handover, KeyList};
 pub use policy::{RefreshAction, RefreshDecision, RefreshOutcome, RefreshPolicy, RefreshState};

@@ -90,6 +90,8 @@ struct App {
     aud: Audience,
     keys: Vec<VerifyingKey>,
     nonces: NonceTable,
+    /// 最後に出した要求の控え。
+    pending: Option<PendingRequest>,
 }
 
 impl App {
@@ -98,19 +100,36 @@ impl App {
             aud: aud(),
             keys,
             nonces: NonceTable::new(8),
+            pending: None,
         }
     }
 
-    /// `claims.nonce` を「自分が出した」ことにする。
+    /// `nonce` を添えた要求を出したことにする。控えは、次の `exchange`・`refresh` が使う。
     fn expect(&mut self, nonce: Nonce, now: MonotonicTime) {
+        self.pending = Some(self.request(nonce, now));
+    }
+
+    fn request(&mut self, nonce: Nonce, now: MonotonicTime) -> PendingRequest {
         self.nonces
             .remember(nonce, now, Duration::from_secs(DEFAULT_TTL_SECS))
-            .unwrap();
+            .unwrap()
+    }
+
+    /// 最後に出した要求の控え。まだ何も出していなければ、この表が知らない要求の控え。
+    fn pending(&mut self) -> PendingRequest {
+        self.pending.take().unwrap_or_else(|| {
+            NonceTable::new(1)
+                .remember(nonce(0xee), at(0), Duration::from_secs(DEFAULT_TTL_SECS))
+                .unwrap()
+        })
     }
 
     fn exchange(&mut self, token: &str, now: MonotonicTime) -> Result<Claims, VerifyError> {
+        let request = self.pending();
         let joiner = joiner(&self.aud, &self.keys);
-        joiner.verify_exchange(token, &mut self.nonces, now, now)
+        let result = joiner.verify_exchange(token, &request, &mut self.nonces, now, now);
+        self.pending = Some(request);
+        result
     }
 
     fn refresh(
@@ -119,8 +138,11 @@ impl App {
         previous: &Claims,
         now: MonotonicTime,
     ) -> Result<Claims, VerifyError> {
+        let request = self.pending();
         let joiner = joiner(&self.aud, &self.keys);
-        joiner.verify_refresh(token, previous, &mut self.nonces, now, now)
+        let result = joiner.verify_refresh(token, previous, &request, &mut self.nonces, now, now);
+        self.pending = Some(request);
+        result
     }
 }
 
@@ -465,6 +487,143 @@ fn exchange_rejects_unknown_used_and_expired_nonces() {
     );
 }
 
+/// 同じアプリで 2 つのログインが並行しているとき、取り違えた応答（相手の要求の `nonce` の証明）は
+/// 受けず、どちらの `nonce` も使い切らない。正しい組み合わせは、その後も通る。
+#[test]
+fn exchange_binds_the_nonce_to_its_own_request() {
+    let key = key_a();
+    let mut app = App::new(vec![key.verifying_key()]);
+    let mut alice = claims(&key);
+    alice.nonce = nonce(1);
+    let mut bob = claims(&key);
+    bob.sub = "bob".to_owned();
+    bob.nonce = nonce(2);
+    let alice_token = issue(&key, &alice).unwrap();
+    let bob_token = issue(&key, &bob).unwrap();
+
+    let alice_request = app.request(alice.nonce, at(0));
+    let bob_request = app.request(bob.nonce, at(0));
+    let joiner = joiner(&app.aud, &app.keys);
+
+    // 取り違え: 相手の要求の証明は、表に未使用で残っている値でも断る。
+    assert_eq!(
+        joiner.verify_exchange(
+            bob_token.as_str(),
+            &alice_request,
+            &mut app.nonces,
+            at(1),
+            at(1)
+        ),
+        Err(VerifyError::Nonce)
+    );
+    assert_eq!(
+        joiner.verify_exchange(
+            alice_token.as_str(),
+            &bob_request,
+            &mut app.nonces,
+            at(1),
+            at(1)
+        ),
+        Err(VerifyError::Nonce)
+    );
+    assert_eq!(
+        app.nonces.len(),
+        2,
+        "取り違えた応答は、どの nonce も使い切らない"
+    );
+
+    // 正しい組み合わせは通り、それぞれ 1 回で使い切る。
+    assert_eq!(
+        joiner
+            .verify_exchange(
+                alice_token.as_str(),
+                &alice_request,
+                &mut app.nonces,
+                at(2),
+                at(2)
+            )
+            .unwrap()
+            .sub,
+        alice.sub
+    );
+    assert_eq!(app.nonces.len(), 1);
+    assert_eq!(
+        joiner.verify_exchange(
+            alice_token.as_str(),
+            &alice_request,
+            &mut app.nonces,
+            at(3),
+            at(3)
+        ),
+        Err(VerifyError::Nonce)
+    );
+    assert_eq!(
+        joiner
+            .verify_exchange(
+                bob_token.as_str(),
+                &bob_request,
+                &mut app.nonces,
+                at(3),
+                at(3)
+            )
+            .unwrap()
+            .sub,
+        "bob"
+    );
+    assert!(app.nonces.is_empty());
+}
+
+/// 見直しも同じ: 並行する別の要求（別のログイン）のために出した `nonce` の応答を、このセッションの
+/// 見直しに結び付けない。
+#[test]
+fn refresh_binds_the_nonce_to_its_own_request() {
+    let key = key_a();
+    let mut app = App::new(vec![key.verifying_key()]);
+    let previous = claims(&key);
+    let mut renewed = previous.clone();
+    renewed.nonce = nonce(2);
+    let mut other = previous.clone();
+    other.nonce = nonce(3);
+    let renewed_token = issue(&key, &renewed).unwrap();
+    let other_token = issue(&key, &other).unwrap();
+
+    let refresh_request = app.request(renewed.nonce, at(60));
+    let other_request = app.request(other.nonce, at(60));
+    let joiner = joiner(&app.aud, &app.keys);
+
+    assert_eq!(
+        joiner.verify_refresh(
+            other_token.as_str(),
+            &previous,
+            &refresh_request,
+            &mut app.nonces,
+            at(61),
+            at(61)
+        ),
+        Err(VerifyError::Nonce)
+    );
+    assert_eq!(app.nonces.len(), 2);
+    assert!(joiner
+        .verify_refresh(
+            renewed_token.as_str(),
+            &previous,
+            &refresh_request,
+            &mut app.nonces,
+            at(61),
+            at(61)
+        )
+        .is_ok());
+    assert!(joiner
+        .verify_exchange(
+            other_token.as_str(),
+            &other_request,
+            &mut app.nonces,
+            at(61),
+            at(61)
+        )
+        .is_ok());
+}
+
 #[test]
 fn exchange_rejects_after_ttl_on_the_monotonic_clock() {
     let key = key_a();
@@ -474,10 +633,16 @@ fn exchange_rejects_after_ttl_on_the_monotonic_clock() {
     let redeem = |received: u64, now: u64| {
         // nonce を覚えておく間は長くして、ttl だけを見る。
         let mut nonces = NonceTable::new(8);
-        nonces
+        let request = nonces
             .remember(claims.nonce, at(0), Duration::from_secs(u64::MAX))
             .unwrap();
-        joiner(&aud(), &keys).verify_exchange(token.as_str(), &mut nonces, at(received), at(now))
+        joiner(&aud(), &keys).verify_exchange(
+            token.as_str(),
+            &request,
+            &mut nonces,
+            at(received),
+            at(now),
+        )
     };
     // 受け取ってから ttl 秒ちょうどまでは通り、過ぎたら断る。iat（発行元の時計）とは比べない。
     assert!(redeem(500, 500 + DEFAULT_TTL_SECS).is_ok());
@@ -506,13 +671,13 @@ fn nonce_table_is_bounded_and_forgets_expired_entries() {
     let lifetime = Duration::from_secs(120);
     table.remember(nonce(1), at(0), lifetime).unwrap();
     assert_eq!(
-        table.remember(nonce(1), at(1), lifetime),
-        Err(NonceTableFull)
+        table.remember(nonce(1), at(1), lifetime).unwrap_err(),
+        NonceTableFull
     );
     table.remember(nonce(2), at(1), lifetime).unwrap();
     assert_eq!(
-        table.remember(nonce(3), at(2), lifetime),
-        Err(NonceTableFull)
+        table.remember(nonce(3), at(2), lifetime).unwrap_err(),
+        NonceTableFull
     );
     // 期限の切れたものは、次に覚えるときに捨てる。
     table.remember(nonce(3), at(120), lifetime).unwrap();
@@ -911,6 +1076,64 @@ fn scenario_2_sessions_past_the_outage_limit_or_expiry_are_ended_by_the_app() {
         policy.decide(&long_normal, at(day + 1)),
         RefreshDecision::Refresh
     );
+}
+
+/// 上限の直前に出した見直しの応答が、期限の後に返ったとき: 結果が何でもセッションを切り、状態は
+/// 変えない（`Renewed` で `last_verified` を進めて生き返らせない・`Unreachable` で通さない）。
+#[test]
+fn responses_arriving_after_the_limit_end_the_session() {
+    let policy = RefreshPolicy::default();
+    let day = 24 * 60 * 60;
+    let outcomes = [
+        RefreshOutcome::Renewed,
+        RefreshOutcome::Unreachable,
+        RefreshOutcome::Unverifiable,
+        RefreshOutcome::Revoked,
+    ];
+
+    // 通常のセッション: 期限の 1 秒前に出して、期限ちょうどに応答が返る。
+    for outcome in outcomes {
+        let mut normal = RefreshState::new(at(0), at(EIGHT_HOURS), false);
+        let before = normal;
+        assert_eq!(
+            policy.decide(&normal, at(EIGHT_HOURS - 1)),
+            RefreshDecision::Refresh
+        );
+        assert_eq!(
+            policy.apply(&mut normal, outcome, at(EIGHT_HOURS)),
+            RefreshAction::End,
+            "{outcome:?}"
+        );
+        assert_eq!(normal, before, "{outcome:?}: 状態は変えない");
+    }
+
+    // 「保持」のセッション: 止まっている間の上限（24 時間）ちょうどに出して、過ぎてから返る。
+    for outcome in outcomes {
+        let mut remembered = RefreshState::new(at(0), at(30 * day), true);
+        let before = remembered;
+        assert_eq!(
+            policy.decide(&remembered, at(day)),
+            RefreshDecision::Refresh
+        );
+        assert_eq!(
+            policy.apply(&mut remembered, outcome, at(day + 1)),
+            RefreshAction::End,
+            "{outcome:?}"
+        );
+        assert_eq!(remembered, before, "{outcome:?}: 状態は変えない");
+        assert_eq!(
+            policy.decide(&remembered, at(day + 2)),
+            RefreshDecision::End
+        );
+    }
+
+    // 上限の内側で返った応答は、これまでどおり。
+    let mut remembered = RefreshState::new(at(0), at(30 * day), true);
+    assert_eq!(
+        policy.apply(&mut remembered, RefreshOutcome::Renewed, at(day)),
+        RefreshAction::Replace
+    );
+    assert_eq!(remembered.last_verified, at(day));
 }
 
 #[test]

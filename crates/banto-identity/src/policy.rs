@@ -95,13 +95,10 @@ pub enum RefreshAction {
 impl RefreshPolicy {
     /// 要求が来たときに、見直しに出すかを決める。
     pub fn decide(&self, state: &RefreshState, now: MonotonicTime) -> RefreshDecision {
-        if now >= state.session_expires_at {
+        if self.is_over(state, now) {
             return RefreshDecision::End;
         }
         let since_verified = now.saturating_since(state.last_verified);
-        if state.remember && since_verified > self.remembered_outage_limit {
-            return RefreshDecision::End;
-        }
         if since_verified < self.interval {
             return RefreshDecision::Pass;
         }
@@ -111,7 +108,19 @@ impl RefreshPolicy {
         }
     }
 
-    /// 見直しの結果を状態に反映し、その要求の扱いを返す。
+    /// セッションの期限、または「保持」のセッションの止まっている間の上限を、`now` で過ぎているか。
+    fn is_over(&self, state: &RefreshState, now: MonotonicTime) -> bool {
+        now >= state.session_expires_at
+            || (state.remember
+                && now.saturating_since(state.last_verified) > self.remembered_outage_limit)
+    }
+
+    /// 見直しの結果を状態に反映し、その要求の扱いを返す。`now` は**応答を受けた時刻**
+    /// （要求を出した時刻ではない）。
+    ///
+    /// 期限は、ここでも確かめる: [`decide`](Self::decide) の後、応答を待つ間にセッションの期限か
+    /// 止まっている間の上限を過ぎていれば、結果が何であっても [`RefreshAction::End`] を返し、状態は
+    /// 変えない（上限の直前に出した見直しの応答で、切れたセッションを生き返らせない）。
     ///
     /// 復旧の判断（見直しの時刻を進める・「届かない」を消す）は、確かめられた応答（①）でだけ行う。
     /// ④ は状態を変えない: 次の要求でまた見直しに出る。
@@ -121,6 +130,9 @@ impl RefreshPolicy {
         outcome: RefreshOutcome,
         now: MonotonicTime,
     ) -> RefreshAction {
+        if self.is_over(state, now) {
+            return RefreshAction::End;
+        }
         match outcome {
             RefreshOutcome::Renewed => {
                 state.last_verified = now;

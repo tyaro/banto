@@ -33,6 +33,26 @@ impl MonotonicTime {
 #[error("nonce table is full")]
 pub struct NonceTableFull;
 
+/// 発行元へ出した 1 つの要求（引き換え・見直し）の控え。[`NonceTable::remember`] が返す。
+///
+/// 応答を確かめるときに [`Joiner::verify_exchange`]・[`Joiner::verify_refresh`] へ渡す。確かめは、
+/// 応答の `nonce` が**この要求で出した値**であることを見る。表にある別の要求の値は、受けも使い切りも
+/// しない（ログインが並行しても、取り違えた応答を別のログインに結び付けない）。
+///
+/// 複製できない。要求を出した処理（そのログイン・そのセッションの見直し）が持ち、応答を待つ間だけ
+/// 生かす。`Debug` に `nonce` の中身は出ない。
+#[derive(Debug)]
+pub struct PendingRequest {
+    nonce: Nonce,
+}
+
+impl PendingRequest {
+    /// 発行元への要求に添える `nonce`。
+    pub fn nonce(&self) -> &Nonce {
+        &self.nonce
+    }
+}
+
 /// 自分が出した未使用の `nonce` を、期限の間だけ覚える上限つきの表。
 pub struct NonceTable {
     capacity: usize,
@@ -47,25 +67,27 @@ impl NonceTable {
         }
     }
 
-    /// 発行元への要求に添える `nonce` を覚える。`lifetime` は応答を待つ間（目安は `ttl`）。
-    /// 同じ値が既にあるとき（乱数の取り違え）も断る。
+    /// 発行元への要求に添える `nonce` を覚え、その要求の控えを返す。`lifetime` は応答を待つ間
+    /// （目安は `ttl`）。同じ値が既にあるとき（乱数の取り違え）も断る。
+    ///
+    /// 返った [`PendingRequest`] は、その要求の応答を確かめるときにだけ使う。
     pub fn remember(
         &mut self,
         nonce: Nonce,
         now: MonotonicTime,
         lifetime: Duration,
-    ) -> Result<(), NonceTableFull> {
+    ) -> Result<PendingRequest, NonceTableFull> {
         self.entries.retain(|(_, expires)| now < *expires);
         if self.entries.len() >= self.capacity || self.entries.iter().any(|(n, _)| *n == nonce) {
             return Err(NonceTableFull);
         }
         self.entries.push((nonce, now.saturating_add(lifetime)));
-        Ok(())
+        Ok(PendingRequest { nonce })
     }
 
-    /// 覚えている未使用の値なら消して `true`（1 回だけ）。
-    fn take(&mut self, nonce: &Nonce, now: MonotonicTime) -> bool {
-        let Some(index) = self.entries.iter().position(|(n, _)| n == nonce) else {
+    /// その要求の値が、覚えている未使用の値なら消して `true`（1 回だけ）。
+    fn take(&mut self, request: &PendingRequest, now: MonotonicTime) -> bool {
+        let Some(index) = self.entries.iter().position(|(n, _)| *n == request.nonce) else {
             return false;
         };
         let (_, expires) = self.entries.swap_remove(index);
@@ -98,12 +120,18 @@ impl Joiner<'_> {
     /// 引き換え: 発行元から返った証明を確かめる。
     ///
     /// 順に、長さ → 形 → 署名 → payload（知らない欄・重なった欄・欠けた欄）→ `kid` → `iss` →
-    /// `aud` → ロール → `nonce`（自分が出した未使用の値。ここで使い切る）→ `ttl`（`received_at` から
-    /// `now` までを単調時計で数える）。`nonce` より前で落ちた証明は、表の `nonce` を減らさない。
+    /// `aud` → ロール → `nonce`（**`request` で出した**未使用の値。ここで使い切る）→ `ttl`
+    /// （`received_at` から `now` までを単調時計で数える）。
+    ///
+    /// `request` は、この応答を求めた要求の控え（[`NonceTable::remember`] が返したもの）。応答の
+    /// `nonce` がその値でなければ [`VerifyError::Nonce`] で断り、表は変えない: 並行する別の要求の値は
+    /// 受けも使い切りもせず、`request` の値も残る。`nonce` より前で落ちた証明も、表の `nonce` を
+    /// 減らさない。通った後の `request` は使い切られていて、もう一度渡しても通らない。
     /// `perms` をアプリの権限の一覧で絞るのは呼び出し側。
     pub fn verify_exchange(
         &self,
         token: &str,
+        request: &PendingRequest,
         nonces: &mut NonceTable,
         received_at: MonotonicTime,
         now: MonotonicTime,
@@ -118,7 +146,11 @@ impl Joiner<'_> {
         if !self.roles.contains(&claims.role.as_str()) {
             return Err(VerifyError::RoleNotAllowed);
         }
-        if !nonces.take(&claims.nonce, now) {
+        // 要求に結び付ける: 表にあるだけの値（別の要求のもの）は受けない。表にも触らない。
+        if claims.nonce != request.nonce {
+            return Err(VerifyError::Nonce);
+        }
+        if !nonces.take(request, now) {
             return Err(VerifyError::Nonce);
         }
         if now.saturating_since(received_at) > Duration::from_secs(claims.ttl) {
@@ -129,15 +161,19 @@ impl Joiner<'_> {
 
     /// 見直し: 発行元から返った新しい証明を、引き換えと同じに確かめたうえで、前の証明から
     /// 引き継ぐはずの欄（`sub`・`auth_time`・`sx`・`remember`）が同じであることを見る。
+    ///
+    /// `request` は、この見直しの要求の控え。別のセッションの見直し・別のログインのために出した
+    /// `nonce` の応答は、[`VerifyError::Nonce`] で断る（表は変えない）。
     pub fn verify_refresh(
         &self,
         token: &str,
         previous: &Claims,
+        request: &PendingRequest,
         nonces: &mut NonceTable,
         received_at: MonotonicTime,
         now: MonotonicTime,
     ) -> Result<Claims, VerifyError> {
-        let claims = self.verify_exchange(token, nonces, received_at, now)?;
+        let claims = self.verify_exchange(token, request, nonces, received_at, now)?;
         let carried = [
             ("sub", claims.sub == previous.sub),
             ("auth_time", claims.auth_time == previous.auth_time),
