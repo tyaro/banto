@@ -335,6 +335,34 @@ pub struct Audited<T> {
     pub audit: IssuerAuditEvent,
 }
 
+/// 発行元の鍵の状態の**ひとつの時点の写し**。`iss`・`igen`・今の鍵・鍵の一覧は、秘密の写しを 1 度だけ
+/// 取ってそこから組み立てる（別々に取ると、間に鍵の作り直しが入ったとき、鍵の一覧が今の鍵と合わない）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct IssuerKeySnapshot {
+    pub iss: String,
+    pub igen: u64,
+    /// 今の鍵の `kid`。
+    pub kid: String,
+    /// 今の鍵（公開鍵、16 進）。
+    pub key: String,
+    /// 今の鍵で署名した鍵の一覧 `bkl1.…`。
+    pub key_list: String,
+}
+
+impl IssuerKeySnapshot {
+    fn from_secrets(secrets: &IssuerSecrets) -> Result<Self, BantoError> {
+        let key = secrets.current_key();
+        Ok(Self {
+            iss: secrets.iss().to_owned(),
+            igen: secrets.igen(),
+            kid: key.kid().to_string(),
+            key: key.to_hex(),
+            key_list: secrets.key_list()?,
+        })
+    }
+}
+
 /// 登録・資格の作り直しの結果。`secret` はここでしか手に入らない。
 #[derive(Debug, Clone)]
 pub struct AppCredential {
@@ -752,6 +780,47 @@ impl IssuerService {
         self.secrets().chain_from(kid)
     }
 
+    /// 鍵の状態を、秘密の写しを 1 度だけ取って組み立てる（`iss`・`igen`・今の鍵・鍵の一覧が同じ時点）。
+    pub fn key_snapshot(&self) -> Result<IssuerKeySnapshot, BantoError> {
+        IssuerKeySnapshot::from_secrets(&self.secrets())
+    }
+
+    /// 鍵の操作の結果: 操作が確定した時点の写し（`mutate_secrets` が返す値）と監査の行。取り直さない。
+    fn key_op_state(
+        action: &'static str,
+        secrets: &IssuerSecrets,
+    ) -> Result<Audited<IssuerKeySnapshot>, BantoError> {
+        Ok(Audited {
+            value: IssuerKeySnapshot::from_secrets(secrets)?,
+            audit: Self::key_event(action, secrets),
+        })
+    }
+
+    /// [`IssuerService::prepare_next_key`] と同じ操作で、確定した時点の鍵の状態を返す。
+    pub fn prepare_next_key_state(&self) -> Result<Audited<IssuerKeySnapshot>, BantoError> {
+        let (_, secrets) = self.mutate_secrets(|secrets| Ok(secrets.prepare_next()))?;
+        Self::key_op_state("key_prepare", &secrets)
+    }
+
+    /// [`IssuerService::rotate_key`] と同じ操作で、確定した時点の鍵の状態を返す。
+    pub fn rotate_key_state(&self) -> Result<Audited<IssuerKeySnapshot>, BantoError> {
+        let now = self.now();
+        let (_, secrets) = self.mutate_secrets(|secrets| secrets.rotate(now))?;
+        Self::key_op_state("key_rotate", &secrets)
+    }
+
+    /// [`IssuerService::replace_key`] と同じ操作で、確定した時点の鍵の状態を返す。
+    pub fn replace_key_state(&self) -> Result<Audited<IssuerKeySnapshot>, BantoError> {
+        let (_, secrets) = self.mutate_secrets(|secrets| Ok(secrets.replace()))?;
+        Self::key_op_state("key_replace", &secrets)
+    }
+
+    /// [`IssuerService::advance_igen`] と同じ操作で、確定した時点の鍵の状態を返す。
+    pub fn advance_igen_state(&self) -> Result<Audited<IssuerKeySnapshot>, BantoError> {
+        let (_, secrets) = self.mutate_secrets(IssuerSecrets::advance_igen)?;
+        Self::key_op_state("igen_advance", &secrets)
+    }
+
     fn key_event(action: &'static str, secrets: &IssuerSecrets) -> IssuerAuditEvent {
         let kid = secrets.current_key().kid().to_string();
         IssuerAuditEvent::new(action, AUDIT_RESOURCE_KEYS, kid.clone()).detail(json!({
@@ -866,6 +935,13 @@ impl IssuerService {
             secret_hash: hash,
             igen,
         }))
+    }
+
+    /// 資格だけを照合する（形・既知・失効・`igen`）。通らなければ `Unauthorized`（理由は区別しない）。
+    /// REST の口が、本文・nonce・権限名の検証より**先に**呼ぶ（資格の通らない要求は、本文に関係なく
+    /// 同じ 401）。通った後の処理も資格を照合し直す（待ちの間の失効に備える）。
+    pub async fn verify_app_secret(&self, secret: &str) -> Result<(), BantoError> {
+        self.require_app(secret).await.map(|_| ())
     }
 
     async fn require_app(&self, secret: &str) -> Result<Authenticated, BantoError> {

@@ -296,8 +296,8 @@ flowchart BT
 - **図の省略**: 開発用バイナリ `banto-serve` は `admin-template-core` の bin で、同じクレート DAG に乗る（別ノードとしては描いていない）。
   `banto-identity`（複数のアプリで利用者を共有するための署名つきの証明、[ADR-0042](adr/0042-shared-identity-assertion.md)）も
   描いていない: ほかの crate に依存しない純粋な部品で、使うのは `banto-admin-services` の、既定で off の feature
-  `identity`（発行元のサービス `identity::IssuerService`、Issue #1195 の段 B2a）だけ。`banto-server` の feature
-  `identity` からの配線は段 B2b・B3。
+  `identity`（発行元のサービス `identity::IssuerService`、Issue #1195 の段 B2a）と、`banto-server` の、既定で off の
+  feature `identity`（発行元の REST の口 `banto_server::identity`、段 B2b）だけ。参加の `AuthState` は段 B3。
 - **コア → オプションの逆依存は禁止**（例: `admin-core` が `charts` を import しない）。オプションはアプリまたは上位配線からのみ参照する。
 
 ---

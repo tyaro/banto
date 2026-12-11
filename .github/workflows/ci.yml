@@ -432,6 +432,16 @@ jobs:
         if: needs.changes.outputs.full != 'false'
         run: cargo test -p banto-admin-services --features identity identity
 
+      # ADR-0042（Issue #1195 段 B2b）: `banto-server` の発行元の REST の口も、既定で off の feature
+      # `identity` の内側（`banto-admin-services/identity` を有効にする）。
+      - name: Clippy (banto-server, feature identity)
+        if: needs.changes.outputs.full != 'false'
+        run: cargo clippy -p banto-server --features identity --all-targets -- -D warnings
+
+      - name: Cargo test (banto-server, feature identity)
+        if: needs.changes.outputs.full != 'false'
+        run: cargo test -p banto-server --features identity identity
+
       # ADR-0037: `banto-tauri-panel`（pop-out のパネルの窓の plugin）は、既定の feature
       # `tauri` で tauri をリンクするので、上の一覧には入れない（入れると webkit2gtk が要る）。
       # 規則のある純粋な半分（id・ルート・画面の外の判定・位置と大きさの記憶の読み書き）は

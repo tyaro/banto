@@ -335,6 +335,42 @@
 - **監査**: サービスは行を書かず、中身（`IssuerAuditEvent`）を結果に添える（conventions §2）。**通った見直しは
   監査しない**（セッションごとに 60 秒おきに来る）。上限で断った要求と、資格の無い要求も残さない。
 
+**段 B2b で決めたこと（2026-12-11、発行元の REST の口の PR。`banto-server` の feature `identity`）**:
+
+- **資格の運び方**: `Authorization: Bearer bis1_…`。banto にはアプリの資格（API キー）を運ぶ既存の口が無いので、
+  ここで決めた。`Authorization` は、途中の中継やログが伏せる対象にしている見出しで、独自の見出しより漏れにくい。
+  セッションのトークンと同じ `Bearer` だが、口（`Router`）が別で、形（`bis1_`）も違うので、取り違えても
+  どちらも 401 になるだけ。要求は `aud` を名乗らない。
+- **応答の形（結果の 4 通りとの対応）**: 発行元がはっきり答えた結果は **200 と `result`** で返す。
+  ①新しい証明は `200 {result:"issued"|"renewed",assertion}`、②失効は `200 {result:"revoked",reason}`
+  （`reason` は `invalid`・`audience`・`account`・`generation`・`issuer_generation`・`expired`）。違うパスワードも
+  発行元の答えなので `200 {result:"invalid_credentials"}`。**200 でない応答は、新しい証明でも失効でもない**:
+  参加の側（段 B3）は、接続できない・時間切れ（③）とは混ぜず、④（その要求を断り、権限は更新しない）として
+  扱う。失効を 4xx にしない理由は、途中の中継（リバースプロキシ）が作った 403・404・502 を失効と取り違えて
+  セッションを切らないため。401 は資格が通らない（無い・形が違う・知らない・失効した・`igen` が進んだ。
+  **どれも同じ本文**で、理由を外に出さない）、429 は失敗の上限（`Retry-After` つき。今のログインと同じ形）、
+  422 はアカウントが証明に載せられない、400 は本文・`nonce`・IP の形が違う。
+- **鍵の一覧と鎖の口は資格なし**（`GET /api/identity/keys`・`GET /api/identity/keys/chain?from=<kid>`）:
+  中身は公開の値（`iss`・公開鍵）で、署名つき（決定 §5）。参加の前（資格を設定に書く前）の指紋の見比べと、
+  資格を作り直す前の追いつきに使える。「鎖に無い鍵」も発行元の答えなので `200 {result:"unknown_key"}`。
+- **管理者の口は `admin` の床**（`require_auth` ＋ `RoleGuard { min: Role::Admin }`。利用者の管理
+  `/api/users/*` と同じ。新しい権限名は作らない）。拒否の監査の `resource` は、通った操作の行と同じ
+  （`identity_apps`・`identity_keys`。不適合の一覧は `users`）。
+- **Tauri のコマンドは banto に置かない**: 参加のアプリが呼ぶ口は、別のプロセスが通信で呼ぶもので、Tauri の
+  窓からの操作に当たるものが無い（REST だけ。`POST /api/reach-check` と同じ考え方）。管理者の口は mutating
+  なので、Tauri の窓を持つ発行元のアプリは対のコマンドを持つ（conventions §1）が、banto の Tauri のコマンドは
+  テンプレートの `src-tauri` にしか無く、テンプレートには配線しない（オーナーの決定 3）。そこで、**操作の本体と
+  監査を `banto_server::identity::IssuerAdmin` に 1 つだけ置き**、REST の handler も下流のコマンドも、認可の後に
+  同じメソッドを呼ぶ（違うのは `origin` だけ）。テンプレートの Route table は変わらないので、
+  `verify:architecture` の rule 8 の対象も変わらない。
+- **名前の規則の配線は `IssuerRole::open`**: 発行元のアプリは、`UsersService` を値で渡して発行元の役
+  （`banto_server::identity::IssuerRole`）を開き、返ってくる規則つきの `UsersService`（`IssuerRole::users`）を、
+  利用者を書く経路の全部（REST の `users_router`・`user_auth_state`・Tauri のコマンドの状態・起動時や CLI の
+  作成）に使う。別に `UsersService` を組み立てる経路は `issuer_users` を通す。発行元を開く前（鍵の置き場が
+  無いうち）でも、不適合の一覧の口（`issuer_accounts_router`）は DB だけで動く。
+- **秘密を出さない**: 本文の読み取りに失敗したときの文言は固定（serde の文言は、型の違う値をそのまま写す
+  ことがある）。秘密と証明を運ぶ応答は `Cache-Control: no-store`。
+
 版の判定（major か minor か）は、各段の PR で [publishing.md](../publishing.md) の規約に照らす。見込み:
 `AuditActor` の公開フィールドの追加（B4）と `SessionValidation` の形の追加（B3）は、struct リテラルや網羅の
 `match` を書いている下流のソースを壊す。
