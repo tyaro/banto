@@ -695,11 +695,32 @@ async fn stopped(shutdown: &mut Option<ShutdownSignal>) {
 ///
 /// Without conditions this is `AuthState::revalidate` alone - the
 /// permissions are not read.
+///
+/// A joining app's session (feature `identity`, ADR-0042 section 6): an
+/// issuer answer that cannot be verified (case 4) is `Ok(false)` - a refusal,
+/// NOT the transient `Err` - so the stream ends even without a condition
+/// (the review could not confirm the session, and a forged or mixed-up
+/// answer must not keep a stream open). An unreachable issuer (case 3) is
+/// not an error at all: the session passes with its last assertion until
+/// the outage limit. Only "could not ask right now" stays `Err`.
 async fn recheck(
     auth: &AuthState,
     token: &str,
     conditions: &[Condition],
 ) -> Result<bool, BantoError> {
+    #[cfg(feature = "identity")]
+    {
+        use crate::auth::identity_joiner::ExternalRefusal;
+        if let Some(verdict) = auth.revalidate_external(token).await {
+            return match verdict {
+                Ok(Some((session, permissions))) => {
+                    Ok(conditions.iter().all(|allow| allow(&session, &permissions)))
+                }
+                Ok(None) | Err(ExternalRefusal::Unverifiable) => Ok(false),
+                Err(busy @ ExternalRefusal::Busy) => Err(busy.into()),
+            };
+        }
+    }
     if conditions.is_empty() {
         return Ok(auth.revalidate(token).await?.is_some());
     }
@@ -787,4 +808,4 @@ where
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

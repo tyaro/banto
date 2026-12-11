@@ -32,28 +32,35 @@
 //! | 発行元の応答                                         | ログイン                         | 見直し                             |
 //! | ---------------------------------------------------- | -------------------------------- | ---------------------------------- |
 //! | 200 `issued`／`renewed` で、証明を確かめられた       | ① セッションを作る               | ① ロール・権限を入れ替える         |
-//! | 200 `revoked`                                        | （来ない。来たら ④）             | ② セッションを切る                 |
+//! | 200 `revoked` と、知っている `reason`                | （来ない。来たら ④）             | ② セッションを切る                 |
 //! | 200 `invalid_credentials`                            | 違う資格情報（失敗を数える）     | （来ない。来たら ④）               |
 //! | 429                                                  | 上限（`Retry-After` を写す）     | ④                                  |
 //! | 届かない（[`IssuerReply::Unreachable`]・時間切れ）   | ③ 503（`Unavailable`）           | ③ 最後の証明のまま通す（上限まで） |
 //! | 401・そのほかの状態・読めない本文・確かめられない証明 | ④ 503（`Unavailable`）＋知らせる | ④ その要求を断る＋知らせる         |
 //!
 //! ④ は ③ と混ぜない（偽の応答や取り違えを通す穴になる）。④ のとき、権限は更新せず、見直しの時刻も
-//! 進めない。**自分の利用者の表へ戻ることは、どの場合もしない**。
+//! 進めない。**自分の利用者の表へ戻ることは、どの場合もしない**。`revoked` でも、`reason` が欠けている・
+//! 知らない値の応答は、発行元の応答の形（段 B2b）ではないので ④（セッションは切らない）。
 //!
 //! ## 守っていること
 //!
-//! - `nonce` は要求ごとの控え（`PendingRequest`）に結び付け、その控えを応答の確かめまで持ち続ける。
-//!   並行するログイン・見直しの応答を取り違えても、別の要求には結び付かない。
+//! - `nonce` は要求ごとの控え（`PendingRequest`）に結び付け、その控えを応答の確かめ（鍵の追いつきの
+//!   後の確かめ直しを含む）まで持ち続ける。並行するログイン・見直しの応答を取り違えても、別の要求には
+//!   結び付かない。控えは、**どの終わり方でも**表から外す（違う資格情報・確かめられない応答・届かない・
+//!   要求の future が捨てられた、のどれでも。`nonce` の表が、終わった要求の値で埋まらない）。
 //! - 見直しの結果を当てはめる時刻は、**応答を受けた時刻**（単調時計）。上限の直前に出した見直しの
 //!   応答が、期限の後に届いても、切れたセッションは生き返らない。
-//! - 同じセッションの見直しは同時に 1 本だけ。待っている間の、同じセッションのほかの要求は、今の束ねで
-//!   判断する（待たせない）。待ち時間には上限がある（[`JoinerConfig::request_timeout`]）。
+//! - 同じセッションの見直しは同時に 1 本だけ。見直しの時期に来た、同じセッションのほかの要求は、その
+//!   1 本の**結果を待ち**、同じ結果で判断する（①新しい権限 ②切れている ③最後の証明で通す ④断る）。
+//!   結果が出る前に、古い権限で通すことはしない。見直しの時期でない要求は待たない。待ち時間には上限が
+//!   ある（1 往復ごとに [`JoinerConfig::request_timeout`]。過ぎたら ③）。見直しを出した要求が途中で
+//!   捨てられたら、待っていた要求の 1 つが出し直す。
 //! - 見直しは待つので、結果は**待った後のトークンの状態**に当てはめる（待つ間にログアウト・期限切れ・
 //!   認証モードの切り替えがあったトークンは通さない）。
 //! - 証明・`nonce`・パスワードは、ログ・知らせ・`Debug` に出さない。
 
 use std::net::{IpAddr, Ipv4Addr};
+use std::ops::Deref;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -66,6 +73,7 @@ use banto_identity::{
 };
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::*;
@@ -391,8 +399,24 @@ enum ReviewAnswer {
     Renewed {
         assertion: String,
     },
-    /// `reason` は読まない（発行元の監査にある）。
-    Revoked {},
+    /// `reason` は、発行元の応答の形（段 B2b の `revoked_reason_code`）であることを確かめるためだけに
+    /// 読む（欠けている・知らない値の応答は、失効として扱わない）。値そのものは使わない（発行元の監査にある）。
+    Revoked {
+        #[serde(rename = "reason")]
+        _reason: RevokedReason,
+    },
+}
+
+/// 発行元が失効の応答に入れる理由（`banto_admin_services::identity::revoked_reason_code` の値の一覧）。
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RevokedReason {
+    Invalid,
+    Audience,
+    Account,
+    Generation,
+    IssuerGeneration,
+    Expired,
 }
 
 #[derive(Deserialize)]
@@ -421,6 +445,33 @@ enum Reviewed {
     Busy,
 }
 
+/// 出した `nonce` の控えと、その後始末。要求を出した処理が、応答の確かめを終えるまで持つ。
+///
+/// drop で、控えを `nonce` の表から外す（確かめに通って使い切った後なら何もしない）。早い `return`・
+/// 確かめられない応答・届かない・要求の future が捨てられた、のどの終わり方でも、表に値を残さない。
+struct HeldNonce<'a> {
+    shared: &'a Shared,
+    request: PendingRequest,
+}
+
+impl Deref for HeldNonce<'_> {
+    type Target = PendingRequest;
+
+    fn deref(&self) -> &PendingRequest {
+        &self.request
+    }
+}
+
+impl Drop for HeldNonce<'_> {
+    fn drop(&mut self) {
+        self.shared
+            .nonces
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .release(&self.request);
+    }
+}
+
 fn mono(elapsed: Duration) -> MonotonicTime {
     MonotonicTime::from_elapsed(elapsed)
 }
@@ -435,13 +486,18 @@ impl Shared {
     }
 
     /// 新しい `nonce` を覚え、その要求の控えを返す。乱数は `uuid` v4 の 16 バイト（予測できない
-    /// 122 ビット。セッションのトークンと同じ源）。
-    fn remember_nonce(&self, now: Duration) -> Result<PendingRequest, NonceTableFull> {
+    /// 122 ビット。セッションのトークンと同じ源）。控えは、drop で表から外れる（[`HeldNonce`]）。
+    fn remember_nonce(&self, now: Duration) -> Result<HeldNonce<'_>, NonceTableFull> {
         let nonce = Nonce::from_bytes(*Uuid::new_v4().as_bytes());
-        self.nonces
+        let request = self
+            .nonces
             .lock()
             .expect("joiner nonce lock poisoned")
-            .remember(nonce, mono(now), NONCE_LIFETIME)
+            .remember(nonce, mono(now), NONCE_LIFETIME)?;
+        Ok(HeldNonce {
+            shared: self,
+            request,
+        })
     }
 
     /// 1 往復。待ち時間の上限を過ぎたら「届かない」。
@@ -577,7 +633,8 @@ impl Shared {
         previous: &Claims,
         clock: &Clock,
     ) -> (Reviewed, Duration) {
-        // 控えは、応答の確かめまでここで持ち続ける。
+        // 控えは、応答の確かめ（鍵の追いつきの後の確かめ直しを含む）までここで持ち続ける。この関数を
+        // どう抜けても（future が捨てられても）、drop で表から外れる。
         let Ok(request) = self.remember_nonce(clock.now()) else {
             return (Reviewed::Busy, clock.now());
         };
@@ -599,7 +656,7 @@ impl Shared {
             return unverifiable(UnverifiableCause::Body);
         };
         match answer {
-            ReviewAnswer::Revoked {} => (Reviewed::Revoked, received_at),
+            ReviewAnswer::Revoked { .. } => (Reviewed::Revoked, received_at),
             ReviewAnswer::Renewed { assertion } => {
                 match self
                     .verify(&assertion, Some(previous), &request, received_at, clock)
@@ -638,8 +695,48 @@ pub(super) struct ExternalBinding {
     claims: Claims,
     permissions: SessionPermissions,
     refresh: RefreshState,
-    /// 見直しを 1 本、出している間 `true`。
-    reviewing: bool,
+    /// 見直しを 1 本、出している間 `Some`: その結果を待つための受け口（[`ReviewVerdict`]）。
+    reviewing: Option<VerdictReceiver>,
+}
+
+/// 飛んでいる見直しの結果を、同じセッションの待っている要求へ伝える値。
+#[derive(Clone, Copy)]
+enum ReviewVerdict {
+    /// 結果をトークンの記録に当てはめた（①入れ替えた ②切った ③最後の証明のまま）。待っていた要求は、
+    /// **今の**記録で判断する（記録が無ければ通さない）。
+    Settled,
+    /// ④ 確かめられない: 待っていた要求も断る（知らせは、見直しを出した要求が 1 回だけ出す）。
+    Unverifiable,
+    /// `nonce` の表がいっぱいで、見直しを出せなかった。
+    Busy,
+}
+
+type VerdictSender = watch::Sender<Option<ReviewVerdict>>;
+type VerdictReceiver = watch::Receiver<Option<ReviewVerdict>>;
+
+/// 参加の状態の照合が、要求を断った理由（`Err`）。SSE の再確認が ④ を見分けるのに使う。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExternalRefusal {
+    /// ④ 発行元の応答を確かめられない。
+    Unverifiable,
+    /// 発行元への確かめが混んでいて、今は確かめられなかった（`nonce` の表がいっぱい・待ちの上限）。
+    Busy,
+}
+
+impl From<ExternalRefusal> for BantoError {
+    fn from(refusal: ExternalRefusal) -> Self {
+        BantoError::Other(
+            match refusal {
+                ExternalRefusal::Unverifiable => {
+                    "発行元の応答を確かめられないため、この要求を断りました"
+                }
+                ExternalRefusal::Busy => {
+                    "発行元への確かめが混み合っています。少し待って、もう一度お試しください"
+                }
+            }
+            .to_string(),
+        )
+    }
 }
 
 /// 証明 → セッションの identity。`id` は利用者名、`account_id` は `sub`（発行元の `account_uid`）。
@@ -667,8 +764,10 @@ enum Look {
     Gone,
     /// 今の束ねのまま通す。
     Pass(AuthenticatedSession, SessionPermissions),
-    /// 見直しに出す（前の証明とその中身）。
-    Review(String, Claims),
+    /// 見直しに出す（前の証明とその中身、結果を待つ要求へ伝える口）。
+    Review(String, Box<Claims>, VerdictSender),
+    /// 同じセッションの見直しが飛んでいる: その結果を待つ。
+    Wait(VerdictReceiver),
 }
 
 fn first_look(record: &mut TokenRecord, policy: &RefreshPolicy, now: Duration) -> Look {
@@ -684,14 +783,20 @@ fn first_look(record: &mut TokenRecord, policy: &RefreshPolicy, now: Duration) -
     match policy.decide(&binding.refresh, mono(now)) {
         RefreshDecision::End => Look::Gone,
         RefreshDecision::Pass => Look::Pass(session, binding.permissions.clone()),
-        // 同じセッションの見直しは 1 本だけ。待っている間のほかの要求は、今の束ねで判断する。
-        RefreshDecision::Refresh if binding.reviewing => {
-            Look::Pass(session, binding.permissions.clone())
-        }
-        RefreshDecision::Refresh => {
-            binding.reviewing = true;
-            Look::Review(binding.assertion.clone(), binding.claims.clone())
-        }
+        RefreshDecision::Refresh => match &binding.reviewing {
+            // 同じセッションの見直しは 1 本だけ。見直しの時期に来たほかの要求は、その結果を待つ
+            // （結果が出る前に、古い権限で通さない）。
+            Some(verdict) => Look::Wait(verdict.clone()),
+            None => {
+                let (sender, receiver) = watch::channel(None);
+                binding.reviewing = Some(receiver);
+                Look::Review(
+                    binding.assertion.clone(),
+                    Box::new(binding.claims.clone()),
+                    sender,
+                )
+            }
+        },
     }
 }
 
@@ -712,7 +817,7 @@ fn settle_review(
     let Some(binding) = record.external.as_mut() else {
         return Settle::Gone;
     };
-    binding.reviewing = false;
+    binding.reviewing = None;
     let mut renewed = None;
     let mut cause = None;
     let outcome = match reviewed {
@@ -759,9 +864,12 @@ fn record_permissions(record: &TokenRecord) -> SessionPermissions {
 }
 
 /// 見直しを出している印を、要求の future が途中で捨てられても（接続が切れた・時間切れ）下ろす。
+/// そのとき、結果を伝える口は値を出さずに閉じるので、待っていた要求は見立てからやり直す（1 つが
+/// 見直しを出し直す）。
 struct ReviewingGuard {
     inner: Arc<Inner>,
     token: String,
+    verdict: VerdictSender,
     /// 結果を当てはめた（印はそこで下ろした）。
     settled: bool,
 }
@@ -781,10 +889,14 @@ impl Drop for ReviewingGuard {
             .get_mut(&self.token)
             .and_then(|record| record.external.as_mut())
         {
-            binding.reviewing = false;
+            binding.reviewing = None;
         }
     }
 }
+
+/// 待っていた要求の、待ちの上限（見直しの 1 往復と、署名が通らないときの鍵の追いつきの 2 往復の分。
+/// 見直しを出した要求は 1 往復ごとに `request_timeout` で切れるので、ふつうはここまで待たない）。
+const VERDICT_WAIT_ROUND_TRIPS: u32 = 4;
 
 impl AuthState {
     /// トークンが今、生きているか（期限・認証モード）。生きていなければ消す。
@@ -803,80 +915,147 @@ impl AuthState {
     /// - `Ok(Some(_))`: 通す（最後の証明のまま、または見直しで入れ替えた後の値）。
     /// - `Ok(None)`: 知らない・期限の切れたトークン、束ねの無いアカウントのトークン、発行元が失効と
     ///   答えた、止まっている間の上限を過ぎた（トークンは消す）。
-    /// - `Err`: 発行元の応答を確かめられない（④）。その要求は断り、トークンと権限はそのまま。
+    /// - `Err`: 発行元の応答を確かめられない（④）、または今は確かめられなかった（混んでいる）。その
+    ///   要求は断り、トークンと権限はそのまま。
+    ///
+    /// 同じセッションの見直しが飛んでいる間に、見直しの時期に来た要求は、その結果を待って同じ結果で
+    /// 判断する（古い権限で先に通さない）。
     pub(super) async fn authenticate_external(
         &self,
         role: &JoinerRole,
         token: &str,
         idle: IdleWindow,
-    ) -> Result<Option<(AuthenticatedSession, SessionPermissions)>, BantoError> {
+    ) -> Result<Option<(AuthenticatedSession, SessionPermissions)>, ExternalRefusal> {
         let shared = &role.shared;
-        let look = {
-            let now = self.inner.clock.now();
-            let mut tokens = self.inner.tokens.write().expect("auth token lock poisoned");
-            if !self.external_token_is_live(&mut tokens, token, now) {
-                return Ok(None);
-            }
-            let record = tokens
-                .records
-                .get_mut(token)
-                .expect("token was just confirmed present");
-            if idle == IdleWindow::Slide {
-                record.last_used = now;
-            }
-            let look = first_look(record, &shared.refresh, now);
-            if matches!(look, Look::Gone) {
-                tokens.records.remove(token);
-            }
-            look
-        };
-        let (assertion, previous) = match look {
-            Look::Gone => return Ok(None),
-            Look::Pass(session, permissions) => return Ok(Some((session, permissions))),
-            Look::Review(assertion, previous) => (assertion, previous),
-        };
+        // 回り直すのは、待っていた見直しが結果を出さずに捨てられたときだけ（見立てからやり直す）。
+        loop {
+            let look = {
+                let now = self.inner.clock.now();
+                let mut tokens = self.inner.tokens.write().expect("auth token lock poisoned");
+                if !self.external_token_is_live(&mut tokens, token, now) {
+                    return Ok(None);
+                }
+                let record = tokens
+                    .records
+                    .get_mut(token)
+                    .expect("token was just confirmed present");
+                if idle == IdleWindow::Slide {
+                    record.last_used = now;
+                }
+                let look = first_look(record, &shared.refresh, now);
+                if matches!(look, Look::Gone) {
+                    tokens.records.remove(token);
+                }
+                look
+            };
+            return match look {
+                Look::Gone => Ok(None),
+                Look::Pass(session, permissions) => Ok(Some((session, permissions))),
+                Look::Review(assertion, previous, verdict) => {
+                    self.review_external(shared, token, &assertion, &previous, verdict)
+                        .await
+                }
+                Look::Wait(mut verdict) => {
+                    let limit = shared.request_timeout * VERDICT_WAIT_ROUND_TRIPS;
+                    let waited =
+                        tokio::time::timeout(limit, verdict.wait_for(Option::is_some)).await;
+                    match waited {
+                        // 見直しを出した要求が捨てられた: 見立てからやり直す。
+                        Ok(Err(_closed)) => continue,
+                        Ok(Ok(settled)) => match *settled {
+                            Some(ReviewVerdict::Settled) => Ok(self.settled_session(token)),
+                            Some(ReviewVerdict::Unverifiable) => Err(ExternalRefusal::Unverifiable),
+                            Some(ReviewVerdict::Busy) | None => Err(ExternalRefusal::Busy),
+                        },
+                        // 結果が出ないまま上限を過ぎた: 通さずに断る（古い権限では通さない）。
+                        Err(_elapsed) => Err(ExternalRefusal::Busy),
+                    }
+                }
+            };
+        }
+    }
+
+    /// 見直しの結果が当てはまった後の、待っていた要求の判断: **今の**記録のセッションと権限（①なら
+    /// 新しい権限、③なら最後の証明の権限）。記録が無い（②・期限切れ・ログアウト）なら通さない。
+    fn settled_session(&self, token: &str) -> Option<(AuthenticatedSession, SessionPermissions)> {
+        let now = self.inner.clock.now();
+        let mut tokens = self.inner.tokens.write().expect("auth token lock poisoned");
+        if !self.external_token_is_live(&mut tokens, token, now) {
+            return None;
+        }
+        let record = tokens.records.get(token)?;
+        record.external.as_ref()?;
+        Some((session_of(record), record_permissions(record)))
+    }
+
+    /// 見直しを 1 本出し、結果をトークンの記録に当てはめ、待っている要求へ伝える。
+    async fn review_external(
+        &self,
+        shared: &Shared,
+        token: &str,
+        assertion: &str,
+        previous: &Claims,
+        verdict: VerdictSender,
+    ) -> Result<Option<(AuthenticatedSession, SessionPermissions)>, ExternalRefusal> {
         let mut reviewing = ReviewingGuard {
             inner: self.inner.clone(),
             token: token.to_owned(),
+            verdict,
             settled: false,
         };
 
-        let (reviewed, received_at) = shared
-            .review(&assertion, &previous, &self.inner.clock)
-            .await;
+        let (reviewed, received_at) = shared.review(assertion, previous, &self.inner.clock).await;
 
         // 見直しは待った。結果は、**今の**トークンの状態に当てはめる（1 つのロックの中。この後は待たない）。
         let settle = {
             let now = self.inner.clock.now();
             let mut tokens = self.inner.tokens.write().expect("auth token lock poisoned");
             reviewing.settled = true;
-            if !self.external_token_is_live(&mut tokens, token, now) {
-                return Ok(None);
+            if self.external_token_is_live(&mut tokens, token, now) {
+                let record = tokens
+                    .records
+                    .get_mut(token)
+                    .expect("token was just confirmed present");
+                let settle = settle_review(record, shared, reviewed, received_at);
+                if matches!(settle, Settle::Gone) {
+                    tokens.records.remove(token);
+                }
+                settle
+            } else {
+                Settle::Gone
             }
-            let record = tokens
-                .records
-                .get_mut(token)
-                .expect("token was just confirmed present");
-            let settle = settle_review(record, shared, reviewed, received_at);
-            if matches!(settle, Settle::Gone) {
-                tokens.records.remove(token);
-            }
-            settle
         };
-        match settle {
-            Settle::Gone => Ok(None),
-            Settle::Pass(session, permissions) => Ok(Some((session, permissions))),
+        // 待っている要求へ（受け手がいなければ何も起きない）。記録は、上のロックの中でもう決まっている。
+        let (told, outcome) = match settle {
+            Settle::Gone => (ReviewVerdict::Settled, Ok(None)),
+            Settle::Pass(session, permissions) => {
+                (ReviewVerdict::Settled, Ok(Some((session, permissions))))
+            }
             Settle::Reject(cause) => {
                 shared.alert(JoinerExchange::Review, cause);
-                Err(BantoError::Other(
-                    "発行元の応答を確かめられないため、この要求を断りました".to_string(),
-                ))
+                (
+                    ReviewVerdict::Unverifiable,
+                    Err(ExternalRefusal::Unverifiable),
+                )
             }
-            Settle::Busy => Err(BantoError::Other(
-                "発行元への確かめが混み合っています。少し待って、もう一度お試しください"
-                    .to_string(),
-            )),
-        }
+            Settle::Busy => (ReviewVerdict::Busy, Err(ExternalRefusal::Busy)),
+        };
+        let _ = reviewing.verdict.send(Some(told));
+        outcome
+    }
+
+    /// 開いている SSE の再確認（[`crate::sse`]）のための照合。参加の状態でなければ `None`。
+    /// [`AuthState::revalidate_with_permissions`] と同じ 1 回の照合（無操作の期限は延ばさない）だが、
+    /// 断った理由を [`ExternalRefusal`] のまま返す（④ を、保存先の一時的なエラーと見分けるため）。
+    pub(crate) async fn revalidate_external(
+        &self,
+        token: &str,
+    ) -> Option<Result<Option<(AuthenticatedSession, SessionPermissions)>, ExternalRefusal>> {
+        let role = self.inner.external.clone()?;
+        Some(
+            self.authenticate_external(&role, token, IdleWindow::Keep)
+                .await,
+        )
     }
 
     /// 参加の状態のログイン（決定 §6 の「引き換え」）。失敗の上限の予約と数え上げは呼び出し側
@@ -895,7 +1074,9 @@ impl AuthState {
     ) -> LoginOutcome {
         let shared = &role.shared;
         let clock = &self.inner.clock;
-        // 控えは、応答の確かめまでここで持ち続ける（並行するログインの応答を取り違えない）。
+        // 控えは、応答の確かめまでここで持ち続ける（並行するログインの応答を取り違えない）。この関数を
+        // どう抜けても（違う資格情報・確かめられない応答・届かない・future が捨てられた）、drop で
+        // 表から外れる。
         let Ok(request) = shared.remember_nonce(clock.now()) else {
             return LoginOutcome::Unavailable;
         };
@@ -1002,7 +1183,7 @@ impl AuthState {
                     assertion,
                     claims,
                     refresh,
-                    reviewing: false,
+                    reviewing: None,
                 }),
             },
         );

@@ -686,7 +686,7 @@ impl AuthState {
         // session - after the last await, against the mode as it is then.
         #[cfg(feature = "identity")]
         if let Some(external) = self.inner.external.clone() {
-            return self.authenticate_external(&external, token, idle).await;
+            return Ok(self.authenticate_external(&external, token, idle).await?);
         }
         let entered = self.mode_generation();
         // One extra round only for a token that was re-bound while its

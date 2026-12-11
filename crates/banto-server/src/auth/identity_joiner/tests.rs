@@ -36,6 +36,10 @@ enum Mode {
     Fixed(u16, &'static str, Option<Duration>),
     /// 知らせが来るまで待ってから、発行元を呼ぶ。
     Hold(Arc<Notify>),
+    /// 知らせが来るまで待ってから、発行元を呼ばずに、この状態と本文を返す。
+    HoldFixed(Arc<Notify>, u16, &'static str),
+    /// 知らせが来るまで待ってから、「届かない」を返す。
+    HoldUnreachable(Arc<Notify>),
     /// 参加の側の時計をこれだけ進めてから、発行元を呼ぶ（応答が遅れて届く）。
     Late(Duration),
     /// 並行する 2 つの要求の応答を入れ替えて返す。
@@ -118,6 +122,18 @@ impl Wire {
                 release.notified().await;
                 IssuerReply::Response(self.forward(&request).await)
             }
+            Mode::HoldFixed(release, status, body) => {
+                release.notified().await;
+                IssuerReply::Response(IssuerResponse {
+                    status,
+                    body: body.as_bytes().to_vec(),
+                    retry_after: None,
+                })
+            }
+            Mode::HoldUnreachable(release) => {
+                release.notified().await;
+                IssuerReply::Unreachable
+            }
             Mode::Late(by) => {
                 self.auth.get().expect("auth state").advance(by);
                 IssuerReply::Response(self.forward(&request).await)
@@ -162,6 +178,27 @@ impl Rig {
         rate_limit: RateLimitPolicy,
         timeout: Option<Duration>,
     ) -> Self {
+        Self::start_tuned(hub, rate_limit, |config| {
+            if let Some(timeout) = timeout {
+                config.request_timeout = timeout;
+            }
+        })
+        .await
+    }
+
+    /// `nonce` の表の容量が 1 の参加のアプリ（控えが 1 つでも残っていれば、次の要求を出せない）。
+    async fn start_with_one_nonce() -> Self {
+        Self::start_tuned(Bench::start().await, RateLimitPolicy::default(), |config| {
+            config.nonce_capacity = 1;
+        })
+        .await
+    }
+
+    async fn start_tuned(
+        hub: Bench,
+        rate_limit: RateLimitPolicy,
+        tune: impl FnOnce(&mut JoinerConfig),
+    ) -> Self {
         let secret = hub.register(SCADA).await;
         let delivered = hub.deliver(Some(&secret), &[READ]).await;
         assert_eq!(delivered.status, StatusCode::OK, "{}", delivered.text);
@@ -203,9 +240,7 @@ impl Rig {
         config.alert = Some(Arc::new(move |alert: &JoinerAlert| {
             sink.lock().unwrap().push(alert.clone());
         }));
-        if let Some(timeout) = timeout {
-            config.request_timeout = timeout;
-        }
+        tune(&mut config);
         let transport = wire.clone();
         let role = JoinerRole::open(config, move |request| {
             let wire = transport.clone();
@@ -269,6 +304,43 @@ impl Rig {
         self.wire.count(REVIEW_PATH)
     }
 
+    /// 表に残っている `nonce` の控えの数。
+    fn pending_nonces(&self) -> usize {
+        self.role.shared.nonces.lock().unwrap().len()
+    }
+
+    /// 保護された要求を 1 本、別のタスクで出す。
+    fn spawn_check(&self, token: &str) -> tokio::task::JoinHandle<Checked> {
+        let (auth, token) = (self.auth.clone(), token.to_owned());
+        tokio::spawn(async move { auth.authenticate_with_permissions(&token).await })
+    }
+
+    /// 見直しを 1 本、通信の口で止めたまま、同じセッションの保護された要求をもう 1 本出す。2 本目は
+    /// 見直しに出ず、結果が出るまで通らない（待つ）。返すのは（見直しを出した要求、待っている要求）。
+    async fn review_with_a_waiter(
+        &self,
+        token: &str,
+    ) -> (
+        tokio::task::JoinHandle<Checked>,
+        tokio::task::JoinHandle<Checked>,
+    ) {
+        let before = self.reviews();
+        let leader = self.spawn_check(token);
+        while self.reviews() == before {
+            tokio::task::yield_now().await;
+        }
+        let waiter = self.spawn_check(token);
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            !waiter.is_finished(),
+            "a request must not pass before the review in flight has its result"
+        );
+        assert_eq!(self.reviews(), before + 1, "one review is shared");
+        (leader, waiter)
+    }
+
     fn alerts(&self) -> Vec<JoinerAlert> {
         self.alerts.lock().unwrap().clone()
     }
@@ -301,6 +373,13 @@ impl Rig {
             .await
             .unwrap();
     }
+}
+
+type Checked = Result<Option<(AuthenticatedSession, SessionPermissions)>, BantoError>;
+
+fn has_read(checked: Checked) -> bool {
+    let (_, permissions) = checked.expect("no error").expect("a valid session");
+    permissions.has(&PermissionKey::parse(READ).unwrap())
 }
 
 fn review_alert(cause: UnverifiableCause) -> JoinerAlert {
@@ -808,9 +887,10 @@ async fn require_auth_fails_a_request_whose_review_cannot_be_verified() {
     assert_eq!(ok.status, StatusCode::OK);
 }
 
-/// 同じセッションの見直しは 1 本だけ。待っている間のほかの要求は、今の束ねで（待たずに）通る。
+/// 同じセッションの見直しは 1 本だけ。見直しの時期に来たほかの要求は、その結果を待ち、新しい権限で
+/// 判断する（結果が出る前に、古い権限で通さない）。
 #[tokio::test]
-async fn only_one_review_per_session_is_in_flight() {
+async fn requests_during_a_review_wait_for_its_result() {
     let rig = Rig::start().await;
     let token = rig.login(false).await;
     rig.grant_read().await;
@@ -818,23 +898,301 @@ async fn only_one_review_per_session_is_in_flight() {
     let release = Arc::new(Notify::new());
     rig.wire.set(Mode::Hold(release.clone()));
 
-    let (auth, held) = (rig.auth.clone(), token.clone());
-    let first =
-        tokio::spawn(async move { auth.authenticate_with_permissions(&held).await.unwrap() });
+    let (leader, waiter) = rig.review_with_a_waiter(&token).await;
+    release.notify_one();
+    assert!(has_read(leader.await.unwrap()));
+    assert!(has_read(waiter.await.unwrap()));
+    // 見直しの時期でない要求は、待たずに通る。
+    assert!(rig.pass(&token).await.1);
+    assert_eq!(rig.reviews(), 1);
+}
+
+/// 回帰（#1200 のレビュー）: 見直しの結果が失効（②）のとき、並行する保護された要求は事前に通らない。
+/// 結果が出たら、どちらも切れている。
+#[tokio::test]
+async fn a_request_does_not_pass_ahead_of_a_review_that_revokes() {
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+    rig.advance(61);
+    let release = Arc::new(Notify::new());
+    let revoked = r#"{"result":"revoked","reason":"account"}"#;
+    rig.wire.set(Mode::HoldFixed(release.clone(), 200, revoked));
+
+    let (leader, waiter) = rig.review_with_a_waiter(&token).await;
+    release.notify_one();
+    assert!(leader.await.unwrap().unwrap().is_none());
+    assert!(waiter.await.unwrap().unwrap().is_none());
+    assert_eq!(rig.auth.session_count(), 0);
+    assert_eq!(rig.reviews(), 1);
+    assert!(rig.alerts().is_empty());
+}
+
+/// 回帰（#1200 のレビュー）: 見直しの結果が確かめられない（④）とき、並行する保護された要求も断る
+/// （事前に通らない）。知らせは 1 回。セッションと権限はそのまま。
+#[tokio::test]
+async fn a_request_does_not_pass_ahead_of_a_review_that_cannot_be_verified() {
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+    rig.grant_read().await;
+    rig.advance(61);
+    let release = Arc::new(Notify::new());
+    rig.wire
+        .set(Mode::HoldFixed(release.clone(), 502, "bad gateway"));
+
+    let (leader, waiter) = rig.review_with_a_waiter(&token).await;
+    release.notify_one();
+    assert!(leader.await.unwrap().is_err());
+    assert!(waiter.await.unwrap().is_err());
+    assert_eq!(rig.alerts(), [review_alert(UnverifiableCause::Status(502))]);
+    assert_eq!(rig.reviews(), 1);
+    assert_eq!(rig.auth.session_count(), 1);
+
+    // 復旧の判断は、確かめられた応答でだけ。
+    rig.wire.set(Mode::Through);
+    assert!(rig.pass(&token).await.1);
+}
+
+/// 見直しの結果が届かない（③）とき、待っていた要求も、最後の証明（権限なし）で通る。
+#[tokio::test]
+async fn requests_waiting_on_an_unreachable_review_pass_with_the_last_assertion() {
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+    rig.grant_read().await;
+    rig.advance(61);
+    let release = Arc::new(Notify::new());
+    rig.wire.set(Mode::HoldUnreachable(release.clone()));
+
+    let (leader, waiter) = rig.review_with_a_waiter(&token).await;
+    release.notify_one();
+    assert!(!has_read(leader.await.unwrap()));
+    assert!(!has_read(waiter.await.unwrap()));
+    assert_eq!(rig.reviews(), 1);
+    assert_eq!(rig.auth.session_count(), 1);
+    assert!(rig.alerts().is_empty());
+}
+
+/// 見直しを出した要求が途中で捨てられたら、待っていた要求が見直しを出し直す（待ったままにならない。
+/// 古い権限でも通らない）。
+#[tokio::test]
+async fn a_waiting_request_takes_over_a_review_whose_request_was_dropped() {
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+    rig.grant_read().await;
+    rig.advance(61);
+    let release = Arc::new(Notify::new());
+    rig.wire.set(Mode::Hold(release.clone()));
+
+    let (leader, waiter) = rig.review_with_a_waiter(&token).await;
+    leader.abort();
+    assert!(leader.await.unwrap_err().is_cancelled());
+    while rig.reviews() == 1 {
+        tokio::task::yield_now().await;
+    }
+    release.notify_one();
+    assert!(has_read(waiter.await.unwrap()));
+    assert_eq!(rig.reviews(), 2);
+    assert_eq!(rig.pending_nonces(), 0);
+}
+
+/// 回帰（#1200 のレビュー）: `reason` が欠けている・知らない値の `revoked` は、発行元の応答の形では
+/// ないので ④（その要求を断り、セッションは切らない）。知っている理由なら ②。
+#[tokio::test]
+async fn a_revocation_without_a_known_reason_is_not_a_revocation() {
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+    rig.advance(61);
+    for body in [
+        r#"{"result":"revoked"}"#,
+        r#"{"result":"revoked","reason":null}"#,
+        r#"{"result":"revoked","reason":"because"}"#,
+        r#"{"result":"revoked","reason":7}"#,
+    ] {
+        rig.wire.set(Mode::Fixed(200, body, None));
+        assert!(rig.check(&token).await.is_err(), "{body}");
+        assert_eq!(rig.auth.session_count(), 1, "{body}");
+    }
+    assert_eq!(rig.alerts(), vec![review_alert(UnverifiableCause::Body); 4]);
+    // セッションは生きている: 確かめられた応答で通る。
+    rig.wire.set(Mode::Through);
+    rig.pass(&token).await;
+
+    // 発行元が出す理由は、どれも失効。
+    for reason in [
+        "invalid",
+        "audience",
+        "account",
+        "generation",
+        "issuer_generation",
+        "expired",
+    ] {
+        let token = rig.login(false).await;
+        rig.advance(61);
+        let body: &'static str =
+            Box::leak(format!(r#"{{"result":"revoked","reason":"{reason}"}}"#).into_boxed_str());
+        rig.wire.set(Mode::Fixed(200, body, None));
+        assert!(rig.check(&token).await.unwrap().is_none(), "{reason}");
+        rig.wire.set(Mode::Through);
+    }
+    assert_eq!(rig.auth.session_count(), 1);
+    assert_eq!(rig.alerts().len(), 4);
+}
+
+// ---- nonce の控えの後始末 ---------------------------------------------------
+
+/// 回帰（#1200 のレビュー）: 通らなかったログイン（違うパスワード・確かめられない応答・届かない）の
+/// 控えは表に残らない。容量 1 でも、直後の正しいログインが通る。
+#[tokio::test]
+async fn a_failed_login_gives_its_nonce_back() {
+    let rig = Rig::start_with_one_nonce().await;
+    assert!(matches!(
+        rig.login_with("wrong password", false).await,
+        LoginOutcome::InvalidCredentials
+    ));
+    assert_eq!(rig.pending_nonces(), 0);
+    rig.auth.logout(&rig.login(false).await);
+
+    for mode in [
+        Mode::Fixed(502, "bad gateway", None),
+        Mode::Fixed(200, "not json", None),
+        Mode::Fixed(
+            200,
+            r#"{"result":"issued","assertion":"bia1.e30.AAAA"}"#,
+            None,
+        ),
+        Mode::Unreachable,
+    ] {
+        rig.wire.set(mode);
+        assert!(matches!(
+            rig.login_with(PASSWORD, false).await,
+            LoginOutcome::Unavailable
+        ));
+        assert_eq!(rig.pending_nonces(), 0);
+        rig.wire.set(Mode::Through);
+        rig.login(false).await;
+    }
+    assert_eq!(rig.pending_nonces(), 0);
+}
+
+/// 回帰（#1200 のレビュー）: 届かない見直し・確かめられない見直しを繰り返しても、表は埋まらない
+/// （容量 1 でも、復旧の後の見直しを出せる）。
+#[tokio::test]
+async fn reviews_that_do_not_succeed_give_their_nonces_back() {
+    let rig = Rig::start_with_one_nonce().await;
+    let token = rig.login(false).await;
+    rig.grant_read().await;
+    rig.advance(61);
+    rig.wire.set(Mode::Unreachable);
+    for _ in 0..5 {
+        assert!(!rig.pass(&token).await.1);
+        assert_eq!(rig.pending_nonces(), 0);
+        rig.advance(11);
+    }
+    assert_eq!(rig.reviews(), 5);
+    for mode in [
+        Mode::Fixed(502, "bad gateway", None),
+        Mode::Fixed(
+            200,
+            r#"{"result":"renewed","assertion":"bia1.e30.AAAA"}"#,
+            None,
+        ),
+    ] {
+        rig.wire.set(mode);
+        assert!(rig.check(&token).await.is_err());
+        assert_eq!(rig.pending_nonces(), 0);
+    }
+    rig.wire.set(Mode::Through);
+    assert!(rig.pass(&token).await.1);
+    assert_eq!(rig.pending_nonces(), 0);
+}
+
+/// 回帰（#1200 のレビュー）: 取り消された交換（要求の future が捨てられた）の控えも外れる。
+#[tokio::test]
+async fn a_cancelled_exchange_gives_its_nonce_back() {
+    let rig = Rig::start_with_one_nonce().await;
+    let release = Arc::new(Notify::new());
+
+    // 取り消されたログイン。
+    rig.wire.set(Mode::Hold(release.clone()));
+    let auth = rig.auth.clone();
+    let login = tokio::spawn(async move {
+        auth.login_rate_limited(Some(IP), "alice", PASSWORD, false)
+            .await
+    });
+    while rig.wire.count(LOGIN_PATH) == 0 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(rig.pending_nonces(), 1);
+    login.abort();
+    assert!(login.await.unwrap_err().is_cancelled());
+    assert_eq!(rig.pending_nonces(), 0);
+    rig.wire.set(Mode::Through);
+    let token = rig.login(false).await;
+
+    // 取り消された見直し。
+    rig.advance(61);
+    rig.wire.set(Mode::Hold(release.clone()));
+    let review = rig.spawn_check(&token);
     while rig.reviews() == 0 {
         tokio::task::yield_now().await;
     }
-    // 2 本目・3 本目は見直しに出ない: 今の束ね（権限なし）で通る。
-    for _ in 0..2 {
-        assert!(!rig.pass(&token).await.1);
-    }
+    assert_eq!(rig.pending_nonces(), 1);
+    review.abort();
+    assert!(review.await.unwrap_err().is_cancelled());
+    assert_eq!(rig.pending_nonces(), 0);
+    rig.wire.set(Mode::Through);
+    rig.pass(&token).await;
+    assert_eq!(rig.pending_nonces(), 0);
+}
+
+// ---- 開いている SSE ---------------------------------------------------------
+
+/// 回帰（#1200 のレビュー）: 認可の条件の無い SSE でも、再確認の見直しが確かめられない（④）なら
+/// その流れを閉じる（保存先の一時的なエラーのようには開いたままにしない）。届かない間（③）は、
+/// 最後の証明で開いたまま。
+#[tokio::test]
+async fn an_open_stream_ends_when_its_review_cannot_be_verified() {
+    use crate::sse::tests::{open_plant, Plant};
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+    let mut open = open_plant(&rig.auth, Plant::new(), &token).await;
+    open.recheck_keeps_open(1).await;
+
+    // ③ 届かない: 見直しに出るが、最後の証明のまま開いている。
+    rig.advance(61);
+    rig.wire.set(Mode::Unreachable);
+    open.recheck_keeps_open(2).await;
     assert_eq!(rig.reviews(), 1);
 
-    release.notify_one();
-    let (_, permissions) = first.await.unwrap().expect("the reviewed session");
-    assert!(permissions.has(&PermissionKey::parse(READ).unwrap()));
-    assert!(rig.pass(&token).await.1);
-    assert_eq!(rig.reviews(), 1);
+    // ① 復旧: 開いたまま。
+    rig.advance(11);
+    rig.wire.set(Mode::Through);
+    open.recheck_keeps_open(3).await;
+    assert_eq!(rig.reviews(), 2);
+
+    // ④ 確かめられない: 閉じる。セッションは切らない（運用に知らせる）。
+    rig.advance(61);
+    rig.wire.set(Mode::Fixed(502, "bad gateway", None));
+    open.recheck_closes().await;
+    assert_eq!(rig.reviews(), 3);
+    assert_eq!(rig.alerts(), [review_alert(UnverifiableCause::Status(502))]);
+    assert_eq!(rig.auth.session_count(), 1);
+}
+
+/// 失効（②）は、開いている SSE を今までどおり閉じる。
+#[tokio::test]
+async fn an_open_stream_ends_when_its_review_revokes() {
+    use crate::sse::tests::{open_plant, Plant};
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+    let mut open = open_plant(&rig.auth, Plant::new(), &token).await;
+    rig.advance(61);
+    rig.wire.set(Mode::Fixed(
+        200,
+        r#"{"result":"revoked","reason":"generation"}"#,
+        None,
+    ));
+    open.recheck_closes().await;
+    assert_eq!(rig.auth.session_count(), 0);
 }
 
 /// 見直しを待つ間にログアウトしたトークンは、見直しが通っても通さない（待った後の状態に当てはめる）。
