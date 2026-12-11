@@ -159,6 +159,20 @@ pub struct PermissionEntry {
 #[derive(Debug, Clone, Default)]
 pub struct PermissionCatalog {
     entries: Arc<Vec<PermissionEntry>>,
+    grant_check: Option<GrantCheck>,
+}
+
+/// An extra rule on the whole set an account would hold after a grant
+/// ([`PermissionCatalog::with_grant_check`]).
+type GrantCheckFn = dyn Fn(&BTreeSet<PermissionKey>) -> Result<(), BantoError> + Send + Sync;
+
+#[derive(Clone)]
+struct GrantCheck(Arc<GrantCheckFn>);
+
+impl fmt::Debug for GrantCheck {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("GrantCheck(..)")
+    }
 }
 
 impl PermissionCatalog {
@@ -191,7 +205,42 @@ impl PermissionCatalog {
         });
         Ok(Self {
             entries: Arc::new(entries),
+            grant_check: self.grant_check,
         })
+    }
+
+    /// Add a rule on the whole set an account would hold after a permission
+    /// write: [`crate::users::UsersService::set_permissions`] and
+    /// `update_user_with_permissions` call it with the desired set whenever
+    /// the write grants a key, and refuse the write (nothing is stored) when
+    /// it fails. A write that only revokes is not checked, so a set that
+    /// already breaks the rule can always be made smaller. A rule already on
+    /// the catalog keeps applying (both must pass).
+    ///
+    /// The issuer (feature `identity`) uses this to refuse a grant whose set
+    /// would not fit in an assertion
+    /// (`identity::IssuerService::permission_catalog_with_apps`).
+    pub fn with_grant_check(
+        mut self,
+        check: impl Fn(&BTreeSet<PermissionKey>) -> Result<(), BantoError> + Send + Sync + 'static,
+    ) -> Self {
+        let check: Arc<GrantCheckFn> = match self.grant_check.take() {
+            Some(GrantCheck(previous)) => Arc::new(move |desired| {
+                previous(desired)?;
+                check(desired)
+            }),
+            None => Arc::new(check),
+        };
+        self.grant_check = Some(GrantCheck(check));
+        self
+    }
+
+    /// Run the rule of [`PermissionCatalog::with_grant_check`] (none = ok).
+    pub fn check_grant(&self, desired: &BTreeSet<PermissionKey>) -> Result<(), BantoError> {
+        match &self.grant_check {
+            Some(GrantCheck(check)) => check(desired),
+            None => Ok(()),
+        }
     }
 
     /// The registered permissions, in registration order.

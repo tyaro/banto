@@ -21,6 +21,20 @@
 //! 届いた一覧を足した登録簿（[`IssuerService::permission_catalog_with_apps`]）を
 //! `users.clone().with_permission_catalog(..)` に渡して呼ぶ。
 //!
+//! # 証明に載る権限の予算
+//!
+//! 証明に載せるのは、利用者に付いている、宛先の種類の権限の**全部**（同じ種類のどのアプリが届けた
+//! 一覧のものか、発行元の登録簿のものか、一覧から消えたものかを問わない）。載り切るかどうかは、
+//! どこでも 1 つの関数 [`assertion_budget_fits`] で確かめる:
+//!
+//! - **一覧の受け取り**（[`IssuerService::deliver_permissions`]）: その種類で 1 人に付きうる最大の
+//!   集合（発行元の登録簿と、同じ種類の全アプリの一覧と、利用者ごとの付与済みの権限の和）。
+//! - **権限の付与**（[`IssuerService::permission_catalog_with_apps`] の登録簿が、
+//!   [`UsersService::set_permissions`]・`update_user_with_permissions` の中で確かめる）: 付けた後の集合。
+//! - **証明の発行**（[`IssuerService::login`]・[`IssuerService::review`]）: 載せる集合そのもの。
+//!
+//! どこでも、載り切らないものは断る（`Validation`、欄 `permissions`）。権限を黙って捨てない。
+//!
 //! # 認可・監査
 //!
 //! ほかのサービスと同じく、呼び出した人の認可はしない（conventions §2）。監査の行は書かず、書く中身
@@ -40,6 +54,7 @@
 mod keys;
 mod throttle;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::str::FromStr;
 use std::sync::{Arc, RwLock};
@@ -376,6 +391,31 @@ pub fn revoked_reason_code(reason: &Revoked) -> &'static str {
     }
 }
 
+/// 権限の名前の先頭の区切り（＝アプリの種類）。
+fn permission_kind(permission: &str) -> &str {
+    permission.split('.').next().unwrap_or_default()
+}
+
+/// 種類 `kind` の宛先の証明に `perms` を全部載せて、いちばん長い場合でも長さの上限
+/// （[`MAX_TOKEN_LEN`]）に収まるか。**一覧の受け取り・権限の付与・証明の発行は、どれもこの関数で確かめる**
+/// （確かめる集合が食い違わないよう、検査はここ 1 か所）。
+///
+/// 数え方は [`banto_identity::max_assertion_len`]: ほかの欄は文法の上限いっぱい。宛先は、その種類で
+/// いちばん長いもの（インスタンスの id が 64 文字）として数えるので、答えは種類と権限だけで決まり、
+/// 同じ種類のどのアプリ宛てでも同じ。重なった名前は 1 つに数える。種類の形が違えば `false`。
+pub fn assertion_budget_fits<'a>(kind: &str, perms: impl IntoIterator<Item = &'a str>) -> bool {
+    let Ok(aud) = Audience::new(kind, &"f".repeat(64)) else {
+        return false;
+    };
+    let perms: Vec<String> = perms
+        .into_iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    max_assertion_len(&aud, &perms) <= MAX_TOKEN_LEN
+}
+
 fn validation(field: &str, message: &str) -> BantoError {
     BantoError::Validation {
         field_errors: vec![FieldError {
@@ -385,13 +425,26 @@ fn validation(field: &str, message: &str) -> BantoError {
     }
 }
 
-/// 証明に署名できなかった。長さの上限は、利用者に付いている権限が多すぎるとき（権限は黙って
-/// 捨てない。届いた一覧の内の権限だけなら、[`IssuerService::deliver_permissions`] の予算で収まる）。
+/// この利用者に付いている権限が、証明に載り切らない（権限は黙って捨てない）。
+fn grants_too_long() -> BantoError {
+    validation(
+        "permissions",
+        "この利用者に付いている、この宛先の種類の権限が多すぎて、証明に載り切りません",
+    )
+}
+
+/// 証明に署名できなかった。アカウントの中身が証明の文法に合わないとき（今の書き込みの確かめより前から
+/// ある利用者名・表示名）と、権限が載り切らないときは、欄の分かる `Validation`。
 fn issue_error(err: IssueError) -> BantoError {
     match err {
-        IssueError::TooLong => BantoError::Other(
-            "identity: 証明が長さの上限を超えます（この利用者に付いている、この宛先の種類の権限が多すぎます）"
-                .to_string(),
+        IssueError::TooLong => grants_too_long(),
+        IssueError::InvalidField(banto_identity::InvalidField("name")) => validation(
+            "username",
+            "このユーザー名は証明に載せられません（128 文字以内・制御文字なし）",
+        ),
+        IssueError::InvalidField(banto_identity::InvalidField("dn")) => validation(
+            "displayName",
+            "この表示名は証明に載せられません（256 文字以内・制御文字なし）",
         ),
         other => BantoError::Other(format!("identity: 証明を作れません: {other}")),
     }
@@ -467,6 +520,17 @@ macro_rules! in_transaction {
             }
         }
     };
+}
+
+/// 資格の通った要求。`igen` は、資格を照合したときの発行元の世代。
+///
+/// 資格は `igen` に結んであるので、要求の途中（DB の照会・パスワードのハッシュを待つ間）に `igen` が
+/// 進んだら、その資格はもう通らない。証明に署名する・一覧を書く直前に、今の `igen` とこの値を比べ、
+/// 違えば `Unauthorized`（進んだ後に届いた要求と同じ答え）。古い世代の資格で、新しい世代の証明は出ない。
+struct Authenticated {
+    app: RegisteredApp,
+    secret_hash: String,
+    igen: u64,
 }
 
 /// 発行元のサービス。`Clone` は安い（中身は `Arc`）。写しは鍵・`igen`・失敗の数えを共有する。
@@ -671,11 +735,9 @@ impl IssuerService {
     /// 秘密から参加のアプリを引く。形が違う・知らない・失効した秘密は `None`。
     ///
     /// 資格を出した後に `igen` が進んでいても `None`（`igen` は DB の外にあるので、DB の復元で
-    /// 古いハッシュが戻っても、その秘密は通らない）。返す `String` は、照合した秘密のハッシュ。
-    async fn authenticate(
-        &self,
-        secret: &str,
-    ) -> Result<Option<(RegisteredApp, String)>, BantoError> {
+    /// 古いハッシュが戻っても、その秘密は通らない）。返すのは、アプリと、照合した秘密のハッシュと、
+    /// 照合に使った `igen`（[`Authenticated`]）。
+    async fn authenticate(&self, secret: &str) -> Result<Option<Authenticated>, BantoError> {
         let Some(hash) = app_secret_hash(secret) else {
             return Ok(None);
         };
@@ -700,17 +762,14 @@ impl IssuerService {
         if !matches || row.5 != signed(igen) {
             return Ok(None);
         }
-        Ok(Some((app_from_row(row, igen)?, hash)))
+        Ok(Some(Authenticated {
+            app: app_from_row(row, igen)?,
+            secret_hash: hash,
+            igen,
+        }))
     }
 
-    async fn require_app(&self, secret: &str) -> Result<RegisteredApp, BantoError> {
-        self.require_app_with_hash(secret).await.map(|(app, _)| app)
-    }
-
-    async fn require_app_with_hash(
-        &self,
-        secret: &str,
-    ) -> Result<(RegisteredApp, String), BantoError> {
+    async fn require_app(&self, secret: &str) -> Result<Authenticated, BantoError> {
         self.authenticate(secret)
             .await?
             .ok_or(BantoError::Unauthorized)
@@ -893,14 +952,20 @@ impl IssuerService {
     /// - 名前の先頭の区切りが、その資格の `aud` の種類と違うものが 1 つでもあれば、全体を断る
     ///   （`Validation`、欄 `permissions`）。ほかのアプリの権限の一覧は差し替えられない。
     /// - 同じ名前の重なり・数や表示のキーの長さの上限も断る。
-    /// - **証明に載り切らない一覧は断る**（`Validation`、欄 `permissions`）: 一覧の権限を全部載せた、
-    ///   いちばん長い場合の証明（[`banto_identity::max_assertion_len`]。ほかの欄は文法の上限いっぱい）が
-    ///   [`MAX_TOKEN_LEN`] を超えるもの。受けた一覧の権限は、1 人に全部付けても証明に載る（載らない
-    ///   権限を黙って捨てることも、出すときに初めて失敗することも無い）。
-    /// - 読む・比べる・入れ替えるは 1 つのトランザクションで、同じアプリの届けは直列になる
-    ///   （SQLite は `BEGIN IMMEDIATE`、PostgreSQL は `identity_apps` の行の `FOR UPDATE`）。並んだ 2 つの
-    ///   届けの結果は、どちらか一方の一覧そのもの（混ざらない）。行を取った後で資格をもう 1 度確かめる
-    ///   ので、待っている間に作り直し・失効した資格の届けは `Unauthorized`。
+    /// - **証明に載り切らない一覧は断る**（`Validation`、欄 `permissions`）。確かめるのは届いた一覧だけ
+    ///   ではなく、**証明に実際に載りうる最大の集合**（[`IssuerService::grants_for`] が集めるのと同じ
+    ///   条件＝先頭の区切りがこの種類の権限）: 発行元の登録簿（[`IssuerService::open`] に渡した
+    ///   `UsersService` のもの）と、同じ種類の全アプリの一覧（このアプリの分は届いた一覧に入れ替えて）
+    ///   の和。さらに利用者ごとに、付与済みのこの種類の権限（一覧から消えたものも証明に載る）を足した
+    ///   集合。どれも [`assertion_budget_fits`] で確かめる。個別には収まる一覧でも、同じ種類の別の
+    ///   アプリの一覧・付与済みの権限と合わせて載り切らなければ断る（載らない権限を黙って捨てない）。
+    /// - 読む・比べる・入れ替えるは 1 つのトランザクションで、同じ種類のアプリの届けは直列になる
+    ///   （SQLite は `BEGIN IMMEDIATE`、PostgreSQL は `identity_apps` のその種類の行の `FOR UPDATE`）。
+    ///   並んだ 2 つの届けの結果は、どちらか一方の一覧そのもの（混ざらない）。行を取った後で資格を
+    ///   もう 1 度確かめるので、待っている間に作り直し・失効した資格、`igen` が進んだ資格の届けは
+    ///   `Unauthorized`。
+    /// - PostgreSQL では、並んで走る権限の付与（別のトランザクション）とは直列にならない。その隙間で
+    ///   予算を超えた利用者は、証明を出すときに断る（`Validation`、欄 `permissions`）。
     /// - 中身が前と同じなら何も書かず、監査の行も無い（`audit` が `None`）。
     /// - 一覧から消えた権限が利用者に付いていても、消さない（証明には載り続け、参加のアプリが
     ///   自分の登録簿に無いものを捨てる）。
@@ -909,7 +974,12 @@ impl IssuerService {
         app_secret: &str,
         entries: &[PermissionEntry],
     ) -> Result<Option<IssuerAuditEvent>, BantoError> {
-        let (app, secret_hash) = self.require_app_with_hash(app_secret).await?;
+        let Authenticated {
+            app,
+            secret_hash,
+            igen: authenticated_igen,
+        } = self.require_app(app_secret).await?;
+        let kind = app.aud.kind().to_owned();
         if entries.len() > MAX_APP_PERMISSIONS {
             return Err(validation("permissions", "権限の数が上限を超えています"));
         }
@@ -934,27 +1004,48 @@ impl IssuerService {
                 return Err(validation("permissions", "表示のキーの形が違います"));
             }
         }
-        let all: Vec<String> = entries
-            .iter()
-            .map(|entry| entry.key.as_str().to_owned())
-            .collect();
-        if max_assertion_len(&app.aud, &all) > MAX_TOKEN_LEN {
+        // DB を読む前に分かる分（届いた一覧だけで載り切らない）。全体は、行を取った後に確かめる。
+        if !assertion_budget_fits(&kind, entries.iter().map(|entry| entry.key.as_str())) {
             return Err(validation(
                 "permissions",
                 "権限の一覧が大きすぎます（全部を載せた証明が上限を超えます）",
             ));
         }
+        // 発行元の登録簿の、この種類の権限（発行元と同じ種類のアプリが参加するとき）。
+        let base: BTreeSet<String> = self
+            .users
+            .permission_catalog()
+            .entries()
+            .iter()
+            .map(|entry| entry.key.as_str())
+            .filter(|key| permission_kind(key) == kind)
+            .map(str::to_owned)
+            .collect();
         let dialect = self.db.dialect();
-        // PostgreSQL は、このアプリの行を取ってから読む（同じアプリの届けを直列にする）。SQLite は
-        // `BEGIN IMMEDIATE` が書き手を 1 つにしているので、行のロックの句は要らない（文法にも無い）。
+        // PostgreSQL は、この種類のアプリの行を全部（`aud` の順に）取ってから読む（予算は種類ごとなので、
+        // 同じ種類のアプリの届けを直列にする）。SQLite は `BEGIN IMMEDIATE` が書き手を 1 つにしているので、
+        // 行のロックの句は要らない（文法にも無い）。`LIKE` の `_` は 1 文字に当たるので、種類の名前に
+        // `_` があると別の種類の行も取れる。取った後に、種類が同じものだけを使う。
         let lock_sql = format!(
-            "SELECT secret_hash, credential_igen FROM identity_apps WHERE aud = {}{}",
+            "SELECT aud, secret_hash, credential_igen FROM identity_apps \
+             WHERE aud LIKE {} ORDER BY aud{}",
             dialect.placeholder(1),
             match dialect {
                 Dialect::Sqlite => "",
                 Dialect::Postgres => " FOR UPDATE",
             }
         );
+        let siblings_sql = format!(
+            "SELECT aud, permission FROM identity_app_permissions WHERE aud LIKE {} AND aud <> {}",
+            dialect.placeholder(1),
+            dialect.placeholder(2)
+        );
+        let held_sql = format!(
+            "SELECT user_id, permission FROM user_permissions WHERE permission LIKE {}",
+            dialect.placeholder(1)
+        );
+        let aud_pattern = format!("{kind}:%");
+        let permission_pattern = format!("{kind}.%");
         let current_sql = format!(
             "SELECT permission, label_key, description_key FROM identity_app_permissions \
              WHERE aud = {} ORDER BY position",
@@ -970,23 +1061,69 @@ impl IssuerService {
             dialect.placeholders(5)
         );
         let aud_text = app.aud.to_string();
-        let igen = signed(self.igen());
         let changed = in_transaction!(&self.db, |tx| {
-            let locked: Option<(Option<String>, i64)> =
+            let locked: Vec<(String, Option<String>, i64)> =
                 sqlx::query_as(sqlx::AssertSqlSafe(lock_sql))
-                    .bind(&aud_text)
-                    .fetch_optional(&mut *tx)
+                    .bind(&aud_pattern)
+                    .fetch_all(&mut *tx)
                     .await
                     .map_err(banto_storage::storage_error)?;
-            // 行を待っている間に、資格が作り直された・失効した。
-            let still_valid = locked.is_some_and(|(stored, credential_igen)| {
-                credential_igen == igen
-                    && stored.is_some_and(|stored| {
-                        constant_time_eq(stored.as_bytes(), secret_hash.as_bytes())
-                    })
-            });
+            // 行を待っている間に、資格が作り直された・失効した・`igen` が進んだ（`igen` は今の値を
+            // 読み直して、資格を照合したときの値と比べる）。
+            let still_valid = self.igen() == authenticated_igen
+                && locked
+                    .into_iter()
+                    .find(|(aud, _, _)| *aud == aud_text)
+                    .is_some_and(|(_, stored, credential_igen)| {
+                        credential_igen == signed(authenticated_igen)
+                            && stored.is_some_and(|stored| {
+                                constant_time_eq(stored.as_bytes(), secret_hash.as_bytes())
+                            })
+                    });
             if !still_valid {
                 return Err(BantoError::Unauthorized);
+            }
+            // 予算: この種類で 1 人に付きうる最大の集合が、証明に載り切るか。
+            let siblings: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(siblings_sql))
+                .bind(&aud_pattern)
+                .bind(&aud_text)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(banto_storage::storage_error)?;
+            let held: Vec<(i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(held_sql))
+                .bind(&permission_pattern)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(banto_storage::storage_error)?;
+            let mut grantable = base.clone();
+            grantable.extend(entries.iter().map(|entry| entry.key.as_str().to_owned()));
+            grantable.extend(
+                siblings
+                    .into_iter()
+                    .filter(|(aud, _)| aud.split(':').next() == Some(kind.as_str()))
+                    .map(|(_, permission)| permission),
+            );
+            if !assertion_budget_fits(&kind, grantable.iter().map(String::as_str)) {
+                return Err(validation(
+                    "permissions",
+                    "権限の一覧が大きすぎます（同じ種類のアプリの一覧・発行元の登録簿と合わせた証明が上限を超えます）",
+                ));
+            }
+            // 一覧に無い権限を持つ利用者（一覧から消えた権限は付いたまま証明に載る）は、1 人ずつ。
+            let mut held_outside: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
+            for (user_id, permission) in held {
+                if permission_kind(&permission) == kind && !grantable.contains(&permission) {
+                    held_outside.entry(user_id).or_default().insert(permission);
+                }
+            }
+            let outside: BTreeSet<BTreeSet<String>> = held_outside.into_values().collect();
+            if outside.iter().any(|extra| {
+                !assertion_budget_fits(&kind, grantable.iter().chain(extra).map(String::as_str))
+            }) {
+                return Err(validation(
+                    "permissions",
+                    "権限の一覧が大きすぎます（利用者に付与済みの権限と合わせた証明が上限を超えます）",
+                ));
             }
             let current: Vec<(String, String, String)> =
                 sqlx::query_as(sqlx::AssertSqlSafe(current_sql))
@@ -1045,12 +1182,19 @@ impl IssuerService {
     /// 権限を付ける口が `users.clone().with_permission_catalog(..)` に渡して使う
     /// （届いていない・失効したアプリの権限は、新しくは付けられない。付いているものは残せる）。
     /// 同じ名前は先のものが勝つ（`base`、次に `aud` の順）。
+    ///
+    /// 返す登録簿は、**載せられない付与を断る**（[`PermissionCatalog::with_grant_check`]）: 権限を付けた後の
+    /// 集合のうち、登録されたアプリ（資格の有効・無効を問わない）の種類ごとの分が、証明に載り切らなければ
+    /// `Validation`（欄 `permissions`）で、何も書かない。確かめは [`assertion_budget_fits`]（一覧の
+    /// 受け取り・証明の発行と同じ関数）。登録されたアプリの無い種類の権限には、上限を掛けない。
     pub async fn permission_catalog_with_apps(
         &self,
         base: &PermissionCatalog,
     ) -> Result<PermissionCatalog, BantoError> {
         let mut catalog = base.clone();
+        let mut kinds = BTreeSet::new();
         for app in self.app_permission_catalogs().await? {
+            kinds.insert(app.app.aud.kind().to_owned());
             if !app.app.active {
                 continue;
             }
@@ -1064,7 +1208,25 @@ impl IssuerService {
                 }
             }
         }
-        Ok(catalog)
+        Ok(catalog.with_grant_check(move |desired| {
+            let fits = kinds.iter().all(|kind| {
+                assertion_budget_fits(
+                    kind,
+                    desired
+                        .iter()
+                        .map(PermissionKey::as_str)
+                        .filter(|key| permission_kind(key) == kind),
+                )
+            });
+            if fits {
+                Ok(())
+            } else {
+                Err(validation(
+                    "permissions",
+                    "権限が多すぎます（同じ種類のアプリの権限を全部載せた証明が上限を超えます）",
+                ))
+            }
+        }))
     }
 
     /// 利用者 `user` の、宛先 `aud` でのロールと権限。
@@ -1081,13 +1243,24 @@ impl IssuerService {
             .permissions_of(user.id)
             .await?
             .into_iter()
-            .filter(|key| key.as_str().split('.').next() == Some(aud.kind()))
+            .filter(|key| permission_kind(key.as_str()) == aud.kind())
             .map(|key| key.as_str().to_owned())
             .collect();
         Ok(AppGrants {
             role: user.role.as_str().to_owned(),
             perms,
         })
+    }
+
+    /// [`IssuerService::grants_for`] の権限が、証明に載り切るか。載り切らなければ断る（`Validation`、欄
+    /// `permissions`。権限を黙って捨てない）。確かめは、一覧の受け取り・権限の付与と同じ
+    /// [`assertion_budget_fits`]。
+    fn ensure_issuable(aud: &Audience, grants: &AppGrants) -> Result<(), BantoError> {
+        if assertion_budget_fits(aud.kind(), grants.perms.iter().map(String::as_str)) {
+            Ok(())
+        } else {
+            Err(grants_too_long())
+        }
     }
 
     // ---- 証明を出す・見直す -------------------------------------------------
@@ -1097,8 +1270,19 @@ impl IssuerService {
     /// 順序: 資格（無ければ `Err(Unauthorized)`）→ 失敗の上限 → パスワードの確かめ → 証明。
     /// 上限に掛かった要求は、パスワードのハッシュを走らせない（conventions §6）。
     /// `client_ip` が IP の形でなければ `BadRequest`。
+    ///
+    /// **資格を照合した後に `igen` が進んだ要求には、証明を出さない**: 鍵・`igen` は、DB の処理
+    /// （パスワード・権限）が全部済んでから取り直し、資格を照合したときの `igen` と違えば
+    /// `Err(Unauthorized)`（資格の無い要求と同じ）。そこから署名までは待ちを挟まない。
+    ///
+    /// アカウントの中身が証明に載せられないとき（証明の文法に合わない利用者名・表示名、載り切らない
+    /// 権限）は `Validation`（欄 `username`・`displayName`・`permissions`）。
     pub async fn login(&self, request: LoginRequest<'_>) -> Result<LoginOutcome, BantoError> {
-        let app = self.require_app(request.app_secret).await?;
+        let Authenticated {
+            app,
+            igen: authenticated_igen,
+            ..
+        } = self.require_app(request.app_secret).await?;
         let client_ip = IpAddr::from_str(request.client_ip)
             .map_err(|_| BantoError::BadRequest("client ip is not an IP address".to_string()))?
             .to_string();
@@ -1132,7 +1316,12 @@ impl IssuerService {
             BantoError::Other("identity: アカウントに account_uid がありません".to_string())
         })?;
         let grants = self.grants_for(&user, &app.aud).await?;
+        Self::ensure_issuable(&app.aud, &grants)?;
+        // 鍵・`igen`・時刻は、DB の処理の後に取り直す。ここから署名までは待ちを挟まない。
         let secrets = self.secrets();
+        if secrets.igen() != authenticated_igen {
+            return Err(BantoError::Unauthorized);
+        }
         let key = secrets.signing_key();
         let now = self.now();
         let max_session_secs = if request.remember {
@@ -1224,16 +1413,23 @@ impl IssuerService {
     ///
     /// **`sx`・`igen` は署名の直前の値で比べる**: 発行元の時刻・`igen`・鍵は、DB の照会（アカウントと
     /// 権限）が全部済んでから取り直し、そこから署名までは待ちを挟まない。照会の間に `sx` を過ぎた・
-    /// `igen` が進んだ見直しは、失効を返す（`sx` を過ぎた `iat` の証明は出ない）。
+    /// `igen` が進んだ見直しは、証明を出さない（`sx` を過ぎた `iat` の証明は出ない）。`sx` を過ぎたものは
+    /// 失効を返す。資格を照合した後に `igen` が進んだものは `Err(Unauthorized)`（資格は `igen` に結んで
+    /// あるので、進んだ後に届いた見直しと同じ答え。[`IssuerService::login`] と同じ）。
     ///
     /// 資格の無い要求は `Err(Unauthorized)`。保存先が答えないときは `Err`（失効とは答えない）。
+    /// アカウントの中身が証明に載せられないときは、[`IssuerService::login`] と同じ `Validation`。
     pub async fn review(
         &self,
         app_secret: &str,
         previous: &str,
         nonce: Nonce,
     ) -> Result<ReviewOutcome, BantoError> {
-        let app = self.require_app(app_secret).await?;
+        let Authenticated {
+            app,
+            igen: authenticated_igen,
+            ..
+        } = self.require_app(app_secret).await?;
         let candidate = {
             let secrets = self.secrets();
             let keys = secrets.review_keys(self.now(), self.config.retired_key_window_secs());
@@ -1255,6 +1451,9 @@ impl IssuerService {
         };
         // 判定と署名は、照会の後に取り直した鍵・`igen`・時刻で、間に待ちを挟まずに行う。
         let secrets = self.secrets();
+        if secrets.igen() != authenticated_igen {
+            return Err(BantoError::Unauthorized);
+        }
         let now = self.now();
         let renewal = match candidate.decide(IssuerState {
             auth_epoch,
@@ -1268,6 +1467,8 @@ impl IssuerService {
         let (Some(user), Some(grants)) = (account, grants) else {
             return Ok(Self::revoked(&app.aud, Some(&sub), Revoked::Account));
         };
+        // 失効の判定が先（失効するものは、権限が載り切らなくても失効と答える）。
+        Self::ensure_issuable(&app.aud, &grants)?;
         let assertion = renewal
             .issue(
                 &secrets.signing_key(),

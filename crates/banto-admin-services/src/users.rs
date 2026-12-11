@@ -49,6 +49,8 @@ const MIN_USERNAME_LEN: usize = 1;
 /// Longest username (in chars) an account can be created with. Public so the
 /// login path can bound what it echoes into the audit log (Issue #278).
 pub const MAX_USERNAME_LEN: usize = 32;
+/// Longest display name (in chars). Zero is allowed (an empty display name).
+pub const MAX_DISPLAY_NAME_LEN: usize = 256;
 const MIN_PASSWORD_LEN: usize = 8;
 
 /// Account role (spec M10 RBAC): re-exported from [`crate::rbac`], where the
@@ -206,8 +208,25 @@ fn validate_password_len(password: &str, field: &str) -> Result<(), BantoError> 
     Ok(())
 }
 
-fn validate_username(username: &str) -> Result<String, BantoError> {
+/// The shape of a username: 1-[`MAX_USERNAME_LEN`] chars after trimming, no
+/// `.` and no control character.
+///
+/// These rules and [`validate_display_name`]'s are the one place the shape of
+/// the two names is decided. They are kept inside what an identity assertion
+/// can carry (`banto_identity::Claims::validate`: `name` 1-128 chars, `dn`
+/// 0-256 chars, neither with a control character), so every account this
+/// service writes can be put on an assertion; `identity`'s tests hold the two
+/// sets of rules together. They apply whether or not feature `identity` is on.
+pub(crate) fn validate_username(username: &str) -> Result<String, BantoError> {
     let trimmed = username.trim();
+    if trimmed.chars().any(char::is_control) {
+        return Err(BantoError::Validation {
+            field_errors: vec![FieldError {
+                field: "username".to_string(),
+                message: "ユーザー名に制御文字は使えません".to_string(),
+            }],
+        });
+    }
     let len = trimmed.chars().count();
     if !(MIN_USERNAME_LEN..=MAX_USERNAME_LEN).contains(&len) {
         return Err(BantoError::Validation {
@@ -231,6 +250,27 @@ fn validate_username(username: &str) -> Result<String, BantoError> {
         });
     }
     Ok(trimmed.to_string())
+}
+
+/// The shape of a display name: at most [`MAX_DISPLAY_NAME_LEN`] chars after
+/// trimming (empty is fine) and no control character. See
+/// [`validate_username`] for why. The error is a `Validation` on
+/// `displayName`.
+pub(crate) fn validate_display_name(display_name: &str) -> Result<String, BantoError> {
+    let trimmed = display_name.trim();
+    let message = if trimmed.chars().count() > MAX_DISPLAY_NAME_LEN {
+        format!("{MAX_DISPLAY_NAME_LEN}文字以内で入力してください")
+    } else if trimmed.chars().any(char::is_control) {
+        "表示名に制御文字は使えません".to_string()
+    } else {
+        return Ok(trimmed.to_string());
+    };
+    Err(BantoError::Validation {
+        field_errors: vec![FieldError {
+            field: "displayName".to_string(),
+            message,
+        }],
+    })
 }
 
 /// Identity of a verified/created user. Spec §3.3's wire `Identity` carries
@@ -658,7 +698,9 @@ fn stored_keys(rows: Vec<String>) -> Vec<PermissionKey> {
 /// What a permission write does (Issue #697): `desired` replaces `before`.
 /// Every desired key must be registered in `catalog` or already held (a key
 /// the app stopped registering may be sent back to keep it); anything else
-/// is a `Validation` error on `permissions`.
+/// is a `Validation` error on `permissions`. A write that grants a key also
+/// has to pass the catalog's rule on the whole desired set
+/// ([`PermissionCatalog::with_grant_check`]).
 fn permission_write_plan(
     catalog: &PermissionCatalog,
     before: &[PermissionKey],
@@ -670,10 +712,11 @@ fn permission_write_plan(
     {
         return Err(crate::permissions::unknown_permission(unknown));
     }
-    Ok(PermissionDiff::between(
-        &before.iter().cloned().collect(),
-        desired,
-    ))
+    let diff = PermissionDiff::between(&before.iter().cloned().collect(), desired);
+    if !diff.added.is_empty() {
+        catalog.check_grant(desired)?;
+    }
+    Ok(diff)
 }
 
 /// The `{ "field": "permissions", "added": [...], "removed": [...] }` entry
@@ -1491,7 +1534,7 @@ impl UsersService {
         validate_password_len(password, "password")?;
         Ok(NewAccount {
             username,
-            display_name: display_name.trim().to_string(),
+            display_name: validate_display_name(display_name)?,
         })
     }
 
@@ -1581,7 +1624,7 @@ impl UsersService {
         expected_version: Option<i64>,
         actor: &str,
     ) -> Result<UserUpdate, BantoError> {
-        let display_name = display_name.trim();
+        let display_name = validate_display_name(display_name)?;
         let desired: Option<BTreeSet<PermissionKey>> =
             permissions.map(|keys| keys.iter().cloned().collect());
         let perms_sql = self.permissions_sql();
@@ -1646,7 +1689,7 @@ impl UsersService {
                 !role.is_admin(),
             )?;
             let updated: Option<Updated> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                .bind(display_name)
+                .bind(&display_name)
                 .bind(role.as_str())
                 .bind(role.as_str())
                 .bind(id)

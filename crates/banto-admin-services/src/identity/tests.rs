@@ -666,14 +666,7 @@ async fn permission_delivery_is_bounded_by_the_assertion_size(b: &Bench) {
     // 64 バイト（権限の名前の上限）の名前。
     let key = |i: usize| format!("alarm.p{i:057}");
     let keys = |n: usize| (0..n).map(key).collect::<Vec<String>>();
-    let fits = (1..MAX_APP_PERMISSIONS)
-        .take_while(|n| max_assertion_len(&alarm.app.aud, &keys(*n)) <= MAX_TOKEN_LEN)
-        .last()
-        .expect("at least one permission fits");
-    assert!(
-        fits + 1 < MAX_APP_PERMISSIONS,
-        "the size budget comes first"
-    );
+    let fits = most_that_fit(&keys);
     let entries = |n: usize| keys(n).iter().map(|key| entry(key)).collect::<Vec<_>>();
 
     let err = b
@@ -709,6 +702,358 @@ async fn permission_delivery_is_bounded_by_the_assertion_size(b: &Bench) {
     assert_eq!(b.claims(&alarm, &assertion).perms, granted);
     let again = renewed(b.review(&alarm, &assertion).await);
     assert_eq!(b.claims(&alarm, &again).perms, granted);
+}
+
+/// 予算に収まる権限の数の上限（`keys(n)` は、種類 `alarm` の 64 バイトの名前を n 個）。
+fn most_that_fit(keys: &impl Fn(usize) -> Vec<String>) -> usize {
+    let fits = (1..MAX_APP_PERMISSIONS)
+        .take_while(|n| assertion_budget_fits("alarm", keys(*n).iter().map(String::as_str)))
+        .last()
+        .expect("at least one permission fits");
+    assert!(
+        fits + 1 < MAX_APP_PERMISSIONS,
+        "the size budget comes first"
+    );
+    fits
+}
+
+/// 予算は、証明に実際に載る集合（その種類の、利用者に付いている権限の全部）で確かめる: 個別には
+/// 収まる一覧でも、同じ種類の別のアプリの一覧・付与済みの権限と合わせて載り切らなければ断る。権限の
+/// 付与も、証明の発行も、同じ関数で断る（黙って捨てない）。
+async fn permission_budget_counts_the_whole_set_an_assertion_carries(b: &Bench) {
+    let first = b.alarm_app().await;
+    let second = b.app("alarm", "8899aabbccddeeff").await;
+    // 64 バイトの名前。`set` ごとに別の名前。
+    let keys = |set: char, n: usize| {
+        (0..n)
+            .map(|i| format!("alarm.{set}{i:057}"))
+            .collect::<Vec<String>>()
+    };
+    let fits = most_that_fit(&|n| keys('x', n));
+    let half = fits / 2 + 1;
+    assert!(half <= fits && 2 * half > fits);
+    let entries = |set: char| keys(set, half).iter().map(|k| entry(k)).collect::<Vec<_>>();
+    let refs = |keys: &[String]| {
+        keys.iter()
+            .map(|k| PermissionKey::parse(k).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let deliver = |app: &AppCredential, set: char| {
+        let issuer = b.issuer.clone();
+        let secret = app.secret.expose().to_owned();
+        let entries = entries(set);
+        async move { issuer.deliver_permissions(&secret, &entries).await }
+    };
+    let list_of = |aud: Audience| async move {
+        let catalogs = b.issuer.app_permission_catalogs().await.unwrap();
+        catalogs
+            .into_iter()
+            .find(|catalog| catalog.app.aud == aud)
+            .expect("the app")
+            .entries
+    };
+
+    // 同じ種類の別のアプリの一覧: 個別には収まるが、合わせると載り切らない。
+    deliver(&first, 'x').await.unwrap().expect("stored");
+    let err = deliver(&second, 'y').await.unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert!(list_of(second.app.aud.clone()).await.is_empty());
+    // 同じ名前の一覧なら、載せる集合は増えないので通る。
+    deliver(&second, 'x').await.unwrap().expect("stored");
+    deliver(&second, 'x').await.unwrap();
+    b.issuer
+        .deliver_permissions(second.secret.expose(), &[])
+        .await
+        .unwrap()
+        .expect("emptied");
+    // 別の種類のアプリの一覧は、数えない。
+    let hub = b.hub_app().await;
+    let hub_keys: Vec<PermissionEntry> =
+        (0..half).map(|i| entry(&format!("hub.x{i:059}"))).collect();
+    b.issuer
+        .deliver_permissions(hub.secret.expose(), &hub_keys)
+        .await
+        .unwrap()
+        .expect("stored");
+
+    // 付与済みの権限: 一覧から消えても付いたまま証明に載るので、入れ替える一覧と合わせて数える。
+    let alice = b.user("alice", Role::Editor).await;
+    let x = keys('x', half);
+    b.grant(&alice, &x.iter().map(String::as_str).collect::<Vec<_>>())
+        .await;
+    let err = deliver(&first, 'y').await.unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert_eq!(list_of(first.app.aud.clone()).await, entries('x'));
+    // 付与を外せば、同じ一覧が通る。
+    b.grant(&alice, &[]).await;
+    deliver(&first, 'y').await.unwrap().expect("stored");
+
+    // 権限の付与: 発行元の登録簿の同じ種類の権限と合わせて載り切らない付与は断り、何も書かない。
+    let mut base = PermissionCatalog::empty();
+    for key in keys('z', half) {
+        base = base.register(&key, "label", "description").unwrap();
+    }
+    let checked = b
+        .users
+        .clone()
+        .with_permission_catalog(b.issuer.permission_catalog_with_apps(&base).await.unwrap());
+    let (y, z) = (keys('y', half), keys('z', half));
+    let both = refs(&[y.clone(), z.clone()].concat());
+    let err = checked
+        .set_permissions(alice.id, &both, None, "admin")
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    let err = checked
+        .update_user_with_permissions(alice.id, "alice", Role::Editor, Some(&both), None, "admin")
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert!(b.users.permissions_of(alice.id).await.unwrap().is_empty());
+    // 別の種類（登録されたアプリが無い種類も）の権限は、この種類の予算に数えない。
+    checked
+        .set_permissions(alice.id, &refs(&y), None, "admin")
+        .await
+        .expect("a set that fits is granted");
+    let (assertion, _) = b.login(&first, "alice").await;
+    assert_eq!(b.claims(&first, &assertion).perms, y);
+
+    // 確かめを通らずに付いた権限（登録簿に確かめの無い書き込み）: 証明を出すとき・見直すときに断る。
+    let unchecked = b.users.clone().with_permission_catalog({
+        let mut catalog = PermissionCatalog::empty();
+        for key in y.iter().chain(&z) {
+            catalog = catalog.register(key, "label", "description").unwrap();
+        }
+        catalog
+    });
+    unchecked
+        .set_permissions(alice.id, &both, None, "admin")
+        .await
+        .unwrap();
+    let err = b
+        .login_as(&first, "alice", PASSWORD, IP, false)
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    let err = b
+        .issuer
+        .review(first.secret.expose(), assertion.as_str(), nonce(2))
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    // 減らすだけの書き込みは、確かめのある登録簿でも通る（載り切らない集合は、いつでも小さくできる）。
+    let mut fewer = both.clone();
+    fewer.pop();
+    let err = checked
+        .set_permissions(alice.id, &fewer[1..], None, "admin")
+        .await;
+    assert!(err.is_ok(), "a write that only revokes is not refused");
+    checked
+        .set_permissions(alice.id, &refs(&y), None, "admin")
+        .await
+        .unwrap();
+    renewed(b.review(&first, &assertion).await);
+}
+
+/// 資格を照合した後、署名の前に `igen` が進んだ要求には、証明を出さない（古い世代の資格で、新しい
+/// 世代の証明は出ない）。`igen` を進めるのは、差し替えた時計（資格の照合の後に初めて読まれる）。
+async fn an_igen_advance_during_a_request_stops_the_assertion(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    b.user("alice", Role::Editor).await;
+    let (assertion, _) = b.login(&alarm, "alice").await;
+    let igen = b.issuer.igen();
+    // 1 度だけ `igen` を進める仕掛け。
+    let advancing = |armed: &Arc<AtomicBool>| {
+        let (armed, issuer) = (armed.clone(), b.issuer.clone());
+        move || {
+            if armed.swap(false, Ordering::SeqCst) {
+                issuer.advance_igen().expect("advance igen");
+            }
+        }
+    };
+
+    // ログイン: 単調時計は、資格の照合の後（失敗の上限の予約）に初めて読まれる。
+    let armed = Arc::new(AtomicBool::new(true));
+    let advance = advancing(&armed);
+    let racing = b.issuer.clone().with_clocks(
+        || NOW,
+        move || {
+            advance();
+            Duration::ZERO
+        },
+    );
+    let login = racing
+        .login(LoginRequest {
+            app_secret: alarm.secret.expose(),
+            username: "alice",
+            password: PASSWORD,
+            nonce: nonce(1),
+            client_ip: IP,
+            remember: false,
+        })
+        .await;
+    assert!(matches!(login, Err(BantoError::Unauthorized)), "{login:?}");
+    assert!(!armed.load(Ordering::SeqCst), "the clock was read");
+    assert_eq!(b.issuer.igen(), igen + 1);
+
+    // 見直し: 発行元の時計は、資格の照合の後（前の証明を開くとき）に初めて読まれる。前の証明の
+    // `igen` は、資格と同じ世代にしておく（`igen` の失効ではなく、資格の方で止まることを見る）。
+    let alarm = b
+        .issuer
+        .rotate_app_credential(&alarm.app.aud)
+        .await
+        .unwrap()
+        .value;
+    let (assertion_now, _) = b.login(&alarm, "alice").await;
+    let armed = Arc::new(AtomicBool::new(true));
+    let advance = advancing(&armed);
+    let racing = b.issuer.clone().with_clocks(
+        move || {
+            advance();
+            NOW
+        },
+        || Duration::ZERO,
+    );
+    let review = racing
+        .review(alarm.secret.expose(), assertion_now.as_str(), nonce(2))
+        .await;
+    assert!(
+        matches!(review, Err(BantoError::Unauthorized)),
+        "{review:?}"
+    );
+    assert!(!armed.load(Ordering::SeqCst), "the clock was read");
+    assert_eq!(b.issuer.igen(), igen + 2);
+    drop(assertion);
+
+    // `igen` が動かなければ、同じ道筋で証明が出る。
+    let alarm = b
+        .issuer
+        .rotate_app_credential(&alarm.app.aud)
+        .await
+        .unwrap()
+        .value;
+    let (assertion, _) = b.login(&alarm, "alice").await;
+    assert_eq!(b.claims(&alarm, &assertion).igen, igen + 2);
+    renewed(b.review(&alarm, &assertion).await);
+}
+
+/// 利用者名・表示名の書き込みの確かめ（`users`。feature `identity` が無くても効く）は、証明の文法
+/// （`Claims::validate` の `name`・`dn`）の内側: 書けた利用者は、証明に載せられる。前からある、規則に
+/// 合わない利用者は、ログイン・見直しで欄の分かる `Validation`。
+async fn account_names_follow_the_assertion_grammar(b: &Bench) {
+    use crate::users::{validate_display_name, validate_username, MAX_DISPLAY_NAME_LEN};
+
+    let alarm = b.alarm_app().await;
+    let alice = b.user("alice", Role::Editor).await;
+    let (assertion, _) = b.login(&alarm, "alice").await;
+    let template = b.claims(&alarm, &assertion);
+    let in_grammar = |name: &str, dn: &str| {
+        let mut claims = template.clone();
+        (claims.name, claims.dn) = (name.to_owned(), dn.to_owned());
+        claims.validate().is_ok()
+    };
+
+    // 表示名: 2 つの規則は同じ（長さの上限・制御文字）。
+    let wide = |n: usize| "\u{10FFFF}".repeat(n);
+    for dn in [
+        String::new(),
+        "アリス さん".to_owned(),
+        wide(MAX_DISPLAY_NAME_LEN),
+        wide(MAX_DISPLAY_NAME_LEN + 1),
+        "a\u{7}b".to_owned(),
+        "a\nb".to_owned(),
+        "a\u{9b}b".to_owned(),
+    ] {
+        assert_eq!(
+            validate_display_name(&dn).is_ok(),
+            in_grammar("alice", &dn),
+            "display name of {} chars",
+            dn.chars().count()
+        );
+    }
+    // 利用者名: `users` の方が狭い（32 文字・`.` なし）。通ったものは、証明の文法にも通る。
+    for name in [
+        "u".repeat(crate::users::MAX_USERNAME_LEN),
+        wide(crate::users::MAX_USERNAME_LEN),
+        "u".repeat(crate::users::MAX_USERNAME_LEN + 1),
+        String::new(),
+        "a\u{7}b".to_owned(),
+        "a\tb".to_owned(),
+    ] {
+        let stored = validate_username(&name);
+        if let Ok(stored) = &stored {
+            assert!(
+                in_grammar(stored, ""),
+                "{name:?} is written but not issuable"
+            );
+        }
+        if name.chars().any(char::is_control) {
+            assert!(stored.is_err() && !in_grammar(&name, ""), "{name:?}");
+        }
+    }
+
+    // 書き込みの口が断る。
+    let create = |name: &'static str, dn: String| async move {
+        b.users
+            .create_user(name, PASSWORD, &dn, Role::Viewer)
+            .await
+            .map(|_| ())
+    };
+    let err = create("bo\u{7}b", "Bob".to_owned()).await.unwrap_err();
+    assert_eq!(validation_field(err), "username");
+    let err = create("bob", wide(MAX_DISPLAY_NAME_LEN + 1))
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "displayName");
+    let err = create("bob", "B\u{0}ob".to_owned()).await.unwrap_err();
+    assert_eq!(validation_field(err), "displayName");
+    for dn in [wide(MAX_DISPLAY_NAME_LEN + 1), "A\u{1b}lice".to_owned()] {
+        let err = b
+            .users
+            .update_user_with_permissions(alice.id, &dn, Role::Editor, None, None, "admin")
+            .await
+            .unwrap_err();
+        assert_eq!(validation_field(err), "displayName");
+    }
+    assert!(b.users.get_by_username("bob").await.unwrap().is_none());
+    // 前後の空白は、今までどおり落とす（落とした後を確かめる）。
+    create("bob", format!(" {}\n", wide(MAX_DISPLAY_NAME_LEN)))
+        .await
+        .expect("trimmed to the limit");
+    b.login(&alarm, "bob").await;
+
+    // 前からある、規則に合わない利用者（今の確かめを通らずに入った行）。
+    let sql = format!(
+        "UPDATE users SET display_name = {} WHERE id = {}",
+        b.db.dialect().placeholder(1),
+        b.db.dialect().placeholder(2)
+    );
+    on_pool!(&b.db, |pool| {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind("Ali\u{7}ce")
+            .bind(alice.id)
+            .execute(pool)
+            .await
+            .map(|_| ())
+    })
+    .expect("write the old row");
+    let err = b
+        .login_as(&alarm, "alice", PASSWORD, IP, false)
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "displayName");
+    let err = b
+        .issuer
+        .review(alarm.secret.expose(), assertion.as_str(), nonce(2))
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "displayName");
+    // 表示名を直せば、通る。
+    b.users
+        .update_user_with_permissions(alice.id, "Alice", Role::Editor, None, None, "admin")
+        .await
+        .unwrap();
+    renewed(b.review(&alarm, &assertion).await);
 }
 
 /// 同じアプリの届けが並んでも、結果はどちらか一方の一覧そのもの（和集合にならない）。
@@ -1225,6 +1570,9 @@ on_both_backends!(
     review_checks_sx_again_just_before_signing,
     credentials_issued_before_an_igen_advance_are_refused,
     permission_delivery_is_bounded_by_the_assertion_size,
+    permission_budget_counts_the_whole_set_an_assertion_carries,
+    an_igen_advance_during_a_request_stops_the_assertion,
+    account_names_follow_the_assertion_grammar,
     concurrent_deliveries_replace_and_do_not_merge,
     review_refuses_another_apps_assertion,
     revoked_and_rotated_credentials_are_refused,
