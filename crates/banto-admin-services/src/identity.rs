@@ -1534,6 +1534,7 @@ impl IssuerService {
             .with_actor(AuditActor::account(
                 &user.username,
                 user.id,
+                Some(&sub),
                 user.role.as_str(),
             ));
         Ok(LoginOutcome::Issued { assertion, audit })

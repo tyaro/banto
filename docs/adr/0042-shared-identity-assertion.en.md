@@ -310,6 +310,53 @@ Type names and arguments are decided in the PR of step B3. What this ADR fixes i
 | B5            | Screens (packages): per-app permissions on the issuer's users screen, the notice in a joined app, "cannot connect" on the login screen                                                                        | —                                                                                                                                                                                                                                                                                                             |
 | B6 (optional) | Split the migrations into "authentication" and "admin base"                                                                                                                                                   | Not decided here                                                                                                                                                                                                                                                                                              |
 
+**Decided in step B4 (2026-12-11, the PR for the audit's `actor_uid`; outside the feature)**:
+
+- **The type and the value per actor**: `AuditActor.uid: Option<String>` (no `#[non_exhaustive]`). The one function
+  that decides the attribution is still `AuditActor::attribute`; its input `ActorSession` gets
+  `account_uid: Option<&str>`.
+
+  | Actor                                                       | `actor_id`          | `actor_kind`            | `actor_uid`             |
+  | ----------------------------------------------------------- | ------------------- | ----------------------- | ----------------------- |
+  | A session of the app's own account (REST, Tauri)            | its `users.id`      | `account`               | its `users.account_uid` |
+  | A joined session (`External`)                               | NULL                | `account`               | the assertion's `sub`   |
+  | A marked grant, the no-login session (the built-in `admin`) | the built-in row id | `grant:<kind>`, `local` | NULL                    |
+  | An unmarked grant                                           | NULL                | `grant:<kind>`          | NULL                    |
+  | The CLI (in the built-in `admin`'s name)                    | the built-in row id | `cli`                   | NULL                    |
+  | An actor the app builds (an API key, ...)                   | the app decides     | the app's word          | NULL (it is no account) |
+  | A row without an actor (`login_failed`, ...)                | NULL                | NULL                    | NULL                    |
+
+  A grant has no `actor_uid` whatever its identity carries (`AuthState::audit_actor` drops it). A marked session has
+  none whatever the wiring passes (`attribute` drops it).
+
+- **`AuditActor::account` takes the `uid`** (`account(username, id, uid, role)`). The actor of a joining app's login
+  row (before the session exists; there is no `users.id`) is the new `AuditActor::shared_account(username, uid, role)`.
+- **Migration**: the template app's `0017_audit_log_actor_uid.sql` (both dialects). `actor_uid TEXT` (nullable, no
+  foreign key) and the index `idx_audit_log_actor_uid`. **Existing rows are not rewritten** (the owner's decision 7;
+  not even when the account is still there). A spooled pending write without the field reads as NULL.
+- **Output**: the audit list (`POST /api/audit-log/list` and Tauri's `audit_log_list`, both returning the same
+  `AuditLogEntry`) gets `actorUid`, which is also a filter / sort / search field (`column_map`). The screen's type
+  (`AuditLogEntry` in `auditLogAdmin.ts`) gets it too. **What the screen shows is unchanged** (step B5). There is no
+  CSV export of the audit log. The actor columns of the config drafts' history
+  (`config_history`) are not extended (out of scope).
+- **Login / logout audit on the joining side**: written to
+  [`JoinerConfig::audit`](../../crates/banto-server/src/auth/identity_joiner.rs) (required; an argument of
+  `JoinerConfig::new`) in the same shape as the own `audited_credential_verifier`.
+  - The issuer issued an assertion and it verified -> `login` (the actor is a copy of the assertion; `actor_uid` =
+    `sub`). Like the own login, it is written at the point "the credentials were found right".
+  - The issuer answered "wrong credentials" -> `login_failed` (the tried name, bounded; the other actor columns NULL).
+  - **(3) unreachable, (4) unverifiable, the issuer's 429, the app's own 429, a full `nonce` table -> nothing is
+    written.** The credentials were not judged, so the attempt does not count as a failure, and while the issuer is
+    down an endpoint that needs no credentials could grow the log without bound (conventions §1). (4) still goes to
+    the alert sink.
+  - Logout: wrap `auth_routes` in the same `audit_logout_middleware` as before (the actor is built by
+    `AuthState::audit_actor` from the binding before it is dropped; a logout that ends no session writes nothing). No
+    new endpoint.
+- **The issuer's audit**: the actor of the `issue` row carries `actor_uid` = `sub`. The refusal (`issue_failed`) and
+  the review's revocation (`review_revoked`) still have no actor (`sub` is in the detail, as decided in step B2a).
+- **Version**: the new public fields of `AuditActor`, `ActorSession` and `AuditEntry` and the new argument of
+  `AuditActor::account` break downstream sources that write struct literals or the call (expected: major).
+
 Whether each step is a major or a minor release is judged in its PR against the rules in
 [publishing.md](../publishing.md). Expected: the new public field of `AuditActor` (B4) and the new form of
 `SessionValidation` (B3) break downstream sources that write struct literals or exhaustive `match`es.

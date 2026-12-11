@@ -51,6 +51,7 @@ const SQLITE_BASE: &[&str] = &[
         actor_id INTEGER,
         actor_role TEXT,
         actor_kind TEXT,
+        actor_uid TEXT,
         action TEXT NOT NULL,
         resource TEXT NOT NULL,
         entity_id TEXT,
@@ -89,6 +90,7 @@ const POSTGRES_BASE: &[&str] = &[
         actor_id BIGINT,
         actor_role TEXT,
         actor_kind TEXT,
+        actor_uid TEXT,
         action TEXT NOT NULL,
         resource TEXT NOT NULL,
         entity_id TEXT,
@@ -383,8 +385,19 @@ async fn login_issues_the_claims_of_the_adr(b: &Bench) {
     );
     assert_eq!(
         audit.actor,
-        Some(AuditActor::account("alice", alice.id, "editor"))
+        Some(AuditActor::account(
+            "alice",
+            alice.id,
+            alice.account_uid.as_deref(),
+            "editor"
+        ))
     );
+    // 決定 §8: 発行の行の `actor_uid` は、証明の `sub` と同じ値（参加のアプリの監査と同じ値で引ける）。
+    assert_eq!(
+        audit.actor.as_ref().and_then(|actor| actor.uid.clone()),
+        Some(claims.sub.clone())
+    );
+    assert!(alice.account_uid.is_some());
     assert_eq!(audit.detail["clientIp"], IP);
     assert_eq!(audit.detail["aud"], alarm.app.aud.to_string());
 
@@ -1479,7 +1492,7 @@ async fn audit_rows_carry_no_secret(b: &Bench) {
         .await
         .unwrap();
     let alarm = registered.value.clone();
-    let admin = AuditActor::account("root", 99, "admin");
+    let admin = AuditActor::account("root", 99, Some("uid-root"), "admin");
     let alice = b.user("alice", Role::Editor).await;
     let (assertion, issued) = b.login(&alarm, "alice").await;
     let failed = match b

@@ -2606,6 +2606,7 @@ async fn audit_log_list_as_of_id_pins_the_snapshot() {
                 actor_id: None,
                 actor_role: Some("admin"),
                 actor_kind: None,
+                actor_uid: None,
                 action,
                 resource: "items",
                 entity_id: None,
@@ -2668,6 +2669,7 @@ async fn audit_log_list_with_as_of_id_does_not_prune() {
                 actor_id: None,
                 actor_role: Some("admin"),
                 actor_kind: None,
+                actor_uid: None,
                 action: "create",
                 resource: "items",
                 entity_id: None,
@@ -3171,6 +3173,9 @@ async fn login_failure_is_recorded_as_login_failed() {
         .unwrap_or_else(|| panic!("expected a login_failed entry, got {:?}", result.rows));
     assert_eq!(entry.actor_username.as_deref(), Some("owner"));
     assert_eq!(entry.actor_role, None);
+    // ADR-0042 §8: a failed login has no actor, so no `actor_uid` either -
+    // even when the name that was tried is a real account's.
+    assert_eq!(entry.actor_uid, None);
     assert_eq!(entry.result, "failed");
 }
 
@@ -3195,6 +3200,57 @@ async fn login_success_is_recorded_as_login() {
             .any(|r| r.action == "login" && r.actor_username.as_deref() == Some("owner")),
         "expected a login entry, got {:?}",
         result.rows
+    );
+}
+
+/// ADR-0042 §8 (Issue #1195 stage B4): an own account's rows carry
+/// `actor_uid` = its `users.account_uid` - the value the session's wire
+/// `accountId` shows - on the login row (`audited_credential_verifier`), on a
+/// guarded request's row (`require_auth`'s snapshot) and on the logout row
+/// (`audit_logout_middleware`).
+#[tokio::test]
+async fn an_account_s_login_denial_and_logout_carry_its_account_uid() {
+    let (router, audit) = router_with_real_login().await;
+    let token = login_as_owner(&router).await;
+    let bearer = format!("Bearer {token}");
+    let identity = router
+        .clone()
+        .oneshot(
+            HttpRequest::get("/api/auth/identity")
+                .header(CLIENT_HEADER.0, CLIENT_HEADER.1)
+                .header("Authorization", &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let account_uid = body_json(identity).await["accountId"]
+        .as_str()
+        .expect("an account session has an accountId")
+        .to_string();
+    router
+        .oneshot(
+            HttpRequest::post("/api/auth/logout")
+                .header(CLIENT_HEADER.0, CLIENT_HEADER.1)
+                .header("Authorization", &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let mut rows = audit.list(ListParams::default()).await.unwrap().rows;
+    rows.sort_by_key(|row| row.id);
+    let uids: Vec<_> = rows
+        .iter()
+        .map(|row| (row.action.as_str(), row.actor_uid.as_deref()))
+        .collect();
+    assert_eq!(
+        uids,
+        [
+            ("login", Some(account_uid.as_str())),
+            ("logout", Some(account_uid.as_str()))
+        ]
     );
 }
 

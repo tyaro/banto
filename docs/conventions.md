@@ -74,7 +74,9 @@ handler を足すときに包む必要は無いが、**handler の中の順序�
 - **監査の主体は、認可したときのスナップショットを使う**（書き込みの後に引き直さない。その間に
   セッションが終わっていると主体が取れない。[ADR-0034](adr/0034-owner-identity-builtin-admin.md) §3）。
   ガードが、通したセッションから監査の主体（`AuditActor`: `actor_username`・`actor_id`・`actor_role`・
-  `actor_kind`）を 1 回だけ作る。REST は `require_auth` がリクエストに付け、handler は
+  `actor_kind`・`actor_uid`）を 1 回だけ作る。`actor_uid` は利用者の `users.account_uid`（参加のアプリの
+  セッションでは証明の `sub`）で、grant・組み込みの `admin`・ローカル・CLI は持たない（NULL）。記録だけで、
+  認可の入力にしない（[ADR-0042](adr/0042-shared-identity-assertion.md) 決定 §8）。REST は `require_auth` がリクエストに付け、handler は
   `Extension<AuditActor>` で受け取って `record_write` に渡す。Tauri は `require_role` の戻り値（`Caller`）を
   `record_ok` に渡す。拒否の監査も同じスナップショットで書く。**誰に帰属させるかを決める関数は 1 つ**
   （`AuditActor::attribute`。見るのは配線が付けた印だけで、id・name からは決めない。§10）。

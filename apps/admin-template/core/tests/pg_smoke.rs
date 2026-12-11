@@ -67,6 +67,11 @@ async fn app_layer_crud_round_trips_on_postgres() {
     a_v7_database_is_refused_on_postgres(&url).await;
     reset_schema(&url).await;
 
+    // Issue #1195 stage B4 (ADR-0042 §8): `0017` adds `audit_log.actor_uid`
+    // and leaves the rows that were already there NULL.
+    migration_0017_leaves_existing_audit_rows_null_on_postgres(&url).await;
+    reset_schema(&url).await;
+
     // migrations-postgres + deterministic 1,000-row seed.
     let db = init_db_from_target(&url)
         .await
@@ -516,6 +521,7 @@ async fn app_layer_crud_round_trips_on_postgres() {
                 actor_id: None,
                 actor_role: Some("editor"),
                 actor_kind: None,
+                actor_uid: None,
                 action: "create",
                 resource: "items",
                 entity_id: Some(&i.to_string()),
@@ -655,6 +661,7 @@ async fn audit_related_record_history_on_postgres(audit: &AuditLogService, db: &
                 actor_id: None,
                 actor_role: Some("editor"),
                 actor_kind: None,
+                actor_uid: None,
                 action: "create",
                 resource,
                 entity_id: Some(entity_id),
@@ -762,6 +769,7 @@ async fn audit_snapshot_boundary_on_postgres(audit: &AuditLogService, db: &banto
                     actor_id: None,
                     actor_role: Some("admin"),
                     actor_kind: None,
+                    actor_uid: None,
                     action: "create",
                     resource: "items",
                     entity_id: None,
@@ -910,6 +918,102 @@ async fn audit_snapshot_boundary_on_postgres(audit: &AuditLogService, db: &banto
 
 const V7_USERS: &str = include_str!("fixtures/v7.11.0/postgres-0003_users.sql");
 const V7_AUDIT_LOG: &str = include_str!("fixtures/v7.11.0/postgres-0005_audit_log.sql");
+
+/// PostgreSQL twin of `db::tests::migration_0017_adds_actor_uid_and_leaves_existing_rows_null`
+/// (Issue #1195 stage B4, ADR-0042 §8): a database before `0017` with an account
+/// and an audit row of it is brought up by the normal startup; the old row's
+/// `actor_uid` stays NULL (no backfill - the owner's decision 7), a row
+/// written afterwards carries the uid, and `actorUid` is filterable.
+async fn migration_0017_leaves_existing_audit_rows_null_on_postgres(url: &str) {
+    use admin_template_core::audit::AuditActor;
+    use banto_core::{FilterOp, FilterState};
+
+    let pool = banto_storage::connect_postgres(url)
+        .await
+        .expect("connect for the schema before 0017");
+    sqlx::migrate!("./migrations-postgres")
+        .run_to(15, &pool)
+        .await
+        .expect("migrations up to 0015");
+    let alice_id: i64 = sqlx::query_scalar(
+        "INSERT INTO users (username, password_hash, display_name, account_uid) \
+         VALUES ('alice', 'unused', 'Alice', 'uid-alice') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("an account before 0017");
+    sqlx::query(
+        "INSERT INTO audit_log \
+         (actor_username, actor_id, actor_role, actor_kind, action, resource, origin, result) \
+         VALUES ('alice', $1, 'admin', 'account', 'update', 'items', 'rest', 'ok')",
+    )
+    .bind(alice_id)
+    .execute(&pool)
+    .await
+    .expect("an audit row before 0017");
+    pool.close().await;
+
+    let db = init_db_from_target(url)
+        .await
+        .expect("startup applies 0017 to a database at 0015");
+    let audit = AuditLogService::new(db.clone());
+    let alice = AuditActor::account("alice", alice_id, Some("uid-alice"), "admin");
+    audit
+        .try_record(AuditEntry::by(
+            Some(&alice),
+            "rest",
+            "update",
+            "items",
+            None,
+            None,
+            "ok",
+        ))
+        .await
+        .expect("an audit row after 0017");
+    // The spool path's INSERT (`record`) writes the column too.
+    audit
+        .record(AuditEntry::by(
+            Some(&AuditActor::shared_account("bob", "uid-bob", "viewer")),
+            "rest",
+            "login",
+            "auth",
+            None,
+            None,
+            "ok",
+        ))
+        .await;
+    let mut rows = audit
+        .list(ListParams::default())
+        .await
+        .expect("audit list")
+        .rows;
+    rows.sort_by_key(|row| row.id);
+    let uids: Vec<_> = rows
+        .iter()
+        .map(|row| (row.actor_id, row.actor_uid.as_deref()))
+        .collect();
+    assert_eq!(
+        uids,
+        [
+            (Some(alice_id), None),
+            (Some(alice_id), Some("uid-alice")),
+            (None, Some("uid-bob"))
+        ]
+    );
+    let filtered = audit
+        .list(ListParams {
+            filters: vec![FilterState {
+                field: "actorUid".to_string(),
+                op: FilterOp::Eq,
+                value: serde_json::json!("uid-alice"),
+            }],
+            ..ListParams::default()
+        })
+        .await
+        .expect("audit list filtered by actorUid");
+    assert_eq!(filtered.total_count, 1);
+    db.as_postgres().expect("postgres handle").close().await;
+}
 
 /// Plan §4.1 / §9.1 on PostgreSQL: a database built by the v7.11.0 migrations
 /// (0001-0013, with the original `0003`/`0005`) stops at startup with the

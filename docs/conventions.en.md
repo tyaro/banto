@@ -90,7 +90,11 @@ that order (reviewed in S2 of Issue #793):
   there is no actor to find;
   [ADR-0034](adr/0034-owner-identity-builtin-admin.en.md) §3). The guard builds
   the audit actor (`AuditActor`: `actor_username`, `actor_id`, `actor_role`,
-  `actor_kind`) once, from the session it let through. On REST `require_auth`
+  `actor_kind`, `actor_uid`) once, from the session it let through.
+  `actor_uid` is the account's `users.account_uid` (the assertion's `sub` for
+  a joining app's session); a grant, the built-in `admin`, `local` and the CLI
+  have none (NULL). It is a record only, never an input to authorization
+  ([ADR-0042](adr/0042-shared-identity-assertion.en.md) decision §8). On REST `require_auth`
   attaches it to the request and a handler takes it with
   `Extension<AuditActor>` and passes it to `record_write`; on Tauri
   `require_role` returns it (`Caller`) and the command passes it to

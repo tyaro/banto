@@ -960,9 +960,11 @@ impl AsRef<AuditActor> for Caller {
 /// §3) - the Tauri twin of `banto_server::AuthState::audit_actor`, through
 /// the same rule ([`AuditActor::attribute`], conventions §1):
 ///
-/// - an account: its username, `actor_id` = its `users.id`, kind `account`;
+/// - an account: its username, `actor_id` = its `users.id`, kind `account`,
+///   `actor_uid` = its `users.account_uid` (ADR-0042 §8);
 /// - the no-login session ([`DesktopSession::AuthDisabledLocal`]): the
-///   built-in `admin`, `actor_id` = the built-in row's id, kind `local`. The
+///   built-in `admin`, `actor_id` = the built-in row's id, kind `local`, no
+///   `actor_uid` (the built-in `admin` has no `account_uid`). The
 ///   mark is the session's VARIANT - set by the wiring that installs it -
 ///   never its id or name (conventions §10). `actor_role` stays the mode's
 ///   role (a viewer stays `viewer`).
@@ -971,14 +973,20 @@ impl AsRef<AuditActor> for Caller {
 /// wire identity stay `local`.
 fn session_actor(builtin_admin_id: i64, session: &DesktopSession) -> AuditActor {
     let identity = session.identity();
-    let (account_id, kind, audit_as_builtin_admin) = match session {
-        DesktopSession::Account(_) => (Some(identity.id), ACTOR_KIND_ACCOUNT, false),
-        DesktopSession::AuthDisabledLocal(_) => (None, ACTOR_KIND_LOCAL, true),
+    let (account_id, account_uid, kind, audit_as_builtin_admin) = match session {
+        DesktopSession::Account(_) => (
+            Some(identity.id),
+            identity.account_uid.as_deref(),
+            ACTOR_KIND_ACCOUNT,
+            false,
+        ),
+        DesktopSession::AuthDisabledLocal(_) => (None, None, ACTOR_KIND_LOCAL, true),
     };
     AuditActor::attribute(
         ActorSession {
             username: &identity.username,
             account_id,
+            account_uid,
             role: identity.role.as_str(),
             kind,
             audit_as_builtin_admin,
@@ -990,7 +998,12 @@ fn session_actor(builtin_admin_id: i64, session: &DesktopSession) -> AuditActor 
 /// [`session_actor`] of an account that is not (yet) the slot's session: a
 /// login that just succeeded, an account session being replaced.
 fn account_actor(identity: &UserIdentity) -> AuditActor {
-    AuditActor::account(&identity.username, identity.id, identity.role.as_str())
+    AuditActor::account(
+        &identity.username,
+        identity.id,
+        identity.account_uid.as_deref(),
+        identity.role.as_str(),
+    )
 }
 
 /// Require an active webview session holding the per-user `permission`

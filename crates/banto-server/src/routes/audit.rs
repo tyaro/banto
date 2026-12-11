@@ -28,6 +28,7 @@ pub fn audited_credential_verifier(
                     let actor = AuditActor::account(
                         &identity.username,
                         identity.id,
+                        identity.account_uid.as_deref(),
                         identity.role.as_str(),
                     );
                     record_write(&audit, &actor, "login", "auth", None, None).await;

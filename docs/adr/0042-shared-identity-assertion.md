@@ -431,6 +431,48 @@
   ログイン・ログアウトの監査（今の `audited_credential_verifier` に当たるもの。段 B4 の `actor_uid` と合わせて）、
   Tauri のセッション（下流）。
 
+**段 B4 で決めたこと（2026-12-11、監査の `actor_uid` の PR。feature の外）**:
+
+- **型と主体ごとの値**: `AuditActor.uid: Option<String>`（`#[non_exhaustive]` は付けない）。主体を決める関数は
+  今までどおり `AuditActor::attribute` の 1 つで、入力の `ActorSession` に `account_uid: Option<&str>` を足した。
+
+  | 主体                                               | `actor_id`        | `actor_kind`            | `actor_uid`                |
+  | -------------------------------------------------- | ----------------- | ----------------------- | -------------------------- |
+  | 自前のアカウントのセッション（REST・Tauri）        | 自分の `users.id` | `account`               | 自分の `users.account_uid` |
+  | 参加のセッション（`External`）                     | NULL              | `account`               | 証明の `sub`               |
+  | 印つきの grant・ログインなし（組み込みの `admin`） | 組み込みの行の id | `grant:<kind>`・`local` | NULL                       |
+  | 印の無い grant                                     | NULL              | `grant:<kind>`          | NULL                       |
+  | CLI（組み込みの `admin` の名義）                   | 組み込みの行の id | `cli`                   | NULL                       |
+  | アプリが組み立てる主体（API キーなど）             | アプリが決める    | アプリの語              | NULL（アカウントではない） |
+  | 主体の無い行（`login_failed` など）                | NULL              | NULL                    | NULL                       |
+
+  grant は、identity が何を持っていても `actor_uid` を持たない（`AuthState::audit_actor` が落とす）。印つきの
+  セッションは、配線が何を渡しても持たない（`attribute` が落とす）。
+
+- **`AuditActor::account` は `uid` を取る**（`account(username, id, uid, role)`）。参加のアプリのログインの行の
+  主体（セッションの前。`users.id` が無い）は、新しい `AuditActor::shared_account(username, uid, role)`。
+- **migration**: テンプレートのアプリの `0017_audit_log_actor_uid.sql`（両方言）。`actor_uid TEXT`（NULL 可・
+  外部キーなし）と索引 `idx_audit_log_actor_uid`。**既にある行は書き換えない**（「オーナーの決定」7。アカウントが
+  残っていても埋めない）。保留の書き込み（spool）のファイルは、欄が無ければ NULL で読む。
+- **出力の口**: 監査の一覧（`POST /api/audit-log/list` と Tauri の `audit_log_list`。どちらも同じ
+  `AuditLogEntry` を返す）に `actorUid` を足し、絞り込み・並べ替え・検索の欄にも入れた（`column_map`）。画面の
+  型（`auditLogAdmin.ts` の `AuditLogEntry`）にも足した。**画面の表示は変えていない**（段 B5）。監査の CSV の出力の口は
+  無い。設定の下書きの履歴（`config_history`）の主体の列には足していない（範囲外）。
+- **参加の側のログイン・ログアウトの監査**: [`JoinerConfig::audit`](../../crates/banto-server/src/auth/identity_joiner.rs)
+  （必須。`JoinerConfig::new` の引数）に、自前の `audited_credential_verifier` と同じ形で書く。
+  - 発行元が証明を出し、確かめられた → `login`（主体は証明の写し。`actor_uid` = `sub`）。自前と同じく「資格情報が
+    正しいと確かめた」時点で書く。
+  - 発行元が「違う資格情報」と答えた → `login_failed`（試した名前を切り詰めて。主体のほかの列は NULL）。
+  - **③ 届かない・④ 確かめられない・発行元の 429・自分の 429・`nonce` の表がいっぱい → 書かない**。資格情報が
+    判定されていないので失敗の数に入らず、発行元が止まっている間、資格情報なしで叩ける口から行をいくらでも
+    増やせてしまうため（conventions §1）。④ は今までどおり知らせに出る。
+  - ログアウトは、今までと同じ `audit_logout_middleware` で `auth_routes` を包む（主体は、切る前の束ねから
+    `AuthState::audit_actor` が作る。切るセッションの無いログアウトは書かない）。新しい口は足していない。
+- **発行元の監査**: 証明を出した行（`issue`）の主体に `actor_uid` = `sub` が入る。断った行（`issue_failed`）と
+  見直しの失効（`review_revoked`）は主体を持たないまま（`sub` は detail にある。段 B2a のとおり）。
+- **版**: `AuditActor`・`ActorSession`・`AuditEntry` の公開フィールドの追加と、`AuditActor::account` の引数の
+  追加は、struct リテラルや呼び出しを書いている下流のソースを壊す（major の見込み）。
+
 版の判定（major か minor か）は、各段の PR で [publishing.md](../publishing.md) の規約に照らす。見込み:
 `AuditActor` の公開フィールドの追加（B4）と `SessionValidation` の形の追加（B3）は、struct リテラルや網羅の
 `match` を書いている下流のソースを壊す。

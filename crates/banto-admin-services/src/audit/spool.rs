@@ -125,6 +125,9 @@ pub(super) struct PendingEntry {
     /// Absent in a file spooled before v8.0.0 (reads as `None`).
     #[serde(default)]
     pub actor_kind: Option<String>,
+    /// Absent in a file spooled before the column existed (reads as `None`).
+    #[serde(default)]
+    pub actor_uid: Option<String>,
     pub action: String,
     pub resource: String,
     pub entity_id: Option<String>,
@@ -146,6 +149,7 @@ impl PendingEntry {
             actor_id: entry.actor_id,
             actor_role: entry.actor_role.map(str::to_string),
             actor_kind: entry.actor_kind.map(str::to_string),
+            actor_uid: entry.actor_uid.map(str::to_string),
             action: entry.action.to_string(),
             resource: entry.resource.to_string(),
             entity_id: entry.entity_id.map(str::to_string),
