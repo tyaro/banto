@@ -565,6 +565,60 @@
 - **版**: `LoginOutcome` の variant の追加は、網羅の `match` を書いている下流のソースを壊す（段 B4 で既に
   major）。feature `identity` の中の追加（`JoinerConfig` の欄）は、未リリースの段 B3 からの変更。
 
+**段 B5c で決めたこと（2026-12-12、参加のアプリの画面の部品の PR。`@banto/ui`・`@banto/admin-core`。Rust は
+変えていない）**:
+
+- **置き場**: 見た目の部品は `@banto/ui`（`UserManagementNotice`・`IdentityLoginNotice`・`IdentityLinkBanner`、
+  関数 `identityLoginText`）、値の読み取りと読み直しは `@banto/admin-core`（`AuthOperationResult.errorKind`・
+  `status()` の `userManagement`・`AuthProvider.identityLink()`・`createIdentityLinkMonitor`）。`@banto/ui` は
+  ほかのパッケージを import しない（conventions §5）ので、値は props で受ける。テンプレートの本物の画面
+  （users・ログイン・レイアウト）には配線しない（「オーナーの決定」3）。見本は模擬のデータの `/ui-demo/joiner`。
+- **ログイン画面**: `kind` は `AuthOperationResult.errorKind` で渡す（`error` はサーバーの文言のまま）。画面は
+  `identityLoginText(errorKind, messages) ?? error` で、③・④ のときだけ自分の文言（i18n）に置き換える。ほかの
+  失敗は `undefined` が返るので、**自前のアカウントの 503 の表示は変わらない**。
+- **管理先のリンク**: URL はサーバーが検査しているが、リンクにする所（`parseUserManagement`・
+  `safeManagementUrl`）でも、資格を含まない `http(s)` だけを通す。
+- **帯の読み直し（`createIdentityLinkMonitor`）**: 状態を押して知らせる口は無いので、`GET /api/auth/identity` を
+  読み直す。
+  - **間隔は 60 秒**（参加の見直しの既定の間隔。それより細かく読んでも新しいことは分からない）。前の読み取りが
+    終わってから数える。
+  - **タブが見えていて、前の読み取りの後に利用者の操作（キー・ポインター・タブへ戻る）があったときだけ読む**。
+    期限が来ても操作が無ければ、次の操作のときに読む。`GET /api/auth/identity` は、ほかの要求と同じに
+    セッションの無操作の期限を延ばす（`IdleWindow::Slide`）。タイマーだけで読み続けると、開いたまま放置した
+    画面のセッションが無操作の期限で切れなくなるので、そうしない。
+  - 読み取りは同時に 1 つ。`refresh()`（画面の移動など）は間隔を待たない。
+  - **1 回の読み取りの期限は 50 秒**（`timeoutMs`。下限 1 秒、切れない）。接続や本文が途中で止まると、読み取りが
+    終わらず、次の読み取りも `refresh()` も進まなくなるので、期限で打ち切る。切れた読み取りは中断し（読み手に
+    渡した `AbortSignal`。HTTP の `fetch` と本文の読み込みまで届く。Tauri など差し込みの読み手も同じ signal を
+    受ける）、読み手が signal を見なくても「失敗した読み取り」として扱う: 表示は直前のまま、次の読み取りは
+    いつもどおり 60 秒後が期限、待っていた `refresh()` はその場で 1 回読む。切れた読み取りの応答は、遅れて
+    届いても反映しない。**期限が切れることは利用者の操作ではない**ので、放置された画面はその後も何も送らない
+    （無操作の期限を延ばさない）。50 秒にした理由: `GET /api/auth/identity` は手元の値を返すだけでなく、見直しの時期に
+    来たセッションでは発行元の再照合を待つ。サーバーは 1 往復ごとに `request_timeout`（既定 10 秒）で切り、待つ
+    側の上限は `request_timeout × 4`（`VERDICT_WAIT_ROUND_TRIPS`。鍵の更新は 3 往復）＝既定 40 秒。これより
+    短い期限だと、サーバーが返そうとしている結論を捨てて、帯が前の状態のまま残る。そこで、**この 40 秒より長く
+    （余裕 10 秒）、読み直しの間隔（60 秒）より短く**した（止まった読み取りも次の読み取りの前に終わる）。
+    データの要求の期限（20 秒）とは別の値。HTTP の `identityLink()` そのものにも期限がある
+    （`identityLinkTimeoutMs`、既定 55 秒。signal を渡さずに直接呼ぶ所のため。監視の 50 秒が先に効くよう、
+    少し長くした）。アプリがサーバーの `request_timeout` を変えたら、`timeoutMs`・`identityLinkTimeoutMs` も
+    `request_timeout × 4` に余裕を足した値へ合わせる（間隔より短く）。
+  - **失敗した読み取り（届かない・500・古い応答）は表示を変えない**。サーバーそのものに届かないことは接続の
+    表示（`createConnectionMonitor`）の役目で、帯は「発行元との間」だけを言う。
+  - **世代**: `reset()`（ログアウト・ログイン・別のタブの変更。`onCredentialChanged` につなぐ）と `stop()`
+    （アンマウント）は世代を進め、表示をすぐ消し、途中の読み取りを中断する。古い世代の応答は、後から届いても
+    反映しない（前の利用者の「つながらない」が次の利用者の画面に出ない）。HTTP の読み取りも、途中でトークンが
+    替わった応答を捨てる。読み取りはトークンを消さない（セッションの終わりを決めるのは `resolve` だけ）。
+  - **④ の時刻**: 503 には時刻が無いので、同じ世代で前に読めた時刻があればそれを出し、無ければ時刻の行を出さない。
+- **読み上げ**: 帯そのものは live region にしない。見えない `role="status"`（polite）の領域に、状態が**変わった
+  ときだけ**文言を入れる（③・④ になった・つながり直した）。同じ状態の読み直しと時刻は読まない。ログインの案内は
+  送信への答えなので `role="alert"`。
+- **REST と Tauri（conventions §1）**: mutating な操作は無い。Tauri の参加のアプリは、同じ形
+  （`IdentityLinkReading`）を返す `read` を自分のコマンドで渡す（`AuthState::identity_link` は無操作の期限を
+  延ばさない）。
+- **この段に入れていないこと**: `igen` を進める・鍵の作り直しの画面と確認、無操作の期限を延ばさない読み取りの
+  REST の口（あれば、操作の有無によらず読める）、Tauri の provider の `errorKind`・`identityLink`。
+- **版**: 追加だけ（任意の欄・新しい export）。minor。
+
 版の判定（major か minor か）は、各段の PR で [publishing.md](../publishing.md) の規約に照らす。見込み:
 `AuditActor` の公開フィールドの追加（B4）と `SessionValidation` の形の追加（B3）は、struct リテラルや網羅の
 `match` を書いている下流のソースを壊す。

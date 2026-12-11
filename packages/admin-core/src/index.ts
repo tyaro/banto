@@ -26,13 +26,29 @@ export type {
 	AuthOperationResult,
 	CredentialRevision,
 	Identity,
+	IdentityLinkReading,
+	IdentityRefusalKind,
 	LegacyAuthProvider,
 	NotificationKind,
 	Notifier,
 	ResolvedAuth,
 	SessionKind,
-	StandardAuthProvider
+	StandardAuthProvider,
+	UserManagement
 } from './provider';
+// ADR-0042 段 B5c: what a joining app's screens read (login refusal kind,
+// where users are managed, the session's link to the issuer).
+export { identityRefusalKind, parseUserManagement } from './provider';
+export {
+	createIdentityLinkMonitor,
+	DEFAULT_IDENTITY_LINK_INTERVAL_MS,
+	DEFAULT_IDENTITY_LINK_TIMEOUT_MS,
+	VERIFIED_AT_TOLERANCE_MS,
+	type IdentityLinkMonitor,
+	type IdentityLinkMonitorOptions,
+	type IdentityLinkPage,
+	type IdentityLinkStatus
+} from './identityLinkMonitor.svelte';
 
 export type { FieldError, ErrorBody, NetworkFailure } from './errors';
 export {
@@ -171,8 +187,10 @@ export {
 	createHttpDataProvider,
 	createHttpAuthProvider,
 	DEFAULT_REQUEST_TIMEOUT_MS,
+	DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS,
 	type HttpDataProviderOptions,
 	type HttpAuthProviderOptions,
+	type HttpAuthProvider,
 	type HttpRequestResult
 } from './providers/http';
 

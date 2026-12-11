@@ -1,6 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isProviderError } from '../src/errors';
-import { createHttpAuthProvider, createHttpDataProvider } from '../src/providers/http';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isProviderError, ProviderError, StaleAnswerError } from '../src/errors';
+import {
+	createHttpAuthProvider,
+	createHttpDataProvider,
+	DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS
+} from '../src/providers/http';
 
 interface Item {
 	id: number;
@@ -321,7 +325,7 @@ describe('createHttpAuthProvider', () => {
 	});
 
 	it('login shows the message of a refusal, also when its kind is not an ErrorBody kind (ADR-0042 段 B5a)', async () => {
-		const refusals: [number, unknown, string][] = [
+		const refusals: [number, unknown, string, string?][] = [
 			// The own account 503 (Issue #204) and the lockout: as before.
 			[
 				503,
@@ -333,31 +337,281 @@ describe('createHttpAuthProvider', () => {
 				{ kind: 'other', message: '一時的にロックされています。' },
 				'一時的にロックされています。'
 			],
-			// A joining app's two kinds: unknown to `ErrorBody`, the message still shows.
+			// A joining app's two kinds: unknown to `ErrorBody`, the message still
+			// shows, and the kind is handed on as `errorKind` (段 B5c).
 			[
 				503,
 				{ kind: 'identity_unreachable', message: '利用者管理につながりません。' },
-				'利用者管理につながりません。'
+				'利用者管理につながりません。',
+				'identity_unreachable'
 			],
 			[
 				503,
 				{ kind: 'identity_unverified', message: '利用者管理の応答を確かめられません。' },
-				'利用者管理の応答を確かめられません。'
+				'利用者管理の応答を確かめられません。',
+				'identity_unverified'
 			],
+			// Any other unknown kind: its words, no `errorKind`.
+			[503, { kind: 'something_new', message: '別の理由です。' }, '別の理由です。'],
 			// Nothing to show: the status line, as before.
 			[503, { kind: 'identity_unreachable' }, '503 Service Unavailable'],
 			[503, { message: 'no kind' }, '503 Service Unavailable'],
 			[503, 'plain text', '503 Service Unavailable']
 		];
-		for (const [status, body, error] of refusals) {
+		for (const [status, body, error, errorKind] of refusals) {
 			const fetchFn = vi.fn().mockResolvedValue(jsonResponse(status, body, 'Service Unavailable'));
 			const provider = createHttpAuthProvider({ fetchFn });
 
 			const result = await provider.login({ username: 'admin', password: 'admin' });
 
-			expect(result).toEqual({ success: false, error });
+			expect(result).toEqual(
+				errorKind ? { success: false, error, errorKind } : { success: false, error }
+			);
 			expect(provider.getToken()).toBeNull();
 		}
+	});
+
+	it('status hands on userManagement only when it is a name and a plain http(s) URL (ADR-0042 段 B5c)', async () => {
+		const cases: [unknown, unknown][] = [
+			[{ grants: {} }, { grants: {} }],
+			[
+				{
+					grants: { publicViewer: true },
+					userManagement: { name: '基幹', url: 'https://id.test/' }
+				},
+				{
+					grants: { publicViewer: true },
+					userManagement: { name: '基幹', url: 'https://id.test/' }
+				}
+			],
+			[{ userManagement: { name: '基幹' } }, { grants: {}, userManagement: { name: '基幹' } }],
+			// A URL that must not become a link is dropped; the name stays.
+			[
+				{ userManagement: { name: '基幹', url: 'javascript:alert(1)' } },
+				{ grants: {}, userManagement: { name: '基幹' } }
+			],
+			[
+				{ userManagement: { name: '基幹', url: 'https://u:p@id.test/' } },
+				{ grants: {}, userManagement: { name: '基幹' } }
+			],
+			[{ userManagement: { name: ' ' } }, { grants: {} }],
+			[{ userManagement: 'x' }, { grants: {} }]
+		];
+		for (const [body, expected] of cases) {
+			const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, body));
+			expect(await createHttpAuthProvider({ fetchFn }).status?.()).toEqual(expected);
+		}
+	});
+
+	describe('identityLink (ADR-0042 段 B5c)', () => {
+		const identity = { id: '1', name: 'tanaka', role: 'editor', kind: 'account', permissions: [] };
+		const read = (response: Response | Error) => {
+			const fetchFn =
+				response instanceof Error
+					? vi.fn().mockRejectedValue(response)
+					: vi.fn().mockResolvedValue(response);
+			const provider = createHttpAuthProvider({ fetchFn });
+			return { provider, fetchFn };
+		};
+
+		it('sends nothing without a token', async () => {
+			const { provider, fetchFn } = read(jsonResponse(200, null));
+			expect(await provider.identityLink()).toEqual({ status: 'none' });
+			expect(fetchFn).not.toHaveBeenCalled();
+		});
+
+		it('reads the link of the identity answer, and clears nothing', async () => {
+			const answers: [Response, unknown][] = [
+				[
+					jsonResponse(200, {
+						...identity,
+						identityLink: { state: 'verified', verifiedSecondsAgo: 12 }
+					}),
+					{ status: 'verified', verifiedSecondsAgo: 12 }
+				],
+				[
+					jsonResponse(200, {
+						...identity,
+						identityLink: { state: 'unreachable', verifiedSecondsAgo: 300 }
+					}),
+					{ status: 'unreachable', verifiedSecondsAgo: 300 }
+				],
+				// An own account, a grant: no link.
+				[jsonResponse(200, identity), { status: 'none' }],
+				[jsonResponse(200, null), { status: 'none' }],
+				[jsonResponse(401, { kind: 'unauthorized' }), { status: 'none' }],
+				[
+					jsonResponse(503, { kind: 'identity_unverified', message: '確かめられません。' }),
+					{ status: 'unverified' }
+				]
+			];
+			for (const [response, expected] of answers) {
+				sessionStorage.setItem('banto.auth.token', 'tok');
+				const { provider, fetchFn } = read(response);
+				expect(await provider.identityLink()).toEqual(expected);
+				expect(fetchFn.mock.calls[0][0]).toBe('/api/auth/identity');
+				// Ending a session stays `resolve`'s.
+				expect(provider.getToken()).toBe('tok');
+			}
+		});
+
+		it('rejects what is not an answer about the link', async () => {
+			const failures: (Response | Error)[] = [
+				new TypeError('failed to fetch'),
+				jsonResponse(500, { kind: 'other', message: 'busy' }),
+				jsonResponse(503, { kind: 'other', message: 'own account' }),
+				jsonResponse(200, { ...identity, identityLink: { state: 'new', verifiedSecondsAgo: 1 } }),
+				jsonResponse(200, { ...identity, identityLink: { state: 'verified' } }),
+				jsonResponse(200, { nonsense: true })
+			];
+			for (const failure of failures) {
+				sessionStorage.setItem('banto.auth.token', 'tok');
+				const { provider } = read(failure);
+				await expect(provider.identityLink()).rejects.toBeInstanceOf(Error);
+				expect(provider.getToken()).toBe('tok');
+			}
+		});
+
+		it('rejects an answer about a token that was replaced meanwhile', async () => {
+			sessionStorage.setItem('banto.auth.token', 'old');
+			const fetchFn = vi.fn().mockImplementation(async () => {
+				sessionStorage.setItem('banto.auth.token', 'new');
+				return jsonResponse(200, {
+					...identity,
+					identityLink: { state: 'unreachable', verifiedSecondsAgo: 1 }
+				});
+			});
+			const provider = createHttpAuthProvider({ fetchFn });
+			await expect(provider.identityLink()).rejects.toBeInstanceOf(StaleAnswerError);
+		});
+
+		describe('deadline and signal', () => {
+			/** A `fetch` that never answers, but honours the signal it was given. */
+			const stalledFetch = () =>
+				vi.fn(
+					(_url: string, init?: RequestInit) =>
+						new Promise<Response>((_, reject) => {
+							init?.signal?.addEventListener('abort', () =>
+								reject(new DOMException('aborted', 'AbortError'))
+							);
+						})
+				);
+			/** Headers arrive, the body never does (until the signal aborts it). */
+			const stalledBody = () =>
+				vi.fn(async (_url: string, init?: RequestInit) => {
+					const response = jsonResponse(200, null);
+					response.json = () =>
+						new Promise((_, reject) => {
+							init?.signal?.addEventListener('abort', () =>
+								reject(new DOMException('aborted', 'AbortError'))
+							);
+						});
+					return response;
+				});
+			const outcome = (promise: Promise<unknown>) => {
+				const seen: { error?: unknown; value?: unknown; settled: boolean } = { settled: false };
+				promise.then(
+					(value) => Object.assign(seen, { value, settled: true }),
+					(error) => Object.assign(seen, { error, settled: true })
+				);
+				return seen;
+			};
+
+			beforeEach(() => {
+				vi.useFakeTimers();
+				sessionStorage.setItem('banto.auth.token', 'tok');
+			});
+			afterEach(() => {
+				vi.useRealTimers();
+			});
+
+			it('a connection that stalls rejects at the deadline, and keeps the token', async () => {
+				const fetchFn = stalledFetch();
+				const provider = createHttpAuthProvider({ fetchFn: fetchFn as unknown as typeof fetch });
+				const seen = outcome(provider.identityLink());
+				await vi.advanceTimersByTimeAsync(DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS - 1);
+				expect(seen.settled).toBe(false);
+				await vi.advanceTimersByTimeAsync(1);
+				expect(seen.error).toBeInstanceOf(ProviderError);
+				expect((seen.error as ProviderError).networkFailure).toBe('timeout');
+				expect((fetchFn.mock.calls[0][1]?.signal as AbortSignal).aborted).toBe(true);
+				expect(provider.getToken()).toBe('tok');
+				expect(vi.getTimerCount()).toBe(0);
+			});
+
+			it('the default deadline lets through an answer the server gives at its own 40 s limit', async () => {
+				// request_timeout 10 s x 4 round trips; the default must sit above it.
+				expect(DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS).toBeGreaterThan(40_000);
+				const fetchFn = vi.fn(
+					() =>
+						new Promise<Response>((resolve) => {
+							setTimeout(
+								() =>
+									resolve(
+										jsonResponse(200, {
+											...identity,
+											identityLink: { state: 'verified', verifiedSecondsAgo: 1 }
+										})
+									),
+								39_000
+							);
+						})
+				);
+				const provider = createHttpAuthProvider({ fetchFn: fetchFn as unknown as typeof fetch });
+				const seen = outcome(provider.identityLink());
+				await vi.advanceTimersByTimeAsync(39_000);
+				expect(seen.settled).toBe(true);
+				expect(seen.error).toBeUndefined();
+				expect(seen.value).toEqual({ status: 'verified', verifiedSecondsAgo: 1 });
+			});
+
+			it('a body that stalls rejects at the deadline too', async () => {
+				const provider = createHttpAuthProvider({
+					fetchFn: stalledBody() as unknown as typeof fetch,
+					identityLinkTimeoutMs: 2_000
+				});
+				const seen = outcome(provider.identityLink());
+				await vi.advanceTimersByTimeAsync(1_999);
+				expect(seen.settled).toBe(false);
+				await vi.advanceTimersByTimeAsync(1);
+				expect((seen.error as ProviderError).networkFailure).toBe('timeout');
+			});
+
+			it("the caller's signal reaches the request, in flight and in the body, with the deadline on or off", async () => {
+				for (const identityLinkTimeoutMs of [undefined, 0]) {
+					for (const make of [stalledFetch, stalledBody]) {
+						const fetchFn = make();
+						const provider = createHttpAuthProvider({
+							fetchFn: fetchFn as unknown as typeof fetch,
+							identityLinkTimeoutMs
+						});
+						const controller = new AbortController();
+						const seen = outcome(provider.identityLink({ signal: controller.signal }));
+						await vi.advanceTimersByTimeAsync(5);
+						expect(seen.settled).toBe(false);
+						controller.abort();
+						await vi.advanceTimersByTimeAsync(0);
+						expect(seen.error).toBeInstanceOf(Error);
+						expect((fetchFn.mock.calls[0][1]?.signal as AbortSignal).aborted).toBe(true);
+						expect(vi.getTimerCount()).toBe(0);
+					}
+				}
+			});
+
+			it('an answer in time leaves no timer behind', async () => {
+				const { provider } = read(
+					jsonResponse(200, {
+						...identity,
+						identityLink: { state: 'verified', verifiedSecondsAgo: 3 }
+					})
+				);
+				expect(await provider.identityLink()).toEqual({
+					status: 'verified',
+					verifiedSecondsAgo: 3
+				});
+				expect(vi.getTimerCount()).toBe(0);
+			});
+		});
 	});
 
 	it('login posts to /api/auth/login with the CSRF header and JSON credentials', async () => {

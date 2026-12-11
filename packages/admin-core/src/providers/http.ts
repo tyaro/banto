@@ -30,8 +30,12 @@ import type {
 	DeleteManyTarget,
 	DeleteOneOptions,
 	Identity,
-	ResolvedAuth
+	IdentityLinkReading,
+	IdentityRefusalKind,
+	ResolvedAuth,
+	UserManagement
 } from '../provider';
+import { identityRefusalKind, parseUserManagement } from '../provider';
 import type { ListParams, ListResult } from '../types';
 import { ProviderError, StaleAnswerError, type ErrorBody, type NetworkFailure } from '../errors';
 
@@ -85,20 +89,27 @@ async function errorFromResponse(response: Response): Promise<ProviderError> {
  * NOT `ErrorBody` kinds (a new one would break every consumer's exhaustive
  * `switch (body.kind)`), so they are read here only.
  */
-async function loginRefusalMessage(response: Response): Promise<string> {
+async function loginRefusal(
+	response: Response
+): Promise<{ error: string; errorKind?: IdentityRefusalKind }> {
 	const fallback = `${response.status} ${response.statusText}`;
 	let body: unknown;
 	try {
 		body = await response.json();
 	} catch {
-		return fallback;
+		return { error: fallback };
 	}
-	if (isErrorBody(body)) return new ProviderError(body).message;
+	if (isErrorBody(body)) return { error: new ProviderError(body).message };
 	if (typeof body === 'object' && body !== null) {
 		const { kind, message } = body as { kind?: unknown; message?: unknown };
-		if (typeof kind === 'string' && typeof message === 'string' && message !== '') return message;
+		if (typeof kind === 'string' && typeof message === 'string' && message !== '') {
+			// Stage B5c: the two kinds a joining app answers with are handed on
+			// (`errorKind`), so the login screen can word them itself.
+			const errorKind = identityRefusalKind(kind);
+			return errorKind ? { error: message, errorKind } : { error: message };
+		}
 	}
-	return fallback;
+	return { error: fallback };
 }
 
 /** The server never answered (Issue #637): same body as ever, marked `networkFailure`. */
@@ -120,6 +131,13 @@ function callerAbortedError(): ProviderError {
 
 /** Default deadline of a `createHttpDataProvider` request (Issue #637). */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
+
+/**
+ * Default deadline of `identityLink()`: above what the server waits for the
+ * issuer's re-check (10 s x 4 round trips = 40 s) and a little above the
+ * monitor's own 50 s, so the monitor's deadline decides first.
+ */
+export const DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS = 55_000;
 
 /**
  * What one request learned about the connection (Issue #637), reported to
@@ -389,6 +407,18 @@ export interface HttpAuthProviderOptions {
 	 * without a stored token sends nothing and reports nothing.
 	 */
 	onRequestResult?: (result: HttpRequestResult) => void;
+	/**
+	 * Deadline of `identityLink()`'s request, body included (ADR-0042 stage
+	 * B5c). Default `DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS` (55 s); `<= 0`
+	 * turns it off. It combines with the caller's `signal` (whichever fires
+	 * first decides): `createIdentityLinkMonitor` aborts a read after its own
+	 * deadline (50 s), which fires first, and this one is for a caller that
+	 * passes no signal. Both sit above what the server waits for the issuer's
+	 * re-check (`request_timeout` 10 s x 4 = 40 s by default): if the app
+	 * changed `request_timeout`, change this and the monitor's `timeoutMs`
+	 * with it.
+	 */
+	identityLinkTimeoutMs?: number;
 }
 
 const DEFAULT_STORAGE_KEY = 'banto.auth.token';
@@ -402,6 +432,12 @@ function isIdentity(value: unknown): value is Identity {
 	const { id, name } = value as { id?: unknown; name?: unknown };
 	return typeof id === 'string' && typeof name === 'string';
 }
+
+/** What `createHttpAuthProvider` returns: an `AuthProvider` whose token can be read and whose `identityLink` is always there. */
+export type HttpAuthProvider = AuthProvider & {
+	getToken(): string | null;
+	identityLink(options?: { signal?: AbortSignal }): Promise<IdentityLinkReading>;
+};
 
 /**
  * `AuthProvider` backed by `fetch()` against `/api/auth/*` (spec §11.1/
@@ -438,9 +474,7 @@ function isIdentity(value: unknown): value is Identity {
  * - `onCredentialChanged` listeners hear every revision change except
  *   `resolve()`'s own clearing, which its answer carries instead.
  */
-export function createHttpAuthProvider(
-	options: HttpAuthProviderOptions = {}
-): AuthProvider & { getToken(): string | null } {
+export function createHttpAuthProvider(options: HttpAuthProviderOptions = {}): HttpAuthProvider {
 	return buildHttpAuthProvider(options).provider;
 }
 
@@ -456,7 +490,7 @@ export function createHttpAuthProvider(
  * other credential change (its compare-and-set no longer matches).
  */
 export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
-	provider: AuthProvider & { getToken(): string | null };
+	provider: HttpAuthProvider;
 	adoptToken(token: string | null): boolean;
 } {
 	const baseUrl = options.baseUrl ?? '';
@@ -596,7 +630,7 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 		return true;
 	}
 
-	const provider: AuthProvider & { getToken(): string | null } = {
+	const provider: HttpAuthProvider = {
 		async login(params: Record<string, unknown>): Promise<AuthOperationResult> {
 			const start = startOperation();
 			// Issue #838: `remember` also selects the server's session lifetime.
@@ -614,7 +648,7 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 				return { success: false, error: NETWORK_ERROR_MESSAGE };
 			}
 			if (!response.ok) {
-				return { success: false, error: await loginRefusalMessage(response) };
+				return { success: false, ...(await loginRefusal(response)) };
 			}
 			const body = (await response.json()) as { success: boolean; error?: string; token?: string };
 			if (body.success && body.token) {
@@ -720,7 +754,81 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 			};
 		},
 
-		async status(): Promise<{ grants: Record<string, boolean> }> {
+		/**
+		 * ADR-0042 stage B5c: ONE `GET /api/auth/identity` for the token held on
+		 * entry, read for its `identityLink` only. `200` with a link ->
+		 * `verified` / `unreachable`; `200` without one, `200 null`, `401` or no
+		 * token -> `none`; `503` with `identity_unverified` -> `unverified`.
+		 * Anything else rejects, and so does an answer about a token that was
+		 * replaced meanwhile. Unlike `resolve` it clears nothing.
+		 *
+		 * The request, body included, runs under a deadline
+		 * (`identityLinkTimeoutMs`) and the caller's `signal`: a connection or
+		 * a body that stalls rejects instead of pending for ever. It reports
+		 * nothing to `onRequestResult` (only `resolve()` does).
+		 */
+		async identityLink(linkOptions?: { signal?: AbortSignal }): Promise<IdentityLinkReading> {
+			const token = getToken();
+			if (!token) return { status: 'none' };
+			return guardedFetch(
+				fetchFn,
+				`${baseUrl}/api/auth/identity`,
+				// The signal is here too: with the deadline off, `init` goes through as it is.
+				{ method: 'GET', headers: headersFor(token, false), signal: linkOptions?.signal },
+				{
+					timeoutMs: options.identityLinkTimeoutMs ?? DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS,
+					signal: linkOptions?.signal
+				},
+				async (response) => {
+					let body: unknown;
+					try {
+						body = await response.json();
+					} catch (error) {
+						if (isAbortError(error)) throw error;
+						body = undefined;
+					}
+					if (getToken() !== token) throw new StaleAnswerError();
+					if (response.status === 401) return { status: 'none' };
+					const malformed = (): ProviderError =>
+						new ProviderError({
+							kind: 'other',
+							message: `${response.status} ${response.statusText}`
+						});
+					if (!response.ok) {
+						const kind =
+							typeof body === 'object' && body !== null
+								? (body as { kind?: unknown }).kind
+								: undefined;
+						if (response.status === 503 && kind === 'identity_unverified') {
+							return { status: 'unverified' };
+						}
+						throw isErrorBody(body) ? new ProviderError(body) : malformed();
+					}
+					if (body === null) return { status: 'none' };
+					if (!isIdentity(body)) throw malformed();
+					const link = (body as { identityLink?: unknown }).identityLink;
+					if (link === undefined || link === null) return { status: 'none' };
+					const { state, verifiedSecondsAgo } = link as {
+						state?: unknown;
+						verifiedSecondsAgo?: unknown;
+					};
+					if (
+						(state !== 'verified' && state !== 'unreachable') ||
+						typeof verifiedSecondsAgo !== 'number' ||
+						!Number.isFinite(verifiedSecondsAgo) ||
+						verifiedSecondsAgo < 0
+					) {
+						throw malformed();
+					}
+					return { status: state, verifiedSecondsAgo };
+				}
+			);
+		},
+
+		async status(): Promise<{
+			grants: Record<string, boolean>;
+			userManagement?: UserManagement;
+		}> {
 			let response: Response;
 			try {
 				response = await fetchFn(`${baseUrl}/api/auth/status`, {
@@ -734,11 +842,17 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 				return { grants: {} };
 			}
 			if (!response.ok) return { grants: {} };
-			const body = (await response.json()) as { grants?: Record<string, boolean> };
+			const body = (await response.json()) as {
+				grants?: Record<string, boolean>;
+				userManagement?: unknown;
+			};
 			// A response without `grants` (ADR-0017) means no kind is available:
 			// `{}` here so every caller reads `status().grants[kind] === true`
 			// without re-deriving the "absent means off" rule itself.
-			return { grants: body.grants ?? {} };
+			const grants = body.grants ?? {};
+			// ADR-0042 stage B5a: only a joining app that configured it has one.
+			const userManagement = parseUserManagement(body.userManagement);
+			return userManagement ? { grants, userManagement } : { grants };
 		},
 
 		async changePassword(

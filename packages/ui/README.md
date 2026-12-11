@@ -590,6 +590,55 @@ formatShortcut('Mod+S', 'mac'); // '⌘S'（記号だけ。文言は持たない
   幅が足りないとき・文字を拡大したときは折り返す。
 - `BantoGrid` との統合（grid がページ単位で表示する形）はまだ無い。今は上の例のように行を切って渡す。
 
+## 参加のアプリの画面の部品（#1195 段 B5c）
+
+利用者をほかのアプリ（発行元）と共有する「参加のアプリ」（ADR-0042）の画面に置く 3 つ。テンプレートの画面には
+配線していない（テンプレートは参加のアプリではない）。`@banto/ui` はデータの形を持たないので、値は
+`@banto/admin-core` の `authProvider.status()`・`login()`・`createIdentityLinkMonitor` から渡す。
+
+```svelte
+<script lang="ts">
+	import { createIdentityLinkMonitor } from '@banto/admin-core';
+	import { IdentityLinkBanner, UserManagementNotice, identityLoginText } from '@banto/ui';
+
+	// ログイン済みのレイアウト: 帯。アンマウントで止める
+	const link = createIdentityLinkMonitor({
+		read: (options) => authProvider.identityLink(options),
+		sessionChanged: (listener) => authProvider.onCredentialChanged(listener)
+	});
+	$effect(() => {
+		link.start();
+		return () => link.stop();
+	});
+
+	// ログイン画面: 今のエラーの表示に乗せる
+	// error = identityLoginText(result.errorKind, messages) ?? result.error;
+</script>
+
+<IdentityLinkBanner status={link.status} verifiedAt={link.verifiedAt} {messages} />
+
+<!-- 利用者の画面の代わり: status().userManagement があるときだけ -->
+{#if userManagement}
+	<UserManagementNotice management={userManagement} {messages} />
+{/if}
+```
+
+- **`UserManagementNotice`**（`management: { name, url? }`・`onopen?`・`messages?`）: 「利用者は〈表示名〉で管理しています。」
+  リンクは、資格を含まない `http(s)` の URL のときだけ出る（`safeManagementUrl`。新しいタブで開く）。`onopen(url)` を
+  渡すと、クリックをそちらへ渡す（Tauri のアプリが自分の開き方で開く）。live region ではない。
+- **`IdentityLoginNotice`**（`kind`・`messages?`）と **`identityLoginText(kind, messages?)`**: ログインの結果の
+  `errorKind` が `identity_unreachable`（発行元に届かない＝しばらくして再試行）・`identity_unverified`
+  （応答を確かめられない＝管理者に連絡）のときだけ文言を出す。ほかの失敗（パスワードの間違い・自前のアカウントの
+  503）には何も出さない／`undefined` を返すので、ログイン画面の今までの表示がそのまま残る。部品は `role="alert"`。
+- **`IdentityLinkBanner`**（`status`・`verifiedAt?`・`formatTime?`・`messages?`）: `status` が `unreachable`・
+  `unverified` の間だけ帯を出し、最後に確かめた時刻を添える（`verified`・`null` は何も描かない）。**読み上げ**:
+  帯そのものは live region ではない。見えない `role="status"` の領域が常にあり、`status` が**変わったときだけ**
+  文言を入れる（つながらなくなった・確かめられなくなった・つながり直した）。同じ状態の読み直し・時刻の変化・
+  `null`→`verified` は読まない。時刻は読み上げに入れない。
+- 文言は `UiMessages` の `userManagement*`・`identityLogin*`・`identityLink*`（docs/conventions.md §13）。
+
+見本は admin-template の `/ui-demo/joiner`（模擬のデータ。URL で開く）。
+
 ## LauncherBar（段階 5）
 
 macOS のドックのようなアイコンのランチャー（[nav-launcher-plan.md](../../docs/design/nav-launcher-plan.md)、

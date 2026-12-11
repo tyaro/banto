@@ -236,6 +236,17 @@ export {
 } from './shellNav';
 export { createShellDrawer, type ShellDrawer, type ShellDrawerOptions } from './shellDrawer.svelte';
 export { defaultUiMessages, type UiMessages } from './messages';
+// A joining app's screens (#1195 段 B5c, ADR-0042).
+export { default as UserManagementNotice } from './UserManagementNotice.svelte';
+export { default as IdentityLoginNotice } from './IdentityLoginNotice.svelte';
+export { default as IdentityLinkBanner } from './IdentityLinkBanner.svelte';
+export {
+	identityLoginText,
+	safeManagementUrl,
+	type IdentityLinkState,
+	type IdentityLoginRefusal,
+	type UserManagementPlace
+} from './identity';
 export type {
 	SegmentedOption,
 	StatusBadgeVariant,

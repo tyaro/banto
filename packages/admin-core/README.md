@@ -492,6 +492,46 @@ const tauri = createTauriIssuerAdmin({ invoke, commands: { listApps: 'my_apps_li
 - Tauri のコマンドの既定名は `identity_apps_list`・`identity_app_permissions`（引数 `aud`）・
   `identity_account_permissions_set`（引数 `id`・`kind`・`permissions`・`version`）。`DEFAULT_ISSUER_ADMIN_COMMANDS`。
 
+## 参加のアプリの画面が読む値（`errorKind`・`userManagement`・`createIdentityLinkMonitor`、Issue #1195 段 B5c）
+
+利用者を発行元と共有する参加のアプリ（ADR-0042）の画面が読む 3 つ。画面の部品は `@banto/ui` の
+`UserManagementNotice`・`IdentityLoginNotice`（`identityLoginText`）・`IdentityLinkBanner`。
+
+- **ログインの結果の `errorKind`**（`AuthOperationResult`）: 参加のアプリのログインの 503 の `kind`
+  （`identity_unreachable`＝発行元に届かない、`identity_unverified`＝応答を確かめられない）。ほかの失敗
+  （パスワードの間違い・ロック・自前のアカウントの 503）には付かない。`error` は今までどおりサーバーの文言。
+- **`status()` の `userManagement`**（`{ name, url? }`）: 参加のアプリが管理先を設定したときだけ。`url` は、資格を
+  含まない `http(s)` のときだけ残す（`parseUserManagement`）。
+- **`authProvider.identityLink()`**（HTTP の provider だけ）: `GET /api/auth/identity` の `identityLink` を 1 回読む。
+  `none`（セッションなし・参加のセッションでない）・`verified`・`unreachable`（`verifiedSecondsAgo` つき）・
+  `unverified`（503 と `identity_unverified`）。読めなかったとき・途中でトークンが替わったときは reject する。
+  トークンは消さない（セッションの終わりを決めるのは `resolve` のまま）。要求は本文の読み込みまで期限つき
+  （`createHttpAuthProvider({ identityLinkTimeoutMs })`、既定 55 秒。`<= 0` で切る）で、`{ signal }` を渡すと
+  その中断も `fetch` まで届く。
+- **`createIdentityLinkMonitor({ read, sessionChanged?, intervalMs?, timeoutMs?, page? })`**: 上を読み直して `status`・
+  `verifiedAt`（どちらもリアクティブ）を持つ。`start()`・`stop()`・`reset()`・`refresh()`。
+
+読み直しの規則（`tests/identityLinkMonitor.test.ts` で固定）:
+
+- `start()` で 1 回。その後は、前の読み取りが終わってから `intervalMs`（既定 60 秒＝参加の見直しの既定の間隔）で
+  次の読み取りが「期限」になる。期限の読み取りは、**タブが見えていて、前の読み取りの後に利用者の操作（キー・
+  ポインター・タブへ戻る）があったときだけ**走る。無ければ、次の操作まで待つ。隠れたタブ・放置されたタブは何も
+  送らない（`GET /api/auth/identity` はセッションの無操作の期限を延ばすので、タイマーだけでセッションを生かし
+  続けない）。
+- 読み取りは同時に 1 つ。`refresh()`（画面の移動・再試行のボタン）は間隔を待たずに読む。
+- 1 回の読み取りには期限がある（`timeoutMs`、既定 50 秒、下限 1 秒）。止まった読み取りは中断して（`read` に
+  渡した `signal`。自分で書いた読み手も、この signal で要求を止める）失敗の扱いにする: 表示は直前のまま、次の
+  読み取りはいつもどおり `intervalMs` 後が期限、待っていた `refresh()` はその場で 1 回読む。遅れて届いた応答は
+  捨てる。期限が切れることは利用者の操作ではないので、放置されたタブはその後も何も送らない。
+- 失敗した読み取りは表示を変えない（サーバーに届かないことは `createConnectionMonitor` が伝える）。
+- `reset()`（`sessionChanged` に `authProvider.onCredentialChanged` を渡すと、ログアウト・ログイン・別のタブの
+  変更で呼ばれる）は世代を進める: 表示をすぐ消し、途中の読み取りを中断し、遅れて届いた古い応答は捨てる。
+  `stop()`（アンマウント）も同じで、タイマーとリスナーを全部外す。
+- `verifiedAt` は、ブラウザの時計から `verifiedSecondsAgo` を引いた時刻。つながらない間は、5 秒以上動いたときだけ
+  置き換える（通信の遅れで表示の分が揺れない）。
+
+Tauri の参加のアプリは、同じ形（`IdentityLinkReading`）を返す `read` を自分のコマンドで渡す。
+
 ## 依存
 
 `dependencies`/`peerDependencies` は空。`@banto/*` 間の import もゼロ

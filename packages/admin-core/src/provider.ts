@@ -188,7 +188,79 @@ export interface AuthOperationResult {
 	 * stored; `success` is `false`. Absent means `false`.
 	 */
 	superseded?: boolean;
+	/**
+	 * Why a joining app (ADR-0042) could not log anybody in - the `kind` of
+	 * the login's `503` (stage B5a), so the login screen can word it itself
+	 * (`error` holds the server's words). Absent for every other failure: a
+	 * wrong password, a lockout, an own account's `503`.
+	 */
+	errorKind?: IdentityRefusalKind;
 }
+
+/**
+ * Why a joining app (ADR-0042 stage B5a) refused: the issuer was not reached
+ * (`identity_unreachable`: try again later), or it answered and the answer
+ * could not be verified (`identity_unverified`: tell an administrator). Not
+ * `ErrorBody` kinds - only the login's and the identity route's `503` carry
+ * them.
+ */
+export type IdentityRefusalKind = 'identity_unreachable' | 'identity_unverified';
+
+/** `value` as an `IdentityRefusalKind`, or `undefined`. */
+export function identityRefusalKind(value: unknown): IdentityRefusalKind | undefined {
+	return value === 'identity_unreachable' || value === 'identity_unverified' ? value : undefined;
+}
+
+/**
+ * Where a joining app's users are managed (`GET /api/auth/status`
+ * `userManagement`, ADR-0042 stage B5a): a name to show and, optionally, an
+ * `http(s)` URL a person opens. Present only when the app configured it.
+ */
+export interface UserManagement {
+	name: string;
+	url?: string;
+}
+
+/**
+ * `value` as a `UserManagement`, or `undefined`. The server already checks
+ * these; they are checked again here because the URL becomes a link: a
+ * non-empty `name`, and a `url` kept only when it parses as `http:` /
+ * `https:` without credentials (anything else is dropped, the name stays).
+ */
+export function parseUserManagement(value: unknown): UserManagement | undefined {
+	if (typeof value !== 'object' || value === null) return undefined;
+	const { name, url } = value as { name?: unknown; url?: unknown };
+	if (typeof name !== 'string' || name.trim() === '') return undefined;
+	if (typeof url !== 'string') return { name };
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return { name };
+	}
+	const web = parsed.protocol === 'https:' || parsed.protocol === 'http:';
+	if (!web || parsed.username !== '' || parsed.password !== '') return { name };
+	return { name, url };
+}
+
+/**
+ * One reading of the current session's link to the issuer
+ * (`AuthProvider.identityLink`, ADR-0042 stage B5a/B5c):
+ * - `none`: no session, or one that has no such link (an own account, a
+ *   grant, an app that does not share its users);
+ * - `verified`: the last review ended with a verified answer;
+ * - `unreachable`: the issuer is not reached and the session passes on its
+ *   last assertion - permission changes have not arrived;
+ * - `unverified`: the issuer's answer could not be verified, so the server
+ *   refuses this session's requests until one can be.
+ *
+ * `verifiedSecondsAgo` is the time since the issuer last vouched for the
+ * session, on the server's monotonic clock.
+ */
+export type IdentityLinkReading =
+	| { status: 'none' }
+	| { status: 'verified' | 'unreachable'; verifiedSecondsAgo: number }
+	| { status: 'unverified' };
 
 /** Authentication abstraction used by the route guard and login page. */
 export interface AuthProvider {
@@ -224,8 +296,26 @@ export interface AuthProvider {
 	 * viewer-public, viewer-public-plan §3.1-2/-6). A missing map or a
 	 * missing kind reads as `false` (fail closed - no entry); the HTTP
 	 * provider fills `{}` when the response has none.
+	 *
+	 * `userManagement` (ADR-0042 stage B5a): where this app's users are
+	 * managed - only an app that joined an issuer AND configured it has one.
 	 */
-	status?(): Promise<{ grants?: Record<string, boolean> }>;
+	status?(): Promise<{ grants?: Record<string, boolean>; userManagement?: UserManagement }>;
+
+	/**
+	 * The current session's link to the issuer (ADR-0042 stage B5c; see
+	 * `IdentityLinkReading`), for `createIdentityLinkMonitor`. REJECTS when
+	 * that could not be read (unreachable, a `500`, a malformed answer) or
+	 * when the credential changed while the request was in flight. It never
+	 * clears the credential and never reports through `onCredentialChanged`:
+	 * ending a session stays `resolve`'s.
+	 *
+	 * Optional and implemented by the HTTP provider only (`GET
+	 * /api/auth/identity`, which slides the session's idle window like any
+	 * request - the monitor therefore reads only while the user is active).
+	 * A Tauri app that joins an issuer supplies its own reader.
+	 */
+	identityLink?(options?: { signal?: AbortSignal }): Promise<IdentityLinkReading>;
 
 	/** Change the current session's password. */
 	changePassword?(current: string, next: string): Promise<{ success: boolean; error?: string }>;
