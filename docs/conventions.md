@@ -675,6 +675,12 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
       （見直しの時刻を進める）は、確かめられた応答でだけ行う。
     - 新しいログインは、③ も ④ も 503。**自分の利用者の表へ戻ることは決してしない**。ログインの失敗の上限
       （`RateLimitPolicy`）は、発行元へ中継する前に掛ける（上の「重い検証の前にスロットルする」と同じ順）。
+    - **画面へ伝えるのは、③ か ④ かの区別と固定の文言だけ**（段 B5a）: ログインの 503 の `kind`
+      （`identity_unreachable`・`identity_unverified`）、`GET /api/auth/identity` の `identityLink`（③ の間
+      `unreachable`。④ は 200 にせず、この口は 503 と `identity_unverified`）。発行元の状態・理由・宛先・証明は
+      本文に出さない（理由は運用への知らせに出す）。資格なしで読める `GET /api/auth/status` に出す利用者の
+      管理先は、アプリが `JoinerConfig::user_management` に明示的に書いた表示名と人向けの URL だけで、`iss`・
+      `aud`・通信の宛先・資格からは作らない。
     - 束ね（証明）を持たないアカウントのトークンは断る。証明・`nonce`・パスワードは、ログ・知らせ・`Debug` に出さない。
 - **アプリ独自の SSE は `SseContext` ＋ `sse_response` を使う（Issue #935、
   [sse-stream-design](design/sse-stream-design.md)、[レシピ](recipes/app-sse-stream.md)）。**

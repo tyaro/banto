@@ -583,17 +583,17 @@ async fn logins_that_were_not_judged_leave_no_audit_row() {
     rig.wire.set(Mode::Unreachable);
     assert!(matches!(
         rig.login_with(PASSWORD, false).await,
-        LoginOutcome::Unavailable
+        LoginOutcome::IdentityUnreachable
     ));
     rig.wire.set(Mode::Fixed(500, "{}", None));
     assert!(matches!(
         rig.login_with(PASSWORD, false).await,
-        LoginOutcome::Unavailable
+        LoginOutcome::IdentityUnverified
     ));
     rig.wire.set(Mode::Fixed(200, "not json", None));
     assert!(matches!(
         rig.login_with(PASSWORD, false).await,
-        LoginOutcome::Unavailable
+        LoginOutcome::IdentityUnverified
     ));
     rig.wire
         .set(Mode::Fixed(429, "{}", Some(Duration::from_secs(7))));
@@ -725,14 +725,14 @@ async fn account_token_without_an_assertion_is_rejected() {
     assert_eq!(rig.wire.calls.lock().unwrap().len(), 0);
 }
 
-/// 発行元に届かない間の新しいログインは 503（`Unavailable`）。知らせは出さない（④ ではない）。
+/// 発行元に届かない間の新しいログインは 503（`IdentityUnreachable`）。知らせは出さない（④ ではない）。
 #[tokio::test]
 async fn login_is_503_while_the_issuer_is_unreachable() {
     let rig = Rig::start().await;
     rig.wire.set(Mode::Unreachable);
     assert!(matches!(
         rig.login_with(PASSWORD, false).await,
-        LoginOutcome::Unavailable
+        LoginOutcome::IdentityUnreachable
     ));
     // REST の口でも 503。
     let reply = call(
@@ -765,7 +765,7 @@ async fn an_answer_that_does_not_come_in_time_counts_as_unreachable() {
     rig.wire.set(Mode::Hang);
     assert!(matches!(
         rig.login_with(PASSWORD, false).await,
-        LoginOutcome::Unavailable
+        LoginOutcome::IdentityUnreachable
     ));
     assert!(rig.alerts().is_empty());
 }
@@ -782,7 +782,7 @@ async fn login_answers_that_cannot_be_verified_are_refused_and_alerted() {
     );
     assert!(matches!(
         rig.login_with(PASSWORD, false).await,
-        LoginOutcome::Unavailable
+        LoginOutcome::IdentityUnverified
     ));
     *rig.wire.secret.lock().unwrap() = good;
     // 途中の中継が作った 502、読めない本文、知らない `result`、見直しの答え。
@@ -795,7 +795,7 @@ async fn login_answers_that_cannot_be_verified_are_refused_and_alerted() {
         rig.wire.set(Mode::Fixed(status, body, None));
         assert!(matches!(
             rig.login_with(PASSWORD, false).await,
-            LoginOutcome::Unavailable
+            LoginOutcome::IdentityUnverified
         ));
     }
     // 形だけ合っていて、署名の無い「証明」。
@@ -806,7 +806,7 @@ async fn login_answers_that_cannot_be_verified_are_refused_and_alerted() {
     ));
     assert!(matches!(
         rig.login_with(PASSWORD, false).await,
-        LoginOutcome::Unavailable
+        LoginOutcome::IdentityUnverified
     ));
     let alerts = rig.alerts();
     assert_eq!(alerts.len(), 6);
@@ -874,8 +874,14 @@ async fn concurrent_logins_do_not_accept_each_others_answer() {
         rig.login_with(PASSWORD, false),
         rig.login_with(PASSWORD, false)
     );
-    assert!(matches!(first, LoginOutcome::Unavailable), "{first:?}");
-    assert!(matches!(second, LoginOutcome::Unavailable), "{second:?}");
+    assert!(
+        matches!(first, LoginOutcome::IdentityUnverified),
+        "{first:?}"
+    );
+    assert!(
+        matches!(second, LoginOutcome::IdentityUnverified),
+        "{second:?}"
+    );
     let nonce = login_alert(UnverifiableCause::Verify(VerifyError::Nonce));
     assert_eq!(rig.alerts(), vec![nonce.clone(), nonce]);
     assert_eq!(rig.auth.session_count(), 0);
@@ -1024,7 +1030,7 @@ async fn a_broken_chain_is_not_followed() {
     );
     assert!(matches!(
         rig.login_with(PASSWORD, false).await,
-        LoginOutcome::Unavailable
+        LoginOutcome::IdentityUnverified
     ));
     assert_eq!(
         rig.alerts(),
@@ -1347,7 +1353,7 @@ async fn a_failed_login_gives_its_nonce_back() {
         rig.wire.set(mode);
         assert!(matches!(
             rig.login_with(PASSWORD, false).await,
-            LoginOutcome::Unavailable
+            LoginOutcome::IdentityUnverified | LoginOutcome::IdentityUnreachable
         ));
         assert_eq!(rig.pending_nonces(), 0);
         rig.wire.set(Mode::Through);
@@ -1640,4 +1646,328 @@ fn requests_and_responses_do_not_print_their_bodies() {
         retry_after: None,
     };
     assert!(!format!("{:?}", IssuerReply::Response(response)).contains("s3cret-value"));
+}
+
+// ---- 画面へ伝えること（段 B5a） ---------------------------------------------
+
+fn json_of(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap_or_else(|_| panic!("not JSON: {text}"))
+}
+
+/// REST のログイン（`alice`・正しいパスワード）の状態と本文。
+async fn post_login(rig: &Rig) -> (StatusCode, serde_json::Value) {
+    let reply = call(
+        &crate::auth_routes(rig.auth.clone()),
+        Method::POST,
+        "/api/auth/login",
+        None,
+        Some(&json!({ "username": "alice", "password": PASSWORD }).to_string()),
+    )
+    .await;
+    (reply.status, json_of(&reply.text))
+}
+
+/// `GET /api/auth/identity` の状態と本文。
+async fn get_identity(rig: &Rig, token: &str) -> (StatusCode, serde_json::Value) {
+    let router = crate::auth_routes(rig.auth.clone());
+    let reply = call(
+        &router,
+        Method::GET,
+        "/api/auth/identity",
+        Some(token),
+        None,
+    )
+    .await;
+    (reply.status, json_of(&reply.text))
+}
+
+/// ③ 届かない と ④ 確かめられない で、ログインの 503 の `kind` と文言が違う。本文は `kind` と固定の
+/// 文言だけ（発行元の状態・理由・宛先は出さない）。
+#[tokio::test]
+async fn the_login_503_tells_unreachable_from_unverified() {
+    let rig = Rig::start().await;
+
+    rig.wire.set(Mode::Unreachable);
+    let (status, body) = post_login(&rig).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        json!({
+            "kind": "identity_unreachable",
+            "message": crate::auth::LOGIN_IDENTITY_UNREACHABLE_MESSAGE,
+        })
+    );
+
+    rig.wire.set(Mode::Fixed(502, "bad gateway", None));
+    let (status, body) = post_login(&rig).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        json!({
+            "kind": "identity_unverified",
+            "message": crate::auth::LOGIN_IDENTITY_UNVERIFIED_MESSAGE,
+        })
+    );
+    assert_ne!(
+        crate::auth::LOGIN_IDENTITY_UNREACHABLE_MESSAGE,
+        crate::auth::LOGIN_IDENTITY_UNVERIFIED_MESSAGE
+    );
+
+    // どちらも失敗に数えていない: 復旧すれば、そのまま通る。
+    rig.wire.set(Mode::Through);
+    let (status, body) = post_login(&rig).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["success"], true);
+}
+
+/// `nonce` の表がいっぱい（混んでいる）は ③ でも ④ でもない: 今までどおりの `Unavailable` と、
+/// 自前のアカウントの 503 と同じ本文。
+#[tokio::test]
+async fn a_login_turned_away_because_the_joiner_is_busy_keeps_the_plain_503() {
+    let rig = Rig::start_with_one_nonce().await;
+    let release = Arc::new(Notify::new());
+    rig.wire.set(Mode::Hold(release.clone()));
+    let auth = rig.auth.clone();
+    let held = tokio::spawn(async move {
+        auth.login_rate_limited(Some(IP), "alice", PASSWORD, false)
+            .await
+    });
+    while rig.wire.count(LOGIN_PATH) == 0 {
+        tokio::task::yield_now().await;
+    }
+    assert!(matches!(
+        rig.login_with(PASSWORD, false).await,
+        LoginOutcome::Unavailable
+    ));
+    let (status, body) = post_login(&rig).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        json!({
+            "kind": "other",
+            "message": "アカウントの状態を確認できませんでした。もう一度お試しください。",
+        })
+    );
+    release.notify_one();
+    assert!(matches!(held.await.unwrap(), LoginOutcome::Success(_)));
+}
+
+/// ログイン済みのセッションの `identityLink`: ③ で最後の証明のまま通している間は `unreachable`
+/// （最後に確かめてからの秒数つき）、確かめられた応答で `verified` に戻る。
+#[tokio::test]
+async fn the_identity_tells_a_session_passing_on_its_last_assertion() {
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+
+    let (status, body) = get_identity(&rig, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["id"], "alice");
+    assert_eq!(body["kind"], "account");
+    assert_eq!(
+        body["identityLink"],
+        json!({ "state": "verified", "verifiedSecondsAgo": 0 })
+    );
+    assert_eq!(
+        rig.auth.identity_link(&token),
+        Some(IdentityLink {
+            state: IdentityLinkState::Verified,
+            verified_seconds_ago: 0,
+        })
+    );
+
+    // 見直しの時期の前は、発行元が止まっていても分からない（まだ試みていない）。
+    rig.wire.set(Mode::Unreachable);
+    rig.advance(30);
+    let (_, body) = get_identity(&rig, &token).await;
+    assert_eq!(
+        body["identityLink"],
+        json!({ "state": "verified", "verifiedSecondsAgo": 30 })
+    );
+    assert_eq!(rig.reviews(), 0);
+
+    // ③ 見直しが届かなかった: 最後の証明のまま通し、`unreachable` を立てる。
+    rig.advance(31);
+    let (status, body) = get_identity(&rig, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["id"], "alice");
+    assert_eq!(
+        body["identityLink"],
+        json!({ "state": "unreachable", "verifiedSecondsAgo": 61 })
+    );
+    assert_eq!(rig.reviews(), 1);
+    // 次の試みまでの間（10 秒）の中の要求も、立ったまま（発行元へは出さない）。
+    rig.advance(5);
+    let (_, body) = get_identity(&rig, &token).await;
+    assert_eq!(
+        body["identityLink"],
+        json!({ "state": "unreachable", "verifiedSecondsAgo": 66 })
+    );
+    assert_eq!(rig.reviews(), 1);
+
+    // 確かめられた応答で戻る。
+    rig.advance(10);
+    rig.wire.set(Mode::Through);
+    let (status, body) = get_identity(&rig, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["identityLink"],
+        json!({ "state": "verified", "verifiedSecondsAgo": 0 })
+    );
+    assert_eq!(rig.reviews(), 2);
+    assert!(rig.alerts().is_empty());
+
+    // 切れたセッション・知らないトークンには無い。
+    rig.auth.logout(&token);
+    assert_eq!(rig.auth.identity_link(&token), None);
+    let (status, body) = get_identity(&rig, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.is_null());
+}
+
+/// ④ 見直しを確かめられないセッションの `GET /api/auth/identity` は、503 と `kind` =
+/// `identity_unverified`（200 にも 401 にもしない。証明・理由は出さない）。③ の印は ④ では変わらず、
+/// 確かめられた応答で戻る。
+#[tokio::test]
+async fn the_identity_of_a_session_whose_review_cannot_be_verified_is_a_503_of_its_own() {
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+    rig.advance(61);
+    rig.wire.set(Mode::Fixed(502, "bad gateway", None));
+    let (status, body) = get_identity(&rig, &token).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        json!({
+            "kind": "identity_unverified",
+            "message": crate::auth::SESSION_IDENTITY_UNVERIFIED_MESSAGE,
+        })
+    );
+    assert_eq!(
+        rig.alerts(),
+        vec![review_alert(UnverifiableCause::Status(502))]
+    );
+    // セッションは切れていない。④ は見直しの状態を変えない（`verified` のまま、時刻も進まない）。
+    assert_eq!(
+        rig.auth.identity_link(&token),
+        Some(IdentityLink {
+            state: IdentityLinkState::Verified,
+            verified_seconds_ago: 61,
+        })
+    );
+    rig.wire.set(Mode::Through);
+    let (status, body) = get_identity(&rig, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["identityLink"],
+        json!({ "state": "verified", "verifiedSecondsAgo": 0 })
+    );
+}
+
+/// 利用者の管理先は、設定したときだけ `GET /api/auth/status` に出る。出るのは設定した表示名と URL
+/// だけで、`iss`・`aud`・資格は出ない。アプリの欄（`AuthStatusExtras`）と `grants` は今までどおり。
+#[tokio::test]
+async fn the_status_names_where_users_are_managed_only_when_configured() {
+    let registry = || Arc::new(crate::grant::GrantRegistry::new());
+    let status = |router: axum::Router| async move {
+        let reply = call(&router, Method::GET, "/api/auth/status", None, None).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+        reply.text
+    };
+
+    // 設定していない参加のアプリ: キーを出さない。
+    let rig = Rig::start().await;
+    assert_eq!(rig.role.user_management(), None);
+    assert!(rig.role.status_extras().is_empty());
+    let router = crate::identity::joiner_auth_status_router(&rig.role, registry(), None);
+    assert_eq!(json_of(&status(router).await), json!({ "grants": {} }));
+
+    // 表示名と URL を設定した参加のアプリ。
+    let management = UserManagement::new(" 番頭ハブ ")
+        .unwrap()
+        .with_url("https://hub.example.test/users")
+        .unwrap();
+    let rig = Rig::start_tuned(Bench::start().await, RateLimitPolicy::default(), |config| {
+        config.user_management = Some(management);
+    })
+    .await;
+    let extras: crate::routes::AuthStatusExtras = Arc::new(|| {
+        let mut extras = serde_json::Map::new();
+        extras.insert("tenant".to_owned(), json!("east"));
+        // 同じ名前の欄は、管理先の値が勝つ。
+        extras.insert("userManagement".to_owned(), json!("app"));
+        extras
+    });
+    let router = crate::identity::joiner_auth_status_router(&rig.role, registry(), Some(extras));
+    let text = status(router).await;
+    assert_eq!(
+        json_of(&text),
+        json!({
+            "grants": {},
+            "tenant": "east",
+            "userManagement": {
+                "name": "番頭ハブ",
+                "url": "https://hub.example.test/users",
+            },
+        })
+    );
+    let secret = rig.wire.secret.lock().unwrap().clone();
+    for hidden in [
+        SCADA,
+        secret.as_str(),
+        rig.role.shared.iss.as_str(),
+        "bis1_",
+    ] {
+        assert!(!text.contains(hidden), "{hidden} leaked into {text}");
+    }
+
+    // 表示名だけ: `url` のキーは出さない。
+    let rig = Rig::start_tuned(Bench::start().await, RateLimitPolicy::default(), |config| {
+        config.user_management = Some(UserManagement::new("番頭ハブ").unwrap());
+    })
+    .await;
+    let router = crate::identity::joiner_auth_status_router(&rig.role, registry(), None);
+    assert_eq!(
+        json_of(&status(router).await),
+        json!({ "grants": {}, "userManagement": { "name": "番頭ハブ" } })
+    );
+}
+
+/// 管理先に入れられるのは、人に見せる表示名と、人がブラウザで開く `http(s)` の URL だけ
+/// （資格つきの URL・ほかのスキーム・制御文字は断る）。
+#[test]
+fn user_management_takes_only_a_display_name_and_a_plain_http_url() {
+    for name in ["", "   ", "a\nb", &"あ".repeat(101)] {
+        assert_eq!(UserManagement::new(name), Err(UserManagementError::Name));
+    }
+    let hub = UserManagement::new("あ".repeat(100)).unwrap();
+    assert_eq!(hub.url(), None);
+    for url in [
+        "hub.example.test",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "ftp://hub.example.test/",
+        "https://",
+        "https:///users",
+        "https://user:pass@hub.example.test/",
+        "https://bis1_secret@hub.example.test/",
+        "https://hub.example.test\\@evil.example.test/",
+        "https://hub.example.test/a b",
+        "https://hub.example.test/\n",
+        "HTTPS://hub.example.test/",
+    ] {
+        assert_eq!(
+            hub.clone().with_url(url),
+            Err(UserManagementError::Url),
+            "{url}"
+        );
+    }
+    let long = format!("https://hub.example.test/{}", "a".repeat(2048));
+    assert_eq!(hub.clone().with_url(long), Err(UserManagementError::Url));
+    for url in [
+        "https://hub.example.test",
+        "http://192.0.2.1:8443/users?tab=1#top",
+        "https://hub.example.test/users/@me",
+    ] {
+        assert_eq!(hub.clone().with_url(url).unwrap().url(), Some(url));
+    }
 }

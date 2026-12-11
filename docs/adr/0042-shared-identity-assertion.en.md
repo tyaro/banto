@@ -357,6 +357,64 @@ Type names and arguments are decided in the PR of step B3. What this ADR fixes i
 - **Version**: the new public fields of `AuditActor`, `ActorSession` and `AuditEntry` and the new argument of
   `AuditActor::account` break downstream sources that write struct literals or the call (expected: major).
 
+**Decided in step B5a (2026-12-12, the server-side PR for what the screens are told; `banto-server`. The screen
+parts are step B5c)**:
+
+- **Owner's decision (2026-12-12)**: a joining app tells its screens (3) "the issuer is not reachable" apart from
+  (4) "an answer came but cannot be verified". This replaces step B3's "a login's (3) and (4) are both
+  `LoginOutcome::Unavailable`; no new variant". How (3) and (4) are handled (pass, refuse, not counted, not audited,
+  alerted) does not change.
+- **Two new login variants**: `LoginOutcome::IdentityUnreachable` (3) and `LoginOutcome::IdentityUnverified` (4).
+  Not `Unavailable(reason)`, so that the own-account `Unavailable` (Issue #204, ADR-0034 §6) keeps its shape and
+  meaning. **The variants exist in every build** (no `#[cfg]`), so an exhaustive `match` does not change with the
+  feature. Only an `External` state produces them. A login turned away because the `nonce` table is full, or that
+  overlapped an auth-mode switch, is neither (3) nor (4) and stays `Unavailable`.
+- **The login's 503 body**: the `{kind,message}` shape of `ErrorBody`, with `kind` = `identity_unreachable` /
+  `identity_unverified` (snake_case like `ErrorBody`). The wording is fixed and carries no status, cause or address
+  of the issuer (the cause still goes to the alert sink). `banto_core::ErrorBody` gets no variant: these are answers
+  of a joining app's auth routes only, and a new variant would reach every exhaustive reader of `ErrorBody`
+  (`switch (body.kind)` in `packages/admin-core/src/errors.ts`). The kinds and messages are public constants
+  (`banto_server::auth::IDENTITY_UNREACHABLE_KIND` and so on) so a downstream Tauri command can answer with the
+  same values. **The own-account 503 (`kind` `other`) does not change.**
+- **Frontend (`createHttpAuthProvider().login` in `packages/admin-core`)**: a body with an unknown `kind` used to
+  show as "503 Service Unavailable". For the login only, a body with a `kind` and a `message` now shows its
+  `message` (the minimum). Handing the `kind` to the screen, and the screen parts, are step B5c.
+- **Where users are managed (`GET /api/auth/status`)**: `JoinerConfig::user_management: Option<UserManagement>`
+  (default `None`). Only when set, the response carries `userManagement: { name, url? }`. The route is readable
+  **without credentials**, so only what the app wrote explicitly goes out: a `UserManagement` holds a display name
+  (1 to 100 characters, no control characters) and an optional URL a person opens in a browser (`https://` /
+  `http://` only, refused when it has a `user:pass@` part, up to 2048 bytes), and its fields cannot be written from
+  outside. Nothing is derived from `iss`, `aud`, the channel's address or the credential. A joining app does not
+  mount `extra_auth_router` (it needs a `UsersService`), so it serves `status` with
+  `banto_server::identity::joiner_auth_status_router(&JoinerRole, GrantRegistry, AuthStatusExtras)`
+  (`{ grants, ...extras }` plus the above; on a name clash the managed-by value wins). An app with its own `status`
+  mixes in `JoinerRole::status_extras()`. **The response of an own-account app and of the issuer does not change**,
+  nor does a build without the feature `identity`.
+- **"Not reachable" for a logged-in session**: no new route; `GET /api/auth/identity` gains
+  `identityLink: { state, verifiedSecondsAgo }` (a joining app's account session only; the key is absent for an
+  own account, a grant, and a build without the feature).
+  - `state` is `verified` (the last review or exchange ended with a verified answer) or `unreachable` ((3): the last
+    attempt did not reach the issuer and the session passes on its last assertion, so permission changes are not
+    reflected). It returns to `verified` only on a verified answer (it reads `RefreshState::last_unreachable`; no
+    second state is kept).
+  - `verifiedSecondsAgo` is the **elapsed seconds** since the last verified answer, on the app's monotonic clock,
+    not a wall-clock time: the rules count on the monotonic clock, and the value does not depend on the server's and
+    the browser's clocks agreeing.
+  - **(4) never shows in a 200** (the request is refused, as decided in step B3; the identity route is not let
+    through). Instead, `GET /api/auth/identity` alone answers a (4) refusal with 503 and `kind` =
+    `identity_unverified` (the login's kind). `require_auth`'s 500 and "no 503-like `BantoError` variant" (step B3)
+    stay. Busy (the `nonce` table is full, the wait limit) is still 500.
+  - The read is `AuthState::identity_link(token)` (public; it does not authorize, review or slide the idle window,
+    so it is not a substitute for authorization). A downstream app with Tauri sessions returns the same value.
+- **REST and Tauri (conventions §1)**: nothing here is mutating (no audit row is added). The Tauri login and
+  identity commands are written downstream (owner's decision 3); the constants and types are public for that.
+- **Not in this step**: the screen parts (step B5c), the `@banto/admin-core` types (`AuthProvider.status()`'s
+  result, the identity's `identityLink`, the login result's `kind`), and a push channel for a state change (the
+  screen re-reads the identity).
+- **Version**: the new `LoginOutcome` variants break downstream sources that write an exhaustive `match` (already a
+  major since step B4). The additions inside the feature `identity` (a `JoinerConfig` field) change the unreleased
+  step B3.
+
 Whether each step is a major or a minor release is judged in its PR against the rules in
 [publishing.md](../publishing.md). Expected: the new public field of `AuditActor` (B4) and the new form of
 `SessionValidation` (B3) break downstream sources that write struct literals or exhaustive `match`es.

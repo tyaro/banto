@@ -210,7 +210,8 @@
   される。上限か期限を過ぎたセッションは、アプリが既に切っている。③**明示的な失効**（`gen` を進める・`igen`
   が進む・漏れたときの鍵の作り直し）: 次の見直しで失効、セッションを切る。④**`sx` を過ぎる**: 見直しは
   失効（期限）、再ログイン。
-- **新しいログイン**: 発行元に届かなければ 503（理由つき。今の `LoginOutcome::Unavailable` と同じ形の応答）。
+- **新しいログイン**: 発行元に届かなければ 503（理由つき。今の `LoginOutcome::Unavailable` と同じ形の応答。
+  段 B5a で、③ と ④ を別の `kind` で返すようにした）。
   **自分の利用者の表へ戻ることは決してしない**。
 - 見直しの時期・上限・結果の扱いは、経過時間を引数に取る純粋な規則として `banto-identity` に 1 か所だけ置く。
   REST の `AuthState` と、Tauri のセッション（デスクトップ版）が同じ規則を呼ぶ（conventions §1）。
@@ -243,7 +244,7 @@
 - grant（ADR-0017）・認証モードの世代（ADR-0034 §6）・無操作の期限・ログアウト・`SseAuthBinding` は、
   参加のセッションにも今のまま効く。grant とログイン不要モードは発行元を通らない。
 - 参加のアプリは `users_router`・`extra_auth_router`（パスワードの変更など）を載せない。
-  `GET /api/auth/status` に利用者の管理先を足す（段 B3・B5）。
+  `GET /api/auth/status` に利用者の管理先を足す（段 B5a。下の「段 B5a で決めたこと」）。
 
 型の名前と引数は段 B3 の PR で決める。この ADR が固定するのは上の性質である。
 
@@ -492,6 +493,68 @@
   見直しの失効（`review_revoked`）は主体を持たないまま（`sub` は detail にある。段 B2a のとおり）。
 - **版**: `AuditActor`・`ActorSession`・`AuditEntry` の公開フィールドの追加と、`AuditActor::account` の引数の
   追加は、struct リテラルや呼び出しを書いている下流のソースを壊す（major の見込み）。
+
+**段 B5a で決めたこと（2026-12-12、画面へ伝える値のサーバー側の PR。`banto-server`。画面の部品は段 B5c）**:
+
+- **オーナーの決定（2026-12-12）**: 参加のアプリで、③ 発行元に届かない と ④ 応答は来たが確かめられない を、
+  **画面に区別して伝える**。段 B3 の「ログインの ③・④ はどちらも `LoginOutcome::Unavailable`。variant は
+  足さない」は、ここで置き換える。③ と ④ の扱い（通す・断る・数えない・監査に書かない・知らせる）は変えない。
+- **ログインの結果は variant を 2 つ足す**: `LoginOutcome::IdentityUnreachable`（③）と
+  `LoginOutcome::IdentityUnverified`（④）。理由つきの `Unavailable(理由)` にしなかったのは、自前のアカウントの
+  `Unavailable`（Issue #204・ADR-0034 §6）の形と意味を変えず、それを書いている所を壊さないため。**variant は
+  feature によらず常にある**（`#[cfg]` で出し入れしない）ので、網羅の `match` は feature の有無で変わらない。
+  出すのは参加の状態（`External`）だけ。`nonce` の表がいっぱい・認証モードの切り替えと重なったログインは、
+  ③ でも ④ でもないので `Unavailable` のまま。
+- **ログインの 503 の本文**: `ErrorBody` と同じ `{kind,message}` の形で、`kind` は `identity_unreachable`・
+  `identity_unverified`（`ErrorBody` と同じ snake_case）。文言は固定で、発行元の状態・理由・宛先は出さない
+  （理由は今までどおり運用への知らせに出る）。
+  - ③「利用者管理につながらないため、ログインできません。しばらくしてからもう一度お試しください。」
+  - ④「利用者管理の応答を確かめられないため、ログインできません。管理者に連絡してください。」
+
+  `banto_core::ErrorBody` に variant は足さない: 参加のアプリの認証の口だけの応答で、足すと `ErrorBody` を
+  網羅で読む全部の所（`packages/admin-core/src/errors.ts` の `switch (body.kind)` など）に及ぶ。`kind` と文言は
+  公開の定数（`banto_server::auth::IDENTITY_UNREACHABLE_KIND` など）にした（下流の Tauri のコマンドが同じ値を
+  返せるように）。**自前のアカウントの 503（「アカウントの状態を確認できませんでした」、`kind` は `other`）は
+  変えない**。
+
+- **フロント（`packages/admin-core` の `createHttpAuthProvider().login`）**: 知らない `kind` の本文は
+  「503 Service Unavailable」と出ていた。ログインに限り、`kind` と `message` を持つ本文ならその `message` を出す
+  ように直した（最小限）。`kind` を画面へ渡す欄と、画面の部品は段 B5c。
+- **利用者の管理先（`GET /api/auth/status`）**: `JoinerConfig::user_management: Option<UserManagement>`（既定は
+  `None`）。設定したときだけ、応答に `userManagement: { name, url? }` が出る。**資格なしで読める口**なので、
+  出す値はアプリが明示的に書いたものだけにした: `UserManagement` は、人に見せる表示名（1〜100 文字、制御文字
+  なし）と、人がブラウザで開く URL（任意。`https://`・`http://` だけ、`user:pass@` を持つものは断る、2048
+  バイトまで）しか持てず、欄は外から書けない。`iss`・`aud`・通信の口の宛先・資格からは作らない。
+  参加のアプリは `extra_auth_router`（`UsersService` が要る）を載せないので、`status` の口は
+  `banto_server::identity::joiner_auth_status_router(&JoinerRole, GrantRegistry, AuthStatusExtras)` で立てる
+  （`{ grants, ...extras }` に管理先を足す。同じ名前の欄は管理先が勝つ）。自分で `status` を持つアプリは
+  `JoinerRole::status_extras()` を混ぜる。**自前・発行元のアプリの応答は変わらない**（`extra_auth_router` は、
+  中で `status` の口を分けただけ）。feature `identity` を入れないビルドも変わらない。
+- **ログイン済みのセッションの「届かない」**: 新しい口は足さず、`GET /api/auth/identity` の応答に
+  `identityLink: { state, verifiedSecondsAgo }` を足した（参加のアカウントのセッションだけ。自前のアカウント・
+  grant・feature なしのビルドではキーを出さない）。
+  - `state` は `verified`（最後の見直し・引き換えが確かめられた応答で終わった）か `unreachable`（③ 最後の試みが
+    届かず、最後の証明のまま通している＝権限の変更は反映されていない）。`unreachable` は確かめられた応答（①）で
+    だけ戻る（見直しの規則 `RefreshState::last_unreachable` をそのまま読む。別の状態は持たない）。
+  - `verifiedSecondsAgo` は、最後に確かめられた応答からの**経過の秒数**（アプリの単調時計）。壁の時計の時刻に
+    しなかったのは、規則が単調時計で数えていることと、サーバーとブラウザの時計のずれに左右されないため。
+    画面は自分の今の時刻から引いて表示する。
+  - **④ は 200 に現れない**（その要求を断る、という段 B3 の決定のまま。identity の口だけ通すことはしない）。
+    代わりに、`GET /api/auth/identity` に限り、④ の断りを 503 と `kind` = `identity_unverified`（ログインと同じ
+    `kind`。文言は「…この要求を断りました。管理者に連絡してください。」）で返す。`require_auth` の 500 と、
+    「`BantoError` に 503 に当たる variant は足さない」（段 B3）は変えない。画面はこの口を周期で読んでいる
+    ので、④ をほかの失敗と見分けられる。混んでいる（`nonce` の表がいっぱい・待ちの上限）は今までどおり 500。
+  - 読み取りは `AuthState::identity_link(token)`（公開。照合はしない・見直しに出さない・無操作の期限を延ばさない
+    ので、認可の代わりには使わない）。Tauri のセッションを持つ下流のアプリが、同じ値を返すのに使う。
+- **REST と Tauri（conventions §1）**: どれも mutating ではない（監査の行は増えない）。Tauri のログイン・
+  identity のコマンドは下流のアプリが書く（「オーナーの決定」3）。同じ `kind`・文言・`IdentityLink` を使える
+  ように、定数と型を公開にした。
+- **この段に入れていないこと**: 画面の部品（帯「利用者管理につながらないため、権限の変更は反映されて
+  いません」・ログイン画面の案内・管理先の表示。段 B5c）、`@banto/admin-core` の型（`AuthProvider.status()` の
+  返り値・identity の `identityLink`・ログインの結果の `kind`）、状態が変わったことを押して知らせる口（画面は
+  identity を読み直す）。
+- **版**: `LoginOutcome` の variant の追加は、網羅の `match` を書いている下流のソースを壊す（段 B4 で既に
+  major）。feature `identity` の中の追加（`JoinerConfig` の欄）は、未リリースの段 B3 からの変更。
 
 版の判定（major か minor か）は、各段の PR で [publishing.md](../publishing.md) の規約に照らす。見込み:
 `AuditActor` の公開フィールドの追加（B4）と `SessionValidation` の形の追加（B3）は、struct リテラルや網羅の

@@ -123,6 +123,48 @@ pub async fn require_auth(State(auth): State<AuthState>, mut req: Request, next:
 pub const LOGIN_DISABLED_MESSAGE: &str =
     "ログイン不要モード中はアカウントでログインできません。設定で通常のログインに戻してください";
 
+/// The `kind` of a `503` that says a joining app could not reach the issuer
+/// holding its users (ADR-0042 stage B5a; outcome 3 of decision 6). Public
+/// (with the three constants below) so a desktop command path of a joining
+/// app answers with the very same words.
+pub const IDENTITY_UNREACHABLE_KIND: &str = "identity_unreachable";
+
+/// The `kind` of a `503` that says the issuer's answer could not be verified
+/// (ADR-0042 stage B5a; outcome 4 of decision 6).
+pub const IDENTITY_UNVERIFIED_KIND: &str = "identity_unverified";
+
+/// `message` of a login refused with [`IDENTITY_UNREACHABLE_KIND`].
+pub const LOGIN_IDENTITY_UNREACHABLE_MESSAGE: &str =
+    "利用者管理につながらないため、ログインできません。しばらくしてからもう一度お試しください。";
+
+/// `message` of a login refused with [`IDENTITY_UNVERIFIED_KIND`].
+pub const LOGIN_IDENTITY_UNVERIFIED_MESSAGE: &str =
+    "利用者管理の応答を確かめられないため、ログインできません。管理者に連絡してください。";
+
+/// `message` of `GET /api/auth/identity` refused with
+/// [`IDENTITY_UNVERIFIED_KIND`] (the session's review could not be verified).
+pub const SESSION_IDENTITY_UNVERIFIED_MESSAGE: &str =
+    "利用者管理の応答を確かめられないため、この要求を断りました。管理者に連絡してください。";
+
+/// The body of the `503`s above: the same `{kind,message}` shape as
+/// banto-core's [`ErrorBody`], with a `kind` of its own. NOT an `ErrorBody`
+/// variant on purpose: these are answers of a joining app's auth routes
+/// only, and a new variant there would reach every consumer's exhaustive
+/// `switch (body.kind)` (`packages/admin-core/src/errors.ts`).
+#[derive(Debug, Serialize)]
+struct IdentityUnavailableBody {
+    kind: &'static str,
+    message: &'static str,
+}
+
+fn identity_unavailable_response(kind: &'static str, message: &'static str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(IdentityUnavailableBody { kind, message }),
+    )
+        .into_response()
+}
+
 #[derive(Debug, Deserialize)]
 struct LoginRequest {
     username: String,
@@ -215,6 +257,18 @@ async fn login_handler(
             }),
         )
             .into_response(),
+        // ADR-0042 stage B5a: a joining app tells its login screen WHY the
+        // issuer's judgment is missing - not reachable (retrying helps) or
+        // not verifiable (it does not) - with a `kind` of its own. The own
+        // account `503` above keeps its shape and wording.
+        LoginOutcome::IdentityUnreachable => identity_unavailable_response(
+            IDENTITY_UNREACHABLE_KIND,
+            LOGIN_IDENTITY_UNREACHABLE_MESSAGE,
+        ),
+        LoginOutcome::IdentityUnverified => identity_unavailable_response(
+            IDENTITY_UNVERIFIED_KIND,
+            LOGIN_IDENTITY_UNVERIFIED_MESSAGE,
+        ),
     }
 }
 
@@ -251,11 +305,20 @@ async fn check_handler(
 /// The `GET /api/auth/identity` body (Issue #697): the session as before
 /// (`Identity & { kind }`) plus its `permissions` (sorted keys). A
 /// response-only type, so [`AuthenticatedSession`] itself gets no field.
+///
+/// ADR-0042 stage B5a: a joining app's account session also carries
+/// `identityLink` (`identity_joiner::IdentityLink`) - whether its last review
+/// reached the issuer, and how long ago the issuer last vouched for it. The
+/// key is absent for every other session (an own account, a grant) and in a
+/// build without the feature `identity`.
 #[derive(Serialize)]
 struct IdentityResponse {
     #[serde(flatten)]
     session: AuthenticatedSession,
     permissions: SessionPermissions,
+    #[cfg(feature = "identity")]
+    #[serde(rename = "identityLink", skip_serializing_if = "Option::is_none")]
+    identity_link: Option<super::identity_joiner::IdentityLink>,
 }
 
 /// `GET /api/auth/identity`: the [`AuthenticatedSession`] (serialized as
@@ -267,20 +330,49 @@ struct IdentityResponse {
 /// permissions were being read (ADR-0034 section 6): the same single
 /// authorization as [`require_auth`],
 /// [`AuthState::authenticate_with_permissions`].
-async fn identity_handler(
-    State(auth): State<AuthState>,
-    req: Request,
-) -> Result<Json<Option<IdentityResponse>>, crate::ApiError> {
+///
+/// ADR-0042 stage B5a, a joining app (feature `identity`): the same one
+/// authorization, and
+/// - a session passing on its last assertion because the issuer is not
+///   reachable (outcome 3) answers `200` with `identityLink.state` =
+///   `"unreachable"`;
+/// - a session whose review could not be verified (outcome 4) is refused as
+///   everywhere else, but HERE with `503` and the `kind`
+///   [`IDENTITY_UNVERIFIED_KIND`] (`require_auth` keeps answering `500`), so
+///   the screen can tell it from any other failure of this route.
+async fn identity_handler(State(auth): State<AuthState>, req: Request) -> Response {
     let Some(token) = bearer_token(&req).map(str::to_owned) else {
-        return Ok(Json(None));
+        return Json(None::<IdentityResponse>).into_response();
     };
-    let Some((session, permissions)) = auth.authenticate_with_permissions(&token).await? else {
-        return Ok(Json(None));
-    };
-    Ok(Json(Some(IdentityResponse {
-        session,
-        permissions,
-    })))
+    #[cfg(feature = "identity")]
+    if let Some(checked) = auth.authenticate_external_with_link(&token).await {
+        use super::identity_joiner::ExternalRefusal;
+        return match checked {
+            Ok(Some((session, permissions, identity_link))) => Json(Some(IdentityResponse {
+                session,
+                permissions,
+                identity_link,
+            }))
+            .into_response(),
+            Ok(None) => Json(None::<IdentityResponse>).into_response(),
+            Err(ExternalRefusal::Unverifiable) => identity_unavailable_response(
+                IDENTITY_UNVERIFIED_KIND,
+                SESSION_IDENTITY_UNVERIFIED_MESSAGE,
+            ),
+            Err(refusal @ ExternalRefusal::Busy) => crate::ApiError(refusal.into()).into_response(),
+        };
+    }
+    match auth.authenticate_with_permissions(&token).await {
+        Ok(Some((session, permissions))) => Json(Some(IdentityResponse {
+            session,
+            permissions,
+            #[cfg(feature = "identity")]
+            identity_link: None,
+        }))
+        .into_response(),
+        Ok(None) => Json(None::<IdentityResponse>).into_response(),
+        Err(err) => crate::ApiError(err).into_response(),
+    }
 }
 
 /// Build the `/api/auth/*` routes (spec §11, mirrors `src-tauri`'s
@@ -298,7 +390,8 @@ async fn identity_handler(
 /// - `POST /api/auth/logout` — invalidates the bearer token on the request.
 /// - `GET /api/auth/check` — `bool`, whether the bearer token is valid.
 /// - `GET /api/auth/identity` — `(Identity & { kind: string }) | null`
-///   (`kind` = the grant kind or `"account"`, ADR-0017).
+///   (`kind` = the grant kind or `"account"`, ADR-0017). A joining app's
+///   account session adds `identityLink` (ADR-0042 stage B5a).
 ///
 /// `GET /api/auth/status`
 /// and `POST /api/auth/change-password` are NOT here: those need the app

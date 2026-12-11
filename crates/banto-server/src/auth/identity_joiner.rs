@@ -35,12 +35,29 @@
 //! | 200 `revoked` と、知っている `reason`                | （来ない。来たら ④）             | ② セッションを切る                 |
 //! | 200 `invalid_credentials`                            | 違う資格情報（失敗を数える）     | （来ない。来たら ④）               |
 //! | 429                                                  | 上限（`Retry-After` を写す）     | ④                                  |
-//! | 届かない（[`IssuerReply::Unreachable`]・時間切れ）   | ③ 503（`Unavailable`）           | ③ 最後の証明のまま通す（上限まで） |
-//! | 401・そのほかの状態・読めない本文・確かめられない証明 | ④ 503（`Unavailable`）＋知らせる | ④ その要求を断る＋知らせる         |
+//! | 届かない（[`IssuerReply::Unreachable`]・時間切れ）   | ③ 503（`IdentityUnreachable`）   | ③ 最後の証明のまま通す（上限まで） |
+//! | 401・そのほかの状態・読めない本文・確かめられない証明 | ④ 503（`IdentityUnverified`）＋知らせる | ④ その要求を断る＋知らせる  |
 //!
 //! ④ は ③ と混ぜない（偽の応答や取り違えを通す穴になる）。④ のとき、権限は更新せず、見直しの時刻も
 //! 進めない。**自分の利用者の表へ戻ることは、どの場合もしない**。`revoked` でも、`reason` が欠けている・
 //! 知らない値の応答は、発行元の応答の形（段 B2b）ではないので ④（セッションは切らない）。
+//!
+//! ## 画面へ伝えること（段 B5a）
+//!
+//! ③ と ④ を、画面が区別できる形で返す（2026-12-12 のオーナーの決定）。どれも秘密は含まない。
+//!
+//! - **ログイン**: ③ は `LoginOutcome::IdentityUnreachable`、④ は `LoginOutcome::IdentityUnverified`。
+//!   `POST /api/auth/login` はどちらも 503 で、本文は `{kind,message}`（`kind` は `identity_unreachable`・
+//!   `identity_unverified`）。`nonce` の表がいっぱい・認証モードの切り替えと重なった、は今までどおり
+//!   `LoginOutcome::Unavailable`（自前のアカウントの 503 と同じ本文）。
+//! - **ログイン済みのセッション**: `GET /api/auth/identity` の応答に `identityLink`（[`IdentityLink`]）が
+//!   付く。③ で最後の証明のまま通している間は `state` が `unreachable`、確かめられた応答で `verified` に
+//!   戻る。④ はその要求を断るので 200 には現れず、この口は 503 と `kind` = `identity_unverified` を返す
+//!   （`require_auth` の 500 は変えない）。
+//! - **利用者の管理先**: [`JoinerConfig::user_management`] に設定したときだけ、`GET /api/auth/status` に
+//!   `userManagement`（[`UserManagement`]）を出す（[`JoinerRole::status_extras`]・
+//!   `banto_server::identity::joiner_auth_status_router`）。資格なしで読める口なので、出すのは設定した
+//!   表示名と人向けの URL だけ（`iss`・`aud`・通信の宛先・資格は出さない）。
 //!
 //! ## 監査（決定 §8、段 B4）
 //!
@@ -279,6 +296,11 @@ pub struct JoinerConfig {
     pub nonce_capacity: usize,
     /// ④ の知らせの受け口。`None` なら標準エラー（[`JoinerAlertSink`]）。
     pub alert: Option<JoinerAlertSink>,
+    /// 利用者の管理先（画面の「利用者は〈発行元〉で管理しています」の案内）。既定は `None`（出さない）。
+    /// 設定したときだけ、`GET /api/auth/status` に `userManagement` として出る
+    /// （[`JoinerRole::status_extras`]）。**資格なしで読める口に出る値**なので、ここに書いたものだけが
+    /// 出る（`iss`・`aud`・通信の宛先からは作らない）。
+    pub user_management: Option<UserManagement>,
 }
 
 impl JoinerConfig {
@@ -300,8 +322,120 @@ impl JoinerConfig {
             request_timeout: Duration::from_secs(10),
             nonce_capacity: 4096,
             alert: None,
+            user_management: None,
         }
     }
+}
+
+/// [`UserManagement`] に入れられない値。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserManagementError {
+    /// 表示名が空・長すぎる（[`UserManagement::NAME_MAX_CHARS`] 文字まで）・制御文字を含む。
+    Name,
+    /// URL が `https://`・`http://` で始まらない、ホストが無い、利用者名・パスワードの部分（`@`）を
+    /// 持つ、空白・制御文字を含む、長すぎる（[`UserManagement::URL_MAX_BYTES`] バイトまで）。
+    Url,
+}
+
+impl std::fmt::Display for UserManagementError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Name => "利用者の管理先の表示名が正しくありません",
+            Self::Url => "利用者の管理先の URL が正しくありません",
+        })
+    }
+}
+
+impl std::error::Error for UserManagementError {}
+
+/// 利用者の管理先: 参加のアプリの画面が「利用者は〈表示名〉で管理しています」と出すための値
+/// （`GET /api/auth/status` の `userManagement`）。
+///
+/// **資格なしで読める口に出る**ので、入れられるのは、人に見せる表示名と、人がブラウザで開く URL だけ。
+/// 通信の口の宛先（発行元の API の URL）や資格を入れる所ではない: URL は、利用者名・パスワードの部分
+/// （`user:pass@`）を持つものを断る。欄は外から書けず、[`UserManagement::new`]・
+/// [`UserManagement::with_url`] の確かめを通った値だけを持つ。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct UserManagement {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+}
+
+impl UserManagement {
+    /// 表示名の長さの上限（文字数）。
+    pub const NAME_MAX_CHARS: usize = 100;
+    /// URL の長さの上限（バイト数）。
+    pub const URL_MAX_BYTES: usize = 2048;
+
+    /// 表示名だけの管理先（前後の空白は落とす）。
+    pub fn new(name: impl Into<String>) -> Result<Self, UserManagementError> {
+        let name = name.into().trim().to_owned();
+        if name.is_empty()
+            || name.chars().count() > Self::NAME_MAX_CHARS
+            || name.chars().any(char::is_control)
+        {
+            return Err(UserManagementError::Name);
+        }
+        Ok(Self { name, url: None })
+    }
+
+    /// 人がブラウザで開く URL（発行元の利用者の画面など）を足す。`https://`・`http://` だけ。
+    pub fn with_url(mut self, url: impl Into<String>) -> Result<Self, UserManagementError> {
+        let url = url.into();
+        let rest = url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .ok_or(UserManagementError::Url)?;
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        if authority.is_empty()
+            || authority.contains('@')
+            || authority.contains('\\')
+            || url.len() > Self::URL_MAX_BYTES
+            || url.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(UserManagementError::Url);
+        }
+        self.url = Some(url);
+        Ok(self)
+    }
+
+    /// 表示名。
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// 人向けの URL（設定していれば）。
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_deref()
+    }
+}
+
+/// `GET /api/auth/status` の、利用者の管理先のキー。
+pub const USER_MANAGEMENT_STATUS_KEY: &str = "userManagement";
+
+/// 参加のセッションと発行元のつながり（[`IdentityLink::state`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityLinkState {
+    /// 最後の見直し（または引き換え）は、確かめられた応答で終わった。
+    Verified,
+    /// ③ 最後の試みは発行元に届かず、最後の証明のまま通している（権限の変更は反映されていない）。
+    /// 確かめられた応答で [`IdentityLinkState::Verified`] に戻る。
+    Unreachable,
+}
+
+/// 参加のセッションの、発行元とのつながり（`GET /api/auth/identity` の `identityLink`、段 B5a）。
+///
+/// ④（確かめられない）は、その要求を断るのでここには現れない（`GET /api/auth/identity` は 503 と
+/// `kind` = `identity_unverified`）。時刻は、壁の時計ではなく**経過**で返す（アプリの単調時計で数えた
+/// 値。サーバーとブラウザの時計のずれに左右されない）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentityLink {
+    pub state: IdentityLinkState,
+    /// 最後に**確かめられた応答**（引き換え・成功した見直し）を得てからの秒数。
+    pub verified_seconds_ago: u64,
 }
 
 /// 鍵の一覧の追いつき（[`JoinerRole::catch_up_keys`]）の失敗。
@@ -331,6 +465,7 @@ struct Shared {
     /// 署名が通らなかったときの、自動の追いつきを最後に試みた時刻（続けて試みない）。
     catch_up_tried: Mutex<Option<Instant>>,
     alert: JoinerAlertSink,
+    user_management: Option<UserManagement>,
 }
 
 /// 参加の役の 1 まとまり（発行元の側の `IssuerRole` の対）。
@@ -363,6 +498,7 @@ impl JoinerRole {
                 nonces: Mutex::new(NonceTable::new(config.nonce_capacity)),
                 catch_up_tried: Mutex::new(None),
                 alert: config.alert.unwrap_or_else(stderr_alert_sink),
+                user_management: config.user_management,
             }),
         }
     }
@@ -400,6 +536,25 @@ impl JoinerRole {
             remembered_policy,
             rate_limit,
         )
+    }
+
+    /// 設定した利用者の管理先（[`JoinerConfig::user_management`]）。
+    pub fn user_management(&self) -> Option<&UserManagement> {
+        self.shared.user_management.as_ref()
+    }
+
+    /// `GET /api/auth/status` に足す欄: 利用者の管理先を設定していれば
+    /// `{"userManagement":{"name":…,"url":…}}`、していなければ空。
+    ///
+    /// `banto_server::identity::joiner_auth_status_router` が使う。自分で `status` の口を持つアプリは、
+    /// これを自分の応答に混ぜる（`AuthStatusExtras` の中から呼べる。待たない）。
+    pub fn status_extras(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut extras = serde_json::Map::new();
+        if let Some(management) = &self.shared.user_management {
+            let value = serde_json::to_value(management).expect("plain strings serialize");
+            extras.insert(USER_MANAGEMENT_STATUS_KEY.to_owned(), value);
+        }
+        extras
     }
 
     /// 今、信じている鍵の一覧。追いついた後の値を、アプリが置き場に書き戻すのに使える
@@ -1096,6 +1251,56 @@ impl AuthState {
         )
     }
 
+    /// `GET /api/auth/identity` のための照合（段 B5a）。参加の状態でなければ `None`。
+    /// [`AuthState::authenticate_with_permissions`] と同じ 1 回の照合（無操作の期限を延ばす）で、
+    /// 通ったセッションに発行元とのつながり（[`IdentityLink`]）を添え、断った理由は
+    /// [`ExternalRefusal`] のまま返す（④ を、ほかの失敗と見分けるため）。
+    pub(crate) async fn authenticate_external_with_link(
+        &self,
+        token: &str,
+    ) -> Option<
+        Result<
+            Option<(
+                AuthenticatedSession,
+                SessionPermissions,
+                Option<IdentityLink>,
+            )>,
+            ExternalRefusal,
+        >,
+    > {
+        let role = self.inner.external.clone()?;
+        let checked = self
+            .authenticate_external(&role, token, IdleWindow::Slide)
+            .await;
+        Some(checked.map(|passed| {
+            passed.map(|(session, permissions)| {
+                let link = self.identity_link(token);
+                (session, permissions, link)
+            })
+        }))
+    }
+
+    /// トークンの参加のセッションの、発行元とのつながり（段 B5a）。参加のセッションでない（自前の
+    /// アカウント・grant・知らないトークン）なら `None`。**照合はしない**（記録を読むだけ。見直しに
+    /// 出さず、無操作の期限も延ばさない）ので、認可の代わりには使わない: 照合の済んだ要求の中で呼ぶ。
+    ///
+    /// Tauri のセッションを自分で持つ下流のアプリが、REST の `GET /api/auth/identity` と同じ値を
+    /// 返すのにも使う。
+    pub fn identity_link(&self, token: &str) -> Option<IdentityLink> {
+        self.inner.external.as_ref()?;
+        let now = mono(self.inner.clock.now());
+        let tokens = self.inner.tokens.read().expect("auth token lock poisoned");
+        let refresh = &tokens.records.get(token)?.external.as_ref()?.refresh;
+        Some(IdentityLink {
+            state: if refresh.last_unreachable.is_some() {
+                IdentityLinkState::Unreachable
+            } else {
+                IdentityLinkState::Verified
+            },
+            verified_seconds_ago: now.saturating_since(refresh.last_verified).as_secs(),
+        })
+    }
+
     /// 開いている SSE の再確認（[`crate::sse`]）が、参加のセッションの照合の結論を待つ上限。参加の
     /// 状態でなければ `None`。
     ///
@@ -1131,6 +1336,7 @@ impl AuthState {
         // 控えは、応答の確かめまでここで持ち続ける（並行するログインの応答を取り違えない）。この関数を
         // どう抜けても（違う資格情報・確かめられない応答・届かない・future が捨てられた）、drop で
         // 表から外れる。
+        // 表がいっぱい（混んでいる）は ③ でも ④ でもない: 今までどおりの 503（少し待てば通る）。
         let Ok(request) = shared.remember_nonce(clock.now()) else {
             return LoginOutcome::Unavailable;
         };
@@ -1144,14 +1350,14 @@ impl AuthState {
         let reply = shared.round_trip(Shared::post(LOGIN_PATH, body)).await;
         let received_at = clock.now();
         let response = match reply {
-            // ③ 届かない: 503。自分の利用者の表へは戻らない。
-            IssuerReply::Unreachable => return LoginOutcome::Unavailable,
+            // ③ 届かない: 503（理由つき）。自分の利用者の表へは戻らない。
+            IssuerReply::Unreachable => return LoginOutcome::IdentityUnreachable,
             IssuerReply::Response(response) => response,
         };
-        // ④ 確かめられない: 503 と、運用への知らせ。
+        // ④ 確かめられない: 503（理由つき。③ とは別の `kind`）と、運用への知らせ。
         let unverifiable = |cause| {
             shared.alert(JoinerExchange::Login, cause);
-            LoginOutcome::Unavailable
+            LoginOutcome::IdentityUnverified
         };
         match response.status {
             200 => {}
