@@ -604,6 +604,77 @@ async fn broken_bodies_are_refused_without_echoing_them() {
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
 }
 
+/// 資格の照合は本文の検証より先: 形違い・失効した資格は、本文が壊れていても・不正な nonce や権限名でも、
+/// 3 つの口どれも同じ 401（400・422 で本文の良し悪しを教えない）。
+#[tokio::test]
+async fn credential_is_checked_before_the_body() {
+    let bench = Bench::start().await;
+    let secret = bench.register(HUB).await;
+    let assertion = bench.assertion(&secret).await;
+    let revoked = bench.register(SCADA).await;
+    let done = bench
+        .send(
+            Method::DELETE,
+            &format!("/api/identity/apps/{SCADA}/credential"),
+            Some(&bench.admin),
+            json!({}),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.text);
+    // 形違いの資格と、失効した資格。
+    let bad_credentials = ["not-a-credential", "bis1_short", revoked.as_str()];
+    let bad_bodies: [(Method, &str, String); 6] = [
+        (Method::POST, "/api/identity/login", "{ not json".to_string()),
+        (
+            Method::POST,
+            "/api/identity/login",
+            json!({ "username": "alice", "password": PASSWORD, "nonce": "short", "clientIp": "not an ip" })
+                .to_string(),
+        ),
+        (Method::POST, "/api/identity/review", "{".to_string()),
+        (
+            Method::POST,
+            "/api/identity/review",
+            json!({ "assertion": assertion, "nonce": "zz" }).to_string(),
+        ),
+        (Method::PUT, "/api/identity/permissions", "{".to_string()),
+        (
+            Method::PUT,
+            "/api/identity/permissions",
+            json!({ "permissions": [{ "key": "scada.Bad Key", "labelKey": "", "descriptionKey": "" }] })
+                .to_string(),
+        ),
+    ];
+    for bearer in bad_credentials {
+        for (method, path, body) in &bad_bodies {
+            let reply = call(
+                &bench.router,
+                method.clone(),
+                path,
+                Some(bearer),
+                Some(body),
+            )
+            .await;
+            assert_eq!(
+                reply.status,
+                StatusCode::UNAUTHORIZED,
+                "{path} with {bearer}: {}",
+                reply.text
+            );
+        }
+    }
+    // 通る資格なら、同じ本文は本文のせいで断られる。
+    let ok = call(
+        &bench.router,
+        Method::POST,
+        "/api/identity/login",
+        Some(&secret),
+        Some("{ not json"),
+    )
+    .await;
+    assert_eq!(ok.status, StatusCode::BAD_REQUEST);
+}
+
 /// 権限の一覧を届ける: 入れ替えたら `changed`、同じ中身なら何も書かない。別の種類の名前は 422。
 #[tokio::test]
 async fn permissions_are_delivered_with_the_apps_credential() {
@@ -697,6 +768,20 @@ async fn keys_and_the_handover_chain_are_public() {
     let second_kid = rotated.json()["kid"].as_str().unwrap().to_owned();
     assert_ne!(second_kid, first_kid);
     assert_eq!(rotated.json()["key"], issuer.current_key().to_hex());
+    // 応答は 1 つの時点の写し: `key` で `keyList` の署名が確かめられ、操作後の鍵を返す。
+    for reply in [&prepared, &rotated] {
+        let state = reply.json();
+        let key = banto_identity::VerifyingKey::from_hex(state["key"].as_str().unwrap())
+            .expect("key hex");
+        KeyList::verify(
+            state["keyList"].as_str().unwrap(),
+            state["iss"].as_str().unwrap(),
+            &key,
+        )
+        .expect("keyList is signed by the response's key");
+        assert_eq!(state["kid"], key.kid().to_string());
+    }
+    assert_ne!(rotated.json()["key"], prepared.json()["key"]);
     let caught_up = chain(first_kid.clone()).await.json();
     assert_eq!(caught_up["result"], "chain");
     assert_eq!(caught_up["handovers"].as_array().unwrap().len(), 1);

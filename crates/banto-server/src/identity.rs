@@ -233,6 +233,8 @@ async fn login_handler(
     body: Result<Json<IssueRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let app_secret = app_secret(&headers)?;
+    // 資格の照合が先: 通らない要求は、本文が壊れていても同じ 401（本文の検証はその後）。
+    state.issuer.verify_app_secret(app_secret).await?;
     let body = parsed(body)?;
     let nonce = Nonce::parse(&body.nonce).map_err(|_| bad_field("nonce"))?;
     let outcome = state
@@ -298,6 +300,8 @@ async fn review_handler(
     body: Result<Json<ReviewRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let app_secret = app_secret(&headers)?;
+    // 資格の照合が先: 通らない要求は、本文が壊れていても同じ 401（本文の検証はその後）。
+    state.issuer.verify_app_secret(app_secret).await?;
     let body = parsed(body)?;
     let nonce = Nonce::parse(&body.nonce).map_err(|_| bad_field("nonce"))?;
     let outcome = state
@@ -344,6 +348,8 @@ async fn permissions_handler(
     body: Result<Json<DeliverPermissionsRequest>, JsonRejection>,
 ) -> Result<Json<DeliverPermissionsResponse>, ApiError> {
     let app_secret = app_secret(&headers)?;
+    // 資格の照合が先: 通らない要求は、本文が壊れていても同じ 401（本文の検証はその後）。
+    state.issuer.verify_app_secret(app_secret).await?;
     let body = parsed(body)?;
     let entries = body
         .permissions
@@ -384,9 +390,11 @@ struct KeysResponse {
 /// `GET /api/identity/keys`: 鍵の一覧。**資格は要らない**: 中身は公開の値（`iss`・公開鍵）で、
 /// 署名つき。参加の前（資格を設定に書く前）の指紋の見比べにも使える。
 async fn keys_handler(State(state): State<AppRoutesState>) -> Result<Json<KeysResponse>, ApiError> {
+    // 秘密の写しを 1 度だけ取る（`iss` と鍵の一覧が同じ時点）。
+    let snapshot = state.issuer.key_snapshot()?;
     Ok(Json(KeysResponse {
-        iss: state.issuer.issuer_id(),
-        key_list: state.issuer.key_list()?,
+        iss: snapshot.iss,
+        key_list: snapshot.key_list,
     }))
 }
 
@@ -515,15 +523,15 @@ impl IssuerAdmin {
         done.value
     }
 
-    fn key_state(&self) -> Result<IssuerKeyState, BantoError> {
-        let key = self.issuer.current_key();
-        Ok(IssuerKeyState {
-            iss: self.issuer.issuer_id(),
-            igen: self.issuer.igen(),
-            kid: key.kid().to_string(),
-            key: key.to_hex(),
-            key_list: self.issuer.key_list()?,
-        })
+    /// 鍵の状態の応答。秘密の写しは 1 度だけ取る（取った写しから全部を組み立てる）。
+    fn key_state(snapshot: issuer::IssuerKeySnapshot) -> IssuerKeyState {
+        IssuerKeyState {
+            iss: snapshot.iss,
+            igen: snapshot.igen,
+            kid: snapshot.kid,
+            key: snapshot.key,
+            key_list: snapshot.key_list,
+        }
     }
 
     /// 参加のアプリの一覧（`aud` の順。失効したものも含む）。読み取りなので監査しない。
@@ -571,9 +579,9 @@ impl IssuerAdmin {
         actor: &AuditActor,
         origin: &str,
     ) -> Result<IssuerKeyState, BantoError> {
-        let done = self.issuer.advance_igen()?;
-        self.recorded(actor, origin, done).await;
-        self.key_state()
+        // 操作が確定した時点の写しを返す（監査の書き込みを待ってから取り直さない）。
+        let done = self.issuer.advance_igen_state()?;
+        Ok(Self::key_state(self.recorded(actor, origin, done).await))
     }
 
     /// 次の鍵を用意する（予定した更新の前に、鍵の一覧に載せて配る）。
@@ -582,9 +590,9 @@ impl IssuerAdmin {
         actor: &AuditActor,
         origin: &str,
     ) -> Result<IssuerKeyState, BantoError> {
-        let done = self.issuer.prepare_next_key()?;
-        self.recorded(actor, origin, done).await;
-        self.key_state()
+        // 操作が確定した時点の写しを返す（監査の書き込みを待ってから取り直さない）。
+        let done = self.issuer.prepare_next_key_state()?;
+        Ok(Self::key_state(self.recorded(actor, origin, done).await))
     }
 
     /// 予定した更新（引き継ぎを鎖に足す）。
@@ -593,9 +601,9 @@ impl IssuerAdmin {
         actor: &AuditActor,
         origin: &str,
     ) -> Result<IssuerKeyState, BantoError> {
-        let done = self.issuer.rotate_key()?;
-        self.recorded(actor, origin, done).await;
-        self.key_state()
+        // 操作が確定した時点の写しを返す（監査の書き込みを待ってから取り直さない）。
+        let done = self.issuer.rotate_key_state()?;
+        Ok(Self::key_state(self.recorded(actor, origin, done).await))
     }
 
     /// 漏れた・失ったときの作り直し（鎖を切る）。
@@ -604,9 +612,9 @@ impl IssuerAdmin {
         actor: &AuditActor,
         origin: &str,
     ) -> Result<IssuerKeyState, BantoError> {
-        let done = self.issuer.replace_key()?;
-        self.recorded(actor, origin, done).await;
-        self.key_state()
+        // 操作が確定した時点の写しを返す（監査の書き込みを待ってから取り直さない）。
+        let done = self.issuer.replace_key_state()?;
+        Ok(Self::key_state(self.recorded(actor, origin, done).await))
     }
 }
 
