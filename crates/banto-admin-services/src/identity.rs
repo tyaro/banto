@@ -21,6 +21,14 @@
 //! 届いた一覧を足した登録簿（[`IssuerService::permission_catalog_with_apps`]）を
 //! `users.clone().with_permission_catalog(..)` に渡して呼ぶ。
 //!
+//! # 利用者名・表示名
+//!
+//! 証明の文法（`name` 1〜128 文字、`dn` 0〜256 文字、制御文字なし）に合う名前だけを書かせるのは、
+//! **発行元になるアプリだけ**: 利用者を書く [`UsersService`] に [`assertion_name_check`] を渡す
+//! （`users.with_account_name_check(identity::assertion_name_check)`）。渡さないアプリの書き込みは
+//! 変わらない。規則に合わない既存の利用者は [`accounts_not_fitting_assertion`] で一覧でき、直すまでは
+//! ログイン・見直しが欄の分かる `Validation` を返す。
+//!
 //! # 証明に載る権限の予算
 //!
 //! 証明に載せるのは、利用者に付いている、宛先の種類の権限の**全部**（同じ種類のどのアプリが届けた
@@ -73,7 +81,7 @@ use sha2::{Digest, Sha256};
 
 use crate::audit::{AuditActor, AuditEntry};
 use crate::permissions::{PermissionCatalog, PermissionEntry, PermissionKey};
-use crate::users::{bound_username_for_audit, UserIdentity, UsersService};
+use crate::users::{bound_username_for_audit, AccountName, UserIdentity, UsersService};
 
 pub use keys::{IssuerKeyStore, IssuerSecrets, MemoryIssuerKeyStore};
 pub use throttle::IssuerThrottlePolicy;
@@ -433,19 +441,116 @@ fn grants_too_long() -> BantoError {
     )
 }
 
-/// 証明に署名できなかった。アカウントの中身が証明の文法に合わないとき（今の書き込みの確かめより前から
-/// ある利用者名・表示名）と、権限が載り切らないときは、欄の分かる `Validation`。
+/// 証明の `name` の文字数の上限（`banto_identity::Claims::validate` と同じ。試験が揃いを確かめる）。
+const ASSERTION_NAME_CHARS: usize = 128;
+/// 証明の `dn` の文字数の上限（同上）。
+const ASSERTION_DISPLAY_NAME_CHARS: usize = 256;
+
+fn printable(value: &str, max_chars: usize) -> bool {
+    value.chars().count() <= max_chars && !value.chars().any(char::is_control)
+}
+
+fn username_not_issuable() -> BantoError {
+    validation(
+        "username",
+        "このユーザー名は証明に載せられません（128 文字以内・制御文字なし）",
+    )
+}
+
+fn display_name_not_issuable() -> BantoError {
+    validation(
+        "displayName",
+        "この表示名は証明に載せられません（256 文字以内・制御文字なし）",
+    )
+}
+
+/// 利用者名・表示名が、証明の文法（`name` 1〜128 文字、`dn` 0〜256 文字、どちらも制御文字なし）に合うか。
+/// 合わなければ、欄の分かる `Validation`（`username`・`displayName`）。
+///
+/// **発行元になるアプリは、利用者を書く [`UsersService`] にこれを渡す**
+/// （`users.with_account_name_check(identity::assertion_name_check)`）。渡したサービスは、利用者の作成と
+/// 表示名の変更を、この規則で断る（表示名を変えない更新＝ロール・権限だけの更新は通す）。渡さない
+/// アプリ（発行元でないアプリ。feature `identity` を入れていても）の利用者の書き込みは、変わらない。
+/// 規則より前からある、合わない利用者は [`accounts_not_fitting_assertion`] で一覧できる。
+pub fn assertion_name_check(name: AccountName<'_>) -> Result<(), BantoError> {
+    match name {
+        AccountName::Username(name)
+            if name.is_empty() || !printable(name, ASSERTION_NAME_CHARS) =>
+        {
+            Err(username_not_issuable())
+        }
+        AccountName::DisplayName(dn) if !printable(dn, ASSERTION_DISPLAY_NAME_CHARS) => {
+            Err(display_name_not_issuable())
+        }
+        _ => Ok(()),
+    }
+}
+
+// 同じ文を、SQLite と PostgreSQL のプールのそれぞれに展開する（`users` の `insert_account!` と同じ
+// 作り。文の違いは `dialect.placeholder(n)` だけ）。
+macro_rules! on_pool {
+    ($db:expr, |$pool:ident| $body:expr) => {
+        match $db {
+            Db::Sqlite($pool) => $body,
+            #[cfg(feature = "postgres")]
+            Db::Postgres($pool) => $body,
+        }
+        .map_err(banto_storage::storage_error)
+    };
+}
+
+/// 証明の文法に合わない名前を持つ利用者（[`accounts_not_fitting_assertion`] の 1 件）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountNotFittingAssertion {
+    pub id: i64,
+    pub username: String,
+    /// 合わない欄（`"username"`・`"displayName"`）。空にはならない。
+    pub fields: Vec<&'static str>,
+}
+
+/// 利用者名・表示名が証明の文法（[`assertion_name_check`]）に合わない利用者の一覧（id の順）。
+///
+/// **発行元を有効にする前に呼ぶ**（鍵の置き場が無くても呼べるよう、DB だけを取る）: ここに出る利用者は、
+/// 名前を直すまで証明を受け取れない（ログイン・見直しが、欄の分かる `Validation` を返す）。組み込みの行
+/// （`kind` が `account` でないもの）は、証明を受け取らないので見ない。権限の予算は見ない。
+pub async fn accounts_not_fitting_assertion(
+    db: &Db,
+) -> Result<Vec<AccountNotFittingAssertion>, BantoError> {
+    let rows: Vec<(i64, String, String)> = on_pool!(db, |pool| {
+        sqlx::query_as(
+            "SELECT id, username, display_name FROM users WHERE kind = 'account' ORDER BY id",
+        )
+        .fetch_all(pool)
+        .await
+    })?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, username, display_name)| {
+            let fields: Vec<&'static str> = [
+                ("username", AccountName::Username(&username)),
+                ("displayName", AccountName::DisplayName(&display_name)),
+            ]
+            .into_iter()
+            .filter(|(_, name)| assertion_name_check(*name).is_err())
+            .map(|(field, _)| field)
+            .collect();
+            (!fields.is_empty()).then_some(AccountNotFittingAssertion {
+                id,
+                username,
+                fields,
+            })
+        })
+        .collect())
+}
+
+/// 証明に署名できなかった。アカウントの中身が証明の文法に合わないとき（発行元の確かめ
+/// [`assertion_name_check`] を通らずに入った利用者名・表示名）と、権限が載り切らないときは、欄の分かる
+/// `Validation`。
 fn issue_error(err: IssueError) -> BantoError {
     match err {
         IssueError::TooLong => grants_too_long(),
-        IssueError::InvalidField(banto_identity::InvalidField("name")) => validation(
-            "username",
-            "このユーザー名は証明に載せられません（128 文字以内・制御文字なし）",
-        ),
-        IssueError::InvalidField(banto_identity::InvalidField("dn")) => validation(
-            "displayName",
-            "この表示名は証明に載せられません（256 文字以内・制御文字なし）",
-        ),
+        IssueError::InvalidField(banto_identity::InvalidField("name")) => username_not_issuable(),
+        IssueError::InvalidField(banto_identity::InvalidField("dn")) => display_name_not_issuable(),
         other => BantoError::Other(format!("identity: 証明を作れません: {other}")),
     }
 }
@@ -484,19 +589,6 @@ fn app_from_row(
 }
 
 const APP_COLUMNS: &str = "aud, label, secret_hash, created_at, credential_at, credential_igen";
-
-// 同じ文を、SQLite と PostgreSQL のプールのそれぞれに展開する（`users` の `insert_account!` と同じ
-// 作り。文の違いは `dialect.placeholder(n)` だけ）。
-macro_rules! on_pool {
-    ($db:expr, |$pool:ident| $body:expr) => {
-        match $db {
-            Db::Sqlite($pool) => $body,
-            #[cfg(feature = "postgres")]
-            Db::Postgres($pool) => $body,
-        }
-        .map_err(banto_storage::storage_error)
-    };
-}
 
 // 同じ本体を、それぞれのバックエンドのトランザクションに展開する。
 macro_rules! in_transaction {
@@ -591,6 +683,13 @@ impl IssuerService {
         self.wall = Arc::new(wall);
         self.monotonic = Arc::new(monotonic);
         self
+    }
+
+    /// [`accounts_not_fitting_assertion`] を、このサービスの DB で。
+    pub async fn accounts_not_fitting_assertion(
+        &self,
+    ) -> Result<Vec<AccountNotFittingAssertion>, BantoError> {
+        accounts_not_fitting_assertion(&self.db).await
     }
 
     pub fn config(&self) -> &IssuerConfig {
@@ -1411,8 +1510,10 @@ impl IssuerService {
     /// `gen`・`igen`・`sx`。1 つでも外れたら失効（理由つき）。**`sx` は延長しない**: 新しい証明は
     /// `auth_time`・`sx`・`remember` を前のまま引き継ぎ、今の鍵で署名する。
     ///
-    /// **`sx`・`igen` は署名の直前の値で比べる**: 発行元の時刻・`igen`・鍵は、DB の照会（アカウントと
-    /// 権限）が全部済んでから取り直し、そこから署名までは待ちを挟まない。照会の間に `sx` を過ぎた・
+    /// **`sx`・`igen`・署名の鍵は署名の直前の値で比べる**: 発行元の時刻・`igen`・鍵は、DB の照会
+    /// （アカウントと権限）が全部済んでから取り直し、そこから署名までは待ちを挟まない。前の証明の署名も、
+    /// 取り直した鍵の一覧（今の鍵と、見直しに使ってよい退いた鍵）で確かめ直す: 照会の間に鍵を作り直した
+    /// （[`IssuerService::replace_key`]）見直しは失効を返す。照会の間に `sx` を過ぎた・
     /// `igen` が進んだ見直しは、証明を出さない（`sx` を過ぎた `iat` の証明は出ない）。`sx` を過ぎたものは
     /// 失効を返す。資格を照合した後に `igen` が進んだものは `Err(Unauthorized)`（資格は `igen` に結んで
     /// あるので、進んだ後に届いた見直しと同じ答え。[`IssuerService::login`] と同じ）。
@@ -1450,11 +1551,19 @@ impl IssuerService {
             None => None,
         };
         // 判定と署名は、照会の後に取り直した鍵・`igen`・時刻で、間に待ちを挟まずに行う。
+        let now = self.now();
         let secrets = self.secrets();
         if secrets.igen() != authenticated_igen {
             return Err(BantoError::Unauthorized);
         }
-        let now = self.now();
+        // 前の証明を、取り直した鍵の一覧で開き直す: 照会の間に鍵を作り直した（`replace_key`。`igen` は
+        // 進まない）なら、前の証明の鍵はもう信頼されず、ここで失効になる（古い鍵の証明を、新しい鍵で
+        // 署名し直さない）。予定した更新（`rotate_key`）で退いた鍵は一覧に残るので、通る。
+        let keys = secrets.review_keys(now, self.config.retired_key_window_secs());
+        let candidate = match open_for_review(previous, secrets.iss(), &keys, &app.aud) {
+            Ok(candidate) => candidate,
+            Err(reason) => return Ok(Self::revoked(&app.aud, Some(&sub), reason)),
+        };
         let renewal = match candidate.decide(IssuerState {
             auth_epoch,
             igen: secrets.igen(),

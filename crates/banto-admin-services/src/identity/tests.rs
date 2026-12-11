@@ -937,13 +937,16 @@ async fn an_igen_advance_during_a_request_stops_the_assertion(b: &Bench) {
     renewed(b.review(&alarm, &assertion).await);
 }
 
-/// 利用者名・表示名の書き込みの確かめ（`users`。feature `identity` が無くても効く）は、証明の文法
-/// （`Claims::validate` の `name`・`dn`）の内側: 書けた利用者は、証明に載せられる。前からある、規則に
-/// 合わない利用者は、ログイン・見直しで欄の分かる `Validation`。
-async fn account_names_follow_the_assertion_grammar(b: &Bench) {
-    use crate::users::{validate_display_name, validate_username, MAX_DISPLAY_NAME_LEN};
-
+/// 発行元の、利用者名・表示名の確かめ（[`assertion_name_check`]）は、証明の文法（`Claims::validate` の
+/// `name`・`dn`）と同じ。発行元になるアプリの `UsersService`（確かめを渡したもの）は、作成と表示名の
+/// 変更を断り、表示名を変えない更新（ロール・権限だけ）は通す。規則に合わない既存の利用者は、一覧の口に
+/// 出て、ログイン・見直しで欄の分かる `Validation`。
+async fn issuer_name_rules_follow_the_assertion_grammar(b: &Bench) {
     let alarm = b.alarm_app().await;
+    b.issuer
+        .deliver_permissions(alarm.secret.expose(), &[entry("alarm.read")])
+        .await
+        .unwrap();
     let alice = b.user("alice", Role::Editor).await;
     let (assertion, _) = b.login(&alarm, "alice").await;
     let template = b.claims(&alarm, &assertion);
@@ -953,107 +956,201 @@ async fn account_names_follow_the_assertion_grammar(b: &Bench) {
         claims.validate().is_ok()
     };
 
-    // 表示名: 2 つの規則は同じ（長さの上限・制御文字）。
+    // 2 つの規則は同じ（長さの上限・制御文字）。
     let wide = |n: usize| "\u{10FFFF}".repeat(n);
     for dn in [
         String::new(),
         "アリス さん".to_owned(),
-        wide(MAX_DISPLAY_NAME_LEN),
-        wide(MAX_DISPLAY_NAME_LEN + 1),
+        wide(256),
+        wide(257),
         "a\u{7}b".to_owned(),
         "a\nb".to_owned(),
         "a\u{9b}b".to_owned(),
     ] {
         assert_eq!(
-            validate_display_name(&dn).is_ok(),
+            assertion_name_check(AccountName::DisplayName(&dn)).is_ok(),
             in_grammar("alice", &dn),
             "display name of {} chars",
             dn.chars().count()
         );
     }
-    // 利用者名: `users` の方が狭い（32 文字・`.` なし）。通ったものは、証明の文法にも通る。
     for name in [
-        "u".repeat(crate::users::MAX_USERNAME_LEN),
-        wide(crate::users::MAX_USERNAME_LEN),
-        "u".repeat(crate::users::MAX_USERNAME_LEN + 1),
+        "u".repeat(128),
+        wide(128),
+        "u".repeat(129),
         String::new(),
         "a\u{7}b".to_owned(),
         "a\tb".to_owned(),
     ] {
-        let stored = validate_username(&name);
-        if let Ok(stored) = &stored {
-            assert!(
-                in_grammar(stored, ""),
-                "{name:?} is written but not issuable"
-            );
-        }
-        if name.chars().any(char::is_control) {
-            assert!(stored.is_err() && !in_grammar(&name, ""), "{name:?}");
-        }
+        assert_eq!(
+            assertion_name_check(AccountName::Username(&name)).is_ok(),
+            in_grammar(&name, ""),
+            "username of {} chars",
+            name.chars().count()
+        );
     }
 
-    // 書き込みの口が断る。
-    let create = |name: &'static str, dn: String| async move {
-        b.users
-            .create_user(name, PASSWORD, &dn, Role::Viewer)
-            .await
-            .map(|_| ())
+    // 発行元になるアプリの書き込みの口（確かめを渡したもの）が断る。
+    let guarded = b
+        .users
+        .clone()
+        .with_account_name_check(assertion_name_check)
+        .with_permission_catalog(
+            b.issuer
+                .permission_catalog_with_apps(&PermissionCatalog::empty())
+                .await
+                .unwrap(),
+        );
+    let create = |name: &'static str, dn: String| {
+        let guarded = guarded.clone();
+        async move {
+            guarded
+                .create_user(name, PASSWORD, &dn, Role::Viewer)
+                .await
+                .map(|_| ())
+        }
     };
     let err = create("bo\u{7}b", "Bob".to_owned()).await.unwrap_err();
     assert_eq!(validation_field(err), "username");
-    let err = create("bob", wide(MAX_DISPLAY_NAME_LEN + 1))
-        .await
-        .unwrap_err();
+    let err = create("bob", wide(257)).await.unwrap_err();
     assert_eq!(validation_field(err), "displayName");
     let err = create("bob", "B\u{0}ob".to_owned()).await.unwrap_err();
     assert_eq!(validation_field(err), "displayName");
-    for dn in [wide(MAX_DISPLAY_NAME_LEN + 1), "A\u{1b}lice".to_owned()] {
-        let err = b
-            .users
+    for dn in [wide(257), "A\u{1b}lice".to_owned()] {
+        let err = guarded
             .update_user_with_permissions(alice.id, &dn, Role::Editor, None, None, "admin")
             .await
             .unwrap_err();
         assert_eq!(validation_field(err), "displayName");
     }
     assert!(b.users.get_by_username("bob").await.unwrap().is_none());
-    // 前後の空白は、今までどおり落とす（落とした後を確かめる）。
-    create("bob", format!(" {}\n", wide(MAX_DISPLAY_NAME_LEN)))
+    let stored = b.users.get_by_username("alice").await.unwrap().unwrap();
+    assert_eq!(
+        stored.display_name, "alice さん",
+        "a refused update writes nothing"
+    );
+    // 前後の空白は落としてから確かめる。
+    create("bob", format!(" {}\n", wide(256)))
         .await
         .expect("trimmed to the limit");
     b.login(&alarm, "bob").await;
-
-    // 前からある、規則に合わない利用者（今の確かめを通らずに入った行）。
-    let sql = format!(
-        "UPDATE users SET display_name = {} WHERE id = {}",
-        b.db.dialect().placeholder(1),
-        b.db.dialect().placeholder(2)
-    );
-    on_pool!(&b.db, |pool| {
-        sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind("Ali\u{7}ce")
-            .bind(alice.id)
-            .execute(pool)
-            .await
-            .map(|_| ())
-    })
-    .expect("write the old row");
-    let err = b
-        .login_as(&alarm, "alice", PASSWORD, IP, false)
-        .await
-        .unwrap_err();
-    assert_eq!(validation_field(err), "displayName");
-    let err = b
+    assert!(b
         .issuer
-        .review(alarm.secret.expose(), assertion.as_str(), nonce(2))
+        .accounts_not_fitting_assertion()
         .await
-        .unwrap_err();
-    assert_eq!(validation_field(err), "displayName");
-    // 表示名を直せば、通る。
-    b.users
+        .unwrap()
+        .is_empty());
+
+    // 発行元を使う前からある、規則に合わない利用者（確かめを渡していない口＝今までどおりの口で入る）。
+    for dn in [wide(257), "Ali\u{7}ce".to_owned()] {
+        b.users
+            .update_user_with_permissions(alice.id, &dn, Role::Editor, None, None, "admin")
+            .await
+            .expect("an app that is not an issuer stores it as before");
+        // 一覧の口が返す。
+        assert_eq!(
+            accounts_not_fitting_assertion(&b.db).await.unwrap(),
+            [AccountNotFittingAssertion {
+                id: alice.id,
+                username: "alice".to_owned(),
+                fields: vec!["displayName"],
+            }]
+        );
+        // ログイン・見直しは、欄の分かるエラー。
+        let err = b
+            .login_as(&alarm, "alice", PASSWORD, IP, false)
+            .await
+            .unwrap_err();
+        assert_eq!(validation_field(err), "displayName");
+        let err = b
+            .issuer
+            .review(alarm.secret.expose(), assertion.as_str(), nonce(2))
+            .await
+            .unwrap_err();
+        assert_eq!(validation_field(err), "displayName");
+        // 発行元の口でも、表示名を変えない更新（権限だけ）は通る（ロールを変えると `gen` が進むので、
+        // ここでは変えない。ロールの方は `users` の試験が見る）。
+        let read = [PermissionKey::parse("alarm.read").unwrap()];
+        let update = guarded
+            .update_user_with_permissions(alice.id, &dn, Role::Editor, Some(&read), None, "admin")
+            .await
+            .expect("a permission change keeps the stored name");
+        assert_eq!(update.permissions, read);
+        guarded
+            .update_user_with_permissions(alice.id, &dn, Role::Editor, Some(&[]), None, "admin")
+            .await
+            .expect("and back");
+        // 別の、合わない表示名への変更は断る。
+        let err = guarded
+            .update_user_with_permissions(alice.id, "A\u{0}", Role::Editor, None, None, "admin")
+            .await
+            .unwrap_err();
+        assert_eq!(validation_field(err), "displayName");
+    }
+    // 表示名を直せば、一覧から消えて、通る。
+    guarded
         .update_user_with_permissions(alice.id, "Alice", Role::Editor, None, None, "admin")
         .await
         .unwrap();
+    assert!(b
+        .issuer
+        .accounts_not_fitting_assertion()
+        .await
+        .unwrap()
+        .is_empty());
     renewed(b.review(&alarm, &assertion).await);
+}
+
+/// 見直しは、前の証明の署名の鍵を、署名の直前に取り直した鍵の一覧で確かめ直す: 照会（アカウント・権限）
+/// の間に鍵を作り直した（`replace_key`。`igen` は進まない）見直しは失効で、古い鍵の証明を新しい鍵で
+/// 署名し直さない。照会の間の予定した更新（`rotate_key`）は、退いた鍵で見直せるので通る。
+async fn review_checks_the_signing_key_again_just_before_signing(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    b.user("alice", Role::Editor).await;
+    let (assertion, _) = b.login(&alarm, "alice").await;
+    let old_key = b.issuer.current_key();
+    // 発行元の時計は、前の証明を開くとき（1 回目）と、照会の後（2 回目）に読まれる。2 回目で鍵を動かす。
+    let during_the_lookups = |change: fn(&IssuerService)| {
+        let (calls, issuer) = (Arc::new(AtomicU64::new(0)), b.issuer.clone());
+        b.issuer.clone().with_clocks(
+            move || {
+                if calls.fetch_add(1, Ordering::SeqCst) == 1 {
+                    change(&issuer);
+                }
+                NOW
+            },
+            || Duration::ZERO,
+        )
+    };
+
+    // 予定した更新をまたいだ見直しは通り、今の鍵の署名になる。
+    let rotating = during_the_lookups(|issuer| {
+        issuer.rotate_key().expect("rotate");
+    });
+    let outcome = rotating
+        .review(alarm.secret.expose(), assertion.as_str(), nonce(2))
+        .await
+        .expect("review");
+    let rotated = b.issuer.current_key();
+    assert_ne!(rotated, old_key);
+    assert_eq!(b.claims(&alarm, &renewed(outcome)).kid, rotated.kid());
+
+    // 作り直しをまたいだ見直しは失効（前の証明は、開いた時点では信頼された鍵の署名だった）。
+    let igen = b.issuer.igen();
+    let replacing = during_the_lookups(|issuer| {
+        issuer.replace_key().expect("replace");
+    });
+    let outcome = replacing
+        .review(alarm.secret.expose(), assertion.as_str(), nonce(3))
+        .await
+        .expect("review");
+    let (_, audit) = revoked(outcome);
+    assert_eq!(audit.detail["reason"], "invalid");
+    assert_ne!(b.issuer.current_key(), rotated);
+    assert_eq!(b.issuer.igen(), igen, "a replaced key does not move igen");
+    // 作り直した後に届いた見直しと同じ答え。
+    let (_, audit) = revoked(b.review(&alarm, &assertion).await);
+    assert_eq!(audit.detail["reason"], "invalid");
 }
 
 /// 同じアプリの届けが並んでも、結果はどちらか一方の一覧そのもの（和集合にならない）。
@@ -1572,7 +1669,8 @@ on_both_backends!(
     permission_delivery_is_bounded_by_the_assertion_size,
     permission_budget_counts_the_whole_set_an_assertion_carries,
     an_igen_advance_during_a_request_stops_the_assertion,
-    account_names_follow_the_assertion_grammar,
+    issuer_name_rules_follow_the_assertion_grammar,
+    review_checks_the_signing_key_again_just_before_signing,
     concurrent_deliveries_replace_and_do_not_merge,
     review_refuses_another_apps_assertion,
     revoked_and_rotated_credentials_are_refused,
