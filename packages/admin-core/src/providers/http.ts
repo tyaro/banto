@@ -75,6 +75,32 @@ async function errorFromResponse(response: Response): Promise<ProviderError> {
 	return new ProviderError({ kind: 'other', message: `${response.status} ${response.statusText}` });
 }
 
+/**
+ * The text of a login the server refused with a non-2xx (`POST
+ * /api/auth/login`'s `429` / `503`). Like `errorFromResponse`, but a body
+ * whose `kind` this build does not know still gives its own `message`: an
+ * app that shares its users (ADR-0042) answers `503` with
+ * `identity_unreachable` / `identity_unverified`, and the login screen must
+ * show the server's words, not `503 Service Unavailable`. Those kinds are
+ * NOT `ErrorBody` kinds (a new one would break every consumer's exhaustive
+ * `switch (body.kind)`), so they are read here only.
+ */
+async function loginRefusalMessage(response: Response): Promise<string> {
+	const fallback = `${response.status} ${response.statusText}`;
+	let body: unknown;
+	try {
+		body = await response.json();
+	} catch {
+		return fallback;
+	}
+	if (isErrorBody(body)) return new ProviderError(body).message;
+	if (typeof body === 'object' && body !== null) {
+		const { kind, message } = body as { kind?: unknown; message?: unknown };
+		if (typeof kind === 'string' && typeof message === 'string' && message !== '') return message;
+	}
+	return fallback;
+}
+
 /** The server never answered (Issue #637): same body as ever, marked `networkFailure`. */
 function networkError(failure: NetworkFailure = 'network'): ProviderError {
 	return new ProviderError(
@@ -588,8 +614,7 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 				return { success: false, error: NETWORK_ERROR_MESSAGE };
 			}
 			if (!response.ok) {
-				const err = await errorFromResponse(response);
-				return { success: false, error: err.message };
+				return { success: false, error: await loginRefusalMessage(response) };
 			}
 			const body = (await response.json()) as { success: boolean; error?: string; token?: string };
 			if (body.success && body.token) {

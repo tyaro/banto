@@ -100,12 +100,45 @@ use crate::routes::{bearer_token, require_role_at_least, RoleGuard};
 use crate::{require_auth, ApiError, AuthState};
 
 pub use crate::auth::identity_joiner::{
-    IssuerMethod, IssuerReply, IssuerRequest, IssuerResponse, IssuerTransport, JoinerAlert,
-    JoinerAlertSink, JoinerConfig, JoinerExchange, JoinerRole, KeyCatchUpError, UnverifiableCause,
+    IdentityLink, IdentityLinkState, IssuerMethod, IssuerReply, IssuerRequest, IssuerResponse,
+    IssuerTransport, JoinerAlert, JoinerAlertSink, JoinerConfig, JoinerExchange, JoinerRole,
+    KeyCatchUpError, UnverifiableCause, UserManagement, UserManagementError,
+    USER_MANAGEMENT_STATUS_KEY,
 };
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+/// 参加のアプリの `GET /api/auth/status`（段 B5a）: テンプレートの `extra_auth_router` と同じ応答
+/// `{ grants, ...extras }` に、利用者の管理先 `userManagement`（[`JoinerConfig::user_management`] を
+/// 設定したときだけ。[`JoinerRole::status_extras`]）を足す。
+///
+/// 参加のアプリは `extra_auth_router`（パスワードの変更つき。`UsersService` が要る）を載せないので、
+/// `status` の口はこれで立てる。grant を出すアプリは、今までどおり `grant_router` を別に merge する
+/// （ここは `status` だけ）。`status_extras` はアプリの欄（`AuthStatusExtras`）。キー `userManagement`
+/// は参加の側が予約していて、アプリの欄の同じ名前のキーは**先に除く**（[`JoinerRole::fill_status_extras`]）。
+/// その後に、設定した管理先だけを足す: 未設定なら、アプリの欄に同じ名前のキーがあっても応答に出ない。
+/// 資格なしで読める口なので、管理先として出るのは設定した表示名と人向けの URL だけ。
+///
+/// 自前・発行元のアプリは呼ばない（`extra_auth_router` の応答は変わらない）。
+pub fn joiner_auth_status_router(
+    joiner: &JoinerRole,
+    registry: std::sync::Arc<crate::grant::GrantRegistry>,
+    status_extras: Option<crate::routes::AuthStatusExtras>,
+) -> Router {
+    let joiner = joiner.clone();
+    crate::routes::auth_status_router(
+        registry,
+        Some(std::sync::Arc::new(move || {
+            let mut extras = status_extras
+                .as_ref()
+                .map(|hook| hook())
+                .unwrap_or_default();
+            joiner.fill_status_extras(&mut extras);
+            extras
+        })),
+    )
+}
 
 /// 発行元のアプリの `UsersService` に、証明の文法に合う名前だけを書かせる規則を配線する
 /// （`identity::assertion_name_check`。ADR-0042「段 B2a で決めたこと」）。

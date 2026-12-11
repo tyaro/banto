@@ -1811,7 +1811,15 @@ async fn login_is_unavailable_when_the_stamp_cannot_be_established() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(body_json(response).await["kind"], "other");
+    // ADR-0042 stage B5a: the own account `503` keeps its shape and wording
+    // (the joining app's two `kind`s are answers of that state only).
+    assert_eq!(
+        body_json(response).await,
+        serde_json::json!({
+            "kind": "other",
+            "message": "アカウントの状態を確認できませんでした。もう一度お試しください。",
+        })
+    );
 }
 
 #[tokio::test]
@@ -1858,6 +1866,8 @@ async fn check_and_identity_report_a_revoked_session_as_logged_out() {
         identity.get("stamp").is_none(),
         "the account binding is internal: {identity}"
     );
+    // ADR-0042 stage B5a: only a joining app's session carries the link.
+    assert!(identity.get("identityLink").is_none(), "{identity}");
 
     store.put("alice", "admin", 1, 1);
     let check = router
