@@ -19,7 +19,7 @@
  * - **One at a time.** A read in flight is never doubled; `refresh()` asks
  *   for one more right after it.
  * - **A read has a deadline.** One that has not settled after `timeoutMs`
- *   (default 15 s) is aborted (the `signal` handed to `read`) and counts as
+ *   (default 50 s) is aborted (the `signal` handed to `read`) and counts as
  *   a failed read, whether or not the reader honours the signal: what is
  *   shown stays, the next read is due one interval later, and a `refresh()`
  *   that arrived meanwhile reads right then. Its answer - if it still
@@ -50,12 +50,20 @@ export type IdentityLinkStatus = 'verified' | 'unreachable' | 'unverified';
 export const DEFAULT_IDENTITY_LINK_INTERVAL_MS = 60_000;
 
 /**
- * How long one read may take. Shorter than the interval, so a stalled read
- * costs a quarter of a cycle at most, and shorter than a data request's
- * deadline (`DEFAULT_REQUEST_TIMEOUT_MS`, 20 s): the answer is a small one
- * the server gives from what it already holds.
+ * How long one read may take. Longer than the longest a healthy server
+ * waits, shorter than the interval. `GET /api/auth/identity` is not only a
+ * value the server holds: for a session that is due for review it waits for
+ * the issuer's re-check. The server cuts each round trip at
+ * `JoinerConfig::request_timeout` (default 10 s) and waits for at most four
+ * of them (`VERDICT_WAIT_ROUND_TRIPS`; a key refresh is three) - 40 s by
+ * default. A shorter deadline here would drop a verdict the server is still
+ * about to give and leave the band on its previous state. 50 s is that
+ * limit plus 10 s of slack, and 10 s under the interval (60 s), so a stalled
+ * read still ends before the next one is due. If the app changed the
+ * server's `request_timeout`, set `timeoutMs` to `request_timeout` x 4 plus
+ * some slack (and keep it under `intervalMs`).
  */
-export const DEFAULT_IDENTITY_LINK_TIMEOUT_MS = 15_000;
+export const DEFAULT_IDENTITY_LINK_TIMEOUT_MS = 50_000;
 
 /** A `verifiedAt` closer than this to the one shown is the same moment. */
 export const VERIFIED_AT_TOLERANCE_MS = 5_000;

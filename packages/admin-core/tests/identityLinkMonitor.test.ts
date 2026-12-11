@@ -346,6 +346,20 @@ describe('createIdentityLinkMonitor', () => {
 			expect(TIMEOUT).toBeLessThan(INTERVAL);
 		});
 
+		it("is longer than the server's wait for the issuer (request_timeout 10 s x 4 round trips)", async () => {
+			const SERVER_WAIT_LIMIT = 40_000;
+			expect(TIMEOUT).toBeGreaterThan(SERVER_WAIT_LIMIT);
+			const { monitor, calls } = setup();
+			monitor.start();
+			// The server gives its verdict just inside its own limit: not dropped.
+			await vi.advanceTimersByTimeAsync(SERVER_WAIT_LIMIT - 1_000);
+			expect(calls[0].signal.aborted).toBe(false);
+			calls[0].resolve({ status: 'verified', verifiedSecondsAgo: 0 });
+			await flush();
+			expect(monitor.status).toBe('verified');
+			monitor.stop();
+		});
+
 		it('gives up a stalled read: aborted, nothing shown changes, the next read is due as usual', async () => {
 			const { monitor, read, calls, page } = setup();
 			monitor.start();

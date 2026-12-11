@@ -187,6 +187,7 @@ export {
 	createHttpDataProvider,
 	createHttpAuthProvider,
 	DEFAULT_REQUEST_TIMEOUT_MS,
+	DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS,
 	type HttpDataProviderOptions,
 	type HttpAuthProviderOptions,
 	type HttpAuthProvider,

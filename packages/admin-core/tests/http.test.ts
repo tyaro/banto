@@ -3,7 +3,7 @@ import { isProviderError, ProviderError, StaleAnswerError } from '../src/errors'
 import {
 	createHttpAuthProvider,
 	createHttpDataProvider,
-	DEFAULT_REQUEST_TIMEOUT_MS
+	DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS
 } from '../src/providers/http';
 
 interface Item {
@@ -529,7 +529,7 @@ describe('createHttpAuthProvider', () => {
 				const fetchFn = stalledFetch();
 				const provider = createHttpAuthProvider({ fetchFn: fetchFn as unknown as typeof fetch });
 				const seen = outcome(provider.identityLink());
-				await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS - 1);
+				await vi.advanceTimersByTimeAsync(DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS - 1);
 				expect(seen.settled).toBe(false);
 				await vi.advanceTimersByTimeAsync(1);
 				expect(seen.error).toBeInstanceOf(ProviderError);
@@ -537,6 +537,32 @@ describe('createHttpAuthProvider', () => {
 				expect((fetchFn.mock.calls[0][1]?.signal as AbortSignal).aborted).toBe(true);
 				expect(provider.getToken()).toBe('tok');
 				expect(vi.getTimerCount()).toBe(0);
+			});
+
+			it('the default deadline lets through an answer the server gives at its own 40 s limit', async () => {
+				// request_timeout 10 s x 4 round trips; the default must sit above it.
+				expect(DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS).toBeGreaterThan(40_000);
+				const fetchFn = vi.fn(
+					() =>
+						new Promise<Response>((resolve) => {
+							setTimeout(
+								() =>
+									resolve(
+										jsonResponse(200, {
+											...identity,
+											identityLink: { state: 'verified', verifiedSecondsAgo: 1 }
+										})
+									),
+								39_000
+							);
+						})
+				);
+				const provider = createHttpAuthProvider({ fetchFn: fetchFn as unknown as typeof fetch });
+				const seen = outcome(provider.identityLink());
+				await vi.advanceTimersByTimeAsync(39_000);
+				expect(seen.settled).toBe(true);
+				expect(seen.error).toBeUndefined();
+				expect(seen.value).toEqual({ status: 'verified', verifiedSecondsAgo: 1 });
 			});
 
 			it('a body that stalls rejects at the deadline too', async () => {

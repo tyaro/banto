@@ -449,19 +449,24 @@ parts are step B5c)**:
 /api/auth/identity` slides the session's idle window like any request (`IdleWindow::Slide`); a timer alone
     would keep the session of a screen left open from ever idling out, so it does not read on a timer alone.
   - One read at a time. `refresh()` (a navigation, for example) does not wait for the interval.
-  - **One read has a deadline of 15 seconds** (`timeoutMs`; at least 1 second, it cannot be turned off). A
+  - **One read has a deadline of 50 seconds** (`timeoutMs`; at least 1 second, it cannot be turned off). A
     connection or a body that stalls would leave the read unsettled, and neither the next read nor `refresh()`
     would get anywhere, so the deadline ends it. The read is aborted (the `AbortSignal` handed to the reader; in
     the HTTP reader it reaches `fetch` and the reading of the body, and a reader an app plugs in - Tauri, for
     example - gets the same signal) and counts as a failed read whether or not the reader honours the signal: what
     is shown stays, the next read is due 60 seconds later as usual, and a `refresh()` that was waiting reads once,
     right then. Its answer is never applied, however late it arrives. **A deadline expiring is not something the
-    user did**, so a screen left alone still sends nothing after it (the idle window is not extended). Why 15
-    seconds: shorter than the interval (60 seconds), so one stalled read delays things by a quarter of a cycle at
-    most; shorter than a data request's deadline (20 seconds) because the answer is a small one the server gives
-    from what it already holds. The HTTP `identityLink()` has a deadline of its own as well
-    (`identityLinkTimeoutMs`, default 20 seconds like a data request - for a caller that passes no signal; the
-    monitor's 15 seconds fire first).
+    user did**, so a screen left alone still sends nothing after it (the idle window is not extended). Why 50
+    seconds: `GET /api/auth/identity` does not only return a held value; for a session that is due for review it
+    waits for the issuer's re-check. The server cuts each round trip at `request_timeout` (default 10 seconds) and
+    its waiting side is bounded by `request_timeout x 4` (`VERDICT_WAIT_ROUND_TRIPS`; a key refresh is three round
+    trips) = 40 seconds by default. A shorter deadline would throw away a verdict the server is about to give and
+    leave the banner on its previous state. So the deadline is **longer than those 40 seconds (10 seconds of
+    slack) and shorter than the interval (60 seconds)**, so a stalled read also ends before the next one is due.
+    It is a different value from a data request's deadline (20 seconds). The HTTP `identityLink()` has a deadline
+    of its own as well (`identityLinkTimeoutMs`, default 55 seconds - for a caller that passes no signal; a little
+    longer so the monitor's 50 seconds take effect first). If the app changed the server's `request_timeout`, set
+    `timeoutMs` and `identityLinkTimeoutMs` to `request_timeout x 4` plus slack (under the interval) as well.
   - **A failed read (unreachable, a 500, a stale answer) changes nothing shown.** That the server itself is
     unreachable is the connection indicator's to say (`createConnectionMonitor`); the banner speaks only about the
     link to the issuer.

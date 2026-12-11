@@ -133,6 +133,13 @@ function callerAbortedError(): ProviderError {
 export const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
 
 /**
+ * Default deadline of `identityLink()`: above what the server waits for the
+ * issuer's re-check (10 s x 4 round trips = 40 s) and a little above the
+ * monitor's own 50 s, so the monitor's deadline decides first.
+ */
+export const DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS = 55_000;
+
+/**
  * What one request learned about the connection (Issue #637), reported to
  * `onRequestResult`. `ok: true` - the server answered, whatever the status
  * (a `4xx`/`5xx` is still an answer). `ok: false` - it never did
@@ -402,10 +409,14 @@ export interface HttpAuthProviderOptions {
 	onRequestResult?: (result: HttpRequestResult) => void;
 	/**
 	 * Deadline of `identityLink()`'s request, body included (ADR-0042 stage
-	 * B5c). Default `DEFAULT_REQUEST_TIMEOUT_MS`; `<= 0` turns it off. It
-	 * combines with the caller's `signal` (whichever fires first decides):
-	 * `createIdentityLinkMonitor` aborts a read after its own, shorter
-	 * deadline, and this one is for a caller that passes no signal.
+	 * B5c). Default `DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS` (55 s); `<= 0`
+	 * turns it off. It combines with the caller's `signal` (whichever fires
+	 * first decides): `createIdentityLinkMonitor` aborts a read after its own
+	 * deadline (50 s), which fires first, and this one is for a caller that
+	 * passes no signal. Both sit above what the server waits for the issuer's
+	 * re-check (`request_timeout` 10 s x 4 = 40 s by default): if the app
+	 * changed `request_timeout`, change this and the monitor's `timeoutMs`
+	 * with it.
 	 */
 	identityLinkTimeoutMs?: number;
 }
@@ -765,7 +776,7 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 				// The signal is here too: with the deadline off, `init` goes through as it is.
 				{ method: 'GET', headers: headersFor(token, false), signal: linkOptions?.signal },
 				{
-					timeoutMs: options.identityLinkTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+					timeoutMs: options.identityLinkTimeoutMs ?? DEFAULT_IDENTITY_LINK_HTTP_TIMEOUT_MS,
 					signal: linkOptions?.signal
 				},
 				async (response) => {
