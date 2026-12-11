@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- docs(adr): ADR-0042（Proposed）を足した。複数のアプリで利用者を共有する部品（Issue #1195 の段 B0）の形: 新しい crate `banto-identity`（Ed25519 の署名つきの証明、`ed25519-dalek`）、発行元への通信はアプリが差し込み TLS は足さない、参加の `AuthState`、監査の `actor_uid`。conventions §3 に 11 件目の例外の予告。コード・公開 API・依存の変更は無い。
 - chore(fixtures): v11.7.0 のタグ後の外部利用 fixture の ref を `v11.7.0` に更新し、`@banto/pdf-viewer-svelte`（依存 `pdfjs-dist`）を fixture の依存・import・`vite.config` に足した（ADR-0041 §5）。[11.7.0] に「検証した組み合わせ」を追記。
 
 ## [11.7.0] - 2026-12-10
