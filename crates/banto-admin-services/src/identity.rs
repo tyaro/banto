@@ -48,10 +48,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use banto_core::{BantoError, FieldError};
 use banto_identity::{
-    issue, open_for_review, Assertion, Audience, Claims, Fresh, IssuerState, Kid, Nonce, Revoked,
-    VerifyingKey, DEFAULT_TTL_SECS,
+    issue, max_assertion_len, open_for_review, Assertion, Audience, Claims, Fresh, IssueError,
+    IssuerState, Kid, Nonce, Revoked, VerifyingKey, DEFAULT_TTL_SECS, MAX_TOKEN_LEN,
 };
-use banto_storage::Db;
+use banto_storage::{Db, Dialect};
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -69,16 +69,18 @@ use throttle::Throttle;
 /// 表の原本（SQLite）。発行元になるアプリが、自分の `migrations-sqlite/` の新しい連番に写す。
 ///
 /// - `identity_apps`: 参加のアプリ。`secret_hash` はアプリごとの秘密の SHA-256（16 進）で、失効した
-///   資格は `NULL`。`created_at`・`credential_at` は発行元の時計の Unix 秒。
+///   資格は `NULL`。`created_at`・`credential_at` は発行元の時計の Unix 秒。`credential_igen` は、
+///   資格を発行・作り直し・失効したときの `igen`（今の `igen` と違う資格は使えない）。
 /// - `identity_app_permissions`: アプリが届けた権限の一覧（届いた順）。
 pub const SQLITE_SCHEMA: &str = "\
 CREATE TABLE identity_apps (
-    aud           TEXT    PRIMARY KEY,
-    kind          TEXT    NOT NULL,
-    label         TEXT    NOT NULL,
-    secret_hash   TEXT    UNIQUE,
-    created_at    INTEGER NOT NULL,
-    credential_at INTEGER NOT NULL
+    aud             TEXT    PRIMARY KEY,
+    kind            TEXT    NOT NULL,
+    label           TEXT    NOT NULL,
+    secret_hash     TEXT    UNIQUE,
+    created_at      INTEGER NOT NULL,
+    credential_at   INTEGER NOT NULL,
+    credential_igen INTEGER NOT NULL
 );
 CREATE TABLE identity_app_permissions (
     aud             TEXT    NOT NULL REFERENCES identity_apps(aud) ON DELETE CASCADE,
@@ -93,12 +95,13 @@ CREATE TABLE identity_app_permissions (
 /// 表の原本（PostgreSQL）。[`SQLITE_SCHEMA`] と同じ表で、整数が `BIGINT`。
 pub const POSTGRES_SCHEMA: &str = "\
 CREATE TABLE identity_apps (
-    aud           TEXT   PRIMARY KEY,
-    kind          TEXT   NOT NULL,
-    label         TEXT   NOT NULL,
-    secret_hash   TEXT   UNIQUE,
-    created_at    BIGINT NOT NULL,
-    credential_at BIGINT NOT NULL
+    aud             TEXT   PRIMARY KEY,
+    kind            TEXT   NOT NULL,
+    label           TEXT   NOT NULL,
+    secret_hash     TEXT   UNIQUE,
+    created_at      BIGINT NOT NULL,
+    credential_at   BIGINT NOT NULL,
+    credential_igen BIGINT NOT NULL
 );
 CREATE TABLE identity_app_permissions (
     aud             TEXT   NOT NULL REFERENCES identity_apps(aud) ON DELETE CASCADE,
@@ -118,6 +121,11 @@ const APP_SECRET_BYTES: usize = 32;
 /// 参加のアプリの表示名の上限（文字）。
 pub const MAX_APP_LABEL_CHARS: usize = 64;
 /// 1 つのアプリが届けられる権限の数の上限。
+///
+/// 実際に先に効くのは大きさの予算: 一覧の権限を全部載せた、いちばん長い場合の証明
+/// （[`banto_identity::max_assertion_len`]）が [`banto_identity::MAX_TOKEN_LEN`]（4096 バイト）に
+/// 収まる一覧だけを受ける（[`IssuerService::deliver_permissions`]）。目安は、64 バイトの名前で 12 件、
+/// 20 バイトの名前で 30 件あまり。
 pub const MAX_APP_PERMISSIONS: usize = 256;
 /// 権限の表示のキー（`label_key`・`description_key`）の上限（バイト）。
 pub const MAX_PERMISSION_MESSAGE_KEY_LEN: usize = 128;
@@ -139,6 +147,7 @@ pub struct IssuerConfig {
     pub session_max_secs: u64,
     /// 「保持」のログインの `sx` = `auth_time` ＋これ。
     pub remembered_max_secs: u64,
+    /// ログインの失敗の上限。既定の値（`aud` の全体 200 回／60 秒など）は初期値で、導入の試験で見直す。
     pub throttle: IssuerThrottlePolicy,
 }
 
@@ -208,7 +217,7 @@ pub struct RegisteredApp {
     pub aud: Audience,
     /// 管理の画面に出す名前。
     pub label: String,
-    /// 資格が有効か（失効していれば `false`。作り直せば戻る）。
+    /// 資格が有効か。失効したか、資格を出した後に `igen` が進んでいれば `false`（作り直せば戻る）。
     pub active: bool,
     /// 登録した時刻（発行元の時計、Unix 秒）。
     pub created_at: u64,
@@ -376,6 +385,18 @@ fn validation(field: &str, message: &str) -> BantoError {
     }
 }
 
+/// 証明に署名できなかった。長さの上限は、利用者に付いている権限が多すぎるとき（権限は黙って
+/// 捨てない。届いた一覧の内の権限だけなら、[`IssuerService::deliver_permissions`] の予算で収まる）。
+fn issue_error(err: IssueError) -> BantoError {
+    match err {
+        IssueError::TooLong => BantoError::Other(
+            "identity: 証明が長さの上限を超えます（この利用者に付いている、この宛先の種類の権限が多すぎます）"
+                .to_string(),
+        ),
+        other => BantoError::Other(format!("identity: 証明を作れません: {other}")),
+    }
+}
+
 fn app_not_found(aud: &Audience) -> BantoError {
     BantoError::NotFound {
         resource: AUDIT_RESOURCE_APPS.to_string(),
@@ -391,23 +412,25 @@ fn signed(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
-type AppRow = (String, String, Option<String>, i64, i64);
+type AppRow = (String, String, Option<String>, i64, i64, i64);
 
+/// `igen` は今の発行元の世代。資格の行の `credential_igen` がこれと違えば、資格は無効。
 fn app_from_row(
-    (aud, label, secret_hash, created_at, credential_at): AppRow,
+    (aud, label, secret_hash, created_at, credential_at, credential_igen): AppRow,
+    igen: u64,
 ) -> Result<RegisteredApp, BantoError> {
     let aud = Audience::parse(&aud)
         .map_err(|_| BantoError::Other("identity: identity_apps.aud の形が違う".to_string()))?;
     Ok(RegisteredApp {
         aud,
         label,
-        active: secret_hash.is_some(),
+        active: secret_hash.is_some() && credential_igen == signed(igen),
         created_at: unsigned(created_at, "created_at")?,
         credential_at: unsigned(credential_at, "credential_at")?,
     })
 }
 
-const APP_COLUMNS: &str = "aud, label, secret_hash, created_at, credential_at";
+const APP_COLUMNS: &str = "aud, label, secret_hash, created_at, credential_at, credential_igen";
 
 // 同じ文を、SQLite と PostgreSQL のプールのそれぞれに展開する（`users` の `insert_account!` と同じ
 // 作り。文の違いは `dialect.placeholder(n)` だけ）。
@@ -606,6 +629,11 @@ impl IssuerService {
     }
 
     /// `igen` を 1 つ進める（DB の復元・置き換えのとき）。進める前に出た証明は、次の見直しで失効する。
+    ///
+    /// **進める前に出したアプリごとの資格も、全部使えなくなる**（資格の行が発行のときの `igen` を持ち、
+    /// 照合で今の値と比べる）。復元した DB に、作り直す前・失効する前の秘密のハッシュが戻っていても、
+    /// その秘密では証明を頼む・見直す・権限の一覧を届ける、のどれもできない。参加のアプリは、どれも
+    /// [`IssuerService::rotate_app_credential`] で資格を作り直して参加し直す（ADR-0042 決定 §5）。
     pub fn advance_igen(&self) -> Result<Audited<u64>, BantoError> {
         let (value, secrets) = self.mutate_secrets(IssuerSecrets::advance_igen)?;
         Ok(Audited {
@@ -636,14 +664,22 @@ impl IssuerService {
                 .fetch_optional(pool)
                 .await
         })?;
-        row.map(app_from_row).transpose()
+        let igen = self.igen();
+        row.map(|row| app_from_row(row, igen)).transpose()
     }
 
     /// 秘密から参加のアプリを引く。形が違う・知らない・失効した秘密は `None`。
-    async fn authenticate(&self, secret: &str) -> Result<Option<RegisteredApp>, BantoError> {
+    ///
+    /// 資格を出した後に `igen` が進んでいても `None`（`igen` は DB の外にあるので、DB の復元で
+    /// 古いハッシュが戻っても、その秘密は通らない）。返す `String` は、照合した秘密のハッシュ。
+    async fn authenticate(
+        &self,
+        secret: &str,
+    ) -> Result<Option<(RegisteredApp, String)>, BantoError> {
         let Some(hash) = app_secret_hash(secret) else {
             return Ok(None);
         };
+        let igen = self.igen();
         let sql = format!(
             "SELECT {APP_COLUMNS} FROM identity_apps WHERE secret_hash = {}",
             self.db.dialect().placeholder(1)
@@ -661,13 +697,20 @@ impl IssuerService {
             .2
             .as_deref()
             .is_some_and(|stored| constant_time_eq(stored.as_bytes(), hash.as_bytes()));
-        if !matches {
+        if !matches || row.5 != signed(igen) {
             return Ok(None);
         }
-        app_from_row(row).map(Some)
+        Ok(Some((app_from_row(row, igen)?, hash)))
     }
 
     async fn require_app(&self, secret: &str) -> Result<RegisteredApp, BantoError> {
+        self.require_app_with_hash(secret).await.map(|(app, _)| app)
+    }
+
+    async fn require_app_with_hash(
+        &self,
+        secret: &str,
+    ) -> Result<(RegisteredApp, String), BantoError> {
         self.authenticate(secret)
             .await?
             .ok_or(BantoError::Unauthorized)
@@ -692,15 +735,17 @@ impl IssuerService {
         let secret = AppSecret::generate();
         let hash = app_secret_hash(secret.expose()).expect("a generated secret is well formed");
         let now = self.now();
+        let igen = self.igen();
         let dialect = self.db.dialect();
         let exists_sql = format!(
             "SELECT aud FROM identity_apps WHERE aud = {}",
             dialect.placeholder(1)
         );
         let insert_sql = format!(
-            "INSERT INTO identity_apps (aud, kind, label, secret_hash, created_at, credential_at) \
+            "INSERT INTO identity_apps \
+             (aud, kind, label, secret_hash, created_at, credential_at, credential_igen) \
              VALUES ({})",
-            dialect.placeholders(6)
+            dialect.placeholders(7)
         );
         let aud_text = aud.to_string();
         in_transaction!(&self.db, |tx| {
@@ -719,6 +764,7 @@ impl IssuerService {
                 .bind(&hash)
                 .bind(signed(now))
                 .bind(signed(now))
+                .bind(signed(igen))
                 .execute(&mut *tx)
                 .await
                 .map_err(banto_storage::storage_error)?;
@@ -743,17 +789,21 @@ impl IssuerService {
     ) -> Result<RegisteredApp, BantoError> {
         let dialect = self.db.dialect();
         let sql = format!(
-            "UPDATE identity_apps SET secret_hash = {}, credential_at = {} WHERE aud = {}",
+            "UPDATE identity_apps SET secret_hash = {}, credential_at = {}, credential_igen = {} \
+             WHERE aud = {}",
             dialect.placeholder(1),
             dialect.placeholder(2),
             dialect.placeholder(3),
+            dialect.placeholder(4),
         );
         let aud_text = aud.to_string();
         let now = signed(self.now());
+        let igen = signed(self.igen());
         let updated = on_pool!(&self.db, |pool| {
             sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(hash)
                 .bind(now)
+                .bind(igen)
                 .bind(&aud_text)
                 .execute(pool)
                 .await
@@ -768,7 +818,8 @@ impl IssuerService {
     }
 
     /// 資格の作り直し: 新しい秘密を発行する。**前の秘密はすぐに使えなくなる**（重ねて使える間は無い）。
-    /// 失効した資格にも使える（また有効になる）。知らない `aud` は `NotFound`。
+    /// 失効した資格にも、`igen` が進んで使えなくなった資格にも使える（また有効になる。新しい資格は
+    /// 今の `igen` で出る）。知らない `aud` は `NotFound`。
     pub async fn rotate_app_credential(
         &self,
         aud: &Audience,
@@ -804,7 +855,10 @@ impl IssuerService {
                 .fetch_all(pool)
                 .await
         })?;
-        rows.into_iter().map(app_from_row).collect()
+        let igen = self.igen();
+        rows.into_iter()
+            .map(|row| app_from_row(row, igen))
+            .collect()
     }
 
     // ---- アプリごとの権限の一覧 ---------------------------------------------
@@ -839,6 +893,14 @@ impl IssuerService {
     /// - 名前の先頭の区切りが、その資格の `aud` の種類と違うものが 1 つでもあれば、全体を断る
     ///   （`Validation`、欄 `permissions`）。ほかのアプリの権限の一覧は差し替えられない。
     /// - 同じ名前の重なり・数や表示のキーの長さの上限も断る。
+    /// - **証明に載り切らない一覧は断る**（`Validation`、欄 `permissions`）: 一覧の権限を全部載せた、
+    ///   いちばん長い場合の証明（[`banto_identity::max_assertion_len`]。ほかの欄は文法の上限いっぱい）が
+    ///   [`MAX_TOKEN_LEN`] を超えるもの。受けた一覧の権限は、1 人に全部付けても証明に載る（載らない
+    ///   権限を黙って捨てることも、出すときに初めて失敗することも無い）。
+    /// - 読む・比べる・入れ替えるは 1 つのトランザクションで、同じアプリの届けは直列になる
+    ///   （SQLite は `BEGIN IMMEDIATE`、PostgreSQL は `identity_apps` の行の `FOR UPDATE`）。並んだ 2 つの
+    ///   届けの結果は、どちらか一方の一覧そのもの（混ざらない）。行を取った後で資格をもう 1 度確かめる
+    ///   ので、待っている間に作り直し・失効した資格の届けは `Unauthorized`。
     /// - 中身が前と同じなら何も書かず、監査の行も無い（`audit` が `None`）。
     /// - 一覧から消えた権限が利用者に付いていても、消さない（証明には載り続け、参加のアプリが
     ///   自分の登録簿に無いものを捨てる）。
@@ -847,7 +909,7 @@ impl IssuerService {
         app_secret: &str,
         entries: &[PermissionEntry],
     ) -> Result<Option<IssuerAuditEvent>, BantoError> {
-        let app = self.require_app(app_secret).await?;
+        let (app, secret_hash) = self.require_app_with_hash(app_secret).await?;
         if entries.len() > MAX_APP_PERMISSIONS {
             return Err(validation("permissions", "権限の数が上限を超えています"));
         }
@@ -872,10 +934,32 @@ impl IssuerService {
                 return Err(validation("permissions", "表示のキーの形が違います"));
             }
         }
-        if self.entries_of(&app.aud).await? == entries {
-            return Ok(None);
+        let all: Vec<String> = entries
+            .iter()
+            .map(|entry| entry.key.as_str().to_owned())
+            .collect();
+        if max_assertion_len(&app.aud, &all) > MAX_TOKEN_LEN {
+            return Err(validation(
+                "permissions",
+                "権限の一覧が大きすぎます（全部を載せた証明が上限を超えます）",
+            ));
         }
         let dialect = self.db.dialect();
+        // PostgreSQL は、このアプリの行を取ってから読む（同じアプリの届けを直列にする）。SQLite は
+        // `BEGIN IMMEDIATE` が書き手を 1 つにしているので、行のロックの句は要らない（文法にも無い）。
+        let lock_sql = format!(
+            "SELECT secret_hash, credential_igen FROM identity_apps WHERE aud = {}{}",
+            dialect.placeholder(1),
+            match dialect {
+                Dialect::Sqlite => "",
+                Dialect::Postgres => " FOR UPDATE",
+            }
+        );
+        let current_sql = format!(
+            "SELECT permission, label_key, description_key FROM identity_app_permissions \
+             WHERE aud = {} ORDER BY position",
+            dialect.placeholder(1)
+        );
         let delete_sql = format!(
             "DELETE FROM identity_app_permissions WHERE aud = {}",
             dialect.placeholder(1)
@@ -886,24 +970,59 @@ impl IssuerService {
             dialect.placeholders(5)
         );
         let aud_text = app.aud.to_string();
-        in_transaction!(&self.db, |tx| {
-            sqlx::query(sqlx::AssertSqlSafe(delete_sql))
-                .bind(&aud_text)
-                .execute(&mut *tx)
-                .await
-                .map_err(banto_storage::storage_error)?;
-            for (position, entry) in entries.iter().enumerate() {
-                sqlx::query(sqlx::AssertSqlSafe(insert_sql.clone()))
+        let igen = signed(self.igen());
+        let changed = in_transaction!(&self.db, |tx| {
+            let locked: Option<(Option<String>, i64)> =
+                sqlx::query_as(sqlx::AssertSqlSafe(lock_sql))
                     .bind(&aud_text)
-                    .bind(i64::try_from(position).unwrap_or(i64::MAX))
-                    .bind(entry.key.as_str())
-                    .bind(&entry.label_key)
-                    .bind(&entry.description_key)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(banto_storage::storage_error)?;
+            // 行を待っている間に、資格が作り直された・失効した。
+            let still_valid = locked.is_some_and(|(stored, credential_igen)| {
+                credential_igen == igen
+                    && stored.is_some_and(|stored| {
+                        constant_time_eq(stored.as_bytes(), secret_hash.as_bytes())
+                    })
+            });
+            if !still_valid {
+                return Err(BantoError::Unauthorized);
+            }
+            let current: Vec<(String, String, String)> =
+                sqlx::query_as(sqlx::AssertSqlSafe(current_sql))
+                    .bind(&aud_text)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(banto_storage::storage_error)?;
+            let same = current.len() == entries.len()
+                && current.iter().zip(entries).all(|(row, entry)| {
+                    row.0 == entry.key.as_str()
+                        && row.1 == entry.label_key
+                        && row.2 == entry.description_key
+                });
+            if !same {
+                sqlx::query(sqlx::AssertSqlSafe(delete_sql))
+                    .bind(&aud_text)
                     .execute(&mut *tx)
                     .await
                     .map_err(banto_storage::storage_error)?;
+                for (position, entry) in entries.iter().enumerate() {
+                    sqlx::query(sqlx::AssertSqlSafe(insert_sql.clone()))
+                        .bind(&aud_text)
+                        .bind(i64::try_from(position).unwrap_or(i64::MAX))
+                        .bind(entry.key.as_str())
+                        .bind(&entry.label_key)
+                        .bind(&entry.description_key)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(banto_storage::storage_error)?;
+                }
             }
+            !same
         });
+        if !changed {
+            return Ok(None);
+        }
         let keys: Vec<&str> = entries.iter().map(|entry| entry.key.as_str()).collect();
         Ok(Some(
             IssuerAuditEvent::new("permissions_deliver", AUDIT_RESOURCE_APPS, aud_text.clone())
@@ -1039,8 +1158,7 @@ impl IssuerService {
             ttl: self.config.ttl_secs,
             remember: request.remember,
         };
-        let assertion = issue(&key, &claims)
-            .map_err(|err| BantoError::Other(format!("identity: 証明を作れません: {err}")))?;
+        let assertion = issue(&key, &claims).map_err(issue_error)?;
         let audit = IssuerAuditEvent::new("issue", AUDIT_RESOURCE_IDENTITY, aud.clone())
             .detail(json!({
                 "aud": aud,
@@ -1104,6 +1222,10 @@ impl IssuerService {
     /// `gen`・`igen`・`sx`。1 つでも外れたら失効（理由つき）。**`sx` は延長しない**: 新しい証明は
     /// `auth_time`・`sx`・`remember` を前のまま引き継ぎ、今の鍵で署名する。
     ///
+    /// **`sx`・`igen` は署名の直前の値で比べる**: 発行元の時刻・`igen`・鍵は、DB の照会（アカウントと
+    /// 権限）が全部済んでから取り直し、そこから署名までは待ちを挟まない。照会の間に `sx` を過ぎた・
+    /// `igen` が進んだ見直しは、失効を返す（`sx` を過ぎた `iat` の証明は出ない）。
+    ///
     /// 資格の無い要求は `Err(Unauthorized)`。保存先が答えないときは `Err`（失効とは答えない）。
     pub async fn review(
         &self,
@@ -1112,19 +1234,28 @@ impl IssuerService {
         nonce: Nonce,
     ) -> Result<ReviewOutcome, BantoError> {
         let app = self.require_app(app_secret).await?;
-        let secrets = self.secrets();
-        let now = self.now();
-        let keys = secrets.review_keys(now, self.config.retired_key_window_secs());
-        let candidate = match open_for_review(previous, secrets.iss(), &keys, &app.aud) {
-            Ok(candidate) => candidate,
-            Err(reason) => return Ok(Self::revoked(&app.aud, None, reason)),
+        let candidate = {
+            let secrets = self.secrets();
+            let keys = secrets.review_keys(self.now(), self.config.retired_key_window_secs());
+            match open_for_review(previous, secrets.iss(), &keys, &app.aud) {
+                Ok(candidate) => candidate,
+                Err(reason) => return Ok(Self::revoked(&app.aud, None, reason)),
+            }
         };
         let sub = candidate.sub().to_owned();
+        // DB の照会は、判定の前に全部済ませる。
         let account = self.account_by_uid(&sub).await?;
         let auth_epoch = account
             .as_ref()
             .map(|user| unsigned(user.auth_epoch, "auth_epoch"))
             .transpose()?;
+        let grants = match &account {
+            Some(user) => Some(self.grants_for(user, &app.aud).await?),
+            None => None,
+        };
+        // 判定と署名は、照会の後に取り直した鍵・`igen`・時刻で、間に待ちを挟まずに行う。
+        let secrets = self.secrets();
+        let now = self.now();
         let renewal = match candidate.decide(IssuerState {
             auth_epoch,
             igen: secrets.igen(),
@@ -1134,10 +1265,9 @@ impl IssuerService {
             Err(reason) => return Ok(Self::revoked(&app.aud, Some(&sub), reason)),
         };
         // `decide` が通ったので、アカウントはいる。
-        let Some(user) = account else {
+        let (Some(user), Some(grants)) = (account, grants) else {
             return Ok(Self::revoked(&app.aud, Some(&sub), Revoked::Account));
         };
-        let grants = self.grants_for(&user, &app.aud).await?;
         let assertion = renewal
             .issue(
                 &secrets.signing_key(),
@@ -1151,7 +1281,7 @@ impl IssuerService {
                     ttl: self.config.ttl_secs,
                 },
             )
-            .map_err(|err| BantoError::Other(format!("identity: 証明を作れません: {err}")))?;
+            .map_err(issue_error)?;
         Ok(ReviewOutcome::Renewed { assertion })
     }
 }

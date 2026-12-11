@@ -178,6 +178,11 @@ time synchronization. (e) Usual JWT readers let unknown claims through; here the
   given `kid` to the current key. An app that missed several rotations verifies the chain one step at a time
   from the last `kid` it trusted. If the chain breaks, pinning starts over.
 - A rotation after a leak or a loss makes no handover (it cuts the chain).
+- **Per-app credentials are bound to `igen` too** (owner's decision 2026-12-11, step B2a): a credential row
+  holds the `igen` it was issued under, and every check compares it with the current `igen` outside the DB; a
+  mismatch is refused. If a DB restore brings back the hash of a secret from before a rotation or a revocation,
+  that secret can neither request an assertion, review one, nor deliver a permission list. After `igen`
+  advances (that is, after every restore), every joined app gets a new credential and joins again.
 - A retired key is not used for new exchanges. It is used only by the issuer's review (verifying the signature
   of the previous assertion), for the longest time a review can still arrive (until `sx`; in practice the app cuts the session earlier at
   the limit while down).

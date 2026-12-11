@@ -24,7 +24,8 @@ pub struct IssuerThrottlePolicy {
     pub max_failures: u32,
     /// 「`aud`＋IP」の枠の上限（利用者名を変えながらの連打を抑える）。
     pub max_ip_failures: u32,
-    /// `aud` の全体の上限。
+    /// `aud` の全体の上限。既定の 200（`lockout` の 60 秒あたり）は**初期値**で、導入の試験で
+    /// 見直す（ADR-0042「オーナーの決定」2026-12-11）。アプリが [`super::IssuerConfig::throttle`] で変える。
     pub max_app_failures: u32,
     /// 最後の失敗からこの時間が過ぎると、枠の数えを 0 に戻す。
     pub lockout: Duration,

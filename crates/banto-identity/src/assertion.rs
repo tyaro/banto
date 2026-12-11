@@ -259,6 +259,41 @@ pub fn issue(key: &SigningKey, claims: &Claims) -> Result<Assertion, IssueError>
     token::seal(ASSERTION, key, &encode_payload(claims)).map(Assertion)
 }
 
+/// 宛先 `aud` に `perms` を全部載せた証明の、いちばん長い場合の長さ（バイト）。
+///
+/// ほかの欄は、どれも [`Claims::validate`] の通す上限いっぱいとして数える（`iss` 32 バイト、`sub`・
+/// `role` 64 バイト、`name` 128 文字・`dn` 256 文字がどれも UTF-8 で 4 バイトの文字、数は `u64` の最大）。
+/// だから、これが [`crate::MAX_TOKEN_LEN`] 以下なら、`aud` と `perms` がこのままのどの証明も
+/// [`issue`] の長さの上限に掛からない。発行元が、権限の一覧を受け取る時点で予算を確かめるのに使う
+/// （出すときになって載り切らない、を起こさない）。`perms` の文法は見ない。
+pub fn max_assertion_len(aud: &Audience, perms: &[String]) -> usize {
+    token::sealed_len(ASSERTION, encode_payload(&longest_claims(aud, perms)).len())
+}
+
+/// [`max_assertion_len`] が数える、いちばん長い場合の payload。
+pub(crate) fn longest_claims(aud: &Audience, perms: &[String]) -> Claims {
+    // JSON にすると、制御文字でない文字は長くても 4 バイト（`"`・`\` の 2 バイトより長い）。
+    let widest = |chars: usize| "\u{10FFFF}".repeat(chars);
+    Claims {
+        iss: "f".repeat(64),
+        kid: Kid::parse(&"f".repeat(32)).expect("32 hex digits"),
+        aud: aud.clone(),
+        nonce: Nonce::from_bytes([0xff; 16]),
+        sub: "x".repeat(MAX_SUB_LEN),
+        name: widest(MAX_NAME_CHARS),
+        dn: widest(MAX_DISPLAY_NAME_CHARS),
+        role: "x".repeat(MAX_ROLE_LEN),
+        perms: perms.to_vec(),
+        generation: u64::MAX,
+        igen: u64::MAX,
+        auth_time: u64::MAX,
+        sx: u64::MAX,
+        iat: u64::MAX,
+        ttl: u64::MAX,
+        remember: false,
+    }
+}
+
 pub(crate) fn encode_payload(claims: &Claims) -> Vec<u8> {
     // 文字列・数・真偽・文字列の配列だけの struct なので、JSON への変換は失敗しない。
     serde_json::to_vec(claims).expect("claims serialize to JSON")

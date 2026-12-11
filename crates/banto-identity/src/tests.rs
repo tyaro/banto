@@ -698,6 +698,39 @@ fn issue_rejects_invalid_claims_and_oversized_tokens() {
     assert_eq!(issue(&key, &big), Err(IssueError::TooLong));
 }
 
+/// `max_assertion_len` は、ほかの欄が文法の上限いっぱいの証明の長さとちょうど同じ。権限を 1 バイト
+/// ずつ伸ばすと、見積もりが上限以下の間は署名でき、超えたところで `TooLong` になる。
+#[test]
+fn max_assertion_len_is_the_length_of_the_longest_assertion() {
+    let key = key_a();
+    let aud = aud();
+    let longest = |perms: &[String]| {
+        let mut claims = crate::assertion::longest_claims(&aud, perms);
+        claims.kid = key.kid();
+        // `sx` は `auth_time` より後（桁数は同じ 20 桁のまま）。
+        claims.auth_time = u64::MAX - 1;
+        claims
+    };
+    let perms = vec!["hub.users.read".to_owned(), "hub.audit.read".to_owned()];
+    let assertion = issue(&key, &longest(&perms)).expect("the longest claims are valid");
+    assert_eq!(assertion.as_str().len(), max_assertion_len(&aud, &perms));
+    // ふつうの証明は、見積もりより短い。
+    let mut usual = claims(&key);
+    usual.perms = perms.clone();
+    assert!(issue(&key, &usual).unwrap().as_str().len() < max_assertion_len(&aud, &perms));
+
+    // 境界: 見積もりが上限を初めて超える長さを探し、その手前は署名でき、そこでは `TooLong`。
+    let one = |len: usize| vec![format!("hub.{}", "a".repeat(len))];
+    let over = (1..4000)
+        .find(|len| max_assertion_len(&aud, &one(*len)) > MAX_TOKEN_LEN)
+        .expect("the limit is reached");
+    assert!(over > 1);
+    let fits = issue(&key, &longest(&one(over - 1))).expect("within the limit");
+    assert_eq!(fits.as_str().len(), max_assertion_len(&aud, &one(over - 1)));
+    assert!(fits.as_str().len() <= MAX_TOKEN_LEN);
+    assert_eq!(issue(&key, &longest(&one(over))), Err(IssueError::TooLong));
+}
+
 #[test]
 fn weak_and_malformed_public_keys_are_rejected() {
     // 位数の小さい点（中立の元）。

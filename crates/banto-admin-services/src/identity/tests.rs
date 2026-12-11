@@ -518,6 +518,13 @@ async fn review_is_revoked_when_gen_igen_or_sx_move(b: &Bench) {
     assert_eq!((advanced.value, b.issuer.igen()), (2, 2));
     assert_eq!(b.store.load().unwrap().unwrap().igen(), 2);
     assert_eq!(advanced.audit.action, "igen_advance");
+    // `igen` が進むと前の資格も使えないので、作り直した資格で見直す。
+    let alarm = b
+        .issuer
+        .rotate_app_credential(&alarm.app.aud)
+        .await
+        .unwrap()
+        .value;
     let (reason, _) = revoked(b.review(&alarm, &assertion).await);
     assert_eq!(reason, Revoked::IssuerGeneration);
 
@@ -547,6 +554,191 @@ async fn review_is_revoked_when_gen_igen_or_sx_move(b: &Bench) {
     );
     assert!(matches!(reason, Revoked::Invalid(_)));
     assert_eq!(audit.detail["reason"], "invalid");
+}
+
+/// `sx` は署名の直前の時刻で比べる: 照会（アカウント・権限）の間に `sx` を過ぎた見直しは失効。
+async fn review_checks_sx_again_just_before_signing(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    b.user("alice", Role::Editor).await;
+    let (assertion, _) = b.login(&alarm, "alice").await;
+    let sx = b.claims(&alarm, &assertion).sx;
+
+    // 発行元の時計: 最初の 1 回（前の証明を開くとき）は `sx` の 1 秒前、その後は `sx`。
+    let calls = Arc::new(AtomicU64::new(0));
+    let counted = calls.clone();
+    let crossing = b.issuer.clone().with_clocks(
+        move || {
+            if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                sx - 1
+            } else {
+                sx
+            }
+        },
+        || Duration::ZERO,
+    );
+    let outcome = crossing
+        .review(alarm.secret.expose(), assertion.as_str(), nonce(2))
+        .await
+        .expect("review");
+    let (reason, audit) = revoked(outcome);
+    assert_eq!(reason, Revoked::Expired);
+    assert_eq!(audit.detail["reason"], "expired");
+    // 照会の後に、時計を読み直している。
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    // 時計が `sx` の 1 秒前のままなら通り、`iat` はその時刻。
+    let steady = b
+        .issuer
+        .clone()
+        .with_clocks(move || sx - 1, || Duration::ZERO);
+    let outcome = steady
+        .review(alarm.secret.expose(), assertion.as_str(), nonce(2))
+        .await
+        .expect("review");
+    let claims = b.claims(&alarm, &renewed(outcome));
+    assert_eq!((claims.iat, claims.sx), (sx - 1, sx));
+}
+
+/// DB の復元に備える: `igen` が進むと、進める前に出した資格では、証明を頼む・見直す・権限の一覧を
+/// 届ける、のどれもできない（復元で戻った古いハッシュは、DB にあっても通らない）。作り直せば通る。
+async fn credentials_issued_before_an_igen_advance_are_refused(b: &Bench) {
+    let old = b.alarm_app().await;
+    b.user("alice", Role::Editor).await;
+    let (assertion, _) = b.login(&old, "alice").await;
+    b.issuer
+        .deliver_permissions(old.secret.expose(), &[entry("alarm.read")])
+        .await
+        .unwrap();
+    let hash_before = stored_hash(&b.db, &old.app.aud).await;
+
+    b.issuer.advance_igen().unwrap();
+
+    // DB の行は変わっていない（古いハッシュが残っている＝復元の直後と同じ）。それでも断る。
+    assert_eq!(stored_hash(&b.db, &old.app.aud).await, hash_before);
+    assert!(hash_before.is_some());
+    let login = b.login_as(&old, "alice", PASSWORD, IP, false).await;
+    assert!(matches!(login, Err(BantoError::Unauthorized)));
+    let review = b
+        .issuer
+        .review(old.secret.expose(), assertion.as_str(), nonce(2))
+        .await;
+    assert!(matches!(review, Err(BantoError::Unauthorized)));
+    let deliver = b
+        .issuer
+        .deliver_permissions(old.secret.expose(), &[entry("alarm.ack")])
+        .await;
+    assert!(matches!(deliver, Err(BantoError::Unauthorized)));
+    // 一覧は入れ替わっていない。管理の一覧では、資格が無効と出る。
+    let catalogs = b.issuer.app_permission_catalogs().await.unwrap();
+    assert_eq!(catalogs[0].entries, vec![entry("alarm.read")]);
+    assert!(!catalogs[0].app.active);
+
+    // 作り直した資格では、どれも通る。進める前の証明は、資格が通った上で失効（`igen`）。
+    let fresh = b
+        .issuer
+        .rotate_app_credential(&old.app.aud)
+        .await
+        .unwrap()
+        .value;
+    assert!(fresh.app.active);
+    let (reason, _) = revoked(b.review(&fresh, &assertion).await);
+    assert_eq!(reason, Revoked::IssuerGeneration);
+    let (assertion, _) = b.login(&fresh, "alice").await;
+    renewed(b.review(&fresh, &assertion).await);
+    b.issuer
+        .deliver_permissions(fresh.secret.expose(), &[entry("alarm.ack")])
+        .await
+        .unwrap()
+        .expect("the new list is stored");
+    // 前の秘密は、作り直しの後も通らない。
+    let login = b.login_as(&old, "alice", PASSWORD, IP, false).await;
+    assert!(matches!(login, Err(BantoError::Unauthorized)));
+
+    // 新しく登録したアプリは、今の `igen` で通る。
+    let hub = b.hub_app().await;
+    b.login(&hub, "alice").await;
+}
+
+/// 権限の一覧の予算は、証明の長さの上限と合っている: 受けた一覧の権限は、1 人に全部付けても、名前・
+/// 表示名がいちばん長い利用者の証明に載る。1 件でも載り切らない一覧は、受け取りの時点で断る。
+async fn permission_delivery_is_bounded_by_the_assertion_size(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    // 64 バイト（権限の名前の上限）の名前。
+    let key = |i: usize| format!("alarm.p{i:057}");
+    let keys = |n: usize| (0..n).map(key).collect::<Vec<String>>();
+    let fits = (1..MAX_APP_PERMISSIONS)
+        .take_while(|n| max_assertion_len(&alarm.app.aud, &keys(*n)) <= MAX_TOKEN_LEN)
+        .last()
+        .expect("at least one permission fits");
+    assert!(
+        fits + 1 < MAX_APP_PERMISSIONS,
+        "the size budget comes first"
+    );
+    let entries = |n: usize| keys(n).iter().map(|key| entry(key)).collect::<Vec<_>>();
+
+    let err = b
+        .issuer
+        .deliver_permissions(alarm.secret.expose(), &entries(fits + 1))
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert!(b.issuer.app_permission_catalogs().await.unwrap()[0]
+        .entries
+        .is_empty());
+    b.issuer
+        .deliver_permissions(alarm.secret.expose(), &entries(fits))
+        .await
+        .unwrap()
+        .expect("the list at the limit is stored");
+
+    // 全部を、表示名が証明の文法の上限（256 文字、どれも 4 バイト）の利用者に付ける。
+    let name = "u".repeat(crate::users::MAX_USERNAME_LEN);
+    let user = b
+        .users
+        .create_user(&name, PASSWORD, &"\u{10FFFF}".repeat(256), Role::Viewer)
+        .await
+        .expect("create the user");
+    let granted = keys(fits);
+    b.grant(
+        &user,
+        &granted.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
+    .await;
+    let (assertion, _) = b.login(&alarm, &name).await;
+    assert!(assertion.as_str().len() <= MAX_TOKEN_LEN);
+    assert_eq!(b.claims(&alarm, &assertion).perms, granted);
+    let again = renewed(b.review(&alarm, &assertion).await);
+    assert_eq!(b.claims(&alarm, &again).perms, granted);
+}
+
+/// 同じアプリの届けが並んでも、結果はどちらか一方の一覧そのもの（和集合にならない）。
+async fn concurrent_deliveries_replace_and_do_not_merge(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    let list = |prefix: &str| {
+        (0..6)
+            .map(|i| entry(&format!("alarm.{prefix}{i}")))
+            .collect::<Vec<_>>()
+    };
+    let (first, second) = (list("a"), list("b"));
+    for _ in 0..10 {
+        // 空にしてから並べる（行が無いと、行のロック無しでは 2 つの届けがどちらも入れてしまう）。
+        b.issuer
+            .deliver_permissions(alarm.secret.expose(), &[])
+            .await
+            .unwrap();
+        let (one, two) = tokio::join!(
+            b.issuer.deliver_permissions(alarm.secret.expose(), &first),
+            b.issuer.deliver_permissions(alarm.secret.expose(), &second),
+        );
+        one.unwrap();
+        two.unwrap();
+        let stored = &b.issuer.app_permission_catalogs().await.unwrap()[0].entries;
+        assert!(
+            *stored == first || *stored == second,
+            "the stored list is one of the two, got {} entries",
+            stored.len()
+        );
+    }
 }
 
 /// 別のアプリの `aud`（資格と合わない）の証明は断る。同じ種類の別のインスタンスも。
@@ -1030,6 +1222,10 @@ on_both_backends!(
     login_issues_the_claims_of_the_adr,
     review_survives_a_planned_key_rotation,
     review_is_revoked_when_gen_igen_or_sx_move,
+    review_checks_sx_again_just_before_signing,
+    credentials_issued_before_an_igen_advance_are_refused,
+    permission_delivery_is_bounded_by_the_assertion_size,
+    concurrent_deliveries_replace_and_do_not_merge,
     review_refuses_another_apps_assertion,
     revoked_and_rotated_credentials_are_refused,
     throttle_is_keyed_by_aud_and_ip,

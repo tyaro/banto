@@ -34,7 +34,9 @@ mod token;
 #[cfg(test)]
 mod tests;
 
-pub use assertion::{issue, Assertion, Audience, Claims, Nonce, DEFAULT_TTL_SECS};
+pub use assertion::{
+    issue, max_assertion_len, Assertion, Audience, Claims, Nonce, DEFAULT_TTL_SECS,
+};
 pub use error::{InvalidField, IssueError, VerifyError};
 pub use joiner::{Joiner, MonotonicTime, NonceTable, NonceTableFull, PendingRequest};
 pub use key::{Kid, SigningKey, VerifyingKey};

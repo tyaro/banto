@@ -31,6 +31,13 @@ pub(crate) fn seal(kind: Kind, key: &SigningKey, payload: &[u8]) -> Result<Strin
     Ok(token)
 }
 
+/// payload が `payload_len` バイトのときの、[`seal`] が作る文字列の長さ（署名はしない）。
+pub(crate) fn sealed_len(kind: Kind, payload_len: usize) -> usize {
+    // base64url（パディングなし）は n バイトを ceil(4n/3) 文字にする。署名は 64 バイト。
+    let b64_len = |n: usize| (n * 4).div_ceil(3);
+    kind.prefix.len() + 1 + b64_len(payload_len) + 1 + b64_len(64)
+}
+
 /// 渡した鍵のどれかで署名が通れば、payload とその鍵を返す。
 pub(crate) fn open<'k>(
     kind: Kind,
