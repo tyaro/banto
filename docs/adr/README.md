@@ -87,7 +87,7 @@ conventions.md の各不変条件の背後にある判断は、対応する ADR 
 | [0039](0039-external-url-opener.md)                 | 外部の URL は、scheme を限った 1 つの関数と、範囲を絞った opener plugin で開く（Issue #1071 の前半。既定は https だけ、capability は scope つきの `opener:allow-open-url` だけ、`isTauri`・`invoke` は注入）                   | Accepted                   |
 | [0040](0040-local-pdf-document-window.md)           | 手元の PDF は、資料のフォルダの中だけを、アプリの別窓で開く（Issue #1071 の後半。独自 scheme `banto-doc` + 組み込みの PDF ビューア、URL にパスを載せない、検査は Rust で要求ごと、フォルダは設定 `documents.dir`）             | Accepted                   |
 | [0041](0041-pdf-viewer-package.md)                  | 画面の中の PDF の表示は、pdf.js に依存する新しいオプションのパッケージ `@banto/pdf-viewer-svelte` に置く（Issue #1189。`@banto/*` で実行時の依存を持つ唯一の例外、使うときに読む、テンプレート未配線）                         | Accepted                   |
-| [0042](0042-shared-identity-assertion.md)           | 複数のアプリで利用者を共有する部品は、新しい crate `banto-identity`（Ed25519 の署名つきの証明）と、参加のアプリの `AuthState` に置く（Issue #1195。feature `identity`、通信はアプリが差し込み TLS は足さない）                 | Proposed                   |
+| [0042](0042-shared-identity-assertion.md)           | 複数のアプリで利用者を共有する部品は、新しい crate `banto-identity`（Ed25519 の署名つきの証明）と、参加のアプリの `AuthState` に置く（Issue #1195。feature `identity`、通信はアプリが差し込み TLS は足さない）                 | Accepted                   |
 
 ## ADR 化候補（未着手・バックフィルはしない）
 
