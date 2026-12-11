@@ -507,6 +507,31 @@ impl Open {
         );
     }
 
+    /// [`Open::recheck_keeps_open`] for a check that is slow to answer
+    /// (the wait for the frame is `limit`).
+    #[cfg(feature = "identity")]
+    pub(crate) async fn slow_recheck_keeps_open(&mut self, value: u32, limit: Duration) {
+        self.ticks.send(()).unwrap();
+        self.plant.values.send_replace(value);
+        assert_eq!(
+            next_frame_within(&mut self.body, limit).await,
+            Some(format!("event: values\ndata: {value}\n\n")),
+            "the stream must survive the re-check"
+        );
+    }
+
+    /// [`Open::recheck_closes`] for a check that is slow to answer.
+    #[cfg(feature = "identity")]
+    pub(crate) async fn slow_recheck_closes(&mut self, limit: Duration) {
+        self.ticks.send(()).unwrap();
+        self.plant.values.send_replace(999);
+        assert_eq!(
+            next_frame_within(&mut self.body, limit).await,
+            None,
+            "the stream must end at the re-check, before the next frame"
+        );
+    }
+
     /// One re-check, then a value: the stream ends without delivering it.
     pub(crate) async fn recheck_closes(&mut self) {
         self.ticks.send(()).unwrap();
@@ -520,7 +545,11 @@ impl Open {
 }
 
 async fn next_frame(body: &mut Body) -> Option<String> {
-    tokio::time::timeout(Duration::from_secs(5), body.frame())
+    next_frame_within(body, Duration::from_secs(5)).await
+}
+
+async fn next_frame_within(body: &mut Body, limit: Duration) -> Option<String> {
+    tokio::time::timeout(limit, body.frame())
         .await
         .expect("timed out waiting for the stream")
         .map(|frame| {

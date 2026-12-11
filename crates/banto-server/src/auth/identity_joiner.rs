@@ -898,6 +898,9 @@ impl Drop for ReviewingGuard {
 /// 見直しを出した要求は 1 往復ごとに `request_timeout` で切れるので、ふつうはここまで待たない）。
 const VERDICT_WAIT_ROUND_TRIPS: u32 = 4;
 
+/// SSE の再確認の上限（[`AuthState::external_recheck_limit`]）が、照合の待ちの上限に足す余裕。
+const EXTERNAL_RECHECK_MARGIN: Duration = Duration::from_secs(5);
+
 impl AuthState {
     /// トークンが今、生きているか（期限・認証モード）。生きていなければ消す。
     fn external_token_is_live(&self, tokens: &mut TokenTable, token: &str, now: Duration) -> bool {
@@ -1055,6 +1058,22 @@ impl AuthState {
         Some(
             self.authenticate_external(&role, token, IdleWindow::Keep)
                 .await,
+        )
+    }
+
+    /// 開いている SSE の再確認（[`crate::sse`]）が、参加のセッションの照合の結論を待つ上限。参加の
+    /// 状態でなければ `None`。
+    ///
+    /// 照合は、自分で結論を出す: 見直しを出した要求は 1 往復ごとに `request_timeout` で切れ（③）、
+    /// 待つ側は `request_timeout × VERDICT_WAIT_ROUND_TRIPS` で断る。この上限はそれより長いので、
+    /// ふつうは使われない（照合が結論を出さずに居座るときの、最後の歯止め）。
+    pub(crate) fn external_recheck_limit(&self) -> Option<Duration> {
+        let role = self.inner.external.as_ref()?;
+        Some(
+            role.shared
+                .request_timeout
+                .saturating_mul(VERDICT_WAIT_ROUND_TRIPS)
+                .saturating_add(EXTERNAL_RECHECK_MARGIN),
         )
     }
 

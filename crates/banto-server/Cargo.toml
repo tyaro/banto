@@ -53,6 +53,8 @@ banto-identity = { workspace = true, optional = true }
 banto-storage = { workspace = true, optional = true }
 
 [dev-dependencies]
+# 試験だけ: tokio の時計を止めて進める（`tokio::time::pause`。SSE の再確認の遅い応答の回帰）。
+tokio = { workspace = true, features = ["test-util"] }
 http-body-util = "0.1"
 banto-storage = { workspace = true, features = ["sqlite"] }
 sqlx = { workspace = true, features = ["runtime-tokio", "sqlite"] }

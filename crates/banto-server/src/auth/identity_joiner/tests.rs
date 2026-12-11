@@ -34,6 +34,8 @@ enum Mode {
     Hang,
     /// 発行元を呼ばずに、この状態と本文を返す。
     Fixed(u16, &'static str, Option<Duration>),
+    /// tokio の時計でこれだけ待ってから、発行元を呼ばずに、この状態と本文を返す（応答が遅い）。
+    Slow(Duration, u16, &'static str),
     /// 知らせが来るまで待ってから、発行元を呼ぶ。
     Hold(Arc<Notify>),
     /// 知らせが来るまで待ってから、発行元を呼ばずに、この状態と本文を返す。
@@ -118,6 +120,14 @@ impl Wire {
                 body: body.as_bytes().to_vec(),
                 retry_after,
             }),
+            Mode::Slow(delay, status, body) => {
+                tokio::time::sleep(delay).await;
+                IssuerReply::Response(IssuerResponse {
+                    status,
+                    body: body.as_bytes().to_vec(),
+                    retry_after: None,
+                })
+            }
             Mode::Hold(release) => {
                 release.notified().await;
                 IssuerReply::Response(self.forward(&request).await)
@@ -1193,6 +1203,110 @@ async fn an_open_stream_ends_when_its_review_revokes() {
     ));
     open.recheck_closes().await;
     assert_eq!(rig.auth.session_count(), 0);
+}
+
+/// SSE の再確認の、外側の打ち切り（5 秒）より遅く、発行元の待ち時間（既定の 10 秒）より早い応答。
+const SLOW_ANSWER: Duration = Duration::from_secs(7);
+/// 遅い再確認の後のフレームを待つ上限（tokio の止めた時計で数える）。
+const SLOW_FRAME: Duration = Duration::from_secs(120);
+
+/// 既定の時間の設定のまま、見直しを控えたセッションの流れを開き、tokio の時計を止める（この後の待ちは、
+/// 実時間を使わずに進む）。
+async fn open_stream_with_a_due_review() -> (Rig, crate::sse::tests::Open) {
+    use crate::sse::tests::{open_plant, Plant};
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+    let mut open = open_plant(&rig.auth, Plant::new(), &token).await;
+    open.recheck_keeps_open(1).await;
+    rig.advance(61);
+    tokio::time::pause();
+    (rig, open)
+}
+
+/// 回帰（#1200 のクロスレビュー P1）: 発行元が、SSE の再確認の外側の打ち切り（5 秒）より後、待ち時間
+/// （既定の 10 秒）より前に失効を返すとき、流れは応答を待って閉じる（確認を途中で取り消して、古い認可の
+/// まま次の再確認までデータを送り続けない）。
+#[tokio::test]
+async fn an_open_stream_waits_for_a_revocation_that_answers_after_the_recheck_timeout() {
+    let (rig, mut open) = open_stream_with_a_due_review().await;
+    assert!(SLOW_ANSWER > crate::sse::REVALIDATE_TIMEOUT);
+    let started = tokio::time::Instant::now();
+    rig.wire.set(Mode::Slow(
+        SLOW_ANSWER,
+        200,
+        r#"{"result":"revoked","reason":"generation"}"#,
+    ));
+    open.slow_recheck_closes(SLOW_FRAME).await;
+    // 応答を待った（tokio の時計の刻みは 1 ms）。
+    let waited = started.elapsed();
+    assert!(
+        SLOW_ANSWER <= waited && waited < SLOW_ANSWER + Duration::from_secs(1),
+        "{waited:?}"
+    );
+    assert_eq!(rig.reviews(), 1);
+    assert_eq!(rig.auth.session_count(), 0);
+}
+
+/// 同じく、遅れて届いた確かめられない応答（④）でも閉じる（セッションは切らない。運用に知らせる）。
+#[tokio::test]
+async fn an_open_stream_waits_for_an_unverifiable_answer_after_the_recheck_timeout() {
+    let (rig, mut open) = open_stream_with_a_due_review().await;
+    rig.wire.set(Mode::Slow(SLOW_ANSWER, 502, "bad gateway"));
+    open.slow_recheck_closes(SLOW_FRAME).await;
+    assert_eq!(rig.alerts(), [review_alert(UnverifiableCause::Status(502))]);
+    assert_eq!(rig.auth.session_count(), 1);
+}
+
+/// 発行元が答えない（③ 届かない）ときは、認証の層が待ち時間（既定の 10 秒）で結論を出し、流れは今までどおり
+/// 最後の証明で開いたまま（止まっている間の上限まで）。
+#[tokio::test]
+async fn an_open_stream_stays_open_when_the_issuer_does_not_answer_in_time() {
+    let (rig, mut open) = open_stream_with_a_due_review().await;
+    let started = tokio::time::Instant::now();
+    rig.wire.set(Mode::Hang);
+    open.slow_recheck_keeps_open(2, SLOW_FRAME).await;
+    // 認証の層が、待ち時間（既定の 10 秒）で「届かない」と結論を出した。
+    let (waited, limit) = (started.elapsed(), Duration::from_secs(10));
+    assert!(
+        limit <= waited && waited < limit + Duration::from_secs(1),
+        "{waited:?}"
+    );
+    assert_eq!(rig.reviews(), 1);
+    assert!(rig.alerts().is_empty());
+    assert_eq!(rig.auth.session_count(), 1);
+
+    // 止まっている間の上限を過ぎたら、次の再確認で閉じる。
+    rig.advance(24 * 60 * 60);
+    open.slow_recheck_closes(SLOW_FRAME).await;
+    assert_eq!(rig.auth.session_count(), 0);
+}
+
+/// 混んでいて見直しを出せない（`nonce` の表がいっぱい）ときも、認証の層の結論が無いので、認可の条件の
+/// 無い流れを閉じる（③ と違って上限が無いので、開いたままにしない）。セッションは切らない。
+#[tokio::test]
+async fn an_open_stream_ends_when_its_review_cannot_be_sent() {
+    use crate::sse::tests::{open_plant, Plant};
+    let rig = Rig::start_with_one_nonce().await;
+    let token = rig.login(false).await;
+    let mut open = open_plant(&rig.auth, Plant::new(), &token).await;
+    open.recheck_keeps_open(1).await;
+
+    // 止まったままのログインが、1 つしか無い控えを持ち続ける。
+    rig.advance(61);
+    rig.wire.set(Mode::Hold(Arc::new(Notify::new())));
+    let auth = rig.auth.clone();
+    let login = tokio::spawn(async move {
+        auth.login_rate_limited(Some(IP), "alice", PASSWORD, false)
+            .await
+    });
+    while rig.pending_nonces() == 0 {
+        tokio::task::yield_now().await;
+    }
+    open.recheck_closes().await;
+    assert_eq!(rig.reviews(), 0);
+    assert!(rig.alerts().is_empty());
+    assert_eq!(rig.auth.session_count(), 1);
+    login.abort();
 }
 
 /// 見直しを待つ間にログアウトしたトークンは、見直しが通っても通さない（待った後の状態に当てはめる）。
