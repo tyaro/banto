@@ -16,7 +16,10 @@
 	 *   something the field calls `onsaved` and keeps its controls off until
 	 *   `account.version` changes: the host must read the account again and
 	 *   pass the new one. A 409 (somebody wrote first) drops the drafts, keeps
-	 *   the controls off and offers `onreload` the same way.
+	 *   the controls off and offers `onreload` the same way. When the newer
+	 *   account is already shown as the answer of the save arrives (the host's
+	 *   periodic read was faster), there is nothing to wait for: the controls
+	 *   stay on.
 	 * - Drafts belong to one account: they are dropped only when `account.id`
 	 *   changes (the same account read again keeps the other kinds' drafts).
 	 *   Each draft remembers what the account held of its kind when the edit
@@ -24,6 +27,9 @@
 	 *   kind, the draft is dropped with an alert (sending it with the new
 	 *   `version` would silently undo their change). A response of a save that
 	 *   was sent for a previously shown account is ignored.
+	 * - An app kind is whatever the joined apps registered (`constructor`,
+	 *   `__proto__`, ...): what is kept per kind is kept in `Map`s, never in
+	 *   plain objects (their inherited properties would answer for a kind).
 	 * - Only what ACTIVE apps delivered can be granted (the server's registry
 	 *   leaves inactive apps out). What only an inactive app delivered is shown
 	 *   like a "not delivered" one when held, so it can be removed.
@@ -89,12 +95,15 @@
 	let loadError = $state<unknown>(null);
 	let groups = $state<AppPermissionsGroup[]>([]);
 	let inactiveAuds = $state<string[]>([]);
-	let draft = $state<Record<string, string[]>>({});
+	// Keyed by app kind, which is any string the apps registered: `Map`s, so
+	// that `constructor` or `__proto__` never reads an inherited property. The
+	// reactive ones are replaced as a whole, never mutated.
+	let draft = $state.raw<ReadonlyMap<string, string[]>>(new Map());
 	// Per drafted kind: what the account held of it when the draft began.
-	let base: Record<string, string[]> = {};
+	let base = new Map<string, string[]>();
 	// Bumped when another account is shown: a save sent before that is stale.
 	let generation = 0;
-	let status = $state<Record<string, Status>>({});
+	let status = $state.raw<ReadonlyMap<string, Status>>(new Map());
 	let saving = $state<string | null>(null);
 	let waiting = $state(false);
 	let conflicted = $state(false);
@@ -103,7 +112,14 @@
 	const busy = $derived(disabled || saving !== null || waiting || conflicted);
 
 	const heldOf = (kind: string): string[] => account.permissions.filter((k) => kindOf(k) === kind);
-	const draftOf = (kind: string): string[] => draft[kind] ?? heldOf(kind);
+	const draftOf = (kind: string): string[] => draft.get(kind) ?? heldOf(kind);
+
+	function note(kind: string, line: Status | null): void {
+		const next = new Map(status);
+		if (line) next.set(kind, line);
+		else next.delete(kind);
+		status = next;
+	}
 
 	async function load(): Promise<void> {
 		const token = ++loadToken;
@@ -146,9 +162,9 @@
 				// Another account: nothing of the previous one carries over, and
 				// a save still on its way belongs to the previous one.
 				generation++;
-				draft = {};
-				base = {};
-				status = {};
+				draft = new Map();
+				base = new Map();
+				status = new Map();
 				saving = null;
 				waiting = false;
 				conflicted = false;
@@ -163,26 +179,27 @@
 	// The same account, newer: it is the base again.
 	function refreshed(): void {
 		if (conflicted) {
-			draft = {};
-			base = {};
-			status = {};
+			draft = new Map();
+			base = new Map();
+			status = new Map();
 			conflicted = false;
 		}
 		waiting = false;
-		const kept: Record<string, string[]> = {};
-		const keptBase: Record<string, string[]> = {};
-		const notes = { ...status };
-		for (const [kind, keys] of Object.entries(draft)) {
+		const kept = new Map<string, string[]>();
+		const keptBase = new Map<string, string[]>();
+		const notes = new Map(status);
+		for (const [kind, keys] of draft) {
 			const held = heldOf(kind);
 			if (sameKeys(keys, held)) continue;
-			if (!sameKeys(base[kind] ?? [], held)) {
+			const began = base.get(kind) ?? [];
+			if (!sameKeys(began, held)) {
 				// Somebody else changed this kind since the draft began: the
 				// draft was made against a state that is gone.
-				notes[kind] = { tone: 'error', text: t.draftConflict() };
+				notes.set(kind, { tone: 'error', text: t.draftConflict() });
 				continue;
 			}
-			kept[kind] = keys;
-			keptBase[kind] = base[kind];
+			kept.set(kind, keys);
+			keptBase.set(kind, began);
 		}
 		draft = kept;
 		base = keptBase;
@@ -191,47 +208,57 @@
 
 	function toggle(kind: string, key: string, checked: boolean): void {
 		const current = draftOf(kind);
-		if (!(kind in draft)) base[kind] = heldOf(kind);
-		draft = {
-			...draft,
-			[kind]: checked ? [...new Set([...current, key])] : current.filter((k) => k !== key)
-		};
-		const rest = { ...status };
-		delete rest[kind];
-		status = rest;
+		if (!draft.has(kind)) base.set(kind, heldOf(kind));
+		draft = new Map(draft).set(
+			kind,
+			checked ? [...new Set([...current, key])] : current.filter((k) => k !== key)
+		);
+		note(kind, null);
 	}
 
 	async function save(kind: string): Promise<void> {
 		if (busy) return;
 		const permissions = draftOf(kind);
 		if (sameKeys(permissions, heldOf(kind))) {
-			status = { ...status, [kind]: { tone: 'ok', text: t.unchanged() } };
+			note(kind, { tone: 'ok', text: t.unchanged() });
 			return;
 		}
 		// The account this save is for: if another one is shown when the answer
 		// arrives, the answer is not for what is on screen.
 		const sent = generation;
+		// The version this save is sent with. The host may hand over a newer
+		// account before the answer arrives (its periodic read was faster):
+		// then the refresh this save would wait for has already happened.
+		const sentVersion = account.version;
 		saving = kind;
-		status = { ...status, [kind]: { tone: 'ok', text: t.saving() } };
+		note(kind, { tone: 'ok', text: t.saving() });
 		try {
 			const diff = await client.setAccountPermissions(account.id, {
 				kind,
 				permissions,
-				version: account.version
+				version: sentVersion
 			});
 			if (sent !== generation) return;
 			const changed = diff.added.length > 0 || diff.removed.length > 0;
-			if (changed) waiting = true;
-			status = {
-				...status,
-				[kind]: { tone: 'ok', text: changed ? t.waitingRefresh() : t.saved() }
-			};
+			// Wait for the refreshed account only while the one the save was
+			// sent with is still shown. Waiting after a newer one arrived would
+			// keep the controls off until the account changes once more: the
+			// host's read after `onsaved` returns the version already shown.
+			const pending = changed && account.version === sentVersion;
+			if (pending) waiting = true;
+			note(kind, { tone: 'ok', text: pending ? t.waitingRefresh() : t.saved() });
 			if (changed) onsaved?.(diff, kind);
 		} catch (error) {
 			if (sent !== generation) return;
 			const { kind: errorKind, fieldMessage } = appPermissionsErrorKind(error);
 			let text: string;
-			if (errorKind === 'conflict') {
+			if (errorKind === 'conflict' && account.version !== sentVersion) {
+				// The newer account is already shown (and `refreshed` dealt with
+				// the drafts): no reload to wait for, the controls stay on. An
+				// alert `refreshed` left for this kind says more than this 409.
+				const left = status.get(kind);
+				text = left?.tone === 'error' ? left.text : t.conflict();
+			} else if (errorKind === 'conflict') {
 				conflicted = true;
 				text = t.conflict();
 			} else if (errorKind === 'forbidden') {
@@ -241,7 +268,7 @@
 			} else {
 				text = t.failed(error);
 			}
-			status = { ...status, [kind]: { tone: 'error', text } };
+			note(kind, { tone: 'error', text });
 		} finally {
 			if (sent === generation) saving = null;
 		}
@@ -269,7 +296,7 @@
 		{#each groups as group (group.kind)}
 			{@const rows = rowsOf(group, heldOf(group.kind))}
 			{@const checked = draftOf(group.kind)}
-			{@const line = status[group.kind]}
+			{@const line = status.get(group.kind)}
 			<fieldset class="group" data-kind={group.kind}>
 				<legend>
 					{t.groupLabel(
