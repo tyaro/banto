@@ -115,8 +115,10 @@ pub(crate) mod tests;
 ///
 /// 参加のアプリは `extra_auth_router`（パスワードの変更つき。`UsersService` が要る）を載せないので、
 /// `status` の口はこれで立てる。grant を出すアプリは、今までどおり `grant_router` を別に merge する
-/// （ここは `status` だけ）。`status_extras` はアプリの欄（`AuthStatusExtras`）で、同じ名前の欄は
-/// 管理先の値が勝つ。資格なしで読める口なので、出るのは設定した表示名と人向けの URL だけ。
+/// （ここは `status` だけ）。`status_extras` はアプリの欄（`AuthStatusExtras`）。キー `userManagement`
+/// は参加の側が予約していて、アプリの欄の同じ名前のキーは**先に除く**（[`JoinerRole::fill_status_extras`]）。
+/// その後に、設定した管理先だけを足す: 未設定なら、アプリの欄に同じ名前のキーがあっても応答に出ない。
+/// 資格なしで読める口なので、管理先として出るのは設定した表示名と人向けの URL だけ。
 ///
 /// 自前・発行元のアプリは呼ばない（`extra_auth_router` の応答は変わらない）。
 pub fn joiner_auth_status_router(
@@ -132,7 +134,7 @@ pub fn joiner_auth_status_router(
                 .as_ref()
                 .map(|hook| hook())
                 .unwrap_or_default();
-            extras.extend(joiner.status_extras());
+            joiner.fill_status_extras(&mut extras);
             extras
         })),
     )

@@ -479,6 +479,15 @@ impl Rig {
 
     /// 発行元で、`alice` に `scada.read` を付ける（`auth_epoch` は進まない）。
     async fn grant_read(&self) {
+        self.set_read(true).await;
+    }
+
+    /// 発行元で、`alice` の `scada.read` を外す（権限の縮小。`auth_epoch` は進まない）。
+    async fn revoke_read(&self) {
+        self.set_read(false).await;
+    }
+
+    async fn set_read(&self, granted: bool) {
         let issuer = self.hub.role.issuer();
         let catalog = issuer
             .permission_catalog_with_apps(&PermissionCatalog::empty())
@@ -490,15 +499,54 @@ impl Rig {
             .users()
             .clone()
             .with_permission_catalog(catalog);
+        let keys = if granted {
+            vec![PermissionKey::parse(READ).unwrap()]
+        } else {
+            Vec::new()
+        };
         users
-            .set_permissions(
-                self.alice_id().await,
-                &[PermissionKey::parse(READ).unwrap()],
-                None,
-                "boss",
-            )
+            .set_permissions(self.alice_id().await, &keys, None, "boss")
             .await
             .unwrap();
+    }
+
+    /// 次の `GET /api/auth/identity` の照合が返った直後（応答を組み立てる前）に、同じセッションの
+    /// 別の要求を 1 本差し込む: 発行元が戻り、その要求の見直しが、縮んだ権限と復旧を記録に反映する。
+    fn recover_right_after_the_next_identity_check(&self, token: &str) {
+        let (auth, wire, token) = (self.auth.clone(), self.wire.clone(), token.to_owned());
+        set_after_linked_check(Box::pin(async move {
+            let before = wire.count(REVIEW_PATH);
+            // 次の試みまでの間（10 秒）を過ぎた。
+            auth.advance(Duration::from_secs(10));
+            wire.set(Mode::Through);
+            let checked = auth.authenticate_with_permissions(&token).await;
+            assert!(!has_read(checked), "the recovery shrinks the permissions");
+            assert_eq!(wire.count(REVIEW_PATH), before + 1, "the recovery reviewed");
+            assert_eq!(
+                auth.identity_link(&token).map(|link| link.state),
+                Some(IdentityLinkState::Verified),
+                "the record is recovered before the first request answers"
+            );
+        }));
+    }
+}
+
+thread_local! {
+    /// [`after_linked_check`] が 1 回だけ走らせる差し込み（試験は 1 スレッドの実行器で回る）。
+    static AFTER_LINKED_CHECK: std::cell::RefCell<Option<BoxFuture<'static, ()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn set_after_linked_check(interleaved: BoxFuture<'static, ()>) {
+    AFTER_LINKED_CHECK.with(|slot| *slot.borrow_mut() = Some(interleaved));
+}
+
+/// `authenticate_external_with_link` が、照合の返った後・応答を組み立てる前に呼ぶ。仕掛けた差し込みが
+/// あれば 1 回だけ走らせる（無ければ何もしない）。
+pub(super) async fn after_linked_check() {
+    let interleaved = AFTER_LINKED_CHECK.with(|slot| slot.borrow_mut().take());
+    if let Some(interleaved) = interleaved {
+        interleaved.await;
     }
 }
 
@@ -1824,6 +1872,106 @@ async fn the_identity_tells_a_session_passing_on_its_last_assertion() {
     assert!(body.is_null());
 }
 
+/// `GET /api/auth/identity` の 1 つの 200 の `permissions` と `identityLink` は、同じ時点の記録の値。
+/// 照合が返ってから応答を組み立てるまでの間に、別の要求が復旧と権限の縮小を反映しても、古い権限に
+/// 新しい `verified` は混ざらない（混ざると、古い権限のまま「届かない」の帯が消える）。
+///
+/// 照合の 3 つの経路（今の束ねのまま通す・自分の見直しが ③ で終わる・ほかの要求の見直しを待つ）の
+/// それぞれで、差し込みを決定的に作って確かめる。
+#[tokio::test]
+async fn the_identity_never_mixes_old_permissions_with_a_recovered_link() {
+    let read_and_unreachable = |body: &serde_json::Value, seconds: u64| {
+        assert_eq!(body["permissions"], json!([READ]), "{body}");
+        assert_eq!(
+            body["identityLink"],
+            json!({ "state": "unreachable", "verifiedSecondsAgo": seconds }),
+            "{body}"
+        );
+    };
+    // 復旧の後の要求は、縮んだ権限と `verified` の組。
+    let recovered = |body: &serde_json::Value| {
+        assert_eq!(body["permissions"], json!([]), "{body}");
+        assert_eq!(
+            body["identityLink"],
+            json!({ "state": "verified", "verifiedSecondsAgo": 0 }),
+            "{body}"
+        );
+    };
+    // `scada.read` を持ってログインし、その後、発行元で外す（参加の側は次の見直しまで知らない）。
+    let start = || async {
+        let rig = Rig::start().await;
+        rig.grant_read().await;
+        let token = rig.login(false).await;
+        rig.revoke_read().await;
+        rig.advance(61);
+        (rig, token)
+    };
+
+    // 1. 今の束ねのまま通す経路（③ の後、次の試みまでの間の中）。
+    let (rig, token) = start().await;
+    rig.wire.set(Mode::Unreachable);
+    let (_, body) = get_identity(&rig, &token).await;
+    read_and_unreachable(&body, 61);
+    rig.advance(5);
+    rig.recover_right_after_the_next_identity_check(&token);
+    let (status, body) = get_identity(&rig, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rig.reviews(), 2, "the interleaved request recovered");
+    read_and_unreachable(&body, 66);
+    let (_, body) = get_identity(&rig, &token).await;
+    recovered(&body);
+
+    // 2. 自分の見直しが ③ で終わる経路。
+    let (rig, token) = start().await;
+    rig.wire.set(Mode::Unreachable);
+    rig.recover_right_after_the_next_identity_check(&token);
+    let (status, body) = get_identity(&rig, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rig.reviews(), 2, "the interleaved request recovered");
+    read_and_unreachable(&body, 61);
+    let (_, body) = get_identity(&rig, &token).await;
+    recovered(&body);
+
+    // 3. ほかの要求の見直し（③ で終わる）を待つ経路。
+    let (rig, token) = start().await;
+    let release = Arc::new(Notify::new());
+    rig.wire.set(Mode::HoldUnreachable(release.clone()));
+    let leader = rig.spawn_check(&token);
+    while rig.reviews() == 0 {
+        tokio::task::yield_now().await;
+    }
+    rig.recover_right_after_the_next_identity_check(&token);
+    let waiter = {
+        let (auth, token) = (rig.auth.clone(), token.clone());
+        tokio::spawn(async move {
+            let router = crate::auth_routes(auth);
+            let reply = call(
+                &router,
+                Method::GET,
+                "/api/auth/identity",
+                Some(&token),
+                None,
+            )
+            .await;
+            (reply.status, json_of(&reply.text))
+        })
+    };
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!waiter.is_finished(), "the identity waits for the review");
+    assert_eq!(rig.reviews(), 1, "one review is shared");
+    release.notify_one();
+    assert!(has_read(leader.await.unwrap()));
+    let (status, body) = waiter.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rig.reviews(), 2, "the interleaved request recovered");
+    read_and_unreachable(&body, 61);
+    let (_, body) = get_identity(&rig, &token).await;
+    recovered(&body);
+    assert!(rig.alerts().is_empty());
+}
+
 /// ④ 見直しを確かめられないセッションの `GET /api/auth/identity` は、503 と `kind` =
 /// `identity_unverified`（200 にも 401 にもしない。証明・理由は出さない）。③ の印は ④ では変わらず、
 /// 確かめられた応答で戻る。
@@ -1880,6 +2028,27 @@ async fn the_status_names_where_users_are_managed_only_when_configured() {
     assert!(rig.role.status_extras().is_empty());
     let router = crate::identity::joiner_auth_status_router(&rig.role, registry(), None);
     assert_eq!(json_of(&status(router).await), json!({ "grants": {} }));
+    // アプリの欄に同じ名前のキーがあっても、未設定なら出さない（予約したキー。ほかの欄はそのまま）。
+    let squatting = || -> crate::routes::AuthStatusExtras {
+        Arc::new(|| {
+            let mut extras = serde_json::Map::new();
+            extras.insert("tenant".to_owned(), json!("east"));
+            extras.insert(
+                "userManagement".to_owned(),
+                json!({ "name": "app", "url": "https://app.example.test/" }),
+            );
+            extras
+        })
+    };
+    let router =
+        crate::identity::joiner_auth_status_router(&rig.role, registry(), Some(squatting()));
+    assert_eq!(
+        json_of(&status(router).await),
+        json!({ "grants": {}, "tenant": "east" })
+    );
+    let mut own = squatting()();
+    rig.role.fill_status_extras(&mut own);
+    assert_eq!(serde_json::Value::Object(own), json!({ "tenant": "east" }));
 
     // 表示名と URL を設定した参加のアプリ。
     let management = UserManagement::new(" 番頭ハブ ")
@@ -1890,14 +2059,9 @@ async fn the_status_names_where_users_are_managed_only_when_configured() {
         config.user_management = Some(management);
     })
     .await;
-    let extras: crate::routes::AuthStatusExtras = Arc::new(|| {
-        let mut extras = serde_json::Map::new();
-        extras.insert("tenant".to_owned(), json!("east"));
-        // 同じ名前の欄は、管理先の値が勝つ。
-        extras.insert("userManagement".to_owned(), json!("app"));
-        extras
-    });
-    let router = crate::identity::joiner_auth_status_router(&rig.role, registry(), Some(extras));
+    // 設定ありでも、アプリの欄の同じ名前のキーは出ない（設定した管理先だけ）。
+    let router =
+        crate::identity::joiner_auth_status_router(&rig.role, registry(), Some(squatting()));
     let text = status(router).await;
     assert_eq!(
         json_of(&text),
@@ -1925,10 +2089,16 @@ async fn the_status_names_where_users_are_managed_only_when_configured() {
         config.user_management = Some(UserManagement::new("番頭ハブ").unwrap());
     })
     .await;
-    let router = crate::identity::joiner_auth_status_router(&rig.role, registry(), None);
+    // アプリの欄の同じ名前のキーの `url` も混ざらない（欄ごと入れ替える）。
+    let router =
+        crate::identity::joiner_auth_status_router(&rig.role, registry(), Some(squatting()));
     assert_eq!(
         json_of(&status(router).await),
-        json!({ "grants": {}, "userManagement": { "name": "番頭ハブ" } })
+        json!({
+            "grants": {},
+            "tenant": "east",
+            "userManagement": { "name": "番頭ハブ" },
+        })
     );
 }
 

@@ -387,8 +387,11 @@ parts are step B5c)**:
   outside. Nothing is derived from `iss`, `aud`, the channel's address or the credential. A joining app does not
   mount `extra_auth_router` (it needs a `UsersService`), so it serves `status` with
   `banto_server::identity::joiner_auth_status_router(&JoinerRole, GrantRegistry, AuthStatusExtras)`
-  (`{ grants, ...extras }` plus the above; on a name clash the managed-by value wins). An app with its own `status`
-  mixes in `JoinerRole::status_extras()`. **The response of an own-account app and of the issuer does not change**,
+  (`{ grants, ...extras }` plus the above). **The key `userManagement` is reserved by the joiner**: the same key in
+  the app's `extras` is removed first, and only then the configured value is added. When nothing is configured the
+  key is absent even if the app's `extras` carry it (merely layering would leave an unchecked value in a public
+  response). An app with its own `status` calls `JoinerRole::fill_status_extras(&mut extras)` last, which applies
+  the same rule. **The response of an own-account app and of the issuer does not change**,
   nor does a build without the feature `identity`.
 - **"Not reachable" for a logged-in session**: no new route; `GET /api/auth/identity` gains
   `identityLink: { state, verifiedSecondsAgo }` (a joining app's account session only; the key is absent for an
@@ -404,8 +407,15 @@ parts are step B5c)**:
     through). Instead, `GET /api/auth/identity` alone answers a (4) refusal with 503 and `kind` =
     `identity_unverified` (the login's kind). `require_auth`'s 500 and "no 503-like `BantoError` variant" (step B3)
     stay. Busy (the `nonce` table is full, the wait limit) is still 500.
+  - **The `permissions` and the `identityLink` of one 200 come from the same moment of the record.** The check
+    reads the session, its permissions and the link **under the same lock** of the token table and returns them as
+    one set, on every path (passing on the current binding, a finished review, waiting for another request's
+    review). The record is not read again after the check: a second read would let another request's review (a
+    recovery that also shrinks the permissions) show in the link only, mixing old permissions with `verified` and
+    wrongly clearing the step B5c banner.
   - The read is `AuthState::identity_link(token)` (public; it does not authorize, review or slide the idle window,
-    so it is not a substitute for authorization). A downstream app with Tauri sessions returns the same value.
+    so it is not a substitute for authorization). A downstream app with Tauri sessions returns the same value. It
+    is the value at the time of the call, not necessarily that of an earlier check's permissions.
 - **REST and Tauri (conventions §1)**: nothing here is mutating (no audit row is added). The Tauri login and
   identity commands are written downstream (owner's decision 3); the constants and types are public for that.
 - **Not in this step**: the screen parts (step B5c), the `@banto/admin-core` types (`AuthProvider.status()`'s

@@ -527,9 +527,12 @@
   バイトまで）しか持てず、欄は外から書けない。`iss`・`aud`・通信の口の宛先・資格からは作らない。
   参加のアプリは `extra_auth_router`（`UsersService` が要る）を載せないので、`status` の口は
   `banto_server::identity::joiner_auth_status_router(&JoinerRole, GrantRegistry, AuthStatusExtras)` で立てる
-  （`{ grants, ...extras }` に管理先を足す。同じ名前の欄は管理先が勝つ）。自分で `status` を持つアプリは
-  `JoinerRole::status_extras()` を混ぜる。**自前・発行元のアプリの応答は変わらない**（`extra_auth_router` は、
-  中で `status` の口を分けただけ）。feature `identity` を入れないビルドも変わらない。
+  （`{ grants, ...extras }` に管理先を足す）。**キー `userManagement` は参加の側が予約している**: アプリの欄
+  （`extras`）の同じ名前のキーを先に除き、その後に、設定した管理先だけを足す。未設定なら、アプリの欄に同じ
+  名前のキーがあっても応答に出ない（重ねるだけだと、検査を通っていない値が管理先として公開の応答に残る）。
+  自分で `status` を持つアプリは、自分の欄を作った最後に `JoinerRole::fill_status_extras(&mut extras)` を呼ぶ
+  （同じ規則）。**自前・発行元のアプリの応答は変わらない**（`extra_auth_router` は、中で `status` の口を
+  分けただけ）。feature `identity` を入れないビルドも変わらない。
 - **ログイン済みのセッションの「届かない」**: 新しい口は足さず、`GET /api/auth/identity` の応答に
   `identityLink: { state, verifiedSecondsAgo }` を足した（参加のアカウントのセッションだけ。自前のアカウント・
   grant・feature なしのビルドではキーを出さない）。
@@ -544,8 +547,14 @@
     `kind`。文言は「…この要求を断りました。管理者に連絡してください。」）で返す。`require_auth` の 500 と、
     「`BantoError` に 503 に当たる variant は足さない」（段 B3）は変えない。画面はこの口を周期で読んでいる
     ので、④ をほかの失敗と見分けられる。混んでいる（`nonce` の表がいっぱい・待ちの上限）は今までどおり 500。
+  - **1 つの 200 の `permissions` と `identityLink` は、同じ時点の記録の値**。照合は、セッション・権限・
+    つながりを、トークンの表の**同じロックの中で**読んで 1 組で返す（今の束ねのまま通す・見直しの完了・
+    ほかの要求の見直しを待つ、のどの経路でも）。照合の後で記録を読み直さない: 読み直すと、間に入った別の
+    要求の見直し（復旧と権限の縮小）がつながりにだけ映り、古い権限と `verified` が混ざって、段 B5c の帯が
+    誤って消える。
   - 読み取りは `AuthState::identity_link(token)`（公開。照合はしない・見直しに出さない・無操作の期限を延ばさない
-    ので、認可の代わりには使わない）。Tauri のセッションを持つ下流のアプリが、同じ値を返すのに使う。
+    ので、認可の代わりには使わない）。Tauri のセッションを持つ下流のアプリが、同じ値を返すのに使う。返すのは
+    呼んだ時点の値で、先に済ませた照合の権限と同じ時点とは限らない。
 - **REST と Tauri（conventions §1）**: どれも mutating ではない（監査の行は増えない）。Tauri のログイン・
   identity のコマンドは下流のアプリが書く（「オーナーの決定」3）。同じ `kind`・文言・`IdentityLink` を使える
   ように、定数と型を公開にした。

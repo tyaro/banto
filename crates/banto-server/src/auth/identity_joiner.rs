@@ -55,9 +55,10 @@
 //!   戻る。④ はその要求を断るので 200 には現れず、この口は 503 と `kind` = `identity_unverified` を返す
 //!   （`require_auth` の 500 は変えない）。
 //! - **利用者の管理先**: [`JoinerConfig::user_management`] に設定したときだけ、`GET /api/auth/status` に
-//!   `userManagement`（[`UserManagement`]）を出す（[`JoinerRole::status_extras`]・
+//!   `userManagement`（[`UserManagement`]）を出す（[`JoinerRole::fill_status_extras`]・
 //!   `banto_server::identity::joiner_auth_status_router`）。資格なしで読める口なので、出すのは設定した
 //!   表示名と人向けの URL だけ（`iss`・`aud`・通信の宛先・資格は出さない）。
+//!   キー `userManagement` は予約で、アプリの欄の同じ名前のキーは先に除く（未設定なら出ない）。
 //!
 //! ## 監査（決定 §8、段 B4）
 //!
@@ -546,15 +547,29 @@ impl JoinerRole {
     /// `GET /api/auth/status` に足す欄: 利用者の管理先を設定していれば
     /// `{"userManagement":{"name":…,"url":…}}`、していなければ空。
     ///
-    /// `banto_server::identity::joiner_auth_status_router` が使う。自分で `status` の口を持つアプリは、
-    /// これを自分の応答に混ぜる（`AuthStatusExtras` の中から呼べる。待たない）。
+    /// 自分で `status` の口を持つアプリは、アプリの欄にこれを重ねるのではなく、
+    /// [`JoinerRole::fill_status_extras`] を使う（未設定のときに、アプリの欄の同じ名前のキーを残さない）。
     pub fn status_extras(&self) -> serde_json::Map<String, serde_json::Value> {
         let mut extras = serde_json::Map::new();
+        self.fill_status_extras(&mut extras);
+        extras
+    }
+
+    /// `GET /api/auth/status` のアプリの欄に、利用者の管理先を当てはめる。
+    ///
+    /// キー `userManagement`（[`USER_MANAGEMENT_STATUS_KEY`]）は参加の側が予約している: **先に**
+    /// アプリの欄からそのキーを除き、**その後に**、設定した管理先だけを足す。未設定なら、アプリの欄に
+    /// 同じ名前のキーがあっても応答には出ない（資格なしで読める口に、検査を通っていない値を
+    /// 管理先として出さない）。
+    ///
+    /// `banto_server::identity::joiner_auth_status_router` が使う。自分で `status` の口を持つアプリも、
+    /// 自分の欄を作った最後にこれを呼ぶ（`AuthStatusExtras` の中から呼べる。待たない）。
+    pub fn fill_status_extras(&self, extras: &mut serde_json::Map<String, serde_json::Value>) {
+        extras.remove(USER_MANAGEMENT_STATUS_KEY);
         if let Some(management) = &self.shared.user_management {
             let value = serde_json::to_value(management).expect("plain strings serialize");
             extras.insert(USER_MANAGEMENT_STATUS_KEY.to_owned(), value);
         }
-        extras
     }
 
     /// 今、信じている鍵の一覧。追いついた後の値を、アプリが置き場に書き戻すのに使える
@@ -939,6 +954,42 @@ fn identity_of(claims: &Claims) -> Identity {
     }
 }
 
+/// 通した要求へ返す 1 組: セッション・その束ねの権限・発行元とのつながり（参加のアカウントの
+/// セッションだけ `Some`。grant のセッションは `None`）。
+///
+/// 3 つは**トークンの表の同じロックの中で、同じ記録から**読む（[`passed_of`]・[`first_look`]）。
+/// 別々に読むと、間に入ったほかの要求の見直しの結果（権限の縮小と ③ からの復旧）が片方にだけ
+/// 映り、1 つの応答に古い権限と新しい `verified` が混ざる。
+type Passed = (
+    AuthenticatedSession,
+    SessionPermissions,
+    Option<IdentityLink>,
+);
+
+/// 見直しの状態から読む、発行元とのつながり（[`IdentityLink`]）。
+fn link_of(refresh: &RefreshState, now: Duration) -> IdentityLink {
+    IdentityLink {
+        state: if refresh.last_unreachable.is_some() {
+            IdentityLinkState::Unreachable
+        } else {
+            IdentityLinkState::Verified
+        },
+        verified_seconds_ago: mono(now).saturating_since(refresh.last_verified).as_secs(),
+    }
+}
+
+/// 今の記録の [`Passed`]（呼び出し側が、トークンの表のロックを持ったまま呼ぶ）。
+fn passed_of(record: &TokenRecord, now: Duration) -> Passed {
+    (
+        session_of(record),
+        record_permissions(record),
+        record
+            .external
+            .as_ref()
+            .map(|binding| link_of(&binding.refresh, now)),
+    )
+}
+
 fn session_of(record: &TokenRecord) -> AuthenticatedSession {
     AuthenticatedSession {
         identity: record.identity.clone(),
@@ -953,7 +1004,7 @@ enum Look {
     /// 通さない（記録を消す）。
     Gone,
     /// 今の束ねのまま通す。
-    Pass(AuthenticatedSession, SessionPermissions),
+    Pass(Passed),
     /// 見直しに出す（前の証明とその中身、結果を待つ要求へ伝える口）。
     Review(String, Box<Claims>, VerdictSender),
     /// 同じセッションの見直しが飛んでいる: その結果を待つ。
@@ -963,7 +1014,7 @@ enum Look {
 fn first_look(record: &mut TokenRecord, policy: &RefreshPolicy, now: Duration) -> Look {
     if record.grant.is_some() {
         // grant のセッション（ADR-0017）は発行元を通らない。権限は持たない。
-        return Look::Pass(session_of(record), SessionPermissions::none());
+        return Look::Pass((session_of(record), SessionPermissions::none(), None));
     }
     let session = session_of(record);
     // 束ねを持たないアカウントのトークンは断る（世代を持たないトークンと同じ向き）。
@@ -972,7 +1023,11 @@ fn first_look(record: &mut TokenRecord, policy: &RefreshPolicy, now: Duration) -
     };
     match policy.decide(&binding.refresh, mono(now)) {
         RefreshDecision::End => Look::Gone,
-        RefreshDecision::Pass => Look::Pass(session, binding.permissions.clone()),
+        RefreshDecision::Pass => Look::Pass((
+            session,
+            binding.permissions.clone(),
+            Some(link_of(&binding.refresh, now)),
+        )),
         RefreshDecision::Refresh => match &binding.reviewing {
             // 同じセッションの見直しは 1 本だけ。見直しの時期に来たほかの要求は、その結果を待つ
             // （結果が出る前に、古い権限で通さない）。
@@ -993,7 +1048,7 @@ fn first_look(record: &mut TokenRecord, policy: &RefreshPolicy, now: Duration) -
 /// 見直しの結果を当てはめた後の扱い。
 enum Settle {
     Gone,
-    Pass(AuthenticatedSession, SessionPermissions),
+    Pass(Passed),
     Reject(UnverifiableCause),
     Busy,
 }
@@ -1003,6 +1058,7 @@ fn settle_review(
     shared: &Shared,
     reviewed: Reviewed,
     received_at: Duration,
+    now: Duration,
 ) -> Settle {
     let Some(binding) = record.external.as_mut() else {
         return Settle::Gone;
@@ -1035,9 +1091,9 @@ fn settle_review(
             record.identity = identity_of(&claims);
             binding.assertion = assertion;
             binding.claims = *claims;
-            Settle::Pass(session_of(record), record_permissions(record))
+            Settle::Pass(passed_of(record, now))
         }
-        RefreshAction::PassWithLast => Settle::Pass(session_of(record), record_permissions(record)),
+        RefreshAction::PassWithLast => Settle::Pass(passed_of(record, now)),
         RefreshAction::Reject => {
             Settle::Reject(cause.expect("only an unverifiable answer is rejected"))
         }
@@ -1119,6 +1175,19 @@ impl AuthState {
         token: &str,
         idle: IdleWindow,
     ) -> Result<Option<(AuthenticatedSession, SessionPermissions)>, ExternalRefusal> {
+        let passed = self.authenticate_external_linked(role, token, idle).await?;
+        Ok(passed.map(|(session, permissions, _link)| (session, permissions)))
+    }
+
+    /// [`AuthState::authenticate_external`] の本体。通した要求には、セッション・権限と**同じロックの
+    /// 中で読んだ**発行元とのつながりを添える（[`Passed`]。通常の通過・見直しの完了・見直し待ちの
+    /// どの経路でも）。
+    async fn authenticate_external_linked(
+        &self,
+        role: &JoinerRole,
+        token: &str,
+        idle: IdleWindow,
+    ) -> Result<Option<Passed>, ExternalRefusal> {
         let shared = &role.shared;
         // 回り直すのは、待っていた見直しが結果を出さずに捨てられたときだけ（見立てからやり直す）。
         loop {
@@ -1143,7 +1212,7 @@ impl AuthState {
             };
             return match look {
                 Look::Gone => Ok(None),
-                Look::Pass(session, permissions) => Ok(Some((session, permissions))),
+                Look::Pass(passed) => Ok(Some(passed)),
                 Look::Review(assertion, previous, verdict) => {
                     self.review_external(shared, token, &assertion, &previous, verdict)
                         .await
@@ -1169,8 +1238,9 @@ impl AuthState {
     }
 
     /// 見直しの結果が当てはまった後の、待っていた要求の判断: **今の**記録のセッションと権限（①なら
-    /// 新しい権限、③なら最後の証明の権限）。記録が無い（②・期限切れ・ログアウト）なら通さない。
-    fn settled_session(&self, token: &str) -> Option<(AuthenticatedSession, SessionPermissions)> {
+    /// 新しい権限、③なら最後の証明の権限）と、同じロックの中で読んだ発行元とのつながり。記録が無い
+    /// （②・期限切れ・ログアウト）なら通さない。
+    fn settled_session(&self, token: &str) -> Option<Passed> {
         let now = self.inner.clock.now();
         let mut tokens = self.inner.tokens.write().expect("auth token lock poisoned");
         if !self.external_token_is_live(&mut tokens, token, now) {
@@ -1178,7 +1248,7 @@ impl AuthState {
         }
         let record = tokens.records.get(token)?;
         record.external.as_ref()?;
-        Some((session_of(record), record_permissions(record)))
+        Some(passed_of(record, now))
     }
 
     /// 見直しを 1 本出し、結果をトークンの記録に当てはめ、待っている要求へ伝える。
@@ -1189,7 +1259,7 @@ impl AuthState {
         assertion: &str,
         previous: &Claims,
         verdict: VerdictSender,
-    ) -> Result<Option<(AuthenticatedSession, SessionPermissions)>, ExternalRefusal> {
+    ) -> Result<Option<Passed>, ExternalRefusal> {
         let mut reviewing = ReviewingGuard {
             inner: self.inner.clone(),
             token: token.to_owned(),
@@ -1209,7 +1279,7 @@ impl AuthState {
                     .records
                     .get_mut(token)
                     .expect("token was just confirmed present");
-                let settle = settle_review(record, shared, reviewed, received_at);
+                let settle = settle_review(record, shared, reviewed, received_at, now);
                 if matches!(settle, Settle::Gone) {
                     tokens.records.remove(token);
                 }
@@ -1221,9 +1291,7 @@ impl AuthState {
         // 待っている要求へ（受け手がいなければ何も起きない）。記録は、上のロックの中でもう決まっている。
         let (told, outcome) = match settle {
             Settle::Gone => (ReviewVerdict::Settled, Ok(None)),
-            Settle::Pass(session, permissions) => {
-                (ReviewVerdict::Settled, Ok(Some((session, permissions))))
-            }
+            Settle::Pass(passed) => (ReviewVerdict::Settled, Ok(Some(passed))),
             Settle::Reject(cause) => {
                 shared.alert(JoinerExchange::Review, cause);
                 (
@@ -1255,50 +1323,38 @@ impl AuthState {
     /// [`AuthState::authenticate_with_permissions`] と同じ 1 回の照合（無操作の期限を延ばす）で、
     /// 通ったセッションに発行元とのつながり（[`IdentityLink`]）を添え、断った理由は
     /// [`ExternalRefusal`] のまま返す（④ を、ほかの失敗と見分けるため）。
+    ///
+    /// セッション・権限・つながりは、照合が**同じロックの中で**読んだ 1 組（[`Passed`]）。照合の後で
+    /// 記録を読み直さない: 読み直すと、間に入ったほかの要求の見直し（復旧と権限の縮小）が
+    /// つながりにだけ映り、古い権限と `verified` が 1 つの応答に混ざる。
     pub(crate) async fn authenticate_external_with_link(
         &self,
         token: &str,
-    ) -> Option<
-        Result<
-            Option<(
-                AuthenticatedSession,
-                SessionPermissions,
-                Option<IdentityLink>,
-            )>,
-            ExternalRefusal,
-        >,
-    > {
+    ) -> Option<Result<Option<Passed>, ExternalRefusal>> {
         let role = self.inner.external.clone()?;
         let checked = self
-            .authenticate_external(&role, token, IdleWindow::Slide)
+            .authenticate_external_linked(&role, token, IdleWindow::Slide)
             .await;
-        Some(checked.map(|passed| {
-            passed.map(|(session, permissions)| {
-                let link = self.identity_link(token);
-                (session, permissions, link)
-            })
-        }))
+        // 試験だけ: 照合が返ってから応答を組み立てるまでの間に、ほかの要求を差し込む口。
+        #[cfg(test)]
+        tests::after_linked_check().await;
+        Some(checked)
     }
 
     /// トークンの参加のセッションの、発行元とのつながり（段 B5a）。参加のセッションでない（自前の
     /// アカウント・grant・知らないトークン）なら `None`。**照合はしない**（記録を読むだけ。見直しに
     /// 出さず、無操作の期限も延ばさない）ので、認可の代わりには使わない: 照合の済んだ要求の中で呼ぶ。
+    /// 返すのは**呼んだ時点**の値で、先に済ませた照合の権限と同じ時点とは限らない（間にほかの要求の
+    /// 見直しが入ることがある）。`GET /api/auth/identity` は、照合と同じロックの中で読んだ値を返す。
     ///
     /// Tauri のセッションを自分で持つ下流のアプリが、REST の `GET /api/auth/identity` と同じ値を
     /// 返すのにも使う。
     pub fn identity_link(&self, token: &str) -> Option<IdentityLink> {
         self.inner.external.as_ref()?;
-        let now = mono(self.inner.clock.now());
+        let now = self.inner.clock.now();
         let tokens = self.inner.tokens.read().expect("auth token lock poisoned");
         let refresh = &tokens.records.get(token)?.external.as_ref()?.refresh;
-        Some(IdentityLink {
-            state: if refresh.last_unreachable.is_some() {
-                IdentityLinkState::Unreachable
-            } else {
-                IdentityLinkState::Verified
-            },
-            verified_seconds_ago: now.saturating_since(refresh.last_verified).as_secs(),
-        })
+        Some(link_of(refresh, now))
     }
 
     /// 開いている SSE の再確認（[`crate::sse`]）が、参加のセッションの照合の結論を待つ上限。参加の
