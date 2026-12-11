@@ -29,6 +29,8 @@ pub mod detach;
 pub mod events;
 pub mod exposure;
 pub mod grant;
+#[cfg(feature = "identity")]
+pub mod identity;
 pub mod ledger;
 pub mod reach_check;
 pub mod response;

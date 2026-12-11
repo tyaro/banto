@@ -6,6 +6,17 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# 発行元の REST の口 `identity`（ADR-0042、Issue #1195 段 B2b）。既定で off: 入れないビルドには
+# `banto-identity` も署名の crate も入らない（`banto-admin-services` の feature `identity` と同じ形）。
+# テンプレートのアプリは入れない（ADR-0042「オーナーの決定」3）。
+identity = [
+  "banto-admin-services/identity",
+  "dep:banto-identity",
+  "dep:banto-storage",
+]
+
 [dependencies]
 banto-core = { workspace = true }
 # Theme C PR-C4 (docs/template-scope.md §7 移行順 ④): the domain-agnostic REST
@@ -35,6 +46,11 @@ uuid = { workspace = true }
 if-addrs = { workspace = true }
 futures-util = { workspace = true }
 async-stream = { workspace = true }
+# feature `identity` の内側だけ（ADR-0042）。`banto-identity` は型（`Audience`・`Nonce`・`Kid`）を
+# 使うだけで、署名の crate はその先にある。`banto-storage` は `Db` を受け渡すため（どちらも
+# workspace の下位の crate で、外の crate は増えない）。
+banto-identity = { workspace = true, optional = true }
+banto-storage = { workspace = true, optional = true }
 
 [dev-dependencies]
 http-body-util = "0.1"

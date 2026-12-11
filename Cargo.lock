@@ -436,6 +436,7 @@ dependencies = [
  "axum",
  "banto-admin-services",
  "banto-core",
+ "banto-identity",
  "banto-storage",
  "futures-util",
  "http-body-util",
