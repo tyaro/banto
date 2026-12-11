@@ -529,6 +529,56 @@ const schema: FormSchema = {
 
 - **消費側の注意**: `FieldType` の union に `'file'` が増えるので、網羅 switch をしている利用側は型エラーになる。
 
+## アプリごとの権限（`AppPermissionsField`、Issue #1195 段 B5b、ADR-0042）
+
+複数のアプリで利用者を共有する**発行元**が、利用者の画面に置く部品。参加のアプリが届けた権限を、アプリの種類
+（権限名の先頭の区切り。`wh.stock.read` の `wh`）ごとに 1 つの `fieldset` にまとめ、付け外しして、種類ごとに保存する。
+スキーマ駆動のフォーム（`BantoForm`）の欄ではなく、単独で置く部品（テンプレートの利用者の画面には置かない。
+下流が自分の画面に import する。見本は `/ui-demo/issuer-permissions`）。
+
+```svelte
+<script lang="ts">
+	import { createHttpIssuerAdmin } from '@banto/admin-core';
+	import { AppPermissionsField } from '@banto/forms';
+
+	const client = createHttpIssuerAdmin({ getToken: () => auth.getToken() });
+	// account: 利用者の一覧から読んだ { id, version, permissions }（全部の種類の権限）
+</script>
+
+<AppPermissionsField
+	{client}
+	{account}
+	{messages}
+	{entryText}
+	onsaved={reloadAccount}
+	onreload={reloadAccount}
+/>
+```
+
+- **`client`**: `listApps`・`appPermissions(aud)`・`setAccountPermissions(id, {kind, permissions, version})` の 3 つ
+  （`AppPermissionsClient`）。`@banto/admin-core` の `createHttpIssuerAdmin`（REST）と `createTauriIssuerAdmin`（Tauri。
+  banto はコマンドを持たないので、下流が同じ `IssuerAdmin` のメソッドを呼ぶコマンドを作り、名前は `commands` で渡す）が
+  そのまま合う。forms は admin-core を import しない（型は構造で合わせる）。
+- **`account`**: 画面が読んだ利用者（`{id, version, permissions}`）。保存の応答は新しい `version` を返さないので、
+  **変更があった保存のあとは `onsaved` が呼ばれ、画面は利用者を読み直して新しい `account` を渡す**（`version` が変わるまで
+  部品は操作を止める）。ほかの管理者が先に書いたとき（409）は、ドラフトを捨て、操作を止めたまま「読み直す」を出す
+  （`onreload` で読み直して `account` を渡す）。保存の応答より先に新しい `version` の `account` が渡っていたら
+  （一覧の定期の読み直しが先に届いた）、待つものが無いので操作は止めない（成功でも 409 でも。`onsaved` は呼ぶ）。422（届いていない名前・種類）は、サーバーの欄のメッセージをそのまま出す。
+- **下書き**: 下書きは利用者ごと。`account.id` が変わったときだけ全部消す（同じ利用者を読み直して渡しても、ほかの
+  種類の未保存の下書きは残る）。下書きは、編集を始めたときにその種類で持っていた権限を控えていて、読み直した
+  `account` でその種類が変わっていたら（ほかの管理者が変えた）、その種類の下書きを捨てて `role="alert"` で編集し直しを
+  促す（`messages.draftConflict`。古い下書きを新しい `version` で送ると、ほかの管理者の変更を黙って戻してしまうため）。
+  保存中に `account.id` が替わったら、前の利用者の応答は欄にも `onsaved` にも反映しない。
+- **届いていない権限**: 利用者が持っているが、アプリがもう届けていない権限は「届いていません」を付けて残す。
+  サーバーは届いていない名前を断るので、保存するには外す。
+- **無効なアプリ**: 名前は種類の見出しに印（「無効」）を付けて出す。新しく付けられるのは**有効なアプリが届けた権限だけ**
+  （サーバーの登録簿が無効なアプリを除くので、選んでも 422 になる）。無効なアプリだけが届けた権限は、利用者が持って
+  いれば「届いていません」として残し、外せる（`groupByKind` の `entries` と `inactiveEntries`）。
+- **文言**: `messages`（`AppPermissionsMessages`、既定は日本語）。権限の表示名・説明の `labelKey`・`descriptionKey` は
+  **届けたアプリの**メッセージのキーで、発行元は解決できない。`entryText(entry)` で対応づけなければ、権限名をそのまま出す。
+- アクセシビリティ: 種類ごとに `fieldset`/`legend`、チェックボックスは `<label>` の中で、説明は `aria-describedby`。
+  結果は `role="status"`（失敗は `role="alert"`）。保存のボタンは処理中も `aria-disabled` でフォーカスを残す。
+
 ## 依存
 
 `dependencies`/`peerDependencies` は空。`@banto/*` 間の import もゼロ

@@ -12,8 +12,10 @@
  */
 import type { GridMessages, ColumnValidationMessages } from '@banto/grid-svelte';
 import {
+	appPermissionsErrorText,
 	fileErrorText,
 	formatFileSize,
+	type AppPermissionsMessages,
 	type FileFieldMessages,
 	type PasswordInputMessages,
 	type ReferenceFieldMessages,
@@ -243,6 +245,34 @@ export function paginationMessages(): UiMessages {
 		paginationPageSize: () => m['pagination.pageSize'](),
 		paginationPageSizeOption: (size) => m['pagination.pageSizeOption']({ size: formatCount(size) }),
 		paginationTotal: (count) => m['pagination.total']({ count: formatCount(count) })
+	};
+}
+
+/** @banto/forms `AppPermissionsField` `messages` (#1195 段 B5b): the issuer's per-app permission field. */
+export function appPermissionsMessages(): Partial<AppPermissionsMessages> {
+	return {
+		hint: () => m['appPermissions.hint'](),
+		groupLabel: (kind, appLabels) =>
+			m['appPermissions.groupLabel']({ kind, apps: appLabels.join(' / ') }),
+		loading: () => m['appPermissions.loading'](),
+		loadFailed: (error) => appPermissionsErrorText(error) ?? m['appPermissions.loadFailed'](),
+		reload: () => m['appPermissions.reload'](),
+		noApps: () => m['appPermissions.noApps'](),
+		noPermissions: () => m['appPermissions.noPermissions'](),
+		unregistered: () => m['appPermissions.unregistered'](),
+		unregisteredDesc: () => m['appPermissions.unregisteredDesc'](),
+		inactive: () => m['appPermissions.inactive'](),
+		save: (kind) => m['appPermissions.save']({ kind }),
+		saving: () => m['appPermissions.saving'](),
+		saved: () => m['appPermissions.saved'](),
+		unchanged: () => m['appPermissions.unchanged'](),
+		conflict: () => m['appPermissions.conflict'](),
+		draftConflict: () => m['appPermissions.draftConflict'](),
+		conflictReload: () => m['appPermissions.conflictReload'](),
+		forbidden: () => m['appPermissions.forbidden'](),
+		rejected: (message) => m['appPermissions.rejected']({ message }),
+		failed: (error) => appPermissionsErrorText(error) ?? m['appPermissions.failed'](),
+		waitingRefresh: () => m['appPermissions.waitingRefresh']()
 	};
 }
 

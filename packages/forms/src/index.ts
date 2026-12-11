@@ -113,4 +113,19 @@ export {
 	type FileUploadOutcome,
 	type FileUploadStore
 } from './fields/file';
+export { default as AppPermissionsField } from './fields/AppPermissionsField.svelte';
+export {
+	appPermissionsErrorText,
+	defaultAppPermissionsMessages,
+	groupByKind,
+	rowsOf as appPermissionRows,
+	type AppPermissionsAccount,
+	type AppPermissionsApp,
+	type AppPermissionsClient,
+	type AppPermissionsDiff,
+	type AppPermissionsEntry,
+	type AppPermissionsGroup,
+	type AppPermissionRow,
+	type AppPermissionsMessages
+} from './fields/appPermissions';
 export { default as DateField } from './fields/DateField.svelte';

@@ -474,6 +474,24 @@ initBanto({ authProvider /* ... */ });
 - IPC を持つ窓（Tauri 自身の origin を読むパネルの窓）には要らない: `createTauriAuthProvider` は、プロセスに
   1 つのセッションを窓の間で共有する。
 
+## 発行元の管理の口（`createHttpIssuerAdmin`・`createTauriIssuerAdmin`、Issue #1195 段 B5b）
+
+複数のアプリで利用者を共有する発行元（ADR-0042）の管理者の口のうち、**届いた権限を利用者に付け外しする**ものの呼び出し。
+`IssuerAdminClient` は 3 つ: `listApps()`（`GET /api/identity/apps`）、`appPermissions(aud)`
+（`GET /api/identity/apps/{aud}/permissions`）、`setAccountPermissions(id, {kind, permissions, version})`
+（`PUT /api/identity/accounts/{id}/permissions`。`kind` の権限だけを入れ替え、ほかの種類は残す。`version` は必須）。
+
+```ts
+const client = createHttpIssuerAdmin({ getToken: () => auth.getToken() }); // fetch・baseUrl も渡せる
+// Tauri: banto には発行元のコマンドが無い。下流が IssuerAdmin のメソッドを呼ぶコマンドを作る
+const tauri = createTauriIssuerAdmin({ invoke, commands: { listApps: 'my_apps_list' } });
+```
+
+- 失敗は `ProviderError`（`422` `validation`＝欄 `permissions`・登録の無い種類は欄 `kind`、`409` `conflict`＝利用者の `version` の
+  食い違い、`403` `forbidden`）。画面の部品は `@banto/forms` の `AppPermissionsField`。
+- Tauri のコマンドの既定名は `identity_apps_list`・`identity_app_permissions`（引数 `aud`）・
+  `identity_account_permissions_set`（引数 `id`・`kind`・`permissions`・`version`）。`DEFAULT_ISSUER_ADMIN_COMMANDS`。
+
 ## 依存
 
 `dependencies`/`peerDependencies` は空。`@banto/*` 間の import もゼロ
