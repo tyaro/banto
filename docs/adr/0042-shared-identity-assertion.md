@@ -371,6 +371,26 @@
 - **秘密を出さない**: 本文の読み取りに失敗したときの文言は固定（serde の文言は、型の違う値をそのまま写す
   ことがある）。秘密と証明を運ぶ応答は `Cache-Control: no-store`。
 
+**段 B2c で決めたこと（2026-12-11、届いた権限を利用者に付ける REST の PR。`banto-server` の feature `identity`）**:
+
+- **既存の `PUT /api/users/{id}` では足りない**: 規則つきの `UsersService` の登録簿は起動のときに固定で、参加のアプリが
+  後から届ける一覧（`permission_catalog_with_apps`）は、要求ごとに DB から合わせないと見えない。そこで、発行元の
+  管理者の口に 2 つ足した（床は `admin`、`IssuerAdmin` に本体を 1 つ。下流の Tauri のコマンドも同じメソッド）:
+  `GET /api/identity/apps/{aud}/permissions`（届いた一覧）と `PUT /api/identity/accounts/{id}/permissions`
+  （本文 `{kind, permissions, version}`）。
+- **付け方は「種類ごとの入れ替え」**: `kind`（権限名の先頭の区切り）の権限だけを `permissions` に入れ替え、ほかの種類は
+  残す。ほかの種類を読んでから書くので、`version`（楽観ロック）を**必須**にして、読んだ後の他の管理者の変更を
+  黙って上書きしない。届いていない名前・種類違い・載り切らない付与（`assertion_budget_fits`）は `Validation`
+  （欄 `permissions`。登録のない種類は欄 `kind`）で断り、何も書かない。監査は利用者の管理の権限変更と同じ
+  （`users` の `update`、`changes` に `permissions` の差分）。
+- **`igen` を進める一括失効は、`igen` を見て書く処理と直列**: 付与と一覧の届けは、`identity_apps` の行を取った後に
+  `igen`（DB の外）を読んで資格の有効・無効を決め、同じトランザクションで書く。確定の直前に `igen` を取り直す
+  だけでは、取り直しと確定（DB を待つ）の間に一括失効が割り込めるので、進める方（`advance_igen`。`async`）が
+  `identity_apps` の書き手を取り（SQLite は `BEGIN IMMEDIATE`、PostgreSQL は表の `EXCLUSIVE` ロック）、取っている
+  間に置き場とメモリの値を進める。このトランザクションは DB に何も書かない（「進んだ印」を DB に持たない）ので、
+  置き場と DB の順序の食い違いは無い。証明の発行（`login`・`review`）は DB に書かないので、今までどおり署名の
+  直前の取り直しで止める。
+
 **段 B3 で決めたこと（2026-12-11、参加のアプリの `AuthState` の PR。`banto-server` の feature `identity`）**:
 
 - **名前**: `SessionValidation::External(JoinerRole)`。組み立ては `banto_server::identity::JoinerRole::open(JoinerConfig,

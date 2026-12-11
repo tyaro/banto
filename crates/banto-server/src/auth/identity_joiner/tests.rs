@@ -948,7 +948,7 @@ async fn an_explicit_revocation_ends_the_session_at_the_next_review() {
 async fn an_advanced_issuer_generation_is_unverifiable_until_the_credential_is_reissued() {
     let rig = Rig::start().await;
     let token = rig.login(false).await;
-    rig.hub.role.issuer().advance_igen().unwrap();
+    rig.hub.role.issuer().advance_igen().await.unwrap();
     rig.advance(61);
     assert!(rig.check(&token).await.is_err());
     assert_eq!(

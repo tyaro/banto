@@ -668,6 +668,42 @@ fn stored_keys(rows: Vec<String>) -> Vec<PermissionKey> {
     set.into_iter().collect()
 }
 
+/// Statements [`UsersService::write_permissions`] runs inside its write
+/// transaction before it reads the account (Issue #1195 B2c). Only constants
+/// and `dialect` output may be interpolated into the SQL.
+// Built only by the issuer (feature `identity`).
+#[cfg_attr(not(feature = "identity"), allow(dead_code))]
+pub(crate) struct PermissionWriteReads {
+    /// Takes the row locks (one text bind, `lock_bind`); rows are dropped.
+    pub lock_sql: String,
+    pub lock_bind: String,
+    /// The sources of extra permissions (no bind): [`PermissionSourceRow`].
+    pub sources_sql: String,
+    /// Their permissions (no bind): [`PermissionSourceEntryRow`].
+    pub entries_sql: String,
+}
+
+/// Row of [`PermissionWriteReads::lock_sql`] (the issuer's `identity_apps`:
+/// `aud, secret_hash, credential_igen`).
+type PermissionWriteLockRow = (String, Option<String>, i64);
+
+/// Row of [`PermissionWriteReads::sources_sql`] (the issuer's
+/// `identity_apps` row).
+pub(crate) type PermissionSourceRow = (String, String, Option<String>, i64, i64, i64);
+
+/// Row of [`PermissionWriteReads::entries_sql`]: source, permission, label
+/// key, description key.
+pub(crate) type PermissionSourceEntryRow = (String, String, String, String);
+
+/// What the reads of [`PermissionWriteReads`] returned, in the transaction
+/// that writes.
+// Read only by the issuer (feature `identity`).
+#[cfg_attr(not(feature = "identity"), allow(dead_code))]
+pub(crate) struct PermissionWriteRows {
+    pub sources: Vec<PermissionSourceRow>,
+    pub entries: Vec<PermissionSourceEntryRow>,
+}
+
 /// What a permission write does (Issue #697): `desired` replaces `before`.
 /// Every desired key must be registered in `catalog` or already held (a key
 /// the app stopped registering may be sent back to keep it); anything else
@@ -1062,6 +1098,43 @@ impl UsersService {
         actor: &str,
     ) -> Result<PermissionDiff, BantoError> {
         let desired: BTreeSet<PermissionKey> = permissions.iter().cloned().collect();
+        let catalog = self.catalog.clone();
+        let (diff, _) = self
+            .write_permissions(user_id, expected_version, actor, None, move |_, _| {
+                Ok((catalog, desired))
+            })
+            .await?;
+        Ok(diff)
+    }
+
+    /// [`UsersService::set_permissions`] with the catalog and the desired set
+    /// decided INSIDE the write transaction (Issue #1195 B2c): when `reads`
+    /// is given, its lock statement and its two reads run first in the same
+    /// transaction (after the writer is reserved - `BEGIN IMMEDIATE` on
+    /// SQLite, the `users` table lock on PostgreSQL), and `plan` gets their
+    /// rows plus the permissions the account holds now. So what the catalog
+    /// was built from cannot change between the check and the write: a
+    /// writer of those rows that takes the same row lock either committed
+    /// before the read or waits for this commit. Returns the diff and the
+    /// account row as it was read (for the audit detail).
+    ///
+    /// Lock order on PostgreSQL: `users` (table), then the rows of
+    /// `reads.lock_sql`. Nothing that holds those rows may wait for the
+    /// `users` table lock.
+    pub(crate) async fn write_permissions<F>(
+        &self,
+        user_id: i64,
+        expected_version: Option<i64>,
+        actor: &str,
+        reads: Option<PermissionWriteReads>,
+        plan: F,
+    ) -> Result<(PermissionDiff, UserSummary), BantoError>
+    where
+        F: FnOnce(
+            Option<PermissionWriteRows>,
+            &[PermissionKey],
+        ) -> Result<(PermissionCatalog, BTreeSet<PermissionKey>), BantoError>,
+    {
         let dialect = self.db.dialect();
         // AssertSqlSafe (all statements below): only `dialect` output and the
         // `VERSION_BUMP` constant are interpolated; values are bound.
@@ -1082,55 +1155,81 @@ impl UsersService {
             dialect.now_expr(),
             dialect.placeholder(1),
         );
-        let catalog = &self.catalog;
-        let diff: PermissionDiff = with_users_write_transaction!(&self.db, |tx| {
-            let guard: Option<GuardRow> = sqlx::query_as(sqlx::AssertSqlSafe(guard_sql))
-                .bind(user_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(banto_storage::storage_error)?;
-            let Some(guard) = guard else {
-                return Err(BantoError::NotFound {
-                    resource: "users".to_string(),
-                    id: user_id.to_string(),
-                });
-            };
-            let stored: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(perms_sql))
-                .bind(user_id)
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(banto_storage::storage_error)?;
-            let before = stored_keys(stored);
-            ensure_account_row(&guard)?;
-            check_version(expected_version, &guard_summary(&guard)?)?;
-            let diff = permission_write_plan(catalog, &before, &desired)?;
-            for key in &diff.removed {
-                sqlx::query(sqlx::AssertSqlSafe(delete_sql.clone()))
+        let written: (PermissionDiff, UserSummary) =
+            with_users_write_transaction!(&self.db, |tx| {
+                let rows = match reads {
+                    Some(reads) => {
+                        // The row lock first: the two reads below must see what
+                        // the holder of those rows committed.
+                        let _locked: Vec<PermissionWriteLockRow> =
+                            sqlx::query_as(sqlx::AssertSqlSafe(reads.lock_sql))
+                                .bind(&reads.lock_bind)
+                                .fetch_all(&mut *tx)
+                                .await
+                                .map_err(banto_storage::storage_error)?;
+                        let sources: Vec<PermissionSourceRow> =
+                            sqlx::query_as(sqlx::AssertSqlSafe(reads.sources_sql))
+                                .fetch_all(&mut *tx)
+                                .await
+                                .map_err(banto_storage::storage_error)?;
+                        let entries: Vec<PermissionSourceEntryRow> =
+                            sqlx::query_as(sqlx::AssertSqlSafe(reads.entries_sql))
+                                .fetch_all(&mut *tx)
+                                .await
+                                .map_err(banto_storage::storage_error)?;
+                        Some(PermissionWriteRows { sources, entries })
+                    }
+                    None => None,
+                };
+                let guard: Option<GuardRow> = sqlx::query_as(sqlx::AssertSqlSafe(guard_sql))
                     .bind(user_id)
-                    .bind(key.as_str())
-                    .execute(&mut *tx)
+                    .fetch_optional(&mut *tx)
                     .await
                     .map_err(banto_storage::storage_error)?;
-            }
-            for key in &diff.added {
-                sqlx::query(sqlx::AssertSqlSafe(insert_sql.clone()))
+                let Some(guard) = guard else {
+                    return Err(BantoError::NotFound {
+                        resource: "users".to_string(),
+                        id: user_id.to_string(),
+                    });
+                };
+                let stored: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(perms_sql))
                     .bind(user_id)
-                    .bind(key.as_str())
-                    .bind(actor)
-                    .execute(&mut *tx)
+                    .fetch_all(&mut *tx)
                     .await
                     .map_err(banto_storage::storage_error)?;
-            }
-            if !diff.is_empty() {
-                sqlx::query(sqlx::AssertSqlSafe(bump_sql))
-                    .bind(user_id)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(banto_storage::storage_error)?;
-            }
-            diff
-        });
-        Ok(diff)
+                let before = stored_keys(stored);
+                ensure_account_row(&guard)?;
+                let summary = guard_summary(&guard)?;
+                check_version(expected_version, &summary)?;
+                let (catalog, desired) = plan(rows, &before)?;
+                let diff = permission_write_plan(&catalog, &before, &desired)?;
+                for key in &diff.removed {
+                    sqlx::query(sqlx::AssertSqlSafe(delete_sql.clone()))
+                        .bind(user_id)
+                        .bind(key.as_str())
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(banto_storage::storage_error)?;
+                }
+                for key in &diff.added {
+                    sqlx::query(sqlx::AssertSqlSafe(insert_sql.clone()))
+                        .bind(user_id)
+                        .bind(key.as_str())
+                        .bind(actor)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(banto_storage::storage_error)?;
+                }
+                if !diff.is_empty() {
+                    sqlx::query(sqlx::AssertSqlSafe(bump_sql))
+                        .bind(user_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(banto_storage::storage_error)?;
+                }
+                (diff, summary)
+            });
+        Ok(written)
     }
 
     fn permission_delete_sql(&self) -> String {

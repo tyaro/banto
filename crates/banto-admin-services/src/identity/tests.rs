@@ -527,7 +527,7 @@ async fn review_is_revoked_when_gen_igen_or_sx_move(b: &Bench) {
 
     // igen: DB の復元・置き換え。置き場にも書かれている。
     let (assertion, _) = b.login(&alarm, "alice").await;
-    let advanced = b.issuer.advance_igen().unwrap();
+    let advanced = b.issuer.advance_igen().await.unwrap();
     assert_eq!((advanced.value, b.issuer.igen()), (2, 2));
     assert_eq!(b.store.load().unwrap().unwrap().igen(), 2);
     assert_eq!(advanced.audit.action, "igen_advance");
@@ -624,7 +624,7 @@ async fn credentials_issued_before_an_igen_advance_are_refused(b: &Bench) {
         .unwrap();
     let hash_before = stored_hash(&b.db, &old.app.aud).await;
 
-    b.issuer.advance_igen().unwrap();
+    b.issuer.advance_igen().await.unwrap();
 
     // DB の行は変わっていない（古いハッシュが残っている＝復元の直後と同じ）。それでも断る。
     assert_eq!(stored_hash(&b.db, &old.app.aud).await, hash_before);
@@ -868,6 +868,401 @@ async fn permission_budget_counts_the_whole_set_an_assertion_carries(b: &Bench) 
     renewed(b.review(&first, &assertion).await);
 }
 
+/// `set_app_permissions`: 種類ごとに入れ替え（ほかの種類は残る）、載り切らない付与・種類違い・届いて
+/// いない名前・古い `version` は断って何も書かず、通ったときは `users` の `update` の監査の中身を返す。
+async fn set_app_permissions_replaces_one_kind_and_refuses_the_rest(b: &Bench) {
+    let first = b.alarm_app().await;
+    let keys = |set: char, n: usize| {
+        (0..n)
+            .map(|i| format!("alarm.{set}{i:057}"))
+            .collect::<Vec<String>>()
+    };
+    let fits = most_that_fit(&|n| keys('x', n));
+    let half = fits / 2 + 1;
+    let (y, z) = (keys('y', half), keys('z', half));
+    let refs = |keys: &[String]| {
+        keys.iter()
+            .map(|k| PermissionKey::parse(k).unwrap())
+            .collect::<Vec<_>>()
+    };
+    // 発行元の登録簿（`z`）と、アプリが届けた一覧（`y`）。合わせると載り切らない。
+    let mut base = PermissionCatalog::empty();
+    for key in &z {
+        base = base.register(key, "label", "description").unwrap();
+    }
+    let issuer = IssuerService::open(
+        b.db.clone(),
+        b.users.clone().with_permission_catalog(base),
+        b.store.clone(),
+        test_config(),
+    )
+    .expect("open");
+    let entries: Vec<_> = y.iter().map(|k| entry(k)).collect();
+    b.issuer
+        .deliver_permissions(first.secret.expose(), &entries)
+        .await
+        .unwrap()
+        .expect("stored");
+    let alice = b.user("alice", Role::Editor).await;
+    let version = || async {
+        b.users
+            .list_users()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|user| user.id == alice.id)
+            .unwrap()
+            .version
+    };
+    let held = || async {
+        b.users
+            .permissions_of(alice.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|key| key.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    // 載り切らない付与は断る（黙って捨てない）。何も書かない。
+    let start = version().await;
+    let both = refs(&[y.clone(), z.clone()].concat());
+    let err = issuer
+        .set_app_permissions(alice.id, "alarm", &both, start, "admin")
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert!(held().await.is_empty());
+    assert_eq!(version().await, start);
+
+    // 届いていない名前・種類違い・登録のない種類。
+    for (kind, keys, field) in [
+        ("alarm", refs(&["alarm.unknown".to_owned()]), "permissions"),
+        ("alarm", refs(&["other.read".to_owned()]), "permissions"),
+        ("nope", refs(&["nope.read".to_owned()]), "kind"),
+    ] {
+        let err = issuer
+            .set_app_permissions(alice.id, kind, &keys, start, "admin")
+            .await
+            .unwrap_err();
+        assert_eq!(validation_field(err), field);
+    }
+    // 古い version は衝突。
+    let err = issuer
+        .set_app_permissions(alice.id, "alarm", &refs(&y), start - 1, "admin")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Conflict { .. }), "{err:?}");
+    assert!(held().await.is_empty());
+
+    // 付ける → 監査の中身。
+    let done = issuer
+        .set_app_permissions(alice.id, "alarm", &refs(&y), start, "admin")
+        .await
+        .unwrap();
+    assert_eq!(done.value.added.len(), half);
+    assert_eq!(done.audit.action, "update");
+    assert_eq!(done.audit.resource, "users");
+    assert_eq!(
+        done.audit.entity_id.as_deref(),
+        Some(alice.id.to_string().as_str())
+    );
+    assert_eq!(done.audit.detail["username"], "alice");
+    assert_eq!(done.audit.detail["changes"][0]["field"], "permissions");
+    // 外す（その種類を空にする）。
+    let next = version().await;
+    let done = issuer
+        .set_app_permissions(alice.id, "alarm", &[], next, "admin")
+        .await
+        .unwrap();
+    assert_eq!(done.value.removed.len(), half);
+    assert!(held().await.is_empty());
+}
+
+/// 開いたままの書き込みのトランザクション。権限の付与の「一覧の読み取り」と「保存」の間に、別の
+/// 書き手（一覧の差し替え・資格の失効）を挟むために使う。PostgreSQL は、届け・失効と同じく、その
+/// アプリの `identity_apps` の行を先に取る。
+enum HeldWrite {
+    Sqlite(sqlx::Transaction<'static, sqlx::Sqlite>),
+    #[cfg(feature = "postgres")]
+    Postgres(sqlx::Transaction<'static, sqlx::Postgres>),
+}
+
+impl HeldWrite {
+    /// `statement` の `{aud}` は、`aud` を bind する場所。
+    async fn begin(db: &Db, aud: &Audience, statement: &str) -> Self {
+        let aud = aud.to_string();
+        let sql = statement.replace("{aud}", &db.dialect().placeholder(1));
+        match db {
+            Db::Sqlite(pool) => {
+                let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(&aud)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                Self::Sqlite(tx)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => {
+                let mut tx = pool.begin().await.unwrap();
+                sqlx::query("SELECT aud FROM identity_apps WHERE aud = $1 FOR UPDATE")
+                    .bind(&aud)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(&aud)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                Self::Postgres(tx)
+            }
+        }
+    }
+
+    async fn commit(self) {
+        match self {
+            Self::Sqlite(tx) => tx.commit().await.unwrap(),
+            #[cfg(feature = "postgres")]
+            Self::Postgres(tx) => tx.commit().await.unwrap(),
+        }
+    }
+}
+
+/// 権限の付与は、一覧と資格を**保存と同じトランザクションの中で**読む。付与が走っている間に確定する
+/// 一覧の差し替え・資格の失効（まだ確定していない書き手を開いたままにして、付与を始めてから確定する）
+/// の後の状態で確かめるので、古い一覧・失効する前の資格に基づく新しい付与は保存されない。既に付いて
+/// いる権限は残せる（一覧から消えたものも）。
+///
+/// PostgreSQL では、付与は `identity_apps` の行の `FOR UPDATE` で書き手の確定を待つ（一覧を先に別の
+/// トランザクションで読む作りだと、確定の前の一覧で通ってしまう）。SQLite の試験の DB は接続が 1 つ
+/// なので、付与は接続（書き手）が空くのを待つ。
+async fn grants_see_a_list_or_a_credential_that_changed_while_they_waited(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    let aud = &alarm.app.aud;
+    let entries: Vec<_> = ["alarm.a", "alarm.b", "alarm.c", "alarm.d"]
+        .into_iter()
+        .map(entry)
+        .collect();
+    b.issuer
+        .deliver_permissions(alarm.secret.expose(), &entries)
+        .await
+        .unwrap()
+        .expect("stored");
+    let alice = b.user("alice", Role::Editor).await;
+    let keys = |raw: &[&str]| {
+        raw.iter()
+            .map(|key| PermissionKey::parse(key).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let version = || async {
+        b.users
+            .list_users()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|user| user.id == alice.id)
+            .unwrap()
+            .version
+    };
+    let held = || async {
+        b.users
+            .permissions_of(alice.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|key| key.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // 付与を始めてから、開いたままの書き手を確定する。
+    let grant_while = |write: HeldWrite, wanted: Vec<PermissionKey>, at: i64| async move {
+        let (granted, ()) = tokio::join!(
+            b.issuer
+                .set_app_permissions(alice.id, "alarm", &wanted, at, "admin"),
+            async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                write.commit().await;
+            },
+        );
+        granted
+    };
+    let start = version().await;
+    b.issuer
+        .set_app_permissions(alice.id, "alarm", &keys(&["alarm.a"]), start, "admin")
+        .await
+        .unwrap();
+
+    // 一覧の差し替え（`a`・`b` が消える）が、付与の間に確定する。`b` は新しくは付けられない。
+    let at = version().await;
+    let replace = HeldWrite::begin(
+        &b.db,
+        aud,
+        "DELETE FROM identity_app_permissions \
+         WHERE aud = {aud} AND permission IN ('alarm.a', 'alarm.b')",
+    )
+    .await;
+    let err = grant_while(replace, keys(&["alarm.a", "alarm.b"]), at)
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert_eq!(held().await, ["alarm.a"]);
+    assert_eq!(version().await, at);
+    // 付いている `a` は一覧から消えても残せる。今の一覧の `c` は付けられる。
+    let done = b
+        .issuer
+        .set_app_permissions(
+            alice.id,
+            "alarm",
+            &keys(&["alarm.a", "alarm.c"]),
+            at,
+            "admin",
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.value.added, keys(&["alarm.c"]));
+    assert!(done.value.removed.is_empty());
+
+    // 資格の失効が、付与の間に確定する。今の一覧にある `d` も、新しくは付けられない。
+    let at = version().await;
+    let revoke = HeldWrite::begin(
+        &b.db,
+        aud,
+        "UPDATE identity_apps SET secret_hash = NULL WHERE aud = {aud}",
+    )
+    .await;
+    let err = grant_while(revoke, keys(&["alarm.a", "alarm.c", "alarm.d"]), at)
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert_eq!(held().await, ["alarm.a", "alarm.c"]);
+    assert_eq!(version().await, at);
+    // 失効したアプリの権限も、付いているものは残せる・外せる。
+    let done = b
+        .issuer
+        .set_app_permissions(alice.id, "alarm", &keys(&["alarm.c"]), at, "admin")
+        .await
+        .unwrap();
+    assert_eq!(done.value.removed, keys(&["alarm.a"]));
+    assert_eq!(held().await, ["alarm.c"]);
+}
+
+/// `igen` を進める一括失効は、`igen` を見て書く処理（権限の付与・一覧の届け）と直列。付与が資格を
+/// 有効と判定した後・確定する前に一括失効が**終わる**ことはなく、一括失効が終わった後の付与は、
+/// 古い世代の資格・一覧に基づく新しい権限を残さない。
+///
+/// 付与の「行を取って判定した後・確定の前」は、同じ行を取ったまま開いている書き手で作る（PostgreSQL は
+/// 付与と同じ `FOR UPDATE`、SQLite は `BEGIN IMMEDIATE`）。その間、一括失効は終わらない。
+async fn an_igen_advance_is_serialized_with_permission_grants(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    let aud = &alarm.app.aud;
+    let entries: Vec<_> = ["alarm.a", "alarm.b"].into_iter().map(entry).collect();
+    b.issuer
+        .deliver_permissions(alarm.secret.expose(), &entries)
+        .await
+        .unwrap()
+        .expect("stored");
+    let alice = b.user("alice", Role::Editor).await;
+    let keys = |raw: &[&str]| {
+        raw.iter()
+            .map(|key| PermissionKey::parse(key).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let version = || async {
+        b.users
+            .list_users()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|user| user.id == alice.id)
+            .unwrap()
+            .version
+    };
+    let held = || async {
+        b.users
+            .permissions_of(alice.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|key| key.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let at = version().await;
+    b.issuer
+        .set_app_permissions(alice.id, "alarm", &keys(&["alarm.a"]), at, "admin")
+        .await
+        .unwrap();
+    assert_eq!(b.issuer.igen(), 1);
+
+    // 行を取ったまま確定していない書き手（付与の、判定の後・確定の前）がいる間、一括失効は終わらない。
+    let writer = HeldWrite::begin(
+        &b.db,
+        aud,
+        "UPDATE identity_apps SET label = label WHERE aud = {aud}",
+    )
+    .await;
+    let finished = Arc::new(AtomicBool::new(false));
+    let (advanced, ()) = tokio::join!(
+        async {
+            let advanced = b.issuer.advance_igen().await;
+            finished.store(true, Ordering::SeqCst);
+            advanced
+        },
+        async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // 書き手が確定するまで、`igen` は進んでいない（置き場も）。
+            assert!(!finished.load(Ordering::SeqCst));
+            assert_eq!(b.issuer.igen(), 1);
+            assert_eq!(b.store.load().unwrap().unwrap().igen(), 1);
+            writer.commit().await;
+        },
+    );
+    assert_eq!(advanced.unwrap().value, 2);
+    assert_eq!(b.store.load().unwrap().unwrap().igen(), 2);
+
+    // 一括失効が終わった後: 古い世代の資格の一覧からの新しい付与は断り、何も残らない。
+    let at = version().await;
+    let err = b
+        .issuer
+        .set_app_permissions(
+            alice.id,
+            "alarm",
+            &keys(&["alarm.a", "alarm.b"]),
+            at,
+            "admin",
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert_eq!(held().await, ["alarm.a"]);
+    assert_eq!(version().await, at);
+
+    // 付与と一括失効が同時に走っても、どちらも終わる（待ちの輪はできない）。資格は既に無効なので、
+    // どちらが先でも新しい付与は残らない。
+    let wanted = keys(&["alarm.b"]);
+    let (granted, advanced) = tokio::join!(
+        b.issuer
+            .set_app_permissions(alice.id, "alarm", &wanted, at, "admin"),
+        b.issuer.advance_igen(),
+    );
+    assert_eq!(validation_field(granted.unwrap_err()), "permissions");
+    assert_eq!(advanced.unwrap().value, 3);
+    assert_eq!(held().await, ["alarm.a"]);
+
+    // 既に付いている権限の保持・減らすだけの書き込みは通る。
+    b.issuer
+        .set_app_permissions(alice.id, "alarm", &keys(&["alarm.a"]), at, "admin")
+        .await
+        .unwrap();
+    let done = b
+        .issuer
+        .set_app_permissions(alice.id, "alarm", &[], at, "admin")
+        .await
+        .unwrap();
+    assert_eq!(done.value.removed, keys(&["alarm.a"]));
+    assert!(held().await.is_empty());
+}
+
 /// 資格を照合した後、署名の前に `igen` が進んだ要求には、証明を出さない（古い世代の資格で、新しい
 /// 世代の証明は出ない）。`igen` を進めるのは、差し替えた時計（資格の照合の後に初めて読まれる）。
 async fn an_igen_advance_during_a_request_stops_the_assertion(b: &Bench) {
@@ -880,7 +1275,11 @@ async fn an_igen_advance_during_a_request_stops_the_assertion(b: &Bench) {
         let (armed, issuer) = (armed.clone(), b.issuer.clone());
         move || {
             if armed.swap(false, Ordering::SeqCst) {
-                issuer.advance_igen().expect("advance igen");
+                // 時計は同期なので、DB の書き手を取らずに置き場とメモリの値だけを進める（証明の発行は
+                // DB に書かないので、署名の直前の取り直しで止める。書き手との直列は別の場面で確かめる）。
+                issuer
+                    .mutate_secrets(IssuerSecrets::advance_igen)
+                    .expect("advance igen");
             }
         }
     };
@@ -1681,6 +2080,9 @@ on_both_backends!(
     credentials_issued_before_an_igen_advance_are_refused,
     permission_delivery_is_bounded_by_the_assertion_size,
     permission_budget_counts_the_whole_set_an_assertion_carries,
+    set_app_permissions_replaces_one_kind_and_refuses_the_rest,
+    grants_see_a_list_or_a_credential_that_changed_while_they_waited,
+    an_igen_advance_is_serialized_with_permission_grants,
     an_igen_advance_during_a_request_stops_the_assertion,
     issuer_name_rules_follow_the_assertion_grammar,
     review_checks_the_signing_key_again_just_before_signing,
@@ -1851,14 +2253,14 @@ async fn a_failed_save_changes_nothing() {
     .unwrap();
     let key = issuer.current_key();
 
-    assert!(issuer.advance_igen().is_err());
+    assert!(issuer.advance_igen().await.is_err());
     assert!(issuer.rotate_key().is_err());
     assert!(issuer.replace_key().is_err());
     assert_eq!((issuer.igen(), issuer.current_key()), (1, key));
     assert_eq!(issuer.key_chain_from(&key.kid()), Some(Vec::new()));
 
     store.fail.store(false, Ordering::SeqCst);
-    assert_eq!(issuer.advance_igen().unwrap().value, 2);
+    assert_eq!(issuer.advance_igen().await.unwrap().value, 2);
     // 写しも同じ値を見る。
     assert_eq!(issuer.clone().igen(), 2);
     assert_eq!(store.load().unwrap().unwrap().igen(), 2);
