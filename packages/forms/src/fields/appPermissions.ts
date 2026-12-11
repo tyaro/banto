@@ -78,6 +78,11 @@ export interface AppPermissionsMessages {
 	unchanged: () => string;
 	/** 409: somebody changed the account after it was read. */
 	conflict: () => string;
+	/**
+	 * The refreshed account shows that somebody else changed this kind while it
+	 * was being edited here: the draft of the kind was dropped, edit it again.
+	 */
+	draftConflict: () => string;
 	/** Button that asks the host to read the account again. */
 	conflictReload: () => string;
 	forbidden: () => string;
@@ -117,6 +122,8 @@ export const defaultAppPermissionsMessages: AppPermissionsMessages = {
 	saved: () => '保存しました',
 	unchanged: () => '変更はありません',
 	conflict: () => '他の人が先に変更しました。読み直してからやり直してください',
+	draftConflict: () =>
+		'他の人がこの種類の権限を変更したため、編集中の内容を取り消しました。最新の状態を確かめて、編集し直してください',
 	conflictReload: () => '読み直す',
 	forbidden: () => 'この操作をする権限がありません',
 	rejected: (message) => `保存できません: ${message}`,
@@ -133,8 +140,16 @@ export function kindOf(keyOrAud: string): string {
 /** One kind's group of the screen: its apps and the permissions they delivered (deduped, delivery order). */
 export interface AppPermissionsGroup {
 	kind: string;
+	/** Every app of the kind, the inactive ones too (their names are shown). */
 	apps: AppPermissionsApp[];
+	/** What the ACTIVE apps delivered: the permissions that can be granted. */
 	entries: AppPermissionsEntry[];
+	/**
+	 * What only inactive apps delivered. The server's registry leaves inactive
+	 * apps out, so these cannot be granted (422); they only give a held one its
+	 * display text (`rowsOf` shows it as not delivered, so it can be removed).
+	 */
+	inactiveEntries: AppPermissionsEntry[];
 }
 
 /**
@@ -142,6 +157,11 @@ export interface AppPermissionsGroup {
  * them delivered. Apps of one kind share the permission names, so the unit of
  * a save is the kind, as on the server (`PUT .../permissions {kind}`).
  * `catalogs` is parallel to `apps`.
+ *
+ * Only the ACTIVE apps' permissions become `entries` (what can be granted):
+ * the server builds its registry the same way (`catalog_with_apps` skips the
+ * inactive apps), so offering what only an inactive app delivered would end
+ * in a 422. Those go to `inactiveEntries`.
  */
 export function groupByKind(
 	apps: readonly AppPermissionsApp[],
@@ -152,30 +172,38 @@ export function groupByKind(
 		const kind = kindOf(app.aud);
 		let group = groups.get(kind);
 		if (!group) {
-			group = { kind, apps: [], entries: [] };
+			group = { kind, apps: [], entries: [], inactiveEntries: [] };
 			groups.set(kind, group);
 		}
 		group.apps.push(app);
+		const into = app.active ? group.entries : group.inactiveEntries;
 		for (const entry of catalogs[index] ?? []) {
 			if (kindOf(entry.key) !== kind) continue;
-			if (!group.entries.some((e) => e.key === entry.key)) group.entries.push(entry);
+			if (!into.some((e) => e.key === entry.key)) into.push(entry);
 		}
 	});
+	for (const group of groups.values()) {
+		const active = new Set(group.entries.map((e) => e.key));
+		group.inactiveEntries = group.inactiveEntries.filter((e) => !active.has(e.key));
+	}
 	return [...groups.values()];
 }
 
 /** One checkbox row. */
 export interface AppPermissionRow {
 	key: string;
+	/** The delivered entry; for a row that is not delivered, what an inactive app delivered, else `null`. */
 	entry: AppPermissionsEntry | null;
-	/** `false`: the account holds it but no app of the kind delivers it any more. */
+	/** `false`: the account holds it but no active app of the kind delivers it (any more). */
 	delivered: boolean;
 }
 
 /**
- * Rows of a kind: every delivered permission, then the keys of this kind the
- * account holds (`held`: the server's state, not the draft, so unchecking one
- * does not make its row vanish under the cursor) that nobody delivers, sorted.
+ * Rows of a kind: every permission an active app delivered, then the keys of
+ * this kind the account holds (`held`: the server's state, not the draft, so
+ * unchecking one does not make its row vanish under the cursor) that no active
+ * app delivers, sorted. A permission only an inactive app delivered is thus
+ * never offered as a new grant, and one already held can still be removed.
  */
 export function rowsOf(group: AppPermissionsGroup, held: readonly string[]): AppPermissionRow[] {
 	const delivered = new Set(group.entries.map((e) => e.key));
@@ -185,7 +213,10 @@ export function rowsOf(group: AppPermissionsGroup, held: readonly string[]): App
 		delivered: true
 	}));
 	const extra = held.filter((key) => kindOf(key) === group.kind && !delivered.has(key));
-	for (const key of [...new Set(extra)].sort()) rows.push({ key, entry: null, delivered: false });
+	const inactive = new Map(group.inactiveEntries.map((e) => [e.key, e]));
+	for (const key of [...new Set(extra)].sort()) {
+		rows.push({ key, entry: inactive.get(key) ?? null, delivered: false });
+	}
 	return rows;
 }
 

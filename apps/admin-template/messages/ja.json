@@ -1315,6 +1315,7 @@
   "appPermissions.saved": "保存しました",
   "appPermissions.unchanged": "変更はありません",
   "appPermissions.conflict": "他の人が先に変更しました。読み直してからやり直してください。",
+  "appPermissions.draftConflict": "他の人がこの種類の権限を変更したため、編集中の内容を取り消しました。最新の状態を確かめて、編集し直してください。",
   "appPermissions.conflictReload": "読み直す",
   "appPermissions.forbidden": "この操作をする権限がありません",
   "appPermissions.rejected": "保存できません: {message}",

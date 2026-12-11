@@ -1315,6 +1315,7 @@
   "appPermissions.saved": "Saved",
   "appPermissions.unchanged": "No changes",
   "appPermissions.conflict": "Someone else changed this first. Reload and try again.",
+  "appPermissions.draftConflict": "Someone else changed the permissions of this kind, so your unsaved edits here were discarded. Check the latest state and edit again.",
   "appPermissions.conflictReload": "Reload",
   "appPermissions.forbidden": "You are not allowed to do this",
   "appPermissions.rejected": "Could not save: {message}",

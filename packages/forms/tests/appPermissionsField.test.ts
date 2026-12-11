@@ -29,7 +29,10 @@ const CATALOGS: Record<string, { key: string; labelKey: string; descriptionKey: 
 		{ key: 'wh.stock.write', labelKey: 'a', descriptionKey: 'b' }
 	],
 	'wh:sub': [{ key: 'wh.stock.read', labelKey: 'a', descriptionKey: 'b' }],
-	'mes:1': [{ key: 'mes.run', labelKey: 'a', descriptionKey: 'b' }]
+	'mes:1': [
+		{ key: 'mes.run', labelKey: 'a', descriptionKey: 'b' },
+		{ key: 'mes.stop', labelKey: 'a', descriptionKey: 'b' }
+	]
 };
 
 function makeClient(overrides: Partial<AppPermissionsClient> = {}): AppPermissionsClient {
@@ -45,7 +48,7 @@ function rejection(body: unknown): Error {
 	return Object.assign(new Error('rejected'), { body });
 }
 
-const account = (over: Partial<{ version: number; permissions: string[] }> = {}) => ({
+const account = (over: Partial<{ id: number; version: number; permissions: string[] }> = {}) => ({
 	id: 5,
 	version: 2,
 	permissions: ['wh.stock.read', 'other.x'],
@@ -95,6 +98,23 @@ describe('pure helpers', () => {
 			['wh.old.a', false],
 			['wh.old.b', false]
 		]);
+	});
+
+	it('groupByKind offers only what active apps delivered; the rest is kept apart', () => {
+		const [wh] = groupByKind(APPS, [
+			CATALOGS['wh:main'],
+			[...CATALOGS['wh:sub'], { key: 'wh.sub.only', labelKey: 'a', descriptionKey: 'b' }],
+			CATALOGS['mes:1']
+		]);
+		// The inactive app is still named; what only it delivered cannot be granted.
+		expect(wh.apps.map((a) => a.aud)).toEqual(['wh:main', 'wh:sub']);
+		expect(wh.entries.map((e) => e.key)).toEqual(['wh.stock.read', 'wh.stock.write']);
+		expect(wh.inactiveEntries.map((e) => e.key)).toEqual(['wh.sub.only']);
+		// Not held: no row. Held: a row that is not delivered (removable), with its entry for the text.
+		expect(rowsOf(wh, []).map((r) => r.key)).toEqual(['wh.stock.read', 'wh.stock.write']);
+		const held = rowsOf(wh, ['wh.sub.only']).find((r) => r.key === 'wh.sub.only');
+		expect(held?.delivered).toBe(false);
+		expect(held?.entry?.key).toBe('wh.sub.only');
 	});
 
 	it('sameKeys ignores order and duplicates', () => {
@@ -273,5 +293,187 @@ describe('AppPermissionsField', () => {
 			account: account()
 		});
 		expect(await screen.findByText('参加しているアプリがありません')).toBeTruthy();
+	});
+
+	const save = (el: HTMLElement, kind: string) =>
+		fireEvent.click(within(el).getByRole('button', { name: `${kind} の権限を保存` }));
+
+	it('keeps the drafts of the other kinds when the same account is read again after a save', async () => {
+		const client = makeClient();
+		render(AppPermissionsHarness, {
+			client,
+			initial: account({ permissions: ['wh.stock.read'] }),
+			// The same id, read again after the save of `wh`.
+			next: account({ version: 3, permissions: ['wh.stock.read', 'wh.stock.write'] })
+		});
+		const wh = await group('wh');
+		const mes = await group('mes');
+		await fireEvent.click(box(wh, 'wh.stock.write'));
+		await fireEvent.click(box(mes, 'mes.run'));
+		await save(wh, 'wh');
+		await waitFor(() => expect(box(wh, 'wh.stock.read').disabled).toBe(true));
+		await fireEvent.click(screen.getByTestId('refresh'));
+		await waitFor(() => expect(box(mes, 'mes.run').disabled).toBe(false));
+		// The unsaved draft of `mes` is still there, and goes out with the new version.
+		expect(box(mes, 'mes.run').checked).toBe(true);
+		expect(within(mes).queryByRole('alert')).toBeNull();
+		await save(mes, 'mes');
+		await waitFor(() => expect(client.setAccountPermissions).toHaveBeenCalledTimes(2));
+		expect(client.setAccountPermissions).toHaveBeenLastCalledWith(5, {
+			kind: 'mes',
+			permissions: ['mes.run'],
+			version: 3
+		});
+	});
+
+	it('keeps the drafts when the same account is handed over again unchanged', async () => {
+		render(AppPermissionsHarness, {
+			client: makeClient(),
+			initial: account(),
+			next: account()
+		});
+		const wh = await group('wh');
+		await fireEvent.click(box(wh, 'wh.stock.write'));
+		await fireEvent.click(screen.getByTestId('refresh'));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(box(wh, 'wh.stock.write').checked).toBe(true);
+	});
+
+	it('drops the draft of a kind somebody else changed, with an alert, and keeps the others', async () => {
+		const client = makeClient();
+		render(AppPermissionsHarness, {
+			client,
+			initial: account({ permissions: ['wh.stock.read', 'mes.run'] }),
+			// After the save of `wh`: another admin took `mes.run` away meanwhile.
+			next: account({ version: 4, permissions: ['wh.stock.read', 'wh.stock.write'] })
+		});
+		const wh = await group('wh');
+		const mes = await group('mes');
+		await fireEvent.click(box(wh, 'wh.stock.write'));
+		// The stale draft of `mes`: [mes.run, mes.stop], made while `mes.run` was held.
+		await fireEvent.click(box(mes, 'mes.stop'));
+		await save(wh, 'wh');
+		await waitFor(() => expect(box(wh, 'wh.stock.read').disabled).toBe(true));
+		await fireEvent.click(screen.getByTestId('refresh'));
+		const alert = await within(mes).findByRole('alert');
+		expect(alert.textContent).toContain('他の人がこの種類の権限を変更した');
+		// The draft is gone: the boxes show the server's state, and are usable again.
+		expect(box(mes, 'mes.run').checked).toBe(false);
+		expect(box(mes, 'mes.stop').checked).toBe(false);
+		expect(box(mes, 'mes.stop').disabled).toBe(false);
+		// The removed permission is not sent back.
+		await save(mes, 'mes');
+		expect(client.setAccountPermissions).toHaveBeenCalledTimes(1);
+		expect(within(mes).getByRole('status').textContent).toBe('変更はありません');
+		// Editing again works from the new state.
+		await fireEvent.click(box(mes, 'mes.stop'));
+		await save(mes, 'mes');
+		await waitFor(() => expect(client.setAccountPermissions).toHaveBeenCalledTimes(2));
+		expect(client.setAccountPermissions).toHaveBeenLastCalledWith(5, {
+			kind: 'mes',
+			permissions: ['mes.stop'],
+			version: 4
+		});
+	});
+
+	it('drops every draft when another account is shown', async () => {
+		render(AppPermissionsHarness, {
+			client: makeClient(),
+			initial: account(),
+			next: account({ id: 6, version: 2, permissions: ['wh.stock.read'] })
+		});
+		const wh = await group('wh');
+		await fireEvent.click(box(wh, 'wh.stock.write'));
+		await fireEvent.click(screen.getByTestId('refresh'));
+		await waitFor(() => expect(box(wh, 'wh.stock.write').checked).toBe(false));
+	});
+
+	for (const outcome of ['success', 'conflict'] as const) {
+		it(`ignores the ${outcome} of a save that was sent for the previous account`, async () => {
+			let settle: () => void = () => {};
+			const setAccountPermissions = vi.fn(
+				() =>
+					new Promise<{ added: string[]; removed: string[] }>((resolve, reject) => {
+						settle = () =>
+							outcome === 'success'
+								? resolve({ added: ['wh.stock.write'], removed: [] })
+								: reject(rejection({ kind: 'conflict', message: 'stale' }));
+					})
+			);
+			const onsaved = vi.fn();
+			const onreload = vi.fn();
+			render(AppPermissionsHarness, {
+				client: makeClient({ setAccountPermissions }),
+				initial: account(),
+				next: account({ id: 6, version: 9, permissions: ['mes.run'] }),
+				onsaved,
+				onreload
+			});
+			const wh = await group('wh');
+			await fireEvent.click(box(wh, 'wh.stock.write'));
+			await save(wh, 'wh');
+			await waitFor(() => expect(setAccountPermissions).toHaveBeenCalledTimes(1));
+			// The host shows another account while the save is on its way.
+			await fireEvent.click(screen.getByTestId('refresh'));
+			await waitFor(() => expect(box(wh, 'wh.stock.read').checked).toBe(false));
+			expect(box(wh, 'wh.stock.read').disabled).toBe(false);
+			settle();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			// Nothing of the old answer reaches the account on screen.
+			expect(onsaved).not.toHaveBeenCalled();
+			expect(box(wh, 'wh.stock.read').disabled).toBe(false);
+			expect(box(wh, 'wh.stock.write').checked).toBe(false);
+			expect(within(wh).queryByRole('alert')).toBeNull();
+			expect(within(wh).getByRole('status').textContent?.trim()).toBe('');
+			expect(within(wh).queryByRole('button', { name: '読み直す' })).toBeNull();
+			// The account on screen can be saved with its own id and version.
+			await fireEvent.click(box(wh, 'wh.stock.write'));
+			await save(wh, 'wh');
+			await waitFor(() => expect(setAccountPermissions).toHaveBeenCalledTimes(2));
+			expect(setAccountPermissions.mock.calls[1]).toEqual([
+				6,
+				{ kind: 'wh', permissions: ['wh.stock.write'], version: 9 }
+			]);
+		});
+	}
+
+	describe('what only an inactive app delivered', () => {
+		const client = () =>
+			makeClient({
+				appPermissions: vi.fn(async (aud: string) =>
+					aud === 'wh:sub'
+						? [...CATALOGS[aud], { key: 'wh.sub.only', labelKey: 'a', descriptionKey: 'b' }]
+						: (CATALOGS[aud] ?? [])
+				)
+			});
+
+		it('is not offered as a new grant, while the app is still named', async () => {
+			render(AppPermissionsField, { client: client(), account: account() });
+			const wh = await group('wh');
+			expect(within(wh).getByText('倉庫・第二倉庫（wh）')).toBeTruthy();
+			expect(wh.querySelector('input[value="wh.sub.only"]')).toBeNull();
+			expect(wh.querySelectorAll('input[type="checkbox"]').length).toBe(2);
+		});
+
+		it('stays removable when the account already holds it', async () => {
+			const c = client();
+			render(AppPermissionsField, {
+				client: c,
+				account: account({ permissions: ['wh.stock.read', 'wh.sub.only'] })
+			});
+			const wh = await group('wh');
+			const only = box(wh, 'wh.sub.only');
+			expect(only.checked).toBe(true);
+			expect(within(wh).getByText('届いていません')).toBeTruthy();
+			expect(only.getAttribute('aria-describedby')).toBeTruthy();
+			await fireEvent.click(only);
+			await save(wh, 'wh');
+			await waitFor(() => expect(c.setAccountPermissions).toHaveBeenCalled());
+			expect(c.setAccountPermissions).toHaveBeenCalledWith(5, {
+				kind: 'wh',
+				permissions: ['wh.stock.read'],
+				version: 2
+			});
+		});
 	});
 });

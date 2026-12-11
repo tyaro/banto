@@ -267,6 +267,7 @@ export function appPermissionsMessages(): Partial<AppPermissionsMessages> {
 		saved: () => m['appPermissions.saved'](),
 		unchanged: () => m['appPermissions.unchanged'](),
 		conflict: () => m['appPermissions.conflict'](),
+		draftConflict: () => m['appPermissions.draftConflict'](),
 		conflictReload: () => m['appPermissions.conflictReload'](),
 		forbidden: () => m['appPermissions.forbidden'](),
 		rejected: (message) => m['appPermissions.rejected']({ message }),

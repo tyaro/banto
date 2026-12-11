@@ -17,6 +17,16 @@
 	 *   `account.version` changes: the host must read the account again and
 	 *   pass the new one. A 409 (somebody wrote first) drops the drafts, keeps
 	 *   the controls off and offers `onreload` the same way.
+	 * - Drafts belong to one account: they are dropped only when `account.id`
+	 *   changes (the same account read again keeps the other kinds' drafts).
+	 *   Each draft remembers what the account held of its kind when the edit
+	 *   began; when a refreshed account shows that somebody else changed that
+	 *   kind, the draft is dropped with an alert (sending it with the new
+	 *   `version` would silently undo their change). A response of a save that
+	 *   was sent for a previously shown account is ignored.
+	 * - Only what ACTIVE apps delivered can be granted (the server's registry
+	 *   leaves inactive apps out). What only an inactive app delivered is shown
+	 *   like a "not delivered" one when held, so it can be removed.
 	 * - The delivering apps' `labelKey` / `descriptionKey` are THEIR message
 	 *   keys: the issuer cannot resolve them, so the permission's name is shown
 	 *   unless the host maps it with `entryText`.
@@ -80,6 +90,10 @@
 	let groups = $state<AppPermissionsGroup[]>([]);
 	let inactiveAuds = $state<string[]>([]);
 	let draft = $state<Record<string, string[]>>({});
+	// Per drafted kind: what the account held of it when the draft began.
+	let base: Record<string, string[]> = {};
+	// Bumped when another account is shown: a save sent before that is stale.
+	let generation = 0;
 	let status = $state<Record<string, Status>>({});
 	let saving = $state<string | null>(null);
 	let waiting = $state(false);
@@ -116,37 +130,68 @@
 		};
 	});
 
-	// Another account: nothing of the previous one carries over.
+	// svelte-ignore state_referenced_locally
+	let seenId = account.id;
+	// svelte-ignore state_referenced_locally
+	let seenVersion = account.version;
+
+	// The host handed over an account. The effect also runs when the same
+	// account is read again (a new object), so the id and the version are
+	// compared with the ones last seen.
 	$effect(() => {
-		void account.id;
+		const id = account.id;
+		const version = account.version;
 		untrack(() => {
-			draft = {};
-			status = {};
-			waiting = false;
-			conflicted = false;
+			if (id !== seenId) {
+				// Another account: nothing of the previous one carries over, and
+				// a save still on its way belongs to the previous one.
+				generation++;
+				draft = {};
+				base = {};
+				status = {};
+				saving = null;
+				waiting = false;
+				conflicted = false;
+			} else if (version !== seenVersion) {
+				refreshed();
+			}
+			seenId = id;
+			seenVersion = version;
 		});
 	});
 
-	// The host handed over a newer account: it is the base again.
-	$effect(() => {
-		void account.version;
-		untrack(() => {
-			if (conflicted) {
-				draft = {};
-				status = {};
-				conflicted = false;
+	// The same account, newer: it is the base again.
+	function refreshed(): void {
+		if (conflicted) {
+			draft = {};
+			base = {};
+			status = {};
+			conflicted = false;
+		}
+		waiting = false;
+		const kept: Record<string, string[]> = {};
+		const keptBase: Record<string, string[]> = {};
+		const notes = { ...status };
+		for (const [kind, keys] of Object.entries(draft)) {
+			const held = heldOf(kind);
+			if (sameKeys(keys, held)) continue;
+			if (!sameKeys(base[kind] ?? [], held)) {
+				// Somebody else changed this kind since the draft began: the
+				// draft was made against a state that is gone.
+				notes[kind] = { tone: 'error', text: t.draftConflict() };
+				continue;
 			}
-			waiting = false;
-			const kept: Record<string, string[]> = {};
-			for (const [kind, keys] of Object.entries(draft)) {
-				if (!sameKeys(keys, heldOf(kind))) kept[kind] = keys;
-			}
-			draft = kept;
-		});
-	});
+			kept[kind] = keys;
+			keptBase[kind] = base[kind];
+		}
+		draft = kept;
+		base = keptBase;
+		status = notes;
+	}
 
 	function toggle(kind: string, key: string, checked: boolean): void {
 		const current = draftOf(kind);
+		if (!(kind in draft)) base[kind] = heldOf(kind);
 		draft = {
 			...draft,
 			[kind]: checked ? [...new Set([...current, key])] : current.filter((k) => k !== key)
@@ -163,6 +208,9 @@
 			status = { ...status, [kind]: { tone: 'ok', text: t.unchanged() } };
 			return;
 		}
+		// The account this save is for: if another one is shown when the answer
+		// arrives, the answer is not for what is on screen.
+		const sent = generation;
 		saving = kind;
 		status = { ...status, [kind]: { tone: 'ok', text: t.saving() } };
 		try {
@@ -171,6 +219,7 @@
 				permissions,
 				version: account.version
 			});
+			if (sent !== generation) return;
 			const changed = diff.added.length > 0 || diff.removed.length > 0;
 			if (changed) waiting = true;
 			status = {
@@ -179,6 +228,7 @@
 			};
 			if (changed) onsaved?.(diff, kind);
 		} catch (error) {
+			if (sent !== generation) return;
 			const { kind: errorKind, fieldMessage } = appPermissionsErrorKind(error);
 			let text: string;
 			if (errorKind === 'conflict') {
@@ -193,7 +243,7 @@
 			}
 			status = { ...status, [kind]: { tone: 'error', text } };
 		} finally {
-			saving = null;
+			if (sent === generation) saving = null;
 		}
 	}
 
