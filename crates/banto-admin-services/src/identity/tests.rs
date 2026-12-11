@@ -527,7 +527,7 @@ async fn review_is_revoked_when_gen_igen_or_sx_move(b: &Bench) {
 
     // igen: DB の復元・置き換え。置き場にも書かれている。
     let (assertion, _) = b.login(&alarm, "alice").await;
-    let advanced = b.issuer.advance_igen().unwrap();
+    let advanced = b.issuer.advance_igen().await.unwrap();
     assert_eq!((advanced.value, b.issuer.igen()), (2, 2));
     assert_eq!(b.store.load().unwrap().unwrap().igen(), 2);
     assert_eq!(advanced.audit.action, "igen_advance");
@@ -624,7 +624,7 @@ async fn credentials_issued_before_an_igen_advance_are_refused(b: &Bench) {
         .unwrap();
     let hash_before = stored_hash(&b.db, &old.app.aud).await;
 
-    b.issuer.advance_igen().unwrap();
+    b.issuer.advance_igen().await.unwrap();
 
     // DB の行は変わっていない（古いハッシュが残っている＝復元の直後と同じ）。それでも断る。
     assert_eq!(stored_hash(&b.db, &old.app.aud).await, hash_before);
@@ -1147,6 +1147,122 @@ async fn grants_see_a_list_or_a_credential_that_changed_while_they_waited(b: &Be
     assert_eq!(held().await, ["alarm.c"]);
 }
 
+/// `igen` を進める一括失効は、`igen` を見て書く処理（権限の付与・一覧の届け）と直列。付与が資格を
+/// 有効と判定した後・確定する前に一括失効が**終わる**ことはなく、一括失効が終わった後の付与は、
+/// 古い世代の資格・一覧に基づく新しい権限を残さない。
+///
+/// 付与の「行を取って判定した後・確定の前」は、同じ行を取ったまま開いている書き手で作る（PostgreSQL は
+/// 付与と同じ `FOR UPDATE`、SQLite は `BEGIN IMMEDIATE`）。その間、一括失効は終わらない。
+async fn an_igen_advance_is_serialized_with_permission_grants(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    let aud = &alarm.app.aud;
+    let entries: Vec<_> = ["alarm.a", "alarm.b"].into_iter().map(entry).collect();
+    b.issuer
+        .deliver_permissions(alarm.secret.expose(), &entries)
+        .await
+        .unwrap()
+        .expect("stored");
+    let alice = b.user("alice", Role::Editor).await;
+    let keys = |raw: &[&str]| {
+        raw.iter()
+            .map(|key| PermissionKey::parse(key).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let version = || async {
+        b.users
+            .list_users()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|user| user.id == alice.id)
+            .unwrap()
+            .version
+    };
+    let held = || async {
+        b.users
+            .permissions_of(alice.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|key| key.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let at = version().await;
+    b.issuer
+        .set_app_permissions(alice.id, "alarm", &keys(&["alarm.a"]), at, "admin")
+        .await
+        .unwrap();
+    assert_eq!(b.issuer.igen(), 1);
+
+    // 行を取ったまま確定していない書き手（付与の、判定の後・確定の前）がいる間、一括失効は終わらない。
+    let writer = HeldWrite::begin(
+        &b.db,
+        aud,
+        "UPDATE identity_apps SET label = label WHERE aud = {aud}",
+    )
+    .await;
+    let finished = Arc::new(AtomicBool::new(false));
+    let (advanced, ()) = tokio::join!(
+        async {
+            let advanced = b.issuer.advance_igen().await;
+            finished.store(true, Ordering::SeqCst);
+            advanced
+        },
+        async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // 書き手が確定するまで、`igen` は進んでいない（置き場も）。
+            assert!(!finished.load(Ordering::SeqCst));
+            assert_eq!(b.issuer.igen(), 1);
+            assert_eq!(b.store.load().unwrap().unwrap().igen(), 1);
+            writer.commit().await;
+        },
+    );
+    assert_eq!(advanced.unwrap().value, 2);
+    assert_eq!(b.store.load().unwrap().unwrap().igen(), 2);
+
+    // 一括失効が終わった後: 古い世代の資格の一覧からの新しい付与は断り、何も残らない。
+    let at = version().await;
+    let err = b
+        .issuer
+        .set_app_permissions(
+            alice.id,
+            "alarm",
+            &keys(&["alarm.a", "alarm.b"]),
+            at,
+            "admin",
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert_eq!(held().await, ["alarm.a"]);
+    assert_eq!(version().await, at);
+
+    // 付与と一括失効が同時に走っても、どちらも終わる（待ちの輪はできない）。資格は既に無効なので、
+    // どちらが先でも新しい付与は残らない。
+    let wanted = keys(&["alarm.b"]);
+    let (granted, advanced) = tokio::join!(
+        b.issuer
+            .set_app_permissions(alice.id, "alarm", &wanted, at, "admin"),
+        b.issuer.advance_igen(),
+    );
+    assert_eq!(validation_field(granted.unwrap_err()), "permissions");
+    assert_eq!(advanced.unwrap().value, 3);
+    assert_eq!(held().await, ["alarm.a"]);
+
+    // 既に付いている権限の保持・減らすだけの書き込みは通る。
+    b.issuer
+        .set_app_permissions(alice.id, "alarm", &keys(&["alarm.a"]), at, "admin")
+        .await
+        .unwrap();
+    let done = b
+        .issuer
+        .set_app_permissions(alice.id, "alarm", &[], at, "admin")
+        .await
+        .unwrap();
+    assert_eq!(done.value.removed, keys(&["alarm.a"]));
+    assert!(held().await.is_empty());
+}
+
 /// 資格を照合した後、署名の前に `igen` が進んだ要求には、証明を出さない（古い世代の資格で、新しい
 /// 世代の証明は出ない）。`igen` を進めるのは、差し替えた時計（資格の照合の後に初めて読まれる）。
 async fn an_igen_advance_during_a_request_stops_the_assertion(b: &Bench) {
@@ -1159,7 +1275,11 @@ async fn an_igen_advance_during_a_request_stops_the_assertion(b: &Bench) {
         let (armed, issuer) = (armed.clone(), b.issuer.clone());
         move || {
             if armed.swap(false, Ordering::SeqCst) {
-                issuer.advance_igen().expect("advance igen");
+                // 時計は同期なので、DB の書き手を取らずに置き場とメモリの値だけを進める（証明の発行は
+                // DB に書かないので、署名の直前の取り直しで止める。書き手との直列は別の場面で確かめる）。
+                issuer
+                    .mutate_secrets(IssuerSecrets::advance_igen)
+                    .expect("advance igen");
             }
         }
     };
@@ -1962,6 +2082,7 @@ on_both_backends!(
     permission_budget_counts_the_whole_set_an_assertion_carries,
     set_app_permissions_replaces_one_kind_and_refuses_the_rest,
     grants_see_a_list_or_a_credential_that_changed_while_they_waited,
+    an_igen_advance_is_serialized_with_permission_grants,
     an_igen_advance_during_a_request_stops_the_assertion,
     issuer_name_rules_follow_the_assertion_grammar,
     review_checks_the_signing_key_again_just_before_signing,
@@ -2132,14 +2253,14 @@ async fn a_failed_save_changes_nothing() {
     .unwrap();
     let key = issuer.current_key();
 
-    assert!(issuer.advance_igen().is_err());
+    assert!(issuer.advance_igen().await.is_err());
     assert!(issuer.rotate_key().is_err());
     assert!(issuer.replace_key().is_err());
     assert_eq!((issuer.igen(), issuer.current_key()), (1, key));
     assert_eq!(issuer.key_chain_from(&key.kid()), Some(Vec::new()));
 
     store.fail.store(false, Ordering::SeqCst);
-    assert_eq!(issuer.advance_igen().unwrap().value, 2);
+    assert_eq!(issuer.advance_igen().await.unwrap().value, 2);
     // 写しも同じ値を見る。
     assert_eq!(issuer.clone().igen(), 2);
     assert_eq!(store.load().unwrap().unwrap().igen(), 2);

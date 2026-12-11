@@ -617,7 +617,7 @@ impl IssuerAdmin {
         origin: &str,
     ) -> Result<IssuerKeyState, BantoError> {
         // 操作が確定した時点の写しを返す（監査の書き込みを待ってから取り直さない）。
-        let done = self.issuer.advance_igen_state()?;
+        let done = self.issuer.advance_igen_state().await?;
         Ok(Self::key_state(self.recorded(actor, origin, done).await))
     }
 
