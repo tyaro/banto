@@ -411,15 +411,15 @@ jobs:
       # (clippy for it runs in tauri-check.yml, which has the system deps.)
       - name: Cargo check
         if: needs.changes.outputs.full != 'false'
-        run: cargo check -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p admin-template-core -p admin-template-fw-elev
+        run: cargo check -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p banto-identity -p admin-template-core -p admin-template-fw-elev
 
       - name: Clippy
         if: needs.changes.outputs.full != 'false'
-        run: cargo clippy -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p admin-template-core -p admin-template-fw-elev --all-targets -- -D warnings
+        run: cargo clippy -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p banto-identity -p admin-template-core -p admin-template-fw-elev --all-targets -- -D warnings
 
       - name: Cargo test
         if: needs.changes.outputs.full != 'false'
-        run: cargo test -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p admin-template-core -p admin-template-fw-elev
+        run: cargo test -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p banto-identity -p admin-template-core -p admin-template-fw-elev
 
       # ADR-0037: `banto-tauri-panel`（pop-out のパネルの窓の plugin）は、既定の feature
       # `tauri` で tauri をリンクするので、上の一覧には入れない（入れると webkit2gtk が要る）。

@@ -1,4 +1,4 @@
-# 外部利用 fixture（#271）の Rust 側。公開対象の 6 crate（`crates/*`）を、派生アプリと
+# 外部利用 fixture（#271）の Rust 側。公開対象の 7 crate（`crates/*`）を、派生アプリと
 # 同じ Git 依存で導入して `cargo check` する。commit してある値は派生アプリと同じ
 # `tag = "<現行リリースタグ>"`。CI は `node scripts/external-fixture-set-ref.mjs <ref>` で
 # 書き換える（PR・dispatch は `rev = "<sha>"`、タグの push はそのタグ名の `tag`）。
@@ -28,6 +28,9 @@ system-metrics = ["banto-admin-services/system-metrics"]
 banto-admin-services = { git = "https://github.com/tyaro/banto.git", tag = "v11.7.0" }
 banto-attachments = { git = "https://github.com/tyaro/banto.git", tag = "v11.7.0" }
 banto-core = { git = "https://github.com/tyaro/banto.git", tag = "v11.7.0" }
+# ADR-0042: v11.7.0 の後に足した crate。commit してある `tag` では次のリリースまで解決できない
+# （CI は `external-fixture-set-ref.mjs` で検証する commit の `rev` に書き換える）。
+banto-identity = { git = "https://github.com/tyaro/banto.git", tag = "v11.7.0" }
 banto-server = { git = "https://github.com/tyaro/banto.git", tag = "v11.7.0" }
 banto-storage = { git = "https://github.com/tyaro/banto.git", tag = "v11.7.0", features = ["sqlite"] }
 # ADR-0037: 既定の feature `tauri` は tauri をリンクする（この job の実行環境には webkit2gtk が無い）。

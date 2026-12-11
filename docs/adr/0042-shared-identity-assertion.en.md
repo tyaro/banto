@@ -79,6 +79,20 @@ Five points need fitting.
   dependency. JSON is `serde_json`, and the hash for `kid` is the `sha2` 0.11 already in use.
 - The comparison of candidates and how the increase was measured are under "Alternatives considered" and
   "Increase".
+- **Changed in step B1 (2026-12-11, the implementation PR)**: what went in is **`ed25519-dalek` 3.x**
+  (`version = "3"`, `default-features = false`, only the `zeroize` feature; 3.x has no `std` feature).
+  - Why: `curve25519-dalek` 4.1.3, which 2.x pulls, has RUSTSEC-2026-0620 (a multiplication bug in the AVX-512
+    backend, fixed in 5.1.0 and later), so `cargo audit` fails. A stable-toolchain build does not hit the bug,
+    but adding an ignore to `.cargo/audit.toml` while a fixed version exists goes against that file's rule.
+    3.0.0 has been stable since 2026-07-06 and is on the `digest` 0.11 line, so the weakness noted under
+    "Alternatives considered" (two versions of `sha2`) also goes away.
+  - **5** crates enter the build: `ed25519-dalek` 3.0.0, `ed25519` 3.0.0, `signature` 3.0.0, `curve25519-dalek`
+    5.1.0 and `curve25519-dalek-derive`. `Cargo.lock` also lists `fiat-crypto`, used only when another backend
+    is selected (it enters no build and `cargo tree` does not show it). No second version of `sha2`. No C code
+    is added.
+  - The API in use is the same (a key from a seed, `verify_strict`, the small-order key check). The fixed test
+    vectors were checked to be the same bytes under 2.2.0 and 3.0.0.
+  - The binary sizes under "Increase" were measured with 2.2 and have not been measured again with 3.x.
 
 ### 3. banto does not own the channel to the issuer; the app injects it (ADR-0003 is unchanged)
 

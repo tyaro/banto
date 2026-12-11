@@ -379,6 +379,7 @@ Rust クレート（`crates/`、MIT）:
 | `banto-admin-services` | 汎用サービス層（設定/監査/RBAC・ユーザー/バックアップ）。V2 で `admin-template-core` から移設 |
 | `banto-attachments`    | 添付ファイルのメタCRUD・保存・サムネイル生成（M20、`@banto/attachments`の裏側）               |
 | `banto-tauri-panel`    | dock のパネルを OS の別ウィンドウへ出す Tauri v2 の plugin（位置と大きさを覚える。ADR-0037）  |
+| `banto-identity`       | 複数のアプリで利用者を共有するための署名つきの証明（Ed25519）と規則。IO なし（ADR-0042）      |
 
 アプリ（`apps/admin-template/`）: Tauri v2 + SvelteKit の管理画面テンプレート本体。
 `core/`（tauri 非依存のサービス層 `admin-template-core`）と `src-tauri/`（薄いコマンド

@@ -300,12 +300,16 @@ tauri を含まない headless のビルドには入らない。窓の位置を�
 標準フォントの URL は呼び出し側が渡す。lockfile に増えるのは `pdfjs-dist` の 1 つ。増加量の測定と、ADR-0040 が
 同じ pdf.js を採らなかった場面との違いは ADR に書いた。コアとテンプレートのアプリには入れない）。
 複数のアプリで利用者を共有する（Issue #1195）ために、新しい crate `banto-identity` が `ed25519-dalek` を直接の依存にする判断は
-[ADR-0042](adr/0042-shared-identity-assertion.md)（11 件目。**Accepted。`Cargo.toml`・`Cargo.lock` が変わるのは段 B1 の PR**。
-証明の Ed25519 の署名と確かめに使い、暗号は自前で持たない。`default-features = false` で `std`・`zeroize` だけ。
-`Cargo.lock` に増える見込みは 6 つで、うち 1 つは 2 つ目の版の `sha2` 0.10。C のコードは増えない。直接の依存に持つのは
-`banto-identity` だけで、`banto-admin-services`・`banto-server` からは既定で off の feature `identity` の内側でだけ使う。
+[ADR-0042](adr/0042-shared-identity-assertion.md)（11 件目。Accepted。段 B1 で crate と依存が入った）。
+証明の Ed25519 の署名と確かめに使い、暗号は自前で持たない。入れたのは 3 系で、`default-features = false`、feature は
+`zeroize` だけ（ADR は 2 系と書いたが、2 系が引く `curve25519-dalek` 4.1.3 に RUSTSEC-2026-0620 が出ているため。ADR 決定 §2 の
+「段 B1 での変更」）。ビルドに入る crate は 5 つ増える（`ed25519-dalek`・`ed25519`・`signature`・`curve25519-dalek`・
+`curve25519-dalek-derive`）。`Cargo.lock` にはこのほか、別の backend を選んだときだけの `fiat-crypto` の名前が載る（どのビルドにも
+入らない）。`sha2` は既にある 0.11 の 1 つの版のまま。C のコードは増えない。base64url と 16 進は crate の中に自前で持つ。`banto-identity` は IO・時計・乱数に触らず、`unsafe` も無い。
+直接の依存に持つのは `banto-identity` だけで、`banto-admin-services`・`banto-server` からは既定で off の feature `identity` の
+内側でだけ使う（配線は段 B2・B3。機械検査は `verify:architecture` の rule `identity-pure`）。
 発行元への通信はアプリが差し込み、TLS・HTTP のクライアントは足さない（ADR-0003 は変えない）。`ring`・`aws-lc-rs`・
-`ed25519-compact`・JWT の crate との比べは ADR に書いた）。
+`ed25519-compact`・JWT の crate との比べは ADR に書いた。
 
 ## 4. コア → オプションの逆依存禁止 [機械検査済み]
 

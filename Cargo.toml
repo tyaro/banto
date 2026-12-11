@@ -7,6 +7,7 @@ members = [
   "crates/banto-attachments",
   "crates/banto-admin-services",
   "crates/banto-tauri-panel",
+  "crates/banto-identity",
   "apps/admin-template/core",
   "apps/admin-template/src-tauri",
   "apps/admin-template/elev",
