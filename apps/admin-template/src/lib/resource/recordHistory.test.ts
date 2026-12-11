@@ -17,6 +17,7 @@ function entry(id: number): AuditLogList['rows'][number] {
 		actorId: 1,
 		actorRole: 'admin',
 		actorKind: 'local',
+		actorUid: null,
 		action: 'update',
 		resource: 'items',
 		entityId: '1',

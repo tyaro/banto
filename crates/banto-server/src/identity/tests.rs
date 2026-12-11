@@ -58,6 +58,7 @@ const BASE: &[&str] = &[
         actor_id INTEGER,
         actor_role TEXT,
         actor_kind TEXT,
+        actor_uid TEXT,
         action TEXT NOT NULL,
         resource TEXT NOT NULL,
         entity_id TEXT,
@@ -910,7 +911,7 @@ async fn admin_operations_audit_the_same_row_on_both_paths() {
         .await
         .unwrap()
         .unwrap();
-    let caller = AuditActor::account("boss", boss.id, "admin");
+    let caller = AuditActor::account("boss", boss.id, boss.account_uid.as_deref(), "admin");
     let admin = bench.role.admin(bench.audit.clone());
     let scada = Audience::parse(SCADA).unwrap();
     let credential = admin

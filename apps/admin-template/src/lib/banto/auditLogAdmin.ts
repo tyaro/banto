@@ -52,6 +52,16 @@ export interface AuditLogEntry {
 	 * a row without an actor. Display only - nothing may decide on it.
 	 */
 	actorKind: string | null;
+	/**
+	 * The actor's never-reused `users.account_uid` (ADR-0042 §8): an account
+	 * session's own, or - in an app that joins another app's accounts - the
+	 * assertion's `sub`. The same person has the same value in the issuer's
+	 * audit log and in every joining app's. `null` for an actor that is no
+	 * account (a grant, the built-in `admin`, `local`, `cli`), for a row without
+	 * an actor, and for a row written before the column existed. Display only -
+	 * nothing may decide on it.
+	 */
+	actorUid: string | null;
 	action: string;
 	resource: string;
 	entityId: string | null;

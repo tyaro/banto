@@ -747,6 +747,81 @@ mod tests {
         }
     }
 
+    // --- Issue #1195 stage B4 (ADR-0042 §8): `audit_log.actor_uid` ----------
+
+    /// `0017_audit_log_actor_uid.sql` adds the column and its index and
+    /// rewrites nothing: a row written before it stays NULL even though its
+    /// account - and so its `account_uid` - is still there (ADR-0042, the
+    /// owner's decision 7: no backfill). Rows written afterwards carry the
+    /// uid.
+    #[tokio::test]
+    async fn migration_0017_adds_actor_uid_and_leaves_existing_rows_null() {
+        use crate::audit::{AuditActor, AuditEntry, AuditLogService};
+
+        let db = Db::connect_sqlite_memory().await.unwrap();
+        let pool = db.as_sqlite().unwrap();
+        sqlx::migrate!("./migrations-sqlite")
+            .run_to(15, pool)
+            .await
+            .unwrap();
+        assert!(!column_names(pool, "audit_log")
+            .await
+            .contains(&"actor_uid".to_string()));
+        let alice_id: i64 = sqlx::query_scalar(
+            "INSERT INTO users (username, password_hash, display_name, account_uid) \
+             VALUES ('alice', 'unused', 'Alice', 'uid-alice') RETURNING id",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO audit_log \
+             (actor_username, actor_id, actor_role, actor_kind, action, resource, origin, result) \
+             VALUES ('alice', ?, 'admin', 'account', 'update', 'items', 'rest', 'ok')",
+        )
+        .bind(alice_id)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        run_migrations(&db).await.unwrap();
+        assert!(column_names(pool, "audit_log")
+            .await
+            .contains(&"actor_uid".to_string()));
+        assert!(index_names(pool, "audit_log")
+            .await
+            .contains(&"idx_audit_log_actor_uid".to_string()));
+
+        let audit = AuditLogService::new(db.clone());
+        let alice = AuditActor::account("alice", alice_id, Some("uid-alice"), "admin");
+        audit
+            .try_record(AuditEntry::by(
+                Some(&alice),
+                "rest",
+                "update",
+                "items",
+                None,
+                None,
+                "ok",
+            ))
+            .await
+            .unwrap();
+        let mut rows = audit
+            .list(banto_core::ListParams::default())
+            .await
+            .unwrap()
+            .rows;
+        rows.sort_by_key(|row| row.id);
+        let uids: Vec<_> = rows
+            .iter()
+            .map(|row| (row.actor_id, row.actor_uid.as_deref()))
+            .collect();
+        assert_eq!(
+            uids,
+            [(Some(alice_id), None), (Some(alice_id), Some("uid-alice"))]
+        );
+    }
+
     // --- v8.0.0 baseline rebuild (ADR-0034 §2/§9, plan §4.1) ---------------
 
     const V7_USERS: &str = include_str!("../tests/fixtures/v7.11.0/sqlite-0003_users.sql");

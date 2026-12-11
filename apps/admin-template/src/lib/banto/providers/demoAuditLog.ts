@@ -48,6 +48,7 @@ function buildRows(): AuditLogEntry[] {
 			actorId: actor?.id ?? null,
 			actorRole: actor?.role ?? null,
 			actorKind: actor ? 'account' : null,
+			actorUid: actor ? `demo-${actor.name}` : null,
 			action,
 			resource,
 			entityId,

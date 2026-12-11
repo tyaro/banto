@@ -306,12 +306,17 @@ impl AuthState {
     /// [`AuditActor::attribute`] (the desktop commands call the same one):
     ///
     /// - an account: its username, `actor_id` = its `users.id`, kind
-    ///   `account`;
+    ///   `account`, `actor_uid` = its `users.account_uid` (ADR-0042 section
+    ///   8; the session's wire `accountId`);
+    /// - a joining app's session (`SessionValidation::External`): the
+    ///   assertion's `name`, no `actor_id`, kind `account`, `actor_uid` = the
+    ///   assertion's `sub`;
     /// - a grant with the mark: the built-in `admin`, `actor_id` = the
     ///   built-in row's id, kind `grant:<kind>`;
     /// - a grant without it: its fixed id, no `actor_id`, kind `grant:<kind>`.
     ///
-    /// The role is the session's own in every case.
+    /// A grant has no `actor_uid` either way. The role is the session's own
+    /// in every case.
     pub fn audit_actor(&self, session: &AuthenticatedSession) -> AuditActor {
         let grant_kind = session
             .grant
@@ -326,6 +331,11 @@ impl AuthState {
             ActorSession {
                 username: &session.identity.id,
                 account_id: session.stamp.map(|stamp| stamp.account_id),
+                // A grant is no account, whatever its identity carries.
+                account_uid: match session.grant {
+                    Some(_) => None,
+                    None => session.identity.account_id.as_deref(),
+                },
                 role: &session.identity.role,
                 kind: grant_kind.as_deref().unwrap_or(ACTOR_KIND_ACCOUNT),
                 audit_as_builtin_admin: session.audit_as_builtin_admin,

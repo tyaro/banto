@@ -146,6 +146,7 @@ macro_rules! in_one_transaction {
             actor_id: builtin_admin_id,
             actor_role: Some(Role::Admin.as_str()),
             actor_kind: Some(ACTOR_KIND_CLI),
+            actor_uid: None,
             action,
             resource,
             entity_id: None,

@@ -160,9 +160,77 @@ impl Wire {
     }
 }
 
+/// 参加のアプリの監査: 発行元とは別の DB に、`audit_log`（と、一覧が読む `settings`）だけを持つ
+/// （利用者の表は無い）。
+async fn joiner_audit() -> AuditLogService {
+    let db = banto_storage::Db::connect_sqlite_memory()
+        .await
+        .expect("connect");
+    sqlx::query("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        .execute(db.as_sqlite().expect("sqlite handle"))
+        .await
+        .expect("create settings");
+    sqlx::query(
+        "CREATE TABLE audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT NOT NULL DEFAULT (datetime('now')),
+            actor_username TEXT, actor_id INTEGER, actor_role TEXT, actor_kind TEXT,
+            actor_uid TEXT,
+            action TEXT NOT NULL, resource TEXT NOT NULL, entity_id TEXT, detail TEXT,
+            origin TEXT NOT NULL, result TEXT NOT NULL DEFAULT 'ok'
+        )",
+    )
+    .execute(db.as_sqlite().expect("sqlite handle"))
+    .await
+    .expect("create audit_log");
+    AuditLogService::new(db)
+}
+
+/// 監査の 1 行の、見比べる列。
+#[derive(Debug, PartialEq)]
+struct AuditRow {
+    action: String,
+    result: String,
+    origin: String,
+    username: Option<String>,
+    id: Option<i64>,
+    role: Option<String>,
+    kind: Option<String>,
+    uid: Option<String>,
+    detail: Option<String>,
+}
+
+impl AuditRow {
+    fn anonymous(action: &str, result: &str, username: &str) -> Self {
+        Self {
+            action: action.to_owned(),
+            result: result.to_owned(),
+            origin: "rest".to_owned(),
+            username: Some(username.to_owned()),
+            id: None,
+            role: None,
+            kind: None,
+            uid: None,
+            detail: None,
+        }
+    }
+
+    /// 参加のセッションの主体（`alice`・`viewer`）の行。
+    fn alice(action: &str, uid: &str) -> Self {
+        Self {
+            role: Some("viewer".to_owned()),
+            kind: Some("account".to_owned()),
+            uid: Some(uid.to_owned()),
+            ..Self::anonymous(action, "ok", "alice")
+        }
+    }
+}
+
 /// 発行元（本物）と、それに参加したアプリ `scada` の `AuthState`。
 struct Rig {
     hub: Bench,
+    /// 参加のアプリの監査（発行元の監査 `hub.audit` とは別の DB）。
+    audit: AuditLogService,
     wire: Arc<Wire>,
     role: JoinerRole,
     auth: AuthState,
@@ -238,6 +306,7 @@ impl Rig {
         )
         .unwrap();
         let alerts = Arc::new(Mutex::new(Vec::new()));
+        let audit = joiner_audit().await;
         let mut config = JoinerConfig::new(
             key_list,
             Audience::parse(SCADA).unwrap(),
@@ -245,6 +314,7 @@ impl Rig {
             PermissionCatalog::empty()
                 .register(READ, "perm.label", "perm.desc")
                 .unwrap(),
+            audit.clone(),
         );
         let sink = alerts.clone();
         config.alert = Some(Arc::new(move |alert: &JoinerAlert| {
@@ -267,6 +337,7 @@ impl Rig {
         wire.auth.set(auth.clone()).ok().expect("set once");
         Self {
             hub,
+            audit,
             wire,
             role,
             auth,
@@ -304,6 +375,52 @@ impl Rig {
             .expect("a valid session");
         let key = PermissionKey::parse(READ).unwrap();
         (session, permissions.has(&key))
+    }
+
+    /// 参加のアプリの監査の行（古い順。`resource` は全部 `auth` のはず）。
+    async fn audit_rows(&self) -> Vec<AuditRow> {
+        let mut rows = self
+            .audit
+            .list(banto_core::ListParams::default())
+            .await
+            .expect("list the audit log")
+            .rows;
+        rows.sort_by_key(|row| row.id);
+        rows.into_iter()
+            .map(|row| {
+                assert_eq!(row.resource, "auth");
+                assert_eq!(row.entity_id, None);
+                AuditRow {
+                    action: row.action,
+                    result: row.result,
+                    origin: row.origin,
+                    username: row.actor_username,
+                    id: row.actor_id,
+                    role: row.actor_role,
+                    kind: row.actor_kind,
+                    uid: row.actor_uid,
+                    detail: row.detail,
+                }
+            })
+            .collect()
+    }
+
+    /// `alice` の `sub`（発行元の `users.account_uid`）。
+    async fn alice_uid(&self) -> String {
+        let users = self.hub.role.users();
+        let alice = users.get_by_username("alice").await.unwrap().unwrap();
+        alice.account_uid.expect("an account has an account_uid")
+    }
+
+    /// 参加のアプリの認証の口（`auth_routes` を、自前のアプリと同じ `audit_logout_middleware` で包む）。
+    fn auth_router(&self) -> axum::Router {
+        crate::auth_routes(self.auth.clone()).layer(axum::middleware::from_fn_with_state(
+            crate::routes::LogoutAuditState {
+                auth: self.auth.clone(),
+                audit: self.audit.clone(),
+            },
+            crate::routes::audit_logout_middleware,
+        ))
     }
 
     fn advance(&self, secs: u64) {
@@ -406,6 +523,156 @@ fn login_alert(cause: UnverifiableCause) -> JoinerAlert {
     }
 }
 
+// ---- 監査（決定 §8、段 B4） -------------------------------------------------
+
+/// ログインの成功は `login`、発行元が「違う資格情報」と答えたら `login_failed`。自前のログインの行と
+/// 同じ形で、成功の主体は証明の写し（`actor_uid` = `sub`、`actor_id` は NULL）。
+#[tokio::test]
+async fn login_and_a_wrong_password_are_audited_like_an_own_login() {
+    let rig = Rig::start().await;
+    let uid = rig.alice_uid().await;
+    rig.login(false).await;
+    assert!(matches!(
+        rig.login_with("wrong password", false).await,
+        LoginOutcome::InvalidCredentials
+    ));
+    // 上限なしの `login` も同じ行を書く。
+    assert!(rig.auth.login("alice", PASSWORD).await.is_some());
+    assert!(rig.auth.login("alice", "wrong password").await.is_none());
+    assert_eq!(
+        rig.audit_rows().await,
+        vec![
+            AuditRow::alice("login", &uid),
+            AuditRow::anonymous("login_failed", "failed", "alice"),
+            AuditRow::alice("login", &uid),
+            AuditRow::anonymous("login_failed", "failed", "alice"),
+        ]
+    );
+}
+
+/// 試した名前は、自前のログインと同じ上限（32 文字）で切り詰めて残す（Issue #278）。パスワードは残さない。
+#[tokio::test]
+async fn a_failed_login_keeps_a_bounded_username_and_no_password() {
+    let rig = Rig::start().await;
+    let long = "x".repeat(200);
+    assert!(matches!(
+        rig.auth
+            .login_rate_limited(Some(IP), &long, "a secret password", false)
+            .await,
+        LoginOutcome::InvalidCredentials
+    ));
+    let rows = rig.audit_rows().await;
+    assert_eq!(rows.len(), 1);
+    let username = rows[0].username.clone().unwrap();
+    assert_eq!(
+        username,
+        banto_admin_services::users::bound_username_for_audit(&long)
+    );
+    assert!(username.chars().count() < 40, "{username}");
+    assert_eq!(
+        rows[0],
+        AuditRow::anonymous("login_failed", "failed", &username)
+    );
+}
+
+/// 資格情報が判定されなかった要求（届かない・確かめられない・発行元の上限・自分の上限）は、監査の行を
+/// 増やさない（失敗の数に入らないので、行だけが増える口になる。conventions §1）。
+#[tokio::test]
+async fn logins_that_were_not_judged_leave_no_audit_row() {
+    let rig = Rig::start().await;
+    rig.wire.set(Mode::Unreachable);
+    assert!(matches!(
+        rig.login_with(PASSWORD, false).await,
+        LoginOutcome::Unavailable
+    ));
+    rig.wire.set(Mode::Fixed(500, "{}", None));
+    assert!(matches!(
+        rig.login_with(PASSWORD, false).await,
+        LoginOutcome::Unavailable
+    ));
+    rig.wire.set(Mode::Fixed(200, "not json", None));
+    assert!(matches!(
+        rig.login_with(PASSWORD, false).await,
+        LoginOutcome::Unavailable
+    ));
+    rig.wire
+        .set(Mode::Fixed(429, "{}", Some(Duration::from_secs(7))));
+    assert!(matches!(
+        rig.login_with(PASSWORD, false).await,
+        LoginOutcome::RateLimited { .. }
+    ));
+    assert_eq!(rig.audit_rows().await, vec![]);
+
+    // 自分の上限: 失敗を重ねて閉め出された後の試行は、発行元へ行かず、行も書かない。
+    rig.wire.set(Mode::Through);
+    let mut failed = 0;
+    loop {
+        match rig.login_with("wrong password", false).await {
+            LoginOutcome::InvalidCredentials => failed += 1,
+            LoginOutcome::RateLimited { .. } => break,
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(failed < 50, "the throttle never closed");
+    }
+    assert!(matches!(
+        rig.login_with(PASSWORD, false).await,
+        LoginOutcome::RateLimited { .. }
+    ));
+    let rows = rig.audit_rows().await;
+    assert_eq!(rows.len(), failed);
+    assert!(rows.iter().all(|row| row.action == "login_failed"));
+}
+
+/// ログアウトは、自前のアプリと同じ `audit_logout_middleware` が、切ったセッションの主体
+/// （`actor_uid` = `sub`）で書く。切るセッションの無いログアウトは書かない（Issue #278）。
+#[tokio::test]
+async fn logout_is_audited_with_the_session_s_uid_and_only_when_it_ended_a_session() {
+    let rig = Rig::start().await;
+    let uid = rig.alice_uid().await;
+    let router = rig.auth_router();
+    let token = rig.login(false).await;
+
+    let no_token = call(&router, Method::POST, "/api/auth/logout", None, None).await;
+    assert_eq!(no_token.status, StatusCode::OK, "{}", no_token.text);
+    let unknown = call(
+        &router,
+        Method::POST,
+        "/api/auth/logout",
+        Some("not-a-token"),
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::OK, "{}", unknown.text);
+    assert_eq!(rig.audit_rows().await, vec![AuditRow::alice("login", &uid)]);
+
+    let done = call(
+        &router,
+        Method::POST,
+        "/api/auth/logout",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.text);
+    assert!(rig.check(&token).await.unwrap().is_none());
+    // もう切れているトークンでのログアウトは、行を足さない。
+    call(
+        &router,
+        Method::POST,
+        "/api/auth/logout",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(
+        rig.audit_rows().await,
+        vec![
+            AuditRow::alice("login", &uid),
+            AuditRow::alice("logout", &uid)
+        ]
+    );
+}
+
 // ---- ログインの引き換え -----------------------------------------------------
 
 /// 資格情報を発行元で引き換えて、証明の束ねを持つセッションを作る。違うパスワードは発行元の答え。
@@ -423,9 +690,15 @@ async fn login_exchanges_credentials_for_a_session_bound_to_an_assertion() {
     assert_eq!(session.identity.account_id, alice.account_uid);
     assert!(session.identity.account_id.is_some());
     assert!(!can_read);
-    // 監査の主体: 利用者の行の id は持たない（参加のアプリに利用者の表は無い）。
+    // 監査の主体: 利用者の行の id は持たない（参加のアプリに利用者の表は無い）。人を引く鍵は
+    // `uid`（証明の `sub`＝発行元の `account_uid`。決定 §8）。
     let actor = rig.auth.audit_actor(&session);
     assert_eq!(actor.id, None);
+    assert_eq!(actor.uid, alice.account_uid);
+    assert_eq!(
+        actor,
+        AuditActor::shared_account("alice", alice.account_uid.as_deref().unwrap(), "viewer")
+    );
 
     assert!(matches!(
         rig.login_with("wrong password", false).await,

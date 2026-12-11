@@ -114,6 +114,13 @@ pub struct AuditLogEntry {
     /// `local`, `grant:<kind>`, `cli`, or an app's own word. `None` for a row
     /// without an actor. A record only - never an input to authorization.
     pub actor_kind: Option<String>,
+    /// `users.account_uid` of the actor (wire `actorUid`, ADR-0042 section 8):
+    /// the account's own for an account session, the assertion's `sub` for a
+    /// joining app's session - the same value in the issuer's log and in every
+    /// joining app's. `None` for an actor that is no account (a grant, the
+    /// built-in `admin`, `local`, `cli`) and for a row written before the
+    /// column existed. A record only - never an input to authorization.
+    pub actor_uid: Option<String>,
     pub action: String,
     pub resource: String,
     pub entity_id: Option<String>,
@@ -180,6 +187,10 @@ pub struct AuditEntry<'a> {
     /// The channel the actor came through ([`AuditActor::kind`]); `None`
     /// for an entry without an actor.
     pub actor_kind: Option<&'a str>,
+    /// `users.account_uid` of the actor ([`AuditActor::uid`], ADR-0042 section
+    /// 8); `None` for an actor that is no account and for an entry without
+    /// an actor.
+    pub actor_uid: Option<&'a str>,
     /// e.g. `"create"`, `"update"`, `"delete"`, `"login"`, `"login_failed"`,
     /// `"logout"`, `"setup"`, `"password_reset"`, `"settings_change"`,
     /// `"denied"`.
@@ -203,7 +214,7 @@ pub struct AuditEntry<'a> {
 //
 // sqlx 0.9: `sqlx::query` requires `impl SqlSafeStr`, which a runtime `String`
 // does not implement directly. AssertSqlSafe is safe here because the only
-// interpolated fragment is `dialect.placeholders(10)`, which is internally
+// interpolated fragment is `dialect.placeholders(11)`, which is internally
 // generated from the `Dialect` enum (never caller input) - every actual value
 // is bound via `.bind(...)`.
 macro_rules! insert_entry {
@@ -217,15 +228,16 @@ macro_rules! insert_entry {
                 BantoError::Other(format!("監査ログのdetailシリアライズに失敗しました: {err}"))
             })?;
         let sql = format!(
-            "INSERT INTO audit_log (actor_username, actor_id, actor_role, actor_kind, action, resource, entity_id, detail, origin, result) \
+            "INSERT INTO audit_log (actor_username, actor_id, actor_role, actor_kind, actor_uid, action, resource, entity_id, detail, origin, result) \
              VALUES ({})",
-            $dialect.placeholders(10),
+            $dialect.placeholders(11),
         );
         sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind($entry.actor_username)
             .bind($entry.actor_id)
             .bind($entry.actor_role)
             .bind($entry.actor_kind)
+            .bind($entry.actor_uid)
             .bind($entry.action)
             .bind($entry.resource)
             .bind($entry.entity_id)
@@ -273,7 +285,8 @@ pub fn grant_actor_kind(kind: &str) -> String {
 }
 
 /// Who an audit row is attributed to (ADR-0034 section 3): the
-/// `actor_username` / `actor_id` / `actor_role` / `actor_kind` columns.
+/// `actor_username` / `actor_id` / `actor_role` / `actor_kind` / `actor_uid`
+/// columns.
 ///
 /// It is a SNAPSHOT. The guard that authorizes a request (REST's
 /// `require_auth`, the desktop's `require_role`) builds one from the session
@@ -285,7 +298,8 @@ pub fn grant_actor_kind(kind: &str) -> String {
 /// A principal that is no session (an API key, an MCP tool) builds its own:
 /// `id` is `None` unless it is a `users` row, `kind` is the app's own word for
 /// the channel. `kind` is a record only - never an input to authorization
-/// (conventions section 10) - and must never carry a token.
+/// (conventions section 10) - and must never carry a token. Its `uid` is
+/// `None`: it is no account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditActor {
     pub username: String,
@@ -294,6 +308,17 @@ pub struct AuditActor {
     /// `admin` this is still the SESSION's role (a viewer stays `viewer`).
     pub role: String,
     pub kind: String,
+    /// The account's never-reused `users.account_uid` (ADR-0042 section 8,
+    /// the `actor_uid` column): an account session's own, or - in an app that
+    /// joins another app's accounts - the assertion's `sub`, where `id` is
+    /// `None`. One person's rows carry the same value in the issuer's log and
+    /// in every joining app's, which `id` (a per-database `users.id`) cannot.
+    ///
+    /// `None` for an actor that is no account: a grant, the built-in `admin`
+    /// (it has no `account_uid`, so a session attributed to it has none
+    /// either), `local`, `cli`, an API key. A record only - never an input to
+    /// authorization - and not a secret.
+    pub uid: Option<String>,
 }
 
 /// A session as its wiring knows it, the input of [`AuditActor::attribute`].
@@ -303,6 +328,9 @@ pub struct ActorSession<'a> {
     pub username: &'a str,
     /// `users.id` for an account session, `None` otherwise.
     pub account_id: Option<i64>,
+    /// `users.account_uid` for an account session (in a joining app: the
+    /// assertion's `sub`), `None` otherwise.
+    pub account_uid: Option<&'a str>,
     pub role: &'a str,
     /// [`ACTOR_KIND_ACCOUNT`], [`ACTOR_KIND_LOCAL`], [`grant_actor_kind`], ...
     pub kind: &'a str,
@@ -314,13 +342,30 @@ pub struct ActorSession<'a> {
 impl AuditActor {
     /// The actor of an account that is not (yet) a session: a login that
     /// just succeeded, a first-run setup. Same columns as an account
-    /// session's ([`AuditActor::attribute`] without the mark).
-    pub fn account(username: &str, id: i64, role: &str) -> Self {
+    /// session's ([`AuditActor::attribute`] without the mark). `uid` is the
+    /// row's `users.account_uid` (`UserIdentity::account_uid`).
+    pub fn account(username: &str, id: i64, uid: Option<&str>, role: &str) -> Self {
         Self {
             username: username.to_string(),
             id: Some(id),
             role: role.to_string(),
             kind: ACTOR_KIND_ACCOUNT.to_string(),
+            uid: uid.map(str::to_string),
+        }
+    }
+
+    /// The actor of an account that lives in ANOTHER app's `users` table
+    /// (ADR-0042 section 8): a joining app's login, before the session
+    /// exists. `uid` is the assertion's `sub`; there is no `users.id` here,
+    /// so `id` is `None`. Same columns as that session's
+    /// ([`AuditActor::attribute`] with no `account_id`).
+    pub fn shared_account(username: &str, uid: &str, role: &str) -> Self {
+        Self {
+            username: username.to_string(),
+            id: None,
+            role: role.to_string(),
+            kind: ACTOR_KIND_ACCOUNT.to_string(),
+            uid: Some(uid.to_string()),
         }
     }
 
@@ -331,20 +376,24 @@ impl AuditActor {
     /// - marked: `username` is the built-in `admin`'s, `id` is
     ///   `builtin_admin_id` (the row the wiring read once at startup by
     ///   `kind = 'builtin'`; `None` only when the wiring did not pass it);
-    /// - not marked: the session's own `username`, with `account_id`.
+    /// - not marked: the session's own `username`, with `account_id` and
+    ///   `account_uid`.
     ///
-    /// `role` and `kind` are the session's own either way.
+    /// A marked session has no `uid` whatever the wiring passed: the built-in
+    /// `admin` has no `account_uid` (ADR-0042 section 8). `role` and `kind`
+    /// are the session's own either way.
     pub fn attribute(session: ActorSession<'_>, builtin_admin_id: Option<i64>) -> Self {
-        let (username, id) = if session.audit_as_builtin_admin {
-            (crate::users::BUILTIN_ADMIN_USERNAME, builtin_admin_id)
+        let (username, id, uid) = if session.audit_as_builtin_admin {
+            (crate::users::BUILTIN_ADMIN_USERNAME, builtin_admin_id, None)
         } else {
-            (session.username, session.account_id)
+            (session.username, session.account_id, session.account_uid)
         };
         Self {
             username: username.to_string(),
             id,
             role: session.role.to_string(),
             kind: session.kind.to_string(),
+            uid: uid.map(str::to_string),
         }
     }
 }
@@ -356,7 +405,7 @@ impl AsRef<AuditActor> for AuditActor {
 }
 
 impl<'a> AuditEntry<'a> {
-    /// An entry attributed to `actor` (`None` = no actor: the four actor
+    /// An entry attributed to `actor` (`None` = no actor: the five actor
     /// columns are NULL). The one place the columns are filled from an
     /// [`AuditActor`], so no call site can set some of them and forget the
     /// rest.
@@ -374,6 +423,7 @@ impl<'a> AuditEntry<'a> {
             actor_id: actor.and_then(|a| a.id),
             actor_role: actor.map(|a| a.role.as_str()),
             actor_kind: actor.map(|a| a.kind.as_str()),
+            actor_uid: actor.and_then(|a| a.uid.as_deref()),
             action,
             resource,
             entity_id,
@@ -398,6 +448,7 @@ fn column_map() -> ColumnMap {
         .column("actorId", "actor_id")
         .text_column("actorRole", "actor_role")
         .text_column("actorKind", "actor_kind")
+        .text_column("actorUid", "actor_uid")
         .text_column("action", "action")
         .text_column("resource", "resource")
         .text_column("entityId", "entity_id")
@@ -438,14 +489,14 @@ fn stderr_sink() -> AuditLogSink {
 /// The `audit_log` INSERT of an entry that has a `pending_id` (the spool
 /// path, ADR-0019). Same statement for the first attempt and the flush.
 const SQLITE_INSERT_PENDING: &str = "INSERT INTO audit_log \
-     (pending_id, ts, actor_username, actor_id, actor_role, actor_kind, action, resource, entity_id, detail, origin, result) \
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (pending_id) DO NOTHING";
+     (pending_id, ts, actor_username, actor_id, actor_role, actor_kind, actor_uid, action, resource, entity_id, detail, origin, result) \
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (pending_id) DO NOTHING";
 /// PostgreSQL: `ts` is bound as UTC text and cast through `timestamptz` so
 /// the stored text is what the column DEFAULT `now()::text` would write.
 #[cfg(feature = "postgres")]
 const PG_INSERT_PENDING: &str = "INSERT INTO audit_log \
-     (pending_id, ts, actor_username, actor_id, actor_role, actor_kind, action, resource, entity_id, detail, origin, result) \
-     VALUES ($1, CAST(CAST($2 AS timestamptz) AS text), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+     (pending_id, ts, actor_username, actor_id, actor_role, actor_kind, actor_uid, action, resource, entity_id, detail, origin, result) \
+     VALUES ($1, CAST(CAST($2 AS timestamptz) AS text), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
      ON CONFLICT (pending_id) DO NOTHING";
 
 /// `ts` of an entry recorded at `now`, as bound by the pending INSERT (see
@@ -500,6 +551,7 @@ async fn insert_pending(db: &Db, entry: &PendingEntry, flushed: bool) -> Result<
             .bind(entry.actor_id)
             .bind(&entry.actor_role)
             .bind(&entry.actor_kind)
+            .bind(&entry.actor_uid)
             .bind(&entry.action)
             .bind(&entry.resource)
             .bind(&entry.entity_id)
@@ -517,6 +569,7 @@ async fn insert_pending(db: &Db, entry: &PendingEntry, flushed: bool) -> Result<
             .bind(entry.actor_id)
             .bind(&entry.actor_role)
             .bind(&entry.actor_kind)
+            .bind(&entry.actor_uid)
             .bind(&entry.action)
             .bind(&entry.resource)
             .bind(&entry.entity_id)
@@ -870,7 +923,7 @@ impl AuditLogService {
         // spooled and older rows, so the filtered history need not parse the
         // full audit table on each read.
         const SELECT_ROWS: &str =
-            "SELECT id, ts, actor_username, actor_id, actor_role, actor_kind, action, resource, entity_id, detail, origin, result \
+            "SELECT id, ts, actor_username, actor_id, actor_role, actor_kind, actor_uid, action, resource, entity_id, detail, origin, result \
              FROM (SELECT * FROM audit_log WHERE id <= ";
         const SELECT_COUNT: &str = "SELECT COUNT(*) FROM (SELECT * FROM audit_log WHERE id <= ";
         const BOUNDED_ALIAS: &str = ") AS audit_log";
@@ -1177,6 +1230,7 @@ mod tests {
                 actor_id INTEGER,
                 actor_role TEXT,
                 actor_kind TEXT,
+                actor_uid TEXT,
                 action TEXT NOT NULL,
                 resource TEXT NOT NULL,
                 entity_id TEXT,
@@ -1243,6 +1297,7 @@ mod tests {
             actor_id: None,
             actor_role: Some("admin"),
             actor_kind: None,
+            actor_uid: None,
             action,
             resource,
             entity_id: Some("1"),
@@ -1287,6 +1342,7 @@ mod tests {
             actor_id: None,
             actor_role: None,
             actor_kind: None,
+            actor_uid: None,
             action: "login_failed",
             resource: "auth",
             entity_id: None,
@@ -1954,6 +2010,7 @@ mod tests {
                 actor_id INTEGER,
                 actor_role TEXT,
                 actor_kind TEXT,
+                actor_uid TEXT,
                 action TEXT NOT NULL,
                 resource TEXT NOT NULL,
                 entity_id TEXT,
@@ -2744,6 +2801,7 @@ mod tests {
                 actor_id INTEGER,
                 actor_role TEXT,
                 actor_kind TEXT,
+                actor_uid TEXT,
                 action TEXT NOT NULL,
                 resource TEXT NOT NULL,
                 entity_id TEXT,
@@ -3063,7 +3121,7 @@ mod tests {
     #[tokio::test]
     async fn an_actor_is_recorded_with_its_id_and_kind() {
         let svc = service().await;
-        let account = AuditActor::account("alice", 7, "editor");
+        let account = AuditActor::account("alice", 7, Some("uid-alice"), "editor");
         svc.try_record(AuditEntry::by(
             Some(&account),
             "rest",
@@ -3093,10 +3151,15 @@ mod tests {
         assert_eq!(with.actor_id, Some(7));
         assert_eq!(with.actor_role.as_deref(), Some("editor"));
         assert_eq!(with.actor_kind.as_deref(), Some("account"));
+        assert_eq!(with.actor_uid.as_deref(), Some("uid-alice"));
         let wire = serde_json::to_value(with).unwrap();
         assert_eq!(
-            (&wire["actorId"], &wire["actorKind"]),
-            (&serde_json::json!(7), &serde_json::json!("account"))
+            (&wire["actorId"], &wire["actorKind"], &wire["actorUid"]),
+            (
+                &serde_json::json!(7),
+                &serde_json::json!("account"),
+                &serde_json::json!("uid-alice")
+            )
         );
         let without = rows.iter().find(|r| r.action == "restore_applied").unwrap();
         assert_eq!(
@@ -3104,10 +3167,88 @@ mod tests {
                 without.actor_username.clone(),
                 without.actor_id,
                 without.actor_role.clone(),
-                without.actor_kind.clone()
+                without.actor_kind.clone(),
+                without.actor_uid.clone()
             ),
-            (None, None, None, None)
+            (None, None, None, None, None)
         );
+        let wire = serde_json::to_value(without).unwrap();
+        assert_eq!(wire["actorUid"], serde_json::Value::Null);
+    }
+
+    /// ADR-0042 section 8: `actor_uid` is written for an account (its own
+    /// `account_uid`) and for a joining app's actor (the assertion's `sub`,
+    /// with no `actor_id`), stays NULL for an actor that is no account, and
+    /// is a filterable / searchable wire field (`actorUid`).
+    #[tokio::test]
+    async fn actor_uid_is_recorded_per_kind_of_actor_and_is_filterable() {
+        let svc = service().await;
+        let own = AuditActor::account("alice", 7, Some("uid-alice"), "editor");
+        let joined = AuditActor::shared_account("bob", "uid-bob", "viewer");
+        let grant = AuditActor::attribute(
+            ActorSession {
+                username: "kiosk",
+                account_id: None,
+                account_uid: None,
+                role: "viewer",
+                kind: "grant:kiosk",
+                audit_as_builtin_admin: true,
+            },
+            Some(1),
+        );
+        for (actor, id) in [(&own, "1"), (&joined, "2"), (&grant, "3")] {
+            svc.try_record(AuditEntry::by(
+                Some(actor),
+                "rest",
+                "update",
+                "items",
+                Some(id),
+                None,
+                "ok",
+            ))
+            .await
+            .unwrap();
+        }
+
+        let rows = svc.list(ListParams::default()).await.unwrap().rows;
+        let of = |entity: &str| {
+            let row = rows
+                .iter()
+                .find(|r| r.entity_id.as_deref() == Some(entity))
+                .unwrap();
+            (row.actor_id, row.actor_kind.clone(), row.actor_uid.clone())
+        };
+        assert_eq!(
+            of("1"),
+            (
+                Some(7),
+                Some("account".to_string()),
+                Some("uid-alice".to_string())
+            )
+        );
+        assert_eq!(
+            of("2"),
+            (
+                None,
+                Some("account".to_string()),
+                Some("uid-bob".to_string())
+            )
+        );
+        assert_eq!(of("3"), (Some(1), Some("grant:kiosk".to_string()), None));
+
+        let filtered = svc
+            .list(ListParams {
+                filters: vec![banto_core::FilterState {
+                    field: "actorUid".to_string(),
+                    op: banto_core::FilterOp::Eq,
+                    value: serde_json::json!("uid-bob"),
+                }],
+                ..ListParams::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(filtered.total_count, 1);
+        assert_eq!(filtered.rows[0].actor_username.as_deref(), Some("bob"));
     }
 
     /// The attribution looks at the mark only (conventions section 10): a
@@ -3119,6 +3260,7 @@ mod tests {
         let session = |username: &'static str, mark: bool| ActorSession {
             username,
             account_id: None,
+            account_uid: None,
             role: "viewer",
             kind: "grant:kiosk",
             audit_as_builtin_admin: mark,
@@ -3131,8 +3273,19 @@ mod tests {
                 id: Some(1),
                 role: "viewer".to_string(),
                 kind: "grant:kiosk".to_string(),
+                uid: None,
             }
         );
+        // The built-in `admin` has no `account_uid`: a marked session drops
+        // whatever uid its wiring passed (ADR-0042 section 8).
+        let marked_with_uid = AuditActor::attribute(
+            ActorSession {
+                account_uid: Some("uid-of-nobody"),
+                ..session("kiosk", true)
+            },
+            Some(1),
+        );
+        assert_eq!(marked_with_uid, marked);
         let unmarked = AuditActor::attribute(session("admin", false), Some(1));
         assert_eq!((unmarked.username.as_str(), unmarked.id), ("admin", None));
         assert_eq!(unmarked.kind, "grant:kiosk");
@@ -3141,13 +3294,36 @@ mod tests {
             ActorSession {
                 username: "alice",
                 account_id: Some(7),
+                account_uid: Some("uid-alice"),
                 role: "admin",
                 kind: ACTOR_KIND_ACCOUNT,
                 audit_as_builtin_admin: false,
             },
             Some(1),
         );
-        assert_eq!(account, AuditActor::account("alice", 7, "admin"));
+        assert_eq!(
+            account,
+            AuditActor::account("alice", 7, Some("uid-alice"), "admin")
+        );
+        assert_eq!(account.uid.as_deref(), Some("uid-alice"));
+        // A joining app's session (ADR-0042 section 8): no `users.id`, the
+        // uid is the assertion's `sub`.
+        let joined = AuditActor::attribute(
+            ActorSession {
+                username: "bob",
+                account_id: None,
+                account_uid: Some("uid-bob"),
+                role: "viewer",
+                kind: ACTOR_KIND_ACCOUNT,
+                audit_as_builtin_admin: false,
+            },
+            Some(1),
+        );
+        assert_eq!(
+            joined,
+            AuditActor::shared_account("bob", "uid-bob", "viewer")
+        );
+        assert_eq!((joined.id, joined.uid.as_deref()), (None, Some("uid-bob")));
         assert_eq!(grant_actor_kind("publicViewer"), "grant:publicViewer");
         assert_eq!((ACTOR_KIND_LOCAL, ACTOR_KIND_CLI), ("local", "cli"));
     }

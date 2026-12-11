@@ -6855,6 +6855,44 @@ async fn an_account_session_is_audited_with_its_row_id() {
     );
 }
 
+/// ADR-0042 §8 (Issue #1195 stage B4), the desktop twin of REST's
+/// `the_audit_actor_carries_the_account_uid_and_no_grant_has_one`: an account
+/// session's row carries `actor_uid` = its `users.account_uid`; the no-login
+/// session - audited as the built-in `admin`, which has no `account_uid` -
+/// has none.
+#[tokio::test]
+async fn actor_uid_is_the_account_s_uid_and_the_no_login_session_has_none() {
+    async fn denied_uid(state: &AppState) -> Option<String> {
+        let err = login_notice_set_body(state, "x").await.unwrap_err();
+        assert!(matches!(err, BantoError::Forbidden), "{err:?}");
+        let rows = state
+            .audit
+            .list(ListParams::default())
+            .await
+            .expect("audit list")
+            .rows;
+        let denied = rows
+            .iter()
+            .find(|row| row.action == "denied")
+            .expect("the denial is audited");
+        denied.actor_uid.clone()
+    }
+
+    let state = state_signed_in_as(Role::Viewer).await;
+    let account = state
+        .users
+        .get_by_username("actor")
+        .await
+        .unwrap()
+        .expect("account");
+    assert!(account.account_uid.is_some());
+    assert_eq!(denied_uid(&state).await, account.account_uid);
+
+    let state = app_state().await;
+    start_in_no_login_mode(&state, Role::Viewer).await;
+    assert_eq!(denied_uid(&state).await, None);
+}
+
 /// ADR-0034 §2/§4 on the desktop path (the REST twin is
 /// `the_builtin_row_and_reserved_names_are_protected_over_rest`): the
 /// built-in row cannot be updated, re-keyed or deleted, an account cannot

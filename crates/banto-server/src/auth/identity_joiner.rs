@@ -7,7 +7,7 @@
 //! ## 組み立て
 //!
 //! ```text
-//! JoinerConfig（固定した鍵の一覧・自分の aud・ロールの一覧・権限の登録簿・見直しの規則）
+//! JoinerConfig（固定した鍵の一覧・自分の aud・ロールの一覧・権限の登録簿・監査・見直しの規則）
 //!   ＋ 通信の口（IssuerTransport。アプリが差し込む）
 //!   → JoinerRole::open → JoinerRole::auth_state() → 今までと同じ auth_routes・require_auth
 //! ```
@@ -42,6 +42,30 @@
 //! 進めない。**自分の利用者の表へ戻ることは、どの場合もしない**。`revoked` でも、`reason` が欠けている・
 //! 知らない値の応答は、発行元の応答の形（段 B2b）ではないので ④（セッションは切らない）。
 //!
+//! ## 監査（決定 §8、段 B4）
+//!
+//! ログインとログアウトを、自前のアカウントの `audited_credential_verifier`・`audit_logout_middleware` と
+//! 同じ形で、参加のアプリの `audit_log` に書く（`origin` は `rest`、`resource` は `auth`）。
+//!
+//! | 起きたこと                                   | 行                                                                 |
+//! | -------------------------------------------- | ------------------------------------------------------------------ |
+//! | 発行元が証明を出し、確かめられた             | `login`（主体は証明の写し。`actor_uid` = `sub`、`actor_id` は NULL） |
+//! | 発行元が「違う資格情報」と答えた             | `login_failed`（`actor_username` は試した名前を切り詰めたもの。主体のほかの列は NULL） |
+//! | 自分の上限（429）・発行元の上限（429）       | 書かない（自前のログインの 429 と同じ。conventions §1）            |
+//! | ③ 届かない・④ 確かめられない・控えがいっぱい | 書かない（下の理由）                                               |
+//! | ログアウト                                   | `audit_logout_middleware` が、切ったセッションの主体で `logout`    |
+//!
+//! ③・④ を書かないのは、資格情報が判定されていないので失敗の数に入らず（上限が掛からない）、発行元が
+//! 止まっている間、資格情報なしで叩ける口から監査の行をいくらでも増やせてしまうため（conventions §1
+//! 「資格情報なしで叩ける認証系は監査を増幅させない」）。④ は知らせ（[`JoinerAlertSink`]）に出る。
+//! `login` を書くのは、自前のログインと同じく「資格情報が正しいと確かめた」時点で、その後に認証モードの
+//! 切り替えでトークンを出さなかったときも行は残る。
+//!
+//! ログアウトの口は今までと同じ `audit_logout_middleware` で包む（[`LogoutAuditState`] の `auth` に
+//! [`JoinerRole::auth_state`] を渡す）。主体は `AuthState::audit_actor` が、切る前の束ねから作る。
+//!
+//! [`LogoutAuditState`]: crate::routes::LogoutAuditState
+//!
 //! ## 守っていること
 //!
 //! - `nonce` は要求ごとの控え（`PendingRequest`）に結び付け、その控えを応答の確かめ（鍵の追いつきの
@@ -64,6 +88,7 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use banto_admin_services::audit::{AuditActor, AuditLogService};
 use banto_admin_services::permissions::{PermissionCatalog, PermissionKey};
 use banto_core::BantoError;
 use banto_identity::{
@@ -242,6 +267,9 @@ pub struct JoinerConfig {
     pub roles: Vec<String>,
     /// このアプリの権限の登録簿。証明の `perms` のうち、ここにあるものだけをセッションが持つ。
     pub permissions: PermissionCatalog,
+    /// このアプリの監査（`audit_log`）。ログインの成功・失敗をここに書く（モジュールの「監査」。
+    /// ログアウトは `audit_logout_middleware`）。
+    pub audit: AuditLogService,
     /// 見直しの時期（60 秒）・届かなかった後の間（10 秒）・「保持」の上限（24 時間）。
     pub refresh: RefreshPolicy,
     /// 発行元への 1 往復を待つ上限。過ぎたら「届かない」（③）。既定 10 秒。
@@ -260,12 +288,14 @@ impl JoinerConfig {
         aud: Audience,
         roles: impl IntoIterator<Item = R>,
         permissions: PermissionCatalog,
+        audit: AuditLogService,
     ) -> Self {
         Self {
             key_list,
             aud,
             roles: roles.into_iter().map(Into::into).collect(),
             permissions,
+            audit,
             refresh: RefreshPolicy::default(),
             request_timeout: Duration::from_secs(10),
             nonce_capacity: 4096,
@@ -291,6 +321,7 @@ struct Shared {
     aud: Audience,
     roles: Vec<String>,
     permissions: PermissionCatalog,
+    audit: AuditLogService,
     refresh: RefreshPolicy,
     request_timeout: Duration,
     transport: IssuerTransport,
@@ -324,6 +355,7 @@ impl JoinerRole {
                 aud: config.aud,
                 roles: config.roles,
                 permissions: config.permissions,
+                audit: config.audit,
                 refresh: config.refresh,
                 request_timeout: config.request_timeout,
                 transport: Arc::new(transport),
@@ -341,6 +373,9 @@ impl JoinerRole {
     /// 発行元と照合する。grant（ADR-0017）・認証モードの世代（ADR-0034 §6）・無操作の期限・ログアウトは
     /// 今のまま効く。ログインの失敗の上限（`RateLimitPolicy`）は、発行元へ中継する**前**に掛かる
     /// （決定 §6。発行元は別に `aud`＋利用者の IP で数える）。
+    ///
+    /// ログインの成功・失敗は [`JoinerConfig::audit`] に書く。ログアウトの監査は、自前のアカウントの
+    /// アプリと同じく、`auth_routes` を `audit_logout_middleware` で包んで付ける（モジュールの「監査」）。
     pub fn auth_state(&self) -> AuthState {
         self.auth_state_with_policies(
             TokenPolicy::default(),
@@ -1133,7 +1168,11 @@ impl AuthState {
             return unverifiable(UnverifiableCause::Body);
         };
         let assertion = match answer {
-            LoginAnswer::InvalidCredentials => return LoginOutcome::InvalidCredentials,
+            LoginAnswer::InvalidCredentials => {
+                // 自前のログインの `login_failed` と同じ行（試した名前は切り詰める。Issue #278）。
+                crate::routes::record_login_failed_as(&shared.audit, "rest", username, None).await;
+                return LoginOutcome::InvalidCredentials;
+            }
             LoginAnswer::Issued { assertion } => assertion,
         };
         let claims = match shared
@@ -1146,6 +1185,10 @@ impl AuthState {
         if claims.remember != remember {
             return unverifiable(UnverifiableCause::Mismatch("remember"));
         }
+        // 自前のログインの `login` と同じ行を、資格情報が正しいと確かめた所で書く。主体は証明の写し
+        // （決定 §8: `actor_uid` = `sub`、`actor_id` は無い）。この後に作るセッションの主体と同じ列になる。
+        let actor = AuditActor::shared_account(&claims.name, &claims.sub, &claims.role);
+        crate::routes::record_write(&shared.audit, &actor, "login", "auth", None, None).await;
         match self.issue_external_token(shared, assertion, claims, remember, entered, received_at) {
             Ok(token) => LoginOutcome::Success(token),
             Err(IssueRefusal::NoLogin) => LoginOutcome::LoginDisabled,

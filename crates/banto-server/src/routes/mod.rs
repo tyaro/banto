@@ -580,6 +580,7 @@ mod tests {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ts TEXT NOT NULL DEFAULT (datetime('now')),
                 actor_username TEXT, actor_id INTEGER, actor_role TEXT, actor_kind TEXT,
+                actor_uid TEXT,
                 action TEXT NOT NULL, resource TEXT NOT NULL,
                 entity_id TEXT, detail TEXT,
                 origin TEXT NOT NULL, result TEXT NOT NULL DEFAULT 'ok'
@@ -609,6 +610,7 @@ mod tests {
             id: None,
             role: "api_key".to_string(),
             kind: "apikey".to_string(),
+            uid: None,
         }
     }
 
@@ -632,6 +634,7 @@ mod tests {
         assert_eq!(r.actor_id, None);
         assert_eq!(r.actor_role.as_deref(), Some("api_key"));
         assert_eq!(r.actor_kind.as_deref(), Some("apikey"));
+        assert_eq!(r.actor_uid, None);
         assert_eq!(r.origin, "mcp");
         assert_eq!(r.result, "ok");
         assert_eq!(r.action, "update");
@@ -649,6 +652,7 @@ mod tests {
         assert_eq!(rows[0].actor_id, None);
         assert_eq!(rows[0].actor_role, None);
         assert_eq!(rows[0].actor_kind, None);
+        assert_eq!(rows[0].actor_uid, None);
         assert_eq!(rows[0].origin, "rest");
         assert_eq!(rows[0].result, "ok");
     }
@@ -658,7 +662,7 @@ mod tests {
         let audit = service().await;
         record_denied_as(
             &audit,
-            &AuditActor::account("bob", 4, "viewer"),
+            &AuditActor::account("bob", 4, Some("uid-bob"), "viewer"),
             "mcp",
             "users",
             Some(json!({ "method": "POST", "path": "/api/users" })),
@@ -670,6 +674,7 @@ mod tests {
         assert_eq!(r.actor_id, Some(4));
         assert_eq!(r.actor_role.as_deref(), Some("viewer"));
         assert_eq!(r.actor_kind.as_deref(), Some("account"));
+        assert_eq!(r.actor_uid.as_deref(), Some("uid-bob"));
         assert_eq!(r.action, "denied");
         assert_eq!(r.resource, "users");
         assert_eq!(r.entity_id, None);
@@ -692,6 +697,7 @@ mod tests {
         assert_eq!(r.actor_username.as_deref(), Some("mallory"));
         assert_eq!((r.actor_id, r.actor_role.clone()), (None, None));
         assert_eq!(r.actor_kind, None);
+        assert_eq!(r.actor_uid, None);
         assert_eq!(
             (r.action.as_str(), r.resource.as_str(), r.result.as_str()),
             ("login_failed", "auth", "failed")
@@ -857,6 +863,79 @@ mod tests {
                 columns("viewer-user", Some(5), "viewer", "account", "denied"),
             ]
         );
+    }
+
+    /// ADR-0042 section 8: an account session's rows carry `actor_uid` = its
+    /// `users.account_uid` (the session's wire `accountId`), for a success
+    /// and for a denial. No grant has one - marked (the built-in `admin` has
+    /// no `account_uid`) or not, and whatever its identity carries.
+    #[tokio::test]
+    async fn the_audit_actor_carries_the_account_uid_and_no_grant_has_one() {
+        let audit = service().await;
+        // The lookup re-reads the account on every request, `account_uid`
+        // included (like `user_session_lookup`).
+        fn with_uid(id: i64, role: &str) -> SessionAccount {
+            let mut account = account(id, role);
+            account.identity.account_id = Some(format!("uid-{id}"));
+            account
+        }
+        let auth = AuthState::new(
+            |_u: String, _p: String| Box::pin(async { None }),
+            SessionValidation::lookup(|username: String| {
+                Box::pin(async move {
+                    Ok(match username.as_str() {
+                        "editor-user" => Some(with_uid(3, "editor")),
+                        "viewer-user" => Some(with_uid(5, "viewer")),
+                        _ => None,
+                    })
+                })
+            }),
+        )
+        .with_builtin_admin_id(BUILTIN_ADMIN_ID);
+        let router = actor_routes(&auth, &audit, || {});
+
+        let editor = auth.issue_account_token(with_uid(3, "editor"), false);
+        assert_eq!(call(&router, Some(&editor)).await, StatusCode::OK);
+        let viewer = auth.issue_account_token(with_uid(5, "viewer"), false);
+        assert_eq!(call(&router, Some(&viewer)).await, StatusCode::FORBIDDEN);
+        let commissioning = grant_spec("commissioning", "commissioning", "admin", true);
+        let public = grant_spec("publicViewer", "public", "viewer", false);
+        let marked = issue_grant(&auth, &commissioning);
+        assert_eq!(call(&router, Some(&marked)).await, StatusCode::OK);
+        let unmarked = issue_grant(&auth, &public);
+        assert_eq!(call(&router, Some(&unmarked)).await, StatusCode::FORBIDDEN);
+
+        let mut rows = rows(&audit).await;
+        rows.sort_by_key(|r| r.id);
+        let uids: Vec<_> = rows
+            .into_iter()
+            .map(|r| (r.actor_username.unwrap(), r.actor_id, r.actor_uid, r.result))
+            .collect();
+        let row = |name: &str, id: Option<i64>, uid: Option<&str>, result: &str| {
+            (
+                name.to_string(),
+                id,
+                uid.map(str::to_string),
+                result.to_string(),
+            )
+        };
+        assert_eq!(
+            uids,
+            vec![
+                row("editor-user", Some(3), Some("uid-3"), "ok"),
+                row("viewer-user", Some(5), Some("uid-5"), "denied"),
+                row("admin", Some(BUILTIN_ADMIN_ID), None, "ok"),
+                row("public", None, None, "denied"),
+            ]
+        );
+
+        // A grant is no account, whatever its identity carries.
+        let mut session = auth.session_for(&unmarked).expect("the grant session");
+        session.identity.account_id = Some("uid-of-nobody".to_string());
+        assert_eq!(auth.audit_actor(&session).uid, None);
+        let mut session = auth.session_for(&marked).expect("the grant session");
+        session.identity.account_id = Some("uid-of-nobody".to_string());
+        assert_eq!(auth.audit_actor(&session).uid, None);
     }
 
     /// The row is attributed to the session that was AUTHORIZED, even when

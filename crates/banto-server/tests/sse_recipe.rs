@@ -37,6 +37,7 @@ async fn audit_service() -> AuditLogService {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             ts TEXT NOT NULL DEFAULT (datetime('now')),
             actor_username TEXT, actor_id INTEGER, actor_role TEXT, actor_kind TEXT,
+                actor_uid TEXT,
             action TEXT NOT NULL, resource TEXT NOT NULL,
             entity_id TEXT, detail TEXT,
             origin TEXT NOT NULL, result TEXT NOT NULL DEFAULT 'ok'
