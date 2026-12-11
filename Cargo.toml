@@ -100,6 +100,9 @@ banto-storage = { path = "crates/banto-storage" }
 banto-server = { path = "crates/banto-server" }
 banto-attachments = { path = "crates/banto-attachments" }
 banto-admin-services = { path = "crates/banto-admin-services" }
+# ADR-0042: 純粋な部品。依存してよいのは `banto-admin-services`・`banto-server` の optional だけ
+# （feature `identity`、`verify:architecture` の rule `identity-pure`）。
+banto-identity = { path = "crates/banto-identity" }
 # ADR-0037 (Issue #1006): the pop-out panel windows of the Tauri shell. Its
 # `tauri` feature (on by default) links tauri, so - like `keyring` above - it
 # is referenced only from `apps/admin-template/src-tauri`; CI's headless job

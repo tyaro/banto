@@ -25,7 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
@@ -232,6 +232,16 @@ fn validate_username(username: &str) -> Result<String, BantoError> {
     }
     Ok(trimmed.to_string())
 }
+
+/// A name an account is about to be given, as handed to the rule of
+/// [`UsersService::with_account_name_check`] (already trimmed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountName<'a> {
+    Username(&'a str),
+    DisplayName(&'a str),
+}
+
+type AccountNameCheckFn = dyn Fn(AccountName<'_>) -> Result<(), BantoError> + Send + Sync;
 
 /// Identity of a verified/created user. Spec §3.3's wire `Identity` carries
 /// only `id`/`name`; this carries the full row needed by the REST/Tauri
@@ -471,6 +481,9 @@ pub struct UsersService {
     /// Names an account may not take (ADR-0034 §4). `admin` alone unless the
     /// wiring calls [`UsersService::with_reserved_usernames`].
     reserved: ReservedUsernames,
+    /// An extra rule on the names an account is given. None unless the
+    /// wiring calls [`UsersService::with_account_name_check`].
+    name_check: Option<Arc<AccountNameCheckFn>>,
 }
 
 /// A new account's validated name and trimmed display name.
@@ -658,7 +671,9 @@ fn stored_keys(rows: Vec<String>) -> Vec<PermissionKey> {
 /// What a permission write does (Issue #697): `desired` replaces `before`.
 /// Every desired key must be registered in `catalog` or already held (a key
 /// the app stopped registering may be sent back to keep it); anything else
-/// is a `Validation` error on `permissions`.
+/// is a `Validation` error on `permissions`. A write that grants a key also
+/// has to pass the catalog's rule on the whole desired set
+/// ([`PermissionCatalog::with_grant_check`]).
 fn permission_write_plan(
     catalog: &PermissionCatalog,
     before: &[PermissionKey],
@@ -670,10 +685,11 @@ fn permission_write_plan(
     {
         return Err(crate::permissions::unknown_permission(unknown));
     }
-    Ok(PermissionDiff::between(
-        &before.iter().cloned().collect(),
-        desired,
-    ))
+    let diff = PermissionDiff::between(&before.iter().cloned().collect(), desired);
+    if !diff.added.is_empty() {
+        catalog.check_grant(desired)?;
+    }
+    Ok(diff)
 }
 
 /// The `{ "field": "permissions", "added": [...], "removed": [...] }` entry
@@ -781,6 +797,34 @@ impl UsersService {
             db,
             catalog: PermissionCatalog::empty(),
             reserved: ReservedUsernames::default(),
+            name_check: None,
+        }
+    }
+
+    /// Add a rule on the names an account is given, on top of this service's
+    /// own (username 1-32 chars without `.`; a display name is only trimmed).
+    /// It runs on the trimmed value when an account is created (both names)
+    /// and when an update **changes** the display name. An update that keeps
+    /// the stored display name - a role or permission change - is not
+    /// checked, so an account that already breaks the rule can still be
+    /// managed. A failing rule refuses the write (nothing is stored). The
+    /// default is no rule.
+    ///
+    /// An app that is an identity issuer (feature `identity`) passes
+    /// `identity::assertion_name_check`, so the accounts it writes can be put
+    /// on an assertion. Apps that are not issuers leave it unset.
+    pub fn with_account_name_check(
+        mut self,
+        check: impl Fn(AccountName<'_>) -> Result<(), BantoError> + Send + Sync + 'static,
+    ) -> Self {
+        self.name_check = Some(Arc::new(check));
+        self
+    }
+
+    fn check_account_name(&self, name: AccountName<'_>) -> Result<(), BantoError> {
+        match &self.name_check {
+            Some(check) => check(name),
+            None => Ok(()),
         }
     }
 
@@ -1489,9 +1533,12 @@ impl UsersService {
         let username = validate_username(username)?;
         self.ensure_username_not_reserved(&username)?;
         validate_password_len(password, "password")?;
+        let display_name = display_name.trim().to_string();
+        self.check_account_name(AccountName::Username(&username))?;
+        self.check_account_name(AccountName::DisplayName(&display_name))?;
         Ok(NewAccount {
             username,
-            display_name: display_name.trim().to_string(),
+            display_name,
         })
     }
 
@@ -1638,6 +1685,11 @@ impl UsersService {
             if let Some(g) = guard.as_ref() {
                 ensure_account_row(g)?;
                 check_version(expected_version, &guard_summary(g)?)?;
+                // The extra rule on names applies to a changed display name
+                // only: an update that keeps the stored one always passes it.
+                if g.4 != display_name {
+                    self.check_account_name(AccountName::DisplayName(display_name))?;
+                }
             }
             let another_admin = another_admin_can_log_in!(&mut *tx, id);
             ensure_admin_removal_allowed(
@@ -3600,5 +3652,147 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, 0, "the check writes nothing");
+    }
+
+    fn field_of(err: BantoError) -> String {
+        match err {
+            BantoError::Validation { field_errors } => field_errors[0].field.clone(),
+            other => panic!("expected Validation, got {other:?}"),
+        }
+    }
+
+    /// Without [`UsersService::with_account_name_check`] (an app that is not
+    /// an identity issuer) a display name is only trimmed: a long one and one
+    /// with a control character are stored as before, and such an account's
+    /// permissions can be updated.
+    #[tokio::test]
+    async fn display_names_are_only_trimmed_without_a_name_check() {
+        let svc = service().await.with_permission_catalog(test_catalog());
+        svc.create_user("owner", "password123", "オーナー", Role::Admin)
+            .await
+            .unwrap();
+        let long = "あ".repeat(257);
+        let control = "Ali\u{7}ce".to_string();
+        let a = svc
+            .create_user("alice", "password123", &format!(" {long} "), Role::Editor)
+            .await
+            .expect("a 257-char display name is stored");
+        assert_eq!(a.display_name, long);
+        let b = svc
+            .create_user("bob", "password123", "Bob", Role::Editor)
+            .await
+            .unwrap();
+        let updated = svc
+            .update_user(b.id, &control, Role::Editor)
+            .await
+            .expect("a control character is stored");
+        assert_eq!(updated.display_name, control);
+
+        let keys = [PermissionKey::parse("alarm.ack").unwrap()];
+        for (id, name) in [(a.id, &long), (b.id, &control)] {
+            let update = svc
+                .update_user_with_permissions(id, name, Role::Viewer, Some(&keys), None, "owner")
+                .await
+                .expect("a permission and role change goes through");
+            assert_eq!(update.permissions, keys);
+            assert_eq!(&update.updated.display_name, name);
+        }
+    }
+
+    /// With a name check (what an identity issuer passes) a new account's
+    /// names and a changed display name must pass it; an update that keeps
+    /// the stored display name is not checked.
+    #[tokio::test]
+    async fn a_name_check_applies_to_new_and_changed_names_only() {
+        let plain = service().await.with_permission_catalog(test_catalog());
+        let checked = plain.clone().with_account_name_check(|name| {
+            let (field, value, max) = match name {
+                AccountName::Username(value) => ("username", value, 8),
+                AccountName::DisplayName(value) => ("displayName", value, 16),
+            };
+            if value.chars().count() <= max && !value.chars().any(char::is_control) {
+                return Ok(());
+            }
+            Err(BantoError::Validation {
+                field_errors: vec![FieldError {
+                    field: field.to_string(),
+                    message: "no".to_string(),
+                }],
+            })
+        });
+        plain
+            .create_user("owner", "password123", "オーナー", Role::Admin)
+            .await
+            .unwrap();
+
+        // Creation: both names, after trimming.
+        let create = |name: &'static str, display: &'static str| {
+            let checked = checked.clone();
+            async move {
+                checked
+                    .create_user(name, "password123", display, Role::Viewer)
+                    .await
+            }
+        };
+        assert_eq!(
+            field_of(create("ninechars", "ok").await.unwrap_err()),
+            "username"
+        );
+        assert_eq!(
+            field_of(create("carol", "seventeen chars!!").await.unwrap_err()),
+            "displayName"
+        );
+        assert_eq!(
+            field_of(create("carol", "C\u{7}").await.unwrap_err()),
+            "displayName"
+        );
+        assert!(plain.get_by_username("carol").await.unwrap().is_none());
+        let carol = create("carol", "  sixteen chars!!\n")
+            .await
+            .expect("trimmed");
+        assert_eq!(carol.display_name, "sixteen chars!!");
+
+        // A changed display name is checked, and a refusal writes nothing.
+        let err = checked
+            .update_user(carol.id, "seventeen chars!!", Role::Viewer)
+            .await
+            .unwrap_err();
+        assert_eq!(field_of(err), "displayName");
+        let stored = plain.get_by_username("carol").await.unwrap().unwrap();
+        assert_eq!(stored.display_name, "sixteen chars!!");
+
+        // An account whose stored name breaks the rule (written before the
+        // check): role and permission changes that keep the name go through.
+        let old = "Car\u{7}ol, written before the check";
+        plain
+            .update_user(carol.id, old, Role::Viewer)
+            .await
+            .unwrap();
+        let keys = [PermissionKey::parse("alarm.ack").unwrap()];
+        let update = checked
+            .update_user_with_permissions(
+                carol.id,
+                &format!(" {old} "),
+                Role::Editor,
+                Some(&keys),
+                None,
+                "owner",
+            )
+            .await
+            .expect("the name is unchanged");
+        assert_eq!(update.updated.role, Role::Editor);
+        assert_eq!(update.permissions, keys);
+        assert_eq!(update.updated.display_name, old);
+        // Changing it to another name that breaks the rule is refused;
+        // fixing it goes through.
+        let err = checked
+            .update_user(carol.id, "C\u{7}", Role::Editor)
+            .await
+            .unwrap_err();
+        assert_eq!(field_of(err), "displayName");
+        checked
+            .update_user(carol.id, "Carol", Role::Editor)
+            .await
+            .expect("fixed");
     }
 }

@@ -22,6 +22,10 @@ postgres = ["banto-storage/postgres", "sqlx/postgres"]
 # always compiles regardless of this feature - only `SystemMetricsSampler`
 # (the `sysinfo`-backed stateful sampler) is gated.
 system-metrics = ["dep:sysinfo"]
+# 発行元のサービス `identity`（ADR-0042、Issue #1195 段 B2a）。既定で off: 入れないビルドには
+# `banto-identity` も署名の crate も入らない（`system-metrics` と同じ形）。テンプレートのアプリは
+# 入れない（ADR-0042「オーナーの決定」3）。
+identity = ["dep:banto-identity"]
 
 [dependencies]
 banto-core = { workspace = true }
@@ -65,6 +69,9 @@ sha2 = { workspace = true }
 # behind the `system-metrics` feature above - see the workspace `Cargo.toml`'s
 # comment on this dependency for the ADR-0002 exception reasoning.
 sysinfo = { workspace = true, optional = true }
+# `identity::IssuerService`（ADR-0042）、feature `identity` の内側だけ。署名の crate はこの先に
+# あり、この crate は `banto-identity` の型だけを使う。
+banto-identity = { workspace = true, optional = true }
 
 [dev-dependencies]
 # `test-util` lets the spool tests pause the clock (`start_paused`) and

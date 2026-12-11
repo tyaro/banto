@@ -295,8 +295,9 @@ flowchart BT
 - **Rust**: 矢印は「依存する先」（下位）。`banto-core` が最下位。`admin-template-core` がサービス＋REST 組み立て、`src-tauri` がその上の Tauri 配線。
 - **図の省略**: 開発用バイナリ `banto-serve` は `admin-template-core` の bin で、同じクレート DAG に乗る（別ノードとしては描いていない）。
   `banto-identity`（複数のアプリで利用者を共有するための署名つきの証明、[ADR-0042](adr/0042-shared-identity-assertion.md)）も
-  描いていない: ほかの crate に依存しない純粋な部品で、いまはどの crate からも使われていない（`banto-admin-services`・
-  `banto-server` の、既定で off の feature `identity` からの配線は Issue #1195 の段 B2・B3）。
+  描いていない: ほかの crate に依存しない純粋な部品で、使うのは `banto-admin-services` の、既定で off の feature
+  `identity`（発行元のサービス `identity::IssuerService`、Issue #1195 の段 B2a）だけ。`banto-server` の feature
+  `identity` からの配線は段 B2b・B3。
 - **コア → オプションの逆依存は禁止**（例: `admin-core` が `charts` を import しない）。オプションはアプリまたは上位配線からのみ参照する。
 
 ---
