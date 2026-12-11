@@ -371,6 +371,19 @@
 - **秘密を出さない**: 本文の読み取りに失敗したときの文言は固定（serde の文言は、型の違う値をそのまま写す
   ことがある）。秘密と証明を運ぶ応答は `Cache-Control: no-store`。
 
+**段 B2c で決めたこと（2026-12-11、届いた権限を利用者に付ける REST の PR。`banto-server` の feature `identity`）**:
+
+- **既存の `PUT /api/users/{id}` では足りない**: 規則つきの `UsersService` の登録簿は起動のときに固定で、参加のアプリが
+  後から届ける一覧（`permission_catalog_with_apps`）は、要求ごとに DB から合わせないと見えない。そこで、発行元の
+  管理者の口に 2 つ足した（床は `admin`、`IssuerAdmin` に本体を 1 つ。下流の Tauri のコマンドも同じメソッド）:
+  `GET /api/identity/apps/{aud}/permissions`（届いた一覧）と `PUT /api/identity/accounts/{id}/permissions`
+  （本文 `{kind, permissions, version}`）。
+- **付け方は「種類ごとの入れ替え」**: `kind`（権限名の先頭の区切り）の権限だけを `permissions` に入れ替え、ほかの種類は
+  残す。ほかの種類を読んでから書くので、`version`（楽観ロック）を**必須**にして、読んだ後の他の管理者の変更を
+  黙って上書きしない。届いていない名前・種類違い・載り切らない付与（`assertion_budget_fits`）は `Validation`
+  （欄 `permissions`。登録のない種類は欄 `kind`）で断り、何も書かない。監査は利用者の管理の権限変更と同じ
+  （`users` の `update`、`changes` に `permissions` の差分）。
+
 **段 B3 で決めたこと（2026-12-11、参加のアプリの `AuthState` の PR。`banto-server` の feature `identity`）**:
 
 - **名前**: `SessionValidation::External(JoinerRole)`。組み立ては `banto_server::identity::JoinerRole::open(JoinerConfig,

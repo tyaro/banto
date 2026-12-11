@@ -37,6 +37,8 @@
 //! | POST     | `/api/identity/keys/rotate`            | 予定した更新                                 |
 //! | POST     | `/api/identity/keys/replace`           | 漏れた・失ったときの作り直し（鎖を切る）     |
 //! | GET      | `/api/identity/accounts/not-fitting`   | 名前が証明の文法に合わない利用者の一覧       |
+//! | GET      | `/api/identity/apps/{aud}/permissions` | そのアプリが届けた権限の一覧                 |
+//! | PUT      | `/api/identity/accounts/{id}/permissions` | 利用者の、ある種類の権限を入れ替える（`{kind,permissions,version}`。ほかの種類は残る） |
 //!
 //! ## 応答の形の約束（参加の側＝段 B3 が、結果の 4 通りを区別するため。決定 §6）
 //!
@@ -87,7 +89,7 @@ use banto_admin_services::identity::{
     self as issuer, revoked_reason_code, AppCredential, Audited, IssuerAuditEvent, IssuerConfig,
     IssuerKeyStore, IssuerService, RegisteredApp, AUDIT_RESOURCE_APPS, AUDIT_RESOURCE_KEYS,
 };
-use banto_admin_services::permissions::{PermissionEntry, PermissionKey};
+use banto_admin_services::permissions::{PermissionDiff, PermissionEntry, PermissionKey};
 use banto_admin_services::users::{Role, UsersService};
 use banto_core::{BantoError, ErrorBody, FieldError};
 use banto_identity::{Audience, Kid, Nonce};
@@ -560,6 +562,32 @@ impl IssuerAdmin {
         Ok(self.recorded(actor, origin, done).await.into())
     }
 
+    /// 参加のアプリ `aud` が届けた権限の一覧。読み取りなので監査しない。
+    pub async fn app_permissions(
+        &self,
+        aud: &Audience,
+    ) -> Result<Vec<PermissionEntry>, BantoError> {
+        self.issuer.app_permissions(aud).await
+    }
+
+    /// 利用者の、種類 `kind` の権限を入れ替える（ほかの種類は変えない）。届いていない名前・載せられない
+    /// 付与は断る。監査は利用者の管理の権限変更と同じ（`users` の `update`）。
+    pub async fn set_app_permissions(
+        &self,
+        actor: &AuditActor,
+        origin: &str,
+        user_id: i64,
+        kind: &str,
+        permissions: &[PermissionKey],
+        version: i64,
+    ) -> Result<PermissionDiff, BantoError> {
+        let done = self
+            .issuer
+            .set_app_permissions(user_id, kind, permissions, version, &actor.username)
+            .await?;
+        Ok(self.recorded(actor, origin, done).await)
+    }
+
     /// 資格の作り直し。前の秘密はすぐに使えなくなる。
     pub async fn rotate_app_credential(
         &self,
@@ -687,6 +715,39 @@ async fn app_credential_revoke(
     ))
 }
 
+async fn app_permissions_list(
+    State(admin): State<IssuerAdmin>,
+    Path(aud): Path<String>,
+) -> Result<Json<Vec<PermissionEntry>>, ApiError> {
+    let aud = aud_in_path(&aud)?;
+    Ok(Json(admin.app_permissions(&aud).await?))
+}
+
+#[derive(Deserialize)]
+struct SetAppPermissionsRequest {
+    /// 権限名の先頭の区切り（参加のアプリの種類）。
+    kind: String,
+    /// その種類の権限の全部（外すものは含めない）。
+    permissions: Vec<String>,
+    /// 利用者の `version`（楽観ロック。必須）。
+    version: i64,
+}
+
+async fn account_permissions_set(
+    State(admin): State<IssuerAdmin>,
+    axum::Extension(actor): axum::Extension<AuditActor>,
+    Path(id): Path<i64>,
+    body: Result<Json<SetAppPermissionsRequest>, JsonRejection>,
+) -> Result<Json<PermissionDiff>, ApiError> {
+    let body = parsed(body)?;
+    let permissions = PermissionKey::parse_all(&body.permissions)?;
+    Ok(Json(
+        admin
+            .set_app_permissions(&actor, "rest", id, &body.kind, &permissions, body.version)
+            .await?,
+    ))
+}
+
 async fn igen_advance(
     State(admin): State<IssuerAdmin>,
     axum::Extension(actor): axum::Extension<AuditActor>,
@@ -753,18 +814,33 @@ pub fn issuer_admin_router(admin: IssuerAdmin, auth: AuthState) -> Router {
             post(app_credential_rotate).delete(app_credential_revoke),
         )
         .with_state(admin.clone());
+    let app_permissions = Router::new()
+        .route(
+            "/api/identity/apps/{aud}/permissions",
+            get(app_permissions_list),
+        )
+        .with_state(admin.clone());
+    let account_permissions = Router::new()
+        .route(
+            "/api/identity/accounts/{id}/permissions",
+            put(account_permissions_set),
+        )
+        .with_state(admin.clone());
     let keys = Router::new()
         .route("/api/identity/igen/advance", post(igen_advance))
         .route("/api/identity/keys/prepare", post(key_prepare))
         .route("/api/identity/keys/rotate", post(key_rotate))
         .route("/api/identity/keys/replace", post(key_replace))
         .with_state(admin);
-    admin_only(apps, &auth, &audit, AUDIT_RESOURCE_APPS).merge(admin_only(
-        keys,
-        &auth,
-        &audit,
-        AUDIT_RESOURCE_KEYS,
-    ))
+    admin_only(apps, &auth, &audit, AUDIT_RESOURCE_APPS)
+        .merge(admin_only(
+            app_permissions,
+            &auth,
+            &audit,
+            AUDIT_RESOURCE_APPS,
+        ))
+        .merge(admin_only(account_permissions, &auth, &audit, "users"))
+        .merge(admin_only(keys, &auth, &audit, AUDIT_RESOURCE_KEYS))
 }
 
 /// `GET /api/identity/accounts/not-fitting`: 名前が証明の文法に合わない利用者の一覧（床は `admin`）。

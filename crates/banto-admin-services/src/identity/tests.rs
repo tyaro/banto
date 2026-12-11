@@ -868,6 +868,117 @@ async fn permission_budget_counts_the_whole_set_an_assertion_carries(b: &Bench) 
     renewed(b.review(&first, &assertion).await);
 }
 
+/// `set_app_permissions`: 種類ごとに入れ替え（ほかの種類は残る）、載り切らない付与・種類違い・届いて
+/// いない名前・古い `version` は断って何も書かず、通ったときは `users` の `update` の監査の中身を返す。
+async fn set_app_permissions_replaces_one_kind_and_refuses_the_rest(b: &Bench) {
+    let first = b.alarm_app().await;
+    let keys = |set: char, n: usize| {
+        (0..n)
+            .map(|i| format!("alarm.{set}{i:057}"))
+            .collect::<Vec<String>>()
+    };
+    let fits = most_that_fit(&|n| keys('x', n));
+    let half = fits / 2 + 1;
+    let (y, z) = (keys('y', half), keys('z', half));
+    let refs = |keys: &[String]| {
+        keys.iter()
+            .map(|k| PermissionKey::parse(k).unwrap())
+            .collect::<Vec<_>>()
+    };
+    // 発行元の登録簿（`z`）と、アプリが届けた一覧（`y`）。合わせると載り切らない。
+    let mut base = PermissionCatalog::empty();
+    for key in &z {
+        base = base.register(key, "label", "description").unwrap();
+    }
+    let issuer = IssuerService::open(
+        b.db.clone(),
+        b.users.clone().with_permission_catalog(base),
+        b.store.clone(),
+        test_config(),
+    )
+    .expect("open");
+    let entries: Vec<_> = y.iter().map(|k| entry(k)).collect();
+    b.issuer
+        .deliver_permissions(first.secret.expose(), &entries)
+        .await
+        .unwrap()
+        .expect("stored");
+    let alice = b.user("alice", Role::Editor).await;
+    let version = || async {
+        b.users
+            .list_users()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|user| user.id == alice.id)
+            .unwrap()
+            .version
+    };
+    let held = || async {
+        b.users
+            .permissions_of(alice.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|key| key.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    // 載り切らない付与は断る（黙って捨てない）。何も書かない。
+    let start = version().await;
+    let both = refs(&[y.clone(), z.clone()].concat());
+    let err = issuer
+        .set_app_permissions(alice.id, "alarm", &both, start, "admin")
+        .await
+        .unwrap_err();
+    assert_eq!(validation_field(err), "permissions");
+    assert!(held().await.is_empty());
+    assert_eq!(version().await, start);
+
+    // 届いていない名前・種類違い・登録のない種類。
+    for (kind, keys, field) in [
+        ("alarm", refs(&["alarm.unknown".to_owned()]), "permissions"),
+        ("alarm", refs(&["other.read".to_owned()]), "permissions"),
+        ("nope", refs(&["nope.read".to_owned()]), "kind"),
+    ] {
+        let err = issuer
+            .set_app_permissions(alice.id, kind, &keys, start, "admin")
+            .await
+            .unwrap_err();
+        assert_eq!(validation_field(err), field);
+    }
+    // 古い version は衝突。
+    let err = issuer
+        .set_app_permissions(alice.id, "alarm", &refs(&y), start - 1, "admin")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Conflict { .. }), "{err:?}");
+    assert!(held().await.is_empty());
+
+    // 付ける → 監査の中身。
+    let done = issuer
+        .set_app_permissions(alice.id, "alarm", &refs(&y), start, "admin")
+        .await
+        .unwrap();
+    assert_eq!(done.value.added.len(), half);
+    assert_eq!(done.audit.action, "update");
+    assert_eq!(done.audit.resource, "users");
+    assert_eq!(
+        done.audit.entity_id.as_deref(),
+        Some(alice.id.to_string().as_str())
+    );
+    assert_eq!(done.audit.detail["username"], "alice");
+    assert_eq!(done.audit.detail["changes"][0]["field"], "permissions");
+    // 外す（その種類を空にする）。
+    let next = version().await;
+    let done = issuer
+        .set_app_permissions(alice.id, "alarm", &[], next, "admin")
+        .await
+        .unwrap();
+    assert_eq!(done.value.removed.len(), half);
+    assert!(held().await.is_empty());
+}
+
 /// 資格を照合した後、署名の前に `igen` が進んだ要求には、証明を出さない（古い世代の資格で、新しい
 /// 世代の証明は出ない）。`igen` を進めるのは、差し替えた時計（資格の照合の後に初めて読まれる）。
 async fn an_igen_advance_during_a_request_stops_the_assertion(b: &Bench) {
@@ -1681,6 +1792,7 @@ on_both_backends!(
     credentials_issued_before_an_igen_advance_are_refused,
     permission_delivery_is_bounded_by_the_assertion_size,
     permission_budget_counts_the_whole_set_an_assertion_carries,
+    set_app_permissions_replaces_one_kind_and_refuses_the_rest,
     an_igen_advance_during_a_request_stops_the_assertion,
     issuer_name_rules_follow_the_assertion_grammar,
     review_checks_the_signing_key_again_just_before_signing,

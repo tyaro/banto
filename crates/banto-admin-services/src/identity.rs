@@ -80,7 +80,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::audit::{AuditActor, AuditEntry};
-use crate::permissions::{PermissionCatalog, PermissionEntry, PermissionKey};
+use crate::permissions::{PermissionCatalog, PermissionDiff, PermissionEntry, PermissionKey};
 use crate::users::{bound_username_for_audit, AccountName, UserIdentity, UsersService};
 
 pub use keys::{IssuerKeyStore, IssuerSecrets, MemoryIssuerKeyStore};
@@ -1402,6 +1402,93 @@ impl IssuerService {
                 ))
             }
         }))
+    }
+
+    /// 参加のアプリ `aud` が届けた権限の一覧（届いた順）。登録されていない `aud` は `NotFound`。
+    /// 失効したアプリの一覧も返す（付いている権限を見るため。新しくは付けられない）。読み取りなので監査しない。
+    pub async fn app_permissions(
+        &self,
+        aud: &Audience,
+    ) -> Result<Vec<PermissionEntry>, BantoError> {
+        if self.app_by_aud(aud).await?.is_none() {
+            return Err(BantoError::NotFound {
+                resource: AUDIT_RESOURCE_APPS.to_string(),
+                id: aud.to_string().chars().take(128).collect(),
+            });
+        }
+        self.entries_of(aud).await
+    }
+
+    /// 利用者 `user_id` の、種類 `kind`（権限名の先頭の区切り。`aud` の種類）の権限を `permissions` に
+    /// 入れ替える。**ほかの種類の権限は変えない**。届いた一覧を足した登録簿
+    /// （[`IssuerService::permission_catalog_with_apps`]）で [`UsersService::set_permissions`] を呼ぶので、
+    /// 届いていない名前・載せられない付与は断る（`Validation`、欄 `permissions`。何も書かない）。
+    ///
+    /// - `kind` は、登録された参加のアプリのどれかの種類でなければ `Validation`（欄 `kind`）。
+    /// - `permissions` の名前は、どれも先頭の区切りが `kind` でなければ `Validation`（欄 `permissions`）。
+    /// - `expected_version` は**必須**（`users.version` の楽観ロック）。ほかの種類の権限を読んでから書く
+    ///   ので、読んだ後の他の管理者の変更を黙って上書きしないため。違えば `Conflict`。
+    ///
+    /// 監査の行は `users` の `update`（利用者の管理の権限変更と同じ形の `changes`）。
+    pub async fn set_app_permissions(
+        &self,
+        user_id: i64,
+        kind: &str,
+        permissions: &[PermissionKey],
+        expected_version: i64,
+        actor: &str,
+    ) -> Result<Audited<PermissionDiff>, BantoError> {
+        let apps = self.list_apps().await?;
+        if !apps.iter().any(|app| app.aud.kind() == kind) {
+            return Err(validation(
+                "kind",
+                "登録された参加のアプリの種類ではありません",
+            ));
+        }
+        if permissions
+            .iter()
+            .any(|key| permission_kind(key.as_str()) != kind)
+        {
+            return Err(validation(
+                "permissions",
+                "権限の名前の先頭は、アプリの種類と同じにしてください",
+            ));
+        }
+        let username = self
+            .users
+            .list_users()
+            .await?
+            .into_iter()
+            .find(|user| user.id == user_id)
+            .map(|user| user.username)
+            .ok_or_else(|| BantoError::NotFound {
+                resource: "users".to_string(),
+                id: user_id.to_string(),
+            })?;
+        let catalog = self
+            .permission_catalog_with_apps(self.users.permission_catalog())
+            .await?;
+        let users = self.users.clone().with_permission_catalog(catalog);
+        let mut desired: BTreeSet<PermissionKey> = users
+            .permissions_of(user_id)
+            .await?
+            .into_iter()
+            .filter(|key| permission_kind(key.as_str()) != kind)
+            .collect();
+        desired.extend(permissions.iter().cloned());
+        let desired: Vec<PermissionKey> = desired.into_iter().collect();
+        let diff = users
+            .set_permissions(user_id, &desired, Some(expected_version), actor)
+            .await?;
+        let audit = IssuerAuditEvent::new("update", "users", user_id.to_string()).detail(json!({
+            "username": username,
+            "changes": [{
+                "field": "permissions",
+                "added": diff.added,
+                "removed": diff.removed,
+            }],
+        }));
+        Ok(Audited { value: diff, audit })
     }
 
     /// 利用者 `user` の、宛先 `aud` でのロールと権限。

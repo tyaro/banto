@@ -815,7 +815,8 @@ async fn admin_routes_need_an_admin_session() {
     let before = bench.role.issuer().igen();
     let kid = bench.role.issuer().current_key().kid();
     let credential = format!("/api/identity/apps/{HUB}/credential");
-    let routes: [(Method, &str, &str); 9] = [
+    let perms_of_app = format!("/api/identity/apps/{HUB}/permissions");
+    let routes: [(Method, &str, &str); 11] = [
         (Method::GET, "/api/identity/apps", "identity_apps"),
         (Method::POST, "/api/identity/apps", "identity_apps"),
         (Method::POST, credential.as_str(), "identity_apps"),
@@ -825,6 +826,8 @@ async fn admin_routes_need_an_admin_session() {
         (Method::POST, "/api/identity/keys/rotate", "identity_keys"),
         (Method::POST, "/api/identity/keys/replace", "identity_keys"),
         (Method::GET, "/api/identity/accounts/not-fitting", "users"),
+        (Method::GET, perms_of_app.as_str(), "identity_apps"),
+        (Method::PUT, "/api/identity/accounts/1/permissions", "users"),
     ];
     let body = json!({ "aud": SCADA, "label": "x" }).to_string();
     for (method, path, resource) in &routes {
@@ -1114,4 +1117,184 @@ async fn accounts_not_fitting_are_listed_fixed_and_then_issuable() {
     )
     .await;
     assert_eq!(issued.json()["result"], "issued", "{}", issued.text);
+}
+
+/// 届いた権限を利用者に付ける・外す（`PUT /api/identity/accounts/{id}/permissions`）: その種類だけを
+/// 入れ替え（ほかの種類は残る）、届いていない名前・種類違い・古い `version` は断り、監査は利用者の管理の
+/// 権限変更と同じ形（`users` の `update`）で残る。admin でなければ 403。
+#[tokio::test]
+async fn delivered_permissions_are_granted_and_revoked_per_app_kind() {
+    let bench = Bench::start().await;
+    let hub = bench.register(HUB).await;
+    let scada = bench.register(SCADA).await;
+    bench.deliver(Some(&hub), &["hub.read", "hub.write"]).await;
+    bench.deliver(Some(&scada), &["scada.read"]).await;
+
+    // アプリごとの届いた一覧。知らない宛先は 404。
+    let listed = bench
+        .get(
+            &format!("/api/identity/apps/{HUB}/permissions"),
+            Some(&bench.admin),
+        )
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let keys: Vec<String> = listed
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["key"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(keys, ["hub.read", "hub.write"]);
+    let unknown = bench
+        .get(
+            "/api/identity/apps/other:00112233aabbccdd/permissions",
+            Some(&bench.admin),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+
+    let alice = bench
+        .role
+        .users()
+        .get_by_username("alice")
+        .await
+        .unwrap()
+        .unwrap();
+    let path = format!("/api/identity/accounts/{}/permissions", alice.id);
+    let version = |bench: &Bench| {
+        let users = bench.role.users().clone();
+        async move {
+            users
+                .list_users()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|user| user.username == "alice")
+                .unwrap()
+                .version
+        }
+    };
+    let put = |kind: &str, keys: &[&str], version: i64| json!({ "kind": kind, "permissions": keys, "version": version });
+
+    // 付ける。
+    let granted = bench
+        .send(
+            Method::PUT,
+            &path,
+            Some(&bench.admin),
+            put("hub", &["hub.read", "hub.write"], version(&bench).await),
+        )
+        .await;
+    assert_eq!(granted.status, StatusCode::OK, "{}", granted.text);
+    assert_eq!(
+        granted.json(),
+        json!({ "added": ["hub.read", "hub.write"], "removed": [] })
+    );
+    // 別の種類を付けても、hub のものは残る。
+    let other = bench
+        .send(
+            Method::PUT,
+            &path,
+            Some(&bench.admin),
+            put("scada", &["scada.read"], version(&bench).await),
+        )
+        .await;
+    assert_eq!(other.status, StatusCode::OK, "{}", other.text);
+    // 外す（その種類だけ）。
+    let revoked = bench
+        .send(
+            Method::PUT,
+            &path,
+            Some(&bench.admin),
+            put("hub", &["hub.read"], version(&bench).await),
+        )
+        .await;
+    assert_eq!(
+        revoked.json(),
+        json!({ "added": [], "removed": ["hub.write"] })
+    );
+    let held: Vec<String> = bench
+        .role
+        .users()
+        .permissions_of(alice.id)
+        .await
+        .unwrap()
+        .iter()
+        .map(|key| key.as_str().to_owned())
+        .collect();
+    assert_eq!(held, ["hub.read", "scada.read"]);
+
+    // 断る: 届いていない名前・種類違い・登録のない種類・古い version。何も書かない。
+    let current = version(&bench).await;
+    for (body, status, field) in [
+        (
+            put("hub", &["hub.admin"], current),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("permissions"),
+        ),
+        (
+            put("hub", &["scada.read"], current),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("permissions"),
+        ),
+        (
+            put("nope", &["nope.read"], current),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("kind"),
+        ),
+        (
+            put("hub", &["hub.write"], current - 1),
+            StatusCode::CONFLICT,
+            None,
+        ),
+    ] {
+        let refused = bench
+            .send(Method::PUT, &path, Some(&bench.admin), body.clone())
+            .await;
+        assert_eq!(refused.status, status, "{body}: {}", refused.text);
+        if let Some(field) = field {
+            assert_eq!(refused.json()["field_errors"][0]["field"], field);
+        }
+    }
+    assert_eq!(version(&bench).await, current);
+
+    // admin でなければ 403、何も変わらない。
+    let denied = bench
+        .send(
+            Method::PUT,
+            &path,
+            Some(&bench.editor),
+            put("hub", &["hub.write"], current),
+        )
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    assert_eq!(version(&bench).await, current);
+
+    // 監査: 通った 3 回だけ `users` の `update`（権限の差分つき。失敗・403 は `denied` の 1 行）。
+    let rows = audit_rows(&bench.db).await;
+    let updates: Vec<&AuditRow> = rows.iter().filter(|row| row.0 == "update").collect();
+    assert_eq!(updates.len(), 3);
+    for row in &updates {
+        assert_eq!(
+            (
+                row.1.as_str(),
+                row.2.as_deref(),
+                row.3.as_deref(),
+                row.4.as_str()
+            ),
+            (
+                "users",
+                Some(alice.id.to_string().as_str()),
+                Some("boss"),
+                "rest"
+            )
+        );
+    }
+    let detail: Value = serde_json::from_str(updates[2].6.as_deref().unwrap()).unwrap();
+    assert_eq!(detail["username"], "alice");
+    assert_eq!(
+        detail["changes"][0],
+        json!({ "field": "permissions", "added": [], "removed": ["hub.write"] })
+    );
 }
