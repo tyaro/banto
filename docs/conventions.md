@@ -299,6 +299,13 @@ tauri を含まない headless のビルドには入らない。窓の位置を�
 ブラウザーの表示は CSP と bearer token で使えないこと。pdf.js は使うときに動的 import で読み、worker・CMap・
 標準フォントの URL は呼び出し側が渡す。lockfile に増えるのは `pdfjs-dist` の 1 つ。増加量の測定と、ADR-0040 が
 同じ pdf.js を採らなかった場面との違いは ADR に書いた。コアとテンプレートのアプリには入れない）。
+複数のアプリで利用者を共有する（Issue #1195）ために、新しい crate `banto-identity` が `ed25519-dalek` を直接の依存にする判断は
+[ADR-0042](adr/0042-shared-identity-assertion.md)（11 件目。**Accepted。`Cargo.toml`・`Cargo.lock` が変わるのは段 B1 の PR**。
+証明の Ed25519 の署名と確かめに使い、暗号は自前で持たない。`default-features = false` で `std`・`zeroize` だけ。
+`Cargo.lock` に増える見込みは 6 つで、うち 1 つは 2 つ目の版の `sha2` 0.10。C のコードは増えない。直接の依存に持つのは
+`banto-identity` だけで、`banto-admin-services`・`banto-server` からは既定で off の feature `identity` の内側でだけ使う。
+発行元への通信はアプリが差し込み、TLS・HTTP のクライアントは足さない（ADR-0003 は変えない）。`ring`・`aws-lc-rs`・
+`ed25519-compact`・JWT の crate との比べは ADR に書いた）。
 
 ## 4. コア → オプションの逆依存禁止 [機械検査済み]
 

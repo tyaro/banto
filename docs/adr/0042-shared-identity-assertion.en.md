@@ -1,0 +1,431 @@
+# ADR-0042: The parts for sharing users across apps live in a new crate `banto-identity` (an Ed25519-signed assertion) and in a joined app's `AuthState`
+
+> 日本語: [0042-shared-identity-assertion.md](0042-shared-identity-assertion.md)
+
+- Status: Accepted (step B0 of Issue #1195. The 8 items that were "Open questions" were closed by the owner's
+  decisions of 2026-12-11; see "Owner's decisions" below)
+- Date: 2026-12-11
+- Related: Issue #1195 / the downstream design document, banto-industrial PR #1529
+  (`docs/common-auth/common-auth-design.md`; D1 to D13 were decided by the downstream owner on 2026-12-11) /
+  [conventions.md](../conventions.md) §1, §2, §3, §4, §6, §11 /
+  [ADR-0002](0002-minimal-dependencies.en.md), [ADR-0003](0003-tls-via-reverse-proxy.en.md),
+  [ADR-0013](0013-sysinfo-system-metrics-feature.en.md), [ADR-0014](0014-account-bound-session-revocation.en.md),
+  [ADR-0017](0017-credential-less-grant.en.md), [ADR-0031](0031-user-permissions-separate-axis.en.md),
+  [ADR-0034](0034-owner-identity-builtin-admin.en.md)
+
+## Context
+
+The four downstream apps (banto-industrial) run together on one PC or one LAN at a site. Today each of them keeps
+its own users table through banto's authentication. Users and permissions are managed in four places, and the
+audit logs cannot be matched to the same person (Issue #1195).
+
+The downstream has decided the following (D1 to D13 in §12 of its design document). This ADR does not change it.
+
+- One app (the **issuer**) holds the users table. The other apps (**joined**) only verify an Ed25519-signed
+  **assertion** the issuer gives out. They hold no users table and no passwords.
+- A joined app **exchanges** the assertion for its own session at login. The browser, Tauri and WebSocket carry
+  the same session token as today.
+- A joined app asks the issuer to **review** each session every 60 seconds. While the issuer is down, sessions
+  that are already logged in keep working until they expire, and a new login gets 503.
+- API keys are out of scope (they stay in each app).
+
+What this ADR decides is where in banto these parts live, in what shape, and how they fit banto's conventions.
+Five points need fitting.
+
+1. **Dependencies** (conventions §3). `Cargo.lock` has no signature crate (none of `ed25519`, `ring`, `rustls`.
+   It does have `sha2` 0.11, `getrandom`, `rand_core`, `zeroize`, `subtle`).
+2. **TLS** (ADR-0003). banto has no TLS. `reqwest` 0.13.4 is in `Cargo.lock`, but only because `tauri` pulls it,
+   and it pulls no TLS implementation (`rustls`, `native-tls`, `hyper-tls`). `banto-server` has no HTTP client.
+   A joined app, however, relays the user's password to the issuer, so it needs a channel whose peer it has
+   verified.
+3. **Session validation** (conventions §6 "a session is checked against the account on every request",
+   ADR-0014). Today's `SessionLookup` takes a username and returns the row of `users` in the app's own DB. A
+   joined app has no such row. `SessionStamp.account_id` and the argument of `PermissionReader` also assume
+   `users.id` (`i64`).
+4. **"When the store cannot answer, fail the request"** (the same section). The downstream decision (D6) lets
+   logged-in sessions through while the issuer cannot be reached.
+5. **Audit** (ADR-0034 §3). `AuditActor.id` and `audit_log.actor_id` are `users.id` of the app's own DB. In a
+   joined app they are always empty.
+
+## Decision
+
+### 1. Where: the pure parts in a new crate `banto-identity`; issuer and joined behind the feature `identity`
+
+| Place                                            | Contents                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`crates/banto-identity`** (a new public crate) | The assertion format, signing and verifying, the key list and the handover signatures, and the rule that decides when to review. **No IO**: it touches no file, network, DB, clock or random source; key seeds, `nonce`s and elapsed time are arguments. No dependency on `tokio`, `axum`, `sqlx`, `tauri` |
+| Feature `identity` of `banto-admin-services`     | The issuer service (on top of `UsersService`: issue an assertion, review one, the per-app permission lists). It does not know tauri, axum or HTTP (conventions §2)                                                                                                                                         |
+| Feature `identity` of `banto-server`             | The issuer's endpoints (a `Router` **separate from** `auth_routes`; the app decides which listener serves it) and the assembly of a joined `AuthState`                                                                                                                                                     |
+| The app (downstream)                             | Where the keys and the join settings are stored (a protected folder), the channel to the issuer (decision §3), subcommands such as `prepare-identity` and `join-identity`, and the listener that serves the issuer's endpoints                                                                             |
+
+- The feature `identity` is **off by default**. A build without it contains neither `banto-identity` nor the
+  signature crate (the same shape as `system-metrics`, [ADR-0013](0013-sysinfo-system-metrics-feature.en.md)).
+  The core does not depend on `banto-identity` (conventions §4).
+- Only `banto-identity` has the signature crate as a direct dependency. Other crates use `banto-identity`'s
+  types only and do not expose the signature crate's types in their own public API.
+
+### 2. The signature dependency is `ed25519-dalek` 2.x (an "add" exception to conventions §3, the 11th)
+
+- `ed25519-dalek = { version = "2", default-features = false, features = ["std", "zeroize"] }`. The features
+  `rand_core`, `pkcs8`, `pem`, `serde` and `fast` are not used. A key is made from a 32-byte seed, and the caller
+  passes the seed from the OS random source.
+- Verification uses `verify_strict` (it rejects small-order public keys and non-canonical signatures).
+- `Cargo.lock` gains 6 entries: `ed25519-dalek`, `ed25519`, `signature`, `curve25519-dalek`,
+  `curve25519-dalek-derive`, and a second version of `sha2`, 0.10 (`ed25519-dalek` 2.x is on the `digest` 0.10
+  line; `digest` 0.10, `subtle`, `zeroize`, `cpufeatures` 0.2 and `rustc_version` are already there). No C code
+  is added.
+- base64url (no padding) and hex are written inside `banto-identity` (a few dozen lines together; padding,
+  non-canonical trailing bits and out-of-range characters are rejected). `base64` does not become a direct
+  dependency. JSON is `serde_json`, and the hash for `kid` is the `sha2` 0.11 already in use.
+- The comparison of candidates and how the increase was measured are under "Alternatives considered" and
+  "Increase".
+
+### 3. banto does not own the channel to the issuer; the app injects it (ADR-0003 is unchanged)
+
+- `banto-server` adds neither TLS nor an HTTP client. A joined `AuthState` **receives from outside an async
+  function** that does one round trip to the issuer (request bytes to response bytes), the same closure
+  injection as `CredentialVerifier`.
+- The contract of that function: **an encrypted channel whose peer has been verified to be the pinned issuer**
+  (on the same PC too, so that a hijacked port cannot receive passwords as a fake issuer). The downstream
+  implements it with the pinned TLS client it already has (the `banto-hub-tls-trust` family). banto ships no
+  plaintext implementation outside its tests.
+- The same holds for the issuer's endpoints. `banto-server` provides only a `Router`; the app owns the TLS
+  listener (the downstream Hub's loopback TLS). Terminating at a reverse proxy (ADR-0003) also works.
+- The signature stays as a defense separate from the channel. It keeps the identity of an assertion (the
+  issuer's key) apart from the TLS certificate, and lets the issuer review without holding a session table
+  (§3.3 of the downstream design document).
+- Tests inside banto inject a function that calls the issuer's `Router` directly in the same process (no
+  network).
+
+### 4. The assertion format (a custom format with a fixed algorithm; not JWT)
+
+- The string is `bia1.<base64url of the payload>.<base64url of the signature>`. `bia1` names the version and the
+  algorithm (Ed25519), and **the assertion has no field that selects an algorithm**.
+- What is signed is `"banto-identity-assertion-v1\n"` followed by the payload bytes as they are. The verifier
+  checks the signature of the received bytes **before** reading the JSON (no canonicalization). The key list and
+  the handover signatures use other prefixes (`banto-identity-keylist-v1`, `banto-identity-handover-v1`), so a
+  signature cannot be reused across purposes.
+- The payload is a JSON object. **Unknown, duplicate and missing fields are rejected.** Adding a field raises the
+  version (`bia2`). The whole string has a length limit (about 4 KiB), checked before decoding.
+
+| Field        | Contents                                                                                                                                                                                                                 | What a joined app checks                                                                                                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `iss`        | The issuer's id (a random value made when the issuer was created)                                                                                                                                                        | Equals the value pinned at join                                                                                                                                                                  |
+| `kid`        | The id of the signing key (hex of the first 16 bytes of the SHA-256 of the public key)                                                                                                                                   | Is in the pinned key list                                                                                                                                                                        |
+| `aud`        | The audience, `<app kind>:<instance id>`                                                                                                                                                                                 | **Equals itself exactly**                                                                                                                                                                        |
+| `nonce`      | The single-use value the app sent with its request (128 random bits)                                                                                                                                                     | Equals an unused value the app issued (once only)                                                                                                                                                |
+| `sub`        | The never-changing id = `users.account_uid` (ADR-0034 §1)                                                                                                                                                                | The audit key and `Identity.account_id`. Never an input to authorization                                                                                                                         |
+| `name`, `dn` | Username and display name                                                                                                                                                                                                | Length and characters. They become `Identity.id` and `Identity.name`                                                                                                                             |
+| `role`       | The role for this audience                                                                                                                                                                                               | A value not in the list the app passed is rejected (`banto-server` only carries the role as a string)                                                                                            |
+| `perms`      | The permissions of this audience only (names whose first segment equals the kind in `aud`)                                                                                                                               | Keep only those in the app's `PermissionCatalog`; drop unknown ones                                                                                                                              |
+| `gen`        | The issuer's `users.auth_epoch`                                                                                                                                                                                          | Not compared (the issuer compares it at review)                                                                                                                                                  |
+| `igen`       | The issuer's generation (a number kept outside the DB, in the same protected place as the key; advanced when the DB is restored or replaced)                                                                             | Not compared (at review the issuer compares it with the current value; a mismatch means revoked)                                                                                                 |
+| `auth_time`  | When the password was verified (the issuer's clock)                                                                                                                                                                      | A record only                                                                                                                                                                                    |
+| `sx`         | **The review cut-off time** (the issuer's clock, Unix seconds). Fixed at the first exchange as `auth_time` + the session's longest lifetime (normally 8 hours; for "remember", a setting, 30 days by default downstream) | Not compared (at review the issuer compares it with its own clock). **Never extended by a review**                                                                                               |
+| `iat`, `ttl` | When it was issued, and for how many **seconds it can be exchanged** (default 120)                                                                                                                                       | Used **only** at an exchange: count `ttl` seconds from receipt on its own monotonic clock. `iat` is not compared to its clock. Not used as the expiry of the previous assertion sent to a review |
+| `remember`   | Whether the login asked to be remembered                                                                                                                                                                                 | Selects the session's lifetime                                                                                                                                                                   |
+
+- **The review contract** (the fields are in the table above; the exchange is in decision §6): the expiry of a
+  new exchange (`ttl`, short) and the period in which an existing session can be reviewed (until `sx`) are
+  **separate contracts**. The previous assertion sent to a review has usually passed `ttl` already (idle time,
+  an issuer outage), so `iat` and `ttl` are not looked at.
+  - Only the **same app** that registered when it joined can ask for a review (identified by its per-app
+    credential, the same `aud`; the new assertion carries the same `aud`).
+  - At a review the issuer checks, besides the signature (current or retired key) and `iss`: `aud` (matches the
+    registration), `gen` (the current `auth_epoch`), `igen` (the issuer's current generation) and `sx` (the
+    issuer's clock is before it). If any one fails, it answers "revoked" (with a reason).
+  - **`sx` is not extended.** The new assertion a review returns carries `auth_time`, `sx` and `remember`
+    unchanged. Once `sx` has passed, the review is refused (revoked: expired) and the user logs in again. `sx`
+    and `auth_time` are both the issuer's clock, so skew between PCs does not matter.
+  - `igen` guards against restoring the issuer's DB. Even if a restore rolls `auth_epoch` back, `igen` lives
+    outside the DB and stays advanced, so an assertion issued before the restore cannot be reviewed even with
+    the same `sub` and `gen`.
+- The names of the app kinds in `aud` (`hub`, `alarm`, ...) and the permission namespaces belong to the
+  downstream. banto fixes the grammar only (the kind is `[a-z][a-z0-9_]*`, like a segment of a permission name;
+  the instance id is hex) and holds no list of kinds.
+- **Clock skew**: wall clocks are not compared. Freshness is the `nonce`; expiry is the monotonic clock
+  (`AuthState` already uses one). A joined app remembers the `nonce`s it issued in a bounded table for `ttl`.
+  When `iat` is far from its own clock it only warns in the log and the status.
+- The assertion type prints nothing of its contents in `Debug`. Assertions, `nonce`s and relayed passwords go
+  neither into the audit `detail` nor into logs (added to conventions §6 "no secrets in the audit detail").
+
+**Why not JWT**: (a) a format where the token selects `alg` is a source of confusion bugs; one algorithm is
+enough. (b) Both ends are banto parts; no interoperation with other products is needed. (c) JWT crates
+(`jsonwebtoken` and the like) bring a crypto crate such as `ring` or `aws-lc-rs`, plus PEM and base64 crates,
+for a single use of EdDSA. (d) JWT expiry (`exp`) compares wall clocks, which does not suit site PCs without
+time synchronization. (e) Usual JWT readers let unknown claims through; here they must be rejected.
+
+### 5. The key list and the handover
+
+- The issuer's key is one Ed25519 pair. **The secret key, `iss` and `igen` go neither into the DB nor into a
+  backup.** The app owns where they are stored and passes them to `banto-identity` as bytes.
+- The key list (`iss`, the current key, the next key) is signed with the current key. A planned rotation keeps
+  every **handover** ("previous key to next key", signed with the previous key) and returns the chain from a
+  given `kid` to the current key. An app that missed several rotations verifies the chain one step at a time
+  from the last `kid` it trusted. If the chain breaks, pinning starts over.
+- A rotation after a leak or a loss makes no handover (it cuts the chain).
+- A retired key is not used for new exchanges. It is used only by the issuer's review (verifying the signature
+  of the previous assertion), for the longest time a review can still arrive (until `sx`; in practice the app cuts the session earlier at
+  the limit while down).
+- `banto-identity` owns only the **format, signing and verifying** of the key list and the chain. Where they
+  are read from, whether the storage is protected (owner, ACL), and comparing fingerprints are the app's job.
+
+### 6. Exchange, review, and while the issuer is down
+
+- **Exchange**: a joined app's `POST /api/auth/login` is the same endpoint as today. Behind it, the app relays
+  the credentials and a new `nonce` to the issuer, verifies the returned assertion, and creates a session in
+  today's `AuthState`. The assertion never goes to the browser.
+- **Telling apps apart**: at join, the issuer issues a **per-app secret**. The issuer keeps only its hash (the
+  same treatment as today's API keys; no new dependency). A joined app attaches that secret to every request to
+  the issuer (asking for an assertion, review, delivering a permission list). The credential is bound to the
+  `aud`, so an app without a credential cannot claim that `aud`. How to reissue or revoke a credential is
+  decided in step B2.
+- **Throttle**: the joined app's existing limit (`RateLimitPolicy`) applies **before the relay** (the same order
+  as conventions §6 "throttle before the expensive check"). The issuer has its own login-failure limit, keyed by
+  **`aud` plus the user's IP**: the identified joined app relays the user's IP, and the issuer counts in two
+  buckets ("`aud` + IP + username" and "`aud` + IP") and adds an overall limit per `aud`. This trusts the joined
+  app's report (the credential identifies the app).
+- **Review**: when a request arrives and 60 seconds (the default) have passed since that session was last
+  verified, the app sends "the previous assertion and a new `nonce`" to the issuer. The issuer verifies its own
+  signature (the app is identified by its per-app credential), checks that `aud` matches that credential's
+  registration, that the user named by `sub` exists and is enabled, that `gen` and `igen` are still current and
+  that `sx` has not passed, and if all hold it returns a new assertion with **the current role and permissions**
+  (`sx` unchanged). If any fails it answers "revoked". There is no timer. Only one review
+  per session runs at a time, and its wait is bounded. The periodic re-check of SSE and WebSocket
+  (`revalidate`) goes through the same path.
+- **Four outcomes**: (1) a new assertion: replace role and permissions. (2) The issuer clearly answers
+  "revoked": end the session. (3) **The issuer cannot be reached** (cannot connect, timed out): **let the
+  request through on the last assertion** (until the limit), and wait a little before the next attempt (do not
+  make every request wait). (4) **An answer arrived but cannot be verified** (the peer's identity, the
+  signature, `aud`, `nonce` and so on do not match): **refuse that request**, do not update permissions, and
+  notify operations (log, audit and so on; the means is decided in step B3). Outcome (4) is **not mixed** with
+  (3): that would open a hole for a forged answer or a mix-up. Deciding that the issuer has recovered (treating
+  it as back from unreachable, advancing the last-review time) is done **only on a verified answer**.
+- **Limit while down**: the time since the last successful review is bounded. By default a normal session runs
+  until it expires, and a remembered session is cut after 24 hours. The app counts it on its own monotonic
+  clock. This is the app-side guard and is separate from `sx` (the issuer-side cut-off); it is not the value of
+  `sx` (`sx` is the longest lifetime, 30 days by default for a remembered session). If the issuer recovers
+  within the limit, the review passes on the previous assertion even though its `ttl` has passed.
+- **Outcomes by scenario** (acceptance conditions for B1 to B3): (a) **A planned key rotation is crossed**: the
+  previous assertion is verified with the retired key, the new one is issued with the current key; the
+  session continues. (b) **The issuer is down longer than `ttl` and recovers**: if the downtime is within the
+  limit above and the session's expiry, the first review after recovery passes on the previous assertion whose
+  `ttl` has passed, and permissions are updated; a session past the limit or expiry has already been cut by the
+  app. (c) **Explicit revocation** (`gen` advanced, `igen` advanced, key rebuilt after a leak): the next review
+  answers revoked and the session is cut. (d) **`sx` passes**: the review is revoked (expired) and the user
+  logs in again.
+- **New logins**: when the issuer cannot be reached, 503 (with a reason; the same response shape as today's
+  `LoginOutcome::Unavailable`). **The app never falls back to its own users table.**
+- When to review, the limit and the handling of outcomes are one pure rule in `banto-identity` that takes
+  elapsed time as an argument. REST's `AuthState` and the Tauri session (the desktop build) call the same rule
+  (conventions §1).
+- 60 seconds, 120 seconds and 24 hours are banto's defaults (the owner's decision of 2026-12-11) and are
+  configurable (§14 of the downstream design document: they are not measured values).
+
+**How the conventions are re-read** (conventions §6 is edited in the PR of step B3):
+
+- "A session is checked against the account on every request" becomes, for a joined session, "is checked
+  against the issuer within 60 seconds".
+- "When the store cannot answer, fail the request; neither revoke nor let through" is replaced, for the review
+  of a joined session only, by outcome (3) (while unreachable, let through up to the limit), outcome (4) (an
+  answer that cannot be verified is refused) and the limit above. Only "unreachable" is let through. Self-managed sessions (today's shape) do not
+  change.
+
+### 7. `AuthState`: a third `SessionValidation` that keys the assertion by session
+
+`SessionLookup` is keyed by username, so it cannot tell two sessions of the same user apart (normal and
+remembered, for example) and cannot hold an assertion per session. Therefore:
+
+- `SessionValidation` gets a third form (tentatively `External`). It takes two functions: login (credentials to
+  a session with an assertion, or "unreachable") and review (that session's assertion to the four outcomes of
+  decision §6).
+- The token record (`TokenRecord`) holds a per-session **external binding** (the last assertion, its
+  permissions, `sub`, and the elapsed time of the last verification). It holds no `SessionStamp` (`users.id`
+  and `auth_epoch`). An `External` state rejects an account token without a binding (the same direction as
+  today's "a token without a stamp is rejected").
+- Permissions are read from the binding. `PermissionReader` (whose argument is `users.id`) is not called for a
+  joined session. From putting `SessionPermissions` into the request extensions onward, nothing changes.
+- A review awaits, so its result is applied to **the token's state after the wait** (the same rule as today's
+  `settle_lookup`: a token logged out or expired during the wait does not pass).
+- The shapes of `Identity`, `SessionStamp`, `SessionLookup`, `PermissionReader` and `CredentialVerifier` do not
+  change. `user_auth_state` (self-managed) stays as it is; the joined assembly is a separate function.
+- Grants (ADR-0017), the auth-mode generation (ADR-0034 §6), the idle limit, logout and `SseAuthBinding` apply
+  to joined sessions as they do today. Grants and no-login mode do not go through the issuer.
+- A joined app does not mount `users_router` or `extra_auth_router` (password change and so on).
+  `GET /api/auth/status` gains where users are managed (steps B3 and B5).
+
+Type names and arguments are decided in the PR of step B3. What this ADR fixes is the properties above.
+
+### 8. Audit: add `actor_uid` (`users.account_uid`)
+
+- `AuditActor` gets `uid: Option<String>` and `audit_log` gets `actor_uid` (TEXT, nullable). The migration is a
+  new number in both dialects (conventions §11; released files are not changed).
+- **A self-managed account session also writes `actor_uid`** (its own `users.account_uid`), so that the audit of
+  the issuer app and the audit of a joined app can be queried by the same value.
+- A joined session: `actor_uid` = `sub`, `actor_id` = NULL, `actor_kind` = `account`; `actor_username` and
+  `actor_role` are the snapshot of the assertion at authorization (today's "snapshot at the time of
+  authorization" rule).
+- Grants, the built-in `admin`, local and CLI actors have no `actor_uid` (they have no `account_uid`).
+- `actor_uid` is a record only, never an input to authorization (like `actor_kind`).
+- The issuer records in its own audit that it issued or refused an assertion and that a review answered
+  "revoked" (with the audience `aud`; the IP reported by the relaying app, identified by its credential, is recorded as reported).
+
+### 9. Out of scope
+
+- **API keys** (machine connections). They stay in each app and do not go through the issuer.
+- Single sign-on, and carrying or forwarding the assertion itself (`exp` and the allowed skew are decided then).
+- Change notifications (a way to take effect faster than 60 seconds).
+- Where the keys and the join settings are stored, checking that the storage is protected, comparing
+  fingerprints, TLS, and the subcommands (decisions §1, §3, §5).
+- Importing users (the downstream `import-users`).
+
+## Steps (a summary of the table in Issue #1195)
+
+| Step          | Contents                                                                                                                                                                                                      | Decided by this ADR                                                                                                                                                                                                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B0            | This ADR                                                                                                                                                                                                      | —                                                                                                                                                                                                                                                                                                             |
+| B1            | `banto-identity`: the assertion format, signing, verifying, the key list and chain, the review rule. Test vectors (reject another `aud`, another `iss`, an unknown field, a broken signature, a used `nonce`) | Decisions §1, §2, §4, §5. The conventions §3 list and the external-consumer fixture are updated in this PR. The review rule puts `sx` (not extended), `igen`, the `aud` check and scenarios (a) to (d) of decision §6 into the test vectors                                                                   |
+| B2            | Issuer: the service (`banto-admin-services`) and the endpoints (`banto-server`). Issue, review, the key list and chain, the per-app permission lists. The login-failure limit                                 | Decisions §1, §6 (how to reissue or revoke a per-app credential is also decided here). Acceptance: after a planned rotation a review passes on a retired-key assertion; revoked if `gen` or `igen` advanced or `sx` passed; another app's `aud` is refused; the returned assertion keeps `sx` and `auth_time` |
+| B3            | The joined `AuthState` (`External`), the injected channel, the rules while the issuer is down. The re-reading of conventions §6                                                                               | Decisions §3, §6, §7. **The pinned TLS client does not go into banto** (the downstream owns it). Acceptance: scenarios (a) to (d), and an unverifiable answer is refused (no permission update, operations notified)                                                                                          |
+| B4            | `actor_uid` in the audit (`AuditActor`, migration)                                                                                                                                                            | Decision §8. Can proceed independently of B1 to B3                                                                                                                                                                                                                                                            |
+| B5            | Screens (packages): per-app permissions on the issuer's users screen, the notice in a joined app, "cannot connect" on the login screen                                                                        | —                                                                                                                                                                                                                                                                                                             |
+| B6 (optional) | Split the migrations into "authentication" and "admin base"                                                                                                                                                   | Not decided here                                                                                                                                                                                                                                                                                              |
+
+Whether each step is a major or a minor release is judged in its PR against the rules in
+[publishing.md](../publishing.md). Expected: the new public field of `AuditActor` (B4) and the new form of
+`SessionValidation` (B3) break downstream sources that write struct literals or exhaustive `match`es.
+
+## Owner's decisions (2026-12-11)
+
+The owner decided the 8 items that were "Open questions" as follows.
+
+1. **The signature crate is `ed25519-dalek`.** Even though the downstream `Cargo.lock` has `ring`, the choice
+   follows banto's conventions (no added C code, pull only what is needed).
+2. **The app injects the channel to the issuer** (decision §3). The pinned TLS client is owned by a downstream
+   shared crate.
+3. **The template app (`banto-serve` and `src-tauri` of `admin-template`) is not wired.** The joined session on
+   the Tauri side is written by the downstream apps. There is no scaffold change.
+4. **The issuer tells joined apps apart by a per-app credential** (decision §6). At join the issuer issues a
+   per-app secret and keeps only its hash; the joined app attaches it to each request to the issuer. An app
+   without a credential cannot claim that `aud`. Reissue and revocation are decided in step B2.
+5. **The key of the issuer's login-failure limit is `aud` plus the user's IP** (decision §6). It counts in two
+   buckets (`aud` + IP + username, `aud` + IP) and adds an overall limit per `aud`. It trusts the joined app's
+   report of the IP (the credential identifies the app).
+6. **"Unreachable" and "an answer that cannot be verified" are separated** (outcomes (3) and (4) of decision
+   §6). While the issuer cannot be reached, requests pass on the last assertion up to the limit (`sx` and the
+   limit while down). When an answer arrives but cannot be verified (the peer's identity, the signature, `aud`
+   and so on do not match), that request is refused, permissions are not updated, and operations are notified.
+   Recovery is decided only on a verified answer. (Changed by the owner on 2026-12-11 after the cross review;
+   it was first "an unverifiable answer is let through like unreachable".)
+7. **Old `actor_uid` rows are not filled by the migration of step B4.** The downstream does it in its procedure
+   before it drops its `users` table (banto does not rewrite existing rows).
+8. **The defaults (review 60 seconds, assertion 120 seconds, the 24-hour limit for remembered sessions) become
+   banto's defaults.** The 24 hours is the "limit while down" the app counts; it is separate from the issuer's
+   cut-off time `sx` (the session's longest lifetime).
+
+## Alternatives considered
+
+### The signature crate
+
+The counts were taken by adding one candidate to an empty crate that copies banto's `Cargo.lock`, running
+`cargo tree -e normal,build` for both Windows (msvc) and Linux (gnu), and counting the "name + version" pairs
+that are not in the original `Cargo.lock` (2026-12-11).
+
+| Candidate                        | Added to `Cargo.lock`                                   | Assessment                                                                                                                                                                                                                |
+| -------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`ed25519-dalek` 2.2 (chosen)** | 6 (one of them a second version of `sha2`, 0.10)        | Rust only. The same foundation as the RustCrypto family already in use (`argon2`, `sha2`, `digest`, `subtle`, `zeroize`). Has `verify_strict`. Features let it pull only what is needed. The smallest binary increase     |
+| `ring` 0.17                      | 2 (`ring`, `untrusted`; `cc` is already there)          | The fewest crates. It builds a large C and assembly crypto library in for one use of Ed25519. The downstream already has it for TLS, so nothing is added there. It would line up if banto took rustls (it does not today) |
+| `aws-lc-rs` 1.19                 | 6 (`aws-lc-sys`, `cmake`, `fs_extra`, `jobserver`, ...) | The build needs CMake and C tools. Windows builds and CI get heavier. FIPS is not a requirement                                                                                                                           |
+| `ed25519-compact` 2.6            | 1 (no dependencies)                                     | The fewest, and Rust only. Its use and third-party review are narrower than `ed25519-dalek` and `ring`. Not chosen for a part that sits on a security boundary                                                            |
+| Write it ourselves               | 0                                                       | Not chosen. banto does not own cryptography (the conventions §3 criteria "security boundary" and "many edge cases")                                                                                                       |
+| ECDSA P-256, JWT (EdDSA)         | —                                                       | Downstream D3 decided Ed25519 and a fixed format. The reasons against JWT are in decision §4                                                                                                                              |
+
+Weak points of `ed25519-dalek`: 2.x is on the `digest` 0.10 line, so `sha2` is present in two versions (it can
+go back to one when the next line is stable). `curve25519-dalek` has had a timing-variability advisory (fixed in
+4.1.3), so `cargo audit` has more to follow.
+
+### The channel to the issuer
+
+| Option                                                            | Assessment                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A. The app injects it (chosen)**                                | No dependency is added to banto. ADR-0003 stays as it is. The downstream already has a pinned TLS client. Weak points: banto alone cannot run a joined setup across processes (its tests run in one process), and the contract (a verified peer) cannot be enforced by types |
+| B. A `tokio-rustls` and `hyper-util` client inside `banto-server` | `Cargo.lock` gains 6 (`rustls`, `rustls-pki-types`, `rustls-webpki`, `tokio-rustls`, `ring`, `untrusted`). banto would own the certificate-pinning verifier. It brings in, from the client side, the rustls that ADR-0003 put on hold                                        |
+| C. Make `reqwest` a direct dependency and add a TLS feature       | `reqwest` is there only through `tauri` today, without TLS. A headless build would newly contain `reqwest` and a TLS stack. More than B                                                                                                                                      |
+| D. The OS TLS (`native-tls`)                                      | Needs OpenSSL on Linux. Pinning a self-signed certificate is awkward                                                                                                                                                                                                         |
+| E. Plaintext on loopback, relying on the signature alone          | The signature protects the assertion but not **the relayed password** (a hijacked port on the same PC receives it as a fake issuer). A scheme that does not send the password (PAKE) is too large                                                                            |
+
+B is reconsidered, behind a feature, when a second downstream needs the same client (see "When to reconsider").
+
+### Binding a session to its assertion
+
+| Option                                                                      | Assessment                                                                                                                                                            |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **a. A third form of `SessionValidation` (chosen)**                         | The token record holds the binding. The two existing forms and their users (self-managed apps) do not change                                                          |
+| b. Keep `SessionLookup` and hold a username-to-last-assertion table outside | Two sessions of the same user cannot be told apart. There is no hook to clean the table on logout or expiry                                                           |
+| c. Change the argument of `SessionLookup` to a session reference            | The function shape changes for every downstream, self-managed apps included, with no gain on the self-managed side                                                    |
+| d. A separate state type for joined apps                                    | The token table, grants, the auth-mode generation and the SSE binding would exist twice. `require_auth` and every endpoint take `AuthState`, so it would be a rewrite |
+
+### How the issuer tells apps apart, and the key of the login-failure limit
+
+| Option                                                                               | Assessment                                                                                                                                 |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| **A per-app secret (only the hash kept) binding a credential to the `aud` (chosen)** | The same treatment as today's API keys, with no new dependency. An app without a credential cannot claim an `aud`                          |
+| Only the `aud` registered at join                                                    | An `aud` is a public value, so merely claiming it could ask for assertions and replace permission lists. Not chosen                        |
+| A key pair per app (the app signs its requests)                                      | More to store and distribute, and a second signature-verification path. A secret is enough for the relay. Not chosen                       |
+| **`aud` plus the user's IP (chosen)**                                                | Naming a user cannot fill another app's or another IP's bucket. The per-`aud` overall limit contains one runaway joined app                |
+| `aud` plus username                                                                  | A user of another app could lock a user out by naming them. Not chosen                                                                     |
+| As it is (the IP stays the joined app's own; one bucket whichever app)               | The relaying app's IP is the same for all users, so one user's failures affect everyone, and the username becomes the only key. Not chosen |
+
+## Increase (how it was measured, and the result)
+
+- `Cargo.lock`: as in the table above (6 for `ed25519-dalek`). Nothing is added to a build without the feature
+  `identity`.
+- Binary: an executable that only makes a key from a 32-byte seed, signs and verifies was built with
+  `cargo build --release` (default profile, Windows x86_64 msvc, cargo 1.100.0) and compared with an executable
+  that does nothing (137,728 bytes). `ed25519-dalek` +92 KiB (231,936), `ed25519-compact` +312 KiB (457,728),
+  `ring` +349 KiB (495,616). The increase in real downstream binaries is measured and written in the PR of step
+  B1.
+
+## The four template-scope criteria
+
+| #   | Criterion      | Judgement                                                                                                                                                                                          |
+| --- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Cross-cutting  | Partly. A site with one app does not need it. Setups with several banto apps at one site all need it, and the four downstream apps use it                                                          |
+| 2   | Easy to remove | Yes. The feature `identity` is off by default. If unused, delete `crates/banto-identity` and the feature definitions. `actor_uid` (B4) is outside the feature and stays                            |
+| 3   | No substitute  | Partly. An external authentication server (an OIDC product) can also unify users, but it adds a service, and the parts that connect it to banto's sessions, permissions and audit are still needed |
+| 4   | Domain-free    | Yes. It carries no industry knowledge. The names of app kinds and the permission namespaces belong to the downstream                                                                               |
+
+Criteria 1 and 3 hold conditionally, so this is **an option, not core** (template-scope §3).
+
+## Consequences
+
+- One more public crate (`banto-identity`). It is added to the external-consumer fixture (rule
+  `external-consumer-fixture`).
+- One more exception to "do not add dependencies" (the 11th). conventions §3 announces it. `Cargo.toml` and
+  `Cargo.lock` change in step B1.
+- banto still has no TLS, and ADR-0003 does not change. In return, "the channel reaches the pinned peer" in a
+  joined setup is the downstream's responsibility and cannot be verified by banto's tests.
+- If the issuer is taken, the human permissions of every app are taken (an assertion for any user and
+  permission can be made). Keeping the key out of the DB and backups and protecting its storage are the app's
+  job; banto's parts cannot enforce them.
+- A joined app holds the user's password in memory while relaying it (each app already does today).
+- A permission change or a revocation takes up to 60 seconds to reach a joined app. While the issuer is down it
+  does not take effect until the limit. An answer that cannot be verified is not let through, so a forged
+  issuer's answer cannot change permissions (operations are notified).
+- `audit_log` gains one column. `actor_id` is always NULL in a joined app, and the key for finding a person is
+  `actor_uid`.
+- **Not verified**: a `src-tauri` build with `ed25519-dalek` (it cannot be compiled in this sandbox), and the
+  size in real downstream binaries.
+
+## When to reconsider
+
+- If the only consumer stays one downstream product family and fewer of its apps use this, remove it from banto
+  and let the downstream own it.
+- `ed25519-dalek` or `curve25519-dalek` leaves a serious defect unfixed or stops being maintained. Or the next
+  line becomes stable and `sha2` can go back to one version (upgrade).
+- banto decides to take rustls (the reconsideration condition of ADR-0003). Then reconsider moving the
+  signature to `ring` as well.
+- A second downstream cannot own a pinned TLS client itself (reconsider option B behind a feature).
+- Single sign-on or forwarding of assertions is added (`nonce` cannot be used there, so expiry and clock skew
+  are decided again, with a new version).
+- Sites report that 60 seconds is too slow for a review (add the change-notification endpoint).
