@@ -18,6 +18,13 @@
  *   a timer alone must not keep a session alive.
  * - **One at a time.** A read in flight is never doubled; `refresh()` asks
  *   for one more right after it.
+ * - **A read has a deadline.** One that has not settled after `timeoutMs`
+ *   (default 15 s) is aborted (the `signal` handed to `read`) and counts as
+ *   a failed read, whether or not the reader honours the signal: what is
+ *   shown stays, the next read is due one interval later, and a `refresh()`
+ *   that arrived meanwhile reads right then. Its answer - if it still
+ *   arrives - is dropped. The deadline is not something the user did: after
+ *   it, an unattended tab still sends nothing.
  * - **A failed read changes nothing.** A rejection (unreachable server, a
  *   `500`, a stale answer) keeps what is shown and the next read is due as
  *   usual: "the server is unreachable" is the connection monitor's to say.
@@ -42,6 +49,14 @@ export type IdentityLinkStatus = 'verified' | 'unreachable' | 'unverified';
 /** Time between reads. The joiner reviews a session every 60 s by default (ADR-0042 §6). */
 export const DEFAULT_IDENTITY_LINK_INTERVAL_MS = 60_000;
 
+/**
+ * How long one read may take. Shorter than the interval, so a stalled read
+ * costs a quarter of a cycle at most, and shorter than a data request's
+ * deadline (`DEFAULT_REQUEST_TIMEOUT_MS`, 20 s): the answer is a small one
+ * the server gives from what it already holds.
+ */
+export const DEFAULT_IDENTITY_LINK_TIMEOUT_MS = 15_000;
+
 /** A `verifiedAt` closer than this to the one shown is the same moment. */
 export const VERIFIED_AT_TOLERANCE_MS = 5_000;
 
@@ -55,10 +70,21 @@ export interface IdentityLinkPage {
 type TimerHandle = ReturnType<typeof setTimeout>;
 
 export interface IdentityLinkMonitorOptions {
-	/** Reads the link once; rejects when it could not be read. `authProvider.identityLink` fits. */
+	/**
+	 * Reads the link once; rejects when it could not be read.
+	 * `authProvider.identityLink` fits. `signal` aborts on `reset()`, `stop()`
+	 * and when the read's deadline (`timeoutMs`) expires: hand it on to the
+	 * request (`fetch`, or whatever a Tauri reader can cancel).
+	 */
 	read: (options: { signal: AbortSignal }) => Promise<IdentityLinkReading>;
 	/** Default `DEFAULT_IDENTITY_LINK_INTERVAL_MS`; clamped to at least 1 s. */
 	intervalMs?: number;
+	/**
+	 * Deadline of one read. Default `DEFAULT_IDENTITY_LINK_TIMEOUT_MS`;
+	 * clamped to at least 1 s (it cannot be turned off: a read that never
+	 * settles would stop the monitor for good).
+	 */
+	timeoutMs?: number;
 	/**
 	 * Told when the session changed (logout, login, another tab's): the
 	 * monitor `reset()`s. `authProvider.onCredentialChanged` fits. Subscribed
@@ -112,6 +138,10 @@ export function createIdentityLinkMonitor(
 	const intervalMs = Number.isFinite(requested)
 		? Math.max(1_000, requested)
 		: DEFAULT_IDENTITY_LINK_INTERVAL_MS;
+	const requestedTimeout = options.timeoutMs ?? DEFAULT_IDENTITY_LINK_TIMEOUT_MS;
+	const timeoutMs = Number.isFinite(requestedTimeout)
+		? Math.max(1_000, requestedTimeout)
+		: DEFAULT_IDENTITY_LINK_TIMEOUT_MS;
 
 	let status = $state<IdentityLinkStatus | null>(null);
 	let verifiedAt = $state<number | null>(null);
@@ -121,6 +151,8 @@ export function createIdentityLinkMonitor(
 	let generation = 0;
 	let inflight: AbortController | null = null;
 	let timer: TimerHandle | null = null;
+	/** The deadline of the read in flight. */
+	let deadline: TimerHandle | null = null;
 	/** A read is wanted and waits for visibility + activity. */
 	let due = false;
 	/** The user did something since the last read began. */
@@ -134,6 +166,11 @@ export function createIdentityLinkMonitor(
 	function clearTimer(): void {
 		if (timer !== null) scheduler.clearTimeout(timer);
 		timer = null;
+	}
+
+	function clearDeadline(): void {
+		if (deadline !== null) scheduler.clearTimeout(deadline);
+		deadline = null;
 	}
 
 	function apply(reading: IdentityLinkReading): void {
@@ -168,8 +205,11 @@ export function createIdentityLinkMonitor(
 		const controller = new AbortController();
 		inflight = controller;
 		const settle = (reading: IdentityLinkReading | null): void => {
+			// `inflight !== controller` also drops the late answer of a read
+			// its deadline already gave up on.
 			if (mine !== generation || inflight !== controller) return;
 			inflight = null;
+			clearDeadline();
 			if (reading !== null) apply(reading);
 			if (again) {
 				attempt(true);
@@ -180,6 +220,14 @@ export function createIdentityLinkMonitor(
 				attempt(false);
 			}, intervalMs);
 		};
+		deadline = scheduler.setTimeout(() => {
+			deadline = null;
+			if (mine !== generation || inflight !== controller) return;
+			// Settle first: the reader's rejection on abort must find the
+			// read already given up.
+			settle(null);
+			controller.abort();
+		}, timeoutMs);
 		let pending: Promise<IdentityLinkReading>;
 		try {
 			pending = options.read({ signal: controller.signal });
@@ -217,6 +265,7 @@ export function createIdentityLinkMonitor(
 		inflight = null;
 		again = false;
 		clearTimer();
+		clearDeadline();
 	}
 
 	function reset(): void {

@@ -1,6 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isProviderError, StaleAnswerError } from '../src/errors';
-import { createHttpAuthProvider, createHttpDataProvider } from '../src/providers/http';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isProviderError, ProviderError, StaleAnswerError } from '../src/errors';
+import {
+	createHttpAuthProvider,
+	createHttpDataProvider,
+	DEFAULT_REQUEST_TIMEOUT_MS
+} from '../src/providers/http';
 
 interface Item {
 	id: number;
@@ -479,6 +483,108 @@ describe('createHttpAuthProvider', () => {
 			});
 			const provider = createHttpAuthProvider({ fetchFn });
 			await expect(provider.identityLink()).rejects.toBeInstanceOf(StaleAnswerError);
+		});
+
+		describe('deadline and signal', () => {
+			/** A `fetch` that never answers, but honours the signal it was given. */
+			const stalledFetch = () =>
+				vi.fn(
+					(_url: string, init?: RequestInit) =>
+						new Promise<Response>((_, reject) => {
+							init?.signal?.addEventListener('abort', () =>
+								reject(new DOMException('aborted', 'AbortError'))
+							);
+						})
+				);
+			/** Headers arrive, the body never does (until the signal aborts it). */
+			const stalledBody = () =>
+				vi.fn(async (_url: string, init?: RequestInit) => {
+					const response = jsonResponse(200, null);
+					response.json = () =>
+						new Promise((_, reject) => {
+							init?.signal?.addEventListener('abort', () =>
+								reject(new DOMException('aborted', 'AbortError'))
+							);
+						});
+					return response;
+				});
+			const outcome = (promise: Promise<unknown>) => {
+				const seen: { error?: unknown; value?: unknown; settled: boolean } = { settled: false };
+				promise.then(
+					(value) => Object.assign(seen, { value, settled: true }),
+					(error) => Object.assign(seen, { error, settled: true })
+				);
+				return seen;
+			};
+
+			beforeEach(() => {
+				vi.useFakeTimers();
+				sessionStorage.setItem('banto.auth.token', 'tok');
+			});
+			afterEach(() => {
+				vi.useRealTimers();
+			});
+
+			it('a connection that stalls rejects at the deadline, and keeps the token', async () => {
+				const fetchFn = stalledFetch();
+				const provider = createHttpAuthProvider({ fetchFn: fetchFn as unknown as typeof fetch });
+				const seen = outcome(provider.identityLink());
+				await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS - 1);
+				expect(seen.settled).toBe(false);
+				await vi.advanceTimersByTimeAsync(1);
+				expect(seen.error).toBeInstanceOf(ProviderError);
+				expect((seen.error as ProviderError).networkFailure).toBe('timeout');
+				expect((fetchFn.mock.calls[0][1]?.signal as AbortSignal).aborted).toBe(true);
+				expect(provider.getToken()).toBe('tok');
+				expect(vi.getTimerCount()).toBe(0);
+			});
+
+			it('a body that stalls rejects at the deadline too', async () => {
+				const provider = createHttpAuthProvider({
+					fetchFn: stalledBody() as unknown as typeof fetch,
+					identityLinkTimeoutMs: 2_000
+				});
+				const seen = outcome(provider.identityLink());
+				await vi.advanceTimersByTimeAsync(1_999);
+				expect(seen.settled).toBe(false);
+				await vi.advanceTimersByTimeAsync(1);
+				expect((seen.error as ProviderError).networkFailure).toBe('timeout');
+			});
+
+			it("the caller's signal reaches the request, in flight and in the body, with the deadline on or off", async () => {
+				for (const identityLinkTimeoutMs of [undefined, 0]) {
+					for (const make of [stalledFetch, stalledBody]) {
+						const fetchFn = make();
+						const provider = createHttpAuthProvider({
+							fetchFn: fetchFn as unknown as typeof fetch,
+							identityLinkTimeoutMs
+						});
+						const controller = new AbortController();
+						const seen = outcome(provider.identityLink({ signal: controller.signal }));
+						await vi.advanceTimersByTimeAsync(5);
+						expect(seen.settled).toBe(false);
+						controller.abort();
+						await vi.advanceTimersByTimeAsync(0);
+						expect(seen.error).toBeInstanceOf(Error);
+						expect((fetchFn.mock.calls[0][1]?.signal as AbortSignal).aborted).toBe(true);
+						expect(vi.getTimerCount()).toBe(0);
+					}
+				}
+			});
+
+			it('an answer in time leaves no timer behind', async () => {
+				const { provider } = read(
+					jsonResponse(200, {
+						...identity,
+						identityLink: { state: 'verified', verifiedSecondsAgo: 3 }
+					})
+				);
+				expect(await provider.identityLink()).toEqual({
+					status: 'verified',
+					verifiedSecondsAgo: 3
+				});
+				expect(vi.getTimerCount()).toBe(0);
+			});
 		});
 	});
 

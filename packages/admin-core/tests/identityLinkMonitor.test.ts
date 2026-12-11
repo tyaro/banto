@@ -9,11 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	createIdentityLinkMonitor,
 	DEFAULT_IDENTITY_LINK_INTERVAL_MS,
+	DEFAULT_IDENTITY_LINK_TIMEOUT_MS,
 	type IdentityLinkPage
 } from '../src/identityLinkMonitor.svelte';
 import type { IdentityLinkReading } from '../src/provider';
 
 const INTERVAL = DEFAULT_IDENTITY_LINK_INTERVAL_MS;
+const TIMEOUT = DEFAULT_IDENTITY_LINK_TIMEOUT_MS;
 
 /** A `document` stand-in: visibility and the events the monitor listens to. */
 function fakePage(): IdentityLinkPage & {
@@ -91,7 +93,9 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-function setup(extra: { sessionChanged?: (listener: () => void) => () => void } = {}) {
+function setup(
+	extra: { sessionChanged?: (listener: () => void) => () => void; timeoutMs?: number } = {}
+) {
 	const page = fakePage();
 	const reader = fakeReader();
 	const monitor = createIdentityLinkMonitor({ read: reader.read, page, ...extra });
@@ -335,6 +339,194 @@ describe('createIdentityLinkMonitor', () => {
 		monitor.start();
 		expect(read).toHaveBeenCalledTimes(3);
 		monitor.stop();
+	});
+
+	describe('the deadline of one read', () => {
+		it('is shorter than the interval', () => {
+			expect(TIMEOUT).toBeLessThan(INTERVAL);
+		});
+
+		it('gives up a stalled read: aborted, nothing shown changes, the next read is due as usual', async () => {
+			const { monitor, read, calls, page } = setup();
+			monitor.start();
+			calls[0].resolve(unreachable(30));
+			await flush();
+			const at = monitor.verifiedAt;
+
+			page.fire('keydown');
+			await vi.advanceTimersByTimeAsync(INTERVAL);
+			expect(read).toHaveBeenCalledTimes(2);
+
+			// The second read never settles (a stalled connection or body).
+			await vi.advanceTimersByTimeAsync(TIMEOUT - 1);
+			expect(calls[1].signal.aborted).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(calls[1].signal.aborted).toBe(true);
+			expect(monitor.status).toBe('unreachable');
+			expect(monitor.verifiedAt).toBe(at);
+			// Only the timer of the next read is left.
+			expect(vi.getTimerCount()).toBe(1);
+
+			// The monitor is not stuck: the next read is due one interval later.
+			page.fire('keydown');
+			await vi.advanceTimersByTimeAsync(INTERVAL - 1);
+			expect(read).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(read).toHaveBeenCalledTimes(3);
+			calls[2].resolve(verified(1));
+			await flush();
+			expect(monitor.status).toBe('verified');
+			monitor.stop();
+		});
+
+		it('drops the answer of a read it gave up, before and after the next one', async () => {
+			const { monitor, read, calls, page } = setup();
+			monitor.start();
+			calls[0].resolve(verified(1));
+			await flush();
+
+			page.fire('keydown');
+			await vi.advanceTimersByTimeAsync(INTERVAL);
+			await vi.advanceTimersByTimeAsync(TIMEOUT);
+			expect(calls[1].signal.aborted).toBe(true);
+
+			// Late, with nothing in flight: dropped, and it schedules nothing.
+			calls[1].resolve(unreachable(90));
+			await flush();
+			expect(monitor.status).toBe('verified');
+			expect(vi.getTimerCount()).toBe(1);
+			monitor.stop();
+
+			// Late, while the next read is in flight: dropped, and the read
+			// in flight is still the one that counts.
+			const second = setup();
+			second.monitor.start();
+			await vi.advanceTimersByTimeAsync(TIMEOUT);
+			second.monitor.refresh();
+			expect(second.read).toHaveBeenCalledTimes(2);
+			second.calls[0].resolve({ status: 'unverified' });
+			await flush();
+			expect(second.monitor.status).toBeNull();
+			expect(second.calls[1].signal.aborted).toBe(false);
+			second.calls[1].resolve(unreachable(5));
+			await flush();
+			expect(second.monitor.status).toBe('unreachable');
+			expect(second.read).toHaveBeenCalledTimes(2);
+			expect(read).toHaveBeenCalledTimes(2);
+			second.monitor.stop();
+		});
+
+		it('a reader that rejects on abort does not settle the read twice', async () => {
+			const page = fakePage();
+			const read = vi.fn(
+				({ signal }: { signal: AbortSignal }) =>
+					new Promise<IdentityLinkReading>((_, reject) => {
+						signal.addEventListener('abort', () =>
+							reject(new DOMException('aborted', 'AbortError'))
+						);
+					})
+			);
+			const monitor = createIdentityLinkMonitor({ read, page });
+			monitor.start();
+			await vi.advanceTimersByTimeAsync(TIMEOUT);
+			expect(read).toHaveBeenCalledTimes(1);
+			expect(vi.getTimerCount()).toBe(1);
+			monitor.stop();
+			expect(vi.getTimerCount()).toBe(0);
+		});
+
+		it('refresh during a stalled read waits for the deadline at most, then reads once', async () => {
+			const { monitor, read, calls } = setup();
+			monitor.start();
+			calls[0].resolve(unreachable(30));
+			await flush();
+
+			monitor.refresh();
+			expect(read).toHaveBeenCalledTimes(2);
+			// The read stalls; the user retries, twice.
+			await vi.advanceTimersByTimeAsync(TIMEOUT / 2);
+			monitor.refresh();
+			monitor.refresh();
+			expect(read).toHaveBeenCalledTimes(2);
+			expect(calls[1].signal.aborted).toBe(false);
+
+			// At the deadline the stalled read is given up and the retry runs - once.
+			await vi.advanceTimersByTimeAsync(TIMEOUT / 2);
+			expect(calls[1].signal.aborted).toBe(true);
+			expect(read).toHaveBeenCalledTimes(3);
+			expect(monitor.status).toBe('unreachable');
+
+			// The retry has its own full deadline.
+			await vi.advanceTimersByTimeAsync(TIMEOUT - 1);
+			expect(calls[2].signal.aborted).toBe(false);
+			calls[2].resolve(verified(1));
+			await flush();
+			expect(monitor.status).toBe('verified');
+			expect(read).toHaveBeenCalledTimes(3);
+			expect(vi.getTimerCount()).toBe(1);
+			monitor.stop();
+		});
+
+		it('is not activity: after it, an unattended tab still sends nothing', async () => {
+			const { monitor, read, calls, page } = setup();
+			monitor.start();
+			// The very first read stalls and nobody touches the page.
+			await vi.advanceTimersByTimeAsync(TIMEOUT);
+			expect(calls[0].signal.aborted).toBe(true);
+			expect(monitor.status).toBeNull();
+
+			// However long it is left open, no request keeps the session alive.
+			await vi.advanceTimersByTimeAsync(INTERVAL * 10);
+			expect(read).toHaveBeenCalledTimes(1);
+			expect(vi.getTimerCount()).toBe(0);
+
+			// The next thing the user does reads, and a stall again ends at the deadline.
+			page.fire('pointerdown');
+			expect(read).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(TIMEOUT + INTERVAL * 10);
+			expect(calls[1].signal.aborted).toBe(true);
+			expect(read).toHaveBeenCalledTimes(2);
+			monitor.stop();
+		});
+
+		it('reset and stop during a stalled read leave no deadline behind', async () => {
+			const { monitor, read, calls } = setup();
+			monitor.start();
+			await vi.advanceTimersByTimeAsync(TIMEOUT - 1);
+			monitor.reset();
+			expect(calls[0].signal.aborted).toBe(true);
+			expect(read).toHaveBeenCalledTimes(2);
+			// The old read's deadline is gone: the new read keeps its full time.
+			await vi.advanceTimersByTimeAsync(TIMEOUT - 1);
+			expect(calls[1].signal.aborted).toBe(false);
+			expect(vi.getTimerCount()).toBe(1);
+			monitor.stop();
+			expect(calls[1].signal.aborted).toBe(true);
+			expect(vi.getTimerCount()).toBe(0);
+		});
+
+		it('takes timeoutMs, at least 1 s, and falls back on a value that is no time', async () => {
+			const short = setup({ timeoutMs: 10 });
+			short.monitor.start();
+			await vi.advanceTimersByTimeAsync(999);
+			expect(short.calls[0].signal.aborted).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(short.calls[0].signal.aborted).toBe(true);
+			short.monitor.stop();
+
+			const custom = setup({ timeoutMs: 3_000 });
+			custom.monitor.start();
+			await vi.advanceTimersByTimeAsync(3_000);
+			expect(custom.calls[0].signal.aborted).toBe(true);
+			custom.monitor.stop();
+
+			// It cannot be turned off.
+			const never = setup({ timeoutMs: Infinity });
+			never.monitor.start();
+			await vi.advanceTimersByTimeAsync(TIMEOUT);
+			expect(never.calls[0].signal.aborted).toBe(true);
+			never.monitor.stop();
+		});
 	});
 
 	it('a reader that throws is a failed read', async () => {

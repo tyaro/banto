@@ -400,6 +400,14 @@ export interface HttpAuthProviderOptions {
 	 * without a stored token sends nothing and reports nothing.
 	 */
 	onRequestResult?: (result: HttpRequestResult) => void;
+	/**
+	 * Deadline of `identityLink()`'s request, body included (ADR-0042 stage
+	 * B5c). Default `DEFAULT_REQUEST_TIMEOUT_MS`; `<= 0` turns it off. It
+	 * combines with the caller's `signal` (whichever fires first decides):
+	 * `createIdentityLinkMonitor` aborts a read after its own, shorter
+	 * deadline, and this one is for a caller that passes no signal.
+	 */
+	identityLinkTimeoutMs?: number;
 }
 
 const DEFAULT_STORAGE_KEY = 'banto.auth.token';
@@ -742,57 +750,68 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 		 * token -> `none`; `503` with `identity_unverified` -> `unverified`.
 		 * Anything else rejects, and so does an answer about a token that was
 		 * replaced meanwhile. Unlike `resolve` it clears nothing.
+		 *
+		 * The request, body included, runs under a deadline
+		 * (`identityLinkTimeoutMs`) and the caller's `signal`: a connection or
+		 * a body that stalls rejects instead of pending for ever. It reports
+		 * nothing to `onRequestResult` (only `resolve()` does).
 		 */
 		async identityLink(linkOptions?: { signal?: AbortSignal }): Promise<IdentityLinkReading> {
 			const token = getToken();
 			if (!token) return { status: 'none' };
-			let response: Response;
-			try {
-				response = await fetchFn(`${baseUrl}/api/auth/identity`, {
-					method: 'GET',
-					headers: headersFor(token, false),
+			return guardedFetch(
+				fetchFn,
+				`${baseUrl}/api/auth/identity`,
+				// The signal is here too: with the deadline off, `init` goes through as it is.
+				{ method: 'GET', headers: headersFor(token, false), signal: linkOptions?.signal },
+				{
+					timeoutMs: options.identityLinkTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
 					signal: linkOptions?.signal
-				});
-			} catch (error) {
-				if (isAbortError(error)) throw error;
-				throw networkError();
-			}
-			let body: unknown;
-			try {
-				body = await response.json();
-			} catch (error) {
-				if (isAbortError(error)) throw error;
-				body = undefined;
-			}
-			if (getToken() !== token) throw new StaleAnswerError();
-			if (response.status === 401) return { status: 'none' };
-			const malformed = (): ProviderError =>
-				new ProviderError({ kind: 'other', message: `${response.status} ${response.statusText}` });
-			if (!response.ok) {
-				const kind =
-					typeof body === 'object' && body !== null ? (body as { kind?: unknown }).kind : undefined;
-				if (response.status === 503 && kind === 'identity_unverified') {
-					return { status: 'unverified' };
+				},
+				async (response) => {
+					let body: unknown;
+					try {
+						body = await response.json();
+					} catch (error) {
+						if (isAbortError(error)) throw error;
+						body = undefined;
+					}
+					if (getToken() !== token) throw new StaleAnswerError();
+					if (response.status === 401) return { status: 'none' };
+					const malformed = (): ProviderError =>
+						new ProviderError({
+							kind: 'other',
+							message: `${response.status} ${response.statusText}`
+						});
+					if (!response.ok) {
+						const kind =
+							typeof body === 'object' && body !== null
+								? (body as { kind?: unknown }).kind
+								: undefined;
+						if (response.status === 503 && kind === 'identity_unverified') {
+							return { status: 'unverified' };
+						}
+						throw isErrorBody(body) ? new ProviderError(body) : malformed();
+					}
+					if (body === null) return { status: 'none' };
+					if (!isIdentity(body)) throw malformed();
+					const link = (body as { identityLink?: unknown }).identityLink;
+					if (link === undefined || link === null) return { status: 'none' };
+					const { state, verifiedSecondsAgo } = link as {
+						state?: unknown;
+						verifiedSecondsAgo?: unknown;
+					};
+					if (
+						(state !== 'verified' && state !== 'unreachable') ||
+						typeof verifiedSecondsAgo !== 'number' ||
+						!Number.isFinite(verifiedSecondsAgo) ||
+						verifiedSecondsAgo < 0
+					) {
+						throw malformed();
+					}
+					return { status: state, verifiedSecondsAgo };
 				}
-				throw isErrorBody(body) ? new ProviderError(body) : malformed();
-			}
-			if (body === null) return { status: 'none' };
-			if (!isIdentity(body)) throw malformed();
-			const link = (body as { identityLink?: unknown }).identityLink;
-			if (link === undefined || link === null) return { status: 'none' };
-			const { state, verifiedSecondsAgo } = link as {
-				state?: unknown;
-				verifiedSecondsAgo?: unknown;
-			};
-			if (
-				(state !== 'verified' && state !== 'unreachable') ||
-				typeof verifiedSecondsAgo !== 'number' ||
-				!Number.isFinite(verifiedSecondsAgo) ||
-				verifiedSecondsAgo < 0
-			) {
-				throw malformed();
-			}
-			return { status: state, verifiedSecondsAgo };
+			);
 		},
 
 		async status(): Promise<{

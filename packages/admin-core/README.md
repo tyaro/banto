@@ -505,8 +505,10 @@ const tauri = createTauriIssuerAdmin({ invoke, commands: { listApps: 'my_apps_li
 - **`authProvider.identityLink()`**（HTTP の provider だけ）: `GET /api/auth/identity` の `identityLink` を 1 回読む。
   `none`（セッションなし・参加のセッションでない）・`verified`・`unreachable`（`verifiedSecondsAgo` つき）・
   `unverified`（503 と `identity_unverified`）。読めなかったとき・途中でトークンが替わったときは reject する。
-  トークンは消さない（セッションの終わりを決めるのは `resolve` のまま）。
-- **`createIdentityLinkMonitor({ read, sessionChanged?, intervalMs?, page? })`**: 上を読み直して `status`・
+  トークンは消さない（セッションの終わりを決めるのは `resolve` のまま）。要求は本文の読み込みまで期限つき
+  （`createHttpAuthProvider({ identityLinkTimeoutMs })`、既定 20 秒。`<= 0` で切る）で、`{ signal }` を渡すと
+  その中断も `fetch` まで届く。
+- **`createIdentityLinkMonitor({ read, sessionChanged?, intervalMs?, timeoutMs?, page? })`**: 上を読み直して `status`・
   `verifiedAt`（どちらもリアクティブ）を持つ。`start()`・`stop()`・`reset()`・`refresh()`。
 
 読み直しの規則（`tests/identityLinkMonitor.test.ts` で固定）:
@@ -517,6 +519,10 @@ const tauri = createTauriIssuerAdmin({ invoke, commands: { listApps: 'my_apps_li
   送らない（`GET /api/auth/identity` はセッションの無操作の期限を延ばすので、タイマーだけでセッションを生かし
   続けない）。
 - 読み取りは同時に 1 つ。`refresh()`（画面の移動・再試行のボタン）は間隔を待たずに読む。
+- 1 回の読み取りには期限がある（`timeoutMs`、既定 15 秒、下限 1 秒）。止まった読み取りは中断して（`read` に
+  渡した `signal`。自分で書いた読み手も、この signal で要求を止める）失敗の扱いにする: 表示は直前のまま、次の
+  読み取りはいつもどおり `intervalMs` 後が期限、待っていた `refresh()` はその場で 1 回読む。遅れて届いた応答は
+  捨てる。期限が切れることは利用者の操作ではないので、放置されたタブはその後も何も送らない。
 - 失敗した読み取りは表示を変えない（サーバーに届かないことは `createConnectionMonitor` が伝える）。
 - `reset()`（`sessionChanged` に `authProvider.onCredentialChanged` を渡すと、ログアウト・ログイン・別のタブの
   変更で呼ばれる）は世代を進める: 表示をすぐ消し、途中の読み取りを中断し、遅れて届いた古い応答は捨てる。

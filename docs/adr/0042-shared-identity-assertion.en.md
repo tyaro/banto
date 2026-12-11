@@ -449,6 +449,19 @@ parts are step B5c)**:
 /api/auth/identity` slides the session's idle window like any request (`IdleWindow::Slide`); a timer alone
     would keep the session of a screen left open from ever idling out, so it does not read on a timer alone.
   - One read at a time. `refresh()` (a navigation, for example) does not wait for the interval.
+  - **One read has a deadline of 15 seconds** (`timeoutMs`; at least 1 second, it cannot be turned off). A
+    connection or a body that stalls would leave the read unsettled, and neither the next read nor `refresh()`
+    would get anywhere, so the deadline ends it. The read is aborted (the `AbortSignal` handed to the reader; in
+    the HTTP reader it reaches `fetch` and the reading of the body, and a reader an app plugs in - Tauri, for
+    example - gets the same signal) and counts as a failed read whether or not the reader honours the signal: what
+    is shown stays, the next read is due 60 seconds later as usual, and a `refresh()` that was waiting reads once,
+    right then. Its answer is never applied, however late it arrives. **A deadline expiring is not something the
+    user did**, so a screen left alone still sends nothing after it (the idle window is not extended). Why 15
+    seconds: shorter than the interval (60 seconds), so one stalled read delays things by a quarter of a cycle at
+    most; shorter than a data request's deadline (20 seconds) because the answer is a small one the server gives
+    from what it already holds. The HTTP `identityLink()` has a deadline of its own as well
+    (`identityLinkTimeoutMs`, default 20 seconds like a data request - for a caller that passes no signal; the
+    monitor's 15 seconds fire first).
   - **A failed read (unreachable, a 500, a stale answer) changes nothing shown.** That the server itself is
     unreachable is the connection indicator's to say (`createConnectionMonitor`); the banner speaks only about the
     link to the issuer.

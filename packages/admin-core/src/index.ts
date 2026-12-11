@@ -42,6 +42,7 @@ export { identityRefusalKind, parseUserManagement } from './provider';
 export {
 	createIdentityLinkMonitor,
 	DEFAULT_IDENTITY_LINK_INTERVAL_MS,
+	DEFAULT_IDENTITY_LINK_TIMEOUT_MS,
 	VERIFIED_AT_TOLERANCE_MS,
 	type IdentityLinkMonitor,
 	type IdentityLinkMonitorOptions,
