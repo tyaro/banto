@@ -623,7 +623,9 @@ B6b to B6e)**:
 - **The consistency check**: `verify:architecture`'s `foundation-tables-two-sets`
   (`scripts/lib/migration-sets.mjs`). It does not compare file text: it builds the tables the migrations leave
   behind and compares, per dialect, the definitions of the columns, constraints and indexes of the same-named tables,
-  the order of the columns both have, and the PostgreSQL function. Something only one set has is allowed only when it
+  the order of the columns both have, and the PostgreSQL function. The tables come from a list (the required
+  foundation tables plus those of the enabled optional features); each must be in both sets and the joiner set must
+  have no other table. Something only one set has is allowed only when it
   is listed in `INTENDED_DIFFERENCES` (the owner column of `ui_settings`). A statement that touches a foundation table
   in a form the check cannot read (`DROP COLUMN`, ...) fails with "update the check". **That no file has the same
   version and the same content in both sets** is checked there (on the files) and in a crate test (on the embedded

@@ -299,7 +299,11 @@ dock（背景レイヤーの見本）を残すなら、`e2e/demo/workspace-backg
    `members` と `admin-template-core`/`admin-template` の依存）を外す。
 6. `apps/admin-template/core/migrations-sqlite/0006_attachments.sql`（および
    `migrations-postgres/0006_attachments.sql`）を削除（`attachments` テーブルは
-   他のテーブルから参照されないため、単独で安全に外せる）。
+   他のテーブルから参照されないため、単独で安全に外せる）。参加のアプリ向けの組の同じ表
+   （`migrations-joiner-sqlite/0005_attachments.sql`・`migrations-joiner-postgres/0005_attachments.sql`）、
+   その試験（`core/src/joiner_set_tests.rs` の `[scaffold:attachments]` の区画）、一致の検査が比べる表の
+   一覧（`scripts/lib/migration-sets.mjs` の `[scaffold:attachments]` の区画）も一緒に消す
+   （片方だけ残すと `verify:architecture` の `foundation-tables-two-sets` が落ちる）。
 
 ### 帳票デモ（`@banto/report` + 日報デモ、M19）
 
@@ -426,7 +430,10 @@ custom では `touchKeys`）。テンプレートの配線は `/ui-demo` のカ�
 印の区画を消せばよい）。コアからの参照は無いので、外しても残りは壊れない。
 
 1. `core/migrations-sqlite/0016_config_drafts.sql`・`core/migrations-postgres/0016_config_drafts.sql`
-   を消す（まだ DB を作っていないアプリ。作った後なら表を残したまま 2 以降だけ行う）。
+   を消す（まだ DB を作っていないアプリ。作った後なら表を残したまま 2 以降だけ行う）。消すときは、
+   参加のアプリ向けの組の同じ表（`core/migrations-joiner-sqlite/0006_config_drafts.sql`・
+   `core/migrations-joiner-postgres/0006_config_drafts.sql`）、その試験（`core/src/joiner_set_tests.rs` の
+   印の区画）、一致の検査が比べる表の一覧（`scripts/lib/migration-sets.mjs` の印の区画）も一緒に消す。
 2. `core/src/rest/mod.rs` の印の区画 4 つ（対応表の行・説明・import・`config_drafts_access` と
    `config_router`）と、`core/src/bin/banto-serve.rs` の区画 2 つ（起動時の用意・合流）を消す。
 3. `src-tauri/src/lib.rs` の印の区画 10 個（import・状態の欄・`config_*` コマンド・起動時の用意・

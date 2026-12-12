@@ -858,11 +858,15 @@ LAN 閲覧公開（#189）の `publicViewer` は**4番目のモードではな�
   土台の表（settings・audit_log・ui_settings・attachments・設定の下書きの 4 表）の定義は両方の組にある。
   **列や索引を足すときは、両方の組に、それぞれの新しい連番で足す**（どちらも追記のみ。連番は揃えない）。
   `verify:architecture` の `foundation-tables-two-sets` が、migration を順に流した結果の「同じ名前の表・列・制約・
-  索引」の定義と列の並びを方言ごとに突き合わせる（判定は `scripts/lib/migration-sets.mjs`）。意図した違いは
+  索引」の定義と列の並びを方言ごとに突き合わせる（判定は `scripts/lib/migration-sets.mjs`）。比べる表は、
+  同じファイルの一覧（必須の土台の表 `REQUIRED_FOUNDATION_TABLES` ＋有効な任意の機能の表
+  `OPTIONAL_FOUNDATION_TABLES`）で決め、その表が**両方の組に**あること・参加の組にそれ以外の表が無いことも
+  確かめる（土台の表を足すときは、この一覧にも足す）。意図した違いは
   `ui_settings` の持ち主の列だけで（従来の組は `users(id)` を指す `user_id`、参加の組は `account_uid`）、同じファイルの
   `INTENDED_DIFFERENCES` に書く。同じ検査が、**2 つの組に同じ版・同じ中身のファイルが無い**ことも確かめる
   （上の「別の組の DB」の見分けは、版と checksum の一致に依る）。方言の対称（rule 11）と凍結
-  （`pnpm verify:migrations`）は参加の組も対象。`pnpm scaffold` は、添付・設定の下書きを外すとき両方の組から外す。
+  （`pnpm verify:migrations`）は参加の組も対象。`pnpm scaffold` は、添付・設定の下書きを外すとき両方の組と、
+  上の一覧から外す。
   参加の組は**新しい DB だけ**が対象で、`auth.disabled=true`・`auth.disabled_role=admin` で始まる（`users` を読まない
   固定の値）。`users` を持たない組（`MigrationSet::has_local_users` が `false`）では、起動の検査 `startup::check` と
   復元の候補の検証は、ログイン不要・ログインが要るの両方のモードで `users` を読まない（`check_startup`・`has_admin` を

@@ -733,7 +733,8 @@ account_uid`（今の `acct:<users.id>` に代わる。`users.id` は参加の�
   （リリースの後は追記のみ）。
 - **一致の検査**: `verify:architecture` の `foundation-tables-two-sets`（`scripts/lib/migration-sets.mjs`）。
   ファイルの本文ではなく、migration を順に流した結果の表を組み立てて、同じ名前の表の列・制約・索引の定義と、
-  両方にある列の並び、PostgreSQL の関数を方言ごとに比べる。片方にしか無いものは、`INTENDED_DIFFERENCES`
+  両方にある列の並び、PostgreSQL の関数を方言ごとに比べる。比べる表は一覧（必須の土台の表＋有効な任意の
+  機能の表）で決め、両方の組にあること・参加の組にそれ以外の表が無いことも見る。片方にしか無いものは、`INTENDED_DIFFERENCES`
   （`ui_settings` の持ち主の列）だけを許す。土台の表に触る、読めない形の文（`DROP COLUMN` など）は「検査を更新」で
   落とす。**2 つの組に同じ版・同じ中身のファイルが無いこと**も同じ検査（ファイル）と、クレートの試験（埋め込んだ
   checksum）で確かめる。規則（土台の表を変えるときは両方の組に足す）は conventions §11 に書いた。

@@ -12,6 +12,9 @@
  * 重ねているが、参加の組は 1 つの `CREATE TABLE` で書いている。そこで、ファイルの本文ではなく
  * 「migration を順に流した結果の表」を組み立てて比べる:
  *
+ * 比べる表は、どちらかの組にある表ではなく、`foundationTables()`（必須の土台の表＋有効な任意の
+ * 機能の表）で決める。その表が両方の組にあること・参加の組にそれ以外の表が無いことも確かめる。
+ *
  * - **同じ名前の表**の、**同じ名前の列**の定義（型・既定値・生成列の式など、名前のあとの全部）
  * - 同じ名前の表の制約（`PRIMARY KEY (..)`・`CONSTRAINT 名 ..`）
  * - 同じ名前の表の**索引**（名前・UNIQUE・列）
@@ -46,6 +49,40 @@ export const INTENDED_DIFFERENCES = {
 		joinerOnly: ['column account_uid', 'constraint ui_settings_owner_matches_account']
 	}
 };
+
+/** どのプリセットでも両方の組にある、必須の土台の表。 */
+export const REQUIRED_FOUNDATION_TABLES = ['settings', 'audit_log', 'ui_settings'];
+
+/**
+ * 任意の機能（`pnpm scaffold` で外せるもの）が両方の組に置く表。キーは scaffold の印の名前。
+ *
+ * **「どの任意の機能が有効か」を知る所はここだけ**（一致の検査と、その単体テストの両方がここを読む）。
+ * scaffold は、機能を外すときに両方の組の migration と一緒に、ここの `[scaffold:<tag>]` の領域も
+ * 消す。手で外すときも同じ（migration だけを外すと「土台の表が無い」、ここだけを外すと
+ * 「土台の表ではない」で検査が落ちる）。
+ */
+export const OPTIONAL_FOUNDATION_TABLES = new Map();
+// [scaffold:attachments] begin
+OPTIONAL_FOUNDATION_TABLES.set('attachments', ['attachments']);
+// [scaffold:attachments] end
+// [scaffold:config-drafts] begin
+OPTIONAL_FOUNDATION_TABLES.set('config-drafts', [
+	'config_drafts',
+	'config_history',
+	'config_locks',
+	'config_published'
+]);
+// [scaffold:config-drafts] end
+
+/**
+ * 両方の組にあるはずの表（必須の土台の表＋有効な任意の機能の表）。
+ *
+ * @param {Map<string, string[]>} optional
+ * @returns {string[]}
+ */
+export function foundationTables(optional = OPTIONAL_FOUNDATION_TABLES) {
+	return [...REQUIRED_FOUNDATION_TABLES, ...[...optional.values()].flat()];
+}
 
 /** `-- …` のコメントを落とす（この 2 つの組の migration は、文字列の中に `--` を持たない）。 */
 function stripComments(sql) {
@@ -171,23 +208,36 @@ export function readSchema(files) {
 const mentions = (statement, table) => new RegExp(`\\b${table}\\b`).test(statement);
 
 /**
- * 参加の組の表を、従来の組の同じ名前の表と比べる。
+ * 2 つの組を比べる。比べる表は `expected`（必須の土台の表＋有効な任意の機能の表。既定は
+ * `foundationTables()`）で決め、どちらかの組にある表を起点にしない:
+ *
+ * - `expected` の表は**両方の組に**あること（片方の組だけ任意の機能の migration を外した形を落とす）
+ * - 参加の組に `expected` に無い表が無いこと（従来の組と同じ定義でも、業務の表は参加の組に置かない）
+ * - `expected` の表の列・制約・索引・列の並びが同じこと（`differences` に書いた違いだけを許す）
+ *
+ * 従来の組にある `expected` に無い表（`users`・業務の表）は見ない。
  *
  * @param {ReturnType<typeof readSchema>} standard
  * @param {ReturnType<typeof readSchema>} joiner
  * @param {typeof INTENDED_DIFFERENCES} differences
+ * @param {string[]} expected
  * @returns {string[]} 見つけた食い違い（無ければ空）
  */
-export function compareFoundationTables(standard, joiner, differences = INTENDED_DIFFERENCES) {
+export function compareFoundationTables(
+	standard,
+	joiner,
+	differences = INTENDED_DIFFERENCES,
+	expected = foundationTables()
+) {
 	const problems = [];
-	const joinerTables = [...joiner.tables.keys()];
+	const watched = [...new Set([...expected, ...joiner.tables.keys()])];
 
 	for (const { file, statement } of joiner.unknown)
 		problems.push(
 			`参加の組の ${file} に、この検査が読めない文がある（検査を更新）: ${statement.slice(0, 80)}`
 		);
 	for (const { file, statement } of standard.unknown)
-		if (joinerTables.some((table) => mentions(statement, table)))
+		if (watched.some((table) => mentions(statement, table)))
 			problems.push(
 				`従来の組の ${file} に、土台の表に触る、この検査が読めない文がある（検査を更新）: ${statement.slice(0, 80)}`
 			);
@@ -196,14 +246,20 @@ export function compareFoundationTables(standard, joiner, differences = INTENDED
 			if (/\busers\b/.test(definition))
 				problems.push(`参加の組の表 \`${table}\` の ${key} が \`users\` を参照している`);
 
-	for (const [name, table] of joiner.tables) {
-		const other = standard.tables.get(name);
-		if (!other) {
+	for (const name of joiner.tables.keys())
+		if (!expected.includes(name))
 			problems.push(
-				`参加の組の表 \`${name}\` が従来の組に無い（土台の表は両方の組に置く。業務の表は参加の組に置かない）`
+				`参加の組の表 \`${name}\` は土台の表ではない（業務の表は参加の組に置かない。土台の表や任意の機能の表なら scripts/lib/migration-sets.mjs の一覧に足す）`
 			);
-			continue;
-		}
+
+	for (const name of expected) {
+		const table = joiner.tables.get(name);
+		const other = standard.tables.get(name);
+		const missing =
+			'に無い（土台の表は両方の組に置く。任意の機能を外すなら、両方の組の migration と scripts/lib/migration-sets.mjs の一覧から一緒に外す）';
+		if (!table) problems.push(`土台の表 \`${name}\` が参加の組${missing}`);
+		if (!other) problems.push(`土台の表 \`${name}\` が従来の組${missing}`);
+		if (!table || !other) continue;
 		const allowed = differences[name] ?? {};
 		const standardOnly = new Set(allowed.standardOnly ?? []);
 		const joinerOnly = new Set(allowed.joinerOnly ?? []);

@@ -11,7 +11,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
 	compareFoundationTables,
+	foundationTables,
 	INTENDED_DIFFERENCES,
+	OPTIONAL_FOUNDATION_TABLES,
 	readSchema,
 	sameVersionSameContent,
 	splitStatements
@@ -39,9 +41,29 @@ const DIALECTS = [
 /** 末尾に 1 ファイル足した写し。 */
 const plus = (files, sql) => [...files, { name: '9999_change.sql', sql }];
 
-/** `name` のファイルの中身を `edit` で書き換えた写し。 */
-const edited = (files, name, edit) =>
-	files.map((file) => (file.name === name ? { ...file, sql: edit(file.sql) } : file));
+/**
+ * `name` のファイルの中身を `edit` で書き換えた写し。ファイルが無い・書き換えが当たらないときは
+ * 投げる（何も変えていない写しで「落ちない」ことを確かめた気にならない）。
+ */
+const edited = (files, name, edit) => {
+	const target = files.find((file) => file.name === name);
+	assert.ok(target, `${name} が無い`);
+	const sql = edit(target.sql);
+	assert.notEqual(sql, target.sql, `${name} の書き換えが当たっていない`);
+	return files.map((file) => (file === target ? { ...file, sql } : file));
+};
+
+/**
+ * 任意の機能（添付・設定の下書き）の表を狙う試験は、その機能が有効なときだけ走らせる。
+ * `pnpm scaffold` で外したアプリでは、両方の組の migration と一緒に
+ * `OPTIONAL_FOUNDATION_TABLES` からも消えるので、ここは「外した」と表示して飛ばす
+ * （有効かどうかを知る所は scripts/lib/migration-sets.mjs の一覧だけ）。
+ */
+const whenEnabled = (feature) => ({
+	skip: OPTIONAL_FOUNDATION_TABLES.has(feature)
+		? false
+		: `任意の機能 ${feature} は外してある（scaffold）`
+});
 
 const compare = (standardFiles, joinerFiles, differences) =>
 	compareFoundationTables(readSchema(standardFiles), readSchema(joinerFiles), differences);
@@ -50,20 +72,10 @@ test('本物の 2 つの組は、両方言で土台の表が一致する', () =>
 	for (const [standardDir, joinerDir] of DIALECTS) {
 		const joiner = readSchema(filesOf(joinerDir));
 		assert.deepEqual(compare(filesOf(standardDir), filesOf(joinerDir)), [], joinerDir);
-		assert.deepEqual(
-			[...joiner.tables.keys()].sort(),
-			[
-				'attachments',
-				'audit_log',
-				'config_drafts',
-				'config_history',
-				'config_locks',
-				'config_published',
-				'settings',
-				'ui_settings'
-			],
-			joinerDir
-		);
+		// 参加の組の表は、必須の土台の表＋有効な任意の機能の表（scaffold で外した機能の表は無い）。
+		assert.deepEqual([...joiner.tables.keys()].sort(), foundationTables().sort(), joinerDir);
+		for (const table of ['settings', 'audit_log', 'ui_settings'])
+			assert.ok(joiner.tables.has(table), `${joinerDir}: ${table}`);
 		assert.deepEqual(joiner.unknown, [], joinerDir);
 		// 従来の組は ALTER で足した列も、参加の組は 1 つの CREATE TABLE で持つ。
 		assert.deepEqual(
@@ -72,6 +84,22 @@ test('本物の 2 つの組は、両方言で土台の表が一致する', () =>
 			joinerDir
 		);
 	}
+});
+
+test('比べる表は、必須の土台の表＋有効な任意の機能の表', () => {
+	assert.deepEqual(foundationTables(new Map()), ['settings', 'audit_log', 'ui_settings']);
+	assert.deepEqual(
+		foundationTables(
+			new Map([
+				['attachments', ['attachments']],
+				['config-drafts', ['config_drafts', 'config_history']]
+			])
+		),
+		['settings', 'audit_log', 'ui_settings', 'attachments', 'config_drafts', 'config_history']
+	);
+	// 一覧にある任意の機能は、名前を知っているものだけ（足したら、この試験と scaffold の remover も直す）。
+	for (const feature of OPTIONAL_FOUNDATION_TABLES.keys())
+		assert.ok(['attachments', 'config-drafts'].includes(feature), feature);
 });
 
 test('本物の 2 つの組に、同じ版・同じ中身のファイルは無い', () => {
@@ -158,22 +186,25 @@ test('同じ名前の列・索引の定義の違いを落とす', () => {
 	);
 	assert.equal(index.length, 1, index.join('\n'));
 	assert.match(index[0], /index idx_audit_log_pending_id の定義/);
+});
 
+test('制約（主キーの列の並び）の違いを落とす', whenEnabled('config-drafts'), () => {
 	const constraint = compare(
-		standard,
-		edited(joiner, '0006_config_drafts.sql', (sql) =>
+		filesOf('migrations-sqlite'),
+		edited(filesOf('migrations-joiner-sqlite'), '0006_config_drafts.sql', (sql) =>
 			sql.replace('PRIMARY KEY (target, version)', 'PRIMARY KEY (version, target)')
 		)
 	);
 	assert.equal(constraint.length, 2, constraint.join('\n'));
 	assert.match(constraint.join('\n'), /`config_history` の constraint PRIMARY KEY/);
+});
 
-	// 空白・改行・コメントの違いは比べない。
+test('空白・改行・コメントの違いは比べない', () => {
 	assert.deepEqual(
 		compare(
-			standard,
-			edited(joiner, '0005_attachments.sql', (sql) =>
-				sql.replace('mime          TEXT    NOT NULL,', 'mime TEXT\n  NOT NULL, -- a comment')
+			filesOf('migrations-sqlite'),
+			edited(filesOf('migrations-joiner-sqlite'), '0002_audit_log.sql', (sql) =>
+				sql.replace('detail TEXT,', 'detail\n  TEXT, -- a comment')
 			)
 		),
 		[]
@@ -224,16 +255,98 @@ test('参加の組は users を参照しない・業務の表を持たない', (
 		plus(joiner, 'CREATE TABLE orders (id INTEGER PRIMARY KEY);\n')
 	);
 	assert.equal(business.length, 1, business.join('\n'));
-	assert.match(business[0], /`orders` が従来の組に無い/);
+	assert.match(business[0], /`orders` は土台の表ではない/);
 
-	// scaffold が従来の組からだけ添付の表を外した形。
-	const removed = compare(
-		standard.filter((file) => file.name !== '0006_attachments.sql'),
-		joiner
-	);
-	assert.equal(removed.length, 1, removed.join('\n'));
-	assert.match(removed[0], /`attachments` が従来の組に無い/);
+	// 従来の組と**同じ定義**の業務の表（`items`）を参加の組に置いても、落とす
+	// （同じ名前の表が従来の組にあるかどうかでは決めない。比べる表は一覧で決める）。
+	const items = 'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n';
+	const same = compare(plus(standard, items), plus(joiner, items));
+	assert.equal(same.length, 1, same.join('\n'));
+	assert.match(same[0], /参加の組の表 `items` は土台の表ではない/);
+	// 対照: 従来の組にだけある業務の表は見ない。
+	assert.deepEqual(compare(plus(standard, items), joiner), []);
 });
+
+test('必須の土台の表は、どちらの組に欠けても落とす', () => {
+	const standard = filesOf('migrations-sqlite');
+	const joiner = filesOf('migrations-joiner-sqlite');
+	const table = 'CREATE TABLE extra_base (id INTEGER PRIMARY KEY);\n';
+	const expected = [...foundationTables(), 'extra_base'];
+	const run = (standardFiles, joinerFiles) =>
+		compareFoundationTables(
+			readSchema(standardFiles),
+			readSchema(joinerFiles),
+			INTENDED_DIFFERENCES,
+			expected
+		);
+	assert.deepEqual(run(plus(standard, table), plus(joiner, table)), []);
+	const noJoiner = run(plus(standard, table), joiner);
+	assert.equal(noJoiner.length, 1, noJoiner.join('\n'));
+	assert.match(noJoiner[0], /土台の表 `extra_base` が参加の組に無い/);
+	const noStandard = run(standard, plus(joiner, table));
+	assert.equal(noStandard.length, 1, noStandard.join('\n'));
+	assert.match(noStandard[0], /土台の表 `extra_base` が従来の組に無い/);
+	const neither = run(standard, joiner);
+	assert.equal(neither.length, 2, neither.join('\n'));
+});
+
+test(
+	'片方の組だけ添付の migration を外した形を、両方の向きで落とす',
+	whenEnabled('attachments'),
+	() => {
+		for (const [standardDir, joinerDir] of DIALECTS) {
+			const standard = filesOf(standardDir);
+			const joiner = filesOf(joinerDir);
+			const without = (files, name) => {
+				assert.ok(
+					files.some((file) => file.name === name),
+					`${name} が無い`
+				);
+				return files.filter((file) => file.name !== name);
+			};
+
+			// 参加の組だけ添付なし（両方言で同じ外し方でも、ファイル名の検査では拾えない形）。
+			const joinerOnly = compare(standard, without(joiner, '0005_attachments.sql'));
+			assert.equal(joinerOnly.length, 1, joinerOnly.join('\n'));
+			assert.match(joinerOnly[0], /土台の表 `attachments` が参加の組に無い/);
+
+			// 従来の組だけ添付なし。
+			const standardOnly = compare(without(standard, '0006_attachments.sql'), joiner);
+			assert.equal(standardOnly.length, 1, standardOnly.join('\n'));
+			assert.match(standardOnly[0], /土台の表 `attachments` が従来の組に無い/);
+
+			// 両方の migration を外しても、一覧に残っていれば落とす（一覧と一緒に外す）。
+			const both = compare(
+				without(standard, '0006_attachments.sql'),
+				without(joiner, '0005_attachments.sql')
+			);
+			assert.equal(both.length, 2, both.join('\n'));
+
+			// 一覧からだけ外して、参加の組に migration を残した形も落とす。
+			const optional = new Map(OPTIONAL_FOUNDATION_TABLES);
+			optional.delete('attachments');
+			const listOnly = compareFoundationTables(
+				readSchema(standard),
+				readSchema(joiner),
+				INTENDED_DIFFERENCES,
+				foundationTables(optional)
+			);
+			assert.equal(listOnly.length, 1, listOnly.join('\n'));
+			assert.match(listOnly[0], /参加の組の表 `attachments` は土台の表ではない/);
+
+			// scaffold が外したあとの形（両方の migration と一覧から外す）は通る。
+			assert.deepEqual(
+				compareFoundationTables(
+					readSchema(without(standard, '0006_attachments.sql')),
+					readSchema(without(joiner, '0005_attachments.sql')),
+					INTENDED_DIFFERENCES,
+					foundationTables(optional)
+				),
+				[]
+			);
+		}
+	}
+);
 
 test('土台の表に触る、読めない形の文は「検査を更新」で落とす', () => {
 	const standard = filesOf('migrations-sqlite');

@@ -372,6 +372,7 @@ const PG_SMOKE = `${APP}/core/tests/pg_smoke.rs`;
 const CORE_DB = `${APP}/core/src/db.rs`;
 const CORE_STARTUP = `${APP}/core/src/startup.rs`;
 const CORE_JOINER_TESTS = `${APP}/core/src/joiner_set_tests.rs`;
+const MIGRATION_SETS = 'scripts/lib/migration-sets.mjs';
 const FIRST_BOOT = `${APP}/core/src/first_boot.rs`;
 const SETUP_TS = `${APP}/src/lib/banto/setup.ts`;
 const RESOURCES_INDEX = `${APP}/src/lib/banto/resources/index.ts`;
@@ -1442,6 +1443,9 @@ function removeAttachments() {
 	);
 	//     参加の組の試験（core/src/joiner_set_tests.rs）の、添付の表を使う部分。
 	cutEveryMarked(CORE_JOINER_TESTS, 'core: 参加の組の試験の添付の部分を除去', 'attachments', 1);
+	//     一致の検査が比べる表の一覧（「どの任意の機能が有効か」を知る唯一の所）からも外す。
+	//     検査と、その単体テスト（scripts/migration-sets.test.mjs）の両方がこの一覧を読む。
+	cutEveryMarked(MIGRATION_SETS, 'verify: 土台の表の一覧から添付の表を除去', 'attachments', 1);
 
 	// (6) アーキテクチャ検査（pnpm verify:architecture）の attachments 参照を外す。
 	//     rule 8 の DUAL_PATH/REST_READ/TAURI_READ/DESKTOP_ONLY と rule 9 の
@@ -1875,6 +1879,13 @@ function removeConfigDrafts() {
 	cutEveryMarked(
 		CORE_JOINER_TESTS,
 		'core: 参加の組の試験の設定の下書きの部分を除去',
+		'config-drafts',
+		1
+	);
+	//     一致の検査が比べる表の一覧（scripts/lib/migration-sets.mjs）からも外す。
+	cutEveryMarked(
+		MIGRATION_SETS,
+		'verify: 土台の表の一覧から設定の下書きの表を除去',
 		'config-drafts',
 		1
 	);

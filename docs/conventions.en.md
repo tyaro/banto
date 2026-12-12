@@ -903,12 +903,15 @@ ordinary sessions.
   **A new column or index is added to both sets, under each set's own next number** (append-only in both; the numbers
   do not have to match). `verify:architecture`'s `foundation-tables-two-sets` builds the tables the migrations leave
   behind and compares, per dialect, the definitions of the same-named tables, columns, constraints and indexes, and the
-  column order (the logic is in `scripts/lib/migration-sets.mjs`). The only intended difference is the owner column of
+  column order (the logic is in `scripts/lib/migration-sets.mjs`). The tables to compare come from the lists in that
+  file (`REQUIRED_FOUNDATION_TABLES` plus the tables of the enabled optional features,
+  `OPTIONAL_FOUNDATION_TABLES`): each must be in **both** sets, and the joiner set must have no other table (a new
+  foundation table is added to the list too). The only intended difference is the owner column of
   `ui_settings` (`user_id` pointing at `users(id)` in the standard set, `account_uid` in the joiner set); it is listed
   in `INTENDED_DIFFERENCES` in that file. The same check makes sure **no file has the same version and the same
   content in both sets** (telling "another set's database" apart, above, relies on version and checksum). Dialect
   parity (rule 11) and the freeze (`pnpm verify:migrations`) cover the joiner set too. `pnpm scaffold` removes the
-  attachments and config-draft tables from both sets together. The joiner set is for a **new database only**, which
+  attachments and config-draft tables from both sets, and from the list above, together. The joiner set is for a **new database only**, which
   starts with `auth.disabled=true` and `auth.disabled_role=admin` (fixed values, `users` is not read). For a set
   without `users` (`MigrationSet::has_local_users` is `false`), the startup check `startup::check` and the
   restore-candidate check do not read `users` in either auth mode (no `check_startup`, no `has_admin`;

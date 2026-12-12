@@ -42,9 +42,18 @@ const HEADLESS: Wiring = Wiring::Headless {
 /// What a start of a joining app does to its database before the checks: the
 /// set's migrations and the first-boot settings seed. (No demo seed: that is
 /// the template's domain table, which this set does not have.)
+///
+/// The seed runs with an EMPTY list, not the app's own
+/// `first_boot::FIRST_BOOT_SETTINGS`: these tests are about what the joiner
+/// set's migrations leave behind (no login, role admin, no public viewing),
+/// and the app's list is the one thing a preset changes - `pnpm scaffold
+/// --preset display` fills it with `server.viewer_public = true`, after which
+/// "the server refuses no login without public viewing" would no longer be
+/// the state under test. The marker row is written either way, as on a real
+/// first start.
 async fn prepare_joiner(db: Db) -> Result<(), BantoError> {
     run_migrations_of(&db, JOINER).await?;
-    crate::first_boot::seed_first_boot_settings(&SettingsService::new(db)).await?;
+    SettingsService::new(db).seed_first_boot(&[]).await?;
     Ok(())
 }
 
@@ -621,7 +630,11 @@ async fn the_foundation_services_work_without_users() {
 /// in no-login mode, and the foundation services write to it.
 ///
 /// Skipped unless `BANTO_TEST_PG_URL` is set (CI's `app-postgres` job). The
-/// test makes its own database and drops it, so the `public` schema of the
+/// test makes its own database under a name no other run uses, and drops
+/// that one database - and only after it created it. It drops nothing before
+/// it starts: the server behind the URL may be shared, and a database that is
+/// already there is not this run's to remove (`CREATE DATABASE` fails on a
+/// name that exists, and the test stops there). The `public` schema of the
 /// URL's database is not touched.
 #[cfg(feature = "postgres")]
 #[tokio::test]
@@ -634,29 +647,46 @@ async fn pg_joiner_set_runs_on_postgres() {
         eprintln!("pg_joiner_set: BANTO_TEST_PG_URL unset - skipping (no PostgreSQL server)");
         return;
     };
-    // One fixed name: a run that panicked before its cleanup is swept by the
-    // next one.
-    const DATABASE: &str = "banto_joiner_set_test";
+    // One name per run: the process id and the clock, so neither a parallel
+    // run on the same server nor a leftover of an earlier one has it.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock is after the epoch")
+        .as_nanos();
+    let database = format!("banto_joiner_set_{}_{nanos}", std::process::id());
     let admin = PgPool::connect(&admin_url)
         .await
         .expect("connect with BANTO_TEST_PG_URL");
-    let drop_database = format!("DROP DATABASE IF EXISTS \"{DATABASE}\" WITH (FORCE)");
-    sqlx::query(sqlx::AssertSqlSafe(drop_database.clone()))
-        .execute(&admin)
-        .await
-        .unwrap();
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "CREATE DATABASE \"{DATABASE}\""
+        "CREATE DATABASE \"{database}\""
     )))
     .execute(&admin)
     .await
-    .unwrap();
+    .expect("create this run's own database");
+    // From here on the database is this run's: drop it whether the checks
+    // pass or panic (the checks run as a task, so a panic comes back as a
+    // value and the cleanup still runs).
     let url = PgConnectOptions::from_str(&admin_url)
         .expect("BANTO_TEST_PG_URL parses")
-        .database(DATABASE)
+        .database(&database)
         .to_url_lossy()
         .to_string();
+    let outcome = tokio::spawn(pg_joiner_set_checks(url)).await;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE \"{database}\" WITH (FORCE)"
+    )))
+    .execute(&admin)
+    .await
+    .expect("drop this run's own database");
+    admin.close().await;
+    if let Err(err) = outcome {
+        std::panic::resume_unwind(err.into_panic());
+    }
+}
 
+/// The checks of [`pg_joiner_set_runs_on_postgres`], on the database at `url`.
+#[cfg(feature = "postgres")]
+async fn pg_joiner_set_checks(url: String) {
     let db = Db::connect_postgres(&url).await.unwrap();
     prepare_joiner(db.clone()).await.unwrap();
     // A second start applies nothing and changes nothing.
@@ -751,9 +781,4 @@ async fn pg_joiner_set_runs_on_postgres() {
     .expect_err("owner and account_uid must agree");
 
     pool.close().await;
-    sqlx::query(sqlx::AssertSqlSafe(drop_database))
-        .execute(&admin)
-        .await
-        .unwrap();
-    admin.close().await;
 }
