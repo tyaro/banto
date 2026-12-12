@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- docs(backup): PostgreSQL の DB・添付先の一括切替と中断復旧の設計案を追加し、切替前の再照合で検出できない変更を手順書に明記した。
 - feat(backup): `banto-serve safeguard-pg-cutover` で同一クラスタの現行 PostgreSQL DB と添付を退避し、候補の再照合結果を DB 外に記録できるようにした。
 - feat(backup): `banto-serve prepare-pg-cutover` で試験復元の記録と保管内容を照合し、別の空 DB と添付先に未起動の候補を復元できるようにした。実際の切替は行わない。
 - test(backup): PostgreSQL の試験復元後にループバック限定でサーバーを起動し、管理者ログイン、代表データ・添付の読み取り、ログアウト後の拒否を確認する結合試験を追加した。
