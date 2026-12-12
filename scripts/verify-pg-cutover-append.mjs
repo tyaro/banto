@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -24,7 +24,9 @@ const prefix = join(realpathSync('.'), '.pg-cutover-');
 const root = mkdtempSync(prefix);
 const data = join(root, 'data');
 const pw = join(root, 'pw');
-const client = [
+const sites = [1, 2, 3, 4, 5];
+const passwords = new Map(sites.map((site) => [site, randomBytes(32).toString('hex')]));
+const client = (site, endpoint = port) => [
 	'-X',
 	'-w',
 	'-qAt',
@@ -33,15 +35,19 @@ const client = [
 	'-h',
 	'127.0.0.1',
 	'-p',
-	port,
+	endpoint,
 	'-U',
-	'lab',
+	site === undefined ? 'lab' : 'writer_' + site,
 	'-d',
 	'postgres'
 ];
-function run(tool, args, input, discard = false) {
+function writerEnv(site) {
+	assert(passwords.has(site));
+	return { ...env, PGPASSWORD: passwords.get(site) };
+}
+function run(tool, args, input, discard = false, environment = env) {
 	const result = spawnSync(join(bin, tool), args, {
-		env,
+		env: environment,
 		input,
 		encoding: 'utf8',
 		windowsHide: true,
@@ -53,7 +59,7 @@ function run(tool, args, input, discard = false) {
 	assert.equal(result.status, 0, result.stderr);
 	return result.stdout?.trim().replaceAll('\r\n', '\n');
 }
-const sql = (input) => run('psql', client, input);
+const sql = (input) => run('psql', client(), input);
 const ctl = (...args) => run('pg_ctl', ['-D', data, '-w', ...args]);
 
 // 試験は selected → opening の一段階に限定。表と関数の所有者はログイン不能。
@@ -62,15 +68,18 @@ BEGIN;
 CREATE ROLE keeper;
 CREATE ROLE writer;
 CREATE ROLE reader;
+${sites.map((site) => `CREATE ROLE writer_${site} LOGIN IN ROLE writer;`).join('\n')}
 CREATE SCHEMA lab AUTHORIZATION keeper;
 SET ROLE keeper;
+CREATE TABLE lab.sites (site int PRIMARY KEY, login_oid oid UNIQUE NOT NULL);
+${sites.map((site) => `INSERT INTO lab.sites VALUES (${site}, 'writer_${site}'::regrole);`).join('\n')}
 CREATE TABLE lab.records (
  site int, generation bigint, operation int NOT NULL, phase text NOT NULL,
  digest bytea NOT NULL CHECK(octet_length(digest)=32),
  PRIMARY KEY(site, generation)
 );
 INSERT INTO lab.records
- SELECT site, 1, 10, 'selected', sha256('selected') FROM generate_series(1,4) AS site;
+ SELECT site, 1, 10, 'selected', sha256('selected') FROM lab.sites;
 CREATE FUNCTION lab.opening(target int, expected bigint, op int, next_digest bytea)
  RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -78,23 +87,43 @@ BEGIN
  SELECT site, generation + 1, operation, 'opening', next_digest
  FROM lab.records
  WHERE site = target AND generation = expected AND operation = op AND phase = 'selected'
+ AND EXISTS (SELECT FROM lab.sites WHERE site = target AND login_oid = session_user::regrole)
  AND generation = (SELECT max(generation) FROM lab.records WHERE site = target)
  ON CONFLICT (site, generation) DO NOTHING;
  RETURN FOUND;
 END $$;
 REVOKE ALL ON FUNCTION lab.opening(int,bigint,int,bytea) FROM PUBLIC;
+CREATE VIEW lab.own_records WITH (security_barrier=true) AS
+ SELECT r.* FROM lab.records r JOIN lab.sites s USING (site)
+ WHERE s.login_oid = session_user::regrole;
 GRANT USAGE ON SCHEMA lab TO writer, reader;
 GRANT SELECT ON lab.records TO reader;
+GRANT SELECT ON lab.own_records TO writer;
 GRANT EXECUTE ON FUNCTION lab.opening(int,bigint,int,bytea) TO writer;
 COMMIT;
 `;
 const append = (site, digest = 'first', generation = 1, operation = 10) =>
 	`SELECT lab.opening(${site},${generation},${operation},sha256('${digest}'));`;
-const write = (statement) => sql('SET ROLE writer; ' + statement);
+const asWriter = (site, statement) => run('psql', client(site), statement, false, writerEnv(site));
 function verify(site, digest) {
-	const rows = sql(`SET ROLE reader; SELECT generation, operation, phase, digest=sha256('${digest}')
+	const rows =
+		sql(`SET ROLE reader; SELECT site, generation, operation, phase, digest=sha256('${digest}')
  FROM lab.records WHERE site=${site} ORDER BY generation;`);
-	assert.equal(rows, digest === 'selected' ? '1|10|selected|t' : '1|10|selected|f\n2|10|opening|t');
+	assert.equal(
+		rows,
+		digest === 'selected'
+			? `${site}|1|10|selected|t`
+			: `${site}|1|10|selected|f\n${site}|2|10|opening|t`
+	);
+	// WHERE 句を付けず、別の導入先の行が一件でも見えたら失敗させる。
+	assert.equal(
+		asWriter(
+			site,
+			`SELECT site, generation, operation, phase, digest=sha256('${digest}')
+ FROM lab.own_records ORDER BY generation;`
+		),
+		rows
+	);
 }
 
 function permissions() {
@@ -103,21 +132,36 @@ function permissions() {
 		['writer', "UPDATE lab.records SET phase='opening';"],
 		['writer', 'DELETE FROM lab.records;'],
 		['writer', 'TRUNCATE lab.records;'],
+		['writer', 'SELECT * FROM lab.records;'],
+		['writer', 'SET ROLE reader;'],
+		['writer', 'UPDATE lab.sites SET site=99;'],
+		['writer', 'SET ROLE writer_2;'],
 		['reader', append(1)]
 	]) {
-		const result = spawnSync(join(bin, 'psql'), [...client, '-v', 'VERBOSITY=verbose'], {
-			env,
-			encoding: 'utf8',
-			windowsHide: true,
-			timeout: 10000,
-			input: 'SET ROLE ' + role + '; ' + command
-		});
+		const writer = role === 'writer';
+		const result = spawnSync(
+			join(bin, 'psql'),
+			[...client(writer ? 1 : undefined), '-v', 'VERBOSITY=verbose'],
+			{
+				env: writer ? writerEnv(1) : env,
+				encoding: 'utf8',
+				windowsHide: true,
+				timeout: 10000,
+				input: writer ? command : 'SET ROLE reader; ' + command
+			}
+		);
 		assert.equal(result.status, 3, result.stderr);
 		assert.match(result.stderr, /42501/);
 	}
-	assert.equal(write(append(1, 'first', 1, 11) + append(1, 'first', 2) + append(99)), 'f\nf\nf');
+	assert.equal(
+		asWriter(1, append(1, 'first', 1, 11) + append(1, 'first', 2) + append(99)),
+		'f\nf\nf'
+	);
+	assert.equal(asWriter(1, append(2) + 'SET ROLE writer; ' + append(2)), 'f\nf');
+	assert.equal(asWriter(2, append(1)), 'f');
+	verify(2, 'selected');
 	verify(1, 'selected');
-	console.log('PASS permissions, wrong operation, generation and unknown site');
+	console.log('PASS login binding, permissions, wrong operation, generation and unknown site');
 }
 
 // 先行接続が未確定の間に後続が実際に待機したことを正本で確認する。
@@ -125,8 +169,8 @@ async function race(site, commit) {
 	const sessions = [];
 	let failure;
 	const session = (name) => {
-		const child = spawn(join(bin, 'psql'), client, {
-			env: { ...env, PGAPPNAME: name },
+		const child = spawn(join(bin, 'psql'), client(site), {
+			env: { ...writerEnv(site), PGAPPNAME: name },
 			windowsHide: true,
 			timeout: 30000
 		});
@@ -182,11 +226,11 @@ async function race(site, commit) {
 	try {
 		const first = session('leader');
 		const second = session('follower');
-		first.send('SET ROLE writer; BEGIN; ' + append(site) + '\n');
+		first.send('BEGIN; ' + append(site) + '\n');
 		await waitFor(
 			"application_name='leader' AND state='idle in transaction' AND query LIKE 'SELECT lab.opening%'"
 		);
-		second.send('SET ROLE writer; ' + append(site, 'second') + '\n', true);
+		second.send(append(site, 'second') + '\n', true);
 		await waitFor(
 			"application_name='follower' AND (SELECT pid FROM pg_stat_activity WHERE application_name='leader')=ANY(pg_blocking_pids(pid))"
 		);
@@ -206,12 +250,78 @@ async function race(site, commit) {
 
 function lostResult() {
 	// 管理側が結果を失う状況を模擬。psql の標準出力は破棄し、別接続でのみ確定値を調べる。
-	run('psql', client, 'SET ROLE writer; BEGIN; ' + append(3) + ' COMMIT;', true);
+	run('psql', client(3), 'BEGIN; ' + append(3) + ' COMMIT;', true, writerEnv(3));
 	verify(3, 'first');
-	assert.equal(write(append(3) + append(3, 'second') + append(3, 'second', 2)), 'f\nf\nf');
+	assert.equal(asWriter(3, append(3) + append(3, 'second') + append(3, 'second', 2)), 'f\nf\nf');
 	verify(3, 'first');
 	verify(4, 'selected');
 	console.log('PASS discarded result, retry and independent site');
+}
+
+// COMMIT 直前に試験用の一接続だけ応答転送を停止する。通信内容は解析・記録しない。
+async function lostCommitReply() {
+	const site = 5;
+	let front, back, child, closed, failure;
+	let dropped = false;
+	const relay = createServer((socket) => {
+		if (front) return socket.destroy();
+		front = socket;
+		back = createConnection({ host: '127.0.0.1', port: Number(port) });
+		const fail = (err) => {
+			failure ??= err;
+			front.destroy();
+			back.destroy();
+		};
+		front.on('error', fail);
+		back.on('error', fail);
+		front.pipe(back).pipe(front);
+	});
+	relay.listen(0, '127.0.0.1');
+	await once(relay, 'listening');
+	try {
+		child = spawn(join(bin, 'psql'), client(site, String(relay.address().port)), {
+			env: writerEnv(site),
+			windowsHide: true,
+			timeout: 15000
+		});
+		closed = new Promise((resolve) => child.once('close', resolve));
+		const fail = (err) => {
+			failure ??= err;
+		};
+		child.on('error', fail);
+		child.stdin.on('error', fail);
+		child.stderr.resume();
+		let result = '';
+		child.stdout.on('data', (chunk) => {
+			result += chunk;
+			if (result.trim() !== 't' || !result.endsWith('\n') || !back || dropped) return;
+			// 追記成功の行を psql が出力してから、COMMIT の応答だけを遮断する。
+			back.unpipe(front);
+			back.once('data', () => {
+				dropped = true;
+				front.destroy();
+				back.destroy();
+			});
+			back.resume();
+			child.stdin.end('COMMIT;\n');
+		});
+		child.stdin.write('BEGIN; ' + append(site) + '\n');
+		await closed;
+		if (failure) throw failure;
+		assert.equal(result.trim(), 't');
+		assert(dropped, 'No reply was dropped');
+		assert.equal(child.exitCode, 2, 'psql must report a lost connection');
+		verify(site, 'first');
+		assert.equal(asWriter(site, append(site, 'second')), 'f');
+		verify(site, 'first');
+		console.log('PASS lost COMMIT reply, fresh read and retry');
+	} finally {
+		if (child && child.exitCode === null && child.signalCode === null) child.kill();
+		front?.destroy();
+		back?.destroy();
+		relay.close();
+		await closed;
+	}
 }
 
 try {
@@ -237,10 +347,22 @@ try {
 		'on|on|f'
 	);
 	sql(setup);
+	// 使い捨ての秘密は標準入力だけで設定し、設定失敗時の SQL も表示しない。
+	for (const [site, password] of passwords) {
+		const result = spawnSync(join(bin, 'psql'), client(), {
+			env,
+			windowsHide: true,
+			timeout: 10000,
+			stdio: ['pipe', 'ignore', 'ignore'],
+			input: `ALTER ROLE writer_${site} PASSWORD '${password}';`
+		});
+		assert.equal(result.status, 0, 'Failed to initialize test login');
+	}
 	permissions();
 	await race(1, true);
 	await race(2, false);
 	lostResult();
+	await lostCommitReply();
 } finally {
 	if (existsSync(join(data, 'postmaster.pid'))) ctl('-m', 'fast', 'stop');
 	if (
