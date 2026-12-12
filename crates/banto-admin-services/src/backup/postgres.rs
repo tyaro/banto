@@ -330,8 +330,9 @@ struct Index {
 }
 
 impl PostgresBackup {
-    pub(super) async fn history(&self) -> Result<Vec<HistoryEntry>> {
+    pub(super) async fn history(&self) -> Result<(Vec<HistoryEntry>, usize)> {
         let mut out = Vec::new();
+        let mut partial_count = 0;
         if !self.destination.is_absolute()
             || !fs::symlink_metadata(&self.destination)
                 .await
@@ -344,8 +345,19 @@ impl PostgresBackup {
         while let Some(entry) = entries.next_entry().await.map_err(io)? {
             let name = entry.file_name();
             let Some(id) = name.to_str() else { continue };
-            if !entry.file_type().await.map_err(io)?.is_dir() || uuid::Uuid::try_parse(id).is_err()
+            if !entry.file_type().await.map_err(io)?.is_dir() {
+                continue;
+            }
+            if let Some(partial) = id
+                .strip_prefix('.')
+                .and_then(|s| s.strip_suffix(".partial"))
             {
+                if uuid::Uuid::try_parse(partial).is_ok() {
+                    partial_count += 1
+                }
+                continue;
+            }
+            if uuid::Uuid::try_parse(id).is_err() {
                 continue;
             }
             let dir = entry.path();
@@ -380,7 +392,7 @@ impl PostgresBackup {
             }
         }
         out.sort_by(|a, b| b.finished_utc.cmp(&a.finished_utc).then(a.id.cmp(&b.id)));
-        Ok(out)
+        Ok((out, partial_count))
     }
     /// Run to completion in the owning job. Interrupted .partial directories
     /// are never valid backups. No caller-provided name is used for output.

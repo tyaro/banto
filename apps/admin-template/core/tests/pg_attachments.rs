@@ -426,6 +426,10 @@ async fn check_backup_jobs(
         AuthState, Identity, SessionValidation,
     };
     use tower::ServiceExt;
+    let partial = worker
+        .destination
+        .join(".e5812812-104f-4b02-ba12-7bd828d959ce.partial");
+    std::fs::create_dir(&partial).unwrap();
     let service = BackupService::new("unused".into(), db.clone())
         .with_postgres_backup(worker)
         .await
@@ -454,6 +458,19 @@ async fn check_backup_jobs(
             .unwrap()
     };
     let before = service.postgres_status().await.unwrap().history.len();
+    assert_eq!(before, 3);
+    assert_eq!(service.postgres_status().await.unwrap().partial_count, 1);
+    let permit = service.reserve_postgres_backup().unwrap();
+    let conflict = router.clone().oneshot(request()).await.unwrap();
+    assert_eq!(conflict.status(), 409);
+    let bytes = axum::body::to_bytes(conflict.into_body(), 4096)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["current"]["id"],
+        permit.id()
+    );
+    drop(permit);
     let accepted = router.clone().oneshot(request()).await.unwrap();
     assert_eq!(accepted.status(), 202);
     let body = axum::body::to_bytes(accepted.into_body(), 4096)

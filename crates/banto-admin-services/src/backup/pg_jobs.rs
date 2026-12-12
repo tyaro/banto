@@ -50,6 +50,9 @@ pub struct Status {
     pub available: bool,
     pub operation: Option<Operation>,
     pub history: Vec<HistoryEntry>,
+    /// Staging directories, including any in-flight writes by other processes.
+    /// Never consider these complete or automatically remove them.
+    pub partial_count: usize,
 }
 
 #[derive(Default)]
@@ -138,18 +141,22 @@ impl BackupService {
     }
 
     pub async fn postgres_status(&self) -> Result<Status, BantoError> {
+        // Read the phase first. A completion reported here must already
+        // have published its index before the directory scan starts.
+        let operation = self.pg_jobs.state.borrow().latest.clone();
         #[cfg(feature = "postgres")]
-        let history = match &self.pg_jobs.backend {
+        let (history, partial_count) = match &self.pg_jobs.backend {
             Some(backend) => backend.history().await?,
-            None => vec![],
+            None => (vec![], 0),
         };
         #[cfg(not(feature = "postgres"))]
-        let history = vec![];
+        let (history, partial_count) = (vec![], 0);
         let state = self.pg_jobs.state.borrow();
         Ok(Status {
             available: self.pg_jobs.configured() && !state.stopping,
-            operation: state.latest.clone(),
+            operation,
             history,
+            partial_count,
         })
     }
 
@@ -221,7 +228,7 @@ impl Drop for Job {
 mod tests {
     use super::*;
     #[tokio::test]
-    async fn clones_share_conflict_and_shutdown_waits_for_worker() {
+    async fn clones_share_conflict_and_interrupted_worker_releases_slot() {
         let jobs = Jobs::default();
         let first = jobs.reserve().unwrap();
         let Err(BantoError::Conflict {
