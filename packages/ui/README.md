@@ -479,6 +479,43 @@ formatShortcut('Mod+S', 'mac'); // '⌘S'（記号だけ。文言は持たない
 見本は admin-template の `/ui-demo/document-tabs`（同名の 3 文書。中止・保存の失敗・破棄／保存して閉じる・最後の
 タブを閉じたときの空状態）。
 
+## Wizard
+
+手順の表示と移動操作をページや `Modal` に組み込む。動作例は `/ui-demo/wizard`。
+入力 → 確認 → 完了の一覧作成の例は DB やサーバーを使わない。
+実装は `apps/admin-template/src/routes/(app)/ui-demo/wizard/+page.svelte` にある。
+
+```svelte
+<Wizard
+	{steps}
+	{current}
+	messages={{ progress: labels.progress, back: labels.back, advance: labels[current] }}
+	{busy}
+	{error}
+	disabled={!canAdvance}
+	onback={canGoBack ? goBack : undefined}
+	onadvance={advance}
+>
+	{#snippet children(step)}
+		{#if step === 'input'}
+			<label>{labels.name}<input bind:value={name} /></label>
+		{:else}
+			<p>{name}</p>
+		{/if}
+	{/snippet}
+</Wizard>
+```
+
+- `steps` は表示順の `{ id, label }` 配列。文字列の ID は一意にし、`current` を必ず含める。
+  手順一覧は現在地を示す。手順を飛ばすリンクは設けない。
+- `onadvance` と `onback` は現在の ID を受け取る。呼び出し側が入力を検査し、成功時に
+  `current` を変更する。変更時は内容が作り直され、見出しにフォーカスが移る。下書きは親に持つ。
+- `busy` は処理を待つ前に親で立て、完了時に解除する。手順内の通常のフォーム部品と前後の
+  ボタンが無効になる。リンクや独自の操作、モーダルを閉じる処理は親でも制御する。
+- `disabled` は進む操作だけを止める。`error` には利用者向けの文を渡す。自動再試行はしない。
+  実行結果が不明なときは状態を再確認するまで再送を止める。戻れない段階では `onback` を外す。
+  `danger` はボタンの見た目を変える。権限や確認の判定は実行側で行う。
+
 ## Pagination（#1070）
 
 前・次のボタンとページの表示（「1 / 3」）だけのページ送り。タッチパネルの監視画面向けで、

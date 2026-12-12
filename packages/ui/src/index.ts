@@ -106,6 +106,7 @@ export {
 	type Weekday
 } from './datetime';
 export { default as Button } from './Button.svelte';
+export { default as Wizard } from './Wizard.svelte';
 export { default as ConfirmDialog } from './ConfirmDialog.svelte';
 export { default as ConfirmHost } from './ConfirmHost.svelte';
 export {

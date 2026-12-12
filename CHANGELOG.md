@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- feat(ui): `@banto/ui` に複数手順の入力・確認・結果表示に使える `Wizard` を追加した。動作例は `/ui-demo/wizard`。
+
 - feat(backup): サーバーで有効化した PostgreSQL のバックアップを、管理者が「設定 → データ管理」から作成し、進捗と保存履歴を確認できるようにした。復元は手動。
 
 - feat(backup): `banto-serve verify-pg-backup` で DB 停止中も PostgreSQL の保存内容とアプリの互換性を検査できるようにした。作成・検査時の manifest 上限は 32 MiB。
