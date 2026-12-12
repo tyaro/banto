@@ -84,6 +84,7 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, SqliteConnection, SqlitePool};
 
 mod embedded;
+pub mod pg_jobs;
 #[cfg(feature = "postgres")]
 pub mod postgres;
 
@@ -1241,6 +1242,7 @@ fn target_set_unchecked(db_path: &Path, reason: &str) -> BantoError {
 /// (see `bin/banto-serve.rs`).
 #[derive(Clone)]
 pub struct BackupService {
+    pg_jobs: pg_jobs::Jobs,
     db_path: PathBuf,
     db: Db,
     /// The app's migration list for the restore validation (ADR-0034 §9).
@@ -1259,6 +1261,7 @@ pub struct BackupService {
 impl BackupService {
     pub fn new(db_path: PathBuf, db: Db) -> Self {
         Self {
+            pg_jobs: pg_jobs::Jobs::default(),
             db_path,
             db,
             migrations: None,

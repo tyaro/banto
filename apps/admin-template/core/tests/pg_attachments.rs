@@ -403,10 +403,107 @@ async fn pg_backup_round_trip() {
     assert_eq!(other.read_body(id).await.unwrap().1, body);
     assert_eq!(other.read_thumbnail(id).await.unwrap(), b"test-thumbnail");
     assert!(other.upload(attachment(b"next")).await.unwrap().id > id);
+    check_backup_jobs(&database, backup).await;
     close(restored).await;
     close(database).await;
     for name in [&src, &dst] {
         exec(&admin_pool, &format!("DROP DATABASE {name}")).await;
     }
     admin_pool.close().await;
+}
+
+async fn check_backup_jobs(
+    db: &banto_storage::Db,
+    worker: banto_admin_services::backup::postgres::PostgresBackup,
+) {
+    use axum::{body::Body, http::Request};
+    use banto_admin_services::{
+        audit::{AuditActor, AuditLogService},
+        backup::{pg_jobs::Phase, BackupService},
+    };
+    use banto_server::{
+        routes::{backups_router, start_postgres_backup},
+        AuthState, Identity, SessionValidation,
+    };
+    use tower::ServiceExt;
+    let service = BackupService::new("unused".into(), db.clone())
+        .with_postgres_backup(worker)
+        .await
+        .unwrap();
+    let audit = AuditLogService::new(db.clone());
+    let auth = AuthState::new(
+        |_: String, _: String| {
+            Box::pin(async {
+                Some(Identity {
+                    id: "manager".into(),
+                    name: "test".into(),
+                    role: "admin".into(),
+                    account_id: None,
+                })
+            })
+        },
+        SessionValidation::DisabledNoRevocation,
+    );
+    let token = auth.login("manager", "test").await.unwrap();
+    let router = backups_router(service.clone(), audit.clone(), auth);
+    let request = || {
+        Request::post("/api/postgres-backups")
+            .header("Authorization", format!("Bearer {token}"))
+            .header("X-Banto-Client", "banto")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let before = service.postgres_status().await.unwrap().history.len();
+    let accepted = router.clone().oneshot(request()).await.unwrap();
+    assert_eq!(accepted.status(), 202);
+    let body = axum::body::to_bytes(accepted.into_body(), 4096)
+        .await
+        .unwrap();
+    let op: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    service.drain_postgres_backups().await;
+    let status = service.postgres_status().await.unwrap();
+    assert_eq!(status.operation.unwrap().phase, Phase::Completed);
+    assert_eq!(status.history.len(), before + 1);
+    assert!(status.history.iter().any(|s| s.id == op["id"]));
+    let actor = AuditActor::account("manager", 1, None, "admin");
+    start_postgres_backup(&service, &audit, actor.clone(), "tauri").unwrap();
+    service.drain_postgres_backups().await;
+    // A different connection holds the advisory lock: both origins must
+    // record a failure, not success at admission.
+    let banto_storage::Db::Postgres(pool) = db else {
+        panic!()
+    };
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(1650552436,1)")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    assert_eq!(router.oneshot(request()).await.unwrap().status(), 202);
+    service.drain_postgres_backups().await;
+    start_postgres_backup(&service, &audit, actor, "tauri").unwrap();
+    service.stop_postgres_backups();
+    service.drain_postgres_backups().await;
+    lock.rollback().await.unwrap();
+    assert!(service.reserve_postgres_backup().is_err());
+    let status = service.postgres_status().await.unwrap();
+    assert_eq!(status.operation.unwrap().phase, Phase::Failed);
+    assert_eq!(status.history.len(), before + 2);
+    let log = audit
+        .list(banto_core::ListParams::default())
+        .await
+        .unwrap()
+        .rows;
+    for origin in ["tauri", "rest"] {
+        let entries: Vec<_> = log
+            .iter()
+            .filter(|r| r.origin == origin && r.resource == "backups" && r.action == "backup")
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert!(entries
+            .iter()
+            .any(|r| r.result == "ok" && r.entity_id.as_ref().unwrap().ends_with(".dump")));
+        assert!(entries
+            .iter()
+            .any(|r| r.result == "failed" && r.entity_id.is_none()));
+    }
 }

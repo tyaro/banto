@@ -1,4 +1,74 @@
 use super::*;
+use banto_admin_services::backup::pg_jobs::{Operation, Phase, Status};
+
+/// Called only after the admin guard. Keep the actor at admission even
+/// when the session or the listener disappears while pg_dump runs.
+pub fn start_postgres_backup(
+    backup: &BackupService,
+    audit: &AuditLogService,
+    actor: AuditActor,
+    origin: &'static str,
+) -> Result<Operation, banto_core::BantoError> {
+    let job = backup.reserve_postgres_backup()?;
+    let id = job.id();
+    let audit = audit.clone();
+    let operation = Operation {
+        id: id.clone(),
+        phase: Phase::Preparing,
+    };
+    tokio::spawn(async move {
+        let result = job.run().await;
+        match result {
+            Ok((size, count)) => {
+                record_write_as(
+                    &audit,
+                    Some(&actor),
+                    origin,
+                    "backup",
+                    "backups",
+                    Some(&format!("{id}.dump")),
+                    Some(json!({"operationId":id,"sizeBytes":size,"attachmentCount":count})),
+                )
+                .await
+            }
+            Err(_) => {
+                record_failed_as(
+                    &audit,
+                    &actor,
+                    origin,
+                    "backup",
+                    "backups",
+                    None,
+                    Some(json!({"operationId":id,"error":"postgresBackupFailed"})),
+                )
+                .await
+            }
+        }
+        job.finish(result.is_ok());
+    });
+    Ok(operation)
+}
+
+async fn postgres_backups_create(
+    State(state): State<BackupsState>,
+    axum::Extension(actor): axum::Extension<AuditActor>,
+) -> Result<(axum::http::StatusCode, Json<Operation>), ApiError> {
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(start_postgres_backup(
+            &state.backup,
+            &state.audit,
+            actor,
+            "rest",
+        )?),
+    ))
+}
+
+async fn postgres_backups_list(
+    State(state): State<BackupsState>,
+) -> Result<Json<Status>, ApiError> {
+    Ok(Json(state.backup.postgres_status().await?))
+}
 
 // --- M17: SQLite backup/restore ---------------------------------------------
 
@@ -194,6 +264,10 @@ pub fn backups_router(backup: BackupService, audit: AuditLogService, auth: AuthS
         auth: auth.clone(),
     };
     Router::new()
+        .route(
+            "/api/postgres-backups",
+            post(postgres_backups_create).get(postgres_backups_list),
+        )
         .route(
             "/api/backups",
             post(backups_create_handler).get(backups_list_handler),

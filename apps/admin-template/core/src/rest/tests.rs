@@ -2394,6 +2394,42 @@ async fn router_with_role_tokens_and_audit() -> (Router, AuditLogService, String
     (router, audit, admin_token, editor_token, viewer_token)
 }
 
+#[tokio::test]
+async fn postgres_backups_guard_precedes_availability() {
+    let (router, audit, admin, editor, viewer) = router_with_role_tokens_and_audit().await;
+    let path = "/api/postgres-backups";
+    for (token, status) in [
+        (&editor[..], StatusCode::FORBIDDEN),
+        (&viewer[..], StatusCode::FORBIDDEN),
+        ("invalid", StatusCode::UNAUTHORIZED),
+    ] {
+        for req in [get_auth(path, token), post_bytes_auth(path, token, vec![])] {
+            assert_eq!(router.clone().oneshot(req).await.unwrap().status(), status);
+        }
+    }
+    let response = router
+        .clone()
+        .oneshot(get_auth(path, &admin))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["available"], false);
+    assert_eq!(
+        router
+            .oneshot(post_bytes_auth(path, &admin, vec![]))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let rows = audit.list(ListParams::default()).await.unwrap().rows;
+    let rows: Vec<_> = rows.iter().filter(|r| r.resource == "backups").collect();
+    assert_eq!(rows.len(), 4);
+    assert!(rows
+        .iter()
+        .all(|r| r.action == "denied" && r.origin == "rest"));
+}
+
 /// Like `router_with_role_tokens_and_audit`, but for the M17
 /// `/api/backups/*` (and, since both need a real writable temp
 /// directory, M20 `/api/attachments/*`) tests, which need services that

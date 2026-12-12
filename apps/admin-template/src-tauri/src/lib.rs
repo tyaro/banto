@@ -32,6 +32,7 @@ use admin_template_core::attachment_wiring::{attachment_audit_detail, sweep_item
 use admin_template_core::audit::{
     ActorSession, AuditActor, AuditLogList, AuditLogService, ACTOR_KIND_ACCOUNT, ACTOR_KIND_LOCAL,
 };
+use admin_template_core::backup::pg_jobs::{Operation as PgOperation, Status as PgBackupStatus};
 use admin_template_core::backup::{BackupInfo, BackupService, PendingRestoreInfo};
 // [scaffold:config-drafts] begin
 use admin_template_core::config_drafts::{
@@ -5026,6 +5027,31 @@ async fn backups_create_body(state: &AppState) -> Result<BackupInfo, BantoError>
     Ok(info)
 }
 
+async fn postgres_backups_create_body(state: &AppState) -> Result<PgOperation, BantoError> {
+    let actor = require_role(state, Role::Admin, "backups").await?;
+    banto_server::routes::start_postgres_backup(
+        &state.backup,
+        &state.audit,
+        AsRef::<AuditActor>::as_ref(&actor).clone(),
+        "tauri",
+    )
+}
+
+#[tauri::command]
+async fn postgres_backups_create(state: State<'_, AppState>) -> Result<PgOperation, BantoError> {
+    postgres_backups_create_body(&state).await
+}
+
+async fn postgres_backups_list_body(state: &AppState) -> Result<PgBackupStatus, BantoError> {
+    require_role(state, Role::Admin, "backups").await?;
+    state.backup.postgres_status().await
+}
+
+#[tauri::command]
+async fn postgres_backups_list(state: State<'_, AppState>) -> Result<PgBackupStatus, BantoError> {
+    postgres_backups_list_body(&state).await
+}
+
 /// `admin`-only (spec M17): create a new backup (`VACUUM INTO`).
 #[tauri::command]
 async fn backups_create(state: State<'_, AppState>) -> Result<BackupInfo, BantoError> {
@@ -6345,6 +6371,8 @@ pub fn run() {
             audit_config_get,
             audit_config_apply,
             backups_create,
+            postgres_backups_create,
+            postgres_backups_list,
             backups_list,
             backups_open_folder,
             backups_import,

@@ -656,6 +656,53 @@ async fn a_failed_backup_is_recorded_in_the_audit_log() {
     assert_eq!(entry.result, "failed");
 }
 
+#[tokio::test]
+async fn postgres_backups_guard_precedes_availability() {
+    let state = app_state().await;
+    state.set_session_for_test(None);
+    assert!(matches!(
+        postgres_backups_create_body(&state).await,
+        Err(BantoError::Unauthorized)
+    ));
+    assert!(matches!(
+        postgres_backups_list_body(&state).await,
+        Err(BantoError::Unauthorized)
+    ));
+    for (name, role) in [("edpg", Role::Editor), ("viewpg", Role::Viewer)] {
+        let user = state
+            .users
+            .create_user(name, "password123", name, role)
+            .await
+            .unwrap();
+        state.set_session_for_test(Some(DesktopSession::Account(user)));
+        assert!(matches!(
+            postgres_backups_create_body(&state).await,
+            Err(BantoError::Forbidden)
+        ));
+        assert!(matches!(
+            postgres_backups_list_body(&state).await,
+            Err(BantoError::Forbidden)
+        ));
+    }
+    let admin = state
+        .users
+        .create_user("manager", "password123", "manager", Role::Admin)
+        .await
+        .unwrap();
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    assert!(!postgres_backups_list_body(&state).await.unwrap().available);
+    assert!(matches!(
+        postgres_backups_create_body(&state).await,
+        Err(BantoError::BadRequest(_))
+    ));
+    let rows = state.audit.list(ListParams::default()).await.unwrap().rows;
+    let rows: Vec<_> = rows.iter().filter(|r| r.resource == "backups").collect();
+    assert_eq!(rows.len(), 4);
+    assert!(rows
+        .iter()
+        .all(|r| r.action == "denied" && r.origin == "tauri"));
+}
+
 /// A `viewer` cannot create a backup (spec M17: "admin以外は全API 403"
 /// on the Tauri side too).
 #[tokio::test]

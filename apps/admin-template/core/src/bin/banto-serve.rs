@@ -544,6 +544,53 @@ async fn main() {
             Err(err) => eprintln!("banto-serve: 旧保存先からの添付の移行に失敗しました: {err}"),
         }
     }
+    #[cfg(feature = "postgres")]
+    let backup = if let (banto_storage::Db::Postgres(pool), Some(dest)) = (
+        &db,
+        std::env::var_os("BANTO_PG_BACKUP_DIR").filter(|v| !v.is_empty()),
+    ) {
+        use admin_template_core::backup::postgres::PostgresBackup;
+        let required = |key: &str| {
+            std::env::var_os(key)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| {
+                    eprintln!("banto-serve: {key} に絶対パスを指定してください");
+                    std::process::exit(1);
+                })
+        };
+        let Some(database_id) = std::env::var("BANTO_PG_BACKUP_ID")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        else {
+            eprintln!(
+                "banto-serve: BANTO_PG_BACKUP_ID にデータベース専用の UUID を指定してください"
+            );
+            std::process::exit(1);
+        };
+        let worker = PostgresBackup {
+            pool: pool.clone(),
+            destination: PathBuf::from(dest),
+            attachments: Some(attachments_base_dir.clone()),
+            bin_dir: required("BANTO_PG_BIN"),
+            passfile: required("BANTO_PG_PASSFILE"),
+            database_id,
+            app_id: env!("CARGO_PKG_NAME").to_string(),
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            max_bytes: 8 * 1024 * 1024 * 1024,
+            timeout: std::time::Duration::from_secs(1800),
+        };
+        match backup.with_postgres_backup(worker).await {
+            Ok(backup) => backup,
+            Err(err) => {
+                eprintln!("banto-serve: {err}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        backup
+    };
     let attachments = AttachmentsService::new(db.clone(), attachments_base_dir);
     let system_info = SystemInfoService::new(db.clone());
     // ADR-0013 (Issue #185): the sampler is stateful (CPU% needs a delta
@@ -645,6 +692,7 @@ async fn main() {
     ));
     // [scaffold:config-drafts] end
     let settings_for_messages = settings.clone();
+    let backup_shutdown = backup.clone();
     let services = Services {
         items,
         users,
@@ -705,6 +753,7 @@ async fn main() {
         .await
         .expect("failed to listen for ctrl-c");
     println!("banto-serve: shutting down");
+    backup_shutdown.stop_postgres_backups();
     // Issue #793 / ADR-0035: the stop waits (with an upper bound) for the
     // writes that were accepted. What is still running then ends with the
     // process - a database transaction is either committed or rolled back.
@@ -714,4 +763,5 @@ async fn main() {
             remaining.count()
         );
     }
+    backup_shutdown.drain_postgres_backups().await;
 }
