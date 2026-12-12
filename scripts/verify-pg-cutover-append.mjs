@@ -122,6 +122,8 @@ function permissions() {
 
 // 先行接続が未確定の間に後続が実際に待機したことを正本で確認する。
 async function race(site, commit) {
+	const sessions = [];
+	let failure;
 	const session = (name) => {
 		const child = spawn(join(bin, 'psql'), client, {
 			env: { ...env, PGAPPNAME: name },
@@ -136,44 +138,69 @@ async function race(site, commit) {
 		child.stderr.on('data', (chunk) => {
 			error += chunk;
 		});
-		const closed = once(child, 'close');
-		return {
+		// 待機中の EPIPE も試験の失敗として回収する。起動失敗時も close まで待つ。
+		const fail = (cause) => {
+			failure ??= new Error(`psql ${name}: ${cause.message}`, { cause });
+			if (child.stdin.destroyed === false) child.stdin.destroy();
+		};
+		child.on('error', fail);
+		child.stdin.on('error', fail);
+		const closed = new Promise((resolve) => child.once('close', resolve));
+		const connection = {
 			child,
 			closed,
+			send(statement, end = false) {
+				const done = (err) => {
+					if (err) fail(err);
+				};
+				if (end) child.stdin.end(statement, done);
+				else child.stdin.write(statement, done);
+			},
 			check(expected) {
+				if (failure) throw failure;
 				assert.equal(child.exitCode, 0, error);
 				assert.equal(output.trim(), expected);
 			}
 		};
+		sessions.push(connection);
+		return connection;
 	};
-	const first = session('leader');
-	const second = session('follower');
 	async function waitFor(condition) {
 		const deadline = Date.now() + 10000;
-		while (sql('SELECT EXISTS(SELECT FROM pg_stat_activity WHERE ' + condition + ');') !== 't') {
+		for (;;) {
+			if (failure) throw failure;
+			for (const { child } of sessions) {
+				if (child.exitCode !== null || child.signalCode !== null)
+					throw new Error('psql exited before the expected lock state: ' + condition);
+			}
+			if (sql('SELECT EXISTS(SELECT FROM pg_stat_activity WHERE ' + condition + ');') === 't')
+				return;
 			if (Date.now() > deadline) throw new Error('No matching session: ' + condition);
 			await delay(50);
 		}
 	}
 	try {
-		first.child.stdin.write('SET ROLE writer; BEGIN; ' + append(site) + '\n');
+		const first = session('leader');
+		const second = session('follower');
+		first.send('SET ROLE writer; BEGIN; ' + append(site) + '\n');
 		await waitFor(
 			"application_name='leader' AND state='idle in transaction' AND query LIKE 'SELECT lab.opening%'"
 		);
-		second.child.stdin.end('SET ROLE writer; ' + append(site, 'second') + '\n');
+		second.send('SET ROLE writer; ' + append(site, 'second') + '\n', true);
 		await waitFor(
 			"application_name='follower' AND (SELECT pid FROM pg_stat_activity WHERE application_name='leader')=ANY(pg_blocking_pids(pid))"
 		);
 		// EOF の場合は COMMIT せずに切断。未確定の追記は PostgreSQL が破棄する。
-		first.child.stdin.end(commit ? 'COMMIT;\n' : '');
+		first.send(commit ? 'COMMIT;\n' : '', true);
 		await Promise.all([first.closed, second.closed]);
 		first.check('t');
 		second.check(commit ? 'f' : 't');
 		verify(site, commit ? 'first' : 'second');
 		console.log('PASS concurrent append, leader ' + (commit ? 'committed' : 'disconnected'));
 	} finally {
-		for (const { child } of [first, second]) if (child.exitCode === null) child.kill();
-		await Promise.allSettled([first.closed, second.closed]);
+		for (const { child } of sessions)
+			if (child.exitCode === null && child.signalCode === null) child.kill();
+		await Promise.all(sessions.map(({ closed }) => closed));
 	}
 }
 
