@@ -5,10 +5,16 @@
  *    theme のモジュールグラフをブラウザが読み込み終えた）。
  * 2. その間に `console.error` と `pageerror` が 1 件も出ない（504 の
  *    Outdated Optimize Dep・動的 import の失敗はここに出る）。
+ * 3. Git 依存の PdfViewer が同一オリジンの worker で見本の 2 ページを描画する。
  *
  * dev ログの検査（依存オプティマイザのエラーが無いこと）は CI の別ステップが行う。
  */
 import { expect, test } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+
+const samplePdf = fileURLToPath(
+	new URL('../../../apps/admin-template/static/ui-demo/pdf/sample.pdf', import.meta.url)
+);
 
 test('@banto/* を Git 依存で導入した dev サーバでページが描画される', async ({ page }) => {
 	const errors: string[] = [];
@@ -36,6 +42,30 @@ test('@banto/* を Git 依存で導入した dev サーバでページが描画�
 		);
 		// @banto/ui のストア（.svelte.ts）が積んだトーストが ToastHost に描画される。
 		await expect(page.getByRole('status')).toContainText('toast');
+		await page.getByLabel('PDF', { exact: true }).setInputFiles(samplePdf);
+		const canvas = page.getByTestId('page-canvas');
+		await expect(canvas).toBeVisible({ timeout: 30_000 });
+		// 見本の左上の帯は 1 ページ目が青、2 ページ目が緑。空の canvas や前の描画の残留も検出する。
+		const band = () =>
+			canvas.evaluate((element: HTMLCanvasElement) => {
+				const context = element.getContext('2d');
+				if (!context) return null;
+				const [, green, blue, alpha] = context.getImageData(5, 5, 1, 1).data;
+				return alpha === 255 ? blue - green : null;
+			});
+		await expect.poll(band).toBeGreaterThan(40);
+		const origin = new URL(page.url()).origin;
+		expect(
+			page.workers().some((worker) => {
+				const url = new URL(worker.url());
+				return (
+					url.origin === origin &&
+					/^\/pdfjs\/\d+\.\d+\.\d+[^/]*\/pdf\.worker\.min\.mjs$/.test(url.pathname)
+				);
+			})
+		).toBe(true);
+		await page.getByRole('button', { name: '次のページ' }).click();
+		await expect.poll(band).toBeLessThan(-40);
 		// 描画後に遅れて出るエラー（遅延した動的 import の失敗など）も拾う。
 		await page.waitForLoadState('networkidle');
 	} finally {
