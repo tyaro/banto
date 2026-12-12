@@ -1,0 +1,426 @@
+//! Opt-in PostgreSQL backup, docs/design/postgresql-operations-design.md §4.
+//! Only trusted startup configuration belongs here. Never accept a request path,
+//! connection string or command line. This service has no HTTP/IPC surface.
+use banto_core::{datetime::iso_datetime_from_system_time, BantoError};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use sqlx::{postgres::PgSslMode, PgConnection, PgPool};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::{Duration, SystemTime},
+};
+use tokio::{
+    fs,
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    process::Command,
+};
+
+type Result<T> = std::result::Result<T, BantoError>;
+fn fail(message: &str) -> BantoError {
+    BantoError::Other(message.into())
+}
+fn io<T>(_: T) -> BantoError {
+    fail("バックアップのファイルを処理できませんでした")
+}
+fn db(_: sqlx::Error) -> BantoError {
+    fail("バックアップ用のデータベース接続または読み取りに失敗しました")
+}
+fn tool<T>(_: T) -> BantoError {
+    fail("PostgreSQL ツールの実行に失敗しました")
+}
+
+/// One dedicated database and its private, pre-created backup directory.
+/// The caller owns the directories, executables and password file. Keep them
+/// outside the web root and inaccessible to other users.
+pub struct PostgresBackup {
+    pub pool: PgPool,
+    pub bin_dir: PathBuf,
+    pub passfile: PathBuf,
+    pub destination: PathBuf,
+    pub attachments: Option<PathBuf>,
+    pub app_id: String,
+    pub app_version: String,
+    pub database_id: uuid::Uuid,
+    pub max_bytes: u64,
+    pub timeout: Duration,
+}
+
+#[derive(Serialize)]
+struct FileInfo {
+    name: String,
+    bytes: u64,
+    sha256: String,
+}
+
+#[derive(Serialize)]
+struct Manifest<'a> {
+    format: u32,
+    app_id: &'a str,
+    app_version: &'a str,
+    database_id: String,
+    started_utc: String,
+    finished_utc: String,
+    server_version: i32,
+    pg_dump: String,
+    pg_restore: String,
+    migrations_sha256: String,
+    attachment_count: Option<u64>,
+    files: Vec<FileInfo>,
+}
+
+/// An immutable completed set inside the configured database directory.
+pub struct CompletedBackup {
+    pub id: uuid::Uuid,
+    pub attachment_count: Option<u64>,
+    pub payload_bytes: u64,
+}
+
+fn command(dir: &Path, name: &str) -> Command {
+    let mut cmd = Command::new(dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)));
+    cmd.env_clear()
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            cmd.env("SystemRoot", root);
+        }
+        cmd.creation_flags(0x08000000);
+    }
+    cmd
+}
+
+async fn version(dir: &Path, name: &str, major: i32) -> Result<String> {
+    let out = command(dir, name)
+        .arg("--version")
+        .output()
+        .await
+        .map_err(tool)?;
+    let text = String::from_utf8(out.stdout).map_err(tool)?;
+    let v = text.split_whitespace().nth(2).ok_or_else(|| tool(()))?;
+    if !out.status.success() || v.split('.').next().and_then(|v| v.parse().ok()) != Some(major) {
+        return Err(fail(
+            "PostgreSQL サーバーとツールのメジャー版が一致しません",
+        ));
+    }
+    Ok(v.into())
+}
+
+// Stream binary stdout directly, never via shell redirection. Enforce the
+// combined dump + attachment budget before each write.
+async fn save(
+    mut input: impl AsyncRead + Unpin,
+    dir: &Path,
+    name: String,
+    left: &mut u64,
+) -> Result<FileInfo> {
+    let mut out = fs::File::create_new(dir.join(&name)).await.map_err(io)?;
+    let mut hash = Sha256::new();
+    let mut bytes = 0;
+    let mut buf = vec![0; 65536];
+    loop {
+        let n = input.read(&mut buf).await.map_err(io)?;
+        if n == 0 {
+            break;
+        }
+        *left = left
+            .checked_sub(n as u64)
+            .ok_or_else(|| fail("バックアップの容量上限を超えました"))?;
+        out.write_all(&buf[..n]).await.map_err(io)?;
+        hash.update(&buf[..n]);
+        bytes += n as u64;
+    }
+    out.flush().await.map_err(io)?;
+    out.sync_all().await.map_err(io)?;
+    Ok(FileInfo {
+        name,
+        bytes,
+        sha256: hash.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+    })
+}
+
+async fn regular(path: &Path) -> Result<()> {
+    let m = fs::symlink_metadata(path).await.map_err(io)?;
+    if !m.is_file() {
+        return Err(io(()));
+    }
+    Ok(())
+}
+
+async fn attachments(
+    conn: &mut PgConnection,
+    src: Option<&Path>,
+    stage: &Path,
+    files: &mut Vec<FileInfo>,
+    left: &mut u64,
+) -> Result<Option<u64>> {
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass('public.attachments') IS NOT NULL")
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
+    if !exists {
+        return if src.is_none() {
+            Ok(None)
+        } else {
+            Err(fail("添付テーブルがありません"))
+        };
+    }
+    let Some(src) = src else {
+        let any: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM public.attachments)")
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(db)?;
+        return if any {
+            Err(fail("添付の保存先が必要です"))
+        } else {
+            Ok(None)
+        };
+    };
+    fs::create_dir(stage.join("attachments"))
+        .await
+        .map_err(io)?;
+    let mut last: Option<i64> = None;
+    let mut count = 0;
+    loop {
+        let rows: Vec<(i64, i64, String, bool)> = sqlx::query_as(
+            "SELECT id, size_bytes, sha256, has_thumbnail FROM public.attachments
+             WHERE $1::bigint IS NULL OR id > $1 ORDER BY id LIMIT 256",
+        )
+        .bind(last)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(db)?;
+        if rows.is_empty() {
+            break;
+        }
+        // The application creates this directory on first upload.
+        if last.is_none() {
+            let dir = fs::canonicalize(src).await.map_err(io)?;
+            let root = stage.parent().ok_or_else(|| io(()))?;
+            if !fs::symlink_metadata(src).await.map_err(io)?.is_dir()
+                || root.starts_with(&dir)
+                || dir.starts_with(root)
+            {
+                return Err(fail("添付とバックアップの保存先を分けてください"));
+            }
+        }
+        for (id, size, hash, thumb) in rows {
+            if id <= 0 {
+                return Err(fail("添付 ID が不正です"));
+            }
+            last = Some(id);
+            for is_thumb in [false, true] {
+                if is_thumb && !thumb {
+                    break;
+                }
+                let name = if is_thumb {
+                    super::embedded::thumb_file_name(id)
+                } else {
+                    super::embedded::body_file_name(id)
+                };
+                let path = src.join(&name);
+                regular(&path).await?;
+                let f = save(
+                    fs::File::open(path).await.map_err(io)?,
+                    stage,
+                    format!("attachments/{name}"),
+                    left,
+                )
+                .await?;
+                if (!is_thumb && (size < 0 || size as u64 != f.bytes || hash != f.sha256))
+                    || (is_thumb && f.bytes == 0)
+                {
+                    return Err(fail("添付ファイルとデータベースの記録が一致しません"));
+                }
+                files.push(f);
+            }
+            count += 1;
+        }
+    }
+    Ok(Some(count))
+}
+
+impl PostgresBackup {
+    /// Run to completion in the owning job. Interrupted .partial directories
+    /// are never valid backups. No caller-provided name is used for output.
+    pub async fn create(&self) -> Result<CompletedBackup> {
+        let id = uuid::Uuid::new_v4();
+        if !self.destination.is_absolute()
+            || !self.bin_dir.is_absolute()
+            || !self.passfile.is_absolute()
+            || self.attachments.as_ref().is_some_and(|p| !p.is_absolute())
+            || self.database_id.is_nil()
+            || self.timeout.is_zero()
+            || self.timeout > Duration::from_secs(86400)
+        {
+            return Err(fail("バックアップ設定を確認してください"));
+        }
+        if !fs::symlink_metadata(&self.destination)
+            .await
+            .map_err(io)?
+            .is_dir()
+        {
+            return Err(io(()));
+        }
+        let root = fs::canonicalize(&self.destination).await.map_err(io)?;
+        regular(&self.passfile).await?;
+        let stage = root.join(format!(".{id}.partial"));
+        fs::create_dir(&stage).await.map_err(io)?;
+        let result = tokio::time::timeout(self.timeout, self.prepare(id, &stage))
+            .await
+            .unwrap_or_else(|_| Err(fail("バックアップが制限時間を超えました")));
+        // Publish outside the timeout: a pending rename must never complete
+        // after reporting a timeout to the caller.
+        let result = match result {
+            Ok((info, tx)) => {
+                let result = fs::rename(&stage, root.join(id.to_string()))
+                    .await
+                    .map(|_| info)
+                    .map_err(io);
+                drop(tx);
+                result
+            }
+            Err(e) => Err(e),
+        };
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&stage).await;
+        }
+        result
+    }
+
+    async fn prepare(
+        &self,
+        id: uuid::Uuid,
+        stage: &Path,
+    ) -> Result<(CompletedBackup, sqlx::Transaction<'static, sqlx::Postgres>)> {
+        let started_utc = iso_datetime_from_system_time(SystemTime::now());
+        let opts = self.pool.connect_options();
+        let host = opts.get_host();
+        let database = opts.get_database().unwrap_or_default();
+        let user = opts.get_username();
+        if host != "127.0.0.1"
+            || opts.get_socket().is_some()
+            || opts.get_options().is_some()
+            || !matches!(opts.get_ssl_mode(), PgSslMode::Disable)
+            || [database, user].iter().any(|s| {
+                s.is_empty()
+                    || !s
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            })
+        {
+            return Err(fail("この PostgreSQL 接続設定はバックアップの対象外です"));
+        }
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(1650552436, 1)")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+        if !locked {
+            return Err(fail("バックアップは既に実行中です"));
+        }
+        let (snapshot, server_version): (String, i32) = sqlx::query_as(
+            "SELECT pg_export_snapshot(), current_setting('server_version_num')::int",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
+        let major = server_version / 10000;
+        let pg_dump = version(&self.bin_dir, "pg_dump", major).await?;
+        let pg_restore = version(&self.bin_dir, "pg_restore", major).await?;
+        let migrations: Vec<(i64, Vec<u8>, bool)> = sqlx::query_as(
+            "SELECT version,checksum,success FROM public._sqlx_migrations ORDER BY version",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
+        if migrations.is_empty() || migrations.iter().any(|m| !m.2) {
+            return Err(fail("テーブルの準備が完了していません"));
+        }
+        let migrations_sha256 =
+            super::embedded::sha256_hex(&serde_json::to_vec(&migrations).map_err(io)?);
+        let mut child = command(&self.bin_dir, "pg_dump")
+            .env("PGHOST", host)
+            .env("PGPORT", opts.get_port().to_string())
+            .env("PGUSER", user)
+            .env("PGDATABASE", database)
+            .env("PGSSLMODE", "disable")
+            .env("PGPASSFILE", &self.passfile)
+            .args(["--no-password", "--format=custom", "--snapshot", &snapshot])
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(tool)?;
+        let mut left = self.max_bytes;
+        let dump = save(
+            child.stdout.take().ok_or_else(|| tool(()))?,
+            stage,
+            format!("{id}.dump"),
+            &mut left,
+        )
+        .await?;
+        if !child.wait().await.map_err(tool)?.success() || dump.bytes == 0 {
+            return Err(tool(()));
+        }
+        if !command(&self.bin_dir, "pg_restore")
+            .arg("--list")
+            .arg(stage.join(&dump.name))
+            .status()
+            .await
+            .map_err(tool)?
+            .success()
+        {
+            return Err(tool(()));
+        }
+        let mut files = vec![dump];
+        let attachment_count = attachments(
+            &mut tx,
+            self.attachments.as_deref(),
+            stage,
+            &mut files,
+            &mut left,
+        )
+        .await?;
+        let manifest = Manifest {
+            format: 1,
+            app_id: &self.app_id,
+            app_version: &self.app_version,
+            database_id: self.database_id.to_string(),
+            started_utc,
+            finished_utc: iso_datetime_from_system_time(SystemTime::now()),
+            server_version,
+            pg_dump,
+            pg_restore,
+            migrations_sha256,
+            attachment_count,
+            files,
+        };
+        let mut file = fs::File::create_new(stage.join("manifest.json"))
+            .await
+            .map_err(io)?;
+        file.write_all(&serde_json::to_vec_pretty(&manifest).map_err(io)?)
+            .await
+            .map_err(io)?;
+        file.flush().await.map_err(io)?;
+        file.sync_all().await.map_err(io)?;
+        sqlx::query("SELECT 1")
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        Ok((
+            CompletedBackup {
+                id,
+                attachment_count,
+                payload_bytes: self.max_bytes - left,
+            },
+            tx,
+        ))
+    }
+}

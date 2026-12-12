@@ -225,3 +225,137 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+/// Requires a disposable local postgres instance, matching client binaries
+/// and a password file supplied by the test runner. Never restore over a DB.
+#[tokio::test]
+async fn pg_backup_round_trip() {
+    use banto_admin_services::backup::postgres::PostgresBackup;
+    use std::{
+        env, fs,
+        process::Command,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+    let Some(bin) = env::var_os("BANTO_TEST_PG_BIN") else {
+        return;
+    };
+    let passfile = env::var_os("BANTO_TEST_PG_PASSFILE").expect("test password file");
+    let admin = admin_url().expect("test admin URL");
+    let opts = PgConnectOptions::from_str(&admin).unwrap();
+    assert_eq!(opts.get_host(), "127.0.0.1");
+    let admin_pool = admin_pool(&admin).await;
+    let run = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let src = format!("backup_src_{run}");
+    let dst = format!("backup_dst_{run}");
+    for name in [&src, &dst] {
+        exec(&admin_pool, &format!("CREATE DATABASE {name}")).await;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let url = url_for(&admin, &src, None);
+    let (database, svc) = open(&url, root.path()).await;
+    let banto_storage::Db::Postgres(pool) = &database else {
+        panic!()
+    };
+    let dir = base_dir_for_target(&url, true, Some(root.path())).unwrap();
+    assert!(!dir.exists(), "no upload yet");
+    let destination = root.path().join("sets");
+    fs::create_dir(&destination).unwrap();
+    let mut backup = PostgresBackup {
+        pool: pool.clone(),
+        bin_dir: bin.into(),
+        passfile: passfile.into(),
+        attachments: Some(dir.clone()),
+        destination: destination.clone(),
+        database_id: "1e3b7be1-283a-4a51-8c55-c2df0e0b50d1".parse().unwrap(),
+        app_id: "test".into(),
+        app_version: env!("CARGO_PKG_VERSION").into(),
+        max_bytes: 16 * 1024 * 1024,
+        timeout: Duration::from_secs(30),
+    };
+    let mut guard = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(1650552436,1)")
+        .execute(&mut *guard)
+        .await
+        .unwrap();
+    assert!(backup.create().await.is_err());
+    guard.rollback().await.unwrap();
+    assert_eq!(backup.create().await.unwrap().attachment_count, Some(0));
+    backup.attachments = None;
+    assert_eq!(backup.create().await.unwrap().attachment_count, None);
+    let body = b"backup test";
+    let id = svc.upload(attachment(body)).await.unwrap().id;
+    assert!(backup.create().await.is_err());
+    backup.attachments = Some(root.path().join("missing"));
+    assert!(backup.create().await.is_err());
+    backup.attachments = Some(destination.clone());
+    assert!(backup.create().await.is_err());
+    backup.attachments = Some(dir.clone());
+    sqlx::query("UPDATE attachments SET has_thumbnail=true WHERE id=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let thumbnail = format!("{id}.thumb.jpg");
+    assert!(backup.create().await.is_err());
+    fs::write(dir.join(&thumbnail), b"test-thumbnail").unwrap();
+    fs::write(dir.join(id.to_string()), b"backup Test").unwrap();
+    assert!(backup.create().await.is_err());
+    fs::write(dir.join(id.to_string()), body).unwrap();
+    let limit = backup.max_bytes;
+    backup.max_bytes = 1;
+    assert!(backup.create().await.is_err());
+    backup.max_bytes = limit;
+    assert_eq!(fs::read_dir(&destination).unwrap().count(), 2);
+    let saved = backup.create().await.unwrap();
+    assert_eq!(saved.attachment_count, Some(1));
+    let set = destination.join(saved.id.to_string());
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(set.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["files"].as_array().unwrap().len(), 3);
+    assert_eq!(manifest["attachment_count"], 1);
+    svc.delete(id).await.unwrap();
+    assert!(Command::new(
+        backup
+            .bin_dir
+            .join(format!("pg_restore{}", env::consts::EXE_SUFFIX))
+    )
+    .env("PGPASSFILE", &backup.passfile)
+    .env_remove("PGPASSWORD")
+    .args([
+        "--no-password",
+        "--exit-on-error",
+        "--no-owner",
+        "--no-privileges",
+        "-h",
+        "127.0.0.1",
+        "-p",
+        &opts.get_port().to_string(),
+        "-U",
+        opts.get_username(),
+        "-d",
+        &dst
+    ])
+    .arg(set.join(format!("{}.dump", saved.id)))
+    .status()
+    .unwrap()
+    .success());
+    let restored_url = url_for(&admin, &dst, None);
+    let restored_dir = base_dir_for_target(&restored_url, true, Some(root.path())).unwrap();
+    fs::create_dir_all(&restored_dir).unwrap();
+    for name in [id.to_string(), thumbnail] {
+        fs::copy(set.join("attachments").join(&name), restored_dir.join(name)).unwrap();
+    }
+    let (restored, other) = open(&restored_url, root.path()).await;
+    assert_eq!(other.read_body(id).await.unwrap().1, body);
+    assert_eq!(other.read_thumbnail(id).await.unwrap(), b"test-thumbnail");
+    assert!(other.upload(attachment(b"next")).await.unwrap().id > id);
+    close(restored).await;
+    close(database).await;
+    for name in [&src, &dst] {
+        exec(&admin_pool, &format!("DROP DATABASE {name}")).await;
+    }
+    admin_pool.close().await;
+}

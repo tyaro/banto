@@ -204,6 +204,33 @@ UTF-16 で書き直すので、バイナリのカスタム形式（`--format=cus
 
 名前を確かめるために復元先でアプリを起動して添付を足すことはしない（DB と添付が揃う前に、戻すデータへ書き込むことになる）。
 
+### Rust から作った PostgreSQL バックアップ一式を試験復元する
+
+`banto-admin-services` の `postgres` feature で
+[`backup::postgres::PostgresBackup::create`](../../crates/banto-admin-services/src/backup/postgres.rs)
+を直接呼ぶアプリ向け。標準の設定画面や SQLite 用 CLI ではまだ作成できない。
+組み込み例は [pg_backup_round_trip](../../apps/admin-template/core/tests/pg_attachments.rs)。
+専用 DB へ `127.0.0.1` で直接接続し、明示的に `sslmode=disable` を使うローカル構成に限る。
+既存の TLS 要件は緩めない。サーバーと同じメジャー版の pg_dump と pg_restore、実行者専用の
+パスワードファイル、DB ごとに別の非公開の保管フォルダを用意する。
+
+1. 信頼できる保管元の `<ID>/` 全体を確保する。`.partial` は使わない。`manifest.json` の形式版（1）、
+   アプリ名・版、DB 識別子、サーバー版と、`files` に載る各ファイルのサイズ・SHA-256 を確認する。
+   Windows では `Get-FileHash -Algorithm SHA256 -LiteralPath <対象ファイル>` が使える。
+   不一致なら中止する。ハッシュだけで出所は保証できない。
+2. 同じメジャー版の隔離環境に、復元用ロールが所有する**新しい空 DB** を作る。必要な拡張を確認し、
+   本番に接続していないことを確認する。次は復元先がローカルの `banto_rehearsal` の場合の例。
+
+   ```text
+   pg_restore --host=127.0.0.1 --port=5432 --username=banto_restore --dbname=banto_rehearsal --exit-on-error --no-owner --no-privileges "<ID>.dump"
+   ```
+
+3. 失敗したらその DB を使用せず、原因の解消後に新しい空 DB でやり直す。成功したら復元先の権限を設定する。
+   `attachment_count` が数値なら前節の手順で復元先専用の新しいフォルダに `attachments/` の中身を戻す。
+   0 は空のフォルダ、null は添付対象外。以前のファイルを混ぜない。
+4. 同じアプリ版を外部通知や LAN 公開を止めて起動し、ログイン、件数、添付の表示、試験登録時の採番を確認する。
+   試験登録した DB をそのまま本番に切り替えない。元の DB と添付は残す。
+
 ## 監査ログに残る値と保持
 
 ユーザーの作成・削除では、表示名とロールを監査ログの `detail.changes` に記録する。
