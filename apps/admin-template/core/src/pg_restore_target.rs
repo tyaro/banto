@@ -1,6 +1,8 @@
 //! Local PostgreSQL restore preflight (postgresql-operations-design §5).
 //! This is a point-in-time observation, not permission to restore or a lock.
 mod restore;
+mod safeguard;
+pub use safeguard::Safeguard;
 mod space;
 mod trial;
 pub use restore::IsolatedRestore;
@@ -41,7 +43,7 @@ pub struct Capacity {
 
 impl Target<'_> {
     pub async fn inspect(&self, password: &str) -> Result<CheckedDatabase> {
-        self.connect_checked(password, false)
+        self.connect_checked(password, Probe::Inspect)
             .await
             .map(|(db, _)| db)
     }
@@ -49,7 +51,7 @@ impl Target<'_> {
     async fn connect_checked(
         &self,
         password: &str,
-        lock: bool,
+        mode: Probe,
     ) -> Result<(CheckedDatabase, PgConnection)> {
         if self.port == 0
             || self.major < 10
@@ -75,7 +77,7 @@ impl Target<'_> {
         if options.get_options().is_some() || options.get_socket().is_some() {
             return Err("復元先の検査では PGOPTIONS やソケットを指定できません");
         }
-        tokio::time::timeout(Duration::from_secs(10), self.probe(options, lock))
+        tokio::time::timeout(Duration::from_secs(10), self.probe(options, mode))
             .await
             .map_err(|_| "復元先への接続または検査がタイムアウトしました")?
     }
@@ -83,13 +85,13 @@ impl Target<'_> {
     async fn probe(
         &self,
         options: PgConnectOptions,
-        lock: bool,
+        mode: Probe,
     ) -> Result<(CheckedDatabase, PgConnection)> {
         let mut conn = PgConnection::connect_with(&options).await.map_err(|_| {
             "復元先に接続できません。ポート、DB 名、認証情報と CONNECT 権限を確認してください"
         })?;
         const QUERY: &str = "復元先のシステム情報を取得できません";
-        if lock
+        if mode != Probe::Inspect
             && !sqlx::query_scalar::<_, bool>(
                 "SELECT pg_catalog.pg_try_advisory_lock(1650552436, 1)",
             )
@@ -171,7 +173,7 @@ impl Target<'_> {
         if defaults {
             return Err("復元先に既定の権限設定があります。新しい空 DB を用意してください");
         }
-        if used {
+        if used && mode != Probe::Candidate {
             return Err("復元先に既存のオブジェクトがあります。新しい空 DB を用意してください");
         }
         if active {
@@ -200,4 +202,11 @@ impl CheckedDatabase {
     ) -> Result<Capacity> {
         space::inspect(self, data_dir, db_budget, attachments, backup_root)
     }
+}
+
+#[derive(PartialEq)]
+enum Probe {
+    Inspect,
+    Restore,
+    Candidate,
 }

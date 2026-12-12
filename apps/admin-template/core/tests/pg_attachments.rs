@@ -457,31 +457,12 @@ async fn pg_backup_round_trip() {
     assert_eq!(verify(&major).status.code(), Some(1));
     fs::write(&thumb, original).unwrap();
     svc.delete(id).await.unwrap();
-    assert!(Command::new(
-        backup
-            .bin_dir
-            .join(format!("pg_restore{}", env::consts::EXE_SUFFIX))
-    )
-    .env("PGPASSFILE", &backup.passfile)
-    .env_remove("PGPASSWORD")
-    .args([
-        "--no-password",
-        "--exit-on-error",
-        "--no-owner",
-        "--no-privileges",
-        "-h",
-        "127.0.0.1",
-        "-p",
-        &opts.get_port().to_string(),
-        "-U",
-        opts.get_username(),
-        "-d",
-        &dst
-    ])
-    .arg(set.join(format!("{}.dump", saved.id)))
-    .status()
-    .unwrap()
-    .success());
+    restore_test_dump(
+        &backup,
+        &opts,
+        &dst,
+        &set.join(format!("{}.dump", saved.id)),
+    );
     let restored_url = url_for(&admin, &dst, None);
     let restored_dir = base_dir_for_target(&restored_url, true, Some(root.path())).unwrap();
     fs::create_dir_all(&restored_dir).unwrap();
@@ -501,6 +482,39 @@ async fn pg_backup_round_trip() {
         exec(&admin_pool, &format!("DROP DATABASE {name}")).await;
     }
     admin_pool.close().await;
+}
+
+fn restore_test_dump(
+    backup: &banto_admin_services::backup::postgres::PostgresBackup,
+    opts: &PgConnectOptions,
+    dst: &str,
+    dump: &Path,
+) {
+    assert!(std::process::Command::new(
+        backup
+            .bin_dir
+            .join(format!("pg_restore{}", std::env::consts::EXE_SUFFIX))
+    )
+    .env("PGPASSFILE", &backup.passfile)
+    .env_remove("PGPASSWORD")
+    .args([
+        "--no-password",
+        "--exit-on-error",
+        "--no-owner",
+        "--no-privileges",
+        "-h",
+        "127.0.0.1",
+        "-p",
+        &opts.get_port().to_string(),
+        "-U",
+        opts.get_username(),
+        "-d",
+        dst
+    ])
+    .arg(dump)
+    .status()
+    .unwrap()
+    .success());
 }
 
 async fn check_restore_target(
@@ -902,7 +916,172 @@ async fn check_cutover_candidate(
         "saved before backup"
     );
     candidate.close().await;
+    let candidate_target = admin_template_core::pg_restore_target::Target {
+        database: &name,
+        ..*trial
+    };
+    check_safeguard(pool, admin, backup, id, root, &candidate_target, password).await;
     exec(pool, &format!("DROP DATABASE {name}")).await;
+}
+
+async fn check_safeguard(
+    pool: &PgPool,
+    admin: &str,
+    backup: &banto_admin_services::backup::postgres::PostgresBackup,
+    id: &str,
+    root: &Path,
+    target: &admin_template_core::pg_restore_target::Target<'_>,
+    password: &str,
+) {
+    use std::{
+        fs,
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let current = format!("live_{}", id.replace('-', ""));
+    exec(pool, &format!("CREATE DATABASE {current}")).await;
+    let url = url_for(admin, &current, None);
+    let current_root = root.join("live-files");
+    let (db, svc) = open(&url, &current_root).await;
+    exec(
+        db.as_postgres().unwrap(),
+        "UPDATE items SET name='live before cutover' WHERE id=1",
+    )
+    .await;
+    let item = svc.upload(attachment(b"current attachment")).await.unwrap();
+    let files = root.join("candidate-files");
+    let dest = root.join("safety");
+    fs::create_dir(&dest).unwrap();
+    let run = |name: &str, log: &str, pass: &Path| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_banto-serve"))
+            .env("BANTO_DB", &url)
+            .env("BANTO_ATTACHMENTS_DIR", &current_root)
+            .env("BANTO_PG_BIN", &backup.bin_dir)
+            .env("BANTO_PG_PASSFILE", pass)
+            .env("BANTO_PG_BACKUP_DIR", &backup.destination)
+            .env("BANTO_PG_BACKUP_ID", backup.database_id.to_string())
+            .env("BANTO_PG_RESTORE_DB", target.database)
+            .env("BANTO_PG_RESTORE_USER", target.role)
+            .env("BANTO_PG_RESTORE_PORT", target.port.to_string())
+            .env(
+                "BANTO_PG_RESTORE_PGDATA",
+                std::env::var_os("BANTO_TEST_PG_DATA").unwrap(),
+            )
+            .env("BANTO_PG_RESTORE_LOG_DIR", root.join(log))
+            .env("BANTO_PG_RESTORE_ATTACHMENTS_DIR", &files)
+            .env("BANTO_PG_SAFETY_DIR", &dest)
+            .args([
+                "safeguard-pg-cutover",
+                id,
+                &target.major.to_string(),
+                "--stopped",
+                name,
+                "--candidate",
+                target.database,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = writeln!(child.stdin.take().unwrap(), "{password}");
+        let result = child.wait_with_output().unwrap();
+        assert!(!String::from_utf8_lossy(&result.stderr).contains(password));
+        result
+    };
+    let save = || run(&current, "candidate-log", &backup.passfile);
+    // The live pool is still connected.
+    assert_eq!(save().status.code(), Some(1));
+    close(db).await;
+    assert_eq!(
+        run("wrong", "candidate-log", &backup.passfile)
+            .status
+            .code(),
+        Some(1)
+    );
+    assert_eq!(
+        run(&current, "restore-log", &backup.passfile).status.code(),
+        Some(1)
+    );
+    let candidate_dir =
+        base_dir_for_target(&url_for(admin, target.database, None), true, Some(&files)).unwrap();
+    let thumb = fs::read_dir(&candidate_dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|s| s == "jpg"))
+        .unwrap();
+    fs::write(&thumb, b"Test-thumbnail").unwrap();
+    assert_eq!(save().status.code(), Some(1));
+    assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+    fs::write(&thumb, b"test-thumbnail").unwrap();
+    let log = dest.join("cutover.log");
+    assert_eq!(
+        run(
+            &current,
+            "candidate-log",
+            &root.join("missing-password-file")
+        )
+        .status
+        .code(),
+        Some(1)
+    );
+    let failed = fs::read_to_string(&log).unwrap();
+    assert!(failed.contains("incomplete backup") && !failed.contains("safeguard_verified"));
+    fs::rename(&dest, root.join("failed-safety")).unwrap();
+    fs::create_dir(&dest).unwrap();
+    let result = save();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let record = fs::read_to_string(&log).unwrap();
+    assert!(
+        record.contains("safeguard_verified")
+            && record.contains(target.database)
+            && record.contains(&current)
+            && !record.contains(password)
+            && !record.contains(&url)
+    );
+    let saved = record
+        .lines()
+        .last()
+        .unwrap()
+        .split_whitespace()
+        .nth(2)
+        .unwrap();
+    assert_ne!(saved, id);
+    assert_eq!(
+        fs::read(
+            dest.join(saved)
+                .join("attachments")
+                .join(item.id.to_string())
+        )
+        .unwrap(),
+        b"current attachment"
+    );
+    assert_eq!(fs::read(&thumb).unwrap(), b"test-thumbnail");
+    assert_eq!(save().status.code(), Some(1));
+    assert_eq!(record, fs::read_to_string(log).unwrap());
+    let recovered = format!("recovered_{}", id.replace('-', ""));
+    exec(pool, &format!("CREATE DATABASE {recovered}")).await;
+    restore_test_dump(
+        backup,
+        &PgConnectOptions::from_str(admin).unwrap(),
+        &recovered,
+        &dest.join(saved).join(format!("{saved}.dump")),
+    );
+    let restored = PgPool::connect(&url_for(admin, &recovered, None))
+        .await
+        .unwrap();
+    let name: String = sqlx::query_scalar("SELECT name FROM public.items WHERE id=1")
+        .fetch_one(&restored)
+        .await
+        .unwrap();
+    assert_eq!(name, "live before cutover");
+    restored.close().await;
+    exec(pool, &format!("DROP DATABASE {recovered}")).await;
+    exec(pool, &format!("DROP DATABASE {current}")).await;
 }
 
 async fn check_attachment_mismatch(
