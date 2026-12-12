@@ -761,6 +761,40 @@ account_uid`（今の `acct:<users.id>` に代わる。`users.id` は参加の�
 - **版**: 追加のみ（新しいディレクトリ・variant・口）。`Startup.users` の型はテンプレートのアプリのソースの変更
   （コピーして追従する側）。minor の見込み。
 
+**段 B6d で決めたこと（2026-12-12、参加のアプリの UI 設定の持ち主）**:
+
+- **持ち主の形は `sub:<account_uid>`**（`UiSettingsOwner::Subject(String)`。`account_uid` は証明の `sub`）。オーナーの
+  決定（2026-12-12）: 参加のアプリでも UI 設定（ドックの配置など）は個人別に持つ（今の下流のアプリが個人別の配置を
+  使っていて、参加に切り替えても失わないため）。行は `account_uid` の列にも同じ値を持つ（段 B6c の表の CHECK）。
+- **migration は足さない。段 B6c の `0003_ui_settings` も書き換えない**: 列（`account_uid TEXT`）と CHECK は案の
+  とおりで、そのまま使える。索引も足さない（読み書きも、人ごとの行の取り出しも、主キー `(owner, key)` の先頭の
+  `owner` で引ける）。一致の検査の意図した違い（`INTENDED_DIFFERENCES` の `ui_settings` の持ち主の列）も今のまま。
+- **持ち主を決めるのは配線で、通した `AuthState` が参加の状態か（`SessionValidation::External`）で分ける**
+  （セッションが運ぶ値では分けない）。REST の `owner_of`: grant は種類（参加でも同じ）／参加の状態のアカウントの
+  セッションは `Identity::account_id`（＝ `sub`）で `Subject`、無い・空なら 401（名前にも共有の持ち主にも落とさない）／
+  自前の状態は今のまま stamp の `users.id` で `Account`（identity が `account_uid` を持っていても `sub:` にしない）。
+  Tauri はテンプレートに参加の配線が無い（決定 3）ので、下流が自分の配線で、発行元が確かめたセッションに
+  `Subject(<sub>)` を作る（`Caller` の doc に書いた）。サービスは空の `sub` を `Unauthorized` で断る。
+- **`sub:` と `acct:` は混ざらない**: 接頭辞が違う別の持ち主で、表もそれぞれの組が片方の列しか持たない。従来の組の
+  表に `Subject` を書く・参加の組の表に `Account` を書くのは、行を作らずに失敗する（storage のエラー）。**従来の組の
+  DB のまま参加へ切り替えたアプリは、人の UI 設定を書けない**（読むと「無い」）。既存の DB を参加へ移すのは下流の
+  手順で（上の決定）、`acct:<users.id>` の行を `sub:<account_uid>` へ写すのもそこに含める（手順の docs は段 B6e）。
+- **人の行は、発行元で利用者が消えても残す。消す口は作らない**: 従来の組は外部キー（`ON DELETE CASCADE`）で
+  消えるが、参加のアプリには利用者の表が無く、発行元の削除を知る口も無い（見直しで分かるのは、その時に
+  セッションを持つ人の失効だけで、失効は削除とは限らない。無効化から戻った人の配置は残っている方がよい）。
+  `account_uid` は再利用されないので、残った行をほかの人が読むことは無い。中身は画面の覚え書きで秘密ではなく、
+  大きさはキーと値の検査で頭打ち。片付けたい下流は、`DELETE FROM ui_settings WHERE owner = 'sub:<account_uid>'`
+  を自分の手順で流せる（主キーで引ける）。
+- **口の規則は自前のアプリと同じ**: `/api/ui-settings/*` は `require_auth` だけ（role の下限なし）で、監査は
+  書かない（持ち主ごとの画面の覚え書き）。参加のセッションも同じ `require_auth`（発行元の見直しを含む）を通る。
+- **試験**: サービス（`sub:` の読み書き・条件付き・削除、別の人の `sub`、`sub:<n>` と `acct:<n>`、空の `sub`）、
+  REST（参加の状態で 2 人と grant、401、監査が増えない。`sub` の無いセッション、stamp つきでも `acct:` に
+  しない。自前の状態は `sub:` を作らない）、本物の参加の組（SQLite。PostgreSQL は CI の `app-postgres`）。
+- **この段に入れていないこと**: 設定の下書きの編集者（REST の `editor_of` は stamp の無いアカウントのセッションを
+  断るので、参加のセッションは今は下書きを編集できない）、下流向けの docs（段 B6e）。
+- **版**: `UiSettingsOwner` に variant が増える（網羅の `match` を書いている下流のソースを壊す）。`[Unreleased]` は
+  段 B4・B5a で既に major。
+
 版の判定（major か minor か）は、各段の PR で [publishing.md](../publishing.md) の規約に照らす。見込み:
 `AuditActor` の公開フィールドの追加（B4）と `SessionValidation` の形の追加（B3）は、struct リテラルや網羅の
 `match` を書いている下流のソースを壊す。

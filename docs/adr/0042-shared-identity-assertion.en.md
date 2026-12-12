@@ -657,6 +657,49 @@ B6b to B6e)**:
 - **Version**: additions only (new directories, a variant, new entry points). The type of `Startup.users` is a change
   in the template app's source (followed by copying). Expected to be a minor.
 
+**Decided in step B6d (2026-12-12, the owner of a joining app's UI settings)**:
+
+- **The owner is `sub:<account_uid>`** (`UiSettingsOwner::Subject(String)`; `account_uid` is the assertion's `sub`).
+  Owner decision (2026-12-12): a joining app keeps UI settings (the dock layout and the like) per person, because
+  today's downstream apps use per-person layouts and must not lose them by joining. The row carries the same value in
+  its `account_uid` column (the CHECK of the table from B6c).
+- **No migration is added, and B6c's `0003_ui_settings` is not edited**: the column (`account_uid TEXT`) and the
+  CHECK are as proposed and are used as they are. No index either (reads, writes and "all rows of one person" go
+  through the leading `owner` of the primary key `(owner, key)`). The intended difference of the consistency check
+  (`INTENDED_DIFFERENCES`, the owner column of `ui_settings`) is unchanged.
+- **The wiring decides the owner, by whether the `AuthState` that authorized the session is a joining one
+  (`SessionValidation::External`)**, never by what the session carries. REST's `owner_of`: a grant is its kind (in a
+  joining app too); an account session of a joining state is `Subject` from `Identity::account_id` (= `sub`), and
+  401 when that is missing or empty (no fallback to the name or to a shared owner); a state with its own accounts
+  stays on the stamp's `users.id` as `Account` (never `sub:`, even when the identity has an `account_uid`). The
+  template has no joining Tauri wiring (decision 3), so the downstream builds `Subject(<sub>)` in its own wiring for
+  a session the issuer vouched for (see the doc comment of `Caller`). The service refuses an empty `sub` with
+  `Unauthorized`.
+- **`sub:` and `acct:` never mix**: different prefixes, different owners, and each set's table has only one of the
+  two columns. Writing a `Subject` to the standard set's table, or an `Account` to the joiner set's, fails without a
+  row (a storage error). **An app that switches to joining while keeping a standard-set database cannot write a
+  person's UI settings** (a read answers "nothing stored"). Moving an existing database to joining is the
+  downstream's procedure (decided above), and copying the `acct:<users.id>` rows to `sub:<account_uid>` belongs to it
+  (the docs are for B6e).
+- **A person's rows stay when the issuer deletes the user. No entry point deletes them**: the standard set removes
+  them through the foreign key (`ON DELETE CASCADE`), but a joining app has no user table and no way to learn of a
+  deletion at the issuer (a review only tells that a person who holds a session right now was revoked, and a
+  revocation is not necessarily a deletion - a person who is enabled again should find the layout still there).
+  `account_uid` is never reused, so nobody else reads the rows left behind. They are screen memory, not secrets, and
+  their size is bounded by the key and value validation. A downstream that wants to clean up can run
+  `DELETE FROM ui_settings WHERE owner = 'sub:<account_uid>'` in its own procedure (served by the primary key).
+- **The routes follow the same rules as in an app with its own accounts**: `/api/ui-settings/*` is `require_auth`
+  only (no role floor) and is not audited (each owner's own screen memory). A joining session passes the same
+  `require_auth`, which includes the review against the issuer.
+- **Tests**: the service (`sub:` reads, writes, conditional writes and deletes; another person's `sub`; `sub:<n>`
+  against `acct:<n>`; an empty `sub`), REST (two people and a grant in a joining state, 401, no audit row added; a
+  session without a `sub`; no `acct:` even with a stamp; a state with its own accounts never makes `sub:`), and the
+  real joiner set (SQLite; PostgreSQL in CI's `app-postgres`).
+- **Not in this step**: the editor of config drafts (REST's `editor_of` refuses an account session without a stamp,
+  so a joining session cannot edit drafts yet); the downstream docs (B6e).
+- **Version**: `UiSettingsOwner` gains a variant, which breaks downstream source with an exhaustive `match`.
+  `[Unreleased]` is already a major because of B4 and B5a.
+
 Whether each step is a major or a minor release is judged in its PR against the rules in
 [publishing.md](../publishing.md). Expected: the new public field of `AuditActor` (B4) and the new form of
 `SessionValidation` (B3) break downstream sources that write struct literals or exhaustive `match`es.
