@@ -535,6 +535,24 @@ B6b to B6e)**:
 - **Split into steps**: B6b = the choice of the migration set in `db.rs` (default is today's set, behavior unchanged)
   and the restore check per set. B6c = the base-only set and the agreement check. B6d = the `account_uid` owner of
   `ui_settings`. B6e = tests for a joiner's new DB and the docs (downstream-notes, upgrading, recipes).
+- **B6b acceptance: protect the existing restore target from a set mix-up, not only the restore candidate.** Today's
+  startup order applies a restore before the normal DB init and migration (`init_db_from_target`, in
+  `banto-serve.rs`). What the restore (`apply_pending_restore_at_startup_with_attachments` in `backup.rs`) checks
+  against the manifest is the staged file (the candidate), not the set of the DB that already exists at the target.
+  Merely aligning the baseline version and required tables per set means that if a joiner build mistakenly points at
+  a conventional DB path while a valid joiner-set staged restore exists, the swap can proceed before the normal
+  migration finds the mismatch in the existing DB (and the same in the opposite direction). This is separate from
+  whether a safety backup exists.
+  - **Do not apply a restore to a target known to be of a different set than the chosen one.** Refuse without
+    changing the original DB or its attachments (the staged file is kept and the reason is reported; whether startup
+    then continues or stops is decided in the B6b PR). This is not an automatic migration of the existing DB (a
+    conventional DB is not moved to the joiner set, nor the reverse; the "downstream's procedure" policy stands).
+  - Kept separate: a restore into a DB of the same set is applied as today; a restore to a new path (no DB yet) is as
+    today; the rescue of a broken DB (when the existing DB cannot be opened) keeps today's behavior. Only a target
+    **determined** to be of a different set is refused.
+  - As acceptance tests, at least "a conventional DB + a valid joiner staged restore" and the opposite direction
+    ("a joiner DB + a conventional staged restore") confirm that no restore is applied and the original DB and
+    attachments are unchanged.
 - **Version**: additions only (a new set, a selection that does not change the default; no existing column or row
   changes). Expected to be a minor by publishing.md's rule (an added migration that changes no existing column or row
   is a minor); confirmed in each step's PR.
