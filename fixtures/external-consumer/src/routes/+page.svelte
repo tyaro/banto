@@ -36,6 +36,8 @@
 
 	const toastStore = createToastStore();
 	toastStore.push('info', 'toast', { durationMs: 0 });
+	const pdfAssets = pdfjsAssetUrls('/pdfjs/');
+	let pdfData = $state<ArrayBuffer | null>(null);
 
 	const loaded = [
 		typeof createListResource,
@@ -49,7 +51,7 @@
 		typeof TreeState,
 		typeof BantoTree,
 		typeof PdfViewer,
-		pdfjsAssetUrls('/pdfjs/').workerSrc,
+		pdfAssets.workerSrc,
 		typeof createToastStore,
 		typeof createImageStore,
 		createImageStore({ maxTotalBytes: 1 }).count,
@@ -61,3 +63,17 @@
 <PageHeader title="external consumer" />
 <StatusBadge variant="success" label="ok" />
 <ToastHost store={toastStore} />
+<label>
+	PDF
+	<input
+		type="file"
+		accept="application/pdf"
+		onchange={async (event) => {
+			const file = event.currentTarget.files?.[0];
+			pdfData = file ? await file.arrayBuffer() : null;
+		}}
+	/>
+</label>
+{#if pdfData}
+	<PdfViewer data={pdfData} {...pdfAssets} />
+{/if}
