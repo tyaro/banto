@@ -84,6 +84,8 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, SqliteConnection, SqlitePool};
 
 mod embedded;
+#[cfg(feature = "postgres")]
+pub mod postgres;
 
 const BACKUPS_DIR_NAME: &str = "backups";
 /// The file that says a restore is between "about to swap" and "finished"

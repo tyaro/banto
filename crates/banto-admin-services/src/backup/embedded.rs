@@ -59,11 +59,11 @@ pub(super) fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn body_file_name(id: i64) -> String {
+pub(super) fn body_file_name(id: i64) -> String {
     id.to_string()
 }
 
-fn thumb_file_name(id: i64) -> String {
+pub(super) fn thumb_file_name(id: i64) -> String {
     format!("{id}.thumb.jpg")
 }
 
