@@ -573,11 +573,22 @@ fn shown_names(names: &[String]) -> String {
     shown
 }
 
+/// A rejected request says nothing about an older reservation. Only startup
+/// is applying a known pending restore, which this refusal leaves in place.
+enum RestorePhase {
+    Staging,
+    Startup,
+}
+
 /// The refusal for a database that has other SQLite files in its folder
 /// (cross-review of #1164, owner decision): they may share the attachments
 /// directory, and ids alone cannot tell whose file is whose. `found` is not
 /// empty.
-fn attachments_dir_may_be_shared(db_path: &Path, found: &embedded::SqliteNeighbours) -> BantoError {
+fn attachments_dir_may_be_shared(
+    db_path: &Path,
+    found: &embedded::SqliteNeighbours,
+    phase: RestorePhase,
+) -> BantoError {
     let folder = db_path
         .parent()
         .map(|parent| parent.display().to_string())
@@ -600,17 +611,30 @@ fn attachments_dir_may_be_shared(db_path: &Path, found: &embedded::SqliteNeighbo
             shown_names(&names)
         ));
     }
+    let (status, retry) = match phase {
+        RestorePhase::Staging => (
+            "今回のリストアは予約できませんでした。",
+            "もう一度予約してください。",
+        ),
+        RestorePhase::Startup => (
+            "リストアの予約は残っています。",
+            "アプリまたはサーバーを再起動してください。",
+        ),
+    };
     BantoError::Other(format!(
-        "データベースと同じフォルダ {folder} に{}。添付を含むバックアップはリストアできません。\
-         別のデータベースが同じ添付フォルダを使っていると、リストアがその添付まで入れ替えてしまうためです。\
-         該当のファイルを別のフォルダへ移してから、もう一度お試しください（予約は残っています）",
+        "{status}データベースと同じフォルダ {folder} に{}。\
+         添付を含むバックアップをリストアすると、別のデータベースの添付ファイルまで入れ替わるおそれがあります。\
+         該当のファイルを別のフォルダへ移してから、{retry}",
         reasons.join("。また、")
     ))
 }
 
 /// Refuse when the folder of `db_path` holds another SQLite file
 /// ([`embedded::sqlite_neighbours`]).
-async fn refuse_shared_attachments_dir(db_path: &Path) -> Result<(), BantoError> {
+async fn refuse_shared_attachments_dir(
+    db_path: &Path,
+    phase: RestorePhase,
+) -> Result<(), BantoError> {
     let found = embedded::sqlite_neighbours(db_path).await.map_err(|err| {
         io_err(
             "データベースのフォルダを読めなかったため、添付フォルダをほかのデータベースと共有していないことを確かめられませんでした",
@@ -620,7 +644,7 @@ async fn refuse_shared_attachments_dir(db_path: &Path) -> Result<(), BantoError>
     if found.is_empty() {
         Ok(())
     } else {
-        Err(attachments_dir_may_be_shared(db_path, &found))
+        Err(attachments_dir_may_be_shared(db_path, &found, phase))
     }
 }
 
@@ -1880,7 +1904,7 @@ impl BackupService {
                 Ok(())
             };
         }
-        refuse_shared_attachments_dir(&self.db_path).await
+        refuse_shared_attachments_dir(&self.db_path, RestorePhase::Staging).await
     }
 
     /// Current staged restore, if any. Best-effort: any I/O error reading
@@ -2167,7 +2191,7 @@ impl BackupService {
         let mut current_files_are_known = true;
         let mut unowned: Vec<String> = Vec::new();
         if let Some(swap) = restore_attachments {
-            refuse_shared_attachments_dir(db_path)
+            refuse_shared_attachments_dir(db_path, RestorePhase::Startup)
                 .await
                 .map_err(NotApplied)?;
             match embedded::attachment_ids_of_file(db_path).await {
