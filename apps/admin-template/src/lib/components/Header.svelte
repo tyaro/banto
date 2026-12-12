@@ -571,6 +571,7 @@
 		display: contents;
 	}
 
+	/* [scaffold:commandPalette] begin */
 	.search-pill {
 		display: inline-flex;
 		align-items: center;
@@ -635,6 +636,7 @@
 	header.menubar-shown .search-icon-only {
 		display: block;
 	}
+	/* [scaffold:commandPalette] end */
 
 	.user-trigger {
 		display: inline-flex;

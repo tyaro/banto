@@ -371,6 +371,12 @@ test('minimal と display は 2 回適用しても成功する（再実行安全
 		try {
 			const first = runIn(dir, ['--preset', preset]);
 			assert.equal(first.status, 0, `${preset} 1 回目が失敗:\n${first.stdout}\n${first.stderr}`);
+			const header = fs.readFileSync(
+				path.join(dir, 'apps/admin-template/src/lib/components/Header.svelte'),
+				'utf8'
+			);
+			assert.doesNotMatch(header, /\.search-pill|\.search-icon-only|\[scaffold:commandPalette\]/);
+			assert.match(header, /\.user-trigger \{/);
 			// 1 回目の生成物で、items 専用の名前の残り方を見る（#1137）。display は items を外すので
 			// 残ると clippy の未使用の警告になる。minimal は items を外さないので exports_dir が残る。
 			const tauriSrc = path.join(dir, 'apps/admin-template/src-tauri/src');
@@ -557,9 +563,14 @@ test('チャートと dock を外す minimal では、ダッシュボードの�
 			'DashboardWidgetFrame',
 			'DraftSettleDialog',
 			'page-measure"',
+			'.page-measure',
+			'.dock-wrapper',
+			'.dock-panel',
+			'.dock-status',
 			'dockShown'
 		])
 			assert.ok(!files.page.includes(gone), `ページに ${gone} が残っている`);
+		assert.match(files.page, /\.page \{/);
 		for (const gone of ['MonthlyWidget', 'MemoWidget', "id: 'monthly'", "id: 'memo'"])
 			assert.ok(!files.widgets.includes(gone), `登録に ${gone} が残っている`);
 		// W2: 残る登録は一覧（grid-svelte = コア）だけ。ページはそれを 1 列で積む。

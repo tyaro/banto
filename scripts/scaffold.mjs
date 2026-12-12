@@ -238,7 +238,7 @@ function cutMarked(rel, label, tag, indent = '') {
 /**
  * ファイルの中の `[scaffold:<tag>]` の領域を**全部**、1 回の編集で削除する（#716 W1）。
  * 印は script の `// [scaffold:<tag>] begin` … `// [scaffold:<tag>] end` と、markup の
- * `<!-- [scaffold:<tag>] begin -->` … `<!-- [scaffold:<tag>] end -->` のどちらでもよく、インデントも問わない。
+ * `<!-- [scaffold:<tag>] begin -->` … `<!-- [scaffold:<tag>] end -->`、CSS のブロックコメントに対応する。
  *
  * `cutMarked` を領域の数だけ呼ぶ形との違いは、**見つかった領域の数を `expected` と突き合わせる**こと。
  * `--dry-run` は書き込まないので、`cutMarked` を 2 回呼んでも 2 回とも同じ（最初の）領域に当たり、
@@ -249,8 +249,8 @@ function cutMarked(rel, label, tag, indent = '') {
  * 領域の直前に空行を置かないこと（置くと、前後の空行が 2 行つながって prettier が落ちる）。
  */
 function cutEveryMarked(rel, label, tag, expected) {
-	const mark = `(?://|<!--) \\[scaffold:${tag}\\]`;
-	const region = new RegExp(`\\n[\\t ]*${mark} begin[\\s\\S]*?${mark} end(?: -->)?`, 'g');
+	const mark = `(?://|<!--|/\\*) \\[scaffold:${tag}\\]`;
+	const region = new RegExp(`\\n[\\t ]*${mark} begin[\\s\\S]*?${mark} end(?: -->| \\*/)?`, 'g');
 	editRemoval(rel, label, (s) => {
 		const found = s.match(region)?.length ?? 0;
 		if (found === 0) return null;
@@ -536,7 +536,7 @@ function removeCharts() {
  * 登録に残ったウィジェット（チャートと一覧）を全部出す。登録（`dashboardWidgets.ts`）からは
  * メモのウィジェット（部品の import と行）を消す（下書きと保存の配線がページの dock の領域にあるため）。
  * 既定の配置・dock の高さ・保存値の確かめ（`dashboardLayout.ts`）は dock と一緒に消える。
- * ページの CSS（`.page-measure`・`.dock-wrapper`・`.dock-panel`）は残る（未使用のセレクタは害が無い）。
+ * 幅の計測と dock 専用の CSS も対応するマークアップと一緒に外す。
  */
 /**
  * e2e/demo/control-room-zoom.spec.ts（#1000: 表示倍率 200% の試験）は control-room のプリセットと
@@ -549,9 +549,8 @@ function removeControlRoomZoomSpec() {
 }
 
 function removeDock() {
-	// ページ: script の 2 領域（import / 本体）と markup の 5 領域
-	// （表示メニュー / 幅の計測 / dock / メモを閉じるときの確認 / snippet）。
-	cutEveryMarked(DASH, 'dashboard: dock の配線（import・script・markup）除去', 'dock', 7);
+	// script 2 領域、markup 5 領域（表示メニュー / 幅の計測 / dock / メモ確認 / snippet）、CSS 1 領域。
+	cutEveryMarked(DASH, 'dashboard: dock の配線と CSS 除去', 'dock', 8);
 	// W2: 既定の配置・dock の高さ・保存キー・保存値の確かめ。dock の型を import する。
 	removeFile(`${APP}/src/lib/banto/dashboardLayout.ts`, 'dashboardLayout.ts 削除');
 	removeFile(`${APP}/src/lib/banto/dashboardLayout.test.ts`, 'dashboardLayout.test.ts 削除');
@@ -1153,6 +1152,8 @@ function removeCommandPalette() {
 		`{#if settings.kiosk}
 `
 	);
+
+	cutEveryMarked(HEADER, '検索ピルとアイコンボタンの CSS 除去', 'commandPalette', 1);
 
 	removeFile(`${APP}/src/lib/components/CommandPalette.svelte`, 'CommandPalette.svelte 削除');
 	removeFile(`${APP}/src/lib/commandPalette.svelte.ts`, 'commandPalette.svelte.ts 削除');
