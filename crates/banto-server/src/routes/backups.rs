@@ -18,33 +18,39 @@ pub fn start_postgres_backup(
     };
     tokio::spawn(async move {
         let result = job.run().await;
-        match result {
+        let confirmed = match result {
             Ok((size, count)) => {
-                record_write_as(
-                    &audit,
-                    Some(&actor),
-                    origin,
-                    "backup",
-                    "backups",
-                    Some(&format!("{id}.dump")),
-                    Some(json!({"operationId":id,"sizeBytes":size,"attachmentCount":count})),
-                )
-                .await
+                audit
+                    .record_confirmed(AuditEntry::by(
+                        Some(&actor),
+                        origin,
+                        "backup",
+                        "backups",
+                        Some(&format!("{id}.dump")),
+                        Some(json!({"operationId":id,"sizeBytes":size,"attachmentCount":count})),
+                        "ok",
+                    ))
+                    .await
             }
             Err(_) => {
-                record_failed_as(
-                    &audit,
-                    &actor,
-                    origin,
-                    "backup",
-                    "backups",
-                    None,
-                    Some(json!({"operationId":id,"error":"postgresBackupFailed"})),
-                )
-                .await
+                audit
+                    .record_confirmed(AuditEntry::by(
+                        Some(&actor),
+                        origin,
+                        "backup",
+                        "backups",
+                        None,
+                        Some(json!({"operationId":id,"error":"postgresBackupFailed"})),
+                        "failed",
+                    ))
+                    .await
             }
+        };
+        if confirmed {
+            job.finish(result.is_ok()).await;
+        } else {
+            job.audit_unconfirmed();
         }
-        job.finish(result.is_ok()).await;
     });
     Ok(operation)
 }

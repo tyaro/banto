@@ -13,7 +13,7 @@ default = []
 # `banto-storage`'s Postgres backend and links sqlx's Postgres driver so the
 # `SettingsService`/`AuditLogService` enum-dispatch code's Postgres arms
 # compile. Same bridging shape as `banto-attachments`'s `postgres` feature.
-postgres = ["banto-storage/postgres", "sqlx/postgres", "tokio/process", "tokio/io-util"]
+postgres = ["banto-storage/postgres", "sqlx/postgres", "tokio/process", "tokio/io-util", "tokio/macros"]
 # CPU/memory metrics (ADR-0013, Issue #185). Off by default so ordinary
 # builds of this crate stay dependency-free of `sysinfo`; the template app
 # crates (`admin-template-core`, `src-tauri`) turn it on by default (ADR-0013:

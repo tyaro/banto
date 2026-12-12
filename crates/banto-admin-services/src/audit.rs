@@ -696,6 +696,12 @@ impl AuditLogService {
     /// about [`SpoolConfig::timeout`] - see the module doc. Without one,
     /// unchanged.
     pub async fn record(&self, entry: AuditEntry<'_>) {
+        self.record_confirmed(entry).await;
+    }
+
+    /// Whether the insert or a durable spool write was acknowledged.
+    /// A timed-out insert may still finish, so never retry a false result blindly.
+    pub async fn record_confirmed(&self, entry: AuditEntry<'_>) -> bool {
         if let Some(spool) = &self.spool {
             return self.record_spooled(spool, entry).await;
         }
@@ -705,10 +711,12 @@ impl AuditLogService {
             (self.log)(&format!(
                 "banto: 監査ログの記録に失敗しました（action={action}, resource={resource}）: {err}"
             ));
+            return false;
         }
+        true
     }
 
-    async fn record_spooled(&self, spool: &Arc<Spool>, entry: AuditEntry<'_>) {
+    async fn record_spooled(&self, spool: &Arc<Spool>, entry: AuditEntry<'_>) -> bool {
         let pending = PendingEntry::new(
             &entry,
             uuid::Uuid::new_v4().to_string(),
@@ -728,10 +736,9 @@ impl AuditLogService {
                     let svc = self.clone();
                     tokio::spawn(async move { svc.flush_spool_if_idle().await });
                 }
+                true
             }
-            InsertWait::NeedsSpool(reason) => {
-                spool.write(&self.log, pending, reason).await;
-            }
+            InsertWait::NeedsSpool(reason) => spool.write(&self.log, pending, reason).await,
         }
     }
 

@@ -570,11 +570,9 @@ async fn check_backup_jobs(
         .unwrap();
     assert_eq!(router.oneshot(request()).await.unwrap().status(), 202);
     service.drain_postgres_backups().await;
-    start_postgres_backup(&service, &audit, actor, "tauri").unwrap();
-    service.stop_postgres_backups();
+    start_postgres_backup(&service, &audit, actor.clone(), "tauri").unwrap();
     service.drain_postgres_backups().await;
     lock.rollback().await.unwrap();
-    assert!(service.reserve_postgres_backup().is_err());
     let status = service.postgres_status().await.unwrap();
     assert_eq!(status.operation.unwrap().phase, Phase::Failed);
     assert_eq!(status.history.len(), before + 2);
@@ -596,4 +594,52 @@ async fn check_backup_jobs(
             .iter()
             .any(|r| r.result == "failed" && r.entity_id.is_none()));
     }
+    // A successful dump without an acknowledged audit stays pending.
+    let closed = PgPool::connect_lazy_with((*pool.connect_options()).clone());
+    closed.close().await;
+    let unavailable = AuditLogService::new(banto_storage::Db::Postgres(closed));
+    start_postgres_backup(&service, &unavailable, actor.clone(), "rest").unwrap();
+    service.drain_postgres_backups().await;
+    let status = service.postgres_status().await.unwrap();
+    assert_eq!(status.operation.unwrap().phase, Phase::AuditUnconfirmed);
+    assert_eq!(status.history.len(), before + 2);
+    assert_eq!(status.partial_count, 3);
+
+    // Block the real pg_dump until the server asks it to stop. It must
+    // exit before the lock is released and leave no completed entry.
+    let mut fence = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE public.attachments IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *fence)
+        .await
+        .unwrap();
+    start_postgres_backup(&service, &audit, actor, "rest").unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM pg_locks WHERE relation='public.attachments'::regclass
+                 AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(&mut *fence)
+            .await
+            .unwrap();
+            if blocked {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("dump should be blocked");
+    service.stop_postgres_backups();
+    tokio::time::timeout(
+        banto_server::DETACHED_WRITES_STOP_TIMEOUT,
+        service.drain_postgres_backups(),
+    )
+    .await
+    .unwrap();
+    assert!(service.reserve_postgres_backup().is_err());
+    fence.rollback().await.unwrap();
+    let status = service.postgres_status().await.unwrap();
+    assert_eq!(status.operation.unwrap().phase, Phase::Failed);
+    assert_eq!(status.history.len(), before + 2);
 }

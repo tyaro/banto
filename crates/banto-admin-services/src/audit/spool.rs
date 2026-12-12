@@ -272,7 +272,7 @@ impl Spool {
 
     /// Write `entry` to the spool. Never fails the caller: a full spool or a
     /// failed write is counted and logged, and the entry is lost.
-    pub async fn write(&self, log: &AuditLogSink, mut entry: PendingEntry, reason: String) {
+    pub async fn write(&self, log: &AuditLogSink, mut entry: PendingEntry, reason: String) -> bool {
         entry.spooled_reason = reason.clone();
         {
             let mut state = self.state();
@@ -285,7 +285,7 @@ impl Spool {
                     "banto: 監査ログの保留ファイルが上限（{} 件）に達したため、記録を破棄しました（action={}, resource={}, 理由={reason}, 破棄の累計 {dropped} 件）",
                     self.config.max_files, entry.action, entry.resource
                 ));
-                return;
+                return false;
             }
             // Reserve the slot before the (slow) write so concurrent writers
             // respect the cap; undone below if the write fails.
@@ -308,6 +308,7 @@ impl Spool {
                     "banto: 監査ログを DB に書けないため保留ファイルに退避しました（action={}, resource={}, 理由={reason}, 保留 {count} 件）",
                     entry.action, entry.resource
                 ));
+                true
             }
             Err(err) => {
                 let mut state = self.state();
@@ -320,6 +321,7 @@ impl Spool {
                     "banto: 監査ログの記録に失敗しました（action={}, resource={}）: DB: {reason} / {message}",
                     entry.action, entry.resource
                 ));
+                false
             }
         }
     }

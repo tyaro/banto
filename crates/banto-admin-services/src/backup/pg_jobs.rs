@@ -24,6 +24,7 @@ pub enum Phase {
     Completed,
     Failed,
     Interrupted,
+    AuditUnconfirmed,
 }
 
 impl Phase {
@@ -64,6 +65,7 @@ struct State {
 
 #[derive(Clone)]
 pub(super) struct Jobs {
+    cancel: watch::Sender<bool>,
     #[cfg(feature = "postgres")]
     backend: Option<std::sync::Arc<super::postgres::PostgresBackup>>,
     state: watch::Sender<State>,
@@ -71,6 +73,7 @@ pub(super) struct Jobs {
 impl Default for Jobs {
     fn default() -> Self {
         Self {
+            cancel: watch::channel(false).0,
             #[cfg(feature = "postgres")]
             backend: None,
             state: watch::channel(State::default()).0,
@@ -179,6 +182,7 @@ impl BackupService {
     /// Close admission before the listener stops, including clones of this handle.
     pub fn stop_postgres_backups(&self) {
         self.pg_jobs.state.send_modify(|s| s.stopping = true);
+        self.pg_jobs.cancel.send_replace(true);
     }
 
     /// Wait through the final audit write. The owner controls its shutdown deadline.
@@ -210,10 +214,16 @@ impl Job {
     pub async fn run(&self) -> Result<(u64, Option<u64>), BantoError> {
         #[cfg(feature = "postgres")]
         if let Some(worker) = &self.jobs.backend {
-            let done = worker.create_with_id(self.id, &|p| self.phase(p)).await?;
+            let done = worker
+                .create_with_id(self.id, &|p| self.phase(p), self.jobs.cancel.subscribe())
+                .await?;
             return Ok((done.payload_bytes, done.attachment_count));
         }
         Err(unavailable())
+    }
+    pub fn audit_unconfirmed(mut self) {
+        self.phase(Phase::AuditUnconfirmed);
+        self.finished = true;
     }
     pub async fn finish(mut self, success: bool) {
         #[cfg(feature = "postgres")]

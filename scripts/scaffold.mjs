@@ -1383,6 +1383,12 @@ function removeAttachments() {
 	);
 	swapText(
 		BANTO_SERVE,
+		'banto-serve: PostgreSQL のバックアップは添付なしで残す',
+		`                attachments: pg_backup_attachments,`,
+		`                attachments: None,`
+	);
+	swapText(
+		BANTO_SERVE,
 		'banto-serve: Services リテラルから attachments 除去',
 		`        backup,\n        attachments,\n        system_info,`,
 		`        backup,\n        system_info,`

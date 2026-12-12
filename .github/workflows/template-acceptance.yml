@@ -261,6 +261,13 @@ jobs:
           # 「見つからない＝適用済み扱い」の無音スキップをアンカードリフトとして
           # 失敗にする（template-edit.mjs の strict 契約）。
           node scripts/scaffold.mjs --preset ${{ matrix.preset }} --strict
+          # PostgreSQL backups remain usable without the optional attachment service.
+          server=apps/admin-template/core/src/bin/banto-serve.rs
+          grep -q 'BANTO_PG_BACKUP_DIR' "$server"
+          grep -q 'with_postgres_backup' "$server"
+          if [[ "${{ matrix.preset }}" != full ]]; then
+            grep -q 'attachments: None,' "$server"
+          fi
           echo "DEST=${DEST}" >> "${GITHUB_ENV}"
 
       - name: Install deps in the scaffolded copy

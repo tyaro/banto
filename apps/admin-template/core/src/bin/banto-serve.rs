@@ -545,6 +545,9 @@ async fn main() {
         }
     }
     #[cfg(feature = "postgres")]
+    let pg_backup_attachments = Some(attachments_base_dir.clone());
+    let attachments = AttachmentsService::new(db.clone(), attachments_base_dir);
+    #[cfg(feature = "postgres")]
     let backup = if let (banto_storage::Db::Postgres(pool), Some(dest)) = (
         &db,
         std::env::var_os("BANTO_PG_BACKUP_DIR").filter(|v| !v.is_empty()),
@@ -569,7 +572,7 @@ async fn main() {
             let worker = PostgresBackup {
                 pool: pool.clone(),
                 destination: PathBuf::from(dest),
-                attachments: Some(attachments_base_dir.clone()),
+                attachments: pg_backup_attachments,
                 bin_dir: required("BANTO_PG_BIN")?,
                 passfile: required("BANTO_PG_PASSFILE")?,
                 database_id,
@@ -598,7 +601,6 @@ async fn main() {
     } else {
         backup
     };
-    let attachments = AttachmentsService::new(db.clone(), attachments_base_dir);
     let system_info = SystemInfoService::new(db.clone());
     // ADR-0013 (Issue #185): the sampler is stateful (CPU% needs a delta
     // between refreshes, see `SystemMetricsSampler::sample`'s doc comment),
