@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- test(backup): PostgreSQL の切替記録について、追記権限、同時追記、確定前の切断、結果を破棄した後の再試行を一時クラスタで検証するスクリプトを追加した。
 - docs(backup): PostgreSQL の一括切替方式を ADR-0043 で承認し、外部記録の保存先候補の検証結果と実装前の確認事項をまとめた。
 - docs(backup): PostgreSQL の DB・添付先の一括切替と中断復旧の設計案を追加し、切替前の再照合で検出できない変更を手順書に明記した。
 - feat(backup): `banto-serve safeguard-pg-cutover` で同一クラスタの現行 PostgreSQL DB と添付を退避し、候補の再照合結果を DB 外に記録できるようにした。

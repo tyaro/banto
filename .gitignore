@@ -144,6 +144,8 @@ vite.config.ts.timestamp-*
 
 # Rust
 target/
+# Disposable PostgreSQL cluster for scripts/verify-pg-cutover-append.mjs
+/.pg-cutover-*/
 
 # SvelteKit build output
 apps/admin-template/build/
