@@ -279,7 +279,7 @@
 | B3         | 参加の `AuthState`（`External`）、差し込む通信の口、止まっている間の規則。conventions §6 の読み替え                                                           | 決定 §3・§6・§7。受け入れ: 場面 ①〜④（鍵の更新をまたぐ・`ttl` より長い停止からの復旧・明示的な失効・`sx` 超過）と、確かめられない応答の拒否（権限を更新せず運用に知らせる）。**固定した TLS のクライアントは banto に入れない**（下流が持つ）            |
 | B4         | 監査の `actor_uid`（`AuditActor`・migration）                                                                                                                 | 決定 §8。B1〜B3 と独立に進められる                                                                                                                                                                                                                       |
 | B5         | 画面（packages）: 発行元の利用者の画面にアプリごとの権限、参加のアプリの案内、ログイン画面の「つながらない」                                                  | —                                                                                                                                                                                                                                                        |
-| B6（任意） | migration を「認証」と「管理の土台」に分ける                                                                                                                  | この ADR では決めない                                                                                                                                                                                                                                    |
+| B6（任意） | migration を「認証」と「管理の土台」に分ける                                                                                                                  | 決定: 段 B6a（下）。B6b〜B6e が実装                                                                                                                                                                                                                      |
 
 **段 B2a で決めたこと（2026-12-11、発行元のサービスの PR。口＝REST は段 B2b）**:
 
@@ -618,6 +618,49 @@
 - **この段に入れていないこと**: `igen` を進める・鍵の作り直しの画面と確認、無操作の期限を延ばさない読み取りの
   REST の口（あれば、操作の有無によらず読める）、Tauri の provider の `errorKind`・`identityLink`。
 - **版**: 追加だけ（任意の欄・新しい export）。minor。
+
+**段 B6a で決めたこと（2026-12-12、migration の分け方の ADR のみ。コードは変えない。実装は段 B6b〜B6e）**:
+
+- **前提（事実）**: migration はテンプレートのアプリだけが持つ（`apps/admin-template/core/migrations-sqlite/`・
+  `migrations-postgres/`、0001〜0017）。`banto-admin-services` は持たない（conventions §11「テーブル定義はアプリが
+  所有」）。組み込みは `db.rs` の `sqlx::migrate!` 1 本で、同じ DB に `sqlx::migrate!` を 2 本当てることはできない
+  （`_sqlx_migrations` が食い違う。publishing.md・`recipes/add-resource.md`）。リリース済みの 0014
+  （`ui_settings.user_id REFERENCES users(id)`・`owner = 'acct:' || user_id` の CHECK・組み込みの admin の行の
+  INSERT）と 0015（`auth.disabled` の既定を `SELECT … FROM users` で決める）は利用者の表に依っていて、§11 の
+  「追記のみ」で書き換えられない。**だから今の組をディレクトリや feature で分けるだけでは、参加のアプリの新しい DB
+  から `users` を除けない。**
+- **分類**: 認証＝0003 users・0004 user_roles・0007 user_auth_epoch・0012 users_version・0013 user_permissions。
+  土台＝0002 settings・0005/0008/0010/0017 audit_log・0006 attachments・0016 config_drafts。混在＝0014
+  ui_settings・0015 auth_mode_defaults。業務＝0001/0009/0011 items。
+- **形: 土台だけの別の migration の組を足す**。参加のアプリ向けに、settings・audit_log（`actor_uid` まで）・
+  ui_settings（`users` を参照しない形）・config_drafts・attachments だけの組を、両方言の新しいディレクトリに
+  **新しい連番**（0001 から）で足す。名前の案は `migrations-joiner-sqlite/`・`migrations-joiner-postgres/`
+  （`verify-architecture.mjs` rule 11 の対称の検査と `verify:migrations` の対象に含める。細部は段 B6c）。
+  **既存の組と既存の DB は変えない**（§11「追記のみ」）。
+- **退けた案**:
+  - 今の組をディレクトリで分けて合成する: 0014・0015 が `users` に依るので、認証の側を抜くと土台の側が
+    成り立たない。0014・0015 を書き換えるのは §11 が許さない。
+  - feature で流す・流さない: 同じ理由（0014 が `users` を参照）に加えて、`sqlx::migrate!` は埋め込む時点でファイルを
+    決めるので、1 本の組の一部だけを流すと、適用済みの履歴（`_sqlx_migrations`）と食い違う。
+  - 0018 以降だけ分ける: 0001〜0017 が先に走るので、新しい DB にも `users` ができる。
+- **帰結: 土台の表の定義が 2 か所になる**。2 か所の一致を確かめる検査（`config-drafts-ddl-copies` と同じ類。
+  `verify:architecture` に足す。段 B6c）を足す。**以後、土台の表を変えるときは両方の組に足す**（今の組と
+  参加の組。新しい連番で、どちらも追記のみ）。比べるのは「同じ名前の表・列・索引の定義」で、連番は一致させない。
+- **参加のアプリの UI 設定の個人別は `account_uid`（証明の `sub`）で持つ**。持ち主の形の案は `owner = 'sub:' ||
+account_uid`（今の `acct:<users.id>` に代わる。`users.id` は参加のアプリにはない）、表の列は `user_id` に代えて
+  `account_uid TEXT` とする案。細部（列名・CHECK・`ui_settings.rs` の持ち主の関数の分け方）は段 B6d の PR で決める。
+- **`users` を持つ既存の下流の DB を参加へ移すのは下流の手順**。banto は新しい DB だけを対象にし、既存の DB の
+  移行・検出はしない（「オーナーの決定」7 と同じ向き: `actor_uid` を埋めてから `users` を消す）。
+- **決めていない点（PR で推奨つきでオーナーに確かめる）**: ①参加のアプリでの `auth.disabled*`（推奨: 土台の組には
+  入れず、参加では「無いと起動しない」規則から外す。`settings.rs` の認証のモードの更新の `has_admin` も参加では
+  使わない）、②組の選び方（推奨: テンプレートには配線しない決定（「オーナーの決定」3）のとおり scaffold の
+  オプションは作らず、下流が組を選んで写す。`db.rs` は既定を今の組にして選べる形にするだけ）、③リストア検証の
+  基準版（`BASELINE_MIGRATION_VERSION`）と必須の表（`REQUIRED_TABLES`。今は `users` を要求する）を組ごとに持つ形。
+- **段の分け方**: B6b＝`db.rs` の migration の組の選択（既定は今の組で、挙動は変わらない）とリストア検証を組ごとに。
+  B6c＝土台だけの組と一致の検査。B6d＝`ui_settings` の `account_uid` の持ち主。B6e＝参加の新しい DB の試験と docs
+  （downstream-notes・upgrading・recipes）。
+- **版**: 追加のみ（新しい組・既定を変えない選択の口。既存の列・行は変えない）。publishing.md の規約
+  （既存の列・行を変えない追加の migration は minor）に照らして minor の見込み。各段の PR で確かめる。
 
 版の判定（major か minor か）は、各段の PR で [publishing.md](../publishing.md) の規約に照らす。見込み:
 `AuditActor` の公開フィールドの追加（B4）と `SessionValidation` の形の追加（B3）は、struct リテラルや網羅の
