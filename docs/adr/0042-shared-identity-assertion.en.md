@@ -768,7 +768,7 @@ Whether each step is a major or a minor release is judged in its PR against the 
 [publishing.md](../publishing.md). Expected: the new public field of `AuditActor` (B4) and the new form of
 `SessionValidation` (B3) break downstream sources that write struct literals or exhaustive `match`es.
 
-**Follow-up to B6e (#1212, after v12.0.0)**
+**Follow-up to B6e (#1212, since v13.0.0)**
 
 - A joiner uses a persistent administrator login probe built from its production `JoinerRole`.
   The probe redeems fresh credentials, requires a verified session with the admin role and every permission

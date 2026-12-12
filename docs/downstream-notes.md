@@ -11,12 +11,13 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
-## Unreleased
+## v13.0.0
 
 - **参加アプリの認証方式の保存（#1212）**。v12.0.0 で `without_local_accounts()` のサービスを使っている場合、
   ログインを必須にする保存を `JoinerRole::admin_login_probe` で作った probe の `require_login` に移す。
   ログイン必須のまま自動ログイン設定だけを変えるフォームも、認証設定全体を保存するなら管理者の資格を再入力して同じ probe を通す。参加側の REST・Tauri・CLI 共通の手順は
   [参加のレシピ §3](recipes/join-shared-identity.md#3-ログイン無しで始まり発行元のログインに切り替える)。
+- ログイン無しモードの権限だけを変更する場合は、従来の `set_auth_disabled_permissions` で保存できる。管理者の資格の再入力は不要。
 - Tauri の identity コマンドは `AuthState::authenticate_external_with_link` を 1 回呼び、そのセッション・権限・
   接続状態を応答に使う。切断時も復旧時も REST と同じ照合結果で帯を更新できる。
 
