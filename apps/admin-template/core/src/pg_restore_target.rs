@@ -1,6 +1,8 @@
 //! Local PostgreSQL restore preflight (postgresql-operations-design §5).
 //! This is a point-in-time observation, not permission to restore or a lock.
+mod restore;
 mod space;
+pub use restore::IsolatedRestore;
 
 use sqlx::{
     postgres::{PgConnectOptions, PgSslMode},
@@ -20,6 +22,7 @@ pub struct Target<'a> {
 }
 
 /// Identity of the local cluster and database whose privileges were checked.
+#[derive(PartialEq, Eq)]
 pub struct CheckedDatabase {
     port: u16,
     major: i32,
@@ -36,6 +39,16 @@ pub struct Capacity {
 
 impl Target<'_> {
     pub async fn inspect(&self, password: &str) -> Result<CheckedDatabase> {
+        self.connect_checked(password, false)
+            .await
+            .map(|(db, _)| db)
+    }
+
+    async fn connect_checked(
+        &self,
+        password: &str,
+        lock: bool,
+    ) -> Result<(CheckedDatabase, PgConnection)> {
         if self.port == 0
             || self.major < 10
             || password.is_empty()
@@ -60,16 +73,30 @@ impl Target<'_> {
         if options.get_options().is_some() || options.get_socket().is_some() {
             return Err("復元先の検査では PGOPTIONS やソケットを指定できません");
         }
-        tokio::time::timeout(Duration::from_secs(10), self.probe(options))
+        tokio::time::timeout(Duration::from_secs(10), self.probe(options, lock))
             .await
             .map_err(|_| "復元先への接続または検査がタイムアウトしました")?
     }
 
-    async fn probe(&self, options: PgConnectOptions) -> Result<CheckedDatabase> {
+    async fn probe(
+        &self,
+        options: PgConnectOptions,
+        lock: bool,
+    ) -> Result<(CheckedDatabase, PgConnection)> {
         let mut conn = PgConnection::connect_with(&options).await.map_err(|_| {
             "復元先に接続できません。ポート、DB 名、認証情報と CONNECT 権限を確認してください"
         })?;
         const QUERY: &str = "復元先のシステム情報を取得できません";
+        if lock
+            && !sqlx::query_scalar::<_, bool>(
+                "SELECT pg_catalog.pg_try_advisory_lock(1650552436, 1)",
+            )
+            .fetch_one(&mut conn)
+            .await
+            .map_err(|_| QUERY)?
+        {
+            return Err("復元先をほかの処理が使用中です");
+        }
         let mut tx = conn.begin().await.map_err(|_| QUERY)?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
@@ -148,12 +175,15 @@ impl Target<'_> {
         if active {
             return Err("復元先にほかの接続があります");
         }
-        Ok(CheckedDatabase {
-            port: self.port,
-            major,
-            started,
-            oid,
-        })
+        Ok((
+            CheckedDatabase {
+                port: self.port,
+                major,
+                started,
+                oid,
+            },
+            conn,
+        ))
     }
 }
 

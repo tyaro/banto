@@ -89,7 +89,7 @@ fn volume(path: &Path) -> Result<Volume> {
     })
 }
 
-fn folder(path: &Path) -> Result<PathBuf> {
+pub(super) fn folder(path: &Path) -> Result<PathBuf> {
     let meta = fs::symlink_metadata(path).map_err(|_| DISK)?;
     if !path.is_absolute() || !meta.is_dir() {
         return Err(DISK);
@@ -128,7 +128,7 @@ fn can_populate(dir: &Path) -> bool {
     unsafe { libc::access(name.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
 }
 
-fn overlaps(left: &Path, right: &Path) -> bool {
+pub(super) fn overlaps(left: &Path, right: &Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
 }
 
