@@ -736,6 +736,13 @@ B6b to B6e)**:
   template has no caller; the procedure is in the docs. An `AuthState` in no-login mode refuses logins, so the
   trial login uses a separate `AuthState` made from the same `JoinerRole`). A headless joining app switches before the start with the downstream's CLI (the place
   `create-admin` had). The downstream also keeps the way back (to `auth.disabled=true`).
+- **The range of the "same version, same content" rule is now the same in the file check and the tests**: a
+  match at a version within the baseline of **either** set is refused, and only a match after **both** baselines
+  is allowed (a restore takes the rows up to the selected set's baseline as evidence; a derived app that added
+  the same domain migration to both sets must not fail). `sameVersionSameContent` (the baselines are read from
+  the constants in `db.rs`; when they cannot be read, every version is compared) and `joiner_set_tests` apply
+  the same rule, with control tests in both. The assert "every joiner migration is at or below the baseline"
+  was removed (it contradicts adding domain migrations after the baseline).
 - **A joining app's domain tables**: a derived app that selected the joiner set adds its domain migrations after
   the joiner set's baseline (one set per database). B6c's agreement check looks for "no table other than the
   foundation tables in the joiner set", so it would fail in the derived app's copy. `JOINER_APP_TABLES` (empty

@@ -297,31 +297,41 @@ async fn a_joiner_candidate_passes_the_restore_check_without_users() {
 /// The evidence a restore tells the sets apart by is "the same version with
 /// the same content" (`_sqlx_migrations`' version and checksum, ADR-0042 段
 /// B6b). The two sets number from 0001 independently, so no migration of one
-/// may be byte-identical to the migration of the other with the same number.
-/// (`verify-architecture.mjs` checks the same on the files, both dialects.)
+/// may be byte-identical to the migration of the other with the same number
+/// **inside either set's baseline range**. (`verify-architecture.mjs` checks
+/// the same rule on the files, both dialects: `sameVersionSameContent`.)
 ///
-/// Only the baseline range (version <= the baseline) is looked at: that is
-/// the range a restore takes as evidence. Migrations AFTER the baseline are
-/// the derived app's own (`0007_...` on, recipes/join-shared-identity.md §1)
-/// and are not forbidden here - an app that selected the joiner set and
-/// added its domain migrations still passes.
+/// The rule, the same in both checks: a same-version same-content pair is
+/// refused when the version is within the baseline of EITHER set (a restore
+/// by that set's app takes the row as evidence), and allowed only after BOTH
+/// baselines - those are the derived app's own migrations (`0007_...` on in
+/// the joiner set, recipes/join-shared-identity.md §1), which are not
+/// evidence and are not forbidden here.
+fn shared_within_a_baseline(standard: &Migrator, joiner: &Migrator) -> Vec<i64> {
+    let limit = MigrationSet::Standard
+        .baseline_version()
+        .max(JOINER.baseline_version());
+    let mut shared = Vec::new();
+    for theirs in joiner.iter().filter(|m| m.version <= limit) {
+        for ours in standard.iter() {
+            if ours.version == theirs.version && ours.checksum == theirs.checksum {
+                shared.push(ours.version);
+            }
+        }
+    }
+    shared
+}
+
 #[test]
 fn the_two_sets_share_no_migration() {
     let standard = MigrationSet::Standard.sqlite_migrator();
     let joiner = JOINER.sqlite_migrator();
-    let baseline = JOINER.baseline_version();
     // The joiner set has its baseline. (Not "exactly 1..=baseline":
     // `pnpm scaffold` removes the set's optional tables, the last files.)
-    assert!(joiner.iter().any(|m| m.version <= baseline));
-    for theirs in joiner.iter().filter(|m| m.version <= baseline) {
-        for ours in standard.iter() {
-            assert!(
-                !(ours.version == theirs.version && ours.checksum == theirs.checksum),
-                "migration {} is the same file in both sets",
-                ours.version
-            );
-        }
-    }
+    assert!(joiner
+        .iter()
+        .any(|m| m.version <= JOINER.baseline_version()));
+    assert_eq!(shared_within_a_baseline(&standard, &joiner), [] as [i64; 0]);
     assert_eq!(
         JOINER.required_tables(),
         ["settings", "audit_log", "ui_settings"]
@@ -330,16 +340,54 @@ fn the_two_sets_share_no_migration() {
     assert!(MigrationSet::Standard.has_local_users());
 }
 
+/// The controls of [`shared_within_a_baseline`]: a common file after BOTH
+/// baselines is allowed (and a joiner-only one, the recipe's `0007_orders`),
+/// a common file inside EITHER baseline is refused - also one that is after
+/// the joiner set's baseline but inside the standard set's.
+#[test]
+fn a_shared_migration_is_refused_only_within_a_baseline() {
+    let standard_baseline = MigrationSet::Standard.baseline_version();
+    let joiner_baseline = JOINER.baseline_version();
+    assert!(joiner_baseline < standard_baseline);
+    let both = |version| {
+        shared_within_a_baseline(
+            &with_a_shared_migration(MigrationSet::Standard, version),
+            &with_a_shared_migration(JOINER, version),
+        )
+    };
+    // After both baselines: allowed.
+    assert_eq!(both(DOWNSTREAM_VERSION), [] as [i64; 0]);
+    assert_eq!(both(standard_baseline + 1), [] as [i64; 0]);
+    // Only the joiner set has it (the app that selected the joiner set).
+    assert_eq!(
+        shared_within_a_baseline(
+            &MigrationSet::Standard.sqlite_migrator(),
+            &with_a_shared_migration(JOINER, joiner_baseline + 1),
+        ),
+        [] as [i64; 0]
+    );
+    // Inside the joiner set's baseline, and inside the standard set's only.
+    assert_eq!(both(joiner_baseline), [joiner_baseline]);
+    assert_eq!(both(joiner_baseline + 1), [joiner_baseline + 1]);
+    assert_eq!(both(standard_baseline), [standard_baseline]);
+}
+
 /// A migration a downstream app added to BOTH of its apps, under the same
 /// number - after either set's baseline.
 const DOWNSTREAM_VERSION: i64 = 9001;
 
 /// `set`'s migrations plus the downstream one.
 fn with_the_downstream_migration(set: MigrationSet) -> Migrator {
+    with_a_shared_migration(set, DOWNSTREAM_VERSION)
+}
+
+/// `set`'s migrations plus one more with the same content whatever the set,
+/// numbered `version`. (Only [`DOWNSTREAM_VERSION`] is ever run.)
+fn with_a_shared_migration(set: MigrationSet, version: i64) -> Migrator {
     let mut migrator = set.sqlite_migrator();
     let mut migrations = migrator.migrations.to_vec();
     migrations.push(Migration::new(
-        DOWNSTREAM_VERSION,
+        version,
         "downstream orders".into(),
         MigrationType::Simple,
         sqlx::AssertSqlSafe("CREATE TABLE downstream_orders (id INTEGER PRIMARY KEY);")

@@ -48,6 +48,11 @@ A joining app's database is made by the foundation-only set `MigrationSet::Joine
   - Write the joiner set's migrations in the forms this check reads (`CREATE TABLE`,
     `ALTER TABLE … ADD COLUMN`, `CREATE [UNIQUE] INDEX`, data statements). A domain table cannot reference
     `users` (a joiner database has none). Keep a column that names a person as `account_uid` (TEXT).
+  - If you keep the standard set as well and **add the same domain migration (same version, same content) to
+    both sets**, number it after **both** baselines (the standard set's baseline is 14,
+    `BASELINE_MIGRATION_VERSION`). The same content at a version within either baseline would make a restore
+    take another set's database for "the same set", so `pnpm verify:architecture` and the `joiner_set` tests
+    refuse it.
 - **A change to a foundation table (settings, audit_log, ui_settings, attachments, the four config-draft
   tables) goes into both sets** (the standard set and the joiner set, as a new migration in each). The list of
   tables the agreement check looks at, and the intended difference (the owner column of `ui_settings`), are in

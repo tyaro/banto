@@ -925,7 +925,11 @@ ordinary sessions.
   [recipes/join-shared-identity.en.md](recipes/join-shared-identity.en.md)). The only intended difference is the owner column of
   `ui_settings` (`user_id` pointing at `users(id)` in the standard set, `account_uid` in the joiner set); it is listed
   in `INTENDED_DIFFERENCES` in that file. The same check makes sure **no file has the same version and the same
-  content in both sets** (telling "another set's database" apart, above, relies on version and checksum). Dialect
+  content in both sets within either set's baseline range** (telling "another set's database" apart, above, relies
+  on version and checksum up to the baseline). A match at a version within the baseline of either set is refused;
+  only a match after **both** baselines (the same domain migration a derived app added to both sets) is allowed.
+  The crate's tests (`joiner_set_tests`) apply the same rule; the baselines are read from the constants in `db.rs`
+  (when they cannot be read, every version is compared). Dialect
   parity (rule 11) and the freeze (`pnpm verify:migrations`) cover the joiner set too. `pnpm scaffold` removes the
   attachments and config-draft tables from both sets, and from the list above, together. The joiner set is for a **new database only**, which
   starts with `auth.disabled=true` and `auth.disabled_role=admin` (fixed values, `users` is not read). For a set

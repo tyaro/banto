@@ -15,6 +15,7 @@ import {
 	INTENDED_DIFFERENCES,
 	JOINER_APP_TABLES,
 	OPTIONAL_FOUNDATION_TABLES,
+	readBaselineVersions,
 	readSchema,
 	sameVersionSameContent,
 	splitStatements
@@ -130,9 +131,58 @@ test('比べる表は、必須の土台の表＋有効な任意の機能の表',
 		assert.ok(['attachments', 'config-drafts'].includes(feature), feature);
 });
 
-test('本物の 2 つの組に、同じ版・同じ中身のファイルは無い', () => {
+const BASELINES = readBaselineVersions(fs.readFileSync(path.join(core, 'src/db.rs'), 'utf8'));
+
+test('本物の 2 つの組に、基準の範囲で同じ版・同じ中身のファイルは無い', () => {
+	// 基準版は db.rs の定数から読める（読めなければ、検査は全部の版を比べる側に倒れる）。
+	assert.ok(BASELINES, 'db.rs の基準版の定数が読めない');
+	assert.ok(BASELINES.joiner < BASELINES.standard);
 	for (const [standardDir, joinerDir] of DIALECTS)
-		assert.deepEqual(sameVersionSameContent(filesOf(standardDir), filesOf(joinerDir)), []);
+		assert.deepEqual(
+			sameVersionSameContent(filesOf(standardDir), filesOf(joinerDir), BASELINES),
+			[]
+		);
+});
+
+test('基準版を db.rs の定数から読む（読めなければ null）', () => {
+	const dbRs =
+		'/// doc\npub const BASELINE_MIGRATION_VERSION: i64 = 14;\n' +
+		'pub const JOINER_BASELINE_MIGRATION_VERSION: i64 = 6;\n';
+	assert.deepEqual(readBaselineVersions(dbRs), { standard: 14, joiner: 6 });
+	assert.equal(readBaselineVersions('pub const BASELINE_MIGRATION_VERSION: i64 = 14;\n'), null);
+	assert.equal(readBaselineVersions(''), null);
+});
+
+test('同じ版・同じ中身は、どちらかの基準の内なら断り、両方の基準より後なら許す', () => {
+	// 固定の入力（Rust の `a_shared_migration_is_refused_only_within_a_baseline` と同じ対照）。
+	const baselines = { standard: 14, joiner: 6 };
+	const sql = 'CREATE TABLE downstream_orders (id INTEGER PRIMARY KEY);\n';
+	const both = (number) => {
+		const file = { name: `${String(number).padStart(4, '0')}_orders.sql`, sql };
+		return sameVersionSameContent([file], [file], baselines);
+	};
+	// 両方の基準より後: 許す（派生アプリが両方の組に足した、同じ業務の migration）。
+	assert.deepEqual(both(9001), []);
+	assert.deepEqual(both(15), []);
+	// 参加の基準の内・参加の基準より後だが従来の基準の内: 断る。
+	assert.equal(both(6).length, 1);
+	assert.equal(both(7).length, 1);
+	assert.equal(both(14).length, 1);
+	assert.match(both(7)[0], /0007_orders\.sql（参加の組）と 0007_orders\.sql（従来の組）/);
+	// 基準版を渡さない（分からない）ときは、全部の版を比べる。
+	const file = { name: '9001_orders.sql', sql };
+	assert.equal(sameVersionSameContent([file], [file]).length, 1);
+	assert.equal(sameVersionSameContent([file], [file], null).length, 1);
+	// 本物の両方言に、基準より後の同じファイルを足した形（レビューの例の 9001）も通る。
+	for (const [standardDir, joinerDir] of DIALECTS)
+		assert.deepEqual(
+			sameVersionSameContent(
+				[...filesOf(standardDir), file],
+				[...filesOf(joinerDir), file],
+				BASELINES
+			),
+			[]
+		);
 });
 
 test('同じ版で中身も同じファイルを見つける（番号が違えば同じ中身でもよい）', () => {

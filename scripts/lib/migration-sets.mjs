@@ -335,23 +335,55 @@ export function compareFoundationTables(
 }
 
 /**
- * 2 つの組に「同じ版（ファイル名の先頭の番号）で、中身が同じ」ファイルが無いことを確かめる
- * （ADR-0042 段 B6b/B6c）。起動時のリストアは、復元先の DB の `_sqlx_migrations` の行（版と
- * checksum）が、選んだ組の基準の migration と 1 つでも同じなら「同じ組の DB」と見る。checksum は
- * ファイルの中身のハッシュなので、同じ番号に同じ中身のファイルが並ぶと、別の組の DB を置き換える。
+ * 2 つの組の基準版を、`core/src/db.rs` の定数（`BASELINE_MIGRATION_VERSION`・
+ * `JOINER_BASELINE_MIGRATION_VERSION`）から読む。どちらかが読めなければ `null`
+ * （呼び手は、基準版が分からないものとして、全部の版を比べる）。
+ *
+ * @param {string} dbRs `db.rs` の本文
+ * @returns {{ standard: number, joiner: number } | null}
+ */
+export function readBaselineVersions(dbRs) {
+	const read = (name) => {
+		const m = new RegExp(`^pub const ${name}: i64 = (\\d+);`, 'm').exec(dbRs);
+		return m ? Number(m[1]) : null;
+	};
+	const standard = read('BASELINE_MIGRATION_VERSION');
+	const joiner = read('JOINER_BASELINE_MIGRATION_VERSION');
+	return standard === null || joiner === null ? null : { standard, joiner };
+}
+
+/**
+ * 2 つの組に「同じ版（ファイル名の先頭の番号）で、中身が同じ」ファイルが、**どちらかの組の基準の範囲に**
+ * 無いことを確かめる（ADR-0042 段 B6b/B6c）。起動時のリストアは、復元先の DB の `_sqlx_migrations` の行
+ * （版と checksum）が、選んだ組の**基準版までの** migration と 1 つでも同じなら「同じ組の DB」と見る。
+ * checksum はファイルの中身のハッシュなので、基準の範囲の同じ番号に同じ中身のファイルが並ぶと、別の組の
+ * DB を置き換える。
+ *
+ * 規則（Rust の `joiner_set_tests::shared_within_a_baseline` と同じ）:
+ *
+ * - 版が**どちらかの組の**基準版以下の一致は断る（その組のアプリの復元が、証拠にする行）。
+ * - **両方の**基準版より後の一致は許す（派生アプリが両方の組に足した同じ業務の migration。証拠にしない）。
+ *
+ * `baselines` を渡さない（基準版が分からない）ときは、全部の版を比べる（緩めない）。
  *
  * @param {{ name: string, sql: string }[]} standardFiles
  * @param {{ name: string, sql: string }[]} joinerFiles
- * @returns {string[]} 同じ版・同じ中身の対（無ければ空）
+ * @param {{ standard: number, joiner: number } | null} [baselines]
+ * @returns {string[]} 基準の範囲の、同じ版・同じ中身の対（無ければ空）
  */
-export function sameVersionSameContent(standardFiles, joinerFiles) {
+export function sameVersionSameContent(standardFiles, joinerFiles, baselines = null) {
 	const version = (name) => Number(/^(\d+)_/.exec(name)?.[1]);
+	const limit = baselines ? Math.max(baselines.standard, baselines.joiner) : Infinity;
 	const problems = [];
 	for (const joiner of joinerFiles)
 		for (const standard of standardFiles)
-			if (version(joiner.name) === version(standard.name) && joiner.sql === standard.sql)
+			if (
+				version(joiner.name) === version(standard.name) &&
+				joiner.sql === standard.sql &&
+				version(joiner.name) <= limit
+			)
 				problems.push(
-					`${joiner.name}（参加の組）と ${standard.name}（従来の組）は、同じ版で中身も同じ（コメントを 1 行変えるなどして、中身を違える）`
+					`${joiner.name}（参加の組）と ${standard.name}（従来の組）は、同じ版で中身も同じ（基準の範囲では、コメントを 1 行変えるなどして、中身を違える。両方の組の基準版より後の版なら、同じでよい）`
 				);
 	return problems;
 }

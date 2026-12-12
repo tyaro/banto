@@ -46,6 +46,9 @@
   - 参加の組の migration は、この検査が読める形（`CREATE TABLE`・`ALTER TABLE … ADD COLUMN`・
     `CREATE [UNIQUE] INDEX`・データの文）で書く。業務の表から `users` は参照できない（参加の DB に無い）。
     人を指す列は `account_uid`（TEXT）で持つ。
+  - 従来の組も残していて、**両方の組に同じ業務の migration（同じ版・同じ中身）を足す**なら、版は**両方の**
+    基準版より後にする（従来の組の基準版は 14。`BASELINE_MIGRATION_VERSION`）。どちらかの基準の範囲の版に同じ
+    中身を置くと、復元が別の組の DB を「同じ組」と見るので、`pnpm verify:architecture` と `joiner_set` の試験が断る。
 - **土台の表（settings・audit_log・ui_settings・attachments・設定の下書きの 4 表）を変えるときは、両方の組に
   足す**（従来の組と参加の組に、それぞれの新しい連番で）。一致の検査が見る表の一覧と、意図した違い
   （`ui_settings` の持ち主の列）は `scripts/lib/migration-sets.mjs` にある。土台の表は banto が持つので、
