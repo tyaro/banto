@@ -563,6 +563,25 @@ B6b to B6e)**:
   - As acceptance tests, at least "a conventional DB + a valid joiner staged restore" and the opposite direction
     ("a joiner DB + a conventional staged restore") confirm that no restore is applied and the original DB and
     attachments are unchanged.
+- **B6b acceptance: the joiner side must not read the local `users` at startup or in restore-candidate verification
+  either.** The decision (1) is "start a joiner DB, which has no `users`, with `auth.disabled=true` and do not use
+  `has_admin`". But today's startup check `startup::check` (`apps/admin-template/core/src/startup.rs`; the startup in
+  `banto-serve.rs` and the restore-candidate verification `check_restore_candidate` -> `check_working_copy`'s
+  `check_for(.., Remedy::Restore)` share the same `check_for`) calls `UsersService::check_startup()` (the built-in
+  admin row, reserved-name collisions) even when login is off, and, on a restart after login is enabled, also calls
+  `has_admin()`. Changing only the settings-update branch (`settings.rs`) would still leave a joiner DB unable to pass
+  the default first startup or restore, or a restart after switching to issuer login. The branch for startup and
+  restore verification sits where the set is chosen, so it **goes in B6b**.
+  - **On the joiner side, in both modes (login off and login required), neither `check_startup` nor `has_admin` is
+    called** (the local `users` is not read). Tell the sets apart and split only the part of `check_for` that depends
+    on `users`.
+  - **Kept**: the required check for `auth.disabled*` (will not start without it) and the server-exposure conditions
+    (the non-users checks in `check_for`, such as the no-login x public-viewing restriction for `Wiring::Headless`)
+    stay as today for joiners.
+  - Acceptance tests (1 and 2 need a new joiner set, so they pass in B6c or later; B6b checks it with unit tests
+    against the set selector: a joiner side passes the check on a DB with no `users` table, and the conventional side
+    is as today): (1) the first startup of a new joiner DB, (2) a restart after switching to issuer login (no
+    `has_admin` call), (3) verifying a restore candidate of the same set (`check_restore_candidate`).
 - **Version**: additions only (a new set, a selection that does not change the default; no existing column or row
   changes). Expected to be a minor by publishing.md's rule (an added migration that changes no existing column or row
   is a minor); confirmed in each step's PR.

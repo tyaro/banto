@@ -683,6 +683,23 @@ account_uid`（今の `acct:<users.id>` に代わる。`users.id` は参加の�
     DB の救済（既にある DB が開けない場合の扱い）は今の挙動を変えない。違う組と**判定できた**ときだけ断る。
   - 受け入れの試験として、少なくとも「従来の DB ＋ 参加用の正しい予約」と、逆の向き（参加用の DB ＋ 従来の予約）で、
     復元が当たらず、元の DB と添付が変わらないことを確かめる。
+- **B6b の受け入れ: 参加の側は、起動と復元の候補の検証でも、ローカルの `users` を読まない**。決定（① ログイン不要）は
+  「`users` の無い参加の DB を `auth.disabled=true` で始め、`has_admin` を使わない」。ところが今の起動の検査
+  `startup::check`（`apps/admin-template/core/src/startup.rs`。`banto-serve.rs` の起動と、復元の候補の検証
+  `check_restore_candidate` → `check_working_copy` の `check_for(.., Remedy::Restore)` が同じ `check_for` を共有）は、
+  ログイン不要でも `UsersService::check_startup()`（組み込みの admin の行・予約名の衝突）を呼び、ログインを有効にした
+  後の再起動ではさらに `has_admin()` を呼ぶ。設定の更新（`settings.rs`）の分岐だけ変えても、参加の DB は既定の初回の
+  起動・復元も、発行元のログインに切り替えた後の再起動も通らない。起動と復元の検証の分岐は組の選択（B6b）と同じ所
+  なので、**B6b で入れる**。
+  - **参加の側は、ログイン不要・ログインが要るの両方のモードで、`check_startup` も `has_admin` も呼ばない**
+    （ローカルの `users` を読まない）。組を判別して `check_for` の `users` に依存する部分だけを分ける。
+  - **残すもの**: `auth.disabled*` の必須の検査（無いと起動しない）と、サーバーの公開の条件
+    （`Wiring::Headless` でのログイン不要モード×閲覧公開の制限など、`check_for` にある users 以外の検査）は参加でも
+    今のまま。
+  - 受け入れの試験（①②は参加の新しい組が要るので B6c 以降で通す。B6b では、組を差す口に対する単位の試験
+    〔参加の側が `users` の表を持たない DB でも検査が通る・従来の側は今のとおり〕で確かめる）:
+    ①新しい参加の DB の初回の起動、②発行元のログインに切り替えた後の再起動（`has_admin` を呼ばない）、
+    ③同じ組の復元の候補の検証（`check_restore_candidate`）。
 - **版**: 追加のみ（新しい組・既定を変えない選択の口。既存の列・行は変えない）。publishing.md の規約
   （既存の列・行を変えない追加の migration は minor）に照らして minor の見込み。各段の PR で確かめる。
 
