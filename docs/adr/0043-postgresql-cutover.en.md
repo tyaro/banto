@@ -20,7 +20,10 @@ Commit the old and new configuration IDs, selected pair, operation ID, generatio
 Each configuration ID refers to fixed database, attachment and credential references.
 Keep secrets out of the startup file and audit records. Use the same exclusion mechanism for startup
 and cutover. Persist the decision to allow writes before the first possible write.
-Block startup if the decision is ambiguous.
+Persist a block on normal startup before backing up the current deployment. Repeat the backup
+if the deployment resumes. Before restoring the protected directory, block startup outside the
+restore scope. Only an OS administrator may release the block after verifying the actual deployment.
+Support only restore procedures that guarantee this block. Keep startup blocked if the decision is ambiguous.
 
 ## Alternatives considered
 
