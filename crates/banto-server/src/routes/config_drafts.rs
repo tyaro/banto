@@ -68,6 +68,7 @@ use banto_admin_services::config_drafts::{
     ConfigDraftDiscarded, ConfigDraftSaved, ConfigDraftsService, ConfigEditor, ConfigHistoryDetail,
     ConfigHistoryEntry, ConfigLock, ConfigState, ConfigTargetSummary, PublishOutcome, PublishStamp,
 };
+use banto_admin_services::ui_settings::UiSettingsOwner;
 use tokio::sync::broadcast;
 
 use crate::ServerEvent;
@@ -165,6 +166,9 @@ pub fn config_draft_changed_event(target: &str) -> ServerEvent {
 struct ConfigDraftsState {
     service: ConfigDraftsService,
     audit: AuditLogService,
+    /// The state that authorized the session - only to know whose accounts
+    /// its sessions are ([`editor_of`]).
+    auth: AuthState,
     events: broadcast::Sender<ServerEvent>,
 }
 
@@ -175,25 +179,41 @@ impl ConfigDraftsState {
     }
 }
 
-/// Who is editing, from the session `require_auth` authorized (the same rule
-/// as the UI settings' owner, ADR-0034 §8) - never from the request:
+/// Who is editing, from the session `require_auth` authorized - never from the
+/// request. The person or grant behind the session is decided by the SAME
+/// function as the UI settings' owner ([`super::ui_settings::owner_of`],
+/// ADR-0034 §8, ADR-0042 段 B6d), so the two never disagree about who a
+/// session is:
 ///
-/// - a grant session: `grant:<kind>`;
-/// - an account session: `acct:<users.id>` (NOT the username: a new account
-///   with a reused name must not hold the deleted account's lock);
-/// - an account session without a stamp (an `AuthState` built without a
-///   session lookup) has no account row to hold a lock: refused like a
-///   request without a session (fail closed).
+/// - a grant session: `grant:<kind>` (in a joining app too);
+/// - an account session of this app's own accounts: `acct:<users.id>` (NOT
+///   the username: a new account with a reused name must not hold the
+///   deleted account's lock);
+/// - an account session of a joining app (`SessionValidation::External`,
+///   decided by the state that authorized it): `sub:<account_uid>`, the
+///   `sub` of the assertion the issuer vouched for. `sub:` and `acct:` are
+///   different holders even when the rest is the same text;
+/// - an account session with neither (no stamp in an app with its own
+///   accounts - an `AuthState` built without a session lookup; no `sub` in a
+///   joining app) has nobody to hold a lock: refused like a request without
+///   a session (fail closed). It never falls back to the name or to a shared
+///   holder.
 ///
 /// The name the other editors see is the session's id (the username, or a
 /// grant's fixed id) - the same name the audit log and the history show.
 /// This is not authorization (the guards decided that); it only tells lock
 /// holders apart.
-fn editor_of(session: &AuthenticatedSession) -> Result<ConfigEditor, BantoError> {
-    let holder = match (&session.grant, session.stamp) {
-        (Some(kind), _) => format!("grant:{}", kind.as_str()),
-        (None, Some(stamp)) => format!("acct:{}", stamp.account_id),
-        (None, None) => return Err(BantoError::Unauthorized),
+pub(crate) fn editor_of(
+    auth: &AuthState,
+    session: &AuthenticatedSession,
+) -> Result<ConfigEditor, BantoError> {
+    let holder = match super::ui_settings::owner_of(auth, session)? {
+        UiSettingsOwner::Account(id) => format!("acct:{id}"),
+        UiSettingsOwner::Subject(sub) => format!("sub:{sub}"),
+        UiSettingsOwner::Grant(kind) => format!("grant:{kind}"),
+        // Only a desktop window has a no-login `local` session; REST never
+        // makes this owner. Refused rather than shared, should it appear.
+        UiSettingsOwner::Local => return Err(BantoError::Unauthorized),
     };
     Ok(ConfigEditor {
         holder,
@@ -228,7 +248,7 @@ async fn config_get(
     Extension(session): Extension<AuthenticatedSession>,
     Path(target): Path<String>,
 ) -> Result<Json<ConfigState>, ApiError> {
-    let viewer = editor_of(&session)?;
+    let viewer = editor_of(&state.auth, &session)?;
     Ok(Json(state.service.state(&target, &viewer).await?))
 }
 
@@ -289,7 +309,7 @@ async fn config_lock_acquire(
     Extension(session): Extension<AuthenticatedSession>,
     Path(target): Path<String>,
 ) -> Result<Json<ConfigLock>, ApiError> {
-    let editor = editor_of(&session)?;
+    let editor = editor_of(&state.auth, &session)?;
     let lock = state.service.lock_acquire(&target, &editor).await?;
     state.notify(config_draft_changed_event(&target));
     Ok(Json(lock))
@@ -308,7 +328,7 @@ async fn config_lock_extend(
     Path(target): Path<String>,
     Json(body): Json<LockExtendRequest>,
 ) -> Result<Json<ConfigLock>, ApiError> {
-    let editor = editor_of(&session)?;
+    let editor = editor_of(&state.auth, &session)?;
     let lock = state
         .service
         .lock_extend(&target, &editor, &body.lease)
@@ -333,7 +353,7 @@ async fn config_lock_release(
     Path(target): Path<String>,
     Query(query): Query<LockReleaseQuery>,
 ) -> Result<StatusCode, ApiError> {
-    let editor = editor_of(&session)?;
+    let editor = editor_of(&state.auth, &session)?;
     let removed = state
         .service
         .lock_release(&target, &editor, &query.lease)
@@ -364,7 +384,7 @@ async fn config_draft_put(
     Path(target): Path<String>,
     Json(body): Json<DraftPutRequest>,
 ) -> Result<Json<ConfigDraftSaved>, ApiError> {
-    let editor = editor_of(&session)?;
+    let editor = editor_of(&state.auth, &session)?;
     let saved = state
         .service
         .draft_put(
@@ -394,7 +414,7 @@ async fn config_draft_rebase(
     Path(target): Path<String>,
     Json(body): Json<DraftRebaseRequest>,
 ) -> Result<Json<ConfigDraftSaved>, ApiError> {
-    let editor = editor_of(&session)?;
+    let editor = editor_of(&state.auth, &session)?;
     let saved = state
         .service
         .draft_rebase(
@@ -428,7 +448,7 @@ async fn config_draft_discard(
     Path(target): Path<String>,
     Query(query): Query<DraftDiscardQuery>,
 ) -> Result<Json<ConfigDraftDiscarded>, ApiError> {
-    let editor = editor_of(&session)?;
+    let editor = editor_of(&state.auth, &session)?;
     let discarded = state
         .service
         .draft_discard(&target, &editor, &query.if_revision)
@@ -488,7 +508,7 @@ async fn config_publish(
     Path(target): Path<String>,
     Json(body): Json<PublishRequest>,
 ) -> Result<Json<PublishOutcome>, ApiError> {
-    let editor = editor_of(&session)?;
+    let editor = editor_of(&state.auth, &session)?;
     let outcome = state
         .service
         .publish(
@@ -520,7 +540,7 @@ async fn config_revert(
     Path(target): Path<String>,
     Json(body): Json<RevertRequest>,
 ) -> Result<Json<PublishOutcome>, ApiError> {
-    let editor = editor_of(&session)?;
+    let editor = editor_of(&state.auth, &session)?;
     let outcome = state
         .service
         .revert(
@@ -619,6 +639,7 @@ pub fn config_drafts_router(
     let state = ConfigDraftsState {
         service,
         audit: audit.clone(),
+        auth: auth.clone(),
         events,
     };
     let read = Router::new()
@@ -662,4 +683,4 @@ pub fn config_drafts_router(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -2394,3 +2394,253 @@ async fn a_joining_session_without_a_sub_owns_no_ui_settings() {
     stamped.identity.account_id = None;
     assert!(matches!(owner(&stamped), Err(BantoError::Unauthorized)));
 }
+
+// --- 設定の下書きの編集者（段 B6d の続き）-------------------------------------------------------
+
+/// 参加のアプリの設定の下書きの口（`/api/config/*`）。表は `routes::config_drafts` の試験と同じ写し
+/// （`verify:architecture` の `config-drafts-ddl-copies` が本物と突き合わせる）。role の下限は viewer
+/// （`alice`・`bob` は viewer。下限は編集者の決め方と関係が無い）。
+async fn joiner_config_drafts(rig: &Rig) -> crate::routes::config_drafts_tests::Bench {
+    use crate::routes::{ConfigDraftsAccess, ConfigDraftsGate};
+    let viewer = || ConfigDraftsGate::Role(Role::Viewer);
+    crate::routes::config_drafts_tests::bench_on(
+        rig.auth.clone(),
+        ConfigDraftsAccess {
+            read: viewer(),
+            edit: viewer(),
+            publish: viewer(),
+            unlock: viewer(),
+        },
+        json!({ "limit": 1 }),
+        &[],
+    )
+    .await
+}
+
+/// `config_locks` の行 `(holder, holder_name)`。
+async fn lock_rows(db: &banto_storage::Db) -> Vec<(String, String)> {
+    sqlx::query_as("SELECT holder, holder_name FROM config_locks ORDER BY target")
+        .fetch_all(db.as_sqlite().expect("sqlite handle"))
+        .await
+        .expect("read config_locks")
+}
+
+/// 設定の下書きの監査の行 `(action, actor_username, actor_id, actor_kind, actor_uid, origin, result, detail)`。
+type ConfigAuditRow = (
+    String,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    Option<String>,
+);
+
+async fn config_audit_rows(db: &banto_storage::Db) -> Vec<ConfigAuditRow> {
+    sqlx::query_as(
+        "SELECT action, actor_username, actor_id, actor_kind, actor_uid, origin, result, detail
+         FROM audit_log WHERE resource = 'config' ORDER BY id",
+    )
+    .fetch_all(db.as_sqlite().expect("sqlite handle"))
+    .await
+    .expect("read audit_log")
+}
+
+/// 参加のセッションは、設定の下書きを証明の `sub`（`sub:<account_uid>`）で編集する。ロック・競合・
+/// 監査は自前のアプリと同じ規則: 別の人の `sub` はロックを取れず、下書きを書けず、ロックを返せない。
+/// 競合の本文は持ち主を表示名だけで示す（`sub` を出さない）。監査の行は参加のセッションの主体
+/// （`actor_uid` ＝ `sub`、`actor_id` は無い）で、ロックの解除の detail は保存されている持ち主。
+/// grant のセッションは参加でも `grant:<kind>`。
+#[tokio::test]
+async fn a_joining_session_edits_config_drafts_as_its_sub() {
+    use crate::routes::config_drafts_tests::BASE;
+    let rig = Rig::start().await;
+    rig.hub
+        .role
+        .users()
+        .create_user("bob", PASSWORD, "bob", Role::Viewer)
+        .await
+        .expect("create bob at the issuer");
+    let b = joiner_config_drafts(&rig).await;
+    let alice = rig.login(false).await;
+    let bob = match rig
+        .auth
+        .login_rate_limited(Some(IP), "bob", PASSWORD, false)
+        .await
+    {
+        LoginOutcome::Success(token) => token,
+        other => panic!("login failed: {other:?}"),
+    };
+    let alice_uid = rig.alice_uid().await;
+    let bob_uid = rig
+        .pass(&bob)
+        .await
+        .0
+        .identity
+        .account_id
+        .expect("bob's sub");
+    assert_ne!(alice_uid, bob_uid);
+
+    // セッションが無ければ 401。何も書かれない。
+    let (status, ..) = b.call(None, "POST", &format!("{BASE}/lock"), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(lock_rows(&b.db).await.is_empty());
+
+    // alice がロックを取り、下書きを書く: 持ち主は `sub:<alice の account_uid>`、見える名前は `alice`。
+    let (lease, revision) = b.start_draft(&alice, json!({ "limit": 2 })).await;
+    assert_eq!(
+        lock_rows(&b.db).await,
+        vec![(format!("sub:{alice_uid}"), "alice".to_string())]
+    );
+    assert_eq!(b.ok(&alice, "GET", BASE, None).await["lockIsMine"], true);
+
+    // bob は別の人: ロックは自分のものではなく、取れず、下書きを書けず、捨てられず、延長も返却もできない。
+    let seen = b.ok(&bob, "GET", BASE, None).await;
+    assert_eq!(seen["lockIsMine"], false);
+    assert_eq!(seen["lock"]["holderName"], "alice");
+    let held = b
+        .conflict(&bob, "POST", &format!("{BASE}/lock"), None, "lock_held")
+        .await;
+    assert_eq!(held["current"]["lock"]["holderName"], "alice");
+    assert!(!held.to_string().contains(&alice_uid), "{held}");
+    b.conflict(
+        &bob,
+        "PUT",
+        &format!("{BASE}/draft"),
+        Some(json!({ "value": { "limit": 9 }, "ifRevision": revision })),
+        "lock_required",
+    )
+    .await;
+    b.conflict(
+        &bob,
+        "DELETE",
+        &format!("{BASE}/draft?ifRevision={revision}"),
+        None,
+        "lock_required",
+    )
+    .await;
+    b.conflict(
+        &bob,
+        "PUT",
+        &format!("{BASE}/lock"),
+        Some(json!({ "lease": lease })),
+        "lock_required",
+    )
+    .await;
+    let (status, ..) = b
+        .call(
+            Some(&bob),
+            "DELETE",
+            &format!("{BASE}/lock?lease={lease}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        lock_rows(&b.db).await,
+        vec![(format!("sub:{alice_uid}"), "alice".to_string())]
+    );
+    assert_eq!(b.ok(&alice, "GET", BASE, None).await["lockIsMine"], true);
+    assert!(config_audit_rows(&b.db).await.is_empty());
+
+    // grant のセッションは、参加の状態でも種類が持ち主（identity が alice の `sub` を持っていても、
+    // alice のロックの持ち主にはならない）。
+    let spec = crate::grant::GrantSpec::new(
+        crate::grant::GrantKind::public_viewer(),
+        Identity {
+            id: crate::grant::PUBLIC_VIEWER_ID.to_string(),
+            name: crate::grant::PUBLIC_VIEWER_ID.to_string(),
+            role: "viewer".to_string(),
+            account_id: Some(alice_uid.clone()),
+        },
+        Arc::new(|| Box::pin(async { Ok(true) })),
+    );
+    let grant = rig
+        .auth
+        .issue_grant_token(&spec, rig.auth.grant_generation(&spec.kind))
+        .expect("a grant session");
+    assert_eq!(b.ok(&grant, "GET", BASE, None).await["lockIsMine"], false);
+    b.conflict(&grant, "POST", &format!("{BASE}/lock"), None, "lock_held")
+        .await;
+
+    // alice が反映する: 監査の主体は参加のセッションのもの（`actor_uid` ＝ `sub`。`actor_id` は無い）。
+    let published = b.publish(&alice, &revision).await;
+    assert_eq!(published["version"], 1);
+    let rows = config_audit_rows(&b.db).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (action, username, id, kind, uid, origin, result, _) = rows[0].clone();
+    assert_eq!(
+        (action.as_str(), origin.as_str(), result.as_str()),
+        ("publish", "rest", "ok")
+    );
+    assert_eq!(username.as_deref(), Some("alice"));
+    assert_eq!((id, kind.as_deref()), (None, Some("account")));
+    assert_eq!(uid.as_deref(), Some(alice_uid.as_str()));
+
+    // alice がロックを取り直し、bob が外す: 監査の detail は保存されている持ち主（`sub:<alice>`）で、
+    // 行の主体は bob。そのあと bob が取ったロックは `sub:<bob>`。
+    let again = b.ok(&alice, "POST", &format!("{BASE}/lock"), None).await;
+    let (status, ..) = b
+        .call(
+            Some(&bob),
+            "POST",
+            &format!("{BASE}/unlock"),
+            Some(json!({ "ifLease": again["lease"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let rows = config_audit_rows(&b.db).await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let (action, username, id, _, uid, _, result, detail) = rows[1].clone();
+    assert_eq!((action.as_str(), result.as_str()), ("unlock", "ok"));
+    assert_eq!((username.as_deref(), id), (Some("bob"), None));
+    assert_eq!(uid.as_deref(), Some(bob_uid.as_str()));
+    assert_eq!(
+        json_of(&detail.expect("a detail")),
+        json!({ "holder": format!("sub:{alice_uid}"), "holderName": "alice" })
+    );
+    b.ok(&bob, "POST", &format!("{BASE}/lock"), None).await;
+    assert_eq!(
+        lock_rows(&b.db).await,
+        vec![(format!("sub:{bob_uid}"), "bob".to_string())]
+    );
+    assert_eq!(b.ok(&alice, "GET", BASE, None).await["lockIsMine"], false);
+}
+
+/// 編集者は、UI 設定の持ち主と同じ判定で決める: 参加の状態では `sub` だけが人で、`sub` の無い・空の
+/// アカウントのセッションは断る（名前にも、共有の持ち主にも落とさない）。`users.id`（stamp）が
+/// 付いていても `acct:` にはしない。
+#[tokio::test]
+async fn a_joining_session_without_a_sub_edits_no_config_draft() {
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+    let (session, _) = rig.pass(&token).await;
+    let alice_uid = rig.alice_uid().await;
+    let editor =
+        |session: &AuthenticatedSession| crate::routes::config_editor_of(&rig.auth, session);
+    let alice = banto_admin_services::config_drafts::ConfigEditor {
+        holder: format!("sub:{alice_uid}"),
+        name: "alice".to_string(),
+    };
+    assert_eq!(editor(&session).unwrap(), alice);
+
+    for account_id in [None, Some(String::new())] {
+        let mut nobody = session.clone();
+        nobody.identity.account_id = account_id.clone();
+        let refused = editor(&nobody);
+        assert!(
+            matches!(refused, Err(BantoError::Unauthorized)),
+            "accountId {account_id:?}: got {refused:?}"
+        );
+    }
+
+    let mut stamped = session.clone();
+    stamped.stamp = Some(SessionStamp {
+        account_id: 7,
+        auth_epoch: 0,
+    });
+    assert_eq!(editor(&stamped).unwrap(), alice);
+    stamped.identity.account_id = None;
+    assert!(matches!(editor(&stamped), Err(BantoError::Unauthorized)));
+}

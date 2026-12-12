@@ -14,8 +14,8 @@ use std::collections::{BTreeSet, HashMap};
 use tokio::sync::broadcast::error::TryRecvError;
 use tower::ServiceExt;
 
-const TARGET: &str = "plc.line1";
-const BASE: &str = "/api/config/plc.line1";
+pub(crate) const TARGET: &str = "plc.line1";
+pub(crate) const BASE: &str = "/api/config/plc.line1";
 
 /// The tables the two services write. The config tables re-state the app's
 /// `migrations-sqlite/0016_config_drafts.sql` (design §4.5) and MUST be kept
@@ -157,10 +157,10 @@ struct AuditRow {
     result: String,
 }
 
-struct Bench {
+pub(crate) struct Bench {
     router: Router,
     auth: AuthState,
-    db: Db,
+    pub(crate) db: Db,
     events: broadcast::Receiver<ServerEvent>,
 }
 
@@ -217,7 +217,7 @@ impl Bench {
     }
 
     /// `(status, body as JSON, body as text)`. An empty body is `null`.
-    async fn call(
+    pub(crate) async fn call(
         &self,
         token: Option<&str>,
         method: &str,
@@ -246,7 +246,13 @@ impl Bench {
     }
 
     /// A call that must succeed; its JSON body.
-    async fn ok(&self, token: &str, method: &str, path: &str, body: Option<Value>) -> Value {
+    pub(crate) async fn ok(
+        &self,
+        token: &str,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Value {
         let (status, value, text) = self.call(Some(token), method, path, body).await;
         assert!(status.is_success(), "{method} {path}: {status} {text}");
         value
@@ -254,7 +260,7 @@ impl Bench {
 
     /// A call that must be a `409`; its whole body, after the shape every
     /// conflict shares was checked (T13).
-    async fn conflict(
+    pub(crate) async fn conflict(
         &self,
         token: &str,
         method: &str,
@@ -268,12 +274,15 @@ impl Bench {
         assert!(value["message"].is_string(), "{text}");
         assert_eq!(value["current"]["reason"], reason, "{text}");
         // neither the holder's key nor a lease is in a conflict
-        assert!(!text.contains("acct:") && !text.contains("lease"), "{text}");
+        assert!(
+            !text.contains("acct:") && !text.contains("sub:") && !text.contains("lease"),
+            "{text}"
+        );
         value
     }
 
     /// Acquire the lock and save a first draft: `(lease, draft revision)`.
-    async fn start_draft(&self, token: &str, value: Value) -> (String, String) {
+    pub(crate) async fn start_draft(&self, token: &str, value: Value) -> (String, String) {
         let lock = self.ok(token, "POST", &format!("{BASE}/lock"), None).await;
         let state = self.ok(token, "GET", BASE, None).await;
         let saved = self
@@ -294,7 +303,7 @@ impl Bench {
         )
     }
 
-    async fn publish(&self, token: &str, revision: &str) -> Value {
+    pub(crate) async fn publish(&self, token: &str, revision: &str) -> Value {
         self.ok(
             token,
             "POST",
@@ -309,7 +318,7 @@ async fn bench_with(access: ConfigDraftsAccess, default: Value, masked: &[&str])
     bench_on(auth_state(), access, default, masked).await
 }
 
-async fn bench_on(
+pub(crate) async fn bench_on(
     auth: AuthState,
     access: ConfigDraftsAccess,
     default: Value,
@@ -597,6 +606,54 @@ async fn a_session_without_an_account_row_cannot_edit() {
         .await
         .unwrap();
     assert_eq!(locks, 0);
+}
+
+/// ADR-0042: only a joining state makes a `sub:` editor. A state with its
+/// own accounts edits as `acct:<users.id>` (the stamp) whatever the identity
+/// carries - an `account_uid` that reads like the id is still not a `sub:` -
+/// and without a stamp it has no editor, also when the identity has an
+/// `account_uid`. (The joining side: `identity_joiner::tests`.)
+#[test]
+fn an_own_account_session_never_edits_as_sub() {
+    let session = |account_id: Option<&str>, stamp: Option<SessionStamp>| AuthenticatedSession {
+        identity: Identity {
+            id: "alice".to_string(),
+            name: "Alice".to_string(),
+            role: "admin".to_string(),
+            account_id: account_id.map(str::to_string),
+        },
+        grant: None,
+        stamp,
+        audit_as_builtin_admin: false,
+    };
+    let lookup = auth_state();
+    let stamp = SessionStamp {
+        account_id: 7,
+        auth_epoch: 0,
+    };
+    for account_id in [None, Some("uid-alice"), Some("7")] {
+        assert_eq!(
+            editor_of(&lookup, &session(account_id, Some(stamp))).unwrap(),
+            ConfigEditor {
+                holder: "acct:7".to_string(),
+                name: "alice".to_string(),
+            },
+            "accountId {account_id:?}"
+        );
+    }
+    let no_lookup = AuthState::new(
+        |_u: String, _p: String| Box::pin(async { None }),
+        SessionValidation::DisabledNoRevocation,
+    );
+    for auth in [lookup, no_lookup] {
+        for account_id in [None, Some("uid-alice"), Some("")] {
+            let refused = editor_of(&auth, &session(account_id, None));
+            assert!(
+                matches!(refused, Err(BantoError::Unauthorized)),
+                "accountId {account_id:?}: got {refused:?}"
+            );
+        }
+    }
 }
 
 // --- T13: the 409 bodies ----------------------------------------------------

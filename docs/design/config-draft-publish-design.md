@@ -448,6 +448,8 @@ CREATE TABLE config_locks (
 - **編集する人（`ConfigEditor`）** は、`require_auth` が通したセッションから作る（`ui_settings` の `owner_of` と同じ規則）: grant は `grant:<kind>`、アカウントは `acct:<users.id>`、
   stamp の無いアカウントのセッション（照合の無い `AuthState`）は 401（持ち主の行が無い。fail closed）。**ほかの人に見せる名前はセッションの id**
   （ユーザー名、grant は固定の id）で、監査・履歴の `actor_username` と同じ見え方にする（表示名は重なりうる）。`UiSettingsOwner` との共通化はしていない（型が違い、作る場所は 1 つずつ）。
+  **2026-12-12 に改めた（Issue #1195、[ADR-0042](../adr/0042-shared-identity-assertion.md)「段 B6d で決めたこと」）**: REST の `editor_of` は `ui_settings` の `owner_of` を呼んで
+  「誰か」を決め、その結果を持ち主の文字列に写す。参加のアプリ（`SessionValidation::External`）のアカウントのセッションは `sub:<account_uid>`（`sub` が無ければ 401）。
 - **S4 の前提（rule 8）**: `verify:architecture` の rule 8 (e) は `fn *_router` の本体の `min: Role::X` を読むが、このルーターの床は `access` で決まるので本体に無い
   （今は Route table に載せていないので検査の対象外。載せると `require_auth` だけ＝Viewer の床と読まれて、`ROLE_READ`・`DUAL_PATH` の `Admin` と合わない）。
   S4 で、アプリの配線が書く `ConfigDraftsAccess { read: ConfigDraftsGate::Role(Role::Admin), .. }` を rule 8 が読む形を足す

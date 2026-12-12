@@ -420,7 +420,9 @@ without a runtime guard are **upheld by reviewing every call site**.
   `acct:` are different owners and are never translated into each other. The
   joiner set's table has no foreign key to a user, so the rows stay when the
   issuer deletes the user (`account_uid` is never reused, so nobody else reads
-  them).
+  them). **The editor of config drafts (`editor_of` of `/api/config/*`) asks the
+  same function who the session is** (a lock's holder is `acct:<users.id>`,
+  `sub:<account_uid>` or `grant:<kind>`; there is no second rule).
 - **Settings key names follow two conventions; existing keys are not renamed (Issue #814).** Operational
   settings (the `settings` table) are dot-separated, lowercase, with snake_case item names (`server.viewer_public`,
   `auth.autologin.enabled`, `first_boot.seeded`). The `auth.` and `server.` prefixes are rejected by Tauri's

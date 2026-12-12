@@ -790,8 +790,16 @@ account_uid`（今の `acct:<users.id>` に代わる。`users.id` は参加の�
 - **試験**: サービス（`sub:` の読み書き・条件付き・削除、別の人の `sub`、`sub:<n>` と `acct:<n>`、空の `sub`）、
   REST（参加の状態で 2 人と grant、401、監査が増えない。`sub` の無いセッション、stamp つきでも `acct:` に
   しない。自前の状態は `sub:` を作らない）、本物の参加の組（SQLite。PostgreSQL は CI の `app-postgres`）。
-- **この段に入れていないこと**: 設定の下書きの編集者（REST の `editor_of` は stamp の無いアカウントのセッションを
-  断るので、参加のセッションは今は下書きを編集できない）、下流向けの docs（段 B6e）。
+- **設定の下書きの編集者も同じ規則にした**（段 B6d のあとの小さい直し。オーナーの決定 2026-12-12）: REST の
+  `/api/config/*` の `editor_of` は、UI 設定の `owner_of` で「誰か」を決め、ロックの持ち主（`config_locks.holder`）に
+  写す。参加の状態のアカウントのセッションは `sub:<account_uid>`（`sub` が無い・空なら 401。名前にも共有の持ち主にも
+  落とさない）、grant は `grant:<kind>`、自前の状態は今のまま `acct:<users.id>`（stamp が無ければ 401）。それまでは
+  stamp の無いアカウントのセッションを断っていたので、参加のセッションは下書きを編集できなかった。持ち主は文字列の
+  全体で比べるので、`sub:<n>` と `acct:<n>` は別の人。**migration は足していない**（`holder` は両方の組で制約の無い
+  `TEXT`）。ロック・競合・監査の規則は同じで、競合の本文は表示名だけ、解除の監査の detail は保存されている持ち主
+  （`sub:<account_uid>`）。履歴（`config_history`）の `actor_id` は参加のセッションでは NULL（`users.id` が無い。
+  人の `account_uid` は監査の行の `actor_uid` に残る）。
+- **この段に入れていないこと**: 下流向けの docs（段 B6e）。
 - **版**: `UiSettingsOwner` に variant が増える（網羅の `match` を書いている下流のソースを壊す）。`[Unreleased]` は
   段 B4・B5a で既に major。
 

@@ -695,8 +695,18 @@ B6b to B6e)**:
   against `acct:<n>`; an empty `sub`), REST (two people and a grant in a joining state, 401, no audit row added; a
   session without a `sub`; no `acct:` even with a stamp; a state with its own accounts never makes `sub:`), and the
   real joiner set (SQLite; PostgreSQL in CI's `app-postgres`).
-- **Not in this step**: the editor of config drafts (REST's `editor_of` refuses an account session without a stamp,
-  so a joining session cannot edit drafts yet); the downstream docs (B6e).
+- **The editor of config drafts follows the same rule** (a small follow-up to B6d; owner decision 2026-12-12):
+  `editor_of` of REST's `/api/config/*` asks the UI settings' `owner_of` who the session is and writes that as the
+  lock's holder (`config_locks.holder`). An account session of a joining state is `sub:<account_uid>` (401 when the
+  `sub` is missing or empty; no fallback to the name or to a shared holder), a grant is `grant:<kind>`, and a state
+  with its own accounts stays on `acct:<users.id>` (401 without a stamp). Until then an account session without a
+  stamp was refused, so a joining session could not edit drafts. Holders are compared as whole strings, so
+  `sub:<n>` and `acct:<n>` are different people. **No migration is added** (`holder` is an unconstrained `TEXT` in
+  both sets). The lock, conflict and audit rules are unchanged: a conflict names the holder by the display name
+  only, and the audit detail of an unlock is the stored holder (`sub:<account_uid>`). `actor_id` of the history
+  (`config_history`) is NULL for a joining session (there is no `users.id`; the person's `account_uid` is in the
+  audit row's `actor_uid`).
+- **Not in this step**: the downstream docs (B6e).
 - **Version**: `UiSettingsOwner` gains a variant, which breaks downstream source with an exhaustive `match`.
   `[Unreleased]` is already a major because of B4 and B5a.
 
