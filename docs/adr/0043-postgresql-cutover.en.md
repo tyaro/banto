@@ -2,7 +2,7 @@
 
 > The Japanese [ADR-0043](0043-postgresql-cutover.md) is authoritative.
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-13
 - Related: [PostgreSQL operations §5](../design/postgresql-operations-design.md#5-復元ウィザード), [cutover and recovery design](../design/postgresql-cutover-design.md), [conventions](../conventions.md) §§1, 4, 6, 11, PRs #1235 and #1236
 
@@ -31,7 +31,7 @@ Support only restore procedures that guarantee this block. Keep startup blocked 
 
 ## Alternatives considered
 
-- **Replace one startup file** (proposed). The selected pair and phase remain readable during a database outage.
+- **Replace one startup file** (accepted). The selected pair and phase remain readable when the application database is down.
   This requires testing replacement and synchronization on supported filesystems and enforcing the same
   checks on every managed startup path.
 - **Update environment variables in sequence**. Existing launchers could do this, but a restart between
