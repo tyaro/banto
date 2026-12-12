@@ -48,6 +48,7 @@ pub struct HistoryEntry {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub available: bool,
+    pub history_unavailable: bool,
     pub operation: Option<Operation>,
     pub history: Vec<HistoryEntry>,
     /// Staging directories, including any in-flight writes by other processes.
@@ -145,15 +146,23 @@ impl BackupService {
         // have published its index before the directory scan starts.
         let operation = self.pg_jobs.state.borrow().latest.clone();
         #[cfg(feature = "postgres")]
-        let (history, partial_count) = match &self.pg_jobs.backend {
-            Some(backend) => backend.history().await?,
-            None => (vec![], 0),
+        let (history, partial_count, history_unavailable) = match &self.pg_jobs.backend {
+            Some(backend) => {
+                match tokio::time::timeout(std::time::Duration::from_secs(5), backend.history())
+                    .await
+                {
+                    Ok(Ok((history, count))) => (history, count, false),
+                    _ => (vec![], 0, true),
+                }
+            }
+            None => (vec![], 0, false),
         };
         #[cfg(not(feature = "postgres"))]
-        let (history, partial_count) = (vec![], 0);
+        let (history, partial_count, history_unavailable) = (vec![], 0, false);
         let state = self.pg_jobs.state.borrow();
         Ok(Status {
             available: self.pg_jobs.configured() && !state.stopping,
+            history_unavailable,
             operation,
             history,
             partial_count,
@@ -206,7 +215,15 @@ impl Job {
         }
         Err(unavailable())
     }
-    pub fn finish(mut self, success: bool) {
+    pub async fn finish(mut self, success: bool) {
+        #[cfg(feature = "postgres")]
+        if success {
+            if let Some(worker) = &self.jobs.backend {
+                if worker.finish_index(self.id).await.is_err() {
+                    return;
+                }
+            }
+        }
         self.phase(if success {
             Phase::Completed
         } else {
@@ -247,7 +264,7 @@ mod tests {
         let next = jobs.reserve().unwrap();
         jobs.state.send_modify(|s| s.stopping = true);
         assert!(jobs.reserve().is_err());
-        next.finish(true);
+        next.finish(true).await;
         assert_eq!(
             jobs.state.borrow().latest.as_ref().unwrap().phase,
             Phase::Completed

@@ -361,6 +361,13 @@ impl PostgresBackup {
                 continue;
             }
             let dir = entry.path();
+            if fs::try_exists(dir.join("history.pending"))
+                .await
+                .map_err(io)?
+            {
+                partial_count += 1;
+                continue;
+            }
             let path = dir.join("history.json");
             if regular(&path).await.is_err()
                 || regular(&dir.join("manifest.json")).await.is_err()
@@ -397,7 +404,8 @@ impl PostgresBackup {
     /// Run to completion in the owning job. Interrupted .partial directories
     /// are never valid backups. No caller-provided name is used for output.
     pub async fn create(&self) -> Result<CompletedBackup> {
-        self.create_with_id(uuid::Uuid::new_v4(), &|_| {}).await
+        self.publish(uuid::Uuid::new_v4(), &|_| {}, self.validate().await?, false)
+            .await
     }
 
     pub(super) async fn create_with_id(
@@ -406,7 +414,17 @@ impl PostgresBackup {
         progress: &(dyn Fn(Phase) + Sync),
     ) -> Result<CompletedBackup> {
         let root = self.validate().await?;
-        self.publish(id, progress, root).await
+        self.publish(id, progress, root, true).await
+    }
+
+    // Keep a published dump out of the completed list until the owner's
+    // audit future has returned, even across an interrupted shutdown.
+    pub(super) async fn finish_index(&self, id: uuid::Uuid) -> Result<()> {
+        let dir = self.destination.join(id.to_string());
+        fs::rename(dir.join("history.pending"), dir.join("history.json"))
+            .await
+            .map_err(io)?;
+        sync_directory(&dir).await
     }
 
     pub(super) async fn validate(&self) -> Result<PathBuf> {
@@ -438,6 +456,7 @@ impl PostgresBackup {
         id: uuid::Uuid,
         progress: &(dyn Fn(Phase) + Sync),
         root: PathBuf,
+        await_audit: bool,
     ) -> Result<CompletedBackup> {
         let stage = root.join(format!(".{id}.partial"));
         fs::create_dir(&stage).await.map_err(io)?;
@@ -449,6 +468,11 @@ impl PostgresBackup {
         let result = match result {
             Ok((info, tx)) => {
                 let result = async {
+                    if await_audit {
+                        fs::rename(stage.join("history.json"), stage.join("history.pending"))
+                            .await
+                            .map_err(io)?;
+                    }
                     if info.attachment_count.is_some() {
                         sync_directory(&stage.join("attachments")).await?;
                     }

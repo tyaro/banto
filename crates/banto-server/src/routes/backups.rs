@@ -44,7 +44,7 @@ pub fn start_postgres_backup(
                 .await
             }
         }
-        job.finish(result.is_ok());
+        job.finish(result.is_ok()).await;
     });
     Ok(operation)
 }

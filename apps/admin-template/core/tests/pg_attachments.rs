@@ -404,12 +404,63 @@ async fn pg_backup_round_trip() {
     assert_eq!(other.read_thumbnail(id).await.unwrap(), b"test-thumbnail");
     assert!(other.upload(attachment(b"next")).await.unwrap().id > id);
     check_backup_jobs(&database, backup).await;
+    server_survives_missing_backup_directory(&url, root.path());
     close(restored).await;
     close(database).await;
     for name in [&src, &dst] {
         exec(&admin_pool, &format!("DROP DATABASE {name}")).await;
     }
     admin_pool.close().await;
+}
+
+fn server_survives_missing_backup_directory(url: &str, root: &Path) {
+    use std::{
+        fs,
+        process::Command,
+        time::{Duration, Instant},
+    };
+    let stdout = root.join("server.out");
+    let stderr = root.join("server.err");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_banto-serve"))
+        .env("BANTO_DB", url)
+        .env("BANTO_BIND", "127.0.0.1")
+        // Fresh no-login DBs need an access path (ADR-0034 §6).
+        .env("BANTO_VIEWER_PUBLIC", "1")
+        .env("PORT", "0")
+        .env("BANTO_ATTACHMENTS_DIR", root)
+        .env("BANTO_PG_BACKUP_DIR", root.join("missing-destination"))
+        .env(
+            "BANTO_PG_BIN",
+            std::env::var_os("BANTO_TEST_PG_BIN").unwrap(),
+        )
+        .env(
+            "BANTO_PG_PASSFILE",
+            std::env::var_os("BANTO_TEST_PG_PASSFILE").unwrap(),
+        )
+        .env("BANTO_PG_BACKUP_ID", "1e3b7be1-283a-4a51-8c55-c2df0e0b50d1")
+        .stdout(fs::File::create(&stdout).unwrap())
+        .stderr(fs::File::create(&stderr).unwrap())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let listening = loop {
+        if child.try_wait().unwrap().is_some() || Instant::now() >= deadline {
+            break false;
+        }
+        if fs::read_to_string(&stdout)
+            .unwrap_or_default()
+            .contains("press Ctrl-C")
+        {
+            break true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert!(listening, "backup misconfiguration stopped the app");
+    assert!(fs::read_to_string(stderr)
+        .unwrap()
+        .contains("バックアップのみ無効"));
 }
 
 async fn check_backup_jobs(
@@ -458,9 +509,26 @@ async fn check_backup_jobs(
             .unwrap()
     };
     let before = service.postgres_status().await.unwrap().history.len();
+    let root = partial.parent().unwrap();
+    let moved = root.with_file_name("temporarily-unavailable");
+    std::fs::rename(root, &moved).unwrap();
+    let failed = service.reserve_postgres_backup().unwrap();
+    assert!(failed.run().await.is_err());
+    failed.finish(false).await;
+    let status = service.postgres_status().await.unwrap();
+    assert!(status.history_unavailable);
+    assert_eq!(status.operation.unwrap().phase, Phase::Failed);
+    std::fs::rename(&moved, root).unwrap();
+    assert!(!service.postgres_status().await.unwrap().history_unavailable);
     assert_eq!(before, 3);
     assert_eq!(service.postgres_status().await.unwrap().partial_count, 1);
     let permit = service.reserve_postgres_backup().unwrap();
+    assert!(tokio::time::timeout(
+        std::time::Duration::from_millis(10),
+        service.drain_postgres_backups()
+    )
+    .await
+    .is_err());
     let conflict = router.clone().oneshot(request()).await.unwrap();
     assert_eq!(conflict.status(), 409);
     let bytes = axum::body::to_bytes(conflict.into_body(), 4096)
@@ -470,7 +538,12 @@ async fn check_backup_jobs(
         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["current"]["id"],
         permit.id()
     );
+    permit.run().await.unwrap();
     drop(permit);
+    let interrupted = service.postgres_status().await.unwrap();
+    assert_eq!(interrupted.partial_count, 2);
+    assert_eq!(interrupted.history.len(), before);
+    assert_eq!(interrupted.operation.unwrap().phase, Phase::Interrupted);
     let accepted = router.clone().oneshot(request()).await.unwrap();
     assert_eq!(accepted.status(), 202);
     let body = axum::body::to_bytes(accepted.into_body(), 4096)
