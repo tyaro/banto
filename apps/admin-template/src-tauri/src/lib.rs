@@ -5902,7 +5902,17 @@ pub fn run() {
                     exit_startup_refused(err);
                 }
             };
-            let builtin_admin_id = started.users.builtin_admin_id;
+            // This wiring is the standard migration set's: its commands
+            // attribute the no-login session to the built-in `admin` row. A
+            // set without `users` (ADR-0042 段 B6c) has no such row - an app
+            // that selects it brings its own wiring.
+            let Some(startup_users) = started.users.as_ref() else {
+                exit_startup_refused(
+                    "このアプリの配線は、利用者の表を持つ migration の組のものです。\
+                     選んだ組には組み込みのユーザー admin の行がありません",
+                );
+            };
+            let builtin_admin_id = startup_users.builtin_admin_id;
             // [scaffold:config-drafts] begin
             // Config drafts (Issue #938, config-draft-publish-design §4.3):
             // the app's targets, each seeded at version 0 the first time -

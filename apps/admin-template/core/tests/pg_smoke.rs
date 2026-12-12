@@ -1421,7 +1421,10 @@ async fn the_first_admin_cli_on_postgres(
         ("settings_change", "settings")
     );
     for row in &rows {
-        assert_eq!(row.2, Some(started.users.builtin_admin_id));
+        assert_eq!(
+            row.2,
+            Some(started.users.as_ref().unwrap().builtin_admin_id)
+        );
         assert_eq!(row.3.as_deref(), Some("admin"));
         assert_eq!(row.4.as_deref(), Some("cli"));
     }

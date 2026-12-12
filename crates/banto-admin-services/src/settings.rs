@@ -315,6 +315,8 @@ impl Default for AuditSettings {
 #[derive(Clone)]
 pub struct SettingsService {
     db: Db,
+    /// See [`SettingsService::without_local_accounts`].
+    local_accounts: bool,
 }
 
 /// Is this auth-mode / LAN-server combination legal? The single source of
@@ -381,7 +383,28 @@ pub async fn require_login_on_postgres(conn: &mut sqlx::PgConnection) -> Result<
 
 impl SettingsService {
     pub fn new(db: Db) -> Self {
-        Self { db }
+        Self {
+            db,
+            local_accounts: true,
+        }
+    }
+
+    /// For an app whose database has no `users` table - an app that JOINS
+    /// another app's accounts (Issue #1195, ADR-0042 段 B6c): requiring login
+    /// ([`Self::set_auth_config`]) no longer asks this database for an
+    /// administrator account that can log in. The people log in through the
+    /// issuer, so that is not a fact this database holds.
+    ///
+    /// Nothing replaces the check here: this service cannot see the issuer.
+    /// The wiring that calls this decides what must hold before it lets
+    /// someone require login (for example, that the issuer link is set up and
+    /// answers), and does that check itself before the save.
+    ///
+    /// The default keeps the check. A wiring that forgets this on a database
+    /// without `users` gets a storage error from the save, not a silent pass.
+    pub fn without_local_accounts(mut self) -> Self {
+        self.local_accounts = false;
+        self
     }
 
     /// The handle, for this crate's other `impl SettingsService` blocks
@@ -787,7 +810,12 @@ impl SettingsService {
         // account can log in. The last administrator can never be removed
         // (the guard holds in no-login mode too), so one that exists here
         // still exists when the keys are written.
-        if !config.disabled && !UsersService::new(self.db.clone()).has_admin().await? {
+        // An app without local accounts ([`Self::without_local_accounts`])
+        // does not read `users` here: its wiring checks the issuer instead.
+        if !config.disabled
+            && self.local_accounts
+            && !UsersService::new(self.db.clone()).has_admin().await?
+        {
             return Err(lockdown_needs_an_admin());
         }
 
@@ -1304,6 +1332,59 @@ mod tests {
 
     /// ADR-0034 §6: login can be required only once an administrator account
     /// exists; nothing is written when it is refused.
+    /// An app without local accounts (a joining app, ADR-0042 段 B6c): the
+    /// save does not read `users` - there is no such table - while the
+    /// combination guard and the write itself are unchanged.
+    #[tokio::test]
+    async fn set_auth_config_without_local_accounts_does_not_read_users() {
+        let db = Db::connect_sqlite_memory().await.unwrap();
+        sqlx::query("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .execute(db.as_sqlite().unwrap())
+            .await
+            .unwrap();
+        let default = SettingsService::new(db.clone());
+        default
+            .set_auth_config(&AuthSettings {
+                disabled: true,
+                ..AuthSettings::default()
+            })
+            .await
+            .unwrap();
+
+        // The default keeps the check: without `users` it cannot be made,
+        // and nothing is written.
+        let err = default
+            .set_auth_config(&AuthSettings::default())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, BantoError::Storage(_)), "{err:?}");
+        assert!(default.auth_config().await.unwrap().disabled);
+
+        let joining = SettingsService::new(db).without_local_accounts();
+        joining
+            .set_auth_config(&AuthSettings::default())
+            .await
+            .expect("login required, with no local account to ask for");
+        assert!(!joining.auth_config().await.unwrap().disabled);
+
+        // The other guard still holds: no-login mode with the LAN server on
+        // needs public viewing.
+        joining
+            .set_server_config(&ServerSettings {
+                enabled: true,
+                ..joining.server_config().await.unwrap()
+            })
+            .await
+            .unwrap();
+        joining
+            .set_auth_config(&AuthSettings {
+                disabled: true,
+                ..AuthSettings::default()
+            })
+            .await
+            .expect_err("no login while the LAN server is on, without public viewing");
+    }
+
     #[tokio::test]
     async fn set_auth_config_refuses_requiring_login_without_an_admin_account() {
         let svc = bare_service().await;

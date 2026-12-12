@@ -23,6 +23,7 @@ use banto_core::BantoError;
 use banto_storage::Db;
 
 use crate::backup::{CandidateCheck, CandidateVerdict, MigrationManifest};
+use crate::db::{MigrationSet, MIGRATION_SET};
 use crate::settings::{
     auth_server_combination_allowed, AuthSettings, ServerSettings, SettingsService,
 };
@@ -64,7 +65,13 @@ pub enum Wiring {
 pub struct Startup {
     /// The built-in row's id, for `AuthState::with_builtin_admin_id` and the
     /// desktop commands' audit actor.
-    pub users: StartupUsers,
+    ///
+    /// `None` when the app's migration set has no `users` table
+    /// ([`MigrationSet::has_local_users`], ADR-0042 段 B6c - a joining app):
+    /// nothing was read from local accounts, and there is no built-in row.
+    /// The audit rows of its no-login session then carry no `actor_id`
+    /// (`AuditActor::attribute` takes the id as an `Option`).
+    pub users: Option<StartupUsers>,
     /// The stored auth mode. Read strictly: it is what the wiring builds its
     /// starting session and its server's auth mode from.
     pub auth: AuthSettings,
@@ -72,7 +79,7 @@ pub struct Startup {
 
 /// Where a refusal is shown decides what it can tell the reader to do.
 #[derive(Clone, Copy)]
-enum Remedy {
+pub(crate) enum Remedy {
     /// A start of the app on its own database: `create-admin` works on it.
     Startup,
     /// A restore candidate (Issue #1177): the file is imported through the
@@ -83,6 +90,23 @@ enum Remedy {
 }
 
 impl Remedy {
+    /// What a joining app's `banto-serve` says instead of
+    /// [`Remedy::first_account`]: it has no accounts of its own to create
+    /// (ADR-0042 段 B6c). How login through the issuer is turned on is the
+    /// joining app's own procedure, so the message does not name a command.
+    fn issuer_login(self) -> &'static str {
+        match self {
+            Remedy::Startup => {
+                "発行元のログインに切り替える（ログイン必須にする）か、閲覧公開を有効にしてから\
+                 起動してください"
+            }
+            Remedy::Restore => {
+                "バックアップを作った側で、発行元のログインに切り替える（ログイン必須にする）か、\
+                 閲覧公開を有効にして、「今すぐバックアップ」を作り直してから取り込んでください"
+            }
+        }
+    }
+
     fn first_account(self) -> &'static str {
         match self {
             Remedy::Startup => {
@@ -105,7 +129,14 @@ impl Remedy {
     }
 }
 
-/// Everything that must hold for this app to start on `db` (read-only):
+/// Everything that must hold for this app to start on `db` (read-only).
+///
+/// The first, second and fourth items read the app's own `users` table. An
+/// app whose migration set has none ([`MigrationSet::has_local_users`] is
+/// `false` for [`crate::db::MIGRATION_SET`] - a joining app, ADR-0042 段 B6c)
+/// skips exactly those three, in BOTH auth modes: its people are the
+/// issuer's, so "an administrator can log in" is not a fact of this database.
+/// The auth mode's keys and the server's rule are checked for every set.
 ///
 /// - exactly one built-in `admin` row (ADR-0034 §2);
 /// - no account named like a reserved name - the built-in `admin` or a
@@ -126,22 +157,38 @@ impl Remedy {
 /// The settings are read as they are stored, so the caller runs this after
 /// the migrations and the first-boot seed (the effective settings).
 pub async fn check(db: &Db, wiring: Wiring) -> Result<Startup, BantoError> {
-    check_for(db, wiring, Remedy::Startup).await
+    check_for(db, wiring, Remedy::Startup, MIGRATION_SET).await
 }
 
-async fn check_for(db: &Db, wiring: Wiring, remedy: Remedy) -> Result<Startup, BantoError> {
+/// [`check`] for a database of `set`. The app itself only ever passes
+/// [`MIGRATION_SET`]; the set is a parameter so a test can check a database
+/// of the other set in the same build.
+pub(crate) async fn check_for(
+    db: &Db,
+    wiring: Wiring,
+    remedy: Remedy,
+    set: MigrationSet,
+) -> Result<Startup, BantoError> {
     let settings = SettingsService::new(db.clone());
-    let users_service =
-        UsersService::new(db.clone()).with_reserved_usernames(reserved_usernames(&settings));
-    let users = users_service.check_startup().await?;
+    // The local accounts, only for a set that has them: `users` is read
+    // through this service and nowhere else in this function.
+    let users_service = set.has_local_users().then(|| {
+        UsersService::new(db.clone()).with_reserved_usernames(reserved_usernames(&settings))
+    });
+    let users = match &users_service {
+        Some(users_service) => Some(users_service.check_startup().await?),
+        None => None,
+    };
     let auth = settings.auth_config().await?;
-    if !auth.disabled && !users_service.has_admin().await? {
-        return Err(BantoError::Other(format!(
-            "ログイン必須の設定なのに、ログインできる管理者のアカウントがありません。\
-             この DB は直接書き換えられた可能性があります。{}{}",
-            remedy.first_account(),
-            remedy.no_admin_tail()
-        )));
+    if let Some(users_service) = &users_service {
+        if !auth.disabled && !users_service.has_admin().await? {
+            return Err(BantoError::Other(format!(
+                "ログイン必須の設定なのに、ログインできる管理者のアカウントがありません。\
+                 この DB は直接書き換えられた可能性があります。{}{}",
+                remedy.first_account(),
+                remedy.no_admin_tail()
+            )));
+        }
     }
     if let Wiring::Headless { .. } = wiring {
         let viewer_public = settings.server_config().await?.viewer_public;
@@ -149,7 +196,11 @@ async fn check_for(db: &Db, wiring: Wiring, remedy: Remedy) -> Result<Startup, B
             return Err(BantoError::Other(format!(
                 "ログインなしの設定で、閲覧公開も無効です。この状態ではネットワークから誰も使えないので、\
                  待ち受けを始めません。{}",
-                remedy.first_account()
+                if set.has_local_users() {
+                    remedy.first_account()
+                } else {
+                    remedy.issuer_login()
+                }
             )));
         }
     }
@@ -230,7 +281,10 @@ async fn check_restore_candidate(
     candidate: PathBuf,
     wiring: Wiring,
 ) -> Result<CandidateVerdict, BantoError> {
-    check_restore_candidate_with(candidate, wiring, |db| prepare_like_a_startup(db, wiring)).await
+    check_restore_candidate_with(candidate, wiring, MIGRATION_SET, |db| {
+        prepare_like_a_startup(db, wiring)
+    })
+    .await
 }
 
 /// What a startup of `wiring` does to a database before it checks it, in the
@@ -262,10 +316,13 @@ async fn prepare_like_a_startup(db: Db, wiring: Wiring) -> Result<(), BantoError
 }
 
 /// [`check_restore_candidate`] with the preparation step passed in, so a test
-/// can make it fail or seed something else.
-async fn check_restore_candidate_with<F, Fut>(
+/// can make it fail or seed something else - and with the migration set the
+/// candidate is checked as ([`check_for`]), so a test can check a candidate of
+/// the other set with that set's own preparation.
+pub(crate) async fn check_restore_candidate_with<F, Fut>(
     candidate: PathBuf,
     wiring: Wiring,
+    set: MigrationSet,
     prepare: F,
 ) -> Result<CandidateVerdict, BantoError>
 where
@@ -274,7 +331,7 @@ where
 {
     let copy = working_copy_path(&candidate);
     let result = match tokio::fs::copy(&candidate, &copy).await {
-        Ok(_) => check_working_copy(&copy, wiring, prepare).await,
+        Ok(_) => check_working_copy(&copy, wiring, set, prepare).await,
         Err(err) => Err(BantoError::Other(format!(
             "リストア候補の検査用コピーを作れませんでした: {err}"
         ))),
@@ -289,6 +346,7 @@ where
 async fn check_working_copy<F, Fut>(
     copy: &Path,
     wiring: Wiring,
+    set: MigrationSet,
     prepare: F,
 ) -> Result<CandidateVerdict, BantoError>
 where
@@ -297,7 +355,11 @@ where
 {
     let db = Db::connect_sqlite(copy).await?;
     let result = match prepare(db.clone()).await {
-        Ok(()) => verdict_of(check_for(&db, wiring, Remedy::Restore).await.map(|_| ())),
+        Ok(()) => verdict_of(
+            check_for(&db, wiring, Remedy::Restore, set)
+                .await
+                .map(|_| ()),
+        ),
         // Not a verdict: see `check_restore_candidate`.
         Err(err) => Err(BantoError::Other(format!(
             "リストア候補の検査用コピーで、起動の準備（migration・seed）を終えられませんでした: {err}"
@@ -369,7 +431,7 @@ mod tests {
             .fetch_one(db.as_sqlite().unwrap())
             .await
             .unwrap();
-        assert_eq!(found.users.builtin_admin_id, id);
+        assert_eq!(found.users.unwrap().builtin_admin_id, id);
         // ADR-0034 §5: a new database is in no-login mode, as `admin`.
         assert!(found.auth.disabled);
         assert_eq!(found.auth.disabled_role, Role::Admin);
@@ -581,9 +643,12 @@ mod tests {
 
         let failing = crate::db::sqlite_migration_manifest().with_candidate_check(
             CandidateCheck::new(|candidate| {
-                check_restore_candidate_with(candidate, Wiring::Desktop, |_db| async {
-                    Err(BantoError::Storage("database or disk is full".into()))
-                })
+                check_restore_candidate_with(
+                    candidate,
+                    Wiring::Desktop,
+                    MIGRATION_SET,
+                    |_db| async { Err(BantoError::Storage("database or disk is full".into())) },
+                )
             }),
         );
         let applied = BackupService::apply_pending_restore_at_startup(&db_path, &failing)
@@ -876,7 +941,7 @@ mod tests {
         close(candidate).await;
         let before = tokio::fs::read(&path).await.unwrap();
         assert_eq!(
-            check_restore_candidate_with(path.clone(), headless, prepare)
+            check_restore_candidate_with(path.clone(), headless, MIGRATION_SET, prepare)
                 .await
                 .unwrap(),
             CandidateVerdict::Accepted,
@@ -893,7 +958,7 @@ mod tests {
             .unwrap();
         exec(&candidate, "PRAGMA wal_checkpoint(TRUNCATE)").await;
         close(candidate).await;
-        let verdict = check_restore_candidate_with(path.clone(), headless, prepare)
+        let verdict = check_restore_candidate_with(path.clone(), headless, MIGRATION_SET, prepare)
             .await
             .unwrap();
         assert!(
@@ -954,9 +1019,12 @@ mod tests {
 
         // The app's own seed failing on the copy (what stops a start in
         // `init_db*`) is not an acceptance and not a verdict.
-        let unchecked = check_restore_candidate_with(path.clone(), Wiring::Desktop, |_db| async {
-            Err(BantoError::Other("seed failed".into()))
-        })
+        let unchecked = check_restore_candidate_with(
+            path.clone(),
+            Wiring::Desktop,
+            MIGRATION_SET,
+            |_db| async { Err(BantoError::Other("seed failed".into())) },
+        )
         .await;
         assert!(unchecked.is_err());
     }

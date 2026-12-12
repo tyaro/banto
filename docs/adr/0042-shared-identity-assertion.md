@@ -716,6 +716,51 @@ account_uid`（今の `acct:<users.id>` に代わる。`users.id` は参加の�
 - **版**: 追加のみ（新しい組・既定を変えない選択の口。既存の列・行は変えない）。publishing.md の規約
   （既存の列・行を変えない追加の migration は minor）に照らして minor の見込み。各段の PR で確かめる。
 
+**段 B6c で決めたこと（2026-12-12、土台だけの組と一致の検査）**:
+
+- **組の中身**: `migrations-joiner-sqlite/`・`migrations-joiner-postgres/` に 6 本。`0001_settings`、
+  `0002_audit_log`（従来の組の 0005・0008・0010・0017 の結果を 1 つの `CREATE TABLE` で。列の並びも同じ）、
+  `0003_ui_settings`、`0004_auth_mode_defaults`（`auth.disabled=true`・`auth.disabled_role=admin` の固定の値）、
+  `0005_attachments`、`0006_config_drafts`。`MigrationSet::Joiner` の基準版は 6（最初に出す全部）、必須の表は
+  settings・audit_log・ui_settings。添付と設定の下書きは末尾に置き、`pnpm scaffold` が従来の組の同じ表と一緒に外す。
+- **`ui_settings` の列はこの段で置く**: `user_id` に代えて `account_uid TEXT`、CHECK は「`account_uid` が NULL なら
+  `owner` は `sub:`・`acct:` で始まらない／NULL でなければ `owner = 'sub:' || account_uid`」（上の案のとおり）。
+  SQLite は表の CHECK を後から足せないので、列と CHECK は最初の `CREATE TABLE` に入れた。`users` が無いので外部キーも
+  索引も置かない（消す時機と索引は段 B6d）。`acct:<users.id>` の持ち主は参加の DB では断られる。サービスが `sub:` の
+  持ち主を書くのは段 B6d。この段のサービスの変更は 1 つだけ: `ui_put` は、アカウントでない持ち主の行では `user_id` の
+  列を書かない（`local`・`grant:<kind>` の行が、`user_id` の列の無い表でも書ける）。
+  **この組はまだリリースしていないので、段 B6d が列名・CHECK を変えるなら、リリースの前に `0003` を直せる**
+  （リリースの後は追記のみ）。
+- **一致の検査**: `verify:architecture` の `foundation-tables-two-sets`（`scripts/lib/migration-sets.mjs`）。
+  ファイルの本文ではなく、migration を順に流した結果の表を組み立てて、同じ名前の表の列・制約・索引の定義と、
+  両方にある列の並び、PostgreSQL の関数を方言ごとに比べる。比べる表は一覧（必須の土台の表＋有効な任意の
+  機能の表）で決め、両方の組にあること・参加の組にそれ以外の表が無いことも見る。片方にしか無いものは、`INTENDED_DIFFERENCES`
+  （`ui_settings` の持ち主の列）だけを許す。土台の表に触る、読めない形の文（`DROP COLUMN` など）は「検査を更新」で
+  落とす。**2 つの組に同じ版・同じ中身のファイルが無いこと**も同じ検査（ファイル）と、クレートの試験（埋め込んだ
+  checksum）で確かめる。規則（土台の表を変えるときは両方の組に足す）は conventions §11 に書いた。
+- **起動と復元の候補の検証の分岐**: `MigrationSet::has_local_users()`（`Standard` は `true`、`Joiner` は `false`）。
+  `startup::check` は、`false` の組では `UsersService` を作らない（`check_startup`・`has_admin` を呼ばない。
+  ログイン不要・ログインが要るの両方）。`auth.disabled*` の必須の検査と、`Wiring::Headless` の「ログインなし×
+  閲覧公開なしでは待ち受けない」はそのまま。断るときの直し方の文言は、参加では `create-admin` を挙げず
+  「発行元のログインに切り替えるか、閲覧公開を有効にする」。**`Startup.users` は `Option<StartupUsers>`**
+  （参加では `None`。組み込みの admin の行が無いので、ログイン無しのセッションの監査は `actor_id` が NULL）。
+  テンプレートの `banto-serve` は `Some` のときだけ `with_builtin_admin_id` を呼び、`src-tauri` は `None` なら
+  理由を出して起動を断る（参加の Tauri の配線は下流が書く。決定 3）。
+- **`has_admin` の代わりの確かめは、サービスに置かない**: `SettingsService::without_local_accounts()` は、
+  ログインが要るモードへの保存で `has_admin` を呼ばないだけ。サービスは発行元を見られないので、「発行元の設定があり、
+  応答する」などの確かめは配線が保存の前にする（手順は段 B6e の docs）。既定（付けない）は今までどおりで、
+  `users` の無い DB で付け忘れると、保存は黙って通らずに storage のエラーになる。
+- **受け入れの試験**（`admin-template-core` の `joiner_set_tests`、本物の 2 つの組で）: ①新しい参加の DB の初回の
+  起動（`users` の表が無い・ログイン無し・`Startup.users` は `None`）、②ログインが要るモードに切り替えた後の再起動、
+  ③同じ組の復元の候補の検証と、予約から適用まで、④下流が足した migration 1 件だけが一致しても、両方の向きで復元を
+  断る、⑤2 つの組に同じ版・同じ中身の migration が無い、⑥設定・監査・UI 設定・設定の下書き・添付が、`users` と
+  組み込みの admin の行の無い DB で動く、⑦PostgreSQL の組を実際のサーバーで流し、①②と監査・UI 設定を確かめる
+  （CI の `app-postgres`。`BANTO_TEST_PG_URL` が無ければ飛ばす）。
+- **この段に入れていないこと**: `ui_settings` の `sub:` の持ち主のサービス（段 B6d）、参加の組を選ぶ手順と、
+  テンプレートから外すもの（デモの seed・アカウントの口・`create-admin`）の docs（段 B6e）。
+- **版**: 追加のみ（新しいディレクトリ・variant・口）。`Startup.users` の型はテンプレートのアプリのソースの変更
+  （コピーして追従する側）。minor の見込み。
+
 版の判定（major か minor か）は、各段の PR で [publishing.md](../publishing.md) の規約に照らす。見込み:
 `AuditActor` の公開フィールドの追加（B4）と `SessionValidation` の形の追加（B3）は、struct リテラルや網羅の
 `match` を書いている下流のソースを壊す。

@@ -893,6 +893,31 @@ ordinary sessions.
   is restored over as before. When the history could not be read for any other reason (`SQLITE_BUSY`,
   `SQLITE_LOCKED`, I/O, a permission, ...) the set is unknown, so the restore is **not applied this time**
   (`NotApplied`; the reservation is kept and the next start looks again).
+- **The foundation tables live in two sets. A change goes into both** (Issue #1195 stage B6c,
+  [ADR-0042](adr/0042-shared-identity-assertion.en.md)). There are two sets: the standard one,
+  `MigrationSet::Standard` (`migrations-sqlite/`, `migrations-postgres/`), and the foundation-only set for an app that
+  leaves its accounts to another app (the issuer), `MigrationSet::Joiner` (`migrations-joiner-sqlite/`,
+  `migrations-joiner-postgres/`; no `users`; its own numbering from 0001, baseline
+  `JOINER_BASELINE_MIGRATION_VERSION`, required tables settings, audit_log, ui_settings). The foundation tables
+  (settings, audit_log, ui_settings, attachments and the four config-draft tables) are defined in both.
+  **A new column or index is added to both sets, under each set's own next number** (append-only in both; the numbers
+  do not have to match). `verify:architecture`'s `foundation-tables-two-sets` builds the tables the migrations leave
+  behind and compares, per dialect, the definitions of the same-named tables, columns, constraints and indexes, and the
+  column order (the logic is in `scripts/lib/migration-sets.mjs`). The tables to compare come from the lists in that
+  file (`REQUIRED_FOUNDATION_TABLES` plus the tables of the enabled optional features,
+  `OPTIONAL_FOUNDATION_TABLES`): each must be in **both** sets, and the joiner set must have no other table (a new
+  foundation table is added to the list too). The only intended difference is the owner column of
+  `ui_settings` (`user_id` pointing at `users(id)` in the standard set, `account_uid` in the joiner set); it is listed
+  in `INTENDED_DIFFERENCES` in that file. The same check makes sure **no file has the same version and the same
+  content in both sets** (telling "another set's database" apart, above, relies on version and checksum). Dialect
+  parity (rule 11) and the freeze (`pnpm verify:migrations`) cover the joiner set too. `pnpm scaffold` removes the
+  attachments and config-draft tables from both sets, and from the list above, together. The joiner set is for a **new database only**, which
+  starts with `auth.disabled=true` and `auth.disabled_role=admin` (fixed values, `users` is not read). For a set
+  without `users` (`MigrationSet::has_local_users` is `false`), the startup check `startup::check` and the
+  restore-candidate check do not read `users` in either auth mode (no `check_startup`, no `has_admin`;
+  `Startup.users` is `None`). The required `auth.disabled*` keys and `banto-serve`'s listening rule are the same for
+  every set. Saving the auth mode goes through `SettingsService::without_local_accounts()` in such a wiring (what
+  replaces `has_admin` is the wiring's own check).
 - **A backup carries the attachment files too** (Issue #1162, [design/backup-attachments-design.md](design/backup-attachments-design.md)).
   Only the backup FILE gets the table `banto_backup_attachment_files` (not a migration: the app's database never has
   it, and applying a restore drops it). `BackupService` does not depend on `banto-attachments` (§2, §4); the

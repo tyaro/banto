@@ -4,11 +4,12 @@
 //!
 //! The app's own set is `db::MIGRATION_SET` (the standard one, with `users`).
 //! The other set here is a stand-in made by the test - three foundation
-//! tables without `users`, numbered from 0001 like the joiner set 段 B6c will
-//! add (`migrations-joiner-sqlite/`); it does not exist yet, and
-//! `sqlx::migrate!` cannot embed a directory that is not there. The stand-in
-//! is read from a temporary directory at run time instead, and its manifest
-//! is built the way `MigrationSet::sqlite_manifest` builds the app's.
+//! tables without `users`, numbered from 0001 - read from a temporary
+//! directory at run time, with a manifest built the way
+//! `MigrationSet::sqlite_manifest` builds the app's. It stands for ANY other
+//! set, through the public entry points only. The real second set
+//! (`MigrationSet::Joiner`, `migrations-joiner-sqlite/`, 段 B6c) is tested
+//! against the standard one inside the crate, in `src/joiner_set_tests.rs`.
 //!
 //! The service-level cases (attachment files in the backup, the same set at
 //! another version, a damaged or missing target) are tested next to the
