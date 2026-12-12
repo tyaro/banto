@@ -15,7 +15,7 @@
 
 - **参加アプリの認証方式の保存（#1212）**。v12.0.0 で `without_local_accounts()` のサービスを使っている場合、
   ログインを必須にする保存を `JoinerRole::admin_login_probe` で作った probe の `require_login` に移す。
-  通常の設定保存でログイン必須を指定すると拒否される。参加側の REST・Tauri・CLI 共通の手順は
+  ログイン必須のまま自動ログイン設定だけを変えるフォームも、認証設定全体を保存するなら管理者の資格を再入力して同じ probe を通す。参加側の REST・Tauri・CLI 共通の手順は
   [参加のレシピ §3](recipes/join-shared-identity.md#3-ログイン無しで始まり発行元のログインに切り替える)。
 - Tauri の identity コマンドは `AuthState::authenticate_external_with_link` を 1 回呼び、そのセッション・権限・
   接続状態を応答に使う。切断時も復旧時も REST と同じ照合結果で帯を更新できる。

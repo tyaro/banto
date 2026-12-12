@@ -99,6 +99,7 @@ When switching to login through the issuer (saving `auth.disabled=false`):
   `admin_login_probe(required_permissions, origin)` from the same `JoinerRole` the app uses for login.
   Supply every permission the app requires for changing its auth mode. Use an empty list if the operation
   requires only the admin role. Trusted wiring defines the list and audit origin (`"rest"`, `"tauri"` or `"cli"`) and retains a probe per transport.
+  Each probe counts login attempts separately at the joiner. The issuer also applies its own limit.
 - After authorizing the caller, collect an operating administrator's issuer credentials and call
   `probe.require_login(&settings, &config, disabled_permissions, ip, username, password).await`.
   The probe verifies the signed response for this app, the admin role and every required permission before
@@ -106,8 +107,17 @@ When switching to login through the issuer (saving `auth.disabled=false`):
   enabled. Keep the trial session internal and credentials and assertions out of logs and audit details.
   Route REST, Tauri and CLI saves through the same operation. The caller audits the setting change and
   applies the saved mode to the running app.
-- **Keep a way back**: for the case where the switch was made with wrong issuer settings, have a procedure
-  (your own CLI on the database) that stops the app and puts `auth.disabled=true` back.
+- Handle probe errors consistently across REST, Tauri and the CLI. The standard HTTP mapping gives 401 for
+  `Unauthorized`, 403 for `Forbidden`, 400 for `BadRequest` (including rate limits), and 500 for `Other`
+  (including unreachable, unverifiable and busy responses). The type carries no separate reason for those
+  responses or retry interval. Report the error category on the screen without parsing the message.
+- **Recover when an issuer login is unavailable.** Stop the app. In a local recovery CLI, open the target
+  database with `SettingsService::new(db).without_local_accounts()`. Recovery needs no issuer credentials.
+  1. Read the current settings with `server_config()`, set `enabled=false` and save with
+     `set_server_config(&server)`. Keep public viewing off.
+  2. Once that save succeeds, read the current auth settings with `auth_config()`, set `disabled=true` and
+     save with `set_auth_config(&auth)`. On either failure, keep the app stopped, fix the cause and retry
+     from the first step. Use the typed setters throughout.
 - **Headless (the `banto-serve` shape)**: it does not listen in no-login mode without public viewing (the same
   rule as before; the refusal says "switch to login through the issuer, or enable public viewing"). Someone
   who came in through public viewing is a viewer and cannot make the switch from the screen. Switch before the
@@ -237,6 +247,8 @@ desktop app is wired by the derived app, under the same rules as REST (conventio
 - `pnpm verify:architecture` (`foundation-tables-two-sets`, dialect parity) and `pnpm verify:migrations`.
 - The first start on a new database (no login) → the switch to login through the issuer → a restart → a login
   as a user of the issuer.
+- With the issuer stopped, start from saved settings that require login, enable LAN and disable public viewing.
+  Run the local recovery in §3. Verify no-login mode, LAN and public viewing off, and no access from the LAN.
 - **The control for the switch check**: when the issuer answers but the user entered is not an admin of this
   app (this app's administration permission was removed, or the role is not in this app's list), the switch is
   **not saved** (`auth.disabled` stays `true`; on the screen and in the CLI). It is saved only when checked

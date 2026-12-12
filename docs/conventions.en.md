@@ -651,8 +651,9 @@ without a runtime guard are **upheld by reviewing every call site**.
     viewing is accepted by Tauri and refused by `banto-serve` before the
     swap).
   - **Requiring login (lock-down) goes through only while an administrator
-    account that can log in exists.** The save itself decides
-    (`SettingsService::set_auth_config`). A wiring calls the save under
+    account that can log in exists.** For local accounts, `SettingsService::set_auth_config` checks this.
+    A joiner uses `JoinerAdminLoginProbe::require_login` to verify a fresh issuer login and the authority
+    to administer this app before `SettingsService::require_joiner_login` writes the settings. A wiring calls the save under
     `auth_config_lock` and `switch_auth_mode` after it (keep the order). Do
     not write the auth-mode keys with `settings.set("auth.disabled", ..)`
     (that skips the check). The last-administrator guard holds in no-login

@@ -1446,6 +1446,19 @@ mod tests {
             })
             .await
             .expect_err("no login while the LAN server is on, without public viewing");
+
+        // Offline recovery uses the persisted settings, without an issuer login.
+        let mut server = joining.server_config().await.unwrap();
+        assert!(server.enabled && !server.viewer_public);
+        server.enabled = false;
+        joining.set_server_config(&server).await.unwrap();
+        let mut auth = joining.auth_config().await.unwrap();
+        assert!(!auth.disabled);
+        auth.disabled = true;
+        joining.set_auth_config(&auth).await.unwrap();
+        let server = joining.server_config().await.unwrap();
+        assert!(!server.enabled && !server.viewer_public);
+        assert!(joining.auth_config().await.unwrap().disabled);
     }
 
     #[tokio::test]

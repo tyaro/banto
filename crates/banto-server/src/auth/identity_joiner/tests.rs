@@ -2725,7 +2725,7 @@ async fn require_login_saves_only_after_a_fresh_login_with_local_admin_authority
         .unwrap();
 
     *rig.wire.mode.lock().unwrap() = Mode::Unreachable;
-    assert!(save("boss").await.is_err());
+    assert!(matches!(save("boss").await, Err(BantoError::Other(_))));
     assert!(settings.auth_config().await.unwrap().disabled);
     *rig.wire.mode.lock().unwrap() = Mode::Through;
     // Cancel after the private token was issued and before the save. Its
