@@ -5253,7 +5253,10 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await floatDashboardMemo(page);
 			await expect(unsaved).toHaveCount(0);
 
-			await memoInput.fill('unsaved');
+			// Repeats share the same server and account. The previous run saved
+			// its first draft, so entering that same text would leave the memo clean.
+			const firstDraft = `unsaved-${Date.now()}`;
+			await memoInput.fill(firstDraft);
 			await expect(unsaved).toBeVisible();
 
 			// dock: the floating title bar onto the centre button of the 月別更新件数 pane's cross
@@ -5268,14 +5271,14 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(memoWindow).toHaveCount(0);
 			const memoTab = page.getByRole('tab', { name: 'メモ' });
 			await expect(memoTab).toBeVisible();
-			await expect(memoInput).toHaveValue('unsaved');
+			await expect(memoInput).toHaveValue(firstDraft);
 			await expect(unsaved).toBeVisible();
 
 			// tab switch away and back (the pane is re-created both times).
 			await page.getByRole('tab', { name: '月別更新件数' }).click();
 			await expect(memoInput).toHaveCount(0);
 			await memoTab.click();
-			await expect(memoInput).toHaveValue('unsaved');
+			await expect(memoInput).toHaveValue(firstDraft);
 
 			// undock: the tab onto another floating window (= free floating space,
 			// the docked tree fills the host). The window opens at the top left, over
@@ -5298,7 +5301,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			);
 			await expect(memoWindow).toBeVisible();
 			await expect(memoTab).toHaveCount(0);
-			await expect(memoInput).toHaveValue('unsaved');
+			await expect(memoInput).toHaveValue(firstDraft);
 			await expect(unsaved).toBeVisible();
 			// A pane with nothing unapplied closes without a question (the View
 			// menu's checkbox goes through the same lifecycle as ✕).
@@ -5321,7 +5324,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			);
 			releasePut();
 			expect((await saved).ok()).toBe(true);
-			expect((JSON.parse(putBodies[0]!) as { value: string }).value).toBe('unsaved');
+			expect((JSON.parse(putBodies[0]!) as { value: string }).value).toBe(firstDraft);
 			await expect(
 				workspace.getByText('保存中に入力した内容は、まだ保存されていません。')
 			).toBeVisible();
@@ -5343,7 +5346,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(memoCheckbox).toHaveAttribute('aria-checked', 'true');
 			await page.keyboard.press('Escape');
 			await expect(memoInput).toBeVisible();
-			await expect(memoInput).toHaveValue('unsaved');
+			await expect(memoInput).toHaveValue(firstDraft);
 			await expect(unsaved).toHaveCount(0);
 			expect(putBodies).toHaveLength(1);
 

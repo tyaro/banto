@@ -4,13 +4,17 @@
  * (`http://127.0.0.1:<port>`) still has `__TAURI_INTERNALS__`, yet must probe
  * the service and wire `server` mode without ever calling `invoke()`; on
  * Tauri's own origin it stays `tauri` and never probes. Runs the real
- * `environment.ts` / `startup.ts`; only `initBanto` / `connectEvents` and
- * Tauri's `invoke` are replaced (to see WHICH path was taken).
+ * `environment.ts` / `startup.ts` and provider factories.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const core = vi.hoisted(() => ({ initBanto: vi.fn(), connectEvents: vi.fn() }));
 const tauriCore = vi.hoisted(() => ({ invoke: vi.fn() }));
+// The origin decision needs neither resource screens nor notifications. Keep
+// their UI and generated message graphs out of the cold import of setup.ts.
+vi.mock('./resources', () => ({ resources: [] }));
+vi.mock('#lib/toast.svelte.js', () => ({ toastStore: { push: vi.fn() } }));
+vi.mock('#lib/paraglide/messages.js', () => ({ 'connection.recovered': () => 'reconnected' }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: tauriCore.invoke }));
 vi.mock('@banto/admin-core', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@banto/admin-core')>()),
@@ -20,25 +24,6 @@ vi.mock('@banto/admin-core', async (importOriginal) => ({
 
 const json = (status: number, body: unknown) =>
 	new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-
-// Warm the module graph once (setup.ts pulls in all of admin-core): a cold first
-// import can exceed the default timeout on a loaded machine, which would leave
-// that import running into the next test.
-beforeAll(async () => {
-	vi.stubGlobal('location', { origin: 'http://lan.test' });
-	vi.stubGlobal(
-		'fetch',
-		vi.fn(async () => new Response('<html>', { status: 404 }))
-	);
-	try {
-		const setup = await import('./setup');
-		await setup.bantoReady;
-	} finally {
-		vi.unstubAllGlobals();
-		core.initBanto.mockReset();
-		core.connectEvents.mockReset();
-	}
-}, 60_000);
 
 beforeEach(() => {
 	vi.resetModules();
@@ -67,6 +52,7 @@ describe('bantoReady: a window that has __TAURI_INTERNALS__', { timeout: 30_000 
 
 		expect(setup.isTauri()).toBe(false);
 		expect(setup.getBantoMode()).toBe('server');
+		expect(core.initBanto).toHaveBeenCalledTimes(1);
 		expect(fetchMock).toHaveBeenCalledWith(
 			'http://127.0.0.1:8721/api/auth/check',
 			expect.anything()
@@ -88,6 +74,8 @@ describe('bantoReady: a window that has __TAURI_INTERNALS__', { timeout: 30_000 
 		await setup.bantoReady;
 
 		expect(setup.getBantoMode()).toBe('tauri');
+		expect(core.initBanto).toHaveBeenCalledTimes(1);
+		expect(core.connectEvents).toHaveBeenCalledTimes(1);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 });
