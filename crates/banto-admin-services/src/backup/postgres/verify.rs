@@ -113,6 +113,13 @@ impl RestoreCheck<'_> {
     /// Verify the layout and bytes of one completed v1 set. This does not
     /// execute the dump or establish that the destination can restore it.
     pub async fn verify(&self, id: Uuid) -> Result<CompletedBackup> {
+        self.verify_with_attachment_bytes(id)
+            .await
+            .map(|(set, _)| set)
+    }
+
+    /// Also report verified body and thumbnail bytes for destination sizing.
+    pub async fn verify_with_attachment_bytes(&self, id: Uuid) -> Result<(CompletedBackup, u64)> {
         if !self.destination.is_absolute()
             || self.migrations.is_empty()
             || self.migrations.iter().any(|row| !row.2)
@@ -220,10 +227,13 @@ impl RestoreCheck<'_> {
         for (path, file) in paths.iter().zip(&manifest.files) {
             verify_file(path, file, &mut buffer).await?;
         }
-        Ok(CompletedBackup {
-            id,
-            attachment_count: manifest.attachment_count,
-            payload_bytes: total,
-        })
+        Ok((
+            CompletedBackup {
+                id,
+                attachment_count: manifest.attachment_count,
+                payload_bytes: total,
+            },
+            total - dump.bytes,
+        ))
     }
 }

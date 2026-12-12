@@ -575,6 +575,9 @@ jobs:
       - name: Cargo test (offline PostgreSQL backup verification)
         run: cargo test -p banto-admin-services --features postgres backup::postgres::verify
 
+      - name: Cargo test (restore target volume checks)
+        run: cargo test -p admin-template-core --features postgres --lib pg_restore_target
+
       # ADR-0019（tyaro/banto-industrial#437）: DB に書けない監査の保留ファイル。
       # 失敗（表の改名）と応答なし（別トランザクションの排他ロック）の両方で、
       # 保留 → 流し込みが 1 行だけになること。専用スキーマを作るので public には触れない。

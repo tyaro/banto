@@ -31,6 +31,19 @@ pub fn stdin_is_terminal() -> bool {
     io::stdin().is_terminal()
 }
 
+/// Existing restore role: no confirmation or password on the command line.
+#[cfg(feature = "postgres")]
+pub fn restore_password() -> io::Result<String> {
+    if !stdin_is_terminal() {
+        return read_password_line(&mut io::stdin().lock());
+    }
+    let _guard = EchoOff::new()?;
+    eprint!("復元用ロールのパスワード（入力は表示されません）: ");
+    let result = read_password_line(&mut io::stdin().lock());
+    eprintln!();
+    result
+}
+
 /// Asks for the password twice on the terminal. Echo is turned off BEFORE the
 /// first prompt is shown and restored only after the second line is read, so
 /// nothing typed in between can appear (a type-ahead right after the prompt

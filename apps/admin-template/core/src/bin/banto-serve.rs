@@ -127,10 +127,68 @@ const USAGE: &str = "使い方:
       出力先が既にあれば上書きせずに止まります。出力先のフォルダは先に作っておいてください。
   banto-serve verify-pg-backup <保管 ID> <復元先 PostgreSQL メジャー版>
       postgres 機能付きビルド専用。BANTO_PG_BACKUP_DIR と BANTO_PG_BACKUP_ID を指定し、
-      保存した一式の整合性を検査します。DB への接続や復元は行いません。";
+      保存した一式の整合性を検査します。DB への接続や復元は行いません。
+  banto-serve check-pg-restore <保管 ID> <復元先 PostgreSQL メジャー版> <DB 用必要容量 MiB>
+      ファイル検査後、BANTO_PG_RESTORE_* で指定したローカルの空 DB と空き容量を検査します。
+      復元用ロールのパスワードは標準入力で受け取ります。復元は行いません。";
 
 #[cfg(feature = "postgres")]
-async fn verify_pg_backup(args: &[String]) -> i32 {
+async fn check_pg_target(
+    major: i32,
+    budget: u64,
+    backup: &std::path::Path,
+    attachments: Option<u64>,
+) -> Result<(), &'static str> {
+    use admin_template_core::pg_restore_target::Target;
+    let database = std::env::var("BANTO_PG_RESTORE_DB")
+        .map_err(|_| "BANTO_PG_RESTORE_DB を指定してください")?;
+    let role = std::env::var("BANTO_PG_RESTORE_USER")
+        .map_err(|_| "BANTO_PG_RESTORE_USER を指定してください")?;
+    let port = std::env::var("BANTO_PG_RESTORE_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .ok_or("BANTO_PG_RESTORE_PORT を指定してください")?;
+    let data = std::env::var_os("BANTO_PG_RESTORE_PGDATA")
+        .map(PathBuf::from)
+        .ok_or("BANTO_PG_RESTORE_PGDATA を指定してください")?;
+    let files = std::env::var_os("BANTO_PG_RESTORE_ATTACHMENTS_DIR").map(PathBuf::from);
+    let files = match attachments {
+        Some(bytes) => Some((
+            files
+                .as_deref()
+                .ok_or("BANTO_PG_RESTORE_ATTACHMENTS_DIR を指定してください")?,
+            bytes,
+        )),
+        None => None,
+    };
+    let target = Target {
+        database: &database,
+        role: &role,
+        port,
+        major,
+    };
+    let secret =
+        password_input::restore_password().map_err(|_| "パスワードを読み取れませんでした")?;
+    let db = target.inspect(&secret).await?;
+    drop(secret);
+    let space = db.check_space(&data, budget, files, backup)?;
+    println!(
+        "復元先の接続・権限・主要オブジェクトの有無と容量を確認しました。DB 用必要量 {budget} バイト、空き {} バイト。",
+        space.db_available
+    );
+    if let (Some(free), Some(bytes)) = (space.attachment_available, attachments) {
+        let location = if space.shared_volume {
+            "DB と同じドライブ"
+        } else {
+            "別ドライブ"
+        };
+        println!("添付 {bytes} バイト、空き {free} バイト（{location}）。");
+    }
+    Ok(())
+}
+
+#[cfg(feature = "postgres")]
+async fn verify_pg_backup(args: &[String], target_budget: Option<u64>) -> i32 {
     use admin_template_core::{backup::postgres::RestoreCheck, db::MIGRATION_SET};
     let [id, major] = args else {
         eprintln!("{USAGE}");
@@ -160,12 +218,25 @@ async fn verify_pg_backup(args: &[String]) -> i32 {
         postgres_major,
         max_bytes: 8 * 1024 * 1024 * 1024,
     };
-    match check.verify(id).await {
-        Ok(result) => {
+    match check.verify_with_attachment_bytes(id).await {
+        Ok((result, bytes)) => {
             let attachments = result
                 .attachment_count
                 .map_or_else(|| "添付対象外".into(), |n| format!("添付 {n} 件"));
             println!("保管 ID {id} のファイル検査に合格しました（{} バイト、{attachments}）。復元は行っていません。", result.payload_bytes);
+            if let Some(budget) = target_budget {
+                if let Err(message) = check_pg_target(
+                    postgres_major,
+                    budget,
+                    &destination,
+                    result.attachment_count.map(|_| bytes),
+                )
+                .await
+                {
+                    eprintln!("復元先の検査に失敗しました。{message}");
+                    return 1;
+                }
+            }
             0
         }
         Err(err) => {
@@ -359,7 +430,21 @@ async fn main() {
         Some("create-admin") => std::process::exit(create_admin(&args[1..], &db_path).await),
         Some("backup") => std::process::exit(backup(&args[1..], &db_path).await),
         #[cfg(feature = "postgres")]
-        Some("verify-pg-backup") => std::process::exit(verify_pg_backup(&args[1..]).await),
+        Some("verify-pg-backup") => std::process::exit(verify_pg_backup(&args[1..], None).await),
+        #[cfg(feature = "postgres")]
+        Some("check-pg-restore") => {
+            let Some(budget) = args
+                .get(3)
+                .filter(|_| args.len() == 4)
+                .and_then(|v| v.parse::<u64>().ok())
+                .and_then(|n| n.checked_mul(1024 * 1024))
+                .filter(|&n| n > 0)
+            else {
+                eprintln!("{USAGE}");
+                std::process::exit(2);
+            };
+            std::process::exit(verify_pg_backup(&args[1..3], Some(budget)).await)
+        }
         Some("--help" | "-h") => {
             println!("{USAGE}");
             return;
