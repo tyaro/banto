@@ -332,6 +332,33 @@ banto-serve check-pg-restore 9c3d711b-07bf-4c0f-a8ce-5390fb33bafd 15 4096
 実行した OS ユーザーの値。サービスアカウントのクォータ、独自拡張やすべてのオブジェクトの有無、
 復元中の空き容量までは保証しない。復元直前に再検査し、以下の試験復元で内容を確認する。
 
+### 隔離 DB に試験復元する
+
+以下は次節の手順 2 の `pg_restore` を CLI から実行する方法。**同じ DB に両方を実行しない**。
+[pg_restore](https://www.postgresql.org/docs/15/app-pgrestore.html) はダンプ内の処理を実行できる。
+出所を確認できる世代だけを使い、対象の `<保管 ID>/` 一式を非公開の場所にコピーする。
+`BANTO_PG_BACKUP_DIR` はコピーの親に設定し、処理中はコピーを変更しない。
+本番から隔離したクラスタに新規の空 DB を作成し、他の接続、再起動、設定変更を止める。
+前節の環境変数と検査に加えて、次を準備する。
+
+- サーバーと同じメジャー版の信頼済みツールを置いたフォルダー。
+- 復元用の専用ロールのパスワードファイル。実行者だけが読めるようにし、Unix では権限を 0600 にする。
+  ホストは `127.0.0.1`。検査用には同じパスワードを端末でも入力する。復元中は検査と復元の 2 接続を使う。
+- 実行者だけがアクセスできる新規の運用記録フォルダー。DB・保管元・ツール・添付先から分ける。
+
+```powershell
+$env:BANTO_PG_BIN = 'D:\PostgreSQL\15\bin'
+$env:BANTO_PG_RESTORE_PASSFILE = 'D:\restore\private\pgpass.conf'
+$env:BANTO_PG_RESTORE_LOG_DIR = 'D:\restore\logs\trial-01'
+banto-serve restore-pg-isolated 9c3d711b-07bf-4c0f-a8ce-5390fb33bafd 15 4096 --confirm banto_rehearsal
+```
+
+`--confirm` に復元先 DB 名を明記する。既存 DB の消去、権限・所有者・テーブルスペースの引き継ぎはしない。
+終了コード 0 と `restore.log` の `database_verified` は DB の復元と変更履歴の一致を示す。
+**添付はまだ配置されていない**。次節の手順 3 から権限設定、添付の復元、動作確認に進む。
+復元・照合は最長 1 時間。失敗時や `incomplete`、開始記録だけが残った場合は DB を使用せず、
+ログと DB の状態を調べる。再試験には新しい空 DB と別の運用記録フォルダーを使う。
+
 ### PostgreSQL バックアップ一式を試験復元する
 
 設定画面で作成したものと、`banto-admin-services` の `postgres` feature で

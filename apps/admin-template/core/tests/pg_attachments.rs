@@ -496,8 +496,28 @@ async fn check_restore_target(
         assert!(checked
             .check_space(Path::new(&data), u64::MAX, None, &backup.destination)
             .is_err());
-        let run = |pw: &str| {
+        let log = root.join("restore-log");
+        std::fs::create_dir(&log).unwrap();
+        let passfile = root.join("restore-pass");
+        let mut opts = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut pass = opts.write(true).create_new(true).open(&passfile).unwrap();
+        writeln!(pass, "127.0.0.1:{port}:{db}:{role}:{password}").unwrap();
+        drop(pass);
+        let invoke = |pw: &str, confirm: Option<&str>| {
+            let cmd = if confirm.is_some() {
+                "restore-pg-isolated"
+            } else {
+                "check-pg-restore"
+            };
             let mut child = Command::new(env!("CARGO_BIN_EXE_banto-serve"))
+                .env("BANTO_PG_BIN", &backup.bin_dir)
+                .env("BANTO_PG_RESTORE_PASSFILE", &passfile)
+                .env("BANTO_PG_RESTORE_LOG_DIR", &log)
                 .env("BANTO_DB", "postgres://invalid")
                 .env("BANTO_PG_BACKUP_DIR", &backup.destination)
                 .env("BANTO_PG_BACKUP_ID", backup.database_id.to_string())
@@ -506,18 +526,20 @@ async fn check_restore_target(
                 .env("BANTO_PG_RESTORE_PORT", port.to_string())
                 .env("BANTO_PG_RESTORE_PGDATA", &data)
                 .env("BANTO_PG_RESTORE_ATTACHMENTS_DIR", &files)
-                .args(["check-pg-restore", id, &major.to_string(), "1"])
+                .args([cmd, id, &major.to_string(), "1"])
+                .args(confirm.into_iter().flat_map(|name| ["--confirm", name]))
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
                 .unwrap();
-            writeln!(child.stdin.take().unwrap(), "{pw}").unwrap();
+            let _ = writeln!(child.stdin.take().unwrap(), "{pw}");
             let out = child.wait_with_output().unwrap();
             assert!(!String::from_utf8_lossy(&out.stderr).contains(pw));
             assert!(!String::from_utf8_lossy(&out.stdout).contains(pw));
             out
         };
+        let run = |pw: &str| invoke(pw, None);
         let ok = run(&password);
         assert!(
             ok.status.success(),
@@ -525,6 +547,46 @@ async fn check_restore_target(
             String::from_utf8_lossy(&ok.stderr)
         );
         assert_eq!(run("invalid-secret").status.code(), Some(1));
+        let journal = log.join("restore.log");
+        assert_eq!(invoke(&password, Some("wrong")).status.code(), Some(1));
+        assert!(!journal.exists());
+        let credentials = std::fs::read(&passfile).unwrap();
+        std::fs::write(&passfile, b"").unwrap();
+        let failed = invoke(&password, Some(&db));
+        assert_eq!(failed.status.code(), Some(1));
+        assert!(std::fs::read_to_string(&journal)
+            .unwrap()
+            .contains("incomplete"));
+        std::fs::rename(&log, root.join("failed-restore-log")).unwrap();
+        std::fs::create_dir(&log).unwrap();
+        std::fs::write(&passfile, credentials).unwrap();
+        let restored = invoke(&password, Some(&db));
+        assert!(
+            restored.status.success(),
+            "{}",
+            String::from_utf8_lossy(&restored.stderr)
+        );
+        let record = std::fs::read_to_string(&journal).unwrap();
+        assert!(
+            record.contains(id)
+                && record.contains("database_verified")
+                && !record.contains(&password)
+        );
+        assert_eq!(invoke(&password, Some(&db)).status.code(), Some(1));
+        let restored = PgPool::connect(&url_for(admin, &db, None)).await.unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.attachments")
+                .fetch_one(&restored)
+                .await
+                .unwrap(),
+            1
+        );
+        restored.close().await;
+        exec(pool, &format!("DROP DATABASE {db}")).await;
+        exec(pool, &format!("CREATE DATABASE {db} OWNER {role}")).await;
+        assert_eq!(invoke(&password, Some(&db)).status.code(), Some(1));
+        assert_eq!(std::fs::read_to_string(journal).unwrap(), record);
+        assert!(run(&password).status.success());
         assert_eq!(std::fs::read_dir(&files).unwrap().count(), 0);
         std::fs::write(files.join("existing"), b"keep").unwrap();
         assert_eq!(run(&password).status.code(), Some(1));

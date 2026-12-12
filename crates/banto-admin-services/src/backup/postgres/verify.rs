@@ -85,7 +85,7 @@ async fn exact_entries(dir: &Path, mut expected: HashSet<String>) -> Result<()> 
     Ok(())
 }
 
-async fn verify_file(path: &Path, info: &FileInfo, buf: &mut [u8]) -> Result<()> {
+async fn verify_file(path: &Path, info: &FileInfo, buf: &mut [u8]) -> Result<fs::File> {
     check_kind(path, false).await?;
     let mut file = attachment_file(path).await?;
     let damaged = || fail("バックアップのファイルサイズまたは SHA-256 が一致しません");
@@ -106,7 +106,7 @@ async fn verify_file(path: &Path, info: &FileInfo, buf: &mut [u8]) -> Result<()>
     if remaining != 0 || digest != info.sha256 {
         return Err(damaged());
     }
-    Ok(())
+    Ok(file)
 }
 
 impl RestoreCheck<'_> {
@@ -123,6 +123,17 @@ impl RestoreCheck<'_> {
         &self,
         id: Uuid,
     ) -> Result<(CompletedBackup, Vec<u64>)> {
+        self.open_verified_dump(id)
+            .await
+            .map(|(set, sizes, _)| (set, sizes))
+    }
+
+    /// Keep the exact handle that was hashed for pg_restore's standard input.
+    /// The operator must keep the isolated copy private and immutable throughout.
+    pub async fn open_verified_dump(
+        &self,
+        id: Uuid,
+    ) -> Result<(CompletedBackup, Vec<u64>, std::fs::File)> {
         if !self.destination.is_absolute()
             || self.migrations.is_empty()
             || self.migrations.iter().any(|row| !row.2)
@@ -227,9 +238,12 @@ impl RestoreCheck<'_> {
             return Err(invalid());
         }
         let mut buffer = vec![0; 65536];
-        for (path, file) in paths.iter().zip(&manifest.files) {
+        let dump_file = verify_file(&paths[0], dump, &mut buffer).await?;
+        for (path, file) in paths[1..].iter().zip(attachments) {
             verify_file(path, file, &mut buffer).await?;
         }
+        let mut input = dump_file.into_std().await;
+        std::io::Seek::rewind(&mut input).map_err(io)?;
         Ok((
             CompletedBackup {
                 id,
@@ -237,6 +251,7 @@ impl RestoreCheck<'_> {
                 payload_bytes: total,
             },
             attachments.iter().map(|file| file.bytes).collect(),
+            input,
         ))
     }
 }
