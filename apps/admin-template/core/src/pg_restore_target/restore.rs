@@ -1,5 +1,5 @@
 //! Local operator only (postgresql-operations-design §5). No cutover or cleanup.
-use super::{space, Result, Target};
+use super::{space, trial::Attempt, Result, Target, VerifiedTrial};
 use crate::backup::postgres::{CompletedBackup, RestoreCheck};
 use std::{
     fs::File,
@@ -41,6 +41,19 @@ impl IsolatedRestore<'_> {
         password: &str,
         check: &RestoreCheck<'_>,
         set: &CompletedBackup,
+    ) -> Result<()> {
+        self.run_with_trial(target, password, check, set, None)
+            .await
+    }
+
+    /// A confirmed trial allows a fresh restore only. No application launch or switch.
+    pub async fn run_with_trial(
+        &self,
+        target: &Target<'_>,
+        password: &str,
+        check: &RestoreCheck<'_>,
+        set: &CompletedBackup,
+        trial: Option<&VerifiedTrial<'_>>,
     ) -> Result<()> {
         let dir = space::folder(self.journal)?;
         for path in [
@@ -122,6 +135,15 @@ impl IsolatedRestore<'_> {
             return Err("検査後に復元先 DB またはサーバーが変わりました");
         }
         db.check_space(self.data, self.budget, files, check.destination)?;
+        let attempt = Attempt::new(
+            target,
+            &db,
+            set,
+            attachments.manifest_sha256(),
+            self.data,
+            files.map(|(p, _)| p),
+        )?;
+        let started = attempt.start(&dir, trial, files.map(|(p, _)| p))?;
         let mut options = File::options();
         #[cfg(unix)]
         {
@@ -133,13 +155,7 @@ impl IsolatedRestore<'_> {
             .create_new(true)
             .open(dir.join("restore.log"))
             .map_err(|_| JOURNAL)?;
-        record(
-            &mut log,
-            &format!(
-                "started {} {} {} {} {}",
-                set.id, target.port, target.database, db.oid, target.role
-            ),
-        )?;
+        record(&mut log, &started)?;
         let mut failure = "incomplete pg_restore";
         let restore = async {
             let status = command()
@@ -187,11 +203,7 @@ impl IsolatedRestore<'_> {
         record(
             &mut log,
             if result.is_ok() {
-                if destination.is_some() {
-                    "database_verified attachments_verified"
-                } else {
-                    "database_verified attachments_disabled"
-                }
+                attempt.success()
             } else {
                 failure
             },

@@ -22,6 +22,11 @@ use tokio::{
 
 type Result<T> = std::result::Result<T, BantoError>;
 const MANIFEST_LIMIT: usize = 32 * 1024 * 1024;
+
+/// Compare canonical local restore directories without logging absolute paths.
+pub fn restore_directory_id(canonical: &Path) -> String {
+    super::embedded::sha256_hex(canonical.as_os_str().as_encoded_bytes())
+}
 fn fail(message: &str) -> BantoError {
     BantoError::Other(message.into())
 }

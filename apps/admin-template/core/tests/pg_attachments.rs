@@ -663,6 +663,9 @@ async fn check_restore_target(
             account_uid,
         );
         check_attachment_mismatch(&restored, backup, id, major).await;
+        // The trial has now been used for login and its attachment row deleted.
+        // A candidate must come from the saved set, never from this database.
+        check_cutover_candidate(pool, admin, backup, id, root, &target, &password).await;
         restored.close().await;
         std::fs::rename(&files, root.join("verified-attachments")).unwrap();
         std::fs::create_dir(&files).unwrap();
@@ -764,6 +767,142 @@ async fn check_restore_target(
     ));
     exec(pool, &format!("DROP DATABASE {db}")).await;
     exec(pool, &format!("DROP ROLE {role}")).await;
+}
+
+async fn check_cutover_candidate(
+    pool: &PgPool,
+    admin: &str,
+    backup: &banto_admin_services::backup::postgres::PostgresBackup,
+    id: &str,
+    root: &Path,
+    trial: &admin_template_core::pg_restore_target::Target<'_>,
+    password: &str,
+) {
+    use std::{
+        fs,
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let name = format!("candidate_{}", id.replace('-', ""));
+    exec(
+        pool,
+        &format!("CREATE DATABASE {name} OWNER {}", trial.role),
+    )
+    .await;
+    let log = root.join("candidate-log");
+    let files = root.join("candidate-files");
+    fs::create_dir(&log).unwrap();
+    fs::create_dir(&files).unwrap();
+    let passfile = root.join("restore-pass");
+    writeln!(
+        fs::OpenOptions::new().append(true).open(&passfile).unwrap(),
+        "127.0.0.1:{}:{name}:{}:{password}",
+        trial.port,
+        trial.role
+    )
+    .unwrap();
+    let prepare = |trial_name: &str, trial_log: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_banto-serve"))
+            .env("BANTO_DB", "postgres://invalid")
+            .env("BANTO_PG_BIN", &backup.bin_dir)
+            .env("BANTO_PG_BACKUP_DIR", &backup.destination)
+            .env("BANTO_PG_BACKUP_ID", backup.database_id.to_string())
+            .env("BANTO_PG_RESTORE_DB", &name)
+            .env("BANTO_PG_RESTORE_USER", trial.role)
+            .env("BANTO_PG_RESTORE_PORT", trial.port.to_string())
+            .env(
+                "BANTO_PG_RESTORE_PGDATA",
+                std::env::var_os("BANTO_TEST_PG_DATA").unwrap(),
+            )
+            .env("BANTO_PG_RESTORE_PASSFILE", &passfile)
+            .env("BANTO_PG_RESTORE_LOG_DIR", &log)
+            .env("BANTO_PG_RESTORE_ATTACHMENTS_DIR", &files)
+            .env("BANTO_PG_TRIAL_LOG_DIR", root.join(trial_log))
+            .env(
+                "BANTO_PG_TRIAL_ATTACHMENTS_DIR",
+                root.join("empty-attachments"),
+            )
+            .args([
+                "prepare-pg-cutover",
+                id,
+                &trial.major.to_string(),
+                "1",
+                "--verified-trial",
+                trial_name,
+                "--confirm",
+                &name,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = writeln!(child.stdin.take().unwrap(), "{password}");
+        child.wait_with_output().unwrap()
+    };
+    assert_eq!(prepare(&name, "restore-log").status.code(), Some(2));
+    assert_eq!(prepare("wrong", "restore-log").status.code(), Some(1));
+    assert_eq!(
+        prepare(trial.database, "failed-restore-log").status.code(),
+        Some(1)
+    );
+    // This thumbnail has the same length and a matching replacement digest.
+    // The DB stores only its presence. The trial must bind the entire manifest.
+    let set = backup.destination.join(id);
+    let manifest = set.join("manifest.json");
+    let original = fs::read(&manifest).unwrap();
+    let mut changed: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let thumb = fs::read_dir(set.join("attachments"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|s| s == "jpg"))
+        .unwrap();
+    fs::write(&thumb, b"Test-thumbnail").unwrap();
+    changed["files"][2]["sha256"] =
+        serde_json::json!("67ec928e64bf0bf1bc2bccd4277a40975d719fc213540cd1a6ef74a08ba4a46e");
+    fs::write(&manifest, serde_json::to_vec(&changed).unwrap()).unwrap();
+    let mismatch = prepare(trial.database, "restore-log");
+    assert_eq!(mismatch.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("試験復元の完了記録"));
+    fs::write(&manifest, original).unwrap();
+    fs::write(&thumb, b"test-thumbnail").unwrap();
+    assert!(!log.join("restore.log").exists());
+    assert_eq!(fs::read_dir(&files).unwrap().count(), 0);
+    let output = prepare(trial.database, "restore-log");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let record = fs::read_to_string(log.join("restore.log")).unwrap();
+    assert!(
+        record.contains("started candidate-v1")
+            && record.contains(trial.database)
+            && record.contains("database_verified attachments_verified")
+            && !record.contains(password)
+            && !record.contains(&root.to_string_lossy().to_string())
+    );
+    let url = url_for(admin, &name, None);
+    let candidate = PgPool::connect(&url).await.unwrap();
+    let row: i64 = sqlx::query_scalar("SELECT id FROM public.attachments")
+        .fetch_one(&candidate)
+        .await
+        .unwrap();
+    let dir = base_dir_for_target(&url, true, Some(&files)).unwrap();
+    assert_eq!(fs::read(dir.join(row.to_string())).unwrap(), b"backup test");
+    assert_eq!(
+        fs::read(dir.join(format!("{row}.thumb.jpg"))).unwrap(),
+        b"test-thumbnail"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT name FROM public.items WHERE id=1")
+            .fetch_one(&candidate)
+            .await
+            .unwrap(),
+        "saved before backup"
+    );
+    candidate.close().await;
+    exec(pool, &format!("DROP DATABASE {name}")).await;
 }
 
 async fn check_attachment_mismatch(

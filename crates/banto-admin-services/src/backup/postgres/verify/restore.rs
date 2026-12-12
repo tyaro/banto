@@ -14,6 +14,7 @@ use tokio::fs;
 /// Bound to the manifest checked alongside the dump. The caller supplies a
 /// private, stable root and a database-specific child derived by the app.
 pub struct VerifiedAttachments {
+    pub(super) manifest_sha256: String,
     pub(super) source: PathBuf,
     pub(super) count: Option<u64>,
     pub(super) files: Vec<FileInfo>,
@@ -24,6 +25,11 @@ fn mismatch() -> banto_core::BantoError {
 }
 
 impl VerifiedAttachments {
+    /// Fingerprint of the complete, validated v1 manifest, including the dump.
+    pub fn manifest_sha256(&self) -> &str {
+        &self.manifest_sha256
+    }
+
     // Generate disk names from positive DB ids only, never from manifest strings.
     async fn reconcile(&self, conn: &mut PgConnection) -> Result<Vec<String>> {
         let mut tx = conn.begin().await.map_err(db)?;

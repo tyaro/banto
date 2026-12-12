@@ -2,7 +2,9 @@
 //! This is a point-in-time observation, not permission to restore or a lock.
 mod restore;
 mod space;
+mod trial;
 pub use restore::IsolatedRestore;
+pub use trial::VerifiedTrial;
 
 use sqlx::{
     postgres::{PgConnectOptions, PgSslMode},

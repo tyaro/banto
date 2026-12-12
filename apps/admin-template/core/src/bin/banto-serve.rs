@@ -132,7 +132,16 @@ const USAGE: &str = "使い方:
       ファイル検査後、BANTO_PG_RESTORE_* で指定したローカルの空 DB と空き容量を検査します。
       復元用ロールのパスワードは標準入力で受け取ります。復元は行いません。
   banto-serve restore-pg-isolated <保管 ID> <メジャー版> <DB 用必要容量 MiB> --confirm <空 DB 名>
-      信頼済みの隔離コピーを専用 DB と新規の添付先に復元し、全件照合します。切替は行いません。";
+      信頼済みの隔離コピーを専用 DB と新規の添付先に復元し、全件照合します。切替は行いません。
+  banto-serve prepare-pg-cutover <保管 ID> <メジャー版> <DB 用必要容量 MiB> --verified-trial <確認済み試験 DB 名> --confirm <別の空 DB 名>
+      試験と同じ保管内容から切替候補を新規復元します。起動・切替は行いません。";
+
+#[cfg(feature = "postgres")]
+#[derive(Clone, Copy)]
+struct RestoreConfirmation<'a> {
+    destination: &'a str,
+    verified_trial: Option<&'a str>,
+}
 
 #[cfg(feature = "postgres")]
 async fn check_pg_target(
@@ -140,7 +149,7 @@ async fn check_pg_target(
     budget: u64,
     check: &admin_template_core::backup::postgres::RestoreCheck<'_>,
     set: &admin_template_core::backup::postgres::CompletedBackup,
-    confirmation: Option<&str>,
+    confirmation: Option<RestoreConfirmation<'_>>,
     attachments: Option<&[u64]>,
 ) -> Result<(), &'static str> {
     use admin_template_core::pg_restore_target::Target;
@@ -171,7 +180,7 @@ async fn check_pg_target(
         port,
         major,
     };
-    if confirmation.is_some_and(|name| name != database) {
+    if confirmation.is_some_and(|c| c.destination != database) {
         return Err("確認用の DB 名が復元先と一致しません");
     }
     let secret =
@@ -190,8 +199,20 @@ async fn check_pg_target(
         };
         println!("添付の必要量（管理領域の見積もり込み）{bytes} バイト、空き {free} バイト（{location}）。");
     }
-    if confirmation.is_some() {
-        use admin_template_core::pg_restore_target::IsolatedRestore;
+    if let Some(confirmation) = confirmation {
+        use admin_template_core::pg_restore_target::{IsolatedRestore, VerifiedTrial};
+        let logs = std::env::var_os("BANTO_PG_TRIAL_LOG_DIR").map(PathBuf::from);
+        let trial_root = std::env::var_os("BANTO_PG_TRIAL_ATTACHMENTS_DIR").map(PathBuf::from);
+        let trial = match confirmation.verified_trial {
+            Some(name) => Some(VerifiedTrial {
+                database: name,
+                journal: logs
+                    .as_deref()
+                    .ok_or("BANTO_PG_TRIAL_LOG_DIR を指定してください")?,
+                attachments: trial_root.as_deref(),
+            }),
+            None => None,
+        };
         let path = |name| {
             std::env::var_os(name).map(PathBuf::from)
             .ok_or("BANTO_PG_BIN、BANTO_PG_RESTORE_PASSFILE、BANTO_PG_RESTORE_LOG_DIR を指定してください")
@@ -205,9 +226,13 @@ async fn check_pg_target(
             budget,
             attachments: files.map(|(dir, _)| dir),
         }
-        .run(&target, &secret, check, set)
+        .run_with_trial(&target, &secret, check, set, trial.as_ref())
         .await?;
-        println!("隔離 DB の復元と変更履歴の照合が完了しました。切替は行っていません。");
+        if trial.is_some() {
+            println!("切替候補を新規復元しました。起動・切替は行っていません。");
+        } else {
+            println!("試験用の隔離 DB の復元と変更履歴の照合が完了しました。切替には使用しないでください。");
+        }
         if let Some(count) = set.attachment_count {
             println!("添付 {count} 件と付随するサムネイルを復元し、全件を照合しました。");
         }
@@ -219,7 +244,7 @@ async fn check_pg_target(
 async fn verify_pg_backup(
     args: &[String],
     target_budget: Option<u64>,
-    confirmation: Option<&str>,
+    confirmation: Option<RestoreConfirmation<'_>>,
 ) -> i32 {
     use admin_template_core::{backup::postgres::RestoreCheck, db::MIGRATION_SET};
     let [id, major] = args else {
@@ -474,13 +499,28 @@ async fn main() {
             std::process::exit(verify_pg_backup(&args[1..], None, None).await)
         }
         #[cfg(feature = "postgres")]
-        Some("check-pg-restore" | "restore-pg-isolated") => {
+        Some("check-pg-restore" | "restore-pg-isolated" | "prepare-pg-cutover") => {
             let confirmation = match args.as_slice() {
                 [cmd, _, _, _] if cmd == "check-pg-restore" => None,
                 [cmd, _, _, _, flag, name]
                     if cmd == "restore-pg-isolated" && flag == "--confirm" =>
                 {
-                    Some(name.as_str())
+                    Some(RestoreConfirmation {
+                        destination: name,
+                        verified_trial: None,
+                    })
+                }
+                [cmd, _, _, _, trial, previous, flag, name]
+                    if cmd == "prepare-pg-cutover"
+                        && trial == "--verified-trial"
+                        && flag == "--confirm"
+                        && previous != name
+                        && !previous.is_empty() =>
+                {
+                    Some(RestoreConfirmation {
+                        destination: name,
+                        verified_trial: Some(previous),
+                    })
                 }
                 _ => {
                     eprintln!("{USAGE}");
