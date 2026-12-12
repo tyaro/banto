@@ -13,6 +13,7 @@ import {
 	compareFoundationTables,
 	foundationTables,
 	INTENDED_DIFFERENCES,
+	JOINER_APP_TABLES,
 	OPTIONAL_FOUNDATION_TABLES,
 	readSchema,
 	sameVersionSameContent,
@@ -265,6 +266,56 @@ test('参加の組は users を参照しない・業務の表を持たない', (
 	assert.match(same[0], /参加の組の表 `items` は土台の表ではない/);
 	// 対照: 従来の組にだけある業務の表は見ない。
 	assert.deepEqual(compare(plus(standard, items), joiner), []);
+});
+
+test('参加のアプリが自分で足した業務の表は、JOINER_APP_TABLES に書いたものだけを許す', () => {
+	// テンプレートは 1 つも書かない（業務の表は参加の組に置かない、のまま）。
+	assert.deepEqual(JOINER_APP_TABLES, []);
+
+	const standard = filesOf('migrations-sqlite');
+	const joiner = filesOf('migrations-joiner-sqlite');
+	const withApp = (files, appTables) =>
+		compareFoundationTables(
+			readSchema(standard),
+			readSchema(files),
+			INTENDED_DIFFERENCES,
+			foundationTables(),
+			appTables
+		);
+	const orders =
+		'CREATE TABLE orders (id INTEGER PRIMARY KEY, note TEXT NOT NULL);\n' +
+		'CREATE INDEX idx_orders_note ON orders (note);\n';
+
+	// 書いた表は落とさない。書いていない表は今までどおり落とす。
+	assert.deepEqual(withApp(plus(joiner, orders), ['orders']), []);
+	const unlisted = withApp(plus(joiner, orders), []);
+	assert.equal(unlisted.length, 1, unlisted.join('\n'));
+	assert.match(unlisted[0], /`orders` は土台の表ではない.*JOINER_APP_TABLES/);
+
+	// 書いた表でも、`users` は参照できない。
+	const reference = withApp(
+		plus(
+			joiner,
+			'CREATE TABLE orders (id INTEGER PRIMARY KEY, by_user INTEGER REFERENCES users(id));\n'
+		),
+		['orders']
+	);
+	assert.equal(reference.length, 1, reference.join('\n'));
+	assert.match(reference[0], /`orders` の column by_user が `users` を参照/);
+
+	// 書いたのに無い表（古くなった記述）は落とす。
+	const stale = withApp(joiner, ['orders']);
+	assert.equal(stale.length, 1, stale.join('\n'));
+	assert.match(stale[0], /JOINER_APP_TABLES に表 `orders` があるが、参加の組に無い/);
+
+	// 土台の表を書いても、2 つの組の突き合わせからは外れない。
+	const foundation = withApp(plus(joiner, 'ALTER TABLE settings ADD COLUMN note TEXT;\n'), [
+		'settings'
+	]);
+	assert.ok(
+		foundation.some((p) => /`settings` の column note が参加の組にだけある/.test(p)),
+		foundation.join('\n')
+	);
 });
 
 test('必須の土台の表は、どちらの組に欠けても落とす', () => {

@@ -275,7 +275,8 @@ pub const JOINER_REQUIRED_TABLES: [&str; 3] = ["settings", "audit_log", "ui_sett
 ///
 /// Only for a NEW database: an existing database of another set is not
 /// converted (its start stops at the migration check, and a pending restore
-/// is not applied onto it - see `BackupService`).
+/// is not applied onto it - see `BackupService`). The whole procedure of
+/// switching an app to the joiner set is docs/recipes/join-shared-identity.md.
 pub const MIGRATION_SET: MigrationSet = MigrationSet::Standard;
 
 impl MigrationSet {

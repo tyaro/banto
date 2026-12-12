@@ -16,7 +16,11 @@
 //!   one downstream migration is in both histories;
 //! - the two sets share no migration (same version, same content);
 //! - the foundation services work on a database without `users` and without
-//!   the built-in `admin` row.
+//!   the built-in `admin` row;
+//! - the downstream procedure of 段 B6e: a person's UI settings move from a
+//!   standard database to a new joiner database only by a confirmed pair of
+//!   old account and issuer `account_uid` (the statements of
+//!   docs/recipes/join-shared-identity.md).
 
 use std::path::{Path, PathBuf};
 
@@ -675,6 +679,205 @@ async fn the_foundation_services_work_without_users() {
         assert_eq!(body, b"hello");
     }
     // [scaffold:attachments] end
+    close(db).await;
+}
+
+// The statements of the downstream procedure "move a person's UI settings
+// from a standard database to a new joiner database" (ADR-0042 段 B6e). They
+// are the ones written in docs/recipes/join-shared-identity.md (and its
+// English pair): a change here is a change there.
+const MOVE_ATTACH_OLD: &str = "ATTACH DATABASE ? AS old";
+const MOVE_CREATE_MAP: &str = "CREATE TEMP TABLE ui_owner_map (\
+     old_user_id INTEGER PRIMARY KEY, account_uid TEXT NOT NULL UNIQUE)";
+const MOVE_COPY_CONFIRMED: &str =
+    "INSERT INTO ui_settings (owner, key, value, revision, account_uid, updated_at) \
+     SELECT 'sub:' || m.account_uid, s.key, s.value, s.revision, m.account_uid, s.updated_at \
+     FROM old.ui_settings AS s JOIN ui_owner_map AS m ON s.user_id = m.old_user_id \
+     WHERE true ON CONFLICT (owner, key) DO NOTHING";
+const MOVE_LIST_UNCONFIRMED: &str = "SELECT u.id, u.username, s.key \
+     FROM old.ui_settings AS s JOIN old.users AS u ON u.id = s.user_id \
+     WHERE s.user_id NOT IN (SELECT old_user_id FROM ui_owner_map) \
+     ORDER BY u.id, s.key";
+
+/// 段 B6e: what the downstream docs say about a person's UI settings when an
+/// app with its own accounts becomes a joining app.
+///
+/// - A standard database that is merely pointed at by a joining app cannot
+///   take a person's row (`sub:` has no column there): the save fails as a
+///   storage error (500 over REST), and nothing is written.
+/// - The documented statements copy `acct:<users.id>` rows into a new joiner
+///   database as `sub:<account_uid>` for the CONFIRMED pairs only. A person
+///   of the same name without a confirmed pair gets nothing; their old rows
+///   stay in the old file and are listed.
+/// - Running the statements again later (a pair confirmed afterwards) adds
+///   the new person's rows and does not put an old value over a newer one.
+/// - The joiner database still has no `users`, and starts.
+#[tokio::test]
+async fn ui_settings_move_to_a_joiner_database_only_by_a_confirmed_mapping() {
+    use crate::users::{Role, UsersService};
+
+    let dir = tempfile::tempdir().unwrap();
+    let old_path = dir.path().join("old.sqlite3");
+    let old = Db::connect_sqlite(&old_path).await.unwrap();
+    run_migrations_of(&old, MigrationSet::Standard)
+        .await
+        .unwrap();
+    let users = UsersService::new(old.clone());
+    let alice = users
+        .create_user("alice", "password123", "Alice", Role::Editor)
+        .await
+        .unwrap();
+    let bob = users
+        .create_user("bob", "password123", "Bob", Role::Viewer)
+        .await
+        .unwrap();
+    let old_settings = SettingsService::new(old.clone());
+    let alice_dock = old_settings
+        .ui_put(&UiSettingsOwner::Account(alice.id), "dock", "left", None)
+        .await
+        .unwrap();
+    old_settings
+        .ui_put(&UiSettingsOwner::Account(alice.id), "theme", "glass", None)
+        .await
+        .unwrap();
+    old_settings
+        .ui_put(&UiSettingsOwner::Account(bob.id), "dock", "right", None)
+        .await
+        .unwrap();
+
+    // The app is switched to joining, but still on the old database.
+    let at_issuer = UiSettingsOwner::Subject("uid-alice-at-issuer".to_string());
+    let err = old_settings
+        .ui_put(&at_issuer, "dock", "top", None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Storage(_)), "{err}");
+    assert_eq!(
+        old_settings.ui_get(&at_issuer, "dock").await.unwrap().value,
+        None
+    );
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ui_settings")
+        .fetch_one(old.as_sqlite().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(rows, 3, "the failed save wrote nothing");
+    close(old).await;
+
+    // The new database of the joiner set, and the documented statements on
+    // ONE connection (ATTACH and the TEMP table belong to the connection).
+    // Only alice's pair is confirmed. The issuer has a "bob" too - the same
+    // name is not a pair.
+    let path = dir.path().join("joiner.sqlite3");
+    let db = joiner_database(&path).await;
+    let settings = SettingsService::new(db.clone()).without_local_accounts();
+    let bob_at_issuer = UiSettingsOwner::Subject("uid-bob-at-issuer".to_string());
+    let mut conn = db.as_sqlite().unwrap().acquire().await.unwrap();
+    sqlx::query(MOVE_ATTACH_OLD)
+        .bind(old_path.to_str().unwrap())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query(MOVE_CREATE_MAP)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO ui_owner_map (old_user_id, account_uid) VALUES (?, ?)")
+        .bind(alice.id)
+        .bind("uid-alice-at-issuer")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    // One person at the issuer is never given two old accounts' rows.
+    sqlx::query("INSERT INTO ui_owner_map (old_user_id, account_uid) VALUES (?, ?)")
+        .bind(bob.id)
+        .bind("uid-alice-at-issuer")
+        .execute(&mut *conn)
+        .await
+        .expect_err("two old accounts do not map to one person");
+    let copied = sqlx::query(MOVE_COPY_CONFIRMED)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(copied.rows_affected(), 2);
+    let unconfirmed: Vec<(i64, String, String)> = sqlx::query_as(MOVE_LIST_UNCONFIRMED)
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        unconfirmed,
+        [(bob.id, "bob".to_string(), "dock".to_string())],
+        "bob's row stays in the old file, and is listed"
+    );
+
+    let rows: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT owner, key, account_uid FROM main.ui_settings ORDER BY key")
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        ["dock", "theme"].map(|key| (
+            "sub:uid-alice-at-issuer".to_string(),
+            key.to_string(),
+            Some("uid-alice-at-issuer".to_string())
+        ))
+    );
+    // Alice finds her settings (the revision came along, so a conditional
+    // write from it goes through); the issuer's bob finds none.
+    let read = settings.ui_get(&at_issuer, "dock").await.unwrap();
+    assert_eq!(read.value.as_deref(), Some("left"));
+    assert_eq!(read.revision, alice_dock.revision);
+    settings
+        .ui_put(&at_issuer, "dock", "top", Some(&alice_dock.revision))
+        .await
+        .unwrap();
+    assert_eq!(
+        settings.ui_get(&bob_at_issuer, "dock").await.unwrap().value,
+        None
+    );
+
+    // Later: bob's pair is confirmed, and the same statement runs again. It
+    // adds bob's row and leaves alice's newer value alone.
+    sqlx::query("INSERT INTO ui_owner_map (old_user_id, account_uid) VALUES (?, ?)")
+        .bind(bob.id)
+        .bind("uid-bob-at-issuer")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let copied = sqlx::query(MOVE_COPY_CONFIRMED)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(copied.rows_affected(), 1);
+    sqlx::query("DETACH DATABASE old")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(
+        settings
+            .ui_get(&bob_at_issuer, "dock")
+            .await
+            .unwrap()
+            .value
+            .as_deref(),
+        Some("right")
+    );
+    assert_eq!(
+        settings
+            .ui_get(&at_issuer, "dock")
+            .await
+            .unwrap()
+            .value
+            .as_deref(),
+        Some("top")
+    );
+
+    // Nothing of the old accounts came along, and the app starts.
+    assert!(!table_names(&db).await.contains(&"users".to_string()));
+    check_for(&db, Wiring::Desktop, Remedy::Startup, JOINER)
+        .await
+        .expect("the joining database starts after the move");
     close(db).await;
 }
 

@@ -308,7 +308,7 @@ Type names and arguments are decided in the PR of step B3. What this ADR fixes i
 | B3            | The joined `AuthState` (`External`), the injected channel, the rules while the issuer is down. The re-reading of conventions §6                                                                               | Decisions §3, §6, §7. **The pinned TLS client does not go into banto** (the downstream owns it). Acceptance: scenarios (a) to (d), and an unverifiable answer is refused (no permission update, operations notified)                                                                                          |
 | B4            | `actor_uid` in the audit (`AuditActor`, migration)                                                                                                                                                            | Decision §8. Can proceed independently of B1 to B3                                                                                                                                                                                                                                                            |
 | B5            | Screens (packages): per-app permissions on the issuer's users screen, the notice in a joined app, "cannot connect" on the login screen                                                                        | —                                                                                                                                                                                                                                                                                                             |
-| B6 (optional) | Split the migrations into "authentication" and "admin base"                                                                                                                                                   | Decided in step B6a (below); B6b to B6e implement it                                                                                                                                                                                                                                                          |
+| B6 (optional) | Split the migrations into "authentication" and "admin base"                                                                                                                                                   | Decided in step B6a (below); implemented by B6b to B6e                                                                                                                                                                                                                                                        |
 
 **Decided in step B4 (2026-12-11, the PR for the audit's `actor_uid`; outside the feature)**:
 
@@ -699,6 +699,39 @@ B6b to B6e)**:
   so a joining session cannot edit drafts yet); the downstream docs (B6e).
 - **Version**: `UiSettingsOwner` gains a variant, which breaks downstream source with an exhaustive `match`.
   `[Unreleased]` is already a major because of B4 and B5a.
+
+**Decided in step B6e (2026-12-12, the downstream docs and the remaining test; step B6 is complete with this)**:
+
+- **Where the procedure lives**: switching an app to a joining app is written once, in
+  [recipes/join-shared-identity.en.md](../recipes/join-shared-identity.en.md) (Japanese and English).
+  [upgrading.md](../upgrading.md) §4.3 and [downstream-notes.md](../downstream-notes.md) carry the main points and
+  a reference only.
+- **No acceptance test was added**: ① to ③ of B6a (the first start of a new joiner database, the restart after the
+  switch to login through the issuer, the restore check of a candidate of the same set - none reads `users`) are
+  checked by B6c's `joiner_set_tests` on the two real sets. This step adds one test, of the documented procedure
+  itself: saving a person's UI settings is a storage error when the app is switched to joining on a standard
+  database; `acct:` rows are copied into `sub:` rows of the new database **only by confirmed pairs (the old
+  account's `users.id` and the issuer's `account_uid`)**; a person of the same name alone gets nothing; and adding
+  pairs confirmed later with the same statement does not overwrite a newer value.
+- **Moving UI settings**: the same name alone carries nothing over. Old settings whose pair cannot be confirmed
+  stay preserved in the old database file. Banto has no route that moves them (it stays "the downstream's
+  procedure"; the SQL in the docs is the procedure).
+- **The check before login becomes required** (continuing B6c): before the save, the wiring checks that "the
+  issuer settings exist and a verifiable response comes back". No entry point was added in this step either (the
+  template has no caller). A headless joining app switches before the start with the downstream's CLI (the place
+  `create-admin` had). The downstream also keeps the way back (to `auth.disabled=true`).
+- **A joining app's domain tables**: a derived app that selected the joiner set adds its domain migrations after
+  the joiner set's baseline (one set per database). B6c's agreement check looks for "no table other than the
+  foundation tables in the joiner set", so it would fail in the derived app's copy. `JOINER_APP_TABLES` (empty
+  in the template) was added to `scripts/lib/migration-sets.mjs`, and only the tables named there are allowed
+  (they are still checked for not referencing `users`; a name that is listed but missing fails; a foundation
+  table is compared across the two sets even when listed). The result of the check on the template is unchanged.
+- **The Tauri identity command**: the public reader `AuthState::identity_link` returns the value at the call, so a
+  command that returns it next to the permissions reads the link first and runs the check after it (written in
+  the docs). No public entry point that returns the one set read under the check's lock was added.
+- **Not in this step**: the editor of config drafts (fixed in a separate PR).
+- **Version**: docs, a test and an addition to the check's lists only (`JOINER_APP_TABLES` is empty). No effect
+  on the version.
 
 Whether each step is a major or a minor release is judged in its PR against the rules in
 [publishing.md](../publishing.md). Expected: the new public field of `AuditActor` (B4) and the new form of

@@ -11,6 +11,41 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## 次のリリース（未リリース）
+
+CHANGELOG [Unreleased] を正とする。リリースのときに、この節を版の節に替える。
+
+- **共通の利用者管理（#1195、ADR-0042）の、参加のアプリへの切り替え**。手順の全量は
+  [join-shared-identity.md](recipes/join-shared-identity.md)（日・英）。テンプレートは参加の配線を持たないので、
+  下の全部が下流の作業になる。
+  - **migration**: 参加には `core/migrations-joiner-sqlite/`・`-postgres/` の組を写し、`db.rs` の `MIGRATION_SET` を
+    `MigrationSet::Joiner` にする（`migrate!` の向き先はこの定数で決まる）。下流が足した業務の migration は基準版
+    （6）の後に足し、表の名前を `scripts/lib/migration-sets.mjs` の `JOINER_APP_TABLES` に書く。土台の表を変える
+    ときは両方の組に足す（一致の検査が見る一覧は同じファイル）。
+  - **既存の DB は持ち越さない**: 参加の組の新しい DB へ移す。従来の DB を向けた起動は migration の検査で止まり、
+    違う組の DB への復元は断られる。
+  - **従来の DB のまま参加に切り替えると、個人の UI 設定（ドックの配置）の保存は 500 になる**。移すときは、
+    `acct:<users.id>` の行を、**確認済みの旧アカウント↔発行元の `account_uid` の対応**で `sub:<account_uid>` へ
+    写す（レシピの SQL）。**同じ名前だけでは引き継がない**。対応が確かめられない旧設定は、古い DB のファイルを
+    残して保全する。
+  - **発行元で消えた人の UI 設定の行は残る**。消すなら `DELETE FROM ui_settings WHERE owner = 'sub:<account_uid>'`。
+  - **参加のアプリもログイン無しモードを持つ**: 新しい DB は `auth.disabled=true`・`auth.disabled_role=admin` で
+    始まる。発行元のログインへ切り替える保存は `SettingsService::without_local_accounts()` で行い、保存の前に
+    配線が発行元（設定があり、確かめられる応答が返る）を確かめる。ヘッドレスは起動の前に自分の CLI で切り替える
+    （`create-admin` は無い）。`auth.disabled=true` へ戻す手順も持っておく。
+  - **Tauri の配線（下流が書く）**:
+    - UI 設定の持ち主は、発行元が確かめたセッションの `sub` で `UiSettingsOwner::Subject` を作る。`sub` が
+      無ければ断る（名前や `Local`・共用へ落とさない）。
+    - identity のコマンドは、**権限と `identityLink` を同じ時点の値で返す**。`AuthState::identity_link` は呼んだ
+      時点の値なので、つながりを先に読み、その後に照合して権限を得る（逆の順だと、古い権限と `verified` が並んで
+      帯が誤って消える）。
+    - **`JoinerConfig::request_timeout` を変えたら**、`createIdentityLinkMonitor` の `timeoutMs`（既定 50 秒）と
+      HTTP の provider の `identityLinkTimeoutMs`（既定 55 秒）も `request_timeout × 4` ＋余裕に合わせる
+      （読み直しの間隔 60 秒より短く）。
+  - **外すもの**: デモの seed（`items`）、アカウントの口（`users_router`・`extra_auth_router`。`status` は
+    `joiner_auth_status_router`）、`create-admin`。`Startup.users` は `None`（`Option` に合わせる）。
+  - 参加のセッションは、今は設定の下書きを編集できない（直す）。
+
 ## v11.7.0
 
 CHANGELOG [11.7.0] を正とする。

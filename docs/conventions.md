@@ -867,7 +867,9 @@ LAN 閲覧公開（#189）の `publicViewer` は**4番目のモードではな�
   索引」の定義と列の並びを方言ごとに突き合わせる（判定は `scripts/lib/migration-sets.mjs`）。比べる表は、
   同じファイルの一覧（必須の土台の表 `REQUIRED_FOUNDATION_TABLES` ＋有効な任意の機能の表
   `OPTIONAL_FOUNDATION_TABLES`）で決め、その表が**両方の組に**あること・参加の組にそれ以外の表が無いことも
-  確かめる（土台の表を足すときは、この一覧にも足す）。意図した違いは
+  確かめる（土台の表を足すときは、この一覧にも足す）。例外は、参加の組を選んだ派生アプリが基準版の後に足した
+  業務の表で、同じファイルの `JOINER_APP_TABLES`（テンプレートでは空）に名前を書いたものだけを許す（段 B6e。
+  手順は [recipes/join-shared-identity.md](recipes/join-shared-identity.md)）。意図した違いは
   `ui_settings` の持ち主の列だけで（従来の組は `users(id)` を指す `user_id`、参加の組は `account_uid`）、同じファイルの
   `INTENDED_DIFFERENCES` に書く。同じ検査が、**2 つの組に同じ版・同じ中身のファイルが無い**ことも確かめる
   （上の「別の組の DB」の見分けは、版と checksum の一致に依る）。方言の対称（rule 11）と凍結

@@ -746,6 +746,23 @@ conventions §11 の 1 回だけの例外）。4 節の「前進のみ」の例�
 内容が不正なら消されて、元の DB は変わらない。ファイルを読めなかった・検査を終えられなかったときは、消されずに残り
 （元の DB も変わらない。標準エラーに理由が出る）、原因を直した次の起動で適用される。SQLite 専用（PostgreSQL は運用者の道具で戻す）。
 
+### 4.3 参加のアプリに切り替える（次リリース、#1195）: DB は持ち越さない
+
+自前のアカウントを持つアプリを、利用者をほかのアプリ（発行元）に任せる「参加のアプリ」に切り替えるのは、版の
+取り込みではなくアプリの作り替えで、**DB の移行は無い**（[ADR-0042](adr/0042-shared-identity-assertion.md)）。
+手順の全量は [recipes/join-shared-identity.md](recipes/join-shared-identity.md)。要点:
+
+- 参加の組（`core/migrations-joiner-sqlite/`・`-postgres/`）を写し、`db.rs` の `MIGRATION_SET` を
+  `MigrationSet::Joiner` にする。業務の migration は基準版（6）の後に足し、表の名前を
+  `scripts/lib/migration-sets.mjs` の `JOINER_APP_TABLES` に書く。
+- **参加の組の新しい DB で始める**。従来の DB を向けると migration の検査で止まり、違う組の DB への復元は
+  断られる。新しい DB はログイン無し（`auth.disabled=true`・`auth.disabled_role=admin`）で始まる。
+- **従来の DB のまま参加に切り替えると、個人の UI 設定の保存は 500 になる**。`acct:<users.id>` の行は、
+  確認済みの旧アカウント↔発行元の `account_uid` の対応だけで `sub:<account_uid>` へ写す（同じ名前だけでは
+  引き継がない）。
+- 切り替えをやめる（従来の組に戻す）ときも、戻せるのは従来の DB のバックアップだけ（参加の DB は従来の組へ
+  戻せない）。古い DB のファイルを保管しておく。
+
 ## 5. 派生アプリの基準版の記録（同期記録）
 
 派生リポジトリに、Banto のどの版を基準にしているかを**依存とコピーで別々に**残す。ツールは作らず、

@@ -84,6 +84,17 @@ export function foundationTables(optional = OPTIONAL_FOUNDATION_TABLES) {
 	return [...REQUIRED_FOUNDATION_TABLES, ...[...optional.values()].flat()];
 }
 
+/**
+ * 参加のアプリが、参加の組に**自分で足した業務の表**（ADR-0042 段 B6e）。テンプレートでは空。
+ *
+ * 参加の組を選んだ派生アプリは、業務の migration を参加の組の基準版の後に足す（DB に流せる
+ * `sqlx::migrate!` は 1 本なので、業務の表も同じ組に置く）。その表の名前をここに書く。書いた表は
+ * 「土台の表ではない」で落とさず、従来の組とも比べない（`users` を参照しないことは、ほかの表と
+ * 同じに確かめる）。ここに書いたのに参加の組に無い表は落とす（古くなった記述を残さない）。
+ * 土台の表（上の 2 つの一覧）は、ここに書いても今までどおり 2 つの組で比べる。
+ */
+export const JOINER_APP_TABLES = [];
+
 /** `-- …` のコメントを落とす（この 2 つの組の migration は、文字列の中に `--` を持たない）。 */
 function stripComments(sql) {
 	return sql.replace(/--[^\n]*/g, '');
@@ -212,7 +223,9 @@ const mentions = (statement, table) => new RegExp(`\\b${table}\\b`).test(stateme
  * `foundationTables()`）で決め、どちらかの組にある表を起点にしない:
  *
  * - `expected` の表は**両方の組に**あること（片方の組だけ任意の機能の migration を外した形を落とす）
- * - 参加の組に `expected` に無い表が無いこと（従来の組と同じ定義でも、業務の表は参加の組に置かない）
+ * - 参加の組に `expected` に無い表が無いこと（従来の組と同じ定義でも、業務の表は参加の組に置かない）。
+ *   ただし `appTables`（参加のアプリが自分で足した業務の表。既定は `JOINER_APP_TABLES`、
+ *   テンプレートでは空）に書いた表は許す
  * - `expected` の表の列・制約・索引・列の並びが同じこと（`differences` に書いた違いだけを許す）
  *
  * 従来の組にある `expected` に無い表（`users`・業務の表）は見ない。
@@ -221,13 +234,15 @@ const mentions = (statement, table) => new RegExp(`\\b${table}\\b`).test(stateme
  * @param {ReturnType<typeof readSchema>} joiner
  * @param {typeof INTENDED_DIFFERENCES} differences
  * @param {string[]} expected
+ * @param {string[]} appTables
  * @returns {string[]} 見つけた食い違い（無ければ空）
  */
 export function compareFoundationTables(
 	standard,
 	joiner,
 	differences = INTENDED_DIFFERENCES,
-	expected = foundationTables()
+	expected = foundationTables(),
+	appTables = JOINER_APP_TABLES
 ) {
 	const problems = [];
 	const watched = [...new Set([...expected, ...joiner.tables.keys()])];
@@ -247,9 +262,14 @@ export function compareFoundationTables(
 				problems.push(`参加の組の表 \`${table}\` の ${key} が \`users\` を参照している`);
 
 	for (const name of joiner.tables.keys())
-		if (!expected.includes(name))
+		if (!expected.includes(name) && !appTables.includes(name))
 			problems.push(
-				`参加の組の表 \`${name}\` は土台の表ではない（業務の表は参加の組に置かない。土台の表や任意の機能の表なら scripts/lib/migration-sets.mjs の一覧に足す）`
+				`参加の組の表 \`${name}\` は土台の表ではない（業務の表は参加の組に置かない。土台の表や任意の機能の表なら scripts/lib/migration-sets.mjs の一覧に足す。参加の組を選んだアプリが自分で足した業務の表なら、同じファイルの JOINER_APP_TABLES に書く）`
+			);
+	for (const name of appTables)
+		if (!joiner.tables.has(name))
+			problems.push(
+				`JOINER_APP_TABLES に表 \`${name}\` があるが、参加の組に無い（scripts/lib/migration-sets.mjs の一覧を直す）`
 			);
 
 	for (const name of expected) {

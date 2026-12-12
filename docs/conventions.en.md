@@ -917,7 +917,10 @@ ordinary sessions.
   column order (the logic is in `scripts/lib/migration-sets.mjs`). The tables to compare come from the lists in that
   file (`REQUIRED_FOUNDATION_TABLES` plus the tables of the enabled optional features,
   `OPTIONAL_FOUNDATION_TABLES`): each must be in **both** sets, and the joiner set must have no other table (a new
-  foundation table is added to the list too). The only intended difference is the owner column of
+  foundation table is added to the list too). The one exception is the domain tables a derived app that selected
+  the joiner set added after the baseline: only those named in `JOINER_APP_TABLES` in that file (empty in the
+  template) are allowed (step B6e; the procedure is in
+  [recipes/join-shared-identity.en.md](recipes/join-shared-identity.en.md)). The only intended difference is the owner column of
   `ui_settings` (`user_id` pointing at `users(id)` in the standard set, `account_uid` in the joiner set); it is listed
   in `INTENDED_DIFFERENCES` in that file. The same check makes sure **no file has the same version and the same
   content in both sets** (telling "another set's database" apart, above, relies on version and checksum). Dialect

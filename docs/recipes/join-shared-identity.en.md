@@ -1,0 +1,228 @@
+# Recipe: Turn an app into a "joining app" (share its users with another app)
+
+> The Japanese [`join-shared-identity.md`](join-shared-identity.md) is the source of truth; this English version follows it. If they diverge, the Japanese wins.
+
+Created: 2026-12-12 (Issue #1195, step B6e. Decision:
+[ADR-0042](../adr/0042-shared-identity-assertion.en.md); migration rules:
+[conventions §11](../conventions.en.md#11-the-migration-style)).
+
+Intended reader: **developers and AI agents of a derived app**. Use this when an app that had its own
+accounts (the `users` table) becomes a **joining app** that leaves its users to another app (the **issuer**).
+**The template app has no joiner wiring** (ADR-0042, "Owner's decisions" 3). The derived app assembles it, and
+this recipe lists what to keep in the database, the UI settings and the Tauri wiring when it does.
+
+Terms: the **issuer** holds the users and their passwords and issues signed assertions. A **joiner** verifies
+the assertion and makes a session (`banto-server` feature `identity`, `banto_server::identity::JoinerRole`).
+`account_uid` is the issuer's `users.account_uid` (the assertion's `sub`; never reused).
+
+## The whole flow
+
+1. Switch the migration set to the joiner set (§1).
+2. Start on a **new database**. The existing database is not carried over (§2).
+3. Start in no-login mode, check the issuer, then switch to login through the issuer (§3).
+4. Move personal UI settings by confirmed pairs (§4).
+5. Write the Tauri wiring (§5).
+6. Verify (§6).
+
+## 1. Switch the migration set to the joiner set
+
+A joining app's database is made by the foundation-only set `MigrationSet::Joiner` (it has no `users` table).
+
+- **Copy the set**: copy `apps/<app>/core/migrations-joiner-sqlite/` and `migrations-joiner-postgres/` from the
+  template as they are (an app copied from this version of the template already has them). **Do not edit the
+  copied files.**
+- **Point `migrate!` at it**: change the one line in `core/src/db.rs`,
+  `pub const MIGRATION_SET: MigrationSet = MigrationSet::Standard;`, to `MigrationSet::Joiner`. The start, the
+  restore checks and the backup manifest pick `sqlx::migrate!("./migrations-joiner-sqlite")` (`-postgres` for
+  PostgreSQL) from this constant. An app that rewrote `db.rs` and calls `sqlx::migrate!` itself points that
+  call at the same directory. **One database takes one set only** (never two `migrate!` on the same database).
+- **Add your domain migrations after the baseline**: the joiner set's baseline is 6
+  (`JOINER_BASELINE_MIGRATION_VERSION`; `0001_settings` to `0006_config_drafts`). Add the app's domain tables
+  from `0007_…` on, with the same file name in both dialects (an app that removed attachments or config drafts
+  with `pnpm scaffold` also numbers from 7). The files up to the baseline are the evidence a restore tells
+  "a database of the same set" by, so do not change them and do not add any among them.
+  - Write the names of the domain tables you added in `JOINER_APP_TABLES` in `scripts/lib/migration-sets.mjs`
+    (empty in the template). Without it, `foundation-tables-two-sets` of `pnpm verify:architecture` fails with
+    "not a foundation table".
+  - Write the joiner set's migrations in the forms this check reads (`CREATE TABLE`,
+    `ALTER TABLE … ADD COLUMN`, `CREATE [UNIQUE] INDEX`, data statements). A domain table cannot reference
+    `users` (a joiner database has none). Keep a column that names a person as `account_uid` (TEXT).
+- **A change to a foundation table (settings, audit_log, ui_settings, attachments, the four config-draft
+  tables) goes into both sets** (the standard set and the joiner set, as a new migration in each). The list of
+  tables the agreement check looks at, and the intended difference (the owner column of `ui_settings`), are in
+  `scripts/lib/migration-sets.mjs`. The foundation tables are Banto's; changing them in a derived app is not
+  recommended (you could no longer take Banto's updates).
+- **Take out** (a joiner database has no `users` and no `items`, so these do not work as they are):
+  - the demo seed (`seed_if_empty` in `db.rs`; there is no `items` table);
+  - the account routes: REST's `users_router` and `extra_auth_router` (the one with the password change).
+    Serve `GET /api/auth/status` with `banto_server::identity::joiner_auth_status_router`. The same goes for
+    the Tauri user and password commands and for the users screen;
+  - `banto-serve create-admin` (it creates a local account; a joining app has none);
+  - `Startup.users` returned by `startup::check` is `None`. Do not call `with_builtin_admin_id` (there is no
+    built-in admin row, so the audit of a no-login session has a NULL `actor_id` and `actor_kind` `local`).
+
+## 2. The existing database is not carried over
+
+**A joining app starts on a new database of the joiner set. Nothing converts a database of the standard set
+into the joiner set** (Banto neither migrates nor detects an existing database).
+
+- A joiner build started on a standard database stops at the migration check (the histories disagree).
+- **A restore onto a database of the other set is refused**: the restore at startup is not applied when the
+  target database is found to be of another set (the database, the attachments and the reservation are left
+  as they are and the reason is printed; the migration check then stops the start). Importing a backup and the
+  check of a restore candidate are per set too: a backup of the standard set cannot be imported into a joining
+  app (and the other way round).
+- The app moves its domain data to the new database by its own procedure. If you carry the audit log over,
+  fill `actor_uid` in the old rows before letting go of `users` ("Owner's decisions" 7; Banto does not rewrite
+  existing rows).
+- Keep the old database file (§4 uses it).
+
+## 3. It starts in no-login mode, then switches to login through the issuer
+
+**A joining app has the no-login mode too.** A new database starts with `auth.disabled=true` and
+`auth.disabled_role=admin` (the joiner set's `0004_auth_mode_defaults`; fixed values, `users` is not read).
+The two keys are required in a joining app as well: a database without them does not start. Grants and the
+no-login mode do not go through the issuer.
+
+When switching to login through the issuer (saving `auth.disabled=false`):
+
+- **Build the settings service with `SettingsService::new(db).without_local_accounts()`** (the same on every
+  path: REST, Tauri and CLI). The default service asks `users` whether an administrator account exists when
+  login becomes required, which is a storage error on a joiner database (it never passes silently).
+- **The wiring checks the issuer before the save**: the issuer settings exist (the pinned key list, `aud`, the
+  app's credential, the transport) and the issuer returns a **verifiable response**. The service cannot see
+  the issuer, so this check is not in the service. Switching without it leaves an app nobody can log in to
+  (there is no escape like `create-admin`).
+- **Keep a way back**: for the case where the switch was made with wrong issuer settings, have a procedure
+  (your own CLI on the database) that stops the app and puts `auth.disabled=true` back.
+- **Headless (the `banto-serve` shape)**: it does not listen in no-login mode without public viewing (the same
+  rule as before; the refusal says "switch to login through the issuer, or enable public viewing"). Someone
+  who came in through public viewing is a viewer and cannot make the switch from the screen. Switch before the
+  start with the app's CLI (the place `create-admin` had: check the issuer, save through the
+  `without_local_accounts()` service, leave one audit row). On the desktop, the no-login session (admin) can
+  switch from the settings screen.
+
+The restart after the switch and the restore check of a backup of the same set pass without reading `users`
+(checked by `joiner_set_tests` of `admin-template-core`).
+
+## 4. Personal UI settings (dock layout and the like)
+
+In a joining app a person's UI settings are owned by **`sub:<account_uid>`** (`UiSettingsOwner::Subject`). It
+is a different owner from the standard `acct:<users.id>`, and the table column differs too (`user_id` in the
+standard set, `account_uid` in the joiner set).
+
+- REST (`ui_settings_router` of `banto-server`) makes the `Subject` itself when the `AuthState` it was given is
+  a joiner's. A grant session stays `grant:<kind>`, the desktop's no-login session stays `local`.
+- **If the app is switched to joining while still on the standard database, saving personal UI settings
+  answers 500** (the table has no `account_uid` column; a read finds nothing). Move to a new database of the
+  joiner set, as in §2.
+
+### Moving the old settings (confirmed pairs only)
+
+Copy the `acct:<users.id>` rows of the old database into `sub:<account_uid>` rows of the new one. **Copy only
+the people whose pair of old account and issuer `account_uid` has been confirmed.**
+
+- **The same name alone carries nothing over.** The issuer's "tanaka" is not necessarily the person behind
+  this app's old account "tanaka" (names get reused, and you would hand over somebody else's layout). An
+  operator confirms the pair person by person (the issuer's `users.account_uid` and the old database's
+  `users.id`).
+- **Old settings whose pair cannot be confirmed are preserved separately**: keep the old database file, and
+  the same statement copies the ones confirmed later (the statement below does not overwrite a row that is
+  already there).
+
+An example for SQLite (stop the app and run it with `sqlite3` on the new database; `old.sqlite3` is a copy of
+the old database):
+
+```sql
+ATTACH DATABASE 'old.sqlite3' AS old;
+
+-- Only the confirmed pairs. One old account per account_uid.
+CREATE TEMP TABLE ui_owner_map (
+    old_user_id INTEGER PRIMARY KEY,
+    account_uid TEXT NOT NULL UNIQUE
+);
+INSERT INTO ui_owner_map (old_user_id, account_uid) VALUES
+    (2, '<the account_uid confirmed at the issuer>');
+
+-- Copy the confirmed people's rows. A row of the same key that is already in the new database stays.
+INSERT INTO ui_settings (owner, key, value, revision, account_uid, updated_at)
+SELECT 'sub:' || m.account_uid, s.key, s.value, s.revision, m.account_uid, s.updated_at
+FROM old.ui_settings AS s
+JOIN ui_owner_map AS m ON s.user_id = m.old_user_id
+WHERE true
+ON CONFLICT (owner, key) DO NOTHING;
+
+-- The rows that were not copied (no confirmed pair). They stay in the old database.
+SELECT u.id, u.username, s.key
+FROM old.ui_settings AS s
+JOIN old.users AS u ON u.id = s.user_id
+WHERE s.user_id NOT IN (SELECT old_user_id FROM ui_owner_map)
+ORDER BY u.id, s.key;
+
+DETACH DATABASE old;
+```
+
+- The table's CHECK (`owner = 'sub:' || account_uid`) refuses an owner and a column that disagree. An owner
+  starting with `acct:` does not go into a joiner database.
+- `local` and `grant:<kind>` rows (`user_id` is NULL) are not a person's. If you need them, copy them with the
+  owner unchanged (no `account_uid`).
+- PostgreSQL has no `ATTACH`. Load the old database's `ui_settings` (and `id` and `username` of `users`) into a
+  working table in the new database (for example `old_ui_settings`), run the same `INSERT … SELECT`, and drop
+  the working table.
+- `ui_settings_move_to_a_joiner_database_only_by_a_confirmed_mapping` in `joiner_set_tests` checks this
+  procedure on the two real sets.
+
+### Rows of people removed at the issuer
+
+**When a user is removed at the issuer, their UI settings rows stay in the joining app** (the joining app does
+not learn about the removal; `account_uid` is never reused, so nobody else reads them). To remove them, run it
+in your own procedure:
+
+```sql
+DELETE FROM ui_settings WHERE owner = 'sub:<account_uid>';
+```
+
+## 5. The Tauri wiring (the derived app writes it)
+
+The template's `src-tauri` has no joiner wiring and refuses to start when `Startup.users` is `None`. A joining
+desktop app is wired by the derived app, under the same rules as REST (conventions §1).
+
+- **The owner of UI settings**: make `UiSettingsOwner::Subject(<sub>)` from **the `sub` of a session the issuer
+  vouched for**. **Refuse a session with no `sub` or an empty one** (never make the owner from the user's name,
+  never fall back to `Local` or a shared owner, and never to `Account`). The no-login session is `Local`, a
+  grant is its kind.
+- **Return permissions and `identityLink` as values of the same instant**: REST's `GET /api/auth/identity`
+  returns the `permissions` and the `identityLink` of one response as one set read under the same lock as the
+  check. `AuthState::identity_link(token)` returns the value **at the call** (no check, no sliding of the idle
+  window), so a link read **after** the check, put into one response with permissions obtained before it, can
+  show "old permissions" next to `verified` when a review (a recovery that narrowed the permissions) came in
+  between - and the banner "user management cannot be reached…" disappears wrongly. When you assemble it in
+  your own command, **read the link first and run the check for the permissions after it** (a gap then only
+  gives "new permissions" with an old `unreachable`, and the banner goes away at the next reading). Do not use
+  `identity_link` in place of authorization.
+- **If you change `request_timeout`, change the screen's deadlines with it**: an app that changes the joiner's
+  `JoinerConfig::request_timeout` (10 seconds by default) sets `timeoutMs` of `createIdentityLinkMonitor`
+  (50 seconds by default) and `identityLinkTimeoutMs` of the HTTP provider (55 seconds by default) to
+  `request_timeout × 4` plus a margin (shorter than the 60-second reading interval). Too short a deadline
+  throws away the verdict the server is about to return, and the banner stays in its previous state.
+- **The settings service** is built with `without_local_accounts()` as in §3. **The login and identity
+  commands** return the same `kind`, wording and `IdentityLink` as REST (`banto_server::identity` exports the
+  constants and types).
+- Wire the screen parts (`UserManagementNotice`, `IdentityLoginNotice`, `IdentityLinkBanner` of `@banto/ui`;
+  `createIdentityLinkMonitor` of `@banto/admin-core`) into your own screens after the sample `/ui-demo/joiner`.
+
+## 6. Verify
+
+- `cargo test -p <app>-core joiner_set` (the joiner set's start, the restart after the switch, the restore
+  check, and the move of UI settings).
+- `pnpm verify:architecture` (`foundation-tables-two-sets`, dialect parity) and `pnpm verify:migrations`.
+- The first start on a new database (no login) → the switch to login through the issuer → a restart → a login
+  as a user of the issuer.
+- With the issuer stopped: the banner (unreachable) shows, and goes away after recovery.
+- Log in as two people: the UI settings are per person. Rename a user at the issuer: the layout stays.
+
+## Not included yet
+
+- A joining session cannot edit config drafts yet (to be fixed in a separate PR).
+- Screens for advancing `igen` and re-creating the key; a REST route that reads the identity without sliding
+  the idle window.
