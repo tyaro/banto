@@ -328,6 +328,16 @@ impl MigrationSet {
         }
     }
 
+    /// Expected PostgreSQL history for offline verification, without opening a database.
+    #[cfg(feature = "postgres")]
+    pub fn postgres_history(self) -> Vec<(i64, Vec<u8>, bool)> {
+        self.postgres_migrator()
+            .iter()
+            .filter(|m| !m.migration_type.is_down_migration())
+            .map(|m| (m.version, m.checksum.to_vec(), true))
+            .collect()
+    }
+
     /// This set's embedded SQLite migrations as the restore validation wants
     /// them (ADR-0034 §9), with the set's own baseline and required tables.
     /// SQLite only - backup/restore has no PostgreSQL side.

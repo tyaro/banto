@@ -24,6 +24,8 @@
 
 - feat(backup): サーバーで有効化した PostgreSQL のバックアップを、管理者が「設定 → データ管理」から作成し、進捗と保存履歴を確認できるようにした。復元は手動。
 
+- feat(backup): `banto-serve verify-pg-backup` で DB 停止中も PostgreSQL の保存内容とアプリの互換性を検査できるようにした。作成・検査時の manifest 上限は 32 MiB。
+
 - feat(backup): PostgreSQL のバックアップ作成・履歴取得を管理者専用の REST と Tauri コマンドに追加した。`banto-serve` で明示的に有効化できる。標準 Tauri は SQLite のまま。
 
 - feat(backup): PostgreSQL のローカル専用 DB で、ダンプと添付を一組で保存する Rust サービスを追加した。別 DB への復元手順と結合試験を追加。
