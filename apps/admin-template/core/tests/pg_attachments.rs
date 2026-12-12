@@ -485,8 +485,8 @@ async fn check_restore_target(
     .inspect(&password)
     .await
     .is_err());
-    // In CI the database runs inside a service container. Only local cluster
-    // tests can inspect the server's actual data volume.
+    // CI provides the local cluster directory. Developers without access to
+    // PGDATA can still exercise the SQL checks with a direct loopback connection.
     if let Some(data) = std::env::var_os("BANTO_TEST_PG_DATA") {
         let files = root.join("empty-attachments");
         std::fs::create_dir(&files).unwrap();
