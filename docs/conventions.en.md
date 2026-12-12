@@ -875,6 +875,19 @@ ordinary sessions.
   (`db::sqlite_migration_manifest()` into `BackupService::with_migrations` and `apply_pending_restore_at_startup`;
   the service layer owns no migrations). A `BackupService` without it refuses to stage. A derived app's own
   migrations are in the list as long as they live in the same `migrations-sqlite/`.
+- **One migration set per database** (Issue #1195 stage B6b, [ADR-0042](adr/0042-shared-identity-assertion.md)).
+  The set an app runs is `db::MIGRATION_SET` (type `db::MigrationSet`; the default is the current set, `Standard`),
+  chosen by one line of source (not by a feature, an environment variable or a scaffold option). The baseline
+  (`MigrationSet::baseline_version`) and the required tables (`MigrationSet::required_tables`) belong to the set, and
+  `MigrationSet::sqlite_manifest` hands them over inside the `MigrationManifest`
+  (`MigrationManifest::with_required_tables`; without it, the four tables of the current set). A new set is added as a
+  variant together with its two directories (`sqlx::migrate!` reads the directory at compile time, so the variant cannot
+  come first). **An existing database is never moved to another set.** The startup apply of a restore reads the
+  `_sqlx_migrations` of the existing target database read-only, and when not one applied row (version and checksum) is
+  a migration of the selected set, it treats the target as another set's database and **refuses to apply**
+  (`StartupRestoreError::NotApplied`; the database, the attachments and the reservation are left as they are, and the
+  normal migration run then stops the start). A target that does not exist, cannot be opened, has no history, or shares
+  at least one row (the same set at another version) is restored over as before.
 - **A backup carries the attachment files too** (Issue #1162, [design/backup-attachments-design.md](design/backup-attachments-design.md)).
   Only the backup FILE gets the table `banto_backup_attachment_files` (not a migration: the app's database never has
   it, and applying a restore drops it). `BackupService` does not depend on `banto-attachments` (§2, §4); the

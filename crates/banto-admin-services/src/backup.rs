@@ -202,7 +202,12 @@ fn warn_legacy_shared_area(db_path: &Path) {
 /// migration-history check's job ([`MigrationManifest`]). `ui_settings` is
 /// part of the v8.0.0 baseline (ADR-0034 §9): a backup from an earlier version
 /// lacks it and is refused here already.
-const REQUIRED_TABLES: [&str; 4] = ["settings", "users", "audit_log", "ui_settings"];
+///
+/// This is the list of the template's standard migration set, and what a
+/// [`MigrationManifest`] checks unless the wiring gives the list of its own
+/// set ([`MigrationManifest::with_required_tables`], ADR-0042 段 B6b): a set
+/// without `users` (a joining app's) names its own tables there.
+pub const REQUIRED_TABLES: [&str; 4] = ["settings", "users", "audit_log", "ui_settings"];
 
 /// The migrations this app embeds, as the wiring layer hands them to the
 /// restore validation (ADR-0034 §9). Table definitions and the migrator belong
@@ -220,10 +225,18 @@ const REQUIRED_TABLES: [&str; 4] = ["settings", "users", "audit_log", "ui_settin
 /// [`MigrationManifest::with_candidate_check`] adds the app's own startup
 /// conditions on top of the history (ADR-0034 §9): the checks that would stop
 /// the startup AFTER the swap are run on the candidate BEFORE it.
+///
+/// One manifest describes **one migration set** (ADR-0042 段 B6b): its
+/// migrations, its baseline, and the tables a database of that set must have
+/// ([`MigrationManifest::with_required_tables`]). An app that can run more
+/// than one set builds the manifest of the set it selected. The same manifest
+/// also keeps a pending restore away from an existing database of ANOTHER set
+/// (see [`BackupService::apply_pending_restore_at_startup_with_attachments`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrationManifest {
     migrations: Vec<(i64, Vec<u8>)>,
     baseline_version: i64,
+    required_tables: Vec<String>,
     candidate_check: Option<CandidateCheck>,
 }
 
@@ -385,8 +398,22 @@ impl MigrationManifest {
         Self {
             migrations: migrations.into_iter().collect(),
             baseline_version,
+            required_tables: REQUIRED_TABLES.iter().map(|t| t.to_string()).collect(),
             candidate_check: None,
         }
+    }
+
+    /// The tables a database of this migration set must have, in place of the
+    /// default [`REQUIRED_TABLES`] (ADR-0042 段 B6b). Table presence only, like
+    /// the default: name the tables the Banto foundation owns in this set, not
+    /// the app's domain tables.
+    pub fn with_required_tables<I, S>(mut self, tables: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.required_tables = tables.into_iter().map(Into::into).collect();
+        self
     }
 
     /// Also run `check` - the app's startup conditions - on every restore
@@ -812,7 +839,7 @@ fn unique_path(dir: &Path, base_stem: &str, ext: &str) -> PathBuf {
 /// Validate that `path` is an intact, restorable Banto database (spec M17):
 /// opened read-only (never mutates the candidate file), `PRAGMA
 /// integrity_check` must report exactly `"ok"`, and every table in
-/// [`REQUIRED_TABLES`] must exist. Returns `BantoError::Validation` with a
+/// the manifest's required tables ([`REQUIRED_TABLES`] by default) must exist. Returns `BantoError::Validation` with a
 /// human-readable reason on any failure - callers (`stage_restore_from_file`/
 /// `stage_restore_from_bytes`/`apply_pending_restore_at_startup`) all rely on
 /// this to keep a bad file from ever reaching `restore-pending.sqlite3` (or,
@@ -883,7 +910,7 @@ async fn run_validation_checks(
         ))));
     }
 
-    for table in REQUIRED_TABLES {
+    for table in &manifest.required_tables {
         let exists: Option<String> =
             sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
                 .bind(table)
@@ -956,6 +983,83 @@ async fn check_migration_history(
         }
     }
     Ok(())
+}
+
+/// What the existing database at the restore target is, as far as the
+/// selected migration set can tell (ADR-0042 段 B6b).
+#[derive(Debug, PartialEq, Eq)]
+enum TargetSet {
+    /// Nothing says it is another set's database: there is no file, it cannot
+    /// be opened or read (a damaged database is what a restore repairs), it
+    /// has no sqlx history, or its history shares at least one migration with
+    /// the manifest (the same set - an older or newer version included).
+    NotKnownToDiffer,
+    /// A migrated database whose history has NOTHING in common with the
+    /// manifest: not one applied `(version, checksum)` is a migration of the
+    /// selected set. `first_version` is the lowest applied version, for the
+    /// message.
+    AnotherSet { first_version: i64 },
+}
+
+/// Read the migration history of the existing database at `db_path`
+/// (read-only: nothing is changed, not even checkpointed) and compare it
+/// with `manifest`. Every failure to look is [`TargetSet::NotKnownToDiffer`]:
+/// only a history that was READ and has no migration of this set is reported.
+async fn target_set(db_path: &Path, manifest: &MigrationManifest) -> TargetSet {
+    if !tokio::fs::try_exists(db_path).await.unwrap_or(false) {
+        return TargetSet::NotKnownToDiffer;
+    }
+    // A read-only connection to a WAL database still creates the `-wal` /
+    // `-shm` sidecars when they are not there, and cannot remove them. With
+    // no `-wal` the main file is the whole database, so it is opened
+    // `immutable` (no sidecar, no lock): a refused target is left exactly as
+    // it was found. With a `-wal` (the last process did not close cleanly)
+    // the history may be in it, so it is read through the sidecars that
+    // already exist.
+    let wal_path = PathBuf::from(format!("{}-wal", db_path.display()));
+    let has_wal = tokio::fs::try_exists(&wal_path).await.unwrap_or(true);
+    let options = SqliteConnectOptions::new()
+        .filename(db_path)
+        .create_if_missing(false)
+        .read_only(true)
+        .immutable(!has_wal);
+    let Ok(mut conn) = SqliteConnection::connect_with(&options).await else {
+        return TargetSet::NotKnownToDiffer;
+    };
+    let applied: Result<Vec<(i64, Vec<u8>)>, sqlx::Error> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&mut conn)
+            .await;
+    // Closed on every path (Windows keeps the file locked otherwise).
+    let _ = conn.close().await;
+    let Ok(applied) = applied else {
+        return TargetSet::NotKnownToDiffer;
+    };
+    let Some((first_version, _)) = applied.first() else {
+        return TargetSet::NotKnownToDiffer;
+    };
+    let shares_a_migration = applied
+        .iter()
+        .any(|(version, checksum)| manifest.checksum_of(*version) == Some(checksum.as_slice()));
+    if shares_a_migration {
+        TargetSet::NotKnownToDiffer
+    } else {
+        TargetSet::AnotherSet {
+            first_version: *first_version,
+        }
+    }
+}
+
+/// The refusal for a pending restore whose target is another migration set's
+/// database (ADR-0042 段 B6b).
+fn target_is_another_set(db_path: &Path, first_version: i64) -> BantoError {
+    validation_err(format!(
+        "リストアを適用しませんでした。復元先のデータベース（{}）は、このアプリが選んだ migration の組のものではありません\
+         （適用済みの migration {first_version} 以降に、このアプリの migration と同じものが 1 つもありません）。\
+         データベースと添付ファイルは変更していません。リストアの予約も残しています。\
+         データベースのパスの設定が正しいかを確かめてください",
+        db_path.display()
+    ))
 }
 
 /// Backup/restore service (spec M17): `Clone` is cheap (`Db` is `Arc`-backed,
@@ -1798,6 +1902,16 @@ impl BackupService {
     ///   the SQLite header other than `D` and its sidecars, or one that cannot
     ///   be read): the two may share `A`, and ids cannot tell whose file is
     ///   whose (owner decision on #1164).
+    /// - `D` exists and is a database of **another migration set** (ADR-0042
+    ///   段 B6b): its `_sqlx_migrations` history was read and not one applied
+    ///   `(version, checksum)` is a migration of `manifest`. `manifest`
+    ///   vouches for `P` only; without this, a build that selected one set and
+    ///   points at another set's database by mistake would replace it before
+    ///   the normal migration run notices. Looked at read-only, before the
+    ///   checkpoint. This is not a migration of the existing database, and it
+    ///   is refused only when it could be told: a `D` that does not exist,
+    ///   cannot be opened or read, has no history, or shares a migration with
+    ///   `manifest` (the same set, any version) is restored over as before.
     /// - An entry of `A` the current database has no `attachments` row for (a
     ///   leftover, another name, a sub-directory) cannot be moved to
     ///   `A.pre-restore-<stamp>`. (Normally it is moved there and the restore
@@ -1864,6 +1978,13 @@ impl BackupService {
         // and a pending file placed by hand.)
         if let (Some(count @ 1..), None) = (embedded_count, attachments_dir) {
             return Err(NotApplied(attachments_dir_not_wired(count)));
+        }
+        // ADR-0042 段 B6b: the manifest has vouched for the CANDIDATE. The
+        // existing database it would replace must not be another migration
+        // set's - checked before the checkpoint below, so a refused target is
+        // not even written to.
+        if let TargetSet::AnotherSet { first_version } = target_set(db_path, manifest).await {
+            return Err(NotApplied(target_is_another_set(db_path, first_version)));
         }
         // The attachments directory is replaced only when the backup carries
         // attachment files AND the wiring said where they live.
@@ -2534,6 +2655,7 @@ mod tests {
 
     /// Issue #1162: backups that carry attachment files.
     mod attachments;
+    mod migration_sets;
 
     /// Create the tables [`validate_sqlite_file`] requires ([`REQUIRED_TABLES`])
     /// inline, with the columns the tests below insert into. This crate owns no
