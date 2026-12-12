@@ -77,6 +77,8 @@ pub use config_drafts::{
     config_changed_event, config_draft_changed_event, config_drafts_router, ConfigDraftsAccess,
     ConfigDraftsGate, DEFAULT_CONFIG_HISTORY_PAGE,
 };
+#[cfg(all(test, feature = "identity"))]
+pub(crate) use config_drafts::{editor_of as config_editor_of, tests as config_drafts_tests};
 pub use system_info::{system_info_router, MetricsProbe, SystemInfo, SystemMetrics};
 #[cfg(all(test, feature = "identity"))]
 pub(crate) use ui_settings::owner_of as ui_settings_owner_of;

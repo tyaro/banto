@@ -602,6 +602,114 @@ async fn another_person_cannot_take_write_extend_or_release() {
     assert_eq!(after, before);
 }
 
+/// A joining app's person edits as `sub:<account_uid>` (ADR-0042). The
+/// holder is compared as a whole string, so the same rules hold: another
+/// `sub` - also one that starts with the holder's, or carries the same
+/// display name - and an `acct:` / `grant:` holder with the same text after
+/// the prefix are other people.
+#[tokio::test]
+async fn a_sub_holder_is_one_person_and_nobody_else() {
+    let editor = |holder: &str, name: &str| ConfigEditor {
+        holder: holder.to_string(),
+        name: name.to_string(),
+    };
+    let f = fixture().await;
+    let a = editor("sub:1", "alice");
+    let (lease, revision) = start_draft(&f, &a, json!({"limit": 2})).await;
+    let before = f.state(&a).await;
+    assert!(before.lock_is_mine);
+
+    for other in [
+        editor("sub:2", "bob"),
+        // the same name is not the same person
+        editor("sub:2", "alice"),
+        // a `sub` that starts with, or is the start of, the holder's
+        editor("sub:12", "alice"),
+        editor("sub:", "alice"),
+        // the same text behind another prefix
+        editor("acct:1", "alice"),
+        editor("grant:1", "alice"),
+        editor("1", "alice"),
+        editor("local", "alice"),
+    ] {
+        let who = other.holder.clone();
+        let current = conflict(f.svc.lock_acquire(TARGET, &other).await, "lock_held");
+        assert_eq!(current["lock"]["holderName"], "alice", "{who}");
+        // a conflict names the holder by the display name only
+        assert!(!current.to_string().contains("sub:"), "{who}: {current}");
+        conflict(
+            f.svc
+                .draft_put(TARGET, &other, &json!({"limit": 9}), &revision, None)
+                .await,
+            "lock_required",
+        );
+        conflict(
+            f.svc.draft_discard(TARGET, &other, &revision).await,
+            "lock_required",
+        );
+        conflict(
+            f.svc.publish(TARGET, &other, &revision, &stamp(None)).await,
+            "lock_held",
+        );
+        conflict(
+            f.svc.lock_extend(TARGET, &other, &lease).await,
+            "lock_required",
+        );
+        assert!(
+            !f.svc.lock_release(TARGET, &other, &lease).await.unwrap(),
+            "{who}"
+        );
+        assert!(!f.state(&other).await.lock_is_mine, "{who}");
+        assert_eq!(f.state(&a).await, before, "{who}");
+    }
+
+    // the same person in another tab takes the lock over (a new lease), and
+    // the old tab's lease no longer acts - as for an account
+    let newer = f.svc.lock_acquire(TARGET, &a).await.unwrap();
+    assert_ne!(newer.lease, lease);
+    conflict(f.svc.lock_extend(TARGET, &a, &lease).await, "lock_required");
+    let saved = f
+        .svc
+        .draft_put(TARGET, &a, &json!({"limit": 3}), &revision, None)
+        .await
+        .unwrap();
+
+    // the administrator's release records the holder as it is stored
+    let removed = f
+        .svc
+        .lock_force_release(TARGET, &newer.lease)
+        .await
+        .unwrap();
+    assert_eq!(removed.holder, "sub:1");
+    assert_eq!(
+        unlock_audit_detail(&removed),
+        json!({ "holder": "sub:1", "holderName": "alice" })
+    );
+    // ... and the `acct:` holder with the same number does not inherit the
+    // draft's lock: it must take its own
+    let account = editor("acct:1", "alice");
+    conflict(
+        f.svc
+            .draft_put(
+                TARGET,
+                &account,
+                &json!({"limit": 4}),
+                &saved.revision,
+                None,
+            )
+            .await,
+        "lock_required",
+    );
+    f.svc.lock_acquire(TARGET, &account).await.unwrap();
+    assert!(!f.state(&a).await.lock_is_mine);
+    conflict(
+        f.svc
+            .draft_put(TARGET, &a, &json!({"limit": 5}), &saved.revision, None)
+            .await,
+        "lock_required",
+    );
+}
+
 #[tokio::test]
 async fn an_old_tab_cannot_release_or_extend_the_newer_tabs_lock() {
     let f = fixture().await;
