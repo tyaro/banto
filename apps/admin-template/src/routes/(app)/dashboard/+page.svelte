@@ -36,7 +36,11 @@
 		type PanelContent
 	} from '@banto/dock-svelte';
 	import { getUiSettings } from '#lib/banto/setup.js';
-	import { createAppPanelPopOut, createLayoutSaveWatch } from '#lib/banto/popout.js';
+	import {
+		createAppPanelPopOut,
+		createLayoutSaveWatch,
+		waitForPopOutFocus
+	} from '#lib/banto/popout.js';
 	import { isDockEscapeBlocked } from '#lib/banto/dockEscape.js';
 	import { dockMessages } from '#lib/banto/dockMessages.js';
 	import {
@@ -511,14 +515,8 @@
 		// window shows MemoWidget's static memo text, not this page's draft.)
 		detach: async (content) => {
 			const host = dockHost;
-			if (!host) return false;
-			// Let the browser publish the focus change before removing the
-			// button NVDA is still reading (#1224). It leaves with its pane.
-			if (viewMenu?.focusTrigger()) {
-				await new Promise<void>((resolve) => {
-					requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-				});
-			}
+			if (!host || document.hidden) return false;
+			if (viewMenu?.focusTrigger() && !(await waitForPopOutFocus())) return false;
 			return host === dockHost && (await host.closePanel(content.id)) === 'applied';
 		},
 		// Round-trip contract (spec §5.3 v2): when a popped-out panel's native
