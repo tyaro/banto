@@ -137,7 +137,7 @@ async fn check_pg_target(
     major: i32,
     budget: u64,
     backup: &std::path::Path,
-    attachments: Option<u64>,
+    attachments: Option<&[u64]>,
 ) -> Result<(), &'static str> {
     use admin_template_core::pg_restore_target::Target;
     let database = std::env::var("BANTO_PG_RESTORE_DB")
@@ -153,11 +153,11 @@ async fn check_pg_target(
         .ok_or("BANTO_PG_RESTORE_PGDATA を指定してください")?;
     let files = std::env::var_os("BANTO_PG_RESTORE_ATTACHMENTS_DIR").map(PathBuf::from);
     let files = match attachments {
-        Some(bytes) => Some((
+        Some(sizes) => Some((
             files
                 .as_deref()
                 .ok_or("BANTO_PG_RESTORE_ATTACHMENTS_DIR を指定してください")?,
-            bytes,
+            sizes,
         )),
         None => None,
     };
@@ -176,13 +176,13 @@ async fn check_pg_target(
         "復元先の接続・権限・主要オブジェクトの有無と容量を確認しました。DB 用必要量 {budget} バイト、空き {} バイト。",
         space.db_available
     );
-    if let (Some(free), Some(bytes)) = (space.attachment_available, attachments) {
+    if let (Some(free), Some(bytes)) = (space.attachment_available, space.attachment_required) {
         let location = if space.shared_volume {
             "DB と同じドライブ"
         } else {
             "別ドライブ"
         };
-        println!("添付 {bytes} バイト、空き {free} バイト（{location}）。");
+        println!("添付の必要量（管理領域の見積もり込み）{bytes} バイト、空き {free} バイト（{location}）。");
     }
     Ok(())
 }
@@ -218,8 +218,8 @@ async fn verify_pg_backup(args: &[String], target_budget: Option<u64>) -> i32 {
         postgres_major,
         max_bytes: 8 * 1024 * 1024 * 1024,
     };
-    match check.verify_with_attachment_bytes(id).await {
-        Ok((result, bytes)) => {
+    match check.verify_with_attachment_sizes(id).await {
+        Ok((result, sizes)) => {
             let attachments = result
                 .attachment_count
                 .map_or_else(|| "添付対象外".into(), |n| format!("添付 {n} 件"));
@@ -229,7 +229,7 @@ async fn verify_pg_backup(args: &[String], target_budget: Option<u64>) -> i32 {
                     postgres_major,
                     budget,
                     &destination,
-                    result.attachment_count.map(|_| bytes),
+                    result.attachment_count.map(|_| sizes.as_slice()),
                 )
                 .await
                 {

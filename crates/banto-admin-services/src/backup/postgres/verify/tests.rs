@@ -55,8 +55,8 @@ async fn checks_completed_sets_and_distinguishes_empty_from_disabled() {
         let root = tempfile::tempdir().unwrap();
         let id = fixture(root.path(), count);
         let mut config = check(root.path());
-        let (result, bytes) = config.verify_with_attachment_bytes(id).await.unwrap();
-        assert_eq!(bytes, 6 * count.unwrap_or_default());
+        let (result, sizes) = config.verify_with_attachment_sizes(id).await.unwrap();
+        assert_eq!(sizes, vec![3; 2 * count.unwrap_or_default() as usize]);
         assert_eq!(result.attachment_count, count);
         assert_eq!(result.payload_bytes, 5 + 6 * count.unwrap_or_default());
         config.max_bytes = result.payload_bytes - 1;

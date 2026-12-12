@@ -548,6 +548,24 @@ async fn check_restore_target(
     )
     .await;
     let permission = PgPool::connect(&url_for(admin, &db, None)).await.unwrap();
+    // No tables yet, but a restore with --no-privileges would still apply
+    // this role's default grants to newly created tables.
+    exec(
+        &permission,
+        &format!("ALTER DEFAULT PRIVILEGES FOR ROLE {role} GRANT SELECT ON TABLES TO PUBLIC"),
+    )
+    .await;
+    permission.close().await;
+    assert!(matches!(
+        target.inspect(&password).await,
+        Err("復元先に既定の権限設定があります。新しい空 DB を用意してください")
+    ));
+    let permission = PgPool::connect(&url_for(admin, &db, None)).await.unwrap();
+    exec(
+        &permission,
+        &format!("ALTER DEFAULT PRIVILEGES FOR ROLE {role} REVOKE SELECT ON TABLES FROM PUBLIC"),
+    )
+    .await;
     exec(
         &permission,
         "REVOKE CREATE ON SCHEMA public FROM PUBLIC, pg_database_owner",

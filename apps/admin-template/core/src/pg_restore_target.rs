@@ -30,6 +30,7 @@ pub struct CheckedDatabase {
 pub struct Capacity {
     pub db_available: u64,
     pub attachment_available: Option<u64>,
+    pub attachment_required: Option<u64>,
     pub shared_volume: bool,
 }
 
@@ -120,7 +121,7 @@ impl Target<'_> {
         // Check for user objects (FirstNormalObjectId = 16384). Count every
         // other connection: backend_type can be NULL for another role.
         // No probe DDL or sequence increments, even in a rolled-back transaction.
-        let (used, active): (bool, bool) = sqlx::query_as(
+        let (used, defaults, active): (bool, bool, bool) = sqlx::query_as(
             "SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname <> 'public'
                          AND nspname <> 'information_schema' AND nspname !~ '^pg_')
                 OR EXISTS (SELECT FROM pg_class WHERE oid >= 16384)
@@ -130,6 +131,7 @@ impl Target<'_> {
                 OR EXISTS (SELECT FROM pg_largeobject_metadata)
                 OR EXISTS (SELECT FROM pg_event_trigger)
                 OR EXISTS (SELECT FROM pg_publication),
+                EXISTS (SELECT FROM pg_default_acl),
                 EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
                          AND pid<>pg_backend_pid())",
         )
@@ -137,6 +139,9 @@ impl Target<'_> {
         .await
         .map_err(|_| QUERY)?;
         tx.rollback().await.map_err(|_| QUERY)?;
+        if defaults {
+            return Err("復元先に既定の権限設定があります。新しい空 DB を用意してください");
+        }
         if used {
             return Err("復元先に既存のオブジェクトがあります。新しい空 DB を用意してください");
         }
@@ -158,7 +163,7 @@ impl CheckedDatabase {
         &self,
         data_dir: &Path,
         db_budget: u64,
-        attachments: Option<(&Path, u64)>,
+        attachments: Option<(&Path, &[u64])>,
         backup_root: &Path,
     ) -> Result<Capacity> {
         space::inspect(self, data_dir, db_budget, attachments, backup_root)

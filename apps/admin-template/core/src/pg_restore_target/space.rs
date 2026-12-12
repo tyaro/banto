@@ -16,6 +16,7 @@ struct Volume {
     #[cfg(unix)]
     id: u64,
     free: u64,
+    unit: u64,
 }
 
 #[cfg(unix)]
@@ -38,6 +39,11 @@ fn volume(path: &Path) -> Result<Volume> {
     Ok(Volume {
         id,
         free: free.try_into().map_err(|_| DISK)?,
+        // Prefer the larger block size for a conservative estimate.
+        unit: u128::from(stats.f_frsize)
+            .max(u128::from(stats.f_bsize))
+            .try_into()
+            .map_err(|_| DISK)?,
     })
 }
 
@@ -45,16 +51,25 @@ fn volume(path: &Path) -> Result<Volume> {
 fn volume(path: &Path) -> Result<Volume> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
-        GetDiskFreeSpaceExW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+        GetDiskFreeSpaceExW, GetDiskFreeSpaceW, GetVolumeNameForVolumeMountPointW,
+        GetVolumePathNameW,
     };
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let mut root = vec![0u16; 32768];
     let mut id = vec![0u16; 64];
     let mut free = 0;
+    let (mut sectors, mut bytes, mut unused_free, mut unused_total) = (0, 0, 0, 0);
     // SAFETY: canonical filesystem paths contain no embedded NUL. Buffers
     // stay live for the calls, lengths are in WCHARs and unused outputs are optional.
     unsafe {
         if GetVolumePathNameW(name.as_ptr(), root.as_mut_ptr(), root.len() as u32) == 0
+            || GetDiskFreeSpaceW(
+                root.as_ptr(),
+                &mut sectors,
+                &mut bytes,
+                &mut unused_free,
+                &mut unused_total,
+            ) == 0
             || GetVolumeNameForVolumeMountPointW(root.as_ptr(), id.as_mut_ptr(), id.len() as u32)
                 == 0
             || GetDiskFreeSpaceExW(
@@ -67,7 +82,11 @@ fn volume(path: &Path) -> Result<Volume> {
             return Err(DISK);
         }
     }
-    Ok(Volume { id, free })
+    Ok(Volume {
+        id,
+        free,
+        unit: u64::from(sectors) * u64::from(bytes),
+    })
 }
 
 fn folder(path: &Path) -> Result<PathBuf> {
@@ -113,16 +132,33 @@ fn overlaps(left: &Path, right: &Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
 }
 
-fn capacity(db: Volume, budget: u64, attachments: Option<(Volume, u64)>) -> Result<Capacity> {
+// Round each body and thumbnail separately. Allow one additional allocation
+// unit per file for metadata and one for the new attachment directory.
+fn attachment_budget(sizes: &[u64], unit: u64) -> Result<u64> {
+    if unit == 0 {
+        return Err(DISK);
+    }
+    let blocks = sizes.iter().try_fold(1u64, |total, size| {
+        total.checked_add(size.div_ceil(unit))?.checked_add(1)
+    });
+    blocks
+        .and_then(|n| n.checked_mul(unit))
+        .ok_or("添付の必要容量を計算できません")
+}
+
+fn capacity(db: Volume, budget: u64, attachments: Option<(Volume, &[u64])>) -> Result<Capacity> {
     if budget == 0 || db.free < budget {
         return Err(SPACE);
     }
     let mut result = Capacity {
         db_available: db.free,
         attachment_available: None,
+        attachment_required: None,
         shared_volume: false,
     };
-    if let Some((files, bytes)) = attachments {
+    if let Some((files, sizes)) = attachments {
+        let bytes = attachment_budget(sizes, files.unit)?;
+        result.attachment_required = Some(bytes);
         result.shared_volume = db.id == files.id;
         result.attachment_available = Some(files.free);
         if result.shared_volume {
@@ -136,11 +172,17 @@ fn capacity(db: Volume, budget: u64, attachments: Option<(Volume, u64)>) -> Resu
     Ok(result)
 }
 
+// PostgreSQL writes MyStartTime to the lock file before recording PgStartTime
+// (postmaster.c). Allow that sequence to cross one whole-second boundary.
+fn same_start(pid_time: i64, server_time: i64) -> bool {
+    pid_time > 0 && matches!(server_time.checked_sub(pid_time), Some(0 | 1))
+}
+
 pub(super) fn inspect(
     db: &CheckedDatabase,
     data: &Path,
     budget: u64,
-    attachments: Option<(&Path, u64)>,
+    attachments: Option<(&Path, &[u64])>,
     backup: &Path,
 ) -> Result<Capacity> {
     let data = folder(data)?;
@@ -153,8 +195,9 @@ pub(super) fn inspect(
     let pid = fs::read_to_string(data.join("postmaster.pid")).map_err(|_| CLUSTER)?;
     let mut lines = pid.lines();
     let location = lines.nth(1).ok_or(CLUSTER)?;
+    let pid_time = lines.next().and_then(|s| s.parse().ok()).ok_or(CLUSTER)?;
     if fs::canonicalize(location).map_err(|_| CLUSTER)? != data
-        || lines.next().and_then(|s| s.parse().ok()) != Some(db.started)
+        || !same_start(pid_time, db.started)
         || lines.next().and_then(|s| s.parse().ok()) != Some(db.port)
         || fs::read_to_string(data.join("PG_VERSION"))
             .map_err(|_| CLUSTER)?
@@ -173,7 +216,7 @@ pub(super) fn inspect(
         }
         disk.free = disk.free.min(other.free);
     }
-    let files = if let Some((dir, bytes)) = attachments {
+    let files = if let Some((dir, sizes)) = attachments {
         let dir = folder(dir)?;
         if overlaps(&dir, &data)
             || overlaps(&dir, &backup)
@@ -184,7 +227,7 @@ pub(super) fn inspect(
         if !can_populate(&dir) {
             return Err("添付の復元先に書き込む権限を確認してください");
         }
-        Some((volume(&dir)?, bytes))
+        Some((volume(&dir)?, sizes))
     } else {
         None
     };
@@ -201,7 +244,17 @@ mod tests {
             #[cfg(unix)]
             id: n.into(),
             free,
+            unit: 4096,
         }
+    }
+
+    #[test]
+    fn startup_can_cross_a_second_but_not_reverse_or_drift() {
+        assert!(same_start(100, 100));
+        assert!(same_start(100, 101));
+        assert!(!same_start(100, 99));
+        assert!(!same_start(100, 102));
+        assert!(!same_start(0, 0));
     }
 
     #[test]
@@ -210,21 +263,33 @@ mod tests {
         let path = folder(temp.path()).unwrap();
         let available = volume(&path).unwrap();
         assert!(available.free > 0);
+        assert!(available.unit > 0);
         assert!(can_populate(&path));
         assert_eq!(fs::read_dir(path).unwrap().count(), 0);
     }
 
     #[test]
     fn groups_space_by_volume_and_fails_closed_on_overflow() {
-        assert!(capacity(disk(1, 10), 8, Some((disk(1, 10), 3))).is_err());
-        assert!(
-            capacity(disk(1, 11), 8, Some((disk(1, 11), 3)))
-                .unwrap()
-                .shared_volume
-        );
-        assert!(capacity(disk(1, 8), 8, Some((disk(2, 3), 3))).is_ok());
-        assert!(capacity(disk(1, 8), 8, Some((disk(2, 2), 3))).is_err());
-        assert!(capacity(disk(1, u64::MAX), u64::MAX, Some((disk(1, u64::MAX), 1))).is_err());
+        let tiny = [1; 100];
+        let required = 201 * 4096;
+        for id in [1, 2] {
+            let limit = if id == 1 { required + 8 } else { required };
+            let check = |free| capacity(disk(1, limit), 8, Some((disk(id, free), &tiny)));
+            assert!(check(limit - 1).is_err());
+            let ok = check(limit).unwrap();
+            assert_eq!(ok.shared_volume, id == 1);
+            assert_eq!(ok.attachment_required, Some(required));
+        }
+        assert!(capacity(disk(1, u64::MAX), u64::MAX, Some((disk(1, u64::MAX), &[1]))).is_err());
         assert!(capacity(disk(1, 0), 1, None).is_err());
+    }
+
+    #[test]
+    fn rounds_files_individually_and_reserves_metadata() {
+        assert_eq!(attachment_budget(&[], 4096).unwrap(), 4096);
+        assert_eq!(attachment_budget(&[0, 4096, 4097], 4096).unwrap(), 7 * 4096);
+        assert!(attachment_budget(&[1], 0).is_err());
+        assert!(attachment_budget(&[u64::MAX], 1).is_err());
+        assert!(attachment_budget(&[u64::MAX], 4096).is_err());
     }
 }
