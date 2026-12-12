@@ -924,6 +924,11 @@ struct Caller {
     /// no-login session as `local`. Decided from the session's VARIANT, like
     /// `actor` (conventions §10), and NOT the audit attribution: the no-login
     /// session's settings are `local`'s, not the built-in `admin`'s.
+    ///
+    /// A joining app's desktop wiring (the downstream writes it, ADR-0042
+    /// 決定 3) makes `UiSettingsOwner::Subject(<the assertion's sub>)` for a
+    /// session the issuer vouched for, as REST's `owner_of` does (段 B6d) -
+    /// never `Account`, and nothing when the session has no `sub`.
     ui_owner: UiSettingsOwner,
 }
 
@@ -4126,6 +4131,9 @@ async fn require_config(state: &AppState, duty: ConfigDuty) -> Result<Caller, Ba
 fn config_editor_of(caller: &Caller) -> ConfigEditor {
     let holder = match &caller.ui_owner {
         UiSettingsOwner::Account(id) => format!("acct:{id}"),
+        // A joining app's person (ADR-0042 段 B6d). `Caller::of` never makes
+        // one here: the template is not wired as a joining app.
+        UiSettingsOwner::Subject(sub) => format!("sub:{sub}"),
         UiSettingsOwner::Grant(kind) => format!("grant:{kind}"),
         UiSettingsOwner::Local => "local".to_string(),
     };

@@ -2141,3 +2141,256 @@ fn user_management_takes_only_a_display_name_and_a_plain_http_url() {
         assert_eq!(hub.clone().with_url(url).unwrap().url(), Some(url));
     }
 }
+
+// --- UI 設定の持ち主（段 B6d）----------------------------------------------------------------
+
+/// 参加のアプリの UI 設定: `users` の無い DB に、参加の組の `ui_settings` だけを持つ。
+/// DDL は、アプリの `migrations-joiner-sqlite/0003_ui_settings.sql` と**同じに保つ**（本物の
+/// migration に対する試験は、アプリの `joiner_set_tests`）。
+async fn joiner_ui_settings() -> (
+    banto_admin_services::settings::SettingsService,
+    banto_storage::Db,
+) {
+    let db = banto_storage::Db::connect_sqlite_memory()
+        .await
+        .expect("connect");
+    sqlx::query(
+        "CREATE TABLE ui_settings (
+            owner       TEXT NOT NULL,
+            key         TEXT NOT NULL,
+            value       TEXT NOT NULL,
+            revision    TEXT NOT NULL,
+            account_uid TEXT,
+            updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (owner, key),
+            CONSTRAINT ui_settings_owner_matches_account CHECK (
+                (account_uid IS NULL AND owner NOT LIKE 'sub:%' AND owner NOT LIKE 'acct:%')
+                OR (account_uid IS NOT NULL AND owner = 'sub:' || account_uid)
+            )
+        )",
+    )
+    .execute(db.as_sqlite().expect("sqlite handle"))
+    .await
+    .expect("create ui_settings");
+    (
+        banto_admin_services::settings::SettingsService::new(db.clone()),
+        db,
+    )
+}
+
+/// `ui_settings` の全部の行 `(owner, key, value, account_uid)`。
+async fn ui_rows(db: &banto_storage::Db) -> Vec<(String, String, String, Option<String>)> {
+    sqlx::query_as("SELECT owner, key, value, account_uid FROM ui_settings ORDER BY owner, key")
+        .fetch_all(db.as_sqlite().expect("sqlite handle"))
+        .await
+        .expect("read ui_settings")
+}
+
+fn revision_of(reply: &crate::identity::tests::Reply) -> String {
+    let body: serde_json::Value = serde_json::from_str(&reply.text).expect("JSON");
+    body["revision"].as_str().expect("a revision").to_string()
+}
+
+/// 参加のセッションの UI 設定の持ち主は、証明の `sub`（`sub:<account_uid>`）。別の人の `sub` は別の
+/// 持ち主で、読めず、上書きも削除もできない。grant のセッションは参加でも `grant:<kind>`。口の規則は
+/// 自前のアプリと同じ: `require_auth` だけ（セッションが無ければ 401）で、監査の行は書かない。
+#[tokio::test]
+async fn a_joining_session_s_ui_settings_belong_to_its_sub() {
+    let rig = Rig::start().await;
+    rig.hub
+        .role
+        .users()
+        .create_user("bob", PASSWORD, "bob", Role::Viewer)
+        .await
+        .expect("create bob at the issuer");
+    let (settings, db) = joiner_ui_settings().await;
+    let app = crate::routes::ui_settings_router(settings, rig.auth.clone());
+    let path = "/api/ui-settings/dock.layout";
+
+    let alice = rig.login(false).await;
+    let bob = match rig
+        .auth
+        .login_rate_limited(Some(IP), "bob", PASSWORD, false)
+        .await
+    {
+        LoginOutcome::Success(token) => token,
+        other => panic!("login failed: {other:?}"),
+    };
+    let alice_uid = rig.alice_uid().await;
+    let bob_uid = rig
+        .pass(&bob)
+        .await
+        .0
+        .identity
+        .account_id
+        .expect("bob's sub");
+    assert_ne!(alice_uid, bob_uid);
+    let audited = rig.audit_rows().await.len();
+
+    // セッションが無ければ 401（読み・書き・削除とも）。何も書かれない。
+    for method in [Method::GET, Method::PUT, Method::DELETE] {
+        let body = (method == Method::PUT).then_some(r#"{"value":"anonymous"}"#);
+        let refused = call(&app, method, path, None, body).await;
+        assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    }
+    assert!(ui_rows(&db).await.is_empty());
+
+    // alice が書く: 行の持ち主は `sub:<alice の account_uid>` で、`account_uid` の列も同じ。
+    let put = call(
+        &app,
+        Method::PUT,
+        path,
+        Some(&alice),
+        Some(r#"{"value":"left"}"#),
+    )
+    .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+    let alice_revision = revision_of(&put);
+    assert_eq!(
+        ui_rows(&db).await,
+        vec![(
+            format!("sub:{alice_uid}"),
+            "dock.layout".to_string(),
+            "left".to_string(),
+            Some(alice_uid.clone()),
+        )]
+    );
+    let read = call(&app, Method::GET, path, Some(&alice), None).await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&read.text).unwrap(),
+        json!({ "value": "left", "revision": alice_revision })
+    );
+
+    // bob には見えない。alice の revision では上書きも削除もできない（自分の行が無いので 409）。
+    let read = call(&app, Method::GET, path, Some(&bob), None).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&read.text).unwrap(),
+        json!({ "value": null, "revision": "0" })
+    );
+    let stolen = json!({ "value": "stolen", "ifRevision": alice_revision }).to_string();
+    let refused = call(&app, Method::PUT, path, Some(&bob), Some(&stolen)).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    let refused = call(
+        &app,
+        Method::DELETE,
+        &format!("{path}?ifRevision={alice_revision}"),
+        Some(&bob),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    let deleted = call(&app, Method::DELETE, path, Some(&bob), None).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    // bob の書き込みは bob の行になる。
+    let put = call(
+        &app,
+        Method::PUT,
+        path,
+        Some(&bob),
+        Some(r#"{"value":"right"}"#),
+    )
+    .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+
+    // grant のセッションは、参加の状態でも種類が持ち主（`sub:` にも、人の行にもならない）。
+    let spec = crate::grant::GrantSpec::new(
+        crate::grant::GrantKind::public_viewer(),
+        Identity {
+            id: crate::grant::PUBLIC_VIEWER_ID.to_string(),
+            name: crate::grant::PUBLIC_VIEWER_ID.to_string(),
+            role: "viewer".to_string(),
+            // grant の identity が何を持っていても、人の持ち主にはしない。
+            account_id: Some(alice_uid.clone()),
+        },
+        Arc::new(|| Box::pin(async { Ok(true) })),
+    );
+    let grant = rig
+        .auth
+        .issue_grant_token(&spec, rig.auth.grant_generation(&spec.kind))
+        .expect("a grant session");
+    let read = call(&app, Method::GET, path, Some(&grant), None).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&read.text).unwrap(),
+        json!({ "value": null, "revision": "0" })
+    );
+    let put = call(
+        &app,
+        Method::PUT,
+        path,
+        Some(&grant),
+        Some(r#"{"value":"kiosk"}"#),
+    )
+    .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+
+    let grant_owner = format!("grant:{}", spec.kind.as_str());
+    let mut expected = vec![
+        (grant_owner, "kiosk".to_string(), None),
+        (
+            format!("sub:{alice_uid}"),
+            "left".to_string(),
+            Some(alice_uid.clone()),
+        ),
+        (
+            format!("sub:{bob_uid}"),
+            "right".to_string(),
+            Some(bob_uid.clone()),
+        ),
+    ];
+    expected.sort();
+    let rows: Vec<_> = ui_rows(&db)
+        .await
+        .into_iter()
+        .map(|(owner, _, value, uid)| (owner, value, uid))
+        .collect();
+    assert_eq!(rows, expected);
+    // alice の値と revision はそのまま。
+    let read = call(&app, Method::GET, path, Some(&alice), None).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&read.text).unwrap(),
+        json!({ "value": "left", "revision": alice_revision })
+    );
+    // UI 設定の読み書きは監査しない（自前のアプリと同じ）。
+    assert_eq!(rig.audit_rows().await.len(), audited);
+}
+
+/// 持ち主は、通した状態（参加か）とセッションの種類から決める。参加の状態では `sub` だけが人の
+/// 持ち主で、`sub` の無い・空のアカウントのセッションは断る（名前にも、共有の持ち主にも落とさない）。
+/// `users.id`（stamp）が付いていても `acct:` にはしない。
+#[tokio::test]
+async fn a_joining_session_without_a_sub_owns_no_ui_settings() {
+    let rig = Rig::start().await;
+    let token = rig.login(false).await;
+    let (session, _) = rig.pass(&token).await;
+    let alice_uid = rig.alice_uid().await;
+    let owner =
+        |session: &AuthenticatedSession| crate::routes::ui_settings_owner_of(&rig.auth, session);
+    assert_eq!(
+        owner(&session).unwrap(),
+        banto_admin_services::ui_settings::UiSettingsOwner::Subject(alice_uid.clone())
+    );
+
+    for account_id in [None, Some(String::new())] {
+        let mut nobody = session.clone();
+        nobody.identity.account_id = account_id.clone();
+        let refused = owner(&nobody);
+        assert!(
+            matches!(refused, Err(BantoError::Unauthorized)),
+            "accountId {account_id:?}: got {refused:?}"
+        );
+    }
+
+    // stamp があっても、参加の状態では `acct:<users.id>` にしない（`sub` が無ければ断る）。
+    let mut stamped = session.clone();
+    stamped.stamp = Some(SessionStamp {
+        account_id: 7,
+        auth_epoch: 0,
+    });
+    assert_eq!(
+        owner(&stamped).unwrap(),
+        banto_admin_services::ui_settings::UiSettingsOwner::Subject(alice_uid)
+    );
+    stamped.identity.account_id = None;
+    assert!(matches!(owner(&stamped), Err(BantoError::Unauthorized)));
+}

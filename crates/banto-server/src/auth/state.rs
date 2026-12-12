@@ -255,6 +255,23 @@ impl AuthState {
         self.inner.session_lookup.as_ref()
     }
 
+    /// Whether the accounts of this state live in another app (ADR-0042
+    /// section 7, [`SessionValidation::External`]): then an account session
+    /// has no local `users.id` ([`SessionStamp`]), and the person behind it
+    /// is the assertion's `sub` ([`Identity::account_id`]). Always `false`
+    /// without the feature `identity`. Fixed when the state is built - a
+    /// state never changes sides.
+    pub(crate) fn accounts_are_external(&self) -> bool {
+        #[cfg(feature = "identity")]
+        {
+            self.inner.external.is_some()
+        }
+        #[cfg(not(feature = "identity"))]
+        {
+            false
+        }
+    }
+
     /// Install how an account session's per-user permissions are read
     /// (Issue #697, user-permissions-plan §5). [`crate::require_auth`] calls
     /// it once per request for an account session and puts the result into

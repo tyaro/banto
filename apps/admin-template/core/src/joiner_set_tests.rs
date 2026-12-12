@@ -549,7 +549,7 @@ async fn the_foundation_services_work_without_users() {
     // `acct:<users.id>` is the standard set's owner of an account: there is
     // no `users.id` here, and the write is refused rather than stored
     // without its account (a person's own values are `sub:<account_uid>`,
-    // from 段 B6d on).
+    // below).
     settings
         .ui_put(&UiSettingsOwner::Account(1), "dock", "left", None)
         .await
@@ -559,8 +559,61 @@ async fn the_foundation_services_work_without_users() {
         .await
         .unwrap();
     assert_eq!(owners, 0);
-    // The table's own rule, for the service of 段 B6d.
+    // A person who logged in through the issuer owns `sub:<account_uid>`
+    // (段 B6d): the row carries the `account_uid`, another person's `sub` is
+    // another owner, and no row is left over from the checks.
     let pool = db.as_sqlite().unwrap();
+    let alice = UiSettingsOwner::Subject("uid-alice".to_string());
+    let bob = UiSettingsOwner::Subject("uid-bob".to_string());
+    let saved = settings.ui_put(&alice, "dock", "left", None).await.unwrap();
+    settings
+        .ui_put(&alice, "theme", "glass", Some("0"))
+        .await
+        .unwrap();
+    let rows: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT owner, key, account_uid FROM ui_settings ORDER BY key")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        ["dock", "theme"].map(|key| (
+            "sub:uid-alice".to_string(),
+            key.to_string(),
+            Some("uid-alice".to_string())
+        ))
+    );
+    assert_eq!(settings.ui_get(&bob, "dock").await.unwrap().value, None);
+    settings
+        .ui_put(&bob, "dock", "stolen", Some(&saved.revision))
+        .await
+        .expect_err("another person's revision does not open alice's row");
+    settings.ui_put(&bob, "dock", "right", None).await.unwrap();
+    let read = settings.ui_get(&alice, "dock").await.unwrap();
+    assert_eq!(read.value.as_deref(), Some("left"));
+    assert_eq!(read.revision, saved.revision);
+    settings
+        .ui_put(&alice, "dock", "top", Some(&saved.revision))
+        .await
+        .unwrap();
+    settings
+        .ui_put(
+            &UiSettingsOwner::Subject(String::new()),
+            "dock",
+            "left",
+            None,
+        )
+        .await
+        .expect_err("a session without a `sub` owns nothing");
+    for (owner, key) in [(&alice, "dock"), (&alice, "theme"), (&bob, "dock")] {
+        settings.ui_delete(owner, key, None).await.unwrap();
+    }
+    let owners: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ui_settings")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(owners, 0);
+    // The table's own rule.
     sqlx::query(
         "INSERT INTO ui_settings (owner, key, value, revision, account_uid) \
          VALUES ('sub:uid-alice', 'dock', 'left', 'r1', 'uid-alice')",
@@ -765,6 +818,41 @@ async fn pg_joiner_set_checks(url: String) {
         .ui_put(&UiSettingsOwner::Account(1), "dock", "left", None)
         .await
         .expect_err("an `acct:` owner has no place in a joining database");
+    // A person's own values (段 B6d): `sub:<account_uid>`, with the column.
+    let alice = UiSettingsOwner::Subject("uid-alice".to_string());
+    let bob = UiSettingsOwner::Subject("uid-bob".to_string());
+    let first = settings.ui_put(&alice, "dock", "left", None).await.unwrap();
+    let second = settings
+        .ui_put(&alice, "dock", "right", Some(&first.revision))
+        .await
+        .unwrap();
+    settings
+        .ui_put(&alice, "theme", "glass", Some("0"))
+        .await
+        .unwrap();
+    assert_eq!(settings.ui_get(&bob, "dock").await.unwrap().value, None);
+    let read = settings.ui_get(&alice, "dock").await.unwrap();
+    assert_eq!(read.value.as_deref(), Some("right"));
+    assert_eq!(read.revision, second.revision);
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT owner, key, account_uid FROM ui_settings WHERE owner LIKE 'sub:%' ORDER BY key",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        ["dock", "theme"].map(|key| (
+            "sub:uid-alice".to_string(),
+            key.to_string(),
+            Some("uid-alice".to_string())
+        ))
+    );
+    settings.ui_delete(&alice, "theme", None).await.unwrap();
+    settings
+        .ui_delete(&alice, "dock", Some(&second.revision))
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO ui_settings (owner, key, value, revision, account_uid) \
          VALUES ('sub:uid-alice', 'dock', 'left', 'r1', 'uid-alice')",

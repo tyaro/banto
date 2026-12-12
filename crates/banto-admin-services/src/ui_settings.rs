@@ -12,6 +12,14 @@
 //!   removes them, and a write that arrives after the delete is refused
 //!   instead of leaving an orphan. A new account with a reused username has a
 //!   new `users.id`, so it never reads the previous account's values.
+//!
+//!   In a joining app (ADR-0042 段 B6d) the accounts live in another app, so
+//!   there is no `users.id`: a person's owner is `sub:<account_uid>`
+//!   ([`UiSettingsOwner::Subject`]), the assertion's `sub`, which the issuer
+//!   never gives to another account. Such a row carries `account_uid`
+//!   instead of `user_id` (the joining set's `0003_ui_settings.sql`), and no
+//!   foreign key: nothing here deletes it when the issuer deletes the
+//!   account. It stays, and nobody else can read it - see the ADR for why.
 //! - **revision**: a random string this layer makes on EVERY write
 //!   ([`new_revision`]). It is not a counter: after a backup is restored, or a
 //!   row is deleted and written again, a counter would come back to a number
@@ -64,6 +72,17 @@ pub enum UiSettingsOwner {
     /// An account, by its `users.id`. The row is tied to the account by the
     /// table's foreign key.
     Account(i64),
+    /// A person of a joining app (ADR-0042 段 B6d), by the `sub` of the
+    /// assertion behind the session - the issuer's never-reused
+    /// `users.account_uid`. Only for a session the issuer vouched for, and
+    /// only on the joining migration set's table (the one with the
+    /// `account_uid` column): a write on the standard set's table fails
+    /// instead of storing a row without its column. An empty `sub` owns
+    /// nothing ([`BantoError::Unauthorized`]).
+    ///
+    /// Never interchangeable with [`UiSettingsOwner::Account`]: `sub:7` and
+    /// `acct:7` are different owners.
+    Subject(String),
     /// A grant session, by its kind (ADR-0034 §8): every session of the kind
     /// shares the values. Also for a grant whose audit rows are attributed to
     /// the built-in `admin` - the values are not the `admin`'s.
@@ -73,21 +92,51 @@ pub enum UiSettingsOwner {
 }
 
 impl UiSettingsOwner {
-    /// The `ui_settings.owner` column.
-    fn key(&self) -> String {
-        match self {
+    /// The `ui_settings.owner` column. A [`UiSettingsOwner::Subject`]
+    /// without a `sub` is nobody: refused like a request without a session,
+    /// before anything is read or written (fail closed - `sub:` alone must
+    /// never become a row every such session shares).
+    fn key(&self) -> Result<String, BantoError> {
+        Ok(match self {
             UiSettingsOwner::Account(id) => format!("acct:{id}"),
+            UiSettingsOwner::Subject(sub) if sub.is_empty() => {
+                return Err(BantoError::Unauthorized)
+            }
+            UiSettingsOwner::Subject(sub) => format!("sub:{sub}"),
             UiSettingsOwner::Grant(kind) => format!("grant:{kind}"),
             UiSettingsOwner::Local => "local".to_string(),
-        }
+        })
     }
 
-    /// The `ui_settings.user_id` column: the account's id, NULL otherwise
-    /// (the table's CHECK keeps it in step with [`UiSettingsOwner::key`]).
-    fn user_id(&self) -> Option<i64> {
+    /// The column that ties the row to its person, next to `owner` (the
+    /// table's CHECK keeps the two in step with [`UiSettingsOwner::key`]):
+    /// `user_id` for an account, `account_uid` for a joining app's person,
+    /// none otherwise.
+    fn person(&self) -> Option<OwnerPerson<'_>> {
         match self {
-            UiSettingsOwner::Account(id) => Some(*id),
+            UiSettingsOwner::Account(id) => Some(OwnerPerson::UserId(*id)),
+            UiSettingsOwner::Subject(sub) => Some(OwnerPerson::AccountUid(sub)),
             UiSettingsOwner::Grant(_) | UiSettingsOwner::Local => None,
+        }
+    }
+}
+
+/// The person column of a row and its value ([`UiSettingsOwner::person`]).
+/// Each migration set's `ui_settings` has only one of the two columns
+/// (ADR-0042 段 B6c/B6d).
+#[derive(Clone, Copy)]
+enum OwnerPerson<'a> {
+    /// `ui_settings.user_id` (the standard set).
+    UserId(i64),
+    /// `ui_settings.account_uid` (the joining set).
+    AccountUid(&'a str),
+}
+
+impl OwnerPerson<'_> {
+    fn column(self) -> &'static str {
+        match self {
+            OwnerPerson::UserId(_) => "user_id",
+            OwnerPerson::AccountUid(_) => "account_uid",
         }
     }
 }
@@ -164,7 +213,7 @@ impl SettingsService {
         key: &str,
     ) -> Result<UiSetting, BantoError> {
         validate_ui_key(key)?;
-        self.ui_read(&owner.key(), key).await
+        self.ui_read(&owner.key()?, key).await
     }
 
     /// Write `owner`'s UI setting `key` and return its new revision.
@@ -187,6 +236,10 @@ impl SettingsService {
     ///
     /// No row is created in either case. (The session of a deleted account
     /// is refused at the guard from its next request on.)
+    ///
+    /// A [`UiSettingsOwner::Subject`] has no such tie: the write is stored
+    /// for whoever the wiring authorized (the joining app re-checks the
+    /// session against the issuer, not this table).
     pub async fn ui_put(
         &self,
         owner: &UiSettingsOwner,
@@ -201,8 +254,8 @@ impl SettingsService {
         let dialect = db.dialect();
         let p = |n| dialect.placeholder(n);
         let now = now_sql(db);
-        let owner_key = owner.key();
-        let user_id = owner.user_id();
+        let owner_key = owner.key()?;
+        let person = owner.person();
         let revision = new_revision();
 
         let written = match if_revision {
@@ -251,18 +304,20 @@ impl SettingsService {
                          updated_at = {now}"
                     )
                 };
-                // `user_id` is named only for an account's row. A row of
-                // another owner leaves it out (it is NULL by default), so the
-                // same statement also runs on a `ui_settings` table that has
-                // no such column: the foundation-only migration set of a
-                // joining app, which has no `users` (ADR-0042 段 B6c).
-                let (user_id_column, user_id_value) = match user_id {
-                    Some(_) => (", user_id", format!(", {}", p(5))),
-                    None => ("", String::new()),
+                // The person column is named only for a person's row:
+                // `user_id` for an account, `account_uid` for a joining
+                // app's person (ADR-0042 段 B6d). A row of another owner
+                // leaves it out (it is NULL by default), so the same
+                // statement runs on both migration sets' `ui_settings`, each
+                // of which has only one of the two columns (段 B6c). The
+                // column name is one of two fixed strings, never input.
+                let (person_column, person_value) = match person {
+                    Some(person) => (format!(", {}", person.column()), format!(", {}", p(5))),
+                    None => (String::new(), String::new()),
                 };
                 let sql = format!(
-                    "INSERT INTO ui_settings (owner, key, value, revision{user_id_column}) \
-                     VALUES ({}, {}, {}, {}{user_id_value}) ON CONFLICT (owner, key) {on_conflict}",
+                    "INSERT INTO ui_settings (owner, key, value, revision{person_column}) \
+                     VALUES ({}, {}, {}, {}{person_value}) ON CONFLICT (owner, key) {on_conflict}",
                     p(1),
                     p(2),
                     p(3),
@@ -275,8 +330,9 @@ impl SettingsService {
                             .bind(key)
                             .bind(value)
                             .bind(&revision);
-                        match user_id {
-                            Some(id) => query.bind(id),
+                        match person {
+                            Some(OwnerPerson::UserId(id)) => query.bind(id),
+                            Some(OwnerPerson::AccountUid(sub)) => query.bind(sub),
                             None => query,
                         }
                         .execute(pool)
@@ -290,8 +346,9 @@ impl SettingsService {
                             .bind(key)
                             .bind(value)
                             .bind(&revision);
-                        match user_id {
-                            Some(id) => query.bind(id),
+                        match person {
+                            Some(OwnerPerson::UserId(id)) => query.bind(id),
+                            Some(OwnerPerson::AccountUid(sub)) => query.bind(sub),
                             None => query,
                         }
                         .execute(pool)
@@ -323,7 +380,7 @@ impl SettingsService {
     ) -> Result<UiSettingRevision, BantoError> {
         validate_ui_key(key)?;
         validate_if_revision(if_revision)?;
-        let owner_key = owner.key();
+        let owner_key = owner.key()?;
         let absent = UiSettingRevision {
             revision: UI_SETTING_ABSENT_REVISION.to_string(),
         };
@@ -808,5 +865,267 @@ mod tests {
         assert_eq!(a.len(), 32);
         assert_ne!(a, b);
         assert_ne!(a, UI_SETTING_ABSENT_REVISION);
+    }
+
+    // --- a joining app's person: `sub:<account_uid>` (ADR-0042 段 B6d) -------
+
+    /// The joining set's `ui_settings`: no `users`, `account_uid` instead of
+    /// `user_id`. MUST be kept in sync with the app's
+    /// `migrations-joiner-sqlite/0003_ui_settings.sql`; the app's
+    /// `joiner_set_tests` run the same owners against the real migrations.
+    async fn joiner_service() -> SettingsService {
+        let db = Db::connect_sqlite_memory()
+            .await
+            .expect("connect in-memory sqlite");
+        sqlx::query(
+            "CREATE TABLE ui_settings (
+                owner       TEXT NOT NULL,
+                key         TEXT NOT NULL,
+                value       TEXT NOT NULL,
+                revision    TEXT NOT NULL,
+                account_uid TEXT,
+                updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (owner, key),
+                CONSTRAINT ui_settings_owner_matches_account CHECK (
+                    (account_uid IS NULL AND owner NOT LIKE 'sub:%' AND owner NOT LIKE 'acct:%')
+                    OR (account_uid IS NOT NULL AND owner = 'sub:' || account_uid)
+                )
+            )",
+        )
+        .execute(db.as_sqlite().expect("sqlite handle"))
+        .await
+        .expect("create table");
+        SettingsService::new(db)
+    }
+
+    fn subject(sub: &str) -> UiSettingsOwner {
+        UiSettingsOwner::Subject(sub.to_string())
+    }
+
+    /// `(owner, account_uid)` of every row, by owner.
+    async fn joiner_rows(svc: &SettingsService) -> Vec<(String, Option<String>)> {
+        sqlx::query_as("SELECT owner, account_uid FROM ui_settings ORDER BY owner, key")
+            .fetch_all(svc.db().as_sqlite().unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_subject_owns_its_rows_as_sub_and_carries_the_account_uid() {
+        let svc = joiner_service().await;
+        let alice = subject("uid-alice");
+        // Every form of the write: unconditional, create-only, conditional.
+        let first = svc.ui_put(&alice, "dock", "left", None).await.unwrap();
+        let created = svc
+            .ui_put(&alice, "theme", "glass", Some("0"))
+            .await
+            .unwrap();
+        let second = svc
+            .ui_put(&alice, "dock", "right", Some(&first.revision))
+            .await
+            .unwrap();
+        assert_eq!(
+            joiner_rows(&svc).await,
+            vec![
+                ("sub:uid-alice".to_string(), Some("uid-alice".to_string())),
+                ("sub:uid-alice".to_string(), Some("uid-alice".to_string())),
+            ]
+        );
+        let read = svc.ui_get(&alice, "dock").await.unwrap();
+        assert_eq!(read.value.as_deref(), Some("right"));
+        assert_eq!(read.revision, second.revision);
+
+        // A stale revision conflicts with the row as it is now.
+        let current = conflict_current(
+            svc.ui_put(&alice, "dock", "late", Some(&first.revision))
+                .await
+                .unwrap_err(),
+        );
+        assert_eq!(
+            current,
+            serde_json::json!({ "value": "right", "revision": second.revision })
+        );
+        conflict_current(
+            svc.ui_put(&alice, "theme", "again", Some("0"))
+                .await
+                .unwrap_err(),
+        );
+
+        svc.ui_delete(&alice, "theme", Some(&created.revision))
+            .await
+            .unwrap();
+        svc.ui_delete(&alice, "dock", None).await.unwrap();
+        assert_eq!(row_count(&svc).await, 0);
+        assert_eq!(
+            svc.ui_get(&alice, "dock").await.unwrap(),
+            UiSetting::absent()
+        );
+    }
+
+    /// Another person's `sub` is another owner, in every operation - also
+    /// when one `sub` is the beginning of the other, and when a `sub` reads
+    /// like another kind of owner.
+    #[tokio::test]
+    async fn subjects_do_not_see_or_change_each_other() {
+        let svc = joiner_service().await;
+        let alice = subject("uid-alice");
+        let written = svc.ui_put(&alice, "dock", "left", None).await.unwrap();
+        let viewer = UiSettingsOwner::Grant("viewer".to_string());
+        svc.ui_put(&UiSettingsOwner::Local, "dock", "local", None)
+            .await
+            .unwrap();
+        svc.ui_put(&viewer, "dock", "grant", None).await.unwrap();
+
+        for other in [
+            "uid-bob",
+            "uid-alic",
+            "uid-alice2",
+            "local",
+            "grant:viewer",
+            "sub:uid-alice",
+        ] {
+            let other = subject(other);
+            assert_eq!(
+                svc.ui_get(&other, "dock").await.unwrap(),
+                UiSetting::absent()
+            );
+            // The other person cannot overwrite with alice's revision ...
+            conflict_current(
+                svc.ui_put(&other, "dock", "stolen", Some(&written.revision))
+                    .await
+                    .unwrap_err(),
+            );
+            // ... nor delete her row with it, or without one.
+            conflict_current(
+                svc.ui_delete(&other, "dock", Some(&written.revision))
+                    .await
+                    .unwrap_err(),
+            );
+            svc.ui_delete(&other, "dock", None).await.unwrap();
+            // Their own write lands in their own row.
+            svc.ui_put(&other, "dock", "mine", None).await.unwrap();
+            assert_eq!(
+                svc.ui_get(&other, "dock").await.unwrap().value.as_deref(),
+                Some("mine")
+            );
+        }
+        let read = svc.ui_get(&alice, "dock").await.unwrap();
+        assert_eq!(read.value.as_deref(), Some("left"));
+        assert_eq!(read.revision, written.revision);
+        for (owner, value) in [(UiSettingsOwner::Local, "local"), (viewer, "grant")] {
+            assert_eq!(
+                svc.ui_get(&owner, "dock").await.unwrap().value.as_deref(),
+                Some(value)
+            );
+        }
+        // Every person's row names its own `account_uid`; the others none.
+        for (owner, account_uid) in joiner_rows(&svc).await {
+            assert_eq!(
+                account_uid.as_ref().map(|uid| format!("sub:{uid}")),
+                owner.starts_with("sub:").then(|| owner.clone()),
+                "row of {owner}"
+            );
+        }
+    }
+
+    /// `sub:<n>` and `acct:<n>` are never the same owner, and neither set's
+    /// table stores the other set's person: a `Subject` on the standard
+    /// table and an `Account` on the joining table are refused, with no row.
+    #[tokio::test]
+    async fn a_subject_and_an_account_are_never_mixed_up() {
+        // The standard set: an account has a value.
+        let standard = service().await;
+        let id = add_user(&standard, "alice").await;
+        let account = UiSettingsOwner::Account(id);
+        let written = standard
+            .ui_put(&account, "dock", "left", None)
+            .await
+            .unwrap();
+        let same_number = subject(&id.to_string());
+        assert_eq!(
+            standard.ui_get(&same_number, "dock").await.unwrap(),
+            UiSetting::absent()
+        );
+        for if_revision in [None, Some("0")] {
+            let result = standard
+                .ui_put(&same_number, "dock", "stolen", if_revision)
+                .await;
+            assert!(
+                matches!(result, Err(BantoError::Storage { .. })),
+                "ifRevision {if_revision:?}: got {result:?}"
+            );
+        }
+        conflict_current(
+            standard
+                .ui_put(&same_number, "dock", "stolen", Some(&written.revision))
+                .await
+                .unwrap_err(),
+        );
+        standard
+            .ui_delete(&same_number, "dock", None)
+            .await
+            .unwrap();
+        assert_eq!(row_count(&standard).await, 1);
+        let read = standard.ui_get(&account, "dock").await.unwrap();
+        assert_eq!(read.value.as_deref(), Some("left"));
+        assert_eq!(read.revision, written.revision);
+
+        // The joining set: the person whose `sub` is "1" has a value.
+        let joiner = joiner_service().await;
+        let person = subject("1");
+        let written = joiner.ui_put(&person, "dock", "left", None).await.unwrap();
+        let same_number = UiSettingsOwner::Account(1);
+        assert_eq!(
+            joiner.ui_get(&same_number, "dock").await.unwrap(),
+            UiSetting::absent()
+        );
+        for if_revision in [None, Some("0")] {
+            let result = joiner
+                .ui_put(&same_number, "dock", "stolen", if_revision)
+                .await;
+            assert!(
+                matches!(result, Err(BantoError::Storage { .. })),
+                "ifRevision {if_revision:?}: got {result:?}"
+            );
+        }
+        conflict_current(
+            joiner
+                .ui_put(&same_number, "dock", "stolen", Some(&written.revision))
+                .await
+                .unwrap_err(),
+        );
+        joiner.ui_delete(&same_number, "dock", None).await.unwrap();
+        assert_eq!(
+            joiner_rows(&joiner).await,
+            vec![("sub:1".to_string(), Some("1".to_string()))]
+        );
+        assert_eq!(
+            joiner.ui_get(&person, "dock").await.unwrap().revision,
+            written.revision
+        );
+    }
+
+    /// A session without a `sub` owns nothing: every operation is refused
+    /// like a request without a session, and `sub:` alone never becomes a row
+    /// that such sessions would share.
+    #[tokio::test]
+    async fn a_subject_without_a_sub_is_refused() {
+        let svc = joiner_service().await;
+        let nobody = subject("");
+        assert!(matches!(
+            svc.ui_get(&nobody, "dock").await,
+            Err(BantoError::Unauthorized)
+        ));
+        for if_revision in [None, Some("0"), Some("abc")] {
+            assert!(matches!(
+                svc.ui_put(&nobody, "dock", "left", if_revision).await,
+                Err(BantoError::Unauthorized)
+            ));
+            assert!(matches!(
+                svc.ui_delete(&nobody, "dock", if_revision).await,
+                Err(BantoError::Unauthorized)
+            ));
+        }
+        assert_eq!(row_count(&svc).await, 0);
     }
 }

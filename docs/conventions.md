@@ -437,6 +437,12 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
   `INSERT ... ON CONFLICT DO NOTHING`）。revision は書き込みのたびにサービス層が作る乱数で、数にしない（復元・削除の後に
   古い revision が一致しないため）。アカウントの行は外部キーで `users` に結び、孤児の行を作らない。試験は
   `apps/admin-template/core/tests/ui_settings_cases`（両方言で同じ場合を、別々のプール 2 つから）。
+  **参加のアプリ（[ADR-0042](adr/0042-shared-identity-assertion.md) 段 B6d）の人の持ち主は `sub:<account_uid>`**
+  （`UiSettingsOwner::Subject`。証明の `sub`）。参加か自前かは、通した `AuthState` の状態
+  （`SessionValidation::External`）で配線が分け、セッションが運ぶ値では分けない: 参加の状態は `Identity::account_id`
+  （無い・空なら 401）、自前の状態は今のまま stamp の `users.id`（`sub:` は作らない）。`sub:` と `acct:` は別の持ち主で、
+  読み替えない。参加の組の表には利用者への外部キーが無く、発行元で利用者が消えても行は残る（`account_uid` は
+  再利用されないので、ほかの人は読めない）。
 - **設定のキー名は 2 系統の規則に従い、既存のキーは改名しない（Issue #814）。** 運用設定（`settings` 表）は
   ドット区切り・小文字・項目名は snake_case（`server.viewer_public`・`auth.autologin.enabled`・`first_boot.seeded`）。
   `auth.`・`server.` の前置は Tauri の `settings_set` が拒否する契約。UI の設定（`ui_settings` の論理キー）は

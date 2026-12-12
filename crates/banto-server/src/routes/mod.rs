@@ -78,6 +78,8 @@ pub use config_drafts::{
     ConfigDraftsGate, DEFAULT_CONFIG_HISTORY_PAGE,
 };
 pub use system_info::{system_info_router, MetricsProbe, SystemInfo, SystemMetrics};
+#[cfg(all(test, feature = "identity"))]
+pub(crate) use ui_settings::owner_of as ui_settings_owner_of;
 pub use ui_settings::ui_settings_router;
 pub use users::{
     list_users_with_permissions, permission_catalog_entries, users_router, UserWithPermissions,
