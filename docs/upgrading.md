@@ -746,7 +746,7 @@ conventions §11 の 1 回だけの例外）。4 節の「前進のみ」の例�
 内容が不正なら消されて、元の DB は変わらない。ファイルを読めなかった・検査を終えられなかったときは、消されずに残り
 （元の DB も変わらない。標準エラーに理由が出る）、原因を直した次の起動で適用される。SQLite 専用（PostgreSQL は運用者の道具で戻す）。
 
-### 4.3 参加のアプリに切り替える（次リリース、#1195）: DB は持ち越さない
+### 4.3 参加のアプリに切り替える（v12.0.0、#1195）: DB は持ち越さない
 
 自前のアカウントを持つアプリを、利用者をほかのアプリ（発行元）に任せる「参加のアプリ」に切り替えるのは、版の
 取り込みではなくアプリの作り替えで、**DB の移行は無い**（[ADR-0042](adr/0042-shared-identity-assertion.md)）。
@@ -1817,3 +1817,38 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 1. `pnpm check`・`pnpm build`・`cargo test`。
 2. `load()` が失敗する状況で、表示が残ること・`onLoadError` で知らせること・保存値が上書きされないことを確かめる。
 3. 同期記録に「v11.0.0 取込済（`createDockLayoutStore` の失敗時の扱い）」を書く。
+
+### 例 23: v11.7.x → v12.0.0（共通の利用者管理の部品・監査の `actor_uid`・`UiSettingsOwner::Subject`。A と B と C・Rust の型の破壊的変更）
+
+複数のアプリで利用者を共有する部品（#1195、[ADR-0042](adr/0042-shared-identity-assertion.md)）を足した。新しい crate
+`banto-identity`、既定で off の feature `identity`、参加のアプリ向けの migration の組が増える。**テンプレートのアプリは今の組のまま**で、
+参加に切り替えないなら、直すのは下の Rust の型だけ。参加に切り替える作業は版の取り込みではなくアプリの作り替えで、
+[§4.3](#43-参加のアプリに切り替えるv12001195-db-は持ち越さない) と [recipes/join-shared-identity.md](recipes/join-shared-identity.md) を見る。
+**major** なのは、公開の型にフィールド・variant・引数が増え、網羅の `match`・struct リテラル・呼び出しのソースが
+そのままではコンパイルできなくなるため（[publishing.md「バージョニング規約」](publishing.md#バージョニング規約)）。
+
+| 経路 | 項目 | 取り込み |
+| ---- | ---- | -------- |
+| A | `banto-admin-services` | **`AuditActor` に `uid`、`AuditActor::account` は `(username, id, uid, role)`、`ActorSession` に `account_uid`、`AuditEntry` に `actor_uid`、`AuditLogEntry` に `actor_uid`。`UiSettingsOwner` に `Subject(String)`**（下の手順） |
+| A | `banto-server` | **`LoginOutcome` に `IdentityUnreachable`・`IdentityUnverified`**（網羅の `match` に腕を足す）。`/api/auth/status`・`/api/auth/identity` の応答は、参加のアプリでだけ欄が増える |
+| A | `@banto/admin-core`・`@banto/forms`・`@banto/ui` | 追加のみ（`AuditLogEntry` に `actorUid`、`AppPermissionsField`、`UserManagementNotice`）。`createHttpAuthProvider().login` は `kind` つきの 503 でも `message` を出す |
+| A | ほかのパッケージ・クレート | 版数のみ（`banto-identity` は feature を使うときだけ依存に足す） |
+| B | コピーしたテンプレート | `core/migrations-*/0017_audit_log_actor_uid.sql`（両方言）、`config_editor_of` の `Subject` の腕、監査の `AuditActor` の組み立て |
+| C | DB・設定 | **migration `0017`（`audit_log.actor_uid` と索引）。既存の行は書き換えない（NULL のまま）**。設定キーの追加なし |
+
+進め方:
+
+1. A のタグを上げ、`cargo check` で出るエラーを直す。
+   - `AuditActor { .. }` の struct リテラル（API キー・MCP などの自前の主体）は `uid: None` を足す。`AuditActor::account(username, id, role)` は
+     `identity.account_uid.as_deref()` を `uid` として渡す。`AuditEntry { .. }` は `actor_uid: None` を足すか `AuditEntry::by(Some(&actor), ..)` に替える。
+     `AuditActor::attribute` を自分で呼ぶ配線は `ActorSession` に `account_uid`（アカウントのセッションは `Some`、それ以外は `None`）を渡す。
+   - `UiSettingsOwner`・`LoginOutcome` を網羅の `match` で読む所に腕を足す。`Subject` は参加のアプリのセッションの `sub` で、従来の組の表には書けない。
+2. **自分の migration を持つアプリは、`0017_audit_log_actor_uid.sql` を両方言で取り込む**。取り込まないと監査の書き込みが列が無くて失敗する。
+   `audit_log` の DDL の写しを試験に持つ所は `actor_uid TEXT` を足す。
+3. 参加のアプリに切り替えるなら、ここで §4.3 の手順へ進む（参加の組の新しい DB で始める。従来の DB のままだと個人の UI 設定の保存は 500 になる）。
+
+確認項目:
+
+1. `pnpm check`・`pnpm build`・`cargo test`。
+2. 監査のログイン・ログアウトの行に `actor_uid` が入る（自前のアカウントは `users.account_uid`、grant・ログイン無し・CLI は NULL）。
+3. 同期記録に「v12.0.0 取込済（監査の `actor_uid`・`UiSettingsOwner::Subject`）」を書く。
