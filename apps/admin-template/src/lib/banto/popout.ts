@@ -34,6 +34,13 @@ import {
 } from '@banto/admin-core';
 import { isTauri } from './setup';
 
+export async function notifyPanelReady(): Promise<void> {
+	if (!isTauri()) return;
+	const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+	const window = getCurrentWebviewWindow();
+	await window.emitTo(window.label, 'banto://panel-ready');
+}
+
 /**
  * The memory of the popped-out panel ids (#1013) as one `localStorage` entry:
  * a JSON array of ids, removed when it is empty. Anything else found under

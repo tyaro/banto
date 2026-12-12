@@ -5729,7 +5729,11 @@ pub fn run() {
         // with the main window. Its defaults fit this app (route
         // `panel/{id}` = `routes/panel/[id]`, main window `main`); the
         // frontend half is `@banto/admin-core`'s `createPanelPopOut`.
-        .plugin(banto_tauri_panel::init())
+        .plugin(
+            banto_tauri_panel::Builder::new()
+                .wait_for_ready(cfg!(windows))
+                .build(),
+        )
         // Opening an external URL in the system's default browser (Issue
         // #1071, ADR-0039): the official opener plugin. The frontend calls
         // it through `@banto/admin-core`'s `openExternalUrl`

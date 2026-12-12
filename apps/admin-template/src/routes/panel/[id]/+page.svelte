@@ -22,6 +22,7 @@
 	import { getSessionController, resolveSettled } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
 	import { bantoReady } from '#lib/banto/setup.js';
+	import { notifyPanelReady } from '#lib/banto/popout.js';
 	import {
 		createDashboardData,
 		type DashboardDataSource
@@ -111,6 +112,20 @@
 			: null
 	);
 
+	// #1224: focus the first panel heading once. A session recheck can
+	// remount it later, when the user may already be working in the panel.
+	let initialFocusHandled = false;
+	let heading: HTMLHeadingElement | undefined = $state();
+	$effect(() => {
+		if (initialFocusHandled || authState === 'checking') return;
+		if (authState === 'ok' && (!heading || !data || data.loading)) return;
+		initialFocusHandled = true;
+		if (document.activeElement === document.body) heading?.focus({ preventScroll: true });
+		void notifyPanelReady().catch((error) =>
+			console.error('Panel ready notification failed', error)
+		);
+	});
+
 	// The route's own viewport is the widget's height budget (no dashboard chrome around it
 	// here): `DashboardWidgetFrame` measures the body's content box, as in a pane of the dock.
 </script>
@@ -132,7 +147,7 @@
 	<div class="panel-window">
 		<header class="panel-header">
 			{#if def?.icon}<span class="icon" aria-hidden="true"><PanelIcon icon={def.icon} /></span>{/if}
-			<span class="title">{def?.title ?? id}</span>
+			<h1 class="title" bind:this={heading} tabindex="-1">{def?.title ?? id}</h1>
 		</header>
 		<div class="panel-body">
 			{#if data === null || (data.loading && data.rows.length === 0)}
@@ -183,6 +198,11 @@
 		font-size: var(--banto-font-size-md);
 		font-weight: 600;
 		color: var(--banto-text);
+	}
+
+	.panel-header h1 {
+		margin: 0;
+		font: inherit;
 	}
 
 	.panel-body {

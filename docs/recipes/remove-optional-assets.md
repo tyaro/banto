@@ -132,7 +132,7 @@ Esc をどの層に譲るか。#433）・`src/lib/banto/dockMessages.ts` とそ�
 残すと呼び出し元のない孤立コード + 不要なウィンドウ権限になる
 （`pnpm scaffold` は `src-tauri` を書き換えないため、ここは常に手作業）:
 
-- `apps/admin-template/src-tauri/src/lib.rs` の `.plugin(banto_tauri_panel::init())`
+- `apps/admin-template/src-tauri/src/lib.rs` の `.plugin(banto_tauri_panel::Builder::new().wait_for_ready(cfg!(windows)).build())` 全体
   （パネルの窓の plugin の登録。[ADR-0037](../adr/0037-tauri-panel-plugin.md)）
 - `apps/admin-template/src-tauri/Cargo.toml` の `banto-tauri-panel` の依存
 - `apps/admin-template/src-tauri/capabilities/default.json` の `"permissions"` の

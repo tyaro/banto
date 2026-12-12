@@ -14,7 +14,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPanelPopOut, type PanelPopOutStorage } from '@banto/admin-core';
 import { createDockLayoutStore, createDockState, type DockLayout } from '@banto/dock-svelte';
-import { createLayoutSaveWatch, cssColorToHex, readPageBackground } from './popout';
+import {
+	createLayoutSaveWatch,
+	cssColorToHex,
+	notifyPanelReady,
+	readPageBackground
+} from './popout';
+
+const panel = vi.hoisted(() => ({ isTauri: vi.fn(), emitTo: vi.fn() }));
+vi.mock('./setup', () => ({ isTauri: panel.isTauri }));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({
+	getCurrentWebviewWindow: () => ({ label: 'panel-monthly', emitTo: panel.emitTo })
+}));
+
+describe('notifyPanelReady (#1224)', () => {
+	beforeEach(() => {
+		panel.emitTo.mockClear();
+	});
+
+	it('targets only the current panel window', async () => {
+		panel.isTauri.mockReturnValue(true);
+		await notifyPanelReady();
+		expect(panel.emitTo.mock.calls).toEqual([['panel-monthly', 'banto://panel-ready']]);
+	});
+
+	it('does not send an event in a browser', async () => {
+		panel.isTauri.mockReturnValue(false);
+		await notifyPanelReady();
+		expect(panel.emitTo).not.toHaveBeenCalled();
+	});
+});
 
 const SETTING_KEY = 'dock.test';
 const LAYOUT_STORAGE_KEY = 'banto.dock.test';

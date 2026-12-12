@@ -99,6 +99,9 @@ test.describe('panel window: what a screen reader is given (#1024)', () => {
 		await recordTitles(page, documentTitleScript(PANEL_TITLE));
 		await page.goto('/panel/monthly');
 		await expect(page.getByRole('banner')).toHaveText(PANEL_TITLE);
+		const heading = page.getByRole('heading', { level: 1, name: PANEL_TITLE });
+		await expect(heading).toBeFocused();
+		await expect(heading).toHaveAttribute('tabindex', '-1');
 		await expect(page).toHaveTitle(PANEL_TITLE);
 		expect(await titlesOf(page)).toEqual([PANEL_TITLE]);
 	});
