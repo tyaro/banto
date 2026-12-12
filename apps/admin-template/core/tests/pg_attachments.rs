@@ -1,3 +1,5 @@
+// Keep the CI test target when scaffold removes the attachment-specific tests.
+
 //! Issue #208: attachment storage on PostgreSQL is per database and does not
 //! depend on the connection credentials.
 //!
@@ -282,11 +284,50 @@ async fn pg_backup_round_trip() {
         .unwrap();
     assert!(backup.create().await.is_err());
     guard.rollback().await.unwrap();
-    assert_eq!(backup.create().await.unwrap().attachment_count, Some(0));
+    let empty = backup.create().await.unwrap();
+    assert_eq!(empty.attachment_count, Some(0));
     backup.attachments = None;
-    assert_eq!(backup.create().await.unwrap().attachment_count, None);
+    let disabled = backup.create().await.unwrap();
+    assert_eq!(disabled.attachment_count, None);
+    let migrations = admin_template_core::db::MIGRATION_SET.postgres_history();
+    let check = banto_admin_services::backup::postgres::RestoreCheck {
+        destination: &destination,
+        database_id: backup.database_id,
+        app_id: env!("CARGO_PKG_NAME"),
+        app_version: env!("CARGO_PKG_VERSION"),
+        postgres_major: sqlx::query_scalar(
+            "SELECT current_setting('server_version_num')::int/10000",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap(),
+        migrations: &migrations,
+        max_bytes: backup.max_bytes,
+    };
+    let empty_files = check.open_restore(empty.id).await.unwrap().3;
+    let disabled_files = check.open_restore(disabled.id).await.unwrap().3;
+    let empty_root = tempfile::tempdir().unwrap();
+    let empty_dir = empty_root.path().join("empty");
+    {
+        let mut conn = pool.acquire().await.unwrap();
+        disabled_files.restore(&mut conn, None).await.unwrap();
+        assert!(!empty_dir.exists());
+        empty_files
+            .restore(&mut conn, Some(&empty_dir))
+            .await
+            .unwrap();
+        assert_eq!(fs::read_dir(&empty_dir).unwrap().count(), 0);
+        assert!(empty_files
+            .restore(&mut conn, Some(&empty_dir))
+            .await
+            .is_err());
+    }
     let body = b"backup test";
     let id = svc.upload(attachment(body)).await.unwrap().id;
+    assert!(disabled_files
+        .restore(&mut pool.acquire().await.unwrap(), None)
+        .await
+        .is_err());
     assert!(backup.create().await.is_err());
     backup.attachments = Some(root.path().join("missing"));
     assert!(backup.create().await.is_err());
@@ -361,6 +402,17 @@ async fn pg_backup_round_trip() {
     backup.pool.close().await;
     let saved = completed.unwrap();
     assert_eq!(saved.attachment_count, Some(1));
+    // The source has an extra row committed after the dump snapshot.
+    let snapshot = check.open_restore(saved.id).await.unwrap().3;
+    let extra = tempfile::tempdir().unwrap();
+    assert!(snapshot
+        .restore(
+            &mut pool.acquire().await.unwrap(),
+            Some(&extra.path().join("unexpected"))
+        )
+        .await
+        .is_err());
+    assert_eq!(fs::read_dir(extra.path()).unwrap().count(), 0);
     let set = destination.join(saved.id.to_string());
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(set.join("manifest.json")).unwrap()).unwrap();
@@ -556,7 +608,7 @@ async fn check_restore_target(
         assert_eq!(failed.status.code(), Some(1));
         assert!(std::fs::read_to_string(&journal)
             .unwrap()
-            .contains("incomplete"));
+            .contains("incomplete pg_restore"));
         std::fs::rename(&log, root.join("failed-restore-log")).unwrap();
         std::fs::create_dir(&log).unwrap();
         std::fs::write(&passfile, credentials).unwrap();
@@ -569,11 +621,26 @@ async fn check_restore_target(
         let record = std::fs::read_to_string(&journal).unwrap();
         assert!(
             record.contains(id)
-                && record.contains("database_verified")
+                && record.contains("database_verified attachments_verified")
                 && !record.contains(&password)
         );
         assert_eq!(invoke(&password, Some(&db)).status.code(), Some(1));
-        let restored = PgPool::connect(&url_for(admin, &db, None)).await.unwrap();
+        let restored_url = url_for(admin, &db, None);
+        let restored = PgPool::connect(&restored_url).await.unwrap();
+        let restored_dir = base_dir_for_target(&restored_url, true, Some(&files)).unwrap();
+        let attachment_id: i64 = sqlx::query_scalar("SELECT id FROM public.attachments")
+            .fetch_one(&restored)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_dir(&restored_dir).unwrap().count(), 2);
+        assert_eq!(
+            std::fs::read(restored_dir.join(attachment_id.to_string())).unwrap(),
+            b"backup test"
+        );
+        assert_eq!(
+            std::fs::read(restored_dir.join(format!("{attachment_id}.thumb.jpg"))).unwrap(),
+            b"test-thumbnail"
+        );
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.attachments")
                 .fetch_one(&restored)
@@ -581,12 +648,38 @@ async fn check_restore_target(
                 .unwrap(),
             1
         );
+        check_attachment_mismatch(&restored, backup, id, major).await;
         restored.close().await;
+        std::fs::rename(&files, root.join("verified-attachments")).unwrap();
+        std::fs::create_dir(&files).unwrap();
         exec(pool, &format!("DROP DATABASE {db}")).await;
         exec(pool, &format!("CREATE DATABASE {db} OWNER {role}")).await;
         assert_eq!(invoke(&password, Some(&db)).status.code(), Some(1));
         assert_eq!(std::fs::read_to_string(journal).unwrap(), record);
         assert!(run(&password).status.success());
+        // A self-consistent file set with different body bytes passes the
+        // offline check, but must not be published beside the restored DB.
+        std::fs::rename(&log, root.join("verified-log")).unwrap();
+        std::fs::create_dir(&log).unwrap();
+        let set = backup.destination.join(id);
+        let manifest = set.join("manifest.json");
+        let original = std::fs::read(&manifest).unwrap();
+        let body = set.join("attachments").join(attachment_id.to_string());
+        let mut changed: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        let replacement = b"backup Test";
+        std::fs::write(&body, replacement).unwrap();
+        changed["files"][1]["sha256"] =
+            serde_json::json!("319472de034d00d9d58232048c016e69bcfd104771209a45ddf0eeba9e816df0");
+        std::fs::write(&manifest, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(run(&password).status.success());
+        assert_eq!(invoke(&password, Some(&db)).status.code(), Some(1));
+        assert!(std::fs::read_to_string(log.join("restore.log"))
+            .unwrap()
+            .contains("incomplete attachments"));
+        std::fs::write(&manifest, original).unwrap();
+        std::fs::write(&body, b"backup test").unwrap();
+        exec(pool, &format!("DROP DATABASE {db}")).await;
+        exec(pool, &format!("CREATE DATABASE {db} OWNER {role}")).await;
         assert_eq!(std::fs::read_dir(&files).unwrap().count(), 0);
         std::fs::write(files.join("existing"), b"keep").unwrap();
         assert_eq!(run(&password).status.code(), Some(1));
@@ -657,6 +750,54 @@ async fn check_restore_target(
     ));
     exec(pool, &format!("DROP DATABASE {db}")).await;
     exec(pool, &format!("DROP ROLE {role}")).await;
+}
+
+async fn check_attachment_mismatch(
+    restored: &PgPool,
+    backup: &banto_admin_services::backup::postgres::PostgresBackup,
+    id: &str,
+    major: i32,
+) {
+    let check = banto_admin_services::backup::postgres::RestoreCheck {
+        destination: &backup.destination,
+        database_id: backup.database_id,
+        app_id: &backup.app_id,
+        app_version: &backup.app_version,
+        postgres_major: major,
+        migrations: &admin_template_core::db::MIGRATION_SET.postgres_history(),
+        max_bytes: backup.max_bytes,
+    };
+    let files = check.open_restore(id.parse().unwrap()).await.unwrap().3;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("restored");
+    let mut conn = restored.acquire().await.unwrap();
+    let row: i64 = sqlx::query_scalar("SELECT id FROM public.attachments")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    let thumb = backup
+        .destination
+        .join(id)
+        .join("attachments")
+        .join(format!("{row}.thumb.jpg"));
+    let original = std::fs::read(&thumb).unwrap();
+    std::fs::write(&thumb, vec![0; original.len()]).unwrap();
+    assert!(files.restore(&mut conn, Some(&dir)).await.is_err());
+    assert!(!dir.exists());
+    assert!(root.path().join(".restore-pending").exists());
+    std::fs::write(&thumb, original).unwrap();
+    let clean = tempfile::tempdir().unwrap();
+    let dir = clean.path().join("restored");
+    for change in [
+        "UPDATE public.attachments SET has_thumbnail=false",
+        "UPDATE public.attachments SET has_thumbnail=true, size_bytes=size_bytes+1",
+        "UPDATE public.attachments SET size_bytes=size_bytes-1, sha256=repeat('0',64)",
+        "DELETE FROM public.attachments",
+    ] {
+        exec(restored, change).await;
+        assert!(files.restore(&mut conn, Some(&dir)).await.is_err());
+        assert_eq!(std::fs::read_dir(clean.path()).unwrap().count(), 0);
+    }
 }
 
 fn server_survives_missing_backup_directory(url: &str, root: &Path) {

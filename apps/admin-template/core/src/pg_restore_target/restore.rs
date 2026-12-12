@@ -96,8 +96,8 @@ impl IsolatedRestore<'_> {
         {
             return Err(VERSION);
         }
-        let (verified, sizes, dump) = check
-            .open_verified_dump(set.id)
+        let (verified, sizes, dump, attachments) = check
+            .open_restore(set.id)
             .await
             .map_err(|_| "隔離コピーの再検査に失敗しました")?;
         if verified.attachment_count != set.attachment_count
@@ -112,6 +112,9 @@ impl IsolatedRestore<'_> {
             )),
             None => None,
         };
+        let destination = files
+            .map(|(root, _)| attachment_dir(target, root))
+            .transpose()?;
         // Hold the session lock through the post-restore check. A second
         // invocation must see either this connection or a populated database.
         let (db, mut guard) = target.connect_checked(password, true).await?;
@@ -137,6 +140,7 @@ impl IsolatedRestore<'_> {
                 set.id, target.port, target.database, db.oid, target.role
             ),
         )?;
+        let mut failure = "incomplete pg_restore";
         let restore = async {
             let status = command()
                 .env("PGPASSFILE", self.passfile)
@@ -161,6 +165,7 @@ impl IsolatedRestore<'_> {
             if !status.success() {
                 return Err(FAILED);
             }
+            failure = "incomplete migrations";
             let history: Vec<(i64, Vec<u8>, bool)> = sqlx::query_as(
                 "SELECT version,checksum,success FROM public._sqlx_migrations ORDER BY version",
             )
@@ -170,6 +175,10 @@ impl IsolatedRestore<'_> {
             if history != check.migrations {
                 return Err(FAILED);
             }
+            failure = "incomplete attachments";
+            attachments.restore(&mut guard, destination.as_deref()).await.map_err(|_| {
+                "DB 復元後の添付照合または配置に失敗しました。復元先を使用せず、保管元と添付先を確認してください"
+            })?;
             Ok(())
         };
         let result = timeout(Duration::from_secs(3600), restore)
@@ -178,12 +187,22 @@ impl IsolatedRestore<'_> {
         record(
             &mut log,
             if result.is_ok() {
-                "database_verified"
+                if destination.is_some() {
+                    "database_verified attachments_verified"
+                } else {
+                    "database_verified attachments_disabled"
+                }
             } else {
-                "incomplete"
+                failure
             },
         )
         .map_err(|_| "結果の記録に失敗しました。再実行せず、隔離 DB を確認してください")?;
         result
     }
+}
+
+fn attachment_dir(target: &Target<'_>, root: &Path) -> Result<std::path::PathBuf> {
+    let url = format!("postgres://127.0.0.1:{}/{}", target.port, target.database);
+    banto_attachments::base_dir_for_target(&url, true, Some(root))
+        .map_err(|_| "復元先の添付フォルダーを決定できません")
 }

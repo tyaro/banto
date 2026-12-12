@@ -20,8 +20,10 @@ pub struct RestoreCheck<'a> {
     pub max_bytes: u64,
 }
 
+mod restore;
 #[cfg(test)]
 mod tests;
+pub use restore::VerifiedAttachments;
 
 fn valid_utc(value: &str) -> bool {
     value.len() == 19
@@ -134,6 +136,21 @@ impl RestoreCheck<'_> {
         &self,
         id: Uuid,
     ) -> Result<(CompletedBackup, Vec<u64>, std::fs::File)> {
+        self.open_restore(id)
+            .await
+            .map(|(set, sizes, dump, _)| (set, sizes, dump))
+    }
+
+    /// Retain the verified metadata for the subsequent database and disk checks.
+    pub async fn open_restore(
+        &self,
+        id: Uuid,
+    ) -> Result<(
+        CompletedBackup,
+        Vec<u64>,
+        std::fs::File,
+        VerifiedAttachments,
+    )> {
         if !self.destination.is_absolute()
             || self.migrations.is_empty()
             || self.migrations.iter().any(|row| !row.2)
@@ -252,6 +269,11 @@ impl RestoreCheck<'_> {
             },
             attachments.iter().map(|file| file.bytes).collect(),
             input,
+            VerifiedAttachments {
+                source: dir.join("attachments"),
+                count: manifest.attachment_count,
+                files: manifest.files.into_iter().skip(1).collect(),
+            },
         ))
     }
 }

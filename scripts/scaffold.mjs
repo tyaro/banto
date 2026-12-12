@@ -1353,6 +1353,21 @@ function removeAttachments() {
 	//   core の共通部品（item 削除の掃除 + 監査 detail。REST/Tauri の両方から使う）
 	drop(CORE_LIB, 'core/lib.rs: pub mod attachment_wiring 除去', `pub mod attachment_wiring;\n`);
 	removeFile(`${APP}/core/src/attachment_wiring.rs`, 'core/src/attachment_wiring.rs 削除');
+	// CI は --test pg_attachments を指定するため、ターゲット自体は残す。
+	cutEnd(
+		`${APP}/core/tests/pg_attachments.rs`,
+		'pg_attachments: 添付専用の PostgreSQL 試験を除去',
+		'//! Issue #208: attachment storage on PostgreSQL is per database'
+	);
+	swapText(
+		`${APP}/core/src/pg_restore_target/restore.rs`,
+		'添付なしの構成では添付を含む隔離復元を拒否',
+		`    let url = format!("postgres://127.0.0.1:{}/{}", target.port, target.database);
+    banto_attachments::base_dir_for_target(&url, true, Some(root))
+        .map_err(|_| "復元先の添付フォルダーを決定できません")`,
+		`    let _ = (target, root);
+    Err("添付を含むバックアップはこの構成で復元できません")`
+	);
 	//   startup.rs（Issue #1162）: バックアップへ渡す添付フォルダ。両エントリ（banto-serve・
 	//   src-tauri）と rest/tests.rs はこの関数を呼ぶだけなので、ここを `None` にすれば、
 	//   バックアップは今までどおり DB だけになる（crate への参照もここ 1 か所）。
