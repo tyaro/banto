@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): v12.0.0 のタグ後の外部利用 fixture の ref を `v12.0.0` に更新した。[12.0.0] に「検証した組み合わせ」を追記。
+
 ## [12.0.0] - 2026-12-12
 
 **v12.0.0 — 共通の利用者管理（#1195、[ADR-0042](docs/adr/0042-shared-identity-assertion.md)）の部品を足した。** 新しい crate `banto-identity`、既定で off の feature `identity`、参加のアプリ向けの migration の組、監査の `actor_uid`。テンプレートのアプリは今の組のままで、既存の DB は変わらない。公開の型に破壊的な追加（`AuditActor`・`AuditEntry`・`UiSettingsOwner::Subject`・`LoginOutcome` など。網羅の `match`・struct リテラルが壊れる）があるので **major**（[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)）。派生アプリでの扱いは [docs/downstream-notes.md の v12.0.0](docs/downstream-notes.md#v1200) と [docs/upgrading.md 例 23](docs/upgrading.md)。後回しにした 2 点は Issue #1212。
@@ -48,6 +50,23 @@
 - feat(identity): 新しい crate `banto-identity` を足した（Issue #1195 の段 B1、[ADR-0042](docs/adr/0042-shared-identity-assertion.md) 決定 §1・§2・§4・§5・§6）。複数のアプリで利用者を共有するための、IO を持たない純粋な部品: 証明の形 `bia1.<payload>.<署名>`（方式は固定。知らない欄・重なった欄・欠けた欄を断る）、Ed25519 の署名と確かめ（`ed25519-dalek` 3 系、`verify_strict`）、鍵の一覧 `bkl1.` と作り直しの引き継ぎ `bho1.` の鎖、参加の側の確かめ（`aud`・`iss`・`kid`・`nonce` は 1 回だけで、要求ごとの控え `PendingRequest` に結び付けて確かめ、並行する別の要求の値は受けも使い切りもしない・`ttl` は単調時計）、発行元の側の見直しの規則（`aud`・`gen`・`igen`・`sx` を照合、`sx` は延長しない）、参加の側の見直しの時期と止まっている間の規則（60 秒・24 時間。期限は見直しに出す前と、応答を受けた時点の両方で確かめる）。固定の鍵と入力で出力のバイト列を固定した試験ベクタつき。**まだどの crate からも使っていない**（`banto-admin-services`・`banto-server` の feature `identity` は段 B2・B3）。ビルドに入る crate は 5 つ増える（conventions §3 の 11 件目）。ADR は `ed25519-dalek` 2 系と書いたが、2 系が引く `curve25519-dalek` 4.1.3 に RUSTSEC-2026-0620 が出ているので 3 系にした（ADR 決定 §2 に「段 B1 での変更」を追記）。CI の rust ジョブ・外部利用 fixture・`verify:architecture`（rule `identity-pure`）に足した。
 - docs(adr): ADR-0042（Proposed）を足した。複数のアプリで利用者を共有する部品（Issue #1195 の段 B0）の形: 新しい crate `banto-identity`（Ed25519 の署名つきの証明、`ed25519-dalek`）、発行元への通信はアプリが差し込み TLS は足さない、参加の `AuthState`、監査の `actor_uid`。conventions §3 に 11 件目の例外の予告。コード・公開 API・依存の変更は無い。
 - chore(fixtures): v11.7.0 のタグ後の外部利用 fixture の ref を `v11.7.0` に更新し、`@banto/pdf-viewer-svelte`（依存 `pdfjs-dist`）を fixture の依存・import・`vite.config` に足した（ADR-0041 §5）。[11.7.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部利用（Git 依存 + dev 起動）の検証: タグの前にリリース準備の PR のブランチで `external-consumer.yml` を走らせ、タグの push でも確認した。[upgrading.md 8.3](docs/upgrading.md#83-候補-commitリリースタグの検証手順)。
+  - タグの前（`chore/release-v12.0.0` の `cb757478`、`pull_request`）: [run 48934711238](https://github.com/tyaro/banto/actions/runs/48934711238)（success）。今回は main の SHA での `workflow_dispatch` は打っていない。
+  - タグの push（`v12.0.0`、main の `4cc88d29aa8f816b74bdc413491c6ff6dd4ac51e`）: [run 48936213476](https://github.com/tyaro/banto/actions/runs/48936213476)（success）。npm（Git 依存 → dev + Playwright → check → build）、npm diagnostic、Rust（Git 依存 → cargo check）の各ジョブとも success。
+  - 版（ubuntu-latest、タグの run のログの install 行と toolchain 行から取った）。
+    | 項目               | 版                              |
+    | ------------------ | ------------------------------- |
+    | Node.js            | 26.13.1                         |
+    | pnpm               | 10.33.0                         |
+    | Svelte             | 5.60.2                          |
+    | SvelteKit          | 3.5.2                           |
+    | Vite               | 8.4.2                           |
+    | vite-plugin-svelte | 7.3.3                           |
+    | TypeScript         | 6.0.3                           |
+    | Rust               | 1.100.1（20ddd0171 2026-11-25） |
 
 ## [11.7.0] - 2026-12-10
 
