@@ -124,7 +124,56 @@ const USAGE: &str = "使い方:
   banto-serve backup --out <出力先のファイル>
       BANTO_DB の DB（SQLite）と、その隣の添付ファイルから、設定画面のバックアップと
       同じ形のファイルを作ります。アプリやサーバーが動いていても実行できます。
-      出力先が既にあれば上書きせずに止まります。出力先のフォルダは先に作っておいてください。";
+      出力先が既にあれば上書きせずに止まります。出力先のフォルダは先に作っておいてください。
+  banto-serve verify-pg-backup <保管 ID> <復元先 PostgreSQL メジャー版>
+      postgres 機能付きビルド専用。BANTO_PG_BACKUP_DIR と BANTO_PG_BACKUP_ID を指定し、
+      保存した一式の整合性を検査します。DB への接続や復元は行いません。";
+
+#[cfg(feature = "postgres")]
+async fn verify_pg_backup(args: &[String]) -> i32 {
+    use admin_template_core::{backup::postgres::RestoreCheck, db::MIGRATION_SET};
+    let [id, major] = args else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    let (Ok(id), Ok(postgres_major @ 10..)) = (id.parse(), major.parse::<i32>()) else {
+        eprintln!("保管 ID は UUID、復元先 PostgreSQL のメジャー版は整数で指定してください");
+        return 2;
+    };
+    let (Some(destination), Some(database_id)) = (
+        std::env::var_os("BANTO_PG_BACKUP_DIR")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute()),
+        std::env::var("BANTO_PG_BACKUP_ID")
+            .ok()
+            .and_then(|v| v.parse().ok()),
+    ) else {
+        eprintln!("BANTO_PG_BACKUP_DIR に絶対パス、BANTO_PG_BACKUP_ID に DB 専用の UUID を指定してください");
+        return 2;
+    };
+    let check = RestoreCheck {
+        destination: &destination,
+        database_id,
+        app_id: env!("CARGO_PKG_NAME"),
+        app_version: env!("CARGO_PKG_VERSION"),
+        migrations: &MIGRATION_SET.postgres_history(),
+        postgres_major,
+        max_bytes: 8 * 1024 * 1024 * 1024,
+    };
+    match check.verify(id).await {
+        Ok(result) => {
+            let attachments = result
+                .attachment_count
+                .map_or_else(|| "添付対象外".into(), |n| format!("添付 {n} 件"));
+            println!("保管 ID {id} のファイル検査に合格しました（{} バイト、{attachments}）。復元は行っていません。", result.payload_bytes);
+            0
+        }
+        Err(err) => {
+            eprintln!("ファイル検査に失敗しました。{err}");
+            1
+        }
+    }
+}
 
 /// `create-admin`'s arguments. The password is not among them on purpose.
 struct CreateAdminArgs {
@@ -309,6 +358,8 @@ async fn main() {
         None => {}
         Some("create-admin") => std::process::exit(create_admin(&args[1..], &db_path).await),
         Some("backup") => std::process::exit(backup(&args[1..], &db_path).await),
+        #[cfg(feature = "postgres")]
+        Some("verify-pg-backup") => std::process::exit(verify_pg_backup(&args[1..]).await),
         Some("--help" | "-h") => {
             println!("{USAGE}");
             return;

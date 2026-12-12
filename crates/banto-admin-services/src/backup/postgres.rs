@@ -1,6 +1,9 @@
 //! Opt-in PostgreSQL backup, docs/design/postgresql-operations-design.md §4.
 //! Only trusted startup configuration belongs here. Never accept a request path,
 //! connection string or command line. This service has no HTTP/IPC surface.
+mod verify;
+pub use verify::RestoreCheck;
+
 use super::pg_jobs::{HistoryEntry, Phase};
 use banto_core::{datetime::iso_datetime_from_system_time, BantoError};
 use serde::Serialize;
@@ -18,6 +21,7 @@ use tokio::{
 };
 
 type Result<T> = std::result::Result<T, BantoError>;
+const MANIFEST_LIMIT: usize = 32 * 1024 * 1024;
 fn fail(message: &str) -> BantoError {
     BantoError::Other(message.into())
 }
@@ -47,18 +51,20 @@ pub struct PostgresBackup {
     pub timeout: Duration,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FileInfo {
     name: String,
     bytes: u64,
     sha256: String,
 }
 
-#[derive(Serialize)]
-struct Manifest<'a> {
+#[derive(Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
     format: u32,
-    app_id: &'a str,
-    app_version: &'a str,
+    app_id: String,
+    app_version: String,
     database_id: String,
     started_utc: String,
     finished_utc: String,
@@ -66,6 +72,7 @@ struct Manifest<'a> {
     pg_dump: String,
     pg_restore: String,
     migrations_sha256: String,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
     attachment_count: Option<u64>,
     files: Vec<FileInfo>,
 }
@@ -353,11 +360,13 @@ async fn attachments(
 // Small index for polling. Never parse arbitrary paths from a manifest or
 // load its (potentially large) attachment list on every request.
 #[derive(Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Index {
     app_id: String,
     database_id: String,
     id: String,
     finished_utc: String,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
     attachment_count: Option<u64>,
     payload_bytes: u64,
 }
@@ -654,8 +663,8 @@ impl PostgresBackup {
         progress(Phase::Checking);
         let manifest = Manifest {
             format: 1,
-            app_id: &self.app_id,
-            app_version: &self.app_version,
+            app_id: self.app_id.clone(),
+            app_version: self.app_version.clone(),
             database_id: self.database_id.to_string(),
             started_utc,
             finished_utc: iso_datetime_from_system_time(SystemTime::now()),
@@ -666,12 +675,14 @@ impl PostgresBackup {
             attachment_count,
             files,
         };
+        let data = serde_json::to_vec_pretty(&manifest).map_err(io)?;
+        if data.len() > MANIFEST_LIMIT {
+            return Err(fail("バックアップの管理情報が 32 MiB を超えました"));
+        }
         let mut file = fs::File::create_new(stage.join("manifest.json"))
             .await
             .map_err(io)?;
-        file.write_all(&serde_json::to_vec_pretty(&manifest).map_err(io)?)
-            .await
-            .map_err(io)?;
+        file.write_all(&data).await.map_err(io)?;
         file.flush().await.map_err(io)?;
         file.sync_all().await.map_err(io)?;
         let index = Index {

@@ -270,7 +270,7 @@ async fn pg_backup_round_trip() {
         attachments: Some(dir.clone()),
         destination: destination.clone(),
         database_id: "1e3b7be1-283a-4a51-8c55-c2df0e0b50d1".parse().unwrap(),
-        app_id: "test".into(),
+        app_id: env!("CARGO_PKG_NAME").into(),
         app_version: env!("CARGO_PKG_VERSION").into(),
         max_bytes: 16 * 1024 * 1024,
         timeout: Duration::from_secs(30),
@@ -366,6 +366,28 @@ async fn pg_backup_round_trip() {
         serde_json::from_slice(&fs::read(set.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["files"].as_array().unwrap().len(), 3);
     assert_eq!(manifest["attachment_count"], 1);
+    let major = (manifest["server_version"].as_i64().unwrap() / 10000).to_string();
+    let verify = |version: &str| {
+        Command::new(env!("CARGO_BIN_EXE_banto-serve"))
+            .env("BANTO_DB", "postgres://invalid")
+            .env("BANTO_PG_BACKUP_DIR", &destination)
+            .env("BANTO_PG_BACKUP_ID", backup.database_id.to_string())
+            .args(["verify-pg-backup", &saved.id.to_string(), version])
+            .output()
+            .unwrap()
+    };
+    let checked = verify(&major);
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert_eq!(verify("999").status.code(), Some(1));
+    let thumb = set.join("attachments").join(&thumbnail);
+    let original = fs::read(&thumb).unwrap();
+    fs::write(&thumb, vec![0; original.len()]).unwrap();
+    assert_eq!(verify(&major).status.code(), Some(1));
+    fs::write(&thumb, original).unwrap();
     svc.delete(id).await.unwrap();
     assert!(Command::new(
         backup
