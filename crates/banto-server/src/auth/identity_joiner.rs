@@ -1347,8 +1347,10 @@ impl AuthState {
     /// 返すのは**呼んだ時点**の値で、先に済ませた照合の権限と同じ時点とは限らない（間にほかの要求の
     /// 見直しが入ることがある）。`GET /api/auth/identity` は、照合と同じロックの中で読んだ値を返す。
     ///
-    /// Tauri のセッションを自分で持つ下流のアプリが、REST の `GET /api/auth/identity` と同じ値を
-    /// 返すのにも使う。
+    /// **照合と並べて 1 つの応答を作るのには使わない**（Tauri のセッションを自分で持つ下流のアプリも）。
+    /// 照合の後に読むと、復旧と権限の縮小で古い権限と `verified` が並び、先に読むと、正常 → 初めての
+    /// タイムアウトで古い `verified` が並ぶ（切断の始まりを見逃す）。同じ時点の 1 組を返すのは、今は
+    /// `authenticate_external_with_link`（`pub(crate)`）だけ。
     pub fn identity_link(&self, token: &str) -> Option<IdentityLink> {
         self.inner.external.as_ref()?;
         let now = self.inner.clock.now();

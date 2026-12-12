@@ -31,20 +31,27 @@ CHANGELOG [Unreleased] を正とする。リリースのときに、この節を
   - **発行元で消えた人の UI 設定の行は残る**。消すなら `DELETE FROM ui_settings WHERE owner = 'sub:<account_uid>'`。
   - **参加のアプリもログイン無しモードを持つ**: 新しい DB は `auth.disabled=true`・`auth.disabled_role=admin` で
     始まる。発行元のログインへ切り替える保存は `SettingsService::without_local_accounts()` で行い、保存の前に
-    配線が発行元（設定があり、確かめられる応答が返る）を確かめる。ヘッドレスは起動の前に自分の CLI で切り替える
+    配線が 2 つを確かめる: 発行元（設定があり、確かめられる応答が返る）と、**少なくとも 1 人の運用の管理者が、
+    切り替えた後と同じ経路（同じ `aud`・ロールと権限の一覧）でこのアプリに新しくログインでき、このアプリの
+    管理の権限を持つこと**。「発行元は応答するが、このアプリでは管理者でない」なら保存しない（ローカルの
+    `has_admin` の確かめが無いので、誰も設定を戻せなくなる）。ヘッドレスは起動の前に自分の CLI で切り替える
     （`create-admin` は無い）。`auth.disabled=true` へ戻す手順も持っておく。
+  - **編集中の設定の下書きは、切り替えの前に反映するか解除しておく**: ロックの持ち主は文字列で比べるので、
+    旧 `acct:`（とログイン無しの `local`）のロックは新しい `sub:` に引き継がれない。下書きの本体は残る。
   - **Tauri の配線（下流が書く）**:
     - UI 設定の持ち主は、発行元が確かめたセッションの `sub` で `UiSettingsOwner::Subject` を作る。`sub` が
       無ければ断る（名前や `Local`・共用へ落とさない）。
-    - identity のコマンドは、**権限と `identityLink` を同じ時点の値で返す**。`AuthState::identity_link` は呼んだ
-      時点の値なので、つながりを先に読み、その後に照合して権限を得る（逆の順だと、古い権限と `verified` が並んで
-      帯が誤って消える）。
+    - identity のコマンドは、**権限と `identityLink` を同じ時点の値で返す**。公開の `AuthState::identity_link` は
+      呼んだ時点の値で、照合と別に読むと**どちらの順でも**ずれる（照合の後に読むと、復旧で古い権限と `verified` が
+      並んで帯が誤って消える。先に読むと、正常 → 初めてのタイムアウトで `verified` のまま通り、切断の始まりを
+      見逃す）。**照合と同じ記録から権限と接続の状態を返す公開の口が要る（今は無い）**。それまで、この 2 つの口の
+      組み合わせで identity の読み取りを作らない。
     - **`JoinerConfig::request_timeout` を変えたら**、`createIdentityLinkMonitor` の `timeoutMs`（既定 50 秒）と
       HTTP の provider の `identityLinkTimeoutMs`（既定 55 秒）も `request_timeout × 4` ＋余裕に合わせる
       （読み直しの間隔 60 秒より短く）。
   - **外すもの**: デモの seed（`items`）、アカウントの口（`users_router`・`extra_auth_router`。`status` は
     `joiner_auth_status_router`）、`create-admin`。`Startup.users` は `None`（`Option` に合わせる）。
-  - 参加のセッションは、今は設定の下書きを編集できない（直す）。
+  - 参加のセッションは、REST の設定の下書きを編集できる（編集者は `sub:<account_uid>`）。
 
 ## v11.7.0
 

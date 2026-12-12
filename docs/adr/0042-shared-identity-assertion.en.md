@@ -726,9 +726,15 @@ B6b to B6e)**:
 - **Moving UI settings**: the same name alone carries nothing over. Old settings whose pair cannot be confirmed
   stay preserved in the old database file. Banto has no route that moves them (it stays "the downstream's
   procedure"; the SQL in the docs is the procedure).
-- **The check before login becomes required** (continuing B6c): before the save, the wiring checks that "the
-  issuer settings exist and a verifiable response comes back". No entry point was added in this step either (the
-  template has no caller). A headless joining app switches before the start with the downstream's CLI (the place
+- **The check before login becomes required** (continuing B6c): before the save, the wiring checks two things:
+  (1) "the issuer settings exist and a verifiable response comes back", and (2) "at least one operating
+  administrator can newly log in to this app through the same path as after the switch (the same `JoinerRole`,
+  that is the same `aud`, role list and permission catalog) and holds this app's administration permission".
+  (1) alone lets through a healthy issuer with nobody assigned this app's administration permission (the local
+  `has_admin` check is gone, so nobody could put the setting back). **"The issuer answers, but this person is
+  not an administrator of this app" means: do not save.** No entry point was added in this step either (the
+  template has no caller; the procedure is in the docs. An `AuthState` in no-login mode refuses logins, so the
+  trial login uses a separate `AuthState` made from the same `JoinerRole`). A headless joining app switches before the start with the downstream's CLI (the place
   `create-admin` had). The downstream also keeps the way back (to `auth.disabled=true`).
 - **A joining app's domain tables**: a derived app that selected the joiner set adds its domain migrations after
   the joiner set's baseline (one set per database). B6c's agreement check looks for "no table other than the
@@ -736,10 +742,18 @@ B6b to B6e)**:
   in the template) was added to `scripts/lib/migration-sets.mjs`, and only the tables named there are allowed
   (they are still checked for not referencing `users`; a name that is listed but missing fails; a foundation
   table is compared across the two sets even when listed). The result of the check on the template is unchanged.
-- **The Tauri identity command**: the public reader `AuthState::identity_link` returns the value at the call, so a
-  command that returns it next to the permissions reads the link first and runs the check after it (written in
-  the docs). No public entry point that returns the one set read under the check's lock was added.
-- **Not in this step**: the editor of config drafts (fixed in a separate PR).
+- **The Tauri identity command**: the public reader `AuthState::identity_link` returns the value at the call, and
+  reading it apart from the check is off in either order. Read after the check, a recovery (narrowed
+  permissions) puts old permissions next to `verified`. Read before it, healthy → the first timeout (within the
+  grace period, so the check passes on the last assertion) puts an old `verified` in the response and the start
+  of the outage is missed. So "read the link first" is not offered as a safe procedure. **A public entry point
+  that returns the permissions and the link state as one set from the record the check used is needed** (today
+  there is only the `pub(crate)` `authenticate_external_with_link`; not added in this step).
+- **Locks of config drafts**: a lock of the holder before the switch (an old `acct:`, the no-login `local`) is
+  not carried over to the new `sub:` (holders are compared as whole strings). The draft itself stays. The docs
+  say to publish or release before the switch.
+- **Not in this step**: the two entry points above (the administrator check at the entry point that saves the
+  switch; the public one-set entry point for Tauri).
 - **Version**: docs, a test and an addition to the check's lists only (`JOINER_APP_TABLES` is empty). No effect
   on the version.
 
