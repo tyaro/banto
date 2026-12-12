@@ -290,6 +290,11 @@ dock（背景レイヤーの見本）を残すなら、`e2e/demo/workspace-backg
    バックアップへ渡す添付フォルダ（#1162）は `core/src/startup.rs` の `sqlite_attachments_dir` の 1 か所で決めている。
    本体を `None` を返す形にする（`let _ = db_path; None`）。両エントリの呼び出しはそのままでよく、バックアップは
    DB だけになる。添付つきの往復テスト `core/tests/backup_attachments_sqlite.rs` も削除する。
+   PostgreSQL 用には `core/src/bin/banto-serve.rs` の `pg_backup_attachments` の定義を外し、
+   バックアップに渡す `attachments` を `None` にする。`core/src/pg_restore_target/restore.rs` の
+   `attachment_dir` は本体を `let _ = (target, root); Err("添付を含むバックアップはこの構成で復元できません")`
+   に置き換える。添付対象外の復元は継続できる。`core/tests/pg_attachments.rs` は CI でファイル名を
+   指定しているため、先頭のコメントだけを残して試験を外す。
 4. `apps/admin-template/core/src/rest/tests.rs` から attachments 参照を外す
    （`api_router` から attachments 引数が消えるのに追随。外さないと
    `cargo test` がコンパイルできない）: `unused_attachments_service` ヘルパと

@@ -2,7 +2,7 @@
 //! Only trusted startup configuration belongs here. Never accept a request path,
 //! connection string or command line. This service has no HTTP/IPC surface.
 mod verify;
-pub use verify::RestoreCheck;
+pub use verify::{RestoreCheck, VerifiedAttachments};
 
 use super::pg_jobs::{HistoryEntry, Phase};
 use banto_core::{datetime::iso_datetime_from_system_time, BantoError};

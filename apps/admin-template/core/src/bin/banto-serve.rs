@@ -132,7 +132,7 @@ const USAGE: &str = "使い方:
       ファイル検査後、BANTO_PG_RESTORE_* で指定したローカルの空 DB と空き容量を検査します。
       復元用ロールのパスワードは標準入力で受け取ります。復元は行いません。
   banto-serve restore-pg-isolated <保管 ID> <メジャー版> <DB 用必要容量 MiB> --confirm <空 DB 名>
-      信頼済みの隔離コピーを専用 DB に復元します。添付の配置と切替は行いません。";
+      信頼済みの隔離コピーを専用 DB と新規の添付先に復元し、全件照合します。切替は行いません。";
 
 #[cfg(feature = "postgres")]
 async fn check_pg_target(
@@ -207,7 +207,10 @@ async fn check_pg_target(
         }
         .run(&target, &secret, check, set)
         .await?;
-        println!("隔離 DB に復元し、変更履歴を照合しました。添付の配置と切替は行っていません。");
+        println!("隔離 DB の復元と変更履歴の照合が完了しました。切替は行っていません。");
+        if let Some(count) = set.attachment_count {
+            println!("添付 {count} 件と付随するサムネイルを復元し、全件を照合しました。");
+        }
     }
     Ok(())
 }
