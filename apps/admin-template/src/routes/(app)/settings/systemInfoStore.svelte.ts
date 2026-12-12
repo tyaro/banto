@@ -5,8 +5,7 @@
  * the settings-split refactor (choiapp-feedback-2026-09 §3) put its two
  * readers in different components:
  * - `ConnectivitySection.svelte`'s System Info card.
- * - `DataSection.svelte`'s `backupPostgresDialect` gate (spec M17: built-in
- *   backup/restore is SQLite-only).
+ * - `DataSection.svelte`'s choice of SQLite or PostgreSQL backup controls.
  *
  * `isBackupsAvailable()`/`isSystemInfoAvailable()` share the exact same
  * "real backend, not the plain-browser demo" condition, so whenever
@@ -16,7 +15,7 @@
  *
  * The load effect itself (settings-routes step 2, Copilot review on PR
  * #198) lives in the persistent `settings/+layout.svelte`, not in
- * ConnectivitySection anymore - `DataSection`'s `backupPostgresDialect` gate
+ * ConnectivitySection anymore - `DataSection`'s dialect gate
  * needs this value on a DIRECT visit to `/settings/data` too, which never
  * mounted ConnectivitySection to trigger its old effect. `error` is written
  * by that same layout effect so ConnectivitySection can keep showing the

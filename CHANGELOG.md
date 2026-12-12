@@ -22,9 +22,11 @@
 
 ## [Unreleased]
 
+- feat(backup): サーバーで有効化した PostgreSQL のバックアップを、管理者が「設定 → データ管理」から作成し、進捗と保存履歴を確認できるようにした。復元は手動。
+
 - feat(backup): PostgreSQL のバックアップ作成・履歴取得を管理者専用の REST と Tauri コマンドに追加した。`banto-serve` で明示的に有効化できる。標準 Tauri は SQLite のまま。
 
-- feat(backup): PostgreSQL のローカル専用 DB で、ダンプと添付を一組で保存する Rust サービスを追加した。別 DB への復元手順と結合試験を追加。標準の設定画面・CLI への組み込みは未対応。
+- feat(backup): PostgreSQL のローカル専用 DB で、ダンプと添付を一組で保存する Rust サービスを追加した。別 DB への復元手順と結合試験を追加。
 
 - fix(admin): ダッシュボードのパネルを別ウィンドウで開くとき、元の画面で消えるボタンから「表示」メニューへ、新しい窓ではパネル名の見出しへフォーカスを移し、NVDA が「未定義」と読む問題に対応した（#1224）。Windows では `banto-tauri-panel` の新しい `Builder::wait_for_ready` で初回表示の準備を最長 2 秒待つ。プラグインの既定は待機なし。
 

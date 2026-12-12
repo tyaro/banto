@@ -54,7 +54,7 @@ Banto は業務アプリに絞ったテンプレートで、汎用の管理画�
 - LAN 配信は標準 HTTP。TLS はリバースプロキシ終端で対応する
   （[ADR-0003](docs/adr/0003-tls-via-reverse-proxy.md)、手順は [docs/recipes/lan-access.md](docs/recipes/lan-access.md)）。
 - DB は既定でローカル SQLite。V2 で PostgreSQL にもアプリ全体で対応した
-  （`BANTO_DB` を `postgres://` にすると切替。バックアップは SQLite 専用。
+  （`BANTO_DB` を `postgres://` にすると切替。PostgreSQL のバックアップは別途設定が必要。
   [docs/recipes/database-backup.md](docs/recipes/database-backup.md)）。
 
 **言語**: UI は英語と日本語に対応し、設定画面で切り替えられる（詳細は「主な機能」の i18n 項）。
@@ -294,7 +294,7 @@ PC1台で使う間は何も設定しない（組み込み Web サーバは既定
 - **CSV/Excel 入出力**（M15）・**コマンドパレット**（M16、Ctrl+K）・**通知トースト**
   （[docs/recipes/notifications.md](docs/recipes/notifications.md)）。
 - **SQLite バックアップ/リストア**（M17）: 設定画面から。保存先は DB ファイルごとの
-  `<DBの親フォルダ>/backups/<DBファイル名>/`（#280）。PostgreSQL では `pg_dump` を使う。
+  `<DBの親フォルダ>/backups/<DBファイル名>/`（#280）。PostgreSQL では下記の別設定を使う。
   バックアップ 1 本に、その時点の添付ファイルも入り、リストアで DB と一緒に戻る（#1162。以前の版で取った
   「添付を含まない」バックアップは DB だけを戻す。DB と同じフォルダにほかの SQLite ファイルがあるときは、
   添付フォルダを共有しているかもしれないのでリストアを断る。添付フォルダにある今の DB の記録に無いファイルは、
@@ -310,7 +310,8 @@ PC1台で使う間は何も設定しない（組み込み Web サーバは既定
 - **対応 DB は SQLite（既定）と PostgreSQL**（V2。`banto-storage` の `Db`/`Dialect` による
   方言吸収 + 方言別マイグレーション）。`BANTO_DB` を `postgres://` URL にすると PostgreSQL
   経路。PostgreSQL のときは添付ファイルの保存先 `BANTO_ATTACHMENTS_DIR` が必須（#208）。
-  バックアップ/リストアは SQLite 専用（PostgreSQL は明示エラー）。仕様 §12.1、
+  専用のローカル PostgreSQL では、サーバーで有効にすると管理者が「設定 → データ管理」で
+  DB と添付をまとめて保存できる。復元は手動。仕様 §12.1、
   [docs/recipes/database-backup.md](docs/recipes/database-backup.md)。
 - **Glass テーマプリセット**（M12）と現代的な UI（M22 ビジュアルリフレッシュ）。
 - **ブランドの色を 1 行で変えられる**: 配色は OKLCH の役割ベース（ニュートラル 12 段 + ブランド 1 色 +

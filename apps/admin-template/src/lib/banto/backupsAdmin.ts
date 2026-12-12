@@ -165,6 +165,47 @@ async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 	return (await response.json()) as T;
 }
 
+export interface PostgresOperation {
+	id: string;
+	phase:
+		| 'preparing'
+		| 'dumping'
+		| 'attachments'
+		| 'checking'
+		| 'completed'
+		| 'failed'
+		| 'interrupted'
+		| 'auditUnconfirmed';
+}
+
+export interface PostgresBackupStatus {
+	available: boolean;
+	historyUnavailable: boolean;
+	operation: PostgresOperation | null;
+	history: {
+		id: string;
+		finishedUtc: string;
+		attachmentCount: number | null;
+		payloadBytes: number;
+	}[];
+	partialCount: number;
+}
+
+export async function getPostgresBackups(): Promise<PostgresBackupStatus> {
+	if (!isBackupsAvailable()) throw demoModeError();
+	if (getBantoMode() === 'tauri')
+		return invokeCommand<PostgresBackupStatus>('postgres_backups_list');
+	return httpRequest<PostgresBackupStatus>('/api/postgres-backups', { method: 'GET' });
+}
+
+/** Acceptance only. Completion must be checked against the server's history. */
+export async function createPostgresBackup(): Promise<PostgresOperation> {
+	if (!isBackupsAvailable()) throw demoModeError();
+	if (getBantoMode() === 'tauri')
+		return invokeCommand<PostgresOperation>('postgres_backups_create');
+	return httpRequest<PostgresOperation>('/api/postgres-backups', { method: 'POST' });
+}
+
 /** `admin`-only: create a new backup (`VACUUM INTO`). */
 export async function createBackup(): Promise<BackupInfo> {
 	if (!isBackupsAvailable()) throw demoModeError();

@@ -92,7 +92,7 @@ Architecture overview (Japanese, Mermaid diagrams):
   On PostgreSQL, `BANTO_ATTACHMENTS_DIR` (where attachment files go, one
   subdirectory per database) is required - `banto-serve` refuses to start
   without it (#208).
-  Backup/restore is SQLite-only (PostgreSQL returns an explicit error). A
+  The following restore workflow applies to SQLite. A
   backup restores only into the same version of the app (the migration history
   is checked; databases and backups from before v8.0.0 are refused). A backup
   is one file that also holds the attachment files as of that moment, and a
@@ -102,9 +102,10 @@ Architecture overview (Japanese, Mermaid diagrams):
   since the two may share the attachments folder; files in the attachments
   folder that the current database has no record of are not deleted but moved
   to `attachments.pre-restore-<timestamp>`).
-- **PostgreSQL backup**: the built-in backup/restore (Settings page backup
-  section) is SQLite-only and returns an explicit error on PostgreSQL. Back
-  it up with `pg_dump` (e.g.
+- **PostgreSQL backup**: on a dedicated local database, [configure the server](docs/recipes/database-backup.md)
+  to let administrators save the database and attachments together, track progress
+  and review completed backups in Settings. Restoration is manual.
+  For a manual database backup use `pg_dump` (e.g.
   `pg_dump --format=custom --file=banto.dump --dbname=banto`; use `--file`
   rather than `>`, which corrupts the dump in Windows PowerShell 5.1) and restore
   with `pg_restore` (or `psql` for the plain-text format) — PostgreSQL has

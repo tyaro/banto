@@ -28,7 +28,7 @@
 	 * category rendered on one page but left a direct visit to a
 	 * READ-ONLY-consumer route (`/settings/account`'s autologin status,
 	 * `/settings/connectivity`'s auth-disabled LAN gate,
-	 * `/settings/data`'s `backupPostgresDialect`) with a `null` store
+	 * `/settings/data`'s dialect check) with a `null` store
 	 * forever. This layout is the one thing every category route shares, so
 	 * loading here - with the exact same conditions those sections used -
 	 * guarantees the value is fetched regardless of which category is opened

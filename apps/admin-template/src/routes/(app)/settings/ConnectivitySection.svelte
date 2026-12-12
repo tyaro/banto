@@ -6,7 +6,7 @@
 	 * （settings-split refactor: markup/state/CSS の移動のみ、挙動は変えない）。
 	 *
 	 * `systemInfoStore`（systemInfoStore.svelte.ts）は DataSection.svelte の
-	 * `backupPostgresDialect` からも読まれる（spec M17）。初期ロード effect は
+	 * `dialect` からも読まれる。初期ロード effect は
 	 * settings-routes step 2（Copilot review on PR #198）で
 	 * `settings/+layout.svelte` へ移した（`/settings/data` 等への直接遷移でも
 	 * この値が要るため）- エラー表示は下の `systemInfoStore.error` を直接読む。

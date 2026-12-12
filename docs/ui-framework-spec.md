@@ -814,8 +814,9 @@ store/runesは永続化層として扱わない。
 > ようにした**（`banto-storage` の `Db`/`Dialect` 方言吸収・方言別
 > マイグレーション・`db::init_db_from_target` の `postgres://` 経路）。既定は
 > ローカル SQLite で、`BANTO_DB` を `postgres://` URL にすると PostgreSQL 経路に
-> なる（同一 trait・同一サービス層）。バックアップ/リストアは SQLite 専用
-> （PostgreSQL は明示エラー）。下表の TimescaleDB（hypertable・`time_bucket`
+> なる（同一 trait・同一サービス層）。PostgreSQL のバックアップは専用のローカル DB で
+> [別途設定](recipes/database-backup.md)すると管理画面から作成可能。復元予約は SQLite 専用。
+> 下表の TimescaleDB（hypertable・`time_bucket`
 > 集計）は引き続き将来構想。
 
 | データ | 保存先 |
