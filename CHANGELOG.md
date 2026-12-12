@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- feat(backup): `banto-serve check-pg-restore` で保管ファイルとローカル PostgreSQL 復元先の接続・権限・既存データ・空き容量を読み取り専用で検査できるようにした。
+
 - feat(ui): `@banto/ui` に複数手順の入力・確認・結果表示に使える `Wizard` を追加した。動作例は `/ui-demo/wizard`。
 
 - feat(backup): サーバーで有効化した PostgreSQL のバックアップを、管理者が「設定 → データ管理」から作成し、進捗と保存履歴を確認できるようにした。復元は手動。

@@ -11,6 +11,8 @@ pub mod events;
 pub mod first_account;
 pub mod first_boot;
 pub mod offline_backup;
+#[cfg(feature = "postgres")]
+pub mod pg_restore_target;
 // [scaffold:items] begin
 pub mod items;
 // [scaffold:items] end

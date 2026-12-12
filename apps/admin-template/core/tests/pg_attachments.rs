@@ -383,6 +383,15 @@ async fn pg_backup_round_trip() {
         String::from_utf8_lossy(&checked.stderr)
     );
     assert_eq!(verify("999").status.code(), Some(1));
+    check_restore_target(
+        &admin_pool,
+        &admin,
+        &backup,
+        &saved.id.to_string(),
+        major.parse().unwrap(),
+        root.path(),
+    )
+    .await;
     let thumb = set.join("attachments").join(&thumbnail);
     let original = fs::read(&thumb).unwrap();
     fs::write(&thumb, vec![0; original.len()]).unwrap();
@@ -433,6 +442,159 @@ async fn pg_backup_round_trip() {
         exec(&admin_pool, &format!("DROP DATABASE {name}")).await;
     }
     admin_pool.close().await;
+}
+
+async fn check_restore_target(
+    pool: &PgPool,
+    admin: &str,
+    backup: &banto_admin_services::backup::postgres::PostgresBackup,
+    id: &str,
+    major: i32,
+    root: &Path,
+) {
+    use admin_template_core::pg_restore_target::Target;
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let suffix = id.replace('-', "");
+    let role = format!("restore_user_{suffix}");
+    let db = format!("restore_db_{suffix}");
+    let password = format!("test_{suffix}");
+    exec(
+        pool,
+        &format!("CREATE ROLE {role} LOGIN PASSWORD '{password}'"),
+    )
+    .await;
+    exec(pool, &format!("CREATE DATABASE {db} OWNER {role}")).await;
+    let port = PgConnectOptions::from_str(admin).unwrap().get_port();
+    let target = Target {
+        database: &db,
+        role: &role,
+        port,
+        major,
+    };
+    let checked = target
+        .inspect(&password)
+        .await
+        .expect("empty dedicated restore database");
+    assert!((Target {
+        major: major + 1,
+        ..target
+    })
+    .inspect(&password)
+    .await
+    .is_err());
+    // CI provides the local cluster directory. Developers without access to
+    // PGDATA can still exercise the SQL checks with a direct loopback connection.
+    if let Some(data) = std::env::var_os("BANTO_TEST_PG_DATA") {
+        let files = root.join("empty-attachments");
+        std::fs::create_dir(&files).unwrap();
+        assert!(checked
+            .check_space(root, 1, None, &backup.destination)
+            .is_err());
+        assert!(checked
+            .check_space(Path::new(&data), u64::MAX, None, &backup.destination)
+            .is_err());
+        let run = |pw: &str| {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_banto-serve"))
+                .env("BANTO_DB", "postgres://invalid")
+                .env("BANTO_PG_BACKUP_DIR", &backup.destination)
+                .env("BANTO_PG_BACKUP_ID", backup.database_id.to_string())
+                .env("BANTO_PG_RESTORE_DB", &db)
+                .env("BANTO_PG_RESTORE_USER", &role)
+                .env("BANTO_PG_RESTORE_PORT", port.to_string())
+                .env("BANTO_PG_RESTORE_PGDATA", &data)
+                .env("BANTO_PG_RESTORE_ATTACHMENTS_DIR", &files)
+                .args(["check-pg-restore", id, &major.to_string(), "1"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            writeln!(child.stdin.take().unwrap(), "{pw}").unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(!String::from_utf8_lossy(&out.stderr).contains(pw));
+            assert!(!String::from_utf8_lossy(&out.stdout).contains(pw));
+            out
+        };
+        let ok = run(&password);
+        assert!(
+            ok.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ok.stderr)
+        );
+        assert_eq!(run("invalid-secret").status.code(), Some(1));
+        assert_eq!(std::fs::read_dir(&files).unwrap().count(), 0);
+        std::fs::write(files.join("existing"), b"keep").unwrap();
+        assert_eq!(run(&password).status.code(), Some(1));
+        assert_eq!(std::fs::read(files.join("existing")).unwrap(), b"keep");
+    }
+    exec(pool, &format!("ALTER ROLE {role} CREATEDB")).await;
+    assert!(target.inspect(&password).await.is_err());
+    exec(pool, &format!("ALTER ROLE {role} NOCREATEDB")).await;
+    exec(
+        pool,
+        &format!("ALTER ROLE {role} SET default_transaction_read_only = on"),
+    )
+    .await;
+    assert!(matches!(
+        target.inspect(&password).await,
+        Err("読み取り専用の復元先は使用できません")
+    ));
+    exec(
+        pool,
+        &format!("ALTER ROLE {role} RESET default_transaction_read_only"),
+    )
+    .await;
+    let permission = PgPool::connect(&url_for(admin, &db, None)).await.unwrap();
+    // No tables yet, but a restore with --no-privileges would still apply
+    // this role's default grants to newly created tables.
+    exec(
+        &permission,
+        &format!("ALTER DEFAULT PRIVILEGES FOR ROLE {role} GRANT SELECT ON TABLES TO PUBLIC"),
+    )
+    .await;
+    permission.close().await;
+    assert!(matches!(
+        target.inspect(&password).await,
+        Err("復元先に既定の権限設定があります。新しい空 DB を用意してください")
+    ));
+    let permission = PgPool::connect(&url_for(admin, &db, None)).await.unwrap();
+    exec(
+        &permission,
+        &format!("ALTER DEFAULT PRIVILEGES FOR ROLE {role} REVOKE SELECT ON TABLES FROM PUBLIC"),
+    )
+    .await;
+    exec(
+        &permission,
+        "REVOKE CREATE ON SCHEMA public FROM PUBLIC, pg_database_owner",
+    )
+    .await;
+    permission.close().await;
+    assert!(matches!(
+        target.inspect(&password).await,
+        Err("DB と public スキーマの権限および plpgsql の利用権限を確認してください")
+    ));
+    let existing = PgPool::connect(&url_for(admin, &db, None)).await.unwrap();
+    exec(
+        &existing,
+        &format!("GRANT CREATE ON SCHEMA public TO {role}"),
+    )
+    .await;
+    // Non-admin roles cannot see backend_type for another user's session.
+    assert!(matches!(
+        target.inspect(&password).await,
+        Err("復元先にほかの接続があります")
+    ));
+    exec(&existing, "CREATE TABLE preserve_me (id int)").await;
+    existing.close().await;
+    assert!(matches!(
+        target.inspect(&password).await,
+        Err("復元先に既存のオブジェクトがあります。新しい空 DB を用意してください")
+    ));
+    exec(pool, &format!("DROP DATABASE {db}")).await;
+    exec(pool, &format!("DROP ROLE {role}")).await;
 }
 
 fn server_survives_missing_backup_directory(url: &str, root: &Path) {

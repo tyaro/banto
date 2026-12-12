@@ -550,18 +550,37 @@ jobs:
           BANTO_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/banto_app_test
         run: cargo test -p admin-template-core --features postgres --test pg_smoke --test pg_attachments
 
+      # Docker publishes a loopback port but inet_server_addr() inside the
+      # container is not loopback. Run the restore probe on the same host as
+      # the cluster so it also checks the actual PGDATA and attachment volumes.
       - name: PostgreSQL backup and restore into a fresh database
         env:
-          BANTO_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/banto_app_test?sslmode=disable
           BANTO_TEST_PG_BIN: /usr/lib/postgresql/16/bin
         run: |
-          if [ ! -x "$BANTO_TEST_PG_BIN/pg_dump" ]; then
+          if [ ! -x "$BANTO_TEST_PG_BIN/initdb" ]; then
             sudo apt-get update
-            sudo apt-get install -y postgresql-client-16
+            sudo apt-get install -y postgresql-16
           fi
-          export BANTO_TEST_PG_PASSFILE="$(mktemp)"
-          trap 'rm -f "$BANTO_TEST_PG_PASSFILE"' EXIT
-          printf '%s\n' '127.0.0.1:5432:*:postgres:postgres' > "$BANTO_TEST_PG_PASSFILE"
+          umask 077
+          work="$(mktemp -d)"
+          export BANTO_TEST_PG_DATA="$work/data"
+          export BANTO_TEST_PG_PASSFILE="$work/pgpass"
+          cleanup() {
+            if [ -f "$BANTO_TEST_PG_DATA/postmaster.pid" ]; then
+              "$BANTO_TEST_PG_BIN/pg_ctl" stop -D "$BANTO_TEST_PG_DATA" -m fast -w || return 1
+            fi
+            rm -rf -- "$work"
+          }
+          trap cleanup EXIT
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          printf '%s\n' "$password" > "$work/password"
+          "$BANTO_TEST_PG_BIN/initdb" -D "$BANTO_TEST_PG_DATA" -U postgres -E UTF8 --locale=C \
+            --auth=scram-sha-256 --pwfile="$work/password"
+          "$BANTO_TEST_PG_BIN/pg_ctl" start -D "$BANTO_TEST_PG_DATA" -l "$work/server.log" \
+            -o "-h 127.0.0.1 -p 55432 -k $work" -w
+          export BANTO_TEST_PG_URL="postgres://postgres:$password@127.0.0.1:55432/postgres?sslmode=disable"
+          printf '127.0.0.1:55432:*:postgres:%s\n' "$password" > "$BANTO_TEST_PG_PASSFILE"
           cargo test -p admin-template-core --features postgres --test pg_attachments pg_backup_round_trip
 
       # ADR-0042（Issue #1195 段 B6c）: 参加のアプリ向けの土台だけの migration の組
@@ -574,6 +593,9 @@ jobs:
 
       - name: Cargo test (offline PostgreSQL backup verification)
         run: cargo test -p banto-admin-services --features postgres backup::postgres::verify
+
+      - name: Cargo test (restore target volume checks)
+        run: cargo test -p admin-template-core --features postgres --lib pg_restore_target
 
       # ADR-0019（tyaro/banto-industrial#437）: DB に書けない監査の保留ファイル。
       # 失敗（表の改名）と応答なし（別トランザクションの排他ロック）の両方で、
