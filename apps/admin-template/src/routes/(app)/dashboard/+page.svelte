@@ -724,6 +724,7 @@
 	/* The KPI strip's rules live in DashboardKpiStrip.svelte; the one-column display's in
 	   DashboardWidgetStack.svelte. */
 
+	/* [scaffold:dock] begin */
 	/* Measures the page's width for the dock / one-column switch. Out of the flow (no gap of the
 	   column goes to it) and never seen. */
 	.page-measure {
@@ -754,4 +755,5 @@
 		font-size: var(--banto-font-size-sm);
 		text-wrap: pretty;
 	}
+	/* [scaffold:dock] end */
 </style>

@@ -101,8 +101,8 @@ scaffold が触らない箇所（`src-tauri` 側のポップアウト配線・�
 ### `@banto/dock-svelte`（ダッシュボードのドッキングレイアウト）
 
 `apps/admin-template/src/routes/(app)/dashboard/+page.svelte` の
-`DockHost`/`dock`/`onPopOut` 関連コード（`[scaffold:dock]` の印で挟んだ 7 つの領域: import・script・pane を開閉する「表示」メニュー `PageViewMenu` の
-配置・ページの幅の計測・dock・メモを閉じるときの確認・snippet。`PageViewMenu.svelte`・`src/lib/pageViewMenu.svelte.ts` 自体はシェルの汎用の口なので残す。#663）、ダッシュボードの登録 `src/lib/banto/dashboardWidgets.ts` の `[scaffold:dock]` の領域
+`DockHost`/`dock`/`onPopOut` 関連コード（`[scaffold:dock]` の印で挟んだ 8 つの領域。import・script・pane を開閉する「表示」メニュー `PageViewMenu` の
+配置・ページの幅の計測・dock・メモを閉じるときの確認・snippet・専用 CSS。`PageViewMenu.svelte`・`src/lib/pageViewMenu.svelte.ts` 自体はシェルの汎用の口なので残す。#663）、ダッシュボードの登録 `src/lib/banto/dashboardWidgets.ts` の `[scaffold:dock]` の領域
 （メモのウィジェットの import と登録の行。チャートと一覧のウィジェットの登録は残る）と、その単体テスト `dashboardWidgets.test.ts` の同じ印の領域、
 `src/lib/banto/dashboardLayout.ts` とその `.test.ts`（既定の配置・dock の高さ・保存キー・保存値の確かめ。#716）・
 `src/lib/components/dashboard/MemoWidget.svelte`・`src/lib/components/PanelIcon.svelte`（#716）・
@@ -245,7 +245,8 @@ dock（背景レイヤーの見本）を残すなら、`e2e/demo/workspace-backg
 （テストを残すと、消したモジュールを import して `pnpm --filter admin-template test` が落ちる）、
 `src/routes/(app)/+layout.svelte` と `src/lib/components/Header.svelte`
 からの参照（`commandPaletteStore`・Ctrl+K の command の登録とパレットの host・パレット起動
-ボタンと鍵帽の表示）を外す。キーの dispatcher（`src/lib/shortcuts.ts`、#435）はページの command
+ボタンと鍵帽の表示）を外す。ヘッダーの `[scaffold:commandPalette]` の印で挟んだ検索ボタンの CSS も外す。
+キーの dispatcher（`src/lib/shortcuts.ts`、#435）はページの command
 （ダッシュボードの Ctrl+S）のために残す。ナビ定義（`navigation.ts`）からの自動導出のみで構成
 されるため、削除してもナビ自体には影響しない。
 
