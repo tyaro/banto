@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- test(backup): PostgreSQL の試験復元後にループバック限定でサーバーを起動し、管理者ログイン、代表データ・添付の読み取り、ログアウト後の拒否を確認する結合試験を追加した。
 - feat(backup): `restore-pg-isolated` で復元先 DB の添付を全件照合し、本体・サムネイルを専用の新規フォルダーに復元するようにした。切替は行わない。
 - feat(backup): ローカル専用の `banto-serve restore-pg-isolated` で PostgreSQL の隔離コピーを空 DB に試験復元し、変更履歴と実行結果を確認できるようにした。添付の配置と切替は手動。
 - feat(backup): `banto-serve check-pg-restore` で保管ファイルとローカル PostgreSQL 復元先の接続・権限・既存データ・空き容量を読み取り専用で検査できるようにした。

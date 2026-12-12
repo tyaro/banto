@@ -263,6 +263,7 @@ async fn pg_backup_round_trip() {
     };
     let dir = base_dir_for_target(&url, true, Some(root.path())).unwrap();
     assert!(!dir.exists(), "no upload yet");
+    let account_uid = restore_smoke::prepare(&database).await;
     let destination = root.path().join("sets");
     fs::create_dir(&destination).unwrap();
     let mut backup = PostgresBackup {
@@ -402,6 +403,11 @@ async fn pg_backup_round_trip() {
     backup.pool.close().await;
     let saved = completed.unwrap();
     assert_eq!(saved.attachment_count, Some(1));
+    exec(
+        pool,
+        "UPDATE items SET name='changed after backup' WHERE id=1",
+    )
+    .await;
     // The source has an extra row committed after the dump snapshot.
     let snapshot = check.open_restore(saved.id).await.unwrap().3;
     let extra = tempfile::tempdir().unwrap();
@@ -442,6 +448,7 @@ async fn pg_backup_round_trip() {
         &saved.id.to_string(),
         major.parse().unwrap(),
         root.path(),
+        &account_uid,
     )
     .await;
     let thumb = set.join("attachments").join(&thumbnail);
@@ -503,6 +510,7 @@ async fn check_restore_target(
     id: &str,
     major: i32,
     root: &Path,
+    account_uid: &str,
 ) {
     use admin_template_core::pg_restore_target::Target;
     use std::{
@@ -647,6 +655,12 @@ async fn check_restore_target(
                 .await
                 .unwrap(),
             1
+        );
+        restore_smoke::check(
+            &url_for(admin, &db, Some((&role, &password))),
+            &files,
+            attachment_id,
+            account_uid,
         );
         check_attachment_mismatch(&restored, backup, id, major).await;
         restored.close().await;
@@ -797,6 +811,166 @@ async fn check_attachment_mismatch(
         exec(restored, change).await;
         assert!(files.restore(&mut conn, Some(&dir)).await.is_err());
         assert_eq!(std::fs::read_dir(clean.path()).unwrap().count(), 0);
+    }
+}
+
+// End-to-end exercise of the disposable restored pair only. A real application
+// startup and login may write settings and audit entries (design §5).
+mod restore_smoke {
+    use admin_template_core::first_account::{create_admin_and_require_login_on, NewAdmin};
+    use std::{
+        io::{Read, Write},
+        net::{Ipv4Addr, TcpStream},
+        path::Path,
+        process::{Child, Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    const USER: &str = "trial_owner";
+    const PASSWORD: &str = "test-only-restored-owner";
+    const TIMEOUT: Duration = Duration::from_secs(20);
+
+    pub(super) async fn prepare(db: &banto_storage::Db) -> String {
+        let created = create_admin_and_require_login_on(
+            db,
+            &[],
+            NewAdmin {
+                username: USER,
+                password: PASSWORD,
+                display_name: "Trial owner",
+            },
+        )
+        .await
+        .unwrap();
+        let result =
+            sqlx::query("UPDATE items SET name='saved before backup', stock=731 WHERE id=1")
+                .execute(db.as_postgres().unwrap())
+                .await
+                .unwrap();
+        assert_eq!(result.rows_affected(), 1);
+        created.user.account_uid.expect("fixture account id")
+    }
+
+    struct Server(Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    // HTTP/1.0 + close avoids chunked transfer for these small fixed responses.
+    // Keep credentials and response bodies out of test failure messages.
+    fn request(
+        port: u16,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&str>,
+        expected: u16,
+    ) -> Vec<u8> {
+        let mut socket =
+            TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), TIMEOUT).unwrap();
+        socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+        socket.set_write_timeout(Some(TIMEOUT)).unwrap();
+        let method = if body.is_some() { "POST" } else { "GET" };
+        let auth = token
+            .map(|value| format!("Authorization: Bearer {value}\r\n"))
+            .unwrap_or_default();
+        let data = body.unwrap_or_default();
+        write!(socket,"{method} {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nX-Banto-Client: banto\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{data}",data.len()).unwrap();
+        let mut bytes = Vec::new();
+        socket.take(65536).read_to_end(&mut bytes).unwrap();
+        let split = bytes
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("HTTP headers");
+        let status = std::str::from_utf8(&bytes[..split])
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        assert_eq!(status, expected, "{path}");
+        bytes.split_off(split + 4)
+    }
+
+    pub(super) fn check(url: &str, root: &Path, id: i64, account_uid: &str) {
+        let work = tempfile::tempdir().unwrap();
+        let out = work.path().join("stdout");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_banto-serve"));
+        cmd.env_clear().current_dir(work.path());
+        #[cfg(windows)]
+        for key in ["SystemRoot", "TEMP", "TMP"] {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        let mut server = Server(
+            cmd.env("BANTO_DB", url)
+                .env("BANTO_ATTACHMENTS_DIR", root)
+                .env("BANTO_BIND", "127.0.0.1")
+                .env("PORT", "0")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .stdout(std::fs::File::create(&out).unwrap())
+                .spawn()
+                .unwrap(),
+        );
+        let deadline = Instant::now() + TIMEOUT;
+        let port: u16 = loop {
+            assert!(
+                server.0.try_wait().unwrap().is_none(),
+                "isolated server exited"
+            );
+            let output = std::fs::read_to_string(&out).unwrap_or_default();
+            if output.contains("press Ctrl-C") {
+                break output
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix("http://127.0.0.1:")?.parse().ok())
+                    .expect("loopback listener");
+            }
+            assert!(
+                Instant::now() < deadline,
+                "isolated server startup timed out"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let download = format!("/api/attachments/{id}/download");
+        request(port, "/api/items/1", None, None, 401);
+        request(port, &download, None, None, 401);
+        let credentials = serde_json::json!({"username":USER,"password":PASSWORD}).to_string();
+        let login: serde_json::Value = serde_json::from_slice(&request(
+            port,
+            "/api/auth/login",
+            None,
+            Some(&credentials),
+            200,
+        ))
+        .unwrap();
+        assert_eq!(login["success"], true);
+        let token = Some(login["token"].as_str().expect("login token"));
+        let identity: serde_json::Value =
+            serde_json::from_slice(&request(port, "/api/auth/identity", token, None, 200)).unwrap();
+        assert_eq!(identity["role"], "admin");
+        assert_eq!(identity["accountId"], account_uid);
+        let item: serde_json::Value =
+            serde_json::from_slice(&request(port, "/api/items/1", token, None, 200)).unwrap();
+        assert_eq!(item["name"], "saved before backup");
+        assert_eq!(item["stock"], 731);
+        assert_eq!(request(port, &download, token, None, 200), b"backup test");
+        assert_eq!(
+            request(
+                port,
+                &format!("/api/attachments/{id}/thumbnail"),
+                token,
+                None,
+                200
+            ),
+            b"test-thumbnail"
+        );
+        request(port, "/api/auth/logout", token, Some("{}"), 200);
+        request(port, "/api/items/1", token, None, 401);
     }
 }
 
