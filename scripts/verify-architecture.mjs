@@ -513,6 +513,7 @@ const isAllowedPackageImport = (spec) =>
 		{ tauri: 'login_notice_set', rest: 'PUT /api/login-notice', role: 'Admin' },
 		{ tauri: 'audit_config_apply', rest: 'PUT /api/audit-log/config', role: 'Admin' },
 		{ tauri: 'backups_create', rest: 'POST /api/backups', role: 'Admin' },
+		{ tauri: 'postgres_backups_create', rest: 'POST /api/postgres-backups', role: 'Admin' },
 		{ tauri: 'backups_stage_restore', rest: 'POST /api/backups/restore', role: 'Admin' },
 		{ tauri: 'backups_stage_restore', rest: 'POST /api/backups/{fileName}/restore', role: 'Admin' },
 		{ tauri: 'backups_cancel_restore', rest: 'DELETE /api/backups/pending-restore', role: 'Admin' },
@@ -636,6 +637,7 @@ const isAllowedPackageImport = (spec) =>
 		'auth_resolve',
 		'auth_status',
 		'backups_list',
+		'postgres_backups_list',
 		'backups_pending',
 		// Issue #1071: reads `documents.dir` for the settings screen (admin, like
 		// `settings_get`). Desktop-only by nature - no REST twin.
@@ -689,6 +691,7 @@ const isAllowedPackageImport = (spec) =>
 		'GET /api/audit-log/config',
 		'GET /api/system/info',
 		'GET /api/backups',
+		'GET /api/postgres-backups',
 		'GET /api/backups/{fileName}',
 		'GET /api/backups/pending-restore',
 		'GET /api/attachments/{id}/download',

@@ -403,10 +403,243 @@ async fn pg_backup_round_trip() {
     assert_eq!(other.read_body(id).await.unwrap().1, body);
     assert_eq!(other.read_thumbnail(id).await.unwrap(), b"test-thumbnail");
     assert!(other.upload(attachment(b"next")).await.unwrap().id > id);
+    check_backup_jobs(&database, backup).await;
+    server_survives_missing_backup_directory(&url, root.path());
     close(restored).await;
     close(database).await;
     for name in [&src, &dst] {
         exec(&admin_pool, &format!("DROP DATABASE {name}")).await;
     }
     admin_pool.close().await;
+}
+
+fn server_survives_missing_backup_directory(url: &str, root: &Path) {
+    use std::{
+        fs,
+        process::Command,
+        time::{Duration, Instant},
+    };
+    let stdout = root.join("server.out");
+    let stderr = root.join("server.err");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_banto-serve"))
+        .env("BANTO_DB", url)
+        .env("BANTO_BIND", "127.0.0.1")
+        // Fresh no-login DBs need an access path (ADR-0034 §6).
+        .env("BANTO_VIEWER_PUBLIC", "1")
+        .env("PORT", "0")
+        .env("BANTO_ATTACHMENTS_DIR", root)
+        .env("BANTO_PG_BACKUP_DIR", root.join("missing-destination"))
+        .env(
+            "BANTO_PG_BIN",
+            std::env::var_os("BANTO_TEST_PG_BIN").unwrap(),
+        )
+        .env(
+            "BANTO_PG_PASSFILE",
+            std::env::var_os("BANTO_TEST_PG_PASSFILE").unwrap(),
+        )
+        .env("BANTO_PG_BACKUP_ID", "1e3b7be1-283a-4a51-8c55-c2df0e0b50d1")
+        .stdout(fs::File::create(&stdout).unwrap())
+        .stderr(fs::File::create(&stderr).unwrap())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let listening = loop {
+        if child.try_wait().unwrap().is_some() || Instant::now() >= deadline {
+            break false;
+        }
+        if fs::read_to_string(&stdout)
+            .unwrap_or_default()
+            .contains("press Ctrl-C")
+        {
+            break true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert!(listening, "backup misconfiguration stopped the app");
+    assert!(fs::read_to_string(stderr)
+        .unwrap()
+        .contains("バックアップのみ無効"));
+}
+
+async fn check_backup_jobs(
+    db: &banto_storage::Db,
+    worker: banto_admin_services::backup::postgres::PostgresBackup,
+) {
+    use axum::{body::Body, http::Request};
+    use banto_admin_services::{
+        audit::{AuditActor, AuditLogService},
+        backup::{pg_jobs::Phase, BackupService},
+    };
+    use banto_server::{
+        routes::{backups_router, start_postgres_backup},
+        AuthState, Identity, SessionValidation,
+    };
+    use tower::ServiceExt;
+    let partial = worker
+        .destination
+        .join(".e5812812-104f-4b02-ba12-7bd828d959ce.partial");
+    std::fs::create_dir(&partial).unwrap();
+    let service = BackupService::new("unused".into(), db.clone())
+        .with_postgres_backup(worker)
+        .await
+        .unwrap();
+    let audit = AuditLogService::new(db.clone());
+    let auth = AuthState::new(
+        |_: String, _: String| {
+            Box::pin(async {
+                Some(Identity {
+                    id: "manager".into(),
+                    name: "test".into(),
+                    role: "admin".into(),
+                    account_id: None,
+                })
+            })
+        },
+        SessionValidation::DisabledNoRevocation,
+    );
+    let token = auth.login("manager", "test").await.unwrap();
+    let router = backups_router(service.clone(), audit.clone(), auth);
+    let request = || {
+        Request::post("/api/postgres-backups")
+            .header("Authorization", format!("Bearer {token}"))
+            .header("X-Banto-Client", "banto")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let before = service.postgres_status().await.unwrap().history.len();
+    let root = partial.parent().unwrap();
+    let moved = root.with_file_name("temporarily-unavailable");
+    std::fs::rename(root, &moved).unwrap();
+    let failed = service.reserve_postgres_backup().unwrap();
+    assert!(failed.run().await.is_err());
+    failed.finish(false).await;
+    let status = service.postgres_status().await.unwrap();
+    assert!(status.history_unavailable);
+    assert_eq!(status.operation.unwrap().phase, Phase::Failed);
+    std::fs::rename(&moved, root).unwrap();
+    assert!(!service.postgres_status().await.unwrap().history_unavailable);
+    assert_eq!(before, 3);
+    assert_eq!(service.postgres_status().await.unwrap().partial_count, 1);
+    let permit = service.reserve_postgres_backup().unwrap();
+    assert!(tokio::time::timeout(
+        std::time::Duration::from_millis(10),
+        service.drain_postgres_backups()
+    )
+    .await
+    .is_err());
+    let conflict = router.clone().oneshot(request()).await.unwrap();
+    assert_eq!(conflict.status(), 409);
+    let bytes = axum::body::to_bytes(conflict.into_body(), 4096)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["current"]["id"],
+        permit.id()
+    );
+    permit.run().await.unwrap();
+    drop(permit);
+    let interrupted = service.postgres_status().await.unwrap();
+    assert_eq!(interrupted.partial_count, 2);
+    assert_eq!(interrupted.history.len(), before);
+    assert_eq!(interrupted.operation.unwrap().phase, Phase::Interrupted);
+    let accepted = router.clone().oneshot(request()).await.unwrap();
+    assert_eq!(accepted.status(), 202);
+    let body = axum::body::to_bytes(accepted.into_body(), 4096)
+        .await
+        .unwrap();
+    let op: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    service.drain_postgres_backups().await;
+    let status = service.postgres_status().await.unwrap();
+    assert_eq!(status.operation.unwrap().phase, Phase::Completed);
+    assert_eq!(status.history.len(), before + 1);
+    assert!(status.history.iter().any(|s| s.id == op["id"]));
+    let actor = AuditActor::account("manager", 1, None, "admin");
+    start_postgres_backup(&service, &audit, actor.clone(), "tauri").unwrap();
+    service.drain_postgres_backups().await;
+    // A different connection holds the advisory lock: both origins must
+    // record a failure, not success at admission.
+    let banto_storage::Db::Postgres(pool) = db else {
+        panic!()
+    };
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(1650552436,1)")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    assert_eq!(router.oneshot(request()).await.unwrap().status(), 202);
+    service.drain_postgres_backups().await;
+    start_postgres_backup(&service, &audit, actor.clone(), "tauri").unwrap();
+    service.drain_postgres_backups().await;
+    lock.rollback().await.unwrap();
+    let status = service.postgres_status().await.unwrap();
+    assert_eq!(status.operation.unwrap().phase, Phase::Failed);
+    assert_eq!(status.history.len(), before + 2);
+    let log = audit
+        .list(banto_core::ListParams::default())
+        .await
+        .unwrap()
+        .rows;
+    for origin in ["tauri", "rest"] {
+        let entries: Vec<_> = log
+            .iter()
+            .filter(|r| r.origin == origin && r.resource == "backups" && r.action == "backup")
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert!(entries
+            .iter()
+            .any(|r| r.result == "ok" && r.entity_id.as_ref().unwrap().ends_with(".dump")));
+        assert!(entries
+            .iter()
+            .any(|r| r.result == "failed" && r.entity_id.is_none()));
+    }
+    // A successful dump without an acknowledged audit stays pending.
+    let closed = PgPool::connect_lazy_with((*pool.connect_options()).clone());
+    closed.close().await;
+    let unavailable = AuditLogService::new(banto_storage::Db::Postgres(closed));
+    start_postgres_backup(&service, &unavailable, actor.clone(), "rest").unwrap();
+    service.drain_postgres_backups().await;
+    let status = service.postgres_status().await.unwrap();
+    assert_eq!(status.operation.unwrap().phase, Phase::AuditUnconfirmed);
+    assert_eq!(status.history.len(), before + 2);
+    assert_eq!(status.partial_count, 3);
+
+    // Block the real pg_dump until the server asks it to stop. It must
+    // exit before the lock is released and leave no completed entry.
+    let mut fence = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE public.attachments IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *fence)
+        .await
+        .unwrap();
+    start_postgres_backup(&service, &audit, actor, "rest").unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM pg_locks WHERE relation='public.attachments'::regclass
+                 AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(&mut *fence)
+            .await
+            .unwrap();
+            if blocked {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("dump should be blocked");
+    service.stop_postgres_backups();
+    tokio::time::timeout(
+        banto_server::DETACHED_WRITES_STOP_TIMEOUT,
+        service.drain_postgres_backups(),
+    )
+    .await
+    .unwrap();
+    assert!(service.reserve_postgres_backup().is_err());
+    fence.rollback().await.unwrap();
+    let status = service.postgres_status().await.unwrap();
+    assert_eq!(status.operation.unwrap().phase, Phase::Failed);
+    assert_eq!(status.history.len(), before + 2);
 }

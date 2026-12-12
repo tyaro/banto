@@ -167,7 +167,7 @@ BANTO_DB=./data/app.sqlite3 banto-serve backup --out ./demo.sqlite3
 
 ## PostgreSQL 利用時のバックアップ運用
 
-内蔵バックアップ/リストアは PostgreSQL では明示エラーになる。PostgreSQL の
+SQLite 用バックアップ/リストアは PostgreSQL では明示エラーになる。PostgreSQL の
 バックアップは `pg_dump`（例: `pg_dump --format=custom --file=banto.dump --dbname=banto`）、復元は `pg_restore`
 （または平文形式なら `psql`）を使う。理由（`VACUUM INTO` / 起動時ファイル差し替えの
 PG 対応物が無い）は [roadmap.md](../roadmap.md) §3 の V2 テーマA 項（D3）参照。
@@ -203,6 +203,34 @@ UTF-16 で書き直すので、バイナリのカスタム形式（`--format=cus
 3. アプリを起動し、戻した既存の添付を 1 件開いて確かめる。
 
 名前を確かめるために復元先でアプリを起動して添付を足すことはしない（DB と添付が揃う前に、戻すデータへ書き込むことになる）。
+
+### banto-serve で PostgreSQL の作成 API を有効にする
+
+既定では無効。PostgreSQL 対応ビルドでアプリ専用のローカル DB を使う場合に限る。
+標準 Tauri は SQLite のまま。`BANTO_DB` と `BANTO_ATTACHMENTS_DIR` に加え、次をサーバー機で指定する。
+
+- `BANTO_PG_BACKUP_DIR` は作成済みの DB 専用保管フォルダの絶対パス。未指定なら無効。
+- `BANTO_PG_BACKUP_ID` は DB ごとに一度生成し、再起動後も同じ値を使う UUID（全ゼロ不可）。
+- `BANTO_PG_BIN` は pg_dump と pg_restore のある信頼済みフォルダの絶対パス。
+- `BANTO_PG_PASSFILE` は実行者だけが読める PostgreSQL パスワードファイルの絶対パス。
+
+接続先は `127.0.0.1`、`sslmode=disable` を明示し、DB 名とロール名は英数字・ハイフン・下線に限る。
+TLS 必須の場合は既存の運用を継続する。添付本体・サムネイルにハードリンクやシンボリックリンクを使う構成は対象外。
+保管先・添付・ツール・パスワードファイルを分離し、アプリの配信領域に置かない。
+ダンプと添付の合計上限は 8 GiB、準備処理の制限時間は 30 分。バックアップ設定の検査に失敗した場合は
+警告を出してバックアップだけを無効にする。設定を直したら再起動する。Ctrl-C では新規受付を止め、
+実行中の PostgreSQL ツールを停止・回収する。通常の書き込みと並行して処理と監査を最大 10 秒待つ。
+間に合わない場合は警告し、終了コード 1 で停止する。
+
+管理者の `POST /api/postgres-backups` は本文不要。202 は受付を示す。409 の場合は `current.id` で先行処理を確認する。
+`GET /api/postgres-backups` の `operation` が同じ ID で `completed` になり、`history` に載ったことを確認する。
+再起動すると直近の実行状態は消え、履歴は保管先の `history.json` から再取得する。履歴は破損検査を兼ねない。
+`historyUnavailable` が true のときは履歴と件数を取得できていない。実行状態は確認できる。
+実行状態が `auditUnconfirmed` の場合は監査 DB と保留ファイルのどちらにも記録を確認できなかった。
+保存済みの実体は削除せず、再実行前に監査と保存先を照合する。
+`partialCount` は処理中の一時フォルダと監査の完了を確認できない `history.pending` を含む未完了件数。
+強制終了時はほかの処理が止まっていることを確認し、保存先と監査記録を点検する。
+自動再試行・自動削除はしない。
 
 ### Rust から作った PostgreSQL バックアップ一式を試験復元する
 

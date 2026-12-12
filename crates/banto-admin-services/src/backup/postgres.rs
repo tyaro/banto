@@ -1,6 +1,7 @@
 //! Opt-in PostgreSQL backup, docs/design/postgresql-operations-design.md §4.
 //! Only trusted startup configuration belongs here. Never accept a request path,
 //! connection string or command line. This service has no HTTP/IPC surface.
+use super::pg_jobs::{HistoryEntry, Phase};
 use banto_core::{datetime::iso_datetime_from_system_time, BantoError};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -94,15 +95,48 @@ fn command(dir: &Path, name: &str) -> Command {
     cmd
 }
 
-async fn version(dir: &Path, name: &str, major: i32) -> Result<String> {
-    let out = command(dir, name)
-        .arg("--version")
-        .output()
-        .await
-        .map_err(tool)?;
-    let text = String::from_utf8(out.stdout).map_err(tool)?;
+type Cancellation = tokio::sync::watch::Receiver<bool>;
+
+// Keep the child handle separately from the stdout reader. A shutdown
+// interrupts both a blocked pipe read and a wait for database locks.
+async fn run_tool<T>(
+    cmd: &mut Command,
+    cancel: &mut Cancellation,
+    read: impl AsyncFnOnce(tokio::process::ChildStdout) -> Result<T>,
+) -> Result<T> {
+    if *cancel.borrow() {
+        return Err(tool(()));
+    }
+    let mut child = cmd.stdout(Stdio::piped()).spawn().map_err(tool)?;
+    let stdout = child.stdout.take().ok_or_else(|| tool(()))?;
+    let result = tokio::select! {
+        biased;
+        _=cancel.wait_for(|stop|*stop)=>Err(tool(())),
+        result=async {
+            let value=read(stdout).await?;
+            if !child.wait().await.map_err(tool)?.success(){return Err(tool(()))}
+            Ok(value)
+        }=>result,
+    };
+    if result.is_err() && child.id().is_some() {
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+    }
+    result
+}
+
+async fn version(dir: &Path, name: &str, major: i32, cancel: &mut Cancellation) -> Result<String> {
+    let text = run_tool(command(dir, name).arg("--version"), cancel, async |out| {
+        let mut text = String::new();
+        out.take(4096)
+            .read_to_string(&mut text)
+            .await
+            .map_err(tool)?;
+        Ok(text)
+    })
+    .await?;
     let v = text.split_whitespace().nth(2).ok_or_else(|| tool(()))?;
-    if !out.status.success() || v.split('.').next().and_then(|v| v.parse().ok()) != Some(major) {
+    if v.split('.').next().and_then(|v| v.parse().ok()) != Some(major) {
         return Err(fail(
             "PostgreSQL サーバーとツールのメジャー版が一致しません",
         ));
@@ -316,11 +350,126 @@ async fn attachments(
     Ok(Some(count))
 }
 
+// Small index for polling. Never parse arbitrary paths from a manifest or
+// load its (potentially large) attachment list on every request.
+#[derive(Serialize, serde::Deserialize)]
+struct Index {
+    app_id: String,
+    database_id: String,
+    id: String,
+    finished_utc: String,
+    attachment_count: Option<u64>,
+    payload_bytes: u64,
+}
+
 impl PostgresBackup {
+    pub(super) async fn history(&self) -> Result<(Vec<HistoryEntry>, usize)> {
+        let mut out = Vec::new();
+        let mut partial_count = 0;
+        if !self.destination.is_absolute()
+            || !fs::symlink_metadata(&self.destination)
+                .await
+                .map_err(io)?
+                .is_dir()
+        {
+            return Err(io(()));
+        }
+        let mut entries = fs::read_dir(&self.destination).await.map_err(io)?;
+        while let Some(entry) = entries.next_entry().await.map_err(io)? {
+            let name = entry.file_name();
+            let Some(id) = name.to_str() else { continue };
+            if !entry.file_type().await.map_err(io)?.is_dir() {
+                continue;
+            }
+            if let Some(partial) = id
+                .strip_prefix('.')
+                .and_then(|s| s.strip_suffix(".partial"))
+            {
+                if uuid::Uuid::try_parse(partial).is_ok() {
+                    partial_count += 1
+                }
+                continue;
+            }
+            if uuid::Uuid::try_parse(id).is_err() {
+                continue;
+            }
+            let dir = entry.path();
+            if fs::try_exists(dir.join("history.pending"))
+                .await
+                .map_err(io)?
+            {
+                partial_count += 1;
+                continue;
+            }
+            let path = dir.join("history.json");
+            if regular(&path).await.is_err()
+                || regular(&dir.join("manifest.json")).await.is_err()
+                || regular(&dir.join(format!("{id}.dump"))).await.is_err()
+            {
+                continue;
+            }
+            let mut bytes = vec![];
+            fs::File::open(path)
+                .await
+                .map_err(io)?
+                .take(8193)
+                .read_to_end(&mut bytes)
+                .await
+                .map_err(io)?;
+            let Ok(index) = serde_json::from_slice::<Index>(&bytes) else {
+                continue;
+            };
+            if index.id == id
+                && index.database_id == self.database_id.to_string()
+                && index.app_id == self.app_id
+            {
+                out.push(HistoryEntry {
+                    id: index.id,
+                    finished_utc: index.finished_utc,
+                    attachment_count: index.attachment_count,
+                    payload_bytes: index.payload_bytes,
+                });
+            }
+        }
+        out.sort_by(|a, b| b.finished_utc.cmp(&a.finished_utc).then(a.id.cmp(&b.id)));
+        Ok((out, partial_count))
+    }
     /// Run to completion in the owning job. Interrupted .partial directories
     /// are never valid backups. No caller-provided name is used for output.
     pub async fn create(&self) -> Result<CompletedBackup> {
-        let id = uuid::Uuid::new_v4();
+        let (_sender, cancel) = tokio::sync::watch::channel(false);
+        self.publish(
+            uuid::Uuid::new_v4(),
+            &|_| {},
+            self.validate().await?,
+            false,
+            cancel,
+        )
+        .await
+    }
+
+    pub(super) async fn create_with_id(
+        &self,
+        id: uuid::Uuid,
+        progress: &(dyn Fn(Phase) + Sync),
+        cancel: Cancellation,
+    ) -> Result<CompletedBackup> {
+        let root = self.validate().await?;
+        self.publish(id, progress, root, true, cancel).await
+    }
+
+    // Keep a published dump out of the completed list until the owner's
+    // audit future has returned, even across an interrupted shutdown.
+    pub(super) async fn finish_index(&self, id: uuid::Uuid) -> Result<()> {
+        let dir = self.destination.join(id.to_string());
+        fs::rename(dir.join("history.pending"), dir.join("history.json"))
+            .await
+            .map_err(io)?;
+        sync_directory(&dir).await
+    }
+
+    pub(super) async fn validate(&self) -> Result<PathBuf> {
+        self.validate_connection()?;
         if !self.destination.is_absolute()
             || !self.bin_dir.is_absolute()
             || !self.passfile.is_absolute()
@@ -340,16 +489,35 @@ impl PostgresBackup {
         }
         let root = fs::canonicalize(&self.destination).await.map_err(io)?;
         regular(&self.passfile).await?;
+        Ok(root)
+    }
+
+    async fn publish(
+        &self,
+        id: uuid::Uuid,
+        progress: &(dyn Fn(Phase) + Sync),
+        root: PathBuf,
+        await_audit: bool,
+        mut cancel: Cancellation,
+    ) -> Result<CompletedBackup> {
         let stage = root.join(format!(".{id}.partial"));
         fs::create_dir(&stage).await.map_err(io)?;
-        let result = tokio::time::timeout(self.timeout, self.prepare(id, &stage))
-            .await
-            .unwrap_or_else(|_| Err(fail("バックアップが制限時間を超えました")));
+        let result = tokio::time::timeout(
+            self.timeout,
+            self.prepare(id, &stage, progress, &mut cancel),
+        )
+        .await
+        .unwrap_or_else(|_| Err(fail("バックアップが制限時間を超えました")));
         // Publish outside the timeout: a pending rename must never complete
         // after reporting a timeout to the caller.
         let result = match result {
             Ok((info, tx)) => {
                 let result = async {
+                    if await_audit {
+                        fs::rename(stage.join("history.json"), stage.join("history.pending"))
+                            .await
+                            .map_err(io)?;
+                    }
                     if info.attachment_count.is_some() {
                         sync_directory(&stage.join("attachments")).await?;
                     }
@@ -376,12 +544,7 @@ impl PostgresBackup {
         result
     }
 
-    async fn prepare(
-        &self,
-        id: uuid::Uuid,
-        stage: &Path,
-    ) -> Result<(CompletedBackup, sqlx::Transaction<'static, sqlx::Postgres>)> {
-        let started_utc = iso_datetime_from_system_time(SystemTime::now());
+    fn validate_connection(&self) -> Result<()> {
         let opts = self.pool.connect_options();
         let host = opts.get_host();
         let database = opts.get_database().unwrap_or_default();
@@ -399,6 +562,20 @@ impl PostgresBackup {
         {
             return Err(fail("この PostgreSQL 接続設定はバックアップの対象外です"));
         }
+        Ok(())
+    }
+    async fn prepare(
+        &self,
+        id: uuid::Uuid,
+        stage: &Path,
+        progress: &(dyn Fn(Phase) + Sync),
+        cancel: &mut Cancellation,
+    ) -> Result<(CompletedBackup, sqlx::Transaction<'static, sqlx::Postgres>)> {
+        let started_utc = iso_datetime_from_system_time(SystemTime::now());
+        let opts = self.pool.connect_options();
+        let host = opts.get_host();
+        let database = opts.get_database().unwrap_or_default();
+        let user = opts.get_username();
         // A long dump must not occupy the application's only pool slot.
         let dedicated = sqlx::postgres::PgPoolOptions::new()
             .max_connections(1)
@@ -422,8 +599,8 @@ impl PostgresBackup {
         .await
         .map_err(db)?;
         let major = server_version / 10000;
-        let pg_dump = version(&self.bin_dir, "pg_dump", major).await?;
-        let pg_restore = version(&self.bin_dir, "pg_restore", major).await?;
+        let pg_dump = version(&self.bin_dir, "pg_dump", major, cancel).await?;
+        let pg_restore = version(&self.bin_dir, "pg_restore", major, cancel).await?;
         let migrations: Vec<(i64, Vec<u8>, bool)> = sqlx::query_as(
             "SELECT version,checksum,success FROM public._sqlx_migrations ORDER BY version",
         )
@@ -435,39 +612,37 @@ impl PostgresBackup {
         }
         let migrations_sha256 =
             super::embedded::sha256_hex(&serde_json::to_vec(&migrations).map_err(io)?);
-        let mut child = command(&self.bin_dir, "pg_dump")
-            .env("PGHOST", host)
+        progress(Phase::Dumping);
+        let mut cmd = command(&self.bin_dir, "pg_dump");
+        cmd.env("PGHOST", host)
             .env("PGPORT", opts.get_port().to_string())
             .env("PGUSER", user)
             .env("PGDATABASE", database)
             .env("PGSSLMODE", "disable")
             .env("PGPASSFILE", &self.passfile)
-            .args(["--no-password", "--format=custom", "--snapshot", &snapshot])
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(tool)?;
+            .args(["--no-password", "--format=custom", "--snapshot", &snapshot]);
         let mut left = self.max_bytes;
-        let dump = save(
-            child.stdout.take().ok_or_else(|| tool(()))?,
-            stage,
-            format!("{id}.dump"),
-            &mut left,
+        let dump = run_tool(&mut cmd, cancel, async |out| {
+            save(out, stage, format!("{id}.dump"), &mut left).await
+        })
+        .await?;
+        if dump.bytes == 0 {
+            return Err(tool(()));
+        }
+        run_tool(
+            command(&self.bin_dir, "pg_restore")
+                .arg("--list")
+                .arg(stage.join(&dump.name)),
+            cancel,
+            async |mut out| {
+                tokio::io::copy(&mut out, &mut tokio::io::sink())
+                    .await
+                    .map_err(tool)
+            },
         )
         .await?;
-        if !child.wait().await.map_err(tool)?.success() || dump.bytes == 0 {
-            return Err(tool(()));
-        }
-        if !command(&self.bin_dir, "pg_restore")
-            .arg("--list")
-            .arg(stage.join(&dump.name))
-            .status()
-            .await
-            .map_err(tool)?
-            .success()
-        {
-            return Err(tool(()));
-        }
         let mut files = vec![dump];
+        progress(Phase::Attachments);
         let attachment_count = attachments(
             &mut tx,
             self.attachments.as_deref(),
@@ -476,6 +651,7 @@ impl PostgresBackup {
             &mut left,
         )
         .await?;
+        progress(Phase::Checking);
         let manifest = Manifest {
             format: 1,
             app_id: &self.app_id,
@@ -498,6 +674,24 @@ impl PostgresBackup {
             .map_err(io)?;
         file.flush().await.map_err(io)?;
         file.sync_all().await.map_err(io)?;
+        let index = Index {
+            app_id: self.app_id.clone(),
+            database_id: self.database_id.to_string(),
+            id: id.to_string(),
+            finished_utc: manifest.finished_utc,
+            attachment_count,
+            payload_bytes: self.max_bytes - left,
+        };
+        let data = serde_json::to_vec(&index).map_err(io)?;
+        if data.len() > 8192 {
+            return Err(io(()));
+        }
+        let mut summary = fs::File::create_new(stage.join("history.json"))
+            .await
+            .map_err(io)?;
+        summary.write_all(&data).await.map_err(io)?;
+        summary.flush().await.map_err(io)?;
+        summary.sync_all().await.map_err(io)?;
         sqlx::query("SELECT 1")
             .execute(&mut *tx)
             .await

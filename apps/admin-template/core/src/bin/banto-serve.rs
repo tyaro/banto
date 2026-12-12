@@ -544,7 +544,63 @@ async fn main() {
             Err(err) => eprintln!("banto-serve: 旧保存先からの添付の移行に失敗しました: {err}"),
         }
     }
+    #[cfg(feature = "postgres")]
+    let pg_backup_attachments = Some(attachments_base_dir.clone());
     let attachments = AttachmentsService::new(db.clone(), attachments_base_dir);
+    #[cfg(feature = "postgres")]
+    let backup = if let (banto_storage::Db::Postgres(pool), Some(dest)) = (
+        &db,
+        std::env::var_os("BANTO_PG_BACKUP_DIR").filter(|v| !v.is_empty()),
+    ) {
+        use admin_template_core::backup::postgres::PostgresBackup;
+        let configure = async {
+            let required = |key: &str| {
+                std::env::var_os(key)
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .ok_or_else(|| format!("{key} に絶対パスを指定してください"))
+            };
+            let Some(database_id) = std::env::var("BANTO_PG_BACKUP_ID")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            else {
+                return Err(
+                    "BANTO_PG_BACKUP_ID にデータベース専用の UUID を指定してください".to_string(),
+                );
+            };
+            let worker = PostgresBackup {
+                pool: pool.clone(),
+                destination: PathBuf::from(dest),
+                attachments: pg_backup_attachments,
+                bin_dir: required("BANTO_PG_BIN")?,
+                passfile: required("BANTO_PG_PASSFILE")?,
+                database_id,
+                app_id: env!("CARGO_PKG_NAME").to_string(),
+                app_version: env!("CARGO_PKG_VERSION").to_string(),
+                max_bytes: 8 * 1024 * 1024 * 1024,
+                timeout: std::time::Duration::from_secs(1800),
+            };
+            backup
+                .clone()
+                .with_postgres_backup(worker)
+                .await
+                .map_err(|e| e.to_string())
+        };
+        match tokio::time::timeout(std::time::Duration::from_secs(5), configure).await {
+            Ok(Ok(configured)) => configured,
+            result => {
+                let reason = match result {
+                    Ok(Err(reason)) => reason,
+                    _ => "設定の確認がタイムアウトしました".to_string(),
+                };
+                eprintln!("banto-serve: PostgreSQL バックアップのみ無効にします。{reason}");
+                backup
+            }
+        }
+    } else {
+        backup
+    };
     let system_info = SystemInfoService::new(db.clone());
     // ADR-0013 (Issue #185): the sampler is stateful (CPU% needs a delta
     // between refreshes, see `SystemMetricsSampler::sample`'s doc comment),
@@ -645,6 +701,7 @@ async fn main() {
     ));
     // [scaffold:config-drafts] end
     let settings_for_messages = settings.clone();
+    let backup_shutdown = backup.clone();
     let services = Services {
         items,
         users,
@@ -705,13 +762,27 @@ async fn main() {
         .await
         .expect("failed to listen for ctrl-c");
     println!("banto-serve: shutting down");
+    backup_shutdown.stop_postgres_backups();
     // Issue #793 / ADR-0035: the stop waits (with an upper bound) for the
     // writes that were accepted. What is still running then ends with the
     // process - a database transaction is either committed or rolled back.
-    if let Some(remaining) = server.stop().await.remaining() {
+    let (stopped, drained) = tokio::join!(
+        server.stop(),
+        tokio::time::timeout(
+            banto_server::DETACHED_WRITES_STOP_TIMEOUT,
+            backup_shutdown.drain_postgres_backups()
+        )
+    );
+    if let Some(remaining) = stopped.remaining() {
         eprintln!(
             "banto-serve: {} write(s) were still running at exit",
             remaining.count()
         );
+    }
+    if drained.is_err() {
+        eprintln!("banto-serve: バックアップの完了を確認できません。再起動後に保存先と監査記録を確認してください");
+        // Tokio runtime teardown itself can wait indefinitely for blocked
+        // filesystem work. The server's shutdown budget is already spent.
+        std::process::exit(1);
     }
 }

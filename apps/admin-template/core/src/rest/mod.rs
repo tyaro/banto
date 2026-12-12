@@ -43,6 +43,8 @@
 //! | PUT    | `/api/audit-log/config` | `AuditSettings` | `AuditSettings` (admin) |
 //! | GET    | `/api/system/info`   | -              | `SystemInfo` (admin, M-review 2026-08 §2.4) |
 //! | POST   | `/api/backups`        | -              | `BackupInfo` (admin, spec M17) |
+//! | POST   | `/api/postgres-backups` | - | 202 + operation ID (admin) |
+//! | GET    | `/api/postgres-backups` | - | availability, operation and history (admin) |
 //! | GET    | `/api/backups`        | -              | `BackupInfo[]` (admin)  |
 //! | GET    | `/api/backups/{fileName}` | -          | raw bytes, `Content-Disposition: attachment` (admin) |
 //! | POST   | `/api/backups/restore?fileName=` | raw bytes (`application/octet-stream`) | 204 (admin) |
