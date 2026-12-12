@@ -66,15 +66,42 @@ const whenEnabled = (feature) => ({
 		: `任意の機能 ${feature} は外してある（scaffold）`
 });
 
+// 本物の組に手を入れた写しを比べる。業務の表の一覧は、アプリが設定した `JOINER_APP_TABLES` のまま
+// （参加の組に業務の表を足した派生アプリでも、手を入れる前の写しが「食い違い無し」から始まる）。
 const compare = (standardFiles, joinerFiles, differences) =>
 	compareFoundationTables(readSchema(standardFiles), readSchema(joinerFiles), differences);
+
+/**
+ * 「業務の表を許す・許さない」の試験のための、**固定の入力**（本物の migration も、アプリが設定した
+ * `JOINER_APP_TABLES` も読まない）。派生アプリが参加の組に業務の表を足し、一覧に名前を書いても、
+ * ここの試験の結果は変わらない。土台の表は `settings` の 1 つだけで、許す業務の表は試験が渡す。
+ */
+const FIXED_SETTINGS = 'CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);\n';
+const FIXED_STANDARD = [
+	{ name: '0001_settings.sql', sql: FIXED_SETTINGS },
+	{ name: '0002_users.sql', sql: 'CREATE TABLE users (id INTEGER PRIMARY KEY);\n' }
+];
+const FIXED_JOINER = [{ name: '0001_settings.sql', sql: `-- 参加の組\n${FIXED_SETTINGS}` }];
+const compareFixed = (standardFiles, joinerFiles, appTables = []) =>
+	compareFoundationTables(
+		readSchema(standardFiles),
+		readSchema(joinerFiles),
+		{},
+		['settings'],
+		appTables
+	);
 
 test('本物の 2 つの組は、両方言で土台の表が一致する', () => {
 	for (const [standardDir, joinerDir] of DIALECTS) {
 		const joiner = readSchema(filesOf(joinerDir));
 		assert.deepEqual(compare(filesOf(standardDir), filesOf(joinerDir)), [], joinerDir);
-		// 参加の組の表は、必須の土台の表＋有効な任意の機能の表（scaffold で外した機能の表は無い）。
-		assert.deepEqual([...joiner.tables.keys()].sort(), foundationTables().sort(), joinerDir);
+		// 参加の組の表は、必須の土台の表＋有効な任意の機能の表（scaffold で外した機能の表は無い）と、
+		// 派生アプリが `JOINER_APP_TABLES` に書いた業務の表（テンプレートでは空）。それ以外は無い。
+		assert.deepEqual(
+			[...joiner.tables.keys()].sort(),
+			[...new Set([...foundationTables(), ...JOINER_APP_TABLES])].sort(),
+			joinerDir
+		);
 		for (const table of ['settings', 'audit_log', 'ui_settings'])
 			assert.ok(joiner.tables.has(table), `${joinerDir}: ${table}`);
 		assert.deepEqual(joiner.unknown, [], joinerDir);
@@ -251,9 +278,11 @@ test('参加の組は users を参照しない・業務の表を持たない', (
 		reference.join('\n')
 	);
 
-	const business = compare(
-		standard,
-		plus(joiner, 'CREATE TABLE orders (id INTEGER PRIMARY KEY);\n')
+	// ここから下は固定の入力（アプリが `JOINER_APP_TABLES` に何を書いていても、結果は同じ）。
+	assert.deepEqual(compareFixed(FIXED_STANDARD, FIXED_JOINER), []);
+	const business = compareFixed(
+		FIXED_STANDARD,
+		plus(FIXED_JOINER, 'CREATE TABLE orders (id INTEGER PRIMARY KEY);\n')
 	);
 	assert.equal(business.length, 1, business.join('\n'));
 	assert.match(business[0], /`orders` は土台の表ではない/);
@@ -261,27 +290,18 @@ test('参加の組は users を参照しない・業務の表を持たない', (
 	// 従来の組と**同じ定義**の業務の表（`items`）を参加の組に置いても、落とす
 	// （同じ名前の表が従来の組にあるかどうかでは決めない。比べる表は一覧で決める）。
 	const items = 'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n';
-	const same = compare(plus(standard, items), plus(joiner, items));
+	const same = compareFixed(plus(FIXED_STANDARD, items), plus(FIXED_JOINER, items));
 	assert.equal(same.length, 1, same.join('\n'));
 	assert.match(same[0], /参加の組の表 `items` は土台の表ではない/);
 	// 対照: 従来の組にだけある業務の表は見ない。
-	assert.deepEqual(compare(plus(standard, items), joiner), []);
+	assert.deepEqual(compareFixed(plus(FIXED_STANDARD, items), FIXED_JOINER), []);
 });
 
 test('参加のアプリが自分で足した業務の表は、JOINER_APP_TABLES に書いたものだけを許す', () => {
-	// テンプレートは 1 つも書かない（業務の表は参加の組に置かない、のまま）。
-	assert.deepEqual(JOINER_APP_TABLES, []);
-
-	const standard = filesOf('migrations-sqlite');
-	const joiner = filesOf('migrations-joiner-sqlite');
-	const withApp = (files, appTables) =>
-		compareFoundationTables(
-			readSchema(standard),
-			readSchema(files),
-			INTENDED_DIFFERENCES,
-			foundationTables(),
-			appTables
-		);
+	// 固定の入力で確かめる（設定できる `JOINER_APP_TABLES` が空であることを前提にしない。派生アプリが
+	// 本物の参加の組に `orders` を足して一覧に書いても、ここの結果は変わらない）。
+	const joiner = FIXED_JOINER;
+	const withApp = (files, appTables) => compareFixed(FIXED_STANDARD, files, appTables);
 	const orders =
 		'CREATE TABLE orders (id INTEGER PRIMARY KEY, note TEXT NOT NULL);\n' +
 		'CREATE INDEX idx_orders_note ON orders (note);\n';
@@ -316,6 +336,40 @@ test('参加のアプリが自分で足した業務の表は、JOINER_APP_TABLES
 		foundation.some((p) => /`settings` の column note が参加の組にだけある/.test(p)),
 		foundation.join('\n')
 	);
+});
+
+test('設定した JOINER_APP_TABLES は、本物の 2 つの組の両方言と合っている', () => {
+	// 一覧は、名前の重なりの無い文字列の配列（テンプレートでは空。派生アプリは業務の表の名前を書く）。
+	assert.ok(Array.isArray(JOINER_APP_TABLES));
+	for (const name of JOINER_APP_TABLES) assert.match(name, /^\w+$/);
+	assert.equal(new Set(JOINER_APP_TABLES).size, JOINER_APP_TABLES.length);
+
+	// レシピの手順（両方言の参加の組に業務の migration を足し、一覧に名前を書く）をした形が通る。
+	// 今の設定に 1 つ足した一覧で確かめるので、既に業務の表を足したアプリでも同じに走る。
+	const added = 'banto_recipe_check_orders';
+	const migration =
+		`CREATE TABLE ${added} (id INTEGER PRIMARY KEY, account_uid TEXT NOT NULL);\n` +
+		`CREATE INDEX idx_${added}_account_uid ON ${added} (account_uid);\n`;
+	for (const [standardDir, joinerDir] of DIALECTS) {
+		assert.ok(!readSchema(filesOf(joinerDir)).tables.has(added), joinerDir);
+		const run = (joinerFiles, appTables) =>
+			compareFoundationTables(
+				readSchema(filesOf(standardDir)),
+				readSchema(joinerFiles),
+				INTENDED_DIFFERENCES,
+				foundationTables(),
+				appTables
+			);
+		const files = [...filesOf(joinerDir), { name: '9999_orders.sql', sql: migration }];
+		assert.deepEqual(run(files, [...JOINER_APP_TABLES, added]), [], joinerDir);
+		// 足したのに書いていない・書いたのに足していない、はどちらも 1 件で落ちる。
+		const unlisted = run(files, JOINER_APP_TABLES);
+		assert.equal(unlisted.length, 1, unlisted.join('\n'));
+		assert.match(unlisted[0], new RegExp(`\`${added}\` は土台の表ではない`));
+		const stale = run(filesOf(joinerDir), [...JOINER_APP_TABLES, added]);
+		assert.equal(stale.length, 1, stale.join('\n'));
+		assert.match(stale[0], new RegExp(`JOINER_APP_TABLES に表 \`${added}\` があるが`));
+	}
 });
 
 test('必須の土台の表は、どちらの組に欠けても落とす', () => {
