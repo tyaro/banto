@@ -512,7 +512,8 @@ jobs:
     name: admin-template-core (PostgreSQL smoke)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.full != 'false' }}
-    runs-on: ubuntu-latest
+    # The distribution must offer the same major as the postgres:16 service.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:

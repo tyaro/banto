@@ -23,7 +23,7 @@
 | サーバー起動 | PostgreSQL 対応ビルドの `banto-serve` に `BANTO_DB` と `BANTO_ATTACHMENTS_DIR` を渡す | サーバー機上での入力、接続テスト、設定保存 |
 | テーブル作成 | [db.rs](../../apps/admin-template/core/src/db.rs) が接続後にアプリの migration を適用する | 事前確認、進捗、失敗時の再開。DDL の二重管理を避ける |
 | デスクトップ | 標準 Tauri はローカル SQLite を開く | 当初は現状維持。PostgreSQL 接続を持つ派生アプリにも同じ操作を提供できる配線 |
-| バックアップ | [DataSection.svelte](../../apps/admin-template/src/routes/(app)/settings/DataSection.svelte) は PostgreSQL で案内を表示。運用者がダンプと添付を別途保管 | サーバー側で一組にまとめ、完了を検証して履歴に表示 |
+| バックアップ | 設定画面の `DataSection.svelte` は PostgreSQL で案内を表示。運用者がダンプと添付を別途保管 | サーバー側で一組にまとめ、完了を検証して履歴に表示 |
 | 復元 | PostgreSQL は外部ツールで手動復元 | 隔離した復元先で確認後に切り替える手順を GUI 化 |
 
 ## 2. 境界と実装順
