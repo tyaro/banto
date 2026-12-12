@@ -36,7 +36,11 @@
 		type PanelContent
 	} from '@banto/dock-svelte';
 	import { getUiSettings } from '#lib/banto/setup.js';
-	import { createAppPanelPopOut, createLayoutSaveWatch } from '#lib/banto/popout.js';
+	import {
+		createAppPanelPopOut,
+		createLayoutSaveWatch,
+		waitForPopOutFocus
+	} from '#lib/banto/popout.js';
 	import { isDockEscapeBlocked } from '#lib/banto/dockEscape.js';
 	import { dockMessages } from '#lib/banto/dockMessages.js';
 	import {
@@ -67,6 +71,7 @@
 	import type { DraftSettleResult } from '@banto/forms';
 	import DraftSettleDialog from '#lib/components/DraftSettleDialog.svelte';
 	import PageViewMenu, { type PageViewMenuItem } from '#lib/components/PageViewMenu.svelte';
+	import { usePageViewMenuHost } from '#lib/pageViewMenu.svelte.js';
 	import DashboardWidgetFrame from '#lib/components/dashboard/DashboardWidgetFrame.svelte';
 	// [scaffold:dock] end
 	import { goto } from '$app/navigation';
@@ -497,6 +502,7 @@
 	 * panel windows with the main window (ADR-0037); nothing here does.
 	 */
 	const popOutOwner = currentSessionScope().owner;
+	const viewMenu = usePageViewMenuHost();
 	const popOut = createAppPanelPopOut<PanelContent>({
 		// Which widgets are out in a window, kept for the next start (#1013), per user like the
 		// layout that lacks them. Without a confirmed owner nothing is kept.
@@ -507,7 +513,12 @@
 		// it `stale`). Only an applied close pops out; the close already
 		// undocked + closed the pane with its geometry kept. (The pop-out
 		// window shows MemoWidget's static memo text, not this page's draft.)
-		detach: async (content) => (await dockHost?.closePanel(content.id)) === 'applied',
+		detach: async (content) => {
+			const host = dockHost;
+			if (!host || document.hidden) return false;
+			if (viewMenu?.focusTrigger() && !(await waitForPopOutFocus())) return false;
+			return host === dockHost && (await host.closePanel(content.id)) === 'applied';
+		},
 		// Round-trip contract (spec §5.3 v2): when a popped-out panel's native
 		// window is closed, the plugin emits `banto://panel-closed` with that
 		// panel's id - `dock.open` brings it back as a floating pseudo-window at

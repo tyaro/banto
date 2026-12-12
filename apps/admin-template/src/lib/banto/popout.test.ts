@@ -14,7 +14,106 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPanelPopOut, type PanelPopOutStorage } from '@banto/admin-core';
 import { createDockLayoutStore, createDockState, type DockLayout } from '@banto/dock-svelte';
-import { createLayoutSaveWatch, cssColorToHex, readPageBackground } from './popout';
+import {
+	createLayoutSaveWatch,
+	cssColorToHex,
+	notifyPanelReady,
+	readPageBackground,
+	waitForPopOutFocus
+} from './popout';
+
+const panel = vi.hoisted(() => ({ isTauri: vi.fn(), emitTo: vi.fn() }));
+vi.mock('./setup', () => ({ isTauri: panel.isTauri }));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({
+	getCurrentWebviewWindow: () => ({ label: 'panel-monthly', emitTo: panel.emitTo })
+}));
+
+describe('notifyPanelReady (#1224)', () => {
+	beforeEach(() => {
+		panel.emitTo.mockClear();
+	});
+
+	it('targets only the current panel window', async () => {
+		panel.isTauri.mockReturnValue(true);
+		await notifyPanelReady();
+		expect(panel.emitTo.mock.calls).toEqual([['panel-monthly', 'banto://panel-ready']]);
+	});
+
+	it('does not send an event in a browser', async () => {
+		panel.isTauri.mockReturnValue(false);
+		await notifyPanelReady();
+		expect(panel.emitTo).not.toHaveBeenCalled();
+	});
+});
+
+describe('waitForPopOutFocus (#1224)', () => {
+	function setup() {
+		const doc = Object.assign(new EventTarget(), { hidden: false });
+		const frames = new Map<number, FrameRequestCallback>();
+		let id = 0;
+		vi.stubGlobal('document', doc);
+		vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+			frames.set(++id, callback);
+			return id;
+		});
+		vi.stubGlobal('cancelAnimationFrame', (key: number) => frames.delete(key));
+		const paint = () => {
+			for (const [key, callback] of [...frames]) {
+				frames.delete(key);
+				callback(0);
+			}
+		};
+		return { doc, frames, paint };
+	}
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('waits for both frames and clears the fallback', async () => {
+		const { paint } = setup();
+		const proceed = vi.fn();
+		const result = waitForPopOutFocus().then(proceed);
+		paint();
+		await Promise.resolve();
+		expect(proceed).not.toHaveBeenCalled();
+		paint();
+		await result;
+		expect(proceed).toHaveBeenCalledWith(true);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('continues once if a visible WebView supplies no frames', async () => {
+		const { frames, paint } = setup();
+		const proceed = vi.fn();
+		void waitForPopOutFocus().then(proceed);
+		await vi.advanceTimersByTimeAsync(250);
+		expect(frames.size).toBe(0);
+		paint();
+		expect(proceed.mock.calls).toEqual([[true]]);
+	});
+
+	it('cancels between frames and does not resume on restore', async () => {
+		const { doc, frames, paint } = setup();
+		const result = waitForPopOutFocus();
+		paint();
+		doc.hidden = true;
+		doc.dispatchEvent(new Event('visibilitychange'));
+		expect(frames.size).toBe(0);
+		expect(vi.getTimerCount()).toBe(0);
+		doc.hidden = false;
+		doc.dispatchEvent(new Event('visibilitychange'));
+		paint();
+		await expect(result).resolves.toBe(false);
+	});
+
+	it('does not schedule a frame in an already hidden window', async () => {
+		const { doc, frames } = setup();
+		doc.hidden = true;
+		await expect(waitForPopOutFocus()).resolves.toBe(false);
+		expect(frames.size).toBe(0);
+	});
+});
 
 const SETTING_KEY = 'dock.test';
 const LAYOUT_STORAGE_KEY = 'banto.dock.test';

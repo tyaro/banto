@@ -46,7 +46,7 @@ export interface PageViewMenuControl {
 	/** Whether `node` is the trigger or inside the control's (open) menu. */
 	contains(node: Node | null): boolean;
 	/** Focuses the trigger; `true` when focus landed on it (a hidden or inert one refuses). */
-	focusTrigger(): boolean;
+	focusTrigger(options?: FocusOptions): boolean;
 }
 
 /** Test seams for the DOM: the focused element and the scheduler of the hand-over attempts. */
@@ -98,6 +98,14 @@ export class PageViewMenuHost {
 	 */
 	get inShell(): boolean {
 		return this.#inShell();
+	}
+
+	/** Return focus to the visible View menu without opening it (#1224). */
+	focusTrigger(): boolean {
+		return (
+			this.#controls[this.inShell ? 'shell' : 'page']?.focusTrigger({ preventScroll: true }) ??
+			false
+		);
 	}
 
 	/** Registers the page's menu; returns the cleanup (call it on destroy). */
@@ -168,10 +176,10 @@ export function pageViewMenuControl(
 	return (root) =>
 		host.attach(place, {
 			contains: (node) => root.contains(node),
-			focusTrigger: () => {
+			focusTrigger: (options) => {
 				const trigger = root.querySelector<HTMLElement>(triggerSelector);
 				if (!trigger?.isConnected || trigger.closest('[inert]')) return false;
-				trigger.focus();
+				trigger.focus(options);
 				return document.activeElement === trigger;
 			}
 		});

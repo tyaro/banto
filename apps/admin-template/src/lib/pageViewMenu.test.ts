@@ -108,6 +108,21 @@ describe('PageViewMenuHost focus hand-over', () => {
 		};
 	}
 
+	it('returns focus only to the visible View trigger for a pop-out (#1224)', () => {
+		const t = setup(false);
+		const page = t.control('page');
+		const shell = t.control('shell');
+		expect(t.host.focusTrigger()).toBe(true);
+		expect(t.active).toBe(page.trigger);
+		t.focus(outside);
+		t.switchTo(true);
+		expect(t.host.focusTrigger()).toBe(true);
+		expect(t.active).toBe(shell.trigger);
+		shell.off();
+		expect(t.host.focusTrigger()).toBe(false);
+		expect(page.state.focused).toBe(1);
+	});
+
 	it('page header -> bar: focus on the page trigger moves to the bar trigger', () => {
 		const t = setup(false);
 		const page = t.control('page');

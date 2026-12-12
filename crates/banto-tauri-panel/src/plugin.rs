@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 use tauri::window::Color;
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, Runtime, State, Url,
-    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Listener, Manager, PhysicalPosition, PhysicalSize, RunEvent, Runtime,
+    State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 use crate::config::{
@@ -66,6 +66,7 @@ impl<R: Runtime> fmt::Debug for UrlSource<R> {
 type CreatedHook<R> = Arc<dyn Fn(&WebviewWindow<R>) -> Result<(), String> + Send + Sync + 'static>;
 
 struct PanelState<R: Runtime> {
+    wait_for_ready: bool,
     config: PanelConfig,
     url: Option<UrlSource<R>>,
     on_created: Option<CreatedHook<R>>,
@@ -277,21 +278,26 @@ async fn open<R: Runtime>(
         };
         (url, None)
     };
-    let mut builder = WebviewWindowBuilder::new(&app, &label, initial_url)
-        .title(title)
-        .initialization_script(title_script)
-        .inner_size(config.default_size.0, config.default_size.1)
-        .min_inner_size(config.min_size.0, config.min_size.1);
-    if let Some((r, g, b)) = background {
-        builder = builder.background_color(Color(r, g, b, 255));
-    }
-    if restore.is_some() {
-        // Built hidden, moved, then shown: the window never flashes at the
-        // default place first. Position before size, so the size is applied
-        // on the monitor (and scale factor) the window ends up on.
-        builder = builder.visible(false);
-    }
-    let window = builder.build().map_err(|err| err.to_string())?;
+    let window = {
+        let mut builder = WebviewWindowBuilder::new(&app, &label, initial_url)
+            .title(title)
+            .initialization_script(title_script)
+            .inner_size(config.default_size.0, config.default_size.1)
+            .min_inner_size(config.min_size.0, config.min_size.1);
+        if let Some((r, g, b)) = background {
+            builder = builder.background_color(Color(r, g, b, 255));
+        }
+        if state.wait_for_ready {
+            builder = builder.focused(false);
+        }
+        if restore.is_some() || state.wait_for_ready {
+            // Built hidden, moved, then shown: the window never flashes at the
+            // default place first. Position before size, so the size is applied
+            // on the monitor (and scale factor) the window ends up on.
+            builder = builder.visible(false);
+        }
+        builder.build().map_err(|err| err.to_string())?
+    };
     // Tracked before the hook and the navigation (Issue #1122): from here on
     // a `Destroyed` of this window - the app may destroy it as soon as it has
     // the handle, e.g. when its first load is refused - finds the id, takes
@@ -314,6 +320,13 @@ async fn open<R: Runtime>(
     // (after its `build` has returned) comes after the old `Destroyed` is
     // through.
     let generation = state.windows.track_preparing(&label, &id);
+    let ready = state.wait_for_ready.then(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let listener = window.once("banto://panel-ready", move |_| {
+            let _ = tx.send(());
+        });
+        (listener, rx)
+    });
     if let (Some(hook), Some(target)) = (&state.on_created, target) {
         let prepared =
             hook(&window).and_then(|()| window.navigate(target).map_err(|e| e.to_string()));
@@ -325,6 +338,9 @@ async fn open<R: Runtime>(
             // tracked for the new window (and `destroy` below, which goes by
             // the window and not by the label, finds nothing left to do).
             state.windows.untrack_if(&label, generation);
+            if let Some((listener, _)) = ready {
+                window.unlisten(listener);
+            }
             let _ = window.destroy();
             return Err(err);
         }
@@ -333,11 +349,20 @@ async fn open<R: Runtime>(
     // `open` of it shows this window. (`false` - the app destroyed the window
     // meanwhile - needs nothing: `Destroyed` has announced it, and a window
     // opened since under the same label is marked by its own `open`.)
-    state.windows.mark_ready(&label, generation);
-
     if let Some(geometry) = restore {
         let _ = window.set_position(PhysicalPosition::new(geometry.x, geometry.y));
         let _ = window.set_size(PhysicalSize::new(geometry.width, geometry.height));
+    }
+    // A hidden window can miss the event or fail to start. Never leave it
+    // unreachable, and never block the UI or the async executor waiting for IPC.
+    if let Some((listener, rx)) = ready {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+        })
+        .await;
+        window.unlisten(listener);
+    }
+    if state.windows.mark_ready(&label, generation) && (restore.is_some() || state.wait_for_ready) {
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -475,6 +500,7 @@ fn on_window_event<R: Runtime>(app: &AppHandle<R>, label: &str, event: &WindowEv
 /// work with. `Builder::new()...build()` handed to `.plugin(...)` infers it;
 /// name the type as `Builder<tauri::Wry>` where it is written out.
 pub struct Builder<R: Runtime> {
+    wait_for_ready: bool,
     config: PanelConfig,
     url: Option<UrlSource<R>>,
     on_created: Option<CreatedHook<R>>,
@@ -484,6 +510,7 @@ pub struct Builder<R: Runtime> {
 impl<R: Runtime> Default for Builder<R> {
     fn default() -> Self {
         Self {
+            wait_for_ready: false,
             config: PanelConfig::default(),
             url: None,
             on_created: None,
@@ -494,6 +521,7 @@ impl<R: Runtime> Default for Builder<R> {
 impl<R: Runtime> Clone for Builder<R> {
     fn clone(&self) -> Self {
         Self {
+            wait_for_ready: self.wait_for_ready,
             config: self.config.clone(),
             url: self.url.clone(),
             on_created: self.on_created.clone(),
@@ -505,6 +533,7 @@ impl<R: Runtime> fmt::Debug for Builder<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let hook = |set: bool| if set { "<fn>" } else { "None" };
         f.debug_struct("Builder")
+            .field("wait_for_ready", &self.wait_for_ready)
             .field("config", &self.config)
             .field("url", &self.url)
             .field(
@@ -644,8 +673,16 @@ impl<R: Runtime> Builder<R> {
         self
     }
 
+    /// Keep a new panel hidden until its webview window receives
+    /// `banto://panel-ready` or two seconds elapse. Off by default.
+    pub fn wait_for_ready(mut self, on: bool) -> Self {
+        self.wait_for_ready = on;
+        self
+    }
+
     pub fn build(self) -> TauriPlugin<R> {
         let Self {
+            wait_for_ready,
             config,
             url,
             on_created,
@@ -671,6 +708,7 @@ impl<R: Runtime> Builder<R> {
                     None
                 };
                 app.manage(PanelState::<R> {
+                    wait_for_ready,
                     config,
                     url,
                     on_created,

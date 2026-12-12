@@ -35,6 +35,37 @@ import {
 import { isTauri } from './setup';
 
 /**
+ * Let the WebView publish the focus change before the pop-out button leaves
+ * the dock (#1224). A visible but stalled renderer can skip this courtesy.
+ * If the window hides, cancel the operation instead of opening it on return.
+ */
+export function waitForPopOutFocus(): Promise<boolean> {
+	if (document.hidden) return Promise.resolve(false);
+	return new Promise((resolve) => {
+		const cancel = () => finish(false);
+		const resume = () => finish(!document.hidden);
+		function finish(proceed: boolean) {
+			document.removeEventListener('visibilitychange', cancel);
+			clearTimeout(timeout);
+			cancelAnimationFrame(frame);
+			resolve(proceed);
+		}
+		document.addEventListener('visibilitychange', cancel);
+		const timeout = setTimeout(resume, 250);
+		let frame = requestAnimationFrame(() => {
+			frame = requestAnimationFrame(resume);
+		});
+	});
+}
+
+export async function notifyPanelReady(): Promise<void> {
+	if (!isTauri()) return;
+	const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+	const window = getCurrentWebviewWindow();
+	await window.emitTo(window.label, 'banto://panel-ready');
+}
+
+/**
  * The memory of the popped-out panel ids (#1013) as one `localStorage` entry:
  * a JSON array of ids, removed when it is empty. Anything else found under
  * the key reads as "nothing". A storage that throws is admin-core's to
