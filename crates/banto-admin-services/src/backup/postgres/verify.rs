@@ -270,6 +270,7 @@ impl RestoreCheck<'_> {
             attachments.iter().map(|file| file.bytes).collect(),
             input,
             VerifiedAttachments {
+                manifest_sha256: sha256_hex(&serde_json::to_vec(&manifest).map_err(io)?),
                 source: dir.join("attachments"),
                 count: manifest.attachment_count,
                 files: manifest.files.into_iter().skip(1).collect(),

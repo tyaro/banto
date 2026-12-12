@@ -421,6 +421,39 @@ Windows、同期に対応しない保存先、公開後の保存先の同期に�
 4. ログアウトして再読み込みし、非公開のデータを取得できないことを確認する。試験サーバーは Ctrl+C で停止する。
    起動・ログイン・照合のいずれかに失敗したら切替を中止する。
 
+### 試験とは別の切替候補を準備する
+
+試験起動で DB に監査記録などが書き込まれる。**試験した DB と添付の組を本番に流用しない**。
+`prepare-pg-cutover` は試験と同じ保管世代から、もう一組の DB と添付を作る。
+サービスの停止、現行データの退避、起動設定の変更、切替、再起動は行わない。
+
+1. 同じアプリ版で `restore-pg-isolated` を実行し、前節のログインとデータ確認まで済ませる。
+   試験サーバーを停止し、試験用の運用記録、添付ルート、保管コピーは移動・変更しない。
+   `restore.log` の開始行に `started trial-v1` があり、最終行が成功していることを確認する。
+   手動復元や旧形式の記録しかない場合は、このコマンドを備えた版で試験をやり直す。
+2. 試験用・現行用のどちらとも異なる名前の新しい空 DB、専用ロール、パスワードファイル、
+   空の添付ルート、新規の運用記録フォルダーを用意する。試験用フォルダーの中には作らない。
+   2 組を並べて置ける容量を確保する。切替作業に進む前に書き込み元の停止と現行 DB・添付の退避を別途行う。
+3. 次は試験と同じクラスタ、保管場所、ツール、容量見積もりを使う例。試験用の設定を控えてから
+   候補用の設定に変更する。添付対象外の世代では両方の添付ルート変数を設定しない。添付 0 件では両方が必要。
+
+```powershell
+$env:BANTO_PG_TRIAL_LOG_DIR = $env:BANTO_PG_RESTORE_LOG_DIR
+$env:BANTO_PG_TRIAL_ATTACHMENTS_DIR = $env:BANTO_PG_RESTORE_ATTACHMENTS_DIR
+$env:BANTO_PG_RESTORE_DB = 'banto_candidate'
+$env:BANTO_PG_RESTORE_USER = 'banto_candidate_owner'
+$env:BANTO_PG_RESTORE_PASSFILE = 'D:\restore\private\candidate.conf'
+$env:BANTO_PG_RESTORE_LOG_DIR = 'D:\restore\logs\candidate-01'
+$env:BANTO_PG_RESTORE_ATTACHMENTS_DIR = 'D:\restore\candidate-files'
+banto-serve prepare-pg-cutover 9c3d711b-07bf-4c0f-a8ce-5390fb33bafd 15 4096 --verified-trial banto_rehearsal --confirm banto_candidate
+```
+
+`--verified-trial` は担当者が試験起動と内容確認を済ませたことの明示確認。CLI がログインの成否を
+自動判定することはない。`--confirm` は新規の候補 DB 名。端末には候補用ロールのパスワードを入力する。
+候補の `restore.log` で開始行が `started candidate-v1`、最終行が復元成功で、終了コードが 0 なら準備完了。
+**候補は起動せず、現行設定を維持する**。候補の記録は試験の証明に使えない。
+失敗時は作成途中の DB と添付を使わず、運用記録を確認する。
+
 ## 監査ログに残る値と保持
 
 ユーザーの作成・削除では、表示名とロールを監査ログの `detail.changes` に記録する。
