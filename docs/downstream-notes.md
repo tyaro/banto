@@ -11,11 +11,29 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
-## 次のリリース（未リリース）
+## v12.0.0
 
-CHANGELOG [Unreleased] を正とする。リリースのときに、この節を版の節に替える。
+CHANGELOG [12.0.0] を正とする。**major**（`banto-admin-services`・`banto-server` の公開の型に、網羅の `match` や
+struct リテラルを書いているソースを壊す追加がある。[upgrading.md 例 23](upgrading.md)）。
 
-- **共通の利用者管理（#1195、ADR-0042）の、参加のアプリへの切り替え**。手順の全量は
+- **共通の利用者管理（#1195、ADR-0042）の部品を足した**。新しい crate `banto-identity` と、既定で off の
+  feature `identity`（`banto-admin-services`・`banto-server`）、参加の migration の組。**テンプレートのアプリは
+  今の組のままで、既存の migration・既存の DB は変わらない**。使わなければ、下の「ソースを直す所」だけが要る。
+- **ソースを直す所（破壊的）**:
+  - **監査の `actor_uid`**: `AuditActor` に公開フィールド `uid` が増え、`AuditActor::account` は `(username, id, uid, role)`、
+    `ActorSession` に `account_uid`、`AuditEntry` に `actor_uid`、`AuditLogEntry` に `actor_uid`。struct リテラルは
+    `uid: None`・`actor_uid: None` を足す。**migration `0017_audit_log_actor_uid.sql`（両方言）を、自分の migration を
+    持つアプリは取り込む**（取り込まないと監査の書き込みが失敗する）。既存の行は NULL のまま。
+  - **`UiSettingsOwner::Subject(String)`**: 網羅の `match` に腕を足す（テンプレートの `config_editor_of` も同じ）。
+    従来の組・従来の DB の `acct:<users.id>` の挙動は変わらない。
+  - **`banto_server::LoginOutcome`** に `IdentityUnreachable`・`IdentityUnverified` が増える（網羅の `match` に腕を足す。
+    自前のアカウントのアプリでは出ない）。
+  - `JoinerConfig::new` が `AuditLogService` を取る（feature `identity` で参加のアプリを書いたときだけ）。
+- **後回しにしたこと（#1212）**: 参加のログインへの切り替えの前の「運用の管理者がこのアプリに入れる」確かめを
+  コードで強制する口と、Tauri 向けの権限と接続の状態を 1 組で返す公開の口は、**まだ無い**。テンプレートに参加の配線が
+  無く試験を置けないため、下流が参加の配線を書く段で着手する。それまで手順（下）は配線の側で守る。
+
+- **参加のアプリへの切り替え（#1195、ADR-0042）**。手順の全量は
   [join-shared-identity.md](recipes/join-shared-identity.md)（日・英）。テンプレートは参加の配線を持たないので、
   下の全部が下流の作業になる。
   - **migration**: 参加には `core/migrations-joiner-sqlite/`・`-postgres/` の組を写し、`db.rs` の `MIGRATION_SET` を
