@@ -1,7 +1,8 @@
 # PostgreSQL の切替と中断時の復旧
 
 作成日: 2026-12-13
-状態: **設計案・未実装**。[ADR-0043](../adr/0043-postgresql-cutover.md) は Proposed。承認後に実装する。
+状態: **設計承認済み・切替処理は未実装**。[ADR-0043](../adr/0043-postgresql-cutover.md) は Accepted。
+最終検証日: 2026-12-13。外部記録の保存先候補を Windows PostgreSQL 15.8 で部分検証（§6）。
 [運用設計 §5](postgresql-operations-design.md#5-復元ウィザード) の手順 5・6 を具体化する。
 現在実行できるのは [退避と候補の再照合](../recipes/database-backup.md#切替前に現行データを退避して候補を再照合する) まで。
 
@@ -155,3 +156,50 @@ A の保管履歴、復元元の識別子、切替前の退避を B の新規バ
 
 実機ではプロセス終了と電源断を別々に試験する。実装前に Windows の保護領域と資格情報参照、
 管理プロセス停止時の子プロセス回収、限定起動の権限分離、旧構成を保持する期間と退避容量を決める。
+
+## 6. 外部記録の保存先の検証
+
+初版の検証候補は、同じホスト上で業務用クラスタから独立して動く専用 PostgreSQL クラスタとする。
+業務 DB 内の表はクラスタごとの復元で巻き戻り、起動設定と同じ保護領域のファイルは設定と一緒に戻る。
+専用クラスタなら復元範囲を分離できるが、追加のサービス管理が必要で、停止中は通常起動もできない。
+この方式を未登録の利用者に要求しない。
+
+### 一時クラスタで確認したこと
+
+Windows 上でループバックだけを待ち受ける空の試験クラスタを作り、`fsync` と `synchronous_commit` が
+`on`、`pg_is_in_recovery()` が偽であることを確認した。起動設定はクラスタの外のテスト用ファイルで模擬した。
+次の SQL は試験専用で、導入先は一つ、記録は更新番号と段階だけに簡略化した。
+
+```sql
+CREATE TABLE records (generation bigint PRIMARY KEY, phase text NOT NULL);
+CREATE ROLE writer;
+GRANT SELECT, INSERT ON records TO writer;
+SET ROLE writer;
+INSERT INTO records VALUES (1, 'selected');
+```
+
+1. 起動設定にも `1|selected` を書き、復元用にコピーした。
+2. 次の追記を別々の接続で 2 回実行した。初回だけ番号 2 が返り、同じ期待値での再試行は 0 行だった。
+   `has_table_privilege` で writer に UPDATE・DELETE・TRUNCATE の権限がないことも確認した。
+
+```sql
+SET ROLE writer;
+INSERT INTO records SELECT 2, 'opening'
+WHERE (SELECT max(generation) FROM records) = 1
+RETURNING generation;
+```
+
+3. 新規接続で `SELECT generation, phase FROM records ORDER BY generation DESC LIMIT 1` が
+   `2|opening` を返すことを確認し、起動設定を同じ値に更新した。
+4. 試験クラスタだけを `pg_ctl stop -m immediate` で停止した。停止中の読取は接続失敗になった。
+   起動設定だけをコピーから復元し、クラスタを再起動した。設定は `1|selected`、正本は `2|opening` だった。
+   §2 の判定ではこの組で A への復帰も B の初期化も許可しない。試験後にクラスタを削除した。
+
+### 採用前に残る確認
+
+- 試験用の INSERT 権限では任意の番号を直接書ける。実運用では表への直接更新を許さず、導入 ID ごとの
+  期待値と遷移を検査する追記操作だけを許す。同時追記、別の操作 ID、応答消失後の再試行を試験する。
+- クラスタを分けても管理者による巻き戻しは防げない。データ領域と WAL を含めて復元対象から除外し、
+  追記先の置換・過去への復元を防止または検知できる証拠が必要。これを保証できない構成では採用しない。
+- 実際の管理プロセスで、正本の停止・取り違え・遅延複製への接続時に通常起動と切り戻しを拒否することを確認する。
+  実サービスの再起動、電源断、ホスト全体の復元は今回の試験に含まない。
