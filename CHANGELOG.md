@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- feat(ui): `@banto/ui` に複数手順の入力・確認・結果表示に使える `Wizard` を追加した。動作例は `/ui-demo/wizard`。
+
 - feat(backup): サーバーで有効化した PostgreSQL のバックアップを、管理者が「設定 → データ管理」から作成し、進捗と保存履歴を確認できるようにした。復元は手動。
 
 - feat(backup): PostgreSQL のバックアップ作成・履歴取得を管理者専用の REST と Tauri コマンドに追加した。`banto-serve` で明示的に有効化できる。標準 Tauri は SQLite のまま。
