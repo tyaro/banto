@@ -18,7 +18,10 @@
 	let submitting = $state(false);
 	let awaitingReceipt = $state(false);
 	let notice = $state<'conflict' | 'unknown' | null>(null);
-	let trackedId = $state<string>();
+	// Only the POST receipt identifies our request. GET reports the latest job
+	// across all administrators, which may change between two polls.
+	let accepted = $state<PostgresOperation>();
+	let retries = 0;
 	let disposed = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -27,9 +30,16 @@
 	const running = $derived(
 		operation && ['preparing', 'dumping', 'attachments', 'checking'].includes(operation.phase)
 	);
-	const missing = $derived(
-		trackedId && trackedId !== operation?.id && !status?.history.some((row) => row.id === trackedId)
-	);
+	const ownResult = $derived.by(() => {
+		if (!accepted) return;
+		if (accepted.id === operation?.id && operation.phase !== 'completed')
+			return phaseText(operation);
+		if (!status?.historyUnavailable && status?.history.some((row) => row.id === accepted?.id))
+			return m['backup.created']();
+		if (['failed', 'interrupted', 'auditUnconfirmed'].includes(accepted.phase))
+			return phaseText(accepted);
+		return m['backup.pgUnconfirmed']();
+	});
 
 	function phaseText(job: PostgresOperation) {
 		switch (job.phase) {
@@ -49,7 +59,7 @@
 				return m['backup.pgAudit']();
 			case 'completed':
 				return !status?.historyUnavailable && status?.history.some((row) => row.id === job.id)
-					? m['backup.created']()
+					? m['backup.pgSaved']()
 					: m['backup.pgUnconfirmed']();
 		}
 	}
@@ -72,12 +82,16 @@
 			if (disposed) return;
 			status = next;
 			readFailed = false;
+			retries = 0;
+			if (next.operation && next.operation.id === accepted?.id) accepted = next.operation;
 			if (running) {
-				if (!missing) trackedId = operation?.id;
 				timer = setTimeout(refresh, 1500);
 			}
 		} catch {
 			readFailed = true;
+			if (!disposed && running && retries < 3) {
+				timer = setTimeout(refresh, 1500 * 2 ** retries++);
+			}
 		} finally {
 			reading = false;
 		}
@@ -94,23 +108,14 @@
 			});
 			if (!confirmed || disposed) return;
 			notice = null;
-			trackedId = undefined;
+			accepted = undefined;
 			awaitingReceipt = true;
 			try {
-				const accepted = await createPostgresBackup();
-				trackedId = accepted.id;
+				accepted = await createPostgresBackup();
 				status.operation = accepted;
 			} catch (err) {
 				if (isProviderError(err) && err.body.kind === 'conflict') {
 					notice = 'conflict';
-					const current = err.body.current;
-					if (
-						current &&
-						typeof current === 'object' &&
-						'id' in current &&
-						typeof current.id === 'string'
-					)
-						trackedId = current.id;
 				} else {
 					// A lost response can still mean the request was accepted.
 					notice = 'unknown';
@@ -150,18 +155,26 @@
 		<p class="error">{m['backup.pgReadError']()}</p>
 	{:else if !status || awaitingReceipt}
 		<p>{m['common.loading']()}</p>
-	{:else if operation && (operation.phase !== 'completed' || (!missing && notice !== 'unknown'))}
-		<p class:warning={!running && operation.phase !== 'completed'} class="note">
-			{phaseText(operation)}
-		</p>
+	{:else}
+		{#if accepted}
+			<div class="backup-info">
+				<strong>{m['backup.pgOwn']()}</strong>
+				<span>{ownResult}</span>
+				<span class="file-name">{accepted.id}</span>
+			</div>
+		{/if}
+		{#if operation && operation.id !== accepted?.id}
+			<div class="backup-info">
+				<strong>{m['backup.pgServer']()}</strong>
+				<span>{phaseText(operation)}</span>
+				<span class="file-name">{operation.id}</span>
+			</div>
+		{/if}
 	{/if}
 	{#if notice}
 		<p class="note warning">
 			{notice === 'conflict' ? m['backup.pgConflict']() : m['backup.pgUnknown']()}
 		</p>
-	{/if}
-	{#if missing && !readFailed}
-		<p class="note warning">{m['backup.pgUnconfirmed']()}</p>
 	{/if}
 </div>
 

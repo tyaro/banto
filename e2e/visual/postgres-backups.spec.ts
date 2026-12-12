@@ -96,10 +96,35 @@ test('PostgreSQL backup confirms, resumes and checks history before announcing c
 		payloadBytes: 2048
 	});
 	await page.getByRole('button', { name: '状態を更新' }).click();
-	await expect(page.getByText('バックアップを作成しました')).toBeVisible();
+	await expect(page.getByText('サーバーの最新の処理')).toBeVisible();
+	await expect(page.getByText('保存完了', { exact: true })).toBeVisible();
+	await expect(page.getByText('今回の依頼')).toHaveCount(0);
 	await expect(page.getByText(/添付 0 件/)).toBeVisible();
 	expect(state.posts).toBe(1);
 	expect(state.sqlite).toBe(0);
+});
+
+test('another administrator’s failed job cannot replace the accepted backup after a transient read error', async ({
+	page
+}) => {
+	const state = await openData(page);
+	await page.getByRole('button', { name: '今すぐバックアップ' }).click();
+	await page.getByRole('button', { name: '作成する', exact: true }).click();
+	const own = page.locator('.backup-info').filter({ hasText: '今回の依頼' });
+	const server = page.locator('.backup-info').filter({ hasText: 'サーバーの最新の処理' });
+	await expect(own).toContainText('バックアップを準備中');
+	state.offline = true;
+	await expect(page.getByText(/状態を取得できません/)).toBeVisible();
+	state.history.unshift({ ...state.history[0], id: 'new' });
+	state.operation = { id: 'other', phase: 'dumping' };
+	state.offline = false;
+	await expect(own).toContainText('バックアップを作成しました');
+	await expect(server).toContainText('データベースを保存中');
+	state.operation.phase = 'failed';
+	await expect(server).toContainText('作成に失敗しました');
+	await expect(own).toContainText('バックアップを作成しました');
+	await expect(own).toContainText('new');
+	expect(state.posts).toBe(1);
 });
 
 test('PostgreSQL backup distinguishes contention, audit, history and connectivity errors', async ({
