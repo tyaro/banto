@@ -308,7 +308,7 @@ Type names and arguments are decided in the PR of step B3. What this ADR fixes i
 | B3            | The joined `AuthState` (`External`), the injected channel, the rules while the issuer is down. The re-reading of conventions §6                                                                               | Decisions §3, §6, §7. **The pinned TLS client does not go into banto** (the downstream owns it). Acceptance: scenarios (a) to (d), and an unverifiable answer is refused (no permission update, operations notified)                                                                                          |
 | B4            | `actor_uid` in the audit (`AuditActor`, migration)                                                                                                                                                            | Decision §8. Can proceed independently of B1 to B3                                                                                                                                                                                                                                                            |
 | B5            | Screens (packages): per-app permissions on the issuer's users screen, the notice in a joined app, "cannot connect" on the login screen                                                                        | —                                                                                                                                                                                                                                                                                                             |
-| B6 (optional) | Split the migrations into "authentication" and "admin base"                                                                                                                                                   | Not decided here                                                                                                                                                                                                                                                                                              |
+| B6 (optional) | Split the migrations into "authentication" and "admin base"                                                                                                                                                   | Decided in step B6a (below); B6b to B6e implement it                                                                                                                                                                                                                                                          |
 
 **Decided in step B4 (2026-12-11, the PR for the audit's `actor_uid`; outside the feature)**:
 
@@ -486,6 +486,105 @@ parts are step B5c)**:
   that reads the link without sliding the idle window (with one, it could be read whether or not the user is
   active), and `errorKind` / `identityLink` in the Tauri provider.
 - **Version**: additions only (optional fields, new exports). A minor.
+
+**Decided in step B6a (2026-12-12, an ADR-only PR on how to split the migrations; no code changes, the work is steps
+B6b to B6e)**:
+
+- **Facts**: only the template app owns migrations (`apps/admin-template/core/migrations-sqlite/` and
+  `migrations-postgres/`, 0001 to 0017). `banto-admin-services` owns none (conventions §11, "table definitions are
+  owned by the app"). The built-in run is one `sqlx::migrate!` in `db.rs`, and two `sqlx::migrate!` cannot be applied
+  to one DB (`_sqlx_migrations` would disagree; publishing.md, `recipes/add-resource.md`). The released 0014
+  (`ui_settings.user_id REFERENCES users(id)`, the `owner = 'acct:' || user_id` CHECK, the INSERT of the built-in
+  admin's row) and 0015 (the default of `auth.disabled` decided by `SELECT … FROM users`) depend on the users table,
+  and §11's "append only" forbids rewriting them. **So merely splitting today's set by directory or by feature cannot
+  keep `users` out of a joining app's new DB.**
+- **Classification**: authentication = 0003 users, 0004 user_roles, 0007 user_auth_epoch, 0012 users_version, 0013
+  user_permissions. Base = 0002 settings, 0005/0008/0010/0017 audit_log, 0006 attachments, 0016 config_drafts. Mixed =
+  0014 ui_settings, 0015 auth_mode_defaults. Domain = 0001/0009/0011 items.
+- **Shape: add a separate base-only set of migrations.** For joining apps, add a set holding only settings, audit_log
+  (up to `actor_uid`), ui_settings (in a form that does not reference `users`), config_drafts, attachments and `auth.disabled*` (fixed values), in new
+  directories for both dialects with **new numbering** (from 0001). Proposed names: `migrations-joiner-sqlite/` and
+  `migrations-joiner-postgres/` (covered by the symmetry check of `verify-architecture.mjs` rule 11 and by
+  `verify:migrations`; details in step B6c). **The existing sets and existing DBs do not change** (§11 "append
+  only").
+- **Alternatives rejected**:
+  - Splitting today's set by directory and composing: 0014 and 0015 depend on `users`, so taking the authentication
+    side out leaves the base side unable to stand; §11 forbids rewriting 0014 and 0015.
+  - Running or skipping files by feature: the same reason (0014 references `users`), and `sqlx::migrate!` fixes the
+    files at embed time, so running only part of one set would disagree with the applied history
+    (`_sqlx_migrations`).
+  - Splitting only from 0018 on: 0001 to 0017 run first, so even a new DB gets `users`.
+- **Consequence: the base tables are defined in two places.** A check that the two agree (the same kind as
+  `config-drafts-ddl-copies`; added to `verify:architecture`, step B6c) is added. **From now on, changing a base table
+  means adding to both sets** (today's and the joiner's; new numbers, append only in both). What is compared is the
+  definition of the same-named tables, columns and indexes; the numbers are not required to match.
+- **A joining app keeps per-person UI settings by `account_uid` (the assertion's `sub`).** Proposed owner form:
+  `owner = 'sub:' || account_uid` (instead of today's `acct:<users.id>`; a joining app has no `users.id`), and a column
+  `account_uid TEXT` in place of `user_id`. The details (column name, CHECK, how the owner function in
+  `ui_settings.rs` is split) are decided in the step B6d PR.
+- **Moving an existing downstream DB that has `users` to a joiner is the downstream's procedure.** banto targets new
+  DBs only and neither migrates nor detects existing ones (the same direction as owner's decision 7: fill `actor_uid`,
+  then drop `users`).
+- **Decided by the owner (2026-12-12; the four points put to them in the PR)**:
+  (1) **A joining app also has the no-login mode (`auth.disabled`)** (matching the downstream design doc §9 table, "no-login mode =
+  stays per app; even when joined, that app alone can go login-free", and decision §7, "grants and the no-login mode do
+  not go through the issuer"). So **the base-only set also includes `auth.disabled` and `auth.disabled_role`**. A
+  joiner's new DB **starts with login off** (`auth.disabled=true`; `auth.disabled_role` is `admin` as today). Today's
+  0015 reads `users` to decide the default; the joiner's set does not read `users` and inserts **fixed values**. The
+  rule "will not start without `auth.disabled*`" stays as it is for joiners. The `has_admin` check (whether an
+  administrator account exists; `settings.rs`'s auth-mode update) when switching to a mode that requires login is not
+  used by joiners (people can log in through the issuer). Whether to put a replacement check (for example, that the
+  issuer setting exists) is decided in B6c and B6e. While the no-login mode is on, the audit actor has no built-in
+  admin row, so `actor_id` is NULL and `actor_kind` is `local` (`builtin_admin_id` of `AuditActor::attribute` is
+  `Option<i64>`; `crates/banto-admin-services/src/audit.rs`).
+  (2) **How a set is chosen**: as decided in owner's decision 3 the template is not wired, so no scaffold option; the
+  downstream picks a set and copies it; `db.rs` only gets a selectable form whose default is today's set.
+  (3) **The restore check's baseline version (`BASELINE_MIGRATION_VERSION`) and required tables (`REQUIRED_TABLES`,
+  which today requires `users`) are held per set.**
+  (4) **The directory names are `migrations-joiner-sqlite/` and `migrations-joiner-postgres/`.**
+- **Split into steps**: B6b = the choice of the migration set in `db.rs` (default is today's set, behavior unchanged)
+  and the restore check per set. B6c = the base-only set and the agreement check. B6d = the `account_uid` owner of
+  `ui_settings`. B6e = tests for a joiner's new DB and the docs (downstream-notes, upgrading, recipes).
+- **B6b acceptance: protect the existing restore target from a set mix-up, not only the restore candidate.** Today's
+  startup order applies a restore before the normal DB init and migration (`init_db_from_target`, in
+  `banto-serve.rs`). What the restore (`apply_pending_restore_at_startup_with_attachments` in `backup.rs`) checks
+  against the manifest is the staged file (the candidate), not the set of the DB that already exists at the target.
+  Merely aligning the baseline version and required tables per set means that if a joiner build mistakenly points at
+  a conventional DB path while a valid joiner-set staged restore exists, the swap can proceed before the normal
+  migration finds the mismatch in the existing DB (and the same in the opposite direction). This is separate from
+  whether a safety backup exists.
+  - **Do not apply a restore to a target known to be of a different set than the chosen one.** Refuse without
+    changing the original DB or its attachments (the staged file is kept and the reason is reported; whether startup
+    then continues or stops is decided in the B6b PR). This is not an automatic migration of the existing DB (a
+    conventional DB is not moved to the joiner set, nor the reverse; the "downstream's procedure" policy stands).
+  - Kept separate: a restore into a DB of the same set is applied as today; a restore to a new path (no DB yet) is as
+    today; the rescue of a broken DB (when the existing DB cannot be opened) keeps today's behavior. Only a target
+    **determined** to be of a different set is refused.
+  - As acceptance tests, at least "a conventional DB + a valid joiner staged restore" and the opposite direction
+    ("a joiner DB + a conventional staged restore") confirm that no restore is applied and the original DB and
+    attachments are unchanged.
+- **B6b acceptance: the joiner side must not read the local `users` at startup or in restore-candidate verification
+  either.** The decision (1) is "start a joiner DB, which has no `users`, with `auth.disabled=true` and do not use
+  `has_admin`". But today's startup check `startup::check` (`apps/admin-template/core/src/startup.rs`; the startup in
+  `banto-serve.rs` and the restore-candidate verification `check_restore_candidate` -> `check_working_copy`'s
+  `check_for(.., Remedy::Restore)` share the same `check_for`) calls `UsersService::check_startup()` (the built-in
+  admin row, reserved-name collisions) even when login is off, and, on a restart after login is enabled, also calls
+  `has_admin()`. Changing only the settings-update branch (`settings.rs`) would still leave a joiner DB unable to pass
+  the default first startup or restore, or a restart after switching to issuer login. The branch for startup and
+  restore verification sits where the set is chosen, so it **goes in B6b**.
+  - **On the joiner side, in both modes (login off and login required), neither `check_startup` nor `has_admin` is
+    called** (the local `users` is not read). Tell the sets apart and split only the part of `check_for` that depends
+    on `users`.
+  - **Kept**: the required check for `auth.disabled*` (will not start without it) and the server-exposure conditions
+    (the non-users checks in `check_for`, such as the no-login x public-viewing restriction for `Wiring::Headless`)
+    stay as today for joiners.
+  - Acceptance tests (1 and 2 need a new joiner set, so they pass in B6c or later; B6b checks it with unit tests
+    against the set selector: a joiner side passes the check on a DB with no `users` table, and the conventional side
+    is as today): (1) the first startup of a new joiner DB, (2) a restart after switching to issuer login (no
+    `has_admin` call), (3) verifying a restore candidate of the same set (`check_restore_candidate`).
+- **Version**: additions only (a new set, a selection that does not change the default; no existing column or row
+  changes). Expected to be a minor by publishing.md's rule (an added migration that changes no existing column or row
+  is a minor); confirmed in each step's PR.
 
 Whether each step is a major or a minor release is judged in its PR against the rules in
 [publishing.md](../publishing.md). Expected: the new public field of `AuditActor` (B4) and the new form of
