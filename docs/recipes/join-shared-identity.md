@@ -86,7 +86,7 @@
 - **設定のサービスは `SettingsService::new(db).without_local_accounts()` で作る**（REST・Tauri・CLI の全部の
   経路で同じに）。既定のサービスは、ログインが要るモードへの保存で「管理者のアカウントがあるか」を `users` に
   聞くので、参加の DB では storage のエラーになる（黙っては通らない）。
-- **運用の管理者の新規ログインを確認して保存する**（v12.0.0 の次の版から）。参加アプリが起動するとき、
+- **運用の管理者の新規ログインを確認して保存する**（v13.0.0から）。参加アプリが起動するとき、
   ログインに使う同じ `JoinerRole` から `admin_login_probe(required_permissions, origin)` を作って保持する。
   必要な権限には、このアプリで認証方式を変更する操作が要求するものをすべて指定する。admin ロールだけで
   操作できるアプリは空のリストを渡す。権限のリストと監査の経路名（`"rest"`・`"tauri"`・`"cli"`）は配線側で決め、経路ごとに probe を保持する。
@@ -199,7 +199,7 @@ DELETE FROM ui_settings WHERE owner = 'sub:<account_uid>';
   **`sub` が無い・空のセッションは断る**（利用者の名前から作らない。`Local`・共用の持ち主へ落とさない。
   `Account` にもしない）。ログイン無しのセッションは `Local`、grant は種類。
 - **セッション・権限・発行元との接続状態**は REST と同じ
-  `AuthState::authenticate_external_with_link(token).await` で取得する（feature `identity`、v12.0.0 の次の版から）。
+  `AuthState::authenticate_external_with_link(token).await` で取得する（feature `identity`、v13.0.0から）。
   `Some(Ok(Some((session, permissions, link))))` ならその 3 つを応答に使う。猶予内の最初のタイムアウトでは
   最後の証明の権限と `unreachable`、復旧時には見直した権限と `verified` が一緒に返る。grant の接続状態は
   `None`。`Some(Ok(None))` は無効なセッション、`Some(Err(..))` は照合を断った結果。外側の `None` は

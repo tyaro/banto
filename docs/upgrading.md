@@ -1852,3 +1852,12 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 1. `pnpm check`・`pnpm build`・`cargo test`。
 2. 監査のログイン・ログアウトの行に `actor_uid` が入る（自前のアカウントは `users.account_uid`、grant・ログイン無し・CLI は NULL）。
 3. 同期記録に「v12.0.0 取込済（監査の `actor_uid`・`UiSettingsOwner::Subject`）」を書く。
+
+### 例 24: v12.0.0 → v13.0.0（参加アプリの認証設定の保存、#1212）
+
+`SettingsService::without_local_accounts()` を使う参加アプリが対象。Git 依存は利用する Banto の各パッケージとクレートのタグを `v13.0.0` に揃える。DB の追加 migration は不要。
+
+1. 本番の `JoinerRole` から経路ごとに `admin_login_probe(required_permissions, origin)` を作って保持する。必要な権限は認証方式の変更操作と揃える。
+2. `disabled=false` を含む認証設定全体の保存を `probe.require_login(...)` に移す。再保存でも管理者の資格が要る。ログイン無しモードの権限だけなら `set_auth_disabled_permissions` を使える。
+3. Tauri の identity コマンドでは `AuthState::authenticate_external_with_link` でセッション・権限・接続状態をまとめて取得する。
+4. 権限不足の利用者で保存が拒否されること、発行元の停止時に LAN 待受を無効化してからログイン無しへ戻せることを確認する。手順は[参加のレシピ §3・§5・§6](recipes/join-shared-identity.md)。

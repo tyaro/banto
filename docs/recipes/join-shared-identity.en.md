@@ -95,7 +95,7 @@ When switching to login through the issuer (saving `auth.disabled=false`):
 - **Build the settings service with `SettingsService::new(db).without_local_accounts()`** (the same on every
   path: REST, Tauri and CLI). The default service asks `users` whether an administrator account exists when
   login becomes required, which is a storage error on a joiner database (it never passes silently).
-- **Verify a fresh administrator login when saving** (after v12.0.0). At startup, build and retain
+- **Verify a fresh administrator login when saving** (since v13.0.0). At startup, build and retain
   `admin_login_probe(required_permissions, origin)` from the same `JoinerRole` the app uses for login.
   Supply every permission the app requires for changing its auth mode. Use an empty list if the operation
   requires only the admin role. Trusted wiring defines the list and audit origin (`"rest"`, `"tauri"` or `"cli"`) and retains a probe per transport.
@@ -222,7 +222,7 @@ desktop app is wired by the derived app, under the same rules as REST (conventio
   never fall back to `Local` or a shared owner, and never to `Account`). The no-login session is `Local`, a
   grant is its kind.
 - **Read the session, permissions and issuer link together** with
-  `AuthState::authenticate_external_with_link(token).await` (feature `identity`, after v12.0.0).
+  `AuthState::authenticate_external_with_link(token).await` (feature `identity`, since v13.0.0).
   REST uses the same call. On `Some(Ok(Some((session, permissions, link))))`, return those three values.
   The first failed review within the grace period returns the cached permissions with `unreachable`.
   Recovery returns the reviewed permissions with `verified`. A grant has no link.

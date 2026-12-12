@@ -22,6 +22,10 @@
 
 ## [Unreleased]
 
+## [13.0.0] - 2026-12-12
+
+**消費側への注意（major）**。共通の利用者管理に参加するアプリでは、ログインを必須にする設定の保存時に、管理者が新しくログインできることと、このアプリの管理権限を確認します。移行手順は [upgrading.md 例 24](docs/upgrading.md) と [下流の追従メモ](docs/downstream-notes.md#v1300) を参照してください。自前のアカウントを使うアプリの設定保存には追従作業はありません。
+
 - feat(identity)!: 参加アプリのログイン必須化を、運用の管理者の新規ログインと権限確認を通す保存に変更した。Tauri からも REST と同じ `AuthState::authenticate_external_with_link` で権限と接続状態を取得できる（#1212）。
   **破壊的変更（消費側への注意、major）**: `without_local_accounts()` では、`disabled=false` の保存（再保存を含む）を
   `set_auth_config`・`set_auth_config_and_disabled_permissions` から `JoinerRole::admin_login_probe(...).require_login(...)` に移す。

@@ -1,6 +1,6 @@
 {
   "name": "@banto/pdf-viewer-svelte",
-  "version": "12.0.0",
+  "version": "13.0.0",
   "description": "Banto PDF viewer: draws PDF bytes (ArrayBuffer) one page at a time on a canvas with pdf.js, with page turning and width-based zoom steps (pure-TS cores + one Svelte 5 component). Optional and not wired into the template; the only @banto/* package with a runtime dependency (pdfjs-dist, ADR-0041)",
   "license": "MIT",
   "repository": {
