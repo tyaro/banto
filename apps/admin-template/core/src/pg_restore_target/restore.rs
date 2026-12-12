@@ -25,7 +25,7 @@ const JOURNAL: &str =
 const FAILED: &str =
     "隔離復元が完了しませんでした。復元先を使用せず、DB と運用記録を確認してください";
 
-fn record(file: &mut File, status: &str) -> Result<()> {
+pub(super) fn record(file: &mut File, status: &str) -> Result<()> {
     let time = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_err(|_| JOURNAL)?;
@@ -130,7 +130,9 @@ impl IsolatedRestore<'_> {
             .transpose()?;
         // Hold the session lock through the post-restore check. A second
         // invocation must see either this connection or a populated database.
-        let (db, mut guard) = target.connect_checked(password, true).await?;
+        let (db, mut guard) = target
+            .connect_checked(password, super::Probe::Restore)
+            .await?;
         if &db != self.inspected {
             return Err("検査後に復元先 DB またはサーバーが変わりました");
         }
@@ -213,7 +215,7 @@ impl IsolatedRestore<'_> {
     }
 }
 
-fn attachment_dir(target: &Target<'_>, root: &Path) -> Result<std::path::PathBuf> {
+pub(super) fn attachment_dir(target: &Target<'_>, root: &Path) -> Result<std::path::PathBuf> {
     let url = format!("postgres://127.0.0.1:{}/{}", target.port, target.database);
     banto_attachments::base_dir_for_target(&url, true, Some(root))
         .map_err(|_| "復元先の添付フォルダーを決定できません")

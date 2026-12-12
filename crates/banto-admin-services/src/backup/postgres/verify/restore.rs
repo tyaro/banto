@@ -107,6 +107,20 @@ impl VerifiedAttachments {
         }
     }
 
+    /// Recheck an existing isolated pair without copying, creating or repairing files.
+    pub async fn verify_restored(
+        &self,
+        conn: &mut PgConnection,
+        destination: Option<&Path>,
+    ) -> Result<()> {
+        let names = self.reconcile(conn).await?;
+        match (self.count, destination) {
+            (None, None) => Ok(()),
+            (Some(_), Some(dir)) => self.verify_directory(dir, &names).await,
+            _ => Err(mismatch()),
+        }
+    }
+
     async fn copy_verified(&self, dir: &Path, names: &[String]) -> Result<()> {
         let root = dir
             .parent()
@@ -117,7 +131,6 @@ impl VerifiedAttachments {
         check_kind(&self.source, true).await?;
         let stage = root.join(".restore-pending");
         fs::create_dir(&stage).await.map_err(io)?;
-        let mut buf = vec![0; 65536];
         for (name, info) in names.iter().zip(&self.files) {
             let path = self.source.join(name);
             check_kind(&path, false).await?;
@@ -133,14 +146,20 @@ impl VerifiedAttachments {
                 return Err(mismatch());
             }
         }
-        check_kind(&stage, true).await?;
-        exact_entries(&stage, names.iter().cloned().collect()).await?;
-        for (name, info) in names.iter().zip(&self.files) {
-            verify_file(&stage.join(name), info, &mut buf).await?;
-        }
+        self.verify_directory(&stage, names).await?;
         sync_directory(&stage).await?;
         exact_entries(root, HashSet::from([".restore-pending".to_owned()])).await?;
         fs::rename(stage, dir).await.map_err(io)?;
         sync_directory(root).await
+    }
+
+    async fn verify_directory(&self, dir: &Path, names: &[String]) -> Result<()> {
+        check_kind(dir, true).await?;
+        exact_entries(dir, names.iter().cloned().collect()).await?;
+        let mut buf = vec![0; 65536];
+        for (name, info) in names.iter().zip(&self.files) {
+            verify_file(&dir.join(name), info, &mut buf).await?;
+        }
+        Ok(())
     }
 }

@@ -190,6 +190,30 @@ pub(super) fn inspect(
     if overlaps(&data, &backup) {
         return Err("保管元と復元先を分離してください");
     }
+    let disk = cluster_volume(db, &data)?;
+    let files = if let Some((dir, sizes)) = attachments {
+        let dir = folder(dir)?;
+        if overlaps(&dir, &data)
+            || overlaps(&dir, &backup)
+            || fs::read_dir(&dir).map_err(|_| DISK)?.next().is_some()
+        {
+            return Err("添付用に DB と保管元から独立した空のフォルダーを用意してください");
+        }
+        if !can_populate(&dir) {
+            return Err("添付の復元先に書き込む権限を確認してください");
+        }
+        Some((volume(&dir)?, sizes))
+    } else {
+        None
+    };
+    capacity(disk, budget, files)
+}
+
+pub(super) fn verify_cluster(db: &CheckedDatabase, data: &Path) -> Result<()> {
+    cluster_volume(db, &folder(data)?).map(|_| ())
+}
+
+fn cluster_volume(db: &CheckedDatabase, data: &Path) -> Result<Volume> {
     // Do not grant the restore role access to server files. Cross-check the
     // trusted local PGDATA supplied by the operator against the live connection.
     let pid = fs::read_to_string(data.join("postmaster.pid")).map_err(|_| CLUSTER)?;
@@ -210,28 +234,13 @@ pub(super) fn inspect(
     let dir = folder(&base.join(db.oid.to_string()))?;
     let wal = folder(&data.join("pg_wal"))?;
     let mut disk = volume(&dir)?;
-    for other in [volume(&data)?, volume(&wal)?] {
+    for other in [volume(data)?, volume(&wal)?] {
         if other.id != disk.id {
             return Err(STORAGE);
         }
         disk.free = disk.free.min(other.free);
     }
-    let files = if let Some((dir, sizes)) = attachments {
-        let dir = folder(dir)?;
-        if overlaps(&dir, &data)
-            || overlaps(&dir, &backup)
-            || fs::read_dir(&dir).map_err(|_| DISK)?.next().is_some()
-        {
-            return Err("添付用に DB と保管元から独立した空のフォルダーを用意してください");
-        }
-        if !can_populate(&dir) {
-            return Err("添付の復元先に書き込む権限を確認してください");
-        }
-        Some((volume(&dir)?, sizes))
-    } else {
-        None
-    };
-    capacity(disk, budget, files)
+    Ok(disk)
 }
 
 #[cfg(test)]

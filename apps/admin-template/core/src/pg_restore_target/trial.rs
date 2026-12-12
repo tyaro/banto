@@ -78,24 +78,7 @@ impl Attempt {
         if space::overlaps(dir, &logs) {
             return Err(REUSE);
         }
-        let path = logs.join("restore.log");
-        let meta = fs::symlink_metadata(&path).map_err(|_| INVALID)?;
-        if !meta.is_file() || meta.len() > LIMIT {
-            return Err(INVALID);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if meta.file_attributes() & 0x400 != 0 {
-                return Err(INVALID);
-            }
-        }
-        let mut text = String::new();
-        fs::File::open(path)
-            .map_err(|_| INVALID)?
-            .take(LIMIT + 1)
-            .read_to_string(&mut text)
-            .map_err(|_| INVALID)?;
+        let text = Self::load(&logs)?;
         let previous = Self::read_trial(&text)?;
         if previous.database != trial.database
             || previous.backup != self.backup
@@ -132,7 +115,49 @@ impl Attempt {
         ))
     }
 
-    fn read_trial(text: &str) -> Result<Self> {
+    fn load(logs: &Path) -> Result<String> {
+        let path = logs.join("restore.log");
+        let meta = fs::symlink_metadata(&path).map_err(|_| INVALID)?;
+        if !meta.is_file() || meta.len() > LIMIT {
+            return Err(INVALID);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(INVALID);
+            }
+        }
+        let mut text = String::new();
+        fs::File::open(path)
+            .map_err(|_| INVALID)?
+            .take(LIMIT + 1)
+            .read_to_string(&mut text)
+            .map_err(|_| INVALID)?;
+        Ok(text)
+    }
+
+    pub(super) fn verify_candidate(&self, logs: &Path, current: &str) -> Result<()> {
+        const MISMATCH: &str = "切替候補の完了記録と保管内容、DB、添付先が一致しません";
+        let text = Self::load(logs).map_err(|_| MISMATCH)?;
+        let (start, end) = Self::lines(&text).map_err(|_| MISMATCH)?;
+        let (trial, json) = start
+            .strip_prefix("started candidate-v1 ")
+            .and_then(|s| s.split_once(' '))
+            .ok_or(MISMATCH)?;
+        let trial: String = serde_json::from_str(trial).map_err(|_| MISMATCH)?;
+        if trial.is_empty()
+            || trial == current
+            || trial == self.database
+            || end != self.success()
+            || serde_json::to_string(self).map_err(|_| MISMATCH)? != json
+        {
+            return Err(MISMATCH);
+        }
+        Ok(())
+    }
+
+    fn lines(text: &str) -> Result<(&str, &str)> {
         if text.len() as u64 > LIMIT || !text.ends_with('\n') {
             return Err(INVALID);
         }
@@ -142,16 +167,23 @@ impl Attempt {
             time.parse::<u64>().ok()?;
             Some(status)
         };
-        let json = next()
-            .and_then(|s| s.strip_prefix("started trial-v1 "))
-            .ok_or(INVALID)?;
+        let start = next().ok_or(INVALID)?;
+        let end = next().ok_or(INVALID)?;
+        if lines.next().is_some() {
+            return Err(INVALID);
+        }
+        Ok((start, end))
+    }
+
+    fn read_trial(text: &str) -> Result<Self> {
+        let (start, end) = Self::lines(text)?;
+        let json = start.strip_prefix("started trial-v1 ").ok_or(INVALID)?;
         let trial: Self = serde_json::from_str(json).map_err(|_| INVALID)?;
         if serde_json::to_string(&trial).map_err(|_| INVALID)? != json
             || trial.oid <= 0
             || trial.port == 0
             || trial.role.is_empty()
-            || next() != Some(trial.success())
-            || lines.next().is_some()
+            || end != trial.success()
         {
             return Err(INVALID);
         }
@@ -182,6 +214,32 @@ mod tests {
             serde_json::to_string(a).unwrap(),
             a.success()
         )
+    }
+
+    #[test]
+    fn safeguard_requires_the_recorded_candidate_and_success() {
+        let log = tempfile::tempdir().unwrap();
+        let path = log.path().join("restore.log");
+        let candidate = attempt("candidate", 2, None);
+        let record = complete(&candidate).replace("trial-v1", "candidate-v1 \"trial\"");
+        fs::write(&path, &record).unwrap();
+        candidate.verify_candidate(log.path(), "live").unwrap();
+        assert!(candidate.verify_candidate(log.path(), "trial").is_err());
+        for changed in [
+            attempt("candidate", 3, None),
+            attempt("another", 2, None),
+            attempt("candidate", 2, Some(log.path())),
+        ] {
+            assert!(changed.verify_candidate(log.path(), "live").is_err());
+        }
+        for invalid in [
+            complete(&candidate),
+            record.replace(candidate.success(), "incomplete attachments"),
+            format!("{record}3 incomplete\n"),
+        ] {
+            fs::write(&path, invalid).unwrap();
+            assert!(candidate.verify_candidate(log.path(), "live").is_err());
+        }
     }
 
     #[test]
