@@ -304,12 +304,62 @@ async fn pg_backup_round_trip() {
     fs::write(dir.join(id.to_string()), b"backup Test").unwrap();
     assert!(backup.create().await.is_err());
     fs::write(dir.join(id.to_string()), body).unwrap();
+    for name in [id.to_string(), thumbnail.clone()] {
+        let path = dir.join(name);
+        let link = root.path().join("outside");
+        fs::hard_link(&path, &link).unwrap();
+        assert!(backup.create().await.is_err());
+        fs::remove_file(link).unwrap();
+    }
     let limit = backup.max_bytes;
     backup.max_bytes = 1;
     assert!(backup.create().await.is_err());
     backup.max_bytes = limit;
     assert_eq!(fs::read_dir(&destination).unwrap().count(), 2);
-    let saved = backup.create().await.unwrap();
+    backup.pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .unwrap();
+    // The migration query runs after snapshot export, before pg_dump.
+    // Hold it here until a concurrent file removal or insert has finished.
+    let mut completed = None;
+    for remove in [true, false] {
+        let mut fence = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE public._sqlx_migrations IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *fence)
+            .await
+            .unwrap();
+        let change = async {
+            tokio::time::timeout(Duration::from_secs(10),async{
+                loop {
+                    let blocked:bool=sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT FROM pg_locks WHERE relation='public._sqlx_migrations'::regclass
+                            AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))"
+                    ).fetch_one(&mut *fence).await.unwrap();
+                    if blocked {break}
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                sqlx::query("SELECT 1").execute(&backup.pool).await.unwrap();
+            }).await.expect("snapshot barrier and ordinary read with one pool slot");
+            if remove {
+                fs::remove_file(dir.join(id.to_string())).unwrap();
+            } else {
+                svc.upload(attachment(b"after snapshot")).await.unwrap();
+            }
+            fence.rollback().await.unwrap();
+        };
+        let (result, ()) = tokio::join!(backup.create(), change);
+        if remove {
+            assert!(result.is_err());
+            assert_eq!(fs::read_dir(&destination).unwrap().count(), 2);
+            fs::write(dir.join(id.to_string()), body).unwrap();
+        } else {
+            completed = Some(result.unwrap());
+        }
+    }
+    backup.pool.close().await;
+    let saved = completed.unwrap();
     assert_eq!(saved.attachment_count, Some(1));
     let set = destination.join(saved.id.to_string());
     let manifest: serde_json::Value =
@@ -349,6 +399,7 @@ async fn pg_backup_round_trip() {
         fs::copy(set.join("attachments").join(&name), restored_dir.join(name)).unwrap();
     }
     let (restored, other) = open(&restored_url, root.path()).await;
+    assert_eq!(other.list_for_record("items", "1").await.unwrap().len(), 1);
     assert_eq!(other.read_body(id).await.unwrap().1, body);
     assert_eq!(other.read_thumbnail(id).await.unwrap(), b"test-thumbnail");
     assert!(other.upload(attachment(b"next")).await.unwrap().id > id);

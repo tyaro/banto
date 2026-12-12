@@ -151,6 +151,79 @@ async fn regular(path: &Path) -> Result<()> {
     Ok(())
 }
 
+// Check the very handle we stream, including thumbnails with no database hash.
+async fn attachment_file(path: &Path) -> Result<fs::File> {
+    regular(path).await?;
+    let file = fs::File::open(path).await.map_err(io)?;
+    let metadata = file.metadata().await.map_err(io)?;
+    if !metadata.is_file() || !single_link(&file, &metadata) {
+        return Err(fail("添付ファイルのリンクを安全に確認できません"));
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn single_link(_: &fs::File, metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    metadata.nlink() == 1
+}
+
+#[cfg(windows)]
+fn single_link(file: &fs::File, _: &std::fs::Metadata) -> bool {
+    use std::{ffi::c_void, os::windows::io::AsRawHandle};
+    // MetadataExt::number_of_links is still unstable (windows_by_handle).
+    // https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-file_standard_info
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileStandardInfo {
+        allocation_size: i64,
+        end_of_file: i64,
+        links: u32,
+        delete_pending: u8,
+        directory: u8,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileInformationByHandleEx(
+            handle: *mut c_void,
+            class: i32,
+            info: *mut FileStandardInfo,
+            size: u32,
+        ) -> i32;
+    }
+    const FILE_STANDARD_INFO: i32 = 1;
+    let mut info = FileStandardInfo::default();
+    // SAFETY: the borrowed handle remains open; info is writable for the
+    // exact FILE_STANDARD_INFO size. The API retains neither pointer.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FILE_STANDARD_INFO,
+            &mut info,
+            std::mem::size_of::<FileStandardInfo>() as u32,
+        )
+    };
+    ok != 0 && info.links == 1
+}
+
+#[cfg(not(any(unix, windows)))]
+fn single_link(_: &fs::File, _: &std::fs::Metadata) -> bool {
+    false
+}
+
+async fn sync_directory(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    fs::File::open(path)
+        .await
+        .map_err(io)?
+        .sync_all()
+        .await
+        .map_err(io)?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 async fn attachments(
     conn: &mut PgConnection,
     src: Option<&Path>,
@@ -223,9 +296,8 @@ async fn attachments(
                     super::embedded::body_file_name(id)
                 };
                 let path = src.join(&name);
-                regular(&path).await?;
                 let f = save(
-                    fs::File::open(path).await.map_err(io)?,
+                    attachment_file(&path).await?,
                     stage,
                     format!("attachments/{name}"),
                     left,
@@ -277,10 +349,22 @@ impl PostgresBackup {
         // after reporting a timeout to the caller.
         let result = match result {
             Ok((info, tx)) => {
-                let result = fs::rename(&stage, root.join(id.to_string()))
-                    .await
-                    .map(|_| info)
-                    .map_err(io);
+                let result = async {
+                    if info.attachment_count.is_some() {
+                        sync_directory(&stage.join("attachments")).await?;
+                    }
+                    sync_directory(&stage).await?;
+                    fs::rename(&stage, root.join(id.to_string()))
+                        .await
+                        .map_err(io)?;
+                    // The set is already visible. Never delete it or report
+                    // a failed creation if only the final sync fails.
+                    if sync_directory(&root).await.is_err() {
+                        eprintln!("banto: バックアップ公開後の保存先の同期に失敗しました");
+                    }
+                    Ok(info)
+                }
+                .await;
                 drop(tx);
                 result
             }
@@ -315,7 +399,11 @@ impl PostgresBackup {
         {
             return Err(fail("この PostgreSQL 接続設定はバックアップの対象外です"));
         }
-        let mut tx = self.pool.begin().await.map_err(db)?;
+        // A long dump must not occupy the application's only pool slot.
+        let dedicated = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_lazy_with((*opts).clone());
+        let mut tx = dedicated.begin().await.map_err(db)?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
             .await
