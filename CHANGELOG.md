@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): 外部利用 fixture の参照先を `v13.0.0` に更新し、[13.0.0] に検証結果を追記した。
+
 ## [13.0.0] - 2026-12-12
 
 **消費側への注意（major）**。共通の利用者管理に参加するアプリでは、ログインを必須にする設定の保存時に、管理者が新しくログインできることと、このアプリの管理権限を確認します。移行手順は [upgrading.md 例 24](docs/upgrading.md) と [下流の追従メモ](docs/downstream-notes.md#v1300) を参照してください。自前のアカウントを使うアプリの設定保存には追従作業はありません。
@@ -33,6 +35,13 @@
   `true` だけが通る。ログイン無しへ戻す手順は[参加のレシピ §3](docs/recipes/join-shared-identity.md#3-ログイン無しで始まり発行元のログインに切り替える)を参照。
 
 - chore(fixtures): v12.0.0 のタグ後の外部利用 fixture の ref を `v12.0.0` に更新した。[12.0.0] に「検証した組み合わせ」を追記。
+
+### 検証した組み合わせ
+
+- 外部アプリから Git 依存で導入し、dev 起動・Playwright・型検査・ビルドと Rust の `cargo check` を確認した。
+  - タグ公開前の main（`d7b9e2c402e4c1ad2007485f76913769d1c91d8b`）で [run 48947694037](https://github.com/tyaro/banto/actions/runs/48947694037) が成功。
+  - 同じコミットのタグ `v13.0.0` で [run 48947891718](https://github.com/tyaro/banto/actions/runs/48947891718) が成功。
+- 検証環境は Node.js 26.13.1、pnpm 10.33.0、Svelte 5.60.2、SvelteKit 3.5.2、Vite 8.4.2、vite-plugin-svelte 7.3.3、TypeScript 6.0.3、Rust 1.100.1（20ddd0171 2026-11-25）。
 
 ## [12.0.0] - 2026-12-12
 
