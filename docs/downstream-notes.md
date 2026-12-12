@@ -11,6 +11,15 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## Unreleased
+
+- **参加アプリの認証方式の保存（#1212）**。v12.0.0 で `without_local_accounts()` のサービスを使っている場合、
+  ログインを必須にする保存を `JoinerRole::admin_login_probe` で作った probe の `require_login` に移す。
+  通常の設定保存でログイン必須を指定すると拒否される。参加側の REST・Tauri・CLI 共通の手順は
+  [参加のレシピ §3](recipes/join-shared-identity.md#3-ログイン無しで始まり発行元のログインに切り替える)。
+- Tauri の identity コマンドは `AuthState::authenticate_external_with_link` を 1 回呼び、そのセッション・権限・
+  接続状態を応答に使う。切断時も復旧時も REST と同じ照合結果で帯を更新できる。
+
 ## v12.0.0
 
 CHANGELOG [12.0.0] を正とする。**major**（`banto-admin-services`・`banto-server` の公開の型に、網羅の `match` や

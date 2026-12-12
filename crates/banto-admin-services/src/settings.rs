@@ -395,10 +395,9 @@ impl SettingsService {
     /// administrator account that can log in. The people log in through the
     /// issuer, so that is not a fact this database holds.
     ///
-    /// Nothing replaces the check here: this service cannot see the issuer.
-    /// The wiring that calls this decides what must hold before it lets
-    /// someone require login (for example, that the issuer link is set up and
-    /// answers), and does that check itself before the save.
+    /// Requiring login on this service needs a fresh external administrator
+    /// check supplied by the wiring through [`Self::require_joiner_login`].
+    /// Ordinary setters refuse to require login without that check.
     ///
     /// The default keeps the check. A wiring that forgets this on a database
     /// without `users` gets a storage error from the save, not a silent pass.
@@ -471,12 +470,29 @@ impl SettingsService {
     /// dialects (the `excluded` pseudo-table is standard in SQLite and
     /// Postgres alike), so only the placeholders differ between backends.
     pub async fn set(&self, key: &str, value: &str) -> Result<(), BantoError> {
+        self.validate_raw_setting(key, value, false)?;
+        self.set_unchecked(key, value).await
+    }
+
+    fn validate_raw_setting(
+        &self,
+        key: &str,
+        value: &str,
+        first_boot: bool,
+    ) -> Result<(), BantoError> {
         if key == KEY_LOGIN_NOTICE {
             return Err(BantoError::BadRequest(
                 "login.notice must be written with set_login_notice".to_string(),
             ));
         }
-        self.set_unchecked(key, value).await
+        // A joiner's first boot may seed no-login mode. All later mode
+        // changes pass through the typed saves and their combination guards.
+        if !self.local_accounts && key == KEY_AUTH_DISABLED && !(first_boot && value == "true") {
+            return Err(BantoError::BadRequest(
+                "use the joining app's auth-mode save to change auth.disabled".into(),
+            ));
+        }
+        Ok(())
     }
 
     async fn set_unchecked(&self, key: &str, value: &str) -> Result<(), BantoError> {
@@ -516,11 +532,13 @@ impl SettingsService {
     /// leave `auth.disabled` saved and `auth.disabled_role` not, since the
     /// desktop app re-binds its session from what it saved).
     pub async fn set_many(&self, pairs: &[(&str, &str)]) -> Result<(), BantoError> {
-        if pairs.iter().any(|(key, _)| *key == KEY_LOGIN_NOTICE) {
-            return Err(BantoError::BadRequest(
-                "login.notice must be written with set_login_notice".to_string(),
-            ));
+        for (key, value) in pairs {
+            self.validate_raw_setting(key, value, false)?;
         }
+        self.set_many_unchecked(pairs).await
+    }
+
+    async fn set_many_unchecked(&self, pairs: &[(&str, &str)]) -> Result<(), BantoError> {
         let dialect = self.db.dialect();
         // AssertSqlSafe: only `dialect.placeholder(n)` is interpolated
         // (internal enum, never caller input); keys/values are bound below.
@@ -569,11 +587,10 @@ impl SettingsService {
     /// update. `Ok(true)` when this call wrote the seed.
     ///
     /// A pair may not name the login notice (same rule as [`Self::set`]).
+    /// In a joining app the seed may only set `auth.disabled` to `true`.
     pub async fn seed_first_boot(&self, pairs: &[(&str, &str)]) -> Result<bool, BantoError> {
-        if pairs.iter().any(|(key, _)| *key == KEY_LOGIN_NOTICE) {
-            return Err(BantoError::BadRequest(
-                "login.notice must be written with set_login_notice".to_string(),
-            ));
+        for (key, value) in pairs {
+            self.validate_raw_setting(key, value, true)?;
         }
         match &self.db {
             Db::Sqlite(pool) => {
@@ -806,19 +823,45 @@ impl SettingsService {
                     .to_string(),
             ));
         }
-        // ADR-0034 §6: login may be required only while an administrator
-        // account can log in. The last administrator can never be removed
-        // (the guard holds in no-login mode too), so one that exists here
-        // still exists when the keys are written.
-        // An app without local accounts ([`Self::without_local_accounts`])
-        // does not read `users` here: its wiring checks the issuer instead.
-        if !config.disabled
-            && self.local_accounts
-            && !UsersService::new(self.db.clone()).has_admin().await?
-        {
-            return Err(lockdown_needs_an_admin());
+        if !config.disabled {
+            if !self.local_accounts {
+                return Err(BantoError::BadRequest(
+                    "requiring login needs a fresh issuer administrator check".into(),
+                ));
+            }
+            // ADR-0034 §6: the local last-admin guard keeps this administrator
+            // in place until the settings transaction commits.
+            if !UsersService::new(self.db.clone()).has_admin().await? {
+                return Err(lockdown_needs_an_admin());
+            }
         }
+        self.write_auth_config(config, permissions).await
+    }
 
+    /// Wiring hook for the joining app's auth-mode save (ADR-0042, #1212).
+    /// The trusted wiring supplies a new login through its own issuer and
+    /// checks the resulting session's authority to administer this app.
+    /// Every invocation awaits that check before writing any of the keys.
+    pub async fn require_joiner_login(
+        &self,
+        config: &AuthSettings,
+        permissions: Option<&[PermissionKey]>,
+        check_admin: impl std::future::Future<Output = Result<(), BantoError>>,
+    ) -> Result<(), BantoError> {
+        if self.local_accounts || config.disabled {
+            return Err(BantoError::BadRequest(
+                "this save requires a joining app and login-required mode".into(),
+            ));
+        }
+        check_admin.await?;
+        self.write_auth_config(config, permissions).await
+    }
+
+    async fn write_auth_config(
+        &self,
+        config: &AuthSettings,
+        permissions: Option<&[PermissionKey]>,
+    ) -> Result<(), BantoError> {
         // One transaction (freshness audit of #266, P2-3): all keys or
         // none, so a failure part-way never leaves a mode saved that the
         // desktop app's session re-bind did not follow.
@@ -845,7 +888,7 @@ impl SettingsService {
         if let Some(value) = &formatted {
             pairs.push((KEY_AUTH_DISABLED_PERMISSIONS, value));
         }
-        self.set_many(&pairs).await
+        self.set_many_unchecked(&pairs).await
     }
 
     /// The permissions of auth-disabled mode's synthetic session (Issue #697,
@@ -1364,7 +1407,27 @@ mod tests {
         joining
             .set_auth_config(&AuthSettings::default())
             .await
-            .expect("login required, with no local account to ask for");
+            .unwrap_err();
+        joining.set(KEY_AUTH_DISABLED, "false").await.unwrap_err();
+        joining.set(KEY_AUTH_DISABLED, "true").await.unwrap_err();
+        joining
+            .set_many(&[(KEY_AUTH_DISABLED, "false")])
+            .await
+            .unwrap_err();
+        joining
+            .seed_first_boot(&[(KEY_AUTH_DISABLED, "false")])
+            .await
+            .unwrap_err();
+        assert!(joining
+            .seed_first_boot(&[(KEY_AUTH_DISABLED, "true")])
+            .await
+            .unwrap());
+        assert!(joining.auth_config().await.unwrap().disabled);
+
+        joining
+            .require_joiner_login(&AuthSettings::default(), None, async { Ok(()) })
+            .await
+            .expect("login required after the external check");
         assert!(!joining.auth_config().await.unwrap().disabled);
 
         // The other guard still holds: no-login mode with the LAN server on

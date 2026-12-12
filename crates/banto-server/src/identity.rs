@@ -100,10 +100,10 @@ use crate::routes::{bearer_token, require_role_at_least, RoleGuard};
 use crate::{require_auth, ApiError, AuthState};
 
 pub use crate::auth::identity_joiner::{
-    IdentityLink, IdentityLinkState, IssuerMethod, IssuerReply, IssuerRequest, IssuerResponse,
-    IssuerTransport, JoinerAlert, JoinerAlertSink, JoinerConfig, JoinerExchange, JoinerRole,
-    KeyCatchUpError, UnverifiableCause, UserManagement, UserManagementError,
-    USER_MANAGEMENT_STATUS_KEY,
+    ExternalRefusal, IdentityLink, IdentityLinkState, IssuerMethod, IssuerReply, IssuerRequest,
+    IssuerResponse, IssuerTransport, JoinerAdminLoginProbe, JoinerAlert, JoinerAlertSink,
+    JoinerConfig, JoinerExchange, JoinerRole, KeyCatchUpError, LinkedSession, UnverifiableCause,
+    UserManagement, UserManagementError, USER_MANAGEMENT_STATUS_KEY,
 };
 
 #[cfg(test)]
