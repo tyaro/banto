@@ -299,12 +299,21 @@ async fn a_joiner_candidate_passes_the_restore_check_without_users() {
 /// B6b). The two sets number from 0001 independently, so no migration of one
 /// may be byte-identical to the migration of the other with the same number.
 /// (`verify-architecture.mjs` checks the same on the files, both dialects.)
+///
+/// Only the baseline range (version <= the baseline) is looked at: that is
+/// the range a restore takes as evidence. Migrations AFTER the baseline are
+/// the derived app's own (`0007_...` on, recipes/join-shared-identity.md §1)
+/// and are not forbidden here - an app that selected the joiner set and
+/// added its domain migrations still passes.
 #[test]
 fn the_two_sets_share_no_migration() {
     let standard = MigrationSet::Standard.sqlite_migrator();
     let joiner = JOINER.sqlite_migrator();
-    assert!(joiner.iter().count() > 0);
-    for theirs in joiner.iter() {
+    let baseline = JOINER.baseline_version();
+    // The joiner set has its baseline. (Not "exactly 1..=baseline":
+    // `pnpm scaffold` removes the set's optional tables, the last files.)
+    assert!(joiner.iter().any(|m| m.version <= baseline));
+    for theirs in joiner.iter().filter(|m| m.version <= baseline) {
         for ours in standard.iter() {
             assert!(
                 !(ours.version == theirs.version && ours.checksum == theirs.checksum),
@@ -313,11 +322,6 @@ fn the_two_sets_share_no_migration() {
             );
         }
     }
-    // The joiner set's baseline is its whole first release. (Not `==`:
-    // `pnpm scaffold` removes the set's optional tables, the last files.)
-    assert!(joiner
-        .iter()
-        .all(|m| m.version <= JOINER.baseline_version()));
     assert_eq!(
         JOINER.required_tables(),
         ["settings", "audit_log", "ui_settings"]
