@@ -84,6 +84,17 @@ export function foundationTables(optional = OPTIONAL_FOUNDATION_TABLES) {
 	return [...REQUIRED_FOUNDATION_TABLES, ...[...optional.values()].flat()];
 }
 
+/**
+ * 参加のアプリが、参加の組に**自分で足した業務の表**（ADR-0042 段 B6e）。テンプレートでは空。
+ *
+ * 参加の組を選んだ派生アプリは、業務の migration を参加の組の基準版の後に足す（DB に流せる
+ * `sqlx::migrate!` は 1 本なので、業務の表も同じ組に置く）。その表の名前をここに書く。書いた表は
+ * 「土台の表ではない」で落とさず、従来の組とも比べない（`users` を参照しないことは、ほかの表と
+ * 同じに確かめる）。ここに書いたのに参加の組に無い表は落とす（古くなった記述を残さない）。
+ * 土台の表（上の 2 つの一覧）は、ここに書いても今までどおり 2 つの組で比べる。
+ */
+export const JOINER_APP_TABLES = [];
+
 /** `-- …` のコメントを落とす（この 2 つの組の migration は、文字列の中に `--` を持たない）。 */
 function stripComments(sql) {
 	return sql.replace(/--[^\n]*/g, '');
@@ -212,7 +223,9 @@ const mentions = (statement, table) => new RegExp(`\\b${table}\\b`).test(stateme
  * `foundationTables()`）で決め、どちらかの組にある表を起点にしない:
  *
  * - `expected` の表は**両方の組に**あること（片方の組だけ任意の機能の migration を外した形を落とす）
- * - 参加の組に `expected` に無い表が無いこと（従来の組と同じ定義でも、業務の表は参加の組に置かない）
+ * - 参加の組に `expected` に無い表が無いこと（従来の組と同じ定義でも、業務の表は参加の組に置かない）。
+ *   ただし `appTables`（参加のアプリが自分で足した業務の表。既定は `JOINER_APP_TABLES`、
+ *   テンプレートでは空）に書いた表は許す
  * - `expected` の表の列・制約・索引・列の並びが同じこと（`differences` に書いた違いだけを許す）
  *
  * 従来の組にある `expected` に無い表（`users`・業務の表）は見ない。
@@ -221,13 +234,15 @@ const mentions = (statement, table) => new RegExp(`\\b${table}\\b`).test(stateme
  * @param {ReturnType<typeof readSchema>} joiner
  * @param {typeof INTENDED_DIFFERENCES} differences
  * @param {string[]} expected
+ * @param {string[]} appTables
  * @returns {string[]} 見つけた食い違い（無ければ空）
  */
 export function compareFoundationTables(
 	standard,
 	joiner,
 	differences = INTENDED_DIFFERENCES,
-	expected = foundationTables()
+	expected = foundationTables(),
+	appTables = JOINER_APP_TABLES
 ) {
 	const problems = [];
 	const watched = [...new Set([...expected, ...joiner.tables.keys()])];
@@ -247,9 +262,14 @@ export function compareFoundationTables(
 				problems.push(`参加の組の表 \`${table}\` の ${key} が \`users\` を参照している`);
 
 	for (const name of joiner.tables.keys())
-		if (!expected.includes(name))
+		if (!expected.includes(name) && !appTables.includes(name))
 			problems.push(
-				`参加の組の表 \`${name}\` は土台の表ではない（業務の表は参加の組に置かない。土台の表や任意の機能の表なら scripts/lib/migration-sets.mjs の一覧に足す）`
+				`参加の組の表 \`${name}\` は土台の表ではない（業務の表は参加の組に置かない。土台の表や任意の機能の表なら scripts/lib/migration-sets.mjs の一覧に足す。参加の組を選んだアプリが自分で足した業務の表なら、同じファイルの JOINER_APP_TABLES に書く）`
+			);
+	for (const name of appTables)
+		if (!joiner.tables.has(name))
+			problems.push(
+				`JOINER_APP_TABLES に表 \`${name}\` があるが、参加の組に無い（scripts/lib/migration-sets.mjs の一覧を直す）`
 			);
 
 	for (const name of expected) {
@@ -315,23 +335,55 @@ export function compareFoundationTables(
 }
 
 /**
- * 2 つの組に「同じ版（ファイル名の先頭の番号）で、中身が同じ」ファイルが無いことを確かめる
- * （ADR-0042 段 B6b/B6c）。起動時のリストアは、復元先の DB の `_sqlx_migrations` の行（版と
- * checksum）が、選んだ組の基準の migration と 1 つでも同じなら「同じ組の DB」と見る。checksum は
- * ファイルの中身のハッシュなので、同じ番号に同じ中身のファイルが並ぶと、別の組の DB を置き換える。
+ * 2 つの組の基準版を、`core/src/db.rs` の定数（`BASELINE_MIGRATION_VERSION`・
+ * `JOINER_BASELINE_MIGRATION_VERSION`）から読む。どちらかが読めなければ `null`
+ * （呼び手は、基準版が分からないものとして、全部の版を比べる）。
+ *
+ * @param {string} dbRs `db.rs` の本文
+ * @returns {{ standard: number, joiner: number } | null}
+ */
+export function readBaselineVersions(dbRs) {
+	const read = (name) => {
+		const m = new RegExp(`^pub const ${name}: i64 = (\\d+);`, 'm').exec(dbRs);
+		return m ? Number(m[1]) : null;
+	};
+	const standard = read('BASELINE_MIGRATION_VERSION');
+	const joiner = read('JOINER_BASELINE_MIGRATION_VERSION');
+	return standard === null || joiner === null ? null : { standard, joiner };
+}
+
+/**
+ * 2 つの組に「同じ版（ファイル名の先頭の番号）で、中身が同じ」ファイルが、**どちらかの組の基準の範囲に**
+ * 無いことを確かめる（ADR-0042 段 B6b/B6c）。起動時のリストアは、復元先の DB の `_sqlx_migrations` の行
+ * （版と checksum）が、選んだ組の**基準版までの** migration と 1 つでも同じなら「同じ組の DB」と見る。
+ * checksum はファイルの中身のハッシュなので、基準の範囲の同じ番号に同じ中身のファイルが並ぶと、別の組の
+ * DB を置き換える。
+ *
+ * 規則（Rust の `joiner_set_tests::shared_within_a_baseline` と同じ）:
+ *
+ * - 版が**どちらかの組の**基準版以下の一致は断る（その組のアプリの復元が、証拠にする行）。
+ * - **両方の**基準版より後の一致は許す（派生アプリが両方の組に足した同じ業務の migration。証拠にしない）。
+ *
+ * `baselines` を渡さない（基準版が分からない）ときは、全部の版を比べる（緩めない）。
  *
  * @param {{ name: string, sql: string }[]} standardFiles
  * @param {{ name: string, sql: string }[]} joinerFiles
- * @returns {string[]} 同じ版・同じ中身の対（無ければ空）
+ * @param {{ standard: number, joiner: number } | null} [baselines]
+ * @returns {string[]} 基準の範囲の、同じ版・同じ中身の対（無ければ空）
  */
-export function sameVersionSameContent(standardFiles, joinerFiles) {
+export function sameVersionSameContent(standardFiles, joinerFiles, baselines = null) {
 	const version = (name) => Number(/^(\d+)_/.exec(name)?.[1]);
+	const limit = baselines ? Math.max(baselines.standard, baselines.joiner) : Infinity;
 	const problems = [];
 	for (const joiner of joinerFiles)
 		for (const standard of standardFiles)
-			if (version(joiner.name) === version(standard.name) && joiner.sql === standard.sql)
+			if (
+				version(joiner.name) === version(standard.name) &&
+				joiner.sql === standard.sql &&
+				version(joiner.name) <= limit
+			)
 				problems.push(
-					`${joiner.name}（参加の組）と ${standard.name}（従来の組）は、同じ版で中身も同じ（コメントを 1 行変えるなどして、中身を違える）`
+					`${joiner.name}（参加の組）と ${standard.name}（従来の組）は、同じ版で中身も同じ（基準の範囲では、コメントを 1 行変えるなどして、中身を違える。両方の組の基準版より後の版なら、同じでよい）`
 				);
 	return problems;
 }

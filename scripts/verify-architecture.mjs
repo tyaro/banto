@@ -104,6 +104,7 @@ import { collectConfigDraftsGates } from './lib/config-drafts-gates.mjs';
 import {
 	compareFoundationTables,
 	readSchema,
+	readBaselineVersions,
 	sameVersionSameContent
 } from './lib/migration-sets.mjs';
 
@@ -1168,8 +1169,10 @@ const isAllowedPackageImport = (spec) =>
 // ここで、migration を順に流した結果の「同じ名前の表・列・索引」を方言ごとに突き合わせる。比べる表は
 // 一覧（必須の土台の表＋有効な任意の機能の表）で決め、両方の組にあること・参加の組にそれ以外が無いことも見る
 // （連番は比べない。判定は scripts/lib/migration-sets.mjs、テストあり）。
-// あわせて、2 つの組に「同じ版で中身も同じ」ファイルが無いことを確かめる（起動時のリストアは、
-// 版と checksum の一致で「同じ組の DB」と見分けるため。ADR-0042 段 B6b）。
+// あわせて、2 つの組に「同じ版で中身も同じ」ファイルが、どちらかの組の基準の範囲に無いことを確かめる
+// （起動時のリストアは、基準版までの版と checksum の一致で「同じ組の DB」と見分けるため。ADR-0042 段 B6b。
+// 両方の基準版より後の一致は、派生アプリの業務の migration として許す。基準版は db.rs の定数から読み、
+// 読めなければ全部の版を比べる）。
 // 参加の組が無いコピー（派生アプリが組ごと外した）では飛ばす。
 {
 	const rule = 'foundation-tables-two-sets';
@@ -1190,6 +1193,10 @@ const isAllowedPackageImport = (spec) =>
 	let compared = 0;
 	let tableCount = 0;
 	const before = results.length;
+	const dbRs = `${base}/src/db.rs`;
+	const baselines = fs.existsSync(path.join(repoRoot, dbRs))
+		? readBaselineVersions(read(dbRs))
+		: null;
 	for (const [standardDir, joinerDir] of dialects) {
 		const standardFiles = filesOf(standardDir);
 		const joinerFiles = filesOf(joinerDir);
@@ -1199,14 +1206,14 @@ const isAllowedPackageImport = (spec) =>
 		tableCount = joiner.tables.size;
 		for (const problem of compareFoundationTables(readSchema(standardFiles), joiner))
 			fail(rule, `${base}/${joinerDir}`, `${problem}（§11）`);
-		for (const problem of sameVersionSameContent(standardFiles, joinerFiles))
+		for (const problem of sameVersionSameContent(standardFiles, joinerFiles, baselines))
 			fail(rule, `${base}/${joinerDir}`, `${problem}（§11）`);
 	}
 	if (compared === 0) skip(rule, '参加の組（migrations-joiner-*）か従来の組が無い');
 	else if (results.length === before)
 		pass(
 			rule,
-			`参加の組の土台の表 ${tableCount} つの列・制約・索引が従来の組と一致（${compared} 方言。同じ版・同じ中身のファイルも無い）`
+			`参加の組の土台の表 ${tableCount} つの列・制約・索引が従来の組と一致（${compared} 方言。基準の範囲に、同じ版・同じ中身のファイルも無い）`
 		);
 }
 
