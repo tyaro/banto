@@ -633,7 +633,7 @@
   土台＝0002 settings・0005/0008/0010/0017 audit_log・0006 attachments・0016 config_drafts。混在＝0014
   ui_settings・0015 auth_mode_defaults。業務＝0001/0009/0011 items。
 - **形: 土台だけの別の migration の組を足す**。参加のアプリ向けに、settings・audit_log（`actor_uid` まで）・
-  ui_settings（`users` を参照しない形）・config_drafts・attachments だけの組を、両方言の新しいディレクトリに
+  ui_settings（`users` を参照しない形）・config_drafts・attachments と、`auth.disabled*`（固定の値）だけの組を、両方言の新しいディレクトリに
   **新しい連番**（0001 から）で足す。名前の案は `migrations-joiner-sqlite/`・`migrations-joiner-postgres/`
   （`verify-architecture.mjs` rule 11 の対称の検査と `verify:migrations` の対象に含める。細部は段 B6c）。
   **既存の組と既存の DB は変えない**（§11「追記のみ」）。
@@ -651,11 +651,22 @@ account_uid`（今の `acct:<users.id>` に代わる。`users.id` は参加の�
   `account_uid TEXT` とする案。細部（列名・CHECK・`ui_settings.rs` の持ち主の関数の分け方）は段 B6d の PR で決める。
 - **`users` を持つ既存の下流の DB を参加へ移すのは下流の手順**。banto は新しい DB だけを対象にし、既存の DB の
   移行・検出はしない（「オーナーの決定」7 と同じ向き: `actor_uid` を埋めてから `users` を消す）。
-- **決めていない点（PR で推奨つきでオーナーに確かめる）**: ①参加のアプリでの `auth.disabled*`（推奨: 土台の組には
-  入れず、参加では「無いと起動しない」規則から外す。`settings.rs` の認証のモードの更新の `has_admin` も参加では
-  使わない）、②組の選び方（推奨: テンプレートには配線しない決定（「オーナーの決定」3）のとおり scaffold の
-  オプションは作らず、下流が組を選んで写す。`db.rs` は既定を今の組にして選べる形にするだけ）、③リストア検証の
-  基準版（`BASELINE_MIGRATION_VERSION`）と必須の表（`REQUIRED_TABLES`。今は `users` を要求する）を組ごとに持つ形。
+- **オーナーが決めたこと（2026-12-12。PR で確かめた 4 点）**:
+  ①**参加のアプリもログイン不要モード（`auth.disabled`）を持つ**（下流の設計書 §9 の表「ログイン不要モード＝
+  アプリごとのまま。参加していてもそのアプリだけログイン不要にできる」、決定 §7「grant とログイン不要モードは
+  発行元を通らない」と一致させる）。したがって**土台だけの組にも `auth.disabled`・`auth.disabled_role` を入れる**。
+  参加の新しい DB は**ログイン無しで始める**（`auth.disabled=true`、`auth.disabled_role` は今と同じ `admin`）。今の
+  0015 は `users` を読んで既定を決めるが、参加の組では `users` を読まず**固定の値で入れる**。`auth.disabled*` を
+  「無いと起動しない」規則は参加でも今のまま。ログインが要るモードへ切り替えるときの `has_admin`（管理者の
+  アカウントがあるかの確かめ。`settings.rs` の認証のモードの更新）は、参加では使わない（発行元からログインできる
+  ため）。代わりの確かめを置くか（例: 発行元の設定があること）は B6c・B6e で決める。ログイン無しモードの間の
+  監査の主体は、組み込みの admin の行が無いので `actor_id` は NULL、`actor_kind` は `local`
+  （`AuditActor::attribute` の `builtin_admin_id` は `Option<i64>`。`crates/banto-admin-services/src/audit.rs`）。
+  ②**組の選び方**: テンプレートには配線しない決定（「オーナーの決定」3）のとおり scaffold のオプションは作らず、
+  下流が組を選んで写す。`db.rs` は既定を今の組にして、選べる形にするだけ。
+  ③**リストア検証の基準版（`BASELINE_MIGRATION_VERSION`）と必須の表（`REQUIRED_TABLES`。今は `users` を要求する）は
+  組ごとに持つ**。
+  ④**ディレクトリ名は `migrations-joiner-sqlite/`・`migrations-joiner-postgres/`**。
 - **段の分け方**: B6b＝`db.rs` の migration の組の選択（既定は今の組で、挙動は変わらない）とリストア検証を組ごとに。
   B6c＝土台だけの組と一致の検査。B6d＝`ui_settings` の `account_uid` の持ち主。B6e＝参加の新しい DB の試験と docs
   （downstream-notes・upgrading・recipes）。

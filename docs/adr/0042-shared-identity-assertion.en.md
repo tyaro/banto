@@ -502,7 +502,7 @@ B6b to B6e)**:
   user_permissions. Base = 0002 settings, 0005/0008/0010/0017 audit_log, 0006 attachments, 0016 config_drafts. Mixed =
   0014 ui_settings, 0015 auth_mode_defaults. Domain = 0001/0009/0011 items.
 - **Shape: add a separate base-only set of migrations.** For joining apps, add a set holding only settings, audit_log
-  (up to `actor_uid`), ui_settings (in a form that does not reference `users`), config_drafts and attachments, in new
+  (up to `actor_uid`), ui_settings (in a form that does not reference `users`), config_drafts, attachments and `auth.disabled*` (fixed values), in new
   directories for both dialects with **new numbering** (from 0001). Proposed names: `migrations-joiner-sqlite/` and
   `migrations-joiner-postgres/` (covered by the symmetry check of `verify-architecture.mjs` rule 11 and by
   `verify:migrations`; details in step B6c). **The existing sets and existing DBs do not change** (§11 "append
@@ -525,13 +525,23 @@ B6b to B6e)**:
 - **Moving an existing downstream DB that has `users` to a joiner is the downstream's procedure.** banto targets new
   DBs only and neither migrates nor detects existing ones (the same direction as owner's decision 7: fill `actor_uid`,
   then drop `users`).
-- **Not decided yet (put to the owner in the PR, with recommendations)**: (1) `auth.disabled*` in a joining app
-  (recommended: keep it out of the base set, and drop it from the "will not start without" rule for joiners; the
-  `has_admin` check in `settings.rs`'s auth-mode update is not used by joiners), (2) how a set is chosen
-  (recommended: as decided in owner's decision 3 the template is not wired, so no scaffold option; the downstream
-  picks a set and copies it; `db.rs` only gets a selectable form whose default is today's set), (3) holding the
-  restore check's baseline version (`BASELINE_MIGRATION_VERSION`) and required tables (`REQUIRED_TABLES`, which today
-  requires `users`) per set.
+- **Decided by the owner (2026-12-12; the four points put to them in the PR)**:
+  (1) **A joining app also has the no-login mode (`auth.disabled`)** (matching the downstream design doc §9 table, "no-login mode =
+  stays per app; even when joined, that app alone can go login-free", and decision §7, "grants and the no-login mode do
+  not go through the issuer"). So **the base-only set also includes `auth.disabled` and `auth.disabled_role`**. A
+  joiner's new DB **starts with login off** (`auth.disabled=true`; `auth.disabled_role` is `admin` as today). Today's
+  0015 reads `users` to decide the default; the joiner's set does not read `users` and inserts **fixed values**. The
+  rule "will not start without `auth.disabled*`" stays as it is for joiners. The `has_admin` check (whether an
+  administrator account exists; `settings.rs`'s auth-mode update) when switching to a mode that requires login is not
+  used by joiners (people can log in through the issuer). Whether to put a replacement check (for example, that the
+  issuer setting exists) is decided in B6c and B6e. While the no-login mode is on, the audit actor has no built-in
+  admin row, so `actor_id` is NULL and `actor_kind` is `local` (`builtin_admin_id` of `AuditActor::attribute` is
+  `Option<i64>`; `crates/banto-admin-services/src/audit.rs`).
+  (2) **How a set is chosen**: as decided in owner's decision 3 the template is not wired, so no scaffold option; the
+  downstream picks a set and copies it; `db.rs` only gets a selectable form whose default is today's set.
+  (3) **The restore check's baseline version (`BASELINE_MIGRATION_VERSION`) and required tables (`REQUIRED_TABLES`,
+  which today requires `users`) are held per set.**
+  (4) **The directory names are `migrations-joiner-sqlite/` and `migrations-joiner-postgres/`.**
 - **Split into steps**: B6b = the choice of the migration set in `db.rs` (default is today's set, behavior unchanged)
   and the restore check per set. B6c = the base-only set and the agreement check. B6d = the `account_uid` owner of
   `ui_settings`. B6e = tests for a joiner's new DB and the docs (downstream-notes, upgrading, recipes).
