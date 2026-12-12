@@ -641,7 +641,8 @@ async fn the_foundation_services_work_without_users() {
     // Config drafts: the targets are seeded and read.
     {
         use banto_admin_services::config_drafts::{
-            ConfigDraftsService, ConfigTarget, ConfigTargetRegistry,
+            ConfigDraftsService, ConfigEditor, ConfigTarget, ConfigTargetRegistry, PublishStamp,
+            CONFIG_DRAFT_ABSENT_REVISION,
         };
         let target = ConfigTarget::new("layout", serde_json::json!({ "columns": 2 }), &[]).unwrap();
         let drafts = ConfigDraftsService::new(
@@ -652,6 +653,53 @@ async fn the_foundation_services_work_without_users() {
         let published = drafts.published("layout").await.unwrap();
         assert_eq!(published.version, 0);
         assert_eq!(published.value, serde_json::json!({ "columns": 2 }));
+        // A person who logged in through the issuer edits as
+        // `sub:<account_uid>` (the REST router's `editor_of`): the lock
+        // table of this set stores that holder, another person's `sub` is
+        // another holder, and the history has no `users.id` to record.
+        let editor = |sub: &str, name: &str| ConfigEditor {
+            holder: format!("sub:{sub}"),
+            name: name.to_string(),
+        };
+        let (alice, bob) = (editor("uid-alice", "alice"), editor("uid-bob", "bob"));
+        drafts.lock_acquire("layout", &alice).await.unwrap();
+        let holder: String = sqlx::query_scalar("SELECT holder FROM config_locks")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(holder, "sub:uid-alice");
+        drafts
+            .lock_acquire("layout", &bob)
+            .await
+            .expect_err("another person's `sub` does not hold alice's lock");
+        let value = serde_json::json!({ "columns": 3 });
+        let saved = drafts
+            .draft_put(
+                "layout",
+                &alice,
+                &value,
+                CONFIG_DRAFT_ABSENT_REVISION,
+                Some(&published.revision),
+            )
+            .await
+            .unwrap();
+        drafts
+            .draft_put("layout", &bob, &value, &saved.revision, None)
+            .await
+            .expect_err("another person's `sub` does not write alice's draft");
+        let stamp = PublishStamp {
+            actor_username: "alice",
+            actor_id: None,
+            actor_kind: "account",
+            origin: "rest",
+            comment: None,
+        };
+        drafts
+            .publish("layout", &alice, &saved.revision, &stamp)
+            .await
+            .unwrap();
+        let published = drafts.published("layout").await.unwrap();
+        assert_eq!((published.version, published.value), (1, value));
     }
     // [scaffold:config-drafts] end
     // [scaffold:attachments] begin

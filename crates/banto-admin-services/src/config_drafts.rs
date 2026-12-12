@@ -307,7 +307,8 @@ impl ConfigTargetRegistry {
 /// holders apart and to label rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigEditor {
-    /// `acct:<users.id>` / `grant:<kind>` / `local`.
+    /// `acct:<users.id>` / `sub:<account_uid>` (a joining app's person,
+    /// ADR-0042) / `grant:<kind>` / `local`. Compared as a whole string.
     pub holder: String,
     /// The name shown to the other editors (a snapshot).
     pub name: String,

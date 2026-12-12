@@ -442,7 +442,8 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
   （`SessionValidation::External`）で配線が分け、セッションが運ぶ値では分けない: 参加の状態は `Identity::account_id`
   （無い・空なら 401）、自前の状態は今のまま stamp の `users.id`（`sub:` は作らない）。`sub:` と `acct:` は別の持ち主で、
   読み替えない。参加の組の表には利用者への外部キーが無く、発行元で利用者が消えても行は残る（`account_uid` は
-  再利用されないので、ほかの人は読めない）。
+  再利用されないので、ほかの人は読めない）。**設定の下書きの編集者（`/api/config/*` の `editor_of`）も、同じ関数で
+  「誰か」を決める**（ロックの持ち主は `acct:<users.id>`・`sub:<account_uid>`・`grant:<kind>`。決め方を 2 つ持たない）。
 - **設定のキー名は 2 系統の規則に従い、既存のキーは改名しない（Issue #814）。** 運用設定（`settings` 表）は
   ドット区切り・小文字・項目名は snake_case（`server.viewer_public`・`auth.autologin.enabled`・`first_boot.seeded`）。
   `auth.`・`server.` の前置は Tauri の `settings_set` が拒否する契約。UI の設定（`ui_settings` の論理キー）は
