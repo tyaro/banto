@@ -95,38 +95,35 @@ When switching to login through the issuer (saving `auth.disabled=false`):
 - **Build the settings service with `SettingsService::new(db).without_local_accounts()`** (the same on every
   path: REST, Tauri and CLI). The default service asks `users` whether an administrator account exists when
   login becomes required, which is a storage error on a joiner database (it never passes silently).
-- **Before the save, the wiring checks the two things below, and saves only when both pass** (the service
-  cannot see the issuer, so this check is not in the service; Banto has no entry point for it either - the
-  wiring writes it):
-  1. **The issuer can be verified**: the issuer settings exist (the pinned key list, `aud`, the app's
-     credential, the transport) and the issuer returns a **verifiable response**.
-  2. **At least one operating administrator can newly log in to this app and holds this app's administration
-     permission.** Through **the same path** as the logins after the switch (the same `JoinerRole`, that is the
-     same `aud`, pinned keys, role list and permission catalog), have an operating administrator enter their
-     user name and password of the issuer, and see that the session made from the redeemed assertion is an
-     admin of this app (the role and permission that may change the auth mode).
-- **"The issuer answers, but this person is not an administrator of this app" means: do not save** (the
-  acceptance condition). Check 1 alone lets through a healthy issuer that issues no assertion for this app's
-  `aud`, a role that is not in this app's list, or a person without this app's administration permission. The
-  local "is there an administrator account" check is gone, so switching in that state leaves an app whose
-  settings nobody can put back (there is no escape like `create-admin`). Being an administrator of the issuer,
-  or being listed at the issuer, does not replace it. On refusal, say which of the two did not pass (the
-  password and the assertion go into no log and no audit row).
-  - The shape of the trial login: in no-login mode the running app's `AuthState` refuses logins (it issues
-    nothing). So make a separate `AuthState` for the check from the same `JoinerRole`
-    (`JoinerRole::auth_state()`; it is in login-required mode when made), log in, look at the role and
-    permissions with `authenticate_with_permissions`, and throw the session away with `logout`. Use that
-    session for the check only; never hand it to a screen or a request. The login's success or failure is
-    written to the joiner's audit as always.
-- **Keep a way back**: for the case where the switch was made with wrong issuer settings, have a procedure
-  (your own CLI on the database) that stops the app and puts `auth.disabled=true` back.
+- **Verify a fresh administrator login when saving** (after v12.0.0). At startup, build and retain
+  `admin_login_probe(required_permissions, origin)` from the same `JoinerRole` the app uses for login.
+  Supply every permission the app requires for changing its auth mode. Use an empty list if the operation
+  requires only the admin role. Trusted wiring defines the list and audit origin (`"rest"`, `"tauri"` or `"cli"`) and retains a probe per transport.
+  Each probe counts login attempts separately at the joiner. The issuer also applies its own limit.
+- After authorizing the caller, collect an operating administrator's issuer credentials and call
+  `probe.require_login(&settings, &config, disabled_permissions, ip, username, password).await`.
+  The probe verifies the signed response for this app, the admin role and every required permission before
+  saving the settings together. An outage, an invalid login or insufficient permissions leaves no-login mode
+  enabled. Keep the trial session internal and credentials and assertions out of logs and audit details.
+  Route REST, Tauri and CLI saves through the same operation. The caller audits the setting change and
+  applies the saved mode to the running app.
+- Handle probe errors consistently across REST, Tauri and the CLI. The standard HTTP mapping gives 401 for
+  `Unauthorized`, 403 for `Forbidden`, 400 for `BadRequest` (including rate limits), and 500 for `Other`
+  (including unreachable, unverifiable and busy responses). The type carries no separate reason for those
+  responses or retry interval. Report the error category on the screen without parsing the message.
+- **Recover when an issuer login is unavailable.** Stop the app. In a local recovery CLI, open the target
+  database with `SettingsService::new(db).without_local_accounts()`. Recovery needs no issuer credentials.
+  1. Read the current settings with `server_config()`, set `enabled=false` and save with
+     `set_server_config(&server)`. Keep public viewing off.
+  2. Once that save succeeds, read the current auth settings with `auth_config()`, set `disabled=true` and
+     save with `set_auth_config(&auth)`. On either failure, keep the app stopped, fix the cause and retry
+     from the first step. Use the typed setters throughout.
 - **Headless (the `banto-serve` shape)**: it does not listen in no-login mode without public viewing (the same
   rule as before; the refusal says "switch to login through the issuer, or enable public viewing"). Someone
   who came in through public viewing is a viewer and cannot make the switch from the screen. Switch before the
-  start with the app's CLI (the place `create-admin` had: run the two checks above - taking the operating
-  administrator's user name and password at the terminal -, save through the `without_local_accounts()`
-  service, leave one audit row). On the desktop, the no-login session (admin) can
-  switch from the settings screen.
+  start using the app's CLI. Read the operating administrator's credentials at the terminal, call the same
+  `require_login`, and audit the setting change. On the desktop, the no-login admin session can do this from
+  the settings screen.
 
 - **Publish or release the config drafts being edited before the switch** (apps that use config drafts): the
   holder of a draft's editing lock is compared as a whole string (`acct:<users.id>` for an account of the
@@ -136,8 +133,7 @@ When switching to login through the issuer (saving `auth.disabled=false`):
   permission releases a lock that was left behind, and editing continues from there.
 
 The restart after the switch and the restore check of a backup of the same set pass without reading `users`
-(checked by `joiner_set_tests` of `admin-template-core`). The check "an administrator can get into this app"
-above is the wiring's job and is not in Banto's tests (the template has no joiner wiring).
+(checked by `joiner_set_tests` of `admin-template-core`).
 
 ## 4. Personal UI settings (dock layout and the like)
 
@@ -225,27 +221,13 @@ desktop app is wired by the derived app, under the same rules as REST (conventio
   vouched for**. **Refuse a session with no `sub` or an empty one** (never make the owner from the user's name,
   never fall back to `Local` or a shared owner, and never to `Account`). The no-login session is `Local`, a
   grant is its kind.
-- **Return permissions and `identityLink` as values of the same instant. The public entry points of today
-  cannot build that in a Tauri command**: REST's `GET /api/auth/identity` returns the `permissions` and the
-  `identityLink` of one response as one set read under the same lock as the check. The entry point that
-  returns that set (`authenticate_external_with_link`) is internal to `banto-server` today and not public.
-  The public `AuthState::identity_link(token)` returns the value **at the call** (no check, no sliding of the
-  idle window), so reading it apart from the check (`authenticate_with_permissions`) lets another request's
-  review come in between **in either order**, and the banner "user management cannot be reached…" goes wrong:
-
-  | Order                       | What happens in between                                                                                                                 | Values side by side in one response                    | Banner                                            |
-  | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------- |
-  | check → link                | a recovery (a review passes and narrows the permissions)                                                                                | old permissions and `verified`                         | disappears wrongly                                |
-  | link → check                | a recovery (the same)                                                                                                                   | new permissions and an old `unreachable`               | stays (goes away at the next reading)             |
-  | **link → check**            | **healthy → the first timeout** (the check's review does not reach the issuer; within the grace period it passes on the last assertion) | the last assertion's permissions and an old `verified` | **not shown (the start of the outage is missed)** |
-  | REST (the check's own lock) | either                                                                                                                                  | the one set as the check read it                       | correct                                           |
-
-  So "read the link first" is **not a safe procedure** (it errs on the safe side for a recovery, but misses
-  the start of an outage for one reading, and the banner does not show until the next one - 60 seconds later
-  by default). Making the Tauri identity command the same as REST needs **a public entry point that returns
-  the permissions and the link state as one set from the record the check used** (there is none today; see
-  "Not included yet"). Until then, do not build the identity reading of a joining desktop app from these two
-  entry points. Do not use `identity_link` in place of authorization either.
+- **Read the session, permissions and issuer link together** with
+  `AuthState::authenticate_external_with_link(token).await` (feature `identity`, after v12.0.0).
+  REST uses the same call. On `Some(Ok(Some((session, permissions, link))))`, return those three values.
+  The first failed review within the grace period returns the cached permissions with `unreachable`.
+  Recovery returns the reviewed permissions with `verified`. A grant has no link.
+  `Some(Ok(None))` means the session is invalid. Refuse the request on `Some(Err(..))`.
+  The outer `None` selects the ordinary identity path for an app without external authentication.
 
 - **If you change `request_timeout`, change the screen's deadlines with it**: an app that changes the joiner's
   `JoinerConfig::request_timeout` (10 seconds by default) sets `timeoutMs` of `createIdentityLinkMonitor`
@@ -265,6 +247,8 @@ desktop app is wired by the derived app, under the same rules as REST (conventio
 - `pnpm verify:architecture` (`foundation-tables-two-sets`, dialect parity) and `pnpm verify:migrations`.
 - The first start on a new database (no login) → the switch to login through the issuer → a restart → a login
   as a user of the issuer.
+- With the issuer stopped, start from saved settings that require login, enable LAN and disable public viewing.
+  Run the local recovery in §3. Verify no-login mode, LAN and public viewing off, and no access from the LAN.
 - **The control for the switch check**: when the issuer answers but the user entered is not an admin of this
   app (this app's administration permission was removed, or the role is not in this app's list), the switch is
   **not saved** (`auth.disabled` stays `true`; on the screen and in the CLI). It is saved only when checked
@@ -279,9 +263,5 @@ desktop app is wired by the derived app, under the same rules as REST (conventio
 
 ## Not included yet
 
-- **A public entry point that returns the permissions and the link state (`identityLink`) as one set from the
-  record the check used** (§5; the Tauri identity command needs it. REST has it in `GET /api/auth/identity`).
-- The check "an administrator can get into this app" at the entry point that saves the switch (§3; the wiring
-  writes it today).
 - Screens for advancing `igen` and re-creating the key; a REST route that reads the identity without sliding
   the idle window.

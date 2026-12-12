@@ -108,6 +108,7 @@ use std::time::{Duration, Instant};
 
 use banto_admin_services::audit::{AuditActor, AuditLogService};
 use banto_admin_services::permissions::{PermissionCatalog, PermissionKey};
+use banto_admin_services::settings::{AuthSettings, SettingsService};
 use banto_core::BantoError;
 use banto_identity::{
     Audience, Claims, Joiner, KeyList, MonotonicTime, Nonce, NonceTable, NonceTableFull,
@@ -477,6 +478,7 @@ struct Shared {
 #[derive(Clone)]
 pub struct JoinerRole {
     shared: Arc<Shared>,
+    login_origin: &'static str,
 }
 
 impl JoinerRole {
@@ -486,6 +488,7 @@ impl JoinerRole {
         transport: impl Fn(IssuerRequest) -> BoxFuture<'static, IssuerReply> + Send + Sync + 'static,
     ) -> Self {
         Self {
+            login_origin: "rest",
             shared: Arc::new(Shared {
                 iss: config.key_list.iss.clone(),
                 aud: config.aud,
@@ -539,6 +542,26 @@ impl JoinerRole {
         )
     }
 
+    /// Build once alongside the live auth state. Its private sessions and
+    /// persistent rate limiter serve only the switch to issuer login (#1212).
+    /// Supply the permission keys required by this app's auth-mode guard in
+    /// addition to the admin role (empty for a role-only guard). Set the
+    /// audit origin in trusted wiring ("rest", "tauri" or "cli").
+    pub fn admin_login_probe(
+        &self,
+        required_permissions: Vec<PermissionKey>,
+        origin: &'static str,
+    ) -> JoinerAdminLoginProbe {
+        let role = Self {
+            login_origin: origin,
+            shared: self.shared.clone(),
+        };
+        JoinerAdminLoginProbe {
+            auth: role.auth_state(),
+            required_permissions,
+        }
+    }
+
     /// 設定した利用者の管理先（[`JoinerConfig::user_management`]）。
     pub fn user_management(&self) -> Option<&UserManagement> {
         self.shared.user_management.as_ref()
@@ -586,6 +609,93 @@ impl JoinerRole {
     /// （続けては試みない）ので、アプリが呼ばなくても更新をまたげる。アプリが周期で呼んでもよい。
     pub async fn catch_up_keys(&self) -> Result<KeyList, KeyCatchUpError> {
         self.shared.catch_up_keys().await
+    }
+}
+
+/// The joining app's checked save for requiring login (ADR-0042, #1212).
+/// Clones share the same login-attempt limits and issuer configuration.
+#[derive(Clone)]
+pub struct JoinerAdminLoginProbe {
+    auth: AuthState,
+    required_permissions: Vec<PermissionKey>,
+}
+
+impl JoinerAdminLoginProbe {
+    /// Save through the service built with `without_local_accounts()`. The
+    /// caller authorizes and audits the settings mutation as on its other
+    /// transports. The supplied credentials are only for proving that a
+    /// new administrator session will work after the switch.
+    pub async fn require_login(
+        &self,
+        settings: &SettingsService,
+        config: &AuthSettings,
+        disabled_permissions: Option<&[PermissionKey]>,
+        ip: Option<IpAddr>,
+        username: &str,
+        password: &str,
+    ) -> Result<(), BantoError> {
+        settings
+            .require_joiner_login(
+                config,
+                disabled_permissions,
+                self.check(ip, username, password),
+            )
+            .await
+    }
+
+    async fn check(
+        &self,
+        ip: Option<IpAddr>,
+        username: &str,
+        password: &str,
+    ) -> Result<(), BantoError> {
+        let token = match self
+            .auth
+            .login_rate_limited(ip, username, password, false)
+            .await
+        {
+            LoginOutcome::Success(token) => token,
+            LoginOutcome::InvalidCredentials => return Err(BantoError::Unauthorized),
+            LoginOutcome::IdentityUnreachable => {
+                return Err(BantoError::Other("発行元に接続できません".into()))
+            }
+            LoginOutcome::IdentityUnverified => return Err(ExternalRefusal::Unverifiable.into()),
+            LoginOutcome::RateLimited { retry_after } => {
+                return Err(BantoError::BadRequest(format!(
+                    "ログイン試行の上限に達しました。{} 秒後にお試しください",
+                    retry_after.as_secs()
+                )))
+            }
+            LoginOutcome::Unavailable | LoginOutcome::LoginDisabled => {
+                return Err(ExternalRefusal::Busy.into())
+            }
+        };
+        // Destroy the private token even when a recheck is cancelled at an await.
+        struct TrialSession<'a>(&'a AuthState, String);
+        impl Drop for TrialSession<'_> {
+            fn drop(&mut self) {
+                self.0.logout(&self.1);
+            }
+        }
+        let trial = TrialSession(&self.auth, token);
+        let (session, permissions, link) = self
+            .auth
+            .authenticate_external_with_link(&trial.1)
+            .await
+            .expect("probe always holds an external auth state")?
+            .ok_or(BantoError::Unauthorized)?;
+        if !link.is_some_and(|link| link.state == IdentityLinkState::Verified) {
+            return Err(BantoError::Other("発行元に接続できません".into()));
+        }
+        if session.identity.role != banto_admin_services::Role::Admin.as_str()
+            || !self
+                .required_permissions
+                .iter()
+                .all(|key| permissions.has(key))
+        {
+            return Err(BantoError::Forbidden);
+        }
+        Ok(())
     }
 }
 
@@ -921,7 +1031,7 @@ type VerdictReceiver = watch::Receiver<Option<ReviewVerdict>>;
 
 /// 参加の状態の照合が、要求を断った理由（`Err`）。SSE の再確認が ④ を見分けるのに使う。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExternalRefusal {
+pub enum ExternalRefusal {
     /// ④ 発行元の応答を確かめられない。
     Unverifiable,
     /// 発行元への確かめが混んでいて、今は確かめられなかった（`nonce` の表がいっぱい・待ちの上限）。
@@ -957,10 +1067,10 @@ fn identity_of(claims: &Claims) -> Identity {
 /// 通した要求へ返す 1 組: セッション・その束ねの権限・発行元とのつながり（参加のアカウントの
 /// セッションだけ `Some`。grant のセッションは `None`）。
 ///
-/// 3 つは**トークンの表の同じロックの中で、同じ記録から**読む（[`passed_of`]・[`first_look`]）。
+/// 3 つは**トークンの表の同じロックの中で、同じ記録から**読む。
 /// 別々に読むと、間に入ったほかの要求の見直しの結果（権限の縮小と ③ からの復旧）が片方にだけ
 /// 映り、1 つの応答に古い権限と新しい `verified` が混ざる。
-type Passed = (
+pub type LinkedSession = (
     AuthenticatedSession,
     SessionPermissions,
     Option<IdentityLink>,
@@ -978,8 +1088,8 @@ fn link_of(refresh: &RefreshState, now: Duration) -> IdentityLink {
     }
 }
 
-/// 今の記録の [`Passed`]（呼び出し側が、トークンの表のロックを持ったまま呼ぶ）。
-fn passed_of(record: &TokenRecord, now: Duration) -> Passed {
+/// 今の記録の [`LinkedSession`]（呼び出し側が、トークンの表のロックを持ったまま呼ぶ）。
+fn passed_of(record: &TokenRecord, now: Duration) -> LinkedSession {
     (
         session_of(record),
         record_permissions(record),
@@ -1004,7 +1114,7 @@ enum Look {
     /// 通さない（記録を消す）。
     Gone,
     /// 今の束ねのまま通す。
-    Pass(Passed),
+    Pass(LinkedSession),
     /// 見直しに出す（前の証明とその中身、結果を待つ要求へ伝える口）。
     Review(String, Box<Claims>, VerdictSender),
     /// 同じセッションの見直しが飛んでいる: その結果を待つ。
@@ -1048,7 +1158,7 @@ fn first_look(record: &mut TokenRecord, policy: &RefreshPolicy, now: Duration) -
 /// 見直しの結果を当てはめた後の扱い。
 enum Settle {
     Gone,
-    Pass(Passed),
+    Pass(LinkedSession),
     Reject(UnverifiableCause),
     Busy,
 }
@@ -1180,14 +1290,14 @@ impl AuthState {
     }
 
     /// [`AuthState::authenticate_external`] の本体。通した要求には、セッション・権限と**同じロックの
-    /// 中で読んだ**発行元とのつながりを添える（[`Passed`]。通常の通過・見直しの完了・見直し待ちの
+    /// 中で読んだ**発行元とのつながりを添える（[`LinkedSession`]。通常の通過・見直しの完了・見直し待ちの
     /// どの経路でも）。
     async fn authenticate_external_linked(
         &self,
         role: &JoinerRole,
         token: &str,
         idle: IdleWindow,
-    ) -> Result<Option<Passed>, ExternalRefusal> {
+    ) -> Result<Option<LinkedSession>, ExternalRefusal> {
         let shared = &role.shared;
         // 回り直すのは、待っていた見直しが結果を出さずに捨てられたときだけ（見立てからやり直す）。
         loop {
@@ -1240,7 +1350,7 @@ impl AuthState {
     /// 見直しの結果が当てはまった後の、待っていた要求の判断: **今の**記録のセッションと権限（①なら
     /// 新しい権限、③なら最後の証明の権限）と、同じロックの中で読んだ発行元とのつながり。記録が無い
     /// （②・期限切れ・ログアウト）なら通さない。
-    fn settled_session(&self, token: &str) -> Option<Passed> {
+    fn settled_session(&self, token: &str) -> Option<LinkedSession> {
         let now = self.inner.clock.now();
         let mut tokens = self.inner.tokens.write().expect("auth token lock poisoned");
         if !self.external_token_is_live(&mut tokens, token, now) {
@@ -1259,7 +1369,7 @@ impl AuthState {
         assertion: &str,
         previous: &Claims,
         verdict: VerdictSender,
-    ) -> Result<Option<Passed>, ExternalRefusal> {
+    ) -> Result<Option<LinkedSession>, ExternalRefusal> {
         let mut reviewing = ReviewingGuard {
             inner: self.inner.clone(),
             token: token.to_owned(),
@@ -1319,18 +1429,19 @@ impl AuthState {
         )
     }
 
-    /// `GET /api/auth/identity` のための照合（段 B5a）。参加の状態でなければ `None`。
+    /// REST・Tauri 共通の identity の照合（ADR-0042、#1212）。参加の状態でなければ外側は `None`。
+    /// 参加の状態で無効・失効したトークンは `Some(Ok(None))`。grant には接続の状態が付かない。
     /// [`AuthState::authenticate_with_permissions`] と同じ 1 回の照合（無操作の期限を延ばす）で、
     /// 通ったセッションに発行元とのつながり（[`IdentityLink`]）を添え、断った理由は
     /// [`ExternalRefusal`] のまま返す（④ を、ほかの失敗と見分けるため）。
     ///
-    /// セッション・権限・つながりは、照合が**同じロックの中で**読んだ 1 組（[`Passed`]）。照合の後で
+    /// セッション・権限・つながりは、照合が**同じロックの中で**読んだ 1 組（[`LinkedSession`]）。照合の後で
     /// 記録を読み直さない: 読み直すと、間に入ったほかの要求の見直し（復旧と権限の縮小）が
     /// つながりにだけ映り、古い権限と `verified` が 1 つの応答に混ざる。
-    pub(crate) async fn authenticate_external_with_link(
+    pub async fn authenticate_external_with_link(
         &self,
         token: &str,
-    ) -> Option<Result<Option<Passed>, ExternalRefusal>> {
+    ) -> Option<Result<Option<LinkedSession>, ExternalRefusal>> {
         let role = self.inner.external.clone()?;
         let checked = self
             .authenticate_external_linked(&role, token, IdleWindow::Slide)
@@ -1349,8 +1460,8 @@ impl AuthState {
     ///
     /// **照合と並べて 1 つの応答を作るのには使わない**（Tauri のセッションを自分で持つ下流のアプリも）。
     /// 照合の後に読むと、復旧と権限の縮小で古い権限と `verified` が並び、先に読むと、正常 → 初めての
-    /// タイムアウトで古い `verified` が並ぶ（切断の始まりを見逃す）。同じ時点の 1 組を返すのは、今は
-    /// `authenticate_external_with_link`（`pub(crate)`）だけ。
+    /// タイムアウトで古い `verified` が並ぶ（切断の始まりを見逃す）。同じ時点の 1 組には
+    /// [`Self::authenticate_external_with_link`] を使う。
     pub fn identity_link(&self, token: &str) -> Option<IdentityLink> {
         self.inner.external.as_ref()?;
         let now = self.inner.clock.now();
@@ -1434,7 +1545,13 @@ impl AuthState {
         let assertion = match answer {
             LoginAnswer::InvalidCredentials => {
                 // 自前のログインの `login_failed` と同じ行（試した名前は切り詰める。Issue #278）。
-                crate::routes::record_login_failed_as(&shared.audit, "rest", username, None).await;
+                crate::routes::record_login_failed_as(
+                    &shared.audit,
+                    role.login_origin,
+                    username,
+                    None,
+                )
+                .await;
                 return LoginOutcome::InvalidCredentials;
             }
             LoginAnswer::Issued { assertion } => assertion,
@@ -1452,7 +1569,16 @@ impl AuthState {
         // 自前のログインの `login` と同じ行を、資格情報が正しいと確かめた所で書く。主体は証明の写し
         // （決定 §8: `actor_uid` = `sub`、`actor_id` は無い）。この後に作るセッションの主体と同じ列になる。
         let actor = AuditActor::shared_account(&claims.name, &claims.sub, &claims.role);
-        crate::routes::record_write(&shared.audit, &actor, "login", "auth", None, None).await;
+        crate::routes::record_write_as(
+            &shared.audit,
+            Some(&actor),
+            role.login_origin,
+            "login",
+            "auth",
+            None,
+            None,
+        )
+        .await;
         match self.issue_external_token(shared, assertion, claims, remember, entered, received_at) {
             Ok(token) => LoginOutcome::Success(token),
             Err(IssueRefusal::NoLogin) => LoginOutcome::LoginDisabled,

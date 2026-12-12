@@ -22,6 +22,12 @@
 
 ## [Unreleased]
 
+- feat(identity)!: 参加アプリのログイン必須化を、運用の管理者の新規ログインと権限確認を通す保存に変更した。Tauri からも REST と同じ `AuthState::authenticate_external_with_link` で権限と接続状態を取得できる（#1212）。
+  **破壊的変更（消費側への注意、major）**: `without_local_accounts()` では、`disabled=false` の保存（再保存を含む）を
+  `set_auth_config`・`set_auth_config_and_disabled_permissions` から `JoinerRole::admin_login_probe(...).require_login(...)` に移す。
+  `set`・`set_many` による `auth.disabled` の書き込みは両値とも拒否され、`seed_first_boot` でこのキーを指定するときは
+  `true` だけが通る。ログイン無しへ戻す手順は[参加のレシピ §3](docs/recipes/join-shared-identity.md#3-ログイン無しで始まり発行元のログインに切り替える)を参照。
+
 - chore(fixtures): v12.0.0 のタグ後の外部利用 fixture の ref を `v12.0.0` に更新した。[12.0.0] に「検証した組み合わせ」を追記。
 
 ## [12.0.0] - 2026-12-12

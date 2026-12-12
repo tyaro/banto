@@ -768,6 +768,17 @@ Whether each step is a major or a minor release is judged in its PR against the 
 [publishing.md](../publishing.md). Expected: the new public field of `AuditActor` (B4) and the new form of
 `SessionValidation` (B3) break downstream sources that write struct literals or exhaustive `match`es.
 
+**Follow-up to B6e (#1212, after v12.0.0)**
+
+- A joiner uses a persistent administrator login probe built from its production `JoinerRole`.
+  The probe redeems fresh credentials, requires a verified session with the admin role and every permission
+  required to change this app's auth mode, and discards the trial session. The settings service takes a check
+  from trusted wiring so the service can enforce its completion before the atomic write without depending on
+  the issuer transport. The ordinary joiner setters refuse an unchecked save requiring login.
+- REST and downstream Tauri identity commands share `AuthState::authenticate_external_with_link`.
+  The session, permissions and issuer link come from one token record under one lock, including the request
+  that first detects an outage and the one that detects recovery.
+
 ## Owner's decisions (2026-12-11)
 
 The owner decided the 8 items that were "Open questions" as follows.

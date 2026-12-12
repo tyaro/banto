@@ -1872,6 +1872,34 @@ async fn the_identity_tells_a_session_passing_on_its_last_assertion() {
     assert!(body.is_null());
 }
 
+/// 下流の Tauri コマンドが呼ぶ公開 API で、最初の切断と復旧がそれぞれ同じ照合に映る。
+#[tokio::test]
+async fn linked_session_reports_first_outage_and_recovered_permissions() {
+    let rig = Rig::start().await;
+    rig.grant_read().await;
+    let token = rig.login(false).await;
+    rig.revoke_read().await;
+    let read = PermissionKey::parse(READ).unwrap();
+
+    for (mode, elapsed, expected_link, can_read) in [
+        (Mode::Through, 0, IdentityLinkState::Verified, true),
+        (Mode::Unreachable, 61, IdentityLinkState::Unreachable, true),
+        (Mode::Through, 11, IdentityLinkState::Verified, false),
+    ] {
+        rig.wire.set(mode);
+        rig.advance(elapsed);
+        let (_, permissions, link): crate::identity::LinkedSession = rig
+            .auth
+            .authenticate_external_with_link(&token)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(permissions.has(&read), can_read);
+        assert_eq!(link.unwrap().state, expected_link);
+    }
+}
+
 /// `GET /api/auth/identity` の 1 つの 200 の `permissions` と `identityLink` は、同じ時点の記録の値。
 /// 照合が返ってから応答を組み立てるまでの間に、別の要求が復旧と権限の縮小を反映しても、古い権限に
 /// 新しい `verified` は混ざらない（混ざると、古い権限のまま「届かない」の帯が消える）。
@@ -2643,4 +2671,82 @@ async fn a_joining_session_without_a_sub_edits_no_config_draft() {
     assert_eq!(editor(&stamped).unwrap(), alice);
     stamped.identity.account_id = None;
     assert!(matches!(editor(&stamped), Err(BantoError::Unauthorized)));
+}
+
+/// The switch-to-login save uses a fresh issuer exchange on every attempt.
+/// A reachable issuer and a valid password alone cannot change the mode.
+#[tokio::test]
+async fn require_login_saves_only_after_a_fresh_login_with_local_admin_authority() {
+    let rig = Rig::start().await;
+    let db = banto_storage::Db::connect_sqlite_memory().await.unwrap();
+    sqlx::query("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        .execute(db.as_sqlite().unwrap())
+        .await
+        .unwrap();
+    let settings = SettingsService::new(db).without_local_accounts();
+    let config = AuthSettings::default();
+    settings
+        .set_auth_config(&AuthSettings {
+            disabled: true,
+            ..config.clone()
+        })
+        .await
+        .unwrap();
+    let read = PermissionKey::parse(READ).unwrap();
+    let probe = rig.role.admin_login_probe(vec![read.clone()], "tauri");
+    let save =
+        |username| probe.require_login(&settings, &config, None, Some(IP), username, PASSWORD);
+
+    assert!(matches!(
+        probe
+            .require_login(&settings, &config, None, Some(IP), "boss", "incorrect")
+            .await,
+        Err(BantoError::Unauthorized)
+    ));
+    rig.grant_read().await;
+    assert!(matches!(save("alice").await, Err(BantoError::Forbidden)));
+    assert!(settings.auth_config().await.unwrap().disabled);
+
+    // The issuer's administrator also needs this app's permission.
+    assert!(matches!(save("boss").await, Err(BantoError::Forbidden)));
+    assert!(settings.auth_config().await.unwrap().disabled);
+    let users = rig.hub.role.users();
+    let boss = users.get_by_username("boss").await.unwrap().unwrap();
+    let issuer = rig.hub.role.issuer();
+    let catalog = issuer
+        .permission_catalog_with_apps(&PermissionCatalog::empty())
+        .await
+        .unwrap();
+    users
+        .clone()
+        .with_permission_catalog(catalog)
+        .set_permissions(boss.id, &[read], None, "boss")
+        .await
+        .unwrap();
+
+    *rig.wire.mode.lock().unwrap() = Mode::Unreachable;
+    assert!(matches!(save("boss").await, Err(BantoError::Other(_))));
+    assert!(settings.auth_config().await.unwrap().disabled);
+    *rig.wire.mode.lock().unwrap() = Mode::Through;
+    // Cancel after the private token was issued and before the save. Its
+    // session and the in-flight switch must both disappear.
+    let (entered, wait) = tokio::sync::oneshot::channel();
+    set_after_linked_check(Box::pin(async move {
+        entered.send(()).unwrap();
+        std::future::pending::<()>().await;
+    }));
+    tokio::select! {
+        _ = wait => {}
+        result = save("boss") => panic!("save finished before cancellation: {result:?}"),
+    }
+    assert_eq!(probe.auth.session_count(), 0);
+    assert!(settings.auth_config().await.unwrap().disabled);
+    save("boss").await.unwrap();
+    assert!(!settings.auth_config().await.unwrap().disabled);
+    assert_eq!(probe.auth.session_count(), 0);
+    let rows = rig.audit_rows().await;
+    assert!(rows.iter().any(|row| row.action == "login_failed"));
+    assert!(rows.iter().any(|row| row.action == "login"));
+    assert!(rows.iter().all(|row| row.origin == "tauri"));
+    assert_eq!(rig.auth.session_count(), 0);
 }

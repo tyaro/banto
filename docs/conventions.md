@@ -611,7 +611,8 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
     （`sqlite_restore_manifest(wiring)`。作業用のコピーに migration と初回の seed を当ててから。復元先の配線で条件が変わる:
     ログインなしで閲覧公開も off の候補を、Tauri は受け入れ、`banto-serve` は交換の前に断る）。
   - **ログイン必須への切り替え（ロックダウン）は、ログインできる管理者のアカウントが 1 つ以上あるときだけ通る**。
-    判定は保存そのもの（`SettingsService::set_auth_config`）が持つ。配線は `auth_config_lock` の下で保存を呼び、
+    ローカルアカウントでは `SettingsService::set_auth_config` が判定する。参加アプリでは `JoinerAdminLoginProbe::require_login` を通し、
+    発行元での新規ログインとこのアプリの管理権限を確かめてから `SettingsService::require_joiner_login` が保存する。配線は `auth_config_lock` の下で保存を呼び、
     その後に `switch_auth_mode` を呼ぶ（順序を変えない）。認証モードのキーを `settings.set("auth.disabled", ..)` で
     直接書かない（判定を通らない）。最後の管理者のガードは、ログインなしの間も掛ける。
   - **画面を通らずに最初のアカウントを作る口は `banto-serve create-admin` だけ**（`admin_template_core::first_account`、

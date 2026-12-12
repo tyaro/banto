@@ -11,6 +11,17 @@
 use banto_core::BantoError;
 use banto_server::{AuthState, AuthenticatedSession};
 
+/// Issue #1212: downstream Tauri commands use the same check as the REST identity handler.
+#[cfg(feature = "identity")]
+async fn linked_session_is_public(
+    auth: &AuthState,
+    token: &str,
+) -> Option<
+    Result<Option<banto_server::identity::LinkedSession>, banto_server::identity::ExternalRefusal>,
+> {
+    auth.authenticate_external_with_link(token).await
+}
+
 /// Issue #239: `AuthState::revalidate` is public so a derived app's own
 /// long-lived stream (banto-industrial#430) can re-check a session without
 /// sliding its idle window. Reverting it to `pub(crate)` must fail this

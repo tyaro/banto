@@ -190,7 +190,10 @@ async fn a_joiner_database_restarts_after_login_was_required() {
     assert!(settings.auth_config().await.unwrap().disabled);
 
     // The joining app's wiring: no local accounts.
-    settings.set_auth_config(&require_login()).await.unwrap();
+    settings
+        .require_joiner_login(&require_login(), None, async { Ok(()) })
+        .await
+        .unwrap();
     close(db).await;
 
     // The restart.
@@ -254,7 +257,10 @@ async fn a_joiner_candidate_passes_the_restore_check_without_users() {
     assert!(format!("{err:?}").contains("閲覧公開"), "{err:?}");
 
     // Login required: accepted by both, and `has_admin` is not asked.
-    settings.set_auth_config(&require_login()).await.unwrap();
+    settings
+        .require_joiner_login(&require_login(), None, async { Ok(()) })
+        .await
+        .unwrap();
     let with_login = backup.create().await.unwrap();
     let bytes = backup.read(&with_login.file_name).await.unwrap();
     let candidate = candidates.path().join("with-login.sqlite3");
@@ -1067,7 +1073,10 @@ async fn pg_joiner_set_checks(url: String) {
     assert!(started.users.is_none());
     assert!(started.auth.disabled);
     let settings = SettingsService::new(db.clone()).without_local_accounts();
-    settings.set_auth_config(&require_login()).await.unwrap();
+    settings
+        .require_joiner_login(&require_login(), None, async { Ok(()) })
+        .await
+        .unwrap();
     for wiring in [Wiring::Desktop, HEADLESS] {
         let started = check_for(&db, wiring, Remedy::Startup, JOINER)
             .await
