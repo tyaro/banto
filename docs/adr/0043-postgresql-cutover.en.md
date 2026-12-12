@@ -21,7 +21,11 @@ Each configuration ID refers to fixed database, attachment and credential refere
 Keep secrets out of the startup file and audit records. Use the same exclusion mechanism for startup
 and cutover. Persist the decision to allow writes before the first possible write.
 Persist a block on normal startup before backing up the current deployment. Repeat the backup
-if the deployment resumes. Before restoring the protected directory, block startup outside the
+if the deployment resumes. Before each replacement, durably append the generation, phase and
+configuration digest to a rollback-resistant log outside the restore scope. Once the log records
+`opening`, prohibit rollback. Allow writes only after the startup file also commits. Only the startup
+file selects the pair. Block startup unless the latest durable log entry can be verified and matches.
+Before restoring the protected directory, block startup outside the
 restore scope. Only an OS administrator may release the block after verifying the actual deployment.
 Support only restore procedures that guarantee this block. Keep startup blocked if the decision is ambiguous.
 
@@ -41,5 +45,5 @@ Support only restore procedures that guarantee this block. Keep startup blocked 
 
 Existing environment-based deployments can continue. Enrollment requires explicitly registering the
 configuration and retiring the old launch path. Missing or damaged managed state must block startup.
-Once write permission is recorded, automatic rollback is unsafe even if no writes were observed.
+Once the log records `opening`, prohibit rollback even if the startup file has yet to be replaced.
 Recovery can take longer. Retain both generations and the safety copy, and require recovery tests before release.
