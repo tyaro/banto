@@ -989,25 +989,123 @@ async fn check_migration_history(
 /// selected migration set can tell (ADR-0042 段 B6b).
 #[derive(Debug, PartialEq, Eq)]
 enum TargetSet {
-    /// Nothing says it is another set's database: there is no file, it cannot
-    /// be opened or read (a damaged database is what a restore repairs), it
-    /// has no sqlx history, or its history shares at least one migration with
+    /// Nothing says it is another set's database: there is no file, SQLite
+    /// CONFIRMED that it is not a usable database (a damaged database is what
+    /// a restore repairs), it has no sqlx history (no table, a table of
+    /// another shape, no row), or its history holds a BASELINE migration of
     /// the manifest (the same set - an older or newer version included).
     NotKnownToDiffer,
-    /// A migrated database whose history has NOTHING in common with the
-    /// manifest: not one applied `(version, checksum)` is a migration of the
-    /// selected set. `first_version` is the lowest applied version, for the
-    /// message.
+    /// A migrated database whose history was READ and holds none of the
+    /// manifest's baseline migrations (see [`MigrationManifest::set_evidence`]).
+    /// `first_version` is the lowest applied version, for the message.
     AnotherSet { first_version: i64 },
+    /// The look could not be COMPLETED (`SQLITE_BUSY` / `SQLITE_LOCKED`, an
+    /// I/O error, a permission, ...): nothing is known about the target, so
+    /// it is neither refused as another set nor restored over. The reason,
+    /// for the operator.
+    Unchecked(String),
 }
+
+impl MigrationManifest {
+    /// The migrations that tell this SET apart from another one: those of its
+    /// baseline (`version <= baseline_version`) - the range Banto owns and
+    /// every database of the set starts from. Anything later is not evidence:
+    /// a derived app adds its own migrations after the baseline, and may add
+    /// the SAME file under the same version to apps of two different sets
+    /// (cross-review of #1207). A manifest with no baseline migration (not
+    /// what `db.rs` builds) has nothing narrower to offer, so its whole list
+    /// counts.
+    fn set_evidence(&self) -> impl Iterator<Item = &(i64, Vec<u8>)> {
+        let has_baseline = self
+            .migrations
+            .iter()
+            .any(|(version, _)| *version <= self.baseline_version);
+        let baseline = self.baseline_version;
+        self.migrations
+            .iter()
+            .filter(move |(version, _)| !has_baseline || *version <= baseline)
+    }
+}
+
+/// How a read of the restore TARGET failed (cross-review of #1207). Only what
+/// SQLite CONFIRMS about the content is a "damaged database" (restored over,
+/// as before); every other failure is a look that could not be completed.
+#[derive(Debug, PartialEq, Eq)]
+enum TargetReadFailure {
+    /// `SQLITE_NOTADB` (26) / `SQLITE_CORRUPT` (11): not a usable database.
+    Damaged,
+    /// The history is not sqlx's: `SQLITE_ERROR` (1) on the history query (a
+    /// column that is missing) or a value the driver cannot decode. Not a
+    /// history that names a set.
+    NotAHistory,
+    /// `SQLITE_BUSY` (5), `SQLITE_LOCKED` (6), and everything that is not one
+    /// of the above (`SQLITE_IOERR`, `SQLITE_CANTOPEN`, `SQLITE_PERM`,
+    /// `SQLITE_NOMEM`, `SQLITE_PROTOCOL`, an I/O error of the driver, ...).
+    Unfinished,
+}
+
+/// Sort a failed read of the restore target. `history_query`: the failing
+/// statement was the `SELECT` over `_sqlx_migrations` (the only one whose
+/// failure can be about the table's shape).
+fn target_read_failure(
+    primary_code: Option<i32>,
+    decode_error: bool,
+    history_query: bool,
+) -> TargetReadFailure {
+    const SQLITE_ERROR: i32 = 1;
+    const SQLITE_CORRUPT: i32 = 11;
+    const SQLITE_NOTADB: i32 = 26;
+    match primary_code {
+        Some(SQLITE_CORRUPT | SQLITE_NOTADB) => TargetReadFailure::Damaged,
+        Some(SQLITE_ERROR) if history_query => TargetReadFailure::NotAHistory,
+        None if history_query && decode_error => TargetReadFailure::NotAHistory,
+        _ => TargetReadFailure::Unfinished,
+    }
+}
+
+fn is_decode_error(err: &sqlx::Error) -> bool {
+    matches!(
+        err,
+        sqlx::Error::ColumnDecode { .. }
+            | sqlx::Error::ColumnNotFound(_)
+            | sqlx::Error::ColumnIndexOutOfBounds { .. }
+            | sqlx::Error::Decode(_)
+            | sqlx::Error::TypeNotFound { .. }
+    )
+}
+
+/// The [`TargetSet`] of a read that failed.
+fn target_set_of_failure(err: &sqlx::Error, history_query: bool) -> TargetSet {
+    match target_read_failure(
+        sqlite_primary_code(err),
+        is_decode_error(err),
+        history_query,
+    ) {
+        TargetReadFailure::Damaged | TargetReadFailure::NotAHistory => TargetSet::NotKnownToDiffer,
+        TargetReadFailure::Unfinished => TargetSet::Unchecked(err.to_string()),
+    }
+}
+
+/// How long the look at the restore target waits for another connection's
+/// lock before it gives up (sqlx's default).
+const TARGET_LOOK_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Read the migration history of the existing database at `db_path`
 /// (read-only: nothing is changed, not even checkpointed) and compare it
-/// with `manifest`. Every failure to look is [`TargetSet::NotKnownToDiffer`]:
-/// only a history that was READ and has no migration of this set is reported.
+/// with the baseline migrations of `manifest`.
 async fn target_set(db_path: &Path, manifest: &MigrationManifest) -> TargetSet {
-    if !tokio::fs::try_exists(db_path).await.unwrap_or(false) {
-        return TargetSet::NotKnownToDiffer;
+    target_set_within(db_path, manifest, TARGET_LOOK_BUSY_TIMEOUT).await
+}
+
+async fn target_set_within(
+    db_path: &Path,
+    manifest: &MigrationManifest,
+    busy_timeout: std::time::Duration,
+) -> TargetSet {
+    match tokio::fs::try_exists(db_path).await {
+        Ok(true) => {}
+        Ok(false) => return TargetSet::NotKnownToDiffer,
+        Err(err) => return TargetSet::Unchecked(err.to_string()),
     }
     // A read-only connection to a WAL database still creates the `-wal` /
     // `-shm` sidecars when they are not there, and cannot remove them. With
@@ -1022,26 +1120,29 @@ async fn target_set(db_path: &Path, manifest: &MigrationManifest) -> TargetSet {
         .filename(db_path)
         .create_if_missing(false)
         .read_only(true)
-        .immutable(!has_wal);
-    let Ok(mut conn) = SqliteConnection::connect_with(&options).await else {
-        return TargetSet::NotKnownToDiffer;
+        .immutable(!has_wal)
+        .busy_timeout(busy_timeout);
+    let mut conn = match SqliteConnection::connect_with(&options).await {
+        Ok(conn) => conn,
+        Err(err) => return target_set_of_failure(&err, false),
     };
-    let applied: Result<Vec<(i64, Vec<u8>)>, sqlx::Error> =
-        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
-            .fetch_all(&mut conn)
-            .await;
+    let found = read_target_history(&mut conn).await;
     // Closed on every path (Windows keeps the file locked otherwise).
     let _ = conn.close().await;
-    let Ok(applied) = applied else {
-        return TargetSet::NotKnownToDiffer;
+    let applied = match found {
+        Ok(Some(applied)) => applied,
+        Ok(None) => return TargetSet::NotKnownToDiffer,
+        Err(set) => return set,
     };
     let Some((first_version, _)) = applied.first() else {
         return TargetSet::NotKnownToDiffer;
     };
-    let shares_a_migration = applied
-        .iter()
-        .any(|(version, checksum)| manifest.checksum_of(*version) == Some(checksum.as_slice()));
-    if shares_a_migration {
+    let is_this_set = manifest.set_evidence().any(|(version, checksum)| {
+        applied.iter().any(|(applied_version, applied_checksum)| {
+            applied_version == version && applied_checksum == checksum
+        })
+    });
+    if is_this_set {
         TargetSet::NotKnownToDiffer
     } else {
         TargetSet::AnotherSet {
@@ -1050,14 +1151,49 @@ async fn target_set(db_path: &Path, manifest: &MigrationManifest) -> TargetSet {
     }
 }
 
+/// The applied `(version, checksum)` rows of the target, `None` when it has
+/// no `_sqlx_migrations` table. Whether the table is there is asked of
+/// `sqlite_master` (data, not an error message), so a failure of either
+/// statement is sorted by its result code alone.
+async fn read_target_history(
+    conn: &mut SqliteConnection,
+) -> Result<Option<Vec<(i64, Vec<u8>)>>, TargetSet> {
+    let tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|err| target_set_of_failure(&err, false))?;
+    if tables == 0 {
+        return Ok(None);
+    }
+    sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
+        .fetch_all(&mut *conn)
+        .await
+        .map(Some)
+        .map_err(|err| target_set_of_failure(&err, true))
+}
+
 /// The refusal for a pending restore whose target is another migration set's
 /// database (ADR-0042 段 B6b).
 fn target_is_another_set(db_path: &Path, first_version: i64) -> BantoError {
     validation_err(format!(
         "リストアを適用しませんでした。復元先のデータベース（{}）は、このアプリが選んだ migration の組のものではありません\
-         （適用済みの migration {first_version} 以降に、このアプリの migration と同じものが 1 つもありません）。\
+         （適用済みの migration {first_version} 以降に、このアプリの基準の migration と同じものが 1 つもありません）。\
          データベースと添付ファイルは変更していません。リストアの予約も残しています。\
          データベースのパスの設定が正しいかを確かめてください",
+        db_path.display()
+    ))
+}
+
+/// The reason a pending restore is not applied THIS time: the existing
+/// target's migration set could not be looked at (ADR-0042 段 B6b).
+fn target_set_unchecked(db_path: &Path, reason: &str) -> BantoError {
+    BantoError::Storage(format!(
+        "リストアを今回は適用しませんでした。復元先のデータベース（{}）の migration の履歴を読めず、\
+         このアプリが選んだ migration の組のものかを確かめられませんでした（ほかのプログラムが開いている・ロック・\
+         権限・入出力のエラーなど。データベースの内容の問題とは限りません）。データベースと添付ファイルは変更していません。\
+         リストアの予約は残しています。次の起動でもう一度確かめます: {reason}",
         db_path.display()
     ))
 }
@@ -1903,15 +2039,23 @@ impl BackupService {
     ///   be read): the two may share `A`, and ids cannot tell whose file is
     ///   whose (owner decision on #1164).
     /// - `D` exists and is a database of **another migration set** (ADR-0042
-    ///   段 B6b): its `_sqlx_migrations` history was read and not one applied
-    ///   `(version, checksum)` is a migration of `manifest`. `manifest`
-    ///   vouches for `P` only; without this, a build that selected one set and
-    ///   points at another set's database by mistake would replace it before
-    ///   the normal migration run notices. Looked at read-only, before the
-    ///   checkpoint. This is not a migration of the existing database, and it
-    ///   is refused only when it could be told: a `D` that does not exist,
-    ///   cannot be opened or read, has no history, or shares a migration with
-    ///   `manifest` (the same set, any version) is restored over as before.
+    ///   段 B6b): its `_sqlx_migrations` history was read and holds none of
+    ///   the BASELINE migrations of `manifest` (`(version, checksum)` with
+    ///   `version <= baseline_version`). Only the baseline is evidence of the
+    ///   set: a migration a derived app added after it can be the same file in
+    ///   apps of two sets. `manifest` vouches for `P` only; without this, a
+    ///   build that selected one set and points at another set's database by
+    ///   mistake would replace it before the normal migration run notices.
+    ///   Looked at read-only, before the checkpoint. This is not a migration
+    ///   of the existing database, and it is refused only when it could be
+    ///   told: a `D` that does not exist, that SQLite reports as not a usable
+    ///   database (`SQLITE_NOTADB` / `SQLITE_CORRUPT`), that has no sqlx
+    ///   history, or that holds one baseline migration of `manifest` (the same
+    ///   set, any version) is restored over as before.
+    /// - The history of `D` could not be READ for another reason
+    ///   (`SQLITE_BUSY` / `SQLITE_LOCKED` after the busy timeout, an I/O
+    ///   error, a permission, ...): the set of `D` is unknown, which is not a
+    ///   damaged database. The restore waits; the next start looks again.
     /// - An entry of `A` the current database has no `attachments` row for (a
     ///   leftover, another name, a sub-directory) cannot be moved to
     ///   `A.pre-restore-<stamp>`. (Normally it is moved there and the restore
@@ -1983,8 +2127,16 @@ impl BackupService {
         // existing database it would replace must not be another migration
         // set's - checked before the checkpoint below, so a refused target is
         // not even written to.
-        if let TargetSet::AnotherSet { first_version } = target_set(db_path, manifest).await {
-            return Err(NotApplied(target_is_another_set(db_path, first_version)));
+        // A look that could not be completed (a lock, an I/O error) is not a
+        // damaged database: the restore waits for the next start.
+        match target_set(db_path, manifest).await {
+            TargetSet::NotKnownToDiffer => {}
+            TargetSet::AnotherSet { first_version } => {
+                return Err(NotApplied(target_is_another_set(db_path, first_version)));
+            }
+            TargetSet::Unchecked(reason) => {
+                return Err(NotApplied(target_set_unchecked(db_path, &reason)));
+            }
         }
         // The attachments directory is replaced only when the backup carries
         // attachment files AND the wiring said where they live.
