@@ -45,6 +45,9 @@
  *      中身の型差は §11 の意図的分岐でレビュー担保。ADR-0008。
  *      11b: クレートの試験が持つ設定の下書きの表の写し（3 つ）が、
  *      `0016_config_drafts.sql`（両方言）と一致する（Issue #938）
+ *      11c: migration の 2 つの組（従来の組と、参加のアプリ向けの土台だけの組
+ *      `migrations-joiner-*`）で、土台の表の列・制約・索引の定義が一致し、同じ版・同じ中身の
+ *      ファイルが無い（ADR-0042 段 B6c。scripts/lib/migration-sets.mjs、テストあり）
  *  12. §6 CSP 2定義のディレクティブ単位一致 … security_headers.rs の const と
  *      tauri.conf.json の app.security.csp が connect-src の IPC 差分を除き一致。
  *      ADR-0008
@@ -98,6 +101,11 @@ import {
 	withoutTestModules
 } from './lib/attachment-caller.mjs';
 import { collectConfigDraftsGates } from './lib/config-drafts-gates.mjs';
+import {
+	compareFoundationTables,
+	readSchema,
+	sameVersionSameContent
+} from './lib/migration-sets.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -1072,6 +1080,30 @@ const isAllowedPackageImport = (spec) =>
 				`方言2系統のマイグレーション ${sq.length} 本がファイル名一致（同名ペア内の型差は §11 の意図的分岐でレビュー担保。本検査はファイル名/連番の対称のみ）`
 			);
 	}
+	// 参加のアプリ向けの土台だけの組（ADR-0042 段 B6c）も、方言 2 系統のファイル名を揃える。
+	// 組そのものが無いコピー（派生アプリが組ごと外した）では見ない。片方だけあるのは落とす。
+	const joinerSq = listSql('migrations-joiner-sqlite');
+	const joinerPg = listSql('migrations-joiner-postgres');
+	if (joinerSq || joinerPg) {
+		const before = results.length;
+		for (const f of (joinerSq ?? []).filter((f) => !(joinerPg ?? []).includes(f)))
+			fail(
+				rule,
+				`${base}/migrations-joiner-sqlite/${f}`,
+				'postgres 側（migrations-joiner-postgres/）に対応ファイルが無い（§11: 方言2系統は歩調同期）'
+			);
+		for (const f of (joinerPg ?? []).filter((f) => !(joinerSq ?? []).includes(f)))
+			fail(
+				rule,
+				`${base}/migrations-joiner-postgres/${f}`,
+				'sqlite 側（migrations-joiner-sqlite/）に対応ファイルが無い（§11: 方言2系統は歩調同期）'
+			);
+		if (results.length === before)
+			pass(
+				rule,
+				`参加の組（migrations-joiner-*）の方言2系統のマイグレーション ${joinerSq.length} 本がファイル名一致`
+			);
+	}
 }
 
 // --- rule 11b: 設定の下書きの表の写し（conventions §11、Issue #938） ---------------
@@ -1124,6 +1156,57 @@ const isAllowedPackageImport = (spec) =>
 	if (compared === 0) skip(rule, '設定の下書きの migration か、写しを持つクレートが無い');
 	else if (!results.some((r) => r.includes(`[${rule}]`)))
 		pass(rule, `設定の下書きの表の写し ${compared} つが migration（両方言）と一致`);
+}
+
+// --- rule 11c: 土台の表の定義が 2 つの組で一致（conventions §11、ADR-0042 段 B6c） --
+// migration の組は 2 つある: 従来の組（`migrations-sqlite/`・`migrations-postgres/`）と、参加の
+// アプリ向けの土台だけの組（`migrations-joiner-sqlite/`・`migrations-joiner-postgres/`。`users` が
+// 無い）。リリース済みの従来の組は追記のみで、`ui_settings`・`auth.disabled` の既定が `users` に
+// 依るので、土台の側だけを取り出せない。そこで土台の表（settings・audit_log・ui_settings・
+// attachments・設定の下書きの 4 表）の定義が 2 か所にある。片方の組にだけ列や索引を足すと、
+// その組のアプリだけが静かに壊れる（サービス層は 1 つで、両方の組の DB に同じ SQL を流す）。
+// ここで、migration を順に流した結果の「同じ名前の表・列・索引」を方言ごとに突き合わせる
+// （連番は比べない。判定は scripts/lib/migration-sets.mjs、テストあり）。
+// あわせて、2 つの組に「同じ版で中身も同じ」ファイルが無いことを確かめる（起動時のリストアは、
+// 版と checksum の一致で「同じ組の DB」と見分けるため。ADR-0042 段 B6b）。
+// 参加の組が無いコピー（派生アプリが組ごと外した）では飛ばす。
+{
+	const rule = 'foundation-tables-two-sets';
+	const base = 'apps/admin-template/core';
+	const filesOf = (dir) => {
+		const abs = path.join(repoRoot, base, dir);
+		if (!fs.existsSync(abs)) return null;
+		return fs
+			.readdirSync(abs)
+			.filter((f) => f.endsWith('.sql'))
+			.sort()
+			.map((name) => ({ name, sql: read(`${base}/${dir}/${name}`) }));
+	};
+	const dialects = [
+		['migrations-sqlite', 'migrations-joiner-sqlite'],
+		['migrations-postgres', 'migrations-joiner-postgres']
+	];
+	let compared = 0;
+	let tableCount = 0;
+	const before = results.length;
+	for (const [standardDir, joinerDir] of dialects) {
+		const standardFiles = filesOf(standardDir);
+		const joinerFiles = filesOf(joinerDir);
+		if (!standardFiles || !joinerFiles) continue;
+		compared += 1;
+		const joiner = readSchema(joinerFiles);
+		tableCount = joiner.tables.size;
+		for (const problem of compareFoundationTables(readSchema(standardFiles), joiner))
+			fail(rule, `${base}/${joinerDir}`, `${problem}（§11）`);
+		for (const problem of sameVersionSameContent(standardFiles, joinerFiles))
+			fail(rule, `${base}/${joinerDir}`, `${problem}（§11）`);
+	}
+	if (compared === 0) skip(rule, '参加の組（migrations-joiner-*）か従来の組が無い');
+	else if (results.length === before)
+		pass(
+			rule,
+			`参加の組の土台の表 ${tableCount} つの列・制約・索引が従来の組と一致（${compared} 方言。同じ版・同じ中身のファイルも無い）`
+		);
 }
 
 // --- rule 12: CSP 2定義のディレクティブ単位一致（conventions §6、ADR-0008） ------

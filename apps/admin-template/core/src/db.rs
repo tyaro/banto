@@ -229,19 +229,43 @@ pub const BASELINE_MIGRATION_VERSION: i64 = 14;
 /// at [`MIGRATION_SET`] - not by a feature, an environment variable or a
 /// scaffold option.
 ///
-/// Today there is one set. 段 B6c adds the foundation-only set of a joining
-/// app (`migrations-joiner-sqlite/` / `migrations-joiner-postgres/`, no
-/// `users`) as a second variant: every `match` below then asks for its
-/// directories, baseline and tables, so nothing about a set can be left out.
-/// (A variant cannot be added before its directories exist: `sqlx::migrate!`
-/// reads the directory at compile time.)
+/// There are two sets (段 B6c added the second). Every `match` below asks
+/// each variant for its directories, baseline and tables, so nothing about a
+/// set can be left out. (A variant cannot be added before its directories
+/// exist: `sqlx::migrate!` reads the directory at compile time.)
+///
+/// The foundation tables (`settings`, `audit_log`, `ui_settings`,
+/// `attachments`, the config drafts' tables) are defined in BOTH sets. A
+/// change to one of them is added to both, as a new migration in each
+/// (conventions §11; `verify-architecture.mjs` rule
+/// `foundation-tables-two-sets` compares the two definitions).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MigrationSet {
     /// `migrations-sqlite/` / `migrations-postgres/`: the set every release
     /// so far has run - the foundation tables, the app's own accounts
     /// (`users` and what hangs on it) and the template's domain tables.
     Standard,
+    /// `migrations-joiner-sqlite/` / `migrations-joiner-postgres/`: the
+    /// foundation tables only, for an app that JOINS another app's accounts
+    /// (ADR-0042 段 B6c). No `users` table: the people come from the issuer,
+    /// and neither the start nor the restore check reads local accounts
+    /// ([`MigrationSet::has_local_users`]). A new database starts in no-login
+    /// mode (`auth.disabled=true`, role `admin`).
+    ///
+    /// The template does not select it; a downstream app does, at
+    /// [`MIGRATION_SET`], and then also takes out what this crate still does
+    /// with `users` and the template's domain table (the demo seed below, the
+    /// account routes, `create-admin`).
+    Joiner,
 }
+
+/// The baseline of [`MigrationSet::Joiner`]: every migration the set had when
+/// it was added (`0006_config_drafts`).
+pub const JOINER_BASELINE_MIGRATION_VERSION: i64 = 6;
+
+/// The Banto-owned tables of a [`MigrationSet::Joiner`] database
+/// ([`MigrationSet::required_tables`]): the standard set's without `users`.
+pub const JOINER_REQUIRED_TABLES: [&str; 3] = ["settings", "audit_log", "ui_settings"];
 
 /// The migration set this app runs (ADR-0042 段 B6b). The template stays on
 /// [`MigrationSet::Standard`]. A downstream app that wants another set copies
@@ -260,6 +284,7 @@ impl MigrationSet {
     pub const fn baseline_version(self) -> i64 {
         match self {
             Self::Standard => BASELINE_MIGRATION_VERSION,
+            Self::Joiner => JOINER_BASELINE_MIGRATION_VERSION,
         }
     }
 
@@ -268,13 +293,27 @@ impl MigrationSet {
     pub const fn required_tables(self) -> &'static [&'static str] {
         match self {
             Self::Standard => &crate::backup::REQUIRED_TABLES,
+            Self::Joiner => &JOINER_REQUIRED_TABLES,
+        }
+    }
+
+    /// Does a database of this set hold the app's own `users` table? The
+    /// start and the restore check ([`crate::startup`]) read local accounts -
+    /// the built-in `admin` row, reserved names, "an administrator can log
+    /// in" - only when it does. A joining app's people are the issuer's, in
+    /// both auth modes.
+    pub const fn has_local_users(self) -> bool {
+        match self {
+            Self::Standard => true,
+            Self::Joiner => false,
         }
     }
 
     /// This set's embedded SQLite migrations.
-    fn sqlite_migrator(self) -> sqlx::migrate::Migrator {
+    pub(crate) fn sqlite_migrator(self) -> sqlx::migrate::Migrator {
         match self {
             Self::Standard => sqlx::migrate!("./migrations-sqlite"),
+            Self::Joiner => sqlx::migrate!("./migrations-joiner-sqlite"),
         }
     }
 
@@ -284,6 +323,7 @@ impl MigrationSet {
     fn postgres_migrator(self) -> sqlx::migrate::Migrator {
         match self {
             Self::Standard => sqlx::migrate!("./migrations-postgres"),
+            Self::Joiner => sqlx::migrate!("./migrations-joiner-postgres"),
         }
     }
 
@@ -311,6 +351,7 @@ impl MigrationSet {
                 #[cfg(feature = "postgres")]
                 Db::Postgres(_) => V7_USERS_CHECKSUM_POSTGRES,
             }),
+            Self::Joiner => None,
         }
     }
 }
@@ -417,7 +458,7 @@ async fn run_migrations(db: &Db) -> Result<(), BantoError> {
 ///
 /// The set is a parameter so a test can run a set other than the app's own;
 /// the app itself only ever passes [`MIGRATION_SET`] (one set per database).
-async fn run_migrations_of(db: &Db, set: MigrationSet) -> Result<(), BantoError> {
+pub(crate) async fn run_migrations_of(db: &Db, set: MigrationSet) -> Result<(), BantoError> {
     let result = match db {
         Db::Sqlite(pool) => set.sqlite_migrator().run(pool).await,
         #[cfg(feature = "postgres")]

@@ -287,7 +287,7 @@ mod tests {
         .fetch_all(db.as_sqlite().unwrap())
         .await
         .unwrap();
-        let builtin = started.users.builtin_admin_id;
+        let builtin = started.users.unwrap().builtin_admin_id;
         assert_eq!(
             rows,
             vec![

@@ -251,35 +251,53 @@ impl SettingsService {
                          updated_at = {now}"
                     )
                 };
+                // `user_id` is named only for an account's row. A row of
+                // another owner leaves it out (it is NULL by default), so the
+                // same statement also runs on a `ui_settings` table that has
+                // no such column: the foundation-only migration set of a
+                // joining app, which has no `users` (ADR-0042 段 B6c).
+                let (user_id_column, user_id_value) = match user_id {
+                    Some(_) => (", user_id", format!(", {}", p(5))),
+                    None => ("", String::new()),
+                };
                 let sql = format!(
-                    "INSERT INTO ui_settings (owner, key, value, revision, user_id) \
-                     VALUES ({}, {}, {}, {}, {}) ON CONFLICT (owner, key) {on_conflict}",
+                    "INSERT INTO ui_settings (owner, key, value, revision{user_id_column}) \
+                     VALUES ({}, {}, {}, {}{user_id_value}) ON CONFLICT (owner, key) {on_conflict}",
                     p(1),
                     p(2),
                     p(3),
                     p(4),
-                    p(5),
                 );
                 match db {
-                    Db::Sqlite(pool) => sqlx::query(sqlx::AssertSqlSafe(sql))
-                        .bind(&owner_key)
-                        .bind(key)
-                        .bind(value)
-                        .bind(&revision)
-                        .bind(user_id)
+                    Db::Sqlite(pool) => {
+                        let query = sqlx::query(sqlx::AssertSqlSafe(sql))
+                            .bind(&owner_key)
+                            .bind(key)
+                            .bind(value)
+                            .bind(&revision);
+                        match user_id {
+                            Some(id) => query.bind(id),
+                            None => query,
+                        }
                         .execute(pool)
                         .await
-                        .map(|done| done.rows_affected()),
+                        .map(|done| done.rows_affected())
+                    }
                     #[cfg(feature = "postgres")]
-                    Db::Postgres(pool) => sqlx::query(sqlx::AssertSqlSafe(sql))
-                        .bind(&owner_key)
-                        .bind(key)
-                        .bind(value)
-                        .bind(&revision)
-                        .bind(user_id)
+                    Db::Postgres(pool) => {
+                        let query = sqlx::query(sqlx::AssertSqlSafe(sql))
+                            .bind(&owner_key)
+                            .bind(key)
+                            .bind(value)
+                            .bind(&revision);
+                        match user_id {
+                            Some(id) => query.bind(id),
+                            None => query,
+                        }
                         .execute(pool)
                         .await
-                        .map(|done| done.rows_affected()),
+                        .map(|done| done.rows_affected())
+                    }
                 }
             }
         }

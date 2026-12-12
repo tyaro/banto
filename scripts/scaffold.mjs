@@ -371,6 +371,7 @@ const CORE_LIB = `${APP}/core/src/lib.rs`;
 const PG_SMOKE = `${APP}/core/tests/pg_smoke.rs`;
 const CORE_DB = `${APP}/core/src/db.rs`;
 const CORE_STARTUP = `${APP}/core/src/startup.rs`;
+const CORE_JOINER_TESTS = `${APP}/core/src/joiner_set_tests.rs`;
 const FIRST_BOOT = `${APP}/core/src/first_boot.rs`;
 const SETUP_TS = `${APP}/src/lib/banto/setup.ts`;
 const RESOURCES_INDEX = `${APP}/src/lib/banto/resources/index.ts`;
@@ -1429,6 +1430,18 @@ function removeAttachments() {
 		`${APP}/core/migrations-postgres/0006_attachments.sql`,
 		'migrations-postgres/0006_attachments.sql 削除'
 	);
+	//     参加のアプリ向けの土台だけの組（ADR-0042 段 B6c）にも同じ表がある。片方の組にだけ
+	//     残すと verify:architecture の foundation-tables-two-sets が落ちるので、一緒に外す。
+	removeFile(
+		`${APP}/core/migrations-joiner-sqlite/0005_attachments.sql`,
+		'migrations-joiner-sqlite/0005_attachments.sql 削除'
+	);
+	removeFile(
+		`${APP}/core/migrations-joiner-postgres/0005_attachments.sql`,
+		'migrations-joiner-postgres/0005_attachments.sql 削除'
+	);
+	//     参加の組の試験（core/src/joiner_set_tests.rs）の、添付の表を使う部分。
+	cutEveryMarked(CORE_JOINER_TESTS, 'core: 参加の組の試験の添付の部分を除去', 'attachments', 1);
 
 	// (6) アーキテクチャ検査（pnpm verify:architecture）の attachments 参照を外す。
 	//     rule 8 の DUAL_PATH/REST_READ/TAURI_READ/DESKTOP_ONLY と rule 9 の
@@ -1849,6 +1862,21 @@ function removeConfigDrafts() {
 	removeFile(
 		`${APP}/core/migrations-postgres/0016_config_drafts.sql`,
 		'migrations-postgres/0016_config_drafts.sql 削除'
+	);
+	//     参加のアプリ向けの土台だけの組（ADR-0042 段 B6c）の同じ 4 表と、その試験の部分。
+	removeFile(
+		`${APP}/core/migrations-joiner-sqlite/0006_config_drafts.sql`,
+		'migrations-joiner-sqlite/0006_config_drafts.sql 削除'
+	);
+	removeFile(
+		`${APP}/core/migrations-joiner-postgres/0006_config_drafts.sql`,
+		'migrations-joiner-postgres/0006_config_drafts.sql 削除'
+	);
+	cutEveryMarked(
+		CORE_JOINER_TESTS,
+		'core: 参加の組の試験の設定の下書きの部分を除去',
+		'config-drafts',
+		1
 	);
 
 	// (2) コア: 対象の登録と起動時の用意（`config_targets`・`open_config_drafts`）。

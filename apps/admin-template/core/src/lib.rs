@@ -21,6 +21,12 @@ pub mod resources;
 pub mod rest;
 pub mod startup;
 
+// The foundation-only migration set of a joining app (ADR-0042 段 B6c), on
+// the real migrations: the template does not select it, so its tests reach
+// it through the crate's internal entry points.
+#[cfg(test)]
+mod joiner_set_tests;
+
 // Theme C (docs/template-scope.md §7): the domain-agnostic services moved to
 // the shared `banto-admin-services` crate to shrink the surface a template
 // adopter copy-maintains. PR-C1 移行順 ① moved settings/audit; PR-C2 移行順 ②

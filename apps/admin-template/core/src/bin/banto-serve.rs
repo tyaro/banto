@@ -568,8 +568,13 @@ async fn main() {
     // sessions (Issue #204).
     // ADR-0034 §3: the built-in row's id, read once above by `kind`, is the
     // `actor_id` of every session marked `audit_as_builtin_admin`.
-    let auth = user_auth_state(users.clone(), audit.clone())
-        .with_builtin_admin_id(started.users.builtin_admin_id);
+    // (`None` only for a migration set without `users` - ADR-0042 段 B6c;
+    // the sessions then carry no `actor_id`.)
+    let auth = user_auth_state(users.clone(), audit.clone());
+    let auth = match &started.users {
+        Some(startup_users) => auth.with_builtin_admin_id(startup_users.builtin_admin_id),
+        None => auth,
+    };
     // ADR-0034 §6: the stored auth mode, mirrored before the first request.
     // In no-login mode no account logs in and no account token is accepted:
     // what reaches this server is public viewing (read-only, plus the

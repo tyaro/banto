@@ -263,7 +263,7 @@ jobs:
       # 誤検知が起きやすいので、判定の関数のテストも同じ場所で回す。
       - name: Verify architecture invariants
         run: |
-          node --test scripts/raw-dimensions.test.mjs scripts/permission-guards.test.mjs scripts/config-drafts-gates.test.mjs scripts/attachment-caller.test.mjs
+          node --test scripts/raw-dimensions.test.mjs scripts/permission-guards.test.mjs scripts/config-drafts-gates.test.mjs scripts/attachment-caller.test.mjs scripts/migration-sets.test.mjs
           pnpm verify:architecture
 
       # リリース済み migration は追記のみ（#312 の P1 の再発防止）。SQLx は本文を
@@ -548,6 +548,14 @@ jobs:
         env:
           BANTO_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/banto_app_test
         run: cargo test -p admin-template-core --features postgres --test pg_smoke --test pg_attachments
+
+      # ADR-0042（Issue #1195 段 B6c）: 参加のアプリ向けの土台だけの migration の組
+      # （migrations-joiner-postgres/）を実際に流す。テンプレートはこの組を選ばないので、クレートの中の
+      # 試験が組を指定して流す。専用の DB を作って消すので public には触れない。
+      - name: Cargo test (admin-template-core, postgres joiner migration set)
+        env:
+          BANTO_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/banto_app_test
+        run: cargo test -p admin-template-core --features postgres --lib pg_joiner_set
 
       # ADR-0019（tyaro/banto-industrial#437）: DB に書けない監査の保留ファイル。
       # 失敗（表の改名）と応答なし（別トランザクションの排他ロック）の両方で、

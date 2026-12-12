@@ -603,6 +603,58 @@ B6b to B6e)**:
   changes). Expected to be a minor by publishing.md's rule (an added migration that changes no existing column or row
   is a minor); confirmed in each step's PR.
 
+**Decided in step B6c (2026-12-12, the foundation-only set and the consistency check)**:
+
+- **What the set holds**: six files in `migrations-joiner-sqlite/` and `migrations-joiner-postgres/`:
+  `0001_settings`, `0002_audit_log` (the result of the standard set's 0005, 0008, 0010 and 0017 as one
+  `CREATE TABLE`, same column order), `0003_ui_settings`, `0004_auth_mode_defaults` (the fixed values
+  `auth.disabled=true`, `auth.disabled_role=admin`), `0005_attachments`, `0006_config_drafts`. The baseline of
+  `MigrationSet::Joiner` is 6 (everything in its first release); its required tables are settings, audit_log and
+  ui_settings. Attachments and config drafts come last, and `pnpm scaffold` removes them together with the standard
+  set's tables.
+- **The `ui_settings` column is placed in this step**: `account_uid TEXT` instead of `user_id`, with the CHECK
+  "`account_uid` NULL: `owner` starts with neither `sub:` nor `acct:`; not NULL: `owner = 'sub:' || account_uid`" (the
+  proposal above). SQLite cannot add a table CHECK later, so the column and the CHECK are in the first
+  `CREATE TABLE`. With no `users` there is no foreign key and no index (when rows are removed, and the index, are for
+  B6d). An `acct:<users.id>` owner is refused in a joiner database. The service writes `sub:` owners from B6d on. The
+  one service change here: `ui_put` does not name the `user_id` column for a row whose owner is not an account, so
+  `local` and `grant:<kind>` rows can be written to a table without that column. **The set is not released yet, so
+  if B6d changes the column name or the CHECK, `0003` can still be edited before the release** (append-only after).
+- **The consistency check**: `verify:architecture`'s `foundation-tables-two-sets`
+  (`scripts/lib/migration-sets.mjs`). It does not compare file text: it builds the tables the migrations leave
+  behind and compares, per dialect, the definitions of the columns, constraints and indexes of the same-named tables,
+  the order of the columns both have, and the PostgreSQL function. Something only one set has is allowed only when it
+  is listed in `INTENDED_DIFFERENCES` (the owner column of `ui_settings`). A statement that touches a foundation table
+  in a form the check cannot read (`DROP COLUMN`, ...) fails with "update the check". **That no file has the same
+  version and the same content in both sets** is checked there (on the files) and in a crate test (on the embedded
+  checksums). The rule (a change to a foundation table goes into both sets) is in conventions §11.
+- **The branch in the startup check and the restore-candidate check**: `MigrationSet::has_local_users()` (`true` for
+  `Standard`, `false` for `Joiner`). For a set where it is `false`, `startup::check` does not build a `UsersService`
+  (no `check_startup`, no `has_admin`, in either auth mode). The required `auth.disabled*` keys and
+  `Wiring::Headless`'s "no login and no public viewing: do not listen" stay. The remedy in a refusal does not name
+  `create-admin` for a joiner; it says "switch to login through the issuer, or turn public viewing on".
+  **`Startup.users` is `Option<StartupUsers>`** (`None` for a joiner: there is no built-in admin row, so the audit rows
+  of the no-login session have a NULL `actor_id`). The template's `banto-serve` calls `with_builtin_admin_id` only for
+  `Some`, and `src-tauri` refuses to start with a reason on `None` (a joiner's Tauri wiring is written downstream,
+  decision 3).
+- **What replaces `has_admin` is not in the service**: `SettingsService::without_local_accounts()` only stops the
+  save of "login required" from calling `has_admin`. The service cannot see the issuer, so a check such as "the issuer
+  is configured and answers" is made by the wiring before the save (the procedure is for the B6e docs). The default
+  (not calling it) is unchanged, and forgetting it on a database without `users` makes the save fail with a storage
+  error rather than pass silently.
+- **Acceptance tests** (`joiner_set_tests` in `admin-template-core`, on the two real sets): (1) the first startup of
+  a new joiner database (no `users` table, no login, `Startup.users` is `None`); (2) the restart after login was
+  required; (3) the restore-candidate check of the same set, and a restore from staging to apply; (4) a restore is
+  refused in both directions even when one downstream migration is the same in both histories; (5) the two sets
+  share no migration with the same version and content; (6) settings, audit, UI settings, config drafts and
+  attachments work on a database with no `users` and no built-in admin row; (7) the PostgreSQL set runs on a real
+  server, with (1), (2), audit and UI settings checked there (CI's `app-postgres`; skipped without
+  `BANTO_TEST_PG_URL`).
+- **Not in this step**: the service side of the `sub:` owner of `ui_settings` (B6d); the docs for selecting the
+  joiner set and for what to take out of the template (the demo seed, the account routes, `create-admin`) (B6e).
+- **Version**: additions only (new directories, a variant, new entry points). The type of `Startup.users` is a change
+  in the template app's source (followed by copying). Expected to be a minor.
+
 Whether each step is a major or a minor release is judged in its PR against the rules in
 [publishing.md](../publishing.md). Expected: the new public field of `AuditActor` (B4) and the new form of
 `SessionValidation` (B3) break downstream sources that write struct literals or exhaustive `match`es.
