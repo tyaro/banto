@@ -622,8 +622,11 @@ async fn a_restore_is_refused_when_another_database_is_in_the_folder() {
         let message = other_message(err);
         assert!(message.contains("ほかの SQLite ファイル"), "{message}");
         assert!(message.contains("other.sqlite3"), "{message}");
+        assert!(message.contains("もう一度予約してください"), "{message}");
+        assert!(!message.contains("予約は残っています"), "{message}");
         let bytes = std::fs::read(fx.backup_path(&backup)).unwrap();
-        assert!(fx.svc.stage_restore_from_bytes(&bytes).await.is_err());
+        let err = fx.svc.stage_restore_from_bytes(&bytes).await.unwrap_err();
+        assert_eq!(other_message(err), message);
         assert!(fx.svc.pending_restore().await.is_none());
         assert_eq!(names_in(&fx.scope()), vec![backup.file_name.clone()]);
 
@@ -632,11 +635,31 @@ async fn a_restore_is_refused_when_another_database_is_in_the_folder() {
         tokio::fs::copy(fx.backup_path(&backup), fx.pending())
             .await
             .unwrap();
+        // A failed replacement describes this attempt, leaving the old reservation alone.
+        let replacement = fixture().await;
+        add_attachment(
+            replacement.pool(),
+            &replacement.attachments,
+            b"new body",
+            None,
+        )
+        .await;
+        let new_backup = replacement.svc.create().await.unwrap();
+        let new_bytes = std::fs::read(replacement.backup_path(&new_backup)).unwrap();
+        let err = fx
+            .svc
+            .stage_restore_from_bytes(&new_bytes)
+            .await
+            .unwrap_err();
+        assert_eq!(other_message(err), message);
+        assert!(std::fs::read(fx.pending()).unwrap() == bytes);
         fx.pool().close().await;
         let db_before = std::fs::read(&fx.db_path).unwrap();
         let err = fx.try_restart().await.unwrap_err();
         assert!(!err.must_stop_startup(), "{err}");
         assert!(err.to_string().contains("other.sqlite3"), "{err}");
+        assert!(err.to_string().contains("予約は残っています"), "{err}");
+        assert!(!err.to_string().contains("もう一度予約"), "{err}");
         assert_eq!(std::fs::read(&fx.db_path).unwrap(), db_before);
         assert_eq!(names_in(&fx.attachments), vec!["1"]);
         assert_eq!(
@@ -726,12 +749,16 @@ async fn a_file_next_to_the_database_that_cannot_be_read_refuses_the_restore() {
     let message = other_message(err);
     assert!(message.contains("確かめられないファイル"), "{message}");
     assert!(message.contains("locked.bin"), "{message}");
+    assert!(message.contains("もう一度予約してください"), "{message}");
+    assert!(!message.contains("予約は残っています"), "{message}");
+    assert!(!fx.pending().exists());
 
     tokio::fs::copy(fx.backup_path(&backup), fx.pending())
         .await
         .unwrap();
     let err = fx.try_restart().await.unwrap_err();
     assert!(!err.must_stop_startup(), "{err}");
+    assert!(err.to_string().contains("予約は残っています"), "{err}");
     assert!(fx.pending().exists());
     assert_eq!(names_in(&fx.attachments), vec!["1"]);
     assert_eq!(attachment_dirs(fx.dir.path()), vec!["attachments"]);
