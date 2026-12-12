@@ -563,6 +563,23 @@ B6b to B6e)**:
   - As acceptance tests, at least "a conventional DB + a valid joiner staged restore" and the opposite direction
     ("a joiner DB + a conventional staged restore") confirm that no restore is applied and the original DB and
     attachments are unchanged.
+  - **The evidence that tells a set apart is the set's baseline migrations only** (decided in the B6b PR #1207). The
+    target is another set's when its `_sqlx_migrations` holds no row (version and checksum) equal to a migration of
+    the chosen set **up to its baseline version**. Rows after the baseline are not evidence (a downstream that adds
+    the same business migration under the same version to apps of two sets would make that one row match). A
+    persistent identifier (the set's name written into the DB) is not used: conventional DBs created by released
+    versions do not have one, and adding it would change existing DBs. The baseline range can be read without changing
+    an existing DB, and downstream migrations come after the baseline, so they do not break it. An older DB of the
+    same set (stopped before the baseline) is the same set as long as one baseline row is equal. The acceptance tests
+    add "the foundation is another set's and only a downstream-added migration matches" - still refused (**once the
+    joiner set exists in B6c, run it with the two real sets too, and have B6c's check confirm that the baseline ranges
+    of the two sets hold no file with the same version and the same content**).
+  - **A history that cannot be read to the end is kept apart from the rescue of a broken DB** (same PR). A restore is
+    applied as today only when SQLite answers that the file is not a usable database (`SQLITE_NOTADB`,
+    `SQLITE_CORRUPT`), or the history table is missing, not of sqlx's shape, or empty. Any other failed read
+    (`SQLITE_BUSY`, `SQLITE_LOCKED`, I/O, a permission, ...) leaves the set unknown, so the restore is **not applied
+    this time**: the staged file is kept, the reason is reported and startup continues (`NotApplied`), and the next
+    start looks again.
 - **B6b acceptance: the joiner side must not read the local `users` at startup or in restore-candidate verification
   either.** The decision (1) is "start a joiner DB, which has no `users`, with `auth.disabled=true` and do not use
   `has_admin`". But today's startup check `startup::check` (`apps/admin-template/core/src/startup.rs`; the startup in

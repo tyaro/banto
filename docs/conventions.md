@@ -836,6 +836,20 @@ LAN 閲覧公開（#189）の `publicViewer` は**4番目のモードではな�
   `BackupService::with_migrations` と `apply_pending_restore_at_startup` へ。サービス層は migration を持たない）。
   渡していない `BackupService` は予約を断る。派生アプリが自分の migration を足すときは、同じ `migrations-sqlite/` に
   置けば一覧に入る。
+- **migration の組は 1 つの DB に 1 つ**（Issue #1195 の段 B6b、[ADR-0042](adr/0042-shared-identity-assertion.md)）。
+  アプリが流す組は `db::MIGRATION_SET`（型 `db::MigrationSet`。既定は今の組 `Standard`）で、ソースの 1 行で選ぶ
+  （feature・環境変数・scaffold のオプションでは選ばない）。基準版（`MigrationSet::baseline_version`）と必須の表
+  （`MigrationSet::required_tables`）は組ごとに持ち、`MigrationSet::sqlite_manifest` が `MigrationManifest` に入れて渡す
+  （`MigrationManifest::with_required_tables`。渡さなければ今の組の 4 表）。組を足すときは、両方言のディレクトリと
+  一緒に variant を足す（`sqlx::migrate!` はコンパイルのときにディレクトリを読むので、ディレクトリより先には足せない）。
+  **既にある DB を別の組へ移すことはしない**。起動時のリストアの適用は、既にある復元先の DB の `_sqlx_migrations` を
+  読み取り専用で読み、適用済みの行（版と checksum）に選んだ組の**基準版までの** migration と同じものが 1 つも無ければ、
+  別の組の DB として**適用を断る**（`StartupRestoreError::NotApplied`。DB・添付・予約は変えない。そのあとの通常の
+  migration が起動を止める）。基準版より後の行は証拠にしない（派生アプリが 2 つの組のアプリに同じ migration を足しても、
+  その 1 行で別の組の DB を置き換えない）。DB が無い・SQLite が使える DB でないと答えた（`SQLITE_NOTADB`・
+  `SQLITE_CORRUPT`）・履歴が無い・基準の行が 1 つでも同じ（同じ組の別の版）ときは今までどおり適用する。それ以外で履歴を
+  読めなかったとき（`SQLITE_BUSY`・`SQLITE_LOCKED`・入出力・権限など）は組が分からないので、**今回は適用しない**
+  （`NotApplied`。予約は残し、次の起動で確かめ直す）。
 - **バックアップは添付の実体も運ぶ**（Issue #1162、[design/backup-attachments-design.md](design/backup-attachments-design.md)）。
   バックアップのファイルにだけ表 `banto_backup_attachment_files` を足す（migration ではない。アプリの DB には無く、
   リストアの適用で消す）。`BackupService` は `banto-attachments` に依存せず（§2・§4）、添付フォルダは**配線の層が渡す**

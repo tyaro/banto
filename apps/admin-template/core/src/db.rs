@@ -214,21 +214,114 @@ pub(crate) async fn migrate_memory() -> Result<Db, BantoError> {
 /// Last migration of the v8.0.0 baseline (ADR-0034 §9): `0014_ui_settings`.
 /// A restore candidate must have every migration up to this one applied; a
 /// derived app's own later migrations may still be pending in it.
+///
+/// The baseline of [`MigrationSet::Standard`]. Each set has its own
+/// ([`MigrationSet::baseline_version`]).
 pub const BASELINE_MIGRATION_VERSION: i64 = 14;
 
-/// The embedded SQLite migrations as the restore validation wants them
-/// (ADR-0034 §9): the wiring passes this to
+/// A **migration set** (ADR-0042 段 B6a/B6b): one pair of directories (SQLite
+/// and PostgreSQL) with one numbering, one `_sqlx_migrations` history, and
+/// its own restore baseline and required tables.
+///
+/// An app runs exactly ONE set: a database takes one `sqlx::migrate!` only
+/// (two would disagree about `_sqlx_migrations`), and a database is never
+/// moved from one set to another by the app. The set is chosen in the source,
+/// at [`MIGRATION_SET`] - not by a feature, an environment variable or a
+/// scaffold option.
+///
+/// Today there is one set. 段 B6c adds the foundation-only set of a joining
+/// app (`migrations-joiner-sqlite/` / `migrations-joiner-postgres/`, no
+/// `users`) as a second variant: every `match` below then asks for its
+/// directories, baseline and tables, so nothing about a set can be left out.
+/// (A variant cannot be added before its directories exist: `sqlx::migrate!`
+/// reads the directory at compile time.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MigrationSet {
+    /// `migrations-sqlite/` / `migrations-postgres/`: the set every release
+    /// so far has run - the foundation tables, the app's own accounts
+    /// (`users` and what hangs on it) and the template's domain tables.
+    Standard,
+}
+
+/// The migration set this app runs (ADR-0042 段 B6b). The template stays on
+/// [`MigrationSet::Standard`]. A downstream app that wants another set copies
+/// that set's directories and changes this one line; every entry point of
+/// this module ([`init_db`], [`init_db_from_target`], [`open_migrated`],
+/// [`prepare`], [`migrate`], [`sqlite_migration_manifest`]) follows it.
+///
+/// Only for a NEW database: an existing database of another set is not
+/// converted (its start stops at the migration check, and a pending restore
+/// is not applied onto it - see `BackupService`).
+pub const MIGRATION_SET: MigrationSet = MigrationSet::Standard;
+
+impl MigrationSet {
+    /// The last migration of this set's baseline: a restore candidate must
+    /// have every migration of the set up to this one applied (ADR-0034 §9).
+    pub const fn baseline_version(self) -> i64 {
+        match self {
+            Self::Standard => BASELINE_MIGRATION_VERSION,
+        }
+    }
+
+    /// The Banto-owned tables a database of this set must have to be accepted
+    /// as a restore candidate (conventions §11: table presence only).
+    pub const fn required_tables(self) -> &'static [&'static str] {
+        match self {
+            Self::Standard => &crate::backup::REQUIRED_TABLES,
+        }
+    }
+
+    /// This set's embedded SQLite migrations.
+    fn sqlite_migrator(self) -> sqlx::migrate::Migrator {
+        match self {
+            Self::Standard => sqlx::migrate!("./migrations-sqlite"),
+        }
+    }
+
+    /// This set's embedded PostgreSQL migrations (the same file names and
+    /// numbers as the SQLite directory - `verify-architecture.mjs` rule 11).
+    #[cfg(feature = "postgres")]
+    fn postgres_migrator(self) -> sqlx::migrate::Migrator {
+        match self {
+            Self::Standard => sqlx::migrate!("./migrations-postgres"),
+        }
+    }
+
+    /// This set's embedded SQLite migrations as the restore validation wants
+    /// them (ADR-0034 §9), with the set's own baseline and required tables.
+    /// SQLite only - backup/restore has no PostgreSQL side.
+    pub fn sqlite_manifest(self) -> MigrationManifest {
+        MigrationManifest::new(
+            self.sqlite_migrator()
+                .iter()
+                .filter(|migration| !migration.migration_type.is_down_migration())
+                .map(|migration| (migration.version, migration.checksum.to_vec())),
+            self.baseline_version(),
+        )
+        .with_required_tables(self.required_tables().iter().copied())
+    }
+
+    /// The checksum (hex) a known pre-v8 database recorded for
+    /// [`V7_USERS_MIGRATION_VERSION`], for the backend of `db`. `None` for a
+    /// set that did not exist before v8.0.0: no database of it is "pre-v8".
+    fn v7_users_checksum(self, db: &Db) -> Option<&'static str> {
+        match self {
+            Self::Standard => Some(match db {
+                Db::Sqlite(_) => V7_USERS_CHECKSUM_SQLITE,
+                #[cfg(feature = "postgres")]
+                Db::Postgres(_) => V7_USERS_CHECKSUM_POSTGRES,
+            }),
+        }
+    }
+}
+
+/// The embedded SQLite migrations of the selected set ([`MIGRATION_SET`]) as
+/// the restore validation wants them (ADR-0034 §9): the wiring passes this to
 /// [`BackupService::with_migrations`](crate::backup::BackupService::with_migrations)
 /// and `apply_pending_restore_at_startup`. SQLite only - backup/restore has no
 /// PostgreSQL side.
 pub fn sqlite_migration_manifest() -> MigrationManifest {
-    MigrationManifest::new(
-        sqlx::migrate!("./migrations-sqlite")
-            .iter()
-            .filter(|migration| !migration.migration_type.is_down_migration())
-            .map(|migration| (migration.version, migration.checksum.to_vec())),
-        BASELINE_MIGRATION_VERSION,
-    )
+    MIGRATION_SET.sqlite_manifest()
 }
 
 /// What the operator reads when the database was created by a version before
@@ -287,17 +380,21 @@ async fn applied_checksum(db: &Db, version: i64) -> Option<String> {
 /// - **Anything else** (another build, a hand-edited migration file, a damaged
 ///   history): cannot be told, so nothing here suggests discarding the
 ///   database. The message names the migration and says the data is untouched.
-async fn migration_error(db: &Db, err: sqlx::migrate::MigrateError) -> BantoError {
+async fn migration_error(
+    db: &Db,
+    set: MigrationSet,
+    err: sqlx::migrate::MigrateError,
+) -> BantoError {
     let sqlx::migrate::MigrateError::VersionMismatch(version) = err else {
         return BantoError::Storage(err.to_string());
     };
-    let v7_checksum = match db {
-        Db::Sqlite(_) => V7_USERS_CHECKSUM_SQLITE,
-        #[cfg(feature = "postgres")]
-        Db::Postgres(_) => V7_USERS_CHECKSUM_POSTGRES,
+    let is_pre_v8 = match set.v7_users_checksum(db) {
+        Some(v7_checksum) => {
+            version == V7_USERS_MIGRATION_VERSION
+                && applied_checksum(db, version).await.as_deref() == Some(v7_checksum)
+        }
+        None => false,
     };
-    let is_pre_v8 = version == V7_USERS_MIGRATION_VERSION
-        && applied_checksum(db, version).await.as_deref() == Some(v7_checksum);
     if is_pre_v8 {
         return BantoError::Storage(PRE_V8_DATABASE_MESSAGE.to_string());
     }
@@ -308,19 +405,27 @@ async fn migration_error(db: &Db, err: sqlx::migrate::MigrateError) -> BantoErro
     ))
 }
 
-/// Run the embedded migrations matching the handle's backend. The two migration
-/// sets are byte-distinct SQL (`migrations-sqlite/` is the SQLite DDL;
-/// `migrations-postgres/` is the strict-typed Postgres port), so each backend
-/// embeds and runs its own.
+/// Run the embedded migrations of the selected set ([`MIGRATION_SET`]).
 async fn run_migrations(db: &Db) -> Result<(), BantoError> {
+    run_migrations_of(db, MIGRATION_SET).await
+}
+
+/// Run the embedded migrations of `set` matching the handle's backend. The two
+/// directories of a set are byte-distinct SQL (`migrations-sqlite/` is the
+/// SQLite DDL; `migrations-postgres/` is the strict-typed Postgres port), so
+/// each backend embeds and runs its own.
+///
+/// The set is a parameter so a test can run a set other than the app's own;
+/// the app itself only ever passes [`MIGRATION_SET`] (one set per database).
+async fn run_migrations_of(db: &Db, set: MigrationSet) -> Result<(), BantoError> {
     let result = match db {
-        Db::Sqlite(pool) => sqlx::migrate!("./migrations-sqlite").run(pool).await,
+        Db::Sqlite(pool) => set.sqlite_migrator().run(pool).await,
         #[cfg(feature = "postgres")]
-        Db::Postgres(pool) => sqlx::migrate!("./migrations-postgres").run(pool).await,
+        Db::Postgres(pool) => set.postgres_migrator().run(pool).await,
     };
     match result {
         Ok(()) => Ok(()),
-        Err(err) => Err(migration_error(db, err).await),
+        Err(err) => Err(migration_error(db, set, err).await),
     }
 }
 
