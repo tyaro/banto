@@ -5,11 +5,7 @@
 	 * `<section id="data">` ラッパー（admin かつ実バックエンド）から描画される
 	 * （settings-split refactor: markup/state/CSS の移動のみ、挙動は変えない）。
 	 *
-	 * `backupPostgresDialect` は `systemInfoStore`（systemInfoStore.svelte.ts、
-	 * ConnectivitySection.svelte が所有するロード effect）を読む -
-	 * `isBackupsAvailable()`/`isSystemInfoAvailable()` は同一条件なので、この
-	 * セクションの backups カードが出る時は常に ConnectivitySection の
-	 * System Info カードも存在し、ロードが既に走っている。
+	 * settings/+layout.svelte が取得した DB 種別に応じてバックアップを切り替える。
 	 */
 	import { DatabaseBackup, ScrollText } from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
@@ -42,6 +38,7 @@
 	import { sessionStore } from '#lib/session.svelte.js';
 	import { isAdmin } from '#lib/permissions.js';
 	import { errorMessage, formatBytes, tauri } from './shared';
+	import PostgresBackups from './PostgresBackups.svelte';
 	import DocumentsDirCard from './DocumentsDirCard.svelte';
 	import { systemInfoStore } from './systemInfoStore.svelte';
 
@@ -116,13 +113,16 @@
 	let restoreFileInput: HTMLInputElement | undefined = $state();
 	let importFileInput: HTMLInputElement | undefined = $state();
 
-	// Built-in backup/restore is SQLite-only (V2 added PostgreSQL support to the
-	// rest of the app, but not to the backup service, which errors explicitly on
-	// PG). Swap the operation UI for a notice once the dialect is known via
-	// System Info (ConnectivitySection.svelte, systemInfoStore.svelte.ts) above;
-	// while it's unknown (demo mode, not yet loaded, or the System Info fetch
-	// failed) keep showing the SQLite UI unchanged.
-	const backupPostgresDialect = $derived(systemInfoStore.value?.dbDialect === 'postgres');
+	const dialect = $derived(systemInfoStore.value?.dbDialect);
+
+	async function retryDialect() {
+		systemInfoStore.error = null;
+		try {
+			await systemInfoStore.load();
+		} catch (err) {
+			systemInfoStore.error = errorMessage(err);
+		}
+	}
 
 	async function reloadBackups(): Promise<void> {
 		backups = await listBackups();
@@ -133,7 +133,7 @@
 	}
 
 	$effect(() => {
-		if (!backupsAvailable || !isAdmin(sessionStore.role)) return;
+		if (!backupsAvailable || !isAdmin(sessionStore.role) || dialect !== 'sqlite') return;
 		void (async () => {
 			loadingBackups = true;
 			backupsError = null;
@@ -361,19 +361,26 @@
 		</SurfaceCard>
 	{/if}
 
-	{#if backupsAvailable}
+	{#if backupsAvailable && isAdmin(sessionStore.role)}
 		<div class="danger-card">
 			<SurfaceCard>
 				<div class="card-head card-head--danger">
 					<DatabaseBackup size={20} aria-hidden="true" />
 					<div>
-						<h3>{m['backup.heading']()}</h3>
-						<p>{m['backup.desc']()}</p>
+						<h3>{dialect === 'postgres' ? m['backup.pgHeading']() : m['backup.heading']()}</h3>
+						{#if dialect === 'sqlite'}<p>{m['backup.desc']()}</p>{/if}
 					</div>
 				</div>
 
-				{#if backupPostgresDialect}
-					<p class="note">{m['backup.postgresNotice']()}</p>
+				{#if dialect === 'postgres'}
+					<PostgresBackups />
+				{:else if dialect !== 'sqlite'}
+					{#if systemInfoStore.error}
+						<p class="error" role="alert">{systemInfoStore.error}</p>
+						<Button onclick={retryDialect}>{m['app.error.retry']()}</Button>
+					{:else}
+						<p role="status">{m['common.loading']()}</p>
+					{/if}
 				{:else}
 					<div class="backup-toolbar">
 						<Button variant="primary" onclick={handleCreateBackup} loading={creatingBackup}>

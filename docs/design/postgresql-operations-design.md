@@ -1,8 +1,8 @@
 # PostgreSQL の導入とバックアップ・復元の設計
 
 作成日: 2026-12-12
-状態: **§8 の 1a と 1b の管理者 API を実装。1c 以降は提案**。設定画面・復元ウィザードは未実装。標準 Tauri は SQLite のため PostgreSQL 操作は未設定扱い。
-最終検証日: 2026-12-12。Windows の PostgreSQL 15 で `pg_backup_round_trip` を実行。別 DB への復元、添付本体・サムネイル・採番、添付 0 件、添付なし、破損・欠落、容量上限、排他を確認。
+状態: **§8 の 1a〜1c（作成・管理者 API・設定画面）を実装**。復元ウィザード以降は提案。標準 Tauri は SQLite のため PostgreSQL 操作は未設定扱い。
+最終検証日: 2026-12-12。Windows の PostgreSQL 15 で `pg_backup_round_trip` を実行。別 DB への復元、添付本体・サムネイル・採番、添付 0 件、添付なし、破損・欠落、容量上限、排他を確認。1c は Chromium の模擬 REST 応答で進捗、再表示、エラー、キーボード操作、閲覧者の非表示を確認。Tauri は provider の単体試験まで。WebView2 での操作は未検証。
 トラック: 保守者向け（トラック A）
 
 関連: [現行の運用手順](../recipes/database-backup.md)、[仕様 §12.1](../ui-framework-spec.md)、
@@ -23,7 +23,7 @@
 | サーバー起動 | PostgreSQL 対応ビルドの `banto-serve` に `BANTO_DB` と `BANTO_ATTACHMENTS_DIR` を渡す | サーバー機上での入力、接続テスト、設定保存 |
 | テーブル作成 | [db.rs](../../apps/admin-template/core/src/db.rs) が接続後にアプリの migration を適用する | 事前確認、進捗、失敗時の再開。DDL の二重管理を避ける |
 | デスクトップ | 標準 Tauri はローカル SQLite を開く | 当初は現状維持。PostgreSQL 接続を持つ派生アプリにも同じ操作を提供できる配線 |
-| バックアップ | 設定画面の `DataSection.svelte` は PostgreSQL で案内を表示。運用者がダンプと添付を別途保管 | サーバー側で一組にまとめ、完了を検証して履歴に表示 |
+| バックアップ | サーバーで明示的に有効化し、管理画面で作成・進捗・履歴を確認 | 保存先の表示名、処理中の添付件数を追加 |
 | 復元 | PostgreSQL は外部ツールで手動復元 | 隔離した復元先で確認後に切り替える手順を GUI 化 |
 
 ## 2. 境界と実装順
@@ -51,7 +51,11 @@ PostgreSQL 自体が不要な場合は feature も外せる。添付の読み出
 
 ## 3. 管理者の操作と権限
 
-### 設定 → データ → バックアップ
+### 設定 → データ管理 → PostgreSQL バックアップ
+
+1c では現在のアプリの DB とサーバーの指定フォルダーを示す。以下の表示名と進行中の件数は将来案。
+API が返す情報に合わせ、処理中は段階、完了後は履歴の添付件数・容量・保管 ID・UTC 日時を表示する。
+履歴を取得できない場合や、完了した操作 ID が履歴にない場合は成功と表示しない。
 
 ```text
 PostgreSQL    業務データ
@@ -76,13 +80,13 @@ PostgreSQL    業務データ
 | 添付の欠落・不一致 | 添付ファイルを確認できませんでした | 管理者が対象を確認し、変更中なら完了後に再実行 |
 | 接続断 | 結果を取得できませんでした | 状況を再取得。重複作成しない |
 
-### アプリの操作契約（名称は案）
+### アプリの操作契約
 
 既存の SQLite の同期 API・ファイル形式・復元予約を維持する。PostgreSQL は長時間処理のため別の操作を設ける。
 
 | REST | Tauri | 戻り値 |
 | --- | --- | --- |
-| `GET /api/postgres-backups` | `postgres_backups_list` | 利用可否、案内コード、実行中または直近の結果、完了済み一覧 |
+| `GET /api/postgres-backups` | `postgres_backups_list` | 利用可否、実行中または直近の結果、履歴の取得可否、完了済み一覧、未完了件数 |
 | `POST /api/postgres-backups` | `postgres_backups_create` | 受付時にサーバー採番の操作 ID。実行中なら競合と既存 ID |
 
 - [conventions §1・§2・§10](../conventions.md) に従い、両経路とも admin 限定。非管理者には非表示。

@@ -34,8 +34,8 @@ Banto の対応 DB は **SQLite（既定）と PostgreSQL**。V2 でアプリ全
 
 ## SQLite バックアップ/リストア（設定画面、M17）
 
-内蔵のバックアップ/リストア（設定画面のバックアップ節。`VACUUM INTO` と起動時の
-ファイル差し替えで実装）は **SQLite 専用**。PostgreSQL では明示エラーになる（下記）。
+`VACUUM INTO` と起動時のファイル差し替えは **SQLite 専用**。PostgreSQL では設定画面が
+[PostgreSQL 用の操作](#postgresql-利用時のバックアップ運用)に切り替わる。
 
 ### 保存先は DB ファイルごと（#280 で変更）
 
@@ -167,6 +167,19 @@ BANTO_DB=./data/app.sqlite3 banto-serve backup --out ./demo.sqlite3
 
 ## PostgreSQL 利用時のバックアップ運用
 
+### 設定画面で保存する
+
+下記のサーバー設定を済ませ、管理者で「設定 → データ管理」を開く。「今すぐバックアップ」で
+対象と保存先を確認し、「作成する」を押す。現在の DB と添付機能が有効な場合の添付実体を
+サーバーの指定フォルダーに保存する。操作したブラウザーにはダウンロードしない。
+画面を閉じても処理は続く。開き直すと実行状況が表示される。
+
+保存履歴で完了日時（UTC）、容量、添付件数、保管 ID を確認する。「添付機能なし」と
+「添付 0 件」は区別される。通信が切れた場合は「状態を更新」で結果を確認してから再実行する。
+監査未確認や中断が表示された場合は、管理者が監査記録と保管先を照合する。復元は下記の試験復元手順を参照。
+
+### 外部ツールで手動保存する
+
 SQLite 用バックアップ/リストアは PostgreSQL では明示エラーになる。PostgreSQL の
 バックアップは `pg_dump`（例: `pg_dump --format=custom --file=banto.dump --dbname=banto`）、復元は `pg_restore`
 （または平文形式なら `psql`）を使う。理由（`VACUUM INTO` / 起動時ファイル差し替えの
@@ -232,11 +245,11 @@ TLS 必須の場合は既存の運用を継続する。添付本体・サムネ�
 強制終了時はほかの処理が止まっていることを確認し、保存先と監査記録を点検する。
 自動再試行・自動削除はしない。
 
-### Rust から作った PostgreSQL バックアップ一式を試験復元する
+### PostgreSQL バックアップ一式を試験復元する
 
-`banto-admin-services` の `postgres` feature で
+設定画面で作成したものと、`banto-admin-services` の `postgres` feature で
 [`backup::postgres::PostgresBackup::create`](../../crates/banto-admin-services/src/backup/postgres.rs)
-を直接呼ぶアプリ向け。標準の設定画面や SQLite 用 CLI ではまだ作成できない。
+を直接呼ぶアプリ向け。SQLite 用 CLI は利用できない。
 組み込み例は [pg_backup_round_trip](../../apps/admin-template/core/tests/pg_attachments.rs)。
 専用 DB へ `127.0.0.1` で直接接続し、明示的に `sslmode=disable` を使うローカル構成に限る。
 既存の TLS 要件は緩めない。サーバーと同じメジャー版の pg_dump と pg_restore、実行者専用の

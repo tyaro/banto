@@ -1,5 +1,5 @@
 import { ProviderError } from '@banto/admin-core';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Issue #1169: `importBackupFile` is the desktop's way to bring in a backup file. */
 const setupMock = vi.hoisted(() => ({ mode: 'tauri' as 'demo' | 'server' | 'tauri' }));
@@ -15,7 +15,18 @@ vi.mock('./setup', () => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
-import { importBackupFile, isTooLargeToImport, MAX_BACKUP_IMPORT_BYTES } from './backupsAdmin';
+vi.mock('@banto/admin-core', async (importOriginal) => ({
+	...(await importOriginal<typeof import('@banto/admin-core')>()),
+	getAuthProvider: () => ({ getToken: () => 'session' })
+}));
+
+import {
+	createPostgresBackup,
+	getPostgresBackups,
+	importBackupFile,
+	isTooLargeToImport,
+	MAX_BACKUP_IMPORT_BYTES
+} from './backupsAdmin';
 
 const info = {
 	fileName: 'a.sqlite3',
@@ -27,6 +38,68 @@ const info = {
 beforeEach(() => {
 	setupMock.mode = 'tauri';
 	invokeMock.mockReset();
+});
+
+describe('PostgreSQL backups', () => {
+	afterEach(() => vi.unstubAllGlobals());
+	const operation = { id: 'run', phase: 'preparing' };
+	const status = {
+		available: true,
+		historyUnavailable: false,
+		operation,
+		history: [],
+		partialCount: 0
+	};
+
+	it('uses the authenticated REST endpoints without sending paths or a body', async () => {
+		setupMock.mode = 'server';
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(Response.json(operation, { status: 202 }))
+			.mockResolvedValueOnce(Response.json(status));
+		vi.stubGlobal('fetch', fetchMock);
+		await expect(createPostgresBackup()).resolves.toEqual(operation);
+		await expect(getPostgresBackups()).resolves.toEqual(status);
+		const headers = { Authorization: 'Bearer session', 'X-Banto-Client': 'banto' };
+		expect(fetchMock.mock.calls).toEqual(
+			['POST', 'GET'].map((method) => [
+				'/api/postgres-backups',
+				{ method, headers, body: undefined }
+			])
+		);
+	});
+
+	it('uses the corresponding desktop commands', async () => {
+		invokeMock.mockResolvedValueOnce(operation).mockResolvedValueOnce(status);
+		await expect(createPostgresBackup()).resolves.toEqual(operation);
+		await expect(getPostgresBackups()).resolves.toEqual(status);
+		expect(invokeMock.mock.calls.map(([name]) => name)).toEqual([
+			'postgres_backups_create',
+			'postgres_backups_list'
+		]);
+	});
+
+	it.each(['server', 'tauri'] as const)('preserves access denials on %s', async (mode) => {
+		setupMock.mode = mode;
+		const denied = { kind: 'forbidden' };
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => Response.json(denied, { status: 403 }))
+		);
+		invokeMock.mockRejectedValue(denied);
+		await expect(createPostgresBackup()).rejects.toMatchObject({ body: denied });
+		await expect(getPostgresBackups()).rejects.toMatchObject({ body: denied });
+	});
+
+	it('rejects demo without contacting a backend', async () => {
+		setupMock.mode = 'demo';
+		const fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+		await expect(createPostgresBackup()).rejects.toBeInstanceOf(ProviderError);
+		await expect(getPostgresBackups()).rejects.toBeInstanceOf(ProviderError);
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(invokeMock).not.toHaveBeenCalled();
+	});
 });
 
 describe('importBackupFile', () => {
