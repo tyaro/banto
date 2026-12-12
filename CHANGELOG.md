@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- fix(admin): Tauri の CSP で起動時のレイアウトと読み上げ用の要素のスタイルが無効になる問題を修正した。
+
 - test(fixtures): Git 依存の PDF ビューアが同一オリジンの worker を使い、ページ送り後も見本の PDF を描画することを外部利用テストで確認する（#1189）。
 
 - chore(fixtures): 外部利用 fixture の参照先を `v13.0.0` に更新し、[13.0.0] に検証結果を追記した。

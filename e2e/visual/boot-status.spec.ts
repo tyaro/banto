@@ -20,6 +20,36 @@ const loading: Record<string, string> = Object.fromEntries(
 	locales.map((locale) => [locale, readJson(`messages/${locale}.json`)['common.loading']])
 );
 
+test('boot and navigation keep their layout when WebView2 blocks style attributes', async ({
+	page
+}) => {
+	await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
+	// Model the effect of Tauri's style nonce without changing script or stylesheet policy.
+	await page.route('**/dashboard', async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({
+			response,
+			headers: { ...response.headers(), 'content-security-policy': "style-src-attr 'none'" }
+		});
+	});
+	await page.addInitScript(() => {
+		document.addEventListener('securitypolicyviolation', (event) => {
+			if (event.effectiveDirective === 'style-src-attr') {
+				document.documentElement.dataset.blockedStyle = event.sourceFile;
+			}
+		});
+	});
+	await page.route('**/*.js', (route) => route.abort());
+	await page.goto('/dashboard');
+	await expect(page.locator('body > div[role="presentation"]')).toHaveCSS('display', 'contents');
+	await expect(page.locator('#banto-boot-status')).toHaveCSS('clip-path', 'inset(50%)');
+	await page.unroute('**/*.js');
+	await page.reload();
+	const announcer = page.locator('#svelte-announcer[aria-live="assertive"]');
+	await expect(announcer).toHaveCSS('clip-path', 'inset(50%)');
+	await expect(page.locator('html')).not.toHaveAttribute('data-blocked-style');
+});
+
 for (const path of ['/dashboard', '/panel/monthly']) {
 	test(`the static loading line does not remain once drawn (${path})`, async ({ page }) => {
 		await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);

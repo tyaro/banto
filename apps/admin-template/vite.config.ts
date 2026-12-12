@@ -46,7 +46,29 @@ export default defineConfig({
 			outputStructure: 'message-modules'
 		}),
 		sveltekit({
-			preprocess: vitePreprocess(),
+			preprocess: [
+				vitePreprocess(),
+				{
+					// Kit 3's live region uses a static style attribute, blocked by Tauri's
+					// style nonce. Keep Kit's own declarations in a scoped stylesheet.
+					// Remove when Kit ships a CSP-compatible announcer (boot-status.spec.ts).
+					markup({ filename, content }) {
+						if (
+							!filename
+								?.replaceAll('\\', '/')
+								.endsWith('/@sveltejs/kit/src/runtime/components/root.svelte')
+						)
+							return;
+						const attr = /(<div\s+id="svelte-announcer"[^>]*?)\s+style="([^"]+)"/;
+						const match = attr.exec(content);
+						if (!match) return;
+						return {
+							code:
+								content.replace(attr, '$1') + `\n<style>#svelte-announcer { ${match[2]} }</style>`
+						};
+					}
+				}
+			],
 			paths: { base },
 			// Tauri has no SSR server: static build with SPA fallback (spec §8.1).
 			// `index.html` serves as the SPA fallback for all three targets (Tauri

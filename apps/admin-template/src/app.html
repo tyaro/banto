@@ -84,28 +84,11 @@
 			:where(html[data-theme='dark']) {
 				background: oklch(0.2 0.009 258);
 			}
-		</style>
-		%sveltekit.head%
-	</head>
-	<body data-sveltekit-preload-data="hover">
-		<!-- role="presentation" (#1024): Svelte puts its delegated listeners (click, ...) on
-		     this element, and Chromium exposes an element with a click listener as
-		     "clickable" - a screen reader then said "clickable" before the first landmark
-		     of every page. The wrapper means nothing by itself, so it stays out of the
-		     accessibility tree. -->
-		<div style="display: contents" role="presentation">%sveltekit.body%</div>
-		<!-- Static content from parse time (Issue #1024): before Svelte draws, the
-		     document has no children and a screen reader (NVDA) building its virtual
-		     buffer then reads the document URL. Visually hidden; removed by
-		     routes/+layout.svelte once the app is drawn. The wording is not written
-		     here: src/hooks.server.ts fills the placeholder below with the dictionary's
-		     `common.loading` of every locale (JSON keyed by locale, conventions §13)
-		     when it renders this shell (build and `vite dev`), and the script below
-		     picks the one for the `lang` the first script in <head> decided. -->
-		<p
-			id="banto-boot-status"
-			data-messages="%banto.bootStatus%"
-			style="
+			/* Tauri gives this stylesheet a nonce. It cannot authorize style attributes. */
+			#banto-root {
+				display: contents;
+			}
+			#banto-boot-status {
 				position: absolute;
 				width: 1px;
 				height: 1px;
@@ -115,8 +98,26 @@
 				clip-path: inset(50%);
 				white-space: nowrap;
 				border: 0;
-			"
-		></p>
+			}
+		</style>
+		%sveltekit.head%
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<!-- role="presentation" (#1024): Svelte puts its delegated listeners (click, ...) on
+		     this element, and Chromium exposes an element with a click listener as
+		     "clickable" - a screen reader then said "clickable" before the first landmark
+		     of every page. The wrapper means nothing by itself, so it stays out of the
+		     accessibility tree. -->
+		<div id="banto-root" role="presentation">%sveltekit.body%</div>
+		<!-- Static content from parse time (Issue #1024): before Svelte draws, the
+		     document has no children and a screen reader (NVDA) building its virtual
+		     buffer then reads the document URL. Visually hidden; removed by
+		     routes/+layout.svelte once the app is drawn. The wording is not written
+		     here: src/hooks.server.ts fills the placeholder below with the dictionary's
+		     `common.loading` of every locale (JSON keyed by locale, conventions §13)
+		     when it renders this shell (build and `vite dev`), and the script below
+		     picks the one for the `lang` the first script in <head> decided. -->
+		<p id="banto-boot-status" data-messages="%banto.bootStatus%"></p>
 		<script>
 			(function () {
 				var status = document.getElementById('banto-boot-status');
