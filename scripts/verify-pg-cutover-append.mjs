@@ -11,6 +11,7 @@ import {
 	rmSync,
 	writeFileSync
 } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createConnection, createServer } from 'node:net';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
@@ -649,6 +650,10 @@ function decisionWithCheckpoint(expectedStore, configuration, checkpointFile) {
 	} catch {
 		return 'checkpoint unavailable';
 	}
+	return decisionWithCheckpointValue(expectedStore, configuration, checkpoint);
+}
+
+function decisionWithCheckpointValue(expectedStore, configuration, checkpoint) {
 	const match =
 		/^(pending|confirmed)\|(\d+\|\d+\|5\|[12]\|10\|(?:selected|opening)\|[a-f0-9]{64})$/.exec(
 			checkpoint
@@ -657,6 +662,64 @@ function decisionWithCheckpoint(expectedStore, configuration, checkpointFile) {
 	const [, phase, record] = match;
 	if (phase === 'pending') return 'checkpoint pending';
 	return independentRecordDecision(expectedStore, configuration, recordPort, record);
+}
+
+async function decisionWithNetworkCheckpoint(expectedStore, configuration, checkpointUrl) {
+	let checkpoint;
+	try {
+		const response = await fetch(checkpointUrl, {
+			cache: 'no-store',
+			redirect: 'error',
+			signal: AbortSignal.timeout(3000)
+		});
+		if (!response.ok) return 'checkpoint unavailable';
+		checkpoint = await response.text();
+	} catch {
+		return 'checkpoint unavailable';
+	}
+	return decisionWithCheckpointValue(expectedStore, configuration, checkpoint);
+}
+
+async function checkRecordConnectivity(store, latest, checkpoint) {
+	// 構内の比較先を模擬する試験専用の HTTP サーバー。アドレスはループバックに限定する。
+	let requests = 0;
+	const server = createHttpServer((request, response) => {
+		if (request.method !== 'GET' || request.url !== '/checkpoint') {
+			response.writeHead(404).end();
+			return;
+		}
+		requests++;
+		try {
+			const value = readFileSync(checkpoint, 'utf8');
+			response.writeHead(200, { 'Cache-Control': 'no-store' }).end(value);
+		} catch {
+			response.writeHead(503).end();
+		}
+	});
+	server.listen(0, '127.0.0.1');
+	await once(server, 'listening');
+	const checkpointUrl = `http://127.0.0.1:${server.address().port}/checkpoint`;
+	const check = () => decisionWithNetworkCheckpoint(store, latest, checkpointUrl);
+	try {
+		assert.equal(await check(), 'match');
+		assert.equal(requests, 1);
+
+		stop(external);
+		assert.equal(await check(), 'unavailable');
+		assert.equal(requests, 2); // 比較先に届いても PostgreSQL への接続断を補えない。
+		start(external, recordPort);
+		assert.equal(await check(), 'match');
+		assert.equal(requests, 3);
+	} finally {
+		await new Promise((resolve, reject) =>
+			server.close((error) => (error ? reject(error) : resolve()))
+		);
+	}
+
+	// 比較値ファイルと PostgreSQL は正常なまま、比較先への接続だけを失わせる。
+	assert.equal(decisionWithCheckpoint(store, latest, checkpoint), 'match');
+	assert.equal(await check(), 'checkpoint unavailable');
+	console.log('PASS live checkpoint and record reads are both required without an Internet probe');
 }
 
 async function recordIdentity() {
@@ -873,6 +936,7 @@ async function recordIdentity() {
 		'PASS separate checkpoint rejects rollback and divergence of the record store itself'
 	);
 	console.log('PASS pending and confirmed checkpoints block startup at each update boundary');
+	await checkRecordConnectivity(store, latest, checkpoint);
 }
 
 // 試験と停止の両方が失敗しても、最初の例外を上書きしない。
