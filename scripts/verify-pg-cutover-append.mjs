@@ -1,7 +1,7 @@
 // ADR-0043 の検証専用。既存サーバーへの接続指定は受け付けない。
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
 	cpSync,
 	existsSync,
@@ -649,7 +649,14 @@ function decisionWithCheckpoint(expectedStore, configuration, checkpointFile) {
 	} catch {
 		return 'checkpoint unavailable';
 	}
-	return independentRecordDecision(expectedStore, configuration, recordPort, checkpoint);
+	const match =
+		/^(pending|confirmed)\|(\d+\|\d+\|5\|[12]\|10\|(?:selected|opening)\|[a-f0-9]{64})$/.exec(
+			checkpoint
+		);
+	if (!match) return 'checkpoint invalid';
+	const [, phase, record] = match;
+	if (phase === 'pending') return 'checkpoint pending';
+	return independentRecordDecision(expectedStore, configuration, recordPort, record);
 }
 
 async function recordIdentity() {
@@ -736,7 +743,24 @@ async function recordIdentity() {
 	cpSync(data, snapshot, { recursive: true, errorOnExist: true, force: false });
 	start(data);
 	assert.deepEqual(observe(), old);
-	// 外部を先に確定する。まだ旧構成を指している間は一致しない。
+	// 新しい組の更新意図を先に書き、正本に変更がなくても旧構成の起動を止める。
+	const proposed = {
+		...old,
+		record: {
+			...old.record,
+			generation: '2',
+			phase: 'opening',
+			digest: createHash('sha256').update('first').digest('hex')
+		}
+	};
+	const proposedCheckpoint = `${store}|${recordTuple(proposed)}`;
+	const pending = `pending|${proposedCheckpoint}`;
+	writeFileSync(checkpoint, `confirmed|${store}|${recordTuple(old)}`);
+	assert.equal(decisionWithCheckpoint(store, readConfig(), checkpoint), 'match');
+	writeFileSync(checkpoint, pending);
+	assert.equal(independentRecordDecision(store, readConfig()), 'match');
+	assert.equal(decisionWithCheckpoint(store, readConfig(), checkpoint), 'checkpoint pending');
+
 	const openRecord = (expected, source = old.cluster, digest = 'first') =>
 		run(
 			'psql',
@@ -750,16 +774,38 @@ async function recordIdentity() {
 	assert.equal(openRecord(1), '2');
 	assert.equal(openRecord(1), '');
 	assert.equal(independentRecordDecision(store, readConfig()), 'different record');
+	assert.equal(independentRecordDecision(store, proposed), 'match');
+	assert.equal(decisionWithCheckpoint(store, proposed, checkpoint), 'checkpoint pending');
+
+	// 追記後かつ確認前に正本が巻き戻ると旧設定と再び一致する。更新中の間はどちらも起動しない。
+	stop(external);
+	start(externalSnapshot, recordPort);
+	assert.equal(independentRecordDecision(store, readConfig()), 'match');
+	assert.equal(independentRecordDecision(store, proposed), 'different record');
+	assert.equal(decisionWithCheckpoint(store, readConfig(), checkpoint), 'checkpoint pending');
+	stop(externalSnapshot);
+	start(external, recordPort);
+	assert.equal(independentRecordDecision(store, proposed), 'match');
+
+	// 試験では担当者による照合を模擬し、更新中の記録と正本の全項目が一致してから確定する。
+	assert.equal(readFileSync(checkpoint, 'utf8'), pending);
+	writeFileSync(checkpoint, `confirmed|${proposedCheckpoint}`);
+	assert.equal(decisionWithCheckpoint(store, readConfig(), checkpoint), 'different record');
 	await lostCommitReply();
 	const latest = observe();
-	assert.equal(independentRecordDecision(store, latest), 'match');
-	writeFileSync(checkpoint, `${store}|${recordTuple(latest)}`);
+	assert.deepEqual(latest, proposed);
 	writeFileSync(config, JSON.stringify(latest));
 	assert.equal(independentRecordDecision(store, readConfig()), 'match');
 	assert.equal(decisionWithCheckpoint(store, readConfig(), checkpoint), 'match');
 	assert.equal(
 		decisionWithCheckpoint(store, readConfig(), checkpoint + '.missing'),
 		'checkpoint unavailable'
+	);
+	const invalidCheckpoint = checkpoint + '.invalid';
+	writeFileSync(invalidCheckpoint, 'confirmed|');
+	assert.equal(
+		decisionWithCheckpoint(store, readConfig(), invalidCheckpoint),
+		'checkpoint invalid'
 	);
 	assert.equal(latest.cluster, old.cluster);
 	assert.equal(old.record.phase, 'selected');
@@ -778,6 +824,7 @@ async function recordIdentity() {
 	assert.equal(independentRecordDecision(store, readConfig()), 'different record');
 	stop(external);
 	assert.equal(independentRecordDecision(store, readConfig()), 'unavailable');
+	assert.equal(decisionWithCheckpoint(store, latest, checkpoint), 'unavailable');
 	start(external, recordPort);
 	assert.equal(independentRecordDecision(store, readConfig()), 'different record');
 	assert.equal(asWriter(5, append(5, 'second')), 't');
@@ -825,6 +872,7 @@ async function recordIdentity() {
 	console.log(
 		'PASS separate checkpoint rejects rollback and divergence of the record store itself'
 	);
+	console.log('PASS pending and confirmed checkpoints block startup at each update boundary');
 }
 
 // 試験と停止の両方が失敗しても、最初の例外を上書きしない。
