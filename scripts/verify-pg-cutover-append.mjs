@@ -8,7 +8,9 @@ import {
 	mkdtempSync,
 	readFileSync,
 	realpathSync,
+	renameSync,
 	rmSync,
+	unlinkSync,
 	writeFileSync
 } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
@@ -834,7 +836,46 @@ const competingCheckpointWriter = `
 	}
 `;
 
-async function checkConcurrentCheckpointWriters(pending, confirmed, alternative) {
+// 試験の親は自分が起動した子の終了をハンドルで確認できる。PID や経過時間で代用しない。
+function recoverAbandonedCheckpoint(directory, owner, store, configuration, expectedPending) {
+	if (owner?.signalCode !== 'SIGKILL') return 'owner exit not verified';
+	const lock = join(directory, 'checkpoint.lock');
+	const canonical = join(directory, 'checkpoint');
+	const guard = join(directory, 'checkpoint.recovery');
+	try {
+		writeFileSync(guard, '', { flag: 'wx' });
+	} catch (error) {
+		if (error.code === 'EEXIST') return 'recovery busy';
+		throw error;
+	}
+	try {
+		if (!existsSync(lock) || readFileSync(canonical, 'utf8') !== expectedPending)
+			return 'unexpected state';
+		const confirmed = expectedPending.replace(/^pending\|/, 'confirmed|');
+		const decision = decisionWithCheckpointValue(store, configuration, confirmed);
+		if (decision !== 'match') return decision;
+
+		// 後続の書き込みを残存ロックで止めたまま、正本を置換して確認する。
+		const temporary = join(directory, 'checkpoint.next');
+		writeFileSync(temporary, confirmed, { flag: 'wx', flush: true });
+		renameSync(temporary, canonical);
+		assert.equal(readFileSync(canonical, 'utf8'), confirmed);
+		unlinkSync(lock);
+		return 'recovered';
+	} finally {
+		unlinkSync(guard);
+	}
+}
+
+async function checkConcurrentCheckpointWriters(
+	store,
+	old,
+	latest,
+	fork,
+	pending,
+	confirmed,
+	alternative
+) {
 	for (const interrupted of [false, true]) {
 		const directory = mkdtempSync(join(root, 'checkpoint-exclusive-'));
 		const canonical = join(directory, 'checkpoint');
@@ -883,11 +924,51 @@ async function checkConcurrentCheckpointWriters(pending, confirmed, alternative)
 			assert.equal(readFileSync(canonical, 'utf8'), pending);
 			assert.equal(existsSync(join(directory, 'checkpoint.next')), false);
 			if (interrupted) {
+				assert.equal(
+					recoverAbandonedCheckpoint(directory, owner, store, latest, pending),
+					'owner exit not verified'
+				);
 				assert.equal(owner.kill('SIGKILL'), true);
 				assert.deepEqual(await closed, [null, 'SIGKILL']);
 				assert.equal(existsSync(lock), true);
 				assert.equal(contender(), 'busy');
 				assert.equal(readFileSync(canonical, 'utf8'), pending);
+				assert.equal(
+					recoverAbandonedCheckpoint(directory, null, store, latest, pending),
+					'owner exit not verified'
+				);
+				const guard = join(directory, 'checkpoint.recovery');
+				writeFileSync(guard, '', { flag: 'wx' });
+				assert.equal(
+					recoverAbandonedCheckpoint(directory, owner, store, latest, pending),
+					'recovery busy'
+				);
+				unlinkSync(guard);
+				assert.equal(
+					recoverAbandonedCheckpoint(directory, owner, store, latest, alternative),
+					'unexpected state'
+				);
+				assert.equal(
+					recoverAbandonedCheckpoint(directory, owner, store, fork, pending),
+					'different record'
+				);
+				stop(external);
+				assert.equal(
+					recoverAbandonedCheckpoint(directory, owner, store, latest, pending),
+					'unavailable'
+				);
+				assert.equal(contender(), 'busy');
+				assert.equal(decisionWithCheckpoint(store, latest, canonical), 'checkpoint pending');
+				assert.equal(readFileSync(canonical, 'utf8'), pending);
+				start(external, recordPort);
+				assert.equal(
+					recoverAbandonedCheckpoint(directory, owner, store, latest, pending),
+					'recovered'
+				);
+				assert.equal(existsSync(lock), false);
+				assert.equal(contender(), 'stale');
+				assert.equal(decisionWithCheckpoint(store, old, canonical), 'different record');
+				assert.equal(decisionWithCheckpoint(store, latest, canonical), 'match');
 			} else {
 				owner.stdout.resume();
 				owner.stdin.end('commit');
@@ -906,6 +987,7 @@ async function checkConcurrentCheckpointWriters(pending, confirmed, alternative)
 	console.log(
 		'PASS concurrent checkpoint writers reject lock contention, stale writes and abandoned locks'
 	);
+	console.log('PASS abandoned lock recovery requires owner exit and a fresh matching record');
 }
 
 async function recordIdentity() {
@@ -1131,6 +1213,10 @@ async function recordIdentity() {
 		`confirmed|${proposedCheckpoint}`
 	);
 	await checkConcurrentCheckpointWriters(
+		store,
+		old,
+		latest,
+		fork,
 		pending,
 		`confirmed|${proposedCheckpoint}`,
 		`confirmed|${store}|${recordTuple(fork)}`
