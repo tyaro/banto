@@ -47,6 +47,7 @@ const data = join(root, 'data');
 const snapshot = join(root, 'snapshot');
 const other = join(root, 'other');
 const external = join(root, 'external');
+const externalSnapshot = join(root, 'external-snapshot');
 const pw = join(root, 'pw');
 const sites = [1, 2, 3, 4, 5, 6, 7, 8];
 const passwords = new Map();
@@ -609,8 +610,18 @@ function assertRecordDenied(user, credentials, statement, sqlstate) {
 	);
 }
 
+function recordTuple(configuration) {
+	const { site, generation, operation, phase, digest } = configuration.record;
+	return [configuration.cluster, site, generation, operation, phase, digest].join('|');
+}
+
 // 試験用の判定。接続先と最新行を同じ読取りで取得し、失敗時はローカルの値で補わない。
-function independentRecordDecision(expectedStore, configuration, endpoint = recordPort) {
+function independentRecordDecision(
+	expectedStore,
+	configuration,
+	endpoint = recordPort,
+	checkpoint
+) {
 	let latest;
 	try {
 		latest = run(
@@ -627,17 +638,26 @@ function independentRecordDecision(expectedStore, configuration, endpoint = reco
 	}
 	const [store, ...values] = latest.split('|');
 	if (store !== expectedStore) return 'wrong or empty store';
-	const { site, generation, operation, phase, digest } = configuration.record;
-	return values.join('|') ===
-		[configuration.cluster, site, generation, operation, phase, digest].join('|')
-		? 'match'
-		: 'different record';
+	if (checkpoint !== undefined && latest !== checkpoint) return 'different checkpoint';
+	return values.join('|') === recordTuple(configuration) ? 'match' : 'different record';
+}
+
+function decisionWithCheckpoint(expectedStore, configuration, checkpointFile) {
+	let checkpoint;
+	try {
+		checkpoint = readFileSync(checkpointFile, 'utf8');
+	} catch {
+		return 'checkpoint unavailable';
+	}
+	return independentRecordDecision(expectedStore, configuration, recordPort, checkpoint);
 }
 
 async function recordIdentity() {
 	const old = observe();
 	const config = join(root, 'startup.json');
 	const configSnapshot = join(root, 'startup.snapshot.json');
+	// 試験ではこのファイルを復元しない。本番の保護領域を模擬する。
+	const checkpoint = join(root, 'independent-checkpoint');
 	writeFileSync(config, JSON.stringify(old));
 	cpSync(config, configSnapshot);
 	const readConfig = () => JSON.parse(readFileSync(config, 'utf8'));
@@ -708,17 +728,20 @@ async function recordIdentity() {
 		'TRUNCATE public.cutover_record;'
 	])
 		assertRecordDenied(recordWriter, recordWriterEnv, statement, '42501');
+	stop(external);
+	cpSync(external, externalSnapshot, { recursive: true, errorOnExist: true, force: false });
+	start(external, recordPort);
 	stop(data);
 	// 停止済みの試験専用クラスタだけを複製し、元の領域は上書きしない。
 	cpSync(data, snapshot, { recursive: true, errorOnExist: true, force: false });
 	start(data);
 	assert.deepEqual(observe(), old);
 	// 外部を先に確定する。まだ旧構成を指している間は一致しない。
-	const openRecord = (expected, source = old.cluster) =>
+	const openRecord = (expected, source = old.cluster, digest = 'first') =>
 		run(
 			'psql',
 			client(undefined, recordPort, recordWriter),
-			`SELECT public.append_opening(${expected}, '${source}', sha256('first'));`,
+			`SELECT public.append_opening(${expected}, '${source}', sha256('${digest}'));`,
 			false,
 			recordWriterEnv
 		);
@@ -729,8 +752,15 @@ async function recordIdentity() {
 	assert.equal(independentRecordDecision(store, readConfig()), 'different record');
 	await lostCommitReply();
 	const latest = observe();
+	assert.equal(independentRecordDecision(store, latest), 'match');
+	writeFileSync(checkpoint, `${store}|${recordTuple(latest)}`);
 	writeFileSync(config, JSON.stringify(latest));
 	assert.equal(independentRecordDecision(store, readConfig()), 'match');
+	assert.equal(decisionWithCheckpoint(store, readConfig(), checkpoint), 'match');
+	assert.equal(
+		decisionWithCheckpoint(store, readConfig(), checkpoint + '.missing'),
+		'checkpoint unavailable'
+	);
 	assert.equal(latest.cluster, old.cluster);
 	assert.equal(old.record.phase, 'selected');
 	assert.equal(latest.record.phase, 'opening');
@@ -772,16 +802,34 @@ async function recordIdentity() {
 	);
 	assert.equal(independentRecordDecision(store, latest, port), 'wrong or empty store');
 	assert.equal(independentRecordDecision(store, latest), 'match');
+
+	// 正本が同じ識別子と認証情報の古いコピーに置換された場合を再現する。
+	stop(external);
+	start(externalSnapshot, recordPort);
+	assert.equal(sql('SELECT system_identifier FROM pg_control_system();', recordPort), store);
+	assert.deepEqual(readConfig(), old);
+	assert.equal(independentRecordDecision(store, readConfig()), 'match');
+	assert.equal(decisionWithCheckpoint(store, readConfig(), checkpoint), 'different checkpoint');
+	// 古いコピーが同じ世代まで進んでも、独立した確定記録の内容に一致する必要がある。
+	assert.equal(openRecord(1, old.cluster, 'second'), '2');
+	assert.equal(independentRecordDecision(store, fork), 'match');
+	assert.equal(decisionWithCheckpoint(store, fork, checkpoint), 'different checkpoint');
+	stop(externalSnapshot);
+	start(external, recordPort);
+	assert.equal(decisionWithCheckpoint(store, latest, checkpoint), 'match');
 	console.log('PASS rollback, divergent digest and replacement cluster on the same port');
 	console.log('PASS external record credentials, read-only verification and restricted append');
 	console.log(
 		'PASS independent latest record survives restore and rejects unavailable or wrong store'
 	);
+	console.log(
+		'PASS separate checkpoint rejects rollback and divergence of the record store itself'
+	);
 }
 
 // 試験と停止の両方が失敗しても、最初の例外を上書きしない。
 const failures = [];
-const clusters = [data, snapshot, other, external];
+const clusters = [data, snapshot, other, external, externalSnapshot];
 try {
 	initialize(data);
 	permissions();
