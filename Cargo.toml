@@ -35,7 +35,7 @@ uuid = { version = "1", features = ["v4"] }
 # app core's local date adds `clock`).
 chrono = { version = "0.4", default-features = false }
 rust-embed = "8"
-if-addrs = "0.13"
+if-addrs = "0.16"
 futures-util = "0.3"
 async-stream = "0.3"
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
