@@ -26,7 +26,7 @@ const data = join(root, 'data');
 const snapshot = join(root, 'snapshot');
 const other = join(root, 'other');
 const pw = join(root, 'pw');
-const sites = [1, 2, 3, 4, 5, 6];
+const sites = [1, 2, 3, 4, 5, 6, 7, 8];
 const passwords = new Map();
 const client = (site, endpoint = port) => [
 	'-X',
@@ -440,6 +440,59 @@ async function revokeSessions() {
 	console.log('PASS login suspension, snapshot isolation, scoped disconnect and rollback');
 }
 
+function preparedTransactions() {
+	const commit = 'banto-lab-commit';
+	const rollback = 'banto-lab-rollback';
+	const prepared = () =>
+		sql(`SELECT gid, owner FROM pg_catalog.pg_prepared_xacts
+			WHERE database=current_database() ORDER BY gid;`);
+	const connections = () =>
+		sql(`SELECT count(*) FROM pg_catalog.pg_stat_activity
+			WHERE datname=current_database() AND pid<>pg_backend_pid();`);
+	// safeguard.rs の待機条件と同様に、接続と準備済み取引を別々に確認する。
+	const idle = () =>
+		sql(`SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_stat_activity
+			WHERE datname=current_database() AND pid<>pg_backend_pid())
+			AND NOT EXISTS (SELECT FROM pg_catalog.pg_prepared_xacts
+			WHERE database=current_database());`);
+	assert.equal(idle(), 't');
+	for (const [site, gid] of [
+		[7, commit],
+		[8, rollback]
+	]) {
+		assert.equal(asWriter(site, `BEGIN; ${append(site)} PREPARE TRANSACTION '${gid}';`), 't');
+	}
+	// asWriter の psql は終了済み。新規ログインを禁止しても準備済み取引は残る。
+	sql('ALTER ROLE writer_7 NOLOGIN; ALTER ROLE writer_8 NOLOGIN;');
+	const both = `${commit}|writer_7\n${rollback}|writer_8`;
+	assert.equal(connections(), '0');
+	assert.equal(prepared(), both);
+	assert.equal(idle(), 'f');
+	stop(data);
+	start(data);
+	assert.equal(connections(), '0');
+	assert.equal(prepared(), both);
+	assert.equal(idle(), 'f');
+	assert.equal(
+		sql('SELECT site,generation,phase FROM lab.records WHERE site IN (7,8) ORDER BY site;'),
+		'7|1|selected\n8|1|selected'
+	);
+
+	// 一時クラスタで作成した固定の GID だけを、管理接続から明示的に解消する。
+	sql(`COMMIT PREPARED '${commit}';`);
+	assert.equal(prepared(), `${rollback}|writer_8`);
+	assert.equal(idle(), 'f');
+	sql(`ROLLBACK PREPARED '${rollback}';`);
+	assert.equal(prepared(), '');
+	assert.equal(idle(), 't');
+	sql('ALTER ROLE writer_7 LOGIN; ALTER ROLE writer_8 LOGIN;');
+	verify(7, 'first');
+	verify(8, 'selected');
+	console.log(
+		'PASS prepared transactions block cutover after disconnect and restart until resolved'
+	);
+}
+
 function start(directory) {
 	// 旧パスワード拒否と単なる接続失敗を区別するため、試験サーバーの応答言語を固定する。
 	ctl(
@@ -447,7 +500,7 @@ function start(directory) {
 		'-l',
 		join(root, 'server.log'),
 		'-o',
-		'-h 127.0.0.1 -c lc_messages=C -p ' + port,
+		'-h 127.0.0.1 -c lc_messages=C -c max_prepared_transactions=2 -p ' + port,
 		'start'
 	);
 	assert.equal(
@@ -539,6 +592,7 @@ try {
 	lostResult();
 	loginLifecycle();
 	await revokeSessions();
+	preparedTransactions();
 	await recordIdentity();
 } catch (error) {
 	failures.push(error);
@@ -551,12 +605,12 @@ for (const directory of clusters) {
 	}
 }
 try {
-	if (
-		!clusters.some((dir) => existsSync(join(dir, 'postmaster.pid'))) &&
-		root.startsWith(prefix) &&
-		realpathSync(root) === root
-	)
-		rmSync(root, { recursive: true, force: true });
+	const live = clusters.filter((dir) => existsSync(join(dir, 'postmaster.pid')));
+	if (live.length)
+		throw new Error(`Kept test directory ${root}, PID files remain in ${live.join(', ')}`);
+	if (!root.startsWith(prefix) || realpathSync(root) !== root)
+		throw new Error(`Kept test directory ${root}, path validation failed`);
+	rmSync(root, { recursive: true, force: true });
 } catch (error) {
 	failures.push(error);
 }
