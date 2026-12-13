@@ -690,8 +690,19 @@ async function recordIdentity() {
 		"SELECT public.append_opening(1, 'x', sha256('first'));",
 		'42501'
 	);
+	assert.equal(
+		run(
+			'psql',
+			client(undefined, recordPort, recordWriter),
+			"SELECT has_table_privilege(current_user, 'public.cutover_record', 'INSERT');",
+			false,
+			recordWriterEnv
+		),
+		'f'
+	);
 	for (const statement of [
-		'INSERT INTO public.cutover_record SELECT * FROM public.cutover_record;',
+		// 新しい主キーを固定値で指定し、SELECT 権限や主キーの重複に依存させない。
+		`INSERT INTO public.cutover_record VALUES ('${old.cluster}',5,99,10,'opening',sha256('first'));`,
 		'UPDATE public.cutover_record SET generation=9;',
 		'DELETE FROM public.cutover_record;',
 		'TRUNCATE public.cutover_record;'
