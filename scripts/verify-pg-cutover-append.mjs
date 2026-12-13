@@ -2,7 +2,15 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cpSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	cpSync,
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
@@ -13,18 +21,31 @@ const bin = resolve(process.argv[2]);
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
 env.PGPASSWORD = randomBytes(32).toString('hex');
 env.PGCONNECT_TIMEOUT = '5';
-const listener = createServer();
-listener.listen(0, '127.0.0.1');
-await once(listener, 'listening');
-const port = String(listener.address().port);
-listener.close();
-await once(listener, 'close');
+async function reservePorts() {
+	// 一方を解放してからもう一方を選ぶと同じポートを得ることがある。
+	const listeners = [createServer(), createServer()];
+	try {
+		return await Promise.all(
+			listeners.map(async (listener) => {
+				listener.listen(0, '127.0.0.1');
+				await once(listener, 'listening');
+				return String(listener.address().port);
+			})
+		);
+	} finally {
+		await Promise.all(
+			listeners.map((listener) => new Promise((resolve) => listener.close(resolve)))
+		);
+	}
+}
+const [port, recordPort] = await reservePorts();
 
 const prefix = join(realpathSync('.'), '.pg-cutover-');
 const root = mkdtempSync(prefix);
 const data = join(root, 'data');
 const snapshot = join(root, 'snapshot');
 const other = join(root, 'other');
+const external = join(root, 'external');
 const pw = join(root, 'pw');
 const sites = [1, 2, 3, 4, 5, 6, 7, 8];
 const passwords = new Map();
@@ -61,7 +82,7 @@ function run(tool, args, input, discard = false, environment = env) {
 	assert.equal(result.status, 0, result.stderr);
 	return result.stdout?.trim().replaceAll('\r\n', '\n');
 }
-const sql = (input) => run('psql', client(), input);
+const sql = (input, endpoint) => run('psql', client(undefined, endpoint), input);
 const ctl = (directory, ...args) => run('pg_ctl', ['-D', directory, '-w', ...args]);
 
 // 試験は selected → opening の一段階に限定。表と関数の所有者はログイン不能。
@@ -493,19 +514,20 @@ function preparedTransactions() {
 	);
 }
 
-function start(directory) {
+function start(directory, endpoint = port) {
 	// 旧パスワード拒否と単なる接続失敗を区別するため、試験サーバーの応答言語を固定する。
 	ctl(
 		directory,
 		'-l',
-		join(root, 'server.log'),
+		directory + '.log',
 		'-o',
-		'-h 127.0.0.1 -c lc_messages=C -c max_prepared_transactions=2 -p ' + port,
+		'-h 127.0.0.1 -c lc_messages=C -c max_prepared_transactions=2 -p ' + endpoint,
 		'start'
 	);
 	assert.equal(
 		sql(
-			"SELECT current_setting('fsync'),current_setting('synchronous_commit'),pg_is_in_recovery();"
+			"SELECT current_setting('fsync'),current_setting('synchronous_commit'),pg_is_in_recovery();",
+			endpoint
 		),
 		'on|on|f'
 	);
@@ -515,7 +537,7 @@ function stop(directory) {
 	assert(!existsSync(join(directory, 'postmaster.pid')));
 }
 
-function initialize(directory) {
+function initializeCluster(directory, endpoint) {
 	writeFileSync(pw, env.PGPASSWORD + '\n', { mode: 0o600 });
 	run('initdb', [
 		'-D',
@@ -530,7 +552,11 @@ function initialize(directory) {
 		'UTF8'
 	]);
 	rmSync(pw);
-	start(directory);
+	start(directory, endpoint);
+}
+
+function initialize(directory) {
+	initializeCluster(directory, port);
 	sql(setup);
 	for (const site of sites) setPassword(site);
 }
@@ -545,32 +571,91 @@ function observe() {
 	return { cluster, record: { site, generation, operation, phase, digest } };
 }
 
+// 試験用の判定。接続先と最新行を同じ読取りで取得し、失敗時はローカルの値で補わない。
+function independentRecordDecision(expectedStore, configuration, endpoint = recordPort) {
+	let latest;
+	try {
+		latest = sql(
+			`SELECT system_identifier, source_id, site, generation, operation, phase, encode(digest,'hex')
+			FROM pg_control_system() CROSS JOIN public.cutover_record WHERE site=5
+			ORDER BY generation DESC LIMIT 1;`,
+			endpoint
+		);
+	} catch {
+		return 'unavailable';
+	}
+	const [store, ...values] = latest.split('|');
+	if (store !== expectedStore) return 'wrong or empty store';
+	const { site, generation, operation, phase, digest } = configuration.record;
+	return values.join('|') ===
+		[configuration.cluster, site, generation, operation, phase, digest].join('|')
+		? 'match'
+		: 'different record';
+}
+
 async function recordIdentity() {
 	const old = observe();
+	const config = join(root, 'startup.json');
+	const configSnapshot = join(root, 'startup.snapshot.json');
+	writeFileSync(config, JSON.stringify(old));
+	cpSync(config, configSnapshot);
+	const readConfig = () => JSON.parse(readFileSync(config, 'utf8'));
+	initializeCluster(external, recordPort);
+	const store = sql('SELECT system_identifier FROM pg_control_system();', recordPort);
+	assert.match(store, /^\d+$/);
+	assert.notEqual(store, old.cluster);
+	const createRecord = `CREATE TABLE public.cutover_record (
+		source_id text NOT NULL, site int NOT NULL, generation bigint NOT NULL,
+		operation int NOT NULL, phase text NOT NULL, digest bytea NOT NULL,
+		PRIMARY KEY (site, generation));`;
+	sql(createRecord, recordPort);
+	assert.equal(independentRecordDecision(store, old), 'wrong or empty store');
+	// 観測済みの識別子は observe の数値検査を通過している。
+	sql(
+		`INSERT INTO public.cutover_record VALUES ('${old.cluster}',5,1,10,'selected',sha256('selected'));`,
+		recordPort
+	);
+	assert.equal(independentRecordDecision(store, readConfig()), 'match');
 	stop(data);
 	// 停止済みの試験専用クラスタだけを複製し、元の領域は上書きしない。
 	cpSync(data, snapshot, { recursive: true, errorOnExist: true, force: false });
 	start(data);
 	assert.deepEqual(observe(), old);
+	// 外部を先に確定する。まだ旧構成を指している間は一致しない。
+	sql(
+		`INSERT INTO public.cutover_record VALUES ('${old.cluster}',5,2,10,'opening',sha256('first'));`,
+		recordPort
+	);
+	assert.equal(independentRecordDecision(store, readConfig()), 'different record');
 	await lostCommitReply();
 	const latest = observe();
+	writeFileSync(config, JSON.stringify(latest));
+	assert.equal(independentRecordDecision(store, readConfig()), 'match');
 	assert.equal(latest.cluster, old.cluster);
 	assert.equal(old.record.phase, 'selected');
 	assert.equal(latest.record.phase, 'opening');
 	stop(data);
 
 	start(snapshot);
+	cpSync(configSnapshot, config);
 	// 設定側も古い値に戻ると一致してしまう。クラスタ ID だけでは鮮度を保証できない。
 	const restored = observe();
 	assert.deepEqual(restored, old);
 	assert.equal(restored.cluster, latest.cluster);
 	assert.equal(restored.record.generation, '1');
 	assert.equal(latest.record.generation, '2');
+	assert.deepEqual(readConfig(), restored);
+	assert.equal(independentRecordDecision(store, readConfig()), 'different record');
+	stop(external);
+	assert.equal(independentRecordDecision(store, readConfig()), 'unavailable');
+	start(external, recordPort);
+	assert.equal(independentRecordDecision(store, readConfig()), 'different record');
 	assert.equal(asWriter(5, append(5, 'second')), 't');
 	const fork = observe();
 	verify(5, 'second');
 	assert.deepEqual(fork, { ...latest, record: { ...latest.record, digest: fork.record.digest } });
 	assert.notEqual(fork.record.digest, latest.record.digest);
+	assert.equal(independentRecordDecision(store, fork), 'different record');
 	stop(snapshot);
 
 	initialize(other);
@@ -578,12 +663,22 @@ async function recordIdentity() {
 	const replacement = observe();
 	assert.deepEqual(replacement.record, latest.record);
 	assert.notEqual(replacement.cluster, latest.cluster);
+	// 別サーバーが同一内容の記録を返しても、登録した保存先と一致しない。
+	sql(createRecord);
+	sql(
+		`INSERT INTO public.cutover_record VALUES ('${old.cluster}',5,2,10,'opening',sha256('first'));`
+	);
+	assert.equal(independentRecordDecision(store, latest, port), 'wrong or empty store');
+	assert.equal(independentRecordDecision(store, latest), 'match');
 	console.log('PASS rollback, divergent digest and replacement cluster on the same port');
+	console.log(
+		'PASS independent latest record survives restore and rejects unavailable or wrong store'
+	);
 }
 
 // 試験と停止の両方が失敗しても、最初の例外を上書きしない。
 const failures = [];
-const clusters = [data, snapshot, other];
+const clusters = [data, snapshot, other, external];
 try {
 	initialize(data);
 	permissions();
