@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
@@ -23,9 +23,11 @@ await once(listener, 'close');
 const prefix = join(realpathSync('.'), '.pg-cutover-');
 const root = mkdtempSync(prefix);
 const data = join(root, 'data');
+const snapshot = join(root, 'snapshot');
+const other = join(root, 'other');
 const pw = join(root, 'pw');
 const sites = [1, 2, 3, 4, 5];
-const passwords = new Map(sites.map((site) => [site, randomBytes(32).toString('hex')]));
+const passwords = new Map();
 const client = (site, endpoint = port) => [
 	'-X',
 	'-w',
@@ -60,7 +62,7 @@ function run(tool, args, input, discard = false, environment = env) {
 	return result.stdout?.trim().replaceAll('\r\n', '\n');
 }
 const sql = (input) => run('psql', client(), input);
-const ctl = (...args) => run('pg_ctl', ['-D', data, '-w', ...args]);
+const ctl = (directory, ...args) => run('pg_ctl', ['-D', directory, '-w', ...args]);
 
 // 試験は selected → opening の一段階に限定。表と関数の所有者はログイン不能。
 const setup = `
@@ -324,11 +326,85 @@ async function lostCommitReply() {
 	}
 }
 
-try {
+function setPassword(site) {
+	const password = randomBytes(32).toString('hex');
+	// 使い捨ての秘密は標準入力だけで設定し、設定失敗時の SQL も表示しない。
+	const result = spawnSync(join(bin, 'psql'), client(), {
+		env,
+		windowsHide: true,
+		timeout: 10000,
+		stdio: ['pipe', 'ignore', 'ignore'],
+		input: `ALTER ROLE writer_${site} PASSWORD '${password}';`
+	});
+	assert.equal(result.status, 0, 'Failed to initialize test login');
+	passwords.set(site, password);
+}
+
+function loginLifecycle() {
+	const site = 4;
+	const identity = 'SELECT session_user::regrole::oid;';
+	const original = asWriter(site, identity);
+	const previous = writerEnv(site);
+	setPassword(site);
+	const stale = spawnSync(join(bin, 'psql'), client(site), {
+		env: previous,
+		windowsHide: true,
+		timeout: 10000,
+		input: identity,
+		encoding: 'utf8',
+		stdio: ['pipe', 'ignore', 'pipe']
+	});
+	assert.equal(stale.status, 2, 'Previous password must not open a new session');
+	assert.match(stale.stderr, /password authentication failed/);
+	assert.equal(asWriter(site, identity), original);
+	verify(site, 'selected');
+
+	// 同名で作り直したログインは共通権限を持っていても、旧登録を継承しない。
+	sql('DROP ROLE writer_4; CREATE ROLE writer_4 LOGIN IN ROLE writer;');
+	setPassword(site);
+	assert.notEqual(asWriter(site, identity), original);
+	assert.equal(asWriter(site, 'SELECT count(*) FROM lab.own_records;'), '0');
+	assert.equal(asWriter(site, append(site)), 'f');
+	assert.match(original, /^\d+$/);
+	const rebind = `UPDATE lab.sites SET login_oid='writer_4'::regrole
+ WHERE site=4 AND login_oid=${original}::oid RETURNING site;`;
+	assert.equal(sql(rebind), '4');
+	assert.equal(sql(rebind), '');
+	verify(site, 'selected');
+	// 導入先 5 はまだ selected。遷移済みという理由で拒否されるケースを除外する。
+	assert.equal(asWriter(site, append(5) + append(site)), 'f\nt');
+	verify(5, 'selected');
+	verify(site, 'first');
+	console.log('PASS password rotation, same-name recreation and explicit re-registration');
+}
+
+function start(directory) {
+	// 旧パスワード拒否と単なる接続失敗を区別するため、試験サーバーの応答言語を固定する。
+	ctl(
+		directory,
+		'-l',
+		join(root, 'server.log'),
+		'-o',
+		'-h 127.0.0.1 -c lc_messages=C -p ' + port,
+		'start'
+	);
+	assert.equal(
+		sql(
+			"SELECT current_setting('fsync'),current_setting('synchronous_commit'),pg_is_in_recovery();"
+		),
+		'on|on|f'
+	);
+}
+function stop(directory) {
+	ctl(directory, '-m', 'fast', 'stop');
+	assert(!existsSync(join(directory, 'postmaster.pid')));
+}
+
+function initialize(directory) {
 	writeFileSync(pw, env.PGPASSWORD + '\n', { mode: 0o600 });
 	run('initdb', [
 		'-D',
-		data,
+		directory,
 		'-U',
 		'lab',
 		'--pwfile=' + pw,
@@ -339,36 +415,69 @@ try {
 		'UTF8'
 	]);
 	rmSync(pw);
-	ctl('-l', join(root, 'server.log'), '-o', '-h 127.0.0.1 -p ' + port, 'start');
-	assert.equal(
-		sql(
-			"SELECT current_setting('fsync'),current_setting('synchronous_commit'),pg_is_in_recovery();"
-		),
-		'on|on|f'
-	);
+	start(directory);
 	sql(setup);
-	// 使い捨ての秘密は標準入力だけで設定し、設定失敗時の SQL も表示しない。
-	for (const [site, password] of passwords) {
-		const result = spawnSync(join(bin, 'psql'), client(), {
-			env,
-			windowsHide: true,
-			timeout: 10000,
-			stdio: ['pipe', 'ignore', 'ignore'],
-			input: `ALTER ROLE writer_${site} PASSWORD '${password}';`
-		});
-		assert.equal(result.status, 0, 'Failed to initialize test login');
-	}
+	for (const site of sites) setPassword(site);
+}
+
+// 管理接続で観測した値を試験プロセスに保持する。永続的な信頼の根拠には使えない。
+function observe() {
+	const row =
+		sql(`SELECT system_identifier, site, generation, operation, phase, encode(digest,'hex')
+ FROM pg_control_system() CROSS JOIN lab.records WHERE site=5 ORDER BY generation DESC LIMIT 1;`);
+	assert.match(row, /^\d+\|5\|(1\|10\|selected|2\|10\|opening)\|[0-9a-f]{64}$/);
+	const [cluster, site, generation, operation, phase, digest] = row.split('|');
+	return { cluster, record: { site, generation, operation, phase, digest } };
+}
+
+async function recordIdentity() {
+	const old = observe();
+	stop(data);
+	// 停止済みの試験専用クラスタだけを複製し、元の領域は上書きしない。
+	cpSync(data, snapshot, { recursive: true, errorOnExist: true, force: false });
+	start(data);
+	assert.deepEqual(observe(), old);
+	await lostCommitReply();
+	const latest = observe();
+	assert.equal(latest.cluster, old.cluster);
+	assert.equal(old.record.phase, 'selected');
+	assert.equal(latest.record.phase, 'opening');
+	stop(data);
+
+	start(snapshot);
+	// 設定側も古い値に戻ると一致してしまう。クラスタ ID だけでは鮮度を保証できない。
+	const restored = observe();
+	assert.deepEqual(restored, old);
+	assert.equal(restored.cluster, latest.cluster);
+	assert.equal(restored.record.generation, '1');
+	assert.equal(latest.record.generation, '2');
+	assert.equal(asWriter(5, append(5, 'second')), 't');
+	const fork = observe();
+	verify(5, 'second');
+	assert.deepEqual(fork, { ...latest, record: { ...latest.record, digest: fork.record.digest } });
+	assert.notEqual(fork.record.digest, latest.record.digest);
+	stop(snapshot);
+
+	initialize(other);
+	assert.equal(asWriter(5, append(5)), 't');
+	const replacement = observe();
+	assert.deepEqual(replacement.record, latest.record);
+	assert.notEqual(replacement.cluster, latest.cluster);
+	console.log('PASS rollback, divergent digest and replacement cluster on the same port');
+}
+
+try {
+	initialize(data);
 	permissions();
 	await race(1, true);
 	await race(2, false);
 	lostResult();
-	await lostCommitReply();
+	loginLifecycle();
+	await recordIdentity();
 } finally {
-	if (existsSync(join(data, 'postmaster.pid'))) ctl('-m', 'fast', 'stop');
-	if (
-		!existsSync(join(data, 'postmaster.pid')) &&
-		root.startsWith(prefix) &&
-		realpathSync(root) === root
-	)
+	for (const directory of [data, snapshot, other]) {
+		if (existsSync(join(directory, 'postmaster.pid'))) stop(directory);
+	}
+	if (root.startsWith(prefix) && realpathSync(root) === root)
 		rmSync(root, { recursive: true, force: true });
 }
