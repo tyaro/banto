@@ -21,6 +21,7 @@ const bin = resolve(process.argv[2]);
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
 env.PGPASSWORD = randomBytes(32).toString('hex');
 env.PGCONNECT_TIMEOUT = '5';
+const recordAdminEnv = { ...env, PGPASSWORD: randomBytes(32).toString('hex') };
 async function reservePorts() {
 	// 一方を解放してからもう一方を選ぶと同じポートを得ることがある。
 	const listeners = [createServer(), createServer()];
@@ -49,7 +50,7 @@ const external = join(root, 'external');
 const pw = join(root, 'pw');
 const sites = [1, 2, 3, 4, 5, 6, 7, 8];
 const passwords = new Map();
-const client = (site, endpoint = port) => [
+const client = (site, endpoint = port, user = site === undefined ? 'lab' : 'writer_' + site) => [
 	'-X',
 	'-w',
 	'-qAt',
@@ -60,7 +61,7 @@ const client = (site, endpoint = port) => [
 	'-p',
 	endpoint,
 	'-U',
-	site === undefined ? 'lab' : 'writer_' + site,
+	user,
 	'-d',
 	'postgres'
 ];
@@ -82,7 +83,14 @@ function run(tool, args, input, discard = false, environment = env) {
 	assert.equal(result.status, 0, result.stderr);
 	return result.stdout?.trim().replaceAll('\r\n', '\n');
 }
-const sql = (input, endpoint) => run('psql', client(undefined, endpoint), input);
+const sql = (input, endpoint) =>
+	run(
+		'psql',
+		client(undefined, endpoint),
+		input,
+		false,
+		endpoint === recordPort ? recordAdminEnv : env
+	);
 const ctl = (directory, ...args) => run('pg_ctl', ['-D', directory, '-w', ...args]);
 
 // 試験は selected → opening の一段階に限定。表と関数の所有者はログイン不能。
@@ -538,7 +546,8 @@ function stop(directory) {
 }
 
 function initializeCluster(directory, endpoint) {
-	writeFileSync(pw, env.PGPASSWORD + '\n', { mode: 0o600 });
+	const credentials = endpoint === recordPort ? recordAdminEnv : env;
+	writeFileSync(pw, credentials.PGPASSWORD + '\n', { mode: 0o600 });
 	run('initdb', [
 		'-D',
 		directory,
@@ -571,15 +580,47 @@ function observe() {
 	return { cluster, record: { site, generation, operation, phase, digest } };
 }
 
+const recordReader = 'cutover_reader';
+const recordWriter = 'cutover_writer';
+const recordReaderEnv = { ...env, PGPASSWORD: randomBytes(32).toString('hex') };
+const recordWriterEnv = { ...env, PGPASSWORD: randomBytes(32).toString('hex') };
+
+function createRecordLogin(user, credentials, endpoint) {
+	const result = spawnSync(join(bin, 'psql'), client(undefined, endpoint), {
+		env: endpoint === recordPort ? recordAdminEnv : env,
+		input: `CREATE ROLE ${user} LOGIN PASSWORD '${credentials.PGPASSWORD}';`,
+		windowsHide: true,
+		timeout: 10000,
+		stdio: ['pipe', 'ignore', 'ignore']
+	});
+	assert.equal(result.status, 0, `Could not create test role ${user}`);
+}
+
+function assertRecordDenied(user, credentials, statement, sqlstate) {
+	const result = spawnSync(
+		join(bin, 'psql'),
+		[...client(undefined, recordPort, user), '-v', 'VERBOSITY=verbose'],
+		{ env: credentials, input: statement, encoding: 'utf8', windowsHide: true, timeout: 10000 }
+	);
+	assert.equal(result.status, sqlstate === '28P01' ? 2 : 3);
+	assert.match(
+		result.stderr,
+		sqlstate === '28P01' ? /password authentication failed/ : new RegExp(`\\b${sqlstate}\\b`)
+	);
+}
+
 // 試験用の判定。接続先と最新行を同じ読取りで取得し、失敗時はローカルの値で補わない。
 function independentRecordDecision(expectedStore, configuration, endpoint = recordPort) {
 	let latest;
 	try {
-		latest = sql(
+		latest = run(
+			'psql',
+			client(undefined, endpoint, recordReader),
 			`SELECT system_identifier, source_id, site, generation, operation, phase, encode(digest,'hex')
 			FROM pg_control_system() CROSS JOIN public.cutover_record WHERE site=5
 			ORDER BY generation DESC LIMIT 1;`,
-			endpoint
+			false,
+			recordReaderEnv
 		);
 	} catch {
 		return 'unavailable';
@@ -609,6 +650,31 @@ async function recordIdentity() {
 		operation int NOT NULL, phase text NOT NULL, digest bytea NOT NULL,
 		PRIMARY KEY (site, generation));`;
 	sql(createRecord, recordPort);
+	createRecordLogin(recordReader, recordReaderEnv, recordPort);
+	createRecordLogin(recordWriter, recordWriterEnv, recordPort);
+	const grantReader = `GRANT SELECT ON public.cutover_record TO ${recordReader};
+		GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO ${recordReader};`;
+	sql(grantReader, recordPort);
+	sql(
+		`BEGIN;
+		CREATE ROLE cutover_owner NOLOGIN;
+		ALTER TABLE public.cutover_record OWNER TO cutover_owner;
+		CREATE FUNCTION public.append_opening(expected bigint, expected_source text, next_digest bytea)
+		RETURNS bigint LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+			INSERT INTO public.cutover_record
+			SELECT source_id,site,generation+1,operation,'opening',next_digest
+			FROM public.cutover_record WHERE site=5 AND generation=expected
+				AND source_id=expected_source AND phase='selected'
+				AND octet_length(next_digest)=32
+			ON CONFLICT (site,generation) DO NOTHING
+			RETURNING generation;
+		$$;
+		ALTER FUNCTION public.append_opening(bigint,text,bytea) OWNER TO cutover_owner;
+		REVOKE ALL ON FUNCTION public.append_opening(bigint,text,bytea) FROM PUBLIC;
+		GRANT EXECUTE ON FUNCTION public.append_opening(bigint,text,bytea) TO ${recordWriter};
+		COMMIT;`,
+		recordPort
+	);
 	assert.equal(independentRecordDecision(store, old), 'wrong or empty store');
 	// 観測済みの識別子は observe の数値検査を通過している。
 	sql(
@@ -616,16 +682,50 @@ async function recordIdentity() {
 		recordPort
 	);
 	assert.equal(independentRecordDecision(store, readConfig()), 'match');
+	assertRecordDenied('lab', env, 'SELECT 1;', '28P01');
+	assertRecordDenied(recordReader, recordReaderEnv, 'DELETE FROM public.cutover_record;', '42501');
+	assertRecordDenied(
+		recordReader,
+		recordReaderEnv,
+		"SELECT public.append_opening(1, 'x', sha256('first'));",
+		'42501'
+	);
+	assert.equal(
+		run(
+			'psql',
+			client(undefined, recordPort, recordWriter),
+			"SELECT has_table_privilege(current_user, 'public.cutover_record', 'INSERT');",
+			false,
+			recordWriterEnv
+		),
+		'f'
+	);
+	for (const statement of [
+		// 新しい主キーを固定値で指定し、SELECT 権限や主キーの重複に依存させない。
+		`INSERT INTO public.cutover_record VALUES ('${old.cluster}',5,99,10,'opening',sha256('first'));`,
+		'UPDATE public.cutover_record SET generation=9;',
+		'DELETE FROM public.cutover_record;',
+		'TRUNCATE public.cutover_record;'
+	])
+		assertRecordDenied(recordWriter, recordWriterEnv, statement, '42501');
 	stop(data);
 	// 停止済みの試験専用クラスタだけを複製し、元の領域は上書きしない。
 	cpSync(data, snapshot, { recursive: true, errorOnExist: true, force: false });
 	start(data);
 	assert.deepEqual(observe(), old);
 	// 外部を先に確定する。まだ旧構成を指している間は一致しない。
-	sql(
-		`INSERT INTO public.cutover_record VALUES ('${old.cluster}',5,2,10,'opening',sha256('first'));`,
-		recordPort
-	);
+	const openRecord = (expected, source = old.cluster) =>
+		run(
+			'psql',
+			client(undefined, recordPort, recordWriter),
+			`SELECT public.append_opening(${expected}, '${source}', sha256('first'));`,
+			false,
+			recordWriterEnv
+		);
+	assert.equal(openRecord(2), '');
+	assert.equal(openRecord(1, store), '');
+	assert.equal(openRecord(1), '2');
+	assert.equal(openRecord(1), '');
 	assert.equal(independentRecordDecision(store, readConfig()), 'different record');
 	await lostCommitReply();
 	const latest = observe();
@@ -665,12 +765,15 @@ async function recordIdentity() {
 	assert.notEqual(replacement.cluster, latest.cluster);
 	// 別サーバーが同一内容の記録を返しても、登録した保存先と一致しない。
 	sql(createRecord);
+	createRecordLogin(recordReader, recordReaderEnv, port);
+	sql(grantReader);
 	sql(
 		`INSERT INTO public.cutover_record VALUES ('${old.cluster}',5,2,10,'opening',sha256('first'));`
 	);
 	assert.equal(independentRecordDecision(store, latest, port), 'wrong or empty store');
 	assert.equal(independentRecordDecision(store, latest), 'match');
 	console.log('PASS rollback, divergent digest and replacement cluster on the same port');
+	console.log('PASS external record credentials, read-only verification and restricted append');
 	console.log(
 		'PASS independent latest record survives restore and rejects unavailable or wrong store'
 	);
