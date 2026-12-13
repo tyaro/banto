@@ -26,7 +26,7 @@ const data = join(root, 'data');
 const snapshot = join(root, 'snapshot');
 const other = join(root, 'other');
 const pw = join(root, 'pw');
-const sites = [1, 2, 3, 4, 5];
+const sites = [1, 2, 3, 4, 5, 6];
 const passwords = new Map();
 const client = (site, endpoint = port) => [
 	'-X',
@@ -166,13 +166,12 @@ function permissions() {
 	console.log('PASS login binding, permissions, wrong operation, generation and unknown site');
 }
 
-// 先行接続が未確定の間に後続が実際に待機したことを正本で確認する。
-async function race(site, commit) {
+async function withSessions(site, exercise) {
 	const sessions = [];
 	let failure;
-	const session = (name) => {
-		const child = spawn(join(bin, 'psql'), client(site), {
-			env: { ...writerEnv(site), PGAPPNAME: name },
+	const session = (name, login = site) => {
+		const child = spawn(join(bin, 'psql'), client(login), {
+			env: { ...writerEnv(login), PGAPPNAME: name },
 			windowsHide: true,
 			timeout: 30000
 		});
@@ -202,10 +201,10 @@ async function race(site, commit) {
 				if (end) child.stdin.end(statement, done);
 				else child.stdin.write(statement, done);
 			},
-			check(expected) {
+			check(expected, status = 0) {
 				if (failure) throw failure;
-				assert.equal(child.exitCode, 0, error);
-				assert.equal(output.trim(), expected);
+				assert.equal(child.exitCode, status, error);
+				assert.equal(output.trim().replaceAll('\r\n', '\n'), expected, name);
 			}
 		};
 		sessions.push(connection);
@@ -217,7 +216,7 @@ async function race(site, commit) {
 			if (failure) throw failure;
 			for (const { child } of sessions) {
 				if (child.exitCode !== null || child.signalCode !== null)
-					throw new Error('psql exited before the expected lock state: ' + condition);
+					throw new Error('psql exited before the expected session state: ' + condition);
 			}
 			if (sql('SELECT EXISTS(SELECT FROM pg_stat_activity WHERE ' + condition + ');') === 't')
 				return;
@@ -226,6 +225,17 @@ async function race(site, commit) {
 		}
 	}
 	try {
+		await exercise(session, waitFor);
+	} finally {
+		for (const { child } of sessions)
+			if (child.exitCode === null && child.signalCode === null) child.kill();
+		await Promise.all(sessions.map(({ closed }) => closed));
+	}
+}
+
+// 先行接続が未確定の間に後続が実際に待機したことを正本で確認する。
+async function race(site, commit) {
+	await withSessions(site, async (session, waitFor) => {
 		const first = session('leader');
 		const second = session('follower');
 		first.send('BEGIN; ' + append(site) + '\n');
@@ -243,11 +253,7 @@ async function race(site, commit) {
 		second.check(commit ? 'f' : 't');
 		verify(site, commit ? 'first' : 'second');
 		console.log('PASS concurrent append, leader ' + (commit ? 'committed' : 'disconnected'));
-	} finally {
-		for (const { child } of sessions)
-			if (child.exitCode === null && child.signalCode === null) child.kill();
-		await Promise.all(sessions.map(({ closed }) => closed));
-	}
+	});
 }
 
 function lostResult() {
@@ -340,22 +346,26 @@ function setPassword(site) {
 	passwords.set(site, password);
 }
 
+function expectLoginDenied(site, previous, reason) {
+	const stale = spawnSync(join(bin, 'psql'), client(site), {
+		env: previous,
+		windowsHide: true,
+		timeout: 10000,
+		input: 'SELECT 1;',
+		encoding: 'utf8',
+		stdio: ['pipe', 'ignore', 'pipe']
+	});
+	assert.equal(stale.status, 2, 'Unexpected connection result');
+	assert.match(stale.stderr, reason);
+}
+
 function loginLifecycle() {
 	const site = 4;
 	const identity = 'SELECT session_user::regrole::oid;';
 	const original = asWriter(site, identity);
 	const previous = writerEnv(site);
 	setPassword(site);
-	const stale = spawnSync(join(bin, 'psql'), client(site), {
-		env: previous,
-		windowsHide: true,
-		timeout: 10000,
-		input: identity,
-		encoding: 'utf8',
-		stdio: ['pipe', 'ignore', 'pipe']
-	});
-	assert.equal(stale.status, 2, 'Previous password must not open a new session');
-	assert.match(stale.stderr, /password authentication failed/);
+	expectLoginDenied(site, previous, /password authentication failed/);
 	assert.equal(asWriter(site, identity), original);
 	verify(site, 'selected');
 
@@ -376,6 +386,58 @@ function loginLifecycle() {
 	verify(5, 'selected');
 	verify(site, 'first');
 	console.log('PASS password rotation, same-name recreation and explicit re-registration');
+}
+
+// 失効だけでは古いスナップショットを破棄できないことを示す試験。実運用の順序は設計 §6。
+async function revokeSessions() {
+	await withSessions(6, async (session, waitFor) => {
+		const normal = session('normal');
+		const frozen = session('frozen');
+		const control = session('control', 5);
+		const read = 'SELECT count(*) FROM lab.own_records;\n';
+		normal.send(read);
+		frozen.send('BEGIN ISOLATION LEVEL REPEATABLE READ; ' + read);
+		control.send(read);
+		await waitFor(`(SELECT count(*) FROM pg_stat_activity
+			WHERE application_name IN ('normal','frozen','control')
+			AND state IN ('idle','idle in transaction') AND query LIKE 'SELECT count(*) FROM lab.own_records%')=3`);
+
+		setPassword(6);
+		sql('ALTER ROLE writer_6 NOLOGIN;');
+		expectLoginDenied(6, writerEnv(6), /not permitted to log in/);
+		normal.send('SELECT site FROM lab.own_records;\n');
+		await waitFor(
+			"application_name='normal' AND state='idle' AND query LIKE 'SELECT site FROM lab.own_records%'"
+		);
+		assert.equal(
+			sql("DELETE FROM lab.sites WHERE site=6 AND login_oid='writer_6'::regrole RETURNING site;"),
+			'6'
+		);
+		// 通常接続は失効を認識する。古いトランザクションはまだ追記できるので確定させない。
+		for (const connection of [normal, frozen]) connection.send(read + append(6) + '\n');
+		await waitFor(`(SELECT count(*) FROM pg_stat_activity WHERE application_name IN ('normal','frozen')
+			AND state IN ('idle','idle in transaction') AND query LIKE 'SELECT lab.opening%')=2`);
+		const target =
+			"datname=current_database() AND usesysid='writer_6'::regrole AND backend_type='client backend'";
+		assert.equal(
+			sql(`SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity
+			WHERE ${target} AND application_name IN ('normal','frozen');`),
+			't\nt'
+		);
+		assert.equal(sql(`SELECT count(*) FROM pg_stat_activity WHERE ${target};`), '0');
+		for (const connection of [normal, frozen]) connection.send('SELECT 1;\n', true);
+		control.send(read, true);
+		await Promise.all([normal.closed, frozen.closed, control.closed]);
+		normal.check('1\n6\n0\nf', 2);
+		frozen.check('1\n1\nt', 2);
+		control.check('1\n1');
+	});
+	assert.equal(sql('SELECT generation,phase FROM lab.records WHERE site=6;'), '1|selected');
+	// ログインだけを再許可しても登録が復活しないことを確認する。
+	sql('ALTER ROLE writer_6 LOGIN;');
+	assert.equal(asWriter(6, 'SELECT count(*) FROM lab.own_records;' + append(6)), '0\nf');
+	sql('ALTER ROLE writer_6 NOLOGIN;');
+	console.log('PASS login suspension, snapshot isolation, scoped disconnect and rollback');
 }
 
 function start(directory) {
@@ -466,6 +528,9 @@ async function recordIdentity() {
 	console.log('PASS rollback, divergent digest and replacement cluster on the same port');
 }
 
+// 試験と停止の両方が失敗しても、最初の例外を上書きしない。
+const failures = [];
+const clusters = [data, snapshot, other];
 try {
 	initialize(data);
 	permissions();
@@ -473,11 +538,27 @@ try {
 	await race(2, false);
 	lostResult();
 	loginLifecycle();
+	await revokeSessions();
 	await recordIdentity();
-} finally {
-	for (const directory of [data, snapshot, other]) {
-		if (existsSync(join(directory, 'postmaster.pid'))) stop(directory);
-	}
-	if (root.startsWith(prefix) && realpathSync(root) === root)
-		rmSync(root, { recursive: true, force: true });
+} catch (error) {
+	failures.push(error);
 }
+for (const directory of clusters) {
+	try {
+		if (existsSync(join(directory, 'postmaster.pid'))) stop(directory);
+	} catch (error) {
+		failures.push(new Error(`Failed to stop test cluster: ${directory}`, { cause: error }));
+	}
+}
+try {
+	if (
+		!clusters.some((dir) => existsSync(join(dir, 'postmaster.pid'))) &&
+		root.startsWith(prefix) &&
+		realpathSync(root) === root
+	)
+		rmSync(root, { recursive: true, force: true });
+} catch (error) {
+	failures.push(error);
+}
+if (failures.length === 1) throw failures[0];
+if (failures.length > 1) throw new AggregateError(failures, 'PostgreSQL lab and cleanup failures');
