@@ -722,6 +722,76 @@ async function checkRecordConnectivity(store, latest, checkpoint) {
 	console.log('PASS live checkpoint and record reads are both required without an Internet probe');
 }
 
+// 固定のファイル名を使い、親が作った試験専用ディレクトリの中だけで書き込む。
+const checkpointWriterProgram = `
+	import { closeSync, fsyncSync, openSync, renameSync, writeSync } from 'node:fs';
+
+	const [boundary, value] = process.argv.slice(1);
+	const split = Math.floor(value.length / 2);
+	const temporary = openSync('checkpoint.next', 'wx');
+	writeSync(temporary, value.slice(0, split));
+	if (boundary !== 'partial') {
+		writeSync(temporary, value.slice(split));
+		fsyncSync(temporary);
+		closeSync(temporary);
+		if (boundary === 'replaced') renameSync('checkpoint.next', 'checkpoint');
+	}
+	process.stdout.write(boundary);
+	setInterval(() => {}, 1000);
+`;
+
+async function stopCheckpointWriter(directory, boundary, value) {
+	const child = spawn(
+		process.execPath,
+		['--input-type=module', '-e', checkpointWriterProgram, boundary, value],
+		{ cwd: directory, stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000, windowsHide: true }
+	);
+	const closed = once(child, 'close');
+	let errorOutput = '';
+	child.stderr.setEncoding('utf8').on('data', (chunk) => {
+		errorOutput += chunk;
+	});
+	try {
+		const reached = await Promise.race([
+			once(child.stdout, 'data').then(([value]) => value.toString()),
+			closed.then(() => null)
+		]);
+		assert.equal(reached, boundary, errorOutput);
+		assert.equal(child.kill('SIGKILL'), true);
+		const [code, signal] = await closed;
+		assert.equal(code, null);
+		assert.equal(signal, 'SIGKILL');
+	} finally {
+		if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+		await closed;
+	}
+}
+
+async function checkCheckpointWriterInterruption(store, old, latest, pending, confirmed) {
+	for (const boundary of ['partial', 'synced', 'replaced']) {
+		const directory = mkdtempSync(join(root, 'checkpoint-writer-'));
+		const canonical = join(directory, 'checkpoint');
+		const temporary = join(directory, 'checkpoint.next');
+		writeFileSync(canonical, pending, { flag: 'wx' });
+		await stopCheckpointWriter(directory, boundary, confirmed);
+
+		if (boundary === 'replaced') {
+			assert.equal(existsSync(temporary), false);
+			assert.equal(readFileSync(canonical, 'utf8'), confirmed);
+			assert.equal(decisionWithCheckpoint(store, old, canonical), 'different record');
+			assert.equal(decisionWithCheckpoint(store, latest, canonical), 'match');
+		} else {
+			const expected =
+				boundary === 'partial' ? confirmed.slice(0, Math.floor(confirmed.length / 2)) : confirmed;
+			assert.equal(readFileSync(temporary, 'utf8'), expected);
+			assert.equal(readFileSync(canonical, 'utf8'), pending);
+			assert.equal(decisionWithCheckpoint(store, latest, canonical), 'checkpoint pending');
+			assert.equal(decisionWithCheckpoint(store, old, canonical), 'checkpoint pending');
+		}
+	}
+	console.log('PASS forced writer exit before and after checkpoint replacement');
+}
+
 async function recordIdentity() {
 	const old = observe();
 	const config = join(root, 'startup.json');
@@ -937,6 +1007,13 @@ async function recordIdentity() {
 	);
 	console.log('PASS pending and confirmed checkpoints block startup at each update boundary');
 	await checkRecordConnectivity(store, latest, checkpoint);
+	await checkCheckpointWriterInterruption(
+		store,
+		old,
+		latest,
+		pending,
+		`confirmed|${proposedCheckpoint}`
+	);
 }
 
 // 試験と停止の両方が失敗しても、最初の例外を上書きしない。
