@@ -737,7 +737,7 @@ const checkpointWriterProgram = `
 		if (boundary === 'replaced') renameSync('checkpoint.next', 'checkpoint');
 	}
 	process.stdout.write(boundary);
-	setInterval(() => {}, 1000);
+	setTimeout(() => process.exit(1), 15000);
 `;
 
 async function stopCheckpointWriter(directory, boundary, value) {
@@ -790,6 +790,122 @@ async function checkCheckpointWriterInterruption(store, old, latest, pending, co
 		}
 	}
 	console.log('PASS forced writer exit before and after checkpoint replacement');
+}
+
+// 試験用の排他。正本の読み直しと置換を同じロックの下で行う。
+const competingCheckpointWriter = `
+	import { closeSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+	import { once } from 'node:events';
+
+	const [mode, expected, proposed] = process.argv.slice(1);
+	let lock;
+	try {
+		lock = openSync('checkpoint.lock', 'wx');
+	} catch (error) {
+		if (error.code !== 'EEXIST') throw error;
+		console.log('busy');
+	}
+	if (lock !== undefined) {
+		try {
+			if (readFileSync('checkpoint', 'utf8') !== expected) {
+				console.log('stale');
+			} else {
+				if (mode === 'hold') {
+					console.log('locked');
+					const deadline = setTimeout(() => process.exit(1), 15000);
+					const [command] = await once(process.stdin, 'data');
+					clearTimeout(deadline);
+					if (command.toString() !== 'commit') throw new Error('Unexpected test command');
+				}
+				const next = openSync('checkpoint.next', 'wx');
+				try {
+					writeFileSync(next, proposed);
+					fsyncSync(next);
+				} finally {
+					closeSync(next);
+				}
+				renameSync('checkpoint.next', 'checkpoint');
+				console.log('written');
+			}
+		} finally {
+			closeSync(lock);
+			unlinkSync('checkpoint.lock');
+		}
+	}
+`;
+
+async function checkConcurrentCheckpointWriters(pending, confirmed, alternative) {
+	for (const interrupted of [false, true]) {
+		const directory = mkdtempSync(join(root, 'checkpoint-exclusive-'));
+		const canonical = join(directory, 'checkpoint');
+		const lock = join(directory, 'checkpoint.lock');
+		writeFileSync(canonical, pending, { flag: 'wx' });
+		const args = (mode, value) => [
+			'--input-type=module',
+			'-e',
+			competingCheckpointWriter,
+			mode,
+			pending,
+			value
+		];
+		const contender = () => {
+			const result = spawnSync(process.execPath, args('try', alternative), {
+				cwd: directory,
+				encoding: 'utf8',
+				windowsHide: true,
+				timeout: 5000
+			});
+			assert.ifError(result.error);
+			assert.equal(result.status, 0, result.stderr);
+			return result.stdout.trim();
+		};
+		const owner = spawn(process.execPath, args('hold', confirmed), {
+			cwd: directory,
+			windowsHide: true,
+			timeout: 12000
+		});
+		const closed = once(owner, 'close');
+		let diagnostic = '';
+		let inputError;
+		owner.stderr.setEncoding('utf8').on('data', (chunk) => {
+			diagnostic += chunk;
+		});
+		owner.stdin.on('error', (error) => {
+			inputError = error;
+		});
+		try {
+			const phase = await Promise.race([
+				once(owner.stdout, 'data').then(([chunk]) => chunk.toString().trim()),
+				closed.then(() => null)
+			]);
+			assert.equal(phase, 'locked', diagnostic);
+			assert.equal(contender(), 'busy');
+			assert.equal(readFileSync(canonical, 'utf8'), pending);
+			assert.equal(existsSync(join(directory, 'checkpoint.next')), false);
+			if (interrupted) {
+				assert.equal(owner.kill('SIGKILL'), true);
+				assert.deepEqual(await closed, [null, 'SIGKILL']);
+				assert.equal(existsSync(lock), true);
+				assert.equal(contender(), 'busy');
+				assert.equal(readFileSync(canonical, 'utf8'), pending);
+			} else {
+				owner.stdout.resume();
+				owner.stdin.end('commit');
+				assert.deepEqual(await closed, [0, null], diagnostic);
+				assert.ifError(inputError);
+				assert.equal(existsSync(lock), false);
+				assert.equal(contender(), 'stale');
+				assert.equal(readFileSync(canonical, 'utf8'), confirmed);
+				assert.equal(existsSync(lock), false);
+			}
+		} finally {
+			if (owner.exitCode === null && owner.signalCode === null) owner.kill('SIGKILL');
+			await closed;
+		}
+	}
+	console.log(
+		'PASS concurrent checkpoint writers reject lock contention, stale writes and abandoned locks'
+	);
 }
 
 async function recordIdentity() {
@@ -1013,6 +1129,11 @@ async function recordIdentity() {
 		latest,
 		pending,
 		`confirmed|${proposedCheckpoint}`
+	);
+	await checkConcurrentCheckpointWriters(
+		pending,
+		`confirmed|${proposedCheckpoint}`,
+		`confirmed|${store}|${recordTuple(fork)}`
 	);
 }
 
