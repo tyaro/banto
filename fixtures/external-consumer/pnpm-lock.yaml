@@ -46,7 +46,7 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1(@sveltejs/kit@3.5.2(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2)(vite@8.4.2(@types/node@26.6.6)))(svelte@5.60.2)(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)))
       '@sveltejs/kit':
-        specifier: ^3.5.0
+        specifier: ^3.5.2
         version: 3.5.2(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2)(vite@8.4.2(@types/node@26.6.6)))(svelte@5.60.2)(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6))
       '@sveltejs/vite-plugin-svelte':
         specifier: ^7.3.3
@@ -70,7 +70,7 @@ importers:
         specifier: ^6.0.0
         version: 6.0.3
       vite:
-        specifier: ^8.4.1
+        specifier: ^8.4.2
         version: 8.4.2(@types/node@26.6.6)
       vitest:
         specifier: ^5.1.2
