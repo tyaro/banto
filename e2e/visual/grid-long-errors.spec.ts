@@ -137,6 +137,13 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		);
 		await expect(alert).toBeInViewport();
 		expect(await alert.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+		const notice = first.locator('.late-save-error').filter({ has: page.getByRole('alert') });
+		expect(
+			await notice.evaluate((el) => {
+				const { left, right } = el.getBoundingClientRect();
+				return left >= 0 && right <= document.documentElement.clientWidth;
+			})
+		).toBe(true);
 		await expect(switchPage).toBeFocused();
 		await expect(page.getByLabel('Save calls')).toHaveText('1');
 
@@ -145,6 +152,7 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		await expect(grid).toBeFocused();
 		await switchPage.click();
 		await expect(notes).toHaveText('Notes 1');
+		await expect(page.getByLabel('Save calls')).toHaveText('1');
 	});
 }
 
