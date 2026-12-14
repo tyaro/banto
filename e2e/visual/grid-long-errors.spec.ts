@@ -40,7 +40,7 @@ test.afterAll(() => {
 	if (bundleDir) rmSync(bundleDir, { recursive: true, force: true });
 });
 
-async function start(page: Page, locale: string, mode: string, index: number) {
+async function start(page: Page, locale: string, mode: string, index: number, paged = false) {
 	const copy: Record<string, string> = JSON.parse(
 		readFileSync(
 			new URL(`../../apps/admin-template/messages/${locale}.json`, import.meta.url),
@@ -48,12 +48,17 @@ async function start(page: Page, locale: string, mode: string, index: number) {
 		)
 	);
 	const header = locale === 'ja' ? 'メモ' : 'Notes';
-	const error =
+	const longError =
 		(locale === 'ja' ? '入力内容を確認してください。' : 'Please check the entered value. ').repeat(
 			16
 		) +
 		'VeryLongErrorWithoutSpaces'.repeat(12) +
 		' END-OF-ERROR';
+	const error = paged
+		? locale === 'ja'
+			? 'サーバーが応答しませんでした。変更内容を確認してから、もう一度保存してください。'
+			: 'The server did not respond. Check your changes before trying to save again.'
+		: longError;
 	await page.route(`**${prefix}**`, async (route) => {
 		const relative =
 			decodeURIComponent(new URL(route.request().url()).pathname.slice(prefix.length)) ||
@@ -78,7 +83,10 @@ async function start(page: Page, locale: string, mode: string, index: number) {
 			header,
 			error,
 			errorLabel: copy['grid.inlineEditErrorLabel'],
-			errorHint: copy['grid.inlineEditErrorHint']
+			errorHint: copy['grid.inlineEditErrorHint'],
+			lateError: copy['grid.inlineEditLateError'],
+			lateErrorDismiss: copy['grid.inlineEditLateErrorDismiss'],
+			paged
 		}
 	);
 	await page.goto(prefix);
@@ -98,6 +106,60 @@ async function start(page: Page, locale: string, mode: string, index: number) {
 		first: page.getByRole('region', { name: 'First grid', exact: true }),
 		second: page.getByRole('region', { name: 'Second grid', exact: true })
 	};
+}
+
+for (const [index, locale] of ['ja', 'en'].entries()) {
+	test(`a rejected save is reported after switching pages (${locale})`, async ({ page }) => {
+		await page.setViewportSize({ width: 320, height: 900 });
+		const { copy, header, error, first } = await start(page, locale, 'client', index, true);
+		const grid = first.getByRole('grid');
+		const notes = grid.locator('[data-cell-row="0"][data-cell-field="notes"]');
+		const editor = grid.getByRole('textbox', { name: header, exact: true });
+		const switchPage = page.getByRole('button', { name: 'Switch page', exact: true });
+		await page.getByLabel('Save behavior').selectOption('defer');
+		await notes.dblclick();
+		await editor.fill('Unsaved notes');
+		await switchPage.click();
+
+		await expect(page.getByLabel('Save calls')).toHaveText('1');
+		await expect(editor).toHaveCount(0);
+		await expect(notes).toHaveText('Notes 2');
+		await expect(switchPage).toBeFocused();
+		await expect(first.getByRole('alert')).toHaveCount(0);
+
+		await page.locator('#reject-save').evaluate((el: HTMLButtonElement) => el.click());
+		const alert = first.getByRole('alert');
+		await expect(alert).toHaveText(
+			copy['grid.inlineEditLateError']
+				.replace('{rowLabel}', '1')
+				.replace('{header}', header)
+				.replace('{message}', error)
+		);
+		await expect(alert).toBeInViewport();
+		expect(await alert.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+		const notice = first.locator('.late-save-error').filter({ has: page.getByRole('alert') });
+		const dismiss = notice.getByRole('button', { name: copy['grid.inlineEditLateErrorDismiss'] });
+		expect(
+			await dismiss.evaluate((button) => {
+				const frame = button.closest('.late-save-error')?.getBoundingClientRect();
+				const bounds = button.getBoundingClientRect();
+				return {
+					noticeFitsViewport:
+						!!frame && frame.left >= 0 && frame.right <= document.documentElement.clientWidth,
+					buttonFitsNotice: !!frame && bounds.left >= frame.left && bounds.right <= frame.right
+				};
+			})
+		).toEqual({ noticeFitsViewport: true, buttonFitsNotice: true });
+		await expect(switchPage).toBeFocused();
+		await expect(page.getByLabel('Save calls')).toHaveText('1');
+
+		await dismiss.click();
+		await expect(alert).toHaveCount(0);
+		await expect(grid).toBeFocused();
+		await switchPage.click();
+		await expect(notes).toHaveText('Notes 1');
+		await expect(page.getByLabel('Save calls')).toHaveText('1');
+	});
 }
 
 async function metrics(grid: Locator) {
