@@ -1861,3 +1861,10 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 2. `disabled=false` を含む認証設定全体の保存を `probe.require_login(...)` に移す。再保存でも管理者の資格が要る。ログイン無しモードの権限だけなら `set_auth_disabled_permissions` を使える。
 3. Tauri の identity コマンドでは `AuthState::authenticate_external_with_link` でセッション・権限・接続状態をまとめて取得する。
 4. 権限不足の利用者で保存が拒否されること、発行元の停止時に LAN 待受を無効化してからログイン無しへ戻せることを確認する。手順は[参加のレシピ §3・§5・§6](recipes/join-shared-identity.md)。
+
+### 例 25: v13.0.0 → v13.1.0（PostgreSQL バックアップと共通 Wizard）
+
+1. **A（Git 依存）**。利用する `@banto/*` と `banto-*` の参照を公開済みの `v13.1.0` タグに揃え、消費側のロックファイルを更新する。`Wizard` やパネル表示の待機設定は、採用するアプリで配線する。
+2. **B（テンプレートのコピー）**。別窓の読み上げを直すアプリはダッシュボード・パネル画面と Tauri 側の設定を合わせて取り込む。Tauri の起動時スタイルは `app.html` の CSP 修正を、SQLite では設定画面の復元予約メッセージの修正を取り込む。[v13.1.0 の下流メモ](downstream-notes.md#v1310) を参照。
+3. **C（DB・設定）**。追加 migration は不要。PostgreSQL バックアップを使う場合は、`postgres` 機能付きの `banto-serve` を使い、保存先などを設定する。コピー済みのアプリでは設定画面・provider・バックエンドの配線を一緒に取り込む。バックアップの作成後は、保管内容の検査と空の DB・専用添付先への試験復元を行う。本番切替は保留中。[バックアップのレシピ](recipes/database-backup.md#postgresql-利用時のバックアップ運用) を参照。
+4. `pnpm check`・`pnpm build`・`cargo test` を実行する。別窓の変更を取り込んだ場合は Windows の Tauri で開閉とフォーカスを確認し、NVDA で見出しを確認する。取り込んだ範囲を同期記録に残す。
