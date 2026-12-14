@@ -726,9 +726,10 @@ async function checkRecordConnectivity(store, latest, checkpoint) {
 
 // 固定のファイル名を使い、親が作った試験専用ディレクトリの中だけで書き込む。
 const checkpointWriterProgram = `
-	import { closeSync, fsyncSync, openSync, renameSync, writeSync } from 'node:fs';
+	import { closeSync, fsyncSync, openSync, renameSync, writeFileSync, writeSync } from 'node:fs';
 
 	const [boundary, value] = process.argv.slice(1);
+	if (boundary === 'recovery-replaced') writeFileSync('checkpoint.recovery', '', { flag: 'wx' });
 	const split = Math.floor(value.length / 2);
 	const temporary = openSync('checkpoint.next', 'wx');
 	writeSync(temporary, value.slice(0, split));
@@ -736,13 +737,15 @@ const checkpointWriterProgram = `
 		writeSync(temporary, value.slice(split));
 		fsyncSync(temporary);
 		closeSync(temporary);
-		if (boundary === 'replaced') renameSync('checkpoint.next', 'checkpoint');
+		if (boundary === 'replaced' || boundary === 'recovery-replaced') {
+			renameSync('checkpoint.next', 'checkpoint');
+		}
 	}
 	process.stdout.write(boundary);
 	setTimeout(() => process.exit(1), 15000);
 `;
 
-async function stopCheckpointWriter(directory, boundary, value) {
+async function stopCheckpointWriter(directory, boundary, value, onReached) {
 	const child = spawn(
 		process.execPath,
 		['--input-type=module', '-e', checkpointWriterProgram, boundary, value],
@@ -759,10 +762,12 @@ async function stopCheckpointWriter(directory, boundary, value) {
 			closed.then(() => null)
 		]);
 		assert.equal(reached, boundary, errorOutput);
+		onReached?.(child);
 		assert.equal(child.kill('SIGKILL'), true);
 		const [code, signal] = await closed;
 		assert.equal(code, null);
 		assert.equal(signal, 'SIGKILL');
+		return child;
 	} finally {
 		if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
 		await closed;
@@ -839,6 +844,7 @@ const competingCheckpointWriter = `
 // 試験の親は自分が起動した子の終了をハンドルで確認できる。PID や経過時間で代用しない。
 function recoverAbandonedCheckpoint(directory, owner, store, configuration, expectedPending) {
 	if (owner?.signalCode !== 'SIGKILL') return 'owner exit not verified';
+	if (!expectedPending.startsWith('pending|')) return 'unexpected state';
 	const lock = join(directory, 'checkpoint.lock');
 	const canonical = join(directory, 'checkpoint');
 	const guard = join(directory, 'checkpoint.recovery');
@@ -867,6 +873,77 @@ function recoverAbandonedCheckpoint(directory, owner, store, configuration, expe
 	}
 }
 
+// 試験の親だけが再開を指示し、保持した復旧ガードを使う。別の復旧は引き続き取得できない。
+function resumeInterruptedRecovery(directory, recoveryOwner, store, configuration, confirmed) {
+	if (recoveryOwner?.signalCode !== 'SIGKILL') return 'recovery exit not verified';
+	const lock = join(directory, 'checkpoint.lock');
+	const guard = join(directory, 'checkpoint.recovery');
+	const canonical = join(directory, 'checkpoint');
+	if (
+		!confirmed.startsWith('confirmed|') ||
+		!existsSync(lock) ||
+		!existsSync(guard) ||
+		existsSync(join(directory, 'checkpoint.next')) ||
+		readFileSync(canonical, 'utf8') !== confirmed
+	) {
+		return 'unexpected state';
+	}
+	const decision = decisionWithCheckpointValue(store, configuration, confirmed);
+	if (decision !== 'match') return decision;
+	unlinkSync(lock);
+	unlinkSync(guard);
+	return 'recovered';
+}
+
+async function checkInterruptedRecovery(directory, store, old, latest, fork, confirmed, contender) {
+	const lock = join(directory, 'checkpoint.lock');
+	const guard = join(directory, 'checkpoint.recovery');
+	const canonical = join(directory, 'checkpoint');
+	// 起動役を模擬する。比較値だけの照合の前に、同じ試験領域の排他状態を確認する。
+	const startup = (configuration) =>
+		existsSync(lock) || existsSync(guard)
+			? 'recovery required'
+			: decisionWithCheckpoint(store, configuration, canonical);
+	const resume = (owner, configuration = latest) =>
+		resumeInterruptedRecovery(directory, owner, store, configuration, confirmed);
+	const assertBlocked = () => {
+		assert.equal(existsSync(lock), true);
+		assert.equal(existsSync(guard), true);
+		assert.equal(readFileSync(canonical, 'utf8'), confirmed);
+		assert.equal(contender(), 'busy');
+		assert.equal(startup(old), 'recovery required');
+		assert.equal(startup(latest), 'recovery required');
+	};
+
+	assert.equal(decisionWithCheckpointValue(store, latest, confirmed), 'match');
+	const recoveryOwner = await stopCheckpointWriter(
+		directory,
+		'recovery-replaced',
+		confirmed,
+		(owner) => {
+			assert.equal(resume(owner), 'recovery exit not verified');
+		}
+	);
+	assert.equal(resume(null), 'recovery exit not verified');
+	assert.equal(resume(recoveryOwner, fork), 'different record');
+	assertBlocked();
+
+	stop(external);
+	try {
+		assert.equal(resume(recoveryOwner), 'unavailable');
+		assertBlocked();
+	} finally {
+		start(external, recordPort);
+	}
+	assert.equal(resume(recoveryOwner), 'recovered');
+	assert.equal(existsSync(lock), false);
+	assert.equal(existsSync(guard), false);
+	assert.equal(readFileSync(canonical, 'utf8'), confirmed);
+	assert.equal(contender(), 'stale');
+	assert.equal(startup(old), 'different record');
+	assert.equal(startup(latest), 'match');
+}
+
 async function checkConcurrentCheckpointWriters(
 	store,
 	old,
@@ -876,7 +953,7 @@ async function checkConcurrentCheckpointWriters(
 	confirmed,
 	alternative
 ) {
-	for (const interrupted of [false, true]) {
+	for (const scenario of ['normal', 'abandoned', 'interrupted recovery']) {
 		const directory = mkdtempSync(join(root, 'checkpoint-exclusive-'));
 		const canonical = join(directory, 'checkpoint');
 		const lock = join(directory, 'checkpoint.lock');
@@ -923,7 +1000,7 @@ async function checkConcurrentCheckpointWriters(
 			assert.equal(contender(), 'busy');
 			assert.equal(readFileSync(canonical, 'utf8'), pending);
 			assert.equal(existsSync(join(directory, 'checkpoint.next')), false);
-			if (interrupted) {
+			if (scenario !== 'normal') {
 				assert.equal(
 					recoverAbandonedCheckpoint(directory, owner, store, latest, pending),
 					'owner exit not verified'
@@ -933,6 +1010,10 @@ async function checkConcurrentCheckpointWriters(
 				assert.equal(existsSync(lock), true);
 				assert.equal(contender(), 'busy');
 				assert.equal(readFileSync(canonical, 'utf8'), pending);
+				if (scenario === 'interrupted recovery') {
+					await checkInterruptedRecovery(directory, store, old, latest, fork, confirmed, contender);
+					continue;
+				}
 				assert.equal(
 					recoverAbandonedCheckpoint(directory, null, store, latest, pending),
 					'owner exit not verified'
@@ -988,6 +1069,7 @@ async function checkConcurrentCheckpointWriters(
 		'PASS concurrent checkpoint writers reject lock contention, stale writes and abandoned locks'
 	);
 	console.log('PASS abandoned lock recovery requires owner exit and a fresh matching record');
+	console.log('PASS interrupted recovery keeps startup blocked until fresh external verification');
 }
 
 async function recordIdentity() {
