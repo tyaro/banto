@@ -22,6 +22,18 @@
 
 ## [Unreleased]
 
+## [13.1.0] - 2026-12-15
+
+管理者向けの PostgreSQL バックアップと、複数手順の画面を組み立てる `Wizard` を追加しました。PostgreSQL の復元は事前検査・隔離復元・切替候補の準備までが対象です。本番切替は保留中です。
+
+### 下流での取り込み
+
+- **A（共通パッケージ・クレート）**。Git 依存は `v13.1.0` に揃えられます。`@banto/ui` の `Wizard`、PostgreSQL バックアップの Rust API、`banto-tauri-panel` の `Builder::wait_for_ready` が追加されました。
+- **B（コピーしたテンプレート）**。ダッシュボード別窓のフォーカスと読み上げ、Tauri の CSP、SQLite の復元予約メッセージ、scaffold の修正は、各アプリで使う差分を取り込んでください。
+- **C（DB・設定）**。追加 migration はありません。PostgreSQL バックアップは `banto-serve` で明示的に有効にします。標準 Tauri の DB は SQLite です。[更新手順・例 25](docs/upgrading.md#例-25-v1300--v1310postgresql-バックアップと共通-wizard) と [下流の追従メモ](docs/downstream-notes.md#v1310) を参照してください。
+
+### 変更と検証の記録
+
 - test(grid): ページを切り替えた後に保存が失敗した場合の通知とフォーカス復帰を Chromium で検証するようにした。
 - test: Grid とフォームの年を省略した日付・日時の試験を固定時計で実行するようにした。
 - test(grid): 年を省略した日付の Tab 確定と範囲外エラーを、実行年に依存せず両方検証するようにした。
@@ -74,6 +86,8 @@
 - fix(admin): Tauri の CSP で起動時のレイアウトと読み上げ用の要素のスタイルが無効になる問題を修正した。
 
 - test(fixtures): Git 依存の PDF ビューアが同一オリジンの worker を使い、ページ送り後も見本の PDF を描画することを外部利用テストで確認する（#1189）。
+
+- chore(deps): フロントエンドの依存 8 件（#1250）と Rust の `if-addrs`（#1248）を更新した。
 
 - chore(fixtures): 外部利用 fixture の参照先を `v13.0.0` に更新し、[13.0.0] に検証結果を追記した。
 
