@@ -376,19 +376,32 @@ describe('the grid’s edit state machine with @banto/ui DateInput (§5.8)', () 
 		expect(onCellEdit.mock.calls[1][0]).toMatchObject({ value: '2026-11-27', oldValue: null });
 	});
 
-	it('Tab commits a typed year-less day as this year’s', async () => {
-		const { cell, onCellEdit } = setup({
-			provided: { date: DateInput },
-			onCellEdit: () => {}
-		});
-		const input = await startEditing(cell(1));
-		await fireEvent.input(input, { target: { value: '11/10' } });
-		await fireEvent.keyDown(input, { key: 'Tab' });
-		await tick();
-		const year = new Date().getFullYear();
-		// Out of the 2026 range in other years: then it is the validator's error.
-		if (year === 2026) expect(onCellEdit.mock.calls[0][0]).toMatchObject({ value: '2026-11-10' });
-		else expect(input.getAttribute('aria-invalid')).toBe('true');
+	it.each([
+		{ year: 2026, committed: '2026-11-10' },
+		{ year: 2027, committed: null }
+	])('Tab validates a typed year-less day in $year', async ({ year, committed }) => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(year, 10, 10, 12));
+		try {
+			const { cell, onCellEdit } = setup({
+				provided: { date: DateInput },
+				onCellEdit: () => {}
+			});
+			const input = await startEditing(cell(1));
+			await fireEvent.input(input, { target: { value: '11/10' } });
+			await fireEvent.keyDown(input, { key: 'Tab' });
+			await tick();
+			if (committed === null) {
+				expect(onCellEdit).not.toHaveBeenCalled();
+				expect(input.getAttribute('aria-invalid')).toBe('true');
+			} else {
+				expect(onCellEdit).toHaveBeenCalledExactlyOnceWith(
+					expect.objectContaining({ value: committed })
+				);
+			}
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('an impossible day or one out of range is an error; clearing commits null', async () => {
