@@ -138,16 +138,22 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		await expect(alert).toBeInViewport();
 		expect(await alert.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 		const notice = first.locator('.late-save-error').filter({ has: page.getByRole('alert') });
+		const dismiss = notice.getByRole('button', { name: copy['grid.inlineEditLateErrorDismiss'] });
 		expect(
-			await notice.evaluate((el) => {
-				const { left, right } = el.getBoundingClientRect();
-				return left >= 0 && right <= document.documentElement.clientWidth;
+			await dismiss.evaluate((button) => {
+				const frame = button.closest('.late-save-error')?.getBoundingClientRect();
+				const bounds = button.getBoundingClientRect();
+				return {
+					noticeFitsViewport:
+						!!frame && frame.left >= 0 && frame.right <= document.documentElement.clientWidth,
+					buttonFitsNotice: !!frame && bounds.left >= frame.left && bounds.right <= frame.right
+				};
 			})
-		).toBe(true);
+		).toEqual({ noticeFitsViewport: true, buttonFitsNotice: true });
 		await expect(switchPage).toBeFocused();
 		await expect(page.getByLabel('Save calls')).toHaveText('1');
 
-		await first.getByRole('button', { name: copy['grid.inlineEditLateErrorDismiss'] }).click();
+		await dismiss.click();
 		await expect(alert).toHaveCount(0);
 		await expect(grid).toBeFocused();
 		await switchPage.click();
