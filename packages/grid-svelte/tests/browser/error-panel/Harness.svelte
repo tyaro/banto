@@ -36,8 +36,15 @@
 	];
 	const messages: Partial<GridMessages> = {
 		inlineEditErrorLabel: (header) => settings.errorLabel.replace('{header}', header),
-		inlineEditErrorHint: () => settings.errorHint
+		inlineEditErrorHint: () => settings.errorHint,
+		inlineEditLateError: (rowLabel, header, message) =>
+			settings.lateError
+				.replace('{rowLabel}', rowLabel)
+				.replace('{header}', header)
+				.replace('{message}', message),
+		inlineEditLateErrorDismiss: () => settings.lateErrorDismiss
 	};
+	let page = $state(1);
 	let behavior = $state('success');
 	let calls = $state(0);
 	let finish: (() => void) | undefined;
@@ -78,11 +85,16 @@
 				{messages}
 				mode={settings.mode}
 				totalRows={rows.length}
+				pageSize={settings.paged ? 1 : undefined}
+				{page}
 				getRowId={(row) => row.id}
 				onCellEdit={save}
 			/>
 		</div>
 	</section>
+	{#if settings.paged}
+		<button onclick={() => (page = page === 1 ? 2 : 1)}>Switch page</button>
+	{/if}
 	<button>After first grid</button>
 	<section aria-label="Second grid">
 		<h2>Second grid</h2>

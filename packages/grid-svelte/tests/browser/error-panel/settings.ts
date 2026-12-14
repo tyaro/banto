@@ -4,6 +4,9 @@ export interface ErrorFixtureSettings {
 	error: string;
 	errorLabel: string;
 	errorHint: string;
+	lateError: string;
+	lateErrorDismiss: string;
+	paged: boolean;
 }
 
 declare global {
