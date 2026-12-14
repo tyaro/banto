@@ -5,7 +5,7 @@
  * conventions §4), `parseCellInput`'s normalisation for typed / pasted text,
  * the CSV import, and the schema validator mirroring forms' date checks.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as uiDatetime from '../../ui/src/datetime';
 import * as formsDate from '../../forms/src/date';
 import { validateField } from '../../forms/src/validate';
@@ -58,7 +58,13 @@ describe('date parsing mirrors @banto/ui datetime.ts (and forms date.ts)', () =>
 	it('parseCellDate refuses the year-less form unless typed', () => {
 		expect(parseCellDate('11/7')).toBeNull();
 		expect(parseCellDate('１１／７')).toBeNull();
-		expect(parseCellDate('11/7', true)).toBe(parseDateText('11/7'));
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2027, 0, 2, 12));
+		try {
+			expect(parseCellDate('11/7', true)).toBe('2027-11-07');
+		} finally {
+			vi.useRealTimers();
+		}
 		expect(parseCellDate('2026/11/7')).toBe('2026-11-07');
 	});
 });
@@ -86,11 +92,16 @@ describe('parseCellInput for date (§5.10)', () => {
 		}
 	});
 	it('a typed year-less day is this year’s', () => {
-		const year = new Date().getFullYear();
-		expect(parseCellInput('1/2', 'date', { typed: true })).toEqual({
-			ok: true,
-			value: `${year}-01-02`
-		});
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2027, 0, 2, 12));
+		try {
+			expect(parseCellInput('1/2', 'date', { typed: true })).toEqual({
+				ok: true,
+				value: '2027-01-02'
+			});
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 
