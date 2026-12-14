@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): 外部利用 fixture の参照先を `v13.1.0` に更新し、[13.1.0] に検証結果を追記した。
+
 ## [13.1.0] - 2026-12-15
 
 管理者向けの PostgreSQL バックアップと、複数手順の画面を組み立てる `Wizard` を追加しました。PostgreSQL の復元は事前検査・隔離復元・切替候補の準備までが対象です。本番切替は保留中です。
@@ -92,6 +94,14 @@
 - chore(fixtures): 外部利用 fixture の参照先を `v13.0.0` に更新し、[13.0.0] に検証結果を追記した。
 
 - docs(reviews): v13.0.0 公開後の保守性を再点検し、次の復元・監査機能の変更時に分けるテストと見直し条件を記録した。
+
+### 検証した組み合わせ
+
+- 外部アプリから Git 依存で導入し、dev 起動・Playwright・型検査・ビルドと Rust の `cargo check`（既定・全 feature）を確認した。
+  - タグ公開前の main（`f53b8f4350941bd9df676c1be3a4d9caeea014e2`）で [run 49338769174](https://github.com/tyaro/banto/actions/runs/49338769174) が成功。
+  - 同じコミットのタグ `v13.1.0` で [run 49339585810](https://github.com/tyaro/banto/actions/runs/49339585810) が成功。
+- タグ経由の検証環境は Node.js 26.13.1、pnpm 10.33.0、Svelte 5.60.2、SvelteKit 3.5.2、Vite 8.4.2、vite-plugin-svelte 7.3.3、TypeScript 6.0.3、Rust 1.100.1（20ddd0171 2026-11-25）。
+- 同じ main の SHA で [Tauri check](https://github.com/tyaro/banto/actions/runs/49338714960) が Windows と Ubuntu の両方で成功。
 
 ## [13.0.0] - 2026-12-12
 
