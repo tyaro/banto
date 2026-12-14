@@ -308,28 +308,34 @@ describe('native fallback (D3-a) and the injected inputs (D1-a)', () => {
 
 describe('DraftDateField for a datetime (FormDraft path)', () => {
 	it('shows the committed value with a space and commits typed text once', () => {
-		const draft = createFormDraft({
-			key: 'k',
-			schema: { fields: [starts] },
-			initial: { starts: '2026-11-07T09:30' }
-		});
-		const onCommit = vi.fn();
-		render(FieldInputsHarness, {
-			providedInputs: { datetime: DateTimeInput },
-			draft,
-			draftDef: starts,
-			onCommit
-		});
-		const input = screen.getByLabelText('Starts') as HTMLInputElement;
-		expect(input.value).toBe('2026-11-07 09:30');
-		input.focus();
-		fireEvent.input(input, { target: { value: '11/8 10' } });
-		flushSync();
-		screen.getByRole('button', { name: 'Outside' }).focus();
-		flushSync();
-		expect(draft.values.starts).toBe(`${new Date().getFullYear()}-11-08T10:00`);
-		expect(draft.raw.starts).toBeUndefined();
-		expect(onCommit).toHaveBeenCalledTimes(1);
-		expect(onCommit).toHaveBeenLastCalledWith(true);
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2027, 0, 2, 12));
+		try {
+			const draft = createFormDraft({
+				key: 'k',
+				schema: { fields: [starts] },
+				initial: { starts: '2026-11-07T09:30' }
+			});
+			const onCommit = vi.fn();
+			render(FieldInputsHarness, {
+				providedInputs: { datetime: DateTimeInput },
+				draft,
+				draftDef: starts,
+				onCommit
+			});
+			const input = screen.getByLabelText('Starts') as HTMLInputElement;
+			expect(input.value).toBe('2026-11-07 09:30');
+			input.focus();
+			fireEvent.input(input, { target: { value: '11/8 10' } });
+			flushSync();
+			screen.getByRole('button', { name: 'Outside' }).focus();
+			flushSync();
+			expect(draft.values.starts).toBe('2027-11-08T10:00');
+			expect(draft.raw.starts).toBeUndefined();
+			expect(onCommit).toHaveBeenCalledTimes(1);
+			expect(onCommit).toHaveBeenLastCalledWith(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

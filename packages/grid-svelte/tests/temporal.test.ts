@@ -7,7 +7,7 @@
  * `validateField`, `parseCellInput` for typed / pasted text, the CSV import,
  * and what `columnsFromSchema` derives.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import cases from '../../../crates/banto-core/tests/datetime-cases.json';
 import * as formsDate from '../../forms/src/date';
 import { validateField } from '../../forms/src/validate';
@@ -103,7 +103,13 @@ describe('time / datetime parsing mirrors @banto/ui (and forms)', () => {
 
 	it('parseCellDateTime refuses a year-less date unless typed', () => {
 		expect(parseCellDateTime('11/7 9:30')).toBeNull();
-		expect(parseCellDateTime('11/7 9:30', true)).toBe(`${new Date().getFullYear()}-11-07T09:30`);
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2027, 0, 2, 12));
+		try {
+			expect(parseCellDateTime('11/7 9:30', true)).toBe('2027-11-07T09:30');
+		} finally {
+			vi.useRealTimers();
+		}
 		expect(parseCellDateTime('2026/11/7 9:30')).toBe('2026-11-07T09:30');
 	});
 });
