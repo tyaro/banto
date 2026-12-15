@@ -29,6 +29,7 @@
 import {
 	expect,
 	test,
+	type APIRequestContext,
 	type Dialog,
 	type Locator,
 	type Page,
@@ -302,10 +303,38 @@ async function confirmInDialog(
 	await expect(dialog).toBeHidden();
 }
 
+/**
+ * Drops the settings that the scenarios leave saved on the account: a serial
+ * retry starts over on the same server and must start like the first run. 10
+ * leaves the dark theme, 14 leaves English, and the dashboard's last layout
+ * reset may be cut off by the next page load (its save is debounced).
+ *
+ * Runs BEFORE the scenarios, with a session of its own: a run can fail while
+ * the shared page is logged out, so cleaning up after it is not reliable. A
+ * failure here is reported as such instead of failing some later scenario.
+ */
+async function forgetSavedSettings(request: APIRequestContext): Promise<void> {
+	const headers = { 'X-Banto-Client': 'banto' };
+	const login = await request.post('/api/auth/login', {
+		headers,
+		data: { username: E2E_ADMIN.username, password: E2E_ADMIN.password }
+	});
+	expect(login.status(), 'login to reset the saved settings').toBe(200);
+	const { token } = (await login.json()) as { token: string };
+	const authorized = { ...headers, Authorization: `Bearer ${token}` };
+	for (const key of ['ui.locale', 'theme.mode', 'dashboard.widgets']) {
+		const reset = await request.delete(`/api/ui-settings/${key}`, { headers: authorized });
+		expect(reset.status(), `reset the saved ${key}`).toBe(200);
+	}
+	const logout = await request.post('/api/auth/logout', { headers: authorized });
+	expect(logout.ok(), 'logout after the reset').toBe(true);
+}
+
 test.describe.serial('Banto LAN/REST smoke', () => {
 	let page: Page;
 
-	test.beforeAll(async ({ browser }) => {
+	test.beforeAll(async ({ browser, request }) => {
+		await forgetSavedSettings(request);
 		// This manually-created shared page bypasses the config's `use`
 		// context options, so reduced motion must be passed here explicitly.
 		// Without it, View Transitions (visual-refresh-design.md §11.1) freeze
@@ -319,16 +348,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		// Optional chaining: if beforeAll throws before `page` is assigned, an
 		// unguarded page.close() raises a TypeError here that masks the real
 		// failure cause (e.g. a missing Playwright browser).
-		try {
-			// A serial retry starts over on the same server: scenario 14 leaves the
-			// account in English, the others assert Japanese.
-			if (page) {
-				await restoreJapanese(page);
-				await forgetSavedSettings(page);
-			}
-		} finally {
-			await page?.close();
-		}
+		await page?.close();
 	});
 
 	test('1. the first visit shows the login form; the create-admin account reaches the dashboard', async () => {
@@ -5866,33 +5886,6 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				return;
 			} catch {
 				// This tab has no session (the test failed before/at login): try the next.
-			}
-		}
-	}
-
-	/**
-	 * Cleanup for a serial retry: drops what the scenarios leave saved on the
-	 * account and the first run did not start with - the dark theme (10) and the
-	 * dashboard's layout (its last reset may be cut off by the next page load,
-	 * before the debounced save). Never throws, like `restoreJapanese`.
-	 */
-	async function forgetSavedSettings(tab: Page): Promise<void> {
-		for (const key of ['theme.mode', 'dashboard.widgets']) {
-			try {
-				await expect(async () => {
-					await tab.evaluate(async (name) => {
-						const token =
-							localStorage.getItem('banto.auth.token') ??
-							sessionStorage.getItem('banto.auth.token');
-						const response = await fetch(`/api/ui-settings/${name}`, {
-							method: 'DELETE',
-							headers: { 'X-Banto-Client': 'banto', Authorization: `Bearer ${token}` }
-						});
-						if (!response.ok) throw new Error(`delete ${name} failed: ${response.status}`);
-					}, key);
-				}).toPass({ timeout: 5_000 });
-			} catch {
-				// No session: the run failed before its login, so nothing was saved.
 			}
 		}
 	}
