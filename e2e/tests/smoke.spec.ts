@@ -5875,6 +5875,40 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await b.reload();
 			await expect(b.getByRole('heading', { name: 'Language', exact: true })).toBeVisible();
 			expect(await savedLocale(b)).toBe('en');
+
+			// B goes back to Japanese. A opens a form and the user types before
+			// the saved language arrives: the sync must not reload over it.
+			await b.getByLabel('Display language').selectOption('ja');
+			await expect(b.getByLabel('表示言語')).toHaveValue('ja');
+			await expect.poll(() => savedLocale(b)).toBe('ja');
+			const localePath = '**/api/ui-settings/ui.locale';
+			let releaseRead: () => void = () => {};
+			const readHeld = new Promise<void>((done) => (releaseRead = done));
+			await a.route(localePath, async (route) => {
+				await readHeld;
+				await route.continue();
+			});
+			await a.goto('/items/new');
+			const firstField = a.locator('form').getByRole('textbox').first();
+			await firstField.fill('typed before the language arrived');
+			await a.evaluate(() => Object.assign(window, { sameDocument: true }));
+			releaseRead();
+			// The reply was handled (the cache holds it for the next load) ...
+			await expect.poll(() => a.evaluate(() => localStorage.getItem('banto.locale'))).toBe('ja');
+			await a.waitForTimeout(500);
+			// ... but this document, its language and the input are untouched.
+			expect(await a.evaluate(() => 'sameDocument' in window)).toBe(true);
+			await expect(firstField).toHaveValue('typed before the language arrived');
+			expect(await a.evaluate(() => document.documentElement.lang)).toBe('en');
+			await a.unroute(localePath);
+			await firstField.fill('');
+			await a.goto('/settings/appearance');
+			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
+
+			// Scenario 16 starts from an English account.
+			await a.getByLabel('表示言語').selectOption('en');
+			await expect(a.getByLabel('Display language')).toHaveValue('en');
+			await expect.poll(() => savedLocale(a)).toBe('en');
 		} finally {
 			await contextA.close();
 			await contextB.close();

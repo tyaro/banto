@@ -41,6 +41,7 @@
  * sync writing localStorage never mixes two languages inside one page.
  */
 import { getSessionController } from '@banto/admin-core';
+import { hasUnsavedChanges } from '@banto/forms';
 import { defineCustomClientStrategy, isLocale, type Locale } from '#lib/paraglide/runtime.js';
 import { isNavigationSettled } from './navigationSettled.svelte';
 import { getUiSettings } from './setup';
@@ -176,8 +177,11 @@ async function waitForNavigationSettled(): Promise<boolean> {
  * the reload would loop), waits for any running navigation to end (a reload
  * during login -> /dashboard would reload /login), and reloads. It gives up
  * silently - the next page load picks the value up - when the user switched
- * the language meanwhile, the session generation moved, or the read took
- * longer than a few seconds. It never writes to the provider and callers
+ * the language meanwhile, the session generation moved, the read took
+ * longer than a few seconds, or something on the page is unsaved or being
+ * saved when the reload is due (`hasUnsavedChanges()`, the same check as the
+ * window-close guard: the user may have started typing while the read was in
+ * flight). It never writes to the provider and callers
  * need not await it.
  */
 export async function syncLocaleFromProvider(generation: number): Promise<void> {
@@ -198,6 +202,9 @@ export async function syncLocaleFromProvider(generation: number): Promise<void> 
 		if (!(await waitForNavigationSettled())) return;
 		if (switchCount !== switchesAtStart) return;
 		if (getSessionController().snapshot.generation !== generation) return;
+		// Last, right before the reload: localStorage already holds the saved
+		// value, so the next page load shows it without another reload.
+		if (hasUnsavedChanges()) return;
 		location.reload();
 	} catch {
 		// Best-effort: offline/unauthenticated reads keep the current page.

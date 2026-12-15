@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 	set: vi.fn<(key: string, value: string) => Promise<void>>(),
 	settled: { value: true },
 	generation: { value: 1 },
+	unsaved: { value: false },
 	handler: { current: undefined as unknown }
 }));
 
@@ -30,6 +31,7 @@ vi.mock('./setup', () => ({
 	})
 }));
 vi.mock('./navigationSettled.svelte', () => ({ isNavigationSettled: () => mocks.settled.value }));
+vi.mock('@banto/forms', () => ({ hasUnsavedChanges: () => mocks.unsaved.value }));
 vi.mock('@banto/admin-core', () => ({
 	getSessionController: () => ({ snapshot: { generation: mocks.generation.value } })
 }));
@@ -60,6 +62,7 @@ beforeEach(() => {
 	mocks.set.mockReset().mockResolvedValue(undefined);
 	mocks.settled.value = true;
 	mocks.generation.value = 1;
+	mocks.unsaved.value = false;
 	reload.mockReset();
 	vi.stubGlobal('localStorage', {
 		getItem: (k: string) => (readBackBroken ? null : (store.get(k) ?? null)),
@@ -230,6 +233,35 @@ describe('syncLocaleFromProvider', () => {
 		readBackBroken = true;
 		mocks.get.mockResolvedValue('en');
 		await runSync(mod);
+		expect(reload).not.toHaveBeenCalled();
+	});
+
+	it('does not reload over unsaved input typed while reading; the next load adopts it', async () => {
+		const { mod, handler } = await loadPage();
+		let reply!: (v: string) => void;
+		mocks.get.mockImplementation(() => new Promise<string>((r) => (reply = r)));
+		const p = mod.syncLocaleFromProvider(1);
+		await vi.advanceTimersByTimeAsync(10);
+		mocks.unsaved.value = true;
+		reply('en');
+		await vi.advanceTimersByTimeAsync(20);
+		await p;
+		expect(reload).not.toHaveBeenCalled();
+		expect(handler.getLocale()).toBe('ja'); // this page stays as it was
+		const next = await loadPage();
+		expect(next.handler.getLocale()).toBe('en');
+	});
+
+	it('does not reload over input typed while waiting for a navigation to end', async () => {
+		const { mod } = await loadPage();
+		mocks.settled.value = false;
+		mocks.get.mockResolvedValue('en');
+		const p = mod.syncLocaleFromProvider(1);
+		await vi.advanceTimersByTimeAsync(200);
+		mocks.unsaved.value = true;
+		mocks.settled.value = true;
+		await vi.advanceTimersByTimeAsync(100);
+		await p;
 		expect(reload).not.toHaveBeenCalled();
 	});
 
