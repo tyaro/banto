@@ -126,7 +126,10 @@ defineCustomClientStrategy('custom-banto', {
 		// saved value). Failures are swallowed (best-effort, e.g. unauthenticated).
 		const owner = currentOwner();
 		if (owner !== null) writePending({ locale: next, owner });
-		const done = enqueueWrite(next, undefined, () => {
+		// A queued write may start after the session changed: never write one
+		// user's choice into another user's settings.
+		const sameOwner = () => currentOwner() === owner;
+		const done = enqueueWrite(next, sameOwner, () => {
 			if (id === switchCount && owner !== null) clearPendingIf(next, owner);
 		});
 		const deadline = timeout(SAVE_TIMEOUT_MS);
@@ -222,11 +225,11 @@ function clearPendingIf(locale: Locale, owner: string): void {
  */
 function enqueueWrite(
 	value: Locale,
-	guard: (() => boolean) | undefined,
+	guard: () => boolean,
 	onSuccess: () => void
 ): Promise<boolean> {
 	const step = writeChain.then(async (): Promise<boolean> => {
-		if (guard && !guard()) return false;
+		if (!guard()) return false;
 		const limit = timeout(SAVE_TIMEOUT_MS);
 		try {
 			const write = getUiSettings()

@@ -229,6 +229,21 @@ describe('strategy getLocale / setLocale', () => {
 			expect(JSON.parse(session.get('banto.locale.pending')!).locale).toBe('en');
 		});
 
+		it('does not write a queued choice into the settings of a user who signed in meanwhile', async () => {
+			store.set('banto.locale', 'en');
+			const { handler } = await loadPage();
+			handler.getLocale();
+			let finishFirst!: () => void;
+			mocks.set.mockImplementation(() => new Promise<void>((r) => (finishFirst = r)));
+			const first = Promise.resolve(handler.setLocale('ja'));
+			const second = Promise.resolve(handler.setLocale('en'));
+			await vi.advanceTimersByTimeAsync(10);
+			mocks.owner.value = 'u2';
+			finishFirst();
+			await Promise.all([first, second]);
+			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'ja');
+		});
+
 		it('still resolves about 2 s after the newest switch when a save never answers', async () => {
 			store.set('banto.locale', 'en');
 			const { handler } = await loadPage();
