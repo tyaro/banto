@@ -32,9 +32,12 @@
  * opening a page (Paraglide's first `getLocale()` calls `setLocale(resolved)`
  * with the value it just read; that must stay a no-op, otherwise two devices
  * with different languages overwrite each other's account setting on every
- * load). `syncLocaleFromProvider()` pulls the saved value the other way: at
- * most once per page load and confirmed session generation, and by reloading
- * the page once (never mid-edit, see its doc comment).
+ * load). Provider writes are queued in order, and a switch whose save did not
+ * succeed is remembered in this tab's `sessionStorage` (language + user) so
+ * the next page load retries it instead of adopting the stale saved value.
+ * `syncLocaleFromProvider()` pulls the saved value the other way: at most once
+ * per page load and confirmed session generation, and by reloading the page
+ * once (never mid-edit, see its doc comment).
  *
  * The page's language is fixed for the whole page load (`pageLocale`): the
  * strategy's `getLocale` reads localStorage only once, so another tab or the
@@ -55,6 +58,8 @@ const DEFAULT_LOCALE: Locale = 'ja';
 
 /** localStorage FOUC cache key — MUST match the restore snippet in app.html. */
 const LOCALE_KEY = 'banto.locale';
+/** sessionStorage key of the not-yet-saved choice: `{ locale, owner }` (this tab only, survives a reload). */
+const PENDING_KEY = 'banto.locale.pending';
 /** `UiSettingsProvider` key (wire contract, M12), namespaced under `ui.`. */
 const LOCALE_SETTING = 'ui.locale';
 
@@ -76,6 +81,10 @@ let pageLocale: Locale | undefined;
 let switchCount = 0;
 /** Session generations whose sync has already run in this page load. */
 const syncedGenerations = new Set<number>();
+/** Tail of the provider write queue (never rejects): writes happen in switch order. */
+let writeChain: Promise<unknown> = Promise.resolve();
+/** The newest switch's save: what every returned `setLocale` promise waits for. */
+let latestSave: { done: Promise<unknown>; deadline: ReturnType<typeof timeout> } | undefined;
 
 /** Read + validate the cached locale; falls back to DEFAULT_LOCALE (ja). */
 function readCachedLocale(): Locale {
@@ -109,24 +118,25 @@ defineCustomClientStrategy('custom-banto', {
 		// not a switch, so nothing is written anywhere.
 		if (next === currentPageLocale()) return;
 		pageLocale = next;
-		switchCount++;
+		const id = ++switchCount;
 		if (typeof localStorage !== 'undefined') localStorage.setItem(LOCALE_KEY, next);
 		applyHtmlLang(next);
-		// Returned so Paraglide waits for the save before it reloads the page
-		// (an in-flight request would be cancelled by the reload). Failures are
-		// swallowed (best-effort, e.g. unauthenticated) and the wait is capped.
-		return new Promise<void>((resolve) => {
-			const timer = setTimeout(resolve, SAVE_TIMEOUT_MS);
-			const done = () => {
-				clearTimeout(timer);
-				resolve();
-			};
-			try {
-				getUiSettings().set(LOCALE_SETTING, next).then(done, done);
-			} catch {
-				done();
-			}
+		// Remember the choice until the provider confirmed it, so a failed or
+		// slow save is retried by the next page load (never lost to the stale
+		// saved value). Failures are swallowed (best-effort, e.g. unauthenticated).
+		const owner = currentOwner();
+		if (owner !== null) writePending({ locale: next, owner });
+		const done = enqueueWrite(next, undefined, () => {
+			if (id === switchCount && owner !== null) clearPendingIf(next, owner);
 		});
+		const deadline = timeout(SAVE_TIMEOUT_MS);
+		void done.then(deadline.cancel);
+		latestSave = { done, deadline };
+		// Returned so Paraglide waits for the save before it reloads the page
+		// (an in-flight request would be cancelled by the reload). Every returned
+		// promise waits for the NEWEST switch (never an earlier save's end), and
+		// that wait is capped at about 2 s from that switch.
+		return waitForLatestSave();
 	}
 });
 
@@ -155,6 +165,117 @@ function timeout(ms: number): { promise: Promise<'timeout'>; cancel: () => void 
 	return { promise, cancel: () => clearTimeout(timer) };
 }
 
+/** The current user's key (`snapshot.owner`), or null when unknown (then nothing is remembered). */
+function ownerOf(generation?: number): string | null {
+	try {
+		const snap = getSessionController().snapshot;
+		if (generation !== undefined && snap.generation !== generation) return null;
+		return typeof snap.owner === 'string' ? snap.owner : null;
+	} catch {
+		return null;
+	}
+}
+function currentOwner(): string | null {
+	return ownerOf();
+}
+
+type Pending = { locale: Locale; owner: string };
+
+function readPending(): Pending | null {
+	try {
+		const raw = sessionStorage.getItem(PENDING_KEY);
+		if (!raw) return null;
+		const value = JSON.parse(raw) as { locale?: unknown; owner?: unknown } | null;
+		if (value && isLocale(value.locale) && typeof value.owner === 'string') {
+			return { locale: value.locale, owner: value.owner };
+		}
+	} catch {
+		// sessionStorage unavailable or unreadable: behave as if nothing is pending.
+	}
+	return null;
+}
+function writePending(pending: Pending): void {
+	try {
+		sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+	} catch {
+		// Best-effort (storage unavailable / full).
+	}
+}
+function removePending(): void {
+	try {
+		sessionStorage.removeItem(PENDING_KEY);
+	} catch {
+		// Best-effort.
+	}
+}
+/** Removes the record only if it is still this choice (a newer one stays). */
+function clearPendingIf(locale: Locale, owner: string): void {
+	const now = readPending();
+	if (now && now.locale === locale && now.owner === owner) removePending();
+}
+
+/**
+ * Queues a provider write behind the earlier ones. The returned promise never
+ * rejects: true on success, false on failure, a skipped write (`guard`) or no
+ * answer within `SAVE_TIMEOUT_MS` (so one unresponsive write cannot block the
+ * queue; its late success still runs `onSuccess`).
+ */
+function enqueueWrite(
+	value: Locale,
+	guard: (() => boolean) | undefined,
+	onSuccess: () => void
+): Promise<boolean> {
+	const step = writeChain.then(async (): Promise<boolean> => {
+		if (guard && !guard()) return false;
+		const limit = timeout(SAVE_TIMEOUT_MS);
+		try {
+			const write = getUiSettings()
+				.set(LOCALE_SETTING, value)
+				.then(
+					() => {
+						onSuccess();
+						return true;
+					},
+					() => false
+				);
+			return await Promise.race([write, limit.promise.then(() => false)]);
+		} catch {
+			return false;
+		} finally {
+			limit.cancel();
+		}
+	});
+	writeChain = step;
+	return step;
+}
+
+/** Resolves when the newest switch's save is over (or its 2 s cap passed). */
+function waitForLatestSave(): Promise<void> {
+	const current = latestSave;
+	if (!current) return Promise.resolve();
+	return Promise.race([current.done, current.deadline.promise]).then(() =>
+		latestSave === current ? undefined : waitForLatestSave()
+	);
+}
+
+/** Notes any `input`/`change` anywhere (capture) until `stop()`: typing on a screen the unsaved check does not know. */
+function watchEditing(): { touched: () => boolean; stop: () => void } {
+	let touched = false;
+	const mark = () => {
+		touched = true;
+	};
+	const target = typeof document === 'undefined' ? undefined : document;
+	target?.addEventListener?.('input', mark, true);
+	target?.addEventListener?.('change', mark, true);
+	return {
+		touched: () => touched,
+		stop: () => {
+			target?.removeEventListener?.('input', mark, true);
+			target?.removeEventListener?.('change', mark, true);
+		}
+	};
+}
+
 /** Waits until no navigation is running; false if it never settled in time. */
 async function waitForNavigationSettled(): Promise<boolean> {
 	for (let waited = 0; waited <= SETTLE_MAX_MS; waited += SETTLE_POLL_MS) {
@@ -172,43 +293,67 @@ async function waitForNavigationSettled(): Promise<boolean> {
  * generation (a language saved from another device is picked up at the
  * start of a page, never in the middle of the user's work).
  *
- * It does something only when the saved value is a valid locale that differs
- * from this page's: it writes localStorage, checks it reads back (otherwise
- * the reload would loop), waits for any running navigation to end (a reload
- * during login -> /dashboard would reload /login), and reloads. It gives up
- * silently - the next page load picks the value up - when the user switched
- * the language meanwhile, the session generation moved, the read took
- * longer than a few seconds, or something on the page is unsaved or being
- * saved when the reload is due (`hasUnsavedChanges()`, the same check as the
- * window-close guard: the user may have started typing while the read was in
- * flight). It never writes to the provider and callers
- * need not await it.
+ * If this tab holds an unsaved choice of the current user (a switch whose save
+ * failed or was cut off by the reload), it does not adopt the saved value: it
+ * retries the save, keeps the record on failure and stays on the page's
+ * language. A record of another user is dropped without writing it.
+ *
+ * Otherwise it does something only when the saved value is a valid locale that
+ * differs from this page's: it waits for any running navigation to end (a
+ * reload during login -> /dashboard would reload /login), re-checks, writes
+ * localStorage (only then, so a session change never leaves the previous
+ * user's language there), checks it reads back (otherwise the reload would
+ * loop), and reloads. When the saved value equals the page's but localStorage
+ * says otherwise, it only corrects localStorage. It gives up silently - the
+ * next page load picks the value up - when the user switched the language
+ * meanwhile, the session generation moved, the read took longer than a few
+ * seconds, or something is unsaved or was edited when the reload is due:
+ * `hasUnsavedChanges()` (the window-close guard's check) plus any `input` /
+ * `change` event since the sync began (screens not registered with that guard).
+ * It never writes the provider except for the retry above, and callers need
+ * not await it.
  */
 export async function syncLocaleFromProvider(generation: number): Promise<void> {
 	if (typeof localStorage === 'undefined' || syncedGenerations.has(generation)) return;
 	syncedGenerations.add(generation);
 	const pageAtStart = currentPageLocale();
 	const switchesAtStart = switchCount;
+	const stillCurrent = () =>
+		switchCount === switchesAtStart && getSessionController().snapshot.generation === generation;
+	const editing = watchEditing();
 	const limit = timeout(SYNC_READ_TIMEOUT_MS);
 	try {
+		const pending = readPending();
+		if (pending) {
+			const owner = ownerOf(generation);
+			if (owner !== null && pending.owner === owner && pending.locale === pageAtStart) {
+				await enqueueWrite(pending.locale, stillCurrent, () =>
+					clearPendingIf(pending.locale, pending.owner)
+				);
+				return;
+			}
+			// Another user's choice, or one another tab has since replaced.
+			if (owner !== null) removePending();
+		}
 		const result = await Promise.race([getUiSettings().get(LOCALE_SETTING), limit.promise]);
 		if (result === 'timeout') return;
 		const saved = result.value;
-		if (!isLocale(saved) || saved === pageAtStart) return;
-		if (switchCount !== switchesAtStart) return;
-		if (getSessionController().snapshot.generation !== generation) return;
+		if (!isLocale(saved)) return;
+		if (saved === pageAtStart && localStorage.getItem(LOCALE_KEY) === saved) return;
+		if (!stillCurrent()) return;
+		if (!(await waitForNavigationSettled())) return;
+		if (!stillCurrent()) return;
 		localStorage.setItem(LOCALE_KEY, saved);
 		if (localStorage.getItem(LOCALE_KEY) !== saved) return;
-		if (!(await waitForNavigationSettled())) return;
-		if (switchCount !== switchesAtStart) return;
-		if (getSessionController().snapshot.generation !== generation) return;
+		if (saved === pageAtStart) return; // only the cache was corrected
 		// Last, right before the reload: localStorage already holds the saved
 		// value, so the next page load shows it without another reload.
-		if (hasUnsavedChanges()) return;
+		if (hasUnsavedChanges() || editing.touched()) return;
 		location.reload();
 	} catch {
 		// Best-effort: offline/unauthenticated reads keep the current page.
 	} finally {
 		limit.cancel();
+		editing.stop();
 	}
 }
