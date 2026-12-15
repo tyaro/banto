@@ -430,6 +430,7 @@
   "common.create": "Create",
   "common.passwordMinLabel": "Password (8+ characters)",
   "common.newPasswordMinLabel": "New password (8+ characters)",
+  "common.selectPlaceholder": "Select…",
   "role.admin": "Admin",
   "role.editor": "Editor",
   "role.viewer": "Viewer",

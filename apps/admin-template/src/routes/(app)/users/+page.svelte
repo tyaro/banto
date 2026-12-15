@@ -20,7 +20,7 @@
 	import { onDestroy, untrack, type Component } from 'svelte';
 	import { BantoGrid, type GridColumn } from '@banto/grid-svelte';
 	import { BantoForm, PasswordInput, createFormStore } from '@banto/forms';
-	import { passwordInputMessages } from '#lib/banto/i18n.js';
+	import { formValidationMessages, passwordInputMessages } from '#lib/banto/i18n.js';
 	import type { FormSchema } from '@banto/forms';
 	import { createRequestOwner, isProviderError } from '@banto/admin-core';
 	import {
@@ -132,12 +132,14 @@
 				type: 'select',
 				required: true,
 				default: 'viewer',
+				placeholder: m['common.selectPlaceholder'](),
 				options: roleOptions
 			}
 		]
 	};
 
-	let createStore = $state(createFormStore(createSchema));
+	const newCreateStore = () => createFormStore(createSchema, undefined, formValidationMessages());
+	let createStore = $state(newCreateStore());
 	let creating = $state(false);
 
 	let users: UserSummary[] = $state([]);
@@ -201,7 +203,7 @@
 				role: values.role as Role
 			});
 			toastStore.push('success', m['users.created']());
-			createStore = createFormStore(createSchema);
+			createStore = newCreateStore();
 			await reload();
 		} catch (err) {
 			if (isProviderError(err) && err.body.kind === 'validation') {

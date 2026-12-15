@@ -430,6 +430,7 @@
   "common.create": "作成",
   "common.passwordMinLabel": "パスワード（8文字以上）",
   "common.newPasswordMinLabel": "新しいパスワード（8文字以上）",
+  "common.selectPlaceholder": "選択してください",
   "role.admin": "管理者",
   "role.editor": "編集者",
   "role.viewer": "閲覧者",
