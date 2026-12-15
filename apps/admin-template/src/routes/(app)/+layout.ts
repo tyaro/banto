@@ -85,7 +85,7 @@ export async function load({ url }) {
 	// navigation must not wait on (or fail with) a settings read. Locale (ADR-0005)
 	// rides the same path with its own key.
 	void settings.syncFromProvider();
-	void syncLocaleFromProvider();
+	void syncLocaleFromProvider(snapshot.generation);
 
 	// The generation THIS load confirmed (I-16) - never a `snapshot.generation`
 	// read now: after the awaits above another session may already have been

@@ -96,10 +96,12 @@
 	// Locale labels are shown in each language's OWN native name (日本語 /
 	// English) rather than translated - a picker reads better when each option
 	// names itself, so these two keys hold the same value in en.json and ja.json.
-	// `getLocale()` is the resolved locale for this page load; changing it goes
+	// `getLocale()` is the locale fixed for this page load; changing it goes
 	// through Paraglide's `setLocale()`, whose custom-banto strategy (locale.ts)
-	// persists to localStorage + the M12 provider and reloads so every screen
-	// re-renders in the new locale (the reload is Paraglide's default).
+	// writes localStorage, saves to the M12 provider (the only place the
+	// account's `ui.locale` is written; Paraglide waits for the save, capped at
+	// about 2 s) and then reloads so every screen re-renders in the new locale
+	// (the reload is Paraglide's default).
 	const localeLabels: Record<Locale, () => string> = {
 		ja: m['settings.languageJa'],
 		en: m['settings.languageEn']
