@@ -18,12 +18,18 @@ const mocks = vi.hoisted(() => ({
 	settled: { value: true },
 	generation: { value: 1 },
 	owner: { value: 'u1' as string | null },
+	/** What the provider's `sessionGuard` compares (the auth token). */
+	token: { value: 't1' },
 	unsaved: { value: false },
 	handler: { current: undefined as unknown }
 }));
 
 vi.mock('./setup', () => ({
 	getUiSettings: () => ({
+		sessionGuard: () => {
+			const captured = mocks.token.value;
+			return () => mocks.token.value === captured;
+		},
 		get: async (key: string) => ({ value: await mocks.get(key), revision: 'rev' }),
 		set: async (key: string, value: string) => {
 			await mocks.set(key, value);
@@ -72,6 +78,7 @@ beforeEach(() => {
 	mocks.settled.value = true;
 	mocks.generation.value = 1;
 	mocks.owner.value = 'u1';
+	mocks.token.value = 't1';
 	mocks.unsaved.value = false;
 	reload.mockReset();
 	vi.stubGlobal('localStorage', {
@@ -157,7 +164,10 @@ describe('strategy getLocale / setLocale', () => {
 		const { handler } = await loadPage();
 		mocks.set.mockRejectedValue(new Error('offline'));
 		await handler.setLocale('en');
-		expect(JSON.parse(session.get('banto.locale.pending')!)).toEqual({ locale: 'en', owner: 'u1' });
+		expect(JSON.parse(session.get('banto.locale.pending')!)).toMatchObject({
+			locale: 'en',
+			owner: 'u1'
+		});
 	});
 
 	it('clears the unsaved record once the save succeeded, not before', async () => {
@@ -229,7 +239,14 @@ describe('strategy getLocale / setLocale', () => {
 			expect(JSON.parse(session.get('banto.locale.pending')!).locale).toBe('en');
 		});
 
-		it('does not write a queued choice into the settings of a user who signed in meanwhile', async () => {
+		it.each([
+			['the snapshot changed', () => (mocks.generation.value = 2)],
+			[
+				'another tab replaced the token (snapshot not updated yet)',
+				() => (mocks.token.value = 't2')
+			]
+		])('does not send a queued choice to another session: %s', async (_name, change) => {
+			mocks.owner.value = null; // the check must not depend on a known owner
 			store.set('banto.locale', 'en');
 			const { handler } = await loadPage();
 			handler.getLocale();
@@ -238,7 +255,7 @@ describe('strategy getLocale / setLocale', () => {
 			const first = Promise.resolve(handler.setLocale('ja'));
 			const second = Promise.resolve(handler.setLocale('en'));
 			await vi.advanceTimersByTimeAsync(10);
-			mocks.owner.value = 'u2';
+			change();
 			finishFirst();
 			await Promise.all([first, second]);
 			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'ja');
@@ -398,7 +415,7 @@ describe('syncLocaleFromProvider', () => {
 
 	describe('an unsaved choice from before a reload', () => {
 		const keep = (locale: string, owner = 'u1') =>
-			session.set('banto.locale.pending', JSON.stringify({ locale, owner }));
+			session.set('banto.locale.pending', JSON.stringify({ locale, owner, choice: 'c1' }));
 
 		it('is retried instead of adopting the stale saved value; success clears it', async () => {
 			store.set('banto.locale', 'en');
@@ -424,6 +441,72 @@ describe('syncLocaleFromProvider', () => {
 			expect(handler.getLocale()).toBe('en');
 			expect(store.get('banto.locale')).toBe('en');
 			expect(session.has('banto.locale.pending')).toBe(true);
+		});
+
+		it('wins over a stale value another tab put into the shared cache', async () => {
+			store.set('banto.locale.choice', 'c1 u1');
+			store.set('banto.locale', 'ja'); // another tab adopted the stale saved value
+			keep('en');
+			const { mod } = await loadPage();
+			mocks.get.mockResolvedValue('ja');
+			await runSync(mod);
+			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'en');
+			expect(store.get('banto.locale')).toBe('en');
+			expect(reload).toHaveBeenCalledTimes(1);
+		});
+
+		it('does not reload over typed input to restore the choice', async () => {
+			keep('en');
+			const { mod } = await loadPage(); // page = ja
+			mocks.settled.value = false;
+			const p = mod.syncLocaleFromProvider(1);
+			await vi.advanceTimersByTimeAsync(100);
+			fire('input');
+			mocks.settled.value = true;
+			await vi.advanceTimersByTimeAsync(100);
+			await p;
+			expect(reload).not.toHaveBeenCalled();
+			expect(store.get('banto.locale')).toBe('en');
+		});
+
+		it('gives way to a later switch of the same user in another tab', async () => {
+			store.set('banto.locale.choice', 'c2 u1');
+			store.set('banto.locale', 'ja');
+			keep('en');
+			const { mod } = await loadPage();
+			mocks.get.mockResolvedValue('ja');
+			await runSync(mod);
+			expect(mocks.set).not.toHaveBeenCalled();
+			expect(session.has('banto.locale.pending')).toBe(false);
+			expect(reload).not.toHaveBeenCalled();
+		});
+
+		it("is not affected by another user's switch in another tab", async () => {
+			store.set('banto.locale.choice', 'c2 u2');
+			keep('en');
+			const { mod } = await loadPage();
+			await runSync(mod);
+			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'en');
+		});
+
+		it('keeps the newest record when a retry of the same language succeeds late', async () => {
+			store.set('banto.locale', 'en');
+			keep('en');
+			const { mod, handler } = await loadPage();
+			handler.getLocale();
+			let finishRetry!: () => void;
+			mocks.set
+				.mockImplementationOnce(() => new Promise<void>((r) => (finishRetry = r)))
+				.mockResolvedValueOnce(undefined) // ja
+				.mockRejectedValueOnce(new Error('offline')); // the newest en
+			const p = mod.syncLocaleFromProvider(1);
+			await vi.advanceTimersByTimeAsync(10);
+			const switches = [handler.setLocale('ja'), handler.setLocale('en')];
+			finishRetry();
+			await vi.advanceTimersByTimeAsync(100);
+			await Promise.all([p, ...switches]);
+			expect(mocks.set.mock.calls.map((c) => c[1])).toEqual(['en', 'ja', 'en']);
+			expect(JSON.parse(session.get('banto.locale.pending')!).locale).toBe('en');
 		});
 
 		it("drops another user's record without writing it, then syncs normally", async () => {

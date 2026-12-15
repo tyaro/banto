@@ -319,7 +319,13 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		// Optional chaining: if beforeAll throws before `page` is assigned, an
 		// unguarded page.close() raises a TypeError here that masks the real
 		// failure cause (e.g. a missing Playwright browser).
-		await page?.close();
+		try {
+			// A serial retry starts over on the same server: scenario 14 leaves the
+			// account in English, the others assert Japanese.
+			if (page) await restoreJapanese(page);
+		} finally {
+			await page?.close();
+		}
 	});
 
 	test('1. the first visit shows the login form; the create-admin account reaches the dashboard', async () => {
@@ -5824,7 +5830,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	 * tab may reload to adopt the saved language right after a login, which
 	 * destroys an evaluate in flight: retry across it.
 	 */
-	async function putSavedLocale(tab: Page, value: string): Promise<void> {
+	async function putSavedLocale(tab: Page, value: string, timeout = 15_000): Promise<void> {
 		await expect(async () => {
 			await tab.evaluate(async (next) => {
 				const token =
@@ -5840,14 +5846,20 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				});
 				if (!response.ok) throw new Error(`put ui.locale failed: ${response.status}`);
 			}, value);
-		}).toPass({ timeout: 15_000 });
+		}).toPass({ timeout });
 	}
 
-	/** Cleanup: leave the account in Japanese through any tab that still has a session; never throws. */
+	/**
+	 * Cleanup: leave the account in Japanese through the first tab that still
+	 * has a session; never throws. Pass the shared `page` first: it is logged in
+	 * even when the test failed before its own login. Routes are dropped first,
+	 * so a read/write the test still holds back cannot hold this one too.
+	 */
 	async function restoreJapanese(...tabs: Page[]): Promise<void> {
 		for (const tab of tabs) {
 			try {
-				await putSavedLocale(tab, 'ja');
+				await tab.unrouteAll({ behavior: 'ignoreErrors' });
+				await putSavedLocale(tab, 'ja', 5_000);
 				return;
 			} catch {
 				// This tab has no session (the test failed before/at login): try the next.
@@ -5957,7 +5969,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		} finally {
 			// Whatever failed above, leave the account in Japanese (the other
 			// scenarios, and a retry of this one, start from it).
-			await restoreJapanese(a, b);
+			await restoreJapanese(page, a, b);
 			await contextA.close();
 			await contextB.close();
 		}
@@ -5990,7 +6002,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			expect(await fresh.evaluate(() => document.documentElement.lang)).toBe('en');
 		} finally {
 			// Leave the account in Japanese, as every other scenario expects.
-			await restoreJapanese(seed, fresh);
+			await restoreJapanese(page, seed, fresh);
 			await seedContext.close();
 			await context.close();
 		}

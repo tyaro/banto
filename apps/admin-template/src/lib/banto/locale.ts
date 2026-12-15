@@ -58,8 +58,14 @@ const DEFAULT_LOCALE: Locale = 'ja';
 
 /** localStorage FOUC cache key — MUST match the restore snippet in app.html. */
 const LOCALE_KEY = 'banto.locale';
-/** sessionStorage key of the not-yet-saved choice: `{ locale, owner }` (this tab only, survives a reload). */
+/** sessionStorage key of the not-yet-saved choice: `{ locale, owner, choice }` (this tab only, survives a reload). */
 const PENDING_KEY = 'banto.locale.pending';
+/**
+ * localStorage key of the last actual switch in any tab: `<choice id> <owner>`.
+ * The sync never writes it, so a tab can tell "another tab's user chose again"
+ * from "another tab merely adopted the saved value" (both change LOCALE_KEY).
+ */
+const CHOICE_KEY = 'banto.locale.choice';
 /** `UiSettingsProvider` key (wire contract, M12), namespaced under `ui.`. */
 const LOCALE_SETTING = 'ui.locale';
 
@@ -118,19 +124,16 @@ defineCustomClientStrategy('custom-banto', {
 		// not a switch, so nothing is written anywhere.
 		if (next === currentPageLocale()) return;
 		pageLocale = next;
-		const id = ++switchCount;
+		switchCount++;
 		if (typeof localStorage !== 'undefined') localStorage.setItem(LOCALE_KEY, next);
 		applyHtmlLang(next);
 		// Remember the choice until the provider confirmed it, so a failed or
 		// slow save is retried by the next page load (never lost to the stale
 		// saved value). Failures are swallowed (best-effort, e.g. unauthenticated).
 		const owner = currentOwner();
-		if (owner !== null) writePending({ locale: next, owner });
-		// A queued write may start after the session changed: never write one
-		// user's choice into another user's settings.
-		const sameOwner = () => currentOwner() === owner;
-		const done = enqueueWrite(next, sameOwner, () => {
-			if (id === switchCount && owner !== null) clearPendingIf(next, owner);
+		const choice = owner === null ? null : recordChoice(next, owner);
+		const done = enqueueWrite(next, () => {
+			if (choice !== null) clearPendingIf(choice);
 		});
 		const deadline = timeout(SAVE_TIMEOUT_MS);
 		void done.then(deadline.cancel);
@@ -182,27 +185,44 @@ function currentOwner(): string | null {
 	return ownerOf();
 }
 
-type Pending = { locale: Locale; owner: string };
+type Pending = { locale: Locale; owner: string; choice: string };
 
 function readPending(): Pending | null {
 	try {
 		const raw = sessionStorage.getItem(PENDING_KEY);
 		if (!raw) return null;
-		const value = JSON.parse(raw) as { locale?: unknown; owner?: unknown } | null;
-		if (value && isLocale(value.locale) && typeof value.owner === 'string') {
-			return { locale: value.locale, owner: value.owner };
+		const value = JSON.parse(raw) as Partial<Record<keyof Pending, unknown>> | null;
+		if (
+			value &&
+			isLocale(value.locale) &&
+			typeof value.owner === 'string' &&
+			typeof value.choice === 'string'
+		) {
+			return { locale: value.locale, owner: value.owner, choice: value.choice };
 		}
 	} catch {
 		// sessionStorage unavailable or unreadable: behave as if nothing is pending.
 	}
 	return null;
 }
-function writePending(pending: Pending): void {
+/** Records an actual switch (this tab's pending record + the cross-tab mark); returns its id. */
+function recordChoice(locale: Locale, owner: string): string {
+	// Not crypto.randomUUID(): it does not exist on a plain-http LAN origin.
+	const choice = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 	try {
-		sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+		localStorage.setItem(CHOICE_KEY, `${choice} ${owner}`);
+		sessionStorage.setItem(PENDING_KEY, JSON.stringify({ locale, owner, choice }));
 	} catch {
 		// Best-effort (storage unavailable / full).
 	}
+	return choice;
+}
+/** True when the same user switched again in another tab after `pending` was recorded. */
+function isReplacedByAnotherTab(pending: Pending): boolean {
+	const last = localStorage.getItem(CHOICE_KEY);
+	if (!last) return false;
+	const space = last.indexOf(' ');
+	return last.slice(space + 1) === pending.owner && last.slice(0, space) !== pending.choice;
 }
 function removePending(): void {
 	try {
@@ -211,25 +231,43 @@ function removePending(): void {
 		// Best-effort.
 	}
 }
-/** Removes the record only if it is still this choice (a newer one stays). */
-function clearPendingIf(locale: Locale, owner: string): void {
-	const now = readPending();
-	if (now && now.locale === locale && now.owner === owner) removePending();
+/** Removes the record only if it is still this very switch (a newer one stays, even for the same language). */
+function clearPendingIf(choice: string): void {
+	if (readPending()?.choice === choice) removePending();
+}
+
+/**
+ * Captures the session a write is meant for; the returned function answers "is
+ * it still that session?". The generation alone is not enough: another tab can
+ * replace the auth token before this tab's snapshot notices, which the
+ * provider's own `sessionGuard` sees (conventions: one user's value is never
+ * written into another user's settings).
+ */
+function captureSession(): () => boolean {
+	const generation = getSessionController().snapshot.generation;
+	const sameProviderSession = getUiSettings().sessionGuard?.() ?? (() => true);
+	return () => getSessionController().snapshot.generation === generation && sameProviderSession();
 }
 
 /**
  * Queues a provider write behind the earlier ones. The returned promise never
- * rejects: true on success, false on failure, a skipped write (`guard`) or no
- * answer within `SAVE_TIMEOUT_MS` (so one unresponsive write cannot block the
+ * rejects: true on success, false on failure, a skipped write (the session
+ * changed while it was queued, or `stillWanted` says no) or no answer within `SAVE_TIMEOUT_MS` (so one unresponsive write cannot block the
  * queue; its late success still runs `onSuccess`).
  */
 function enqueueWrite(
 	value: Locale,
-	guard: () => boolean,
-	onSuccess: () => void
+	onSuccess: () => void,
+	stillWanted: () => boolean = () => true
 ): Promise<boolean> {
+	let sameSession: () => boolean;
+	try {
+		sameSession = captureSession();
+	} catch {
+		return Promise.resolve(false);
+	}
 	const step = writeChain.then(async (): Promise<boolean> => {
-		if (!guard()) return false;
+		if (!sameSession() || !stillWanted()) return false;
 		const limit = timeout(SAVE_TIMEOUT_MS);
 		try {
 			const write = getUiSettings()
@@ -297,9 +335,12 @@ async function waitForNavigationSettled(): Promise<boolean> {
  * start of a page, never in the middle of the user's work).
  *
  * If this tab holds an unsaved choice of the current user (a switch whose save
- * failed or was cut off by the reload), it does not adopt the saved value: it
- * retries the save, keeps the record on failure and stays on the page's
- * language. A record of another user is dropped without writing it.
+ * failed or was cut off by the reload), that choice wins over the saved value:
+ * the save is retried (the record stays on failure) and the choice, not the
+ * saved value, is what the rest below applies - another tab may have put the
+ * stale saved value into the shared localStorage meanwhile. The record is
+ * dropped without writing it when it is another user's, or when this user
+ * switched again in another tab.
  *
  * Otherwise it does something only when the saved value is a valid locale that
  * differs from this page's: it waits for any running navigation to end (a
@@ -329,34 +370,35 @@ export async function syncLocaleFromProvider(generation: number): Promise<void> 
 		const pending = readPending();
 		if (pending) {
 			const owner = ownerOf(generation);
-			if (owner !== null && pending.owner === owner && pending.locale === pageAtStart) {
-				await enqueueWrite(pending.locale, stillCurrent, () =>
-					clearPendingIf(pending.locale, pending.owner)
-				);
+			if (owner === pending.owner && !isReplacedByAnotherTab(pending)) {
+				await enqueueWrite(pending.locale, () => clearPendingIf(pending.choice), stillCurrent);
+				await apply(pending.locale);
 				return;
 			}
-			// Another user's choice, or one another tab has since replaced.
 			if (owner !== null) removePending();
 		}
 		const result = await Promise.race([getUiSettings().get(LOCALE_SETTING), limit.promise]);
 		if (result === 'timeout') return;
-		const saved = result.value;
-		if (!isLocale(saved)) return;
-		if (saved === pageAtStart && localStorage.getItem(LOCALE_KEY) === saved) return;
-		if (!stillCurrent()) return;
-		if (!(await waitForNavigationSettled())) return;
-		if (!stillCurrent()) return;
-		localStorage.setItem(LOCALE_KEY, saved);
-		if (localStorage.getItem(LOCALE_KEY) !== saved) return;
-		if (saved === pageAtStart) return; // only the cache was corrected
-		// Last, right before the reload: localStorage already holds the saved
-		// value, so the next page load shows it without another reload.
-		if (hasUnsavedChanges() || editing.touched()) return;
-		location.reload();
+		if (isLocale(result.value)) await apply(result.value);
 	} catch {
 		// Best-effort: offline/unauthenticated reads keep the current page.
 	} finally {
 		limit.cancel();
 		editing.stop();
+	}
+
+	/** Makes `locale` the cached one and reloads if this page shows another. */
+	async function apply(locale: Locale): Promise<void> {
+		if (locale === pageAtStart && localStorage.getItem(LOCALE_KEY) === locale) return;
+		if (!stillCurrent()) return;
+		if (!(await waitForNavigationSettled())) return;
+		if (!stillCurrent()) return;
+		localStorage.setItem(LOCALE_KEY, locale);
+		if (localStorage.getItem(LOCALE_KEY) !== locale) return;
+		if (locale === pageAtStart) return; // only the cache was corrected
+		// Last, right before the reload: localStorage already holds the new
+		// value, so the next page load shows it without another reload.
+		if (hasUnsavedChanges() || editing.touched()) return;
+		location.reload();
 	}
 }
