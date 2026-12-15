@@ -322,7 +322,10 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		try {
 			// A serial retry starts over on the same server: scenario 14 leaves the
 			// account in English, the others assert Japanese.
-			if (page) await restoreJapanese(page);
+			if (page) {
+				await restoreJapanese(page);
+				await forgetSavedSettings(page);
+			}
 		} finally {
 			await page?.close();
 		}
@@ -5867,6 +5870,33 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		}
 	}
 
+	/**
+	 * Cleanup for a serial retry: drops what the scenarios leave saved on the
+	 * account and the first run did not start with - the dark theme (10) and the
+	 * dashboard's layout (its last reset may be cut off by the next page load,
+	 * before the debounced save). Never throws, like `restoreJapanese`.
+	 */
+	async function forgetSavedSettings(tab: Page): Promise<void> {
+		for (const key of ['theme.mode', 'dashboard.widgets']) {
+			try {
+				await expect(async () => {
+					await tab.evaluate(async (name) => {
+						const token =
+							localStorage.getItem('banto.auth.token') ??
+							sessionStorage.getItem('banto.auth.token');
+						const response = await fetch(`/api/ui-settings/${name}`, {
+							method: 'DELETE',
+							headers: { 'X-Banto-Client': 'banto', Authorization: `Bearer ${token}` }
+						});
+						if (!response.ok) throw new Error(`delete ${name} failed: ${response.status}`);
+					}, key);
+				}).toPass({ timeout: 5_000 });
+			} catch {
+				// No session: the run failed before its login, so nothing was saved.
+			}
+		}
+	}
+
 	test('15. settings: a language chosen on device B reaches device A on reload and is not written back', async ({
 		browser
 	}) => {
@@ -5885,9 +5915,10 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			// the login, which destroys an evaluate in flight: retry across it.
 			await putSavedLocale(a, 'ja');
 			// A reload to adopt the earlier saved language may still be on its way
-			// and abort this navigation: retry it.
+			// and abort this navigation, or leave it waiting for good: retry it, and
+			// bound each try, since `toPass` cannot interrupt a pending one.
 			await expect(async () => {
-				await a.goto('/settings/appearance');
+				await a.goto('/settings/appearance', { timeout: 4_000 });
 			}).toPass({ timeout: 15_000 });
 			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
 			expect(await savedLocale(a)).toBe('ja');
