@@ -43,7 +43,7 @@
  * strategy's `getLocale` reads localStorage only once, so another tab or the
  * sync writing localStorage never mixes two languages inside one page.
  */
-import { getSessionController } from '@banto/admin-core';
+import { getSessionController, uiSettingConflict } from '@banto/admin-core';
 import { hasUnsavedChanges } from '@banto/forms';
 import { defineCustomClientStrategy, isLocale, type Locale } from '#lib/paraglide/runtime.js';
 import { isNavigationSettled } from './navigationSettled.svelte';
@@ -132,7 +132,8 @@ defineCustomClientStrategy('custom-banto', {
 		// saved value). Failures are swallowed (best-effort, e.g. unauthenticated).
 		const owner = currentOwner();
 		const choice = owner === null ? null : recordChoice(next, owner);
-		const done = enqueueWrite(next, () => {
+		const done = enqueueSave(async () => {
+			await getUiSettings().set(LOCALE_SETTING, next);
 			if (choice !== null) clearPendingIf(choice);
 		});
 		const deadline = timeout(SAVE_TIMEOUT_MS);
@@ -250,39 +251,30 @@ function captureSession(): () => boolean {
 }
 
 /**
- * Queues a provider write behind the earlier ones. The returned promise never
- * rejects: true on success, false on failure, a skipped write (the session
- * changed while it was queued, or `stillWanted` says no) or no answer within `SAVE_TIMEOUT_MS` (so one unresponsive write cannot block the
- * queue; its late success still runs `onSuccess`).
+ * Queues `save` (a provider write) behind the earlier ones. The returned
+ * promise never rejects. `save` is not started when the session changed while
+ * it was queued, and gets `live()`: false once the session changed or the turn
+ * is over (a `save` that reads first must check it before writing). A turn
+ * ends after `SAVE_TIMEOUT_MS`, so one unresponsive write cannot block the
+ * queue; a write already sent may still succeed later.
  */
-function enqueueWrite(
-	value: Locale,
-	onSuccess: () => void,
-	stillWanted: () => boolean = () => true
-): Promise<boolean> {
+function enqueueSave(save: (live: () => boolean) => Promise<void>): Promise<void> {
 	let sameSession: () => boolean;
 	try {
 		sameSession = captureSession();
 	} catch {
-		return Promise.resolve(false);
+		return Promise.resolve();
 	}
-	const step = writeChain.then(async (): Promise<boolean> => {
-		if (!sameSession() || !stillWanted()) return false;
+	const step = writeChain.then(async () => {
+		if (!sameSession()) return;
+		let over = false;
 		const limit = timeout(SAVE_TIMEOUT_MS);
 		try {
-			const write = getUiSettings()
-				.set(LOCALE_SETTING, value)
-				.then(
-					() => {
-						onSuccess();
-						return true;
-					},
-					() => false
-				);
-			return await Promise.race([write, limit.promise.then(() => false)]);
+			await Promise.race([save(() => !over && sameSession()), limit.promise]);
 		} catch {
-			return false;
+			// Best-effort: the pending record (if any) stays for the next page load.
 		} finally {
+			over = true;
 			limit.cancel();
 		}
 	});
@@ -340,7 +332,8 @@ async function waitForNavigationSettled(): Promise<boolean> {
  * saved value, is what the rest below applies - another tab may have put the
  * stale saved value into the shared localStorage meanwhile. The record is
  * dropped without writing it when it is another user's, or when this user
- * switched again in another tab.
+ * switched again in another tab; the retry never overwrites a value stored
+ * while it runs.
  *
  * Otherwise it does something only when the saved value is a valid locale that
  * differs from this page's: it waits for any running navigation to end (a
@@ -350,7 +343,7 @@ async function waitForNavigationSettled(): Promise<boolean> {
  * loop), and reloads. When the saved value equals the page's but localStorage
  * says otherwise, it only corrects localStorage. It gives up silently - the
  * next page load picks the value up - when the user switched the language
- * meanwhile, the session generation moved, the read took longer than a few
+ * meanwhile (in any tab), the session generation moved, the read took longer than a few
  * seconds, or something is unsaved or was edited when the reload is due:
  * `hasUnsavedChanges()` (the window-close guard's check) plus any `input` /
  * `change` event since the sync began (screens not registered with that guard).
@@ -362,8 +355,13 @@ export async function syncLocaleFromProvider(generation: number): Promise<void> 
 	syncedGenerations.add(generation);
 	const pageAtStart = currentPageLocale();
 	const switchesAtStart = switchCount;
+	const choiceAtStart = localStorage.getItem(CHOICE_KEY);
+	// False once the user switched in this tab or (the mark) in another one:
+	// whatever this sync holds is then older than that choice.
 	const stillCurrent = () =>
-		switchCount === switchesAtStart && getSessionController().snapshot.generation === generation;
+		switchCount === switchesAtStart &&
+		localStorage.getItem(CHOICE_KEY) === choiceAtStart &&
+		getSessionController().snapshot.generation === generation;
 	const editing = watchEditing();
 	const limit = timeout(SYNC_READ_TIMEOUT_MS);
 	try {
@@ -371,11 +369,13 @@ export async function syncLocaleFromProvider(generation: number): Promise<void> 
 		if (pending) {
 			const owner = ownerOf(generation);
 			if (owner === pending.owner && !isReplacedByAnotherTab(pending)) {
-				await enqueueWrite(pending.locale, () => clearPendingIf(pending.choice), stillCurrent);
-				await apply(pending.locale);
-				return;
+				if (await retrySave(pending)) {
+					await apply(pending.locale);
+					return;
+				}
+			} else if (owner !== null) {
+				removePending();
 			}
-			if (owner !== null) removePending();
 		}
 		const result = await Promise.race([getUiSettings().get(LOCALE_SETTING), limit.promise]);
 		if (result === 'timeout') return;
@@ -385,6 +385,30 @@ export async function syncLocaleFromProvider(generation: number): Promise<void> 
 	} finally {
 		limit.cancel();
 		editing.stop();
+	}
+
+	/**
+	 * Saves the pending choice, but never over a value stored meanwhile (the
+	 * write is conditional on the revision just read). False when such a newer
+	 * value won - the record is dropped and the caller adopts that value; true
+	 * otherwise, also when the save failed (the record then stays).
+	 */
+	async function retrySave(pending: Pending): Promise<boolean> {
+		let won = true;
+		await enqueueSave(async (live) => {
+			const { value, revision } = await getUiSettings().get(LOCALE_SETTING);
+			if (!live() || !stillCurrent()) return;
+			try {
+				if (value !== pending.locale) {
+					await getUiSettings().set(LOCALE_SETTING, pending.locale, { ifRevision: revision });
+				}
+			} catch (error) {
+				if (uiSettingConflict(error) === null) throw error;
+				won = false;
+			}
+			clearPendingIf(pending.choice);
+		});
+		return won;
 	}
 
 	/** Makes `locale` the cached one and reloads if this page shows another. */
