@@ -5832,20 +5832,24 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			// run alone), so put it in a known state through the API and let
 			// device A's page adopt it.
 			await loginAsFirstAdmin(a);
-			await a.evaluate(async () => {
-				const token =
-					localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
-				const response = await fetch('/api/ui-settings/ui.locale', {
-					method: 'PUT',
-					headers: {
-						'X-Banto-Client': 'banto',
-						'Content-Type': 'application/json',
-						Authorization: `Bearer ${token}`
-					},
-					body: JSON.stringify({ value: 'ja' })
+			// Device A may adopt the saved language with a reload right after
+			// the login, which destroys an evaluate in flight: retry across it.
+			await expect(async () => {
+				await a.evaluate(async () => {
+					const token =
+						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+					const response = await fetch('/api/ui-settings/ui.locale', {
+						method: 'PUT',
+						headers: {
+							'X-Banto-Client': 'banto',
+							'Content-Type': 'application/json',
+							Authorization: `Bearer ${token}`
+						},
+						body: JSON.stringify({ value: 'ja' })
+					});
+					if (!response.ok) throw new Error(`put ui.locale failed: ${response.status}`);
 				});
-				if (!response.ok) throw new Error(`put ui.locale failed: ${response.status}`);
-			});
+			}).toPass();
 			await a.goto('/settings/appearance');
 			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
 			expect(await savedLocale(a)).toBe('ja');
