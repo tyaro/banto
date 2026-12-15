@@ -61,11 +61,12 @@ const LOCALE_KEY = 'banto.locale';
 /** sessionStorage key of the not-yet-saved choice: `{ locale, owner, choice }` (this tab only, survives a reload). */
 const PENDING_KEY = 'banto.locale.pending';
 /**
- * localStorage key of the last actual switch in any tab: `<choice id> <owner>`.
- * The sync never writes it, so a tab can tell "another tab's user chose again"
+ * localStorage key prefix (+ owner) of that user's last actual switch in any
+ * tab: the choice id. One key per user, so another user's switch cannot hide
+ * that this user chose again. The sync never writes it, so a tab can tell "another tab's user chose again"
  * from "another tab merely adopted the saved value" (both change LOCALE_KEY).
  */
-const CHOICE_KEY = 'banto.locale.choice';
+const CHOICE_KEY_PREFIX = 'banto.locale.choice.';
 /** `UiSettingsProvider` key (wire contract, M12), namespaced under `ui.`. */
 const LOCALE_SETTING = 'ui.locale';
 
@@ -87,6 +88,8 @@ let pageLocale: Locale | undefined;
 let switchCount = 0;
 /** Session generations whose sync has already run in this page load. */
 const syncedGenerations = new Set<number>();
+/** The credential held when a load confirmed `generation` (see `captureSession`). */
+let confirmedSession: { generation: number; sameCredential: () => boolean } | undefined;
 /** Tail of the provider write queue (never rejects): writes happen in switch order. */
 let writeChain: Promise<unknown> = Promise.resolve();
 /** The newest switch's save: what every returned `setLocale` promise waits for. */
@@ -133,8 +136,9 @@ defineCustomClientStrategy('custom-banto', {
 		const owner = currentOwner();
 		const choice = owner === null ? null : recordChoice(next, owner);
 		const done = enqueueSave(async () => {
-			await getUiSettings().set(LOCALE_SETTING, next);
-			if (choice !== null) clearPendingIf(choice);
+			const result = await getUiSettings().set(LOCALE_SETTING, next);
+			// Superseded = never sent: the later write may still fail.
+			if (choice !== null && !result.superseded) clearPendingIf(choice);
 		});
 		const deadline = timeout(SAVE_TIMEOUT_MS);
 		void done.then(deadline.cancel);
@@ -211,7 +215,7 @@ function recordChoice(locale: Locale, owner: string): string {
 	// Not crypto.randomUUID(): it does not exist on a plain-http LAN origin.
 	const choice = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 	try {
-		localStorage.setItem(CHOICE_KEY, `${choice} ${owner}`);
+		localStorage.setItem(CHOICE_KEY_PREFIX + owner, choice);
 		sessionStorage.setItem(PENDING_KEY, JSON.stringify({ locale, owner, choice }));
 	} catch {
 		// Best-effort (storage unavailable / full).
@@ -220,10 +224,8 @@ function recordChoice(locale: Locale, owner: string): string {
 }
 /** True when the same user switched again in another tab after `pending` was recorded. */
 function isReplacedByAnotherTab(pending: Pending): boolean {
-	const last = localStorage.getItem(CHOICE_KEY);
-	if (!last) return false;
-	const space = last.indexOf(' ');
-	return last.slice(space + 1) === pending.owner && last.slice(0, space) !== pending.choice;
+	const last = localStorage.getItem(CHOICE_KEY_PREFIX + pending.owner);
+	return last !== null && last !== pending.choice;
 }
 function removePending(): void {
 	try {
@@ -237,17 +239,24 @@ function clearPendingIf(choice: string): void {
 	if (readPending()?.choice === choice) removePending();
 }
 
+/** What the provider holds now (its auth token), as a "still the same?" check. */
+function captureCredential(): () => boolean {
+	return getUiSettings().sessionGuard?.() ?? (() => true);
+}
+
 /**
- * Captures the session a write is meant for; the returned function answers "is
- * it still that session?". The generation alone is not enough: another tab can
- * replace the auth token before this tab's snapshot notices, which the
- * provider's own `sessionGuard` sees (conventions: one user's value is never
- * written into another user's settings).
+ * The session a write is meant for; the returned function answers "is it still
+ * that session?". The generation alone is not enough: another tab can replace
+ * the auth token before this tab's snapshot notices. So the credential is the
+ * one captured when the load confirmed this generation, not the one found now.
  */
 function captureSession(): () => boolean {
 	const generation = getSessionController().snapshot.generation;
-	const sameProviderSession = getUiSettings().sessionGuard?.() ?? (() => true);
-	return () => getSessionController().snapshot.generation === generation && sameProviderSession();
+	const sameCredential =
+		confirmedSession?.generation === generation
+			? confirmedSession.sameCredential
+			: captureCredential();
+	return () => getSessionController().snapshot.generation === generation && sameCredential();
 }
 
 /**
@@ -351,23 +360,33 @@ async function waitForNavigationSettled(): Promise<boolean> {
  * not await it.
  */
 export async function syncLocaleFromProvider(generation: number): Promise<void> {
-	if (typeof localStorage === 'undefined' || syncedGenerations.has(generation)) return;
+	if (typeof localStorage === 'undefined') return;
+	try {
+		confirmedSession = { generation, sameCredential: captureCredential() };
+	} catch {
+		return; // No provider to read from or write to.
+	}
+	if (syncedGenerations.has(generation)) return;
 	syncedGenerations.add(generation);
 	const pageAtStart = currentPageLocale();
 	const switchesAtStart = switchCount;
-	const choiceAtStart = localStorage.getItem(CHOICE_KEY);
+	const { sameCredential } = confirmedSession;
+	const owner = ownerOf(generation);
+	const lastChoice = () =>
+		owner === null ? null : localStorage.getItem(CHOICE_KEY_PREFIX + owner);
+	const choiceAtStart = lastChoice();
 	// False once the user switched in this tab or (the mark) in another one:
 	// whatever this sync holds is then older than that choice.
 	const stillCurrent = () =>
 		switchCount === switchesAtStart &&
-		localStorage.getItem(CHOICE_KEY) === choiceAtStart &&
-		getSessionController().snapshot.generation === generation;
+		lastChoice() === choiceAtStart &&
+		getSessionController().snapshot.generation === generation &&
+		sameCredential();
 	const editing = watchEditing();
 	const limit = timeout(SYNC_READ_TIMEOUT_MS);
 	try {
 		const pending = readPending();
 		if (pending) {
-			const owner = ownerOf(generation);
 			if (owner === pending.owner && !isReplacedByAnotherTab(pending)) {
 				if (await retrySave(pending)) {
 					await apply(pending.locale);
@@ -396,6 +415,13 @@ export async function syncLocaleFromProvider(generation: number): Promise<void> 
 	async function retrySave(pending: Pending): Promise<boolean> {
 		let won = true;
 		await enqueueSave(async (live) => {
+			// The record names a user, the write goes out with a credential: make
+			// sure they match. The snapshot may lag behind a token another tab just
+			// replaced, so ask again ('signal': only a check started from now on may
+			// answer) and compare; `live()` then tells the credential did not change.
+			const confirmed = await getSessionController().resolve({ cause: 'signal' });
+			if (confirmed.outcome !== 'confirmed' || confirmed.snapshot.owner !== pending.owner) return;
+			if (!live() || !stillCurrent()) return;
 			const { value, revision } = await getUiSettings().get(LOCALE_SETTING);
 			if (!live() || !stillCurrent()) return;
 			try {

@@ -5966,6 +5966,26 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(notice).toHaveValue('typed on a card the guard does not know');
 			expect(await a.evaluate(() => document.documentElement.lang)).toBe('ja');
 			await a.unroute(localePath);
+
+			// A switch whose save fails keeps the choice across reloads instead of
+			// falling back to the saved English, and is saved once writing works.
+			await a.goto('/settings/appearance');
+			await expect(a.getByLabel('Display language')).toHaveValue('en');
+			await a.route(localePath, (route) =>
+				route.request().method() === 'PUT' ? route.abort() : route.continue()
+			);
+			await a.getByLabel('Display language').selectOption('ja');
+			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
+			await a.waitForTimeout(500); // the retry of this load has failed too
+			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
+			expect(await savedLocale(a)).toBe('en');
+			await a.unroute(localePath);
+			await a.reload();
+			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
+			await expect.poll(() => savedLocale(a)).toBe('ja');
+			await expect
+				.poll(() => a.evaluate(() => sessionStorage.getItem('banto.locale.pending')))
+				.toBeNull();
 		} finally {
 			// Whatever failed above, leave the account in Japanese (the other
 			// scenarios, and a retry of this one, start from it).

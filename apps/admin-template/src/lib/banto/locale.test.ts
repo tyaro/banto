@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
 	set: vi.fn<(key: string, value: string) => Promise<void>>(),
 	/** The options of every `set` (kept apart so the call checks above stay short). */
 	setOptions: [] as unknown[],
+	superseded: { value: false },
+	/** Who a fresh session check finds (undefined = the same as the snapshot). */
+	actualOwner: { value: undefined as string | undefined },
 	settled: { value: true },
 	generation: { value: 1 },
 	owner: { value: 'u1' as string | null },
@@ -36,7 +39,7 @@ vi.mock('./setup', () => ({
 		set: async (key: string, value: string, options?: unknown) => {
 			mocks.setOptions.push(options);
 			await mocks.set(key, value);
-			return { revision: 'rev' };
+			return mocks.superseded.value ? { revision: null, superseded: true } : { revision: 'rev' };
 		}
 	})
 }));
@@ -46,7 +49,11 @@ vi.mock('@banto/admin-core', () => ({
 	uiSettingConflict: (e: unknown) =>
 		e instanceof Error && e.message === 'conflict' ? { value: 'ja', revision: 'r2' } : null,
 	getSessionController: () => ({
-		snapshot: { generation: mocks.generation.value, owner: mocks.owner.value }
+		snapshot: { generation: mocks.generation.value, owner: mocks.owner.value },
+		resolve: async () => ({
+			outcome: 'confirmed',
+			snapshot: { owner: mocks.actualOwner.value ?? mocks.owner.value }
+		})
 	})
 }));
 vi.mock('#lib/paraglide/runtime.js', () => ({
@@ -83,6 +90,8 @@ beforeEach(() => {
 	mocks.settled.value = true;
 	mocks.generation.value = 1;
 	mocks.setOptions.length = 0;
+	mocks.superseded.value = false;
+	mocks.actualOwner.value = undefined;
 	mocks.owner.value = 'u1';
 	mocks.token.value = 't1';
 	mocks.unsaved.value = false;
@@ -113,6 +122,13 @@ afterEach(() => {
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
+
+/** Runs the sync to completion (timers + microtasks). */
+async function runSync(mod: typeof import('./locale'), generation = 1) {
+	const p = mod.syncLocaleFromProvider(generation);
+	await vi.advanceTimersByTimeAsync(20);
+	await p;
+}
 
 describe('strategy getLocale / setLocale', () => {
 	it('defaults to ja and returns undefined without localStorage (server)', async () => {
@@ -186,6 +202,22 @@ describe('strategy getLocale / setLocale', () => {
 		finishSave();
 		await p;
 		expect(session.has('banto.locale.pending')).toBe(false);
+	});
+
+	it('keeps the record when the write was superseded (never sent)', async () => {
+		const { handler } = await loadPage();
+		mocks.superseded.value = true;
+		await handler.setLocale('en');
+		expect(session.has('banto.locale.pending')).toBe(true);
+	});
+
+	it('does not save with a credential replaced since the load confirmed the session', async () => {
+		const { mod, handler } = await loadPage();
+		await runSync(mod);
+		mocks.token.value = 't2'; // another tab; this tab's snapshot still says u1
+		await handler.setLocale('en');
+		expect(mocks.set).not.toHaveBeenCalled();
+		expect(session.has('banto.locale.pending')).toBe(true);
 	});
 
 	it('remembers nothing without a user key, and survives an unusable sessionStorage', async () => {
@@ -293,13 +325,6 @@ describe('strategy getLocale / setLocale', () => {
 });
 
 describe('syncLocaleFromProvider', () => {
-	/** Runs the sync to completion (timers + microtasks). */
-	async function runSync(mod: typeof import('./locale'), generation = 1) {
-		const p = mod.syncLocaleFromProvider(generation);
-		await vi.advanceTimersByTimeAsync(20);
-		await p;
-	}
-
 	it('reloads once when the saved locale differs, never writes the provider', async () => {
 		const { mod, handler } = await loadPage();
 		handler.getLocale(); // page = ja
@@ -450,7 +475,7 @@ describe('syncLocaleFromProvider', () => {
 		});
 
 		it('wins over a stale value another tab put into the shared cache', async () => {
-			store.set('banto.locale.choice', 'c1 u1');
+			store.set('banto.locale.choice.u1', 'c1');
 			store.set('banto.locale', 'ja'); // another tab adopted the stale saved value
 			keep('en');
 			const { mod } = await loadPage();
@@ -476,7 +501,7 @@ describe('syncLocaleFromProvider', () => {
 		});
 
 		it('gives way to a switch in another tab while the retry is still reading', async () => {
-			store.set('banto.locale.choice', 'c1 u1');
+			store.set('banto.locale.choice.u1', 'c1');
 			store.set('banto.locale', 'en');
 			keep('en');
 			const { mod } = await loadPage();
@@ -484,7 +509,7 @@ describe('syncLocaleFromProvider', () => {
 			mocks.get.mockImplementation(() => new Promise<string>((r) => (reply = r)));
 			const p = mod.syncLocaleFromProvider(1);
 			await vi.advanceTimersByTimeAsync(10);
-			store.set('banto.locale.choice', 'c2 u1'); // the other tab chose Japanese
+			store.set('banto.locale.choice.u1', 'c2'); // the other tab chose Japanese
 			store.set('banto.locale', 'ja');
 			reply('ja');
 			await vi.advanceTimersByTimeAsync(20);
@@ -495,14 +520,14 @@ describe('syncLocaleFromProvider', () => {
 		});
 
 		it('gives way to a switch in another tab during the navigation wait after the retry', async () => {
-			store.set('banto.locale.choice', 'c1 u1');
+			store.set('banto.locale.choice.u1', 'c1');
 			keep('en');
 			const { mod } = await loadPage(); // page = ja
 			mocks.settled.value = false;
 			const p = mod.syncLocaleFromProvider(1);
 			await vi.advanceTimersByTimeAsync(200);
 			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'en');
-			store.set('banto.locale.choice', 'c2 u1');
+			store.set('banto.locale.choice.u1', 'c2');
 			store.set('banto.locale', 'ja');
 			mocks.settled.value = true;
 			await vi.advanceTimersByTimeAsync(100);
@@ -537,7 +562,7 @@ describe('syncLocaleFromProvider', () => {
 		});
 
 		it('gives way to a later switch of the same user in another tab', async () => {
-			store.set('banto.locale.choice', 'c2 u1');
+			store.set('banto.locale.choice.u1', 'c2');
 			store.set('banto.locale', 'ja');
 			keep('en');
 			const { mod } = await loadPage();
@@ -548,8 +573,29 @@ describe('syncLocaleFromProvider', () => {
 			expect(reload).not.toHaveBeenCalled();
 		});
 
+		it("notices this user's later switch even after another user switched too", async () => {
+			store.set('banto.locale.choice.u1', 'c2');
+			store.set('banto.locale.choice.u2', 'c3');
+			keep('en');
+			const { mod } = await loadPage();
+			await runSync(mod);
+			expect(mocks.set).not.toHaveBeenCalled();
+			expect(session.has('banto.locale.pending')).toBe(false);
+		});
+
+		it('is not written when the credential already belongs to another user', async () => {
+			store.set('banto.locale', 'en');
+			keep('en');
+			mocks.actualOwner.value = 'u2'; // token replaced, snapshot not updated yet
+			const { mod } = await loadPage();
+			mocks.get.mockResolvedValue('ja');
+			await runSync(mod);
+			expect(mocks.set).not.toHaveBeenCalled();
+			expect(session.has('banto.locale.pending')).toBe(true);
+		});
+
 		it("is not affected by another user's switch in another tab", async () => {
-			store.set('banto.locale.choice', 'c2 u2');
+			store.set('banto.locale.choice.u2', 'c2');
 			keep('en');
 			const { mod } = await loadPage();
 			await runSync(mod);
@@ -599,6 +645,20 @@ describe('syncLocaleFromProvider', () => {
 	});
 
 	describe('localStorage and the session', () => {
+		it('is not written when the credential changed while reading', async () => {
+			const { mod } = await loadPage();
+			let reply!: (v: string) => void;
+			mocks.get.mockImplementation(() => new Promise<string>((r) => (reply = r)));
+			const p = mod.syncLocaleFromProvider(1);
+			await vi.advanceTimersByTimeAsync(10);
+			mocks.token.value = 't2'; // the snapshot (generation) has not noticed yet
+			reply('en');
+			await vi.advanceTimersByTimeAsync(20);
+			await p;
+			expect(store.has('banto.locale')).toBe(false);
+			expect(reload).not.toHaveBeenCalled();
+		});
+
 		it('is not written when the session generation changed during the navigation wait', async () => {
 			const { mod } = await loadPage();
 			mocks.settled.value = false;
