@@ -5802,4 +5802,146 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Language', exact: true })).toBeVisible();
 	});
+
+	// The account's display language (`ui.locale`) is saved by an actual
+	// switch only - opening a page never writes it - and another device picks
+	// it up when its page loads (once, then it stays put).
+	async function savedLocale(tab: Page): Promise<string | null> {
+		return tab.evaluate(async () => {
+			const token =
+				localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+			const response = await fetch('/api/ui-settings/ui.locale', {
+				headers: { 'X-Banto-Client': 'banto', Authorization: `Bearer ${token}` }
+			});
+			if (!response.ok) throw new Error(`get ui.locale failed: ${response.status}`);
+			return ((await response.json()) as { value: string | null }).value;
+		});
+	}
+
+	test('15. settings: a language chosen on device B reaches device A on reload and is not written back', async ({
+		browser
+	}) => {
+		test.setTimeout(90_000);
+		const contextA = await browser.newContext({ reducedMotion: 'reduce' });
+		const contextB = await browser.newContext({ reducedMotion: 'reduce' });
+		const a = await contextA.newPage();
+		const b = await contextB.newPage();
+		try {
+			// Start from Japanese on both devices. The account's saved value
+			// depends on what ran before (English after scenario 14, unset when
+			// run alone), so put it in a known state through the API and let
+			// device A's page adopt it.
+			await loginAsFirstAdmin(a);
+			// Device A may adopt the saved language with a reload right after
+			// the login, which destroys an evaluate in flight: retry across it.
+			await expect(async () => {
+				await a.evaluate(async () => {
+					const token =
+						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+					const response = await fetch('/api/ui-settings/ui.locale', {
+						method: 'PUT',
+						headers: {
+							'X-Banto-Client': 'banto',
+							'Content-Type': 'application/json',
+							Authorization: `Bearer ${token}`
+						},
+						body: JSON.stringify({ value: 'ja' })
+					});
+					if (!response.ok) throw new Error(`put ui.locale failed: ${response.status}`);
+				});
+			}).toPass();
+			await a.goto('/settings/appearance');
+			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
+			expect(await savedLocale(a)).toBe('ja');
+
+			await loginAsFirstAdmin(b);
+			await b.goto('/settings/appearance');
+			await expect(b.getByLabel('表示言語')).toHaveValue('ja');
+
+			// B switches to English (this is the only write).
+			await b.getByLabel('表示言語').selectOption('en');
+			await expect(b.getByRole('heading', { name: 'Language', exact: true })).toBeVisible();
+			await expect.poll(() => savedLocale(b)).toBe('en');
+
+			// A still shows Japanese (its page was not touched); reloading it
+			// adopts English instead of writing its own Japanese back.
+			await expect(a.getByLabel('表示言語')).toBeVisible();
+			await a.reload();
+			await expect(a.getByRole('heading', { name: 'Language', exact: true })).toBeVisible();
+			await expect(a.getByLabel('Display language')).toHaveValue('en');
+			expect(await savedLocale(a)).toBe('en');
+
+			// ... and B, reloaded again, is still English (no ping-pong).
+			await b.reload();
+			await expect(b.getByRole('heading', { name: 'Language', exact: true })).toBeVisible();
+			expect(await savedLocale(b)).toBe('en');
+
+			// B goes back to Japanese. A opens a form and the user types before
+			// the saved language arrives: the sync must not reload over it.
+			await b.getByLabel('Display language').selectOption('ja');
+			await expect(b.getByLabel('表示言語')).toHaveValue('ja');
+			await expect.poll(() => savedLocale(b)).toBe('ja');
+			const localePath = '**/api/ui-settings/ui.locale';
+			let releaseRead: () => void = () => {};
+			const readHeld = new Promise<void>((done) => (releaseRead = done));
+			await a.route(localePath, async (route) => {
+				await readHeld;
+				await route.continue();
+			});
+			await a.goto('/items/new');
+			const firstField = a.locator('form').getByRole('textbox').first();
+			await firstField.fill('typed before the language arrived');
+			await a.evaluate(() => Object.assign(window, { sameDocument: true }));
+			releaseRead();
+			// The reply was handled (the cache holds it for the next load) ...
+			await expect.poll(() => a.evaluate(() => localStorage.getItem('banto.locale'))).toBe('ja');
+			await a.waitForTimeout(500);
+			// ... but this document, its language and the input are untouched.
+			expect(await a.evaluate(() => 'sameDocument' in window)).toBe(true);
+			await expect(firstField).toHaveValue('typed before the language arrived');
+			expect(await a.evaluate(() => document.documentElement.lang)).toBe('en');
+			await a.unroute(localePath);
+			await firstField.fill('');
+			await a.goto('/settings/appearance');
+			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
+
+			// Scenario 16 starts from an English account.
+			await a.getByLabel('表示言語').selectOption('en');
+			await expect(a.getByLabel('Display language')).toHaveValue('en');
+			await expect.poll(() => savedLocale(a)).toBe('en');
+		} finally {
+			await contextA.close();
+			await contextB.close();
+		}
+	});
+
+	test('16. an English account logging in on a fresh device sees the whole UI in English', async ({
+		browser
+	}) => {
+		test.setTimeout(90_000);
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		const fresh = await context.newPage();
+		try {
+			// The account's saved language is English (scenario 15); this
+			// context has no localStorage, so the login form is Japanese.
+			await loginAsFirstAdmin(fresh);
+			// The first load adopts the saved language with one reload - the
+			// route stays /dashboard - and then every part is English: the page
+			// heading, the navigation and no leftover Japanese.
+			await expect(fresh.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
+			await expect(fresh).toHaveURL(/\/dashboard$/);
+			const nav = fresh.getByRole('navigation').first();
+			await expect(nav.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+			await expect(fresh.getByText('ダッシュボード')).toHaveCount(0);
+			await expect(nav.getByText('設定')).toHaveCount(0);
+			expect(await fresh.evaluate(() => document.documentElement.lang)).toBe('en');
+		} finally {
+			// Leave the account in Japanese, as every other scenario expects.
+			await fresh.goto('/settings/appearance');
+			await fresh.getByLabel('Display language').selectOption('ja');
+			await expect(fresh.getByLabel('表示言語')).toHaveValue('ja');
+			await expect.poll(() => savedLocale(fresh)).toBe('ja');
+			await context.close();
+		}
+	});
 });
