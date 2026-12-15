@@ -319,7 +319,13 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		// Optional chaining: if beforeAll throws before `page` is assigned, an
 		// unguarded page.close() raises a TypeError here that masks the real
 		// failure cause (e.g. a missing Playwright browser).
-		await page?.close();
+		try {
+			// A serial retry starts over on the same server: scenario 14 leaves the
+			// account in English, the others assert Japanese.
+			if (page) await restoreJapanese(page);
+		} finally {
+			await page?.close();
+		}
 	});
 
 	test('1. the first visit shows the login form; the create-admin account reaches the dashboard', async () => {
@@ -5818,6 +5824,49 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		});
 	}
 
+	/**
+	 * Sets the account's saved language through the REST API of an already
+	 * logged-in tab (no UI, so it works whatever language the page shows). The
+	 * tab may reload to adopt the saved language right after a login, which
+	 * destroys an evaluate in flight: retry across it.
+	 */
+	async function putSavedLocale(tab: Page, value: string, timeout = 15_000): Promise<void> {
+		await expect(async () => {
+			await tab.evaluate(async (next) => {
+				const token =
+					localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+				const response = await fetch('/api/ui-settings/ui.locale', {
+					method: 'PUT',
+					headers: {
+						'X-Banto-Client': 'banto',
+						'Content-Type': 'application/json',
+						Authorization: `Bearer ${token}`
+					},
+					body: JSON.stringify({ value: next })
+				});
+				if (!response.ok) throw new Error(`put ui.locale failed: ${response.status}`);
+			}, value);
+		}).toPass({ timeout });
+	}
+
+	/**
+	 * Cleanup: leave the account in Japanese through the first tab that still
+	 * has a session; never throws. Pass the shared `page` first: it is logged in
+	 * even when the test failed before its own login. Routes are dropped first,
+	 * so a read/write the test still holds back cannot hold this one too.
+	 */
+	async function restoreJapanese(...tabs: Page[]): Promise<void> {
+		for (const tab of tabs) {
+			try {
+				await tab.unrouteAll({ behavior: 'ignoreErrors' });
+				await putSavedLocale(tab, 'ja', 5_000);
+				return;
+			} catch {
+				// This tab has no session (the test failed before/at login): try the next.
+			}
+		}
+	}
+
 	test('15. settings: a language chosen on device B reaches device A on reload and is not written back', async ({
 		browser
 	}) => {
@@ -5834,23 +5883,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await loginAsFirstAdmin(a);
 			// Device A may adopt the saved language with a reload right after
 			// the login, which destroys an evaluate in flight: retry across it.
+			await putSavedLocale(a, 'ja');
+			// A reload to adopt the earlier saved language may still be on its way
+			// and abort this navigation: retry it.
 			await expect(async () => {
-				await a.evaluate(async () => {
-					const token =
-						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
-					const response = await fetch('/api/ui-settings/ui.locale', {
-						method: 'PUT',
-						headers: {
-							'X-Banto-Client': 'banto',
-							'Content-Type': 'application/json',
-							Authorization: `Bearer ${token}`
-						},
-						body: JSON.stringify({ value: 'ja' })
-					});
-					if (!response.ok) throw new Error(`put ui.locale failed: ${response.status}`);
-				});
-			}).toPass();
-			await a.goto('/settings/appearance');
+				await a.goto('/settings/appearance');
+			}).toPass({ timeout: 15_000 });
 			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
 			expect(await savedLocale(a)).toBe('ja');
 
@@ -5905,11 +5943,53 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await a.goto('/settings/appearance');
 			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
 
-			// Scenario 16 starts from an English account.
-			await a.getByLabel('表示言語').selectOption('en');
+			// The same on a screen the unsaved-changes check does not know (the
+			// login notice card on this very page): B saves English, A opens the
+			// page with the read held, types, and the sync must not reload.
+			await b.getByLabel('表示言語').selectOption('en');
+			await expect(b.getByRole('heading', { name: 'Language', exact: true })).toBeVisible();
+			await expect.poll(() => savedLocale(b)).toBe('en');
+			let releaseNoticeRead: () => void = () => {};
+			const noticeReadHeld = new Promise<void>((done) => (releaseNoticeRead = done));
+			await a.route(localePath, async (route) => {
+				await noticeReadHeld;
+				await route.continue();
+			});
+			await a.goto('/settings/appearance');
+			const notice = a.getByLabel('お知らせ');
+			await notice.fill('typed on a card the guard does not know');
+			await a.evaluate(() => Object.assign(window, { sameDocument: true }));
+			releaseNoticeRead();
+			await expect.poll(() => a.evaluate(() => localStorage.getItem('banto.locale'))).toBe('en');
+			await a.waitForTimeout(500);
+			expect(await a.evaluate(() => 'sameDocument' in window)).toBe(true);
+			await expect(notice).toHaveValue('typed on a card the guard does not know');
+			expect(await a.evaluate(() => document.documentElement.lang)).toBe('ja');
+			await a.unroute(localePath);
+
+			// A switch whose save fails keeps the choice across reloads instead of
+			// falling back to the saved English, and is saved once writing works.
+			await a.goto('/settings/appearance');
 			await expect(a.getByLabel('Display language')).toHaveValue('en');
-			await expect.poll(() => savedLocale(a)).toBe('en');
+			await a.route(localePath, (route) =>
+				route.request().method() === 'PUT' ? route.abort() : route.continue()
+			);
+			await a.getByLabel('Display language').selectOption('ja');
+			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
+			await a.waitForTimeout(500); // the retry of this load has failed too
+			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
+			expect(await savedLocale(a)).toBe('en');
+			await a.unroute(localePath);
+			await a.reload();
+			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
+			await expect.poll(() => savedLocale(a)).toBe('ja');
+			await expect
+				.poll(() => a.evaluate(() => sessionStorage.getItem('banto.locale.pending')))
+				.toBeNull();
 		} finally {
+			// Whatever failed above, leave the account in Japanese (the other
+			// scenarios, and a retry of this one, start from it).
+			await restoreJapanese(page, a, b);
 			await contextA.close();
 			await contextB.close();
 		}
@@ -5919,11 +5999,16 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		browser
 	}) => {
 		test.setTimeout(90_000);
+		const seedContext = await browser.newContext({ reducedMotion: 'reduce' });
 		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		const seed = await seedContext.newPage();
 		const fresh = await context.newPage();
 		try {
-			// The account's saved language is English (scenario 15); this
-			// context has no localStorage, so the login form is Japanese.
+			// Make the account English through the API (no dependency on 15), from
+			// a throwaway device; the device under test has no localStorage, so its
+			// login form is Japanese.
+			await loginAsFirstAdmin(seed);
+			await putSavedLocale(seed, 'en');
 			await loginAsFirstAdmin(fresh);
 			// The first load adopts the saved language with one reload - the
 			// route stays /dashboard - and then every part is English: the page
@@ -5937,10 +6022,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			expect(await fresh.evaluate(() => document.documentElement.lang)).toBe('en');
 		} finally {
 			// Leave the account in Japanese, as every other scenario expects.
-			await fresh.goto('/settings/appearance');
-			await fresh.getByLabel('Display language').selectOption('ja');
-			await expect(fresh.getByLabel('表示言語')).toHaveValue('ja');
-			await expect.poll(() => savedLocale(fresh)).toBe('ja');
+			await restoreJapanese(page, seed, fresh);
+			await seedContext.close();
 			await context.close();
 		}
 	});
