@@ -72,6 +72,9 @@
 	let done = $state<string | null>(null);
 	let failure = $state<{ summary: string; details: string[] } | null>(null);
 
+	/** The server refused a save because it is of another version: it was updated while this page was open. */
+	let outdated = $state(false);
+
 	let alive = true;
 	onDestroy(() => (alive = false));
 
@@ -158,7 +161,9 @@
 	);
 	const problems = $derived(problem ? problemLines(problem, draft) : []);
 	/** The screen and the server were built from different sets of keys: nothing may be saved. */
-	const versionMismatch = $derived(list !== null && list.fingerprint !== BUILD_FINGERPRINT);
+	const versionMismatch = $derived(
+		outdated || (list !== null && list.fingerprint !== BUILD_FINGERPRINT)
+	);
 	// Saving a `sourceChanged` text again as it is marks it as looked at.
 	const canSave = $derived(
 		selected !== null &&
@@ -319,6 +324,10 @@
 			done = m['messageOverrides.saved']();
 		} catch (err) {
 			if (!alive) return;
+			if (isProviderError(err) && err.body.kind === 'conflict') {
+				outdated = true; // The banner says what to do; the typed text stays.
+				return;
+			}
 			failure = describeFailure(
 				err,
 				isProviderError(err) && err.body.kind === 'validation'

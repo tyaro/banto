@@ -788,6 +788,22 @@ impl MessageOverridesService {
         None
     }
 
+    /// Refuses a save that was prepared against another catalog
+    /// (`conflict`). `fingerprint` is the one the caller's texts were
+    /// checked with - the screen always sends its build's, so a tab left open
+    /// while the server was updated cannot save; `None` (a caller that does
+    /// not say) passes. Both wirings call this before [`Self::save`]; the
+    /// catalog of a running service never changes, so there is no gap between.
+    pub fn check_fingerprint(&self, fingerprint: Option<&str>) -> Result<(), BantoError> {
+        match fingerprint {
+            Some(theirs) if theirs != self.catalog.fingerprint() => Err(BantoError::Conflict {
+                message: "画面とサーバーの版が違うため、保存できません".to_string(),
+                current: None,
+            }),
+            _ => Ok(()),
+        }
+    }
+
     /// Save one or more overrides: all of them, or none.
     ///
     /// Refused as a whole (`validation`, nothing written) when the save is

@@ -19,6 +19,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getAuthProvider, isProviderError, ProviderError, type ErrorBody } from '@banto/admin-core';
 import * as m from '#lib/paraglide/messages.js';
 import { CSRF_HEADER, getBantoMode } from './setup';
+import { BUILD_FINGERPRINT } from './messageOverrides';
 import type { MessageOverrideEntry } from './messageOverridesCheck';
 import type { MessageOverrideList } from './messageOverridesRows';
 
@@ -125,15 +126,22 @@ export async function listMessageOverrides(): Promise<MessageOverrideList> {
 /**
  * Saves the entries, all or none. A refused save is a `validation`
  * `ProviderError`: one field error per refused entry (`field` =
- * `<locale>/<key>`, `message` = the server's Japanese reason).
+ * `<locale>/<key>`, `message` = the server's Japanese reason). It names this build's
+ * fingerprint: a server of another version refuses the save as a `conflict`.
  */
 export async function saveMessageOverrides(
 	entries: readonly MessageOverrideEntry[]
 ): Promise<MessageOverridesSaved> {
 	if (mode() === 'tauri') {
-		return invokeCommand<MessageOverridesSaved>('message_overrides_save', { entries });
+		return invokeCommand<MessageOverridesSaved>('message_overrides_save', {
+			entries,
+			fingerprint: BUILD_FINGERPRINT
+		});
 	}
-	return httpRequest<MessageOverridesSaved>(PATH, 'PUT', { entries });
+	return httpRequest<MessageOverridesSaved>(PATH, 'PUT', {
+		entries,
+		fingerprint: BUILD_FINGERPRINT
+	});
 }
 
 /** Resets one text to the standard one. Also works for a key the catalog no longer has. */

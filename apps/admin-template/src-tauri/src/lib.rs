@@ -3954,15 +3954,18 @@ async fn message_overrides_list_body(state: &AppState) -> Result<MessageOverride
 async fn message_overrides_save(
     state: State<'_, AppState>,
     entries: Vec<MessageOverrideInput>,
+    fingerprint: Option<String>,
 ) -> Result<MessageOverridesSaved, BantoError> {
-    message_overrides_save_body(&state, &entries).await
+    message_overrides_save_body(&state, &entries, fingerprint.as_deref()).await
 }
 
 async fn message_overrides_save_body(
     state: &AppState,
     entries: &[MessageOverrideInput],
+    fingerprint: Option<&str>,
 ) -> Result<MessageOverridesSaved, BantoError> {
     let caller = require_role(state, Role::Admin, MESSAGE_OVERRIDES_RESOURCE).await?;
+    state.message_overrides.check_fingerprint(fingerprint)?;
     let changes = state
         .message_overrides
         .save(entries, &caller.actor.username)

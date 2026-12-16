@@ -86,7 +86,7 @@ async fn the_read_needs_no_session() {
         Err(BantoError::Unauthorized)
     ));
     assert!(matches!(
-        message_overrides_save_body(&state, &[entry("ja", &key, "x")]).await,
+        message_overrides_save_body(&state, &[entry("ja", &key, "x")], None).await,
         Err(BantoError::Unauthorized)
     ));
     assert!(matches!(
@@ -114,7 +114,7 @@ async fn editors_and_viewers_are_refused_and_recorded_as_denied() {
             Err(BantoError::Forbidden)
         ));
         assert!(matches!(
-            message_overrides_save_body(&state, &[entry("ja", &key, "x")]).await,
+            message_overrides_save_body(&state, &[entry("ja", &key, "x")], None).await,
             Err(BantoError::Forbidden)
         ));
         assert!(matches!(
@@ -148,6 +148,7 @@ async fn an_admin_saves_lists_and_resets_with_the_audit_rows_of_rest() {
     let saved = message_overrides_save_body(
         &state,
         &[entry("ja", &key, "上書き"), entry("en", &key, "Replaced")],
+        Some(state.message_overrides.catalog().fingerprint()),
     )
     .await
     .expect("save");
@@ -159,6 +160,17 @@ async fn an_admin_saves_lists_and_resets_with_the_audit_rows_of_rest() {
     assert_eq!(list.rows.len(), 2);
     assert!(list.rows.iter().all(|row| row.updated_by == "someone"));
 
+    // Nor does one from a screen of another version.
+    let outdated = message_overrides_save_body(
+        &state,
+        &[entry("ja", &key, "書かれない")],
+        Some(&"0".repeat(64)),
+    )
+    .await;
+    assert!(matches!(outdated, Err(BantoError::Conflict { .. })));
+    let delivery = state.message_overrides.delivery().await.unwrap();
+    assert_eq!(delivery.overrides["ja"][&key], "上書き");
+
     // A refused save writes nothing and is not recorded.
     let refused = message_overrides_save_body(
         &state,
@@ -166,6 +178,7 @@ async fn an_admin_saves_lists_and_resets_with_the_audit_rows_of_rest() {
             entry("ja", &key, "書かれない"),
             entry("ja", "no.such.key.of.this.app", "x"),
         ],
+        None,
     )
     .await;
     assert!(matches!(refused, Err(BantoError::Validation { .. })));

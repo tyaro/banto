@@ -109,7 +109,13 @@ async function serve(
 			return route.fulfill({ json: { fingerprint: server.fingerprint, rows: server.rows } });
 		}
 		if (path === '/api/message-overrides' && method === 'PUT') {
-			const { entries } = request.postDataJSON() as { entries: Server['saves'][number] };
+			const { entries, fingerprint } = request.postDataJSON() as {
+				entries: Server['saves'][number];
+				fingerprint?: string;
+			};
+			if (fingerprint !== server.fingerprint) {
+				return route.fulfill({ status: 409, json: { kind: 'conflict', message: '版が違います' } });
+			}
 			server.saves.push(entries);
 			await server.hold;
 			if (server.refuse) {
@@ -518,6 +524,24 @@ test('a server built from other keys: the screen says so and nothing can be save
 	await expect(problems(page)).toHaveCount(0);
 	await expect(saveButton(page)).toBeDisabled();
 	expect(server.saves).toEqual([]);
+});
+
+test('a server updated while the page is open refuses the save, and the typed text stays', async ({
+	page
+}) => {
+	const server = await serve(page, 'ja');
+	await openScreen(page);
+	await openKey(page, PLAIN);
+	await textBox(page).fill('環境設定');
+	server.fingerprint = OTHER_FINGERPRINT;
+	await saveButton(page).click();
+	await expect(page.getByTestId('overrides-version-mismatch')).toContainText(
+		t('ja', 'versionMismatch')
+	);
+	await expect(textBox(page)).toHaveValue('環境設定');
+	await expect(saveButton(page)).toBeDisabled();
+	expect(server.saves).toEqual([]);
+	expect(server.rows).toEqual([]);
 });
 
 test('only an administrator of an app with a server reaches the screen', async ({ browser }) => {

@@ -83,7 +83,7 @@ describe('REST (a LAN browser)', () => {
 		const [url, init] = call(fetchMock);
 		expect(url).toBe('/api/message-overrides');
 		expect(init.method).toBe('PUT');
-		expect(JSON.parse(init.body as string)).toEqual({ entries });
+		expect(JSON.parse(init.body as string)).toEqual({ entries, fingerprint: null });
 	});
 
 	it('resets one text with DELETE, the locale and the key escaped', async () => {
@@ -137,7 +137,7 @@ describe('Tauri (the desktop window)', () => {
 		await resetMessageOverridesLocale('ja');
 		expect(invokeMock.mock.calls).toEqual([
 			['message_overrides_list', undefined],
-			['message_overrides_save', { entries }],
+			['message_overrides_save', { entries, fingerprint: null }],
 			['message_overrides_reset', { locale: 'ja', key: 'nav.settings' }],
 			['message_overrides_reset_locale', { locale: 'ja' }]
 		]);
