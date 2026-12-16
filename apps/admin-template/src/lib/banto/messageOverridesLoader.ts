@@ -274,6 +274,24 @@ const standardForThisPage =
 		storageOrNull('sessionStorage')
 	);
 
+/** Set by {@link startMessageOverrides}: this page runs against a backend that stores overrides. */
+let started = false;
+
+/**
+ * Whether the texts can be edited on this page (the edit screen and its
+ * navigation entry, ADR-0044 decision 9): the build has the override hook and
+ * the app runs against a backend (Tauri or a server) - never the demo, which
+ * has no stored overrides. `false` until the app has started.
+ */
+export function messageOverridesEditable(): boolean {
+	return started;
+}
+
+/** Whether this tab was opened with the standard texts ({@link standardMessagesRequested}), so overrides do not show on it. */
+export function standardMessagesTab(): boolean {
+	return standardForThisPage;
+}
+
 /**
  * The app's start-up step: called by `setup.ts` once the way of running is
  * known (never for the demo, conventions §10). Resolves within about 2 s and
@@ -282,6 +300,7 @@ const standardForThisPage =
 export async function startMessageOverrides(mode: 'tauri' | 'server'): Promise<void> {
 	try {
 		if (BUILD_FINGERPRINT === null) return;
+		started = true;
 		if (standardForThisPage) return;
 		// Loaded here, not at the top: only a build that has the hook needs it, and
 		// the unit tests of setup.ts stay free of SvelteKit's runtime.

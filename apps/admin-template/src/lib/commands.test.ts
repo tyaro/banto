@@ -51,7 +51,10 @@ describe('navigation commands visibility', () => {
 	it('a normal admin sees every page', () => {
 		session.publicViewer = false;
 		session.role = 'admin';
-		expect(visibleNavPaths()).toEqual(navItems.map((i) => i.path));
+		// Except an entry that is not available in this way of running (`NavItem.available`).
+		expect(visibleNavPaths()).toEqual(
+			navItems.filter((i) => i.available?.() ?? true).map((i) => i.path)
+		);
 	});
 });
 

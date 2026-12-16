@@ -2575,6 +2575,22 @@ function removeAdminPages() {
 	drop(NAV_ICONS, 'navIcons: users エントリ除去', `\tusers: Users,\n`);
 	drop(NAV_ICONS, 'navIcons: audit-log エントリ除去', `\t'audit-log': ScrollText,\n`);
 
+	// 画面の文言の編集画面（#1266、ADR-0044）。display は `banto.i18n` が "raw" で、文言の差し替え口が
+	// 入らないので、この画面は開けない。画面・ナビの項目・画面だけが使うモジュールを外す。起動時の読み込み
+	// （messageOverrides.ts・messageOverridesLoader.ts）とサーバー側は残す（docs/recipes/message-overrides.md §4）。
+	removeDir(`${APP}/src/routes/(app)/message-overrides`, 'message-overrides 画面削除');
+	for (const name of ['messageOverridesAdmin', 'messageOverridesCheck', 'messageOverridesRows']) {
+		removeFile(`${APP}/src/lib/banto/${name}.ts`, `${name}.ts 削除（参照元なし）`);
+		removeFile(`${APP}/src/lib/banto/${name}.test.ts`, `${name}.test.ts 削除（参照元なし）`);
+	}
+	cutEveryMarked(NAV, 'nav: message-overrides の import と項目を除去', 'message-overrides', 2);
+	cutEveryMarked(
+		`${APP}/src/lib/navigation.test.ts`,
+		'navigation.test: message-overrides の項目の試験を除去',
+		'message-overrides',
+		1
+	);
+
 	// 文言キー。`audit.*` は設定画面（保持ポリシーの表示）が 4 キーだけ使い
 	// 続けるので、それらを除いて外す。
 	const KEEP_AUDIT = [
@@ -2589,8 +2605,8 @@ function removeAdminPages() {
 	])
 		removeMessageKeys(
 			file,
-			`${label}: users.* / audit.*（設定画面が使う4キーを除く）/ nav キー除去`,
-			['users', 'audit', 'nav.users', 'nav.auditLog'],
+			`${label}: users.* / audit.*（設定画面が使う4キーを除く）/ messageOverrides.* / nav キー除去`,
+			['users', 'audit', 'messageOverrides', 'nav.users', 'nav.auditLog'],
 			KEEP_AUDIT
 		);
 }
