@@ -63,16 +63,21 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
 
 上書きのせいで画面が使いにくくなったとき（メニューの名前が分からなくなった、など）のための手段。
 
-| すること                   | URL                                                                                                                           |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| このタブを標準の文言で開く | アプリのどの URL でもよいので `?banto-messages=standard` を付けて開く（例: `http://host:8721/login?banto-messages=standard`） |
-| 元（管理者の文言）へ戻す   | `?banto-messages=custom` を付けて開く。またはタブを閉じる                                                                     |
+| すること                   | 検索欄（`Ctrl+K`）のコマンド               | URL                                                                                                                           |
+| -------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| このタブを標準の文言で開く | 「標準の文言で開き直す（このタブだけ）」   | アプリのどの URL でもよいので `?banto-messages=standard` を付けて開く（例: `http://host:8721/login?banto-messages=standard`） |
+| 元（管理者の文言）へ戻す   | 「変更した文言で開き直す（このタブだけ）」 | `?banto-messages=custom` を付けて開く。またはタブを閉じる                                                                     |
 
 - 指定は `sessionStorage`（`banto.messageOverrides.standard`）に残るので、**そのタブの中の再読み込み・画面の移動・URL の打ち直しでは
   効き続ける**。ほかのタブ・ほかの利用者・保存済みの上書きには影響しない。タブを複製すると、複製先にも引き継がれる。
 - 標準の文言で開いている間は、上書きを読みに行かず、控えも変えない。
-- Tauri のウィンドウには URL 欄が無い。検索欄のコマンドは、まだ無い。それまでは
-  `setStandardMessagesForTab(true)`（`messageOverridesLoader.ts`）を呼んでから再読み込みする関数だけがある。
+- コマンドは、管理者でなくても使える（デモと、差し替え口の無いビルドには出ない）。**コマンドの名前も上書きできる文言**なので、
+  名前が変わっていても「標準の文言」「standard texts」で見つかるよう、探す言葉をコードに固定してある（`src/lib/commands.ts`）。
+  ログイン画面には検索欄が無いので URL を使う。Tauri のウィンドウには URL 欄が無いのでコマンドを使う。
+- 保存していない入力があるときは、ブラウザーが先に確かめる。とどまると、入力はそのままで、標準の文言の指定も残らない。
+- 指定をタブが覚えたら、`banto-messages` は URL から消える（「戻る」・ブックマーク・人に送ったリンクで、指定がまた効かないように）。
+  `sessionStorage` が使えないブラウザーでは覚えられないので、URL に残す。消すのは SvelteKit が URL を読むより前
+  （ルートのレイアウトが `messageOverridesLoader.ts` を読むとき）。
 - 標準の文言で開いているタブで編集画面を開くと、その旨が画面に出る。編集と保存は、そのタブからもできる。
 
 ## 4. `banto.i18n` が `"raw"` のアプリ・機能を外す
@@ -84,7 +89,9 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
   差し替え口も読み込みも止まり、編集画面はナビに出なくなる。ファイルごと消すなら、あわせて次を消す。サーバー側は残してよい。
   - 仕組み: `vite/messageOverrides.ts`・`vite/messageOverrides.test.ts`、`src/lib/banto/messageOverrides*.ts`、
     `setup.ts` の `startMessageOverrides` の 2 行と import、`e2e/visual/message-overrides.spec.ts`、
-    `tsconfig.json` の `include` の `"vite"`。
+    `tsconfig.json` の `include` の `"vite"`、
+    `src/lib/commands.ts` の `messagesCommands` と import（`commands.test.ts` の該当の試験も）、
+    `messages/{ja,en}.json` の `commandPalette.groupMessages`・`commandPalette.messages{Standard,Custom}`。
   - 編集画面: `src/routes/(app)/message-overrides/`、`src/lib/navigation.ts` と `src/lib/navigation.test.ts` の
     `[scaffold:message-overrides]` の印で挟んだ所、`messages/{ja,en}.json` の `messageOverrides.*`、
     `e2e/visual/message-overrides-edit.spec.ts`・`message-overrides-csv.spec.ts`。

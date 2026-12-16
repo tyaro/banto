@@ -12,6 +12,12 @@ vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => `/${path}` }));
 vi.mock('./banto/logout.svelte', () => ({ logoutAndLeave: vi.fn() }));
 vi.mock('./banto/logoutNotice', () => ({ notifyLogoutOutcome: vi.fn() }));
+const messages = vi.hoisted(() => ({ editable: true, standardTab: false, reopen: vi.fn() }));
+vi.mock('./banto/messageOverridesLoader', () => ({
+	messageOverridesEditable: () => messages.editable,
+	standardMessagesTab: () => messages.standardTab,
+	reopenWithMessages: messages.reopen
+}));
 vi.mock('./settings.svelte', () => ({ settings: {} }));
 
 import { buildCommands } from './commands';
@@ -22,6 +28,40 @@ function visibleNavPaths(): string[] {
 		.filter((c) => c.id.startsWith('nav.') && (c.visible?.() ?? true))
 		.map((c) => c.id.slice('nav.'.length));
 }
+
+describe('standard texts for this tab (ADR-0044 decision 9)', () => {
+	const visible = () =>
+		buildCommands().filter((c) => c.id.startsWith('messages.') && c.visible?.() !== false);
+
+	afterEach(() => {
+		Object.assign(messages, { editable: true, standardTab: false });
+		messages.reopen.mockClear();
+		session.publicViewer = false;
+	});
+
+	it.each([
+		[false, 'standard'],
+		[true, 'custom']
+	])('standard tab = %s: only "%s" is offered, to every session', async (standardTab, choice) => {
+		messages.standardTab = standardTab;
+		session.publicViewer = true;
+		session.role = 'viewer';
+		expect(visible().map((c) => c.id)).toEqual([`messages.${choice}`]);
+		await visible()[0]?.run();
+		expect(messages.reopen).toHaveBeenCalledExactlyOnceWith(choice);
+	});
+
+	it('is found by fixed words in both languages, whatever the title says', () => {
+		for (const query of ['標準の文言', 'standard texts']) {
+			expect(visible()[0]?.keywords).toContain(query);
+		}
+	});
+
+	it('is not offered where no texts can be replaced (the demo)', () => {
+		messages.editable = false;
+		expect(visible()).toEqual([]);
+	});
+});
 
 describe('navigation commands visibility', () => {
 	it('publicViewer session sees only the allowlisted pages', () => {

@@ -18,6 +18,11 @@ import * as m from '#lib/paraglide/messages.js';
 import type { PaletteCommand } from '@banto/admin-core';
 import { logoutAndLeave } from './banto/logout.svelte';
 import { notifyLogoutOutcome } from './banto/logoutNotice';
+import {
+	messageOverridesEditable,
+	reopenWithMessages,
+	standardMessagesTab
+} from './banto/messageOverridesLoader';
 import { resources } from './banto/resources';
 import { resourcePermissions } from './resource/permissions';
 import {
@@ -142,7 +147,42 @@ function sessionCommands(): PaletteCommand[] {
 	];
 }
 
-/** All palette commands, in a fixed order (navigation, create, then theme, then session) - `searchCommands` re-sorts/filters this for display. */
+/**
+ * "Reopen with the standard texts" and the way back, for this tab only
+ * (ADR-0044 decision 9). For everyone, not just administrators: whoever can no
+ * longer read the screen needs it. The keywords are fixed and in both
+ * languages, because the title itself is a text that may have been replaced.
+ */
+function messagesCommands(): PaletteCommand[] {
+	const group = m['commandPalette.groupMessages']();
+	const keywords = ['標準の文言', '画面の文言', 'standard texts', 'screen texts', 'messages'];
+	return [
+		{
+			id: 'messages.standard',
+			title: m['commandPalette.messagesStandard'](),
+			group,
+			keywords,
+			visible: () => messageOverridesEditable() && !standardMessagesTab(),
+			run: () => reopenWithMessages('standard')
+		},
+		{
+			id: 'messages.custom',
+			title: m['commandPalette.messagesCustom'](),
+			group,
+			keywords,
+			visible: () => messageOverridesEditable() && standardMessagesTab(),
+			run: () => reopenWithMessages('custom')
+		}
+	];
+}
+
+/** All palette commands, in a fixed order (navigation, create, then theme, then screen texts, then session) - `searchCommands` re-sorts/filters this for display. */
 export function buildCommands(): PaletteCommand[] {
-	return [...navigationCommands(), ...createCommands(), ...themeCommands(), ...sessionCommands()];
+	return [
+		...navigationCommands(),
+		...createCommands(),
+		...themeCommands(),
+		...messagesCommands(),
+		...sessionCommands()
+	];
 }

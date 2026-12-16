@@ -598,6 +598,86 @@ test('a tab opened with the standard texts says so', async ({ page }) => {
 	// The stored text is still listed and can be edited from this tab.
 	await expect(filter(page, 'ja', 'filterChanged', 1)).toBeVisible();
 });
+// [scaffold:commandPalette] begin
+
+/** Runs the command the palette finds for `query`; `title` is what it has to be called. */
+async function runCommand(page: Page, query: string, title: string): Promise<void> {
+	await page.keyboard.press('Control+k');
+	await page.getByPlaceholder(copy.ja['commandPalette.placeholder']).fill(query);
+	await page.getByRole('option', { name: title }).click();
+}
+
+test('the search box reopens this tab with the standard texts, and back', async ({ page }) => {
+	const standard = 'commandPalette.messagesStandard';
+	// The command's own title is replaced too: the fixed words still find it.
+	const server = await serve(
+		page,
+		'ja',
+		[row('ja', PLAIN, '環境設定'), row('ja', standard, 'よく分からない名前')],
+		'viewer'
+	);
+	const link = (name: string) => page.getByRole('link', { name, exact: true }).first();
+	await page.goto('/settings/appearance?tab=x');
+	await expect(link('環境設定')).toBeVisible();
+
+	await runCommand(page, '標準の文言', 'よく分からない名前');
+	await expect(link(copy.ja[PLAIN])).toBeVisible();
+	await expect(link('環境設定')).toHaveCount(0);
+	// The choice is the tab's, not the URL's; the rest of the URL is kept.
+	await expect(page).toHaveURL(/\/settings\/appearance\?tab=x$/);
+	await page.reload();
+	await expect(link(copy.ja[PLAIN])).toBeVisible();
+	// Another screen, so that going back below loads the earlier page again.
+	await page.goto('/dashboard');
+	await expect(link(copy.ja[PLAIN])).toBeVisible();
+
+	await runCommand(page, 'standard texts', copy.ja['commandPalette.messagesCustom']);
+	await expect(link('環境設定')).toBeVisible();
+	await page.goBack();
+	await expect(page).toHaveURL(/\/settings\/appearance\?tab=x$/);
+	await page.reload();
+	await expect(link('環境設定')).toBeVisible();
+	expect(server.saves).toEqual([]);
+});
+
+test('with unsaved input the browser asks first; staying keeps the input and makes no choice', async ({
+	page
+}) => {
+	await serve(page, 'ja', [row('ja', PLAIN, '環境設定')]);
+	await openScreen(page);
+	await openKey(page, PLAIN);
+	await textBox(page).fill('書きかけ');
+	const asked: string[] = [];
+	let stay = true;
+	page.on('dialog', async (prompt) => {
+		asked.push(prompt.type());
+		await (stay ? prompt.dismiss() : prompt.accept());
+	});
+	const title = copy.ja['commandPalette.messagesStandard'];
+	await runCommand(page, '標準の文言', title);
+	await expect.poll(() => asked).toEqual(['beforeunload']);
+	await expect(textBox(page)).toHaveValue('書きかけ');
+	await expect(page).toHaveURL(/\/message-overrides$/);
+	// A later reload is still with the administrator's texts.
+	stay = false;
+	await page.reload();
+	await expect(search(page)).toBeVisible();
+	await expect(page.getByTestId('overrides-standard-tab')).toHaveCount(0);
+	// Agreeing to leave opens the standard texts.
+	await runCommand(page, '標準の文言', title);
+	await expect(page.getByTestId('overrides-standard-tab')).toBeVisible();
+});
+// [scaffold:commandPalette] end
+
+test('the choice in the URL is gone before a screen that writes its own query back sees it', async ({
+	page
+}) => {
+	await serve(page, 'ja', [row('ja', PLAIN, '環境設定')]);
+	// The list takes `view` out of the URL it was opened with and keeps the rest.
+	await page.goto('/items?view=none&banto-messages=standard&kept=1');
+	await expect(page).toHaveURL(/\/items\?kept=1$/);
+	await expect(page.getByRole('link', { name: copy.ja[PLAIN], exact: true }).first()).toBeVisible();
+});
 
 for (const locale of ['ja', 'en'] as const) {
 	test(`the screen does not scroll sideways at 320px and 200% text (${locale})`, async ({

@@ -12,6 +12,7 @@ import {
 	messageOverridesCopyKey,
 	STANDARD_MESSAGES_KEY,
 	standardMessagesRequested,
+	urlWithoutMessagesChoice,
 	type LoadMessageOverridesOptions
 } from './messageOverridesLoader';
 
@@ -421,6 +422,27 @@ describe('standardMessagesRequested', () => {
 	});
 });
 
+describe('urlWithoutMessagesChoice', () => {
+	const without = (href: string, session: ReturnType<typeof memoryStorage> | null) =>
+		urlWithoutMessagesChoice(href, session)?.href ?? null;
+
+	it('takes out only the choice, once the tab remembers it', () => {
+		const session = memoryStorage();
+		session.setItem(STANDARD_MESSAGES_KEY, '1');
+		expect(without('http://h/items?q=1&banto-messages=standard&p=2#x', session)).toBe(
+			'http://h/items?q=1&p=2#x'
+		);
+		expect(without('http://h/?banto-messages=custom', memoryStorage())).toBe('http://h/');
+	});
+
+	it('leaves the URL alone without a choice, or when the tab could not remember it', () => {
+		expect(without('http://h/items?q=1', memoryStorage())).toBeNull();
+		expect(without('http://h/?banto-messages=other', memoryStorage())).toBeNull();
+		expect(without('http://h/?banto-messages=standard', null)).toBeNull();
+		expect(without('http://h/?banto-messages=standard', memoryStorage())).toBeNull();
+	});
+});
+
 describe('messageOverridesCopyKey', () => {
 	it('separates the way of running and the base path', () => {
 		const keys = [
@@ -519,11 +541,24 @@ describe('startMessageOverrides (the app wiring)', () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 		expect(runtime.hasMessageOverrides()).toBe(false);
 		expect(session.data.get(STANDARD_MESSAGES_KEY)).toBe('1');
-		loader.setStandardMessagesForTab(false);
-		expect(session.data.has(STANDARD_MESSAGES_KEY)).toBe(false);
-		loader.setStandardMessagesForTab(true);
-		expect(session.data.get(STANDARD_MESSAGES_KEY)).toBe('1');
 	});
+
+	it.each(['standard', 'custom'] as const)(
+		'reopening with the %s texts only changes the URL: nothing is remembered until the page loads',
+		async (choice) => {
+			const { session, loader } = await page();
+			const replace = vi.fn();
+			vi.stubGlobal('location', {
+				href: 'http://localhost/items?q=a&banto-messages=old#x',
+				replace
+			});
+			loader.reopenWithMessages(choice);
+			expect(String(replace.mock.calls[0]?.[0])).toBe(
+				`http://localhost/items?q=a&banto-messages=${choice}#x`
+			);
+			expect(session.data.size).toBe(0);
+		}
+	);
 
 	it.each([
 		['standard', 0],

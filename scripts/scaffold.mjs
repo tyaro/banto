@@ -1160,6 +1160,14 @@ function removeCommandPalette() {
 
 	cutEveryMarked(HEADER, '検索ピルとアイコンボタンの CSS 除去', 'commandPalette', 1);
 
+	// 「標準の文言で開き直す」コマンド（ADR-0044 決定 9）の試験。URL での指定は残る。
+	cutEveryMarked(
+		'e2e/visual/message-overrides-edit.spec.ts',
+		'message-overrides-edit.spec: 検索欄のコマンドの試験を除去',
+		'commandPalette',
+		1
+	);
+
 	removeFile(`${APP}/src/lib/components/CommandPalette.svelte`, 'CommandPalette.svelte 削除');
 	removeFile(`${APP}/src/lib/commandPalette.svelte.ts`, 'commandPalette.svelte.ts 削除');
 	removeFile(`${APP}/src/lib/commands.ts`, 'commands.ts 削除');
