@@ -4,6 +4,7 @@ import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
+import { messageOverrides } from './vite/messageOverrides.ts';
 // [scaffold:pdf-viewer] begin
 // The pdf.js worker, CMaps and standard fonts for the `/ui-demo` PdfViewer card,
 // served from the app's own origin under `/pdfjs/<pdf.js version>/` (ADR-0041, docs/recipes/pdf-viewer.md).
@@ -45,6 +46,12 @@ export default defineConfig({
 			// 出力の形が CLI とずれ、check-i18n-nonempty も messages/*.js を数える前提のため。
 			outputStructure: 'message-modules'
 		}),
+		// Runtime message overrides (ADR-0044): adds the override hook to the
+		// message functions generated above and defines the catalog fingerprint.
+		// Must come after paraglideVitePlugin. Does nothing when package.json says
+		// `banto.i18n: "raw"`; removing this line switches the feature off
+		// (docs/recipes/message-overrides.md).
+		messageOverrides(),
 		sveltekit({
 			preprocess: [
 				vitePreprocess(),
