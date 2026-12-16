@@ -30,6 +30,11 @@
 //! draft -> publish -> revert flow for app-registered config targets. It adds
 //! no dependency, so it is not behind a feature.
 //!
+//! [`message_overrides`] (Issue #1266, ADR-0044) stores the screen texts an
+//! admin replaced at run time and checks them against the catalog the app's
+//! wiring hands over. It adds no dependency (`sha2` was already one), so it
+//! is not behind a feature.
+//!
 //! Like every Banto service (conventions §2), the services here take a
 //! `banto_storage::Db` handle, return `Result<_, banto_core::BantoError>`,
 //! and know nothing about `axum`/`tauri`/RBAC/HTTP - authorization, audit,
@@ -48,6 +53,7 @@ pub mod backup;
 pub mod config_drafts;
 #[cfg(feature = "identity")]
 pub mod identity;
+pub mod message_overrides;
 pub mod permissions;
 pub mod rbac;
 pub mod settings;

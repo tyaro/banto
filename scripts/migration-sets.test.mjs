@@ -116,7 +116,12 @@ test('本物の 2 つの組は、両方言で土台の表が一致する', () =>
 });
 
 test('比べる表は、必須の土台の表＋有効な任意の機能の表', () => {
-	assert.deepEqual(foundationTables(new Map()), ['settings', 'audit_log', 'ui_settings']);
+	assert.deepEqual(foundationTables(new Map()), [
+		'settings',
+		'audit_log',
+		'ui_settings',
+		'message_overrides'
+	]);
 	assert.deepEqual(
 		foundationTables(
 			new Map([
@@ -124,7 +129,15 @@ test('比べる表は、必須の土台の表＋有効な任意の機能の表',
 				['config-drafts', ['config_drafts', 'config_history']]
 			])
 		),
-		['settings', 'audit_log', 'ui_settings', 'attachments', 'config_drafts', 'config_history']
+		[
+			'settings',
+			'audit_log',
+			'ui_settings',
+			'message_overrides',
+			'attachments',
+			'config_drafts',
+			'config_history'
+		]
 	);
 	// 一覧にある任意の機能は、名前を知っているものだけ（足したら、この試験と scaffold の remover も直す）。
 	for (const feature of OPTIONAL_FOUNDATION_TABLES.keys())
