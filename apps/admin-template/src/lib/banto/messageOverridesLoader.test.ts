@@ -455,6 +455,19 @@ describe('startMessageOverrides (the app wiring)', () => {
 		expect(session.data.get(STANDARD_MESSAGES_KEY)).toBe('1');
 	});
 
+	it.each([
+		['standard', 0],
+		['custom', 1]
+	])('`%s` counts even when a redirect drops it before the start', async (choice, reads) => {
+		const fetchMock = vi.fn(async () => json(200, { fingerprint: FP, overrides: SAVE }));
+		vi.stubGlobal('fetch', fetchMock);
+		const { session, loader } = await page(`?banto-messages=${choice}`);
+		vi.stubGlobal('location', { search: '', origin: 'http://localhost' });
+		await loader.startMessageOverrides('server');
+		expect(fetchMock).toHaveBeenCalledTimes(reads);
+		expect(session.data.has(STANDARD_MESSAGES_KEY)).toBe(choice === 'standard');
+	});
+
 	it('a build without the hook reads nothing', async () => {
 		const fetchMock = vi.fn();
 		vi.stubGlobal('fetch', fetchMock);

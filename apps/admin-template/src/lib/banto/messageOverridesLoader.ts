@@ -256,6 +256,19 @@ async function readFromServer(signal: AbortSignal): Promise<unknown> {
 }
 
 /**
+ * The choice of this page load. Read when this module is evaluated (the root
+ * layout imports it through `setup.ts`), not in {@link startMessageOverrides}:
+ * that runs after the server has been probed, and by then the redirect of `/`
+ * may have replaced the URL and dropped the query.
+ */
+const standardForThisPage =
+	BUILD_FINGERPRINT !== null &&
+	standardMessagesRequested(
+		typeof location === 'undefined' ? '' : location.search,
+		storageOrNull('sessionStorage')
+	);
+
+/**
  * The app's start-up step: called by `setup.ts` once the way of running is
  * known (never for the demo, conventions §10). Resolves within about 2 s and
  * never rejects - the app starts with the standard texts when anything fails.
@@ -263,8 +276,7 @@ async function readFromServer(signal: AbortSignal): Promise<unknown> {
 export async function startMessageOverrides(mode: 'tauri' | 'server'): Promise<void> {
 	try {
 		if (BUILD_FINGERPRINT === null) return;
-		const search = typeof location === 'undefined' ? '' : location.search;
-		if (standardMessagesRequested(search, storageOrNull('sessionStorage'))) return;
+		if (standardForThisPage) return;
 		// Loaded here, not at the top: only a build that has the hook needs it, and
 		// the unit tests of setup.ts stay free of SvelteKit's runtime.
 		const { resolve } = await import('$app/paths');

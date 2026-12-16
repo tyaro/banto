@@ -220,6 +220,31 @@ test('?banto-messages=standard opens this tab with the standard texts until ?ban
 	await expect(loginButton(page, LOGIN)).toBeVisible();
 });
 
+test('the choice survives the redirect of the root URL while the server is still being probed', async ({
+	page
+}) => {
+	const requests = await serve(page, () => ({ fingerprint: FINGERPRINT, overrides: OVERRIDES }));
+	// `/` redirects to /dashboard, then /login, dropping the query; the start-up
+	// step that reads the overrides comes after the probe.
+	let release: () => void = () => {};
+	let held = Promise.resolve();
+	await page.route('**/api/auth/check', async (route) => {
+		await held;
+		await route.fallback();
+	});
+	for (const [choice, text, reads] of [
+		['standard', ja['auth.login'], 0],
+		['custom', LOGIN, 1]
+	] as const) {
+		held = new Promise<void>((done) => (release = done));
+		await page.goto(`/?banto-messages=${choice}`);
+		await expect(page).toHaveURL(/\/dashboard$/);
+		release();
+		await expect(loginButton(page, text)).toBeVisible();
+		expect(requests.count).toBe(reads);
+	}
+});
+
 for (const [name, reply] of [
 	['an older server without the route', 'missing'],
 	[
