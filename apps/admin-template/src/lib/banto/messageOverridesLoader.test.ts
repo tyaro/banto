@@ -29,18 +29,25 @@ function memoryStorage(initial: Record<string, string> = {}) {
 		data,
 		getItem: (key: string) => data.get(key) ?? null,
 		setItem: (key: string, value: string) => void data.set(key, value),
-		removeItem: (key: string) => void data.delete(key)
+		removeItem: (key: string) => void data.delete(key),
+		key: (index: number) => [...data.keys()][index] ?? null,
+		get length() {
+			return data.size;
+		}
 	};
 }
-/** The stored delivery without its write id; `{}` = a discarded copy. */
+const copiesOf = (storage: ReturnType<typeof memoryStorage>) =>
+	[...storage.data]
+		.filter(([key]) => key.startsWith(`${KEY}#`))
+		.map(([, value]) => JSON.parse(value) as MessageOverrideDelivery);
+/** The only stored copy. */
 const copyOf = (storage: ReturnType<typeof memoryStorage>) => {
-	const copy = JSON.parse(storage.data.get(KEY) ?? 'null') as
-		(Partial<MessageOverrideDelivery> & { id?: string }) | null;
-	delete copy?.id;
-	return copy;
+	const copies = copiesOf(storage);
+	expect(copies).toHaveLength(1);
+	return copies[0];
 };
 const stored = (delivery: MessageOverrideDelivery) =>
-	memoryStorage({ [KEY]: JSON.stringify({ id: 'earlier', ...delivery }) });
+	memoryStorage({ [`${KEY}#earlier`]: JSON.stringify(delivery) });
 
 /** Runs one load; `applied` is what the page ends up with (`undefined` = never called). */
 async function load(
@@ -110,7 +117,7 @@ describe('loadMessageOverrides: a read that succeeded', () => {
 		});
 		expect(source).toBe('server');
 		expect(applied).toEqual([{}]);
-		expect(storage.data.has(KEY)).toBe(false);
+		expect(storage.data.size).toBe(0);
 	});
 });
 
@@ -155,11 +162,10 @@ describe('loadMessageOverrides: a read that failed', () => {
 	it.each([
 		['broken JSON', '{"fingerprint":'],
 		['another shape', JSON.stringify({ fingerprint: FP, overrides: { ja: 1 } })],
-		['a discarded one', JSON.stringify({ id: 'x' })],
 		['a JSON null', 'null'],
 		['the prototype copy (v0)', JSON.stringify({ locale: 'ja', texts: SAVE })]
 	])('starts with the standard texts when the copy is %s', async (_name, raw) => {
-		const storage = memoryStorage({ [KEY]: raw });
+		const storage = memoryStorage({ [`${KEY}#x`]: raw });
 		const { source, applied } = await load({ read: fails, storage });
 		expect(source).toBe('standard');
 		expect(applied).toEqual([null]);
@@ -176,7 +182,11 @@ describe('loadMessageOverrides: a read that failed', () => {
 			},
 			removeItem: () => {
 				throw new DOMException('denied', 'SecurityError');
-			}
+			},
+			key: () => {
+				throw new DOMException('denied', 'SecurityError');
+			},
+			length: 1
 		};
 		expect((await load({ read: fails, storage: broken })).source).toBe('standard');
 		const fresh = await load({
@@ -284,17 +294,48 @@ describe('loadMessageOverrides: the time limit', () => {
 		expect(offline.source).toBe('standard');
 	});
 
-	it('a third, even older answer does not fill a copy that was discarded', async () => {
+	it('ADR: nor when both tabs write at the same moment', async () => {
+		const storage = stored({ fingerprint: FP, overrides: SAVE });
+		const older = await lateRead(storage);
+		const newer = await lateRead(storage);
+		// The empty answer lands in the middle of the older one's write.
+		const setItem = storage.setItem;
+		let inner: Promise<void> | undefined;
+		storage.setItem = (key, value) => {
+			storage.setItem = setItem;
+			inner = newer({ fingerprint: FP, overrides: {} });
+			setItem(key, value);
+		};
+		await older({ fingerprint: FP, overrides: SAVE });
+		await inner;
+		expect(copiesOf(storage)).toHaveLength(2);
+		expect((await load({ read: fails, storage })).source).toBe('standard');
+	});
+
+	it('copies that differ are replaced by the next read that succeeds', async () => {
 		const storage = memoryStorage();
 		const first = await lateRead(storage);
 		const second = await lateRead(storage);
 		await load({ read: answers({ fingerprint: FP, overrides: {} }), storage });
 		await second({ fingerprint: FP, overrides: SAVE });
 		await first({ fingerprint: FP, overrides: SAVE });
-		expect(copyOf(storage)).toEqual({});
-		// The next read that succeeds stores a copy again.
+		expect((await load({ read: fails, storage })).source).toBe('standard');
 		await load({ read: answers({ fingerprint: FP, overrides: SAVE }), storage });
 		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: SAVE });
+	});
+
+	it('a copy that cannot be written in full still keeps an older answer from being used', async () => {
+		const storage = stored({ fingerprint: FP, overrides: SAVE });
+		const answer = await lateRead(storage);
+		const setItem = storage.setItem;
+		storage.setItem = (key, value) => {
+			if (value.length > 10) throw new DOMException('full', 'QuotaExceededError');
+			setItem(key, value);
+		};
+		await load({ read: answers({ fingerprint: FP, overrides: {} }), storage });
+		storage.setItem = setItem;
+		await answer({ fingerprint: FP, overrides: SAVE });
+		expect((await load({ read: fails, storage })).source).toBe('standard');
 	});
 
 	it('two reads with the same answer keep the copy', async () => {
@@ -302,7 +343,9 @@ describe('loadMessageOverrides: the time limit', () => {
 		const answer = await lateRead(storage);
 		await load({ read: answers({ fingerprint: FP, overrides: SAVE }), storage });
 		await answer({ fingerprint: FP, overrides: SAVE });
-		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: SAVE });
+		const offline = await load({ read: fails, storage });
+		expect(offline.source).toBe('copy');
+		expect(offline.applied).toEqual([SAVE]);
 	});
 });
 
@@ -402,7 +445,9 @@ describe('startMessageOverrides (the app wiring)', () => {
 		expect(init.headers).toEqual({ 'X-Banto-Client': 'banto' });
 		expect(init.signal).toBeInstanceOf(AbortSignal);
 		expect(runtime.overrideMessage('common.save', 'ja')).toBe('保管');
-		expect([...local.data.keys()]).toEqual(['banto.messageOverrides.server:/']);
+		expect([...local.data.keys()]).toEqual([
+			expect.stringMatching(/^banto\.messageOverrides\.server:\/#/)
+		]);
 	});
 
 	it.each([
@@ -427,7 +472,9 @@ describe('startMessageOverrides (the app wiring)', () => {
 		expect(tauri.invoke).toHaveBeenCalledWith('message_overrides_get');
 		expect(fetchMock).not.toHaveBeenCalled();
 		expect(runtime.overrideMessage('common.save', 'ja')).toBe('保管');
-		expect([...local.data.keys()]).toEqual(['banto.messageOverrides.tauri:/']);
+		expect([...local.data.keys()]).toEqual([
+			expect.stringMatching(/^banto\.messageOverrides\.tauri:\/#/)
+		]);
 	});
 
 	it('tauri: a failing command does not stop the start', async () => {
@@ -442,7 +489,7 @@ describe('startMessageOverrides (the app wiring)', () => {
 		vi.stubGlobal('fetch', fetchMock);
 		const { local, session, runtime, loader } = await page('?banto-messages=standard');
 		local.setItem(
-			'banto.messageOverrides.server:/',
+			'banto.messageOverrides.server:/#x',
 			JSON.stringify({ fingerprint: FP, overrides: SAVE })
 		);
 		await loader.startMessageOverrides('server');

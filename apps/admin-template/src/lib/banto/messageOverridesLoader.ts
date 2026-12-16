@@ -21,14 +21,15 @@
  * - **The stored copy is used only when the read failed or ran out of time**
  *   (no connection, an old server without the route, a malformed answer), and
  *   only when its fingerprint equals this build's.
- * - **An answer replaces the copy only if nobody else stored one since its
- *   read started** (two tabs, or a late Tauri answer). Otherwise, unless both
- *   say the same, the copy is discarded: which one is newer is unknown, and
- *   the standard texts are the safe side. No clock is involved.
+ * - **Every answer is stored under a key of its own** and removes only the
+ *   copies that were there when its read started. Two tabs, or a late Tauri
+ *   answer, can therefore leave several copies; if they differ, which one is
+ *   newer is unknown and none is used - the standard texts are the safe side -
+ *   until the next successful read. No clock or lock is involved.
  * - Nothing here throws: storage that is missing, full or holds broken JSON
  *   only means "no copy".
  *
- * The copy lives in `localStorage` under a key per way of running (Tauri /
+ * The copies live in `localStorage` under a key prefix per way of running (Tauri /
  * server) and base path, so two deployments on one origin do not share it.
  * The demo never reads or stores anything.
  *
@@ -60,6 +61,8 @@ const COPY_KEY_PREFIX = 'banto.messageOverrides.';
 const PATH = '/api/message-overrides';
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+/** Storage that can also list its keys. */
+type CopyStore = KeyValueStore & Pick<Storage, 'key' | 'length'>;
 
 /** What {@link loadMessageOverrides} ended up using. */
 export type MessageOverridesSource = 'off' | 'server' | 'copy' | 'standard';
@@ -70,82 +73,80 @@ export interface LoadMessageOverridesOptions {
 	/** Reads the delivery. May reject; should stop when `signal` aborts if it can. */
 	readonly read: (signal: AbortSignal) => Promise<unknown>;
 	/** Where the copy is kept, or `null` when there is no usable storage. */
-	readonly storage: KeyValueStore | null;
-	/** The copy's key in `storage`. */
+	readonly storage: CopyStore | null;
+	/** What the keys of the copies in `storage` start with (`<copyKey>#<id>`). */
 	readonly copyKey: string;
 	readonly timeoutMs?: number;
 	/** Receives the texts to use (`null` = standard). Default: the app's runtime. */
 	readonly apply?: (overrides: MessageOverrideDelivery['overrides'] | null) => void;
 }
 
-/** The stored text as it is (`null` = none, or unreadable storage). */
-function readRaw(storage: KeyValueStore | null, key: string): string | null {
+/** The storage keys of all copies under `copyKey` (one per read that stored something). */
+function copyKeys(storage: CopyStore | null, copyKey: string): string[] {
+	const keys: string[] = [];
 	try {
-		return storage?.getItem(key) ?? null;
+		for (let i = 0; storage !== null && i < storage.length; i++) {
+			const key = storage.key(i);
+			if (key?.startsWith(`${copyKey}#`)) keys.push(key);
+		}
 	} catch {
-		return null;
+		return []; // Unavailable storage: no copy.
 	}
-}
-
-/** The delivery in a stored text; `null` for no copy, a discarded one or broken JSON. */
-function parseCopy(raw: string | null): MessageOverrideDelivery | null {
-	if (raw === null) return null;
-	try {
-		return parseDelivery(JSON.parse(raw));
-	} catch {
-		return null;
-	}
+	return keys;
 }
 
 /**
- * The text to store. `id` makes every write different, so "unchanged since my
- * read started" can be told from "replaced by the same content". Without a
- * delivery it is a discarded copy: no texts, but still a visible change.
- * (Not `crypto.randomUUID`: that needs HTTPS, and LAN sharing is plain HTTP.)
+ * The stored copy, or `null` when there is none, one is unreadable, or
+ * several differ: then it is unknown which answer is the newest.
  */
-function copyText(delivery: MessageOverrideDelivery | null): string {
-	const id = `${Date.now()}-${Math.random()}`;
-	return JSON.stringify(
-		delivery === null
-			? { id }
-			: { id, fingerprint: delivery.fingerprint, overrides: delivery.overrides }
-	);
+function readCopy(storage: CopyStore | null, copyKey: string): MessageOverrideDelivery | null {
+	const found = new Map<string, MessageOverrideDelivery>();
+	try {
+		for (const key of copyKeys(storage, copyKey)) {
+			const delivery = parseDelivery(JSON.parse(storage?.getItem(key) ?? 'null'));
+			if (delivery === null) return null;
+			found.set(JSON.stringify([delivery.fingerprint, delivery.overrides]), delivery);
+		}
+	} catch {
+		return null; // Unavailable storage or broken JSON.
+	}
+	return found.size === 1 ? [...found.values()][0] : null;
 }
 
-const sameDelivery = (a: MessageOverrideDelivery | null, b: MessageOverrideDelivery) =>
-	a !== null &&
-	a.fingerprint === b.fingerprint &&
-	JSON.stringify(a.overrides) === JSON.stringify(b.overrides);
-
 /**
- * Stores the answer of a read. `before` is the stored text when that read
- * started. If another read has stored something since, there is no telling
- * which answer is newer (clocks can be set back), so a different content
- * discards the copy: the next start without a connection then shows the
- * standard texts, never texts that were reset.
+ * Stores the answer of a read under a key of its own, then removes the copies
+ * that were there when that read started (`before`): those are older for sure.
+ *
+ * Nothing is ever overwritten or decided from what is there NOW, so it does
+ * not matter how the writes of two tabs interleave (localStorage has no lock,
+ * and Web Locks need HTTPS while LAN sharing is plain HTTP): both answers stay
+ * until the next successful read, and {@link readCopy} uses them only if they
+ * agree.
  */
 function storeCopy(
-	storage: KeyValueStore | null,
-	key: string,
+	storage: CopyStore | null,
+	copyKey: string,
 	delivery: MessageOverrideDelivery,
-	before: string | null
+	before: readonly string[]
 ): void {
 	if (storage === null) return;
-	const current = readRaw(storage, key);
-	const unchanged = current === before;
-	if (!unchanged && sameDelivery(parseCopy(current), delivery)) return;
-	// If it cannot be written (full / unavailable), the old copy must still go.
-	const attempts = [
-		...(unchanged ? [() => storage.setItem(key, copyText(delivery))] : []),
-		() => storage.setItem(key, copyText(null)),
-		() => storage.removeItem(key)
-	];
-	for (const attempt of attempts) {
+	const key = `${copyKey}#${Date.now()}-${Math.random()}`;
+	const { fingerprint, overrides } = delivery;
+	try {
+		storage.setItem(key, JSON.stringify({ fingerprint, overrides }));
+	} catch {
 		try {
-			attempt();
-			return;
+			// Full: a small unreadable copy still keeps an older answer from being used.
+			storage.setItem(key, 'null');
 		} catch {
-			// Try the next one.
+			// The outdated copies must go all the same.
+		}
+	}
+	for (const old of before) {
+		try {
+			storage.removeItem(old);
+		} catch {
+			// Nothing left to try.
 		}
 	}
 }
@@ -167,7 +168,7 @@ export async function loadMessageOverrides(
 		return source;
 	};
 
-	const before = readRaw(storage, copyKey);
+	const before = copyKeys(storage, copyKey);
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const limit = new Promise<'late'>((done) => {
@@ -186,7 +187,7 @@ export async function loadMessageOverrides(
 		const first = await Promise.race([answer, limit]);
 		if (first === 'late') controller.abort();
 		else if (first !== null) return use(first, 'server');
-		return use(parseCopy(readRaw(storage, copyKey)), 'copy');
+		return use(readCopy(storage, copyKey), 'copy');
 	} catch {
 		// Only `apply` can throw here; fall back to the standard texts.
 		return 'standard';
@@ -243,7 +244,7 @@ export function setStandardMessagesForTab(on: boolean): void {
 	}
 }
 
-/** The stored copy's key: one per way of running and base path (`resolve('/')`, e.g. `/` or `/banto/`). */
+/** What the keys of the stored copies start with: one per way of running and base path (`resolve('/')`, e.g. `/` or `/banto/`). */
 export function messageOverridesCopyKey(mode: 'tauri' | 'server', basePath: string): string {
 	return `${COPY_KEY_PREFIX}${mode}:${basePath === '' ? '/' : basePath}`;
 }

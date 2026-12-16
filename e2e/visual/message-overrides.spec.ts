@@ -84,13 +84,17 @@ async function seedCopy(page: Page, fingerprint: string, overrides: unknown) {
 			sessionStorage.setItem('e2e.copySeeded', '1');
 			localStorage.setItem(key, value);
 		},
-		{ key: COPY_KEY, value: JSON.stringify({ fingerprint, overrides }) }
+		{ key: `${COPY_KEY}#seed`, value: JSON.stringify({ fingerprint, overrides }) }
 	);
 }
 
 const loginButton = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const storedCopy = (page: Page) =>
-	page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null'), COPY_KEY);
+	page.evaluate((prefix) => {
+		const keys = Object.keys(localStorage).filter((key) => key.startsWith(`${prefix}#`));
+		if (keys.length > 1) throw new Error(`${keys.length} copies`);
+		return JSON.parse(localStorage.getItem(keys[0] ?? '') ?? 'null');
+	}, COPY_KEY);
 
 test('overrides show on the login screen (before login) and are stored as the copy', async ({
 	page
