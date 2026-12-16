@@ -580,6 +580,67 @@ async fn save_list_delivery_and_reset_on_sqlite() {
 mod pg_message_overrides {
     use super::*;
 
+    /// Another writer holds an uncommitted text of the same key while a save
+    /// starts: the save waits, and the `before` it returns (the audit row's)
+    /// is the text that writer committed - for a key that had a row, and for
+    /// one that had none.
+    async fn a_waiting_save_reports_the_text_it_replaced(svc: &MessageOverridesService, db: &Db) {
+        let pool = db.as_postgres().unwrap();
+        svc.save(&[input("ja", "greeting.plain", "A")], "alice")
+            .await
+            .unwrap();
+        svc.reset("en", "greeting.plain").await.unwrap();
+
+        for locale in ["ja", "en"] {
+            let mut other = pool.begin().await.unwrap();
+            let other_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+                .fetch_one(&mut *other)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO message_overrides (locale, key, text, source_text, updated_by) \
+                 VALUES ($1, 'greeting.plain', 'B', '', 'bob') \
+                 ON CONFLICT (locale, key) DO UPDATE SET text = excluded.text",
+            )
+            .bind(locale)
+            .execute(&mut *other)
+            .await
+            .unwrap();
+
+            let waiting_save = tokio::spawn({
+                let svc = svc.clone();
+                async move {
+                    svc.save(&[input(locale, "greeting.plain", "C")], "carol")
+                        .await
+                }
+            });
+            // Commit only once the save waits on THIS connection's lock.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let waiting: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+                )
+                .bind(other_pid)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+                if waiting > 0 {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the save never waited for the other writer"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            other.commit().await.unwrap();
+
+            let changes = waiting_save.await.unwrap().unwrap();
+            assert_eq!(changes[0].before.as_deref(), Some("B"), "{locale}");
+            assert_eq!(changes[0].after.as_deref(), Some("C"), "{locale}");
+        }
+    }
+
     #[tokio::test]
     async fn save_list_delivery_and_reset_on_postgres() {
         let Ok(url) = std::env::var("BANTO_TEST_PG_URL") else {
@@ -619,6 +680,8 @@ mod pg_message_overrides {
             .await
             .is_err());
         assert!(!svc.delivery().await.unwrap().overrides.contains_key("ja"));
+
+        a_waiting_save_reports_the_text_it_replaced(&svc, &db).await;
 
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DROP SCHEMA IF EXISTS {schema} CASCADE"
