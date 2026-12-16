@@ -89,6 +89,7 @@ conventions.md の各不変条件の背後にある判断は、対応する ADR 
 | [0041](0041-pdf-viewer-package.md)                  | 画面の中の PDF の表示は、pdf.js に依存する新しいオプションのパッケージ `@banto/pdf-viewer-svelte` に置く（Issue #1189。`@banto/*` で実行時の依存を持つ唯一の例外、使うときに読む、テンプレート未配線）                         | Accepted                   |
 | [0042](0042-shared-identity-assertion.md)           | 複数のアプリで利用者を共有する部品は、新しい crate `banto-identity`（Ed25519 の署名つきの証明）と、参加のアプリの `AuthState` に置く（Issue #1195。feature `identity`、通信はアプリが差し込み TLS は足さない）                 | Accepted                   |
 | [0043](0043-postgresql-cutover.md)                  | PostgreSQL の接続先と添付ルートを一つの起動設定で切り替える                                                                                                                                                                    | Accepted                   |
+| [0044](0044-runtime-message-overrides.md)           | 画面の文言は、Paraglide の生成コードに差し替え口を足して実行時に上書きする（Issue #1266。標準の文言と呼び出し側は変えない）                                                                                                    | Proposed                   |
 
 ## ADR 化候補（未着手・バックフィルはしない）
 
