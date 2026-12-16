@@ -235,18 +235,36 @@ export function standardMessagesRequested(search: string, session: KeyValueStore
 }
 
 /**
- * Turns "standard texts for this tab" on or off; takes effect at the next
- * page load (the caller reloads). For the search-box command of the edit
- * screen (ADR-0044 decision 9) - a Tauri window has no URL bar.
+ * The URL without the choice, once the tab remembers it ({@link standardMessagesRequested});
+ * `null` when there is nothing to take out. Left in, the choice would be made again by
+ * every full load of that URL: the Back button, a bookmark, a link sent to someone. Where
+ * sessionStorage does not work the parameter is the only memory there is, so it stays.
  */
-export function setStandardMessagesForTab(on: boolean): void {
+export function urlWithoutMessagesChoice(href: string, session: KeyValueStore | null): URL | null {
 	try {
-		const session = storageOrNull('sessionStorage');
-		if (on) session?.setItem(STANDARD_MESSAGES_KEY, '1');
-		else session?.removeItem(STANDARD_MESSAGES_KEY);
+		const url = new URL(href);
+		const choice = url.searchParams.get(STANDARD_MESSAGES_PARAM);
+		if (session === null || (choice !== 'standard' && choice !== 'custom')) return null;
+		if ((session.getItem(STANDARD_MESSAGES_KEY) === '1') !== (choice === 'standard')) return null;
+		url.searchParams.delete(STANDARD_MESSAGES_PARAM);
+		return url;
 	} catch {
-		// Best-effort.
+		return null;
 	}
+}
+
+/**
+ * Opens the current page again with the standard texts, or with the
+ * administrator's, for this tab only (the search-box commands, `commands.ts`;
+ * ADR-0044 decision 9 - a Tauri window has no URL bar). The choice travels in
+ * the URL instead of being stored here: with unsaved input the browser asks
+ * before leaving, and staying must not leave a choice behind that a later
+ * reload would apply.
+ */
+export function reopenWithMessages(choice: 'standard' | 'custom'): void {
+	const url = new URL(location.href);
+	url.searchParams.set(STANDARD_MESSAGES_PARAM, choice);
+	location.replace(url);
 }
 
 /** What the keys of the stored copies start with: one per way of running and base path (`resolve('/')`, e.g. `/` or `/banto/`). */
@@ -273,6 +291,44 @@ const standardForThisPage =
 		typeof location === 'undefined' ? '' : location.search,
 		storageOrNull('sessionStorage')
 	);
+takeChoiceOutOfUrl();
+if (BUILD_FINGERPRINT !== null && typeof addEventListener === 'function') {
+	addEventListener('pageshow', (event) => {
+		if (event.persisted) reloadIfChoiceChanged();
+	});
+}
+
+/**
+ * Going back can bring a page back as it was left (the browser's back/forward
+ * cache): nothing above runs again, so a page left before the tab's choice
+ * changed would still show the other texts. Without usable sessionStorage
+ * there is no choice to compare with.
+ */
+function reloadIfChoiceChanged(): void {
+	try {
+		const session = storageOrNull('sessionStorage');
+		if (session === null) return;
+		const standard = session.getItem(STANDARD_MESSAGES_KEY) === '1';
+		if (standard !== standardForThisPage) location.reload();
+	} catch {
+		// The page stays as it was left.
+	}
+}
+
+/**
+ * Runs with the module. The root layout imports it, and SvelteKit loads that
+ * layout before it reads the URL, so neither the router nor a screen that
+ * writes its own query back ever sees the parameter.
+ */
+function takeChoiceOutOfUrl(): void {
+	if (BUILD_FINGERPRINT === null || typeof history === 'undefined') return;
+	try {
+		const url = urlWithoutMessagesChoice(location.href, storageOrNull('sessionStorage'));
+		if (url !== null) history.replaceState(history.state, '', url);
+	} catch {
+		// Best-effort: the choice itself has been made.
+	}
+}
 
 /** Set by {@link startMessageOverrides}: this page runs against a backend that stores overrides. */
 let started = false;
