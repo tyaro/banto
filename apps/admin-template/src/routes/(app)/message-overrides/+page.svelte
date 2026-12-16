@@ -525,7 +525,11 @@
 			await closeImport();
 		} catch (err) {
 			if (!alive) return;
-			// The confirmation stays open, with the reason.
+			// The confirmation stays open, with the reason (another version: the banner above it).
+			if (isProviderError(err) && err.body.kind === 'conflict') {
+				outdated = true;
+				return;
+			}
 			failure = describeFailure(
 				err,
 				isProviderError(err) && err.body.kind === 'validation'

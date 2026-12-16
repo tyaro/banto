@@ -22,6 +22,7 @@ const catalog = (locale: Locale): Record<string, string> =>
 	);
 const copy = { ja: catalog('ja'), en: catalog('en') };
 const FINGERPRINT = catalogFingerprint(copy.en);
+const OTHER_FINGERPRINT = FINGERPRINT.replace(/^./, (c) => (c === '0' ? '1' : '0'));
 const t = (locale: Locale, name: string, values: Record<string, string | number> = {}): string =>
 	copy[locale][`messageOverrides.${name}`].replace(/\{(\w+)\}/g, (_, key: string) =>
 		String(values[key])
@@ -88,7 +89,13 @@ async function serve(page: Page, locale: Locale, rows: Row[] = []): Promise<Serv
 			return route.fulfill({ json: { fingerprint: server.fingerprint, rows: server.rows } });
 		}
 		if (path === '/api/message-overrides' && method === 'PUT') {
-			const { entries } = request.postDataJSON() as { entries: Entry[] };
+			const { entries, fingerprint } = request.postDataJSON() as {
+				entries: Entry[];
+				fingerprint?: string;
+			};
+			if (fingerprint !== server.fingerprint) {
+				return route.fulfill({ status: 409, json: { kind: 'conflict', message: '版が違います' } });
+			}
 			server.saves.push(entries);
 			if (server.refuse) {
 				return route.fulfill({
@@ -294,7 +301,7 @@ for (const locale of ['ja', 'en'] as const) {
 				`${locale},${WITH_PLACEHOLDER},,${locale === 'ja' ? '件数なし' : 'no number'}`,
 				`${locale},${OTHER},,`,
 				`${locale},${PLAIN},,${good}`,
-				`${locale},nav.users,${locale === 'ja' ? '古い' : 'old'}`
+				`${locale},nav.users,,one, two`
 			)
 		);
 		await expect(panel(page)).toBeVisible();
@@ -322,7 +329,7 @@ for (const locale of ['ja', 'en'] as const) {
 				line: 7,
 				locale,
 				key: 'nav.users',
-				reason: t(locale, 'csvProblemColumnCount', { expected: 4, found: 3 })
+				reason: t(locale, 'csvProblemColumnCount', { expected: 4, found: 5 })
 			})
 		]);
 		const summary = page.getByTestId('overrides-csv-summary');
@@ -458,13 +465,27 @@ test('the confirmation stays open with the reason when the server refuses, and n
 	expect(server.saves).toHaveLength(1);
 
 	// A server built from other keys: the screen says so, and the file cannot be saved.
-	server.fingerprint = FINGERPRINT.replace(/^./, (c) => (c === '0' ? '1' : '0'));
+	server.fingerprint = OTHER_FINGERPRINT;
 	await page.reload();
 	await expect(page.getByTestId('overrides-version-mismatch')).toBeVisible();
 	await chooseFile(page, csvFile(HEADER, `ja,${PLAIN},,環境設定`));
 	await expect(changes(page)).toHaveCount(1);
 	await expect(panelSave(page)).toBeDisabled();
 	expect(server.saves).toHaveLength(1);
+});
+
+test('a server updated while the confirmation is open refuses the import', async ({ page }) => {
+	const server = await serve(page, 'ja');
+	await openScreen(page);
+	await chooseFile(page, csvFile(HEADER, `ja,${PLAIN},,環境設定`));
+	await expect(panelSave(page)).toBeEnabled();
+	server.fingerprint = OTHER_FINGERPRINT;
+	await panelSave(page).click();
+	await expect(page.getByTestId('overrides-version-mismatch')).toBeVisible();
+	await expect(panel(page)).toBeVisible();
+	await expect(panelSave(page)).toBeDisabled();
+	expect(server.saves).toEqual([]);
+	expect(server.rows).toEqual([]);
 });
 
 test('an unsaved text in the editor is asked about before the confirmation opens', async ({
