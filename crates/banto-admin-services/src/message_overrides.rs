@@ -78,6 +78,15 @@ pub const MAX_OVERRIDE_TEXT_CHARS: usize = 2_000;
 /// database's single writer is held.
 pub const MAX_OVERRIDES_PER_SAVE: usize = 5_000;
 
+/// The most bytes of one [`MessageOverridesService::save`], counted as the
+/// JSON array of its entries (what the screen sends).
+///
+/// Why 1,500,000: REST refuses a body over 2 MiB (axum's default) before the
+/// service sees it, and Tauri has no such limit. Below it, the same save is
+/// taken or refused on both paths (conventions §1). A whole locale of the
+/// template is about 0.2 MB.
+pub const MAX_SAVE_BYTES: usize = 1_500_000;
+
 /// The most bytes of a locale code (RFC 5646 section 4.4.1 recommends room
 /// for 35 characters).
 pub const MAX_LOCALE_LEN: usize = 35;
@@ -421,7 +430,7 @@ pub struct MessageOverridesRemoved {
 }
 
 /// One entry of a save.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MessageOverrideInput {
     pub locale: String,
@@ -782,7 +791,8 @@ impl MessageOverridesService {
     /// Save one or more overrides: all of them, or none.
     ///
     /// Refused as a whole (`validation`, nothing written) when the save is
-    /// empty or over [`MAX_OVERRIDES_PER_SAVE`] (field `entries`), or when
+    /// empty or over [`MAX_OVERRIDES_PER_SAVE`] or [`MAX_SAVE_BYTES`] (field
+    /// `entries`), or when
     /// any entry has a problem ([`Self::check`]): one field error per refused
     /// entry, `field` = `<locale>/<key>` (both cut to a short length),
     /// `message` = why. At most [`MAX_REPORTED_PROBLEMS`] are listed.
@@ -804,6 +814,12 @@ impl MessageOverridesService {
             return Err(entries_error(format!(
                 "一度に保存できるのは{MAX_OVERRIDES_PER_SAVE}件までです"
             )));
+        }
+        let bytes = serde_json::to_vec(entries)
+            .map_err(|err| BantoError::Other(err.to_string()))?
+            .len();
+        if bytes > MAX_SAVE_BYTES {
+            return Err(save_too_large_error());
         }
         let issues = self.check(entries);
         if !issues.is_empty() {
@@ -995,6 +1011,12 @@ fn check_locale_shape(locale: &str) -> Result<(), BantoError> {
             message: MessageOverrideProblem::MalformedLocale.message(),
         }],
     })
+}
+
+/// The refusal of a save over [`MAX_SAVE_BYTES`]. Public for the REST route:
+/// a body over the HTTP limit never reaches the service, and answers the same.
+pub fn save_too_large_error() -> BantoError {
+    entries_error("一度に保存する量が多すぎます。分けて保存してください".to_string())
 }
 
 fn entries_error(message: String) -> BantoError {

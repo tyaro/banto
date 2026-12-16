@@ -19,6 +19,8 @@ mod config_drafts;
 // [scaffold:config-drafts] end
 // Issue #793: a write survives its client disconnecting (real socket).
 mod detach;
+// Issue #1266: `/api/message-overrides*` as this app mounts it.
+mod message_overrides;
 
 const CLIENT_HEADER: (&str, &str) = ("X-Banto-Client", "banto");
 

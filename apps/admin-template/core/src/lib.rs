@@ -90,7 +90,7 @@ pub fn message_catalog() -> Result<message_overrides::MessageCatalog, banto_core
 
 /// The app's one `MessageOverridesService`. Both servers (`banto-serve` and
 /// the desktop app) call this once at startup and hand clones to the REST
-/// router and the Tauri commands, so
+/// router ([`rest::message_overrides_api_router`]) and the Tauri commands, so
 /// both paths check against the same catalog (conventions §1).
 ///
 /// A save accepts the catalog's own locales only (`en`, `ja`). An app that
