@@ -63,6 +63,10 @@ interface Server {
 	fingerprint: string;
 	/** Set to make the next saves fail as the server's own check would. */
 	refuse: { field: string; message: string } | null;
+	/** Set to make the list unreadable (no connection). */
+	listDown: boolean;
+	/** A save answers only after this. */
+	hold: Promise<void>;
 	saves: { locale: string; key: string; text: string }[][];
 	resets: string[];
 }
@@ -74,7 +78,15 @@ async function serve(
 	rows: Row[] = [],
 	role: 'admin' | 'viewer' = 'admin'
 ): Promise<Server> {
-	const server: Server = { rows, fingerprint: FINGERPRINT, refuse: null, saves: [], resets: [] };
+	const server: Server = {
+		rows,
+		fingerprint: FINGERPRINT,
+		refuse: null,
+		listDown: false,
+		hold: Promise.resolve(),
+		saves: [],
+		resets: []
+	};
 	await primeTheme(page, DIAGONAL_MATRIX[0]);
 	await page.addInitScript((locale) => {
 		localStorage.setItem('banto.locale', locale);
@@ -93,11 +105,13 @@ async function serve(
 			return route.fulfill({ json: { fingerprint: server.fingerprint, overrides } });
 		}
 		if (path === '/api/message-overrides/rows' && method === 'GET') {
+			if (server.listDown) return route.abort('connectionfailed');
 			return route.fulfill({ json: { fingerprint: server.fingerprint, rows: server.rows } });
 		}
 		if (path === '/api/message-overrides' && method === 'PUT') {
 			const { entries } = request.postDataJSON() as { entries: Server['saves'][number] };
 			server.saves.push(entries);
+			await server.hold;
 			if (server.refuse) {
 				return route.fulfill({
 					status: 422,
@@ -319,6 +333,64 @@ test('an unsaved text is kept until the administrator agrees to drop it', async 
 		.click();
 	await expect(page.getByTestId('overrides-key')).toHaveText('nav.dashboard');
 	await expect(textBox(page)).toHaveValue(copy.ja['nav.dashboard']);
+});
+
+test('resetting a whole language asks before it drops an unsaved text', async ({ page }) => {
+	const server = await serve(page, 'ja', [row('ja', 'nav.dashboard', 'ホーム')]);
+	await openScreen(page);
+	await openKey(page, PLAIN);
+	await textBox(page).fill('書きかけ');
+	await page.getByTestId('overrides-reset-locale').click();
+	await expect(dialog(page)).toContainText(t('ja', 'discardConfirmMessage'));
+	await dialog(page)
+		.getByRole('button', { name: t('ja', 'cancel'), exact: true })
+		.click();
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(textBox(page)).toHaveValue('書きかけ');
+	expect(server.resets).toEqual([]);
+});
+
+test('the text cannot be changed while it is being saved', async ({ page }) => {
+	const server = await serve(page, 'ja');
+	let release: () => void = () => {};
+	server.hold = new Promise<void>((done) => (release = done));
+	await openScreen(page);
+	await openKey(page, PLAIN);
+	await textBox(page).fill('環境設定');
+	await saveButton(page).click();
+	await expect(textBox(page)).not.toBeEditable();
+	release();
+	await expect(page.getByTestId('overrides-done')).toBeVisible();
+	await expect(textBox(page)).toBeEditable();
+});
+
+for (const locale of ['ja', 'en'] as const) {
+	test(`a saved text is reported as saved although the list cannot be read again (${locale})`, async ({
+		page
+	}) => {
+		const server = await serve(page, locale);
+		await openScreen(page);
+		await openKey(page, PLAIN);
+		await textBox(page).fill('X 1');
+		server.listDown = true;
+		await saveButton(page).click();
+		await expect(page.getByTestId('overrides-done')).toContainText(t(locale, 'saved'));
+		await expect(page.getByTestId('overrides-failure')).toHaveCount(0);
+		const error = page.getByTestId('overrides-load-error');
+		await expect(error).toContainText(t(locale, 'loadError'));
+		await expect(error).toContainText(t(locale, 'networkError'));
+		server.listDown = false;
+		await error.getByRole('button', { name: t(locale, 'retry'), exact: true }).click();
+		await expect(cell(page, 'X 1')).toBeVisible();
+	});
+}
+
+test('the save button is on the screen of a usual laptop without scrolling', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await serve(page, 'ja');
+	await openScreen(page);
+	await openKey(page, WITH_PLACEHOLDER);
+	await expect(saveButton(page)).toBeInViewport({ ratio: 1 });
 });
 
 test('one text and a whole language go back to the standard texts after a confirmation', async ({

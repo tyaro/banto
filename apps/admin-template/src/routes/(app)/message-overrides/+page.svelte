@@ -187,18 +187,18 @@
 	]);
 
 	const columns: GridColumn<EditorRow>[] = [
-		{ id: 'key', header: m['messageOverrides.colKey'](), accessor: 'key', width: 260 },
+		{ id: 'key', header: m['messageOverrides.colKey'](), accessor: 'key', width: 200 },
 		{
 			id: 'standardText',
 			header: m['messageOverrides.colStandard'](),
 			accessor: (row) => row.standardText ?? '',
-			width: 320
+			width: 220
 		},
 		{
 			id: 'override',
 			header: m['messageOverrides.colOverride'](),
 			accessor: (row) => row.override ?? '',
-			width: 320
+			width: 220
 		},
 		{
 			id: 'status',
@@ -250,9 +250,23 @@
 		untrack(() => void load());
 	});
 
-	/** After a save / reset: the stored rows again, and the text box back on what is stored. */
+	/**
+	 * After a save / reset: the stored rows again, and the text box back on what
+	 * is stored. The change itself has succeeded by then, so a failure here is
+	 * not reported as its failure: the list makes way for "could not load".
+	 */
 	async function refresh(): Promise<void> {
-		const next = await listMessageOverrides();
+		let next: MessageOverrideList;
+		try {
+			next = await listMessageOverrides();
+		} catch (err) {
+			if (!alive) return;
+			loadError = err instanceof Error ? err.message : String(err);
+			list = null;
+			selectedKey = null;
+			draft = '';
+			return;
+		}
 		if (!alive) return;
 		list = next;
 		if (selectedKey !== null && !rows.some((row) => row.key === selectedKey)) selectedKey = null;
@@ -352,6 +366,8 @@
 
 	async function resetLocale(): Promise<void> {
 		if (counts.changed === 0 || busy !== null) return;
+		// The text box goes back to what is stored afterwards, whichever line is open.
+		if (!(await confirmDiscard())) return;
 		const target = locale;
 		const confirmed = await confirmAction({
 			title: m['messageOverrides.resetLocaleConfirmTitle'](),
@@ -403,7 +419,33 @@
 		</div>
 	{/if}
 
+	<!-- Next to the button that was pressed; on its own when the list could not be read again. -->
+	{#snippet outcome()}
+		{#if done !== null}
+			<div class="banner banner--success" data-testid="overrides-done">
+				<p role="status">
+					<strong>{done}</strong>
+					<span>{m['messageOverrides.reflectHint']()}</span>
+				</p>
+				<button type="button" class="banto-btn banto-btn--secondary" onclick={reloadPage}>
+					{m['messageOverrides.reloadPage']()}
+				</button>
+			</div>
+		{/if}
+		{#if failure !== null}
+			<div class="banner banner--danger" role="alert" data-testid="overrides-failure">
+				<p><strong>{failure.summary}</strong></p>
+				<ul>
+					{#each failure.details as detail (detail)}
+						<li>{m['messageOverrides.serverDetail']({ detail })}</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
+	{/snippet}
+
 	{#if loadError !== null}
+		{@render outcome()}
 		<div class="banner banner--danger" data-testid="overrides-load-error">
 			<p role="alert">
 				<strong>{m['messageOverrides.loadError']()}</strong>
@@ -467,156 +509,139 @@
 				: m['messageOverrides.shownCount']({ count: formatCount(shown.length) })}
 		</p>
 
-		<section class="grid-wrap">
-			<BantoGrid
-				rows={shown}
-				{columns}
-				getRowId={(row) => row.key}
-				getRowLabel={(row) => row.key}
-				label={m['messageOverrides.gridLabel']()}
-				messages={gridMessages()}
-				{rowClass}
-				onRowClick={(row) => void selectRow(row)}
-			/>
-		</section>
+		<div class="layout">
+			<section class="grid-wrap">
+				<BantoGrid
+					rows={shown}
+					{columns}
+					getRowId={(row) => row.key}
+					getRowLabel={(row) => row.key}
+					label={m['messageOverrides.gridLabel']()}
+					messages={gridMessages()}
+					{rowClass}
+					onRowClick={(row) => void selectRow(row)}
+				/>
+			</section>
 
-		{#if done !== null}
-			<div class="banner banner--success" data-testid="overrides-done">
-				<p role="status">
-					<strong>{done}</strong>
-					<span>{m['messageOverrides.reflectHint']()}</span>
-				</p>
-				<button type="button" class="banto-btn banto-btn--secondary" onclick={reloadPage}>
-					{m['messageOverrides.reloadPage']()}
-				</button>
-			</div>
-		{/if}
-		{#if failure !== null}
-			<div class="banner banner--danger" role="alert" data-testid="overrides-failure">
-				<p><strong>{failure.summary}</strong></p>
-				<ul>
-					{#each failure.details as detail (detail)}
-						<li>{m['messageOverrides.serverDetail']({ detail })}</li>
-					{/each}
-				</ul>
-			</div>
-		{/if}
-
-		<section class="editor" aria-labelledby="{uid}-editor" data-testid="overrides-editor">
-			<h2 id="{uid}-editor">{m['messageOverrides.editorHeading']()}</h2>
-			{#if selected === null}
-				<p class="muted">{m['messageOverrides.editorEmpty']()}</p>
-			{:else}
-				<dl>
-					<dt>{m['messageOverrides.colKey']()}</dt>
-					<dd class="key" data-testid="overrides-key">{selected.key}</dd>
-					<dt>{m['messageOverrides.colStatus']()}</dt>
-					<dd>
-						<StatusBadge
-							variant={statusVariant(selected.status)}
-							label={statusLabels[selected.status]()}
-						/>
-						{#if statusReasons[selected.status]}
-							<p class="reason" data-testid="overrides-reason">
-								{statusReasons[selected.status]?.()}
-							</p>
-						{/if}
-					</dd>
-					{#if selected.status === 'sourceChanged'}
-						<dt>{m['messageOverrides.standardWhenSaved']()}</dt>
-						<dd class="text" data-testid="overrides-source-text">{selected.sourceText}</dd>
-						<dt>{m['messageOverrides.standardNow']()}</dt>
+			<div class="editor-column">
+				{@render outcome()}
+				<section class="editor" aria-labelledby="{uid}-editor" data-testid="overrides-editor">
+					<h2 id="{uid}-editor">{m['messageOverrides.editorHeading']()}</h2>
+					{#if selected === null}
+						<p class="muted">{m['messageOverrides.editorEmpty']()}</p>
 					{:else}
-						<dt>{m['messageOverrides.colStandard']()}</dt>
-					{/if}
-					<dd class="text" data-testid="overrides-standard-text">
-						{#if selected.standardText === null}
-							<span class="muted">{m['messageOverrides.standardGone']()}</span>
-						{:else}
-							{selected.standardText}
-						{/if}
-					</dd>
-					{#if selected.editable}
-						<dt>{m['messageOverrides.placeholdersLabel']()}</dt>
-						<dd data-testid="overrides-placeholders">
-							{#if selected.placeholders.length === 0}
-								<span class="muted">{m['messageOverrides.placeholdersNone']()}</span>
+						<dl>
+							<dt>{m['messageOverrides.colKey']()}</dt>
+							<dd class="key" data-testid="overrides-key">{selected.key}</dd>
+							<dt>{m['messageOverrides.colStatus']()}</dt>
+							<dd>
+								<StatusBadge
+									variant={statusVariant(selected.status)}
+									label={statusLabels[selected.status]()}
+								/>
+								{#if statusReasons[selected.status]}
+									<p class="reason" data-testid="overrides-reason">
+										{statusReasons[selected.status]?.()}
+									</p>
+								{/if}
+							</dd>
+							{#if selected.status === 'sourceChanged'}
+								<dt>{m['messageOverrides.standardWhenSaved']()}</dt>
+								<dd class="text" data-testid="overrides-source-text">{selected.sourceText}</dd>
+								<dt>{m['messageOverrides.standardNow']()}</dt>
 							{:else}
-								<span class="placeholders">
-									{#each selected.placeholders as name (name)}
-										<code>{`{${name}}`}</code>
-									{/each}
-								</span>
-								<p class="muted">{m['messageOverrides.placeholdersHelp']()}</p>
+								<dt>{m['messageOverrides.colStandard']()}</dt>
 							{/if}
-						</dd>
-					{/if}
-				</dl>
+							<dd class="text" data-testid="overrides-standard-text">
+								{#if selected.standardText === null}
+									<span class="muted">{m['messageOverrides.standardGone']()}</span>
+								{:else}
+									{selected.standardText}
+								{/if}
+							</dd>
+							{#if selected.editable}
+								<dt>{m['messageOverrides.placeholdersLabel']()}</dt>
+								<dd data-testid="overrides-placeholders">
+									{#if selected.placeholders.length === 0}
+										<span class="muted">{m['messageOverrides.placeholdersNone']()}</span>
+									{:else}
+										<span class="placeholders">
+											{#each selected.placeholders as name (name)}
+												<code>{`{${name}}`}</code>
+											{/each}
+										</span>
+										<p class="muted">{m['messageOverrides.placeholdersHelp']()}</p>
+									{/if}
+								</dd>
+							{/if}
+						</dl>
 
-				<label class="field text-field" for="{uid}-text">
-					<span>{m['messageOverrides.colOverride']()}</span>
-				</label>
-				<textarea
-					id="{uid}-text"
-					class="banto-input"
-					rows="4"
-					readonly={!selected.editable}
-					aria-invalid={problems.length > 0}
-					aria-describedby="{uid}-text-help {uid}-text-problems"
-					data-testid="overrides-text"
-					bind:value={draft}></textarea>
-				<p class="muted" id="{uid}-text-help">
-					{m['messageOverrides.textHelp']()}
-					<span data-testid="overrides-char-count">
-						{m['messageOverrides.charCount']({
-							count: formatCount(countChars(draft)),
-							max: formatCount(MAX_OVERRIDE_TEXT_CHARS)
-						})}
-					</span>
-				</p>
-				<!-- Always in the page, so a reader hears a problem that appears while typing. -->
-				<div id="{uid}-text-problems" class="problems" aria-live="polite">
-					{#each problems as line (line)}
-						<p data-testid="overrides-problem">{line}</p>
-					{/each}
-				</div>
-				{#if selected.updatedBy}
-					<p class="muted">{m['messageOverrides.lastSavedBy']({ name: selected.updatedBy })}</p>
-				{/if}
+						<label class="field text-field" for="{uid}-text">
+							<span>{m['messageOverrides.colOverride']()}</span>
+						</label>
+						<textarea
+							id="{uid}-text"
+							class="banto-input"
+							rows="4"
+							readonly={!selected.editable || busy !== null}
+							aria-invalid={problems.length > 0}
+							aria-describedby="{uid}-text-help {uid}-text-problems"
+							data-testid="overrides-text"
+							bind:value={draft}></textarea>
+						<p class="muted" id="{uid}-text-help">
+							{m['messageOverrides.textHelp']()}
+							<span data-testid="overrides-char-count">
+								{m['messageOverrides.charCount']({
+									count: formatCount(countChars(draft)),
+									max: formatCount(MAX_OVERRIDE_TEXT_CHARS)
+								})}
+							</span>
+						</p>
+						<!-- Always in the page, so a reader hears a problem that appears while typing. -->
+						<div id="{uid}-text-problems" class="problems" aria-live="polite">
+							{#each problems as line (line)}
+								<p data-testid="overrides-problem">{line}</p>
+							{/each}
+						</div>
+						{#if selected.updatedBy}
+							<p class="muted">{m['messageOverrides.lastSavedBy']({ name: selected.updatedBy })}</p>
+						{/if}
 
-				<div class="actions">
-					{#if selected.editable}
-						<button
-							type="button"
-							class="banto-btn banto-btn--primary"
-							disabled={!canSave}
-							data-testid="overrides-save"
-							onclick={() => void save()}
-						>
-							{busy === 'save' ? m['messageOverrides.saving']() : m['messageOverrides.save']()}
-						</button>
-						<button
-							type="button"
-							class="banto-btn banto-btn--secondary"
-							disabled={!dirty || busy !== null}
-							onclick={() => (draft = baseline)}
-						>
-							{m['messageOverrides.discard']()}
-						</button>
+						<div class="actions">
+							{#if selected.editable}
+								<button
+									type="button"
+									class="banto-btn banto-btn--primary"
+									disabled={!canSave}
+									data-testid="overrides-save"
+									onclick={() => void save()}
+								>
+									{busy === 'save' ? m['messageOverrides.saving']() : m['messageOverrides.save']()}
+								</button>
+								<button
+									type="button"
+									class="banto-btn banto-btn--secondary"
+									disabled={!dirty || busy !== null}
+									onclick={() => (draft = baseline)}
+								>
+									{m['messageOverrides.discard']()}
+								</button>
+							{/if}
+							<button
+								type="button"
+								class="banto-btn banto-btn--secondary"
+								disabled={selected.override === null || busy !== null}
+								data-testid="overrides-reset"
+								onclick={() => void resetSelected()}
+							>
+								{m['messageOverrides.reset']()}
+							</button>
+							<UnsavedChangesNotice pending={dirty} label={m['messageOverrides.unsavedNotice']()} />
+						</div>
 					{/if}
-					<button
-						type="button"
-						class="banto-btn banto-btn--secondary"
-						disabled={selected.override === null || busy !== null}
-						data-testid="overrides-reset"
-						onclick={() => void resetSelected()}
-					>
-						{m['messageOverrides.reset']()}
-					</button>
-					<UnsavedChangesNotice pending={dirty} label={m['messageOverrides.unsavedNotice']()} />
-				</div>
-			{/if}
-		</section>
+				</section>
+			</div>
+		</div>
 	{/if}
 </div>
 
@@ -716,9 +741,27 @@
 		white-space: normal;
 	}
 
+	/* The list and the editor side by side, like the user management page; below each other where it is narrow. */
+	.layout {
+		display: grid;
+		grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr);
+		align-items: start;
+		gap: var(--banto-space-4);
+	}
+
 	.grid-wrap {
-		height: clamp(14rem, 45vh, 40rem);
+		height: clamp(20rem, 100vh - 20rem, 60rem);
 		min-width: 0;
+	}
+
+	@media (max-width: 1099.98px) {
+		.layout {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.grid-wrap {
+			height: clamp(14rem, 45vh, 40rem);
+		}
 	}
 
 	/* The grid draws its rows itself, so these two reach into it (as the audit log's row classes do). */
@@ -729,6 +772,13 @@
 	:global(.row.overrides-row-selected) {
 		background: color-mix(in srgb, var(--banto-primary) 10%, transparent);
 		border-left: 3px solid var(--banto-primary);
+	}
+
+	.editor-column {
+		display: flex;
+		flex-direction: column;
+		gap: var(--banto-space-3);
+		min-width: 0;
 	}
 
 	.editor {

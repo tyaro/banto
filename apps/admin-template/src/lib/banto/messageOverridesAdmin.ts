@@ -17,6 +17,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { getAuthProvider, isProviderError, ProviderError, type ErrorBody } from '@banto/admin-core';
+import * as m from '#lib/paraglide/messages.js';
 import { CSRF_HEADER, getBantoMode } from './setup';
 import type { MessageOverrideEntry } from './messageOverridesCheck';
 import type { MessageOverrideList } from './messageOverridesRows';
@@ -32,7 +33,6 @@ export interface MessageOverridesRemoved {
 }
 
 export const DEMO_MODE_MESSAGE = 'デモモードでは利用できません';
-const NETWORK_ERROR_MESSAGE = 'サーバーに接続できません';
 const PATH = '/api/message-overrides';
 
 const ERROR_KINDS = new Set([
@@ -91,7 +91,7 @@ async function httpRequest<T>(path: string, method: string, body?: unknown): Pro
 			cache: 'no-store'
 		});
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: m['messageOverrides.networkError']() });
 	}
 
 	if (!response.ok) {
