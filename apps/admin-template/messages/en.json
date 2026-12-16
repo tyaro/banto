@@ -1864,6 +1864,8 @@
   "messageOverrides.csvBefore": "Text now",
   "messageOverrides.csvAfter": "New text",
   "messageOverrides.csvMore": "and {count} more",
+  "messageOverrides.csvShowMoreErrors": "Show more errors ({count})",
+  "messageOverrides.csvShowMoreChanges": "Show more changes ({count})",
   "messageOverrides.csvNothing": "This file does not change any text.",
   "messageOverrides.csvLimitTooMany": "One save takes up to {max} texts (this file changes {count}). Split the file and import the parts.",
   "messageOverrides.csvLimitTooLarge": "This is more than one save takes ({size} MB; the most is {max} MB). Split the file and import the parts.",

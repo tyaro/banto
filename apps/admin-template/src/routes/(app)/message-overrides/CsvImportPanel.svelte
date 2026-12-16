@@ -7,7 +7,7 @@
 	only shows it. Every text is under `messageOverrides.`.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { formatCount } from '#lib/banto/i18n.js';
@@ -37,8 +37,24 @@
 	let { fileName, result, saving, blocked, failure, problemLines, onSave, onClose }: Props =
 		$props();
 
-	/** Long lists show their start; the rest is counted. */
+	/** Long lists show their start; the rest is counted, and shown a part at a time. */
 	const LIST_LIMIT = 50;
+	const LIST_STEP = 200;
+	let shownIssues = $state(LIST_LIMIT);
+	let shownChanges = $state(LIST_LIMIT);
+	let panel = $state<HTMLElement | null>(null);
+
+	/** Shows the next part of a list and goes to its first line (the button may be gone after it). */
+	async function showMore(list: 'error' | 'change'): Promise<void> {
+		const first = list === 'error' ? shownIssues : shownChanges;
+		if (list === 'error') shownIssues += LIST_STEP;
+		else shownChanges += LIST_STEP;
+		await tick();
+		panel
+			?.querySelectorAll<HTMLElement>(`[data-testid="overrides-csv-${list}"]`)
+			.item(first)
+			?.focus();
+	}
 
 	let heading = $state<HTMLHeadingElement | null>(null);
 	// The panel takes the place of the list: a keyboard or screen reader user starts at its heading.
@@ -109,7 +125,34 @@
 	const canSave = $derived(plan !== null && canSaveImport(plan) && !blocked && !saving);
 </script>
 
-<section class="panel" aria-labelledby="overrides-csv-heading" data-testid="overrides-csv-panel">
+{#snippet more(list: 'error' | 'change', hidden: number)}
+	<div class="more">
+		<span data-testid="overrides-csv-{list}s-more">
+			{m['messageOverrides.csvMore']({ count: formatCount(hidden) })}
+		</span>
+		<button
+			type="button"
+			class="banto-btn banto-btn--secondary"
+			data-testid="overrides-csv-{list}s-show"
+			onclick={() => void showMore(list)}
+		>
+			{list === 'error'
+				? m['messageOverrides.csvShowMoreErrors']({
+						count: formatCount(Math.min(hidden, LIST_STEP))
+					})
+				: m['messageOverrides.csvShowMoreChanges']({
+						count: formatCount(Math.min(hidden, LIST_STEP))
+					})}
+		</button>
+	</div>
+{/snippet}
+
+<section
+	class="panel"
+	bind:this={panel}
+	aria-labelledby="overrides-csv-heading"
+	data-testid="overrides-csv-panel"
+>
 	<h2 id="overrides-csv-heading" tabindex="-1" bind:this={heading}>
 		{m['messageOverrides.csvHeading']()}
 	</h2>
@@ -155,16 +198,12 @@
 					{m['messageOverrides.csvErrorsHeading']({ count: formatCount(plan.issues.length) })}
 				</h3>
 				<ul>
-					{#each plan.issues.slice(0, LIST_LIMIT) as issue (issue.line)}
-						<li data-testid="overrides-csv-error">{issueText(issue)}</li>
+					{#each plan.issues.slice(0, shownIssues) as issue (issue.line)}
+						<li tabindex="-1" data-testid="overrides-csv-error">{issueText(issue)}</li>
 					{/each}
 				</ul>
-				{#if plan.issues.length > LIST_LIMIT}
-					<p data-testid="overrides-csv-errors-more">
-						{m['messageOverrides.csvMore']({
-							count: formatCount(plan.issues.length - LIST_LIMIT)
-						})}
-					</p>
+				{#if plan.issues.length > shownIssues}
+					{@render more('error', plan.issues.length - shownIssues)}
 				{/if}
 			</div>
 		{/if}
@@ -185,8 +224,8 @@
 				{m['messageOverrides.csvChangesHeading']({ count: formatCount(plan.changes.length) })}
 			</h3>
 			<ul class="changes">
-				{#each plan.changes.slice(0, LIST_LIMIT) as change (change.line)}
-					<li data-testid="overrides-csv-change">
+				{#each plan.changes.slice(0, shownChanges) as change (change.line)}
+					<li tabindex="-1" data-testid="overrides-csv-change">
 						<p class="where">
 							<span>{m['messageOverrides.csvChangeLine']({ line: formatCount(change.line) })}</span>
 							<span>{change.locale}</span>
@@ -206,10 +245,8 @@
 					</li>
 				{/each}
 			</ul>
-			{#if plan.changes.length > LIST_LIMIT}
-				<p class="muted" data-testid="overrides-csv-changes-more">
-					{m['messageOverrides.csvMore']({ count: formatCount(plan.changes.length - LIST_LIMIT) })}
-				</p>
+			{#if plan.changes.length > shownChanges}
+				{@render more('change', plan.changes.length - shownChanges)}
 			{/if}
 		{/if}
 	{/if}
@@ -390,12 +427,20 @@
 		font-weight: 600;
 	}
 
+	li:focus-visible {
+		outline: var(--banto-border-width-strong) solid var(--banto-primary);
+		outline-offset: 2px;
+	}
+
+	.more,
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: center;
 		gap: var(--banto-space-2) var(--banto-space-3);
 	}
 
+	.more .banto-btn,
 	.actions .banto-btn {
 		max-width: 100%;
 		white-space: normal;

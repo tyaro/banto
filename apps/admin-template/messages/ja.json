@@ -1864,6 +1864,8 @@
   "messageOverrides.csvBefore": "今の文言",
   "messageOverrides.csvAfter": "新しい文言",
   "messageOverrides.csvMore": "ほか {count} 件",
+  "messageOverrides.csvShowMoreErrors": "エラーの続きを表示（{count} 件）",
+  "messageOverrides.csvShowMoreChanges": "変わる文言の続きを表示（{count} 件）",
   "messageOverrides.csvNothing": "このファイルで変わる文言はありません。",
   "messageOverrides.csvLimitTooMany": "一度に保存できるのは {max} 件までです（このファイルで変わるのは {count} 件）。ファイルを分けて取り込んでください。",
   "messageOverrides.csvLimitTooLarge": "一度に保存できる量を超えています（{size} MB。上限は {max} MB）。ファイルを分けて取り込んでください。",

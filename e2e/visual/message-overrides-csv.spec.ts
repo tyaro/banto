@@ -572,7 +572,9 @@ test('an unsaved text in the editor is asked about before the confirmation opens
 	await expect(page.getByTestId('overrides-text')).toHaveValue(copy.ja[PLAIN]);
 });
 
-test('a long list of changes and errors shows its start and counts the rest', async ({ page }) => {
+test('a long list of changes and errors shows its start, and the rest on demand', async ({
+	page
+}) => {
 	await serve(page, 'ja');
 	await openScreen(page);
 	const good = KEYS.filter((key) => !/[{}]/.test(copy.en[key])).slice(0, 60);
@@ -592,6 +594,49 @@ test('a long list of changes and errors shows its start and counts the rest', as
 	await expect(page.getByTestId('overrides-csv-errors-more')).toHaveText(
 		t('ja', 'csvMore', { count: 5 })
 	);
+
+	await page.getByTestId('overrides-csv-errors-show').click();
+	await expect(errors(page)).toHaveCount(55);
+	await expect(errors(page).nth(50)).toBeFocused();
+	await expect(page.getByTestId('overrides-csv-errors-more')).toHaveCount(0);
+	await page.getByTestId('overrides-csv-changes-show').click();
+	await expect(changes(page)).toHaveCount(60);
+});
+
+test('every change can be looked at before the save: the last of 51, and of more than one part', async ({
+	page
+}) => {
+	const server = await serve(page, 'ja');
+	await openScreen(page);
+	const good = KEYS.filter((key) => !/[{}]/.test(copy.en[key])).slice(0, 260);
+	const file = (n: number) =>
+		csvFile(
+			HEADER,
+			...good.slice(0, n).map((key, i) => `ja,${key},,${i === n - 1 ? 123 : '変更'}`)
+		);
+
+	await chooseFile(page, file(51));
+	await expect(changes(page)).toHaveCount(50);
+	await expect(panel(page)).not.toContainText('123');
+	await page.getByTestId('overrides-csv-changes-show').click();
+	await expect(changes(page)).toHaveCount(51);
+	await expect(changes(page).last()).toContainText(good[50]);
+	await expect(changes(page).last()).toContainText(copy.ja[good[50]]);
+	await expect(changes(page).last()).toContainText('123');
+	await expect(changes(page).last()).toBeFocused();
+	await page.getByTestId('overrides-csv-close').click();
+
+	await chooseFile(page, file(260));
+	await expect(changes(page)).toHaveCount(50);
+	await page.getByTestId('overrides-csv-changes-show').click();
+	await expect(changes(page)).toHaveCount(250);
+	await expect(page.getByTestId('overrides-csv-changes-more')).toHaveText(
+		t('ja', 'csvMore', { count: 10 })
+	);
+	await page.getByTestId('overrides-csv-changes-show').click();
+	await expect(changes(page)).toHaveCount(260);
+	await expect(page.getByTestId('overrides-csv-changes-more')).toHaveCount(0);
+	expect(server.saves).toEqual([]);
 });
 
 for (const locale of ['ja', 'en'] as const) {
