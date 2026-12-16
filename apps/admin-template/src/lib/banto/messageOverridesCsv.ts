@@ -116,7 +116,7 @@ export type CsvFileProblem =
 /** Why one line cannot be imported: the save's own rules, or the line itself is broken. */
 export type CsvRowProblem =
 	| MessageOverrideProblem
-	/** Not as many cells as the header (often a comma in a text that is not in quotes). */
+	/** A filled cell past the header's columns (often a comma in a text that is not in quotes). */
 	| { readonly code: 'column_count'; readonly expected: number; readonly found: number }
 	/** Something follows a closing `"` inside a cell. */
 	| { readonly code: 'bad_quote' };
@@ -274,6 +274,7 @@ const pairOf = (locale: string, key: string): string => `${locale}\n${key}`;
  * (`catalog`) and the stored rows (`stored`).
  *
  * - A line with an empty `text` changes nothing: it never removes an override.
+ *   Cells missing at the end of a line count as empty (Excel leaves them out).
  * - A text that is already stored, or - without a stored one - is the
  *   standard text, changes nothing.
  * - Every other line must pass the save's own check ({@link problemOf}); the
@@ -337,7 +338,9 @@ export function planCsvImport(
 			broken({ code: 'bad_quote' });
 			continue;
 		}
-		if (cells.length !== header.length) {
+		// Excel leaves out the commas of empty cells at the end of a line (and may
+		// add some): only a filled cell past the header is a broken line.
+		if (cells.slice(header.length).some((value) => value !== '')) {
 			broken({ code: 'column_count', expected: header.length, found: cells.length });
 			continue;
 		}

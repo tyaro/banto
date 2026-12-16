@@ -314,25 +314,22 @@ describe('planCsvImport', () => {
 		expect(stopOf('locale,key,"text')).toEqual({ code: 'unclosed_quote', line: 1 });
 	});
 
-	it('a line with too few or too many cells is an error, not a shorter text', () => {
+	it('empty cells left out at the end of a line, or added there, change nothing (Excel does both)', () => {
 		const result = plan(
-			csv(
-				HEADER,
-				'ja,nav.home,ホーム',
-				'ja,nav.count,{count} 件,計 {count} 件, です',
-				'ja,help.lines,,x'
-			)
+			csv(HEADER, 'ja,nav.home,ホーム', 'ja,help.lines,,x,,', 'ja,nav.count,{count} 件')
+		);
+		expect(result.issues).toEqual([]);
+		expect(result.unchanged).toBe(2);
+		expect(result.entries).toEqual([{ locale: 'ja', key: 'help.lines', text: 'x' }]);
+	});
+
+	it('a filled cell past the header is an error, not a shorter text', () => {
+		const result = plan(
+			csv(HEADER, 'ja,nav.count,{count} 件,計 {count} 件, です', 'ja,help.lines,,x')
 		);
 		expect(result.issues).toEqual([
 			{
 				line: 2,
-				locale: 'ja',
-				key: 'nav.home',
-				text: '',
-				problem: { code: 'column_count', expected: 4, found: 3 }
-			},
-			{
-				line: 3,
 				locale: 'ja',
 				key: 'nav.count',
 				text: '',
