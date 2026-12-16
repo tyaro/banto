@@ -635,7 +635,6 @@ test('the search box reopens this tab with the standard texts, and back', async 
 	await expect(link('環境設定')).toBeVisible();
 	await page.goBack();
 	await expect(page).toHaveURL(/\/settings\/appearance\?tab=x$/);
-	await page.reload();
 	await expect(link('環境設定')).toBeVisible();
 	expect(server.saves).toEqual([]);
 });
@@ -668,6 +667,41 @@ test('with unsaved input the browser asks first; staying keeps the input and mak
 	await expect(page.getByTestId('overrides-standard-tab')).toBeVisible();
 });
 // [scaffold:commandPalette] end
+
+test('a page the browser brings back as it was left follows the choice made since', async ({
+	page
+}) => {
+	await serve(page, 'ja', [row('ja', PLAIN, '環境設定')]);
+	const link = (name: string) => page.getByRole('link', { name, exact: true }).first();
+	let loads = 0;
+	page.on('load', () => loads++);
+	// Playwright's headless browser has no back/forward cache, so what it does is replayed here:
+	// the page is the one that was left, only the tab's choice is newer, and `pageshow` says so.
+	const comeBack = (standard: boolean) =>
+		page.evaluate((standard) => {
+			const key = 'banto.messageOverrides.standard';
+			if (standard) sessionStorage.setItem(key, '1');
+			else sessionStorage.removeItem(key);
+			dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+		}, standard);
+	await page.goto('/settings/appearance');
+	await expect(link('環境設定')).toBeVisible();
+
+	await comeBack(true);
+	await expect(link(copy.ja[PLAIN])).toBeVisible();
+	await expect(link('環境設定')).toHaveCount(0);
+	expect(loads).toBe(2);
+
+	await comeBack(false);
+	await expect(link('環境設定')).toBeVisible();
+	expect(loads).toBe(3);
+
+	// The same choice: the page stays as it was left.
+	await page.evaluate(() => ((window as unknown as { left: boolean }).left = true));
+	await comeBack(false);
+	await page.waitForTimeout(500);
+	expect(await page.evaluate(() => (window as unknown as { left?: boolean }).left)).toBe(true);
+});
 
 test('the choice in the URL is gone before a screen that writes its own query back sees it', async ({
 	page

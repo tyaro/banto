@@ -292,6 +292,28 @@ const standardForThisPage =
 		storageOrNull('sessionStorage')
 	);
 takeChoiceOutOfUrl();
+if (BUILD_FINGERPRINT !== null && typeof addEventListener === 'function') {
+	addEventListener('pageshow', (event) => {
+		if (event.persisted) reloadIfChoiceChanged();
+	});
+}
+
+/**
+ * Going back can bring a page back as it was left (the browser's back/forward
+ * cache): nothing above runs again, so a page left before the tab's choice
+ * changed would still show the other texts. Without usable sessionStorage
+ * there is no choice to compare with.
+ */
+function reloadIfChoiceChanged(): void {
+	try {
+		const session = storageOrNull('sessionStorage');
+		if (session === null) return;
+		const standard = session.getItem(STANDARD_MESSAGES_KEY) === '1';
+		if (standard !== standardForThisPage) location.reload();
+	} catch {
+		// The page stays as it was left.
+	}
+}
 
 /**
  * Runs with the module. The root layout imports it, and SvelteKit loads that
