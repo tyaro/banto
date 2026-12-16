@@ -4,6 +4,7 @@ import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
+import { messageOverrides, type MessageOverridesMode } from './vite/messageOverrides.ts';
 // [scaffold:pdf-viewer] begin
 // The pdf.js worker, CMaps and standard fonts for the `/ui-demo` PdfViewer card,
 // served from the app's own origin under `/pdfjs/<pdf.js version>/` (ADR-0041, docs/recipes/pdf-viewer.md).
@@ -45,6 +46,7 @@ export default defineConfig({
 			// 出力の形が CLI とずれ、check-i18n-nonempty も messages/*.js を数える前提のため。
 			outputStructure: 'message-modules'
 		}),
+		messageOverrides((process.env.BANTO_I18N_MODE ?? 'hook') as MessageOverridesMode),
 		sveltekit({
 			preprocess: [
 				vitePreprocess(),
