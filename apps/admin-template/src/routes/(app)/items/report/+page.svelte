@@ -102,7 +102,15 @@
 	{#if list.loading && list.rows.length === 0}
 		<LoadingState label={m['items.loadingData']()} />
 	{:else}
-		<ReportView template={dailyTemplate} data={reportData} title={m['items.report']()} />
+		<ReportView
+			template={dailyTemplate}
+			data={reportData}
+			title={m['items.report']()}
+			messages={{
+				print: () => m['report.print'](),
+				warningCount: (count) => m['report.warningCount']({ count })
+			}}
+		/>
 	{/if}
 </div>
 

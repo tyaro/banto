@@ -3,6 +3,7 @@
 	import { ScatterChart } from '@banto/charts';
 	import { scatterSample } from '#lib/banto/dashboard.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import type { DashboardWidgetProps } from '#lib/banto/dashboardWidgets.js';
 	import ChartFit from './ChartFit.svelte';
@@ -17,6 +18,7 @@
 <ChartFit {height}>
 	{#snippet children(chartHeight)}
 		<ScatterChart
+			messages={chartMessages()}
 			data={scatterRows}
 			x={(row) => row.price}
 			y={(row) => row.stock}

@@ -160,6 +160,8 @@ dock の高さも 1 行ぶん = 300px になる。`dashboardLayout.ts`）。dock
 `DemoNavIconKey`（`'chart-gallery'`）・`DemoNavLabelKey`（`'nav.chartGallery'`）の語、
 `src/lib/components/navIcons.ts` の `ChartColumn` の import と `'chart-gallery'` の行、
 `messages/{ja,en}.json` の `chartGallery.*`・`nav.chartGallery` を外す。
+チャートの文言の束 `src/lib/banto/chartMessages.ts`（と試験の `chartMessages.test.ts`・
+`e2e/visual/chart-messages.spec.ts`）と、`messages/{ja,en}.json` の `charts.*` も外す。
 テーマを試すページ `src/routes/(app)/theme-lab/` は残し、チャートの部分だけを外す
 （`ThemeLabCharts.svelte` の削除、`+page.svelte` の `ThemeLabCharts` の import と
 `[scaffold:charts]` の印で挟んだ節、`messages/{ja,en}.json` の `themeLab.charts.*`）。
@@ -266,7 +268,9 @@ dock（背景レイヤーの見本）を残すなら、`e2e/demo/workspace-backg
    `[scaffold:attachments]` の印で囲んである。欄の前のカンマも消す）。新規作成の保存のあとに
    ファイルを上げる配線（`ResourceDetail`）は、`file` 欄が無ければ何もしないので残してよい。
 2. `apps/admin-template/src/lib/banto/attachmentsClient.ts`・
-   `src/lib/banto/attachmentsAdmin.ts`（と試験の `attachmentsAdmin.test.ts`）を削除。
+   `src/lib/banto/attachmentsAdmin.ts`（と試験の `attachmentsAdmin.test.ts`）を削除。文言の束
+   `src/lib/banto/attachmentsMessages.ts`（と試験の `attachmentsMessages.test.ts`・
+   `e2e/visual/attachments-messages.spec.ts`）と、`messages/{ja,en}.json` の `attachments.*` も外す。
 3. `apps/admin-template/core/src/rest/attachments.rs` **ファイルを削除**し、
    `rest/mod.rs` の `mod attachments;`・`use attachments::attachments_router;`・
    `use banto_attachments::{…}` を外す。あわせて、`attachments.rs` だけが
@@ -321,7 +325,8 @@ DB/バックエンド配線を一切持たない最小デモのため、以下�
    囲んである。残るのは `<ResourceListPage resource={itemsResource}>` の呼び出しだけ
    （CSV 取込は定義の `csv.import` で部品が描く）。
 2. `apps/admin-template/src/routes/(app)/items/report/`（ルート丸ごと）と
-   `src/lib/banto/reports/`（`daily.md`・`raw.d.ts`）を削除。
+   `src/lib/banto/reports/`（`daily.md`・`raw.d.ts`）を削除。`messages/{ja,en}.json` の `report.*` と
+   `e2e/visual/report-messages.spec.ts` も外す。
 3. `apps/admin-template/package.json` の `@banto/report` 依存、
    `src/app.css` の `@import '@banto/report/print.css'` と
    `.banto-report-active` 用の `@media print` ブロックを外す。
