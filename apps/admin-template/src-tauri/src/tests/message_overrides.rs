@@ -86,7 +86,7 @@ async fn the_read_needs_no_session() {
         Err(BantoError::Unauthorized)
     ));
     assert!(matches!(
-        message_overrides_save_body(&state, &[entry("ja", &key, "x")], None).await,
+        message_overrides_save_body(&state, &[entry("ja", &key, "x")], None, None).await,
         Err(BantoError::Unauthorized)
     ));
     assert!(matches!(
@@ -114,7 +114,7 @@ async fn editors_and_viewers_are_refused_and_recorded_as_denied() {
             Err(BantoError::Forbidden)
         ));
         assert!(matches!(
-            message_overrides_save_body(&state, &[entry("ja", &key, "x")], None).await,
+            message_overrides_save_body(&state, &[entry("ja", &key, "x")], None, None).await,
             Err(BantoError::Forbidden)
         ));
         assert!(matches!(
@@ -149,6 +149,7 @@ async fn an_admin_saves_lists_and_resets_with_the_audit_rows_of_rest() {
         &state,
         &[entry("ja", &key, "上書き"), entry("en", &key, "Replaced")],
         Some(state.message_overrides.catalog().fingerprint()),
+        None,
     )
     .await
     .expect("save");
@@ -165,9 +166,22 @@ async fn an_admin_saves_lists_and_resets_with_the_audit_rows_of_rest() {
         &state,
         &[entry("ja", &key, "書かれない")],
         Some(&"0".repeat(64)),
+        None,
     )
     .await;
     assert!(matches!(outdated, Err(BantoError::Conflict { .. })));
+    let delivery = state.message_overrides.delivery().await.unwrap();
+    assert_eq!(delivery.overrides["ja"][&key], "上書き");
+
+    // Nor one that means to replace another text than the stored one.
+    let changed = message_overrides_save_body(
+        &state,
+        &[entry("ja", &key, "書かれない")],
+        None,
+        Some(&[None]),
+    )
+    .await;
+    assert!(matches!(changed, Err(BantoError::Conflict { .. })));
     let delivery = state.message_overrides.delivery().await.unwrap();
     assert_eq!(delivery.overrides["ja"][&key], "上書き");
 
@@ -178,6 +192,7 @@ async fn an_admin_saves_lists_and_resets_with_the_audit_rows_of_rest() {
             entry("ja", &key, "書かれない"),
             entry("ja", "no.such.key.of.this.app", "x"),
         ],
+        None,
         None,
     )
     .await;

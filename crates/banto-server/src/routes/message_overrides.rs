@@ -51,6 +51,10 @@ struct SaveRequest {
     /// The fingerprint the caller checked the texts with (optional).
     #[serde(default)]
     fingerprint: Option<String>,
+    /// One value per entry: the `revision` of the row it replaces, `null`
+    /// when there was none (optional; `save_if_unchanged`).
+    #[serde(default)]
+    replaces: Option<Vec<Option<String>>>,
 }
 
 /// `GET /api/message-overrides` -> `{ fingerprint, overrides }`
@@ -71,9 +75,10 @@ async fn message_overrides_list(
 }
 
 /// `PUT /api/message-overrides`
-/// `{ entries: [{ locale, key, text }], fingerprint? }` -> `{ saved }`. With a
+/// `{ entries: [{ locale, key, text }], fingerprint?, replaces? }` -> `{ saved }`. With a
 /// `fingerprint` that is not this server's, `409` before anything is written
-/// (a screen of another version). All or nothing; a refused save is `422` with one field error
+/// (a screen of another version); with `replaces`, `409` as well when a text it
+/// names has changed since. All or nothing; a refused save is `422` with one field error
 /// per refused entry (`field` = `<locale>/<key>`). A body over the HTTP limit
 /// (2 MiB) gets the same `422` as a save over the service's `MAX_SAVE_BYTES`,
 /// so the two paths answer alike (conventions §1).
@@ -92,7 +97,10 @@ async fn message_overrides_save(
     state
         .service
         .check_fingerprint(body.fingerprint.as_deref())?;
-    let changes = state.service.save(&body.entries, &actor.username).await?;
+    let changes = state
+        .service
+        .save_if_unchanged(&body.entries, body.replaces.as_deref(), &actor.username)
+        .await?;
     record_write(
         &state.audit,
         &actor,

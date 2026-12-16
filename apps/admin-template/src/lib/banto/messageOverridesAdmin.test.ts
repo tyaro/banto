@@ -86,6 +86,17 @@ describe('REST (a LAN browser)', () => {
 		expect(JSON.parse(init.body as string)).toEqual({ entries, fingerprint: null });
 	});
 
+	it('sends what each entry replaces when it is given', async () => {
+		const fetchMock = fetchAnswering({ saved: 1 });
+		await saveMessageOverrides(entries, ['0123456789abcdef']);
+		const [, init] = call(fetchMock);
+		expect(JSON.parse(init.body as string)).toEqual({
+			entries,
+			fingerprint: null,
+			replaces: ['0123456789abcdef']
+		});
+	});
+
 	it('resets one text with DELETE, the locale and the key escaped', async () => {
 		const fetchMock = fetchAnswering({ removed: 1 });
 		await expect(resetMessageOverride('ja', 'old/key name?')).resolves.toEqual({ removed: 1 });

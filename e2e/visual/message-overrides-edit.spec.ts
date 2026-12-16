@@ -44,6 +44,7 @@ interface Row {
 	status: Status;
 	updatedAt: string;
 	updatedBy: string;
+	revision: string;
 }
 
 const row = (locale: Locale, key: string, text: string, over: Partial<Row> = {}): Row => ({
@@ -55,6 +56,7 @@ const row = (locale: Locale, key: string, text: string, over: Partial<Row> = {})
 	status: 'active',
 	updatedAt: '2026-12-16 00:00:00',
 	updatedBy: 'Admin',
+	revision: `rev:${text}`,
 	...over
 });
 
@@ -302,9 +304,11 @@ for (const locale of ['ja', 'en'] as const) {
 				}
 				return clone.innerText.match(/[A-Za-z]{2,}/g) ?? [];
 			});
-			// The codes of the two languages, the one technical term the help text names, and the
-			// name of who saved the text.
-			expect(words.filter((word) => !['ja', 'en', 'HTML', 'Admin'].includes(word))).toEqual([]);
+			// The codes of the two languages, the technical term the help text names, the file format
+			// of the two buttons, and the name of who saved the text.
+			expect(words.filter((word) => !['ja', 'en', 'HTML', 'CSV', 'Admin'].includes(word))).toEqual(
+				[]
+			);
 		}
 	});
 }

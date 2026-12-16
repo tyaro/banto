@@ -128,19 +128,26 @@ export async function listMessageOverrides(): Promise<MessageOverrideList> {
  * `ProviderError`: one field error per refused entry (`field` =
  * `<locale>/<key>`, `message` = the server's Japanese reason). It names this build's
  * fingerprint: a server of another version refuses the save as a `conflict`.
+ *
+ * `replaces` (one value per entry: the `revision` of the row that was shown, `null`
+ * when there was none) makes the save a `conflict` too when one of those texts
+ * has changed since.
  */
 export async function saveMessageOverrides(
-	entries: readonly MessageOverrideEntry[]
+	entries: readonly MessageOverrideEntry[],
+	replaces?: readonly (string | null)[]
 ): Promise<MessageOverridesSaved> {
 	if (mode() === 'tauri') {
 		return invokeCommand<MessageOverridesSaved>('message_overrides_save', {
 			entries,
-			fingerprint: BUILD_FINGERPRINT
+			fingerprint: BUILD_FINGERPRINT,
+			replaces
 		});
 	}
 	return httpRequest<MessageOverridesSaved>(PATH, 'PUT', {
 		entries,
-		fingerprint: BUILD_FINGERPRINT
+		fingerprint: BUILD_FINGERPRINT,
+		replaces
 	});
 }
 

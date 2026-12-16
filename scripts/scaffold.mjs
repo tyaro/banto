@@ -2579,7 +2579,12 @@ function removeAdminPages() {
 	// 入らないので、この画面は開けない。画面・ナビの項目・画面だけが使うモジュールを外す。起動時の読み込み
 	// （messageOverrides.ts・messageOverridesLoader.ts）とサーバー側は残す（docs/recipes/message-overrides.md §4）。
 	removeDir(`${APP}/src/routes/(app)/message-overrides`, 'message-overrides 画面削除');
-	for (const name of ['messageOverridesAdmin', 'messageOverridesCheck', 'messageOverridesRows']) {
+	for (const name of [
+		'messageOverridesAdmin',
+		'messageOverridesCheck',
+		'messageOverridesCsv',
+		'messageOverridesRows'
+	]) {
 		removeFile(`${APP}/src/lib/banto/${name}.ts`, `${name}.ts 削除（参照元なし）`);
 		removeFile(`${APP}/src/lib/banto/${name}.test.ts`, `${name}.test.ts 削除（参照元なし）`);
 	}

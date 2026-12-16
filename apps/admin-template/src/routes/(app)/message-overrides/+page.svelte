@@ -13,9 +13,12 @@
 	 * - Every text of this screen is under `messageOverrides.` - the prefix the
 	 *   server keeps out of the overrides, so this screen always reads the same.
 	 * - Nothing changes on the open page: a saved text shows after a reload.
+	 * - The lines on the screen can be written to a CSV file, and a CSV file can
+	 *   be imported after a confirmation (`messageOverridesCsv.ts`,
+	 *   `CsvImportPanel.svelte`): decision 8.
 	 */
-	import { onDestroy, untrack } from 'svelte';
-	import { BantoGrid, type GridColumn } from '@banto/grid-svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
+	import { BantoGrid, csvFilename, type GridColumn } from '@banto/grid-svelte';
 	import { isProviderError } from '@banto/admin-core';
 	import { UnsavedChangesNotice } from '@banto/forms';
 	import { PageHeader, SegmentedControl, StatusBadge, type StatusBadgeVariant } from '@banto/ui';
@@ -51,7 +54,18 @@
 		type MessageOverrideList,
 		type StandardCatalog
 	} from '#lib/banto/messageOverridesRows.js';
+	import {
+		MAX_CSV_FILE_BYTES,
+		canSaveImport,
+		decodeCsvFile,
+		overridesToCsv,
+		planCsvImport,
+		type CsvFileProblem,
+		type CsvImportResult
+	} from '#lib/banto/messageOverridesCsv.js';
 	import { loadStandardCatalog } from './standardMessages.js';
+	import CsvImportPanel from './CsvImportPanel.svelte';
+	import { saveCsvFile } from './csvFile.js';
 
 	const uid = $props.id();
 	const standardTab = standardMessagesTab();
@@ -67,10 +81,22 @@
 	let filter = $state<EditorFilter>('all');
 	let selectedKey = $state<string | null>(null);
 	let draft = $state('');
-	let busy = $state<'save' | 'reset' | null>(null);
+	let busy = $state<'save' | 'reset' | 'export' | 'read' | 'import' | null>(null);
 	/** The outcome of the last save / reset: shown until the next action. */
 	let done = $state<string | null>(null);
 	let failure = $state<{ summary: string; details: string[] } | null>(null);
+	/** The outcome of the last export (it changes nothing, so it has no "reload" to offer). */
+	let exported = $state<{ ok: boolean; text: string } | null>(null);
+	/** The CSV file being confirmed: its text, or why it cannot be read. While set, the confirmation takes the list's place. */
+	let importFile = $state.raw<{
+		name: string;
+		text: string | null;
+		stop: CsvFileProblem | null;
+	} | null>(null);
+	/** The last save was an import: its outcome shows above the list, where its button was. */
+	let outcomeOnTop = $state(false);
+	let fileInput = $state<HTMLInputElement | null>(null);
+	let importButton = $state<HTMLButtonElement | null>(null);
 
 	/** The server refused a save because it is of another version: it was updated while this page was open. */
 	let outdated = $state(false);
@@ -175,6 +201,17 @@
 	);
 
 	guardUnsavedChanges({ isDirty: () => dirty, isSaving: () => busy === 'save' });
+
+	/** The lines a CSV file can bring back: not a stored row whose key has gone or cannot be changed. */
+	const exportable = $derived(shown.filter((row) => row.editable));
+	/** What the chosen file would change, against the rows as they are stored now. */
+	const importResult = $derived.by((): CsvImportResult | null => {
+		if (importFile === null || catalog === null || list === null) return null;
+		if (importFile.stop !== null || importFile.text === null) {
+			return { stop: importFile.stop ?? { code: 'empty' }, plan: null };
+		}
+		return planCsvImport(importFile.text, catalog, list.rows);
+	});
 
 	const filterOptions = $derived([
 		{
@@ -293,6 +330,7 @@
 		draft = row ? (row.override ?? row.standardText ?? '') : '';
 		done = null;
 		failure = null;
+		exported = null;
 	}
 
 	async function selectRow(row: EditorRow): Promise<void> {
@@ -315,6 +353,7 @@
 		if (!selected || !canSave) return;
 		const entry = entryOf(selected, draft);
 		busy = 'save';
+		outcomeOnTop = false;
 		done = null;
 		failure = null;
 		try {
@@ -341,6 +380,7 @@
 
 	async function runReset(action: () => Promise<string>): Promise<void> {
 		busy = 'reset';
+		outcomeOnTop = false;
 		done = null;
 		failure = null;
 		try {
@@ -395,6 +435,119 @@
 				? m['messageOverrides.resetLocaleDone']({ count: formatCount(removed) })
 				: m['messageOverrides.resetNothing']();
 		});
+	}
+
+	/** Writes the lines on the screen (the language, the filter and the search as they are) to a CSV file. */
+	async function exportCsv(): Promise<void> {
+		if (busy !== null || exportable.length === 0) return;
+		const count = formatCount(exportable.length);
+		busy = 'export';
+		exported = null;
+		try {
+			const { path } = await saveCsvFile(
+				overridesToCsv(exportable),
+				csvFilename(`message-overrides-${locale}`)
+			);
+			if (!alive) return;
+			exported = {
+				ok: true,
+				text:
+					path === null
+						? m['messageOverrides.csvExported']({ count })
+						: m['messageOverrides.csvExportedTo']({ count, path })
+			};
+		} catch (err) {
+			if (!alive) return;
+			const detail = err instanceof Error ? err.message : String(err);
+			exported = {
+				ok: false,
+				text: `${m['messageOverrides.csvExportFailed']()} ${m['messageOverrides.serverDetail']({ detail })}`
+			};
+		} finally {
+			if (alive) busy = null;
+		}
+	}
+
+	/** Reads the chosen file and opens the confirmation. Nothing is saved here. */
+	async function chooseImportFile(input: HTMLInputElement): Promise<void> {
+		const file = input.files?.[0];
+		input.value = ''; // the same file can be chosen again after it is corrected
+		if (!file || busy !== null) return;
+		// The confirmation takes the place of the editor, so an unsaved text goes first.
+		if (!(await confirmDiscard())) return;
+		draft = baseline;
+		done = null;
+		failure = null;
+		exported = null;
+		if (file.size > MAX_CSV_FILE_BYTES) {
+			importFile = {
+				name: file.name,
+				text: null,
+				stop: { code: 'file_too_large', bytes: file.size, max: MAX_CSV_FILE_BYTES }
+			};
+			return;
+		}
+		busy = 'read'; // A slow file: no second one until this one is read.
+		try {
+			const decoded = decodeCsvFile(new Uint8Array(await file.arrayBuffer()));
+			if (!alive) return;
+			importFile = { name: file.name, ...decoded };
+		} catch (err) {
+			if (!alive) return;
+			const detail = err instanceof Error ? err.message : String(err);
+			exported = {
+				ok: false,
+				text: `${m['messageOverrides.csvReadFailed']()} ${m['messageOverrides.serverDetail']({ detail })}`
+			};
+		} finally {
+			if (alive) busy = null;
+		}
+	}
+
+	async function closeImport(): Promise<void> {
+		importFile = null;
+		failure = null;
+		await tick();
+		importButton?.focus();
+	}
+
+	/** Saves every change of the confirmed file in one save: all or none. */
+	async function saveImport(): Promise<void> {
+		const plan = importResult?.plan;
+		if (!plan || !canSaveImport(plan) || versionMismatch || busy !== null) return;
+		const count = plan.entries.length;
+		busy = 'import';
+		done = null;
+		failure = null;
+		try {
+			await saveMessageOverrides(plan.entries, plan.replaces);
+			if (!alive) return;
+			await refresh();
+			outcomeOnTop = true;
+			done = m['messageOverrides.csvSaved']({ count: formatCount(count) });
+			await closeImport();
+		} catch (err) {
+			if (!alive) return;
+			// The confirmation stays open, with the reason.
+			if (isProviderError(err) && err.body.kind === 'conflict') {
+				// Either the server is of another version (the banner above says so), or
+				// somebody changed a text of this file after it was shown: the rows read
+				// again give the confirmation its new "now" texts and changes.
+				await refresh();
+				if (alive && list !== null && !versionMismatch) {
+					failure = { summary: m['messageOverrides.csvTextsChanged'](), details: [] };
+				}
+				return;
+			}
+			failure = describeFailure(
+				err,
+				isProviderError(err) && err.body.kind === 'validation'
+					? m['messageOverrides.saveRefused']()
+					: m['messageOverrides.actionFailed']()
+			);
+		} finally {
+			if (alive) busy = null;
+		}
 	}
 
 	function reloadPage(): void {
@@ -466,7 +619,21 @@
 		</div>
 	{:else if catalog === null || list === null}
 		<p class="muted" role="status">{loading ? m['messageOverrides.loading']() : ''}</p>
+	{:else if importFile !== null && importResult !== null}
+		<CsvImportPanel
+			fileName={importFile.name}
+			result={importResult}
+			saving={busy === 'import'}
+			blocked={versionMismatch}
+			{failure}
+			{problemLines}
+			onSave={() => void saveImport()}
+			onClose={() => void closeImport()}
+		/>
 	{:else}
+		{#if outcomeOnTop}
+			{@render outcome()}
+		{/if}
 		<div class="toolbar">
 			<label class="field">
 				<span>{m['messageOverrides.language']()}</span>
@@ -510,7 +677,46 @@
 			>
 				{m['messageOverrides.resetLocale']()}
 			</button>
+			<div class="csv-actions">
+				<button
+					type="button"
+					class="banto-btn banto-btn--secondary"
+					disabled={exportable.length === 0 || busy !== null}
+					data-testid="overrides-csv-export"
+					onclick={() => void exportCsv()}
+				>
+					{m['messageOverrides.csvExport']({ count: formatCount(exportable.length) })}
+				</button>
+				<button
+					type="button"
+					class="banto-btn banto-btn--secondary"
+					disabled={busy !== null}
+					data-testid="overrides-csv-import"
+					bind:this={importButton}
+					onclick={() => fileInput?.click()}
+				>
+					{m['messageOverrides.csvImport']()}
+				</button>
+				<input
+					type="file"
+					accept=".csv,text/csv"
+					hidden
+					data-testid="overrides-csv-input"
+					bind:this={fileInput}
+					onchange={(event) => void chooseImportFile(event.currentTarget)}
+				/>
+			</div>
 		</div>
+
+		{#if exported !== null}
+			<p
+				class="banner {exported.ok ? 'banner--success' : 'banner--danger'}"
+				role={exported.ok ? 'status' : 'alert'}
+				data-testid="overrides-csv-exported"
+			>
+				{exported.text}
+			</p>
+		{/if}
 
 		<p class="muted" role="status" data-testid="overrides-shown-count">
 			{shown.length === 0
@@ -533,7 +739,9 @@
 			</section>
 
 			<div class="editor-column">
-				{@render outcome()}
+				{#if !outcomeOnTop}
+					{@render outcome()}
+				{/if}
 				<section class="editor" aria-labelledby="{uid}-editor" data-testid="overrides-editor">
 					<h2 id="{uid}-editor">{m['messageOverrides.editorHeading']()}</h2>
 					{#if selected === null}
@@ -745,9 +953,18 @@
 		min-width: 0;
 	}
 
-	.reset-locale {
+	.reset-locale,
+	.csv-actions .banto-btn {
 		max-width: 100%;
 		white-space: normal;
+	}
+
+	.csv-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--banto-space-2);
+		min-width: 0;
+		max-width: 100%;
 	}
 
 	/* The list and the editor side by side, like the user management page; below each other where it is narrow. */

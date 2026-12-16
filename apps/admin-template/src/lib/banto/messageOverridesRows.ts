@@ -31,6 +31,8 @@ export interface MessageOverrideRow {
 	key: string;
 	/** The override. */
 	text: string;
+	/** Recognises `text`: sent back by a save that must replace exactly this one. */
+	revision: string;
 	/** The standard text when the override was saved. */
 	sourceText: string;
 	/** The standard text now, as the SERVER knows it; `null` when the key has gone. */

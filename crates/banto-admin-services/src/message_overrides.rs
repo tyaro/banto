@@ -152,6 +152,17 @@ pub fn catalog_fingerprint<'a>(entries: impl IntoIterator<Item = (&'a str, &'a s
         .collect()
 }
 
+/// What a stored text is recognised by ([`MessageOverrideRow::revision`]):
+/// the first 16 hexadecimal digits of its SHA-256. Short on purpose - a save
+/// sends one per entry next to the texts, within the same request limit.
+fn text_revision(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// Is `locale` shaped like a BCP 47 tag? Only the shape is looked at, so any
 /// language can be added later (ADR-0044 decision 3): a first subtag of 2 to
 /// 8 ASCII letters, then any number of `-` + 1 to 8 ASCII letters or digits,
@@ -385,6 +396,9 @@ pub struct MessageOverrideRow {
     pub key: String,
     /// The override.
     pub text: String,
+    /// Recognises `text`: a save may name the revision it means to replace
+    /// ([`MessageOverridesService::save_if_unchanged`]). Compare it only.
+    pub revision: String,
     /// The standard text when the override was saved.
     pub source_text: String,
     /// The standard text now ([`MessageCatalog::standard_text`]); `null` when
@@ -687,6 +701,7 @@ impl MessageOverridesService {
                         .catalog
                         .standard_text(&locale, &key)
                         .map(str::to_string),
+                    revision: text_revision(&text),
                     locale,
                     key,
                     text,
@@ -823,6 +838,31 @@ impl MessageOverridesService {
         entries: &[MessageOverrideInput],
         updated_by: &str,
     ) -> Result<Vec<MessageOverrideChange>, BantoError> {
+        self.save_if_unchanged(entries, None, updated_by).await
+    }
+
+    /// [`Self::save`] for a caller that showed somebody what it will replace.
+    ///
+    /// `replaces` has one value per entry, in the same order: the
+    /// [`MessageOverrideRow::revision`] of the row as it was shown, or `None`
+    /// when there was no row. They are compared inside the save's own
+    /// transaction; when any of them is not what is stored now, nothing is
+    /// written (`conflict`). Rows the save does not name do not matter.
+    /// A list of another length is a `validation` error (field `replaces`).
+    pub async fn save_if_unchanged(
+        &self,
+        entries: &[MessageOverrideInput],
+        replaces: Option<&[Option<String>]>,
+        updated_by: &str,
+    ) -> Result<Vec<MessageOverrideChange>, BantoError> {
+        if replaces.is_some_and(|replaces| replaces.len() != entries.len()) {
+            return Err(BantoError::Validation {
+                field_errors: vec![FieldError {
+                    field: "replaces".to_string(),
+                    message: "replaces は entries と同じ数にしてください".to_string(),
+                }],
+            });
+        }
         if entries.is_empty() {
             return Err(entries_error("保存する文言がありません".to_string()));
         }
@@ -863,7 +903,7 @@ impl MessageOverridesService {
         // The two arms differ only in the pool's type (conventions §2).
         macro_rules! write_all {
             ($tx:ident) => {{
-                for entry in entries {
+                for (index, entry) in entries.iter().enumerate() {
                     let source = self
                         .catalog
                         .standard_text(&entry.locale, &entry.key)
@@ -875,6 +915,15 @@ impl MessageOverridesService {
                             .fetch_optional(&mut *$tx)
                             .await
                             .map_err(banto_storage::storage_error)?;
+                    let stored = before.as_ref().map(|(text,)| text_revision(text));
+                    if replaces.is_some_and(|replaces| replaces[index] != stored) {
+                        $tx.rollback().await.map_err(banto_storage::storage_error)?;
+                        return Err(BantoError::Conflict {
+                            message: "確認したあとで変わった文言があるため、保存していません"
+                                .to_string(),
+                            current: None,
+                        });
+                    }
                     sqlx::query(sqlx::AssertSqlSafe(upsert.clone()))
                         .bind(&entry.locale)
                         .bind(&entry.key)

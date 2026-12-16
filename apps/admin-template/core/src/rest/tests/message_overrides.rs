@@ -461,6 +461,36 @@ async fn a_save_prepared_against_another_catalog_is_refused() {
 }
 
 #[tokio::test]
+async fn a_save_of_shown_texts_is_refused_when_one_has_changed_since() {
+    let bench = bench().await;
+    let put = |text: &str, replaces: serde_json::Value| {
+        let mut body = bench.save_body("ja", text);
+        body["replaces"] = replaces;
+        request("PUT", PUBLIC, Some(&bench.admin), Some(body))
+    };
+    let (status, _) = bench.call(put("見せた文言", json!([null]))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, list) = bench
+        .call(request("GET", ROWS, Some(&bench.admin), None))
+        .await;
+    let shown = list["rows"][0]["revision"].clone();
+
+    let (status, _) = bench
+        .call(put("別の人の文言", json!([shown.clone()])))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let audited = bench.audit_rows().await.len();
+    let (status, body) = bench.call(put("書かれない", json!([shown]))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["kind"], "conflict");
+    let (_, list) = bench
+        .call(request("GET", ROWS, Some(&bench.admin), None))
+        .await;
+    assert_eq!(list["rows"][0]["text"], "別の人の文言");
+    assert_eq!(bench.audit_rows().await.len(), audited);
+}
+
+#[tokio::test]
 async fn a_refused_save_writes_nothing_and_names_the_entry() {
     let bench = bench().await;
     let (status, body) = bench
