@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- fix(admin-template): ユーザー管理と監査ログの表の文言（読み上げ名、絞り込みのボタンと入力欄など）が、英語表示でも日本語のままだった不具合を直した。派生アプリは `apps/admin-template/src/routes/(app)/users/+page.svelte` と `apps/admin-template/src/routes/(app)/audit-log/+page.svelte` の `BantoGrid` に `messages={gridMessages()}` を渡す変更を取り込む。
 - chore(fixtures): 外部利用 fixture の参照先を `v13.1.1` に更新し、[13.1.1] に検証結果を追記した。
 
 ## [13.1.1] - 2026-12-16
