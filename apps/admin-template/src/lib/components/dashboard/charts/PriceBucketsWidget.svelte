@@ -10,6 +10,7 @@
 	import { priceBuckets } from '#lib/banto/dashboard.js';
 	import { PRICE_BANDS } from '#lib/banto/resources/items.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import type { DashboardWidgetProps } from '#lib/banto/dashboardWidgets.js';
 	import ChartFit from './ChartFit.svelte';
@@ -35,6 +36,7 @@
 <ChartFit {height}>
 	{#snippet children(chartHeight)}
 		<PieChart
+			messages={chartMessages()}
 			data={buckets}
 			category={(row) => row.bucket}
 			value={(row) => row.count}

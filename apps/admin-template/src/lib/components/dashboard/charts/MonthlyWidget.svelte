@@ -3,6 +3,7 @@
 	import { LineChart } from '@banto/charts';
 	import { updatesByMonth } from '#lib/banto/dashboard.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import type { DashboardWidgetProps } from '#lib/banto/dashboardWidgets.js';
 	import ChartFit from './ChartFit.svelte';
@@ -15,6 +16,7 @@
 <ChartFit {height}>
 	{#snippet children(chartHeight)}
 		<LineChart
+			messages={chartMessages()}
 			data={monthCounts}
 			x={(row) => row.month}
 			series={[{ id: 'count', label: m['dashboard.seriesUpdates'](), y: (row) => row.count }]}

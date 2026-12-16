@@ -10,6 +10,7 @@
 	import { BarChart, PieChart, type ChartMark } from '@banto/charts';
 	import { PageHeader } from '@banto/ui';
 	import * as m from '#lib/paraglide/messages.js';
+	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 
 	interface StockRow {
@@ -42,6 +43,7 @@
 		<section class="card">
 			<h2>{m['chartGallery.marksBarTitle']()}</h2>
 			<BarChart
+				messages={chartMessages()}
 				data={rows}
 				category="category"
 				series={[{ id: 'stock', label: m['chartGallery.marksBarTitle'](), value: 'stock' }]}
@@ -53,6 +55,7 @@
 		<section class="card">
 			<h2>{m['chartGallery.marksPieTitle']()}</h2>
 			<PieChart
+				messages={chartMessages()}
 				data={rows}
 				category="category"
 				value="stock"

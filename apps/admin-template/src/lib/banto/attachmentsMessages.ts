@@ -1,0 +1,25 @@
+/**
+ * `@banto/attachments` `messages` prop from Paraglide (conventions §13, the
+ * same layer as `gridMessages()` etc. in i18n.ts). A file of its own so
+ * `pnpm scaffold` removes the optional asset by deleting it.
+ *
+ * Every item is mapped (`Required`): an item left out would show the package's
+ * Japanese default under the English locale.
+ */
+import type { AttachmentsMessages } from '@banto/attachments';
+import * as m from '#lib/paraglide/messages.js';
+
+export function attachmentsMessages(): Required<AttachmentsMessages> {
+	return {
+		deleteConfirm: (fileName) => m['attachments.deleteConfirm']({ fileName }),
+		uploading: () => m['attachments.uploading'](),
+		upload: () => m['attachments.upload'](),
+		uploadAriaLabel: (title) => m['attachments.uploadAria']({ title }),
+		loading: () => m['attachments.loading'](),
+		retry: () => m['attachments.retry'](),
+		empty: () => m['attachments.empty'](),
+		remove: () => m['attachments.remove'](),
+		download: () => m['attachments.download'](),
+		unknownError: () => m['attachments.unknownError']()
+	};
+}

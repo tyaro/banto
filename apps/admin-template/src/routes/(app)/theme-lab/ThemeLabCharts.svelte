@@ -9,6 +9,7 @@
 	 */
 	import { DIV_RAMP, Heatmap, PieChart } from '@banto/charts';
 	import * as m from '#lib/paraglide/messages.js';
+	import { chartMessages } from '#lib/banto/chartMessages.js';
 
 	const categories = Array.from({ length: 8 }, (_, i) => ({
 		name: `${i + 1}`,
@@ -30,6 +31,7 @@
 	<section>
 		<h4>{m['themeLab.charts.categoryTitle']()}</h4>
 		<PieChart
+			messages={chartMessages()}
 			data={categories}
 			category={(row) => row.name}
 			value={(row) => row.count}
@@ -40,6 +42,7 @@
 	<section>
 		<h4>{m['themeLab.charts.sequentialTitle']()}</h4>
 		<Heatmap
+			messages={chartMessages()}
 			data={sequential}
 			x={(row) => row.col}
 			y={(row) => row.row}
@@ -51,6 +54,7 @@
 	<section>
 		<h4>{m['themeLab.charts.divergingTitle']()}</h4>
 		<Heatmap
+			messages={chartMessages()}
 			data={diverging}
 			x={(row) => row.col}
 			y={(row) => row.row}

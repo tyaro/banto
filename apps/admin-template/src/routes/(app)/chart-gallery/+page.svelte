@@ -17,6 +17,7 @@
 	} from '@banto/charts';
 	import { createListResource } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
+	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import type { Item } from '#lib/banto/sampleData.js';
 	import {
@@ -71,6 +72,7 @@
 				<h2>{m['chartGallery.comboTitle']()}</h2>
 				<p class="card-caption">{m['chartGallery.comboCaption']()}</p>
 				<ComboChart
+					messages={chartMessages()}
 					data={monthlyAvg}
 					x={(row) => row.month}
 					bars={[
@@ -87,6 +89,7 @@
 				<h2>{m['chartGallery.heatmapTitle']()}</h2>
 				<p class="card-caption">{m['chartGallery.heatmapCaption']()}</p>
 				<Heatmap
+					messages={chartMessages()}
 					data={weekdayHeat}
 					x={(row) => row.month}
 					y={(row) => row.weekday}
@@ -101,6 +104,7 @@
 				<h2>{m['chartGallery.gaugeTitle']()}</h2>
 				<p class="card-caption">{m['chartGallery.gaugeCaption']({ target: yen(STOCK_TARGET) })}</p>
 				<Gauge
+					messages={chartMessages()}
 					value={stats.stockTotal}
 					max={STOCK_TARGET}
 					label={m['chartGallery.gaugeAria']()}
@@ -113,6 +117,7 @@
 				<h2>{m['chartGallery.radarTitle']()}</h2>
 				<p class="card-caption">{m['chartGallery.radarCaption']()}</p>
 				<RadarChart
+					messages={chartMessages()}
 					data={topCategories}
 					axis={(row) => row.category}
 					series={[
@@ -135,6 +140,7 @@
 				<h2>{m['chartGallery.categoryTrendTitle']()}</h2>
 				<p class="card-caption">{m['chartGallery.categoryTrendCaption']()}</p>
 				<StackedAreaChart
+					messages={chartMessages()}
 					data={categoryTrend.rows}
 					x={(row) => row.month}
 					series={categoryTrend.categories.map((c) => ({
@@ -152,6 +158,7 @@
 				<h2>{m['chartGallery.scheduleTitle']()}</h2>
 				<p class="card-caption">{m['chartGallery.scheduleCaption']()}</p>
 				<GanttChart
+					messages={chartMessages()}
 					tasks={schedule.tasks}
 					label={m['chartGallery.scheduleAria']()}
 					today={schedule.today}

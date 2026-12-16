@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- fix(admin-template): 商品の添付ファイルの欄、日報の「印刷」と警告の件数、グラフの補助の文言（データなし、ガントの「今日」など）が、英語表示でも日本語のままだった不具合を直した。派生アプリは `apps/admin-template/` の次の変更を取り込む: 新しい `src/lib/banto/attachmentsMessages.ts`・`src/lib/banto/chartMessages.ts`、`messages/{ja,en}.json` の `attachments.*`・`report.*`・`charts.*`、`src/routes/(app)/items/ItemAttachments.svelte`・`src/routes/(app)/items/report/+page.svelte`・`src/lib/components/dashboard/charts/*Widget.svelte` とチャートを置くほかの画面で部品に渡す `messages`。
 - chore(fixtures): 外部利用 fixture の参照先を `v13.1.1` に更新し、[13.1.1] に検証結果を追記した。
 
 ## [13.1.1] - 2026-12-16

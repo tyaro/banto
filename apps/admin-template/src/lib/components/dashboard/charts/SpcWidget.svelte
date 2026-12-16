@@ -7,6 +7,7 @@
 	import { BoxPlot, downloadSvg, Histogram, ParetoChart } from '@banto/charts';
 	import { categoryCounts, priceByCategoryGroups, priceValues } from '#lib/banto/dashboard.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import type { DashboardWidgetProps } from '#lib/banto/dashboardWidgets.js';
 
@@ -39,6 +40,7 @@
 			</button>
 		</div>
 		<Histogram
+			messages={chartMessages()}
 			values={prices}
 			label={m['dashboard.spcHistogramAria']()}
 			height={220}
@@ -49,6 +51,7 @@
 	<section class="spc-chart">
 		<h3>{m['dashboard.spcParetoTitle']()}</h3>
 		<ParetoChart
+			messages={chartMessages()}
 			items={paretoItems}
 			label={m['dashboard.spcParetoAria']()}
 			height={220}
@@ -58,6 +61,7 @@
 	<section class="spc-chart">
 		<h3>{m['dashboard.spcBoxTitle']()}</h3>
 		<BoxPlot
+			messages={chartMessages()}
 			groups={boxGroups}
 			label={m['dashboard.spcBoxAria']()}
 			height={220}
