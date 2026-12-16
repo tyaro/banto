@@ -37,7 +37,6 @@
  * is closed. The choice is kept in `sessionStorage`, so reloads and moving
  * between screens keep it (see {@link standardMessagesRequested}).
  */
-import { resolve } from '$app/paths';
 import { invoke } from '@tauri-apps/api/core';
 import { CSRF_HEADER } from './environment';
 import {
@@ -253,6 +252,9 @@ export async function startMessageOverrides(mode: 'tauri' | 'server'): Promise<v
 		if (BUILD_FINGERPRINT === null) return;
 		const search = typeof location === 'undefined' ? '' : location.search;
 		if (standardMessagesRequested(search, storageOrNull('sessionStorage'))) return;
+		// Loaded here, not at the top: only a build that has the hook needs it, and
+		// the unit tests of setup.ts stay free of SvelteKit's runtime.
+		const { resolve } = await import('$app/paths');
 		await loadMessageOverrides({
 			fingerprint: BUILD_FINGERPRINT,
 			read: mode === 'tauri' ? () => invoke<unknown>('message_overrides_get') : readFromServer,
