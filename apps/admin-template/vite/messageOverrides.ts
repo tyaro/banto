@@ -130,15 +130,13 @@ function only<T>(matches: T[], file: string, what: string): T {
 
 /**
  * Adds the hook to one generated message module. Returns `null` when the
- * module's message cannot be overridden (its catalog value is not a string);
- * throws when the module does not look as expected.
- *
- * `catalog` is the base locale's catalog; `overridable` its overridable keys.
+ * module's message cannot be overridden (its key is not one of `overridable`,
+ * the base locale's overridable keys); throws when the module does not look as
+ * expected.
  */
 export function addOverrideHook(
 	code: string,
 	file: string,
-	catalog: Readonly<Record<string, unknown>>,
 	overridable: ReadonlySet<string>
 ): { key: string; code: string } | null {
 	const exported = only([...code.matchAll(EXPORT_LINE)], file, 'export line');
@@ -150,11 +148,10 @@ export function addOverrideHook(
 		key = undefined;
 	}
 	if (typeof key !== 'string') throw unexpected(file, 'export name');
-	if (!overridable.has(key)) {
-		// A message with variants: no hook. Anything else is not a key we know.
-		if (Object.prototype.hasOwnProperty.call(catalog, key) && !key.startsWith('$')) return null;
-		throw unexpected(file, `message key ${JSON.stringify(key)} is not in the base catalog`);
-	}
+	// A message with variants, or a key only another locale has: the server does
+	// not accept an override of it either. A change in how Paraglide writes the
+	// keys still fails the build - `buildEnd` counts the hooked messages.
+	if (!overridable.has(key)) return null;
 	if (code.includes(HOOK_NAME)) throw unexpected(file, `already contains ${HOOK_NAME}`);
 	if (!code.includes(`\nconst ${fn} = `)) throw unexpected(file, `no "const ${fn} ="`);
 	const head = only([...code.matchAll(HEAD)], file, 'message function head');
@@ -248,7 +245,7 @@ export function messageOverrides(options: { root?: string } = {}): Plugin {
 				const state = seenFor(this.environment?.name ?? '');
 				if (MESSAGE_INDEX.test(file)) state.entry = true;
 				if (!MESSAGE_MODULE.test(file) || file.endsWith('/_index.js')) return;
-				const result = addOverrideHook(code, file, catalog, overridable);
+				const result = addOverrideHook(code, file, overridable);
 				if (result === null) return;
 				state.hooked.add(result.key);
 				return { code: result.code, map: null };

@@ -78,6 +78,15 @@ pub const MAX_OVERRIDE_TEXT_CHARS: usize = 2_000;
 /// database's single writer is held.
 pub const MAX_OVERRIDES_PER_SAVE: usize = 5_000;
 
+/// The most bytes of one [`MessageOverridesService::save`], counted as the
+/// JSON array of its entries (what the screen sends).
+///
+/// Why 1,500,000: REST refuses a body over 2 MiB (axum's default) before the
+/// service sees it, and Tauri has no such limit. Below it, the same save is
+/// taken or refused on both paths (conventions §1). A whole locale of the
+/// template is about 0.2 MB.
+pub const MAX_SAVE_BYTES: usize = 1_500_000;
+
 /// The most bytes of a locale code (RFC 5646 section 4.4.1 recommends room
 /// for 35 characters).
 pub const MAX_LOCALE_LEN: usize = 35;
@@ -421,7 +430,7 @@ pub struct MessageOverridesRemoved {
 }
 
 /// One entry of a save.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MessageOverrideInput {
     pub locale: String,
@@ -782,7 +791,8 @@ impl MessageOverridesService {
     /// Save one or more overrides: all of them, or none.
     ///
     /// Refused as a whole (`validation`, nothing written) when the save is
-    /// empty or over [`MAX_OVERRIDES_PER_SAVE`] (field `entries`), or when
+    /// empty or over [`MAX_OVERRIDES_PER_SAVE`] or [`MAX_SAVE_BYTES`] (field
+    /// `entries`), or when
     /// any entry has a problem ([`Self::check`]): one field error per refused
     /// entry, `field` = `<locale>/<key>` (both cut to a short length),
     /// `message` = why. At most [`MAX_REPORTED_PROBLEMS`] are listed.
@@ -790,7 +800,8 @@ impl MessageOverridesService {
     /// Each row stores the text, the standard text as it is now
     /// (`source_text` - so saving a text again also marks it as looked at)
     /// and `updated_by` (a display name; the wiring passes the session's).
-    /// Returns one change per entry, in the order given.
+    /// Returns one change per entry, in the order given. Saves run one after
+    /// the other: the last one wins, and its `before` is what it replaced.
     pub async fn save(
         &self,
         entries: &[MessageOverrideInput],
@@ -803,6 +814,12 @@ impl MessageOverridesService {
             return Err(entries_error(format!(
                 "一度に保存できるのは{MAX_OVERRIDES_PER_SAVE}件までです"
             )));
+        }
+        let bytes = serde_json::to_vec(entries)
+            .map_err(|err| BantoError::Other(err.to_string()))?
+            .len();
+        if bytes > MAX_SAVE_BYTES {
+            return Err(save_too_large_error());
         }
         let issues = self.check(entries);
         if !issues.is_empty() {
@@ -873,7 +890,19 @@ impl MessageOverridesService {
             }
             #[cfg(feature = "postgres")]
             Db::Postgres(pool) => {
-                let mut tx = pool.begin().await.map_err(banto_storage::storage_error)?;
+                let mut tx = pool
+                    .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+                    .await
+                    .map_err(banto_storage::storage_error)?;
+                // One writer at a time, taken before the first read (as in
+                // `users.rs`): `before` is then the text this save replaces,
+                // also when another save of the same key commits while this
+                // one waits. A row lock would not cover a key that has no
+                // row yet. Readers are not blocked.
+                sqlx::query("LOCK TABLE message_overrides IN SHARE ROW EXCLUSIVE MODE")
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(banto_storage::storage_error)?;
                 write_all!(tx);
             }
         }
@@ -982,6 +1011,12 @@ fn check_locale_shape(locale: &str) -> Result<(), BantoError> {
             message: MessageOverrideProblem::MalformedLocale.message(),
         }],
     })
+}
+
+/// The refusal of a save over [`MAX_SAVE_BYTES`]. Public for the REST route:
+/// a body over the HTTP limit never reaches the service, and answers the same.
+pub fn save_too_large_error() -> BantoError {
+    entries_error("一度に保存する量が多すぎます。分けて保存してください".to_string())
 }
 
 fn entries_error(message: String) -> BantoError {

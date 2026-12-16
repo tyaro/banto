@@ -380,6 +380,63 @@ async fn an_admin_saves_lists_and_resets_and_each_write_is_audited() {
     assert_eq!(served["overrides"], json!({}));
 }
 
+/// The largest save the service takes fits in a REST body, and one over the
+/// HTTP limit answers like the service does (Tauri has no body limit).
+#[tokio::test]
+async fn a_save_is_limited_by_the_service_not_by_the_http_body() {
+    use crate::message_overrides::{MAX_OVERRIDE_TEXT_CHARS, MAX_SAVE_BYTES};
+
+    let bench = bench().await;
+    let catalog = crate::message_catalog().unwrap();
+    let text = "あ".repeat(MAX_OVERRIDE_TEXT_CHARS);
+    let mut entries = Vec::new();
+    let mut bytes = 2;
+    for key in catalog.keys().filter(|key| {
+        catalog.placeholders(key) == Some(&[])
+            && !crate::MESSAGE_OVERRIDE_EXCLUDED_PREFIXES
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
+    }) {
+        let entry = json!({ "locale": "ja", "key": key, "text": text });
+        bytes += entry.to_string().len() + 1;
+        if bytes > MAX_SAVE_BYTES {
+            break;
+        }
+        entries.push(entry);
+    }
+    assert!(bytes > MAX_SAVE_BYTES, "the catalog fills the limit");
+    let count = entries.len();
+    let (status, body) = bench
+        .call(request(
+            "PUT",
+            PUBLIC,
+            Some(&bench.admin),
+            Some(json!({ "entries": entries })),
+        ))
+        .await;
+    assert_eq!((status, body), (StatusCode::OK, json!({ "saved": count })));
+
+    // 1.5 MB to 2 MiB is refused by the service, more by the HTTP layer.
+    let each = json!({ "locale": "ja", "key": bench.plain, "text": text });
+    let size = each.to_string().len() + 1;
+    let mut answers = Vec::new();
+    for total in [1_800_000, 2_400_000] {
+        answers.push(
+            bench
+                .call(request(
+                    "PUT",
+                    PUBLIC,
+                    Some(&bench.admin),
+                    Some(json!({ "entries": vec![each.clone(); total / size] })),
+                ))
+                .await,
+        );
+    }
+    assert_eq!(answers[0].0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(answers[0].1["field_errors"][0]["field"], "entries");
+    assert_eq!(answers[0], answers[1]);
+}
+
 #[tokio::test]
 async fn a_refused_save_writes_nothing_and_names_the_entry() {
     let bench = bench().await;

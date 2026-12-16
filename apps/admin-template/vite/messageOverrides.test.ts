@@ -49,7 +49,7 @@ export { rows_count2 as "rows.count" }`;
 
 const CATALOG = { 'common.save': 'Save', 'rows.count': '{count} rows', variants: [{}] };
 const KEYS = new Set(overridableKeys(CATALOG));
-const hook = (code: string) => addOverrideHook(code, 'x/common_save1.js', CATALOG, KEYS);
+const hook = (code: string) => addOverrideHook(code, 'x/common_save1.js', KEYS);
 
 describe('catalogFingerprint', () => {
 	it('equals the server for the shared example', () => {
@@ -126,8 +126,9 @@ describe('addOverrideHook', () => {
 		expect(hook(WITH_INPUTS)?.code).toContain('__bantoOverride("rows.count", locale, i);');
 	});
 
-	it('leaves a message with variants alone', () => {
-		expect(hook(PLAIN.replace('"common.save"', '"variants"'))).toBeNull();
+	// The server refuses an override of these too; they must not stop the build.
+	it.each(['variants', 'only.in.ja'])('leaves a key that cannot be overridden alone: %s', (key) => {
+		expect(hook(PLAIN.replace('common.save', key))).toBeNull();
 	});
 
 	it.each([
@@ -140,14 +141,12 @@ describe('addOverrideHook', () => {
 		['another inputs name', WITH_INPUTS.replace('((i, options', '((input, options')],
 		['no export line', PLAIN.replace(/export \{[^\n]*/, 'export default common_save1')],
 		['two export lines', `${PLAIN}\nexport { common_save1 as "rows.count" }`],
-		['a key the catalog does not have', PLAIN.replace('"common.save"', '"common.gone"')],
-		['a `$` key', PLAIN.replace('"common.save"', '"$schema"')],
 		['another declaration', PLAIN.replace('const common_save1 =', 'let common_save1 =')],
 		['already hooked', PLAIN.replace('void inputs;', 'void __bantoOverride;')]
 	])('fails for %s', (_name, code) => {
-		expect(() =>
-			addOverrideHook(code, 'x/common_save1.js', { ...CATALOG, $schema: 's' }, KEYS)
-		).toThrow(/\[banto:message-overrides\] unexpected Paraglide output/);
+		expect(() => addOverrideHook(code, 'x/common_save1.js', KEYS)).toThrow(
+			/\[banto:message-overrides\] unexpected Paraglide output/
+		);
 	});
 
 	// Reads about 1,750 small files: slow on a cold disk.
@@ -161,7 +160,7 @@ describe('addOverrideHook', () => {
 			for (const name of readdirSync(GENERATED)) {
 				if (!name.endsWith('.js') || name === '_index.js') continue;
 				const file = `${GENERATED}/${name}`;
-				const result = addOverrideHook(readFileSync(file, 'utf8'), file, catalog, keys);
+				const result = addOverrideHook(readFileSync(file, 'utf8'), file, keys);
 				if (result) hooked.add(result.key);
 			}
 			expect(hooked.size).toBeGreaterThan(0);
