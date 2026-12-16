@@ -20,7 +20,7 @@
 	import { onDestroy, untrack, type Component } from 'svelte';
 	import { BantoGrid, type GridColumn } from '@banto/grid-svelte';
 	import { BantoForm, PasswordInput, createFormStore } from '@banto/forms';
-	import { formValidationMessages, passwordInputMessages } from '#lib/banto/i18n.js';
+	import { formValidationMessages, gridMessages, passwordInputMessages } from '#lib/banto/i18n.js';
 	import type { FormSchema } from '@banto/forms';
 	import { createRequestOwner, isProviderError } from '@banto/admin-core';
 	import {
@@ -565,6 +565,7 @@
 							rows={users}
 							{columns}
 							getRowId={(user) => user.id}
+							messages={gridMessages()}
 							onRowClick={selectUser}
 							onRowContextMenu={openRowMenu}
 						/>
