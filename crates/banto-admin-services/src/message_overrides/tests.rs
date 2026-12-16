@@ -210,7 +210,6 @@ fn a_catalog_that_cannot_be_used_is_an_error() {
     };
     assert!(bad("en", &[("en", "not json")]).contains("message catalog"));
     assert!(bad("en", &[("en", "[]")]).contains("message catalog"));
-    assert!(bad("en", &[("en", r#"{"a": 1}"#)]).contains("not a string"));
     assert!(bad("en", &[("en", r#"{"a\tb": "x"}"#)]).contains("control character"));
     assert!(bad("en", &[("ja", "{}")]).contains("base locale"));
     assert!(bad("en", &[("en", "{}"), ("en", "{}")]).contains("twice"));
@@ -844,4 +843,22 @@ fn the_audit_detail_of_a_big_write_stays_small() {
     ]);
     assert_eq!(reset["changes"].as_array().unwrap().len(), 2);
     assert!(reset.get("changesTruncated").is_none());
+}
+
+/// A message with variants (plurals) is an array in the inlang format. An app
+/// that has one must still start; the key just cannot be overridden, and it
+/// is not part of the fingerprint.
+#[test]
+fn a_message_that_is_not_a_string_is_left_out_of_the_catalog() {
+    let plain = r#"{"a": "A {name}"}"#;
+    let with_variants = r#"{"a": "A {name}", "b": [{"match": {"count=one": "1"}}]}"#;
+    let catalog = MessageCatalog::from_json("en", &[("en", with_variants)]).unwrap();
+    assert!(catalog.contains_key("a"));
+    assert!(!catalog.contains_key("b"));
+    assert_eq!(
+        catalog.fingerprint(),
+        MessageCatalog::from_json("en", &[("en", plain)])
+            .unwrap()
+            .fingerprint()
+    );
 }

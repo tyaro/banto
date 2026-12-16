@@ -28,7 +28,8 @@
 //! (ADR-0044 decision 4). Both sides compute the same value from the base
 //! locale's catalog ([`catalog_fingerprint`]):
 //!
-//! 1. take every key that does not start with `$` (the `$schema` entry);
+//! 1. take every key that does not start with `$` (the `$schema` entry) and
+//!    whose value is a string (a message with variants cannot be overridden);
 //! 2. sort the keys by Unicode code point (the same as the byte order of
 //!    their UTF-8; in JavaScript compare code points, not UTF-16 units - the
 //!    two only differ for keys outside the BMP);
@@ -184,12 +185,13 @@ pub struct MessageCatalog {
 
 impl MessageCatalog {
     /// Build a catalog from the JSON text of `messages/<locale>.json` files
-    /// (the inlang message format the template uses: one flat object, every
-    /// value a string). `sources` are `(locale, json)`; `base_locale` must be
+    /// (the inlang message format the template uses: one flat object). A key
+    /// whose value is not a string (a message with variants, e.g. plurals)
+    /// is left out: it cannot be overridden. `sources` are `(locale, json)`; `base_locale` must be
     /// one of them. Keys that start with `$` (`$schema`) are skipped.
     ///
     /// An error (the build of the app is wrong, not a request): JSON that
-    /// does not parse or is not an object, a value that is not a string, a
+    /// does not parse or is not an object, a
     /// key with a TAB or a line break (it would make the fingerprint's lines
     /// ambiguous), a malformed or repeated locale, a missing base locale.
     pub fn from_json(base_locale: &str, sources: &[(&str, &str)]) -> Result<Self, BantoError> {
@@ -210,12 +212,11 @@ impl MessageCatalog {
                         "{locale}: key {key:?} is empty or has a control character"
                     )));
                 }
-                let Value::String(text) = value else {
-                    return Err(catalog_error(format!(
-                        "{locale}: the value of `{key}` is not a string"
-                    )));
-                };
-                map.insert(key, text);
+                // A message with variants (plurals) is not a string: it keeps
+                // working on the screen, it just cannot be overridden.
+                if let Value::String(text) = value {
+                    map.insert(key, text);
+                }
             }
             if texts.insert(locale.to_string(), map).is_some() {
                 return Err(catalog_error(format!("locale `{locale}` is given twice")));
