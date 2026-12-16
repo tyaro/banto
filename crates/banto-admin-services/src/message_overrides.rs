@@ -790,7 +790,8 @@ impl MessageOverridesService {
     /// Each row stores the text, the standard text as it is now
     /// (`source_text` - so saving a text again also marks it as looked at)
     /// and `updated_by` (a display name; the wiring passes the session's).
-    /// Returns one change per entry, in the order given.
+    /// Returns one change per entry, in the order given. Saves run one after
+    /// the other: the last one wins, and its `before` is what it replaced.
     pub async fn save(
         &self,
         entries: &[MessageOverrideInput],
@@ -873,7 +874,19 @@ impl MessageOverridesService {
             }
             #[cfg(feature = "postgres")]
             Db::Postgres(pool) => {
-                let mut tx = pool.begin().await.map_err(banto_storage::storage_error)?;
+                let mut tx = pool
+                    .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+                    .await
+                    .map_err(banto_storage::storage_error)?;
+                // One writer at a time, taken before the first read (as in
+                // `users.rs`): `before` is then the text this save replaces,
+                // also when another save of the same key commits while this
+                // one waits. A row lock would not cover a key that has no
+                // row yet. Readers are not blocked.
+                sqlx::query("LOCK TABLE message_overrides IN SHARE ROW EXCLUSIVE MODE")
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(banto_storage::storage_error)?;
                 write_all!(tx);
             }
         }
