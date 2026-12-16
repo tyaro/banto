@@ -2164,13 +2164,27 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		}
 	});
 
+	/**
+	 * Scrolls /users so `cell` is just inside the viewport while the grid still
+	 * runs past its bottom. Re-opening the same URL may or may not bring back
+	 * part of the previous scroll position (it races the start-up reads), and
+	 * at the very top the administrator's row is cut off by the viewport.
+	 */
+	async function scrollUserCellIntoView(cell: Locator): Promise<void> {
+		await cell.evaluate((element) => {
+			const bottom = window.scrollY + element.getBoundingClientRect().bottom;
+			window.scrollTo({ top: Math.max(0, bottom + 16 - window.innerHeight), behavior: 'instant' });
+		});
+	}
+
 	test('5a. users: a row click right after opening the page opens its edit panel (#236)', async () => {
 		await page.goto('/users');
-		// No wait between the page load and the click: the click must work in
-		// the state the user first sees.
+		// No wait for the page to settle between the load and the click: the
+		// click must work as soon as the row is there.
 		const grid = page.getByRole('grid');
 		const cell = rowWithText(page, ADMIN_USERNAME).locator('[data-cell-field="username"]');
 		await expect(cell).toBeVisible();
+		await scrollUserCellIntoView(cell);
 		// Precondition that makes this scenario meaningful: the grid sits below
 		// the create form and runs past the bottom of the viewport. Focusing it
 		// on pointerdown without `preventScroll` scrolled the page between press
@@ -2204,6 +2218,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		const grid = page.getByRole('grid');
 		const cell = rowWithText(page, ADMIN_USERNAME).locator('[data-cell-field="username"]');
 		await expect(cell).toBeVisible();
+		await scrollUserCellIntoView(cell);
 		const box = (await cell.boundingBox())!;
 		const point = { x: box.x + 10, y: box.y + box.height / 2 };
 		// A real right-click: on Linux Chromium `contextmenu` fires on the press,

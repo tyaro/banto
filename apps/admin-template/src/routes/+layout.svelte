@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../app.css';
-	import { refreshAll } from '$app/navigation';
+	import { tick } from 'svelte';
+	import { refreshAll, snapshot } from '$app/navigation';
 	import { page } from '$app/state';
 	import { provideFieldInputs } from '@banto/forms';
 	import { bantoReady } from '#lib/banto/setup.js'; // initBanto() (+ EventProvider) before any route guard runs (spec §3, §11.1)
@@ -76,9 +77,30 @@
 	});
 	$effect(() => {
 		if (startupDeferred && started && isNavigationSettled()) {
-			void refreshAll();
+			void refreshAll().then(restoreDeferredScroll);
 		}
 	});
+
+	// A reload keeps the scroll position: SvelteKit puts it back right after the
+	// first navigation. When that navigation was deferred, only the splash is on
+	// screen then and there is nothing to scroll, so the position is kept here
+	// and put back once the re-run has rendered the page. A guard that sent the
+	// re-run somewhere else leaves that page at its top.
+	let deferredScroll: { x: number; y: number; pathname: string } | null = null;
+	snapshot({
+		id: 'banto-startup-scroll',
+		capture: () => deferredScroll ?? { x: scrollX, y: scrollY, pathname: location.pathname },
+		restore: (value: { x: number; y: number; pathname: string }) => {
+			if (startupDeferred) deferredScroll = value;
+		}
+	});
+	async function restoreDeferredScroll(): Promise<void> {
+		await tick();
+		if (deferredScroll === null || startupDeferred) return;
+		const { x, y, pathname } = deferredScroll;
+		deferredScroll = null;
+		if (location.pathname === pathname) scrollTo({ left: x, top: y, behavior: 'instant' });
+	}
 
 	// Issue #219 (lan-reach-check-design §4.3, D2): the device side of the LAN
 	// reach check (`/reach#t=<token>`) never touches the auth or data
