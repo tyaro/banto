@@ -7,7 +7,7 @@
 `crates/banto-admin-services/src/message_overrides.rs` の先頭の doc にある。
 
 > 文言は管理メニューの「画面の文言」（`/message-overrides`。5 節）で変える。保存した文言は、次にページを開いたときに出る。
-> CSV での書き出しと取り込みは、まだ無い。
+> CSV での書き出しと取り込みもできる（5 節の「CSV の書き出しと取り込み」）。
 
 ## 1. 構成（3 ファイル + 配線 2 行）
 

@@ -38,10 +38,14 @@ A joining app's database is made by the foundation-only set `MigrationSet::Joine
   PostgreSQL) from this constant. An app that rewrote `db.rs` and calls `sqlx::migrate!` itself points that
   call at the same directory. **One database takes one set only** (never two `migrate!` on the same database).
 - **Add your domain migrations after the baseline**: the joiner set's baseline is 6
-  (`JOINER_BASELINE_MIGRATION_VERSION`; `0001_settings` to `0006_config_drafts`). Add the app's domain tables
-  from `0007_…` on, with the same file name in both dialects (an app that removed attachments or config drafts
-  with `pnpm scaffold` also numbers from 7). The files up to the baseline are the evidence a restore tells
+  (`JOINER_BASELINE_MIGRATION_VERSION`; `0001_settings` to `0006_config_drafts`). `0007_message_overrides` after
+  it is a banto table too (v13.2.0). Add the app's domain tables
+  from `0008_…` on, with the same file name in both dialects (an app that removed attachments or config drafts
+  with `pnpm scaffold` also numbers from 8). The files up to the baseline are the evidence a restore tells
   "a database of the same set" by, so do not change them and do not add any among them.
+  - An app that numbered its domain tables from `0007_…` on v13.1.x or earlier keeps those numbers. Rename the
+    incoming `0007_message_overrides.sql` to the next free number instead, in both dialects
+    ([upgrading.md §4](../upgrading.md#4-db設定配布資産の移行), Japanese).
   - Write the names of the domain tables you added in `JOINER_APP_TABLES` in `scripts/lib/migration-sets.mjs`
     (empty in the template). Without it, `foundation-tables-two-sets` of `pnpm verify:architecture` fails with
     "not a foundation table".

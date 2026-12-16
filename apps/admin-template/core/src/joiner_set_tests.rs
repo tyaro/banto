@@ -310,7 +310,7 @@ async fn a_joiner_candidate_passes_the_restore_check_without_users() {
 /// The rule, the same in both checks: a same-version same-content pair is
 /// refused when the version is within the baseline of EITHER set (a restore
 /// by that set's app takes the row as evidence), and allowed only after BOTH
-/// baselines - those are the derived app's own migrations (`0007_...` on in
+/// baselines - those are the derived app's own migrations (`0008_...` on in
 /// the joiner set, recipes/join-shared-identity.md §1), which are not
 /// evidence and are not forbidden here.
 fn shared_within_a_baseline(standard: &Migrator, joiner: &Migrator) -> Vec<i64> {
@@ -347,7 +347,7 @@ fn the_two_sets_share_no_migration() {
 }
 
 /// The controls of [`shared_within_a_baseline`]: a common file after BOTH
-/// baselines is allowed (and a joiner-only one, the recipe's `0007_orders`),
+/// baselines is allowed (and a joiner-only one, the recipe's `0008_orders`),
 /// a common file inside EITHER baseline is refused - also one that is after
 /// the joiner set's baseline but inside the standard set's.
 #[test]

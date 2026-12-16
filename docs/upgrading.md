@@ -311,6 +311,8 @@ git log --oneline vFROM..vTO -- apps/admin-template e2e scripts   # 関連コミ
 3. **マイグレーション SQL を取り込む**（B の一部）。sqlite・postgres の**両方言**に同じ番号で入れる
    （`verify-architecture` の rule 11 `migration-dialect-parity` が揃っているか検査する）。
    **適用済みのマイグレーションは編集しない**（sqlx が内容の不一致を検出して起動に失敗する）。
+   **番号が自分の migration と重なるときは、取り込む側のファイルを、空いている次の番号に変える**（両方言とも同じ番号）。
+   一度でも DB に適用した自分の migration の番号は変えない（sqlx が、適用済みの番号が無い・内容が違うとして起動を止める）。
 4. **検証用の DB コピーで起動して適用結果を確認**してから、本番に当てる。
 5. 設定キー・`tauri.conf.json`（CSP など）・配布物の変更は、更新したアプリを起動した後で確認する。
 
@@ -1875,3 +1877,16 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 2. **B（テンプレートのコピー）**。表示言語の修正は `src/lib/banto/locale.ts`・`locale.test.ts` と `src/routes/(app)/+layout.ts` を、ユーザー管理の修正は `src/routes/(app)/users/+page.svelte` と `messages/{en,ja}.json` の `common.selectPlaceholder` を取り込む。smoke E2E を写しているアプリは `e2e/tests/smoke.spec.ts` の変更も取り込む。[v13.1.1 の下流メモ](downstream-notes.md#v1311) を参照。
 3. **C（DB・設定）**。変更なし。
 4. `pnpm check`・`pnpm test`・`pnpm build` を実行し、言語を切り替えて再読み込みしても選択が残ることを確認する。
+
+### 例 27: v13.1.1 → v13.2.0（画面の文言の変更と英語表示の修正）
+
+1. **A（Git 依存）**。利用する `@banto/*` と `banto-*` の参照を公開済みの `v13.2.0` タグに揃え、消費側のロックファイルを更新する。追加だけなので、直すコードは無い。
+2. **B: 英語表示の修正（任意、単独で取り込める）**。ユーザー管理と監査ログは `src/routes/(app)/{users,audit-log}/+page.svelte` の `messages={gridMessages()}`。添付・日報・グラフは `src/lib/banto/{attachmentsMessages,chartMessages}.ts`、`src/routes/(app)/items/ItemAttachments.svelte`・`items/report/+page.svelte`、チャートを置く画面、`messages/{ja,en}.json` の `attachments.*`・`report.*`・`charts.*`。
+3. **B: 画面の文言の変更（任意）**。次を一組で取り込む。ファイルの役割と外し方は [message-overrides.md](recipes/message-overrides.md)。
+   - サーバー: `core/src/lib.rs`（`message_catalog`・`open_message_overrides`）、`core/src/rest/mod.rs`（`message_overrides_api_router`）、`core/src/bin/banto-serve.rs` と `src-tauri/src/lib.rs` の配線。言語やファイルの置き場所が違うアプリは `MESSAGE_BASE_LOCALE`・`MESSAGE_SOURCES` を合わせる。
+   - 画面の仕組み: `vite/messageOverrides.ts`、`vite.config.ts`（`paraglideVitePlugin` の後ろ）、`tsconfig.json`、`src/lib/banto/messageOverrides{,Loader}.ts`、`src/lib/banto/setup.ts` の 2 か所。**`src/routes/+layout.svelte` も一緒に**（`setup.ts` だけだと、再読み込みでスクロール位置が先頭に戻る画面が出る）。
+   - 編集画面とコマンド: `src/routes/(app)/message-overrides/`、`src/lib/banto/messageOverrides{Admin,Check,Csv,Rows}.ts`、`src/lib/navigation.ts`、`src/lib/commands.ts`、`messages/{ja,en}.json` の `messageOverrides.*`・`commandPalette.*`。デスクトップの CSV の書き出しは `items_export_csv_to_folder` を使うので、商品の機能を外したアプリは `csvFile.ts` の呼び先を変える。
+   - 検査と試験: `scripts/lib/migration-sets.mjs`・`scripts/verify-architecture.mjs`、各 `.test.ts` と `e2e/visual/message-overrides*.spec.ts`。
+4. **C（DB）**。3 のサーバー側を取り込むアプリだけ。migration を**両方言**に入れる。従来の組は `0018_message_overrides.sql`、参加の組は `0007_message_overrides.sql`。表を 1 つ足すだけで、既存の表・行は変えない。番号が自分の migration と重なるときは、[4 節](#4-db設定配布資産の移行)の手順 3 のとおり、**取り込む側**の番号を変える。起動時に自動で適用され、戻せるのは新版を最初に起動するまで。先にバックアップを取る。
+5. **画面とサーバーの両方をビルドし直す**。片方だけ新しいと、変えた文言は出ず標準の文言になる。
+6. 確認: `pnpm check`・`pnpm test`・`pnpm build`・`pnpm verify:architecture`・`cargo test`。管理者で「画面の文言」を開いて 1 件変え、再読み込みで画面に出ること、標準へ戻せること、検索欄の「標準の文言で開き直す」でそのタブだけ標準の文言になること。取り込んだ範囲（英語表示の修正・文言の変更・migration の番号）を同期記録に残す。
