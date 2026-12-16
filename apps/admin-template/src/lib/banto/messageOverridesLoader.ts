@@ -132,16 +132,19 @@ function storeCopy(
 	if (storage === null) return;
 	const key = `${copyKey}#${Date.now()}-${Math.random()}`;
 	const { fingerprint, overrides } = delivery;
-	try {
-		storage.setItem(key, JSON.stringify({ fingerprint, overrides }));
-	} catch {
+	const write = (text: string): boolean => {
 		try {
-			// Full: a small unreadable copy still keeps an older answer from being used.
-			storage.setItem(key, 'null');
+			storage.setItem(key, text);
+			return true;
 		} catch {
-			// The outdated copies must go all the same.
+			return false;
 		}
-	}
+	};
+	const copy = JSON.stringify({ fingerprint, overrides });
+	// Full: a small unreadable copy still keeps an older answer from being used.
+	const marker = 'null';
+	const complete = write(copy);
+	if (!complete) write(marker);
 	for (const old of before) {
 		try {
 			storage.removeItem(old);
@@ -149,6 +152,8 @@ function storeCopy(
 			// Nothing left to try.
 		}
 	}
+	// Removing them may have made room.
+	if (!complete && !write(copy)) write(marker);
 }
 
 /** One start-up read with its fallback to the stored copy. Never rejects. */

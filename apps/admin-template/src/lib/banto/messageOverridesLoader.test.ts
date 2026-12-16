@@ -338,6 +338,29 @@ describe('loadMessageOverrides: the time limit', () => {
 		expect((await load({ read: fails, storage })).source).toBe('standard');
 	});
 
+	it.each([
+		['the whole copy', 1_000],
+		['only the marker', 10]
+	])(
+		'ADR: storage that is completely full until the old copy goes, then takes %s',
+		async (_name, room) => {
+			const storage = stored({ fingerprint: FP, overrides: SAVE });
+			const answer = await lateRead(storage);
+			const setItem = storage.setItem;
+			storage.setItem = (key, value) => {
+				if (storage.data.has(`${KEY}#earlier`) || value.length > room) {
+					throw new DOMException('full', 'QuotaExceededError');
+				}
+				setItem(key, value);
+			};
+			await load({ read: answers({ fingerprint: FP, overrides: {} }), storage });
+			expect(storage.data.size).toBe(1);
+			storage.setItem = setItem;
+			await answer({ fingerprint: FP, overrides: SAVE });
+			expect((await load({ read: fails, storage })).source).toBe('standard');
+		}
+	);
+
 	it('two reads with the same answer keep the copy', async () => {
 		const storage = memoryStorage();
 		const answer = await lateRead(storage);
