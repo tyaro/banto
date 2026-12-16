@@ -134,6 +134,11 @@ async function serve(page: Page, locale: Locale, rows: Row[] = []): Promise<Serv
 }
 
 const search = (page: Page) => page.getByTestId('overrides-search');
+/**
+ * What a screen reader hears: a region that is in the page from the start (one that
+ * appears with its text already in it is not read by NVDA).
+ */
+const announcement = (page: Page) => page.getByTestId('overrides-announcement');
 const exportButton = (page: Page) => page.getByTestId('overrides-csv-export');
 const panel = (page: Page) => page.getByTestId('overrides-csv-panel');
 const panelSave = (page: Page) => page.getByTestId('overrides-csv-save');
@@ -203,6 +208,10 @@ test('the export writes the lines on the screen: a BOM, the fixed header, and ev
 	await expect(page.getByTestId('overrides-csv-exported')).toHaveText(
 		t('ja', 'csvExported', { count: count('ja', KEYS.length) })
 	);
+	await expect(announcement(page)).toHaveText(
+		t('ja', 'csvExported', { count: count('ja', KEYS.length) })
+	);
+	await expect(exportButton(page)).toBeFocused();
 
 	// The filter and the search narrow the file as they narrow the list.
 	await page
@@ -278,6 +287,8 @@ test('export, change a part in the file, import, confirm and save', async ({ pag
 	await expect(done).toContainText(t('ja', 'reflectHint'));
 	await expect(done.getByRole('button', { name: t('ja', 'reloadPage') })).toBeVisible();
 	await expect(panel(page)).toHaveCount(0);
+	await expect(announcement(page)).toContainText(t('ja', 'csvSaved', { count: 2 }));
+	await expect(page.getByTestId('overrides-csv-import')).toBeFocused();
 	// One save, only the changed texts, in the file's order, with the line break as the app stores it.
 	const sent = [
 		{ locale: 'ja', key: OTHER, text: 'はじめの画面' },

@@ -158,6 +158,11 @@ async function serve(
 }
 
 const search = (page: Page) => page.getByTestId('overrides-search');
+/**
+ * What a screen reader hears: a region that is in the page from the start (one that
+ * appears with its text already in it is not read by NVDA).
+ */
+const announcement = (page: Page) => page.getByTestId('overrides-announcement');
 const textBox = (page: Page) => page.getByTestId('overrides-text');
 const saveButton = (page: Page) => page.getByTestId('overrides-save');
 const problems = (page: Page) => page.getByTestId('overrides-problem');
@@ -191,7 +196,9 @@ test('search, edit and save; the new text shows after the reload the screen offe
 	// The search takes a part of the standard text as well as of the key.
 	await search(page).fill(copy.ja[PLAIN]);
 	await expect(cell(page, PLAIN)).toBeVisible();
+	await expect(announcement(page)).toHaveText('');
 	await openKey(page, PLAIN);
+	await expect(announcement(page)).toHaveText(`${t('ja', 'editorHeading')}: ${PLAIN}`);
 	await expect(page.getByTestId('overrides-standard-text')).toHaveText(copy.ja[PLAIN]);
 	await expect(textBox(page)).toHaveValue(copy.ja[PLAIN]);
 	await expect(saveButton(page)).toBeDisabled();
@@ -201,6 +208,9 @@ test('search, edit and save; the new text shows after the reload the screen offe
 	const done = page.getByTestId('overrides-done');
 	await expect(done).toContainText(t('ja', 'saved'));
 	await expect(done).toContainText(t('ja', 'reflectHint'));
+	// The save button is disabled now: the focus goes to the text, not to the top of the page.
+	await expect(announcement(page)).toHaveText(`${t('ja', 'saved')} ${t('ja', 'reflectHint')}`);
+	await expect(textBox(page)).toBeFocused();
 	expect(server.saves).toEqual([[{ locale: 'ja', key: PLAIN, text: '環境設定' }]]);
 	await expect(cell(page, '環境設定')).toBeVisible();
 	await expect(filter(page, 'ja', 'filterChanged', 1)).toBeVisible();
@@ -269,6 +279,8 @@ for (const locale of ['ja', 'en'] as const) {
 		// The text is still there to correct.
 		await expect(textBox(page)).toHaveValue('abc');
 		await expect(page.getByTestId('overrides-done')).toHaveCount(0);
+		// The button works again, and has the focus for another try.
+		await expect(saveButton(page)).toBeFocused();
 	});
 
 	test(`the screen has no text of the other language (${locale})`, async ({ page }) => {
@@ -429,6 +441,8 @@ test('one text and a whole language go back to the standard texts after a confir
 		.getByRole('button', { name: t('ja', 'reset'), exact: true })
 		.click();
 	await expect(page.getByTestId('overrides-done')).toContainText(t('ja', 'resetDone'));
+	await expect(announcement(page)).toContainText(t('ja', 'resetDone'));
+	await expect(textBox(page)).toBeFocused();
 	expect(server.resets).toEqual([`ja/${PLAIN}`]);
 	await expect(textBox(page)).toHaveValue(copy.ja[PLAIN]);
 	await expect(resetOne).toBeDisabled();
@@ -445,11 +459,35 @@ test('one text and a whole language go back to the standard texts after a confir
 	await expect(page.getByTestId('overrides-done')).toContainText(
 		t('ja', 'resetLocaleDone', { count: 2 })
 	);
+	await expect(announcement(page)).toContainText(t('ja', 'resetLocaleDone', { count: 2 }));
+	await expect(search(page)).toBeFocused();
 	expect(server.resets).toEqual([`ja/${PLAIN}`, 'ja']);
 	await expect(filter(page, 'ja', 'filterChanged', 0)).toBeVisible();
 	await expect(page.getByTestId('overrides-reset-locale')).toBeDisabled();
 	// The other language is not touched.
 	expect(server.rows.map((r) => `${r.locale}/${r.key}`)).toEqual([`en/${PLAIN}`]);
+});
+
+test('the focus reaches the text after a reset that ends while the dialog is still fading out', async ({
+	page
+}) => {
+	// The other tests run without motion; the desktop app answers faster than the dialog closes.
+	// (There the focus is still in the closing dialog when the action ends. Headless Chromium has
+	// already dropped it by then, so that order was checked in the Tauri app only.)
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
+	await serve(page, 'ja', [row('ja', PLAIN, '環境設定')]);
+	await openScreen(page);
+	await page.addStyleTag({ content: ':root { --banto-duration-base: 1500ms !important; }' });
+	await openKey(page, PLAIN);
+	await page.getByTestId('overrides-reset').click();
+	await dialog(page)
+		.getByRole('button', { name: t('ja', 'reset'), exact: true })
+		.click();
+	await expect(announcement(page)).toContainText(t('ja', 'resetDone'));
+	await expect(textBox(page)).toBeFocused();
+	// It stays there when the dialog has gone.
+	await expect(page.getByRole('alertdialog')).toHaveCount(0);
+	await expect(textBox(page)).toBeFocused();
 });
 
 test('rows that need a look: the state, the reason, and the way out of each', async ({ page }) => {
