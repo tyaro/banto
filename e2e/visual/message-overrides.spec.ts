@@ -84,7 +84,7 @@ async function seedCopy(page: Page, fingerprint: string, overrides: unknown) {
 			sessionStorage.setItem('e2e.copySeeded', '1');
 			localStorage.setItem(key, value);
 		},
-		{ key: COPY_KEY, value: JSON.stringify({ fingerprint, overrides, requestedAt: 1 }) }
+		{ key: COPY_KEY, value: JSON.stringify({ fingerprint, overrides }) }
 	);
 }
 

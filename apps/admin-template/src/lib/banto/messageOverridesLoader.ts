@@ -9,21 +9,22 @@
  * - One read per page load, with a limit of about 2 s
  *   ({@link MESSAGE_OVERRIDES_TIMEOUT_MS}). The REST read is aborted at the
  *   limit; a Tauri `invoke` cannot be aborted, so its late answer is not used
- *   on this page but still replaces the stored copy.
+ *   on this page but may still replace the stored copy.
  * - **A read that succeeded decides**, whatever it says. Its overrides are
  *   used when its fingerprint equals this build's, the standard texts
  *   otherwise - and the stored copy is replaced by it either way, also when
  *   it is empty or carries another fingerprint. So a reset on the server can
  *   never be undone by an older copy, and a copy written for another set of
- *   keys/placeholders is simply ignored by {@link useStoredCopy} (a newer
+ *   keys/placeholders is simply not used (a newer
  *   build of the screen that starts offline later finds the server's last
  *   answer for it).
  * - **The stored copy is used only when the read failed or ran out of time**
  *   (no connection, an old server without the route, a malformed answer), and
  *   only when its fingerprint equals this build's.
- * - A stored copy records when its read STARTED. An answer whose read started
- *   earlier than the stored one's never replaces it (two tabs, or a late
- *   Tauri answer).
+ * - **An answer replaces the copy only if nobody else stored one since its
+ *   read started** (two tabs, or a late Tauri answer). Otherwise, unless both
+ *   say the same, the copy is discarded: which one is newer is unknown, and
+ *   the standard texts are the safe side. No clock is involved.
  * - Nothing here throws: storage that is missing, full or holds broken JSON
  *   only means "no copy".
  *
@@ -60,11 +61,6 @@ const PATH = '/api/message-overrides';
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
-/** The stored copy: a delivery plus when its read started (`Date.now()`). */
-interface StoredCopy extends MessageOverrideDelivery {
-	readonly requestedAt: number;
-}
-
 /** What {@link loadMessageOverrides} ended up using. */
 export type MessageOverridesSource = 'off' | 'server' | 'copy' | 'standard';
 
@@ -77,61 +73,79 @@ export interface LoadMessageOverridesOptions {
 	readonly storage: KeyValueStore | null;
 	/** The copy's key in `storage`. */
 	readonly copyKey: string;
-	readonly now?: () => number;
 	readonly timeoutMs?: number;
 	/** Receives the texts to use (`null` = standard). Default: the app's runtime. */
 	readonly apply?: (overrides: MessageOverrideDelivery['overrides'] | null) => void;
 }
 
-function readCopy(storage: KeyValueStore | null, key: string): StoredCopy | null {
-	if (storage === null) return null;
+/** The stored text as it is (`null` = none, or unreadable storage). */
+function readRaw(storage: KeyValueStore | null, key: string): string | null {
 	try {
-		const raw = storage.getItem(key);
-		if (raw === null) return null;
-		const value: unknown = JSON.parse(raw);
-		const delivery = parseDelivery(value);
-		const requestedAt = (value as { requestedAt?: unknown } | null)?.requestedAt;
-		if (delivery === null || typeof requestedAt !== 'number' || !Number.isFinite(requestedAt)) {
-			return null;
-		}
-		return { ...delivery, requestedAt };
+		return storage?.getItem(key) ?? null;
 	} catch {
-		return null; // Unavailable storage or broken JSON: no copy.
+		return null;
+	}
+}
+
+/** The delivery in a stored text; `null` for no copy, a discarded one or broken JSON. */
+function parseCopy(raw: string | null): MessageOverrideDelivery | null {
+	if (raw === null) return null;
+	try {
+		return parseDelivery(JSON.parse(raw));
+	} catch {
+		return null;
 	}
 }
 
 /**
- * Replaces the stored copy with `delivery`, unless the stored one comes from
- * a read that started later. If it cannot be written (full / unavailable),
- * the old copy is removed instead: an outdated copy must not survive a
- * successful read.
+ * The text to store. `id` makes every write different, so "unchanged since my
+ * read started" can be told from "replaced by the same content". Without a
+ * delivery it is a discarded copy: no texts, but still a visible change.
+ * (Not `crypto.randomUUID`: that needs HTTPS, and LAN sharing is plain HTTP.)
+ */
+function copyText(delivery: MessageOverrideDelivery | null): string {
+	const id = `${Date.now()}-${Math.random()}`;
+	return JSON.stringify(
+		delivery === null
+			? { id }
+			: { id, fingerprint: delivery.fingerprint, overrides: delivery.overrides }
+	);
+}
+
+const sameDelivery = (a: MessageOverrideDelivery | null, b: MessageOverrideDelivery) =>
+	a !== null &&
+	a.fingerprint === b.fingerprint &&
+	JSON.stringify(a.overrides) === JSON.stringify(b.overrides);
+
+/**
+ * Stores the answer of a read. `before` is the stored text when that read
+ * started. If another read has stored something since, there is no telling
+ * which answer is newer (clocks can be set back), so a different content
+ * discards the copy: the next start without a connection then shows the
+ * standard texts, never texts that were reset.
  */
 function storeCopy(
 	storage: KeyValueStore | null,
 	key: string,
 	delivery: MessageOverrideDelivery,
-	requestedAt: number,
-	now: number
+	before: string | null
 ): void {
 	if (storage === null) return;
-	const existing = readCopy(storage, key);
-	// A stamp from the future (the clock was set back) is not trusted, otherwise
-	// that copy could not be replaced until the clock catches up.
-	if (existing !== null && existing.requestedAt > requestedAt && existing.requestedAt <= now) {
-		return;
-	}
-	try {
-		const copy: StoredCopy = {
-			fingerprint: delivery.fingerprint,
-			overrides: delivery.overrides,
-			requestedAt
-		};
-		storage.setItem(key, JSON.stringify(copy));
-	} catch {
+	const current = readRaw(storage, key);
+	const unchanged = current === before;
+	if (!unchanged && sameDelivery(parseCopy(current), delivery)) return;
+	// If it cannot be written (full / unavailable), the old copy must still go.
+	const attempts = [
+		...(unchanged ? [() => storage.setItem(key, copyText(delivery))] : []),
+		() => storage.setItem(key, copyText(null)),
+		() => storage.removeItem(key)
+	];
+	for (const attempt of attempts) {
 		try {
-			storage.removeItem(key);
+			attempt();
+			return;
 		} catch {
-			// Nothing left to try.
+			// Try the next one.
 		}
 	}
 }
@@ -142,7 +156,6 @@ export async function loadMessageOverrides(
 ): Promise<MessageOverridesSource> {
 	const { fingerprint, storage, copyKey } = options;
 	const apply = options.apply ?? setMessageOverrides;
-	const now = options.now ?? Date.now;
 	if (fingerprint === null) return 'off';
 
 	const use = (delivery: MessageOverrideDelivery | null, source: 'server' | 'copy') => {
@@ -154,17 +167,17 @@ export async function loadMessageOverrides(
 		return source;
 	};
 
-	const requestedAt = now();
+	const before = readRaw(storage, copyKey);
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const limit = new Promise<'late'>((done) => {
 		timer = setTimeout(() => done('late'), options.timeoutMs ?? MESSAGE_OVERRIDES_TIMEOUT_MS);
 	});
-	// Not tied to the limit: an answer after it still replaces the stored copy.
+	// Not tied to the limit: an answer after it may still replace the stored copy.
 	const answer = (async () => options.read(controller.signal))().then(
 		(value) => {
 			const delivery = parseDelivery(value);
-			if (delivery !== null) storeCopy(storage, copyKey, delivery, requestedAt, now());
+			if (delivery !== null) storeCopy(storage, copyKey, delivery, before);
 			return delivery;
 		},
 		() => null
@@ -173,7 +186,7 @@ export async function loadMessageOverrides(
 		const first = await Promise.race([answer, limit]);
 		if (first === 'late') controller.abort();
 		else if (first !== null) return use(first, 'server');
-		return use(readCopy(storage, copyKey), 'copy');
+		return use(parseCopy(readRaw(storage, copyKey)), 'copy');
 	} catch {
 		// Only `apply` can throw here; fall back to the standard texts.
 		return 'standard';
