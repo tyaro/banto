@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): 外部利用 fixture の参照先を `v13.1.1` に更新し、[13.1.1] に検証結果を追記した。
+
 ## [13.1.1] - 2026-12-16
 
 表示言語の保存と同期、ユーザー管理の英語表示を直した修正版です。公開の API・DB・設定の変更はありません。
@@ -39,6 +41,15 @@
 - fix(admin-template): ユーザー管理の新規作成フォームの入力エラーと、ロール欄の空の選択肢が、英語表示でも日本語のままだった不具合を直した。派生アプリは `apps/admin-template/src/routes/(app)/users/+page.svelte` と、`messages/*.json` の新しいキー `common.selectPlaceholder` を取り込む。
 - test(e2e): 表示言語の smoke が言語同期の再読み込みとぶつかって止まることと、失敗後の再試行が前の周に保存したテーマ・ダッシュボードの配置で落ちることを直した。製品の動作は変わらない。
 - chore(fixtures): 外部利用 fixture の参照先を `v13.1.0` に更新し、[13.1.0] に検証結果を追記した。
+
+### 検証した組み合わせ
+
+- 外部アプリから Git 依存で導入し、dev 起動・Playwright・型検査・ビルドと Rust の `cargo check`（既定・全 feature）を確認した。
+  - タグ公開前の main（`d07f05c990aa10fcc1312c6c82a79925f720b291`）で [run 49701016587](https://github.com/tyaro/banto/actions/runs/49701016587) が成功。
+  - 同じコミットのタグ `v13.1.1` で [run 49704720270](https://github.com/tyaro/banto/actions/runs/49704720270) が成功。
+- タグ経由の検証環境は Node.js 26.13.1、pnpm 10.33.0、Svelte 5.60.2、SvelteKit 3.5.2、Vite 8.4.2、vite-plugin-svelte 7.3.3、TypeScript 6.0.3、Rust 1.100.1（20ddd0171 2026-11-25）。
+- 同じ main の SHA で [Tauri check](https://github.com/tyaro/banto/actions/runs/49700959859) が Windows と Ubuntu の両方で成功。
+- ユーザー管理の新規作成フォームは、版を上げる前の main（`c9927748`）の Tauri 実機（Windows、WebView2 159）で、日英 14 項目を確認した。
 
 ## [13.1.0] - 2026-12-15
 
