@@ -9,9 +9,12 @@ import { invalidate, onInvalidate } from '@banto/admin-core';
 import type { RouteId } from '$app/types';
 import { resources } from './banto/resources';
 
-const state = vi.hoisted(() => ({ base: '' }));
+const state = vi.hoisted(() => ({ base: '', overridesEditable: false }));
 vi.mock('$app/paths', () => ({
 	resolve: (path: string) => `${state.base}/${path}`
+}));
+vi.mock('./banto/messageOverridesLoader', () => ({
+	messageOverridesEditable: () => state.overridesEditable
 }));
 
 import {
@@ -109,7 +112,7 @@ describe.each(['', '/banto'])('base=%j', (base) => {
 describe('navSections', () => {
 	const paths = (items: { path: string }[]) => items.map((item) => item.path);
 	const normal = navItems.filter((item) => !item.adminOnly);
-	const adminOnly = navItems.filter((item) => item.adminOnly);
+	const adminOnly = navItems.filter((item) => item.adminOnly && (item.available?.() ?? true));
 	const publicOnly = navItems.filter((item) => item.publicViewer);
 
 	it.each([
@@ -142,6 +145,48 @@ describe('navSections', () => {
 			expect([...main, ...admin].some((item) => item.demoOnly)).toBe(false);
 		}
 	});
+
+	it('lists an entry only while its available() answers true', () => {
+		const gated: NavItem = {
+			path: '/settings',
+			labelKey: 'nav.settings',
+			icon: 'settings',
+			available: () => state.overridesEditable
+		};
+		navItems.push(gated, { ...gated, adminOnly: true });
+		try {
+			for (const [editable, count] of [
+				[false, 0],
+				[true, 1]
+			] as const) {
+				state.overridesEditable = editable;
+				const { main, admin } = navSections({ publicViewer: false, role: 'admin' });
+				expect(main.filter((item) => item.available === gated.available)).toHaveLength(count);
+				expect(admin.filter((item) => item.available === gated.available)).toHaveLength(count);
+			}
+		} finally {
+			state.overridesEditable = false;
+			navItems.splice(-2);
+		}
+	});
+	// [scaffold:message-overrides] begin
+	it('lists the message-overrides screen for an admin only where texts can be edited', () => {
+		const listed = (role: 'admin' | 'editor') => {
+			const { main, admin } = navSections({ publicViewer: false, role });
+			return [...main, ...admin].some((item) => item.path === '/message-overrides');
+		};
+		// The demo, a build without the override hook, and before the app has started.
+		expect(listed('admin')).toBe(false);
+		state.overridesEditable = true;
+		try {
+			expect(listed('admin')).toBe(true);
+			expect(listed('editor')).toBe(false);
+			expect(pageTitle('/message-overrides')).toBe(m['messageOverrides.nav']());
+		} finally {
+			state.overridesEditable = false;
+		}
+	});
+	// [scaffold:message-overrides] end
 
 	it('keeps admin-only entries out of main for every session', () => {
 		for (const publicViewer of [false, true]) {
@@ -306,7 +351,12 @@ describe('navigation derived from resource definitions', () => {
 		const paths = nav.navItems.map((item) => item.path);
 		expect(paths.length).toBeGreaterThan(0);
 		expect(paths).toContain('/settings');
-		expect(nav.navItems.every((item) => item.labelKey !== undefined)).toBe(true);
+		// The message-overrides screen carries its own label, like a resource entry does.
+		expect(
+			nav.navItems.every(
+				(item) => item.labelKey !== undefined || (item.path as string) === '/message-overrides'
+			)
+		).toBe(true);
 		expect(nav.pageTitle('/nowhere')).toBe('Banto');
 	});
 

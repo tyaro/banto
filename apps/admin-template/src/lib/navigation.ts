@@ -11,6 +11,12 @@ import { isDemoBuild } from '#lib/banto/environment.js';
 import { resources } from '#lib/banto/resources/index.js';
 import { isAdmin, type Role } from '#lib/permissions.js';
 import * as m from '#lib/paraglide/messages.js';
+// [scaffold:message-overrides] begin
+// The entry of the message-overrides edit screen (ADR-0044 decision 9). It carries its label and icon
+// itself, like a resource entry: the unions below are edited by exact text (scripts/scaffold.mjs).
+import { Languages } from '@lucide/svelte';
+import { messageOverridesEditable } from '#lib/banto/messageOverridesLoader.js';
+// [scaffold:message-overrides] end
 
 /** Icon resolution key (visual-refresh-design.md §5.1). Resolved to an actual
  *  icon component only in the display layer (#lib/components/navIcons.ts) -
@@ -73,6 +79,13 @@ export interface NavItem {
 	 * (a catalog page like `/ui-demo`, not a feature).
 	 */
 	demoOnly?: boolean;
+
+	/**
+	 * Show this entry only while this returns `true` (asked whenever a session's entries are listed,
+	 * `navSections()`): for a screen that exists only in some ways of running the app. Like
+	 * `adminOnly`, it hides the entry and nothing more - the route guards itself. Undefined = always.
+	 */
+	available?: () => boolean;
 
 	/**
 	 * Group this entry belongs to (nav-menubar-plan §4.10). Entries sharing a key are gathered at the
@@ -147,6 +160,16 @@ const allNavItems: NavItem[] = [
 	},
 	{ path: '/users', labelKey: 'nav.users', icon: 'users', adminOnly: true },
 	{ path: '/audit-log', labelKey: 'nav.auditLog', icon: 'audit-log', adminOnly: true },
+	// [scaffold:message-overrides] begin
+	{
+		path: '/message-overrides',
+		label: () => m['messageOverrides.nav'](),
+		icon: Languages,
+		adminOnly: true,
+		// Not in the demo (no stored overrides) and not in a build without the override hook.
+		available: messageOverridesEditable
+	},
+	// [scaffold:message-overrides] end
 	{ path: '/settings', labelKey: 'nav.settings', icon: 'settings' }
 ];
 
@@ -178,11 +201,15 @@ export function navSections(session: { publicViewer: boolean; role: Role }): {
 	main: NavItem[];
 	admin: NavItem[];
 } {
+	const available = (item: NavItem) => item.available?.() ?? true;
 	return {
-		main: session.publicViewer ? publicNavItems() : navItems.filter((item) => !item.adminOnly),
+		main: (session.publicViewer
+			? publicNavItems()
+			: navItems.filter((item) => !item.adminOnly)
+		).filter(available),
 		admin:
 			!session.publicViewer && isAdmin(session.role)
-				? navItems.filter((item) => item.adminOnly)
+				? navItems.filter((item) => item.adminOnly && available(item))
 				: []
 	};
 }
