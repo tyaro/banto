@@ -23,12 +23,14 @@
 //! (conventions §1: same floor, same audit rows, `origin` aside).
 
 use super::*;
+use axum::extract::rejection::JsonRejection;
 use axum::http::header;
 use axum::routing::{delete, put};
 use axum::Extension;
 use banto_admin_services::message_overrides::{
-    message_overrides_audit_detail, MessageOverrideInput, MessageOverrideList,
-    MessageOverridesRemoved as Removed, MessageOverridesSaved as Saved, MessageOverridesService,
+    message_overrides_audit_detail, save_too_large_error, MessageOverrideInput,
+    MessageOverrideList, MessageOverridesRemoved as Removed, MessageOverridesSaved as Saved,
+    MessageOverridesService,
 };
 
 /// The audit `resource` of every row these routes (and their Tauri twins)
@@ -67,12 +69,21 @@ async fn message_overrides_list(
 
 /// `PUT /api/message-overrides` `{ entries: [{ locale, key, text }] }` ->
 /// `{ saved }`. All or nothing; a refused save is `422` with one field error
-/// per refused entry (`field` = `<locale>/<key>`).
+/// per refused entry (`field` = `<locale>/<key>`). A body over the HTTP limit
+/// (2 MiB) gets the same `422` as a save over the service's `MAX_SAVE_BYTES`,
+/// so the two paths answer alike (conventions §1).
 async fn message_overrides_save(
     State(state): State<MessageOverridesState>,
     Extension(actor): Extension<AuditActor>,
-    Json(body): Json<SaveRequest>,
-) -> Result<Json<Saved>, ApiError> {
+    body: Result<Json<SaveRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return Err(save_too_large_error().into());
+        }
+        Err(rejection) => return Ok(rejection.into_response()),
+    };
     let changes = state.service.save(&body.entries, &actor.username).await?;
     record_write(
         &state.audit,
@@ -85,7 +96,8 @@ async fn message_overrides_save(
     .await;
     Ok(Json(Saved {
         saved: changes.len(),
-    }))
+    })
+    .into_response())
 }
 
 /// `DELETE /api/message-overrides/locales/{locale}/keys/{key}` ->

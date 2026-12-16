@@ -406,6 +406,31 @@ async fn the_size_of_a_save_is_bounded() {
 }
 
 #[tokio::test]
+async fn a_save_is_bounded_in_bytes_as_well_as_in_entries() {
+    let svc = service().await;
+    let entry = input(
+        "ja",
+        "greeting.plain",
+        &"あ".repeat(MAX_OVERRIDE_TEXT_CHARS),
+    );
+    let each = serde_json::to_vec(&entry).unwrap().len() + 1; // and its comma
+    let fits = MAX_SAVE_BYTES / each - 1;
+    assert!(fits + 2 < MAX_OVERRIDES_PER_SAVE);
+
+    // Under the limit the entries themselves are looked at (the repeats here).
+    let errors = field_errors(
+        svc.save(&vec![entry.clone(); fits], "alice")
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(errors[0].0, "ja/greeting.plain");
+    // Over it the save is refused as a whole.
+    let errors = field_errors(svc.save(&vec![entry; fits + 2], "alice").await.unwrap_err());
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].0, "entries");
+}
+
+#[tokio::test]
 async fn a_refused_save_lists_a_bounded_number_of_problems() {
     let svc = service().await;
     let many: Vec<_> = (0..MAX_REPORTED_PROBLEMS + 7)
