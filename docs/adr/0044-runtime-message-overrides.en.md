@@ -28,6 +28,12 @@ return it. Call sites (`m['key']()`), key types and the built-in texts do not ch
 4. **Loading.** Overrides are read during startup (`bantoReady`) and stay fixed while a page is open. A saved change
    shows the next time a page is opened. The wait is capped at about 2 seconds. If the read is late or fails, the app
    opens with the previous copy (localStorage), or with the built-in texts when there is none.
+   - The copy and the response carry a **fingerprint of the built-in texts' keys and placeholder names**, compared
+     with that of the page's build. On a mismatch they are not used and the built-in texts show, so opening a new
+     version offline never shows a text with old placeholders.
+   - Copies are kept separately for each deployment (base path).
+   - **A successful read replaces the copy even when it is empty**, so old overrides do not come back offline after a
+     reset. The copy is used only when the read failed or did not finish in time.
 5. **Storage.** A dedicated table, not `settings`, with one row per language and key. It keeps the override and the
    built-in text it was written against. The table is added for SQLite and PostgreSQL, in both the standard and the
    joining migration sets (§11). It is part of the database, so backup and restore need nothing extra.
@@ -73,7 +79,10 @@ The same main (`afcaad94`) was built three ways. Sizes are totals over all JS fi
   loading point in decision 4 is early enough.
 - Type checking and 973 Vitest tests passed. Vitest uses a separate configuration and does not go through the hook.
   With the hook in the build and no overrides set, all 275 existing UI tests (`visual-ui`) also passed.
-- Tauri's WebView2, the database and API, and the startup request were not tested. Stage 2 covers them.
+- Tauri's WebView2, the database and API, and the startup request were not tested. Stage 2 covers them. For the copy,
+  these two cases are acceptance criteria:
+  - Save a copy with an old version, then open a new version with changed placeholders offline: the built-in text shows.
+  - Reset to the built-in texts, read the empty dictionary, then open offline: the built-in text shows.
 
 The prototype code is on the branch [`feat/1266-i18n-overrides-prototype`](https://github.com/tyaro/banto/tree/feat/1266-i18n-overrides-prototype). It is not merged into main.
 
