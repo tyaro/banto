@@ -10,7 +10,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { catalogFingerprint } from '../../apps/admin-template/vite/messageOverrides.ts';
+import { catalogFingerprint } from '../../apps/admin-template/vite/messageOverrides';
 import { DIAGONAL_MATRIX, primeTheme } from './theme';
 
 const catalog = (locale: string): Record<string, string> =>

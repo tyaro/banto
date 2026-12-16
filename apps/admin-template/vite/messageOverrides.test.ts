@@ -150,19 +150,24 @@ describe('addOverrideHook', () => {
 		).toThrow(/\[banto:message-overrides\] unexpected Paraglide output/);
 	});
 
-	it('accepts every module the installed Paraglide generated for this app', () => {
-		const { catalog } = readBaseCatalog(APP);
-		const keys = new Set(overridableKeys(catalog));
-		const hooked = new Set<string>();
-		for (const name of readdirSync(GENERATED)) {
-			if (!name.endsWith('.js') || name === '_index.js') continue;
-			const file = `${GENERATED}/${name}`;
-			const result = addOverrideHook(readFileSync(file, 'utf8'), file, catalog, keys);
-			if (result) hooked.add(result.key);
+	// Reads about 1,750 small files: slow on a cold disk.
+	it(
+		'accepts every module the installed Paraglide generated for this app',
+		{ timeout: 60_000 },
+		() => {
+			const { catalog } = readBaseCatalog(APP);
+			const keys = new Set(overridableKeys(catalog));
+			const hooked = new Set<string>();
+			for (const name of readdirSync(GENERATED)) {
+				if (!name.endsWith('.js') || name === '_index.js') continue;
+				const file = `${GENERATED}/${name}`;
+				const result = addOverrideHook(readFileSync(file, 'utf8'), file, catalog, keys);
+				if (result) hooked.add(result.key);
+			}
+			expect(hooked.size).toBeGreaterThan(0);
+			expect([...keys].filter((key) => !hooked.has(key))).toEqual([]);
 		}
-		expect(hooked.size).toBeGreaterThan(0);
-		expect([...keys].filter((key) => !hooked.has(key))).toEqual([]);
-	});
+	);
 });
 
 describe('the plugin', () => {
@@ -240,11 +245,19 @@ describe('the plugin', () => {
 		expect(() => hooks.buildEnd.call(self)).not.toThrow();
 	});
 
-	it('uses this app as the default root', () => {
-		const { catalog } = readBaseCatalog(APP);
+	it('reads this app: its fingerprint, or nothing when the app is `banto.i18n: "raw"`', () => {
+		const pkg = JSON.parse(readFileSync(`${APP}/package.json`, 'utf8')) as {
+			banto?: { i18n?: string };
+		};
 		const hooks = messageOverrides() as unknown as Hooks;
-		expect(hooks.config({ root: APP }, { command: 'serve' })).toEqual({
-			define: { [FINGERPRINT_DEFINE]: JSON.stringify(catalogFingerprint(catalog)) }
-		});
+		const result = hooks.config({ root: APP }, { command: 'serve' });
+		if (pkg.banto?.i18n === 'raw') {
+			expect(result).toBeUndefined();
+		} else {
+			const { catalog } = readBaseCatalog(APP);
+			expect(result).toEqual({
+				define: { [FINGERPRINT_DEFINE]: JSON.stringify(catalogFingerprint(catalog)) }
+			});
+		}
 	});
 });
