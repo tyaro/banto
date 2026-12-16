@@ -601,7 +601,7 @@
 			await refresh();
 			outcomeOnTop = true;
 			done = m['messageOverrides.csvSaved']({ count: formatCount(count) });
-			await closeImport();
+			importFile = null; // `finish` looks after the focus: the user may have moved it meanwhile.
 		} catch (err) {
 			if (!alive) return;
 			// The confirmation stays open, with the reason.

@@ -426,6 +426,29 @@ test('an empty text does not remove an override', async ({ page }) => {
 	expect(server.saves).toHaveLength(1);
 });
 
+test('a focus moved elsewhere while the import is being saved stays there', async ({ page }) => {
+	await serve(page, 'ja');
+	let release: () => void = () => {};
+	const held = new Promise<void>((done) => (release = done));
+	await page.route('**/api/message-overrides', async (route) => {
+		if (route.request().method() === 'PUT') await held;
+		return route.fallback();
+	});
+	await openScreen(page);
+	await chooseFile(page, csvFile(HEADER, `ja,${PLAIN},,環境設定`));
+	await panelSave(page).click();
+	await expect(panelSave(page)).toBeDisabled();
+	const link = page
+		.getByRole('navigation')
+		.first()
+		.getByRole('link', { name: copy.ja[PLAIN], exact: true });
+	await link.focus();
+	release();
+	await expect(announcement(page)).toContainText(t('ja', 'csvSaved', { count: 1 }));
+	await expect(panel(page)).toHaveCount(0);
+	await expect(link).toBeFocused();
+});
+
 test('a file that is not UTF-8 (Shift_JIS) is refused, not imported as broken characters', async ({
 	page
 }) => {
