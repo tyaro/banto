@@ -16,6 +16,7 @@
 	import { currentSessionScope, isCurrentSessionScope } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
 	import { isAttachmentsAvailable } from '#lib/banto/attachmentsAdmin.js';
+	import { attachmentsMessages } from '#lib/banto/attachmentsMessages.js';
 	import { attachmentsClient } from '#lib/banto/attachmentsClient.js';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import { guardUpload, whileLive } from '#lib/resource/sessionUpload.js';
@@ -59,6 +60,8 @@
 		{client}
 		resource="items"
 		resourceId={String(id)}
+		title={m['attachments.title']()}
+		messages={attachmentsMessages()}
 		{canWrite}
 		canSave={live}
 		confirmDelete={(message) =>

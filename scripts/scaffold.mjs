@@ -381,6 +381,7 @@ const ROOT_PAGE_TS = `${APP}/src/routes/+page.ts`;
 const LOGIN = `${APP}/src/routes/login/+page.svelte`;
 const THEME_LAB = `${APP}/src/routes/(app)/theme-lab/+page.svelte`;
 const UI_DEMO = `${APP}/src/routes/(app)/ui-demo/+page.svelte`;
+const CHART_MESSAGES = `${APP}/src/lib/banto/chartMessages.ts`;
 const TOUCH_KEYS_MESSAGES = `${APP}/src/lib/banto/touchKeysMessages.ts`;
 const PDF_VIEWER_MESSAGES = `${APP}/src/lib/banto/pdfViewerMessages.ts`;
 const ROOT_PKG = 'package.json';
@@ -479,11 +480,15 @@ function removeCharts() {
 		`${APP}/src/routes/(app)/theme-lab/ThemeLabCharts.svelte`,
 		'ThemeLabCharts.svelte 削除'
 	);
+	removeFile(CHART_MESSAGES, 'chartMessages.ts 削除');
+	removeFile(`${APP}/src/lib/banto/chartMessages.test.ts`, 'chartMessages.test.ts 削除');
+	removeFile('e2e/visual/chart-messages.spec.ts', 'e2e/visual/chart-messages.spec.ts 削除');
 	for (const [file, label] of [
 		[MSG_JA, 'messages/ja'],
 		[MSG_EN, 'messages/en']
 	])
-		removeMessageKeys(file, `${label}: chartGallery.* / nav.chartGallery キー除去`, [
+		removeMessageKeys(file, `${label}: charts.* / chartGallery.* / nav.chartGallery キー除去`, [
+			'charts',
 			'chartGallery',
 			'nav.chartGallery',
 			'themeLab.charts',
@@ -1243,6 +1248,17 @@ function removeAttachments() {
 	removeFile(`${APP}/src/lib/banto/attachmentsClient.ts`, 'attachmentsClient.ts 削除');
 	removeFile(`${APP}/src/lib/banto/attachmentsAdmin.ts`, 'attachmentsAdmin.ts 削除');
 	removeFile(`${APP}/src/lib/banto/attachmentsAdmin.test.ts`, 'attachmentsAdmin.test.ts 削除');
+	removeFile(`${APP}/src/lib/banto/attachmentsMessages.ts`, 'attachmentsMessages.ts 削除');
+	removeFile(
+		`${APP}/src/lib/banto/attachmentsMessages.test.ts`,
+		'attachmentsMessages.test.ts 削除'
+	);
+	removeFile(
+		'e2e/visual/attachments-messages.spec.ts',
+		'e2e/visual/attachments-messages.spec.ts 削除'
+	);
+	for (const rel of [MSG_JA, MSG_EN])
+		removeMessageKeys(rel, `${path.basename(rel)}: attachments.* キー除去`, ['attachments']);
 
 	// (3) バックエンド: REST ルータ + items からの delete_for_record / 依存
 	//   rest/mod.rs
@@ -1569,6 +1585,9 @@ function removeReport() {
 	);
 	removeDir(`${APP}/src/routes/(app)/items/report`, 'items/report ルート削除');
 	removeDir(`${APP}/src/lib/banto/reports`, 'lib/banto/reports 削除');
+	for (const rel of [MSG_JA, MSG_EN])
+		removeMessageKeys(rel, `${path.basename(rel)}: report.* キー除去`, ['report']);
+	removeFile('e2e/visual/report-messages.spec.ts', 'e2e/visual/report-messages.spec.ts 削除');
 	drop(
 		APP_CSS,
 		'app.css: @banto/report/print.css の @import 除去',

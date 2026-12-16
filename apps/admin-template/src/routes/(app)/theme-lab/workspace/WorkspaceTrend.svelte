@@ -7,6 +7,7 @@
 	 */
 	import { LineChart } from '@banto/charts';
 	import * as m from '#lib/paraglide/messages.js';
+	import { chartMessages } from '#lib/banto/chartMessages.js';
 
 	// Fixed values: two smooth curves, the same on every load.
 	const points = Array.from({ length: 24 }, (_, i) => ({
@@ -18,6 +19,7 @@
 
 <div class="trend" data-testid="workspace-bg-trend">
 	<LineChart
+		messages={chartMessages()}
 		data={points}
 		x={(row) => row.t}
 		series={[
