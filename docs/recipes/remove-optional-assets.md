@@ -80,6 +80,8 @@ pnpm install          # 外れた依存の反映（lockfile も更新される�
   UI 文言を直書きしてよい opt-out。`verify:architecture` の `raw-jp-in-app` と
   `check-i18n-nonempty` が自身をスキップする（[conventions.md §13](../conventions.md#i18n-messages)）。
   多言語に戻したいときは `"keys"` に戻し、`/monitor` の文言を `messages/{ja,en}.json` へ移す。
+  `"raw"` の間は、画面の文言の実行時の上書き（ADR-0044）の差し替え口も入らない
+  （Vite プラグインが何もしない。[message-overrides.md](message-overrides.md) 4 節）。
 
 **注意**
 

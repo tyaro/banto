@@ -956,6 +956,9 @@ Issue #190）: `apps/admin-template/package.json` の `banto.i18n` が
 `banto.i18n = "raw"` のときは `verify:architecture`（rule `raw-jp-in-app`）と
 `scripts/check-i18n-nonempty.mjs` が**自身をスキップし、理由を出力**する
 （`scripts/lib/i18n-mode.mjs` の `readI18nMode` を両者が共有）。
+画面の文言の実行時の上書き（[ADR-0044](adr/0044-runtime-message-overrides.md)）の Vite プラグイン
+（`apps/admin-template/vite/messageOverrides.ts`）も `"raw"` では何もしない
+（差し替え口を入れず、画面は上書きを読まない。[recipes/message-overrides.md](recipes/message-overrides.md)）。
 
 ## 14. `.svelte.ts` ソース配布パッケージは dev optimizer から除外する [機械検査済み]
 

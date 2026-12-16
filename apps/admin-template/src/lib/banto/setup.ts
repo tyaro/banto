@@ -55,6 +55,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { toastStore } from '#lib/toast.svelte.js';
 import { startConnectionMonitor } from './connection.svelte';
 import { CSRF_HEADER, isDemoBuild, isTauri, probeBackend } from './environment';
+import { startMessageOverrides } from './messageOverridesLoader';
 import { demoAuthProvider } from './providers/demo';
 import { resources } from './resources';
 import { sampleItems } from './sampleData';
@@ -145,6 +146,9 @@ export const bantoReady: Promise<void> = (async () => {
 		// not be evaluated at module load time in the other two environments.
 		const { listen } = await import('@tauri-apps/api/event');
 		connectEvents(createTauriEventProvider({ listen }));
+		// The texts an administrator replaced (ADR-0044): read before any screen
+		// renders, at most about 2 s, never fails.
+		await startMessageOverrides('tauri');
 		return;
 	}
 
@@ -165,11 +169,17 @@ export const bantoReady: Promise<void> = (async () => {
 		connectEvents(createSseEventProvider({ getToken: authProvider.getToken }), {
 			connection: connection.stream
 		});
+		// As in the Tauri branch. The server already answered the probe above; an
+		// older server without the route, or a lost connection, costs nothing more
+		// than the standard texts (the splash / retry of `resolveStartupTarget` is
+		// over by now and is not re-entered).
+		await startMessageOverrides('server');
 		return;
 	}
 
 	// Intended demo (static hosting / `vite dev`/`vite preview`, or a
 	// `VITE_BANTO_DEMO=1` build): no Banto backend at all, no EventProvider.
+	// The demo has no stored message overrides either (conventions §10).
 	bantoMode = 'demo';
 	initBanto({
 		dataProvider: createInMemoryDataProvider({
