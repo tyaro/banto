@@ -2,7 +2,7 @@
 
 > The Japanese [ADR-0044](0044-runtime-message-overrides.md) is authoritative.
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-16
 - Related: Issue #1266, [ADR-0005](0005-i18n-paraglide.en.md), [ADR-0042](0042-shared-identity-assertion.en.md), [conventions](../conventions.en.md) §§1, 2, 5, 10, 11, 13
 
@@ -105,4 +105,4 @@ The prototype code is on the branch [`feat/1266-i18n-overrides-prototype`](https
 - In an added language, shared components (`@banto/*`) that receive no translation keep their Japanese defaults. They
   are listed and fixed before stage 4. The prototype showed that, for example, the accessible names of the tables in
   user management and the audit log are Japanese on today's English screens.
-- ADR-0005 stays in force; this ADR only adds run-time overrides. After approval, ADR-0005 gets a reference to it.
+- ADR-0005 stays in force; this ADR only adds run-time overrides.

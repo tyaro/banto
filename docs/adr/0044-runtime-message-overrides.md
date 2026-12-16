@@ -2,7 +2,7 @@
 
 > English: [0044-runtime-message-overrides.en.md](0044-runtime-message-overrides.en.md)
 
-- 状態: Proposed
+- 状態: Accepted
 - 日付: 2026-12-16
 - 関連: Issue #1266、[ADR-0005](0005-i18n-paraglide.md)、[ADR-0042](0042-shared-identity-assertion.md)、[conventions.md](../conventions.md) §1・§2・§5・§10・§11・§13
 
@@ -93,4 +93,4 @@ ADR-0005 は、要件が「実行時の辞書の読み込み」になったら�
 - Paraglide の生成コードの形に依存する。更新でビルドが止まったら、プラグインの照合を直す。
 - 追加した言語では、訳を渡していない共通部品（`@banto/*`）の既定の日本語が残る。段階 4 の前に洗い出して直す。
   試作では、ユーザー管理と監査ログの表の読み上げ名などが、今の英語表示でも日本語のままと分かった。
-- ADR-0005 の決定は維持し、本 ADR は実行時の上書きだけを加える。承認後に ADR-0005 へ参照を追記する。
+- ADR-0005 の決定は維持し、本 ADR は実行時の上書きだけを加える。
