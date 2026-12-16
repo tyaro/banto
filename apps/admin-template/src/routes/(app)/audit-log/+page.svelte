@@ -398,6 +398,7 @@
 			totalRows={auditLog.totalCount ?? 0}
 			{columns}
 			getRowId={(row) => row.id}
+			messages={gridMessages()}
 			rowClass={auditRowClass}
 			onRowClick={selectRow}
 			onParamsChange={handleParamsChange}
