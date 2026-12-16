@@ -11,6 +11,13 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## v13.1.1
+
+CHANGELOG [13.1.1] を正とする。修正はテンプレート側だけで、依存のタグを上げるだけでは直らない。
+
+- **日英の切り替えを持つ、テンプレートから作ったアプリ**。`locale.ts` と `(app)/+layout.ts` を一緒に取り込む（`syncLocaleFromProvider` が世代の引数を取るようになった、#1264・#1265）。新しい `locale.ts` は `@banto/forms` の `hasUnsavedChanges`、`@banto/admin-core` の `uiSettingConflict`、テンプレートの `src/lib/banto/navigationSettled.svelte.ts` を使うので、古い版から写したアプリはこれらがあることを先に確かめる。
+- **確かめ方**: 2 台（または 2 つのブラウザー）で同じアカウントの言語を別々にして、片方を再読み込みしても `ui.locale` が書き換わらないこと。英語表示でユーザー管理の新規作成を空のまま送信し、エラー文言が英語になること（#1267）。
+
 ## v13.1.0
 
 - **banto-industrial / Hub、temp-scada など独自のダッシュボードを持つアプリ**。別窓の NVDA 読み上げ修正を取り込む場合は、元の窓のフォーカス戻し、別窓の見出しへのフォーカス、Windows の `Builder::wait_for_ready` と `banto://panel-ready` の通知を一緒に取り込む（#1224、#1225）。プラグインの待機設定は既定で無効。[別窓のレシピ](recipes/panel-windows.md) を参照。

@@ -1868,3 +1868,10 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 2. **B（テンプレートのコピー）**。別窓の読み上げを直すアプリはダッシュボード・パネル画面と Tauri 側の設定を合わせて取り込む。Tauri の起動時スタイルは `app.html` の CSP 修正を、SQLite では設定画面の復元予約メッセージの修正を取り込む。[v13.1.0 の下流メモ](downstream-notes.md#v1310) を参照。
 3. **C（DB・設定）**。追加 migration は不要。PostgreSQL バックアップを使う場合は、`postgres` 機能付きの `banto-serve` を使い、保存先などを設定する。コピー済みのアプリでは設定画面・provider・バックエンドの配線を一緒に取り込む。バックアップの作成後は、保管内容の検査と空の DB・専用添付先への試験復元を行う。本番切替は保留中。[バックアップのレシピ](recipes/database-backup.md#postgresql-利用時のバックアップ運用) を参照。
 4. `pnpm check`・`pnpm build`・`cargo test` を実行する。別窓の変更を取り込んだ場合は Windows の Tauri で開閉とフォーカスを確認し、NVDA で見出しを確認する。取り込んだ範囲を同期記録に残す。
+
+### 例 26: v13.1.0 → v13.1.1（表示言語の修正）
+
+1. **A（Git 依存）**。利用する `@banto/*` と `banto-*` の参照を公開済みの `v13.1.1` タグに揃え、消費側のロックファイルを更新する。共通パッケージとクレートのコードは v13.1.0 と同じ。
+2. **B（テンプレートのコピー）**。表示言語の修正は `src/lib/banto/locale.ts`・`locale.test.ts` と `src/routes/(app)/+layout.ts` を、ユーザー管理の修正は `src/routes/(app)/users/+page.svelte` と `messages/{en,ja}.json` の `common.selectPlaceholder` を取り込む。smoke E2E を写しているアプリは `e2e/tests/smoke.spec.ts` の変更も取り込む。[v13.1.1 の下流メモ](downstream-notes.md#v1311) を参照。
+3. **C（DB・設定）**。変更なし。
+4. `pnpm check`・`pnpm test`・`pnpm build` を実行し、言語を切り替えて再読み込みしても選択が残ることを確認する。
