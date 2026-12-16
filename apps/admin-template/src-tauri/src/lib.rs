@@ -51,8 +51,15 @@ use admin_template_core::first_boot::seed_first_boot_settings;
 // [scaffold:items] begin
 use admin_template_core::items::{ImportResult, Item, ItemImportRow, ItemInput, ItemsService};
 // [scaffold:items] end
+use admin_template_core::message_overrides::{
+    message_overrides_audit_detail, MessageOverrideInput, MessageOverrideList,
+    MessageOverridesDelivery, MessageOverridesRemoved, MessageOverridesSaved,
+    MessageOverridesService,
+};
 use admin_template_core::resources::AppResources;
-use admin_template_core::rest::{api_router, resources_router, user_auth_state, Services};
+use admin_template_core::rest::{
+    api_router, message_overrides_api_router, resources_router, user_auth_state, Services,
+};
 use admin_template_core::settings::{
     auth_server_combination_allowed, AuditSettings, AuthSettings, ServerSettings, SettingsService,
 };
@@ -69,7 +76,7 @@ use banto_core::{BantoError, FieldError, ListParams, ListResult};
 use banto_server::routes::{
     list_users_with_permissions, permission_catalog_entries, record_as, record_denied_as,
     record_failed_as, record_login_failed_as, record_write_as, MetricsProbe, SystemInfo,
-    UserWithPermissions,
+    UserWithPermissions, MESSAGE_OVERRIDES_RESOURCE,
 };
 use banto_server::{
     bind as bind_listener, bind_with_port_fallback, bind_without_fallback, lan_addrs_for_bind,
@@ -118,6 +125,12 @@ struct AppState {
     /// clone, so both paths share the registry and the tables.
     config_drafts: ConfigDraftsService,
     // [scaffold:config-drafts] end
+    /// Message overrides (Issue #1266, ADR-0044): the one service `run()`
+    /// built (`admin_template_core::open_message_overrides`). The
+    /// `message_overrides_*` commands write through it, and the embedded
+    /// server's `/api/message-overrides*` gets a clone, so both paths check
+    /// against the same catalog.
+    message_overrides: MessageOverridesService,
     /// The webview window's own session identity, set by `auth_login`
     /// and cleared by `auth_logout` - all called directly via
     /// `invoke()`, never through `/api/auth/login`. `Some` means logged in;
@@ -2780,6 +2793,7 @@ async fn start_embedded_server(
     // [scaffold:config-drafts] begin
     config_drafts: ConfigDraftsService,
     // [scaffold:config-drafts] end
+    message_overrides: MessageOverridesService,
     users: UsersService,
     settings: SettingsService,
     audit: AuditLogService,
@@ -2808,6 +2822,13 @@ async fn start_embedded_server(
         events.clone(),
     ));
     // [scaffold:config-drafts] end
+    // `/api/message-overrides*` (Issue #1266) - the same router `banto-serve`
+    // merges.
+    let added_resources = added_resources.merge(message_overrides_api_router(
+        message_overrides,
+        audit.clone(),
+        auth.clone(),
+    ));
     let services = Services {
         // [scaffold:items] begin
         items,
@@ -3462,6 +3483,7 @@ async fn server_apply_body(
                 // [scaffold:config-drafts] begin
                 state.config_drafts.clone(),
                 // [scaffold:config-drafts] end
+                state.message_overrides.clone(),
                 state.users.clone(),
                 state.settings.clone(),
                 state.audit.clone(),
@@ -3893,6 +3915,138 @@ async fn login_notice_set_body(state: &AppState, notice: &str) -> Result<String,
     )
     .await;
     Ok(saved)
+}
+
+// --- Message overrides (Issue #1266, ADR-0044 decision 6) ---------------
+//
+// The Tauri twins of `/api/message-overrides*`
+// (`banto_server::routes::message_overrides_router`): the same service, the
+// same floor (`Role::Admin`; the read of the texts in use needs no session),
+// and the same audit rows (`resource`, `action`, `entity_id`, detail) -
+// `origin` aside (conventions §1).
+
+/// The texts in use and the catalog's fingerprint. The login screen reads
+/// this before authentication (twin of REST `GET /api/message-overrides`).
+#[tauri::command]
+async fn message_overrides_get(
+    state: State<'_, AppState>,
+) -> Result<MessageOverridesDelivery, BantoError> {
+    state.message_overrides.delivery().await
+}
+
+/// Every stored row with its state (admin; twin of REST
+/// `GET /api/message-overrides/rows`). A read: not audited.
+#[tauri::command]
+async fn message_overrides_list(
+    state: State<'_, AppState>,
+) -> Result<MessageOverrideList, BantoError> {
+    message_overrides_list_body(&state).await
+}
+
+async fn message_overrides_list_body(state: &AppState) -> Result<MessageOverrideList, BantoError> {
+    require_role(state, Role::Admin, MESSAGE_OVERRIDES_RESOURCE).await?;
+    state.message_overrides.list().await
+}
+
+/// Save one or more overrides, all or nothing (admin; twin of REST
+/// `PUT /api/message-overrides`).
+#[tauri::command]
+async fn message_overrides_save(
+    state: State<'_, AppState>,
+    entries: Vec<MessageOverrideInput>,
+) -> Result<MessageOverridesSaved, BantoError> {
+    message_overrides_save_body(&state, &entries).await
+}
+
+async fn message_overrides_save_body(
+    state: &AppState,
+    entries: &[MessageOverrideInput],
+) -> Result<MessageOverridesSaved, BantoError> {
+    let caller = require_role(state, Role::Admin, MESSAGE_OVERRIDES_RESOURCE).await?;
+    let changes = state
+        .message_overrides
+        .save(entries, &caller.actor.username)
+        .await?;
+    record_ok(
+        &state.audit,
+        &caller,
+        "update",
+        MESSAGE_OVERRIDES_RESOURCE,
+        None,
+        Some(message_overrides_audit_detail(&changes)),
+    )
+    .await;
+    Ok(MessageOverridesSaved {
+        saved: changes.len(),
+    })
+}
+
+/// Reset one text to the standard one (admin; twin of REST
+/// `DELETE /api/message-overrides/locales/{locale}/keys/{key}`). Audited only
+/// when a row was removed.
+#[tauri::command]
+async fn message_overrides_reset(
+    state: State<'_, AppState>,
+    locale: String,
+    key: String,
+) -> Result<MessageOverridesRemoved, BantoError> {
+    message_overrides_reset_body(&state, &locale, &key).await
+}
+
+async fn message_overrides_reset_body(
+    state: &AppState,
+    locale: &str,
+    key: &str,
+) -> Result<MessageOverridesRemoved, BantoError> {
+    let caller = require_role(state, Role::Admin, MESSAGE_OVERRIDES_RESOURCE).await?;
+    let removed = state.message_overrides.reset(locale, key).await?;
+    if let Some(change) = &removed {
+        record_ok(
+            &state.audit,
+            &caller,
+            "delete",
+            MESSAGE_OVERRIDES_RESOURCE,
+            Some(&format!("{locale}/{key}")),
+            Some(message_overrides_audit_detail(std::slice::from_ref(change))),
+        )
+        .await;
+    }
+    Ok(MessageOverridesRemoved {
+        removed: usize::from(removed.is_some()),
+    })
+}
+
+/// Reset every text of one locale (admin; twin of REST
+/// `DELETE /api/message-overrides/locales/{locale}`). Audited only when rows
+/// were removed.
+#[tauri::command]
+async fn message_overrides_reset_locale(
+    state: State<'_, AppState>,
+    locale: String,
+) -> Result<MessageOverridesRemoved, BantoError> {
+    message_overrides_reset_locale_body(&state, &locale).await
+}
+
+async fn message_overrides_reset_locale_body(
+    state: &AppState,
+    locale: &str,
+) -> Result<MessageOverridesRemoved, BantoError> {
+    let caller = require_role(state, Role::Admin, MESSAGE_OVERRIDES_RESOURCE).await?;
+    let removed = state.message_overrides.reset_locale(locale).await?;
+    if !removed.is_empty() {
+        record_ok(
+            &state.audit,
+            &caller,
+            "delete",
+            MESSAGE_OVERRIDES_RESOURCE,
+            Some(locale),
+            Some(message_overrides_audit_detail(&removed)),
+        )
+        .await;
+    }
+    Ok(MessageOverridesRemoved {
+        removed: removed.len(),
+    })
 }
 
 /// Body of [`settings_set`]. Freshness audit of #266 (P2-2, S-103): keys in
@@ -5968,6 +6122,18 @@ pub fn run() {
                 }
             };
             // [scaffold:config-drafts] end
+            // Message overrides (Issue #1266, ADR-0044): the service checks
+            // every save against the standard texts built into this binary,
+            // as in `banto-serve`. A failure is a broken build
+            // (`messages/*.json`), not a state of the database.
+            let message_overrides = match admin_template_core::open_message_overrides(&db) {
+                Ok(service) => service,
+                Err(err) => {
+                    exit_startup_refused(format_args!(
+                        "標準の文言を読めませんでした: {err}"
+                    ));
+                }
+            };
             // Issue #1162: with the attachments directory (the same
             // `{data_dir}/attachments` `AttachmentsService` is built on
             // below), a backup carries the files its `attachments` rows
@@ -6216,6 +6382,7 @@ pub fn run() {
                     // [scaffold:config-drafts] begin
                     config_drafts.clone(),
                     // [scaffold:config-drafts] end
+                    message_overrides.clone(),
                     users.clone(),
                     settings.clone(),
                     audit.clone(),
@@ -6274,6 +6441,7 @@ pub fn run() {
                 // [scaffold:config-drafts] begin
                 config_drafts,
                 // [scaffold:config-drafts] end
+                message_overrides,
                 auth: Mutex::new(AuthSlot::new(initial_auth)),
                 firewall_change_running: std::sync::atomic::AtomicBool::new(false),
                 auth_io: AuthIo::production(&users, &settings),
@@ -6340,6 +6508,11 @@ pub fn run() {
             settings_set,
             login_notice_get,
             login_notice_set,
+            message_overrides_get,
+            message_overrides_list,
+            message_overrides_save,
+            message_overrides_reset,
+            message_overrides_reset_locale,
             ui_settings_get,
             ui_settings_set,
             ui_settings_delete,

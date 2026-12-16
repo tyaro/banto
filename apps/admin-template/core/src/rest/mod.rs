@@ -19,6 +19,11 @@
 //! | GET    | `/api/events`        | -              | SSE stream of `ServerEvent` |
 //! | GET    | `/api/login-notice`  | -              | `{notice}` (NO auth required) |
 //! | PUT    | `/api/login-notice`  | `{notice}`     | `{notice}` (admin) |
+//! | GET    | `/api/message-overrides` | -          | `{fingerprint,overrides}` (NO auth required; `overrides` = locale -> key -> text, `Cache-Control: no-store`, #1266) |
+//! | GET    | `/api/message-overrides/rows` | -     | `{fingerprint,rows}` (admin; every stored row with its `status`) |
+//! | PUT    | `/api/message-overrides` | `{entries: [{locale,key,text}]}` | `{saved}` (admin; all or nothing, a refused entry -> 422 with `field` = `<locale>/<key>`) |
+//! | DELETE | `/api/message-overrides/locales/{locale}/keys/{key}` | - | `{removed}` (admin; back to the standard text) |
+//! | DELETE | `/api/message-overrides/locales/{locale}` | - | `{removed}` (admin; the whole locale back to the standard texts) |
 // [scaffold:items] begin (Route table doc rows)
 //! | POST   | `/api/items/list`    | `ListParams`   | `ListResult<Item>` (any role) |
 //! | GET    | `/api/items/{id}`    | -              | `Item` (any role)      |
@@ -278,6 +283,7 @@ use banto_server::routes::{config_drafts_router, ConfigDraftsAccess, ConfigDraft
 
 use crate::audit::AuditLogService;
 use crate::backup::BackupService;
+use crate::message_overrides::MessageOverridesService;
 use crate::resources::AppResources;
 // [scaffold:items] begin
 use crate::items::{ImportResult, Item, ItemImportRow, ItemInput, ItemsService};
@@ -491,6 +497,25 @@ pub fn resources_router(
     let _ = (&resources, &audit, &auth);
     Router::new()
         // [banto:add-resource:rest-routers]
+        .layer(middleware::from_fn(require_banto_client_header))
+}
+
+/// `/api/message-overrides*` (Issue #1266, ADR-0044 decision 6), behind the
+/// same CSRF header check as [`api_router`]: the public read of the texts in
+/// use, and the admin-only list, save and resets. Kept apart from
+/// `api_router` (like [`resources_router`]) so it does not change
+/// [`Services`] and its call sites: the two servers (`bin/banto-serve.rs`,
+/// `src-tauri`'s `start_embedded_server`) merge this next to `api_router`.
+/// `service` is the one [`crate::open_message_overrides`] built at startup.
+/// The routes, their floor (`Role::Admin`) and their audit rows are
+/// `banto_server::routes::message_overrides_router`'s; the Tauri twins are
+/// `src-tauri`'s `message_overrides_*`.
+pub fn message_overrides_api_router(
+    service: MessageOverridesService,
+    audit: AuditLogService,
+    auth: AuthState,
+) -> Router {
+    banto_server::routes::message_overrides_router(service, audit, auth)
         .layer(middleware::from_fn(require_banto_client_header))
 }
 // [scaffold:config-drafts] begin

@@ -762,6 +762,16 @@ async fn main() {
         }
     };
     // [scaffold:config-drafts] end
+    // Message overrides (Issue #1266, ADR-0044): the service checks every
+    // save against the standard texts built into this binary. A failure here
+    // is a broken build (`messages/*.json`), not a state of the database.
+    let message_overrides = match admin_template_core::open_message_overrides(&db) {
+        Ok(service) => service,
+        Err(err) => {
+            eprintln!("banto-serve: 起動できません: 標準の文言を読めませんでした: {err}");
+            std::process::exit(1);
+        }
+    };
     // Issue #1162: with the attachments directory, a backup carries the files
     // its `attachments` rows point at. (PostgreSQL: the service refuses every
     // operation, and `db_path` is a URL - no directory to hand over.)
@@ -989,6 +999,13 @@ async fn main() {
         events.clone(),
     ));
     // [scaffold:config-drafts] end
+    // `/api/message-overrides*` (Issue #1266), next to `api_router` too.
+    let added_resources =
+        added_resources.merge(admin_template_core::rest::message_overrides_api_router(
+            message_overrides,
+            audit.clone(),
+            auth.clone(),
+        ));
     let settings_for_messages = settings.clone();
     let backup_shutdown = backup.clone();
     let services = Services {

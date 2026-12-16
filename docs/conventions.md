@@ -863,7 +863,7 @@ LAN 閲覧公開（#189）の `publicViewer` は**4番目のモードではな�
   （`migrations-sqlite/`・`migrations-postgres/`）と、利用者をほかのアプリ（発行元）に任せる参加のアプリ向けの、
   土台だけの組 `MigrationSet::Joiner`（`migrations-joiner-sqlite/`・`migrations-joiner-postgres/`。`users` が無い。
   0001 からの別の連番で、基準版は `JOINER_BASELINE_MIGRATION_VERSION`、必須の表は settings・audit_log・ui_settings）。
-  土台の表（settings・audit_log・ui_settings・attachments・設定の下書きの 4 表）の定義は両方の組にある。
+  土台の表（settings・audit_log・ui_settings・message_overrides・attachments・設定の下書きの 4 表）の定義は両方の組にある。
   **列や索引を足すときは、両方の組に、それぞれの新しい連番で足す**（どちらも追記のみ。連番は揃えない）。
   `verify:architecture` の `foundation-tables-two-sets` が、migration を順に流した結果の「同じ名前の表・列・制約・
   索引」の定義と列の並びを方言ごとに突き合わせる（判定は `scripts/lib/migration-sets.mjs`）。比べる表は、

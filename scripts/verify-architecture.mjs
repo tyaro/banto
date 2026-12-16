@@ -511,6 +511,18 @@ const isAllowedPackageImport = (spec) =>
 		{ tauri: 'ui_settings_set', rest: 'PUT /api/ui-settings/{key}', role: 'Viewer' },
 		{ tauri: 'ui_settings_delete', rest: 'DELETE /api/ui-settings/{key}', role: 'Viewer' },
 		{ tauri: 'login_notice_set', rest: 'PUT /api/login-notice', role: 'Admin' },
+		// Issue #1266（ADR-0044 決定 6）: 画面の文言の上書きの保存と、標準へ戻す 2 つ（管理者だけ）。
+		{ tauri: 'message_overrides_save', rest: 'PUT /api/message-overrides', role: 'Admin' },
+		{
+			tauri: 'message_overrides_reset',
+			rest: 'DELETE /api/message-overrides/locales/{locale}/keys/{key}',
+			role: 'Admin'
+		},
+		{
+			tauri: 'message_overrides_reset_locale',
+			rest: 'DELETE /api/message-overrides/locales/{locale}',
+			role: 'Admin'
+		},
 		{ tauri: 'audit_config_apply', rest: 'PUT /api/audit-log/config', role: 'Admin' },
 		{ tauri: 'backups_create', rest: 'POST /api/backups', role: 'Admin' },
 		{ tauri: 'postgres_backups_create', rest: 'POST /api/postgres-backups', role: 'Admin' },
@@ -543,6 +555,8 @@ const isAllowedPackageImport = (spec) =>
 		{ tauri: 'audit_config_get', rest: 'GET /api/audit-log/config', role: 'Admin' },
 		{ tauri: 'audit_log_list', rest: 'POST /api/audit-log/list', role: 'Admin' },
 		{ tauri: 'system_info', rest: 'GET /api/system/info', role: 'Admin' },
+		// Issue #1266: 上書きの一覧（状態つき）は管理者だけ。配信用の読み取りは認証なしなので対象外。
+		{ tauri: 'message_overrides_list', rest: 'GET /api/message-overrides/rows', role: 'Admin' },
 		// [scaffold:config-drafts] begin
 		// Issue #938: 設定の下書きの読み取り 5 つ（「読む」のガード。床は DUAL_PATH の 9 つと同じ読み方）。
 		{ tauri: 'config_list', rest: 'GET /api/config', role: 'Admin' },
@@ -648,6 +662,10 @@ const isAllowedPackageImport = (spec) =>
 		'items_get',
 		'items_list',
 		'login_notice_get',
+		// Issue #1266: the texts in use (no session, like `login_notice_get`) and the
+		// admin's list (role floor in ROLE_READ).
+		'message_overrides_get',
+		'message_overrides_list',
 		'ping',
 		// Issue #219 PR-C2: the reach check of the live listener (admin, like
 		// server_status). Desktop-only by nature - no REST twin.
@@ -674,6 +692,8 @@ const isAllowedPackageImport = (spec) =>
 		// [banto:add-resource:rest-read]
 		'GET /api/auth/status',
 		'GET /api/login-notice',
+		'GET /api/message-overrides',
+		'GET /api/message-overrides/rows',
 		'GET /api/auth/check',
 		'GET /api/auth/identity',
 		'GET /api/events',
@@ -1167,7 +1187,7 @@ const isAllowedPackageImport = (spec) =>
 // アプリ向けの土台だけの組（`migrations-joiner-sqlite/`・`migrations-joiner-postgres/`。`users` が
 // 無い）。リリース済みの従来の組は追記のみで、`ui_settings`・`auth.disabled` の既定が `users` に
 // 依るので、土台の側だけを取り出せない。そこで土台の表（settings・audit_log・ui_settings・
-// attachments・設定の下書きの 4 表）の定義が 2 か所にある。片方の組にだけ列や索引を足すと、
+// message_overrides・attachments・設定の下書きの 4 表）の定義が 2 か所にある。片方の組にだけ列や索引を足すと、
 // その組のアプリだけが静かに壊れる（サービス層は 1 つで、両方の組の DB に同じ SQL を流す）。
 // ここで、migration を順に流した結果の「同じ名前の表・列・索引」を方言ごとに突き合わせる。比べる表は
 // 一覧（必須の土台の表＋有効な任意の機能の表）で決め、両方の組にあること・参加の組にそれ以外が無いことも見る

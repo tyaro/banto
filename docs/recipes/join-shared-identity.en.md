@@ -53,7 +53,7 @@ A joining app's database is made by the foundation-only set `MigrationSet::Joine
     `BASELINE_MIGRATION_VERSION`). The same content at a version within either baseline would make a restore
     take another set's database for "the same set", so `pnpm verify:architecture` and the `joiner_set` tests
     refuse it.
-- **A change to a foundation table (settings, audit_log, ui_settings, attachments, the four config-draft
+- **A change to a foundation table (settings, audit_log, ui_settings, message_overrides, attachments, the four config-draft
   tables) goes into both sets** (the standard set and the joiner set, as a new migration in each). The list of
   tables the agreement check looks at, and the intended difference (the owner column of `ui_settings`), are in
   `scripts/lib/migration-sets.mjs`. The foundation tables are Banto's; changing them in a derived app is not

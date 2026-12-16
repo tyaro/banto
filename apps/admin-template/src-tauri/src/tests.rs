@@ -18,6 +18,9 @@ mod local_documents;
 // Issue #1071: the settings screen's documents folder
 // (`src/tests/documents_setting.rs`).
 mod documents_setting;
+// Issue #1266 / ADR-0044: the `message_overrides_*` commands
+// (`src/tests/message_overrides.rs`).
+mod message_overrides;
 
 /// [`auth_config_apply_with_permissions_body`] without permissions,
 /// returning just the settings (most tests do not care about them).
@@ -176,6 +179,8 @@ async fn app_state() -> AppState {
         // [scaffold:config-drafts] begin
         config_drafts: config_drafts_for_tests!(pool),
         // [scaffold:config-drafts] end
+        message_overrides: admin_template_core::open_message_overrides(&pool)
+            .expect("the message catalog"),
         auth: Mutex::new(AuthSlot::default()),
         firewall_change_running: std::sync::atomic::AtomicBool::new(false),
         auth_config_lock: AsyncMutex::new(()),
@@ -243,6 +248,8 @@ async fn app_state_in(dir: &tempfile::TempDir) -> AppState {
         // [scaffold:config-drafts] begin
         config_drafts: config_drafts_for_tests!(pool),
         // [scaffold:config-drafts] end
+        message_overrides: admin_template_core::open_message_overrides(&pool)
+            .expect("the message catalog"),
         auth: Mutex::new(AuthSlot::default()),
         firewall_change_running: std::sync::atomic::AtomicBool::new(false),
         auth_config_lock: AsyncMutex::new(()),
