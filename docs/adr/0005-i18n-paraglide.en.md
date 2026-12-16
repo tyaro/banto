@@ -128,3 +128,6 @@ The current primary sources are
 message-key rule) and this ADR (the layer decision). The old references in code
 were rewritten to conventions §13 / ADR-0005 on the same day. The body itself
 stays unchanged per the ADR immutability rule.
+
+Addendum (2026-12-16): [ADR-0044](0044-runtime-message-overrides.en.md) adds run-time overrides, so that a deployed
+app can rename terms and add languages. The decision here to use Paraglide does not change.
