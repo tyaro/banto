@@ -124,6 +124,38 @@ for (const [locale, name, standard] of [
 	});
 }
 
+test('a reload keeps the scroll position although the page waits for the overrides', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1280, height: 320 });
+	await serve(page, () => ({ fingerprint: FINGERPRINT, overrides: OVERRIDES }), { loggedIn: true });
+	// Long enough that the page's first navigation ends on the splash.
+	await page.route('**/api/message-overrides', async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		await route.fallback();
+	});
+	const nav = page.getByRole('navigation').first();
+	const settings = nav.getByRole('link', { name: SETTINGS, exact: true });
+	const scrollY = () => page.evaluate(() => window.scrollY);
+
+	await page.goto('/settings/account');
+	await expect(settings).toBeVisible();
+	await page.evaluate(() => window.scrollTo({ top: 120, behavior: 'instant' }));
+	expect(await scrollY()).toBe(120);
+
+	// Twice: the second one starts from a position that was put back.
+	for (let round = 0; round < 2; round++) {
+		await page.reload();
+		await expect(settings).toBeVisible();
+		await expect.poll(scrollY).toBe(120);
+	}
+
+	// Another page opens at its top.
+	await settings.click();
+	await page.waitForURL((url) => url.pathname !== '/settings/account');
+	await expect.poll(scrollY).toBe(0);
+});
+
 test('without a connection: a copy of this build is used, a copy for other keys is not', async ({
 	browser
 }) => {

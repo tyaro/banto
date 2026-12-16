@@ -437,6 +437,29 @@ async fn a_save_is_limited_by_the_service_not_by_the_http_body() {
     assert_eq!(answers[0], answers[1]);
 }
 
+/// A tab left open while the server was updated: its save names the old
+/// catalog and is refused before anything is written or audited.
+#[tokio::test]
+async fn a_save_prepared_against_another_catalog_is_refused() {
+    let bench = bench().await;
+    let put = |fingerprint: &str| {
+        let mut body = bench.save_body("ja", "書きたい文言");
+        body["fingerprint"] = json!(fingerprint);
+        request("PUT", PUBLIC, Some(&bench.admin), Some(body))
+    };
+    let (status, body) = bench.call(put(&"0".repeat(64))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["kind"], "conflict");
+    let (_, list) = bench
+        .call(request("GET", ROWS, Some(&bench.admin), None))
+        .await;
+    assert_eq!(list["rows"], json!([]));
+    assert!(bench.audit_rows().await.is_empty());
+
+    let (status, body) = bench.call(put(&bench.fingerprint)).await;
+    assert_eq!((status, body), (StatusCode::OK, json!({ "saved": 1 })));
+}
+
 #[tokio::test]
 async fn a_refused_save_writes_nothing_and_names_the_entry() {
     let bench = bench().await;
