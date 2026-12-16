@@ -14,7 +14,12 @@ export async function serveOnTauriOrigin(page: Page, baseURL: string | undefined
 	if (!baseURL) throw new Error('project baseURL is required');
 	await page.route(`${TAURI_ORIGIN}/**`, async (route) => {
 		const url = new URL(route.request().url());
-		const response = await route.fetch({ url: new URL(url.pathname + url.search, baseURL).href });
+		const response = await route.fetch({
+			url: new URL(url.pathname + url.search, baseURL).href,
+			// The preview server may close an idle kept-alive connection just as the
+			// next file is asked for: ECONNRESET, the only error this retries.
+			maxRetries: 3
+		});
 		try {
 			await route.fulfill({ response });
 		} catch (error) {
