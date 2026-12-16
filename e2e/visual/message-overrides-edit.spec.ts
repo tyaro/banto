@@ -296,9 +296,11 @@ for (const locale of ['ja', 'en'] as const) {
 				}
 				return clone.innerText.match(/[A-Za-z]{2,}/g) ?? [];
 			});
-			// The codes of the two languages, the one technical term the help text names, and the
-			// name of who saved the text.
-			expect(words.filter((word) => !['ja', 'en', 'HTML', 'Admin'].includes(word))).toEqual([]);
+			// The codes of the two languages, the technical term the help text names, the file format
+			// of the two buttons, and the name of who saved the text.
+			expect(words.filter((word) => !['ja', 'en', 'HTML', 'CSV', 'Admin'].includes(word))).toEqual(
+				[]
+			);
 		}
 	});
 }
