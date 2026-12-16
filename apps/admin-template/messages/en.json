@@ -1869,5 +1869,6 @@
   "messageOverrides.csvLimitTooLarge": "This is more than one save takes ({size} MB; the most is {max} MB). Split the file and import the parts.",
   "messageOverrides.csvSave": "Save {count} texts",
   "messageOverrides.csvClose": "Close",
+  "messageOverrides.csvTextsChanged": "Some texts of this file were changed elsewhere after this confirmation was shown. Nothing was saved. The confirmation now shows the current texts; check it again before you save.",
   "messageOverrides.csvSaved": "Saved {count} texts."
 }

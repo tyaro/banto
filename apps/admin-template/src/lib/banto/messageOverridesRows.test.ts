@@ -38,6 +38,7 @@ const stored = (over: Partial<MessageOverrideRow>): MessageOverrideRow => ({
 	status: 'active',
 	updatedAt: '2026-12-16 00:00:00',
 	updatedBy: 'admin',
+	revision: '0123456789abcdef',
 	...over
 });
 

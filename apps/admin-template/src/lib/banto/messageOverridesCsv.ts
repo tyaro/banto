@@ -154,6 +154,8 @@ export interface CsvImportPlan {
 	readonly changes: readonly CsvChange[];
 	/** What a save sends: one entry per change, in the file's order. */
 	readonly entries: readonly MessageOverrideEntry[];
+	/** For each entry the `revision` of the row it replaces (`null`: none), as `before` showed it. */
+	readonly replaces: readonly (string | null)[];
 	readonly created: number;
 	readonly rewritten: number;
 	/** Lines that change nothing: an empty `text`, or the text that is already there. */
@@ -390,6 +392,9 @@ export function planCsvImport(
 		});
 	}
 
+	const replaces = changes.map(
+		({ locale, key }) => storedByPair.get(pairOf(locale, key))?.revision ?? null
+	);
 	const entries = changes.map(({ locale, key, after }) => ({ locale, key, text: after }));
 	let limit: CsvLimit | null = null;
 	if (entries.length > MAX_OVERRIDES_PER_SAVE) {
@@ -405,6 +410,7 @@ export function planCsvImport(
 			rows,
 			changes,
 			entries,
+			replaces,
 			created: changes.length - rewritten,
 			rewritten,
 			unchanged,

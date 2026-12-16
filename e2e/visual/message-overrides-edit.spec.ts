@@ -44,6 +44,7 @@ interface Row {
 	status: Status;
 	updatedAt: string;
 	updatedBy: string;
+	revision: string;
 }
 
 const row = (locale: Locale, key: string, text: string, over: Partial<Row> = {}): Row => ({
@@ -55,6 +56,7 @@ const row = (locale: Locale, key: string, text: string, over: Partial<Row> = {})
 	status: 'active',
 	updatedAt: '2026-12-16 00:00:00',
 	updatedBy: 'Admin',
+	revision: `rev:${text}`,
 	...over
 });
 

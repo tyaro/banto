@@ -81,7 +81,7 @@
 	let filter = $state<EditorFilter>('all');
 	let selectedKey = $state<string | null>(null);
 	let draft = $state('');
-	let busy = $state<'save' | 'reset' | 'export' | 'import' | null>(null);
+	let busy = $state<'save' | 'reset' | 'export' | 'read' | 'import' | null>(null);
 	/** The outcome of the last save / reset: shown until the next action. */
 	let done = $state<string | null>(null);
 	let failure = $state<{ summary: string; details: string[] } | null>(null);
@@ -487,6 +487,7 @@
 			};
 			return;
 		}
+		busy = 'read'; // A slow file: no second one until this one is read.
 		try {
 			const decoded = decodeCsvFile(new Uint8Array(await file.arrayBuffer()));
 			if (!alive) return;
@@ -498,6 +499,8 @@
 				ok: false,
 				text: `${m['messageOverrides.csvReadFailed']()} ${m['messageOverrides.serverDetail']({ detail })}`
 			};
+		} finally {
+			if (alive) busy = null;
 		}
 	}
 
@@ -517,7 +520,7 @@
 		done = null;
 		failure = null;
 		try {
-			await saveMessageOverrides(plan.entries);
+			await saveMessageOverrides(plan.entries, plan.replaces);
 			if (!alive) return;
 			await refresh();
 			outcomeOnTop = true;
@@ -525,9 +528,15 @@
 			await closeImport();
 		} catch (err) {
 			if (!alive) return;
-			// The confirmation stays open, with the reason (another version: the banner above it).
+			// The confirmation stays open, with the reason.
 			if (isProviderError(err) && err.body.kind === 'conflict') {
-				outdated = true;
+				// Either the server is of another version (the banner above says so), or
+				// somebody changed a text of this file after it was shown: the rows read
+				// again give the confirmation its new "now" texts and changes.
+				await refresh();
+				if (alive && list !== null && !versionMismatch) {
+					failure = { summary: m['messageOverrides.csvTextsChanged'](), details: [] };
+				}
 				return;
 			}
 			failure = describeFailure(

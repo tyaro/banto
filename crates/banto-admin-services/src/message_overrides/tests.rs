@@ -596,9 +596,91 @@ async fn round_trip(svc: &MessageOverridesService) {
     assert_eq!(left[0].locale, "en");
 }
 
+/// `save_if_unchanged`: one text that is not what was shown any more refuses
+/// the whole save; rows the save does not name do not matter.
+async fn a_save_of_shown_texts(svc: &MessageOverridesService) {
+    svc.reset_locale("ja").await.unwrap();
+    svc.reset_locale("en").await.unwrap();
+    svc.save(&[input("en", "greeting.plain", "shown")], "alice")
+        .await
+        .unwrap();
+    let shown = svc.list().await.unwrap().rows[0].revision.clone();
+    let entries = [
+        input("ja", "greeting.plain", "新しい"),
+        input("en", "greeting.plain", "new"),
+    ];
+    let save = |replaces: Vec<Option<String>>| async move {
+        svc.save_if_unchanged(
+            &[
+                input("ja", "greeting.plain", "新しい"),
+                input("en", "greeting.plain", "new"),
+            ],
+            Some(&replaces),
+            "alice",
+        )
+        .await
+    };
+    let texts = || async {
+        let rows = svc.list().await.unwrap().rows;
+        rows.into_iter()
+            .map(|row| (row.locale, row.text))
+            .collect::<Vec<_>>()
+    };
+    let pair = |locale: &str, text: &str| (locale.to_string(), text.to_string());
+
+    // Changed since: the first entry, which is as shown, is not kept either.
+    svc.save(&[input("en", "greeting.plain", "another's")], "bob")
+        .await
+        .unwrap();
+    let refused = save(vec![None, Some(shown.clone())]).await;
+    assert!(matches!(refused, Err(BantoError::Conflict { .. })));
+    assert_eq!(texts().await, [pair("en", "another's")]);
+
+    // Removed since, and: a row where there was none.
+    svc.reset("en", "greeting.plain").await.unwrap();
+    let refused = save(vec![None, Some(shown.clone())]).await;
+    assert!(matches!(refused, Err(BantoError::Conflict { .. })));
+    svc.save(
+        &[
+            input("ja", "greeting.plain", "別の人"),
+            input("en", "greeting.plain", "shown"),
+        ],
+        "bob",
+    )
+    .await
+    .unwrap();
+    let refused = save(vec![None, Some(shown.clone())]).await;
+    assert!(matches!(refused, Err(BantoError::Conflict { .. })));
+    assert_eq!(texts().await, [pair("en", "shown"), pair("ja", "別の人")]);
+
+    // As shown: saved, whatever happened to other rows.
+    svc.reset("ja", "greeting.plain").await.unwrap();
+    svc.save(&[input("ja", "greeting.hello", "{name}")], "bob")
+        .await
+        .unwrap();
+    assert_eq!(save(vec![None, Some(shown)]).await.unwrap().len(), 2);
+    assert_eq!(
+        texts().await,
+        [
+            pair("en", "new"),
+            pair("ja", "{name}"),
+            pair("ja", "新しい")
+        ]
+    );
+
+    let errors = field_errors(
+        svc.save_if_unchanged(&entries, Some(&[None]), "alice")
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(errors[0].0, "replaces");
+}
+
 #[tokio::test]
 async fn save_list_delivery_and_reset_on_sqlite() {
-    round_trip(&service().await).await;
+    let svc = service().await;
+    round_trip(&svc).await;
+    a_save_of_shown_texts(&svc).await;
 }
 
 #[cfg(feature = "postgres")]
@@ -707,6 +789,7 @@ mod pg_message_overrides {
         assert!(!svc.delivery().await.unwrap().overrides.contains_key("ja"));
 
         a_waiting_save_reports_the_text_it_replaced(&svc, &db).await;
+        a_save_of_shown_texts(&svc).await;
 
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DROP SCHEMA IF EXISTS {schema} CASCADE"
@@ -842,6 +925,7 @@ fn the_wire_names_are_camel_case() {
         locale: "ja".to_string(),
         key: "k".to_string(),
         text: "t".to_string(),
+        revision: "r".to_string(),
         source_text: "s".to_string(),
         standard_text: None,
         status: MessageOverrideStatus::PlaceholderMismatch,
@@ -851,7 +935,7 @@ fn the_wire_names_are_camel_case() {
     assert_eq!(
         serde_json::to_value(&row).unwrap(),
         json!({
-            "locale": "ja", "key": "k", "text": "t", "sourceText": "s",
+            "locale": "ja", "key": "k", "text": "t", "revision": "r", "sourceText": "s",
             "standardText": null, "status": "placeholderMismatch",
             "updatedAt": "2026-01-01 00:00:00", "updatedBy": "alice",
         })

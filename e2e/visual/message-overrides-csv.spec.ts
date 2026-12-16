@@ -48,6 +48,7 @@ interface Row {
 	status: 'active';
 	updatedAt: string;
 	updatedBy: string;
+	revision: string;
 }
 type Entry = { locale: string; key: string; text: string };
 
@@ -59,7 +60,8 @@ const row = (locale: Locale, key: string, text: string): Row => ({
 	standardText: copy[locale][key] ?? null,
 	status: 'active',
 	updatedAt: '2026-12-16 00:00:00',
-	updatedBy: 'Admin'
+	updatedBy: 'Admin',
+	revision: `rev:${text}`
 });
 
 interface Server {
@@ -89,12 +91,19 @@ async function serve(page: Page, locale: Locale, rows: Row[] = []): Promise<Serv
 			return route.fulfill({ json: { fingerprint: server.fingerprint, rows: server.rows } });
 		}
 		if (path === '/api/message-overrides' && method === 'PUT') {
-			const { entries, fingerprint } = request.postDataJSON() as {
+			const { entries, fingerprint, replaces } = request.postDataJSON() as {
 				entries: Entry[];
 				fingerprint?: string;
+				replaces?: (string | null)[];
 			};
 			if (fingerprint !== server.fingerprint) {
 				return route.fulfill({ status: 409, json: { kind: 'conflict', message: '版が違います' } });
+			}
+			const stored = entries.map(
+				(e) => server.rows.find((r) => r.locale === e.locale && r.key === e.key)?.revision ?? null
+			);
+			if (JSON.stringify(replaces) !== JSON.stringify(stored)) {
+				return route.fulfill({ status: 409, json: { kind: 'conflict', message: '変わりました' } });
 			}
 			server.saves.push(entries);
 			if (server.refuse) {
@@ -486,6 +495,54 @@ test('a server updated while the confirmation is open refuses the import', async
 	await expect(panelSave(page)).toBeDisabled();
 	expect(server.saves).toEqual([]);
 	expect(server.rows).toEqual([]);
+});
+
+test('a text changed elsewhere while the confirmation is open: nothing is saved, and the confirmation shows it', async ({
+	page
+}) => {
+	const server = await serve(page, 'ja', [row('ja', PLAIN, '見せた文言')]);
+	await openScreen(page);
+	await chooseFile(page, csvFile(HEADER, `ja,${PLAIN},,環境設定`, `ja,${OTHER},,トップ`));
+	await expect(changes(page).first()).toContainText('見せた文言');
+
+	// Another administrator saves one of the two texts.
+	server.rows = [row('ja', PLAIN, '別の人の文言')];
+	await panelSave(page).click();
+	await expect(page.getByTestId('overrides-csv-failure')).toContainText(t('ja', 'csvTextsChanged'));
+	await expect(changes(page).first()).toContainText('別の人の文言');
+	await expect(page.getByTestId('overrides-version-mismatch')).toHaveCount(0);
+	expect(server.saves).toEqual([]);
+	expect(server.rows.map((r) => r.text)).toEqual(['別の人の文言']);
+
+	// Looked at again, it can be saved.
+	await panelSave(page).click();
+	await expect(panel(page)).toHaveCount(0);
+	expect(server.rows.map((r) => r.text)).toEqual(['環境設定', 'トップ']);
+});
+
+test('while a slow file is being read, another one cannot be chosen', async ({ page }) => {
+	await serve(page, 'ja');
+	await page.addInitScript(() => {
+		const read = File.prototype.arrayBuffer;
+		File.prototype.arrayBuffer = async function () {
+			if (this.name === 'slow.csv') {
+				await new Promise<void>((resolve) =>
+					addEventListener('e2e-release', () => resolve(), { once: true })
+				);
+			}
+			return read.call(this);
+		};
+	});
+	await openScreen(page);
+	await chooseFile(page, csvFile(HEADER, `ja,${PLAIN},,遅い`), 'slow.csv');
+	await expect(page.getByTestId('overrides-csv-import')).toBeDisabled();
+	await chooseFile(page, csvFile(HEADER, `ja,${PLAIN},,速い`), 'fast.csv');
+	await expect(panel(page)).toHaveCount(0);
+	await page.evaluate(() => dispatchEvent(new Event('e2e-release')));
+	await expect(page.getByTestId('overrides-csv-file')).toContainText('slow.csv');
+	await expect(changes(page)).toContainText('遅い');
+	await page.getByTestId('overrides-csv-close').click();
+	await expect(page.getByTestId('overrides-csv-import')).toBeEnabled();
 });
 
 test('an unsaved text in the editor is asked about before the confirmation opens', async ({

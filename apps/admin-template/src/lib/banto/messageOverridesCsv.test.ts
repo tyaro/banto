@@ -40,7 +40,8 @@ const stored = (locale: string, key: string, text: string): MessageOverrideRow =
 	standardText: null,
 	status: 'active',
 	updatedAt: '2026-12-16 00:00:00',
-	updatedBy: 'Admin'
+	updatedBy: 'Admin',
+	revision: `rev:${text}`
 });
 
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -192,6 +193,7 @@ describe('planCsvImport', () => {
 			{ locale: 'ja', key: 'nav.home', text: 'トップ' },
 			{ locale: 'ja', key: 'nav.count', text: '計 {count} 件' }
 		]);
+		expect(result.replaces).toEqual([null, 'rev:全 {count} 件']);
 		expect(canSaveImport(result)).toBe(true);
 	});
 

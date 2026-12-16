@@ -1869,5 +1869,6 @@
   "messageOverrides.csvLimitTooLarge": "一度に保存できる量を超えています（{size} MB。上限は {max} MB）。ファイルを分けて取り込んでください。",
   "messageOverrides.csvSave": "{count} 件を保存",
   "messageOverrides.csvClose": "閉じる",
+  "messageOverrides.csvTextsChanged": "確認を出したあとで、このファイルの対象の文言がほかの画面で変わりました。1 件も保存していません。今の文言で確認を出し直したので、もう一度確かめてから保存してください。",
   "messageOverrides.csvSaved": "{count} 件を保存しました。"
 }
