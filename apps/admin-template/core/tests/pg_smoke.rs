@@ -42,6 +42,8 @@ async fn reset_schema(url: &str) {
         // Issue #938 (`0016_config_drafts.sql`). `IF EXISTS`, so this also holds
         // in an app that removed the option.
         "DROP TABLE IF EXISTS config_locks, config_drafts, config_history, config_published CASCADE",
+        // Issue #1266 (`0018_message_overrides.sql`).
+        "DROP TABLE IF EXISTS message_overrides CASCADE",
         "DROP FUNCTION IF EXISTS banto_audit_parent_detail(TEXT, TEXT)",
         "DROP TABLE IF EXISTS _sqlx_migrations",
     ] {
@@ -565,6 +567,7 @@ async fn app_layer_crud_round_trips_on_postgres() {
     // [scaffold:config-drafts] begin
     config_drafts_on_postgres(&db).await;
     // [scaffold:config-drafts] end
+    message_overrides_on_postgres(&db).await;
 
     // --- backup: SQLite-only, so every op must Err (never panic) on Postgres --
     // V2 owner decision D3 (PR4): backup/restore is a SQLite-only feature.
@@ -1591,6 +1594,75 @@ async fn config_drafts_on_postgres(db: &banto_storage::Db) {
     }
 }
 // [scaffold:config-drafts] end
+
+/// Issue #1266 (ADR-0044): message overrides on the standard set's
+/// PostgreSQL migration (`0018_message_overrides.sql`), through the service
+/// the app opens. The keys are picked from the catalog (no key of the
+/// template is named: a scaffold preset removes groups of them).
+async fn message_overrides_on_postgres(db: &banto_storage::Db) {
+    use admin_template_core::message_overrides::{MessageOverrideInput, MessageOverrideStatus};
+
+    let service = admin_template_core::open_message_overrides(db).expect("open_message_overrides");
+    let catalog = service.catalog().clone();
+    let base = admin_template_core::MESSAGE_BASE_LOCALE;
+    let overridable = |key: &&str| {
+        !admin_template_core::MESSAGE_OVERRIDE_EXCLUDED_PREFIXES
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
+    };
+    let keys: Vec<&str> = catalog.keys().filter(overridable).take(3).collect();
+    let entries: Vec<MessageOverrideInput> = keys
+        .iter()
+        .map(|key| {
+            let mut text = "override".to_string();
+            for name in catalog.placeholders(key).unwrap() {
+                text.push_str(&format!(" {{{name}}}"));
+            }
+            MessageOverrideInput {
+                locale: base.to_string(),
+                key: key.to_string(),
+                text,
+            }
+        })
+        .collect();
+    assert_eq!(
+        service.save(&entries, "tester").await.expect("save").len(),
+        keys.len()
+    );
+    // All or nothing: one unknown key, and the valid entry is not written.
+    let mut refused = entries.clone();
+    refused[0].text = "not written".to_string();
+    refused.push(MessageOverrideInput {
+        locale: base.to_string(),
+        key: "no.such.key.of.this.app".to_string(),
+        text: "x".to_string(),
+    });
+    service
+        .save(&refused, "tester")
+        .await
+        .expect_err("an unknown key");
+
+    let delivery = service.delivery().await.expect("delivery");
+    assert_eq!(delivery.fingerprint, catalog.fingerprint());
+    assert_eq!(delivery.overrides[base].len(), keys.len());
+    assert_eq!(delivery.overrides[base][keys[0]], entries[0].text);
+    let rows = service.list().await.expect("list").rows;
+    assert_eq!(rows.len(), keys.len());
+    assert!(rows
+        .iter()
+        .all(|row| row.status == MessageOverrideStatus::Active && !row.updated_at.is_empty()));
+
+    assert!(service.reset(base, keys[0]).await.expect("reset").is_some());
+    assert_eq!(
+        service
+            .reset_locale(base)
+            .await
+            .expect("reset_locale")
+            .len(),
+        keys.len() - 1
+    );
+    assert!(service.list().await.expect("list").rows.is_empty());
+}
 
 // Issue #207 / roadmap M10: keep this in the existing smoke test so no other
 // test resets the shared schema while these concurrent transactions are live.

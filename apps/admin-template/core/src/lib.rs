@@ -28,6 +28,8 @@ pub mod startup;
 // it through the crate's internal entry points.
 #[cfg(test)]
 mod joiner_set_tests;
+#[cfg(test)]
+mod message_overrides_tests;
 
 // Theme C (docs/template-scope.md §7): the domain-agnostic services moved to
 // the shared `banto-admin-services` crate to shrink the surface a template
@@ -54,6 +56,53 @@ pub use banto_admin_services::{
 /// so both paths judge with the same catalog (conventions §1).
 pub fn permission_catalog() -> users::PermissionCatalog {
     users::PermissionCatalog::empty()
+}
+
+// Message overrides (Issue #1266, ADR-0044): the screen texts an admin
+// replaces at run time. Core - every `pnpm scaffold` preset keeps it.
+pub use banto_admin_services::message_overrides;
+
+/// The locale the keys, the placeholders and the fingerprint are taken from:
+/// `baseLocale` of `project.inlang/settings.json` (a test compares the two).
+pub const MESSAGE_BASE_LOCALE: &str = "en";
+
+/// The standard texts, embedded at build time from the same
+/// `messages/<locale>.json` Paraglide compiles the screen from - so the
+/// fingerprint the server answers and the one the screen's build computes
+/// come from one file. A locale added to `project.inlang/settings.json` is
+/// added here too (the same test).
+const MESSAGE_SOURCES: [(&str, &str); 2] = [
+    ("en", include_str!("../../messages/en.json")),
+    ("ja", include_str!("../../messages/ja.json")),
+];
+
+/// Keys under these prefixes can never be overridden (ADR-0044 decision 9):
+/// the texts of the screen that edits the overrides and of its entry, so an
+/// override cannot hide the way back to the standard texts. No key has the
+/// prefix until that screen is added; the service already refuses it.
+pub const MESSAGE_OVERRIDE_EXCLUDED_PREFIXES: &[&str] = &["messageOverrides."];
+
+/// The app's standard texts as the message-overrides service checks against
+/// them (ADR-0044 decision 7: the wiring hands the catalog to the service).
+pub fn message_catalog() -> Result<message_overrides::MessageCatalog, banto_core::BantoError> {
+    message_overrides::MessageCatalog::from_json(MESSAGE_BASE_LOCALE, &MESSAGE_SOURCES)
+}
+
+/// The app's one `MessageOverridesService`. Both servers (`banto-serve` and
+/// the desktop app) call this once at startup and hand clones to the REST
+/// router and the Tauri commands, so
+/// both paths check against the same catalog (conventions §1).
+///
+/// A save accepts the catalog's own locales only (`en`, `ja`). An app that
+/// lets its admin add languages (ADR-0044 decision 3, a later stage) widens
+/// it here with `.with_accepted_locales(AcceptedLocales::AnyWellFormed)`.
+pub fn open_message_overrides(
+    db: &banto_storage::Db,
+) -> Result<message_overrides::MessageOverridesService, banto_core::BantoError> {
+    Ok(
+        message_overrides::MessageOverridesService::new(db.clone(), message_catalog()?)
+            .with_excluded_prefixes(MESSAGE_OVERRIDE_EXCLUDED_PREFIXES.iter().copied()),
+    )
 }
 // [scaffold:config-drafts] begin
 // Config drafts (Issue #938, docs/design/config-draft-publish-design.md):
