@@ -1008,6 +1008,16 @@ literals, etc.) into components ([ADR-0005](adr/0005-i18n-paraglide.en.md)).
 - The brand name "Banto" is not translated. Locale display names (日本語 /
   English) are held in each language's native name and not translated (a key
   with the same value in both locales).
+- **Format with `formatLocale()`, switch with `switchLanguage()`** (#1266,
+  [ADR-0044](adr/0044-runtime-message-overrides.md), "段階 4 で決めたこと（画面）"). For a display language an
+  administrator added, Paraglide's `getLocale()` answers that language's
+  **fallback locale** (`en` / `ja`). Pass `formatLocale()`
+  (`#lib/banto/displayLanguage.js`) to date, number and language-name
+  formatting (`Intl.*`, `toLocaleString`) and to the date inputs' `locale`
+  [machine-checked: eslint refuses `getLocale()` in those three places]. Switch
+  the display language with `switchLanguage(code)` (`#lib/banto/locale.js`):
+  Paraglide's `setLocale()` does not know the added languages and does nothing
+  when the target is the standard language the current one falls back to.
 
 Current guarantee: that the `.svelte` and `.ts` files under `apps/admin-template/src`
 (excluding tests, the generated `paraglide/` and the dictionaries `messages/*.json`;

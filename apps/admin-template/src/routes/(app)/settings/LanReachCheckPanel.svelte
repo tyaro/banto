@@ -20,7 +20,7 @@
 	 */
 	import { untrack, type Snippet } from 'svelte';
 	import * as m from '#lib/paraglide/messages.js';
-	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { copyText } from '#lib/clipboard.js';
 	import { Button } from '@banto/ui';
 	import {
@@ -108,7 +108,7 @@
 	}
 
 	function formatTime(at: number): string {
-		return new Date(at).toLocaleString(getLocale());
+		return new Date(at).toLocaleString(formatLocale());
 	}
 
 	function refusalText(reason: ReachCheckRefusal): string {

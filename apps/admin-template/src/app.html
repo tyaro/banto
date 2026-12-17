@@ -37,7 +37,11 @@
 			// default display locale; base/source locale is 'en') so a fresh tab
 			// renders exactly as before (ADR-0005). The accepted locales and that
 			// default come from the <meta name="banto-locales"> above, not from a
-			// list written here.
+			// list written here. A stored code that is none of them is a language
+			// an administrator added (Issue #1266): the app starts in that
+			// language's fallback locale, kept in `banto.locale.fallback`
+			// (src/lib/banto/displayLanguage.ts), and switches `lang` to the
+			// language's own code once it knows the language is published.
 			(function () {
 				var fallback = 'ja';
 				var known = ['ja'];
@@ -59,6 +63,7 @@
 					document.documentElement.dataset.bantoDensity =
 						density === 'compact' || density === 'touch' ? density : 'standard';
 					var locale = localStorage.getItem('banto.locale');
+					if (known.indexOf(locale) < 0) locale = localStorage.getItem('banto.locale.fallback');
 					document.documentElement.lang = known.indexOf(locale) >= 0 ? locale : fallback;
 				} catch (_) {
 					document.documentElement.dataset.theme = 'light';

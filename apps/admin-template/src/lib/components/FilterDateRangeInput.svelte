@@ -10,7 +10,7 @@
 	 */
 	import type { FilterDateRangeInputProps } from '@banto/grid-svelte';
 	import { DateRangeInput } from '@banto/ui';
-	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { dateRangeInputMessages } from '#lib/banto/i18n.js';
 
 	let { fromInputEl = $bindable(), ...props }: FilterDateRangeInputProps = $props();
@@ -18,4 +18,4 @@
 	const messages = dateRangeInputMessages();
 </script>
 
-<DateRangeInput bind:fromInputEl {...props} locale={getLocale()} {messages} />
+<DateRangeInput bind:fromInputEl {...props} locale={formatLocale()} {messages} />

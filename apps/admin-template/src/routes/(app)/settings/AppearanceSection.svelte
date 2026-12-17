@@ -26,7 +26,9 @@
 		Pointer
 	} from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
-	import { getLocale, locales, setLocale, type Locale } from '#lib/paraglide/runtime.js';
+	import { locales, type Locale } from '#lib/paraglide/runtime.js';
+	import { addedLanguageChoices } from '#lib/banto/displayLanguage.js';
+	import { selectedLanguage, switchLanguage } from '#lib/banto/locale.js';
 	import { SegmentedControl, SurfaceCard, type SegmentedOption } from '@banto/ui';
 	import {
 		LAUNCHER_OPACITY_MAX,
@@ -96,21 +98,20 @@
 	// Locale labels are shown in each language's OWN native name (日本語 /
 	// English) rather than translated - a picker reads better when each option
 	// names itself, so these two keys hold the same value in en.json and ja.json.
-	// `getLocale()` is the locale fixed for this page load; changing it goes
-	// through Paraglide's `setLocale()`, whose custom-banto strategy (locale.ts)
-	// writes localStorage, saves to the M12 provider (the only place the
-	// account's `ui.locale` is written; Paraglide waits for the save, capped at
-	// about 2 s) and then reloads so every screen re-renders in the new locale
-	// (the reload is Paraglide's default).
+	// After them come the languages an administrator added and published
+	// (Issue #1266), under the name the administrator gave them - plain text.
+	// `selectedLanguage()` is the language this page load is shown in; changing
+	// it goes through `switchLanguage()` (locale.ts), not Paraglide's
+	// `setLocale()`, which knows neither the added languages nor a switch that
+	// leaves its own locale unchanged. It writes localStorage, saves to the M12
+	// provider (the only place the account's `ui.locale` is written; the save
+	// is waited for, capped at about 2 s) and then reloads so every screen
+	// re-renders in the new language.
 	const localeLabels: Record<Locale, () => string> = {
 		ja: m['settings.languageJa'],
 		en: m['settings.languageEn']
 	};
-
-	function changeLocale(next: Locale): void {
-		if (next === getLocale()) return;
-		setLocale(next);
-	}
+	const addedLanguages = addedLanguageChoices();
 
 	// --- M12: window vibrancy (Tauri only, admin only, Windows only) --------
 	// The whole section renders only when `vibrancy_status()` reports
@@ -309,11 +310,14 @@
 		<label class="banto-field banto-field--stacked">
 			<select
 				class="banto-field-control"
-				value={getLocale()}
-				onchange={(event) => changeLocale(event.currentTarget.value as Locale)}
+				value={selectedLanguage()}
+				onchange={(event) => void switchLanguage(event.currentTarget.value)}
 			>
 				{#each locales as loc (loc)}
 					<option value={loc}>{localeLabels[loc]()}</option>
+				{/each}
+				{#each addedLanguages as language (language.code)}
+					<option value={language.code}>{language.name}</option>
 				{/each}
 			</select>
 			<span class="banto-field-label">{m['settings.languageLabel']()}</span>

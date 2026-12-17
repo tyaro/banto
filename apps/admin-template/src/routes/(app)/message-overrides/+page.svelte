@@ -23,6 +23,7 @@
 	import { UnsavedChangesNotice } from '@banto/forms';
 	import { PageHeader, SegmentedControl, StatusBadge, type StatusBadgeVariant } from '@banto/ui';
 	import * as m from '#lib/paraglide/messages.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { formatCount, gridMessages } from '#lib/banto/i18n.js';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -172,7 +173,7 @@
 	/** The language's name in the display language, with its code: `Japanese (ja)`. */
 	function languageName(code: string): string {
 		try {
-			const name = new Intl.DisplayNames([getLocale()], { type: 'language' }).of(code);
+			const name = new Intl.DisplayNames([formatLocale()], { type: 'language' }).of(code);
 			return name && name !== code ? `${name} (${code})` : code;
 		} catch {
 			return code;

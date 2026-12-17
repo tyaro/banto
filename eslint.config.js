@@ -99,7 +99,9 @@ export default tseslint.config(
 	{
 		// admin-template: a no-argument `toLocaleString()` follows the device's
 		// locale, not the display language (#1037). Use `formatCount` from
-		// `#lib/banto/i18n.js` (or pass `getLocale()` explicitly).
+		// `#lib/banto/i18n.js` (or pass `formatLocale()` explicitly).
+		// And Paraglide's `getLocale()` is not the locale to format with (#1266):
+		// for a language an administrator added it is only the fallback locale.
 		files: ['apps/admin-template/src/**/*.{ts,svelte}'],
 		ignores: ['**/*.test.ts'],
 		rules: {
@@ -109,6 +111,23 @@ export default tseslint.config(
 					selector: "CallExpression[callee.property.name='toLocaleString'][arguments.length=0]",
 					message:
 						'Use formatCount() from #lib/banto/i18n.js (device locale leaks otherwise, #1037).'
+				},
+				{
+					selector:
+						"CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/] > CallExpression[callee.name='getLocale']",
+					message:
+						'Format with formatLocale() from #lib/banto/displayLanguage.js, not getLocale() (#1266).'
+				},
+				{
+					selector:
+						"NewExpression[callee.object.name='Intl'] CallExpression[callee.name='getLocale']",
+					message:
+						'Format with formatLocale() from #lib/banto/displayLanguage.js, not getLocale() (#1266).'
+				},
+				{
+					selector: "SvelteAttribute[key.name='locale'] CallExpression[callee.name='getLocale']",
+					message:
+						'Pass formatLocale() from #lib/banto/displayLanguage.js as `locale`, not getLocale() (#1266).'
 				}
 			]
 		}

@@ -58,6 +58,7 @@ vi.mock('@banto/admin-core', () => ({
 }));
 vi.mock('#lib/paraglide/runtime.js', () => ({
 	isLocale: (v: unknown) => v === 'ja' || v === 'en',
+	getLocale: () => (mocks.handler.current as Handler).getLocale(),
 	defineCustomClientStrategy: (_name: string, h: unknown) => {
 		mocks.handler.current = h;
 	}
@@ -98,7 +99,8 @@ beforeEach(() => {
 	reload.mockReset();
 	vi.stubGlobal('localStorage', {
 		getItem: (k: string) => (readBackBroken ? null : (store.get(k) ?? null)),
-		setItem: (k: string, v: string) => void store.set(k, v)
+		setItem: (k: string, v: string) => void store.set(k, v),
+		removeItem: (k: string) => void store.delete(k)
 	});
 	session = new Map();
 	listeners = new Map();
@@ -744,5 +746,353 @@ describe('syncLocaleFromProvider', () => {
 		await vi.advanceTimersByTimeAsync(100);
 		await p;
 		expect(reload).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('a language the administrator added (#1266)', () => {
+	const FR = { code: 'fr', name: 'Français', fallbackLocale: 'en' };
+	const DE = { code: 'de', name: 'Deutsch', fallbackLocale: 'ja' };
+
+	/** A new page load whose start-up read answered `languages` (what `bantoReady` does before any route renders). */
+	async function loadPageWith(languages: (typeof FR)[]) {
+		const page = await loadPage();
+		const language = await import('./displayLanguage');
+		const overrides = await import('./messageOverrides');
+		language.setAddedLanguages(languages);
+		return { ...page, language, overrides };
+	}
+
+	describe('starting', () => {
+		it('starts in the remembered fallback locale, then shows the language once the list is there', async () => {
+			store.set('banto.locale', 'fr');
+			store.set('banto.locale.fallback', 'en');
+			const { mod, handler } = await loadPage();
+			expect(handler.getLocale()).toBe('en');
+			await handler.setLocale('en'); // what Paraglide's first getLocale() does
+			mod.initLocale();
+			expect(root.lang).toBe('en');
+			const language = await import('./displayLanguage');
+			language.setAddedLanguages([FR]);
+			expect(handler.getLocale()).toBe('en');
+			expect(root.lang).toBe('fr');
+			expect(mod.selectedLanguage()).toBe('fr');
+			expect(store.get('banto.locale')).toBe('fr');
+			expect(mocks.set).not.toHaveBeenCalled();
+			expect(session.has('banto.locale.pending')).toBe(false);
+		});
+
+		it('the list wins over the hint when the fallback locale changed, and corrects the hint', async () => {
+			store.set('banto.locale', 'fr');
+			store.set('banto.locale.fallback', 'ja');
+			const { handler } = await loadPage();
+			expect(handler.getLocale()).toBe('ja');
+			const language = await import('./displayLanguage');
+			language.setAddedLanguages([FR]);
+			expect(handler.getLocale()).toBe('en');
+			expect(store.get('banto.locale.fallback')).toBe('en');
+			expect(mocks.set).not.toHaveBeenCalled();
+		});
+
+		it.each([undefined, 'fr', '', 'xx-broken'])(
+			'without a usable hint (%j) it starts in ja',
+			async (hint) => {
+				store.set('banto.locale', 'fr');
+				if (hint !== undefined) store.set('banto.locale.fallback', hint);
+				const { handler } = await loadPage();
+				expect(handler.getLocale()).toBe('ja');
+			}
+		);
+
+		it('tells the override hook, so the texts of the language come first', async () => {
+			store.set('banto.locale', 'fr');
+			const { overrides } = await loadPageWith([FR]);
+			overrides.setMessageOverrides({ fr: { a: 'fr-a' }, en: { a: 'en-a', b: 'en-b' } });
+			expect(overrides.overrideMessage('a', 'en')).toBe('fr-a');
+			expect(overrides.overrideMessage('b', 'en')).toBe('en-b');
+			expect(overrides.overrideMessage('a', 'en', undefined, 'en')).toBe('en-a');
+		});
+
+		it('writes nothing new for a standard language', async () => {
+			store.set('banto.locale', 'en');
+			const { handler, mod } = await loadPageWith([FR]);
+			expect(handler.getLocale()).toBe('en');
+			expect(mod.selectedLanguage()).toBe('en');
+			expect([...store.keys()]).toEqual(['banto.locale']);
+		});
+
+		it('leaves out entries this build cannot show', async () => {
+			const { language } = await loadPageWith([
+				FR,
+				{ code: 'en', name: 'Not English', fallbackLocale: 'ja' },
+				{ code: 'it', name: 'Italiano', fallbackLocale: 'fr' },
+				{ code: 'FR-fr', name: 'x', fallbackLocale: 'en' },
+				{ code: 'es', name: ' ', fallbackLocale: 'ja' }
+			]);
+			expect(language.addedLanguageChoices()).toEqual([
+				{ code: 'fr', name: 'Français' },
+				{ code: 'es', name: 'es' }
+			]);
+		});
+	});
+
+	describe('switchLanguage', () => {
+		it('chooses an added language: cache, hint, one save, then the reload', async () => {
+			const { mod, handler } = await loadPageWith([FR]);
+			expect(handler.getLocale()).toBe('ja');
+			let finishSave!: () => void;
+			mocks.set.mockImplementation(() => new Promise<void>((r) => (finishSave = r)));
+			const done = mod.switchLanguage('fr');
+			await vi.advanceTimersByTimeAsync(10);
+			expect(reload).not.toHaveBeenCalled(); // waits for the save
+			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'fr');
+			expect(store.get('banto.locale')).toBe('fr');
+			expect(store.get('banto.locale.fallback')).toBe('en');
+			expect(root.lang).toBe('fr');
+			expect(handler.getLocale()).toBe('en');
+			expect(JSON.parse(session.get('banto.locale.pending')!)).toMatchObject({ locale: 'fr' });
+			finishSave();
+			await done;
+			expect(reload).toHaveBeenCalledTimes(1);
+			expect(session.has('banto.locale.pending')).toBe(false);
+		});
+
+		it('switches to the standard language that is the fallback of the current one', async () => {
+			store.set('banto.locale', 'fr');
+			store.set('banto.locale.fallback', 'en');
+			const { mod, handler } = await loadPageWith([FR]);
+			expect(handler.getLocale()).toBe('en');
+			// Paraglide's own setLocale('en') is the no-op of a page load here ...
+			await handler.setLocale('en');
+			expect(mocks.set).not.toHaveBeenCalled();
+			expect(store.get('banto.locale')).toBe('fr');
+			// ... so the picker goes through switchLanguage.
+			await mod.switchLanguage('en');
+			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'en');
+			expect(store.get('banto.locale')).toBe('en');
+			expect(store.has('banto.locale.fallback')).toBe(false);
+			expect(root.lang).toBe('en');
+			expect(mod.selectedLanguage()).toBe('en');
+			expect(reload).toHaveBeenCalledTimes(1);
+		});
+
+		it('switches between two standard languages like setLocale does', async () => {
+			const { mod, handler } = await loadPageWith([]);
+			await mod.switchLanguage('en');
+			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'en');
+			expect(store.get('banto.locale')).toBe('en');
+			expect(handler.getLocale()).toBe('en');
+			expect(reload).toHaveBeenCalledTimes(1);
+		});
+
+		it('gives up waiting for an unresponsive save after about 2 s, then reloads', async () => {
+			const { mod } = await loadPageWith([FR]);
+			mocks.set.mockImplementation(() => new Promise<void>(() => {}));
+			void mod.switchLanguage('fr');
+			await vi.advanceTimersByTimeAsync(1900);
+			expect(reload).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(reload).toHaveBeenCalledTimes(1);
+		});
+
+		it.each(['ja', 'de', 'xx', ''])(
+			'does nothing for %j (chosen already, or not selectable)',
+			async (code) => {
+				const { mod } = await loadPageWith([FR]);
+				await mod.switchLanguage(code);
+				expect(mocks.set).not.toHaveBeenCalled();
+				expect(reload).not.toHaveBeenCalled();
+				expect(store.size).toBe(0);
+			}
+		);
+
+		it("Paraglide's setLocale still switches from an added language to another standard one", async () => {
+			store.set('banto.locale', 'fr');
+			const { handler, mod } = await loadPageWith([FR]);
+			await handler.setLocale('ja');
+			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'ja');
+			expect(store.get('banto.locale')).toBe('ja');
+			expect(handler.getLocale()).toBe('ja');
+			expect(mod.selectedLanguage()).toBe('ja');
+		});
+	});
+
+	describe('a chosen language that cannot be used (unpublished, removed, no list)', () => {
+		it('shows the remembered fallback locale and changes nothing that is stored', async () => {
+			store.set('banto.locale', 'fr');
+			store.set('banto.locale.fallback', 'en');
+			const { mod, handler } = await loadPageWith([DE]);
+			mocks.get.mockResolvedValue('fr');
+			mod.initLocale();
+			await runSync(mod);
+			expect(handler.getLocale()).toBe('en');
+			expect(root.lang).toBe('en');
+			expect(mod.selectedLanguage()).toBe('en');
+			expect(store.get('banto.locale')).toBe('fr');
+			expect(store.get('banto.locale.fallback')).toBe('en');
+			expect(mocks.set).not.toHaveBeenCalled();
+			expect(reload).not.toHaveBeenCalled();
+		});
+
+		it('comes back when it is published again', async () => {
+			store.set('banto.locale', 'fr');
+			store.set('banto.locale.fallback', 'en');
+			await loadPageWith([]);
+			const { mod } = await loadPageWith([FR]);
+			expect(mod.selectedLanguage()).toBe('fr');
+		});
+
+		it('can be left for a standard language', async () => {
+			store.set('banto.locale', 'fr');
+			store.set('banto.locale.fallback', 'en');
+			const { mod } = await loadPageWith([]);
+			await mod.switchLanguage('ja');
+			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'ja');
+			expect(store.get('banto.locale')).toBe('ja');
+			expect(reload).toHaveBeenCalledTimes(1);
+		});
+	});
+
+	describe('syncLocaleFromProvider', () => {
+		it('adopts a published added language with one reload, and the next page does not reload again', async () => {
+			const first = await loadPageWith([FR]);
+			mocks.get.mockResolvedValue('fr');
+			await runSync(first.mod);
+			expect(store.get('banto.locale')).toBe('fr');
+			expect(store.get('banto.locale.fallback')).toBe('en');
+			expect(reload).toHaveBeenCalledTimes(1);
+			expect(mocks.set).not.toHaveBeenCalled();
+			expect(first.handler.getLocale()).toBe('ja'); // this page stays as it was
+
+			const second = await loadPageWith([FR]);
+			expect(second.mod.selectedLanguage()).toBe('fr');
+			await runSync(second.mod);
+			expect(reload).toHaveBeenCalledTimes(1);
+			expect(mocks.set).not.toHaveBeenCalled();
+		});
+
+		it('does not reload again when the language was unpublished between the two page loads', async () => {
+			const first = await loadPageWith([FR]);
+			mocks.get.mockResolvedValue('fr');
+			await runSync(first.mod);
+			expect(reload).toHaveBeenCalledTimes(1);
+			const second = await loadPageWith([]);
+			await runSync(second.mod);
+			expect(reload).toHaveBeenCalledTimes(1);
+			expect(store.get('banto.locale')).toBe('fr');
+			expect(mocks.set).not.toHaveBeenCalled();
+		});
+
+		it.each(['de', 'fr-FR', 'xx'])(
+			'ignores a saved value that is not published (%j)',
+			async (value) => {
+				const { mod } = await loadPageWith([FR]);
+				mocks.get.mockResolvedValue(value);
+				await runSync(mod);
+				expect(reload).not.toHaveBeenCalled();
+				expect(store.has('banto.locale')).toBe(false);
+				expect(mocks.set).not.toHaveBeenCalled();
+			}
+		);
+
+		it('leaves an added language for the saved standard one', async () => {
+			store.set('banto.locale', 'fr');
+			store.set('banto.locale.fallback', 'en');
+			const { mod } = await loadPageWith([FR]);
+			mocks.get.mockResolvedValue('en');
+			await runSync(mod);
+			expect(store.get('banto.locale')).toBe('en');
+			expect(reload).toHaveBeenCalledTimes(1);
+		});
+
+		it('does not reload over typed input', async () => {
+			const { mod } = await loadPageWith([FR]);
+			mocks.get.mockImplementation(async () => {
+				fire('input');
+				return 'fr';
+			});
+			await runSync(mod);
+			expect(reload).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('an unsaved choice from before a reload', () => {
+		const keep = (locale: string) =>
+			session.set('banto.locale.pending', JSON.stringify({ locale, owner: 'u1', choice: 'c1' }));
+
+		it('is retried for an added language', async () => {
+			store.set('banto.locale', 'fr');
+			keep('fr');
+			const { mod } = await loadPageWith([FR]);
+			mocks.get.mockResolvedValue('ja');
+			await runSync(mod);
+			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'fr');
+			expect(session.has('banto.locale.pending')).toBe(false);
+			expect(reload).not.toHaveBeenCalled();
+			expect(store.get('banto.locale')).toBe('fr');
+		});
+
+		it('is kept and retried even when the language is not in the list now', async () => {
+			store.set('banto.locale', 'fr');
+			keep('fr');
+			mocks.set.mockRejectedValue(new Error('offline'));
+			const first = await loadPageWith([]);
+			mocks.get.mockResolvedValue('ja');
+			await runSync(first.mod);
+			expect(session.has('banto.locale.pending')).toBe(true); // failed: stays
+			expect(reload).not.toHaveBeenCalled();
+			expect(store.get('banto.locale')).toBe('fr');
+
+			mocks.set.mockReset().mockResolvedValue(undefined);
+			const second = await loadPageWith([]);
+			await runSync(second.mod);
+			expect(mocks.set).toHaveBeenCalledExactlyOnceWith('ui.locale', 'fr');
+			expect(session.has('banto.locale.pending')).toBe(false);
+			expect(reload).not.toHaveBeenCalled();
+		});
+
+		it('restores the cache another tab overwrote without a reload when nothing would look different', async () => {
+			// This tab chose fr (not usable now, shown as ja); another tab put the stale ja back.
+			store.set('banto.locale', 'ja');
+			keep('fr');
+			const { mod } = await loadPageWith([]);
+			mocks.get.mockResolvedValue('ja');
+			await runSync(mod);
+			expect(store.get('banto.locale')).toBe('fr');
+			expect(reload).not.toHaveBeenCalled();
+		});
+
+		it('ignores a record whose language is not a well-formed code', async () => {
+			keep('<fr>');
+			const { mod } = await loadPageWith([FR]);
+			mocks.get.mockResolvedValue('ja');
+			await runSync(mod);
+			expect(mocks.set).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('formatLocale (dates and numbers)', () => {
+		it('is the added language when Intl knows it', async () => {
+			store.set('banto.locale', 'fr');
+			const { language } = await loadPageWith([FR]);
+			expect(language.formatLocale()).toBe('fr');
+			expect((1234.5).toLocaleString(language.formatLocale())).not.toBe('1,234.5');
+		});
+
+		it('is the fallback locale when Intl does not know the language', async () => {
+			vi.spyOn(Intl.DateTimeFormat, 'supportedLocalesOf').mockReturnValue([]);
+			store.set('banto.locale', 'fr');
+			const { language } = await loadPageWith([FR]);
+			expect(language.formatLocale()).toBe('en');
+			vi.restoreAllMocks();
+		});
+
+		it('is the Paraglide locale for a standard language and for a language that cannot be used', async () => {
+			const standard = await loadPageWith([FR]);
+			expect(standard.language.formatLocale()).toBe('ja');
+			store.set('banto.locale', 'fr');
+			store.set('banto.locale.fallback', 'en');
+			const unusable = await loadPageWith([]);
+			expect(unusable.language.formatLocale()).toBe('en');
+		});
 	});
 });
