@@ -285,9 +285,10 @@ pub struct MessageLanguage {
     /// Only a published language is served
     /// ([`MessageOverridesService::delivery`]).
     pub published: bool,
-    /// Starts at 1, plus one with every change. An update or a removal
-    /// names the one it saw.
-    pub revision: i64,
+    /// A new random value with every write, never used again - also not by
+    /// a language removed and added again with the same code. An update or a
+    /// removal names the one it saw.
+    pub revision: String,
     pub updated_by: String,
     pub updated_at: String,
 }
@@ -354,7 +355,7 @@ pub struct MessageLanguagesDelivery {
     pub languages: Option<Vec<PublishedMessageLanguage>>,
 }
 
-type LanguageTuple = (String, String, String, bool, i64, String, String);
+type LanguageTuple = (String, String, String, bool, String, String, String);
 
 const COLUMNS: &str = "code, name, fallback_locale, published, revision, updated_by, updated_at";
 
@@ -382,6 +383,11 @@ pub(super) fn row_lock_sql(db: &Db, lock: &'static str) -> String {
         #[cfg(feature = "postgres")]
         Db::Postgres(_) => format!(" {lock}"),
     }
+}
+
+/// See [`MessageLanguage::revision`].
+fn new_revision() -> String {
+    uuid::Uuid::new_v4().to_string()
 }
 
 fn not_found(code: &str) -> BantoError {
@@ -559,7 +565,7 @@ impl MessageOverridesService {
         })
     }
 
-    /// Add a language. It starts unpublished, at revision 1.
+    /// Add a language. It starts unpublished.
     ///
     /// Refused (`validation`, fields `code` / `name` / `fallbackLocale`,
     /// one error per problem - [`MessageLanguageProblem`]) when the code is
@@ -610,9 +616,9 @@ impl MessageOverridesService {
         // AssertSqlSafe: only `COLUMNS`, `dialect.placeholders` and `now_sql`
         // (fixed strings of this crate) are interpolated; values are bound.
         let insert = format!(
-            "INSERT INTO message_languages (code, name, fallback_locale, updated_by, updated_at) \
+            "INSERT INTO message_languages (code, name, fallback_locale, revision, updated_by, updated_at) \
              VALUES ({}, {}) RETURNING {COLUMNS}",
-            dialect.placeholders(4),
+            dialect.placeholders(5),
             now_sql(&self.db),
         );
         macro_rules! insert_one {
@@ -631,6 +637,7 @@ impl MessageOverridesService {
                     .bind(&code)
                     .bind(&name)
                     .bind(fallback_locale)
+                    .bind(new_revision())
                     .bind(updated_by)
                     .fetch_one(&mut *$tx)
                     .await
@@ -677,12 +684,12 @@ impl MessageOverridesService {
     /// untranslated (they show in the fallback).
     ///
     /// Like a save of a text, an update that changes nothing is still
-    /// written: the revision goes up, and `before` and `after` differ only
+    /// written: the revision changes, and `before` and `after` differ only
     /// in the revision and in who and when.
     pub async fn update_language(
         &self,
         code: &str,
-        revision: i64,
+        revision: &str,
         settings: &MessageLanguageSettings,
         updated_by: &str,
     ) -> Result<MessageLanguageChange, BantoError> {
@@ -707,14 +714,15 @@ impl MessageOverridesService {
         );
         let update = format!(
             "UPDATE message_languages SET name = {}, fallback_locale = {}, published = {}, \
-             revision = revision + 1, updated_by = {}, updated_at = {} WHERE code = {} \
+             revision = {}, updated_by = {}, updated_at = {} WHERE code = {} \
              RETURNING {COLUMNS}",
             dialect.placeholder(1),
             dialect.placeholder(2),
             dialect.placeholder(3),
             dialect.placeholder(4),
-            now_sql(&self.db),
             dialect.placeholder(5),
+            now_sql(&self.db),
+            dialect.placeholder(6),
         );
         macro_rules! update_one {
             ($tx:ident) => {{
@@ -735,6 +743,7 @@ impl MessageOverridesService {
                     .bind(&name)
                     .bind(&settings.fallback_locale)
                     .bind(settings.published)
+                    .bind(new_revision())
                     .bind(updated_by)
                     .bind(&code)
                     .fetch_one(&mut *$tx)
@@ -778,7 +787,7 @@ impl MessageOverridesService {
     pub async fn remove_language(
         &self,
         code: &str,
-        revision: i64,
+        revision: &str,
     ) -> Result<MessageLanguageChange, BantoError> {
         self.require_languages()?;
         let code = lookup_code(code);

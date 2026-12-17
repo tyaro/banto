@@ -7,9 +7,10 @@
 -- `name` is what the language picker shows. `fallback_locale` is the shipped
 -- language shown for a text that is not translated yet. `published` is 0
 -- until the admin publishes the language (an unpublished one is not served).
--- `revision` starts at 1 and goes up by one with every change (the
--- optimistic lock of an update or a removal). `updated_by` is a display
--- name (a snapshot, like `message_overrides`).
+-- `revision` is a new random value with every write (the optimistic lock of
+-- an update or a removal). It is not a counter: a language removed and added
+-- again would start over, and a screen opened before that would pass.
+-- `updated_by` is a display name (a snapshot, like `message_overrides`).
 --
 -- Nothing here checks the values, and there is no foreign key from
 -- `message_overrides.locale`: the service
@@ -24,7 +25,7 @@ CREATE TABLE message_languages (
     name            TEXT NOT NULL,
     fallback_locale TEXT NOT NULL,
     published       INTEGER NOT NULL DEFAULT 0,
-    revision        INTEGER NOT NULL DEFAULT 1,
+    revision        TEXT NOT NULL,
     updated_by      TEXT NOT NULL,
     updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );

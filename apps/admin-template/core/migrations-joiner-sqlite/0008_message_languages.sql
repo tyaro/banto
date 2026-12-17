@@ -6,7 +6,7 @@ CREATE TABLE message_languages (
     name            TEXT NOT NULL,
     fallback_locale TEXT NOT NULL,
     published       INTEGER NOT NULL DEFAULT 0,
-    revision        INTEGER NOT NULL DEFAULT 1,
+    revision        TEXT NOT NULL,
     updated_by      TEXT NOT NULL,
     updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );

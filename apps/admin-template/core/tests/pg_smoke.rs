@@ -1664,8 +1664,8 @@ async fn message_overrides_on_postgres(db: &banto_storage::Db) {
     );
     assert!(service.list().await.expect("list").rows.is_empty());
 
-    // The added languages (ADR-0044 stage 4): BOOLEAN / BIGINT columns and
-    // their defaults, and a removal that takes the texts with it.
+    // The added languages (ADR-0044 stage 4): the BOOLEAN column and
+    // its default, and a removal that takes the texts with it.
     use admin_template_core::message_overrides::MessageLanguageSettings;
     let added = service
         .add_language("pt-br", "Português", base, "tester")
@@ -1673,10 +1673,7 @@ async fn message_overrides_on_postgres(db: &banto_storage::Db) {
         .expect("add_language")
         .after
         .expect("the added language");
-    assert_eq!(
-        (added.code.as_str(), added.published, added.revision),
-        ("pt-BR", false, 1)
-    );
+    assert_eq!((added.code.as_str(), added.published), ("pt-BR", false));
     let mut translated = entries[0].clone();
     translated.locale = "pt-BR".to_string();
     service
@@ -1689,7 +1686,7 @@ async fn message_overrides_on_postgres(db: &banto_storage::Db) {
     service
         .update_language(
             "pt-BR",
-            1,
+            &added.revision,
             &MessageLanguageSettings {
                 name: "Português".to_string(),
                 fallback_locale: base.to_string(),
@@ -1703,9 +1700,10 @@ async fn message_overrides_on_postgres(db: &banto_storage::Db) {
     assert_eq!(delivery.languages.expect("languages")[0].code, "pt-BR");
     assert_eq!(delivery.overrides["pt-BR"][keys[0]], translated.text);
     let list = service.list_languages().await.expect("list_languages");
-    assert_eq!((list[0].language.revision, list[0].translated), (2, 1));
+    assert_eq!(list[0].translated, 1);
+    assert_ne!(list[0].language.revision, added.revision);
     let removed = service
-        .remove_language("pt-BR", 2)
+        .remove_language("pt-BR", &list[0].language.revision)
         .await
         .expect("remove_language");
     assert_eq!(removed.removed_overrides, 1);

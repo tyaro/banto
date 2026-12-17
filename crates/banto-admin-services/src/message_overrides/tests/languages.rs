@@ -14,7 +14,7 @@ const LANGUAGES_DDL: &str = "CREATE TABLE message_languages (
     name            TEXT NOT NULL,
     fallback_locale TEXT NOT NULL,
     published       INTEGER NOT NULL DEFAULT 0,
-    revision        INTEGER NOT NULL DEFAULT 1,
+    revision        TEXT NOT NULL,
     updated_by      TEXT NOT NULL,
     updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
 )";
@@ -25,7 +25,7 @@ const PG_LANGUAGES_DDL: &str = "CREATE TABLE message_languages (
     name            TEXT NOT NULL,
     fallback_locale TEXT NOT NULL,
     published       BOOLEAN NOT NULL DEFAULT FALSE,
-    revision        BIGINT NOT NULL DEFAULT 1,
+    revision        TEXT NOT NULL,
     updated_by      TEXT NOT NULL,
     updated_at      TEXT NOT NULL DEFAULT (now()::text)
 )";
@@ -53,6 +53,13 @@ fn settings(name: &str, fallback: &str, published: bool) -> MessageLanguageSetti
         fallback_locale: fallback.to_string(),
         published,
     }
+}
+
+/// The revision the admin's list shows for `code`.
+async fn revision_of(svc: &MessageOverridesService, code: &str) -> String {
+    let list = svc.list_languages().await.unwrap();
+    let row = list.into_iter().find(|row| row.language.code == code);
+    row.expect("the language").language.revision
 }
 
 fn language_problem(code: &str) -> &'static str {
@@ -317,7 +324,8 @@ async fn at_most_twenty_languages() {
         )]
     );
     // One removed, one fits again.
-    svc.remove_language("fr-001", 1).await.unwrap();
+    let revision = revision_of(&svc, "fr-001").await;
+    svc.remove_language("fr-001", &revision).await.unwrap();
     svc.add_language("de", "Deutsch", "en", "alice")
         .await
         .unwrap();
@@ -335,7 +343,7 @@ async fn at_most_twenty_languages() {
 // --- the whole life of a language, on both backends -----------------------------
 
 async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
-    // Added: unpublished, revision 1, the code canonical.
+    // Added: unpublished, the code canonical.
     let added = svc
         .add_language("zh-hans", " 简体中文 ", "ja", "alice")
         .await
@@ -349,12 +357,12 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
             language.name.as_str(),
             language.fallback_locale.as_str(),
             language.published,
-            language.revision,
             language.updated_by.as_str(),
         ),
-        ("zh-Hans", "简体中文", "ja", false, 1, "alice")
+        ("zh-Hans", "简体中文", "ja", false, "alice")
     );
     assert!(!language.updated_at.is_empty());
+    let first = language.revision;
     svc.add_language("de", "Deutsch", "en", "alice")
         .await
         .unwrap();
@@ -465,20 +473,20 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
 
     // An update names the revision it saw.
     let stale = svc
-        .update_language("zh-Hans", 2, &settings("中文", "en", true), "bob")
+        .update_language("zh-Hans", "1", &settings("中文", "en", true), "bob")
         .await
         .unwrap_err();
     match stale {
         BantoError::Conflict { current, .. } => {
             let current = current.expect("the language as it is");
-            assert_eq!(current["revision"], 1);
+            assert_eq!(current["revision"], first);
             assert_eq!(current["name"], "简体中文");
         }
         other => panic!("expected a conflict, got {other:?}"),
     }
     // Published while texts are still missing; looked up in any case.
     let updated = svc
-        .update_language("ZH-HANS", 1, &settings(" 中文 ", "en", true), "bob")
+        .update_language("ZH-HANS", &first, &settings(" 中文 ", "en", true), "bob")
         .await
         .unwrap();
     let (before, after) = (updated.before.unwrap(), updated.after.unwrap());
@@ -487,37 +495,40 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
             before.name.as_str(),
             before.fallback_locale.as_str(),
             before.published,
-            before.revision
+            before.revision.as_str()
         ),
-        ("简体中文", "ja", false, 1)
+        ("简体中文", "ja", false, first.as_str())
     );
     assert_eq!(
         (
             after.name.as_str(),
             after.fallback_locale.as_str(),
             after.published,
-            after.revision,
             after.updated_by.as_str()
         ),
-        ("中文", "en", true, 2, "bob")
+        ("中文", "en", true, "bob")
     );
     assert_eq!(after.code, "zh-Hans", "the code never changes");
+    let second = after.revision;
+    assert_ne!(second, first);
     // The same values again: written all the same (like a save of a text).
     let again = svc
-        .update_language("zh-Hans", 2, &settings("中文", "en", true), "carol")
+        .update_language("zh-Hans", &second, &settings("中文", "en", true), "carol")
         .await
         .unwrap();
-    assert_eq!(again.after.as_ref().unwrap().revision, 3);
-    assert_eq!(again.after.unwrap().updated_by, "carol");
+    let again = again.after.unwrap();
+    assert_eq!(again.updated_by, "carol");
+    let third = again.revision;
+    assert!(third != second && third != first);
     // A refused update writes nothing.
     for bad in [settings("", "en", true), settings("中文", "fr", true)] {
         assert!(matches!(
-            svc.update_language("zh-Hans", 3, &bad, "bob").await,
+            svc.update_language("zh-Hans", &third, &bad, "bob").await,
             Err(BantoError::Validation { .. })
         ));
     }
     assert!(matches!(
-        svc.update_language("fr", 1, &settings("x", "en", true), "bob")
+        svc.update_language("fr", "1", &settings("x", "en", true), "bob")
             .await,
         Err(BantoError::NotFound { .. })
     ));
@@ -544,9 +555,11 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
     );
     assert_eq!(svc.delivery().await.unwrap().overrides, delivery.overrides);
     // Taken back: not served any more.
-    svc.update_language("zh-Hans", 3, &settings("中文", "en", false), "bob")
+    let taken_back = svc
+        .update_language("zh-Hans", &third, &settings("中文", "en", false), "bob")
         .await
         .unwrap();
+    let last = taken_back.after.unwrap().revision;
     let delivery = svc.delivery_with_languages().await.unwrap();
     assert_eq!(delivery.languages.as_deref(), Some(&[][..]));
     assert!(!delivery.overrides.contains_key("zh-Hans"));
@@ -554,14 +567,14 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
     // A removal names the revision too, and takes the texts with it - the
     // ones that were not served as well, and nobody else's.
     assert!(matches!(
-        svc.remove_language("zh-Hans", 3).await,
+        svc.remove_language("zh-Hans", &third).await,
         Err(BantoError::Conflict { .. })
     ));
     assert_eq!(svc.list_languages().await.unwrap().len(), 2);
-    let removed = svc.remove_language("zh-hans", 4).await.unwrap();
+    let removed = svc.remove_language("zh-hans", &last).await.unwrap();
     assert_eq!(removed.code, "zh-Hans");
     assert_eq!(removed.removed_overrides, 5);
-    assert_eq!(removed.before.unwrap().revision, 4);
+    assert_eq!(removed.before.unwrap().revision, last);
     assert_eq!(removed.after, None);
     let left: Vec<(String, String)> = svc
         .list()
@@ -580,7 +593,7 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
         ]
     );
     assert!(matches!(
-        svc.remove_language("zh-Hans", 4).await,
+        svc.remove_language("zh-Hans", &last).await,
         Err(BantoError::NotFound { .. })
     ));
     // Its texts cannot be saved any more.
@@ -593,8 +606,26 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
         .add_language("zh-Hans", "中文", "en", "alice")
         .await
         .unwrap();
-    assert_eq!(again.after.unwrap().revision, 1);
+    let again = again.after.unwrap();
     assert_eq!(svc.list_languages().await.unwrap()[1].translated, 0);
+    // A screen opened before the removal cannot touch the new one or its
+    // texts, whichever revision it saw.
+    svc.save(&[input("zh-Hans", "greeting.plain", "您好")], "alice")
+        .await
+        .unwrap();
+    for seen in [&first, &second, &third, &last] {
+        assert!(matches!(
+            svc.update_language("zh-Hans", seen, &settings("x", "ja", true), "bob")
+                .await,
+            Err(BantoError::Conflict { .. })
+        ));
+        assert!(matches!(
+            svc.remove_language("zh-Hans", seen).await,
+            Err(BantoError::Conflict { .. })
+        ));
+    }
+    let list = svc.list_languages().await.unwrap();
+    assert_eq!((&list[1].language, list[1].translated), (&again, 1));
 }
 
 #[tokio::test]
@@ -608,8 +639,8 @@ async fn a_fallback_the_catalog_lost_is_served_as_the_base_locale() {
     let db = sqlite_db_with_languages().await;
     let svc = languages_on(&db);
     sqlx::query(
-        "INSERT INTO message_languages (code, name, fallback_locale, published, updated_by) \
-         VALUES ('fr', 'Français', 'es', 1, 'raw')",
+        "INSERT INTO message_languages (code, name, fallback_locale, published, revision, updated_by) \
+         VALUES ('fr', 'Français', 'es', 1, 'r', 'raw')",
     )
     .execute(db.as_sqlite().unwrap())
     .await
@@ -673,12 +704,12 @@ async fn without_with_languages_nothing_changes_and_the_table_is_not_needed() {
         Err(BantoError::Other(_))
     ));
     assert!(matches!(
-        svc.update_language("fr", 1, &settings("x", "en", true), "alice")
+        svc.update_language("fr", "1", &settings("x", "en", true), "alice")
             .await,
         Err(BantoError::Other(_))
     ));
     assert!(matches!(
-        svc.remove_language("fr", 1).await,
+        svc.remove_language("fr", "1").await,
         Err(BantoError::Other(_))
     ));
 }
@@ -712,7 +743,7 @@ fn the_wire_names_of_a_language_are_camel_case() {
         name: "Français".to_string(),
         fallback_locale: "en".to_string(),
         published: true,
-        revision: 2,
+        revision: "r2".to_string(),
         updated_by: "alice".to_string(),
         updated_at: "2026-12-17 00:00:00".to_string(),
     };
@@ -728,7 +759,7 @@ fn the_wire_names_of_a_language_are_camel_case() {
             "name": "Français",
             "fallbackLocale": "en",
             "published": true,
-            "revision": 2,
+            "revision": "r2",
             "updatedBy": "alice",
             "updatedAt": "2026-12-17 00:00:00",
             "translated": 1,
@@ -818,9 +849,10 @@ mod pg_message_overrides {
         ] {
             sqlx::query(sql).execute(&mut *save).await.unwrap();
         }
+        let revision = revision_of(svc, "fr").await;
         let removal = tokio::spawn({
             let svc = svc.clone();
-            async move { svc.remove_language("fr", 1).await }
+            async move { svc.remove_language("fr", &revision).await }
         });
         until_blocked_by(pool, pid).await;
         save.commit().await.unwrap();
@@ -889,9 +921,10 @@ mod pg_message_overrides {
                     svc.save(&[input("fr", key, text)], "carol").await
                 }));
             }
+            let revision = revision_of(svc, "fr").await;
             let removal = tokio::spawn({
                 let svc = svc.clone();
-                async move { svc.remove_language("fr", 1).await }
+                async move { svc.remove_language("fr", &revision).await }
             });
             let mut written = 0;
             for save in saves {

@@ -115,9 +115,9 @@ async fn languages_round_trip_on(service: &MessageOverridesService, plain: &str)
         .after
         .expect("the added language");
     assert_eq!(
-        (added.code.as_str(), added.published, added.revision),
-        ("pt-BR", false, 1),
-        "the columns' defaults"
+        (added.code.as_str(), added.published),
+        ("pt-BR", false),
+        "the column's default"
     );
     assert!(!added.updated_at.is_empty(), "the column's default");
     let entry = MessageOverrideInput {
@@ -136,7 +136,7 @@ async fn languages_round_trip_on(service: &MessageOverridesService, plain: &str)
     let published = service
         .update_language(
             "pt-BR",
-            1,
+            &added.revision,
             &MessageLanguageSettings {
                 name: "Português".to_string(),
                 fallback_locale: base.to_string(),
@@ -148,7 +148,8 @@ async fn languages_round_trip_on(service: &MessageOverridesService, plain: &str)
         .expect("update_language")
         .after
         .expect("the updated language");
-    assert_eq!((published.published, published.revision), (true, 2));
+    assert!(published.published);
+    assert_ne!(published.revision, added.revision);
     let delivery = service.delivery_with_languages().await.expect("delivery");
     assert_eq!(delivery.languages.expect("languages")[0].code, "pt-BR");
     assert_eq!(delivery.overrides["pt-BR"][plain], "override");
@@ -157,7 +158,7 @@ async fn languages_round_trip_on(service: &MessageOverridesService, plain: &str)
     assert!(list[0].translatable >= 1);
 
     let removed = service
-        .remove_language("pt-BR", 2)
+        .remove_language("pt-BR", &published.revision)
         .await
         .expect("remove_language");
     assert_eq!(removed.removed_overrides, 1);
