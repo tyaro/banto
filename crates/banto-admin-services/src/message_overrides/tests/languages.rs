@@ -62,6 +62,13 @@ async fn revision_of(svc: &MessageOverridesService, code: &str) -> String {
     row.expect("the language").language.revision
 }
 
+/// What recognises the stored texts of a language, as the list says now.
+async fn texts_of(svc: &MessageOverridesService, code: &str) -> String {
+    let list = svc.list_languages().await.unwrap();
+    let row = list.into_iter().find(|row| row.language.code == code);
+    row.expect("the language").texts_revision
+}
+
 fn language_problem(code: &str) -> &'static str {
     canonical_language_code(code).unwrap_err().code()
 }
@@ -325,7 +332,10 @@ async fn at_most_twenty_languages() {
     );
     // One removed, one fits again.
     let revision = revision_of(&svc, "fr-001").await;
-    svc.remove_language("fr-001", &revision).await.unwrap();
+    let texts = texts_of(&svc, "fr-001").await;
+    svc.remove_language("fr-001", &revision, &texts)
+        .await
+        .unwrap();
     svc.add_language("de", "Deutsch", "en", "alice")
         .await
         .unwrap();
@@ -455,10 +465,16 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
     let list = svc.list_languages().await.unwrap();
     assert_eq!(
         list.iter()
-            .map(|row| (row.language.code.as_str(), row.translated, row.translatable))
+            .map(|row| (
+                row.language.code.as_str(),
+                row.translated,
+                row.translatable,
+                row.stored
+            ))
             .collect::<Vec<_>>(),
-        // `editor.title` is excluded: 3 of the catalog's 4 keys.
-        [("de", 1, 3), ("zh-Hans", 2, 3)]
+        // `editor.title` is excluded: 3 of the catalog's 4 keys. Stored
+        // counts every row, served or not.
+        [("de", 1, 3, 1), ("zh-Hans", 2, 3, 5)]
     );
 
     // Nothing of a language in preparation is served.
@@ -566,12 +582,13 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
 
     // A removal names the revision too, and takes the texts with it - the
     // ones that were not served as well, and nobody else's.
+    let texts = texts_of(svc, "zh-Hans").await;
     assert!(matches!(
-        svc.remove_language("zh-Hans", &third).await,
+        svc.remove_language("zh-Hans", &third, &texts).await,
         Err(BantoError::Conflict { .. })
     ));
     assert_eq!(svc.list_languages().await.unwrap().len(), 2);
-    let removed = svc.remove_language("zh-hans", &last).await.unwrap();
+    let removed = svc.remove_language("zh-hans", &last, &texts).await.unwrap();
     assert_eq!(removed.code, "zh-Hans");
     assert_eq!(removed.removed_overrides, 5);
     assert_eq!(removed.before.unwrap().revision, last);
@@ -593,7 +610,7 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
         ]
     );
     assert!(matches!(
-        svc.remove_language("zh-Hans", &last).await,
+        svc.remove_language("zh-Hans", &last, &texts).await,
         Err(BantoError::NotFound { .. })
     ));
     // Its texts cannot be saved any more.
@@ -613,6 +630,7 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
     svc.save(&[input("zh-Hans", "greeting.plain", "您好")], "alice")
         .await
         .unwrap();
+    let texts = texts_of(svc, "zh-Hans").await;
     for seen in [&first, &second, &third, &last] {
         assert!(matches!(
             svc.update_language("zh-Hans", seen, &settings("x", "ja", true), "bob")
@@ -620,7 +638,7 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
             Err(BantoError::Conflict { .. })
         ));
         assert!(matches!(
-            svc.remove_language("zh-Hans", seen).await,
+            svc.remove_language("zh-Hans", seen, &texts).await,
             Err(BantoError::Conflict { .. })
         ));
     }
@@ -632,6 +650,146 @@ async fn language_round_trip(svc: &MessageOverridesService, db: &Db) {
 async fn the_life_of_a_language_on_sqlite() {
     let db = sqlite_db_with_languages().await;
     language_round_trip(&languages_on(&db), &db).await;
+}
+
+/// The language `fr` and every stored row, as compared before and after a
+/// refused removal.
+async fn fr_and_rows(svc: &MessageOverridesService) -> (MessageLanguageRow, Vec<String>) {
+    let list = svc.list_languages().await.unwrap();
+    let row = list.into_iter().find(|row| row.language.code == "fr");
+    let rows = svc.list().await.unwrap().rows;
+    let rows = rows
+        .into_iter()
+        .map(|row| format!("{}/{}={}", row.locale, row.key, row.text))
+        .collect();
+    (row.expect("the language"), rows)
+}
+
+/// A removal is confirmed with a count of texts. It goes through only while
+/// the stored texts are still the ones that were counted: a text added,
+/// reworded (the count stays) or removed since then stops it, and nothing
+/// is removed. Starts with no language `fr` and leaves none.
+async fn a_removal_names_the_texts_it_saw(svc: &MessageOverridesService, db: &Db) {
+    svc.add_language("fr", "Français", "en", "alice")
+        .await
+        .unwrap();
+    // No text yet: that is a state too.
+    let (empty, _) = fr_and_rows(svc).await;
+    assert_eq!(empty.stored, 0);
+    svc.save(&[input("fr", "greeting.plain", "Bienvenue")], "alice")
+        .await
+        .unwrap();
+    // A row no screen lists (its key is not in the catalog) counts too.
+    raw_text(db, "fr", "gone.key", "vieux").await;
+    // Another language's texts do not.
+    svc.save(&[input("ja", "greeting.plain", "ようこそ")], "alice")
+        .await
+        .unwrap();
+    let (seen, _) = fr_and_rows(svc).await;
+    assert_eq!((seen.stored, seen.translated), (2, 1));
+    assert_ne!(seen.texts_revision, empty.texts_revision);
+    let revision = seen.language.revision.clone();
+
+    // Each step changes the texts, checks that the removal is refused with
+    // nothing changed, and puts the texts back as they were seen.
+    async fn refused(svc: &MessageOverridesService, seen: &MessageLanguageRow, what: &str) {
+        let before = fr_and_rows(svc).await;
+        assert_ne!(before.0.texts_revision, seen.texts_revision, "{what}");
+        match svc
+            .remove_language("fr", &seen.language.revision, &seen.texts_revision)
+            .await
+        {
+            Err(BantoError::Conflict { current, .. }) => assert_eq!(
+                current,
+                Some(serde_json::to_value(&seen.language).unwrap()),
+                "{what}"
+            ),
+            other => panic!("{what}: {other:?}"),
+        }
+        assert_eq!(fr_and_rows(svc).await, before, "{what}");
+    }
+
+    // A text added after the count.
+    svc.save(&[input("fr", "greeting.hello", "Bonjour {name}")], "bob")
+        .await
+        .unwrap();
+    refused(svc, &seen, "added").await;
+    svc.reset("fr", "greeting.hello").await.unwrap();
+    assert_eq!(fr_and_rows(svc).await.0.texts_revision, seen.texts_revision);
+
+    // A text reworded: as many texts as before.
+    svc.save(&[input("fr", "greeting.plain", "Salut")], "bob")
+        .await
+        .unwrap();
+    assert_eq!(fr_and_rows(svc).await.0.stored, seen.stored);
+    refused(svc, &seen, "reworded").await;
+    // Saved again with the words that were seen: the same texts (the rule
+    // of a text's own revision), although the row was written twice.
+    svc.save(&[input("fr", "greeting.plain", "Bienvenue")], "bob")
+        .await
+        .unwrap();
+    assert_eq!(fr_and_rows(svc).await.0.texts_revision, seen.texts_revision);
+
+    // One text swapped for another: the count stays here too.
+    svc.reset("fr", "greeting.plain").await.unwrap();
+    svc.save(&[input("fr", "greeting.hello", "{name}")], "bob")
+        .await
+        .unwrap();
+    assert_eq!(fr_and_rows(svc).await.0.stored, seen.stored);
+    refused(svc, &seen, "swapped").await;
+    svc.reset("fr", "greeting.hello").await.unwrap();
+    svc.save(&[input("fr", "greeting.plain", "Bienvenue")], "bob")
+        .await
+        .unwrap();
+
+    // A text removed - the one no screen lists.
+    svc.reset("fr", "gone.key").await.unwrap();
+    refused(svc, &seen, "removed").await;
+    raw_text(db, "fr", "gone.key", "vieux").await;
+    assert_eq!(fr_and_rows(svc).await.0.texts_revision, seen.texts_revision);
+
+    // The texts as seen, but not the language's own revision.
+    assert!(matches!(
+        svc.remove_language("fr", "another", &seen.texts_revision)
+            .await,
+        Err(BantoError::Conflict { .. })
+    ));
+    assert_eq!(fr_and_rows(svc).await.1.len(), 3);
+
+    // Both as seen: removed, with its two texts and nobody else's.
+    let removed = svc
+        .remove_language("fr", &revision, &seen.texts_revision)
+        .await
+        .unwrap();
+    assert_eq!(removed.removed_overrides, 2);
+    assert_eq!(
+        svc.list().await.unwrap().rows.len(),
+        1,
+        "the other language's text stays"
+    );
+    svc.reset("ja", "greeting.plain").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_removal_names_the_texts_it_saw_on_sqlite() {
+    let db = sqlite_db_with_languages().await;
+    a_removal_names_the_texts_it_saw(&languages_on(&db), &db).await;
+}
+
+#[test]
+fn the_texts_revision_does_not_depend_on_the_order_and_tells_keys_apart() {
+    use crate::message_overrides::languages::texts_revision;
+    let a = texts_revision([("a", "x"), ("b", "y")]);
+    assert_eq!(a, texts_revision([("b", "y"), ("a", "x")]));
+    assert_eq!(a.len(), 64);
+    // The same words under other keys, and a key that ends where another
+    // begins.
+    assert_ne!(a, texts_revision([("a", "y"), ("b", "x")]));
+    assert_ne!(
+        texts_revision([("ab", "x")]),
+        texts_revision([("a", "x"), ("b", "x")])
+    );
+    assert_ne!(texts_revision([]), texts_revision([("a", "")]));
 }
 
 #[tokio::test]
@@ -709,7 +867,7 @@ async fn without_with_languages_nothing_changes_and_the_table_is_not_needed() {
         Err(BantoError::Other(_))
     ));
     assert!(matches!(
-        svc.remove_language("fr", "1").await,
+        svc.remove_language("fr", "1", "t").await,
         Err(BantoError::Other(_))
     ));
 }
@@ -751,6 +909,8 @@ fn the_wire_names_of_a_language_are_camel_case() {
         language,
         translated: 1,
         translatable: 3,
+        stored: 2,
+        texts_revision: "t1".to_string(),
     };
     assert_eq!(
         serde_json::to_value(&row).unwrap(),
@@ -764,6 +924,8 @@ fn the_wire_names_of_a_language_are_camel_case() {
             "updatedAt": "2026-12-17 00:00:00",
             "translated": 1,
             "translatable": 3,
+            "stored": 2,
+            "textsRevision": "t1",
         })
     );
     let delivery = MessageLanguagesDelivery {
@@ -830,7 +992,9 @@ mod pg_message_overrides {
     }
 
     /// A save that is under way (its locks held by hand) while a removal
-    /// starts: the removal waits, then removes the text the save committed.
+    /// starts: the removal waits, then sees the text the save committed -
+    /// not one of the texts it was confirmed with - and removes nothing.
+    /// Confirmed again, it removes that text too.
     async fn a_removal_waits_for_a_save(svc: &MessageOverridesService, db: &Db) {
         let pool = db.as_postgres().unwrap();
         svc.add_language("fr", "Français", "en", "alice")
@@ -850,13 +1014,24 @@ mod pg_message_overrides {
             sqlx::query(sql).execute(&mut *save).await.unwrap();
         }
         let revision = revision_of(svc, "fr").await;
+        let texts = texts_of(svc, "fr").await;
         let removal = tokio::spawn({
             let svc = svc.clone();
-            async move { svc.remove_language("fr", &revision).await }
+            let revision = revision.clone();
+            async move { svc.remove_language("fr", &revision, &texts).await }
         });
         until_blocked_by(pool, pid).await;
         save.commit().await.unwrap();
-        let removed = removal.await.unwrap().unwrap();
+        assert!(matches!(
+            removal.await.unwrap(),
+            Err(BantoError::Conflict { .. })
+        ));
+        let (language, rows) = fr_and_rows(svc).await;
+        assert_eq!((language.stored, rows.len()), (1, 1));
+        let removed = svc
+            .remove_language("fr", &revision, &language.texts_revision)
+            .await
+            .unwrap();
         assert_eq!(removed.removed_overrides, 1);
         assert_eq!(orphans(pool).await, 0);
     }
@@ -902,7 +1077,9 @@ mod pg_message_overrides {
 
     /// Saves and removals of the same language at the same time, through the
     /// service: each save is written or refused, none fails otherwise (no
-    /// deadlock), and no text is left without its language.
+    /// deadlock), and no text is left without its language. The removal was
+    /// confirmed with no texts: it goes through only when no save got in
+    /// first, and otherwise removes nothing.
     async fn saves_and_removals_at_once(svc: &MessageOverridesService, db: &Db) {
         let pool = db.as_postgres().unwrap();
         for round in 0..10 {
@@ -922,9 +1099,11 @@ mod pg_message_overrides {
                 }));
             }
             let revision = revision_of(svc, "fr").await;
+            let texts = texts_of(svc, "fr").await;
             let removal = tokio::spawn({
                 let svc = svc.clone();
-                async move { svc.remove_language("fr", &revision).await }
+                let revision = revision.clone();
+                async move { svc.remove_language("fr", &revision, &texts).await }
             });
             let mut written = 0;
             for save in saves {
@@ -934,8 +1113,27 @@ mod pg_message_overrides {
                     Err(other) => panic!("round {round}: {other:?}"),
                 }
             }
-            let removed = removal.await.unwrap().unwrap();
-            assert!(removed.removed_overrides <= written, "round {round}");
+            match removal.await.unwrap() {
+                // Before every save that was written: each of those was
+                // refused instead, or none was written at all.
+                Ok(removed) => {
+                    assert_eq!(removed.removed_overrides, 0, "round {round}");
+                    assert_eq!(written, 0, "round {round}");
+                }
+                // A save got in first: everything is still there.
+                Err(BantoError::Conflict { .. }) => {
+                    let (language, rows) = fr_and_rows(svc).await;
+                    assert_eq!(language.stored, written, "round {round}");
+                    assert_eq!(rows.len(), written, "round {round}");
+                    assert!(written > 0, "round {round}");
+                    let removed = svc
+                        .remove_language("fr", &revision, &language.texts_revision)
+                        .await
+                        .unwrap();
+                    assert_eq!(removed.removed_overrides, written, "round {round}");
+                }
+                Err(other) => panic!("round {round}: {other:?}"),
+            }
             assert_eq!(orphans(pool).await, 0, "round {round}");
         }
     }
@@ -978,6 +1176,7 @@ mod pg_message_overrides {
                 .await
                 .unwrap();
         }
+        a_removal_names_the_texts_it_saw(&svc, &db).await;
         a_removal_waits_for_a_save(&svc, &db).await;
         a_save_waits_for_a_removal(&svc, &db).await;
         saves_and_removals_at_once(&svc, &db).await;

@@ -6096,7 +6096,15 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		);
 	}
 
-	type AddedLanguageRow = { code: string; name: string; fallbackLocale: string; revision: string };
+	type AddedLanguageRow = {
+		code: string;
+		name: string;
+		fallbackLocale: string;
+		revision: string;
+		/** How many texts are stored for it, and what they are recognised by: a removal names it. */
+		stored: number;
+		textsRevision: string;
+	};
 
 	/** The added language `code` as the administrator's list has it, or `undefined`. */
 	async function addedLanguage(tab: Page, code: string): Promise<AddedLanguageRow | undefined> {
@@ -6130,11 +6138,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			try {
 				const language = await addedLanguage(tab, code);
 				if (language) {
-					await api(
-						tab,
-						'DELETE',
-						`/api/message-overrides/languages/${code}?revision=${encodeURIComponent(language.revision)}`
-					);
+					// Both as the list just gave them: the language and its texts.
+					const seen = new URLSearchParams({
+						revision: language.revision,
+						textsRevision: language.textsRevision
+					});
+					await api(tab, 'DELETE', `/api/message-overrides/languages/${code}?${seen}`);
 				}
 				return;
 			} catch {
@@ -6342,6 +6351,22 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await card.getByTestId('language-delete').click();
 			await expect(dialog).toContainText('every translation of it (1)');
 			await expect(dialog).toContainText('Export translations to CSV');
+			expect(await addedLanguage(tab, CODE)).toMatchObject({ stored: 1 });
+
+			// A translation saved elsewhere while the question is open: the server
+			// refuses the deletion (the texts are not the ones that were counted),
+			// and nothing goes.
+			const elsewhere = await api(tab, 'PUT', '/api/message-overrides', {
+				entries: [{ locale: CODE, key: 'nav.settings', text: 'Impostazioni' }]
+			});
+			expect(elsewhere.status, 'save a second translation').toBe(200);
+			await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+			await expect(tab.getByTestId('languages-failure')).toContainText('nothing was deleted');
+			expect(await addedLanguage(tab, CODE)).toMatchObject({ stored: 2 });
+
+			// Asked again, with what is there now.
+			await card.getByTestId('language-delete').click();
+			await expect(dialog).toContainText('every translation of it (2)');
 			await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
 			const done = tab.getByTestId('languages-done');
 			await expect(done).toContainText('Your own screens are set to this language.');

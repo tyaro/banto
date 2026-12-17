@@ -5,7 +5,8 @@
  *
  * The preview has no server, so the routes the screens need are answered here by a small stand-in
  * that keeps the languages and the stored rows, as message-overrides-edit.spec.ts does. It checks
- * the `revision` of a change and nothing else: the screen has to refuse a bad input itself.
+ * the `revision` of a change (for a removal also the `textsRevision`, which stands for every
+ * stored text of the language) and nothing else: the screen has to refuse a bad input itself.
  */
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
@@ -50,7 +51,7 @@ interface Row {
 	text: string;
 	sourceText: string;
 	standardText: string | null;
-	status: 'active';
+	status: 'active' | 'missingKey' | 'excluded';
 	updatedAt: string;
 	updatedBy: string;
 	revision: string;
@@ -78,6 +79,20 @@ const row = (locale: string, key: string, text: string): Row => ({
 	updatedBy: 'Admin',
 	revision: `rev:${text}`
 });
+/** A stored text no screen offers to change: its key is not in this build, or is one of the screens' own. */
+const unlisted = (locale: string, key: string, text: string): Row => ({
+	...row(locale, key, text),
+	standardText: copy.en[key] ?? null,
+	status: key in copy.en ? 'excluded' : 'missingKey'
+});
+/** What the stored texts of a language are recognised by: every row, its key and its text. */
+const textsRevision = (rows: Row[], locale: string): string =>
+	JSON.stringify(
+		rows
+			.filter((r) => r.locale === locale)
+			.map((r) => [r.key, r.revision])
+			.sort()
+	);
 
 interface Server {
 	languages: Language[];
@@ -176,7 +191,10 @@ async function serve(
 							.sort((a, b) => a.code.localeCompare(b.code))
 							.map((l) => ({
 								...l,
-								translated: server.rows.filter((r) => r.locale === l.code).length,
+								translated: server.rows.filter((r) => r.locale === l.code && r.status === 'active')
+									.length,
+								stored: server.rows.filter((r) => r.locale === l.code).length,
+								textsRevision: textsRevision(server.rows, l.code),
 								translatable: TRANSLATABLE
 							}))
 					}
@@ -210,8 +228,13 @@ async function serve(
 			}
 			if (method === 'DELETE') {
 				server.writes.push(`remove ${one[1]}`);
+				const seen = ['revision', 'textsRevision'].map((name) => url.searchParams.get(name));
+				if (seen.includes(null)) {
+					return route.fulfill({ status: 400, json: { kind: 'bad_request', message: 'required' } });
+				}
 				if (!found) return missing();
-				if (found.revision !== url.searchParams.get('revision')) return conflict();
+				if (found.revision !== seen[0]) return conflict();
+				if (textsRevision(server.rows, found.code) !== seen[1]) return conflict();
 				const before = server.rows.length;
 				server.languages = server.languages.filter((l) => l !== found);
 				server.rows = server.rows.filter((r) => r.locale !== found.code);
@@ -453,6 +476,157 @@ test('a language changed elsewhere: the list is read again and what was typed st
 	await expect(page.getByTestId('languages-empty')).toBeVisible();
 });
 
+test('a form opened before the list was read again saves with the revision it was opened with', async ({
+	page
+}) => {
+	const server = await serve(page, [language('fr', 'Français'), language('de', 'Deutsch')]);
+	await openLanguages(page);
+	const french = card(page, 'fr');
+	await french.getByTestId('language-edit').click();
+	const form = french.getByTestId('language-edit-form');
+	const name = form.getByRole('textbox');
+	await name.fill('Français (FR)');
+
+	// Another administrator renames French and changes its fallback language...
+	Object.assign(server.languages[0], {
+		name: 'Français de France',
+		fallbackLocale: 'ja',
+		revision: 'rev-other'
+	});
+	// ...and this one publishes German with the form still open: the list is read again, and it
+	// now holds the other administrator's revision of French.
+	await card(page, 'de').getByTestId('language-publish').click();
+	await confirm(page, t('langPublish'));
+	await expect(done(page)).toContainText(t('langPublished', { name: 'Deutsch' }));
+	await expect(french.getByRole('heading', { name: 'Français de France' })).toBeVisible();
+	await expect(name).toHaveValue('Français (FR)');
+
+	// The form still means the French it was opened on: the save is refused, nothing is overwritten.
+	await form.getByTestId('language-edit-save').click();
+	await expect(failure(page)).toContainText(t('langConflict'));
+	expect(server.writes.at(-1)).toContain('"revision":"rev-fr-0"');
+	expect(server.languages[0]).toMatchObject({
+		name: 'Français de France',
+		fallbackLocale: 'ja',
+		revision: 'rev-other'
+	});
+	await expect(name).toHaveValue('Français (FR)');
+
+	// Told so, the administrator looks again and saves once more: that goes through.
+	await form.getByRole('combobox').selectOption('ja');
+	await form.getByTestId('language-edit-save').click();
+	await expect(done(page)).toContainText(t('langUpdated', { name: 'Français (FR)' }));
+	expect(server.writes.at(-1)).toContain('"revision":"rev-other"');
+	expect(server.languages[0]).toMatchObject({ name: 'Français (FR)', fallbackLocale: 'ja' });
+});
+
+test('a translation saved elsewhere while the deletion is being confirmed stops it', async ({
+	page
+}) => {
+	const server = await serve(
+		page,
+		[language('fr', 'Français')],
+		[row('fr', PLAIN, 'Paramètres'), row('ja', PLAIN, '環境設定')]
+	);
+	await openLanguages(page);
+	const french = card(page, 'fr');
+	const refusedWith = async (texts: string[]): Promise<void> => {
+		await confirm(page, t('langDelete'));
+		await expect(failure(page)).toContainText(t('langDeleteConflict'));
+		await expect(done(page)).toHaveCount(0);
+		// Nothing went: the language is listed, with the texts it has now.
+		await expect(french).toBeVisible();
+		expect(server.languages.map((l) => l.code)).toEqual(['fr']);
+		expect(server.rows.filter((r) => r.locale === 'fr').map((r) => r.text)).toEqual(texts);
+		await expect(french.getByTestId('language-delete')).toBeFocused();
+	};
+
+	// One more translation, saved on another screen with the question still open.
+	await french.getByTestId('language-delete').click();
+	await expect(dialog(page)).toContainText(t('langDeleteConfirmMessage', { count: 1 }));
+	server.rows.push(row('fr', 'nav.dashboard', 'Tableau de bord'));
+	await refusedWith(['Paramètres', 'Tableau de bord']);
+
+	// A translation reworded: as many as the question says, and still not the ones it counted.
+	await french.getByTestId('language-delete').click();
+	await expect(dialog(page)).toContainText(t('langDeleteConfirmMessage', { count: 2 }));
+	server.rows = server.rows.map((r) =>
+		r.text === 'Paramètres' ? row('fr', PLAIN, 'Réglages') : r
+	);
+	await refusedWith(['Réglages', 'Tableau de bord']);
+	expect(server.writes).toEqual(['remove fr', 'remove fr']);
+
+	// Asked again about what is there now, the deletion goes through.
+	await french.getByTestId('language-delete').click();
+	await expect(dialog(page)).toContainText(t('langDeleteConfirmMessage', { count: 2 }));
+	await confirm(page, t('langDelete'));
+	await expect(done(page)).toContainText(t('langDeleted', { name: 'Français', count: 2 }));
+	expect(server.rows.map((r) => r.locale)).toEqual(['ja']);
+});
+
+test('translations the CSV file does not hold are counted: in the export and before deleting', async ({
+	page
+}) => {
+	const GONE = 'old.removedKey';
+	const OWN = 'messageOverrides.cancel';
+	const server = await serve(
+		page,
+		[language('fr', 'Français')],
+		[
+			row('fr', PLAIN, 'Paramètres'),
+			unlisted('fr', GONE, 'Ancien texte'),
+			unlisted('fr', OWN, 'Annuler'),
+			unlisted('ja', GONE, '古い文言')
+		]
+	);
+	await openLanguages(page);
+	const french = card(page, 'fr');
+	const notInCsv = t('langDeleteConfirmNotInCsv', { count: 2 });
+	const changed = t('langDeleteConfirmChangedSinceExport');
+
+	// Three texts go with the language; an export would hold one of them.
+	await french.getByTestId('language-delete').click();
+	await expect(dialog(page)).toContainText(t('langDeleteConfirmMessage', { count: 3 }));
+	await expect(dialog(page)).toContainText(notInCsv);
+	await expect(dialog(page)).not.toContainText(changed);
+	await confirm(page, t('cancel'));
+
+	// The export says so too. The file is the lines that can be imported again.
+	const [download] = await Promise.all([
+		page.waitForEvent('download'),
+		french.getByTestId('language-export').click()
+	]);
+	const file = readFileSync(await download.path(), 'utf8');
+	expect(file).toContain(`fr,${PLAIN},`);
+	expect(file).toContain('Paramètres');
+	expect(file).not.toContain(GONE);
+	expect(file).not.toContain('Ancien texte');
+	expect(file).not.toContain(OWN);
+	const exported = t('csvExported', { count: count(TRANSLATABLE) });
+	const note = t('csvExportedNotIncluded', { count: 2 });
+	await expect(done(page)).toContainText(exported);
+	await expect(page.getByTestId('languages-done-note')).toHaveText(note);
+	await expect(announcement(page)).toHaveText(`${exported} ${note}`);
+	// Nothing to reload for: the note is not the hint.
+	await expect(done(page).getByRole('button')).toHaveCount(0);
+
+	// Deleting right after the export: the texts are the exported ones.
+	await french.getByTestId('language-delete').click();
+	await expect(dialog(page)).toContainText(notInCsv);
+	await expect(dialog(page)).not.toContainText(changed);
+	await confirm(page, t('cancel'));
+
+	// A translation saved on another screen after the export: the question says so.
+	server.rows.push(row('fr', 'nav.dashboard', 'Tableau de bord'));
+	await french.getByTestId('language-delete').click();
+	await expect(dialog(page)).toContainText(t('langDeleteConfirmMessage', { count: 4 }));
+	await expect(dialog(page)).toContainText(notInCsv);
+	await expect(dialog(page)).toContainText(changed);
+	await confirm(page, t('langDelete'));
+	await expect(done(page)).toContainText(t('langDeleted', { name: 'Français', count: 4 }));
+	expect(server.rows.map((r) => `${r.locale}/${r.key}`)).toEqual([`ja/${GONE}`]);
+});
+
 test('deleting says what goes with the language and offers the export first', async ({ page }) => {
 	const server = await serve(
 		page,
@@ -478,6 +652,8 @@ test('deleting says what goes with the language and offers the export first', as
 	await expect(dialog(page)).toContainText(t('langDeleteConfirmMessage', { count: 2 }));
 	await expect(dialog(page)).toContainText(t('langDeleteConfirmExport'));
 	await expect(dialog(page)).toContainText(t('langDeleteConfirmPublished', { language: japanese }));
+	// Every translation is one an export holds: nothing more to say.
+	await expect(dialog(page)).not.toContainText(t('langDeleteConfirmNotInCsv', { count: 0 }));
 	await confirm(page, t('cancel'));
 	await expect(french.getByTestId('language-delete')).toBeFocused();
 	expect(server.writes).toEqual([]);
@@ -494,6 +670,7 @@ test('deleting says what goes with the language and offers the export first', as
 	await expect(done(page)).toContainText(
 		t('csvExported', { count: TRANSLATABLE.toLocaleString('fr') })
 	);
+	await expect(page.getByTestId('languages-done-note')).toHaveCount(0);
 	await expect(french.getByTestId('language-export')).toBeFocused();
 
 	await french.getByTestId('language-delete').click();

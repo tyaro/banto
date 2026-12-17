@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+	csvExportNote,
 	deleteConfirm,
 	problemText,
 	progressText,
 	publishConfirm,
+	textsOutsideCsv,
 	unpublishConfirm
 } from './languageTexts';
 
@@ -51,7 +53,11 @@ describe('unpublishConfirm', () => {
 
 describe('deleteConfirm', () => {
 	it('says how many translations go, that it cannot be undone, and that they can be exported first', () => {
-		const options = deleteConfirm(french, 1203, 'English');
+		const options = deleteConfirm(
+			french,
+			{ texts: 1203, outsideCsv: 0, changedSinceExport: false },
+			'English'
+		);
 		expect(options.title).toBe('Delete “Français”?');
 		expect(options.message).toContain('every translation of it (1,203)');
 		expect(options.message).toContain('cannot be undone');
@@ -59,13 +65,60 @@ describe('deleteConfirm', () => {
 		expect(options.danger).toBe(true);
 		// Not published: nobody's screen changes.
 		expect(options.message).not.toContain('people who chose this language');
+		// Every text is in an export, and none was made on this page.
+		expect(options.message).not.toContain('not in the CSV file');
+		expect(options.message).not.toContain('since you exported');
+	});
+
+	it('says how many of the translations an export does not hold, and that they changed after the export', () => {
+		const options = deleteConfirm(
+			french,
+			{ texts: 1203, outsideCsv: 1002, changedSinceExport: true },
+			'English'
+		);
+		const lines = (options.message ?? '').split('\n');
+		expect(lines).toHaveLength(4);
+		expect(lines[0]).toContain('(1,203)');
+		expect(lines[2]).toBe(
+			'1,002 of them are translations of keys that this app no longer has or that cannot be changed. They are not in the CSV file.'
+		);
+		expect(lines[3]).toBe('The translations have changed since you exported them to CSV.');
 	});
 
 	it('does not offer an export of nothing, and tells what a published language leaves behind', () => {
-		const options = deleteConfirm({ ...french, published: true }, 0, 'English');
+		const options = deleteConfirm(
+			{ ...french, published: true },
+			{ texts: 0, outsideCsv: 0, changedSinceExport: false },
+			'English'
+		);
 		expect(options.message).toContain('no translations yet');
 		expect(options.message).not.toContain('Export translations to CSV');
 		expect(options.message).toContain('people who chose this language');
+	});
+});
+
+describe('textsOutsideCsv', () => {
+	const stored = [
+		{ locale: 'fr', key: 'a.kept' },
+		{ locale: 'fr', key: 'b.gone' },
+		{ locale: 'fr', key: 'c.excluded' },
+		{ locale: 'de', key: 'b.gone' }
+	];
+
+	it("counts the language's stored texts whose key is not a line of the file", () => {
+		expect(textsOutsideCsv(stored, 'fr', ['a.kept', 'd.untranslated'])).toBe(2);
+		expect(textsOutsideCsv(stored, 'de', ['a.kept'])).toBe(1);
+		expect(textsOutsideCsv(stored, 'fr', ['a.kept', 'b.gone', 'c.excluded'])).toBe(0);
+		expect(textsOutsideCsv(stored, 'it', [])).toBe(0);
+	});
+});
+
+describe('csvExportNote', () => {
+	it('is there only when a stored text is not in the file', () => {
+		expect(csvExportNote(0)).toBeNull();
+		expect(csvExportNote(1002)).toBe(
+			'1,002 stored translations are not in the file: their keys are no longer in this app or cannot be changed.'
+		);
 	});
 });
 

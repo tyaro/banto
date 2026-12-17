@@ -1703,7 +1703,7 @@ async fn message_overrides_on_postgres(db: &banto_storage::Db) {
     assert_eq!(list[0].translated, 1);
     assert_ne!(list[0].language.revision, added.revision);
     let removed = service
-        .remove_language("pt-BR", &list[0].language.revision)
+        .remove_language("pt-BR", &list[0].language.revision, &list[0].texts_revision)
         .await
         .expect("remove_language");
     assert_eq!(removed.removed_overrides, 1);

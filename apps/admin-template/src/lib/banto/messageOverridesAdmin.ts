@@ -202,6 +202,14 @@ export interface MessageLanguageRow extends MessageLanguage {
 	translated: number;
 	/** Keys that can be translated. */
 	translatable: number;
+	/** Every stored text of this language, also those no screen lists: all of them go with a removal. */
+	stored: number;
+	/**
+	 * Recognises those stored texts: it changes when one is added, removed or
+	 * reworded (a save of a text does not change `revision`). A removal names
+	 * the one that was shown.
+	 */
+	textsRevision: string;
 }
 
 /** What an update sets: all three, with the `revision` that was shown. */
@@ -256,16 +264,27 @@ export async function updateMessageLanguage(
 	);
 }
 
-/** Removes a language with all its texts (`removed` = how many). An old `revision` is a `conflict`. */
+/**
+ * Removes a language with all its texts (`removed` = how many). `seen` is the
+ * language as the list showed it when the removal was confirmed: when its
+ * `revision` or its `textsRevision` is no longer the stored one, it is a
+ * `conflict` and nothing is removed.
+ */
 export async function removeMessageLanguage(
 	code: string,
-	revision: string
+	seen: Pick<MessageLanguageRow, 'revision' | 'textsRevision'>
 ): Promise<MessageOverridesRemoved> {
+	const { revision, textsRevision } = seen;
 	if (mode() === 'tauri') {
-		return invokeCommand<MessageOverridesRemoved>('message_languages_remove', { code, revision });
+		return invokeCommand<MessageOverridesRemoved>('message_languages_remove', {
+			code,
+			revision,
+			textsRevision
+		});
 	}
+	const query = `revision=${encodeURIComponent(revision)}&textsRevision=${encodeURIComponent(textsRevision)}`;
 	return httpRequest<MessageOverridesRemoved>(
-		`${LANGUAGES_PATH}/${encodeURIComponent(code)}?revision=${encodeURIComponent(revision)}`,
+		`${LANGUAGES_PATH}/${encodeURIComponent(code)}?${query}`,
 		'DELETE'
 	);
 }

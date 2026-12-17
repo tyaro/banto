@@ -1858,6 +1858,7 @@
   "messageOverrides.csvImport": "CSV を取り込む",
   "messageOverrides.csvExported": "{count} 件を CSV に書き出しました。",
   "messageOverrides.csvExportedTo": "{count} 件を CSV に書き出しました。保存先: {path}",
+  "messageOverrides.csvExportedNotIncluded": "保存されている訳のうち {count} 件は、今のアプリに無いか、変更できないキーの訳です。CSV には入っていません。",
   "messageOverrides.csvExportFailed": "CSV に書き出せませんでした。",
   "messageOverrides.csvHeading": "CSV の取り込みの確認",
   "messageOverrides.csvFile": "ファイル: {name}",
@@ -1980,10 +1981,13 @@
   "messageOverrides.langDeleteConfirmMessage": "この言語と、その訳 {count} 件を、すべて削除します。元には戻せません。",
   "messageOverrides.langDeleteConfirmNoTexts": "この言語を削除します。訳はまだありません。元には戻せません。",
   "messageOverrides.langDeleteConfirmExport": "訳を残しておきたいときは、キャンセルして、先に「訳を CSV に書き出す」で書き出してください。",
+  "messageOverrides.langDeleteConfirmNotInCsv": "このうち {count} 件は、今のアプリに無いか、変更できないキーの訳です。CSV には入りません。",
+  "messageOverrides.langDeleteConfirmChangedSinceExport": "CSV に書き出したあとで、訳が変わっています。",
   "messageOverrides.langDeleteConfirmPublished": "この言語を選んでいる人の画面は、次に開いたときから補完用の言語（{language}）の表示になります。",
   "messageOverrides.langDeleted": "「{name}」と、その訳 {count} 件を削除しました。",
   "messageOverrides.langInUseNotice": "あなたの画面もこの言語を選んでいます。再読み込みすると、補完用の言語（{language}）の表示になります。",
   "messageOverrides.langConflict": "この言語は、ほかの画面で変更されました。一覧を読み直したので、内容を確かめてから、もう一度操作してください。入力した内容は残しています。",
+  "messageOverrides.langDeleteConflict": "この言語の訳か設定が、ほかの画面で変更されたので、何も削除していません。一覧を読み直したので、内容を確かめてから、もう一度操作してください。",
   "messageOverrides.langGone": "この言語は、ほかの画面で削除されました。一覧を読み直しました。",
   "messageOverrides.langRefused": "サーバーが受け付けませんでした。入力を確かめてください。"
 }

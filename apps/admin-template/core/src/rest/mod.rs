@@ -24,10 +24,10 @@
 //! | PUT    | `/api/message-overrides` | `{entries: [{locale,key,text}]}` | `{saved}` (admin; all or nothing, a refused entry -> 422 with `field` = `<locale>/<key>`) |
 //! | DELETE | `/api/message-overrides/locales/{locale}/keys/{key}` | - | `{removed}` (admin; back to the standard text) |
 //! | DELETE | `/api/message-overrides/locales/{locale}` | - | `{removed}` (admin; the whole locale back to the standard texts) |
-//! | GET    | `/api/message-overrides/languages` | - | `{languages}` (admin; each added language with `translated` / `translatable`; 404 unless the service has `with_languages`) |
+//! | GET    | `/api/message-overrides/languages` | - | `{languages}` (admin; each added language with `translated` / `translatable` / `stored` / `textsRevision`; 404 unless the service has `with_languages`) |
 //! | POST   | `/api/message-overrides/languages` | `{code,name,fallbackLocale}` | the added language (admin; starts unpublished; a refused one -> 422 with `field` = `code` / `name` / `fallbackLocale`) |
 //! | PUT    | `/api/message-overrides/languages/{code}` | `{revision,name,fallbackLocale,published}` | the language (admin; an old `revision` -> 409 with the current one) |
-//! | DELETE | `/api/message-overrides/languages/{code}?revision=` | - | `{removed}` (admin; the language and its texts; no `revision` -> 400, nothing removed) |
+//! | DELETE | `/api/message-overrides/languages/{code}?revision=&textsRevision=` | - | `{removed}` (admin; the language and its texts; either one missing -> 400, either one old -> 409 with the current language, nothing removed) |
 // [scaffold:items] begin (Route table doc rows)
 //! | POST   | `/api/items/list`    | `ListParams`   | `ListResult<Item>` (any role) |
 //! | GET    | `/api/items/{id}`    | -              | `Item` (any role)      |

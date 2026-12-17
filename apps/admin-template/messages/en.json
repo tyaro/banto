@@ -1858,6 +1858,7 @@
   "messageOverrides.csvImport": "Import from CSV",
   "messageOverrides.csvExported": "Wrote {count} texts to a CSV file.",
   "messageOverrides.csvExportedTo": "Wrote {count} texts to a CSV file. Saved to: {path}",
+  "messageOverrides.csvExportedNotIncluded": "{count} stored translations are not in the file: their keys are no longer in this app or cannot be changed.",
   "messageOverrides.csvExportFailed": "The CSV file could not be written.",
   "messageOverrides.csvHeading": "Check the CSV import",
   "messageOverrides.csvFile": "File: {name}",
@@ -1980,10 +1981,13 @@
   "messageOverrides.langDeleteConfirmMessage": "This deletes the language and every translation of it ({count}). This cannot be undone.",
   "messageOverrides.langDeleteConfirmNoTexts": "This deletes the language. It has no translations yet. This cannot be undone.",
   "messageOverrides.langDeleteConfirmExport": "To keep the translations, cancel and export them first with “Export translations to CSV”.",
+  "messageOverrides.langDeleteConfirmNotInCsv": "{count} of them are translations of keys that this app no longer has or that cannot be changed. They are not in the CSV file.",
+  "messageOverrides.langDeleteConfirmChangedSinceExport": "The translations have changed since you exported them to CSV.",
   "messageOverrides.langDeleteConfirmPublished": "The screens of the people who chose this language show the fallback language ({language}) from the next time they are opened.",
   "messageOverrides.langDeleted": "Deleted “{name}” and its translations ({count}).",
   "messageOverrides.langInUseNotice": "Your own screens are set to this language. After a reload they show the fallback language ({language}).",
   "messageOverrides.langConflict": "This language was changed on another screen. The list was read again: check it, then try again. What you entered is still here.",
+  "messageOverrides.langDeleteConflict": "The translations or the settings of this language were changed on another screen, so nothing was deleted. The list was read again: check it, then try again.",
   "messageOverrides.langGone": "This language was deleted on another screen. The list was read again.",
   "messageOverrides.langRefused": "The server refused it. Check what you entered."
 }

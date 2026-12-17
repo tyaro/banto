@@ -101,15 +101,49 @@ export function unpublishConfirm(row: LanguageSummary, fallback: string): Confir
 }
 
 /**
- * Before deleting: how many stored texts go with the language (`texts`: every
- * stored one, also those no screen shows), that it cannot be undone, and that
- * they can be exported first.
+ * How many stored texts of `locale` the CSV file of the languages screen does
+ * NOT hold. The file has the lines a new text can be saved for (`csvKeys`), so
+ * that it can be imported again; a stored text of a key this build no longer
+ * has, or of a key that cannot be changed, is not one of them - and still
+ * goes with a removal.
+ */
+export function textsOutsideCsv(
+	stored: readonly { readonly locale: string; readonly key: string }[],
+	locale: string,
+	csvKeys: Iterable<string>
+): number {
+	const inCsv = new Set(csvKeys);
+	return stored.filter((row) => row.locale === locale && !inCsv.has(row.key)).length;
+}
+
+/** That `count` stored texts are not in the CSV file just written; `null` when all of them are. */
+export function csvExportNote(count: number): string | null {
+	return count > 0
+		? m['messageOverrides.csvExportedNotIncluded']({ count: formatCount(count) })
+		: null;
+}
+
+/** What a deletion removes, as counted when it is confirmed. */
+export interface DeleteCounts {
+	/** Every stored text of the language, also those no screen shows. */
+	readonly texts: number;
+	/** How many of them the CSV file does not hold ({@link textsOutsideCsv}). */
+	readonly outsideCsv: number;
+	/** The texts are not the ones that were exported on this page a while ago. */
+	readonly changedSinceExport: boolean;
+}
+
+/**
+ * Before deleting: how many stored texts go with the language, that it cannot
+ * be undone, and that they can be exported first - with how many of them an
+ * export does not hold, and that they changed after the last export, when so.
  */
 export function deleteConfirm(
 	row: LanguageSummary,
-	texts: number,
+	counts: DeleteCounts,
 	fallback: string
 ): ConfirmOptions {
+	const { texts, outsideCsv, changedSinceExport } = counts;
 	return {
 		title: m['messageOverrides.langDeleteConfirmTitle']({ name: row.name }),
 		message: [
@@ -119,6 +153,10 @@ export function deleteConfirm(
 						m['messageOverrides.langDeleteConfirmExport']()
 					]
 				: [m['messageOverrides.langDeleteConfirmNoTexts']()]),
+			...(outsideCsv > 0
+				? [m['messageOverrides.langDeleteConfirmNotInCsv']({ count: formatCount(outsideCsv) })]
+				: []),
+			...(changedSinceExport ? [m['messageOverrides.langDeleteConfirmChangedSinceExport']()] : []),
 			...(row.published
 				? [m['messageOverrides.langDeleteConfirmPublished']({ language: fallback })]
 				: [])

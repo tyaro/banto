@@ -12,6 +12,10 @@
 	 * - A change or a removal names the `revision` the list showed. When it is
 	 *   no longer the stored one (`conflict`), the list is read again and the
 	 *   administrator is asked to look again; what was typed stays.
+	 * - A removal also names the `textsRevision` of the list its confirmation
+	 *   was counted with: a translation saved on another screen after that
+	 *   stops it too. The list is read BEFORE the stored texts, so whatever
+	 *   changes in between makes the value old and the removal is refused.
 	 * - Nothing changes on the open page: like a saved text, a change shows
 	 *   after a reload.
 	 * - Every text is under `messageOverrides.`, the prefix that is never
@@ -54,10 +58,12 @@
 	import { standardLanguageName, withCode } from '../languageNames.js';
 	import { loadStandardCatalog } from '../standardMessages.js';
 	import {
+		csvExportNote,
 		deleteConfirm,
 		problemText,
 		progressText,
 		publishConfirm,
+		textsOutsideCsv,
 		unpublishConfirm
 	} from './languageTexts.js';
 
@@ -76,8 +82,18 @@
 
 	let form = $state({ code: '', name: '', fallbackLocale: standardLocales[0] });
 	let addErrors = $state.raw<FieldErrors>(noErrors());
-	/** The language whose name and fallback language are being changed. */
-	let editing = $state<{ code: string; name: string; fallbackLocale: string } | null>(null);
+	/**
+	 * The language whose name and fallback language are being changed.
+	 * `revision` is the one these values were read with, not the list's: another
+	 * action reads the list again while the form is open, and saving the old
+	 * values with the new revision would overwrite somebody else's change.
+	 */
+	let editing = $state<{
+		code: string;
+		revision: string;
+		name: string;
+		fallbackLocale: string;
+	} | null>(null);
 	let editErrors = $state.raw<FieldErrors>(noErrors());
 
 	/** The outcome of the last action: shown until the next one. */
@@ -85,6 +101,8 @@
 		text: string;
 		/** What else to say: that a reload shows it, or that this very page uses the language. */
 		hint: string | null;
+		/** What else to know about the result; unlike `hint` it offers no reload. */
+		note?: string | null;
 		/** The language to offer "edit translations" for. */
 		editCode: string | null;
 	} | null>(null);
@@ -97,6 +115,8 @@
 	let nameInput = $state<HTMLInputElement | null>(null);
 	let editNameInput = $state<HTMLInputElement | null>(null);
 	let catalog: StandardCatalog | null = null;
+	/** Per language: the `textsRevision` its translations had when they were last exported on this page. */
+	const exported = new Map<string, string>();
 
 	let alive = true;
 	onDestroy(() => (alive = false));
@@ -192,26 +212,33 @@
 		// The focus moves first: its own reading must not cut the result off.
 		restoreLostFocus(trigger, () => next() ?? listHeading);
 		// A failure is its own alert; a success has controls beside it, so it is said here.
-		if (done !== null) await announce([done.text, done.hint].filter(Boolean).join(' '));
+		if (done !== null) await announce([done.text, done.hint, done.note].filter(Boolean).join(' '));
 	}
 
 	/**
 	 * A change the server did not make because the language is no longer the
 	 * one this screen showed: the list is read again and the administrator is
-	 * told. `true` when `err` was such a refusal.
+	 * told. `true` when `err` was such a refusal. `removal`: it was a removal
+	 * that was refused, which says so and has nothing to do with the form.
 	 */
-	async function staleLanguage(err: unknown, code: string): Promise<boolean> {
+	async function staleLanguage(err: unknown, code: string, removal = false): Promise<boolean> {
 		if (!isProviderError(err)) return false;
 		const kind = err.body.kind;
 		if (kind !== 'conflict' && kind !== 'not_found') return false;
 		await reread();
 		if (!alive || languages === null) return true;
-		const still = languages.some((language) => language.code === code);
-		if (!still && editing?.code === code) editing = null;
-		failure = {
-			summary: still ? m['messageOverrides.langConflict']() : m['messageOverrides.langGone'](),
-			details: []
-		};
+		const still = languages.find((language) => language.code === code);
+		if (editing?.code === code) {
+			// The administrator is told now, so the next save is made knowingly.
+			// Not after a refused removal: its message is not about the form, and
+			// a save of the form then says so itself first.
+			if (!still) editing = null;
+			else if (!removal) editing.revision = still.revision;
+		}
+		const changed = removal
+			? m['messageOverrides.langDeleteConflict']()
+			: m['messageOverrides.langConflict']();
+		failure = { summary: still ? changed : m['messageOverrides.langGone'](), details: [] };
 		return true;
 	}
 
@@ -263,7 +290,12 @@
 
 	async function openEdit(row: MessageLanguageRow): Promise<void> {
 		if (busy !== null) return;
-		editing = { code: row.code, name: row.name, fallbackLocale: row.fallbackLocale };
+		editing = {
+			code: row.code,
+			revision: row.revision,
+			name: row.name,
+			fallbackLocale: row.fallbackLocale
+		};
 		editErrors = noErrors();
 		await tick();
 		editNameInput?.focus();
@@ -290,7 +322,7 @@
 		const trigger = start('update');
 		try {
 			const saved = await updateMessageLanguage(row.code, {
-				revision: row.revision,
+				revision: input.revision,
 				name: input.name,
 				fallbackLocale: input.fallbackLocale,
 				published: row.published
@@ -345,14 +377,48 @@
 		}
 	}
 
-	/** The stored rows and this build's standard texts (read once), for the count and the CSV file. */
-	async function storedTexts() {
-		const [standard, list] = await Promise.all([
+	/**
+	 * The language as the server has it now, with the list it is in (shown from
+	 * here on); `null` - and said - when it is no longer there. Read BEFORE the
+	 * stored texts ({@link storedTexts}): its `textsRevision` then stands for
+	 * texts that are not newer than the ones counted.
+	 */
+	async function currentLanguage(
+		code: string
+	): Promise<{ row: MessageLanguageRow; list: MessageLanguageRow[] } | null> {
+		const list = await listMessageLanguages();
+		if (!alive) return null;
+		languages = list;
+		const row = list.find((language) => language.code === code);
+		if (row) return { row, list };
+		if (editing?.code === code) editing = null;
+		failure = { summary: m['messageOverrides.langGone'](), details: [] };
+		return null;
+	}
+
+	/**
+	 * The stored rows and this build's standard texts (read once), with the
+	 * lines the CSV file of `code` holds: the ones a new text can be saved for,
+	 * so that the file can be imported again.
+	 */
+	async function storedTexts(code: string, list: readonly MessageLanguageRow[]) {
+		const [standard, { rows }] = await Promise.all([
 			catalog ?? loadStandardCatalog(),
 			listMessageOverrides()
 		]);
 		catalog = standard;
-		return { standard, rows: list.rows };
+		const lines = buildEditorRows(withAddedLanguages(standard, list), rows, code).filter(
+			(line) => line.editable
+		);
+		return {
+			lines,
+			texts: rows.filter((stored) => stored.locale === code).length,
+			outsideCsv: textsOutsideCsv(
+				rows,
+				code,
+				lines.map((line) => line.key)
+			)
+		};
 	}
 
 	/** Every key of the language with its translation (empty where there is none): a copy to keep, or to translate in. */
@@ -360,15 +426,15 @@
 		if (busy !== null || languages === null) return;
 		const trigger = start('export');
 		try {
-			const { standard, rows } = await storedTexts();
-			const lines = buildEditorRows(withAddedLanguages(standard, languages), rows, row.code).filter(
-				(line) => line.editable
-			);
+			const seen = await currentLanguage(row.code);
+			if (seen === null) return;
+			const { lines, outsideCsv } = await storedTexts(row.code, seen.list);
 			const { path } = await saveCsvFile(
 				overridesToCsv(lines),
 				csvFilename(`message-overrides-${row.code}`)
 			);
 			if (!alive) return;
+			exported.set(row.code, seen.row.textsRevision);
 			const count = formatCount(lines.length);
 			done = {
 				text:
@@ -376,6 +442,7 @@
 						? m['messageOverrides.csvExported']({ count })
 						: m['messageOverrides.csvExportedTo']({ count, path }),
 				hint: null,
+				note: csvExportNote(outsideCsv),
 				editCode: null
 			};
 		} catch (err) {
@@ -390,26 +457,37 @@
 		if (busy !== null) return;
 		const trigger = start('remove');
 		try {
-			// Every stored text goes with the language, also those no screen shows.
-			const { rows } = await storedTexts();
+			// The language as it is now, then its texts: every stored one goes
+			// with it, also those no screen shows and no CSV file holds.
+			const seen = await currentLanguage(row.code);
+			if (seen === null) return;
+			const { texts, outsideCsv } = await storedTexts(row.code, seen.list);
 			if (!alive) return;
-			const texts = rows.filter((stored) => stored.locale === row.code).length;
-			if (!(await confirmAction(deleteConfirm(row, texts, fallbackOf(row)))) || !alive) return;
-			const { removed } = await removeMessageLanguage(row.code, row.revision);
+			const before = exported.get(row.code);
+			const counts = {
+				texts,
+				outsideCsv,
+				changedSinceExport: before !== undefined && before !== seen.row.textsRevision
+			};
+			const confirmed = await confirmAction(deleteConfirm(seen.row, counts, fallbackOf(seen.row)));
+			if (!confirmed || !alive) return;
+			// With what the confirmation was counted with, however long it stayed open.
+			const { removed } = await removeMessageLanguage(row.code, seen.row);
 			if (!alive) return;
+			exported.delete(row.code);
 			if (editing?.code === row.code) editing = null;
 			await reread();
 			done = {
 				text: m['messageOverrides.langDeleted']({
-					name: row.name,
+					name: seen.row.name,
 					count: formatCount(removed)
 				}),
-				hint: row.published ? reflectHint(row, true) : null,
+				hint: seen.row.published ? reflectHint(seen.row, true) : null,
 				editCode: null
 			};
 		} catch (err) {
 			if (!alive) return;
-			if (!(await staleLanguage(err, row.code))) describe(err);
+			if (!(await staleLanguage(err, row.code, true))) describe(err);
 		} finally {
 			// The line is gone after a removal: the focus goes to the list's heading.
 			await finish(trigger, () => button('delete', row.code));
@@ -455,6 +533,7 @@
 			<p>
 				<strong>{done.text}</strong>
 				{#if done.hint !== null}<span>{done.hint}</span>{/if}
+				{#if done.note}<span data-testid="languages-done-note">{done.note}</span>{/if}
 			</p>
 			{#if done.editCode !== null}
 				<a

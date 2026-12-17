@@ -27,6 +27,13 @@
 //! a save reads the language's row `FOR SHARE` after it: both take the two
 //! in the same order, so they wait for each other instead of deadlocking,
 //! and whichever is second sees what the first committed.
+//!
+//! A removal compares the texts it was shown with the stored ones
+//! ([`MessageLanguageRow::texts_revision`]) under those locks. The table
+//! lock (`SHARE ROW EXCLUSIVE`) keeps every other writer of
+//! `message_overrides` out until the removal ends - a save, which takes the
+//! same lock, and a reset, whose `DELETE` needs `ROW EXCLUSIVE` - so the
+//! texts compared are exactly the texts removed.
 
 use super::*;
 
@@ -307,6 +314,15 @@ pub struct MessageLanguageRow {
     /// Keys that can be translated: the catalog's keys without the excluded
     /// prefixes (a message that is not a string is not in the catalog).
     pub translatable: usize,
+    /// Every stored text of this language, also the ones no screen lists
+    /// any more (a key the catalog lost, an excluded key): all of them go
+    /// with a removal.
+    pub stored: usize,
+    /// Recognises those texts ([`texts_revision`]): a removal names the one
+    /// it saw, next to the language's own revision. A save of a text does
+    /// not change the language's row, so `revision` alone would not notice
+    /// it.
+    pub texts_revision: String,
 }
 
 /// What an update sets (all three; the code cannot be changed).
@@ -439,6 +455,29 @@ fn new_revision() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// What all stored texts of one language are recognised by
+/// ([`MessageLanguageRow::texts_revision`]). `texts` are `(key, text)`, in
+/// any order. Lowercase hexadecimal SHA-256 of, per text in the order of the
+/// keys' code points: the key's length in bytes (8 bytes, big endian), the
+/// key, and the text's own revision ([`MessageOverrideRow::revision`], 16
+/// characters). So it changes when a text is added, removed or reworded,
+/// also when the count stays the same - and, like a text's revision, not
+/// when a text is saved again with the same words.
+pub(super) fn texts_revision<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    let sorted: BTreeMap<&str, &str> = texts.into_iter().collect();
+    let mut hasher = Sha256::new();
+    for (key, text) in sorted {
+        hasher.update((key.len() as u64).to_be_bytes());
+        hasher.update(key.as_bytes());
+        hasher.update(text_revision(text).as_bytes());
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 fn not_found(code: &str) -> BantoError {
     BantoError::NotFound {
         resource: "message_languages".to_string(),
@@ -449,6 +488,16 @@ fn not_found(code: &str) -> BantoError {
 fn revision_conflict(current: &MessageLanguage) -> BantoError {
     BantoError::Conflict {
         message: "確認したあとでこの言語が変更されたため、保存していません".to_string(),
+        current: serde_json::to_value(current).ok(),
+    }
+}
+
+/// A removal that saw other texts than the stored ones. `current` is the
+/// language as in [`revision_conflict`]; the texts are read again with the
+/// list.
+fn texts_conflict(current: &MessageLanguage) -> BantoError {
+    BantoError::Conflict {
+        message: "確認したあとでこの言語の訳が変更されたため、削除していません".to_string(),
         current: serde_json::to_value(current).ok(),
     }
 }
@@ -534,7 +583,8 @@ impl MessageOverridesService {
     }
 
     /// The added languages, sorted by code, each with how many of its texts
-    /// would be served and how many keys can be translated.
+    /// would be served, how many keys can be translated, and how many texts
+    /// are stored and what they are recognised by (all read at one moment).
     pub async fn list_languages(&self) -> Result<Vec<MessageLanguageRow>, BantoError> {
         self.require_languages()?;
         let (languages, rows) = self.languages_and_rows().await?;
@@ -544,17 +594,27 @@ impl MessageOverridesService {
             .filter(|key| !self.is_excluded(key))
             .count();
         let mut translated: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut stored: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
         for (locale, key, text, source_text, _, _) in &rows {
             if self.status_of(locale, key, text, source_text).is_served() {
                 *translated.entry(locale.as_str()).or_default() += 1;
             }
+            stored
+                .entry(locale.as_str())
+                .or_default()
+                .push((key.as_str(), text.as_str()));
         }
         Ok(languages
             .into_iter()
-            .map(|language| MessageLanguageRow {
-                translated: translated.get(language.code.as_str()).copied().unwrap_or(0),
-                translatable,
-                language,
+            .map(|language| {
+                let texts = stored.remove(language.code.as_str()).unwrap_or_default();
+                MessageLanguageRow {
+                    translated: translated.get(language.code.as_str()).copied().unwrap_or(0),
+                    translatable,
+                    stored: texts.len(),
+                    texts_revision: texts_revision(texts),
+                    language,
+                }
             })
             .collect())
     }
@@ -828,15 +888,22 @@ impl MessageOverridesService {
     }
 
     /// Remove a language AND its texts, in one transaction, when its
-    /// revision is still `revision` (`conflict` / `not_found` as in
-    /// [`Self::update_language`]). `removed_overrides` is how many texts
-    /// went with it. A save of a text of this language that runs at the
-    /// same time either commits first (its text is removed here) or is
-    /// refused afterwards (module doc "Locking").
+    /// revision is still `revision` and its stored texts are still the ones
+    /// `texts_revision` recognises ([`MessageLanguageRow::texts_revision`]);
+    /// `conflict` otherwise, with nothing removed (`current` = the language
+    /// as it is now), `not_found` when there is no such language.
+    /// `removed_overrides` is how many texts went with it.
+    ///
+    /// Both are compared after the locks are taken (module doc "Locking"),
+    /// so nothing can write a text of this language between the comparison
+    /// and the removal: a save or a reset that runs at the same time either
+    /// commits first (the removal is then a `conflict`) or waits and finds
+    /// the language gone (a save is refused; a reset finds no row).
     pub async fn remove_language(
         &self,
         code: &str,
         revision: &str,
+        texts_revision: &str,
     ) -> Result<MessageLanguageChange, BantoError> {
         self.require_languages()?;
         let code = lookup_code(code);
@@ -849,6 +916,10 @@ impl MessageOverridesService {
         );
         let delete_language = format!(
             "DELETE FROM message_languages WHERE code = {}",
+            dialect.placeholder(1),
+        );
+        let select_texts = format!(
+            "SELECT key, text FROM message_overrides WHERE locale = {}",
             dialect.placeholder(1),
         );
         let delete_texts = format!(
@@ -869,6 +940,20 @@ impl MessageOverridesService {
                 let before = language_of(found);
                 if before.revision != revision {
                     bail!($tx, revision_conflict(&before));
+                }
+                let texts: Vec<(String, String)> =
+                    sqlx::query_as(sqlx::AssertSqlSafe(select_texts.clone()))
+                        .bind(&code)
+                        .fetch_all(&mut *$tx)
+                        .await
+                        .map_err(banto_storage::storage_error)?;
+                let stored = languages::texts_revision(
+                    texts
+                        .iter()
+                        .map(|(key, text)| (key.as_str(), text.as_str())),
+                );
+                if stored != texts_revision {
+                    bail!($tx, texts_conflict(&before));
                 }
                 sqlx::query(sqlx::AssertSqlSafe(delete_language.clone()))
                     .bind(&code)
@@ -900,7 +985,9 @@ impl MessageOverridesService {
                     .await
                     .map_err(banto_storage::storage_error)?;
                 // The lock a save takes first, taken first here too (module
-                // doc "Locking").
+                // doc "Locking"). It also keeps out a reset (a plain
+                // DELETE), and READ COMMITTED reads what was committed while
+                // this waited: the texts compared are the texts removed.
                 sqlx::query("LOCK TABLE message_overrides IN SHARE ROW EXCLUSIVE MODE")
                     .execute(&mut *tx)
                     .await

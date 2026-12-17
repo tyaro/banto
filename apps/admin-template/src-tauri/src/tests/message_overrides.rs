@@ -320,7 +320,7 @@ async fn the_language_commands_need_an_admin_and_a_denial_is_recorded_on_message
             Err(BantoError::Forbidden)
         ));
         assert!(matches!(
-            message_languages_remove_body(&state, "fr", Some("r")).await,
+            message_languages_remove_body(&state, "fr", Some("r"), Some("t")).await,
             Err(BantoError::Forbidden)
         ));
         let rows = language_audit_rows(&state).await;
@@ -401,23 +401,46 @@ async fn an_admin_adds_updates_and_removes_a_language_with_the_audit_rows_of_res
         message_languages_update_body(&state, "fr-CA", &added.revision, &settings("Autre", false))
             .await;
     assert!(matches!(conflict, Err(BantoError::Conflict { .. })));
-    let conflict = message_languages_remove_body(&state, "fr-CA", Some(&added.revision)).await;
+    let listed = message_languages_list_body(&state).await.expect("list");
+    let no_texts = listed.languages[0].texts_revision.clone();
+    assert_eq!(listed.languages[0].stored, 0);
+    let conflict =
+        message_languages_remove_body(&state, "fr-CA", Some(&added.revision), Some(&no_texts))
+            .await;
     assert!(matches!(conflict, Err(BantoError::Conflict { .. })));
-    // No revision: refused, nothing removed.
-    assert!(matches!(
-        message_languages_remove_body(&state, "fr-CA", None).await,
-        Err(BantoError::BadRequest(_))
-    ));
+    // No revision, or no texts revision: refused, nothing removed.
+    for (revision, texts) in [
+        (None, None),
+        (None, Some(no_texts.as_str())),
+        (Some(same.revision.as_str()), None),
+    ] {
+        assert!(matches!(
+            message_languages_remove_body(&state, "fr-CA", revision, texts).await,
+            Err(BantoError::BadRequest(_))
+        ));
+    }
     let listed = message_languages_list_body(&state).await.expect("list");
     assert_eq!(listed.languages.len(), 1);
 
-    // A text of the language goes with it.
+    // A text saved after the removal was confirmed: a conflict, nothing
+    // removed, no audit row.
     message_overrides_save_body(&state, &[entry("fr-CA", &key, "texte")], None, None)
         .await
         .expect("save a text");
-    let removed = message_languages_remove_body(&state, "fr-CA", Some(&same.revision))
-        .await
-        .expect("remove");
+    let conflict =
+        message_languages_remove_body(&state, "fr-CA", Some(&same.revision), Some(&no_texts)).await;
+    assert!(matches!(conflict, Err(BantoError::Conflict { .. })));
+    let listed = message_languages_list_body(&state).await.expect("list");
+    assert_eq!(listed.languages[0].stored, 1);
+    // Confirmed with that text: it goes with the language.
+    let removed = message_languages_remove_body(
+        &state,
+        "fr-CA",
+        Some(&same.revision),
+        Some(&listed.languages[0].texts_revision),
+    )
+    .await
+    .expect("remove");
     assert_eq!(removed, MessageOverridesRemoved { removed: 1 });
 
     let rows = language_audit_rows(&state).await;

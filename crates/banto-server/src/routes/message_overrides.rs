@@ -11,7 +11,7 @@
 //! | `GET /api/message-overrides/languages` | admin | - (a read) |
 //! | `POST /api/message-overrides/languages` | admin | `create` |
 //! | `PUT /api/message-overrides/languages/{code}` | admin | `update` |
-//! | `DELETE /api/message-overrides/languages/{code}?revision=` | admin | `delete` |
+//! | `DELETE /api/message-overrides/languages/{code}?revision=&textsRevision=` | admin | `delete` |
 //!
 //! The four `languages` routes (ADR-0044 stage 4) are mounted only when the
 //! service was built with `with_languages` (`languages_enabled`); without it
@@ -27,7 +27,7 @@
 //! The language rows are `resource: "message_languages"` (a denial too, by a
 //! guard of its own) with `message_language_audit_detail` as the detail;
 //! `entity_id` is the language's canonical code. A refused change (`409` for
-//! an old `revision`, `404`, `422`) writes no row.
+//! an old `revision` or `textsRevision`, `400`, `404`, `422`) writes no row.
 //!
 //! The public answer is `Cache-Control: no-store`: an override that was
 //! reset must not come back from a cache in between (ADR-0044 decision 4 -
@@ -99,13 +99,17 @@ struct UpdateLanguageRequest {
     published: bool,
 }
 
-/// `DELETE /api/message-overrides/languages/{code}?revision=` (a DELETE
-/// carries no body; the revision is required, as for the PUT).
+/// `DELETE /api/message-overrides/languages/{code}?revision=&textsRevision=`
+/// (a DELETE carries no body). Both are required: the language's `revision`
+/// as for the PUT, and the `textsRevision` of the list the caller confirmed
+/// the removal with.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RemoveLanguageQuery {
     #[serde(default)]
     revision: Option<String>,
+    #[serde(default)]
+    texts_revision: Option<String>,
 }
 
 /// `GET /api/message-overrides` -> `{ fingerprint, overrides, languages? }`
@@ -285,9 +289,11 @@ async fn message_languages_update(
     Ok(Json(language_after(change)?))
 }
 
-/// `DELETE /api/message-overrides/languages/{code}?revision=` ->
-/// `{ removed }`: how many texts went with the language. Without `revision`
-/// it is `400` and nothing is removed.
+/// `DELETE /api/message-overrides/languages/{code}?revision=&textsRevision=`
+/// -> `{ removed }`: how many texts went with the language. Without
+/// `revision` or without `textsRevision` it is `400`; when either is not the
+/// stored one any more it is `409` (with the current language). Nothing is
+/// removed then.
 async fn message_languages_remove(
     State(state): State<MessageOverridesState>,
     Extension(actor): Extension<AuditActor>,
@@ -298,7 +304,13 @@ async fn message_languages_remove(
     let revision = query
         .revision
         .ok_or_else(|| BantoError::BadRequest("revision is required".to_string()))?;
-    let change = state.service.remove_language(&code, &revision).await?;
+    let texts_revision = query
+        .texts_revision
+        .ok_or_else(|| BantoError::BadRequest("textsRevision is required".to_string()))?;
+    let change = state
+        .service
+        .remove_language(&code, &revision, &texts_revision)
+        .await?;
     record_write(
         &state.audit,
         &actor,
