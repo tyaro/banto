@@ -52,7 +52,16 @@ export function setAdminCoreMessages(messages: Partial<AdminCoreMessages>): void
 	current = next;
 }
 
-/** Internal: the sentence in effect now. */
+/**
+ * Internal: the sentence in effect now. An app's function that throws gives the
+ * default: the text only describes a result, so it must not turn a save that
+ * reached the server into a failure (the user would save again).
+ */
 export function adminCoreMessage(key: keyof AdminCoreMessages): string {
-	return current[key]();
+	try {
+		return current[key]();
+	} catch (err) {
+		console.warn(`[banto] the message "${key}" could not be built; using the default`, err);
+		return defaultAdminCoreMessages[key]();
+	}
 }
