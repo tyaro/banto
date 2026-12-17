@@ -64,6 +64,7 @@ export function gridMessages(): Partial<GridMessages> {
 		inlineEditLateErrorDismiss: () => m['grid.inlineEditLateErrorDismiss'](),
 		emptyState: () => m['items.list.empty'](),
 		groupCountSuffix: (count) => m['grid.groupCountSuffix']({ count }),
+		groupEmptyLabel: () => m['grid.groupEmptyLabel'](),
 		columnsMenuButton: () => m['grid.columnsMenuButton'](),
 		columnsMenuTitle: () => m['grid.columnsMenuTitle'](),
 		columnsMenuCount: (visible, total) => m['grid.columnsMenuCount']({ visible, total }),

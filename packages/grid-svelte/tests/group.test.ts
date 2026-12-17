@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildGroupedView, type GroupEntry, type RowEntry } from '../src/core/group';
+import {
+	EMPTY_GROUP_KEY,
+	buildGroupedView,
+	type GroupEntry,
+	type RowEntry
+} from '../src/core/group';
 import type { GridColumn } from '../src/types';
 
 interface Row {
@@ -89,8 +94,26 @@ describe('buildGroupedView', () => {
 		];
 		const result = buildGroupedView(rows, columns, 'category', notCollapsed);
 		const group = result[0] as GroupEntry<Row>;
-		expect(group.key).toBe('(なし)');
+		expect(group.label).toBe('(なし)');
+		expect(group.key).toBe(EMPTY_GROUP_KEY);
 		expect(group.count).toBe(2);
+	});
+
+	it('keeps rows without a value apart from a real value that reads like the label', () => {
+		const rows: Row[] = [
+			{ id: 1, category: null, price: 10, stock: 1, label: 'x' },
+			{ id: 2, category: '(None)', price: 20, stock: 2, label: 'y' },
+			{ id: 3, category: '(None)', price: 30, stock: 3, label: 'z' }
+		];
+		const groups = (label: string) =>
+			buildGroupedView(rows, columns, 'category', notCollapsed, label)
+				.filter((e): e is GroupEntry<Row> => e.kind === 'group')
+				.map(({ key, label, count }) => ({ key, label, count }));
+		expect(groups('(None)')).toEqual([
+			{ key: EMPTY_GROUP_KEY, label: '(None)', count: 1 },
+			{ key: '(None)', label: '(None)', count: 2 }
+		]);
+		expect(groups('(なし)').map((g) => g.count)).toEqual([1, 2]);
 	});
 
 	describe('collapse filtering', () => {
