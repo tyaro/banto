@@ -555,7 +555,7 @@
 					gridState.columns,
 					gridState.groupBy,
 					(key) => gridState.collapsedGroups.has(key),
-					undefined,
+					t.groupEmptyLabel(),
 					t.formatNumber
 				)
 			: null

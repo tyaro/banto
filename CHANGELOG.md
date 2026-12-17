@@ -23,6 +23,7 @@
 ## [Unreleased]
 
 - chore(fixtures): 外部利用 fixture の参照先を `v13.2.0` に更新し、[13.2.0] に検証結果を追記した。
+- fix(grid-svelte): 表のグループ化で、値が null・undefined の行の見出し「(なし)」を表示言語に合わせられるようにした（#1266 段階 4）。**A**: `GridMessages` に `groupEmptyLabel` を足した（省略できる。既定は今までの「(なし)」）。**B**: `apps/admin-template/src/lib/banto/i18n.ts` の `gridMessages()` と `messages/{ja,en}.json` の `grid.groupEmptyLabel` を取り込む。
 - fix(i18n): 英語表示でも日本語のまま出ていた、画面側のコードが作る固定文を表示言語に従わせた（#1266 段階 4 の 1）。権限なし・競合・保存/削除の通知・接続できない・パネルの窓でできない操作・デモモードの拒否・バックアップ/添付の案内・曜日の軸ラベル・数値の入力エラーなど。サーバーが作る文は対象外（ADR-0044）。日本語表示の文は変えていない。**A（`@banto/admin-core` の追加）**: `setAdminCoreMessages`・`defaultAdminCoreMessages`・型 `AdminCoreMessages` を足した（既定は今までの日本語で、既存の公開 API は変えていない。アプリは `initBanto` の前に `() => string` を渡す。使い方は `packages/admin-core/README.md`）。**B（コピーしたテンプレートの取り込み）**: `apps/admin-template/src/lib/banto/` の `adminCoreMessages.ts`・`clientText.ts`（新規）、`setup.ts`（`setAdminCoreMessages(adminCoreMessages())` を足した）、`*Admin.ts`・`providers/demo.ts`・`i18n.ts`（`formValidationMessages` に `notANumber`）・`chart-gallery` の曜日、`messages/{ja,en}.json` の `common.*`・`backup.*`・`attachments.uploadRefused`・`validation.notANumber`。`DEMO_MODE_MESSAGE`・`UPLOAD_REFUSED_MESSAGE` の定数は関数 `demoModeMessage()`・`uploadRefusedMessage()` に替えた。あわせて `verify:architecture` の `raw-jp-in-app` が `.ts`（試験を除く）も見るようにした。スクリプトを取り込むと、派生アプリの `.ts` に直書きした日本語も失敗になる。画面に出る文は `messages` のキーへ移し、見本データや検索語は `scripts/verify-architecture.mjs` の `RAW_JP_TS_ALLOWLIST` に理由を付けて足す（アプリ名の `loginBrand.ts` は許可済み。`banto.i18n` が `"raw"` のアプリは対象外）。
 
 ## [13.2.0] - 2026-12-17
