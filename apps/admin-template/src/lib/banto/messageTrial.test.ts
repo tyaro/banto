@@ -587,7 +587,8 @@ describe('startMessageTrial', () => {
 	describe('once shown, it lasts only while that session is confirmed and allowed', () => {
 		/** The page as it is right after the trial ended: back to the usual, in this very call stack. */
 		const expectEndedNow = (p: Awaited<ReturnType<typeof prepare>>) => {
-			expect(p.trial.messageTrial()).toEqual({ status: 'off' });
+			// What is on screen still has the texts: the screen is hidden from this call on.
+			expect(p.trial.messageTrial()).toEqual({ status: 'leaving' });
 			expect(p.runtime.overrideMessage('common.save', 'en')).toBe('Keep');
 			expect(p.runtime.overrideMessage('common.cancel', 'en')).toBeUndefined();
 			expect(p.language.trialLanguage()).toBeNull();
@@ -654,6 +655,27 @@ describe('startMessageTrial', () => {
 			expect(seenByNextListener).toBe('Keep');
 			expectEndedNow(p);
 			expect(p.reload.mock.calls[0][0]()).toBe(false);
+		});
+
+		it('the screen is told to hide in the very call that ends it, and a later change of the session reloads nothing more', async () => {
+			const p = await start();
+			let seenByListener: string | undefined;
+			p.trial.onMessageTrialChange(() => {
+				seenByListener = p.trial.messageTrial().status;
+			});
+			p.s.who = DEMOTED;
+			await p.s.controller.resolve();
+			expect(seenByListener).toBe('leaving');
+			// Leaving is left by the reload only: nothing else turns it off or reloads again.
+			expect(p.trial.endMessageTrial()).toBe(false);
+			expect(p.trial.messageTrial()).toEqual({ status: 'leaving' });
+			p.s.change(null);
+			await p.s.controller.resolve();
+			p.s.change(ADMIN);
+			await p.s.controller.resolve();
+			expect(p.trial.messageTrial()).toEqual({ status: 'leaving' });
+			expect(p.reload).toHaveBeenCalledTimes(1);
+			expect(p.forget).toHaveBeenCalledTimes(1);
 		});
 
 		it('an owner-less session of another login name is another user too', async () => {

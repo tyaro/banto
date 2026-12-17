@@ -2000,5 +2000,6 @@
   "messageOverrides.trialReload": "再読み込み",
   "messageOverrides.trialEndedGone": "試し表示を終了しました。言語（{code}）が見つかりません。",
   "messageOverrides.trialEndedMismatch": "試し表示を終了しました。画面とサーバーの版が違います。ページを再読み込みしてから、もう一度お試しください。",
-  "messageOverrides.trialDismiss": "閉じる"
+  "messageOverrides.trialDismiss": "閉じる",
+  "messageOverrides.trialLeaving": "試し表示を終了しました。ページを読み直しています。"
 }

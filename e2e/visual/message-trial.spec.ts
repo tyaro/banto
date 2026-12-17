@@ -496,6 +496,48 @@ for (const [name, prime] of [
 	});
 }
 
+test('an ordinary screen in the language is hidden as soon as another tab signs in, while that session is still being confirmed', async ({
+	page
+}) => {
+	const server = newServer();
+	await attach(page, server);
+	await page.goto('/settings?banto-messages=try:fr');
+	await expect(band(page)).toHaveAttribute('data-trial', 'on');
+	await expect(page.getByText('Paramètres').first()).toBeVisible();
+	// The server does not answer who the new session is yet: the reload waits for that.
+	let answer = () => {};
+	const held = new Promise<void>((done) => (answer = done));
+	await page.route('**/api/auth/identity', async (route) => {
+		await held;
+		await route.fallback();
+	});
+	let loads = 0;
+	page.on('load', () => loads++);
+	await page.evaluate(() => {
+		localStorage.setItem('banto.auth.token', 'another');
+		window.dispatchEvent(
+			new StorageEvent('storage', {
+				key: 'banto.auth.token',
+				oldValue: null,
+				newValue: 'another',
+				storageArea: localStorage
+			})
+		);
+	});
+	await expect(page.getByTestId('message-trial-leaving-text')).toBeFocused();
+	const rendered = await page.evaluate(() => document.body.innerText);
+	expect(rendered).not.toContain('Paramètres');
+	expect(rendered).not.toContain('Français');
+	await expect(page.getByRole('navigation')).toHaveCount(0);
+	expect(loads).toBe(0);
+
+	answer();
+	await expect.poll(() => loads).toBe(1);
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(band(page)).toHaveCount(0);
+	await expect.poll(() => choice(page)).toBeNull();
+});
+
 test('at 390px the band wraps instead of widening the page, and it is not printed', async ({
 	page
 }) => {
@@ -626,6 +668,91 @@ test("the same user loses the administrator's role: the next confirmation of the
 	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
 	await expect(band(page)).toHaveCount(0);
 	expect(asked).toEqual([]);
+});
+
+test('a trial that ends with its session hides the screen at once - not after the reload that is waited for - and says so', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const server = newServer();
+	await attach(page, server);
+	const retry = await openOnErrorPage(page, server);
+	await expect.poll(() => choice(page)).toBe('try:fr');
+	// Still the same account and token, only the role. The page is loaded again when the retry's
+	// confirmation shows it. A page with unsaved input makes the browser ask first (beforeunload):
+	// declined here, so the old page stays for as long as the test looks at it - as it does for a
+	// person who declines - and nothing is waited for with a fixed sleep.
+	const dialogs: string[] = [];
+	let leave = false;
+	page.on('dialog', async (dialog) => {
+		dialogs.push(dialog.type());
+		await (leave ? dialog.accept() : dialog.dismiss());
+	});
+	await page.evaluate(() => {
+		window.onbeforeunload = () => '';
+	});
+	// At the very moment the screen is told to hide - the same task as the end of the trial, before
+	// anything is painted - the words of the language must already be out of what is rendered.
+	await page.evaluate(() => {
+		const seen: { text: string; title: string }[] = [];
+		(window as unknown as { leavingSeen: typeof seen }).leavingSeen = seen;
+		new MutationObserver(() => {
+			if (document.documentElement.hasAttribute('data-message-trial-leaving')) {
+				seen.push({ text: document.body.innerText, title: document.title });
+			}
+		}).observe(document.documentElement, { attributes: true });
+	});
+	server.role = 'viewer';
+	server.identity = 'ok';
+	const spoken = copy.en['app.error.retry'];
+	let loads = 0;
+	page.on('load', () => loads++);
+	await retry.focus();
+	await retry.click();
+
+	// Nothing of the language is visible anywhere, and the notice is there, before any reload.
+	const notice = page.getByTestId('message-trial-leaving-text');
+	await expect(notice).toBeVisible();
+	await expect(notice).toHaveText(t('messageOverrides.trialLeaving'));
+	await expect(page.getByTestId('message-trial-leaving-reload')).toBeVisible();
+	await expect(page.getByTestId('message-trial-leaving-reload')).toHaveText(
+		t('messageOverrides.trialReload')
+	);
+	await expect(page.locator('html')).toHaveAttribute('data-message-trial-leaving', '');
+	// What the page said in the language (the error page in its fallback, English) is nowhere.
+	await expect(page.getByText(spoken)).toHaveCount(0);
+	await expect(page.getByRole('button', { name: spoken })).toHaveCount(0);
+	await expect(band(page)).toHaveCount(0);
+	await expect(page.getByTestId('message-trial-text')).toHaveCount(0);
+	expect(await page.evaluate(() => document.body.innerText)).not.toContain(spoken);
+	expect(await page.evaluate(() => document.body.innerText)).not.toContain('Français');
+	expect(await page.title()).toBe('Banto');
+	await expect(notice).toBeFocused();
+	expect(await sideways(page)).toBe(0);
+	expect(loads).toBe(0);
+	const seen = await page.evaluate(
+		() => (window as unknown as { leavingSeen: { text: string; title: string }[] }).leavingSeen
+	);
+	expect(seen.length).toBeGreaterThan(0);
+	for (const { text, title } of seen) {
+		expect(text).not.toContain(spoken);
+		expect(text).not.toContain('Français');
+		expect(title).toBe('Banto');
+	}
+
+	// The reload was tried once and declined; the hidden page has its own way out.
+	expect(dialogs).toEqual(['beforeunload']);
+	leave = true;
+	const loaded = page.waitForEvent('load');
+	await page.getByTestId('message-trial-leaving-reload').click();
+	await loaded;
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(page.getByTestId('message-trial-leaving-text')).toHaveCount(0);
+	await expect(page.locator('html')).not.toHaveAttribute('data-message-trial-leaving', '');
+	await expect(band(page)).toHaveCount(0);
+	await expect.poll(() => choice(page)).toBeNull();
+	expect(loads).toBe(1);
+	expect(dialogs).toEqual(['beforeunload', 'beforeunload']);
 });
 
 // [scaffold:commandPalette] begin

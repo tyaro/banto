@@ -1,7 +1,9 @@
 /**
  * Loading the page again after a trial of an added language ended with its
  * session (`messageTrial.ts`, ADR-0044 "試し表示"). The texts are already gone
- * from the memory; this only replaces what is still on screen.
+ * from the memory and the screen is hidden (`messageTrial().status` is
+ * `leaving`, the root layout's work); this only replaces what is still on
+ * screen, and the wait does not show it again.
  *
  * It waits - at most {@link TRIAL_RELOAD_MAX_MS} - until
  * - the session is confirmed (`confirming()` is `false`): a reload recreates

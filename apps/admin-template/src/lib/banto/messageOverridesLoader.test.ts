@@ -917,7 +917,7 @@ describe('startMessageOverrides (the app wiring)', () => {
 			expect(trial.messageTrial().status).toBe('on');
 			signedIn.who = null;
 			await signedIn.controller?.resolve();
-			expect(trial.messageTrial()).toEqual({ status: 'off' });
+			expect(trial.messageTrial()).toEqual({ status: 'leaving' });
 			expect(trialReload.reloadWhenSettled).toHaveBeenCalledTimes(1);
 			expect(session.data.size).toBe(0);
 			expect(runtime.overrideMessage('common.save', 'en')).toBeUndefined();

@@ -111,7 +111,7 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
     `e2e/visual/message-overrides-edit.spec.ts`・`message-overrides-csv.spec.ts`・`message-languages.spec.ts`。
 - 編集画面だけを外すなら、上の「編集画面」の行のものと、`src/lib/banto/messageOverrides{Admin,Check,Csv,Languages,Rows}.ts`（と `.test.ts`）を消す。
   表示言語を足す画面（`message-overrides/languages/`）も一緒に外れる。試し表示は、入口のボタンが無くなるだけで残る
-  （URL で始められる）。帯の文言 `messageOverrides.trial*` の 8 キーは消さない（`pnpm scaffold --preset display` も残す）。
+  （URL で始められる）。帯の文言 `messageOverrides.trial*` の 9 キーは消さない（`pnpm scaffold --preset display` も残す）。
   文言は API（`PUT /api/message-overrides` など）で変えられる。追加した表示言語も API
   （`/api/message-overrides/languages`、`with_languages()` のときだけ）で扱える
   （公開した言語を選んで使う側は、設定の「表示言語」にある）。
@@ -196,7 +196,7 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
   URL なら `?banto-messages=try:<コード>`（例: `?banto-messages=try:fr`）。
 - **終わる**: 画面の上の帯の「試し表示を終了」、検索欄（`Ctrl+K`）の「試し表示を終了（このタブだけ）」、`?banto-messages=custom`、
   またはタブを閉じる。ログアウトしたとき・セッションが切れたとき・別の利用者に替わったとき・自分の管理者のロールが
-  外されたときも終わる（その場で通常の文言に戻り、ページが 1 回読み直される）。別のタブでログインし直したときなど、
+  外されたときも終わる（その場で通常の文言に戻り、ページが 1 回読み直される。読み直すまでの間は、画面を隠して「試し表示を終了しました。ページを読み直しています。」と「再読み込み」だけを出す）。別のタブでログインし直したときなど、
   セッションを確かめ直す間も終わる（同じ利用者なら、もう一度始めればよい）。
 - 試し表示の間は、どの画面にも帯が出る（エラー画面にも）。ほかのタブ・ほかの利用者・保存してある表示言語は変わらない。設定の「表示言語」は
   操作できず、保存してある選択を見せる。

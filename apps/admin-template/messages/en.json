@@ -2000,5 +2000,6 @@
   "messageOverrides.trialReload": "Reload",
   "messageOverrides.trialEndedGone": "The language trial has ended. The language ({code}) was not found.",
   "messageOverrides.trialEndedMismatch": "The language trial has ended. The screen and the server are different versions. Reload the page and try again.",
-  "messageOverrides.trialDismiss": "Close"
+  "messageOverrides.trialDismiss": "Close",
+  "messageOverrides.trialLeaving": "The language trial has ended. Reloading the page."
 }

@@ -18,6 +18,8 @@
 	 *   administrator's name for the language is plain text. `lang` says so to a
 	 *   screen reader: the page itself is in the tried language.
 	 * - Not a live region (it holds buttons, Issue #1055), and not printed.
+	 * - While the page is `leaving` (the session ended, the reload is awaited) the
+	 *   root layout hides the screen with the band, and the band renders nothing.
 	 * - It only shows the trial. Ending it with the session is
 	 *   `messageTrial.ts`'s own work (it follows the session controller, with or
 	 *   without a band on screen); the band goes when the trial does.
@@ -41,14 +43,14 @@
 	});
 
 	$effect(() => {
-		if (trial.status === 'off' || dismissed) return;
+		if (trial.status === 'off' || trial.status === 'leaving' || dismissed) return;
 		const root = document.documentElement;
 		root.style.setProperty('--banto-trial-band-height', `${height}px`);
 		return () => root.style.removeProperty('--banto-trial-band-height');
 	});
 </script>
 
-{#if trial.status !== 'off' && !dismissed}
+{#if trial.status !== 'off' && trial.status !== 'leaving' && !dismissed}
 	<aside
 		class="trial-band"
 		class:trial-band--problem={trial.status !== 'on'}

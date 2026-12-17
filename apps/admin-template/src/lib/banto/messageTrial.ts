@@ -41,7 +41,10 @@
  *   once: the texts leave the memory synchronously, so what is rendered from
  *   then on has none of them, the tab forgets the choice, and the page is
  *   loaded again - once, when the session is confirmed and the logout's
- *   sequence and any navigation are over (`messageTrialReload.ts`). A trial
+ *   sequence and any navigation are over (`messageTrialReload.ts`). What is
+ *   still on screen has the texts until then, so the state is `leaving` from
+ *   that very call and the root layout hides the screen (and shows a notice
+ *   in the usual texts) until the page is loaded again. A trial
  *   that could not be read shows nothing; its choice is forgotten as soon as
  *   a confirmed session is not the one that may read it.
  *
@@ -224,7 +227,14 @@ export type MessageTrialState =
 	/** The texts could not be read: the page shows the usual ones, the tab still remembers the trial. */
 	| { readonly status: 'failed'; readonly code: string }
 	/** The trial was ended while the app started, and why. */
-	| { readonly status: 'ended'; readonly code: string; readonly reason: 'gone' | 'mismatch' };
+	| { readonly status: 'ended'; readonly code: string; readonly reason: 'gone' | 'mismatch' }
+	/**
+	 * The trial was showing the language and its session ended: the texts are
+	 * already gone from the memory, but what is on screen still has them until
+	 * the page is loaded again (`messageTrialReload.ts`). The root layout hides
+	 * the screen for as long as this lasts. Only a reload leaves it.
+	 */
+	| { readonly status: 'leaving' };
 
 /**
  * The confirmed session a trial belongs to: `SessionSnapshot`'s `generation`
@@ -455,7 +465,7 @@ function sessionChanged(controller: SessionController, snapshot: SessionSnapshot
 		// Anything but "the same session, confirmed and allowed" ends it - a
 		// session that is being confirmed (`unknown`) included.
 		if (holder !== null && heldBy(holder, snapshot)) return;
-		if (!endMessageTrial()) return;
+		if (!finish({ status: 'leaving' })) return;
 		const reload = reloadPage;
 		try {
 			Promise.resolve(reload(() => controller.snapshot.status === 'unknown')).catch(() => {});
@@ -482,9 +492,20 @@ function sessionChanged(controller: SessionController, snapshot: SessionSnapshot
  * language are back for everything rendered from now on, the tab forgets the
  * trial and the session is no longer followed. What is already on screen
  * keeps its texts, so the page is then loaded again - `true` says that this
- * is needed (the page was showing the language).
+ * is needed (the page was showing the language). A page that is already
+ * leaving stays so (`false`: its reload is already under way).
  */
 export function endMessageTrial(): boolean {
+	return finish({ status: 'off' });
+}
+
+/**
+ * {@link endMessageTrial}, ending in `next`: `off`, or `leaving` for a trial
+ * that was shown and whose session ended (the screen is hidden until the page
+ * is loaded again). A trial that was not shown always ends in `off`.
+ */
+function finish(next: MessageTrialState): boolean {
+	if (state.status === 'leaving') return false;
 	const shown = state.status === 'on';
 	const remembered = state.status === 'on' || state.status === 'failed';
 	stopWatching();
@@ -494,6 +515,7 @@ export function endMessageTrial(): boolean {
 		setTrialLanguage(null);
 	}
 	if (remembered) forgetChoice();
-	if (state.status !== 'off') setState({ status: 'off' });
+	if (shown && next.status === 'leaving') setState(next);
+	else if (state.status !== 'off') setState({ status: 'off' });
 	return shown;
 }

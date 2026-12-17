@@ -180,7 +180,8 @@ function messagesCommands(): PaletteCommand[] {
 			title: m['commandPalette.messagesTrialEnd'](),
 			group,
 			keywords: [...keywords, '試し表示', 'trial', 'preview'],
-			visible: () => messageOverridesEditable() && messageTrial().status !== 'off',
+			visible: () =>
+				messageOverridesEditable() && !['off', 'leaving'].includes(messageTrial().status),
 			run: () => reopenWithMessages('custom')
 		}
 	];

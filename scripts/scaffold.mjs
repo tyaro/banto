@@ -2630,7 +2630,8 @@ function removeAdminPages() {
 		'messageOverrides.trialReload',
 		'messageOverrides.trialEndedGone',
 		'messageOverrides.trialEndedMismatch',
-		'messageOverrides.trialDismiss'
+		'messageOverrides.trialDismiss',
+		'messageOverrides.trialLeaving'
 	];
 	for (const [file, label] of [
 		[MSG_JA, 'messages/ja'],
@@ -2638,7 +2639,7 @@ function removeAdminPages() {
 	])
 		removeMessageKeys(
 			file,
-			`${label}: users.* / audit.*（設定画面が使う4キーを除く）/ messageOverrides.*（試し表示の帯の8キーを除く）/ nav キー除去`,
+			`${label}: users.* / audit.*（設定画面が使う4キーを除く）/ messageOverrides.*（試し表示の帯の9キーを除く）/ nav キー除去`,
 			['users', 'audit', 'messageOverrides', 'nav.users', 'nav.auditLog'],
 			[...KEEP_AUDIT, ...KEEP_TRIAL_BAND]
 		);

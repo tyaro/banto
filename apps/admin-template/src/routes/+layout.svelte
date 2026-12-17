@@ -10,7 +10,9 @@
 	import ToastHost from '#lib/components/ToastHost.svelte';
 	import ConfirmHost from '#lib/components/ConfirmHost.svelte';
 	import MessageTrialBand from '#lib/components/MessageTrialBand.svelte';
+	import MessageTrialLeaving from '#lib/components/MessageTrialLeaving.svelte';
 	import StartupSplash from '#lib/components/StartupSplash.svelte';
+	import { messageTrial, onMessageTrialChange } from '#lib/banto/messageTrial.js';
 	import { isStartupDeferral } from '#lib/banto/startupGate.js';
 	import { provideCellEditors } from '@banto/grid-svelte';
 	import FormDateInput from '#lib/components/FormDateInput.svelte';
@@ -112,6 +114,27 @@
 	// send nothing. So that route alone renders without waiting. It is outside
 	// `(app)`, so no route guard is skipped, and every other route still waits.
 	const startupIndependent = $derived(page.route.id === '/reach');
+
+	// A language trial that was on screen ended with its session and the page is
+	// waiting to be loaded again (ADR-0044 "試し表示", `messageTrial.ts` state
+	// `leaving`): what is drawn still has the texts that were in preparation, so
+	// the screen is hidden from that very call - `<html data-message-trial-leaving>`
+	// is what `MessageTrialLeaving.svelte`'s rules hide by, set here in the
+	// listener and not after a render - and the title (the panel's holds a
+	// translated one) is the app's own. Nothing is unmounted: the logout's
+	// sequence and a navigation under way run on until the reload.
+	const LEAVING_TITLE = 'Banto'; // = app.html's static <title>
+	let leaving = $state(messageTrial().status === 'leaving');
+	function hideForLeaving(): void {
+		leaving = messageTrial().status === 'leaving';
+		if (!leaving) return;
+		document.documentElement.setAttribute('data-message-trial-leaving', '');
+		document.title = LEAVING_TITLE;
+	}
+	$effect(() => {
+		hideForLeaving();
+		return onMessageTrialChange(hideForLeaving);
+	});
 </script>
 
 {#if startupIndependent}
@@ -137,4 +160,7 @@
 			<ConfirmHost />
 		{/if}
 	{/await}
+{/if}
+{#if leaving}
+	<MessageTrialLeaving />
 {/if}
