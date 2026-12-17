@@ -175,8 +175,8 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
 
 - 名前と補完用の言語は「変更」で変えられる。変更・公開・削除は、一覧に出ていた状態（`revision`）と違っていたら行わず、
   一覧を読み直して確かめ直すよう伝える（入力は残る）。削除は、確認で数えた訳がそのあとほかの画面で足された・直された・
-  消されたとき（`textsRevision` が違うとき）も行わない。API で削除するときは、一覧（`GET /api/message-overrides/languages`）の
-  `revision` と `textsRevision` を `DELETE .../languages/{code}?revision=&textsRevision=` に渡す。
+  消されたとき（`textsRevision` が違うとき）も行わない。API で削除するときは、言語の一覧（`GET /api/message-overrides/languages`）の
+  `revision` と、文言の行の一覧（`GET /api/message-overrides/rows`）の `textsRevisions` のその言語の値（訳が 1 件も無ければ空の値）を `DELETE .../languages/{code}?revision=&textsRevision=` に渡す。
 - 追加した言語の行では、言い回しが変わる（「変更後の文言」→「訳」、「標準」→「未翻訳」、「標準へ戻す」→「訳を削除」）。編集欄は空から始まる。
 - **「標準の文言が変わった」は、基準の言語（`baseLocale`、テンプレートでは英語）の文言で判定する**。サーバーが、追加した言語の行の
   保存時の文言（`sourceText`）と今の文言（`standardText`）を基準の言語で持つため。補完用の言語が基準の言語と違う（日本語にした）ときは、

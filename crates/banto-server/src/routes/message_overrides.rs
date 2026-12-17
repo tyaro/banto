@@ -101,8 +101,9 @@ struct UpdateLanguageRequest {
 
 /// `DELETE /api/message-overrides/languages/{code}?revision=&textsRevision=`
 /// (a DELETE carries no body). Both are required: the language's `revision`
-/// as for the PUT, and the `textsRevision` of the list the caller confirmed
-/// the removal with.
+/// as for the PUT, and the language's entry of `textsRevisions` in the row
+/// list (`GET .../rows`) the caller confirmed the removal with (`textsRevision=`,
+/// empty, says there were no texts; a missing one is `400`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RemoveLanguageQuery {

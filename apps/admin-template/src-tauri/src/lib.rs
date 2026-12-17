@@ -4160,8 +4160,9 @@ async fn message_languages_update_body(
 
 /// Remove a language and its texts (admin; twin of REST
 /// `DELETE /api/message-overrides/languages/{code}?revision=&textsRevision=`).
-/// `revision` and `texts_revision` (wire `textsRevision`) are both required:
-/// without either nothing is removed.
+/// `revision` and `texts_revision` (wire `textsRevision`; the language's entry
+/// of `textsRevisions` in `message_overrides_list`, `""` when it has none) are
+/// both required: without either nothing is removed.
 #[tauri::command]
 async fn message_languages_remove(
     state: State<'_, AppState>,

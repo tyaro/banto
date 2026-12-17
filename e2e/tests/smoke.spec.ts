@@ -6101,10 +6101,27 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		name: string;
 		fallbackLocale: string;
 		revision: string;
-		/** How many texts are stored for it, and what they are recognised by: a removal names it. */
-		stored: number;
-		textsRevision: string;
 	};
+
+	/**
+	 * How many texts are stored for the locale `code`, and what they are recognised by
+	 * (a removal names it; `''` = none): both from one read of the rows.
+	 */
+	async function textsOf(
+		tab: Page,
+		code: string
+	): Promise<{ stored: number; textsRevision: string }> {
+		const list = await api(tab, 'GET', '/api/message-overrides/rows');
+		if (list.status !== 200) throw new Error(`list rows failed: ${list.status}`);
+		const { rows, textsRevisions } = list.json as {
+			rows: { locale: string }[];
+			textsRevisions: Record<string, string>;
+		};
+		return {
+			stored: rows.filter((row) => row.locale === code).length,
+			textsRevision: textsRevisions[code] ?? ''
+		};
+	}
 
 	/** The added language `code` as the administrator's list has it, or `undefined`. */
 	async function addedLanguage(tab: Page, code: string): Promise<AddedLanguageRow | undefined> {
@@ -6138,10 +6155,10 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			try {
 				const language = await addedLanguage(tab, code);
 				if (language) {
-					// Both as the list just gave them: the language and its texts.
+					// Both as the lists just gave them: the language and its texts.
 					const seen = new URLSearchParams({
 						revision: language.revision,
-						textsRevision: language.textsRevision
+						textsRevision: (await textsOf(tab, code)).textsRevision
 					});
 					await api(tab, 'DELETE', `/api/message-overrides/languages/${code}?${seen}`);
 				}
@@ -6351,7 +6368,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await card.getByTestId('language-delete').click();
 			await expect(dialog).toContainText('every translation of it (1)');
 			await expect(dialog).toContainText('Export translations to CSV');
-			expect(await addedLanguage(tab, CODE)).toMatchObject({ stored: 1 });
+			expect(await textsOf(tab, CODE)).toMatchObject({ stored: 1 });
 
 			// A translation saved elsewhere while the question is open: the server
 			// refuses the deletion (the texts are not the ones that were counted),
@@ -6362,7 +6379,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			expect(elsewhere.status, 'save a second translation').toBe(200);
 			await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
 			await expect(tab.getByTestId('languages-failure')).toContainText('nothing was deleted');
-			expect(await addedLanguage(tab, CODE)).toMatchObject({ stored: 2 });
+			expect(await textsOf(tab, CODE)).toMatchObject({ stored: 2 });
 
 			// Asked again, with what is there now.
 			await card.getByTestId('language-delete').click();

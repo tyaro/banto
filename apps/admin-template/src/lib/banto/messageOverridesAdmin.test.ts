@@ -181,7 +181,7 @@ describe('the added languages', () => {
 
 	it('REST: lists, adds, updates and removes under /api/message-overrides/languages', async () => {
 		setupMock.mode = 'server';
-		const listed = { ...french, translated: 1, translatable: 9, stored: 2, textsRevision: 't1' };
+		const listed = { ...french, translated: 1, translatable: 9 };
 		let fetchMock = fetchAnswering({ languages: [listed] });
 		await expect(listMessageLanguages()).resolves.toEqual([listed]);
 		expect(call(fetchMock)[0]).toBe('/api/message-overrides/languages');
@@ -204,15 +204,20 @@ describe('the added languages', () => {
 		expect(JSON.parse(call(fetchMock)[1].body as string)).toEqual(update);
 
 		// The two revisions are opaque values: they go into the query escaped.
-		// Anything else of the row that was shown is not sent.
+		// An empty `textsRevision` ("no texts") is sent as an empty value, not left out.
 		fetchMock = fetchAnswering({ removed: 3 });
 		await expect(
-			removeMessageLanguage('fr', { ...listed, revision: 'a b&c', textsRevision: 't=1&x' })
+			removeMessageLanguage('fr', { revision: 'a b&c', textsRevision: 't=1&x' })
 		).resolves.toEqual({ removed: 3 });
 		expect(call(fetchMock)[0]).toBe(
 			'/api/message-overrides/languages/fr?revision=a%20b%26c&textsRevision=t%3D1%26x'
 		);
 		expect(call(fetchMock)[1].method).toBe('DELETE');
+		fetchMock = fetchAnswering({ removed: 0 });
+		await removeMessageLanguage('fr', { revision: 'r1', textsRevision: '' });
+		expect(call(fetchMock)[0]).toBe(
+			'/api/message-overrides/languages/fr?revision=r1&textsRevision='
+		);
 		expect(call(fetchMock)[1].body).toBeUndefined();
 	});
 

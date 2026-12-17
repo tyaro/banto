@@ -776,7 +776,13 @@ async fn the_life_of_a_language_is_answered_and_audited() {
     assert_eq!(languages[0]["code"], "fr-CA");
     assert_eq!(languages[0]["translated"], 1);
     assert!(languages[0]["translatable"].as_u64().unwrap() >= 1);
-    assert_eq!(languages[0]["stored"], 1);
+    assert!(languages[0].get("stored").is_none());
+    assert!(languages[0].get("textsRevision").is_none());
+    // What its texts are recognised by comes with the rows, per locale.
+    let (_, seen_rows) = bench.call(request("GET", ROWS, admin, None)).await;
+    assert_eq!(seen_rows["rows"].as_array().unwrap().len(), 1);
+    let texts_revisions = seen_rows["textsRevisions"].as_object().unwrap();
+    assert_eq!(texts_revisions.keys().collect::<Vec<_>>(), ["fr-CA"]);
 
     // Remove with its current revision and the texts as listed: the text
     // goes with it.
@@ -786,7 +792,7 @@ async fn the_life_of_a_language_is_answered_and_audited() {
             &format!(
                 "{path}?revision={}&textsRevision={}",
                 same["revision"].as_str().unwrap(),
-                languages[0]["textsRevision"].as_str().unwrap()
+                texts_revisions["fr-CA"].as_str().unwrap()
             ),
             admin,
             None,
@@ -868,11 +874,8 @@ async fn a_refused_language_change_writes_nothing_and_leaves_no_audit_row() {
         .await;
     let audit_before = bench.language_audit_rows().await.len();
     assert_eq!(audit_before, 1);
-    let (_, listed) = bench.call(request("GET", LANGUAGES, admin, None)).await;
-    let texts = listed["languages"][0]["textsRevision"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let (_, listed) = bench.call(request("GET", ROWS, admin, None)).await;
+    let texts = listed["textsRevisions"]["fr"].as_str().unwrap().to_string();
 
     // An old revision: 409 with the language as it is, nothing changed.
     let (status, body) = bench
@@ -935,6 +938,18 @@ async fn a_refused_language_change_writes_nothing_and_leaves_no_audit_row() {
             Some(bench.save_body("fr", "x")),
         ))
         .await;
+
+    // An empty `textsRevision` is a value ("there are no texts"), not a
+    // missing one: with an old revision it is a conflict, not a 400.
+    let (status, body) = bench
+        .call(request(
+            "DELETE",
+            &format!("{LANGUAGES}/fr?revision=old&textsRevision="),
+            admin,
+            None,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
     // No revision at all, or only one of the two: refused, nothing removed.
     for path in [
@@ -1027,7 +1042,8 @@ async fn a_refused_language_change_writes_nothing_and_leaves_no_audit_row() {
     assert_eq!(listed["languages"].as_array().unwrap().len(), 1);
     assert_eq!(listed["languages"][0]["revision"], revision);
     assert_eq!(listed["languages"][0]["translated"], 1);
-    assert_eq!(listed["languages"][0]["textsRevision"], texts);
+    let (_, listed) = bench.call(request("GET", ROWS, admin, None)).await;
+    assert_eq!(listed["textsRevisions"]["fr"], texts);
     assert_eq!(bench.language_audit_rows().await.len(), audit_before);
 }
 

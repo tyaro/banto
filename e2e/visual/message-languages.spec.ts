@@ -6,7 +6,8 @@
  * The preview has no server, so the routes the screens need are answered here by a small stand-in
  * that keeps the languages and the stored rows, as message-overrides-edit.spec.ts does. It checks
  * the `revision` of a change (for a removal also the `textsRevision`, which stands for every
- * stored text of the language) and nothing else: the screen has to refuse a bad input itself.
+ * stored text of the language and comes with the rows, as the real row list gives it) and nothing
+ * else: the screen has to refuse a bad input itself.
  */
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
@@ -85,13 +86,15 @@ const unlisted = (locale: string, key: string, text: string): Row => ({
 	standardText: copy.en[key] ?? null,
 	status: key in copy.en ? 'excluded' : 'missingKey'
 });
-/** What the stored texts of a language are recognised by: every row, its key and its text. */
-const textsRevision = (rows: Row[], locale: string): string =>
-	JSON.stringify(
-		rows
-			.filter((r) => r.locale === locale)
-			.map((r) => [r.key, r.revision])
-			.sort()
+/** What the stored texts of a language are recognised by: every row, its key and its text ('' = none). */
+const textsRevision = (rows: Row[], locale: string): string => {
+	const own = rows.filter((r) => r.locale === locale);
+	return own.length === 0 ? '' : JSON.stringify(own.map((r) => [r.key, r.revision]).sort());
+};
+/** The table of the row list: per locale that has a row, computed from these very rows. */
+const textsRevisions = (rows: Row[]): Record<string, string> =>
+	Object.fromEntries(
+		[...new Set(rows.map((r) => r.locale))].map((locale) => [locale, textsRevision(rows, locale)])
 	);
 
 interface Server {
@@ -104,6 +107,8 @@ interface Server {
 	/** Set to make the next additions / changes fail as the server's own check would. */
 	refuse: { field: string; message: string } | null;
 	writes: string[];
+	/** Runs once, just before the next answer of the row list (something that happens in between). */
+	beforeRows: (() => void) | null;
 	saves: { locale: string; key: string; text: string }[][];
 }
 
@@ -121,6 +126,7 @@ async function serve(
 		broken: false,
 		refuse: null,
 		writes: [],
+		beforeRows: null,
 		saves: []
 	};
 	let writes = 0;
@@ -163,7 +169,16 @@ async function serve(
 			});
 		}
 		if (path === '/api/message-overrides/rows' && method === 'GET') {
-			return route.fulfill({ json: { fingerprint: FINGERPRINT, rows: server.rows } });
+			const hook = server.beforeRows;
+			server.beforeRows = null;
+			hook?.();
+			return route.fulfill({
+				json: {
+					fingerprint: FINGERPRINT,
+					rows: server.rows,
+					textsRevisions: textsRevisions(server.rows)
+				}
+			});
 		}
 		if (path === '/api/message-overrides' && method === 'PUT') {
 			const { entries } = request.postDataJSON() as { entries: Server['saves'][number] };
@@ -193,8 +208,6 @@ async function serve(
 								...l,
 								translated: server.rows.filter((r) => r.locale === l.code && r.status === 'active')
 									.length,
-								stored: server.rows.filter((r) => r.locale === l.code).length,
-								textsRevision: textsRevision(server.rows, l.code),
 								translatable: TRANSLATABLE
 							}))
 					}
@@ -562,6 +575,36 @@ test('a translation saved elsewhere while the deletion is being confirmed stops 
 	await confirm(page, t('langDelete'));
 	await expect(done(page)).toContainText(t('langDeleted', { name: 'Français', count: 2 }));
 	expect(server.rows.map((r) => r.locale)).toEqual(['ja']);
+});
+
+test('the texts went and came back while the question was open: the deletion is stopped, nothing goes', async ({
+	page
+}) => {
+	const server = await serve(
+		page,
+		[language('fr', 'Français')],
+		[row('fr', PLAIN, 'Paramètres'), row('ja', PLAIN, '環境設定')]
+	);
+	await openLanguages(page);
+	const french = card(page, 'fr');
+	// The language list answers (one text), then the text is taken away on another screen before
+	// the rows are read: the question says there are none.
+	const original = server.rows;
+	server.beforeRows = () => {
+		server.rows = original.filter((r) => r.locale !== 'fr');
+	};
+	await french.getByTestId('language-delete').click();
+	await expect(dialog(page)).toContainText(t('langDeleteConfirmNoTexts'));
+	// The very same text is saved again with the question still open: the list is as it was seen
+	// first, but not what the question was counted with.
+	server.rows = original;
+	await confirm(page, t('langDelete'));
+	await expect(failure(page)).toContainText(t('langDeleteConflict'));
+	await expect(done(page)).toHaveCount(0);
+	await expect(french).toBeVisible();
+	expect(server.writes).toEqual(['remove fr']);
+	expect(server.languages.map((l) => l.code)).toEqual(['fr']);
+	expect(server.rows.filter((r) => r.locale === 'fr').map((r) => r.text)).toEqual(['Paramètres']);
 });
 
 test('translations the CSV file does not hold are counted: in the export and before deleting', async ({

@@ -157,8 +157,9 @@ async fn languages_round_trip_on(service: &MessageOverridesService, plain: &str)
     assert_eq!(list[0].translated, 1);
     assert!(list[0].translatable >= 1);
 
+    let texts = service.list().await.unwrap().texts_revisions["pt-BR"].clone();
     let removed = service
-        .remove_language("pt-BR", &published.revision, &list[0].texts_revision)
+        .remove_language("pt-BR", &published.revision, &texts)
         .await
         .expect("remove_language");
     assert_eq!(removed.removed_overrides, 1);

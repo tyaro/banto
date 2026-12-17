@@ -47,6 +47,13 @@ export interface MessageOverrideList {
 	/** The fingerprint of the server's base catalog. */
 	fingerprint: string;
 	rows: MessageOverrideRow[];
+	/**
+	 * Per locale that has a row: what its rows are recognised by, computed from
+	 * the `rows` of this same answer (changes when a text is added, removed or
+	 * reworded; a locale without a row is not here - `''` stands for that). The
+	 * removal of an added language names the one it saw.
+	 */
+	textsRevisions: Record<string, string>;
 }
 
 /** The standard texts of this build, read from `messages/<locale>.json`. */

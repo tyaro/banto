@@ -29,7 +29,7 @@
 //! and whichever is second sees what the first committed.
 //!
 //! A removal compares the texts it was shown with the stored ones
-//! ([`MessageLanguageRow::texts_revision`]) under those locks. The table
+//! ([`texts_revision`]) under those locks. The table
 //! lock (`SHARE ROW EXCLUSIVE`) keeps every other writer of
 //! `message_overrides` out until the removal ends - a save, which takes the
 //! same lock, and a reset, whose `DELETE` needs `ROW EXCLUSIVE` - so the
@@ -314,15 +314,6 @@ pub struct MessageLanguageRow {
     /// Keys that can be translated: the catalog's keys without the excluded
     /// prefixes (a message that is not a string is not in the catalog).
     pub translatable: usize,
-    /// Every stored text of this language, also the ones no screen lists
-    /// any more (a key the catalog lost, an excluded key): all of them go
-    /// with a removal.
-    pub stored: usize,
-    /// Recognises those texts ([`texts_revision`]): a removal names the one
-    /// it saw, next to the language's own revision. A save of a text does
-    /// not change the language's row, so `revision` alone would not notice
-    /// it.
-    pub texts_revision: String,
 }
 
 /// What an update sets (all three; the code cannot be changed).
@@ -455,9 +446,10 @@ fn new_revision() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-/// What all stored texts of one language are recognised by
-/// ([`MessageLanguageRow::texts_revision`]). `texts` are `(key, text)`, in
-/// any order. Lowercase hexadecimal SHA-256 of, per text in the order of the
+/// What all stored texts of one language are recognised by (the removal's
+/// `texts_revision`; the admin's row list carries it per locale as
+/// `textsRevisions`). `texts` are `(key, text)`, in any order. No text at
+/// all: the empty string. Lowercase hexadecimal SHA-256 of, per text in the order of the
 /// keys' code points: the key's length in bytes (8 bytes, big endian), the
 /// key, and the text's own revision ([`MessageOverrideRow::revision`], 16
 /// characters). So it changes when a text is added, removed or reworded,
@@ -465,6 +457,9 @@ fn new_revision() -> String {
 /// when a text is saved again with the same words.
 pub(super) fn texts_revision<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
     let sorted: BTreeMap<&str, &str> = texts.into_iter().collect();
+    if sorted.is_empty() {
+        return String::new();
+    }
     let mut hasher = Sha256::new();
     for (key, text) in sorted {
         hasher.update((key.len() as u64).to_be_bytes());
@@ -583,8 +578,8 @@ impl MessageOverridesService {
     }
 
     /// The added languages, sorted by code, each with how many of its texts
-    /// would be served, how many keys can be translated, and how many texts
-    /// are stored and what they are recognised by (all read at one moment).
+    /// would be served and how many keys can be translated (all read at one
+    /// moment).
     pub async fn list_languages(&self) -> Result<Vec<MessageLanguageRow>, BantoError> {
         self.require_languages()?;
         let (languages, rows) = self.languages_and_rows().await?;
@@ -594,27 +589,17 @@ impl MessageOverridesService {
             .filter(|key| !self.is_excluded(key))
             .count();
         let mut translated: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut stored: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
         for (locale, key, text, source_text, _, _) in &rows {
             if self.status_of(locale, key, text, source_text).is_served() {
                 *translated.entry(locale.as_str()).or_default() += 1;
             }
-            stored
-                .entry(locale.as_str())
-                .or_default()
-                .push((key.as_str(), text.as_str()));
         }
         Ok(languages
             .into_iter()
-            .map(|language| {
-                let texts = stored.remove(language.code.as_str()).unwrap_or_default();
-                MessageLanguageRow {
-                    translated: translated.get(language.code.as_str()).copied().unwrap_or(0),
-                    translatable,
-                    stored: texts.len(),
-                    texts_revision: texts_revision(texts),
-                    language,
-                }
+            .map(|language| MessageLanguageRow {
+                translated: translated.get(language.code.as_str()).copied().unwrap_or(0),
+                translatable,
+                language,
             })
             .collect())
     }
@@ -889,7 +874,7 @@ impl MessageOverridesService {
 
     /// Remove a language AND its texts, in one transaction, when its
     /// revision is still `revision` and its stored texts are still the ones
-    /// `texts_revision` recognises ([`MessageLanguageRow::texts_revision`]);
+    /// `texts_revision` recognises ([`texts_revision`]);
     /// `conflict` otherwise, with nothing removed (`current` = the language
     /// as it is now), `not_found` when there is no such language.
     /// `removed_overrides` is how many texts went with it.

@@ -401,9 +401,10 @@ async fn an_admin_adds_updates_and_removes_a_language_with_the_audit_rows_of_res
         message_languages_update_body(&state, "fr-CA", &added.revision, &settings("Autre", false))
             .await;
     assert!(matches!(conflict, Err(BantoError::Conflict { .. })));
-    let listed = message_languages_list_body(&state).await.expect("list");
-    let no_texts = listed.languages[0].texts_revision.clone();
-    assert_eq!(listed.languages[0].stored, 0);
+    let rows = message_overrides_list_body(&state).await.expect("rows");
+    assert!(rows.texts_revisions.is_empty());
+    // No texts: the empty string, which the table does not carry.
+    let no_texts = String::new();
     let conflict =
         message_languages_remove_body(&state, "fr-CA", Some(&added.revision), Some(&no_texts))
             .await;
@@ -430,14 +431,14 @@ async fn an_admin_adds_updates_and_removes_a_language_with_the_audit_rows_of_res
     let conflict =
         message_languages_remove_body(&state, "fr-CA", Some(&same.revision), Some(&no_texts)).await;
     assert!(matches!(conflict, Err(BantoError::Conflict { .. })));
-    let listed = message_languages_list_body(&state).await.expect("list");
-    assert_eq!(listed.languages[0].stored, 1);
+    let rows = message_overrides_list_body(&state).await.expect("rows");
+    assert_eq!(rows.texts_revisions.len(), 1);
     // Confirmed with that text: it goes with the language.
     let removed = message_languages_remove_body(
         &state,
         "fr-CA",
         Some(&same.revision),
-        Some(&listed.languages[0].texts_revision),
+        Some(&rows.texts_revisions["fr-CA"]),
     )
     .await
     .expect("remove");

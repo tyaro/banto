@@ -12,10 +12,14 @@
 	 * - A change or a removal names the `revision` the list showed. When it is
 	 *   no longer the stored one (`conflict`), the list is read again and the
 	 *   administrator is asked to look again; what was typed stays.
-	 * - A removal also names the `textsRevision` of the list its confirmation
+	 * - A removal also names the `textsRevision` of the rows its confirmation
 	 *   was counted with: a translation saved on another screen after that
-	 *   stops it too. The list is read BEFORE the stored texts, so whatever
-	 *   changes in between makes the value old and the removal is refused.
+	 *   stops it too. The count, the CSV figures and that value all come from
+	 *   ONE read of the rows (`textsRevisions` is computed from the very rows
+	 *   of that answer), so what the confirmation says and what the removal
+	 *   names can never differ - not even when the texts went and came back
+	 *   between two reads. Only the language's own `revision` (which changes
+	 *   with every write and never comes back) is read from the list before.
 	 * - Nothing changes on the open page: like a saved text, a change shows
 	 *   after a reload.
 	 * - Every text is under `messageOverrides.`, the prefix that is never
@@ -115,7 +119,7 @@
 	let nameInput = $state<HTMLInputElement | null>(null);
 	let editNameInput = $state<HTMLInputElement | null>(null);
 	let catalog: StandardCatalog | null = null;
-	/** Per language: the `textsRevision` its translations had when they were last exported on this page. */
+	/** Per language: the `textsRevision` its translations had when they were last exported on this page ('' = none). */
 	const exported = new Map<string, string>();
 
 	let alive = true;
@@ -378,10 +382,10 @@
 	}
 
 	/**
-	 * The language as the server has it now, with the list it is in (shown from
-	 * here on); `null` - and said - when it is no longer there. Read BEFORE the
-	 * stored texts ({@link storedTexts}): its `textsRevision` then stands for
-	 * texts that are not newer than the ones counted.
+	 * The language as the server has it now (its `revision`, name and
+	 * published state), with the list it is in (shown from here on); `null` -
+	 * and said - when it is no longer there. The texts are read after it
+	 * ({@link storedTexts}), in one read of their own.
 	 */
 	async function currentLanguage(
 		code: string
@@ -399,10 +403,11 @@
 	/**
 	 * The stored rows and this build's standard texts (read once), with the
 	 * lines the CSV file of `code` holds: the ones a new text can be saved for,
-	 * so that the file can be imported again.
+	 * so that the file can be imported again. `textsRevision` is what the rows
+	 * of this same read are recognised by ('' when `code` has none).
 	 */
 	async function storedTexts(code: string, list: readonly MessageLanguageRow[]) {
-		const [standard, { rows }] = await Promise.all([
+		const [standard, { rows, textsRevisions }] = await Promise.all([
 			catalog ?? loadStandardCatalog(),
 			listMessageOverrides()
 		]);
@@ -413,6 +418,7 @@
 		return {
 			lines,
 			texts: rows.filter((stored) => stored.locale === code).length,
+			textsRevision: textsRevisions?.[code] ?? '',
 			outsideCsv: textsOutsideCsv(
 				rows,
 				code,
@@ -428,13 +434,13 @@
 		try {
 			const seen = await currentLanguage(row.code);
 			if (seen === null) return;
-			const { lines, outsideCsv } = await storedTexts(row.code, seen.list);
+			const { lines, outsideCsv, textsRevision } = await storedTexts(row.code, seen.list);
 			const { path } = await saveCsvFile(
 				overridesToCsv(lines),
 				csvFilename(`message-overrides-${row.code}`)
 			);
 			if (!alive) return;
-			exported.set(row.code, seen.row.textsRevision);
+			exported.set(row.code, textsRevision);
 			const count = formatCount(lines.length);
 			done = {
 				text:
@@ -461,18 +467,21 @@
 			// with it, also those no screen shows and no CSV file holds.
 			const seen = await currentLanguage(row.code);
 			if (seen === null) return;
-			const { texts, outsideCsv } = await storedTexts(row.code, seen.list);
+			const { texts, outsideCsv, textsRevision } = await storedTexts(row.code, seen.list);
 			if (!alive) return;
 			const before = exported.get(row.code);
 			const counts = {
 				texts,
 				outsideCsv,
-				changedSinceExport: before !== undefined && before !== seen.row.textsRevision
+				changedSinceExport: before !== undefined && before !== textsRevision
 			};
 			const confirmed = await confirmAction(deleteConfirm(seen.row, counts, fallbackOf(seen.row)));
 			if (!confirmed || !alive) return;
 			// With what the confirmation was counted with, however long it stayed open.
-			const { removed } = await removeMessageLanguage(row.code, seen.row);
+			const { removed } = await removeMessageLanguage(row.code, {
+				revision: seen.row.revision,
+				textsRevision
+			});
 			if (!alive) return;
 			exported.delete(row.code);
 			if (editing?.code === row.code) editing = null;

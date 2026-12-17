@@ -202,14 +202,6 @@ export interface MessageLanguageRow extends MessageLanguage {
 	translated: number;
 	/** Keys that can be translated. */
 	translatable: number;
-	/** Every stored text of this language, also those no screen lists: all of them go with a removal. */
-	stored: number;
-	/**
-	 * Recognises those stored texts: it changes when one is added, removed or
-	 * reworded (a save of a text does not change `revision`). A removal names
-	 * the one that was shown.
-	 */
-	textsRevision: string;
 }
 
 /** What an update sets: all three, with the `revision` that was shown. */
@@ -265,14 +257,15 @@ export async function updateMessageLanguage(
 }
 
 /**
- * Removes a language with all its texts (`removed` = how many). `seen` is the
- * language as the list showed it when the removal was confirmed: when its
- * `revision` or its `textsRevision` is no longer the stored one, it is a
- * `conflict` and nothing is removed.
+ * Removes a language with all its texts (`removed` = how many). `seen` is what
+ * the confirmation was shown: the language's `revision` (from the language
+ * list) and its `textsRevision` (its entry of `textsRevisions` in
+ * {@link listMessageOverrides}, `''` when it had no texts). When either is no
+ * longer the stored one, it is a `conflict` and nothing is removed.
  */
 export async function removeMessageLanguage(
 	code: string,
-	seen: Pick<MessageLanguageRow, 'revision' | 'textsRevision'>
+	seen: { revision: string; textsRevision: string }
 ): Promise<MessageOverridesRemoved> {
 	const { revision, textsRevision } = seen;
 	if (mode() === 'tauri') {
