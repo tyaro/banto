@@ -97,6 +97,13 @@
 	let outcomeOnTop = $state(false);
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let importButton = $state<HTMLButtonElement | null>(null);
+	let searchInput = $state<HTMLInputElement | null>(null);
+	let textInput = $state<HTMLTextAreaElement | null>(null);
+	/**
+	 * What a screen reader hears (NVDA): the region that shows it is always in
+	 * the page, because one that appears with its text already in it is not read.
+	 */
+	let announcement = $state('');
 
 	/** The server refused a save because it is of another version: it was updated while this page was open. */
 	let outdated = $state(false);
@@ -333,9 +340,59 @@
 		exported = null;
 	}
 
+	/** Says `text` to a screen reader, also when it is the same text as the last time. */
+	async function announce(text: string): Promise<void> {
+		announcement = '';
+		await tick();
+		if (alive) announcement = text;
+	}
+
+	/**
+	 * The end of an action: the buttons work again and the result is said. A
+	 * button that was disabled meanwhile has dropped the focus to the top of the
+	 * page, so it goes back to that button, or to `next` when the button is gone
+	 * or still disabled. A focus the user has moved elsewhere stays there.
+	 * The focus moves first: its own reading must not cut the result off.
+	 */
+	async function finish(
+		trigger: Element | null,
+		next: () => HTMLElement | null,
+		result: () => string | null
+	): Promise<void> {
+		if (!alive) return;
+		busy = null;
+		await tick();
+		if (!alive) return;
+		// A button disabled a moment ago, or one in a dialog that is still fading out
+		// (inert), counts as focused until the next frame: that focus is lost too.
+		const active = document.activeElement;
+		if (
+			active === null ||
+			active === document.body ||
+			active.matches(':disabled') ||
+			active.closest('[inert]') !== null
+		) {
+			const usable =
+				trigger?.isConnected &&
+				trigger !== document.body &&
+				!trigger.matches(':disabled') &&
+				trigger.closest('[inert]') === null;
+			const target = usable && trigger instanceof HTMLElement ? trigger : (next() ?? searchInput);
+			target?.focus();
+		}
+		const text = result();
+		if (text !== null) await announce(text);
+	}
+
+	const doneText = (): string | null =>
+		done === null ? null : `${done} ${m['messageOverrides.reflectHint']()}`;
+
 	async function selectRow(row: EditorRow): Promise<void> {
 		if (row.key === selectedKey || busy !== null) return;
-		if (await confirmDiscard()) open(row);
+		if (!(await confirmDiscard())) return;
+		open(row);
+		// The focus stays in the list; the editor opens beside it.
+		await announce(`${m['messageOverrides.editorHeading']()}: ${row.key}`);
 	}
 
 	async function changeLocale(select: HTMLSelectElement): Promise<void> {
@@ -352,6 +409,7 @@
 	async function save(): Promise<void> {
 		if (!selected || !canSave) return;
 		const entry = entryOf(selected, draft);
+		const trigger = document.activeElement;
 		busy = 'save';
 		outcomeOnTop = false;
 		done = null;
@@ -374,11 +432,15 @@
 					: m['messageOverrides.actionFailed']()
 			);
 		} finally {
-			if (alive) busy = null;
+			await finish(trigger, () => textInput, doneText);
 		}
 	}
 
-	async function runReset(action: () => Promise<string>): Promise<void> {
+	async function runReset(
+		action: () => Promise<string>,
+		next: () => HTMLElement | null
+	): Promise<void> {
+		const trigger = document.activeElement;
 		busy = 'reset';
 		outcomeOnTop = false;
 		done = null;
@@ -392,7 +454,7 @@
 			if (!alive) return;
 			failure = describeFailure(err, m['messageOverrides.actionFailed']());
 		} finally {
-			if (alive) busy = null;
+			await finish(trigger, next, doneText);
 		}
 	}
 
@@ -407,10 +469,15 @@
 			danger: true
 		});
 		if (!confirmed) return;
-		await runReset(async () => {
-			const { removed } = await resetMessageOverride(row.locale, row.key);
-			return removed > 0 ? m['messageOverrides.resetDone']() : m['messageOverrides.resetNothing']();
-		});
+		await runReset(
+			async () => {
+				const { removed } = await resetMessageOverride(row.locale, row.key);
+				return removed > 0
+					? m['messageOverrides.resetDone']()
+					: m['messageOverrides.resetNothing']();
+			},
+			() => textInput
+		);
 	}
 
 	async function resetLocale(): Promise<void> {
@@ -429,18 +496,22 @@
 			danger: true
 		});
 		if (!confirmed) return;
-		await runReset(async () => {
-			const { removed } = await resetMessageOverridesLocale(target);
-			return removed > 0
-				? m['messageOverrides.resetLocaleDone']({ count: formatCount(removed) })
-				: m['messageOverrides.resetNothing']();
-		});
+		await runReset(
+			async () => {
+				const { removed } = await resetMessageOverridesLocale(target);
+				return removed > 0
+					? m['messageOverrides.resetLocaleDone']({ count: formatCount(removed) })
+					: m['messageOverrides.resetNothing']();
+			},
+			() => searchInput
+		);
 	}
 
 	/** Writes the lines on the screen (the language, the filter and the search as they are) to a CSV file. */
 	async function exportCsv(): Promise<void> {
 		if (busy !== null || exportable.length === 0) return;
 		const count = formatCount(exportable.length);
+		const trigger = document.activeElement;
 		busy = 'export';
 		exported = null;
 		try {
@@ -464,7 +535,11 @@
 				text: `${m['messageOverrides.csvExportFailed']()} ${m['messageOverrides.serverDetail']({ detail })}`
 			};
 		} finally {
-			if (alive) busy = null;
+			await finish(
+				trigger,
+				() => null,
+				() => (exported?.ok ? exported.text : null)
+			);
 		}
 	}
 
@@ -516,6 +591,7 @@
 		const plan = importResult?.plan;
 		if (!plan || !canSaveImport(plan) || versionMismatch || busy !== null) return;
 		const count = plan.entries.length;
+		const trigger = document.activeElement;
 		busy = 'import';
 		done = null;
 		failure = null;
@@ -525,7 +601,7 @@
 			await refresh();
 			outcomeOnTop = true;
 			done = m['messageOverrides.csvSaved']({ count: formatCount(count) });
-			await closeImport();
+			importFile = null; // `finish` looks after the focus: the user may have moved it meanwhile.
 		} catch (err) {
 			if (!alive) return;
 			// The confirmation stays open, with the reason.
@@ -546,7 +622,12 @@
 					: m['messageOverrides.actionFailed']()
 			);
 		} finally {
-			if (alive) busy = null;
+			// The confirmation that stays open may have lost its save button (nothing left to change).
+			await finish(
+				trigger,
+				() => importButton ?? document.getElementById('overrides-csv-heading'),
+				doneText
+			);
 		}
 	}
 
@@ -557,6 +638,7 @@
 </script>
 
 <div class="page">
+	<p class="visually-hidden" role="status" data-testid="overrides-announcement">{announcement}</p>
 	<PageHeader
 		hideTitle
 		title={m['messageOverrides.nav']()}
@@ -585,7 +667,7 @@
 	{#snippet outcome()}
 		{#if done !== null}
 			<div class="banner banner--success" data-testid="overrides-done">
-				<p role="status">
+				<p>
 					<strong>{done}</strong>
 					<span>{m['messageOverrides.reflectHint']()}</span>
 				</p>
@@ -655,6 +737,7 @@
 					type="search"
 					placeholder={m['messageOverrides.searchPlaceholder']()}
 					data-testid="overrides-search"
+					bind:this={searchInput}
 					bind:value={search}
 				/>
 			</label>
@@ -711,7 +794,7 @@
 		{#if exported !== null}
 			<p
 				class="banner {exported.ok ? 'banner--success' : 'banner--danger'}"
-				role={exported.ok ? 'status' : 'alert'}
+				role={exported.ok ? undefined : 'alert'}
 				data-testid="overrides-csv-exported"
 			>
 				{exported.text}
@@ -804,6 +887,7 @@
 							aria-invalid={problems.length > 0}
 							aria-describedby="{uid}-text-help {uid}-text-problems"
 							data-testid="overrides-text"
+							bind:this={textInput}
 							bind:value={draft}></textarea>
 						<p class="muted" id="{uid}-text-help">
 							{m['messageOverrides.textHelp']()}
@@ -863,6 +947,18 @@
 </div>
 
 <style>
+	.visually-hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
+		border: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
 	.page {
 		display: flex;
 		flex-direction: column;

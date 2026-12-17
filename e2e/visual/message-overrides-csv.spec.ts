@@ -134,6 +134,11 @@ async function serve(page: Page, locale: Locale, rows: Row[] = []): Promise<Serv
 }
 
 const search = (page: Page) => page.getByTestId('overrides-search');
+/**
+ * What a screen reader hears: a region that is in the page from the start (one that
+ * appears with its text already in it is not read by NVDA).
+ */
+const announcement = (page: Page) => page.getByTestId('overrides-announcement');
 const exportButton = (page: Page) => page.getByTestId('overrides-csv-export');
 const panel = (page: Page) => page.getByTestId('overrides-csv-panel');
 const panelSave = (page: Page) => page.getByTestId('overrides-csv-save');
@@ -203,6 +208,10 @@ test('the export writes the lines on the screen: a BOM, the fixed header, and ev
 	await expect(page.getByTestId('overrides-csv-exported')).toHaveText(
 		t('ja', 'csvExported', { count: count('ja', KEYS.length) })
 	);
+	await expect(announcement(page)).toHaveText(
+		t('ja', 'csvExported', { count: count('ja', KEYS.length) })
+	);
+	await expect(exportButton(page)).toBeFocused();
 
 	// The filter and the search narrow the file as they narrow the list.
 	await page
@@ -278,6 +287,8 @@ test('export, change a part in the file, import, confirm and save', async ({ pag
 	await expect(done).toContainText(t('ja', 'reflectHint'));
 	await expect(done.getByRole('button', { name: t('ja', 'reloadPage') })).toBeVisible();
 	await expect(panel(page)).toHaveCount(0);
+	await expect(announcement(page)).toContainText(t('ja', 'csvSaved', { count: 2 }));
+	await expect(page.getByTestId('overrides-csv-import')).toBeFocused();
 	// One save, only the changed texts, in the file's order, with the line break as the app stores it.
 	const sent = [
 		{ locale: 'ja', key: OTHER, text: 'はじめの画面' },
@@ -415,6 +426,29 @@ test('an empty text does not remove an override', async ({ page }) => {
 	expect(server.saves).toHaveLength(1);
 });
 
+test('a focus moved elsewhere while the import is being saved stays there', async ({ page }) => {
+	await serve(page, 'ja');
+	let release: () => void = () => {};
+	const held = new Promise<void>((done) => (release = done));
+	await page.route('**/api/message-overrides', async (route) => {
+		if (route.request().method() === 'PUT') await held;
+		return route.fallback();
+	});
+	await openScreen(page);
+	await chooseFile(page, csvFile(HEADER, `ja,${PLAIN},,環境設定`));
+	await panelSave(page).click();
+	await expect(panelSave(page)).toBeDisabled();
+	const link = page
+		.getByRole('navigation')
+		.first()
+		.getByRole('link', { name: copy.ja[PLAIN], exact: true });
+	await link.focus();
+	release();
+	await expect(announcement(page)).toContainText(t('ja', 'csvSaved', { count: 1 }));
+	await expect(panel(page)).toHaveCount(0);
+	await expect(link).toBeFocused();
+});
+
 test('a file that is not UTF-8 (Shift_JIS) is refused, not imported as broken characters', async ({
 	page
 }) => {
@@ -518,6 +552,22 @@ test('a text changed elsewhere while the confirmation is open: nothing is saved,
 	await panelSave(page).click();
 	await expect(panel(page)).toHaveCount(0);
 	expect(server.rows.map((r) => r.text)).toEqual(['環境設定', 'トップ']);
+});
+
+test('the same text saved elsewhere: nothing is left to save, and the focus goes to the heading of the confirmation', async ({
+	page
+}) => {
+	const server = await serve(page, 'ja');
+	await openScreen(page);
+	await chooseFile(page, csvFile(HEADER, `ja,${PLAIN},,環境設定`));
+	await expect(changes(page)).toHaveCount(1);
+	server.rows = [row('ja', PLAIN, '環境設定')];
+	await panelSave(page).click();
+	await expect(page.getByTestId('overrides-csv-failure')).toContainText(t('ja', 'csvTextsChanged'));
+	// The save button is gone with the last change, and the list is not on the screen.
+	await expect(page.getByTestId('overrides-csv-nothing')).toBeVisible();
+	await expect(panelSave(page)).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: t('ja', 'csvHeading') })).toBeFocused();
 });
 
 test('while a slow file is being read, another one cannot be chosen', async ({ page }) => {
