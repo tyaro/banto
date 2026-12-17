@@ -38,9 +38,12 @@
   アプリは、その向き先を同じディレクトリに替える。**1 つの DB に流す組は 1 つだけ**（2 本の `migrate!` を
   同じ DB に当てない）。
 - **業務の migration は、基準版の後に足す**: 参加の組の基準版は 6（`JOINER_BASELINE_MIGRATION_VERSION`。
-  `0001_settings`〜`0006_config_drafts`）。アプリの業務の表は `0007_…` から、両方言に同じファイル名で足す
-  （`pnpm scaffold` で添付・設定の下書きを外したアプリも、7 以上の番号で足す）。基準版までのファイルは、
+  `0001_settings`〜`0006_config_drafts`）。その後の `0007_message_overrides` も banto の表（v13.2.0）。
+  アプリの業務の表は `0008_…` から、両方言に同じファイル名で足す
+  （`pnpm scaffold` で添付・設定の下書きを外したアプリも、8 以上の番号で足す）。基準版までのファイルは、
   復元が「同じ組の DB か」を見分ける証拠なので、変えない・足さない。
+  - v13.1.x までに業務の表を `0007_…` から足したアプリは、その番号を変えない。`0007_message_overrides.sql` のほうを、
+    空いている次の番号に変えて両方言に入れる（[upgrading.md §4](../upgrading.md#4-db設定配布資産の移行)）。
   - 足した業務の表の名前を、`scripts/lib/migration-sets.mjs` の `JOINER_APP_TABLES` に書く（テンプレートでは空）。
     書かないと、`pnpm verify:architecture` の `foundation-tables-two-sets` が「土台の表ではない」で落ちる。
   - 参加の組の migration は、この検査が読める形（`CREATE TABLE`・`ALTER TABLE … ADD COLUMN`・
