@@ -437,6 +437,12 @@ pub struct MessageOverrideRow {
 pub struct MessageOverrideList {
     pub fingerprint: String,
     pub rows: Vec<MessageOverrideRow>,
+    /// Per locale that has at least one row: what its texts are recognised
+    /// by (`languages::texts_revision`), computed from the SAME `rows` of
+    /// this answer, so the two always agree. The removal of an added
+    /// language names the value it saw here; a locale without a row is not
+    /// in the table (the value for "no texts" is the empty string).
+    pub texts_revisions: BTreeMap<String, String>,
 }
 
 /// What the screen is served (it is public: the login screen reads it too).
@@ -737,9 +743,19 @@ impl MessageOverridesService {
 
     /// Every stored row with its state (for the admin's screen).
     pub async fn list(&self) -> Result<MessageOverrideList, BantoError> {
-        let rows = self
-            .stored_rows()
-            .await?
+        let stored = self.stored_rows().await?;
+        let mut by_locale: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+        for (locale, key, text, _, _, _) in &stored {
+            by_locale
+                .entry(locale.as_str())
+                .or_default()
+                .push((key.as_str(), text.as_str()));
+        }
+        let texts_revisions = by_locale
+            .into_iter()
+            .map(|(locale, texts)| (locale.to_string(), languages::texts_revision(texts)))
+            .collect();
+        let rows = stored
             .into_iter()
             .map(
                 |(locale, key, text, source_text, updated_at, updated_by)| MessageOverrideRow {
@@ -761,6 +777,7 @@ impl MessageOverridesService {
         Ok(MessageOverrideList {
             fingerprint: self.catalog.fingerprint().to_string(),
             rows,
+            texts_revisions,
         })
     }
 

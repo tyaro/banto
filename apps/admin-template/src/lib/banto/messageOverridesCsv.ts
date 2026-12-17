@@ -12,6 +12,9 @@
  * same names in every display language). `text` is the override; empty = no
  * override. `standard` is there to read and to translate from - an import
  * does not take it, it only notices when it is no longer the standard text.
+ * For a language the administrator added, `standard` is the text of its
+ * fallback language (`referenceText`) and an empty `text` is a key that is not
+ * translated yet: writing the translation there and importing the file saves it.
  *
  * A text must come back as it went out. Two things are changed on the way,
  * and both are undone when the file is read:
@@ -33,7 +36,8 @@ import {
 	type MessageOverrideProblem
 } from './messageOverridesCheck';
 import {
-	standardText,
+	isAddedLanguage,
+	referenceText,
 	type MessageOverrideRow,
 	type StandardCatalog
 } from './messageOverridesRows';
@@ -78,7 +82,8 @@ export function normalizeLineBreaks(text: string): string {
 export interface CsvExportRow {
 	readonly locale: string;
 	readonly key: string;
-	readonly standardText: string | null;
+	/** The `standard` column: the text the line shows to read (`EditorRow.referenceText`). */
+	readonly referenceText: string | null;
 	readonly override: string | null;
 }
 
@@ -89,7 +94,7 @@ export function overridesToCsv(rows: readonly CsvExportRow[]): string {
 	const lines: Line[] = rows.map((row) => ({
 		locale: guardCell(row.locale),
 		key: guardCell(row.key),
-		standard: guardCell(row.standardText ?? ''),
+		standard: guardCell(row.referenceText ?? ''),
 		text: guardCell(row.override ?? '')
 	}));
 	// A line break after the last line too, so a text editor does not join a line added by hand.
@@ -278,7 +283,9 @@ const pairOf = (locale: string, key: string): string => `${locale}\n${key}`;
  * - A line with an empty `text` changes nothing: it never removes an override.
  *   Cells missing at the end of a line count as empty (Excel leaves them out).
  * - A text that is already stored, or - without a stored one - is the
- *   standard text, changes nothing.
+ *   standard text, changes nothing. For an added language only a stored text
+ *   counts: a translation that reads the same as the fallback language's text
+ *   is still a translation to save.
  * - Every other line must pass the save's own check ({@link problemOf}); the
  *   same language and key on two lines is an error on the second.
  * - `locale` is the line's own: a file may hold another language than the
@@ -355,7 +362,7 @@ export function planCsvImport(
 		seen.add(pair);
 
 		const standard = catalog.rules.placeholders.has(key)
-			? standardText(catalog, locale, key)
+			? referenceText(catalog, locale, key)
 			: null;
 		const fileStandard = read(at.standard);
 		if (
@@ -372,7 +379,7 @@ export function planCsvImport(
 			if (row) keptOverrides++;
 			continue;
 		}
-		const current = row ? row.text : standard;
+		const current = row ? row.text : isAddedLanguage(catalog, locale) ? null : standard;
 		if (current !== null && value === normalizeLineBreaks(current)) {
 			unchanged++;
 			continue;

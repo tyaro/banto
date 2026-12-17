@@ -8,6 +8,9 @@
  * (`apps/admin-template/core/src/rest/`), with the same bearer token and CSRF
  * header as the generic providers.
  *
+ * The languages an administrator added (ADR-0044 "段階 4") have four calls
+ * of their own below (`message_languages_*`, `/api/message-overrides/languages`).
+ *
  * The public read the app does while it starts (`GET /api/message-overrides`)
  * is `messageOverridesLoader.ts`, not this module.
  *
@@ -174,6 +177,107 @@ export async function resetMessageOverridesLocale(
 	}
 	return httpRequest<MessageOverridesRemoved>(
 		`${PATH}/locales/${encodeURIComponent(locale)}`,
+		'DELETE'
+	);
+}
+
+/** Mirrors `MessageLanguage`: one added language, as stored. */
+export interface MessageLanguage {
+	code: string;
+	/** What the language picker shows: plain text. */
+	name: string;
+	/** The standard language shown for a text that has no translation. */
+	fallbackLocale: string;
+	/** Only a published language is served to the screens. */
+	published: boolean;
+	/** Changes with every write: an update or a removal names the one it saw. */
+	revision: string;
+	updatedBy: string;
+	updatedAt: string;
+}
+
+/** Mirrors `MessageLanguageRow`: the language and how far it is translated. */
+export interface MessageLanguageRow extends MessageLanguage {
+	/** Texts of this language that are served. */
+	translated: number;
+	/** Keys that can be translated. */
+	translatable: number;
+}
+
+/** What an update sets: all three, with the `revision` that was shown. */
+export interface MessageLanguageUpdate {
+	revision: string;
+	name: string;
+	fallbackLocale: string;
+	published: boolean;
+}
+
+const LANGUAGES_PATH = `${PATH}/languages`;
+
+/**
+ * The added languages, sorted by code. A server that does not use the
+ * feature (or an older one) answers `not_found`.
+ */
+export async function listMessageLanguages(): Promise<MessageLanguageRow[]> {
+	const { languages } =
+		mode() === 'tauri'
+			? await invokeCommand<{ languages: MessageLanguageRow[] }>('message_languages_list')
+			: await httpRequest<{ languages: MessageLanguageRow[] }>(LANGUAGES_PATH, 'GET');
+	return languages;
+}
+
+/**
+ * Adds a language; it starts unpublished. A refused one is a `validation`
+ * `ProviderError` with `field` = `code` / `name` / `fallbackLocale` and the
+ * server's Japanese reason.
+ */
+export async function addMessageLanguage(
+	code: string,
+	name: string,
+	fallbackLocale: string
+): Promise<MessageLanguage> {
+	const body = { code, name, fallbackLocale };
+	if (mode() === 'tauri') return invokeCommand<MessageLanguage>('message_languages_add', body);
+	return httpRequest<MessageLanguage>(LANGUAGES_PATH, 'POST', body);
+}
+
+/** Changes a language. A `revision` that is no longer the stored one is a `conflict`. */
+export async function updateMessageLanguage(
+	code: string,
+	update: MessageLanguageUpdate
+): Promise<MessageLanguage> {
+	if (mode() === 'tauri') {
+		return invokeCommand<MessageLanguage>('message_languages_update', { code, ...update });
+	}
+	return httpRequest<MessageLanguage>(
+		`${LANGUAGES_PATH}/${encodeURIComponent(code)}`,
+		'PUT',
+		update
+	);
+}
+
+/**
+ * Removes a language with all its texts (`removed` = how many). `seen` is what
+ * the confirmation was shown: the language's `revision` (from the language
+ * list) and its `textsRevision` (its entry of `textsRevisions` in
+ * {@link listMessageOverrides}, `''` when it had no texts). When either is no
+ * longer the stored one, it is a `conflict` and nothing is removed.
+ */
+export async function removeMessageLanguage(
+	code: string,
+	seen: { revision: string; textsRevision: string }
+): Promise<MessageOverridesRemoved> {
+	const { revision, textsRevision } = seen;
+	if (mode() === 'tauri') {
+		return invokeCommand<MessageOverridesRemoved>('message_languages_remove', {
+			code,
+			revision,
+			textsRevision
+		});
+	}
+	const query = `revision=${encodeURIComponent(revision)}&textsRevision=${encodeURIComponent(textsRevision)}`;
+	return httpRequest<MessageOverridesRemoved>(
+		`${LANGUAGES_PATH}/${encodeURIComponent(code)}?${query}`,
 		'DELETE'
 	);
 }

@@ -4159,28 +4159,40 @@ async fn message_languages_update_body(
 }
 
 /// Remove a language and its texts (admin; twin of REST
-/// `DELETE /api/message-overrides/languages/{code}?revision=`). `revision`
-/// is required: without it nothing is removed.
+/// `DELETE /api/message-overrides/languages/{code}?revision=&textsRevision=`).
+/// `revision` and `texts_revision` (wire `textsRevision`; the language's entry
+/// of `textsRevisions` in `message_overrides_list`, `""` when it has none) are
+/// both required: without either nothing is removed.
 #[tauri::command]
 async fn message_languages_remove(
     state: State<'_, AppState>,
     code: String,
     revision: Option<String>,
+    texts_revision: Option<String>,
 ) -> Result<MessageOverridesRemoved, BantoError> {
-    message_languages_remove_body(&state, &code, revision.as_deref()).await
+    message_languages_remove_body(
+        &state,
+        &code,
+        revision.as_deref(),
+        texts_revision.as_deref(),
+    )
+    .await
 }
 
 async fn message_languages_remove_body(
     state: &AppState,
     code: &str,
     revision: Option<&str>,
+    texts_revision: Option<&str>,
 ) -> Result<MessageOverridesRemoved, BantoError> {
     let caller = require_role(state, Role::Admin, MESSAGE_LANGUAGES_RESOURCE).await?;
     let revision =
         revision.ok_or_else(|| BantoError::BadRequest("revision is required".to_string()))?;
+    let texts_revision = texts_revision
+        .ok_or_else(|| BantoError::BadRequest("textsRevision is required".to_string()))?;
     let change = state
         .message_overrides
-        .remove_language(code, revision)
+        .remove_language(code, revision, texts_revision)
         .await?;
     record_ok(
         &state.audit,

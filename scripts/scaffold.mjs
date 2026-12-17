@@ -2591,6 +2591,7 @@ function removeAdminPages() {
 		'messageOverridesAdmin',
 		'messageOverridesCheck',
 		'messageOverridesCsv',
+		'messageOverridesLanguages',
 		'messageOverridesRows'
 	]) {
 		removeFile(`${APP}/src/lib/banto/${name}.ts`, `${name}.ts 削除（参照元なし）`);

@@ -6096,7 +6096,32 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		);
 	}
 
-	type AddedLanguageRow = { code: string; name: string; fallbackLocale: string; revision: string };
+	type AddedLanguageRow = {
+		code: string;
+		name: string;
+		fallbackLocale: string;
+		revision: string;
+	};
+
+	/**
+	 * How many texts are stored for the locale `code`, and what they are recognised by
+	 * (a removal names it; `''` = none): both from one read of the rows.
+	 */
+	async function textsOf(
+		tab: Page,
+		code: string
+	): Promise<{ stored: number; textsRevision: string }> {
+		const list = await api(tab, 'GET', '/api/message-overrides/rows');
+		if (list.status !== 200) throw new Error(`list rows failed: ${list.status}`);
+		const { rows, textsRevisions } = list.json as {
+			rows: { locale: string }[];
+			textsRevisions: Record<string, string>;
+		};
+		return {
+			stored: rows.filter((row) => row.locale === code).length,
+			textsRevision: textsRevisions[code] ?? ''
+		};
+	}
 
 	/** The added language `code` as the administrator's list has it, or `undefined`. */
 	async function addedLanguage(tab: Page, code: string): Promise<AddedLanguageRow | undefined> {
@@ -6130,11 +6155,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			try {
 				const language = await addedLanguage(tab, code);
 				if (language) {
-					await api(
-						tab,
-						'DELETE',
-						`/api/message-overrides/languages/${code}?revision=${encodeURIComponent(language.revision)}`
-					);
+					// Both as the lists just gave them: the language and its texts.
+					const seen = new URLSearchParams({
+						revision: language.revision,
+						textsRevision: (await textsOf(tab, code)).textsRevision
+					});
+					await api(tab, 'DELETE', `/api/message-overrides/languages/${code}?${seen}`);
 				}
 				return;
 			} catch {
@@ -6267,6 +6293,110 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			).toHaveCount(1);
 			await expect(tab.getByLabel('Display language')).toHaveValue('en');
 			expect(await savedLocale(tab)).toBe('en');
+		} finally {
+			// Leave no added language and the account in Japanese, as every other scenario expects.
+			await tab.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
+			await removeLanguage(CODE, page, tab);
+			await restoreJapanese(page, tab);
+			await context.close();
+		}
+	});
+
+	test('18. languages screen: add a language, translate one text, publish it, choose it in the settings, delete it', async ({
+		browser
+	}) => {
+		test.setTimeout(90_000);
+		// Not the code of 17: a leftover of one never meets the other.
+		const CODE = 'it';
+		const NAME = 'Italiano (E2E)';
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		const tab = await context.newPage();
+		const lang = () => tab.evaluate(() => document.documentElement.lang);
+		const card = tab.getByTestId(`language-${CODE}`);
+		const dialog = tab.getByRole('alertdialog');
+		try {
+			// Start from Japanese, as in 17 (the page may reload once to adopt it).
+			await loginAsFirstAdmin(tab);
+			await putSavedLocale(tab, 'ja');
+			await removeLanguage(CODE, tab);
+			await expect(async () => {
+				await tab.goto('/message-overrides/languages', { timeout: 4_000 });
+			}).toPass({ timeout: 15_000 });
+			await expect(tab.getByTestId('languages-heading')).toBeVisible();
+			await expect(card).toHaveCount(0);
+
+			// Added on the screen: it starts in preparation.
+			await tab.getByTestId('languages-code').fill(CODE);
+			await tab.getByTestId('languages-name').fill(NAME);
+			await tab.getByTestId('languages-fallback').selectOption('en');
+			await tab.getByTestId('languages-add').click();
+			await expect(card.getByRole('heading', { name: NAME, exact: true })).toBeVisible();
+			await expect(card).toContainText('準備中');
+
+			// From there to the texts: one translation, saved on the edit screen.
+			await tab.getByTestId('languages-done-edit').click();
+			await expect(tab.getByTestId('overrides-locale')).toHaveValue(CODE);
+			await tab.getByTestId('overrides-search').fill('settings.languageHeading');
+			await tab
+				.getByRole('gridcell', { name: 'settings.languageHeading', exact: true })
+				.first()
+				.click();
+			await expect(tab.getByTestId('overrides-standard-text')).toHaveText('Language');
+			await tab.getByTestId('overrides-text').fill('Lingua');
+			await tab.getByTestId('overrides-save').click();
+			await expect(tab.getByTestId('overrides-done')).toContainText('保存しました。');
+
+			// Back on the languages screen: one text is translated, and publishing warns about the rest.
+			await tab.getByTestId('overrides-manage-languages').click();
+			await expect(card.getByTestId('language-progress')).toHaveText(/^1 \/ /);
+			await card.getByTestId('language-publish').click();
+			await expect(dialog).toContainText(/まだ訳していない文言が [\d,]+ 件あります/);
+			await dialog.getByRole('button', { name: '公開する', exact: true }).click();
+			await expect(card).toContainText('公開中');
+
+			// The next page load offers it in the settings; chosen, the translated
+			// text is Italian and the rest is the fallback (English).
+			await tab.goto('/settings/appearance');
+			await tab.getByLabel('表示言語').selectOption(CODE);
+			await expect(tab.getByRole('heading', { name: 'Lingua', exact: true })).toBeVisible();
+			await expect(tab.getByLabel('Display language')).toHaveValue(CODE);
+			expect(await lang()).toBe(CODE);
+
+			// Deleted while this very page uses it: the screen says how many texts
+			// go, and what a reload does - the fallback language.
+			await tab.goto('/message-overrides/languages');
+			await card.getByTestId('language-delete').click();
+			await expect(dialog).toContainText('every translation of it (1)');
+			await expect(dialog).toContainText('Export translations to CSV');
+			expect(await textsOf(tab, CODE)).toMatchObject({ stored: 1 });
+
+			// A translation saved elsewhere while the question is open: the server
+			// refuses the deletion (the texts are not the ones that were counted),
+			// and nothing goes.
+			const elsewhere = await api(tab, 'PUT', '/api/message-overrides', {
+				entries: [{ locale: CODE, key: 'nav.settings', text: 'Impostazioni' }]
+			});
+			expect(elsewhere.status, 'save a second translation').toBe(200);
+			await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+			await expect(tab.getByTestId('languages-failure')).toContainText('nothing was deleted');
+			expect(await textsOf(tab, CODE)).toMatchObject({ stored: 2 });
+
+			// Asked again, with what is there now.
+			await card.getByTestId('language-delete').click();
+			await expect(dialog).toContainText('every translation of it (2)');
+			await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+			const done = tab.getByTestId('languages-done');
+			await expect(done).toContainText('Your own screens are set to this language.');
+			await expect(card).toHaveCount(0);
+			expect(await addedLanguage(tab, CODE)).toBeUndefined();
+			// The click ends in a reload: wait for it, or the reads below meet a page that is going away.
+			await Promise.all([
+				tab.waitForEvent('load'),
+				done.getByRole('button', { name: 'Reload the page', exact: true }).click()
+			]);
+			await expect(tab.getByTestId('languages-heading')).toBeVisible();
+			await expect(card).toHaveCount(0);
+			expect(await lang()).toBe('en');
 		} finally {
 			// Leave no added language and the account in Japanese, as every other scenario expects.
 			await tab.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});

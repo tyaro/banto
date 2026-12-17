@@ -16,14 +16,21 @@
 	 * - The lines on the screen can be written to a CSV file, and a CSV file can
 	 *   be imported after a confirmation (`messageOverridesCsv.ts`,
 	 *   `CsvImportPanel.svelte`): decision 8.
+	 * - A language the administrator added (`languages/`, ADR-0044 "段階 4") is
+	 *   edited here too, published or not: its lines are translations, beside
+	 *   the text of its fallback language (`wording.ts` has the words).
+	 *   `?locale=fr` opens the screen on that language. With a server without
+	 *   the feature the screen is the one of the standard languages only; when
+	 *   the list could not be read, it says so beside them.
 	 */
 	import { onDestroy, tick, untrack } from 'svelte';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { BantoGrid, csvFilename, type GridColumn } from '@banto/grid-svelte';
 	import { isProviderError } from '@banto/admin-core';
 	import { UnsavedChangesNotice } from '@banto/forms';
 	import { PageHeader, SegmentedControl, StatusBadge, type StatusBadgeVariant } from '@banto/ui';
 	import * as m from '#lib/paraglide/messages.js';
-	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { formatCount, gridMessages } from '#lib/banto/i18n.js';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -31,11 +38,14 @@
 	import { BUILD_FINGERPRINT } from '#lib/banto/messageOverrides.js';
 	import { standardMessagesTab } from '#lib/banto/messageOverridesLoader.js';
 	import {
+		listMessageLanguages,
 		listMessageOverrides,
 		resetMessageOverride,
 		resetMessageOverridesLocale,
-		saveMessageOverrides
+		saveMessageOverrides,
+		type MessageLanguageRow
 	} from '#lib/banto/messageOverridesAdmin.js';
+	import { matchLanguageCode } from '#lib/banto/messageOverridesLanguages.js';
 	import {
 		MAX_OVERRIDE_TEXT_CHARS,
 		countChars,
@@ -48,7 +58,9 @@
 		editorLocales,
 		entryOf,
 		filterEditorRows,
+		isAddedLanguage,
 		needsAttention,
+		withAddedLanguages,
 		type EditorFilter,
 		type EditorRow,
 		type EditorRowStatus,
@@ -67,11 +79,23 @@
 	import { loadStandardCatalog } from './standardMessages.js';
 	import CsvImportPanel from './CsvImportPanel.svelte';
 	import { saveCsvFile } from './csvFile.js';
+	import { restoreLostFocus } from './focus.js';
+	import { standardLanguageName, withCode } from './languageNames.js';
+	import { overrideWording } from './wording.js';
 
 	const uid = $props.id();
 	const standardTab = standardMessagesTab();
 
-	let catalog = $state.raw<StandardCatalog | null>(null);
+	let standardCatalog = $state.raw<StandardCatalog | null>(null);
+	/** The languages the administrator added; `null` when the server has no such list, or it could not be read. */
+	let languages = $state.raw<MessageLanguageRow[] | null>(null);
+	/** Why the list of the added languages could not be read. */
+	let languagesError = $state<string | null>(null);
+	/** `?locale=fr`, the link of the languages screen, until it is followed or another language is picked. */
+	let wantedLocale = page.url.searchParams.get('locale');
+	const catalog = $derived(
+		standardCatalog === null ? null : withAddedLanguages(standardCatalog, languages ?? [])
+	);
 	let list = $state.raw<MessageOverrideList | null>(null);
 	let loading = $state(true);
 	let loadError = $state<string | null>(null);
@@ -111,21 +135,6 @@
 
 	let alive = true;
 	onDestroy(() => (alive = false));
-
-	const statusLabels: Record<EditorRowStatus, () => string> = {
-		standard: m['messageOverrides.statusStandard'],
-		active: m['messageOverrides.statusActive'],
-		sourceChanged: m['messageOverrides.statusSourceChanged'],
-		missingKey: m['messageOverrides.statusMissingKey'],
-		placeholderMismatch: m['messageOverrides.statusPlaceholderMismatch'],
-		excluded: m['messageOverrides.statusExcluded']
-	};
-	const statusReasons: Partial<Record<EditorRowStatus, () => string>> = {
-		sourceChanged: m['messageOverrides.reasonSourceChanged'],
-		missingKey: m['messageOverrides.reasonMissingKey'],
-		placeholderMismatch: m['messageOverrides.reasonPlaceholderMismatch'],
-		excluded: m['messageOverrides.reasonExcluded']
-	};
 
 	function statusVariant(status: EditorRowStatus): StatusBadgeVariant {
 		if (status === 'standard') return 'neutral';
@@ -170,15 +179,39 @@
 		}
 	}
 
-	/** The language's name in the display language, with its code: `Japanese (ja)`. */
+	/**
+	 * The language's name with its code: a standard one in the display language
+	 * (`Japanese (ja)`), an added one as its administrator named it.
+	 */
 	function languageName(code: string): string {
-		try {
-			const name = new Intl.DisplayNames([formatLocale()], { type: 'language' }).of(code);
-			return name && name !== code ? `${name} (${code})` : code;
-		} catch {
-			return code;
-		}
+		const added = languages?.find((language) => language.code === code);
+		return withCode(added ? added.name : standardLanguageName(code), code);
 	}
+
+	/** The picker's line: an added language that is not published yet says so. */
+	function localeLabel(code: string): string {
+		const added = languages?.find((language) => language.code === code);
+		return added && !added.published
+			? m['messageOverrides.localeUnpublished']({ name: languageName(code) })
+			: languageName(code);
+	}
+
+	/** The added language being edited, or `null` for a standard one. */
+	const addedLanguage = $derived(
+		catalog !== null && isAddedLanguage(catalog, locale)
+			? (languages?.find((language) => language.code === locale) ?? null)
+			: null
+	);
+	const wording = $derived(
+		overrideWording(
+			addedLanguage === null || catalog === null
+				? null
+				: {
+						fallback: standardLanguageName(catalog.added?.get(locale) ?? catalog.baseLocale),
+						base: standardLanguageName(catalog.baseLocale)
+					}
+		)
+	);
 
 	const rows = $derived(catalog && list ? buildEditorRows(catalog, list.rows, locale) : []);
 	const counts = $derived(countEditorRows(rows));
@@ -187,13 +220,25 @@
 	const selected = $derived(
 		selectedKey === null ? null : (rows.find((row) => row.key === selectedKey) ?? null)
 	);
-	/** What the text box starts from: the stored override, else the standard text. */
-	const baseline = $derived(selected ? (selected.override ?? selected.standardText ?? '') : '');
+	/**
+	 * What the text box starts from: the stored override, else the standard
+	 * text - or nothing for an added language, where a translation is written.
+	 */
+	const startText = (row: EditorRow): string =>
+		row.override ?? (addedLanguage === null ? (row.standardText ?? '') : '');
+	const baseline = $derived(selected ? startText(selected) : '');
 	const dirty = $derived(selected !== null && selected.editable && draft !== baseline);
 	const problem = $derived(
 		selected?.editable && catalog ? problemOf(entryOf(selected, draft), catalog.rules) : null
 	);
-	const problems = $derived(problem ? problemLines(problem, draft) : []);
+	const problems = $derived.by(() => {
+		if (problem === null) return [];
+		// A key that is not translated yet starts empty: that is not a mistake to point at.
+		if (addedLanguage !== null && !dirty) return [];
+		return problem.code === 'empty_text'
+			? [wording.problemEmptyText()]
+			: problemLines(problem, draft);
+	});
 	/** The screen and the server were built from different sets of keys: nothing may be saved. */
 	const versionMismatch = $derived(
 		outdated || (list !== null && list.fingerprint !== BUILD_FINGERPRINT)
@@ -226,37 +271,44 @@
 			value: 'all' as const,
 			label: m['messageOverrides.filterAll']({ count: formatCount(counts.all) })
 		},
-		{
-			value: 'changed' as const,
-			label: m['messageOverrides.filterChanged']({ count: formatCount(counts.changed) })
-		},
+		...(addedLanguage === null
+			? []
+			: [
+					{
+						value: 'untranslated' as const,
+						label: m['messageOverrides.trFilterUntranslated']({
+							count: formatCount(counts.untranslated)
+						})
+					}
+				]),
+		{ value: 'changed' as const, label: wording.filterChanged(formatCount(counts.changed)) },
 		{
 			value: 'attention' as const,
 			label: m['messageOverrides.filterAttention']({ count: formatCount(counts.attention) })
 		}
 	]);
 
-	const columns: GridColumn<EditorRow>[] = [
+	const columns: GridColumn<EditorRow>[] = $derived([
 		{ id: 'key', header: m['messageOverrides.colKey'](), accessor: 'key', width: 200 },
 		{
 			id: 'standardText',
-			header: m['messageOverrides.colStandard'](),
-			accessor: (row) => row.standardText ?? '',
+			header: wording.colReference(),
+			accessor: (row) => row.referenceText ?? '',
 			width: 220
 		},
 		{
 			id: 'override',
-			header: m['messageOverrides.colOverride'](),
+			header: wording.colText(),
 			accessor: (row) => row.override ?? '',
 			width: 220
 		},
 		{
 			id: 'status',
 			header: m['messageOverrides.colStatus'](),
-			accessor: (row) => statusLabels[row.status](),
+			accessor: (row) => wording.statusLabel(row.status),
 			width: 190
 		}
-	];
+	]);
 
 	function rowClass(row: EditorRow): string | undefined {
 		const classes = [
@@ -276,18 +328,48 @@
 		return { summary, details: [err instanceof Error ? err.message : String(err)] };
 	}
 
-	/** Reads the standard texts (once) and the stored rows. */
+	/** The added languages. They must not keep the standard ones from being edited, so a failure is only noted. */
+	async function readLanguages(): Promise<{
+		languages: MessageLanguageRow[] | null;
+		error: string | null;
+	}> {
+		try {
+			return { languages: await listMessageLanguages(), error: null };
+		} catch (err) {
+			// A server without the feature has no such list (404): nothing is missing.
+			const unsupported = isProviderError(err) && err.body.kind === 'not_found';
+			const detail = err instanceof Error ? err.message : String(err);
+			return { languages: null, error: unsupported ? null : detail };
+		}
+	}
+
+	/** Reads the standard texts (once), the stored rows and the added languages. */
 	async function load(): Promise<void> {
 		loading = true;
 		loadError = null;
 		try {
-			const [nextCatalog, nextList] = await Promise.all([
-				catalog ?? loadStandardCatalog(),
-				listMessageOverrides()
+			const [nextCatalog, nextList, nextLanguages] = await Promise.all([
+				standardCatalog ?? loadStandardCatalog(),
+				listMessageOverrides(),
+				readLanguages()
 			]);
 			if (!alive) return;
-			catalog = nextCatalog;
+			standardCatalog = nextCatalog;
+			languages = nextLanguages.languages;
+			languagesError = nextLanguages.error;
 			list = nextList;
+			// Anything but a standard or an added language in it is ignored.
+			const wanted = matchLanguageCode(wantedLocale, [
+				...nextCatalog.locales,
+				...(languages ?? []).map((language) => language.code)
+			]);
+			if (wanted !== null && !dirty) {
+				wantedLocale = null;
+				if (wanted !== locale) {
+					locale = wanted;
+					open(null);
+				}
+			}
 		} catch (err) {
 			if (!alive) return;
 			loadError = err instanceof Error ? err.message : String(err);
@@ -299,6 +381,12 @@
 	$effect(() => {
 		untrack(() => void load());
 	});
+
+	async function retryLanguages(button: HTMLButtonElement): Promise<void> {
+		await load();
+		await tick();
+		if (alive) restoreLostFocus(button, () => searchInput);
+	}
 
 	/**
 	 * After a save / reset: the stored rows again, and the text box back on what
@@ -335,7 +423,7 @@
 
 	function open(row: EditorRow | null): void {
 		selectedKey = row?.key ?? null;
-		draft = row ? (row.override ?? row.standardText ?? '') : '';
+		draft = row ? startText(row) : '';
 		done = null;
 		failure = null;
 		exported = null;
@@ -364,23 +452,7 @@
 		busy = null;
 		await tick();
 		if (!alive) return;
-		// A button disabled a moment ago, or one in a dialog that is still fading out
-		// (inert), counts as focused until the next frame: that focus is lost too.
-		const active = document.activeElement;
-		if (
-			active === null ||
-			active === document.body ||
-			active.matches(':disabled') ||
-			active.closest('[inert]') !== null
-		) {
-			const usable =
-				trigger?.isConnected &&
-				trigger !== document.body &&
-				!trigger.matches(':disabled') &&
-				trigger.closest('[inert]') === null;
-			const target = usable && trigger instanceof HTMLElement ? trigger : (next() ?? searchInput);
-			target?.focus();
-		}
+		restoreLostFocus(trigger, () => next() ?? searchInput);
 		const text = result();
 		if (text !== null) await announce(text);
 	}
@@ -404,6 +476,9 @@
 			return;
 		}
 		locale = next;
+		wantedLocale = null;
+		// Only an added language has lines that are "not translated".
+		if (filter === 'untranslated' && addedLanguage === null) filter = 'all';
 		open(null);
 	}
 
@@ -463,9 +538,9 @@
 		const row = selected;
 		if (!row || row.override === null || busy !== null) return;
 		const confirmed = await confirmAction({
-			title: m['messageOverrides.resetConfirmTitle'](),
-			message: m['messageOverrides.resetConfirmMessage']({ key: row.key }),
-			confirmLabel: m['messageOverrides.reset'](),
+			title: wording.resetConfirmTitle(),
+			message: wording.resetConfirmMessage(row.key),
+			confirmLabel: wording.reset(),
 			cancelLabel: m['messageOverrides.cancel'](),
 			danger: true
 		});
@@ -473,9 +548,7 @@
 		await runReset(
 			async () => {
 				const { removed } = await resetMessageOverride(row.locale, row.key);
-				return removed > 0
-					? m['messageOverrides.resetDone']()
-					: m['messageOverrides.resetNothing']();
+				return removed > 0 ? wording.resetDone() : wording.resetNothing();
 			},
 			() => textInput
 		);
@@ -487,12 +560,9 @@
 		if (!(await confirmDiscard())) return;
 		const target = locale;
 		const confirmed = await confirmAction({
-			title: m['messageOverrides.resetLocaleConfirmTitle'](),
-			message: m['messageOverrides.resetLocaleConfirmMessage']({
-				language: languageName(target),
-				count: formatCount(counts.changed)
-			}),
-			confirmLabel: m['messageOverrides.resetLocale'](),
+			title: wording.resetLocaleConfirmTitle(),
+			message: wording.resetLocaleConfirmMessage(languageName(target), formatCount(counts.changed)),
+			confirmLabel: wording.resetLocale(),
 			cancelLabel: m['messageOverrides.cancel'](),
 			danger: true
 		});
@@ -500,9 +570,7 @@
 		await runReset(
 			async () => {
 				const { removed } = await resetMessageOverridesLocale(target);
-				return removed > 0
-					? m['messageOverrides.resetLocaleDone']({ count: formatCount(removed) })
-					: m['messageOverrides.resetNothing']();
+				return removed > 0 ? wording.resetLocaleDone(formatCount(removed)) : wording.resetNothing();
 			},
 			() => searchInput
 		);
@@ -727,7 +795,7 @@
 					onchange={(event) => void changeLocale(event.currentTarget)}
 				>
 					{#each localeOptions as option (option)}
-						<option value={option}>{languageName(option)}</option>
+						<option value={option}>{localeLabel(option)}</option>
 					{/each}
 				</select>
 			</label>
@@ -759,7 +827,7 @@
 				data-testid="overrides-reset-locale"
 				onclick={() => void resetLocale()}
 			>
-				{m['messageOverrides.resetLocale']()}
+				{wording.resetLocale()}
 			</button>
 			<div class="csv-actions">
 				<button
@@ -791,6 +859,42 @@
 				/>
 			</div>
 		</div>
+
+		{#if languagesError !== null}
+			<div class="banner banner--danger" data-testid="overrides-languages-error">
+				<p role="alert">
+					<strong>{m['messageOverrides.trLanguagesError']()}</strong>
+					<span class="detail">
+						{m['messageOverrides.serverDetail']({ detail: languagesError })}
+					</span>
+				</p>
+				<button
+					type="button"
+					class="banto-btn banto-btn--secondary"
+					disabled={loading || busy !== null}
+					onclick={(event) => void retryLanguages(event.currentTarget)}
+				>
+					{m['messageOverrides.retry']()}
+				</button>
+			</div>
+		{/if}
+		{#if languages !== null}
+			<p class="languages-note" data-testid="overrides-languages-note">
+				{#if addedLanguage !== null}
+					<span>
+						{addedLanguage.published
+							? m['messageOverrides.trNoticePublished']()
+							: m['messageOverrides.trNoticeUnpublished']()}
+						{m['messageOverrides.trNoticeFallback']({
+							language: standardLanguageName(addedLanguage.fallbackLocale)
+						})}
+					</span>
+				{/if}
+				<a href={resolve('message-overrides/languages')} data-testid="overrides-manage-languages">
+					{m['messageOverrides.manageLanguages']()}
+				</a>
+			</p>
+		{/if}
 
 		{#if exported !== null}
 			<p
@@ -829,7 +933,7 @@
 				<section class="editor" aria-labelledby="{uid}-editor" data-testid="overrides-editor">
 					<h2 id="{uid}-editor">{m['messageOverrides.editorHeading']()}</h2>
 					{#if selected === null}
-						<p class="muted">{m['messageOverrides.editorEmpty']()}</p>
+						<p class="muted">{wording.editorEmpty()}</p>
 					{:else}
 						<dl>
 							<dt>{m['messageOverrides.colKey']()}</dt>
@@ -838,28 +942,36 @@
 							<dd>
 								<StatusBadge
 									variant={statusVariant(selected.status)}
-									label={statusLabels[selected.status]()}
+									label={wording.statusLabel(selected.status)}
 								/>
-								{#if statusReasons[selected.status]}
+								{#if wording.statusReason(selected.status) !== null}
 									<p class="reason" data-testid="overrides-reason">
-										{statusReasons[selected.status]?.()}
+										{wording.statusReason(selected.status)}
 									</p>
 								{/if}
 							</dd>
 							{#if selected.status === 'sourceChanged'}
-								<dt>{m['messageOverrides.standardWhenSaved']()}</dt>
+								<!-- What the server compared: for an added language, the base locale's text. -->
+								<dt>{wording.sourceWhenSaved()}</dt>
 								<dd class="text" data-testid="overrides-source-text">{selected.sourceText}</dd>
-								<dt>{m['messageOverrides.standardNow']()}</dt>
-							{:else}
-								<dt>{m['messageOverrides.colStandard']()}</dt>
+								<dt>{wording.sourceNow()}</dt>
+								<dd class="text" data-testid="overrides-standard-text">{selected.standardText}</dd>
 							{/if}
-							<dd class="text" data-testid="overrides-standard-text">
-								{#if selected.standardText === null}
-									<span class="muted">{m['messageOverrides.standardGone']()}</span>
-								{:else}
-									{selected.standardText}
-								{/if}
-							</dd>
+							{#if selected.status !== 'sourceChanged' || selected.referenceText !== selected.standardText}
+								<dt>{wording.colReference()}</dt>
+								<dd
+									class="text"
+									data-testid={selected.status === 'sourceChanged'
+										? 'overrides-reference-text'
+										: 'overrides-standard-text'}
+								>
+									{#if selected.referenceText === null}
+										<span class="muted">{m['messageOverrides.standardGone']()}</span>
+									{:else}
+										{selected.referenceText}
+									{/if}
+								</dd>
+							{/if}
 							{#if selected.editable}
 								<dt>{m['messageOverrides.placeholdersLabel']()}</dt>
 								<dd data-testid="overrides-placeholders">
@@ -878,7 +990,7 @@
 						</dl>
 
 						<label class="field text-field" for="{uid}-text">
-							<span>{m['messageOverrides.colOverride']()}</span>
+							<span>{wording.colText()}</span>
 						</label>
 						<textarea
 							id="{uid}-text"
@@ -936,7 +1048,7 @@
 								data-testid="overrides-reset"
 								onclick={() => void resetSelected()}
 							>
-								{m['messageOverrides.reset']()}
+								{wording.reset()}
 							</button>
 							<UnsavedChangesNotice pending={dirty} label={m['messageOverrides.unsavedNotice']()} />
 						</div>
@@ -978,6 +1090,20 @@
 		margin: 0;
 		color: var(--banto-text-muted);
 		font-size: var(--banto-font-size-sm);
+	}
+
+	.languages-note {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--banto-space-1) var(--banto-space-3);
+		margin: 0;
+		font-size: var(--banto-font-size-sm);
+		overflow-wrap: anywhere;
+	}
+
+	.languages-note a {
+		color: var(--banto-primary);
+		text-decoration: underline;
 	}
 
 	.banner {

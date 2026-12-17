@@ -19,6 +19,8 @@ import {
 import {
 	buildEditorRows,
 	buildStandardCatalog,
+	countEditorRows,
+	withAddedLanguages,
 	type MessageOverrideRow
 } from './messageOverridesRows';
 
@@ -58,8 +60,8 @@ const stopOf = (text: string) => planCsvImport(text, catalog, []).stop;
 describe('overridesToCsv', () => {
 	it('writes a BOM, the fixed header, and an empty text where there is no override', () => {
 		const file = overridesToCsv([
-			{ locale: 'ja', key: 'nav.home', standardText: 'ホーム', override: null },
-			{ locale: 'ja', key: 'nav.count', standardText: '{count} 件', override: '全 {count} 件' }
+			{ locale: 'ja', key: 'nav.home', referenceText: 'ホーム', override: null },
+			{ locale: 'ja', key: 'nav.count', referenceText: '{count} 件', override: '全 {count} 件' }
 		]);
 		expect(file).toBe(
 			'\uFEFFlocale,key,standard,text\r\nja,nav.home,ホーム,\r\nja,nav.count,{count} 件,全 {count} 件\r\n'
@@ -68,7 +70,7 @@ describe('overridesToCsv', () => {
 
 	it('puts a quote mark before a cell a spreadsheet would run', () => {
 		const file = overridesToCsv([
-			{ locale: 'ja', key: 'nav.home', standardText: '=1+1', override: '@home' }
+			{ locale: 'ja', key: 'nav.home', referenceText: '=1+1', override: '@home' }
 		]);
 		expect(parseCsv(file)[1]).toEqual(['ja', 'nav.home', "'=1+1", "'@home"]);
 	});
@@ -123,7 +125,7 @@ describe('a round trip', () => {
 	it.each(risky)('keeps %j as the override', (text) => {
 		// The one text with a placeholder goes to the key that has it.
 		const key = text.includes('{count}') ? 'nav.count' : 'nav.home';
-		const rows: CsvExportRow[] = [{ locale: 'en', key, standardText: 'Home', override: text }];
+		const rows: CsvExportRow[] = [{ locale: 'en', key, referenceText: 'Home', override: text }];
 		// Stored already: the file changes nothing.
 		const same = plan(overridesToCsv(rows), [stored('en', key, text)]);
 		expect(same.issues).toEqual([]);
@@ -137,7 +139,7 @@ describe('a round trip', () => {
 	it.each(risky)('keeps %j as the standard text', (text) => {
 		const own = buildStandardCatalog('en', { en: { 'nav.home': text } });
 		const result = planCsvImport(
-			overridesToCsv([{ locale: 'en', key: 'nav.home', standardText: text, override: null }]),
+			overridesToCsv([{ locale: 'en', key: 'nav.home', referenceText: text, override: null }]),
 			own,
 			[]
 		);
@@ -485,5 +487,81 @@ describe('parseCsvStrict', () => {
 			['b'],
 			['c']
 		]);
+	});
+});
+
+describe('a language the administrator added', () => {
+	// French falls back to Japanese: the `standard` column is the Japanese text.
+	const withFrench = withAddedLanguages(catalog, [{ code: 'fr', fallbackLocale: 'ja' }]);
+	const planFrench = (text: string, rows: MessageOverrideRow[] = []): CsvImportPlan => {
+		const result = planCsvImport(text, withFrench, rows);
+		if (result.plan === null) throw new Error(`stopped: ${JSON.stringify(result.stop)}`);
+		return result.plan;
+	};
+
+	it('round trip: the exported file, with translations written into the empty text cells, saves them', () => {
+		const before = [stored('fr', 'nav.home', 'Accueil')];
+		const file = overridesToCsv(buildEditorRows(withFrench, before, 'fr'));
+		expect(file).toBe(
+			'\uFEFF' +
+				csv(
+					HEADER,
+					'fr,nav.home,ホーム,Accueil',
+					'fr,nav.count,{count} 件,',
+					'fr,help.lines,"1 行目\n2 行目",',
+					''
+				)
+		);
+		// Unchanged, the file changes nothing - also not the standard column.
+		const same = planFrench(file.slice(1), before);
+		expect(same.changes).toEqual([]);
+		expect(same.standardChanged).toBe(0);
+		expect(same.issues).toEqual([]);
+
+		// A translator fills in the empty cells (Excel writes CRLF inside a cell).
+		const translated = file
+			.slice(1)
+			.replace('{count} 件,\r\n', '{count} 件,{count} lignes\r\n')
+			.replace('2 行目",\r\n', '2 行目","Ligne 1\r\nLigne 2"\r\n');
+		const filled = planFrench(translated, before);
+		expect(filled.issues).toEqual([]);
+		expect(filled.standardChanged).toBe(0);
+		expect(filled.entries).toEqual([
+			{ locale: 'fr', key: 'nav.count', text: '{count} lignes' },
+			{ locale: 'fr', key: 'help.lines', text: 'Ligne 1\nLigne 2' }
+		]);
+		expect(filled.replaces).toEqual([null, null]);
+		expect(filled.created).toBe(2);
+		expect(canSaveImport(filled)).toBe(true);
+
+		// Saved, the language has nothing left to translate, and the file of that state changes nothing.
+		const after = [...before, ...filled.entries.map((e) => stored(e.locale, e.key, e.text))];
+		const rows = buildEditorRows(withFrench, after, 'fr');
+		expect(countEditorRows(rows).untranslated).toBe(0);
+		expect(planFrench(overridesToCsv(rows).slice(1), after).changes).toEqual([]);
+	});
+
+	it('saves a translation that reads the same as the text it was translated from', () => {
+		const same = planFrench(csv(HEADER, 'fr,nav.home,ホーム,ホーム'));
+		expect(same.entries).toEqual([{ locale: 'fr', key: 'nav.home', text: 'ホーム' }]);
+		// For a standard language that line is "no change", as before.
+		expect(planFrench(csv(HEADER, 'ja,nav.home,ホーム,ホーム')).entries).toEqual([]);
+	});
+
+	it("still checks the translation: the placeholders are the key's", () => {
+		const bad = planFrench(csv(HEADER, 'fr,nav.count,{count} 件,lignes'));
+		expect(bad.entries).toEqual([]);
+		expect(bad.issues.map((issue) => issue.problem.code)).toEqual(['placeholder_mismatch']);
+	});
+
+	it("notices a standard column that is no longer the fallback language's text", () => {
+		expect(planFrench(csv(HEADER, 'fr,nav.home,Home,Accueil')).standardChanged).toBe(1);
+	});
+
+	it('refuses a language that was not added', () => {
+		const other = planFrench(csv(HEADER, 'de,nav.home,Home,Start'));
+		expect(other.issues.map((issue) => issue.problem.code)).toEqual(['locale_not_accepted']);
+		// Without the list (a server that has none), French is such a language too.
+		expect(plan(csv(HEADER, 'fr,nav.home,ホーム,Accueil')).issues).toHaveLength(1);
 	});
 });

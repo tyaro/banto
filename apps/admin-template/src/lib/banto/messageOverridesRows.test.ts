@@ -5,8 +5,12 @@ import {
 	countEditorRows,
 	editorLocales,
 	filterEditorRows,
+	isAddedLanguage,
+	isUntranslated,
 	needsAttention,
+	referenceText,
 	standardText,
+	withAddedLanguages,
 	type MessageOverrideRow
 } from './messageOverridesRows';
 
@@ -147,7 +151,7 @@ describe('filterEditorRows', () => {
 		filterEditorRows(...args).map((row) => row.key);
 
 	it('counts what each filter shows', () => {
-		expect(countEditorRows(rows)).toEqual({ all: 4, changed: 3, attention: 2 });
+		expect(countEditorRows(rows)).toEqual({ all: 4, untranslated: 1, changed: 3, attention: 2 });
 	});
 
 	it('filters by "changed" and by "needs a look"', () => {
@@ -184,5 +188,126 @@ describe('needsAttention', () => {
 				] as const
 			).filter(needsAttention)
 		).toEqual(['sourceChanged', 'missingKey', 'placeholderMismatch', 'excluded']);
+	});
+});
+
+describe('a language the administrator added', () => {
+	// French falls back to Japanese, Italian to the base locale; `de` names a locale the build has not.
+	const withFrench = withAddedLanguages(catalog, [
+		{ code: 'fr', fallbackLocale: 'ja' },
+		{ code: 'it', fallbackLocale: 'en' },
+		{ code: 'pt-BR', fallbackLocale: 'de' },
+		{ code: 'ja', fallbackLocale: 'en' }
+	]);
+	const french = (over: Partial<MessageOverrideRow>): MessageOverrideRow =>
+		// The server compares an added language's row with the base locale's text.
+		stored({ locale: 'fr', text: 'Accueil', sourceText: 'Home', standardText: 'Home', ...over });
+
+	it('is accepted by the check, without touching the catalog it was made from', () => {
+		expect(withFrench.rules.acceptedLocales).toEqual(['en', 'ja', 'fr', 'it', 'pt-BR']);
+		expect(catalog.rules.acceptedLocales).toEqual(['en', 'ja']);
+		expect(isAddedLanguage(withFrench, 'fr')).toBe(true);
+		// A standard language stays one, whatever the list says.
+		expect(isAddedLanguage(withFrench, 'ja')).toBe(false);
+		expect(isAddedLanguage(catalog, 'fr')).toBe(false);
+		expect(withAddedLanguages(catalog, []).rules.acceptedLocales).toEqual(['en', 'ja']);
+	});
+
+	it('is offered after the standard languages, also before it has any text', () => {
+		expect(editorLocales(withFrench, [])).toEqual(['en', 'ja', 'fr', 'it', 'pt-BR']);
+		expect(editorLocales(withFrench, [stored({ locale: 'de' }), french({})])).toEqual([
+			'en',
+			'ja',
+			'de',
+			'fr',
+			'it',
+			'pt-BR'
+		]);
+	});
+
+	it('reads the text of its fallback language, the base locale where that has none', () => {
+		expect(referenceText(withFrench, 'fr', 'nav.home')).toBe('ホーム');
+		expect(referenceText(withFrench, 'fr', 'only.en')).toBe('Only here');
+		expect(referenceText(withFrench, 'it', 'nav.home')).toBe('Home');
+		// A fallback this build does not have counts as the base locale.
+		expect(referenceText(withFrench, 'pt-BR', 'nav.home')).toBe('Home');
+		expect(referenceText(withFrench, 'fr', 'gone')).toBeNull();
+		// A standard language reads its own, as before.
+		expect(referenceText(withFrench, 'ja', 'nav.home')).toBe('ホーム');
+		// What the server compares a stored row with stays the base locale's.
+		expect(standardText(withFrench, 'fr', 'nav.home')).toBe('Home');
+	});
+
+	const rows = buildEditorRows(
+		withFrench,
+		[
+			french({}),
+			french({ key: 'nav.count', text: 'lignes', status: 'placeholderMismatch' }),
+			french({ key: 'old.key', text: 'vieux', status: 'missingKey', standardText: null }),
+			stored({})
+		],
+		'fr'
+	);
+
+	it('lists every key with the fallback text beside the translation', () => {
+		expect(
+			rows.map(({ key, standardText, referenceText, override, status }) => ({
+				key,
+				standardText,
+				referenceText,
+				override,
+				status
+			}))
+		).toEqual([
+			{
+				key: 'nav.home',
+				standardText: 'Home',
+				referenceText: 'ホーム',
+				override: 'Accueil',
+				status: 'active'
+			},
+			{
+				key: 'nav.count',
+				standardText: '{count} rows',
+				referenceText: '{count} 件',
+				override: 'lignes',
+				status: 'placeholderMismatch'
+			},
+			{
+				key: 'only.en',
+				standardText: 'Only here',
+				referenceText: 'Only here',
+				override: null,
+				status: 'standard'
+			},
+			{
+				key: 'old.key',
+				standardText: null,
+				referenceText: null,
+				override: 'vieux',
+				status: 'missingKey'
+			}
+		]);
+	});
+
+	it('for a standard language the text to read is the standard text', () => {
+		for (const row of buildEditorRows(withFrench, [stored({})], 'ja')) {
+			expect(row.referenceText).toBe(row.standardText);
+		}
+	});
+
+	it('counts and filters what is not translated: no text, or one that is not served', () => {
+		expect(rows.filter(isUntranslated).map((row) => row.key)).toEqual(['nav.count', 'only.en']);
+		expect(countEditorRows(rows)).toEqual({ all: 4, untranslated: 2, changed: 3, attention: 2 });
+		expect(filterEditorRows(rows, 'untranslated', '').map((row) => row.key)).toEqual([
+			'nav.count',
+			'only.en'
+		]);
+		// The search reads the fallback text, not the base locale's.
+		expect(filterEditorRows(rows, 'all', 'ホーム').map((row) => row.key)).toEqual(['nav.home']);
+		expect(filterEditorRows(rows, 'all', 'rows')).toEqual([]);
+		expect(filterEditorRows(rows, 'untranslated', '件').map((row) => row.key)).toEqual([
+			'nav.count'
+		]);
 	});
 });
