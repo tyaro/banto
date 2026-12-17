@@ -6226,13 +6226,15 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			expect(await stored('banto.locale.fallback')).toBe('en');
 			await expect.poll(() => savedLocale(tab)).toBe(CODE);
 
-			// It stays across a reload, and names and numbers are formatted in
-			// French (the names of the languages on the texts screen).
+			// It stays across a reload. On the texts screen numbers are formatted in French
+			// (`1 778`, not `1,778`); a language is named in the language of the
+			// screen's own sentences, which are never in an added one.
 			await tab.reload();
 			await expect(heading('Langue')).toBeVisible();
 			expect(await lang()).toBe(CODE);
 			await tab.goto('/message-overrides');
-			await expect(tab.locator('option', { hasText: 'japonais (ja)' })).toHaveCount(1);
+			await expect(tab.locator('option', { hasText: 'Japanese (ja)' })).toHaveCount(1);
+			await expect(tab.getByTestId('overrides-shown-count')).toHaveText(/\d\s\d{3}(?!\d)/);
 			expect(await lang()).toBe(CODE);
 
 			// Switching to the very language French falls back to: Paraglide's

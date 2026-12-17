@@ -375,6 +375,23 @@ test('an empty list explains itself; a language is added with the keyboard and s
 	await expect(page.getByTestId('overrides-locale')).toHaveValue('fr');
 });
 
+test("on a page in an added language, a standard language is named in the language of this screen's own sentences", async ({
+	page
+}) => {
+	await serve(
+		page,
+		[language('de', 'Deutsch', { fallbackLocale: 'ja', published: true })],
+		[],
+		'de'
+	);
+	await page.goto('/message-overrides/languages');
+	await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+	const row = page.getByTestId('language-de');
+	await expect(row).toContainText('日本語 (ja)');
+	await expect(page.getByTestId('languages-standard')).toContainText('英語 (en)');
+	await expect(page.locator('main')).not.toContainText(/Japanisch|Englisch/);
+});
+
 test('what the server refuses shows under its field, and the input stays', async ({ page }) => {
 	const server = await serve(page);
 	await openLanguages(page);
@@ -686,9 +703,9 @@ test('deleting says what goes with the language and offers the export first', as
 	);
 	await openLanguages(page);
 	const french = card(page, 'fr');
-	// The page is shown in French (the Japanese texts, where there is no translation): names and
-	// numbers are formatted as French writes them.
-	const japanese = new Intl.DisplayNames(['fr'], { type: 'language' }).of('ja')!;
+	// The page is shown in French (the Japanese texts, where there is no translation): numbers are
+	// formatted as French writes them, a language named inside a Japanese sentence is in Japanese.
+	const japanese = '日本語';
 
 	await french.getByTestId('language-delete').click();
 	await expect(dialog(page)).toContainText(t('langDeleteConfirmTitle', { name: 'Français' }));
