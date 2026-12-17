@@ -42,8 +42,8 @@ async fn reset_schema(url: &str) {
         // Issue #938 (`0016_config_drafts.sql`). `IF EXISTS`, so this also holds
         // in an app that removed the option.
         "DROP TABLE IF EXISTS config_locks, config_drafts, config_history, config_published CASCADE",
-        // Issue #1266 (`0018_message_overrides.sql`).
-        "DROP TABLE IF EXISTS message_overrides CASCADE",
+        // Issue #1266 (`0018_message_overrides.sql`, `0019_message_languages.sql`).
+        "DROP TABLE IF EXISTS message_overrides, message_languages CASCADE",
         "DROP FUNCTION IF EXISTS banto_audit_parent_detail(TEXT, TEXT)",
         "DROP TABLE IF EXISTS _sqlx_migrations",
     ] {
@@ -1596,7 +1596,8 @@ async fn config_drafts_on_postgres(db: &banto_storage::Db) {
 // [scaffold:config-drafts] end
 
 /// Issue #1266 (ADR-0044): message overrides on the standard set's
-/// PostgreSQL migration (`0018_message_overrides.sql`), through the service
+/// PostgreSQL migrations (`0018_message_overrides.sql` and, for the added
+/// languages, `0019_message_languages.sql`), through the service
 /// the app opens. The keys are picked from the catalog (no key of the
 /// template is named: a scaffold preset removes groups of them).
 async fn message_overrides_on_postgres(db: &banto_storage::Db) {
@@ -1661,6 +1662,51 @@ async fn message_overrides_on_postgres(db: &banto_storage::Db) {
             .len(),
         keys.len() - 1
     );
+    assert!(service.list().await.expect("list").rows.is_empty());
+
+    // The added languages (ADR-0044 stage 4): the BOOLEAN column and
+    // its default, and a removal that takes the texts with it.
+    use admin_template_core::message_overrides::MessageLanguageSettings;
+    let added = service
+        .add_language("pt-br", "Português", base, "tester")
+        .await
+        .expect("add_language")
+        .after
+        .expect("the added language");
+    assert_eq!((added.code.as_str(), added.published), ("pt-BR", false));
+    let mut translated = entries[0].clone();
+    translated.locale = "pt-BR".to_string();
+    service
+        .save(std::slice::from_ref(&translated), "tester")
+        .await
+        .expect("save a text of the added language");
+    let delivery = service.delivery_with_languages().await.expect("delivery");
+    assert_eq!(delivery.languages.as_deref(), Some(&[][..]));
+    assert!(delivery.overrides.is_empty(), "in preparation: not served");
+    service
+        .update_language(
+            "pt-BR",
+            &added.revision,
+            &MessageLanguageSettings {
+                name: "Português".to_string(),
+                fallback_locale: base.to_string(),
+                published: true,
+            },
+            "tester",
+        )
+        .await
+        .expect("update_language");
+    let delivery = service.delivery_with_languages().await.expect("delivery");
+    assert_eq!(delivery.languages.expect("languages")[0].code, "pt-BR");
+    assert_eq!(delivery.overrides["pt-BR"][keys[0]], translated.text);
+    let list = service.list_languages().await.expect("list_languages");
+    assert_eq!(list[0].translated, 1);
+    assert_ne!(list[0].language.revision, added.revision);
+    let removed = service
+        .remove_language("pt-BR", &list[0].language.revision)
+        .await
+        .expect("remove_language");
+    assert_eq!(removed.removed_overrides, 1);
     assert!(service.list().await.expect("list").rows.is_empty());
 }
 

@@ -10,6 +10,9 @@
 
 use super::*;
 
+// The added languages (`languages.rs`).
+mod languages;
+
 pub(crate) const DDL: &str = "CREATE TABLE message_overrides (
     locale      TEXT NOT NULL,
     key         TEXT NOT NULL,

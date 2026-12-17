@@ -11,7 +11,7 @@ use banto_storage::Db;
 
 use crate::message_overrides::{
     catalog_fingerprint, placeholder_names, MessageCatalog, MessageOverrideInput,
-    MessageOverrideStatus,
+    MessageOverrideStatus, MessageOverridesService,
 };
 
 fn catalog() -> MessageCatalog {
@@ -96,6 +96,129 @@ pub(crate) async fn round_trip_on(db: &Db) {
     let removed = service.reset_locale(base).await.expect("reset_locale");
     assert_eq!(removed.len(), entries.len() - 1);
     assert!(service.list().await.unwrap().rows.is_empty());
+
+    languages_round_trip_on(&service, &plain).await;
+}
+
+/// The added languages (ADR-0044 stage 4) on the real `message_languages`
+/// table: add, translate, publish, remove with the texts.
+async fn languages_round_trip_on(service: &MessageOverridesService, plain: &str) {
+    use crate::message_overrides::MessageLanguageSettings;
+
+    let base = crate::MESSAGE_BASE_LOCALE;
+    assert!(service.languages_enabled());
+    assert!(service.list_languages().await.expect("list").is_empty());
+    let added = service
+        .add_language("pt-br", "Português", base, "tester")
+        .await
+        .expect("add_language")
+        .after
+        .expect("the added language");
+    assert_eq!(
+        (added.code.as_str(), added.published),
+        ("pt-BR", false),
+        "the column's default"
+    );
+    assert!(!added.updated_at.is_empty(), "the column's default");
+    let entry = MessageOverrideInput {
+        locale: "pt-BR".to_string(),
+        key: plain.to_string(),
+        text: "override".to_string(),
+    };
+    service
+        .save(std::slice::from_ref(&entry), "tester")
+        .await
+        .expect("save");
+    let delivery = service.delivery_with_languages().await.expect("delivery");
+    assert_eq!(delivery.languages.as_deref(), Some(&[][..]));
+    assert!(delivery.overrides.is_empty(), "in preparation: not served");
+
+    let published = service
+        .update_language(
+            "pt-BR",
+            &added.revision,
+            &MessageLanguageSettings {
+                name: "Português".to_string(),
+                fallback_locale: base.to_string(),
+                published: true,
+            },
+            "tester",
+        )
+        .await
+        .expect("update_language")
+        .after
+        .expect("the updated language");
+    assert!(published.published);
+    assert_ne!(published.revision, added.revision);
+    let delivery = service.delivery_with_languages().await.expect("delivery");
+    assert_eq!(delivery.languages.expect("languages")[0].code, "pt-BR");
+    assert_eq!(delivery.overrides["pt-BR"][plain], "override");
+    let list = service.list_languages().await.expect("list");
+    assert_eq!(list[0].translated, 1);
+    assert!(list[0].translatable >= 1);
+
+    let removed = service
+        .remove_language("pt-BR", &published.revision)
+        .await
+        .expect("remove_language");
+    assert_eq!(removed.removed_overrides, 1);
+    assert!(service.list().await.unwrap().rows.is_empty());
+    assert!(service.list_languages().await.unwrap().is_empty());
+}
+
+/// Until a language is added, enabling the languages changes nothing a
+/// caller can see: what a save refuses and how, and the JSON that is served.
+#[tokio::test]
+async fn with_no_language_added_the_service_answers_as_before() {
+    let db = crate::db::migrate_memory().await.expect("migrate_memory");
+    let with = crate::open_message_overrides(&db).expect("open_message_overrides");
+    let without = MessageOverridesService::new(db.clone(), catalog())
+        .with_excluded_prefixes(crate::MESSAGE_OVERRIDE_EXCLUDED_PREFIXES.iter().copied());
+    assert!(with.languages_enabled() && !without.languages_enabled());
+    let (plain, _) = sample_keys(&catalog());
+
+    let entries = [
+        MessageOverrideInput {
+            locale: crate::MESSAGE_BASE_LOCALE.to_string(),
+            key: plain.clone(),
+            text: "override".to_string(),
+        },
+        MessageOverrideInput {
+            locale: "fr".to_string(),
+            key: plain.clone(),
+            text: "override".to_string(),
+        },
+    ];
+    let refused = |err: banto_core::BantoError| match err {
+        banto_core::BantoError::Validation { field_errors } => field_errors
+            .into_iter()
+            .map(|e| (e.field, e.message))
+            .collect::<Vec<_>>(),
+        other => panic!("expected a validation error, got {other:?}"),
+    };
+    assert_eq!(
+        refused(with.save(&entries, "tester").await.unwrap_err()),
+        refused(without.save(&entries, "tester").await.unwrap_err()),
+    );
+    assert!(
+        with.list().await.unwrap().rows.is_empty(),
+        "nothing written"
+    );
+
+    with.save(&entries[..1], "tester").await.expect("save");
+    let served = serde_json::to_value(with.delivery().await.unwrap()).unwrap();
+    assert_eq!(
+        served,
+        serde_json::to_value(without.delivery().await.unwrap()).unwrap()
+    );
+    assert_eq!(
+        served.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["fingerprint", "overrides"]
+    );
+    assert_eq!(
+        serde_json::to_value(with.list().await.unwrap()).unwrap(),
+        serde_json::to_value(without.list().await.unwrap()).unwrap()
+    );
 }
 
 #[tokio::test]

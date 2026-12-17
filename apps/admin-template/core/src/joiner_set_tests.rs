@@ -785,7 +785,8 @@ async fn the_foundation_services_work_without_users() {
         assert_eq!(body, b"hello");
     }
     // [scaffold:attachments] end
-    // Message overrides (Issue #1266): the joiner set's 0007 has the table.
+    // Message overrides (Issue #1266): the joiner set's 0007 has the table,
+    // and 0008 the added languages'.
     crate::message_overrides_tests::round_trip_on(&db).await;
     close(db).await;
 }
@@ -1182,7 +1183,8 @@ async fn pg_joiner_set_checks(url: String) {
     .await
     .expect_err("owner and account_uid must agree");
 
-    // Message overrides (Issue #1266): the joiner set's 0007, PostgreSQL.
+    // Message overrides (Issue #1266): the joiner set's 0007 and 0008
+    // (the added languages), PostgreSQL.
     crate::message_overrides_tests::round_trip_on(&db).await;
 
     pool.close().await;

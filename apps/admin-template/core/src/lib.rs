@@ -93,15 +93,17 @@ pub fn message_catalog() -> Result<message_overrides::MessageCatalog, banto_core
 /// router ([`rest::message_overrides_api_router`]) and the Tauri commands, so
 /// both paths check against the same catalog (conventions §1).
 ///
-/// A save accepts the catalog's own locales only (`en`, `ja`). An app that
-/// lets its admin add languages (ADR-0044 decision 3, a later stage) widens
-/// it here with `.with_accepted_locales(AcceptedLocales::AnyWellFormed)`.
+/// A save accepts the catalog's own locales (`en`, `ja`) and the languages
+/// the admin added (`with_languages`, ADR-0044 stage 4: the table
+/// `message_languages`). Until a language is added nothing differs from a
+/// service without it.
 pub fn open_message_overrides(
     db: &banto_storage::Db,
 ) -> Result<message_overrides::MessageOverridesService, banto_core::BantoError> {
     Ok(
         message_overrides::MessageOverridesService::new(db.clone(), message_catalog()?)
-            .with_excluded_prefixes(MESSAGE_OVERRIDE_EXCLUDED_PREFIXES.iter().copied()),
+            .with_excluded_prefixes(MESSAGE_OVERRIDE_EXCLUDED_PREFIXES.iter().copied())
+            .with_languages(),
     )
 }
 // [scaffold:config-drafts] begin

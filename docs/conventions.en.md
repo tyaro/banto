@@ -913,7 +913,7 @@ ordinary sessions.
   leaves its accounts to another app (the issuer), `MigrationSet::Joiner` (`migrations-joiner-sqlite/`,
   `migrations-joiner-postgres/`; no `users`; its own numbering from 0001, baseline
   `JOINER_BASELINE_MIGRATION_VERSION`, required tables settings, audit_log, ui_settings). The foundation tables
-  (settings, audit_log, ui_settings, message_overrides, attachments and the four config-draft tables) are defined in both.
+  (settings, audit_log, ui_settings, message_overrides, message_languages, attachments and the four config-draft tables) are defined in both.
   **A new column or index is added to both sets, under each set's own next number** (append-only in both; the numbers
   do not have to match). `verify:architecture`'s `foundation-tables-two-sets` builds the tables the migrations leave
   behind and compares, per dialect, the definitions of the same-named tables, columns, constraints and indexes, and the

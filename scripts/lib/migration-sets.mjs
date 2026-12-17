@@ -7,7 +7,7 @@
  * - 従来の組: `migrations-sqlite/`・`migrations-postgres/`（0001〜。`users` と業務の表を含む）
  * - 参加の組: `migrations-joiner-sqlite/`・`migrations-joiner-postgres/`（0001〜。土台の表だけ）
  *
- * 土台の表（settings・audit_log・ui_settings・message_overrides・attachments・設定の下書きの 4 表）の定義は 2 つの組に
+ * 土台の表（settings・audit_log・ui_settings・message_overrides・message_languages・attachments・設定の下書きの 4 表）の定義は 2 つの組に
  * 1 つずつある。連番は組ごとに別で、従来の組は `CREATE TABLE` のあとに `ALTER TABLE … ADD COLUMN` を
  * 重ねているが、参加の組は 1 つの `CREATE TABLE` で書いている。そこで、ファイルの本文ではなく
  * 「migration を順に流した結果の表」を組み立てて比べる:
@@ -56,7 +56,9 @@ export const REQUIRED_FOUNDATION_TABLES = [
 	'audit_log',
 	'ui_settings',
 	// 画面の文言の上書き（Issue #1266、ADR-0044）。コアの機能で、scaffold では外さない。
-	'message_overrides'
+	'message_overrides',
+	// 管理者が足した表示言語の一覧（Issue #1266 段階 4、ADR-0044）。上と同じくコアの機能。
+	'message_languages'
 ];
 
 /**

@@ -48,6 +48,15 @@
 //! `message_overrides` is the app's (conventions §11): migration
 //! `0018_message_overrides.sql` (the joiner set's `0007`). The tests here
 //! re-state it (`message_overrides/tests.rs` `DDL`).
+//!
+//! # Added languages
+//!
+//! An app can let its admin add display languages besides the catalog's
+//! (ADR-0044, stage 4): [`MessageOverridesService::with_languages`]. The list
+//! of them is the table `message_languages` (migration
+//! `0019_message_languages.sql`, the joiner set's `0008`); their texts are
+//! ordinary rows of `message_overrides`. See [`languages`] for the rules.
+//! A service that does not call `with_languages` never reads that table.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -59,6 +68,13 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::audit::diff::diff_paths_clipped;
+
+pub mod languages;
+pub use languages::{
+    canonical_language_code, MessageLanguage, MessageLanguageChange, MessageLanguageProblem,
+    MessageLanguageRow, MessageLanguageSettings, MessageLanguagesDelivery,
+    PublishedMessageLanguage, MAX_LANGUAGE_NAME_CHARS, MAX_MESSAGE_LANGUAGES,
+};
 
 /// The most characters (Unicode scalar values) of one override text.
 ///
@@ -275,6 +291,11 @@ impl MessageCatalog {
     /// The locales that have a catalog, sorted.
     pub fn locales(&self) -> Vec<&str> {
         self.inner.texts.keys().map(String::as_str).collect()
+    }
+
+    /// Is `locale` one of the catalog's own (compared exactly)?
+    pub fn has_locale(&self, locale: &str) -> bool {
+        self.inner.texts.contains_key(locale)
     }
 
     /// The keys (of the base locale), sorted by code point.
@@ -593,6 +614,9 @@ fn now_sql(db: &Db) -> &'static str {
 
 type StoredRow = (String, String, String, String, String, String);
 
+const STORED_ROWS_SQL: &str = "SELECT locale, key, text, source_text, updated_at, updated_by \
+                               FROM message_overrides ORDER BY locale, key";
+
 /// The service (module doc). Cheap to clone.
 #[derive(Clone)]
 pub struct MessageOverridesService {
@@ -600,6 +624,8 @@ pub struct MessageOverridesService {
     catalog: MessageCatalog,
     accepted: Arc<AcceptedLocales>,
     excluded_prefixes: Arc<[String]>,
+    /// [`Self::with_languages`]: the table `message_languages` is in use.
+    languages: bool,
 }
 
 impl MessageOverridesService {
@@ -612,7 +638,29 @@ impl MessageOverridesService {
             catalog,
             accepted: Arc::new(accepted),
             excluded_prefixes: Arc::from(Vec::new()),
+            languages: false,
         }
+    }
+
+    /// Let the admin add display languages (module doc "Added languages";
+    /// the rules are in [`languages`]). The database must have the table
+    /// `message_languages`. From then on:
+    ///
+    /// - a save accepts the catalog's locales and the added languages, and
+    ///   nothing else ([`Self::with_accepted_locales`] is not looked at);
+    /// - [`Self::delivery`] serves the texts of the catalog's locales and of
+    ///   the PUBLISHED languages only;
+    /// - the `*_language` methods and [`Self::delivery_with_languages`] work.
+    ///
+    /// Without this call nothing changes and the table is never read.
+    pub fn with_languages(mut self) -> Self {
+        self.languages = true;
+        self
+    }
+
+    /// Was [`Self::with_languages`] called?
+    pub fn languages_enabled(&self) -> bool {
+        self.languages
     }
 
     /// Replace which locales a save accepts.
@@ -678,12 +726,10 @@ impl MessageOverridesService {
     }
 
     async fn stored_rows(&self) -> Result<Vec<StoredRow>, BantoError> {
-        let sql = "SELECT locale, key, text, source_text, updated_at, updated_by \
-                   FROM message_overrides ORDER BY locale, key";
         match &self.db {
-            Db::Sqlite(pool) => sqlx::query_as(sql).fetch_all(pool).await,
+            Db::Sqlite(pool) => sqlx::query_as(STORED_ROWS_SQL).fetch_all(pool).await,
             #[cfg(feature = "postgres")]
-            Db::Postgres(pool) => sqlx::query_as(sql).fetch_all(pool).await,
+            Db::Postgres(pool) => sqlx::query_as(STORED_ROWS_SQL).fetch_all(pool).await,
         }
         .map_err(banto_storage::storage_error)
     }
@@ -722,7 +768,20 @@ impl MessageOverridesService {
     /// or whose key is excluded are left out (the screen then shows the
     /// standard text). The locale is NOT filtered by [`AcceptedLocales`]: that
     /// list is about what may be saved.
+    ///
+    /// With [`Self::with_languages`] the texts of a locale that is neither
+    /// the catalog's nor a PUBLISHED language are left out too (anybody can
+    /// read this, and a language in preparation is not shown). The shape of
+    /// the answer is the same either way; the list of the published
+    /// languages comes with [`Self::delivery_with_languages`].
     pub async fn delivery(&self) -> Result<MessageOverridesDelivery, BantoError> {
+        if self.languages {
+            let delivery = self.delivery_with_languages().await?;
+            return Ok(MessageOverridesDelivery {
+                fingerprint: delivery.fingerprint,
+                overrides: delivery.overrides,
+            });
+        }
         let mut overrides: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         for (locale, key, text, source_text, _, _) in self.stored_rows().await? {
             if self
@@ -742,11 +801,27 @@ impl MessageOverridesService {
     /// read from or written to the database). One problem per entry: the
     /// first that applies, in the order of [`MessageOverrideProblem`]'s
     /// variants.
+    ///
+    /// With [`Self::with_languages`] a well-formed locale that is not the
+    /// catalog's passes here: whether it is an added language is only known
+    /// inside the save's transaction, which refuses it the same way
+    /// ([`MessageOverrideProblem::LocaleNotAccepted`]).
     pub fn check(&self, entries: &[MessageOverrideInput]) -> Vec<MessageOverrideIssue> {
+        self.check_against(entries, None)
+    }
+
+    /// [`Self::check`], and with `languages` (the codes of the added
+    /// languages, [`Self::with_languages`] only) what a save refuses: a
+    /// locale that is neither the catalog's nor one of them.
+    fn check_against(
+        &self,
+        entries: &[MessageOverrideInput],
+        languages: Option<&BTreeSet<String>>,
+    ) -> Vec<MessageOverrideIssue> {
         let mut seen = BTreeSet::new();
         let mut issues = Vec::new();
         for (index, entry) in entries.iter().enumerate() {
-            let problem = self.problem_of(entry).or_else(|| {
+            let problem = self.problem_of(entry, languages).or_else(|| {
                 (!seen.insert((entry.locale.as_str(), entry.key.as_str())))
                     .then_some(MessageOverrideProblem::Duplicate)
             });
@@ -762,12 +837,22 @@ impl MessageOverridesService {
         issues
     }
 
-    fn problem_of(&self, entry: &MessageOverrideInput) -> Option<MessageOverrideProblem> {
+    fn problem_of(
+        &self,
+        entry: &MessageOverrideInput,
+        languages: Option<&BTreeSet<String>>,
+    ) -> Option<MessageOverrideProblem> {
         use MessageOverrideProblem as P;
         if !is_well_formed_locale(&entry.locale) {
             return Some(P::MalformedLocale);
         }
-        if !self.accepts(&entry.locale) {
+        let accepted = if self.languages {
+            self.catalog.has_locale(&entry.locale)
+                || languages.is_none_or(|languages| languages.contains(&entry.locale))
+        } else {
+            self.accepts(&entry.locale)
+        };
+        if !accepted {
             return Some(P::LocaleNotAccepted);
         }
         let Some(expected) = self.catalog.placeholders(&entry.key) else {
@@ -879,6 +964,12 @@ impl MessageOverridesService {
         }
         let issues = self.check(entries);
         if !issues.is_empty() {
+            if self.languages {
+                // Refused either way: name the locales that are not
+                // languages too, as a service without languages would.
+                let languages = self.language_codes().await?;
+                return Err(issues_error(&self.check_against(entries, Some(&languages))));
+            }
             return Err(issues_error(&issues));
         }
 
@@ -899,10 +990,45 @@ impl MessageOverridesService {
             dialect.placeholders(5),
             now_sql(&self.db),
         );
+        // With `with_languages`: the locales that must be added languages.
+        // Each is read inside the transaction (PostgreSQL: with a row lock,
+        // so a removal of the language waits for this save and then removes
+        // these rows too; SQLite: `BEGIN IMMEDIATE` already keeps every
+        // other writer out), so no text is left without its language.
+        let added_locales: BTreeSet<&str> = if self.languages {
+            entries
+                .iter()
+                .map(|entry| entry.locale.as_str())
+                .filter(|locale| !self.catalog.has_locale(locale))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        let language_exists = format!(
+            "SELECT code FROM message_languages WHERE code = {}{}",
+            dialect.placeholder(1),
+            languages::row_lock_sql(&self.db, "FOR SHARE"),
+        );
         let mut changes = Vec::with_capacity(entries.len());
         // The two arms differ only in the pool's type (conventions §2).
         macro_rules! write_all {
             ($tx:ident) => {{
+                let mut languages = BTreeSet::new();
+                for locale in &added_locales {
+                    let found: Option<(String,)> =
+                        sqlx::query_as(sqlx::AssertSqlSafe(language_exists.clone()))
+                            .bind(*locale)
+                            .fetch_optional(&mut *$tx)
+                            .await
+                            .map_err(banto_storage::storage_error)?;
+                    languages.extend(found.map(|(code,)| code));
+                }
+                if languages.len() != added_locales.len() {
+                    $tx.rollback().await.map_err(banto_storage::storage_error)?;
+                    return Err(issues_error(
+                        &self.check_against(entries, Some(&languages)),
+                    ));
+                }
                 for (index, entry) in entries.iter().enumerate() {
                     let source = self
                         .catalog
