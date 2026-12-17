@@ -20,10 +20,14 @@ vi.mock('./setup', () => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
 import {
+	addMessageLanguage,
+	listMessageLanguages,
 	listMessageOverrides,
+	removeMessageLanguage,
 	resetMessageOverride,
 	resetMessageOverridesLocale,
-	saveMessageOverrides
+	saveMessageOverrides,
+	updateMessageLanguage
 } from './messageOverridesAdmin';
 
 const entries = [{ locale: 'ja', key: 'nav.settings', text: '環境設定' }];
@@ -160,6 +164,102 @@ describe('Tauri (the desktop window)', () => {
 		invokeMock.mockRejectedValue(body);
 		const error = await listMessageOverrides().catch((err: unknown) => err);
 		expect(isProviderError(error) && error.body).toEqual(body);
+	});
+});
+
+describe('the added languages', () => {
+	const french = {
+		code: 'fr',
+		name: 'Français',
+		fallbackLocale: 'en',
+		published: false,
+		revision: 'r1',
+		updatedBy: 'admin',
+		updatedAt: '2026-12-16 00:00:00'
+	};
+	const update = { revision: 'r1', name: 'Français', fallbackLocale: 'ja', published: true };
+
+	it('REST: lists, adds, updates and removes under /api/message-overrides/languages', async () => {
+		setupMock.mode = 'server';
+		let fetchMock = fetchAnswering({ languages: [{ ...french, translated: 1, translatable: 9 }] });
+		await expect(listMessageLanguages()).resolves.toEqual([
+			{ ...french, translated: 1, translatable: 9 }
+		]);
+		expect(call(fetchMock)[0]).toBe('/api/message-overrides/languages');
+		expect(call(fetchMock)[1].method).toBe('GET');
+
+		fetchMock = fetchAnswering(french);
+		await expect(addMessageLanguage('fr', 'Français', 'en')).resolves.toEqual(french);
+		expect(call(fetchMock)[0]).toBe('/api/message-overrides/languages');
+		expect(call(fetchMock)[1].method).toBe('POST');
+		expect(JSON.parse(call(fetchMock)[1].body as string)).toEqual({
+			code: 'fr',
+			name: 'Français',
+			fallbackLocale: 'en'
+		});
+
+		fetchMock = fetchAnswering(french);
+		await updateMessageLanguage('zh-Hans', update);
+		expect(call(fetchMock)[0]).toBe('/api/message-overrides/languages/zh-Hans');
+		expect(call(fetchMock)[1].method).toBe('PUT');
+		expect(JSON.parse(call(fetchMock)[1].body as string)).toEqual(update);
+
+		// The revision is an opaque value: it goes into the query escaped.
+		fetchMock = fetchAnswering({ removed: 3 });
+		await expect(removeMessageLanguage('fr', 'a b&c')).resolves.toEqual({ removed: 3 });
+		expect(call(fetchMock)[0]).toBe('/api/message-overrides/languages/fr?revision=a%20b%26c');
+		expect(call(fetchMock)[1].method).toBe('DELETE');
+		expect(call(fetchMock)[1].body).toBeUndefined();
+	});
+
+	it('REST: passes on a refused input with its field, a conflict and a server without the feature', async () => {
+		setupMock.mode = 'server';
+		const refused = {
+			kind: 'validation',
+			field_errors: [{ field: 'code', message: 'この言語はすでにあります' }]
+		};
+		fetchAnswering(refused, 422);
+		const error = await addMessageLanguage('fr', 'Français', 'en').catch((err: unknown) => err);
+		expect(isProviderError(error) && error.body).toEqual(refused);
+
+		fetchAnswering({ kind: 'conflict', message: 'changed' }, 409);
+		const conflict = await updateMessageLanguage('fr', update).catch((err: unknown) => err);
+		expect(isProviderError(conflict) && conflict.body.kind).toBe('conflict');
+
+		fetchAnswering({ kind: 'not_found', message: 'no such route' }, 404);
+		const missing = await listMessageLanguages().catch((err: unknown) => err);
+		expect(isProviderError(missing) && missing.body.kind).toBe('not_found');
+	});
+
+	it('Tauri: calls the four commands with the arguments of the Rust side', async () => {
+		setupMock.mode = 'tauri';
+		const fetchMock = fetchAnswering({});
+		invokeMock.mockReset();
+		invokeMock.mockResolvedValueOnce({ languages: [] });
+		invokeMock.mockResolvedValue(french);
+		await expect(listMessageLanguages()).resolves.toEqual([]);
+		await addMessageLanguage('fr', 'Français', 'en');
+		await updateMessageLanguage('fr', update);
+		await removeMessageLanguage('fr', 'r1');
+		expect(invokeMock.mock.calls).toEqual([
+			['message_languages_list', undefined],
+			['message_languages_add', { code: 'fr', name: 'Français', fallbackLocale: 'en' }],
+			['message_languages_update', { code: 'fr', ...update }],
+			['message_languages_remove', { code: 'fr', revision: 'r1' }]
+		]);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('the demo: rejects every call without touching the network', async () => {
+		setupMock.mode = 'demo';
+		const fetchMock = fetchAnswering({});
+		invokeMock.mockReset();
+		await expect(listMessageLanguages()).rejects.toThrow();
+		await expect(addMessageLanguage('fr', 'Français', 'en')).rejects.toThrow();
+		await expect(updateMessageLanguage('fr', update)).rejects.toThrow();
+		await expect(removeMessageLanguage('fr', 'r1')).rejects.toThrow();
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(invokeMock).not.toHaveBeenCalled();
 	});
 });
 

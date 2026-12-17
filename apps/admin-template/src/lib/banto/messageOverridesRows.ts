@@ -60,6 +60,18 @@ export interface StandardCatalog {
 	readonly texts: ReadonlyMap<string, ReadonlyMap<string, string>>;
 	/** What a save is checked against (`messageOverridesCheck.ts`). */
 	readonly rules: MessageOverrideRules;
+	/**
+	 * The languages the administrator added (ADR-0044 "段階 4"), published or
+	 * not: code -> the standard language that fills in what is not translated.
+	 * Absent = none ({@link withAddedLanguages}).
+	 */
+	readonly added?: ReadonlyMap<string, string>;
+}
+
+/** An added language, as far as the edit screen needs it. */
+export interface AddedEditorLanguage {
+	readonly code: string;
+	readonly fallbackLocale: string;
 }
 
 function isExcluded(key: string, prefixes: readonly string[]): boolean {
@@ -119,6 +131,57 @@ export function standardText(catalog: StandardCatalog, locale: string, key: stri
 	);
 }
 
+/**
+ * `catalog` with the added languages: a save for one of them passes the check,
+ * and their lines are those of a translation ({@link referenceText}). A code
+ * that is one of the catalog's locales is left out; a fallback the catalog
+ * does not have counts as the base locale (as the server serves it).
+ */
+export function withAddedLanguages(
+	catalog: StandardCatalog,
+	languages: readonly AddedEditorLanguage[]
+): StandardCatalog {
+	const added = new Map<string, string>();
+	for (const { code, fallbackLocale } of languages) {
+		if (catalog.texts.has(code)) continue;
+		added.set(code, catalog.texts.has(fallbackLocale) ? fallbackLocale : catalog.baseLocale);
+	}
+	const accepted = catalog.rules.acceptedLocales;
+	return {
+		...catalog,
+		added,
+		rules: {
+			...catalog.rules,
+			acceptedLocales:
+				accepted === null
+					? null
+					: [...accepted, ...[...added.keys()].filter((code) => !accepted.includes(code))]
+		}
+	};
+}
+
+/** Whether `locale` is a language the administrator added. */
+export function isAddedLanguage(catalog: StandardCatalog, locale: string): boolean {
+	return catalog.added?.has(locale) ?? false;
+}
+
+/**
+ * The text to read (and to translate from) next to `key` of `locale`: for an
+ * added language the standard text of its fallback language - what the
+ * screens show until the key is translated; for every other locale
+ * {@link standardText}. `null` for an unknown key.
+ *
+ * Not the text the server compares a stored row with: that is always
+ * {@link standardText} (for an added language, the base locale's).
+ */
+export function referenceText(
+	catalog: StandardCatalog,
+	locale: string,
+	key: string
+): string | null {
+	return standardText(catalog, catalog.added?.get(locale) ?? locale, key);
+}
+
 /** `standard` = no override stored; the rest is the server's state of the stored row. */
 export type EditorRowStatus = 'standard' | MessageOverrideStatus;
 
@@ -126,8 +189,14 @@ export type EditorRowStatus = 'standard' | MessageOverrideStatus;
 export interface EditorRow {
 	readonly locale: string;
 	readonly key: string;
-	/** The standard text now; `null` when this build has no such key (a stored row whose key has gone). */
+	/**
+	 * The standard text now, the one the server compares the stored row with
+	 * (for an added language: the base locale's); `null` when this build has no
+	 * such key (a stored row whose key has gone).
+	 */
 	readonly standardText: string | null;
+	/** What the line shows to read: {@link referenceText}; the same as `standardText` unless the language was added. */
+	readonly referenceText: string | null;
 	/** The placeholder names the text must have (the base locale's). */
 	readonly placeholders: readonly string[];
 	/** The stored override, or `null`. */
@@ -163,6 +232,7 @@ export function buildEditorRows(
 		locale,
 		key,
 		standardText: listed ? standardText(catalog, locale, key) : (row?.standardText ?? null),
+		referenceText: listed ? referenceText(catalog, locale, key) : (row?.standardText ?? null),
 		placeholders: catalog.rules.placeholders.get(key) ?? [],
 		override: row?.text ?? null,
 		sourceText: row?.sourceText ?? null,
@@ -181,32 +251,46 @@ export function buildEditorRows(
 	return [...rows, ...rest.map((key) => line(key, byKey.get(key), false))];
 }
 
-/** The locales to offer: the catalog's, then any other the stored rows have (sorted). */
+/**
+ * The locales to offer: the catalog's, then the added languages and any other
+ * the stored rows have (sorted together).
+ */
 export function editorLocales(
 	catalog: StandardCatalog,
 	stored: readonly MessageOverrideRow[]
 ): string[] {
-	const extra = new Set<string>();
+	const extra = new Set<string>(catalog.added?.keys());
 	for (const row of stored) if (!catalog.locales.includes(row.locale)) extra.add(row.locale);
 	return [...catalog.locales, ...[...extra].sort()];
 }
 
-export type EditorFilter = 'all' | 'changed' | 'attention';
+/** `untranslated` is offered for an added language only. */
+export type EditorFilter = 'all' | 'untranslated' | 'changed' | 'attention';
+
+/**
+ * A key the screens show in the fallback language: it has no text, or one
+ * that is not served. Counted like the server's `translatable - translated`.
+ */
+export function isUntranslated(row: EditorRow): boolean {
+	return row.editable && (row.status === 'standard' || row.status === 'placeholderMismatch');
+}
 
 /** How many lines each filter shows (before the search). */
 export function countEditorRows(rows: readonly EditorRow[]): Record<EditorFilter, number> {
 	let changed = 0;
 	let attention = 0;
+	let untranslated = 0;
 	for (const row of rows) {
 		if (row.override !== null) changed++;
 		if (needsAttention(row.status)) attention++;
+		if (isUntranslated(row)) untranslated++;
 	}
-	return { all: rows.length, changed, attention };
+	return { all: rows.length, untranslated, changed, attention };
 }
 
 /**
  * The lines the filter and the search leave. The search matches a part of the
- * key, the standard text or the override, without regard to case; an empty
+ * key, the text the line shows to read or the override, without regard to case; an empty
  * search (or only spaces) matches everything.
  */
 export function filterEditorRows(
@@ -218,10 +302,11 @@ export function filterEditorRows(
 	return rows.filter((row) => {
 		if (filter === 'changed' && row.override === null) return false;
 		if (filter === 'attention' && !needsAttention(row.status)) return false;
+		if (filter === 'untranslated' && !isUntranslated(row)) return false;
 		if (needle === '') return true;
 		return (
 			row.key.toLowerCase().includes(needle) ||
-			(row.standardText?.toLowerCase().includes(needle) ?? false) ||
+			(row.referenceText?.toLowerCase().includes(needle) ?? false) ||
 			(row.override?.toLowerCase().includes(needle) ?? false)
 		);
 	});

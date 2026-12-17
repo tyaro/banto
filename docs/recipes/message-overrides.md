@@ -104,10 +104,11 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
     `messages/{ja,en}.json` の `commandPalette.groupMessages`・`commandPalette.messages{Standard,Custom}`。
   - 編集画面: `src/routes/(app)/message-overrides/`、`src/lib/navigation.ts` と `src/lib/navigation.test.ts` の
     `[scaffold:message-overrides]` の印で挟んだ所、`messages/{ja,en}.json` の `messageOverrides.*`、
-    `e2e/visual/message-overrides-edit.spec.ts`・`message-overrides-csv.spec.ts`。
-- 編集画面だけを外すなら、上の「編集画面」の行のものと、`src/lib/banto/messageOverrides{Admin,Check,Csv,Rows}.ts`（と `.test.ts`）を消す。
+    `e2e/visual/message-overrides-edit.spec.ts`・`message-overrides-csv.spec.ts`・`message-languages.spec.ts`。
+- 編集画面だけを外すなら、上の「編集画面」の行のものと、`src/lib/banto/messageOverrides{Admin,Check,Csv,Languages,Rows}.ts`（と `.test.ts`）を消す。
+  表示言語を足す画面（`message-overrides/languages/`）も一緒に外れる。
   文言は API（`PUT /api/message-overrides` など）で変えられる。追加した表示言語も API
-  （`/api/message-overrides/languages`、`with_languages()` のときだけ）で扱え、追加・編集の画面は後の PR で付く
+  （`/api/message-overrides/languages`、`with_languages()` のときだけ）で扱える
   （公開した言語を選んで使う側は、設定の「表示言語」にある）。
 
 ## 5. 編集画面（`/message-overrides`）
@@ -125,6 +126,9 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
 | `src/lib/banto/messageOverridesCsv.ts`                        | CSV の組み立てと読み取り、取り込みで何が変わるかの計算。画面に依らない                                  |
 | `src/routes/(app)/message-overrides/CsvImportPanel.svelte`    | CSV の取り込みの確認の表示                                                                              |
 | `src/routes/(app)/message-overrides/csvFile.ts`               | 書き出したファイルの渡し方（ブラウザはダウンロード、デスクトップは `exports/` フォルダ）                |
+| `src/routes/(app)/message-overrides/wording.ts`               | 標準の言語と追加した言語とで変わる言い回し（「標準へ戻す」と「訳を削除」など）                          |
+| `src/routes/(app)/message-overrides/languages/`               | 表示言語を足す画面（下の「表示言語を足す」）。確認の文の組み立ては `languageTexts.ts`                   |
+| `src/lib/banto/messageOverridesLanguages.ts`                  | 言語のコードと名前の検査。サーバーと同じ規則で、問題をサーバーと同じ語で返す。画面に依らない            |
 
 - **言語を選び、検索して、行を選ぶ**。検索は、キー・標準の文言・変更後の文言のどれかに含まれる文字で探す。
   「変更あり」「確認が必要」で絞り込める。
@@ -151,6 +155,29 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
 - 保存していない変更があるまま別の行や言語を選ぶと、破棄してよいかを尋ねる。別の画面へ移るとき・再読み込みのときは、
   ほかの画面と同じ確認が出る。
 
+### 表示言語を足す（`/message-overrides/languages`）
+
+標準の言語（`messages/*.json` のある言語）のほかに、管理者が表示言語を足せる（[ADR-0044](../adr/0044-runtime-message-overrides.md)
+「段階 4 で決めたこと」）。編集画面の「表示言語を追加・管理する」から開く。サーバーが `with_languages()` で配線されているときだけ使え、
+そうでないサーバーでは、編集画面にこのリンクが出ない（編集画面は標準の言語だけで今までどおり動く）。
+
+1. **追加する**。言語コード（`fr`・`zh-Hans`・`pt-BR` の形）、名前（表示言語の選択に出る。その言語での呼び名がよい）、
+   補完用の言語（訳していない文言を出す標準の言語）を入れる。追加した言語は「準備中」で始まり、利用者の選択には出ない。
+   右から左に書く言語と、標準の言語と同じコードは足せない。足せるのは 20 件まで。コードはあとから変えられない。
+2. **訳す**。「訳を編集する」で、編集画面がその言語で開く（`/message-overrides?locale=fr`）。一覧には補完用の言語の文言が並び、
+   訳を書いて保存する。「未翻訳」で、まだ訳していない行だけに絞れる。まとめて訳すなら、CSV に書き出し、`text` の列の空の行に訳を書いて取り込む。
+3. **公開する**。確認に、未翻訳の件数と、その文言が補完用の言語で出ることが出る（公開は止めない）。公開した言語は、次にページを開いたときから、
+   設定の「表示言語」に出る。
+4. **非公開にする・削除する**。非公開にすると、その言語を選んでいる人の画面は補完用の言語の表示になり、もう一度公開すると選び直さなくても戻る。
+   削除は、その言語の訳もすべて消し、元に戻せない。残しておくなら、先に「訳を CSV に書き出す」で書き出す（その言語のすべてのキーが 1 つのファイルになる）。
+
+- 名前と補完用の言語は「変更」で変えられる。変更・公開・削除は、一覧に出ていた状態（`revision`）と違っていたら行わず、
+  一覧を読み直して確かめ直すよう伝える（入力は残る）。
+- 追加した言語の行では、言い回しが変わる（「変更後の文言」→「訳」、「標準」→「未翻訳」、「標準へ戻す」→「訳を削除」）。編集欄は空から始まる。
+- **「標準の文言が変わった」は、基準の言語（`baseLocale`、テンプレートでは英語）の文言で判定する**。サーバーが、追加した言語の行の
+  保存時の文言（`sourceText`）と今の文言（`standardText`）を基準の言語で持つため。補完用の言語が基準の言語と違う（日本語にした）ときは、
+  見比べる 2 つの文言は英語で出て、その下に補完用の言語の文言が出る。補完用の言語の文言だけが変わったときは、この表示は出ない。
+
 ### CSV の書き出しと取り込み
 
 Excel などで文言をまとめて直すためのもの。書き出したファイルを直して、取り込む。
@@ -163,11 +190,13 @@ Excel などで文言をまとめて直すためのもの。書き出したフ�
   （同じコマンド `items_export_csv_to_folder` を使う。商品の機能を外したアプリは、`csvFile.ts` の呼び先を自分のコマンドに変える）。
 - **ファイルの形**は、BOM 付きの UTF-8 で、1 行目が `locale,key,standard,text`（表示言語によらず同じ）。
   `text` が変更後の文言で、変更が無い行は空。`standard` は標準の文言で、読むためにある（取り込みでは使わない）。
+  追加した言語では、`standard` は補完用の言語の文言、`text` は訳（未翻訳の行は空）。
 - **取り込み**は、ファイルを選ぶと確認が出る。保存はまだしていない。確認には、新しく変える件数・書き換える件数・変わらない件数・エラーの件数、
   エラーの一覧（行番号、キー、理由）、変わる文言の一覧（今の文言と新しい文言）が出る。一覧は先頭の 50 件を出し、残りは「続きを表示」で 200 件ずつ、最後まで見られる。
   「保存」を押すと、変わる文言だけを 1 回で保存する。**エラーが 1 件でもあると、1 件も保存できない**。
   - `text` が空の行は、何も変えない。**変更後の文言があっても消さない**（その件数が確認に出る）。標準へ戻すのは画面の操作だけ。
   - 保存済みの文言と同じ行、変更後の文言が無くて `text` が標準の文言と同じ行は、何も変えない。
+    追加した言語では、訳がまだ無い行の `text` は、`standard` と同じ文字でも訳として保存する（未翻訳のままにしない）。
   - `locale` の列の言語で取り込む。画面で選んでいる言語と違ってもよく、1 つのファイルに複数の言語があってもよい。
   - 列の順番は問わない。`locale`・`key`・`text` が無いファイルは取り込めない。ほかの名前の列は読まず、その名前が確認に出る。
   - `standard` の列が今の標準の文言と違う行は、件数が注意として出る（書き出したあとでアプリを更新した場合）。取り込みは止めない。
@@ -195,4 +224,5 @@ Excel などで文言をまとめて直すためのもの。書き出したフ�
 - 単体: `pnpm --filter admin-template exec vitest run vite/ src/lib/banto/messageOverrides`
 - 画面: `pnpm --filter admin-template build` のあと
   `BANTO_E2E_SERVERS=visual pnpm exec playwright test --config=e2e/playwright.config.ts --project=visual-ui message-overrides`
-  （起動時の読み込みの `message-overrides.spec.ts` と、編集画面の `message-overrides-edit.spec.ts` の両方が走る）
+  （起動時の読み込みの `message-overrides.spec.ts` と、編集画面の `message-overrides-edit.spec.ts` の両方が走る。
+  表示言語を足す画面は `message-languages`、サーバーを通した一連の流れは `e2e/tests/smoke.spec.ts` の 18）
