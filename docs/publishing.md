@@ -22,7 +22,7 @@ CI は checkout 用 PAT）:
 
 ```sh
 # ブランチ/タグ + モノレポ内サブディレクトリを指定（機構は 2026-07-12 に動作検証済み）
-pnpm add "github:tyaro/banto#v13.2.0&path:packages/admin-core"
+pnpm add "github:tyaro/banto#v14.0.0&path:packages/admin-core"
 pnpm add "github:tyaro/banto#main&path:packages/theme"
 ```
 
@@ -111,7 +111,7 @@ MIT を自動同梱する。UNLICENSED 期に置いていた経緯は history �
 
 ## バージョニング規約
 
-- この文書が対象とするバージョンは **v13.2.0**（全 `@banto/*` パッケージ・`banto-*` クレート・
+- この文書が対象とするバージョンは **v14.0.0**（全 `@banto/*` パッケージ・`banto-*` クレート・
   `tauri.conf.json`・git タグで統一）。バージョンとタグの整合は
   `pnpm check:versions`（CR-7、`scripts/check-versions.mjs`）が機械検査する。
   導入時は [公開済みのタグ](https://github.com/tyaro/banto/releases) を指定する
@@ -159,9 +159,9 @@ MIT を自動同梱する。UNLICENSED 期に置いていた経緯は history �
 
 ```toml
 [dependencies]
-banto-core = { git = "https://github.com/tyaro/banto.git", tag = "v13.2.0" }
-banto-storage = { git = "https://github.com/tyaro/banto.git", tag = "v13.2.0", features = ["sqlite"] }
-banto-server = { git = "https://github.com/tyaro/banto.git", tag = "v13.2.0" }
+banto-core = { git = "https://github.com/tyaro/banto.git", tag = "v14.0.0" }
+banto-storage = { git = "https://github.com/tyaro/banto.git", tag = "v14.0.0", features = ["sqlite"] }
+banto-server = { git = "https://github.com/tyaro/banto.git", tag = "v14.0.0" }
 ```
 
 private リポジトリの場合、消費側の Cargo/Git 認証（SSH鍵 or
@@ -208,7 +208,7 @@ private リポジトリの場合、消費側の Cargo/Git 認証（SSH鍵 or
   なり fixture の `src/ambient.d.ts` を外したので、v4.0.0 のタグ後に ref を上げるまで、v3.0.1 を参照する
   fixture の `pnpm check` はローカルで失敗する。PR の SHA に差し替える CI では通る）
 - **下流に固有の注意があれば**、[downstream-notes.md](downstream-notes.md) にその版の節を足す
-- タグは軽量タグ（`git tag v13.2.0`）で可。変更履歴は
+- タグは軽量タグ（`git tag v14.0.0`）で可。変更履歴は
   [CHANGELOG.md](../CHANGELOG.md) で手動管理する（PR ごとに `[Unreleased]` へ
   追記 → リリース時に版節へ切り出し）
 
