@@ -6245,6 +6245,28 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await tab.reload();
 			await expect(heading('Langue')).toBeVisible();
 			expect(await lang()).toBe(CODE);
+			await expect(tab.getByRole('button', { name: /^Keep using/ })).toHaveCount(0);
+
+			// Unpublished once more, and this time the user settles on the language
+			// shown instead. The picker cannot say that (it already has English), so
+			// the button does; French then stays away when it is published again.
+			await publishLanguage(tab, CODE, false);
+			await tab.reload();
+			const keep = tab.getByRole('button', { name: 'Keep using English', exact: true });
+			// The click ends in a reload: wait for it, or the reads below meet a page that is going away.
+			await Promise.all([tab.waitForEvent('load'), keep.click()]);
+			await expect(heading('Language')).toBeVisible();
+			await expect(keep).toHaveCount(0);
+			await expect.poll(() => savedLocale(tab)).toBe('en');
+			expect(await stored('banto.locale')).toBe('en');
+			await publishLanguage(tab, CODE, true);
+			await tab.reload();
+			await expect(heading('Language')).toBeVisible();
+			await expect(
+				tab.getByLabel('Display language').locator(`option[value="${CODE}"]`)
+			).toHaveCount(1);
+			await expect(tab.getByLabel('Display language')).toHaveValue('en');
+			expect(await savedLocale(tab)).toBe('en');
 		} finally {
 			// Leave no added language and the account in Japanese, as every other scenario expects.
 			await tab.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});

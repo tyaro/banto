@@ -27,9 +27,9 @@
 	} from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { locales, type Locale } from '#lib/paraglide/runtime.js';
-	import { addedLanguageChoices } from '#lib/banto/displayLanguage.js';
+	import { addedLanguageChoices, chosenLanguage } from '#lib/banto/displayLanguage.js';
 	import { selectedLanguage, switchLanguage } from '#lib/banto/locale.js';
-	import { SegmentedControl, SurfaceCard, type SegmentedOption } from '@banto/ui';
+	import { Button, SegmentedControl, SurfaceCard, type SegmentedOption } from '@banto/ui';
 	import {
 		LAUNCHER_OPACITY_MAX,
 		LAUNCHER_OPACITY_MIN,
@@ -112,6 +112,19 @@
 		en: m['settings.languageEn']
 	};
 	const addedLanguages = addedLanguageChoices();
+	// The chosen added language cannot be used now (unpublished, removed, ...), so
+	// the picker already shows the standard language in its place - and choosing
+	// that one again is no `change`. The button below the picker makes it the
+	// choice; left alone, the added language comes back once it can be used.
+	const shownCode = selectedLanguage();
+	const unavailableCode = chosenLanguage() === shownCode ? null : chosenLanguage();
+	const shownName = localeLabels[shownCode as Locale]?.() ?? shownCode;
+	let keepingShown = $state(false);
+
+	function keepShownLanguage(): void {
+		keepingShown = true;
+		void switchLanguage(shownCode).finally(() => (keepingShown = false));
+	}
 
 	// --- M12: window vibrancy (Tauri only, admin only, Windows only) --------
 	// The whole section renders only when `vibrancy_status()` reports
@@ -310,7 +323,7 @@
 		<label class="banto-field banto-field--stacked">
 			<select
 				class="banto-field-control"
-				value={selectedLanguage()}
+				value={shownCode}
 				onchange={(event) => void switchLanguage(event.currentTarget.value)}
 			>
 				{#each locales as loc (loc)}
@@ -322,6 +335,17 @@
 			</select>
 			<span class="banto-field-label">{m['settings.languageLabel']()}</span>
 		</label>
+
+		{#if unavailableCode !== null}
+			<p class="note">
+				{m['settings.languageUnavailable']({ code: unavailableCode, shown: shownName })}
+			</p>
+			<div>
+				<Button variant="secondary" onclick={keepShownLanguage} loading={keepingShown}>
+					{m['settings.languageKeepShown']({ shown: shownName })}
+				</Button>
+			</div>
+		{/if}
 
 		<p class="note">
 			{m['settings.languageNote']()}
