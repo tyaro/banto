@@ -67,7 +67,13 @@ export {
 	MIN_SCROLLABLE_WIDTH,
 	type ColumnPin
 } from './core/pinning';
-export { buildGroupedView, type GroupEntry, type RowEntry, type FlatEntry } from './core/group';
+export {
+	EMPTY_GROUP_KEY,
+	buildGroupedView,
+	type GroupEntry,
+	type RowEntry,
+	type FlatEntry
+} from './core/group';
 export {
 	columnsFromSchema,
 	type ColumnsSchema,
