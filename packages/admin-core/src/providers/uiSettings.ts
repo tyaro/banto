@@ -73,6 +73,7 @@
  * loop on top of this (see its doc: `apply` must be idempotent).
  */
 import { ProviderError, type ErrorBody } from '../errors';
+import { adminCoreMessage } from '../messages';
 
 /** The revision of "nothing is stored" (a `get` of an unset key, the answer of `remove`). */
 export const UI_SETTING_ABSENT_REVISION = '0';
@@ -566,7 +567,6 @@ export function createTauriUiSettings(options: TauriUiSettingsOptions): UiSettin
 
 const CLIENT_HEADER_NAME = 'X-Banto-Client';
 const CLIENT_HEADER_VALUE = 'banto';
-const NETWORK_ERROR_MESSAGE = 'サーバーに接続できません';
 
 export interface HttpUiSettingsOptions {
 	/** Prefixed to every request path, e.g. `http://192.168.1.5:8721`. Defaults to `''` (same-origin). */
@@ -631,7 +631,7 @@ export function createHttpUiSettings(options: HttpUiSettingsOptions): UiSettings
 			});
 		} catch {
 			throw new ProviderError(
-				{ kind: 'other', message: NETWORK_ERROR_MESSAGE },
+				{ kind: 'other', message: adminCoreMessage('networkError') },
 				{ networkFailure: 'network' }
 			);
 		}

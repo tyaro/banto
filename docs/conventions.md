@@ -784,9 +784,9 @@ Tailwind のクラスは見ないので、そこはレビューで守る。
 持たない。demo モードの扱いは次のとおり（#712）:
 
 - 業務のリソース（items など）は demo で InMemory の `DataProvider` を使ってよい。
-- 管理系は既定で `DEMO_MODE_MESSAGE` で明示拒否する（ブラウザ単体で backend 機能を使わせない）。
+- 管理系は既定で `demoModeMessage()`（`lib/banto/clientText.ts`）で明示拒否する（ブラウザ単体で backend 機能を使わせない）。
   例外は**ユーザー一覧と監査ログの読み取りだけ**で、demo 専用の固定の見本データ（`providers/demoUsers.ts`・
-  `providers/demoAuditLog.ts`）を返す。**書き込みは `DEMO_MODE_MESSAGE` で明示拒否のまま**。
+  `providers/demoAuditLog.ts`）を返す。**書き込みは `demoModeMessage()` で明示拒否のまま**。
   バックアップ・システム設定・添付・CSV 取り込みも拒否のまま。
 - 画面は環境を見ない。「見本である旨の注意書き」を出すかは provider が返す（`isUsersAdminWritable()` など）。
 
@@ -943,8 +943,9 @@ package.json の `imports` による subpath import で、拡張子が必須）�
 - ブランド名 "Banto" は翻訳しない。ロケール表示名（日本語 / English）は
   各言語のネイティブ名で持ち翻訳しない（両ロケールで同値のキー）。
 
-現状の担保: `apps/admin-template/src` の `.svelte`（生成物 `paraglide/` と
-辞書 `messages/*.json` を除く）にコメント外の日本語リテラルが無いことを
+現状の担保: `apps/admin-template/src` の `.svelte` と `.ts`（試験・生成物 `paraglide/`・辞書
+`messages/*.json` を除く。見本データと検索語のファイルだけスクリプトに理由付きで許可）に
+コメント外の日本語リテラルが無いことを
 `verify:architecture`（rule `raw-jp-in-app`）が grep で検査する（§9 の
 生色値検査と同型）。正当な例外はスクリプトの許可リストに理由付きで追加する。
 

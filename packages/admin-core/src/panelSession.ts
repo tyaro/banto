@@ -49,6 +49,7 @@
  * this only where every page of the origin is the app's own (design §4.1).
  */
 import { StaleAnswerError } from './errors';
+import { adminCoreMessage } from './messages';
 import type { AuthOperationResult, AuthProvider, ResolvedAuth } from './provider';
 import { buildHttpAuthProvider, type HttpAuthProviderOptions } from './providers/http';
 
@@ -75,9 +76,6 @@ const PANEL_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const TICKET_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
 /** Far above any bearer token this framework issues; a longer string is not one. */
 const MAX_TOKEN_LENGTH = 4096;
-
-const PANEL_LOGIN_MESSAGE = 'この窓ではログインできません。メインの窓でログインしてください';
-const PANEL_PASSWORD_MESSAGE = 'この窓ではパスワードを変更できません。メインの窓で変更してください';
 
 /**
  * What goes over the channel. Two kinds only:
@@ -536,7 +534,7 @@ export function createPanelSessionAuthProvider(
 
 	return {
 		async login(): Promise<AuthOperationResult> {
-			return { success: false, error: PANEL_LOGIN_MESSAGE };
+			return { success: false, error: adminCoreMessage('panelLoginUnavailable') };
 		},
 
 		/** Drops this window's copy only: the session is the main window's to end. */
@@ -563,7 +561,7 @@ export function createPanelSessionAuthProvider(
 		},
 
 		async changePassword(): Promise<{ success: boolean; error?: string }> {
-			return { success: false, error: PANEL_PASSWORD_MESSAGE };
+			return { success: false, error: adminCoreMessage('panelPasswordUnavailable') };
 		},
 
 		async enterGrant(): Promise<{ success: boolean; superseded?: boolean }> {

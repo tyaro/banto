@@ -17,6 +17,7 @@
 	} from '@banto/charts';
 	import { createListResource } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
+	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import type { Item } from '#lib/banto/sampleData.js';
@@ -27,11 +28,22 @@
 		inventorySchedule,
 		monthlyWithMovingAvg,
 		type MonthCategoryCount,
+		WEEKDAY_LABELS,
 		weekdayMonthHeat
 	} from '#lib/banto/dashboard.js';
 	import { PageHeader, LoadingState } from '@banto/ui';
 
 	const STOCK_TARGET = 3_000_000;
+
+	// The heatmap's weekday ids are Japanese (dashboard.ts); show them in the display
+	// language (Issue #1266). Called at render time, so it follows the locale.
+	function weekdayLabel(id: string): string {
+		const index = WEEKDAY_LABELS.findIndex((label) => label === id);
+		// 2024-01-07 is a Sunday.
+		return new Intl.DateTimeFormat(getLocale(), { weekday: 'short', timeZone: 'UTC' }).format(
+			new Date(Date.UTC(2024, 0, 7 + index))
+		);
+	}
 
 	const list = createListResource<Item>('items', {
 		initialParams: { pagination: { offset: 0, limit: 20_000 } }
@@ -92,7 +104,7 @@
 					messages={chartMessages()}
 					data={weekdayHeat}
 					x={(row) => row.month}
-					y={(row) => row.weekday}
+					y={(row) => weekdayLabel(row.weekday)}
 					value={(row) => row.count}
 					label={m['chartGallery.heatmapAria']()}
 					height={300}

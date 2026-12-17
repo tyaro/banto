@@ -18,7 +18,7 @@
  * backend at all): there is no audit-log database. The two reads
  * (`listAuditLog`, `getAuditConfig`) answer with fixed sample data
  * (`providers/demoAuditLog.ts`; Issue #712, conventions §10); the write
- * (`setAuditConfig`) throws a `ProviderError` carrying `DEMO_MODE_MESSAGE`.
+ * (`setAuditConfig`) throws a `ProviderError` carrying `demoModeMessage()`.
  * `isAuditLogAvailable()` stays false there: it gates the settings screen's
  * retention form and the record drawer's history tab, which need real data.
  */
@@ -31,6 +31,7 @@ import {
 	type ListParams,
 	type SnapshotListResult
 } from '@banto/admin-core';
+import { demoModeMessage, networkErrorMessage } from './clientText';
 import { CSRF_HEADER, getBantoMode } from './setup';
 import { DEMO_AUDIT_SETTINGS, demoAuditLogList } from './providers/demoAuditLog';
 
@@ -86,10 +87,8 @@ export interface AuditSettings {
 	retentionRows: number | null;
 }
 
-export const DEMO_MODE_MESSAGE = 'デモモードでは利用できません';
-
 function demoModeError(): ProviderError {
-	return new ProviderError({ kind: 'other', message: DEMO_MODE_MESSAGE });
+	return new ProviderError({ kind: 'other', message: demoModeMessage() });
 }
 
 /** Is this environment backed by a real audit-log database (Tauri or the embedded server)? False in plain-browser demo mode (the audit-log screen still shows sample rows there, read-only). */
@@ -130,8 +129,6 @@ async function invokeCommand<T>(cmd: string, args?: Record<string, unknown>): Pr
 	}
 }
 
-const NETWORK_ERROR_MESSAGE = 'サーバーに接続できません';
-
 interface HttpInit {
 	method: string;
 	body?: unknown;
@@ -160,7 +157,7 @@ async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 			signal: init.signal
 		});
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}
 
 	if (!response.ok) {

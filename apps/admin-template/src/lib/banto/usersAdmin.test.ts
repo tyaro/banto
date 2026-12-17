@@ -1,5 +1,8 @@
 import { initBanto, type CredentialRevision, type DataProvider } from '@banto/admin-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+// Warm the Paraglide import: its cold load is slow, and the first test would pay it
+// inside its own timeout (the Admin modules read their sentences from it).
+import './clientText';
 
 /**
  * Issue #651: `updateUser` / `deleteUser` carry the optimistic-lock `version`
@@ -196,9 +199,9 @@ describe('demo mode: read-only sample users (Issue #712)', () => {
 
 	it('refuses every write with the demo message', async () => {
 		setupMock.mode = 'demo';
-		const { createUser, updateUser, deleteUser, resetUserPassword, DEMO_MODE_MESSAGE } =
-			await import('./usersAdmin');
-		const expected = { message: DEMO_MODE_MESSAGE };
+		const { createUser, updateUser, deleteUser, resetUserPassword } = await import('./usersAdmin');
+		const { demoModeMessage } = await import('./clientText');
+		const expected = { message: demoModeMessage() };
 		await expect(
 			createUser({ username: 'x', password: 'password1', displayName: 'X', role: 'viewer' })
 		).rejects.toMatchObject(expected);

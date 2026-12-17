@@ -20,4 +20,13 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		const gantt = page.getByRole('img', { name: copy['chartGallery.scheduleAria'], exact: true });
 		await expect(gantt.getByText(copy['charts.ganttToday'], { exact: true })).toBeVisible();
 	});
+
+	test(`charts: the weekdays of the heatmap follow the language (${locale})`, async ({ page }) => {
+		await primeThemeAndAuth(page, DIAGONAL_MATRIX[index]);
+		await page.addInitScript((locale) => localStorage.setItem('banto.locale', locale), locale);
+		await page.goto('/chart-gallery');
+		const heatmap = page.getByRole('img', { name: copy['chartGallery.heatmapAria'], exact: true });
+		for (const weekday of locale === 'ja' ? ['日', '土'] : ['Sun', 'Sat'])
+			await expect(heatmap.getByText(weekday, { exact: true })).toBeVisible();
+	});
 }

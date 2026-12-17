@@ -532,6 +532,25 @@ const tauri = createTauriIssuerAdmin({ invoke, commands: { listApps: 'my_apps_li
 
 Tauri の参加のアプリは、同じ形（`IdentityLinkReading`）を返す `read` を自分のコマンドで渡す。
 
+## 画面側が作る固定文を差し替える（`setAdminCoreMessages`、Issue #1266）
+
+admin-core が自分で作る固定文（権限なし・競合・保存/削除の通知・接続できない・パネルの窓でできない操作など）は、
+既定では日本語。表示言語に合わせたいアプリは、provider を作る前に `setAdminCoreMessages` で `() => string` を渡す。
+渡さない項目は既定に戻る。渡した関数が例外を投げたときは既定の文を使い、コンソールに警告を出す
+（保存や削除の結果は変わらない）。文は使うときに読む。`ProviderError` の文は作った時点の言語で決まる
+（表示言語の切り替えは再読み込みを伴うので問題ない）。サーバーが作る文は対象外（ADR-0044）。
+
+```ts
+import { setAdminCoreMessages, type AdminCoreMessages } from '@banto/admin-core';
+
+const messages: Required<AdminCoreMessages> = {
+	/* 全項目を m['…']() で返す。漏れは型検査で分かる */
+};
+setAdminCoreMessages(messages);
+```
+
+状態はモジュールのグローバル。試験で差し替えたら `setAdminCoreMessages({})` で戻す。
+
 ## 依存
 
 `dependencies`/`peerDependencies` は空。`@banto/*` 間の import もゼロ

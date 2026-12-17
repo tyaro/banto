@@ -816,9 +816,9 @@ Environment branching is decided by `getBantoMode()` across the three kinds
 (`*Admin.ts` / setup)**. UI components hold no environment branching. Demo mode is handled as follows (#712):
 
 - Business resources (items, etc.) may use the InMemory `DataProvider` in demo.
-- Admin features are explicitly refused with `DEMO_MODE_MESSAGE` by default (do not let a standalone browser use backend features).
+- Admin features are explicitly refused with `demoModeMessage()` (`lib/banto/clientText.ts`) by default (do not let a standalone browser use backend features).
   The only exception is **reading the user list and the audit log**, which return fixed, demo-only sample data
-  (`providers/demoUsers.ts`, `providers/demoAuditLog.ts`). **Writes stay explicitly refused with `DEMO_MODE_MESSAGE`.**
+  (`providers/demoUsers.ts`, `providers/demoAuditLog.ts`). **Writes stay explicitly refused with `demoModeMessage()`.**
   Backups, system settings, attachments and CSV import also stay refused.
 - Screens do not look at the environment. Whether to show a "this is sample data" notice is answered by the provider (`isUsersAdminWritable()`, etc.).
 
@@ -1009,8 +1009,9 @@ literals, etc.) into components ([ADR-0005](adr/0005-i18n-paraglide.en.md)).
   English) are held in each language's native name and not translated (a key
   with the same value in both locales).
 
-Current guarantee: that the `.svelte` files under `apps/admin-template/src`
-(excluding the generated `paraglide/` and the dictionaries `messages/*.json`)
+Current guarantee: that the `.svelte` and `.ts` files under `apps/admin-template/src`
+(excluding tests, the generated `paraglide/` and the dictionaries `messages/*.json`;
+only the sample-data and search-keyword files are allowed in the script, with a reason)
 have no Japanese literals outside comments is checked by grep in
 `verify:architecture` (rule `raw-jp-in-app`) (the same shape as the raw-color
 check in §9). Legitimate exceptions are added to the script's allowlist with a

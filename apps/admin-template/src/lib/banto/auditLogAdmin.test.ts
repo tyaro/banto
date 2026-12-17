@@ -5,6 +5,9 @@ import {
 	type ListParams
 } from '@banto/admin-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+// Warm the Paraglide import: its cold load is slow, and the first test would pay it
+// inside its own timeout (the Admin modules read their sentences from it).
+import './clientText';
 
 /**
  * Issue #248: `listAuditLog` carries the snapshot boundary on both paths -
@@ -130,10 +133,11 @@ describe('demo mode: read-only sample audit log (Issue #712)', () => {
 
 	it('reads the retention config, and refuses to change it', async () => {
 		setupMock.mode = 'demo';
-		const { getAuditConfig, setAuditConfig, DEMO_MODE_MESSAGE } = await import('./auditLogAdmin');
+		const { getAuditConfig, setAuditConfig } = await import('./auditLogAdmin');
+		const { demoModeMessage } = await import('./clientText');
 		await expect(getAuditConfig()).resolves.toMatchObject({ retentionDays: expect.any(Number) });
 		await expect(setAuditConfig({ retentionDays: 1, retentionRows: 1 })).rejects.toMatchObject({
-			message: DEMO_MODE_MESSAGE
+			message: demoModeMessage()
 		});
 	});
 });

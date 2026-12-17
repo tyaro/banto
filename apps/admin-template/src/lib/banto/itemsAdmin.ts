@@ -21,11 +21,12 @@
  * backend at all): ordinary items CRUD still works there against an
  * `InMemoryDataProvider`, but there is no bulk-import endpoint equivalent -
  * `importItems()` throws/rejects with a `ProviderError` carrying
- * `DEMO_MODE_MESSAGE`; `isItemsImportAvailable()` lets the items page check
+ * `demoModeMessage()`; `isItemsImportAvailable()` lets the items page check
  * this up front, mirroring `isUsersAdminAvailable()`.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { getAuthProvider, isProviderError, ProviderError, type ErrorBody } from '@banto/admin-core';
+import { demoModeMessage, networkErrorMessage } from './clientText';
 import { CSRF_HEADER, getBantoMode } from './setup';
 import type { OpenFolderResult } from './backupsAdmin';
 
@@ -58,10 +59,8 @@ export interface ImportResult {
 	errors: ImportRowError[];
 }
 
-export const DEMO_MODE_MESSAGE = 'デモモードでは利用できません';
-
 function demoModeError(): ProviderError {
-	return new ProviderError({ kind: 'other', message: DEMO_MODE_MESSAGE });
+	return new ProviderError({ kind: 'other', message: demoModeMessage() });
 }
 
 /** Is bulk CSV import backed by a real server (Tauri or the embedded server)? False in plain-browser demo mode - see this module's doc comment. */
@@ -102,8 +101,6 @@ async function invokeCommand<T>(cmd: string, args?: Record<string, unknown>): Pr
 	}
 }
 
-const NETWORK_ERROR_MESSAGE = 'サーバーに接続できません';
-
 /** Same token lookup as usersAdmin.ts/auditLogAdmin.ts - see those files' doc comments. */
 function currentToken(): string | null {
 	const auth = getAuthProvider() as { getToken?: () => string | null };
@@ -130,7 +127,7 @@ async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 			body: hasBody ? JSON.stringify(init.body) : undefined
 		});
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}
 
 	if (!response.ok) {

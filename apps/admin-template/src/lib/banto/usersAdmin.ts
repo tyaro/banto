@@ -21,12 +21,13 @@
  * backend at all): there is no account database to manage. Reads
  * (`listUsers`, `listPermissionCatalog`) answer with fixed sample data
  * (`providers/demoUsers.ts`; Issue #712, conventions §10); every write
- * throws/rejects with a `ProviderError` carrying `DEMO_MODE_MESSAGE`.
+ * throws/rejects with a `ProviderError` carrying `demoModeMessage()`.
  * `isUsersAdminWritable()` lets the users page show that the screen is a
  * read-only demo without branching on the environment itself.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { getAuthProvider, isProviderError, ProviderError, type ErrorBody } from '@banto/admin-core';
+import { demoModeMessage, networkErrorMessage } from './clientText';
 import { CSRF_HEADER, getBantoMode } from './setup';
 import type { Role } from '../permissions';
 import { DEMO_USERS } from './providers/demoUsers';
@@ -93,10 +94,8 @@ export interface UpdateUserInput {
 	permissions?: UserPermission[];
 }
 
-export const DEMO_MODE_MESSAGE = 'デモモードでは利用できません';
-
 function demoModeError(): ProviderError {
-	return new ProviderError({ kind: 'other', message: DEMO_MODE_MESSAGE });
+	return new ProviderError({ kind: 'other', message: demoModeMessage() });
 }
 
 /** Is this environment backed by a real account database (Tauri or the embedded server), so writes work? False in plain-browser demo mode, which shows read-only sample users. */
@@ -137,8 +136,6 @@ async function invokeCommand<T>(cmd: string, args?: Record<string, unknown>): Pr
 	}
 }
 
-const NETWORK_ERROR_MESSAGE = 'サーバーに接続できません';
-
 interface HttpInit {
 	method: string;
 	body?: unknown;
@@ -167,7 +164,7 @@ async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 			body: hasBody ? JSON.stringify(init.body) : undefined
 		});
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}
 
 	if (!response.ok) {
