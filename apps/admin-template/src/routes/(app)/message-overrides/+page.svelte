@@ -622,7 +622,12 @@
 					: m['messageOverrides.actionFailed']()
 			);
 		} finally {
-			await finish(trigger, () => importButton, doneText);
+			// The confirmation that stays open may have lost its save button (nothing left to change).
+			await finish(
+				trigger,
+				() => importButton ?? document.getElementById('overrides-csv-heading'),
+				doneText
+			);
 		}
 	}
 

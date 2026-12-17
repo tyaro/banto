@@ -554,6 +554,22 @@ test('a text changed elsewhere while the confirmation is open: nothing is saved,
 	expect(server.rows.map((r) => r.text)).toEqual(['環境設定', 'トップ']);
 });
 
+test('the same text saved elsewhere: nothing is left to save, and the focus goes to the heading of the confirmation', async ({
+	page
+}) => {
+	const server = await serve(page, 'ja');
+	await openScreen(page);
+	await chooseFile(page, csvFile(HEADER, `ja,${PLAIN},,環境設定`));
+	await expect(changes(page)).toHaveCount(1);
+	server.rows = [row('ja', PLAIN, '環境設定')];
+	await panelSave(page).click();
+	await expect(page.getByTestId('overrides-csv-failure')).toContainText(t('ja', 'csvTextsChanged'));
+	// The save button is gone with the last change, and the list is not on the screen.
+	await expect(page.getByTestId('overrides-csv-nothing')).toBeVisible();
+	await expect(panelSave(page)).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: t('ja', 'csvHeading') })).toBeFocused();
+});
+
 test('while a slow file is being read, another one cannot be chosen', async ({ page }) => {
 	await serve(page, 'ja');
 	await page.addInitScript(() => {
