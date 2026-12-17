@@ -33,12 +33,14 @@
 		createDockLayoutStore,
 		createDockState,
 		createThreePaneLayoutTarget,
+		THREE_PANE_IDS,
 		ThreePaneDock
 	} from '@banto/dock-svelte';
 	import { EmptyState, PageHeader, Tabs } from '@banto/ui';
 	import { tick, untrack } from 'svelte';
 	import { isDockEscapeBlocked } from '#lib/banto/dockEscape.js';
 	import { dockMessages } from '#lib/banto/dockMessages.js';
+	import { savingUsualTitles, usualTitleStorage } from '#lib/banto/dockTitles.js';
 	import { getUiSettings } from '#lib/banto/setup.js';
 	import { confirmAction, confirmStore } from '#lib/confirm.svelte.js';
 	import PageViewMenu, { type PageViewMenuItem } from '#lib/components/PageViewMenu.svelte';
@@ -258,11 +260,21 @@
 	const layoutTarget = createThreePaneLayoutTarget(dock, () => three);
 	/** What the dock made of `initialLayout` at mount (`onRestore`): told to the target with `attach`. */
 	let restoreStatus: string | undefined;
+	/** A pane's title by id, read at the call (the same messages as `paneDockMessages` below). */
+	const paneTitle = (id: string): string | undefined => {
+		if (id === THREE_PANE_IDS.left) return m['tree.workspace.paneTree']();
+		if (id === THREE_PANE_IDS.center) return m['tree.workspaceDock.paneCenter']();
+		if (id === THREE_PANE_IDS.right) return m['tree.workspace.paneDetail']();
+		return undefined;
+	};
 	const layoutStore = createDockLayoutStore({
 		dock: layoutTarget,
 		storageKey: DOCK_STORAGE_KEY,
 		settingKey: DOCK_SETTING_KEY,
-		provider: getUiSettings,
+		// The saved layout holds the panes' titles: on a tab that tries a language out they are
+		// saved in the usual language, in both copies (dockTitles.ts; ADR-0044 "試し表示").
+		provider: () => savingUsualTitles(getUiSettings(), paneTitle),
+		storage: usualTitleStorage(paneTitle),
 		// The copies belong to the signed-in user and this session (three-pane-dock-plan §4.4).
 		scope: currentSessionScope(),
 		isCurrent: isCurrentSessionScope,

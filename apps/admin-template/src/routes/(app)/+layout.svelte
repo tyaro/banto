@@ -12,6 +12,7 @@
 	import { isNavigationSettled } from '#lib/banto/navigationSettled.svelte.js';
 	import Header from '#lib/components/Header.svelte';
 	import ConnectionBanner from '#lib/components/ConnectionBanner.svelte';
+	import MessageTrialBand from '#lib/components/MessageTrialBand.svelte';
 	import Sidebar from '#lib/components/Sidebar.svelte';
 	import ShellLauncher from '#lib/components/ShellLauncher.svelte';
 	import { settings } from '#lib/settings.svelte.js';
@@ -339,6 +340,7 @@
 			onMenubarInsufficient={(insufficient) => (menubarInsufficient = insufficient)}
 		/>
 		<ConnectionBanner />
+		<MessageTrialBand />
 		<main>
 			{#if data.sessionGeneration === sessionController.snapshot.generation}
 				{#key `${data.sessionGeneration}:${JSON.stringify(page.params)}`}
@@ -393,11 +395,26 @@
 	   kiosk shell (Header.svelte's `compact`) - and the page starts below
 	   the bar. */
 	.shell.launcher-top {
-		--banto-shell-launcher-inset-top: var(--banto-shell-header-height);
+		--banto-shell-launcher-inset-top: calc(
+			var(--banto-shell-header-height) + var(--banto-trial-band-height, 0px)
+		);
 	}
 
 	.shell.launcher-top.kiosk {
-		--banto-shell-launcher-inset-top: var(--banto-shell-header-height-compact);
+		--banto-shell-launcher-inset-top: calc(
+			var(--banto-shell-header-height-compact) + var(--banto-trial-band-height, 0px)
+		);
+	}
+
+	/* The band of a tab that tries a language out (MessageTrialBand.svelte)
+	   sticks right below the header; its height (0 without a trial) pushes the
+	   top bar down above. */
+	.shell {
+		--banto-trial-band-top: var(--banto-shell-header-height);
+	}
+
+	.shell.kiosk {
+		--banto-trial-band-top: var(--banto-shell-header-height-compact);
 	}
 
 	.shell.launcher-top main {

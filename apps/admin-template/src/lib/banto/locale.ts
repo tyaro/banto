@@ -69,7 +69,8 @@ import {
 	setChosenLanguage,
 	shownLanguage,
 	shownLanguageOf,
-	storeFallbackHint
+	storeFallbackHint,
+	trialLanguage
 } from './displayLanguage';
 import { isNavigationSettled } from './navigationSettled.svelte';
 import { getUiSettings } from './setup';
@@ -122,6 +123,8 @@ defineCustomClientStrategy('custom-banto', {
 		// that value is its fallback locale - which is why choosing that very
 		// locale has to go through switchLanguage().
 		if (locale === paraglideLocale()) return;
+		// A language that is tried out is never switched away from, or saved, here.
+		if (trialLanguage() !== null) return;
 		// Returned so Paraglide waits for the save before it reloads the page.
 		return choose(locale);
 	}
@@ -165,10 +168,12 @@ function choose(code: string): Promise<void> {
  * published added language - and reloads the page so every screen renders in
  * it. **The language picker calls this**, not Paraglide's `setLocale()` (see
  * the module doc). Does nothing for the language already chosen or a code that
- * cannot be chosen now. The save to the account is waited for, at most about 2 s.
+ * cannot be chosen now - and while this tab tries a language out
+ * (`messageTrial.ts`: the trial is ended first). The save to the account is
+ * waited for, at most about 2 s.
  */
 export async function switchLanguage(code: string): Promise<void> {
-	if (typeof localStorage === 'undefined') return;
+	if (typeof localStorage === 'undefined' || trialLanguage() !== null) return;
 	if (!isSelectableLanguage(code) || code === chosenLanguage()) return;
 	await choose(code);
 	location.reload();
@@ -177,10 +182,11 @@ export async function switchLanguage(code: string): Promise<void> {
 /**
  * The language to show as selected in the language picker: the one this page
  * is shown in. That is the chosen one, or - while the chosen added language
- * cannot be used - the standard language shown instead.
+ * cannot be used - the standard language shown instead. While this tab tries a
+ * language out, it is what the stored choice would show: never the tried one.
  */
 export function selectedLanguage(): string {
-	return shownLanguage();
+	return trialLanguage() === null ? shownLanguage() : shownLanguageOf(chosenLanguage());
 }
 
 /**
@@ -387,7 +393,8 @@ async function waitForNavigationSettled(): Promise<boolean> {
  * `hasUnsavedChanges()` (the window-close guard's check) plus any `input` /
  * `change` event since the sync began (screens not registered with that guard).
  * It never writes the provider except for the retry above, and callers need
- * not await it.
+ * not await it. While this tab tries a language out (`messageTrial.ts`) the
+ * saved value is not applied at all: no write to localStorage, no reload.
  */
 export async function syncLocaleFromProvider(generation: number): Promise<void> {
 	if (typeof localStorage === 'undefined') return;
@@ -471,6 +478,9 @@ export async function syncLocaleFromProvider(generation: number): Promise<void> 
 
 	/** Makes `locale` the cached one and reloads if this page shows another. */
 	async function apply(locale: string): Promise<void> {
+		// This tab tries a language out: it keeps showing that one, and its next
+		// ordinary page load picks the saved value up.
+		if (trialLanguage() !== null) return;
 		if (locale === pageAtStart && localStorage.getItem(LOCALE_KEY) === locale) return;
 		if (!stillCurrent()) return;
 		if (!(await waitForNavigationSettled())) return;

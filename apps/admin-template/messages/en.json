@@ -85,6 +85,7 @@
   "commandPalette.groupMessages": "Screen texts",
   "commandPalette.messagesStandard": "Reopen with the standard texts (this tab only)",
   "commandPalette.messagesCustom": "Reopen with the changed texts (this tab only)",
+  "commandPalette.messagesTrialEnd": "End the language trial (this tab only)",
   "grid.filterContains": "Contains",
   "grid.filterStartsWith": "Starts with",
   "grid.filterEquals": "Equals",
@@ -533,6 +534,7 @@
   "settings.languageNote": "Switching languages reloads the page so every screen updates. Your choice is saved to this device and, while you are logged in, to the server.",
   "settings.languageUnavailable": "The language you chose ({code}) is not available now, so {shown} is shown instead. It comes back when it is available again.",
   "settings.languageKeepShown": "Keep using {shown}",
+  "settings.languageTrial": "This tab is trying out \"{name}\". To change the display language, end the trial in the band at the top of the screen first. Your saved choice has not changed.",
   "settings.kioskHeading": "Kiosk display",
   "settings.kioskDesc": "Collapses the sidebar, makes the header compact, and shows a fullscreen button (for a permanently-mounted dashboard).",
   "settings.kioskToggle": "Enable kiosk display",
@@ -1989,5 +1991,15 @@
   "messageOverrides.langConflict": "This language was changed on another screen. The list was read again: check it, then try again. What you entered is still here.",
   "messageOverrides.langDeleteConflict": "The translations or the settings of this language were changed on another screen, so nothing was deleted. The list was read again: check it, then try again.",
   "messageOverrides.langGone": "This language was deleted on another screen. The list was read again.",
-  "messageOverrides.langRefused": "The server refused it. Check what you entered."
+  "messageOverrides.langRefused": "The server refused it. Check what you entered.",
+  "messageOverrides.langTrial": "Try it out",
+  "messageOverrides.trialRegion": "Language trial",
+  "messageOverrides.trialBand": "Trying out \"{name}\". Only this tab shows it.",
+  "messageOverrides.trialEnd": "End the trial",
+  "messageOverrides.trialFailed": "The language trial ({code}) could not be loaded. The usual texts are shown.",
+  "messageOverrides.trialReload": "Reload",
+  "messageOverrides.trialEndedGone": "The language trial has ended. The language ({code}) was not found.",
+  "messageOverrides.trialEndedMismatch": "The language trial has ended. The screen and the server are different versions. Reload the page and try again.",
+  "messageOverrides.trialDismiss": "Close",
+  "messageOverrides.trialLeaving": "The language trial has ended. Reloading the page."
 }

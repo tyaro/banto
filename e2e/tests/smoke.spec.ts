@@ -6405,4 +6405,129 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await context.close();
 		}
 	});
+
+	test('19. languages screen: a language in preparation is tried out on this tab only, and the trial ends with the logout', async ({
+		browser
+	}) => {
+		test.setTimeout(90_000);
+		// Not the codes of 17 and 18: a leftover of one never meets the other.
+		const CODE = 'es';
+		const NAME = 'Español (E2E)';
+		const LOGIN_NOTE = 'Acceda con su cuenta (E2E).';
+		const CHOICE_KEY = 'banto.messageOverrides.standard';
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		const device = await browser.newContext({ reducedMotion: 'reduce' });
+		const tab = await context.newPage();
+		const lang = (of: Page) => of.evaluate(() => document.documentElement.lang);
+		const band = (of: Page) => of.getByTestId('message-trial-band');
+		const heading = (of: Page, name: string) => of.getByRole('heading', { name, exact: true });
+		const choice = () => tab.evaluate((key) => sessionStorage.getItem(key), CHOICE_KEY);
+		const stored = (key: string) => tab.evaluate((k) => localStorage.getItem(k), key);
+		try {
+			// Start from Japanese, as in 17 (the page may reload once to adopt it).
+			await loginAsFirstAdmin(tab);
+			await putSavedLocale(tab, 'ja');
+			await removeLanguage(CODE, tab);
+			const added = await api(tab, 'POST', '/api/message-overrides/languages', {
+				code: CODE,
+				name: NAME,
+				fallbackLocale: 'en'
+			});
+			expect(added.status, 'add the language').toBe(200);
+			// One text of the settings, and one of the login screen (anybody could read that one).
+			const saved = await api(tab, 'PUT', '/api/message-overrides', {
+				entries: [
+					{ locale: CODE, key: 'settings.languageHeading', text: 'Idioma' },
+					{ locale: CODE, key: 'auth.loginNote', text: LOGIN_NOTE }
+				]
+			});
+			expect(saved.status, 'save two Spanish texts').toBe(200);
+			await expect(async () => {
+				await tab.goto('/message-overrides/languages', { timeout: 4_000 });
+			}).toPass({ timeout: 15_000 });
+			const card = tab.getByTestId(`language-${CODE}`);
+			await expect(card).toContainText('準備中');
+			await expect(band(tab)).toHaveCount(0);
+
+			// Tried out: the same page opens again, in the language, and says so.
+			// The click ends in a reload: wait for it, or the reads below meet a page that is going away.
+			await Promise.all([tab.waitForEvent('load'), card.getByTestId('language-trial').click()]);
+			await expect(tab).toHaveURL(/\/message-overrides\/languages$/);
+			await expect(tab.getByTestId('message-trial-text')).toHaveText(
+				`「${NAME}」を試し表示中です。このタブだけの表示です。`
+			);
+			expect(await lang(tab)).toBe(CODE);
+			expect(await choice()).toBe(`try:${CODE}`);
+
+			// The translated text shows, the rest is the fallback (English). The
+			// picker keeps the stored choice, does not offer the language, and
+			// nothing was stored or saved for it.
+			await tab.goto('/settings/appearance');
+			await expect(heading(tab, 'Idioma')).toBeVisible();
+			await expect(heading(tab, 'Settings')).toBeVisible();
+			await expect(band(tab)).toBeVisible();
+			const picker = tab.getByTestId('settings-language');
+			await expect(picker).toBeDisabled();
+			await expect(picker).toHaveValue('ja');
+			await expect(picker.locator(`option[value="${CODE}"]`)).toHaveCount(0);
+			await expect(tab.getByTestId('settings-language-trial')).toContainText(NAME);
+			// The sync has run by now and must not have changed the page or the choice.
+			await tab.waitForTimeout(500);
+			await expect(heading(tab, 'Idioma')).toBeVisible();
+			expect(await stored('banto.locale')).toBe('ja');
+			expect(await stored('banto.locale.fallback')).toBeNull();
+			expect(await savedLocale(tab)).toBe('ja');
+
+			// Another tab of this browser (not signed in: the login screen) and
+			// another device of the same account see nothing of it.
+			const second = await context.newPage();
+			await second.goto('/login');
+			await expect(second.getByRole('button', { name: 'ログイン', exact: true })).toBeVisible();
+			await expect(second.getByText(LOGIN_NOTE)).toHaveCount(0);
+			await expect(band(second)).toHaveCount(0);
+			await second.close();
+			const other = await device.newPage();
+			await loginAsFirstAdmin(other);
+			await other.goto('/settings/appearance');
+			await expect(heading(other, '言語')).toBeVisible();
+			await expect(heading(other, 'Idioma')).toHaveCount(0);
+			await expect(band(other)).toHaveCount(0);
+			await expect(other.getByLabel('表示言語')).toHaveValue('ja');
+			await expect(other.getByLabel('表示言語').locator(`option[value="${CODE}"]`)).toHaveCount(0);
+			expect(await lang(other)).toBe('ja');
+
+			// The logout ends the trial: the page is loaded again once the login
+			// screen is reached, and nothing of the language is left on it.
+			await Promise.all([
+				tab.waitForEvent('load'),
+				(async () => {
+					await tab.getByRole('button', { name: 'Open user menu' }).click();
+					await tab.getByRole('menuitem', { name: 'Log out' }).click();
+				})()
+			]);
+			await expect(tab).toHaveURL(/\/login$/);
+			await expect(tab.getByRole('button', { name: 'ログイン', exact: true })).toBeVisible();
+			await expect(tab.getByText(LOGIN_NOTE)).toHaveCount(0);
+			await expect(band(tab)).toHaveCount(0);
+			expect(await lang(tab)).toBe('ja');
+			expect(await choice()).toBeNull();
+
+			// Logged in again: the language the account had, no trial.
+			await loginAsFirstAdmin(tab);
+			await tab.goto('/settings/appearance');
+			await expect(heading(tab, '言語')).toBeVisible();
+			await expect(band(tab)).toHaveCount(0);
+			await expect(tab.getByTestId('settings-language')).toBeEnabled();
+			await expect(tab.getByTestId('settings-language')).toHaveValue('ja');
+			expect(await lang(tab)).toBe('ja');
+			expect(await savedLocale(tab)).toBe('ja');
+		} finally {
+			// Leave no added language and the account in Japanese, as every other scenario expects.
+			await tab.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
+			await removeLanguage(CODE, page, tab);
+			await restoreJapanese(page, tab);
+			await device.close();
+			await context.close();
+		}
+	});
 });

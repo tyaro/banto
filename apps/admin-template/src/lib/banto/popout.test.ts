@@ -22,8 +22,10 @@ import {
 	waitForPopOutFocus
 } from './popout';
 
-const panel = vi.hoisted(() => ({ isTauri: vi.fn(), emitTo: vi.fn() }));
+const panel = vi.hoisted(() => ({ isTauri: vi.fn(), emitTo: vi.fn(), invoke: vi.fn() }));
 vi.mock('./setup', () => ({ isTauri: panel.isTauri }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: panel.invoke }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
 	getCurrentWebviewWindow: () => ({ label: 'panel-monthly', emitTo: panel.emitTo })
 }));
@@ -436,5 +438,88 @@ describe('the pop-out window background (Issue #1015)', () => {
 				computed: () => ''
 			})
 		).toBeUndefined();
+	});
+});
+
+describe('the title a window is given on a tab that tries a language out (ADR-0044, PR #1289 review)', () => {
+	const OPEN = 'plugin:banto-tauri-panel|open';
+	const FR = { code: 'fr', name: 'Français', fallbackLocale: 'en' };
+	/** What the dock holds for the widget while the language is tried out. */
+	const TRIED = { id: 'memo', title: 'Bloc-notes' };
+	const MEMO = { ja: 'メモ', en: 'Memo' };
+
+	/** A page load (the chosen language is `ja`), with the registry's lazy titles. */
+	async function tab(options: { trial: boolean }) {
+		vi.resetModules();
+		panel.isTauri.mockReturnValue(true);
+		panel.invoke.mockReset().mockResolvedValue(undefined);
+		const language = await import('./displayLanguage');
+		const popout = await import('./popout');
+		if (options.trial) expect(language.setTrialLanguage(FR)).toBe(true);
+		// A lazy title like the registry's (`m[titleKey]()`): the text of the locale Paraglide
+		// resolves at the call - `en`, the tried language's fallback, while the trial shows.
+		const titleOf = (id: string) =>
+			id === 'memo' ? MEMO[language.paraglideLocale() as 'ja' | 'en'] : undefined;
+		const popOut = popout.createAppPanelPopOut({ storageKey: null, titleOf, restore: vi.fn() });
+		const opened = () =>
+			panel.invoke.mock.calls.filter(([command]) => command === OPEN).map(([, args]) => args);
+		return { language, popout, popOut, titleOf, opened };
+	}
+
+	it('a pop-out and `focus` hand over the usual title, not the one the dock shows', async () => {
+		const { language, popOut, opened } = await tab({ trial: true });
+		popOut.onPopOut?.(TRIED);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(opened()).toEqual([{ id: 'memo', title: 'メモ' }]);
+		await popOut.focus(TRIED);
+		expect(opened()).toEqual([
+			{ id: 'memo', title: 'メモ' },
+			{ id: 'memo', title: 'メモ' }
+		]);
+		// The page itself still shows the language.
+		expect(language.shownLanguage()).toBe('fr');
+		expect(JSON.stringify(panel.invoke.mock.calls)).not.toContain('Bloc-notes');
+		expect(JSON.stringify(panel.invoke.mock.calls)).not.toContain('Memo');
+	});
+
+	it('also after the trial ended, while the dock still holds the tried titles', async () => {
+		const { language, popOut, opened } = await tab({ trial: true });
+		language.setTrialLanguage(null);
+		popOut.onPopOut?.(TRIED);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(opened()).toEqual([{ id: 'memo', title: 'メモ' }]);
+	});
+
+	it('a tab that tries nothing out hands over what it was given', async () => {
+		const { popOut, opened } = await tab({ trial: false });
+		const content = { id: 'memo', title: 'as the dock has it' };
+		popOut.onPopOut?.(content);
+		await vi.advanceTimersByTimeAsync(0);
+		await popOut.focus(content);
+		expect(opened()).toEqual([content, content]);
+	});
+
+	it('usualPanelWindowArgs: other arguments stay, an unknown id keeps its title, no trial changes nothing', async () => {
+		const plain = await tab({ trial: false });
+		const args = { id: 'memo', title: 'x', background: '#102030' };
+		expect(plain.popout.usualPanelWindowArgs(args, plain.titleOf)).toBe(args);
+
+		const tried = await tab({ trial: true });
+		expect(tried.popout.usualPanelWindowArgs(args, tried.titleOf)).toEqual({
+			id: 'memo',
+			title: 'メモ',
+			background: '#102030'
+		});
+		const unknown = { id: 'theirs', title: 'kept' };
+		expect(tried.popout.usualPanelWindowArgs(unknown, tried.titleOf)).toBe(unknown);
+		expect(tried.popout.usualPanelWindowArgs(args, undefined)).toBe(args);
+		expect(tried.popout.usualPanelWindowArgs(undefined, tried.titleOf)).toBeUndefined();
+	});
+
+	it('only the open command is touched: listing and closing pass through', async () => {
+		const { popOut } = await tab({ trial: true });
+		panel.invoke.mockResolvedValue(false);
+		await popOut.closeWindows(['memo']);
+		expect(panel.invoke.mock.calls).toEqual([['plugin:banto-tauri-panel|close', { id: 'memo' }]]);
 	});
 });

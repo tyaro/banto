@@ -48,9 +48,11 @@
 		DASHBOARD_LAYOUT_STORAGE_KEY,
 		DASHBOARD_POPOUT_STORAGE_KEY,
 		dashboardDockHeight,
+		dashboardWidgetTitle,
 		defaultDashboardLayout,
 		validateDashboardLayout
 	} from '#lib/banto/dashboardLayout.js';
+	import { savingUsualTitles, usualTitleStorage } from '#lib/banto/dockTitles.js';
 	import { settings } from '#lib/settings.svelte.js';
 	// The layout save's owner (#791).
 	import { currentSessionScope, isCurrentSessionScope } from '@banto/admin-core';
@@ -194,7 +196,12 @@
 		dock,
 		storageKey: DASHBOARD_LAYOUT_STORAGE_KEY,
 		settingKey: DASHBOARD_LAYOUT_SETTING_KEY,
-		provider: getUiSettings,
+		// The saved layout holds the widgets' titles. On a tab that tries a language out they are
+		// saved in the usual language, in both copies (dockTitles.ts; ADR-0044 "試し表示": what is
+		// tried stays in the memory of the page). Any other tab gets the provider and the
+		// `localStorage` as they are.
+		provider: () => savingUsualTitles(getUiSettings(), dashboardWidgetTitle),
+		storage: usualTitleStorage(dashboardWidgetTitle),
 		scope: currentSessionScope(),
 		isCurrent: isCurrentSessionScope,
 		// "Reset layout" deletes what was saved: a default the author changes later reaches this user.
@@ -507,6 +514,9 @@
 		// Which widgets are out in a window, kept for the next start (#1013), per user like the
 		// layout that lacks them. Without a confirmed owner nothing is kept.
 		storageKey: popOutOwner === null ? null : `${DASHBOARD_POPOUT_STORAGE_KEY}:${popOutOwner}`,
+		// The window's title goes to the plugin (the native title bar): the registry's, read in the
+		// usual language on a tab that tries a language out - for a pop-out and for `focus`.
+		titleOf: dashboardWidgetTitle,
 		// Popping out leaves this dock like a close does, so it goes through the
 		// host's lifecycle (`closePanel`: beforePanelChange settles the memo's
 		// unapplied input, and a structure change made while that waits makes

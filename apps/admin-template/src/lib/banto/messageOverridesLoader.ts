@@ -42,7 +42,13 @@
  * with `?banto-messages=standard` makes this tab use the standard texts - no
  * read, no stored copy - until `?banto-messages=custom` is opened or the tab
  * is closed. The choice is kept in `sessionStorage`, so reloads and moving
- * between screens keep it (see {@link standardMessagesRequested}).
+ * between screens keep it (see {@link messagesChoiceRequested}).
+ *
+ * **Trying a language out on this tab** (`messageTrial.ts`) is a third value
+ * of that same choice: `?banto-messages=try:<code>`. The tab remembers ONE
+ * choice (the standard texts, a trial, or neither), so they exclude each
+ * other, and `custom` ends either. The ordinary read above still runs on such
+ * a tab; the trial's texts come on top, in memory only.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { setAddedLanguages } from './displayLanguage';
@@ -54,14 +60,24 @@ import {
 	type AddedLanguage,
 	type MessageOverrideDelivery
 } from './messageOverrides';
+import { startMessageTrial, trialCodeOf } from './messageTrial';
 
 /** How long the start of the app waits for the overrides (ADR-0044 decision 4: about 2 s). */
 export const MESSAGE_OVERRIDES_TIMEOUT_MS = 2000;
 
-/** URL query parameter: `standard` = this tab shows the standard texts, `custom` = back to normal. */
+/**
+ * URL query parameter: `standard` = this tab shows the standard texts,
+ * `try:<code>` = it tries that added language out, `custom` = back to normal.
+ */
 export const STANDARD_MESSAGES_PARAM = 'banto-messages';
-/** sessionStorage key of that choice (this tab only; survives a reload). */
+/**
+ * sessionStorage key of that choice (this tab only; survives a reload): `1` =
+ * the standard texts (the value it always had), `try:<code>` = a trial,
+ * absent = neither.
+ */
 export const STANDARD_MESSAGES_KEY = 'banto.messageOverrides.standard';
+/** What a tab can be asked to show: the usual texts, the standard ones, or an added language tried out. */
+export type MessagesChoice = 'custom' | 'standard' | `try:${string}`;
 /** localStorage key prefix of the stored copy. */
 const COPY_KEY_PREFIX = 'banto.messageOverrides.';
 
@@ -235,32 +251,53 @@ function storageOrNull(name: 'localStorage' | 'sessionStorage'): Storage | null 
 	}
 }
 
+/** A choice as it is written in the URL; `null` for anything else (a trial of a code that is not shaped like an added language's, too). */
+function parseChoice(value: string | null): MessagesChoice | null {
+	if (value === 'standard' || value === 'custom') return value;
+	return trialCodeOf(value) === null ? null : (value as MessagesChoice);
+}
+
+/** The choice the tab remembers. May throw (storage). */
+function rememberedChoice(session: KeyValueStore | null): MessagesChoice {
+	const stored = session?.getItem(STANDARD_MESSAGES_KEY) ?? null;
+	if (stored === '1') return 'standard';
+	return trialCodeOf(stored) === null ? 'custom' : (stored as MessagesChoice);
+}
+
 /**
- * Whether this tab was asked to show the standard texts. `search` is the
- * page's query string: `banto-messages=standard` turns it on and
- * `banto-messages=custom` off, for this tab (`session`); without the
- * parameter the tab's earlier choice holds. Without usable sessionStorage the
- * parameter still works for the page it is on.
+ * What this tab was asked to show. `search` is the page's query string:
+ * `banto-messages=standard`, `=try:<code>` or `=custom` makes that the tab's
+ * choice (`session`), replacing the earlier one; without the parameter - or
+ * with a value that is none of these - the tab's earlier choice holds. Without
+ * usable sessionStorage the parameter still works for the page it is on.
  */
-export function standardMessagesRequested(search: string, session: KeyValueStore | null): boolean {
-	let choice: string | null = null;
+export function messagesChoiceRequested(
+	search: string,
+	session: KeyValueStore | null
+): MessagesChoice {
+	let asked: MessagesChoice | null = null;
 	try {
-		choice = new URLSearchParams(search).get(STANDARD_MESSAGES_PARAM);
+		asked = parseChoice(new URLSearchParams(search).get(STANDARD_MESSAGES_PARAM));
 	} catch {
 		// Unreadable query: as if absent.
 	}
 	try {
-		if (choice === 'standard') session?.setItem(STANDARD_MESSAGES_KEY, '1');
-		else if (choice === 'custom') session?.removeItem(STANDARD_MESSAGES_KEY);
-		else return session?.getItem(STANDARD_MESSAGES_KEY) === '1';
+		if (asked === null) return rememberedChoice(session);
+		if (asked === 'custom') session?.removeItem(STANDARD_MESSAGES_KEY);
+		else session?.setItem(STANDARD_MESSAGES_KEY, asked === 'standard' ? '1' : asked);
 	} catch {
 		// Best-effort.
 	}
-	return choice === 'standard';
+	return asked ?? 'custom';
+}
+
+/** Whether this tab was asked to show the standard texts ({@link messagesChoiceRequested}). */
+export function standardMessagesRequested(search: string, session: KeyValueStore | null): boolean {
+	return messagesChoiceRequested(search, session) === 'standard';
 }
 
 /**
- * The URL without the choice, once the tab remembers it ({@link standardMessagesRequested});
+ * The URL without the choice, once the tab remembers it ({@link messagesChoiceRequested});
  * `null` when there is nothing to take out. Left in, the choice would be made again by
  * every full load of that URL: the Back button, a bookmark, a link sent to someone. Where
  * sessionStorage does not work the parameter is the only memory there is, so it stays.
@@ -268,9 +305,9 @@ export function standardMessagesRequested(search: string, session: KeyValueStore
 export function urlWithoutMessagesChoice(href: string, session: KeyValueStore | null): URL | null {
 	try {
 		const url = new URL(href);
-		const choice = url.searchParams.get(STANDARD_MESSAGES_PARAM);
-		if (session === null || (choice !== 'standard' && choice !== 'custom')) return null;
-		if ((session.getItem(STANDARD_MESSAGES_KEY) === '1') !== (choice === 'standard')) return null;
+		const choice = parseChoice(url.searchParams.get(STANDARD_MESSAGES_PARAM));
+		if (session === null || choice === null) return null;
+		if (rememberedChoice(session) !== choice) return null;
 		url.searchParams.delete(STANDARD_MESSAGES_PARAM);
 		return url;
 	} catch {
@@ -279,14 +316,35 @@ export function urlWithoutMessagesChoice(href: string, session: KeyValueStore | 
 }
 
 /**
- * Opens the current page again with the standard texts, or with the
- * administrator's, for this tab only (the search-box commands, `commands.ts`;
- * ADR-0044 decision 9 - a Tauri window has no URL bar). The choice travels in
+ * The URL without a choice that tries a language out; `null` when it has none
+ * (`standard` and `custom` stay, and so do the other parameters and the hash).
+ * For a trial that ended: unlike {@link urlWithoutMessagesChoice} it does not
+ * ask whether the tab remembers the choice - where sessionStorage does not
+ * work the parameter was left in as the only memory, and a later reload of
+ * that URL would start the trial again.
+ */
+export function urlWithoutTrialChoice(href: string): URL | null {
+	try {
+		const url = new URL(href);
+		if (trialCodeOf(url.searchParams.get(STANDARD_MESSAGES_PARAM)) === null) return null;
+		url.searchParams.delete(STANDARD_MESSAGES_PARAM);
+		return url;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Opens the current page again with the standard texts, with an added
+ * language tried out (`trialChoice(code)`, `messageTrial.ts`), or with the
+ * administrator's as usual, for this tab only (the search-box commands,
+ * `commands.ts`, and the buttons of the edit screens; ADR-0044 decision 9 - a
+ * Tauri window has no URL bar). The choice travels in
  * the URL instead of being stored here: with unsaved input the browser asks
  * before leaving, and staying must not leave a choice behind that a later
  * reload would apply.
  */
-export function reopenWithMessages(choice: 'standard' | 'custom'): void {
+export function reopenWithMessages(choice: MessagesChoice): void {
 	const url = new URL(location.href);
 	url.searchParams.set(STANDARD_MESSAGES_PARAM, choice);
 	location.replace(url);
@@ -310,12 +368,13 @@ async function readFromServer(signal: AbortSignal): Promise<unknown> {
  * that runs after the server has been probed, and by then the redirect of `/`
  * may have replaced the URL and dropped the query.
  */
-const standardForThisPage =
-	BUILD_FINGERPRINT !== null &&
-	standardMessagesRequested(
-		typeof location === 'undefined' ? '' : location.search,
-		storageOrNull('sessionStorage')
-	);
+let choiceForThisPage: MessagesChoice =
+	BUILD_FINGERPRINT === null
+		? 'custom'
+		: messagesChoiceRequested(
+				typeof location === 'undefined' ? '' : location.search,
+				storageOrNull('sessionStorage')
+			);
 takeChoiceOutOfUrl();
 if (BUILD_FINGERPRINT !== null && typeof addEventListener === 'function') {
 	addEventListener('pageshow', (event) => {
@@ -333,8 +392,7 @@ function reloadIfChoiceChanged(): void {
 	try {
 		const session = storageOrNull('sessionStorage');
 		if (session === null) return;
-		const standard = session.getItem(STANDARD_MESSAGES_KEY) === '1';
-		if (standard !== standardForThisPage) location.reload();
+		if (rememberedChoice(session) !== choiceForThisPage) location.reload();
 	} catch {
 		// The page stays as it was left.
 	}
@@ -370,27 +428,81 @@ export function messageOverridesEditable(): boolean {
 
 /** Whether this tab was opened with the standard texts ({@link standardMessagesRequested}), so overrides do not show on it. */
 export function standardMessagesTab(): boolean {
-	return standardForThisPage;
+	return choiceForThisPage === 'standard';
+}
+
+/**
+ * The tab stops trying a language out (`messageTrial.ts` decides when): its
+ * memory of the choice goes, and with it what a later reload or a page
+ * brought back by the Back button is compared with. The choice goes from the
+ * URL too, where it was left in because sessionStorage does not work
+ * ({@link urlWithoutMessagesChoice}): the reload that follows the end of a
+ * trial must not start it again (PR #1289 review).
+ */
+function forgetTrial(): void {
+	if (trialCodeOf(choiceForThisPage) === null) return;
+	choiceForThisPage = 'custom';
+	try {
+		const session = storageOrNull('sessionStorage');
+		if (trialCodeOf(session?.getItem(STANDARD_MESSAGES_KEY) ?? null) !== null) {
+			session?.removeItem(STANDARD_MESSAGES_KEY);
+		}
+	} catch {
+		// Best-effort: the page itself no longer shows the language.
+	}
+	try {
+		if (typeof history === 'undefined') return;
+		const url = urlWithoutTrialChoice(location.href);
+		if (url !== null) history.replaceState(history.state, '', url);
+	} catch {
+		// Best-effort, as above.
+	}
 }
 
 /**
  * The app's start-up step: called by `setup.ts` once the way of running is
- * known (never for the demo, conventions §10). Resolves within about 2 s and
- * never rejects - the app starts with the standard texts when anything fails.
+ * known (never for the demo, conventions §10). Resolves within about 2 s (a
+ * tab that tries a language out: about 5 s) and never rejects - the app starts
+ * with the standard texts when anything fails.
  */
 export async function startMessageOverrides(mode: 'tauri' | 'server'): Promise<void> {
 	try {
 		if (BUILD_FINGERPRINT === null) return;
 		started = true;
-		if (standardForThisPage) return;
+		if (choiceForThisPage === 'standard') return;
 		// Loaded here, not at the top: only a build that has the hook needs it, and
 		// the unit tests of setup.ts stay free of SvelteKit's runtime.
 		const { resolve } = await import('$app/paths');
-		await loadMessageOverrides({
+		let usual: MessageOverrideDelivery['overrides'] | null = null;
+		const loaded = loadMessageOverrides({
 			fingerprint: BUILD_FINGERPRINT,
 			read: mode === 'tauri' ? () => invoke<unknown>('message_overrides_get') : readFromServer,
 			storage: storageOrNull('localStorage'),
-			copyKey: messageOverridesCopyKey(mode, resolve('/'))
+			copyKey: messageOverridesCopyKey(mode, resolve('/')),
+			apply: (overrides, languages) => {
+				usual = overrides;
+				applyToRuntime(overrides, languages);
+			}
+		});
+		const code = trialCodeOf(choiceForThisPage);
+		if (code === null) {
+			await loaded;
+			return;
+		}
+		// Loaded here like `$app/paths`, and only for such a tab: it reads
+		// SvelteKit's navigation state. Without it the page is loaded again at once.
+		const reload = await import('./messageTrialReload').then(
+			(module) => module.reloadWhenSettled,
+			() => undefined
+		);
+		// The ordinary read still runs, with its stored copy: the trial is put on top of it.
+		await startMessageTrial({
+			code,
+			fingerprint: BUILD_FINGERPRINT,
+			mode,
+			usual: loaded.then(() => usual),
+			forget: forgetTrial,
+			reload
 		});
 	} catch {
 		// The standard texts are always there.

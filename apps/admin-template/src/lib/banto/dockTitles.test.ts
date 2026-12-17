@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { createDockState, type DockLayout } from '@banto/dock-svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createDockLayoutStore, createDockState, type DockLayout } from '@banto/dock-svelte';
 import { refreshPanelTitles } from '#lib/banto/dockTitles.js';
 import { dockMessages } from '#lib/banto/dockMessages.js';
 import { overwriteGetLocale, type Locale } from '#lib/paraglide/runtime.js';
@@ -166,5 +166,181 @@ describe('refreshPanelTitles (#729 review)', () => {
 	it('leaves non-JSON for hydrate to reject', () => {
 		expect(refreshPanelTitles('not json', lookup)).toBe('not json');
 		expect(refreshPanelTitles('[1]', lookup)).toBe('[1]');
+	});
+});
+
+describe('a layout saved on a tab that tries a language out (ADR-0044, PR #1289 review)', () => {
+	const FR = { code: 'fr', name: 'Français', fallbackLocale: 'en' };
+	/** The titles the dock holds while the language is tried out (its texts), by id. */
+	const TRIED: Record<string, string> = {
+		monthly: 'Mises à jour par mois',
+		trend: 'Tendance',
+		lowStock: 'Stock le plus bas',
+		memo: 'Bloc-notes',
+		theirs: 'Le leur'
+	};
+	const TRIED_TEXT = /Mises|Tendance|Stock le plus bas|Bloc-notes/;
+	// What the fallback locale of the tried language (en) would say: not the usual language either.
+	const FALLBACK_TEXT = /Monthly update count|Trend|Lowest stock|Memo/;
+
+	/** A page load (the chosen language is `ja`) with a dock in every shape that holds a title. */
+	async function tab(options: { trial: boolean }) {
+		vi.resetModules();
+		const data = new Map<string, string>();
+		vi.stubGlobal('localStorage', {
+			get length() {
+				return data.size;
+			},
+			clear: () => data.clear(),
+			key: (index: number) => [...data.keys()][index] ?? null,
+			getItem: (key: string) => data.get(key) ?? null,
+			setItem: (key: string, value: string) => void data.set(key, value),
+			removeItem: (key: string) => void data.delete(key)
+		});
+		const runtime = await import('#lib/paraglide/runtime.js');
+		const language = await import('./displayLanguage');
+		runtime.overwriteGetLocale(() => language.paraglideLocale());
+		const m = await import('#lib/paraglide/messages.js');
+		const titles = await import('./dockTitles');
+		if (options.trial) expect(language.setTrialLanguage(FR)).toBe(true);
+		const titleOf = (id: string): string | undefined =>
+			id === 'monthly'
+				? m['panels.monthly']()
+				: id === 'trend'
+					? m['panels.trend']()
+					: id === 'lowStock'
+						? m['panels.lowStock']()
+						: id === 'memo'
+							? m['panels.memo']()
+							: undefined;
+
+		const dock = createDockState();
+		const panel = (id: string) => ({ type: 'panel', id, title: TRIED[id] });
+		expect(
+			dock.hydrate(
+				JSON.stringify({
+					version: 4,
+					// A floating window.
+					floating: [
+						{ id: 'memo', title: TRIED.memo, x: 10, y: 20, width: 300, height: 200, open: true }
+					],
+					docked: {
+						type: 'split',
+						id: 'root',
+						direction: 'row',
+						sizes: [0.3, 0.3, 0.4],
+						children: [
+							panel('lowStock'),
+							// A tab group, with a panel the app does not define.
+							{
+								type: 'tabs',
+								id: 't1',
+								activeIndex: 0,
+								children: [panel('monthly'), panel('theirs')]
+							},
+							panel('trend')
+						]
+					}
+				})
+			)
+		).toBe(true);
+		// Auto-hidden to an edge band (and so in the tree of the bands' places too).
+		expect(dock.autoHideRegion('trend')).toBe(true);
+
+		const provider = {
+			value: null as string | null,
+			get: async () => ({ value: provider.value }),
+			set: async (_key: string, value: string) => void (provider.value = value)
+		};
+		const store = createDockLayoutStore({
+			dock,
+			settingKey: 'dock.test',
+			storageKey: 'banto.dock.test',
+			provider: () => titles.savingUsualTitles(provider, titleOf),
+			storage: titles.usualTitleStorage(titleOf),
+			defaultLayout: () => null,
+			debounceMs: 0
+		});
+		/** The dock reports a settled layout, and the provider's write lands. */
+		const save = async () => {
+			dock.move('memo', 32, 4, 1200, 800);
+			return store.commit(JSON.parse(dock.serialize()), 'user');
+		};
+		return { language, titles, titleOf, dock, provider, store, save, local: data };
+	}
+	afterEach(() => void vi.unstubAllGlobals());
+
+	it('both copies get the usual titles - floating, tabs and auto-hidden included - and the dock keeps its own', async () => {
+		const { dock, provider, save, local } = await tab({ trial: true });
+		expect(dock.serialize()).toMatch(TRIED_TEXT);
+		expect(await save()).toBe('saved');
+
+		const copies = [provider.value!, local.get('banto.dock.test')!];
+		for (const json of copies) {
+			expect(json).not.toMatch(TRIED_TEXT);
+			expect(json).not.toMatch(FALLBACK_TEXT);
+			const saved = JSON.parse(json) as DockLayout;
+			expect(saved.floating[0]).toMatchObject({
+				id: 'memo',
+				title: 'メモ',
+				x: 42,
+				y: 24,
+				width: 300
+			});
+			const root = saved.docked as unknown as {
+				children: { id: string; title?: string; children?: { id: string; title: string }[] }[];
+			};
+			expect(root.children[0]).toMatchObject({ id: 'lowStock', title: '在庫の少ない商品' });
+			expect(root.children[1].children).toMatchObject([
+				{ id: 'monthly', title: '月別更新件数' },
+				// Not a panel of the app: nothing to read it from, so it stays as it was given.
+				{ id: 'theirs', title: 'Le leur' }
+			]);
+			expect(saved.autoHidden?.[0].node).toMatchObject({ id: 'trend', title: 'トレンド' });
+			expect(JSON.stringify(saved.dockedWithAutoHidden)).toContain('トレンド');
+			// It is the same layout otherwise: the dock reads it back.
+			expect(createDockState().hydrate(json)).toBe(true);
+		}
+		// What is on screen is still the tried language's.
+		expect(dock.layout.floating[0].title).toBe(TRIED.memo);
+	});
+
+	it('still so after the trial ended, while the dock holds the tried titles', async () => {
+		const { language, provider, save, local } = await tab({ trial: true });
+		language.setTrialLanguage(null);
+		expect(await save()).toBe('saved');
+		expect(provider.value).not.toMatch(TRIED_TEXT);
+		expect(local.get('banto.dock.test')).not.toMatch(TRIED_TEXT);
+		expect(provider.value).toContain('メモ');
+	});
+
+	it('a tab that tries nothing out saves what the dock reports, through the provider and the storage it was given', async () => {
+		const { titles, titleOf, dock, provider, save, local } = await tab({ trial: false });
+		expect(titles.savingUsualTitles(provider, titleOf)).toBe(provider);
+		expect(titles.usualTitleStorage(titleOf)).toBeUndefined();
+		expect(titles.usualPanelTitles('{ "as": "written" }', titleOf)).toBe('{ "as": "written" }');
+		expect(await save()).toBe('saved');
+		expect(provider.value).toBe(dock.serialize());
+		expect(local.get('banto.dock.test')).toBe(dock.serialize());
+	});
+
+	it('the wrapped provider keeps `remove` and `sessionGuard` only when the provider has them', async () => {
+		const { titles, titleOf } = await tab({ trial: true });
+		const bare = { get: async () => ({ value: null }), set: async () => {} };
+		const wrapped = titles.savingUsualTitles(bare, titleOf);
+		expect(wrapped.remove).toBeUndefined();
+		expect(wrapped.sessionGuard).toBeUndefined();
+		const remove = vi.fn(async () => {});
+		const guard = () => true;
+		const full = titles.savingUsualTitles({ ...bare, remove, sessionGuard: () => guard }, titleOf);
+		await full.remove?.('k');
+		expect(remove).toHaveBeenCalledWith('k');
+		expect(full.sessionGuard?.()).toBe(guard);
+	});
+
+	it('no storage: the store gets none, as its own default decides', async () => {
+		const { titles, titleOf } = await tab({ trial: true });
+		vi.stubGlobal('localStorage', undefined);
+		expect(titles.usualTitleStorage(titleOf)).toBeNull();
 	});
 });

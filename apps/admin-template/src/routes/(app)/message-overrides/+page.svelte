@@ -36,7 +36,8 @@
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import { guardUnsavedChanges } from '#lib/unsavedChanges.js';
 	import { BUILD_FINGERPRINT } from '#lib/banto/messageOverrides.js';
-	import { standardMessagesTab } from '#lib/banto/messageOverridesLoader.js';
+	import { reopenWithMessages, standardMessagesTab } from '#lib/banto/messageOverridesLoader.js';
+	import { trialChoice } from '#lib/banto/messageTrial.js';
 	import {
 		listMessageLanguages,
 		listMessageOverrides,
@@ -889,6 +890,15 @@
 							language: standardLanguageName(addedLanguage.fallbackLocale)
 						})}
 					</span>
+					<!-- This tab only; with unsaved input the browser asks before it leaves. -->
+					<button
+						type="button"
+						class="banto-btn banto-btn--secondary banto-btn--sm"
+						data-testid="overrides-trial"
+						onclick={() => reopenWithMessages(trialChoice(addedLanguage.code))}
+					>
+						{m['messageOverrides.langTrial']()}
+					</button>
 				{/if}
 				<a href={resolve('message-overrides/languages')} data-testid="overrides-manage-languages">
 					{m['messageOverrides.manageLanguages']()}
