@@ -95,6 +95,7 @@
 		X
 	} from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
+	import WizardSample from './wizard/WizardSample.svelte';
 	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { toastStore } from '#lib/toast.svelte.js';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -1581,6 +1582,12 @@
 				</p>
 			{/snippet}
 		</Tabs>
+	</SurfaceCard>
+
+	<SurfaceCard title="Wizard" description={m['uiDemo.wizard.desc']()}>
+		<div data-testid="ui-demo-wizard">
+			<WizardSample />
+		</div>
 	</SurfaceCard>
 
 	<SurfaceCard title="Pagination" description={m['uiDemo.pagination.desc']()}>

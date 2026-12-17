@@ -1302,6 +1302,7 @@
   "uiDemo.wizard.next": "次へ",
   "uiDemo.wizard.apply": "一覧を作成",
   "uiDemo.wizard.reset": "最初からやり直す",
+  "uiDemo.wizard.desc": "手順の表示と「戻る」「次へ」の操作。入力は手順を移っても呼び出し側が保つ。入力した名前から重複と空行を除いた一覧を作る例で、内容は保存しない。",
   "uiDemo.overlay.openModal": "モーダルを開く",
   "uiDemo.overlay.openDrawer": "ドロワーを開く",
   "uiDemo.overlay.modalTitle": "見本のモーダル",

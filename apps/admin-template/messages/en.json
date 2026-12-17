@@ -1302,6 +1302,7 @@
   "uiDemo.wizard.next": "Next",
   "uiDemo.wizard.apply": "Create list",
   "uiDemo.wizard.reset": "Start over",
+  "uiDemo.wizard.desc": "Step display with Back and Next controls. The caller keeps the input across steps. The example builds a list of the entered names without duplicates or blank lines; nothing is saved.",
   "uiDemo.overlay.openModal": "Open modal",
   "uiDemo.overlay.openDrawer": "Open drawer",
   "uiDemo.overlay.modalTitle": "Sample modal",

@@ -481,9 +481,9 @@ formatShortcut('Mod+S', 'mac'); // '⌘S'（記号だけ。文言は持たない
 
 ## Wizard
 
-手順の表示と移動操作をページや `Modal` に組み込む。動作例は `/ui-demo/wizard`。
+手順の表示と移動操作をページや `Modal` に組み込む。動作例は `/ui-demo` の Wizard カードと `/ui-demo/wizard`。
 入力 → 確認 → 完了の一覧作成の例は DB やサーバーを使わない。
-実装は `apps/admin-template/src/routes/(app)/ui-demo/wizard/+page.svelte` にある。
+実装は `apps/admin-template/src/routes/(app)/ui-demo/wizard/WizardSample.svelte` にある。
 
 ```svelte
 <Wizard
