@@ -80,7 +80,9 @@ pub use config_drafts::{
 };
 #[cfg(all(test, feature = "identity"))]
 pub(crate) use config_drafts::{editor_of as config_editor_of, tests as config_drafts_tests};
-pub use message_overrides::{message_overrides_router, MESSAGE_OVERRIDES_RESOURCE};
+pub use message_overrides::{
+    message_overrides_router, MESSAGE_LANGUAGES_RESOURCE, MESSAGE_OVERRIDES_RESOURCE,
+};
 pub use system_info::{system_info_router, MetricsProbe, SystemInfo, SystemMetrics};
 #[cfg(all(test, feature = "identity"))]
 pub(crate) use ui_settings::owner_of as ui_settings_owner_of;

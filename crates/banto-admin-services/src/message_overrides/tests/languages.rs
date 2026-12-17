@@ -990,3 +990,88 @@ mod pg_message_overrides {
         .unwrap();
     }
 }
+
+fn stored_language(name: &str, published: bool, revision: &str, by: &str) -> MessageLanguage {
+    MessageLanguage {
+        code: "fr".to_string(),
+        name: name.to_string(),
+        fallback_locale: "en".to_string(),
+        published,
+        revision: revision.to_string(),
+        updated_by: by.to_string(),
+        updated_at: "2026-12-17 00:00:00".to_string(),
+    }
+}
+
+#[test]
+fn the_audit_detail_of_a_language_compares_name_fallback_and_published_only() {
+    let first = stored_language("Francais", false, "r1", "alice");
+    let mut second = stored_language("Français", true, "r2", "bob");
+    second.fallback_locale = "ja".to_string();
+
+    // An addition: every side-less value is null.
+    let added = MessageLanguageChange {
+        code: "fr".to_string(),
+        before: None,
+        after: Some(first.clone()),
+        removed_overrides: 0,
+    };
+    let detail = message_language_audit_detail(&added);
+    assert_eq!(
+        detail,
+        json!({ "changes": [
+            { "field": "/fallbackLocale", "before": null, "after": "en" },
+            { "field": "/name", "before": null, "after": "Francais" },
+            { "field": "/published", "before": null, "after": false },
+        ] })
+    );
+
+    // An update: the revision, who and when are not in it.
+    let updated = MessageLanguageChange {
+        code: "fr".to_string(),
+        before: Some(first.clone()),
+        after: Some(second.clone()),
+        removed_overrides: 0,
+    };
+    let detail = message_language_audit_detail(&updated);
+    assert_eq!(
+        detail,
+        json!({ "changes": [
+            { "field": "/fallbackLocale", "before": "en", "after": "ja" },
+            { "field": "/name", "before": "Francais", "after": "Français" },
+            { "field": "/published", "before": false, "after": true },
+        ] })
+    );
+    let text = detail.to_string();
+    assert!(!text.contains("r1") && !text.contains("alice") && !text.contains("2026"));
+
+    // An update that changes nothing but the revision: no change, no count.
+    let mut same = first.clone();
+    same.revision = "r9".to_string();
+    same.updated_by = "carol".to_string();
+    let unchanged = MessageLanguageChange {
+        code: "fr".to_string(),
+        before: Some(first.clone()),
+        after: Some(same),
+        removed_overrides: 0,
+    };
+    assert_eq!(
+        message_language_audit_detail(&unchanged),
+        json!({ "changes": [] })
+    );
+
+    // A removal: the values go to null, and the texts that went are counted.
+    let removed = MessageLanguageChange {
+        code: "fr".to_string(),
+        before: Some(second),
+        after: None,
+        removed_overrides: 7,
+    };
+    let detail = message_language_audit_detail(&removed);
+    assert_eq!(detail["removedOverrides"], json!(7));
+    assert_eq!(detail["changes"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        detail["changes"][1],
+        json!({ "field": "/name", "before": "Français", "after": null })
+    );
+}

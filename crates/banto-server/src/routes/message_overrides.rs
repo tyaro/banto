@@ -8,11 +8,26 @@
 //! | `PUT /api/message-overrides` | admin | `update` |
 //! | `DELETE /api/message-overrides/locales/{locale}/keys/{key}` | admin | `delete`, when a row was removed |
 //! | `DELETE /api/message-overrides/locales/{locale}` | admin | `delete`, when rows were removed |
+//! | `GET /api/message-overrides/languages` | admin | - (a read) |
+//! | `POST /api/message-overrides/languages` | admin | `create` |
+//! | `PUT /api/message-overrides/languages/{code}` | admin | `update` |
+//! | `DELETE /api/message-overrides/languages/{code}?revision=` | admin | `delete` |
+//!
+//! The four `languages` routes (ADR-0044 stage 4) are mounted only when the
+//! service was built with `with_languages` (`languages_enabled`); without it
+//! they are `404`. The public read then also lists the published languages
+//! (`languages`: `code`, `name`, `fallbackLocale`); without it the JSON is
+//! what it always was.
 //!
 //! The audit rows are `resource: "message_overrides"` with
 //! `message_overrides_audit_detail` as the detail (locale, key and both
 //! texts per change, bounded). `entity_id` is `<locale>/<key>` for one text,
 //! `<locale>` for a locale's reset, none for a save (it may span locales).
+//!
+//! The language rows are `resource: "message_languages"` (a denial too, by a
+//! guard of its own) with `message_language_audit_detail` as the detail;
+//! `entity_id` is the language's canonical code. A refused change (`409` for
+//! an old `revision`, `404`, `422`) writes no row.
 //!
 //! The public answer is `Cache-Control: no-store`: an override that was
 //! reset must not come back from a cache in between (ADR-0044 decision 4 -
@@ -24,11 +39,14 @@
 
 use super::*;
 use axum::extract::rejection::JsonRejection;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::Query;
 use axum::http::header;
 use axum::routing::{delete, put};
 use axum::Extension;
 use banto_admin_services::message_overrides::{
-    message_overrides_audit_detail, save_too_large_error, MessageOverrideInput,
+    message_language_audit_detail, message_overrides_audit_detail, save_too_large_error,
+    MessageLanguage, MessageLanguageList, MessageLanguageSettings, MessageOverrideInput,
     MessageOverrideList, MessageOverridesRemoved as Removed, MessageOverridesSaved as Saved,
     MessageOverridesService,
 };
@@ -36,6 +54,10 @@ use banto_admin_services::message_overrides::{
 /// The audit `resource` of every row these routes (and their Tauri twins)
 /// write, and of their denials.
 pub const MESSAGE_OVERRIDES_RESOURCE: &str = "message_overrides";
+
+/// The audit `resource` of the rows the `languages` routes (and their Tauri
+/// twins) write, and of their denials.
+pub const MESSAGE_LANGUAGES_RESOURCE: &str = "message_languages";
 
 #[derive(Clone)]
 struct MessageOverridesState {
@@ -57,12 +79,42 @@ struct SaveRequest {
     replaces: Option<Vec<Option<String>>>,
 }
 
-/// `GET /api/message-overrides` -> `{ fingerprint, overrides }`
-/// (`overrides`: locale -> key -> text, the rows in use only).
+/// `POST /api/message-overrides/languages` body.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AddLanguageRequest {
+    code: String,
+    name: String,
+    fallback_locale: String,
+}
+
+/// `PUT /api/message-overrides/languages/{code}` body.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdateLanguageRequest {
+    /// The `revision` of the language the caller saw.
+    revision: String,
+    name: String,
+    fallback_locale: String,
+    published: bool,
+}
+
+/// `DELETE /api/message-overrides/languages/{code}?revision=` (a DELETE
+/// carries no body; the revision is required, as for the PUT).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveLanguageQuery {
+    #[serde(default)]
+    revision: Option<String>,
+}
+
+/// `GET /api/message-overrides` -> `{ fingerprint, overrides, languages? }`
+/// (`overrides`: locale -> key -> text, the rows in use only; `languages`:
+/// the published added languages, only for a service that has them).
 async fn message_overrides_get(
     State(state): State<MessageOverridesState>,
 ) -> Result<Response, ApiError> {
-    let delivery = state.service.delivery().await?;
+    let delivery = state.service.delivery_with_languages().await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(delivery)).into_response())
 }
 
@@ -163,18 +215,130 @@ async fn message_overrides_reset_locale(
     }))
 }
 
+/// `GET /api/message-overrides/languages` -> `{ languages }` (each with how
+/// far it is translated).
+async fn message_languages_list(
+    State(state): State<MessageOverridesState>,
+) -> Result<Json<MessageLanguageList>, ApiError> {
+    Ok(Json(MessageLanguageList {
+        languages: state.service.list_languages().await?,
+    }))
+}
+
+/// `POST /api/message-overrides/languages` `{ code, name, fallbackLocale }`
+/// -> the added language (unpublished). A refused one is `422`, one field
+/// error per problem (`code` / `name` / `fallbackLocale`).
+async fn message_languages_add(
+    State(state): State<MessageOverridesState>,
+    Extension(actor): Extension<AuditActor>,
+    Json(body): Json<AddLanguageRequest>,
+) -> Result<Json<MessageLanguage>, ApiError> {
+    let change = state
+        .service
+        .add_language(
+            &body.code,
+            &body.name,
+            &body.fallback_locale,
+            &actor.username,
+        )
+        .await?;
+    record_write(
+        &state.audit,
+        &actor,
+        "create",
+        MESSAGE_LANGUAGES_RESOURCE,
+        Some(&change.code),
+        Some(message_language_audit_detail(&change)),
+    )
+    .await;
+    Ok(Json(language_after(change)?))
+}
+
+/// `PUT /api/message-overrides/languages/{code}`
+/// `{ revision, name, fallbackLocale, published }` -> the language as it is
+/// now. `409` (with the current language) for an old `revision`, `404` for no
+/// such language.
+async fn message_languages_update(
+    State(state): State<MessageOverridesState>,
+    Extension(actor): Extension<AuditActor>,
+    Path(code): Path<String>,
+    Json(body): Json<UpdateLanguageRequest>,
+) -> Result<Json<MessageLanguage>, ApiError> {
+    let settings = MessageLanguageSettings {
+        name: body.name,
+        fallback_locale: body.fallback_locale,
+        published: body.published,
+    };
+    let change = state
+        .service
+        .update_language(&code, &body.revision, &settings, &actor.username)
+        .await?;
+    record_write(
+        &state.audit,
+        &actor,
+        "update",
+        MESSAGE_LANGUAGES_RESOURCE,
+        Some(&change.code),
+        Some(message_language_audit_detail(&change)),
+    )
+    .await;
+    Ok(Json(language_after(change)?))
+}
+
+/// `DELETE /api/message-overrides/languages/{code}?revision=` ->
+/// `{ removed }`: how many texts went with the language. Without `revision`
+/// it is `400` and nothing is removed.
+async fn message_languages_remove(
+    State(state): State<MessageOverridesState>,
+    Extension(actor): Extension<AuditActor>,
+    Path(code): Path<String>,
+    query: Result<Query<RemoveLanguageQuery>, QueryRejection>,
+) -> Result<Json<Removed>, ApiError> {
+    let Query(query) = query.map_err(|err| BantoError::BadRequest(err.body_text()))?;
+    let revision = query
+        .revision
+        .ok_or_else(|| BantoError::BadRequest("revision is required".to_string()))?;
+    let change = state.service.remove_language(&code, &revision).await?;
+    record_write(
+        &state.audit,
+        &actor,
+        "delete",
+        MESSAGE_LANGUAGES_RESOURCE,
+        Some(&change.code),
+        Some(message_language_audit_detail(&change)),
+    )
+    .await;
+    Ok(Json(Removed {
+        removed: change.removed_overrides,
+    }))
+}
+
+/// The language a write left behind.
+fn language_after(
+    change: banto_admin_services::message_overrides::MessageLanguageChange,
+) -> Result<MessageLanguage, BantoError> {
+    change
+        .after
+        .ok_or_else(|| BantoError::Other("a language write returned no language".to_string()))
+}
+
 /// `/api/message-overrides*` (module doc): the public read, and the
 /// admin-only list, save and resets behind `require_auth` and a [`RoleGuard`]
-/// (a denial is recorded as `denied` on `message_overrides`).
+/// (a denial is recorded as `denied` on `message_overrides`). With a service
+/// that has languages, also the four `languages` routes, under a guard of
+/// their own (`denied` on `message_languages`).
 pub fn message_overrides_router(
     service: MessageOverridesService,
     audit: AuditLogService,
     auth: AuthState,
 ) -> Router {
+    let state_languages = service.languages_enabled();
+    let language_audit = audit.clone();
     let state = MessageOverridesState {
         service,
         audit: audit.clone(),
     };
+    let language_state = state.clone();
     let public = Router::new()
         .route("/api/message-overrides", get(message_overrides_get))
         .with_state(state.clone());
@@ -199,6 +363,30 @@ pub fn message_overrides_router(
             },
             require_role_at_least,
         ))
+        .layer(middleware::from_fn_with_state(auth.clone(), require_auth));
+    let router = public.merge(admin);
+    if !state_languages {
+        return router;
+    }
+    let languages = Router::new()
+        .route(
+            "/api/message-overrides/languages",
+            get(message_languages_list).post(message_languages_add),
+        )
+        .route(
+            "/api/message-overrides/languages/{code}",
+            put(message_languages_update).delete(message_languages_remove),
+        )
+        .with_state(language_state)
+        .layer(middleware::from_fn_with_state(
+            RoleGuard {
+                auth: auth.clone(),
+                min: Role::Admin,
+                resource: MESSAGE_LANGUAGES_RESOURCE,
+                audit: language_audit,
+            },
+            require_role_at_least,
+        ))
         .layer(middleware::from_fn_with_state(auth, require_auth));
-    public.merge(admin)
+    router.merge(languages)
 }

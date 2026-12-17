@@ -64,6 +64,17 @@ ADR-0005 は、要件が「実行時の辞書の読み込み」になったら�
 - **競合と削除**。変更と削除は `revision` を照合する。`revision` は連番ではなく、書くたびに変わる乱数の値にする
   （連番だと、削除して同じコードで作り直した言語に、古い画面の操作が通ってしまう）。削除は、言語の行とその言語の文言を 1 つのトランザクションで
   消す。文言の保存は、同じトランザクションの中で言語があることを確かめるので、同時の削除で親のいない文言は残らない。
+- **口と監査**。管理者だけの 4 つの口を足した: 一覧（`GET /api/message-overrides/languages`、`message_languages_list`。
+  監査しない）、追加（`POST`、`message_languages_add`）、変更（`PUT .../{code}`、`message_languages_update`）、
+  削除（`DELETE .../{code}?revision=`、`message_languages_remove`。`revision` が無ければ 400 で何も消さない）。
+  REST の 4 つは `with_languages()` のサービスのときだけマウントする（それ以外は 404）。権限は文言の口と同じ
+  （`Role::Admin`）だが、`resource` は `message_languages` で、拒否の記録も同じ。認証なしの読み取りは、
+  `with_languages()` のサービスでだけ `languages`（公開した言語の `code`・`name`・`fallbackLocale`）を足す。
+- **監査の中身**。`action` は `create`・`update`・`delete`、`entity_id` は正規の形のコード、`detail` は
+  `{ changes: [{ field, before, after }], removedOverrides? }`（`message_language_audit_detail`、REST と Tauri で共通）。
+  比べるのは名前・補完用の言語・公開したか、の 3 つだけ（`revision`・更新者・更新時刻は入れない）。
+  `removedOverrides` は削除のときだけ、一緒に消えた文言の数。値が変わらない変更も書かれるので、`changes` が空の行が残る。
+  検証・競合・無い言語で断った変更は、何も書かないので監査の行も残さない。
 
 ### 対象に含めないもの
 

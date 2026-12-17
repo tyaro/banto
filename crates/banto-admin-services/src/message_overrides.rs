@@ -71,9 +71,10 @@ use crate::audit::diff::diff_paths_clipped;
 
 pub mod languages;
 pub use languages::{
-    canonical_language_code, MessageLanguage, MessageLanguageChange, MessageLanguageProblem,
-    MessageLanguageRow, MessageLanguageSettings, MessageLanguagesDelivery,
-    PublishedMessageLanguage, MAX_LANGUAGE_NAME_CHARS, MAX_MESSAGE_LANGUAGES,
+    canonical_language_code, message_language_audit_detail, MessageLanguage, MessageLanguageChange,
+    MessageLanguageList, MessageLanguageProblem, MessageLanguageRow, MessageLanguageSettings,
+    MessageLanguagesDelivery, PublishedMessageLanguage, MAX_LANGUAGE_NAME_CHARS,
+    MAX_MESSAGE_LANGUAGES,
 };
 
 /// The most characters (Unicode scalar values) of one override text.

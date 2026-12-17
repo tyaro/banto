@@ -15,6 +15,7 @@ use banto_core::ListParams;
 
 const PUBLIC: &str = "/api/message-overrides";
 const ROWS: &str = "/api/message-overrides/rows";
+const LANGUAGES: &str = "/api/message-overrides/languages";
 
 struct Bench {
     router: Router,
@@ -29,6 +30,12 @@ struct Bench {
 }
 
 async fn bench() -> Bench {
+    bench_with(true).await
+}
+
+/// `languages`: whether the service has `with_languages` (the app's does;
+/// one without it must keep its old JSON and have no `languages` routes).
+async fn bench_with(languages: bool) -> Bench {
     let pool = migrate_memory().await.expect("migrate_memory");
     let users = reserved_users(&pool);
     let audit = AuditLogService::new(pool.clone());
@@ -47,7 +54,16 @@ async fn bench() -> Bench {
     for name in ["manager", "editor", "viewer"] {
         tokens.push(auth.login(name, "password123").await.expect("login"));
     }
-    let service = crate::open_message_overrides(&pool).expect("open_message_overrides");
+    let service = if languages {
+        crate::open_message_overrides(&pool).expect("open_message_overrides")
+    } else {
+        crate::message_overrides::MessageOverridesService::new(
+            pool.clone(),
+            crate::message_catalog().unwrap(),
+        )
+        .with_excluded_prefixes(crate::MESSAGE_OVERRIDE_EXCLUDED_PREFIXES.iter().copied())
+    };
+    assert_eq!(service.languages_enabled(), languages);
     let (plain, with_placeholders) = sample_keys(service.catalog());
     Bench {
         fingerprint: service.catalog().fingerprint().to_string(),
@@ -104,13 +120,33 @@ impl Bench {
         banto_admin_services::audit::AuditLogEntry,
         serde_json::Value,
     )> {
+        self.audit_rows_of("message_overrides").await
+    }
+
+    /// The same for `resource: "message_languages"`.
+    async fn language_audit_rows(
+        &self,
+    ) -> Vec<(
+        banto_admin_services::audit::AuditLogEntry,
+        serde_json::Value,
+    )> {
+        self.audit_rows_of("message_languages").await
+    }
+
+    async fn audit_rows_of(
+        &self,
+        resource: &str,
+    ) -> Vec<(
+        banto_admin_services::audit::AuditLogEntry,
+        serde_json::Value,
+    )> {
         let mut rows = self
             .audit
             .list(ListParams::default())
             .await
             .expect("audit list")
             .rows;
-        rows.retain(|row| row.resource == "message_overrides");
+        rows.retain(|row| row.resource == resource);
         rows.sort_by_key(|row| row.id);
         rows.into_iter()
             .map(|row| {
@@ -174,7 +210,8 @@ async fn the_read_is_public_and_never_cached() {
     let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         body,
-        json!({ "fingerprint": bench.fingerprint, "overrides": {} })
+        // This app's service has languages (none added yet).
+        json!({ "fingerprint": bench.fingerprint, "overrides": {}, "languages": [] })
     );
 
     // Every role reads it too, and it is not audited.
@@ -548,4 +585,407 @@ async fn a_refused_save_writes_nothing_and_names_the_entry() {
     assert!(bench.audit_rows().await.is_empty(), "nothing was written");
     let (_, served) = bench.call(request("GET", PUBLIC, None, None)).await;
     assert_eq!(served["overrides"], json!({}));
+}
+
+/// The four `languages` routes, as `(method, path, body)`.
+fn language_requests() -> Vec<(&'static str, String, Option<serde_json::Value>)> {
+    vec![
+        ("GET", LANGUAGES.to_string(), None),
+        (
+            "POST",
+            LANGUAGES.to_string(),
+            Some(json!({ "code": "fr", "name": "Français", "fallbackLocale": "en" })),
+        ),
+        (
+            "PUT",
+            format!("{LANGUAGES}/fr"),
+            Some(
+                json!({ "revision": "r", "name": "x", "fallbackLocale": "en", "published": true }),
+            ),
+        ),
+        ("DELETE", format!("{LANGUAGES}/fr?revision=r"), None),
+    ]
+}
+
+fn add_body(code: &str) -> serde_json::Value {
+    json!({ "code": code, "name": "Français", "fallbackLocale": "en" })
+}
+
+fn update_body(revision: &str, name: &str, published: bool) -> serde_json::Value {
+    json!({ "revision": revision, "name": name, "fallbackLocale": "en", "published": published })
+}
+
+#[tokio::test]
+async fn the_language_routes_need_an_admin_and_a_denial_is_recorded_on_message_languages() {
+    let bench = bench().await;
+    // No session: 401, not recorded.
+    for (method, path, body) in language_requests() {
+        let (status, answer) = bench.call(request(method, &path, None, body)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        assert_eq!(answer["kind"], "unauthorized");
+    }
+    assert!(bench.language_audit_rows().await.is_empty());
+
+    // A language an editor could try to touch.
+    let (status, added) = bench
+        .call(request(
+            "POST",
+            LANGUAGES,
+            Some(&bench.admin),
+            Some(add_body("fr")),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+
+    let mut refused = 0;
+    for (name, token) in [("editor", &bench.editor), ("viewer", &bench.viewer)] {
+        for (method, path, body) in language_requests() {
+            let (status, answer) = bench.call(request(method, &path, Some(token), body)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{name} {method} {path}");
+            assert_eq!(answer["kind"], "forbidden");
+            refused += 1;
+        }
+    }
+    let rows = bench.language_audit_rows().await;
+    let denied: Vec<_> = rows
+        .iter()
+        .filter(|(row, _)| row.result == "denied")
+        .collect();
+    assert_eq!(denied.len(), refused, "one denied row per refusal");
+    for (row, _) in &denied {
+        assert_eq!(row.action, "denied");
+        assert_eq!(row.resource, "message_languages");
+        assert_eq!(row.origin, "rest");
+    }
+    assert_eq!(rows.len(), refused + 1, "and only the admin's addition");
+    // The text routes' resource got none of it.
+    assert!(bench.audit_rows().await.is_empty());
+
+    let (_, listed) = bench
+        .call(request("GET", LANGUAGES, Some(&bench.admin), None))
+        .await;
+    assert_eq!(listed["languages"][0]["name"], "Français");
+    assert_eq!(listed["languages"][0]["published"], false);
+}
+
+#[tokio::test]
+async fn an_added_language_is_served_only_once_published() {
+    let bench = bench().await;
+    let (_, added) = bench
+        .call(request(
+            "POST",
+            LANGUAGES,
+            Some(&bench.admin),
+            Some(add_body("fr")),
+        ))
+        .await;
+    // Not published: not in the public answer.
+    let (_, served) = bench.call(request("GET", PUBLIC, None, None)).await;
+    assert_eq!(served["languages"], json!([]));
+
+    let (status, updated) = bench
+        .call(request(
+            "PUT",
+            "/api/message-overrides/languages/fr",
+            Some(&bench.admin),
+            Some(update_body(
+                added["revision"].as_str().unwrap(),
+                "Français",
+                true,
+            )),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let (status, served) = bench.call(request("GET", PUBLIC, None, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    // Exactly code, name and fallback: no revision, no who, no when.
+    assert_eq!(
+        served["languages"],
+        json!([{ "code": "fr", "name": "Français", "fallbackLocale": "en" }])
+    );
+}
+
+#[tokio::test]
+async fn the_life_of_a_language_is_answered_and_audited() {
+    let bench = bench().await;
+    let admin = Some(bench.admin.as_str());
+
+    // Add: unpublished, by the admin.
+    let (status, added) = bench
+        .call(request("POST", LANGUAGES, admin, Some(add_body("fr-ca"))))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    assert_eq!(added["code"], "fr-CA", "the code is made canonical");
+    assert_eq!(added["published"], false);
+    assert_eq!(added["updatedBy"], "manager");
+    let path = format!("{LANGUAGES}/fr-CA");
+
+    // Update: published.
+    let (status, updated) = bench
+        .call(request(
+            "PUT",
+            &path,
+            admin,
+            Some(update_body(
+                added["revision"].as_str().unwrap(),
+                "Canadian French",
+                true,
+            )),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["name"], "Canadian French");
+    assert_eq!(updated["published"], true);
+    assert_ne!(updated["revision"], added["revision"]);
+
+    // An update that changes nothing is written too.
+    let (status, same) = bench
+        .call(request(
+            "PUT",
+            &path,
+            admin,
+            Some(update_body(
+                updated["revision"].as_str().unwrap(),
+                "Canadian French",
+                true,
+            )),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{same}");
+    assert_ne!(same["revision"], updated["revision"]);
+
+    // A text of the language, to go with it.
+    let (status, body) = bench
+        .call(request(
+            "PUT",
+            PUBLIC,
+            admin,
+            Some(bench.save_body("fr-CA", "texte")),
+        ))
+        .await;
+    assert_eq!((status, body), (StatusCode::OK, json!({ "saved": 1 })));
+
+    // List: one language, one text, the keys that can be translated.
+    let (_, listed) = bench.call(request("GET", LANGUAGES, admin, None)).await;
+    let languages = listed["languages"].as_array().unwrap();
+    assert_eq!(languages.len(), 1);
+    assert_eq!(languages[0]["code"], "fr-CA");
+    assert_eq!(languages[0]["translated"], 1);
+    assert!(languages[0]["translatable"].as_u64().unwrap() >= 1);
+
+    // Remove with its current revision: the text goes with it.
+    let (status, body) = bench
+        .call(request(
+            "DELETE",
+            &format!("{path}?revision={}", same["revision"].as_str().unwrap()),
+            admin,
+            None,
+        ))
+        .await;
+    assert_eq!((status, body), (StatusCode::OK, json!({ "removed": 1 })));
+    let (_, listed) = bench.call(request("GET", LANGUAGES, admin, None)).await;
+    assert_eq!(listed["languages"], json!([]));
+    let (_, rows) = bench.call(request("GET", ROWS, admin, None)).await;
+    assert_eq!(rows["rows"], json!([]));
+
+    // The audit rows: create, update, update (no change), delete.
+    let audit = bench.language_audit_rows().await;
+    let shape: Vec<_> = audit
+        .iter()
+        .map(|(row, _)| {
+            (
+                row.action.as_str(),
+                row.result.as_str(),
+                row.origin.as_str(),
+                row.entity_id.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("create", "ok", "rest", Some("fr-CA")),
+            ("update", "ok", "rest", Some("fr-CA")),
+            ("update", "ok", "rest", Some("fr-CA")),
+            ("delete", "ok", "rest", Some("fr-CA")),
+        ]
+    );
+    assert!(audit
+        .iter()
+        .all(|(row, _)| row.actor_username.as_deref() == Some("manager")));
+    assert_eq!(
+        audit[0].1,
+        json!({ "changes": [
+            { "field": "/fallbackLocale", "before": null, "after": "en" },
+            { "field": "/name", "before": null, "after": "Français" },
+            { "field": "/published", "before": null, "after": false },
+        ] })
+    );
+    assert_eq!(
+        audit[1].1,
+        json!({ "changes": [
+            { "field": "/name", "before": "Français", "after": "Canadian French" },
+            { "field": "/published", "before": false, "after": true },
+        ] })
+    );
+    assert_eq!(audit[2].1, json!({ "changes": [] }));
+    assert_eq!(audit[3].1["removedOverrides"], 1);
+    assert_eq!(audit[3].1["changes"].as_array().unwrap().len(), 3);
+    let text = serde_json::to_string(&audit.iter().map(|(_, d)| d).collect::<Vec<_>>()).unwrap();
+    assert!(
+        !text.contains(added["revision"].as_str().unwrap()),
+        "no revision in a detail"
+    );
+    // The text routes' audit rows are only the text save.
+    assert_eq!(bench.audit_rows().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_refused_language_change_writes_nothing_and_leaves_no_audit_row() {
+    let bench = bench().await;
+    let admin = Some(bench.admin.as_str());
+    let (_, added) = bench
+        .call(request("POST", LANGUAGES, admin, Some(add_body("fr"))))
+        .await;
+    let revision = added["revision"].as_str().unwrap().to_string();
+    bench
+        .call(request(
+            "PUT",
+            PUBLIC,
+            admin,
+            Some(bench.save_body("fr", "x")),
+        ))
+        .await;
+    let audit_before = bench.language_audit_rows().await.len();
+    assert_eq!(audit_before, 1);
+
+    // An old revision: 409 with the language as it is, nothing changed.
+    let (status, body) = bench
+        .call(request(
+            "PUT",
+            &format!("{LANGUAGES}/fr"),
+            admin,
+            Some(update_body("old", "Changed", true)),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["kind"], "conflict");
+    assert_eq!(body["current"]["revision"], revision);
+    assert_eq!(body["current"]["name"], "Français");
+    let (status, body) = bench
+        .call(request(
+            "DELETE",
+            &format!("{LANGUAGES}/fr?revision=old"),
+            admin,
+            None,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // No revision at all: refused, nothing removed.
+    for path in [format!("{LANGUAGES}/fr"), format!("{LANGUAGES}/fr?x=1")] {
+        let (status, body) = bench.call(request("DELETE", &path, admin, None)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+        assert_eq!(body["kind"], "bad_request");
+    }
+
+    // No such language.
+    let (status, body) = bench
+        .call(request(
+            "PUT",
+            &format!("{LANGUAGES}/de"),
+            admin,
+            Some(update_body("r", "x", true)),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, _) = bench
+        .call(request(
+            "DELETE",
+            &format!("{LANGUAGES}/de?revision=r"),
+            admin,
+            None,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Refused values name their fields: a catalog locale, an empty name and
+    // a fallback that is not one; and the same code twice.
+    let (status, body) = bench
+        .call(request(
+            "POST",
+            LANGUAGES,
+            admin,
+            Some(json!({ "code": "en", "name": " ", "fallbackLocale": "zz" })),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["kind"], "validation");
+    let fields: Vec<&str> = body["field_errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|error| error["field"].as_str().unwrap())
+        .collect();
+    for field in ["code", "name", "fallbackLocale"] {
+        assert!(fields.contains(&field), "{field} in {fields:?}");
+    }
+    let (status, _) = bench
+        .call(request("POST", LANGUAGES, admin, Some(add_body("fr"))))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, body) = bench
+        .call(request(
+            "PUT",
+            &format!("{LANGUAGES}/fr"),
+            admin,
+            Some(json!({ "revision": revision, "name": "x", "fallbackLocale": "zz", "published": true })),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["field_errors"][0]["field"], "fallbackLocale");
+
+    // A body of another shape is refused before the service.
+    for (method, path, body) in [
+        (
+            "POST",
+            LANGUAGES.to_string(),
+            json!({ "code": "de", "name": "x", "fallbackLocale": "en", "published": true }),
+        ),
+        (
+            "PUT",
+            format!("{LANGUAGES}/fr"),
+            json!({ "revision": revision, "name": "x", "fallbackLocale": "en" }),
+        ),
+    ] {
+        let (status, _) = bench.call(request(method, &path, admin, Some(body))).await;
+        assert!(status.is_client_error(), "{method} {path}");
+    }
+
+    // Nothing changed: the language, its text and the audit log.
+    let (_, listed) = bench.call(request("GET", LANGUAGES, admin, None)).await;
+    assert_eq!(listed["languages"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["languages"][0]["revision"], revision);
+    assert_eq!(listed["languages"][0]["translated"], 1);
+    assert_eq!(bench.language_audit_rows().await.len(), audit_before);
+}
+
+#[tokio::test]
+async fn without_with_languages_there_are_no_language_routes_and_the_json_is_as_it_was() {
+    let bench = bench_with(false).await;
+    for (method, path, body) in language_requests() {
+        // (Without a session an unknown path under the guarded router is
+        // answered 401 by its layer, as it was before languages.)
+        let (status, _) = bench
+            .call(request(method, &path, Some(&bench.admin), body))
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    let (status, served) = bench.call(request("GET", PUBLIC, None, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        served,
+        json!({ "fingerprint": bench.fingerprint, "overrides": {} })
+    );
+    assert!(bench.language_audit_rows().await.is_empty());
 }
