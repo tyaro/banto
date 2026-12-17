@@ -5,13 +5,17 @@
  * BantoGrid enforces that (see BantoGrid.svelte's mode==='server' guard).
  */
 import type { GridColumn } from '../types';
-import { defaultFormatNumber } from '../messages';
+import { defaultFormatNumber, defaultGridMessages } from '../messages';
 import { getColumnValue } from './sort';
 
 type FormatNumber = (value: number, options?: Intl.NumberFormatOptions) => string;
 
-/** Group key/label used when the group-by column's value is null/undefined. */
-const EMPTY_GROUP_LABEL = '(なし)';
+/**
+ * `GroupEntry.key` of the null/undefined group. Not the heading's text: that
+ * is translated, and a real value may read the same ("(None)"). The NUL keeps
+ * it apart from every printable value.
+ */
+export const EMPTY_GROUP_KEY = '\u0000empty';
 
 /**
  * One collapsible group header, standing in for all of its rows in the
@@ -23,7 +27,7 @@ export interface GroupEntry<_TRow> {
 	kind: 'group';
 	/** Stable identity for the group (also the string passed to `GridState.toggleGroup`). */
 	key: string;
-	/** Display label - currently identical to `key`. */
+	/** Display text: the same as `key`, except for the null/undefined group (its key is `EMPTY_GROUP_KEY`). */
 	label: string;
 	/** Number of rows in this group (regardless of collapsed state). */
 	count: number;
@@ -101,10 +105,9 @@ export function buildGroupedView<TRow>(
 	collapsed: (key: string) => boolean,
 	/**
 	 * i18n layer 1 (docs/conventions.md §13): overridable label for the
-	 * "null/undefined group value" bucket. Defaults to the current Japanese
-	 * literal verbatim.
+	 * "null/undefined group value" bucket (`GridMessages.groupEmptyLabel`).
 	 */
-	emptyGroupLabel: string = EMPTY_GROUP_LABEL,
+	emptyGroupLabel: string = defaultGridMessages.groupEmptyLabel(),
 	/**
 	 * Number formatter for the built-in count / sum / avg aggregates
 	 * (`GridMessages.formatNumber`). Defaults to 'ja', not the device's locale.
@@ -123,7 +126,7 @@ export function buildGroupedView<TRow>(
 	const buckets = new Map<string, { row: TRow; index: number }[]>();
 	rows.forEach((row, index) => {
 		const raw = getColumnValue(row, groupColumn);
-		const key = raw === null || raw === undefined ? emptyGroupLabel : String(raw);
+		const key = raw === null || raw === undefined ? EMPTY_GROUP_KEY : String(raw);
 		let bucket = buckets.get(key);
 		if (!bucket) {
 			bucket = [];
@@ -149,7 +152,7 @@ export function buildGroupedView<TRow>(
 		entries.push({
 			kind: 'group',
 			key,
-			label: key,
+			label: key === EMPTY_GROUP_KEY ? emptyGroupLabel : key,
 			count: bucket.length,
 			aggregates,
 			collapsed: isCollapsed

@@ -51,6 +51,54 @@ describe('messages can be swapped after mount', () => {
 		expect(screen.queryByText('First')).toBeNull();
 	});
 
+	it('BantoGrid: the heading of the rows without a group value follows', async () => {
+		const state = new GridState<Row>(columns);
+		state.groupBy = 'name';
+		const { container, rerender } = render(BantoGrid<Row>, {
+			rows: [{ id: 1, name: null as unknown as string }],
+			columns,
+			state,
+			getRowId: (row: Row) => row.id
+		});
+		await tick();
+		const heading = () => container.querySelector('.group-header-row')?.textContent;
+		expect(heading()).toContain('(なし)');
+		await rerender({ messages: { groupEmptyLabel: () => '(None)' } });
+		expect(heading()).toContain('(None)');
+		expect(heading()).not.toContain('(なし)');
+	});
+
+	it('BantoGrid: the group without a value stays collapsed when its heading changes', async () => {
+		const state = new GridState<Row>(columns);
+		state.groupBy = 'name';
+		const { container, rerender } = render(BantoGrid<Row>, {
+			rows: [
+				{ id: 1, name: null as unknown as string },
+				{ id: 2, name: '(None)' }
+			],
+			columns,
+			state,
+			getRowId: (row: Row) => row.id
+		});
+		await tick();
+		const headings = () =>
+			[...container.querySelectorAll('.group-header-row')].map((el) => [
+				el.getAttribute('aria-expanded'),
+				el.textContent?.includes('(None)')
+			]);
+		(container.querySelector('.group-header-row') as HTMLElement).click();
+		await tick();
+		expect(headings()).toEqual([
+			['false', false],
+			['true', true]
+		]);
+		await rerender({ messages: { groupEmptyLabel: () => '(None)' } });
+		expect(headings()).toEqual([
+			['false', true],
+			['true', true]
+		]);
+	});
+
 	it('ColumnsMenu: the button label follows', async () => {
 		const { rerender } = render(ColumnsMenu<Row>, {
 			state: new GridState<Row>(columns),

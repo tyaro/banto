@@ -107,6 +107,7 @@
   "grid.inlineEditLateError": "Could not save {header} of {rowLabel}: {message}",
   "grid.inlineEditLateErrorDismiss": "Dismiss",
   "grid.groupCountSuffix": " ({count})",
+  "grid.groupEmptyLabel": "(None)",
   "grid.columnsMenuButton": "Columns",
   "grid.columnsMenuTitle": "Column visibility",
   "grid.columnsMenuCount": "{visible}/{total}",

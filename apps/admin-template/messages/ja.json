@@ -107,6 +107,7 @@
   "grid.inlineEditLateError": "{rowLabel}の{header}を保存できませんでした: {message}",
   "grid.inlineEditLateErrorDismiss": "閉じる",
   "grid.groupCountSuffix": "（{count}件）",
+  "grid.groupEmptyLabel": "(なし)",
   "grid.columnsMenuButton": "列",
   "grid.columnsMenuTitle": "列の表示",
   "grid.columnsMenuCount": "{visible}/{total}",

@@ -63,6 +63,8 @@ export interface GridMessages {
 	emptyState?: () => string;
 	/** BantoGrid group header's row-count suffix, given the count already formatted by `formatNumber`. */
 	groupCountSuffix?: (count: string) => string;
+	/** BantoGrid group header of the rows whose group-by value is null or undefined. */
+	groupEmptyLabel?: () => string;
 	/**
 	 * Number formatter for the group header's row count and the built-in
 	 * `count` / `sum` / `avg` aggregates (`options` carries e.g.
@@ -183,6 +185,7 @@ export const defaultGridMessages: Required<GridMessages> = {
 	inlineEditLateErrorDismiss: () => '閉じる',
 	emptyState: () => 'データがありません',
 	groupCountSuffix: (count) => `（${count}件）`,
+	groupEmptyLabel: () => '(なし)',
 	columnsMenuButton: () => '列',
 	columnsMenuTitle: () => '列の表示',
 	columnsMenuCount: (visible, total) => `${visible}/${total}`,
