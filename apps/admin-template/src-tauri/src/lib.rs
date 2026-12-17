@@ -52,9 +52,9 @@ use admin_template_core::first_boot::seed_first_boot_settings;
 use admin_template_core::items::{ImportResult, Item, ItemImportRow, ItemInput, ItemsService};
 // [scaffold:items] end
 use admin_template_core::message_overrides::{
-    message_overrides_audit_detail, MessageOverrideInput, MessageOverrideList,
-    MessageOverridesDelivery, MessageOverridesRemoved, MessageOverridesSaved,
-    MessageOverridesService,
+    message_language_audit_detail, message_overrides_audit_detail, MessageLanguage,
+    MessageLanguageList, MessageLanguageSettings, MessageLanguagesDelivery, MessageOverrideInput,
+    MessageOverrideList, MessageOverridesRemoved, MessageOverridesSaved, MessageOverridesService,
 };
 use admin_template_core::resources::AppResources;
 use admin_template_core::rest::{
@@ -76,7 +76,7 @@ use banto_core::{BantoError, FieldError, ListParams, ListResult};
 use banto_server::routes::{
     list_users_with_permissions, permission_catalog_entries, record_as, record_denied_as,
     record_failed_as, record_login_failed_as, record_write_as, MetricsProbe, SystemInfo,
-    UserWithPermissions, MESSAGE_OVERRIDES_RESOURCE,
+    UserWithPermissions, MESSAGE_LANGUAGES_RESOURCE, MESSAGE_OVERRIDES_RESOURCE,
 };
 use banto_server::{
     bind as bind_listener, bind_with_port_fallback, bind_without_fallback, lan_addrs_for_bind,
@@ -3925,13 +3925,14 @@ async fn login_notice_set_body(state: &AppState, notice: &str) -> Result<String,
 // and the same audit rows (`resource`, `action`, `entity_id`, detail) -
 // `origin` aside (conventions §1).
 
-/// The texts in use and the catalog's fingerprint. The login screen reads
-/// this before authentication (twin of REST `GET /api/message-overrides`).
+/// The texts in use, the catalog's fingerprint and (for a service that has
+/// them) the published languages. The login screen reads this before
+/// authentication (twin of REST `GET /api/message-overrides`).
 #[tauri::command]
 async fn message_overrides_get(
     state: State<'_, AppState>,
-) -> Result<MessageOverridesDelivery, BantoError> {
-    state.message_overrides.delivery().await
+) -> Result<MessageLanguagesDelivery, BantoError> {
+    state.message_overrides.delivery_with_languages().await
 }
 
 /// Every stored row with its state (admin; twin of REST
@@ -4057,6 +4058,141 @@ async fn message_overrides_reset_locale_body(
     }
     Ok(MessageOverridesRemoved {
         removed: removed.len(),
+    })
+}
+
+/// The added languages with how far each is translated (admin; twin of REST
+/// `GET /api/message-overrides/languages`). A read: not audited.
+#[tauri::command]
+async fn message_languages_list(
+    state: State<'_, AppState>,
+) -> Result<MessageLanguageList, BantoError> {
+    message_languages_list_body(&state).await
+}
+
+async fn message_languages_list_body(state: &AppState) -> Result<MessageLanguageList, BantoError> {
+    require_role(state, Role::Admin, MESSAGE_LANGUAGES_RESOURCE).await?;
+    Ok(MessageLanguageList {
+        languages: state.message_overrides.list_languages().await?,
+    })
+}
+
+/// Add a language, unpublished (admin; twin of REST
+/// `POST /api/message-overrides/languages`).
+#[tauri::command]
+async fn message_languages_add(
+    state: State<'_, AppState>,
+    code: String,
+    name: String,
+    fallback_locale: String,
+) -> Result<MessageLanguage, BantoError> {
+    message_languages_add_body(&state, &code, &name, &fallback_locale).await
+}
+
+async fn message_languages_add_body(
+    state: &AppState,
+    code: &str,
+    name: &str,
+    fallback_locale: &str,
+) -> Result<MessageLanguage, BantoError> {
+    let caller = require_role(state, Role::Admin, MESSAGE_LANGUAGES_RESOURCE).await?;
+    let change = state
+        .message_overrides
+        .add_language(code, name, fallback_locale, &caller.actor.username)
+        .await?;
+    record_ok(
+        &state.audit,
+        &caller,
+        "create",
+        MESSAGE_LANGUAGES_RESOURCE,
+        Some(&change.code),
+        Some(message_language_audit_detail(&change)),
+    )
+    .await;
+    change
+        .after
+        .ok_or_else(|| BantoError::Other("a language write returned no language".to_string()))
+}
+
+/// Set a language's name, fallback and whether it is published (admin; twin
+/// of REST `PUT /api/message-overrides/languages/{code}`).
+#[tauri::command]
+async fn message_languages_update(
+    state: State<'_, AppState>,
+    code: String,
+    revision: String,
+    name: String,
+    fallback_locale: String,
+    published: bool,
+) -> Result<MessageLanguage, BantoError> {
+    let settings = MessageLanguageSettings {
+        name,
+        fallback_locale,
+        published,
+    };
+    message_languages_update_body(&state, &code, &revision, &settings).await
+}
+
+async fn message_languages_update_body(
+    state: &AppState,
+    code: &str,
+    revision: &str,
+    settings: &MessageLanguageSettings,
+) -> Result<MessageLanguage, BantoError> {
+    let caller = require_role(state, Role::Admin, MESSAGE_LANGUAGES_RESOURCE).await?;
+    let change = state
+        .message_overrides
+        .update_language(code, revision, settings, &caller.actor.username)
+        .await?;
+    record_ok(
+        &state.audit,
+        &caller,
+        "update",
+        MESSAGE_LANGUAGES_RESOURCE,
+        Some(&change.code),
+        Some(message_language_audit_detail(&change)),
+    )
+    .await;
+    change
+        .after
+        .ok_or_else(|| BantoError::Other("a language write returned no language".to_string()))
+}
+
+/// Remove a language and its texts (admin; twin of REST
+/// `DELETE /api/message-overrides/languages/{code}?revision=`). `revision`
+/// is required: without it nothing is removed.
+#[tauri::command]
+async fn message_languages_remove(
+    state: State<'_, AppState>,
+    code: String,
+    revision: Option<String>,
+) -> Result<MessageOverridesRemoved, BantoError> {
+    message_languages_remove_body(&state, &code, revision.as_deref()).await
+}
+
+async fn message_languages_remove_body(
+    state: &AppState,
+    code: &str,
+    revision: Option<&str>,
+) -> Result<MessageOverridesRemoved, BantoError> {
+    let caller = require_role(state, Role::Admin, MESSAGE_LANGUAGES_RESOURCE).await?;
+    let revision =
+        revision.ok_or_else(|| BantoError::BadRequest("revision is required".to_string()))?;
+    let change = state
+        .message_overrides
+        .remove_language(code, revision)
+        .await?;
+    record_ok(
+        &state.audit,
+        &caller,
+        "delete",
+        MESSAGE_LANGUAGES_RESOURCE,
+        Some(&change.code),
+        Some(message_language_audit_detail(&change)),
+    )
+    .await;
+    Ok(MessageOverridesRemoved {
+        removed: change.removed_overrides,
     })
 }
 
@@ -6524,6 +6660,10 @@ pub fn run() {
             message_overrides_save,
             message_overrides_reset,
             message_overrides_reset_locale,
+            message_languages_list,
+            message_languages_add,
+            message_languages_update,
+            message_languages_remove,
             ui_settings_get,
             ui_settings_set,
             ui_settings_delete,

@@ -255,3 +255,203 @@ async fn an_admin_saves_lists_and_resets_with_the_audit_rows_of_rest() {
         ]
     );
 }
+
+/// `(action, result, entity_id, detail)` of the audit rows of
+/// `resource: "message_languages"`, oldest first.
+async fn language_audit_rows(
+    state: &AppState,
+) -> Vec<(String, String, Option<String>, serde_json::Value)> {
+    let mut rows = state
+        .audit
+        .list(ListParams::default())
+        .await
+        .expect("audit list")
+        .rows;
+    rows.retain(|row| row.resource == MESSAGE_LANGUAGES_RESOURCE);
+    rows.sort_by_key(|row| row.id);
+    rows.into_iter()
+        .map(|row| {
+            assert_eq!(row.origin, "tauri");
+            assert_eq!(row.actor_username.as_deref(), Some("someone"));
+            let detail = row
+                .detail
+                .as_deref()
+                .map(|detail| serde_json::from_str(detail).unwrap())
+                .unwrap_or(serde_json::Value::Null);
+            (row.action, row.result, row.entity_id, detail)
+        })
+        .collect()
+}
+
+fn settings(name: &str, published: bool) -> MessageLanguageSettings {
+    MessageLanguageSettings {
+        name: name.to_string(),
+        fallback_locale: "en".to_string(),
+        published,
+    }
+}
+
+#[tokio::test]
+async fn the_language_commands_need_an_admin_and_a_denial_is_recorded_on_message_languages() {
+    // No session: Unauthorized, not recorded.
+    let state = app_state().await;
+    assert!(matches!(
+        message_languages_list_body(&state).await,
+        Err(BantoError::Unauthorized)
+    ));
+    assert!(matches!(
+        message_languages_add_body(&state, "fr", "Français", "en").await,
+        Err(BantoError::Unauthorized)
+    ));
+    assert!(language_audit_rows_any(&state).await.is_empty());
+
+    for role in [Role::Editor, Role::Viewer] {
+        let state = state_as(role).await;
+        assert!(matches!(
+            message_languages_list_body(&state).await,
+            Err(BantoError::Forbidden)
+        ));
+        assert!(matches!(
+            message_languages_add_body(&state, "fr", "Français", "en").await,
+            Err(BantoError::Forbidden)
+        ));
+        assert!(matches!(
+            message_languages_update_body(&state, "fr", "r", &settings("x", true)).await,
+            Err(BantoError::Forbidden)
+        ));
+        assert!(matches!(
+            message_languages_remove_body(&state, "fr", Some("r")).await,
+            Err(BantoError::Forbidden)
+        ));
+        let rows = language_audit_rows(&state).await;
+        assert_eq!(rows.len(), 4, "one denied row per refusal");
+        assert!(rows
+            .iter()
+            .all(|(action, result, ..)| action == "denied" && result == "denied"));
+        assert!(state
+            .message_overrides
+            .list_languages()
+            .await
+            .unwrap()
+            .is_empty());
+    }
+}
+
+async fn language_audit_rows_any(state: &AppState) -> Vec<String> {
+    state
+        .audit
+        .list(ListParams::default())
+        .await
+        .unwrap()
+        .rows
+        .into_iter()
+        .filter(|row| row.resource == MESSAGE_LANGUAGES_RESOURCE)
+        .map(|row| row.action)
+        .collect()
+}
+
+#[tokio::test]
+async fn an_admin_adds_updates_and_removes_a_language_with_the_audit_rows_of_rest() {
+    let state = state_as(Role::Admin).await;
+    let key = plain_key(&state);
+
+    let added = message_languages_add_body(&state, "fr-ca", "Français", "en")
+        .await
+        .expect("add");
+    assert_eq!(added.code, "fr-CA");
+    assert!(!added.published);
+    assert_eq!(added.updated_by, "someone");
+    // Not published: not served.
+    let served = state
+        .message_overrides
+        .delivery_with_languages()
+        .await
+        .unwrap();
+    assert_eq!(served.languages, Some(vec![]));
+
+    let updated = message_languages_update_body(
+        &state,
+        "fr-CA",
+        &added.revision,
+        &settings("Canadien", true),
+    )
+    .await
+    .expect("update");
+    assert_eq!(updated.name, "Canadien");
+    let served = state
+        .message_overrides
+        .delivery_with_languages()
+        .await
+        .unwrap();
+    assert_eq!(served.languages.as_ref().map(Vec::len), Some(1));
+
+    // An update that changes nothing is written too.
+    let same = message_languages_update_body(
+        &state,
+        "fr-CA",
+        &updated.revision,
+        &settings("Canadien", true),
+    )
+    .await
+    .expect("update, nothing changed");
+    assert_ne!(same.revision, updated.revision);
+
+    // An old revision: a conflict, nothing changed, no audit row.
+    let conflict =
+        message_languages_update_body(&state, "fr-CA", &added.revision, &settings("Autre", false))
+            .await;
+    assert!(matches!(conflict, Err(BantoError::Conflict { .. })));
+    let conflict = message_languages_remove_body(&state, "fr-CA", Some(&added.revision)).await;
+    assert!(matches!(conflict, Err(BantoError::Conflict { .. })));
+    // No revision: refused, nothing removed.
+    assert!(matches!(
+        message_languages_remove_body(&state, "fr-CA", None).await,
+        Err(BantoError::BadRequest(_))
+    ));
+    let listed = message_languages_list_body(&state).await.expect("list");
+    assert_eq!(listed.languages.len(), 1);
+
+    // A text of the language goes with it.
+    message_overrides_save_body(&state, &[entry("fr-CA", &key, "texte")], None, None)
+        .await
+        .expect("save a text");
+    let removed = message_languages_remove_body(&state, "fr-CA", Some(&same.revision))
+        .await
+        .expect("remove");
+    assert_eq!(removed, MessageOverridesRemoved { removed: 1 });
+
+    let rows = language_audit_rows(&state).await;
+    assert_eq!(
+        rows.iter()
+            .map(|(action, result, entity_id, _)| (
+                action.as_str(),
+                result.as_str(),
+                entity_id.as_deref()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("create", "ok", Some("fr-CA")),
+            ("update", "ok", Some("fr-CA")),
+            ("update", "ok", Some("fr-CA")),
+            ("delete", "ok", Some("fr-CA")),
+        ]
+    );
+    // The same details as REST's.
+    assert_eq!(
+        rows[0].3,
+        serde_json::json!({ "changes": [
+            { "field": "/fallbackLocale", "before": null, "after": "en" },
+            { "field": "/name", "before": null, "after": "Français" },
+            { "field": "/published", "before": null, "after": false },
+        ] })
+    );
+    assert_eq!(
+        rows[1].3,
+        serde_json::json!({ "changes": [
+            { "field": "/name", "before": "Français", "after": "Canadien" },
+            { "field": "/published", "before": false, "after": true },
+        ] })
+    );
+    assert_eq!(rows[2].3, serde_json::json!({ "changes": [] }));
+    assert_eq!(rows[3].3["removedOverrides"], 1);
+}

@@ -97,7 +97,8 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
     `[scaffold:message-overrides]` の印で挟んだ所、`messages/{ja,en}.json` の `messageOverrides.*`、
     `e2e/visual/message-overrides-edit.spec.ts`・`message-overrides-csv.spec.ts`。
 - 編集画面だけを外すなら、上の「編集画面」の行のものと、`src/lib/banto/messageOverrides{Admin,Check,Csv,Rows}.ts`（と `.test.ts`）を消す。
-  文言は API（`PUT /api/message-overrides` など）で変えられる。
+  文言は API（`PUT /api/message-overrides` など）で変えられる。追加した表示言語も API
+  （`/api/message-overrides/languages`、`with_languages()` のときだけ）で扱え、画面は後の PR で付く。
 
 ## 5. 編集画面（`/message-overrides`）
 

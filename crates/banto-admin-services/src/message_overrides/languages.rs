@@ -330,6 +330,55 @@ pub struct MessageLanguageChange {
     pub removed_overrides: usize,
 }
 
+/// The answer of the admin's list of languages, the same on REST and Tauri.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MessageLanguageList {
+    pub languages: Vec<MessageLanguageRow>,
+}
+
+/// Audit `detail` of one change of a language (an addition, an update or a
+/// removal), the same on REST and Tauri (conventions section 1):
+/// `{ changes, changesTruncated?, removedOverrides? }`.
+///
+/// - `changes`: `{ field, before, after }` per value that changed, `field` =
+///   `/name`, `/fallbackLocale` or `/published`; a side that does not exist
+///   (before an addition, after a removal) is `null`. Only these three are
+///   compared: the revision, `updatedBy` and `updatedAt` change with every
+///   write and say nothing about what an admin did. Bounded as in
+///   [`message_overrides_audit_detail`] ([`diff_paths_clipped`]).
+/// - `removedOverrides`: how many texts went with the language; only for a
+///   removal.
+///
+/// An update that changes nothing is written all the same, so it has an
+/// empty `changes`.
+pub fn message_language_audit_detail(change: &MessageLanguageChange) -> Value {
+    fn fields(language: Option<&MessageLanguage>) -> Value {
+        let mut map = Map::new();
+        if let Some(language) = language {
+            map.insert("name".to_string(), json!(language.name));
+            map.insert(
+                "fallbackLocale".to_string(),
+                json!(language.fallback_locale),
+            );
+            map.insert("published".to_string(), json!(language.published));
+        }
+        Value::Object(map)
+    }
+    let clipped = diff_paths_clipped(
+        &fields(change.before.as_ref()),
+        &fields(change.after.as_ref()),
+        &[],
+    );
+    let mut detail = json!({ "changes": clipped.changes });
+    if clipped.truncated {
+        detail["changesTruncated"] = json!(true);
+    }
+    if change.before.is_some() && change.after.is_none() {
+        detail["removedOverrides"] = json!(change.removed_overrides);
+    }
+    detail
+}
+
 /// A published language as the screen is served it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -546,6 +546,21 @@ const isAllowedPackageImport = (spec) =>
 			rest: 'DELETE /api/message-overrides/locales/{locale}',
 			role: 'Admin'
 		},
+		{
+			tauri: 'message_languages_add',
+			rest: 'POST /api/message-overrides/languages',
+			role: 'Admin'
+		},
+		{
+			tauri: 'message_languages_update',
+			rest: 'PUT /api/message-overrides/languages/{code}',
+			role: 'Admin'
+		},
+		{
+			tauri: 'message_languages_remove',
+			rest: 'DELETE /api/message-overrides/languages/{code}',
+			role: 'Admin'
+		},
 		{ tauri: 'audit_config_apply', rest: 'PUT /api/audit-log/config', role: 'Admin' },
 		{ tauri: 'backups_create', rest: 'POST /api/backups', role: 'Admin' },
 		{ tauri: 'postgres_backups_create', rest: 'POST /api/postgres-backups', role: 'Admin' },
@@ -580,6 +595,11 @@ const isAllowedPackageImport = (spec) =>
 		{ tauri: 'system_info', rest: 'GET /api/system/info', role: 'Admin' },
 		// Issue #1266: 上書きの一覧（状態つき）は管理者だけ。配信用の読み取りは認証なしなので対象外。
 		{ tauri: 'message_overrides_list', rest: 'GET /api/message-overrides/rows', role: 'Admin' },
+		{
+			tauri: 'message_languages_list',
+			rest: 'GET /api/message-overrides/languages',
+			role: 'Admin'
+		},
 		// [scaffold:config-drafts] begin
 		// Issue #938: 設定の下書きの読み取り 5 つ（「読む」のガード。床は DUAL_PATH の 9 つと同じ読み方）。
 		{ tauri: 'config_list', rest: 'GET /api/config', role: 'Admin' },
@@ -687,6 +707,7 @@ const isAllowedPackageImport = (spec) =>
 		'login_notice_get',
 		// Issue #1266: the texts in use (no session, like `login_notice_get`) and the
 		// admin's list (role floor in ROLE_READ).
+		'message_languages_list',
 		'message_overrides_get',
 		'message_overrides_list',
 		'ping',
@@ -716,6 +737,7 @@ const isAllowedPackageImport = (spec) =>
 		'GET /api/auth/status',
 		'GET /api/login-notice',
 		'GET /api/message-overrides',
+		'GET /api/message-overrides/languages',
 		'GET /api/message-overrides/rows',
 		'GET /api/auth/check',
 		'GET /api/auth/identity',
