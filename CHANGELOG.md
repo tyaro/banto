@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): 外部利用 fixture の参照先を `v14.0.0` に更新し、[14.0.0] に検証結果を追記した。
+
 ## [14.0.0] - 2026-12-18
 
 管理者が、アプリをビルドし直さずに表示言語を足せるようになりました（言語の追加・訳・公開・公開前の試し表示・削除）。あわせて、英語表示でも日本語のまま残っていた画面側の固定文と、表のグループ化の「(なし)」を表示言語に従わせました。版の種類は **major** です。公開 API の削除・改名はありませんが、次の 1 は、既存のコードを書き換えずにタグだけ上げても実行時の値が変わります（[docs/publishing.md](docs/publishing.md#バージョニング規約)「既存の機能のままで実行時の値・意味が変わるものは `major`」）。どちらにも当てはまらないアプリは、直すコードがありません。
@@ -60,6 +62,19 @@
 - chore(fixtures): 外部利用 fixture の参照先を `v13.2.0` に更新し、[13.2.0] に検証結果を追記した。
 - fix(grid-svelte): 表のグループ化で、値が null・undefined の行の見出し「(なし)」を表示言語に合わせられるようにした（#1266 段階 4）。**A**: `GridMessages` に `groupEmptyLabel` を足した（省略できる。既定は今までの「(なし)」）。あわせて、見出しと同じ文字の実データ（値が `"(なし)"` の行など）が同じグループに混ざる不具合を直した。値が空のグループの `GroupEntry.key` は、見出しの文ではなく固定の `EMPTY_GROUP_KEY` になる（`label` は見出しの文のまま）。`buildGroupedView` や `toggleGroup` に `"(なし)"` を直接渡しているアプリは、`EMPTY_GROUP_KEY` に替える。**B**: `apps/admin-template/src/lib/banto/i18n.ts` の `gridMessages()` と `messages/{ja,en}.json` の `grid.groupEmptyLabel` を取り込む。
 - fix(i18n): 英語表示でも日本語のまま出ていた、画面側のコードが作る固定文を表示言語に従わせた（#1266 段階 4 の 1）。権限なし・競合・保存/削除の通知・接続できない・パネルの窓でできない操作・デモモードの拒否・バックアップ/添付の案内・曜日の軸ラベル・数値の入力エラーなど。サーバーが作る文は対象外（ADR-0044）。日本語表示の文は変えていない。**A（`@banto/admin-core` の追加）**: `setAdminCoreMessages`・`defaultAdminCoreMessages`・型 `AdminCoreMessages` を足した（既定は今までの日本語で、既存の公開 API は変えていない。アプリは `initBanto` の前に `() => string` を渡す。使い方は `packages/admin-core/README.md`）。**B（コピーしたテンプレートの取り込み）**: `apps/admin-template/src/lib/banto/` の `adminCoreMessages.ts`・`clientText.ts`（新規）、`setup.ts`（`setAdminCoreMessages(adminCoreMessages())` を足した）、`*Admin.ts`・`providers/demo.ts`・`i18n.ts`（`formValidationMessages` に `notANumber`）・`chart-gallery` の曜日、`messages/{ja,en}.json` の `common.*`・`backup.*`・`attachments.uploadRefused`・`validation.notANumber`。`DEMO_MODE_MESSAGE`・`UPLOAD_REFUSED_MESSAGE` の定数は関数 `demoModeMessage()`・`uploadRefusedMessage()` に替えた。あわせて `verify:architecture` の `raw-jp-in-app` が `.ts`（試験を除く）も見るようにした。スクリプトを取り込むと、派生アプリの `.ts` に直書きした日本語も失敗になる。画面に出る文は `messages` のキーへ移し、見本データや検索語は `scripts/verify-architecture.mjs` の `RAW_JP_TS_ALLOWLIST` に理由を付けて足す（アプリ名の `loginBrand.ts` は許可済み。`banto.i18n` が `"raw"` のアプリは対象外）。
+
+### 検証した組み合わせ
+
+- 外部アプリから Git 依存で導入し、dev 起動・Playwright・型検査・ビルドと Rust の `cargo check`（既定・全 feature）を確認した。
+  - タグ公開前の main（`22da88a61624b12b0f8b2814b4ef4b5e315a47d0`）で [run 50114373622](https://github.com/tyaro/banto/actions/runs/50114373622) が成功。
+  - 同じコミットのタグ `v14.0.0` で [run 50114964192](https://github.com/tyaro/banto/actions/runs/50114964192) が成功。
+- タグ経由の検証環境は Node.js 26.13.1、pnpm 10.33.0、Svelte 5.60.2、SvelteKit 3.5.2、Vite 8.4.2、vite-plugin-svelte 7.3.3、TypeScript 6.0.3、Rust 1.100.1（20ddd0171 2026-11-25）。
+- 同じ main の SHA で [Tauri check](https://github.com/tyaro/banto/actions/runs/50110005047) が成功。
+- 表示言語の追加は、Tauri 実機（Windows、ログインなしモード、日本語表示と英語表示）と NVDA で確認した（#1289 の `3f2e7ea1`。版を上げる前）。
+  - 言語の追加・公開・選択・アプリの開き直し・非公開・削除、試し表示の開始と終了、別ウィンドウの題名、試し表示中に管理者の権限を失ったとき。
+  - その後に入った、管理画面の文の中の言語名の直し（#1290）は、実機では通し直していない。
+  - 通常のログインで別の利用者に替わる場合は、実機では未確認（E2E と単体試験で確認）。
+- 派生アプリの既存の DB に `0019`・`0008` の migration を当てる確認は、実際の下流の DB では行っていない。
 
 ## [13.2.0] - 2026-12-17
 
