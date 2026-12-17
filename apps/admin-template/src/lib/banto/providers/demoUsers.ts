@@ -2,7 +2,7 @@
  * Read-only sample users for the plain-browser demo (Issue #712, conventions
  * §10). Only `usersAdmin.ts` imports this, and only in `demo` mode: there is
  * no account database there, so the users screen shows these fixed rows
- * instead of an "unavailable" dead end. Writes stay refused (`DEMO_MODE_MESSAGE`).
+ * instead of an "unavailable" dead end. Writes stay refused (`demoModeMessage()`).
  *
  * Fixed values, no randomness: the screen and its visual baselines stay stable.
  */

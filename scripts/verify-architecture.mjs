@@ -178,6 +178,29 @@ const RAW_DIMENSION_ALLOWLIST = new Map([
  */
 const RAW_JP_ALLOWLIST = new Set([]);
 
+/**
+ * 同じ検査を `.ts`（試験を除く）にも掛けたときの許可（Issue #1266 段階 4）。.svelte だけを
+ * 見ていたため、`*Admin.ts` やデモ provider が作る固定文が見逃されていた。ここに載せるのは
+ * 画面に出る文言ではなく、**見本データ・データ上の識別子・検索語**だけ。理由を必ず書く。
+ */
+const RAW_JP_TS_ALLOWLIST = new Map([
+	['apps/admin-template/src/lib/banto/sampleData.ts', '見本データ（items の行）'],
+	['apps/admin-template/src/lib/banto/treeSample.ts', '見本データ（ツリー）'],
+	['apps/admin-template/src/lib/banto/providers/demoUsers.ts', '見本データ（デモのユーザー）'],
+	['apps/admin-template/src/lib/banto/providers/demoAuditLog.ts', '見本データ（デモの監査ログ）'],
+	['apps/admin-template/src/lib/banto/providers/demo.ts', 'デモのアカウント名（見本データ）'],
+	[
+		'apps/admin-template/src/lib/banto/dashboard.ts',
+		'曜日はデータ上の識別子（表示は chart-gallery の weekdayLabel が表示言語へ直す）'
+	],
+	[
+		'apps/admin-template/src/lib/banto/loginBrand.ts',
+		'アプリ名（`pnpm rename --title` が書く。名前は訳さない。§13）'
+	],
+	['apps/admin-template/src/lib/commands.ts', 'コマンドパレットの検索語（keywords。表示はしない）'],
+	['apps/admin-template/src/routes/(app)/tree/workspace/workspaceSample.ts', '見本データ（作業台）']
+]);
+
 let failures = 0;
 const results = [];
 
@@ -995,9 +1018,12 @@ const isAllowedPackageImport = (spec) =>
 				.replace(/\/\*[\s\S]*?\*\//g, '')
 				.replace(/(^|[^:])\/\/.*$/gm, '$1');
 		let checked = 0;
-		for (const file of walk('apps/admin-template/src', ['.svelte'])) {
+		// `.ts` も見る（試験は除く）。`.svelte` だけだと `*Admin.ts` の固定文を見逃す（#1266）。
+		for (const file of walk('apps/admin-template/src', ['.svelte', '.ts'])) {
 			if (file.includes('/paraglide/')) continue; // 生成物
+			if (file.endsWith('.test.ts')) continue;
 			if (RAW_JP_ALLOWLIST.has(file)) continue;
+			if (file.endsWith('.ts') && RAW_JP_TS_ALLOWLIST.has(file)) continue;
 			checked++;
 			const lines = stripComments(read(file)).split('\n');
 			for (let i = 0; i < lines.length; i++) {
@@ -1010,7 +1036,7 @@ const isAllowedPackageImport = (spec) =>
 			}
 		}
 		if (!results.some((r) => r.includes(`[${rule}]`)))
-			pass(rule, `app 層 ${checked} .svelte コンポーネントに生の日本語リテラルなし`);
+			pass(rule, `app 層 ${checked} 個の .svelte / .ts に生の日本語リテラルなし`);
 	}
 }
 

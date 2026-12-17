@@ -51,6 +51,9 @@ export {
 } from './identityLinkMonitor.svelte';
 
 export type { FieldError, ErrorBody, NetworkFailure } from './errors';
+// Issue #1266: swap the fixed sentences admin-core builds (default Japanese).
+export { defaultAdminCoreMessages, setAdminCoreMessages } from './messages';
+export type { AdminCoreMessages } from './messages';
 export {
 	ProviderError,
 	isProviderError,

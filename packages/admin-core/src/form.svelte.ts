@@ -5,6 +5,7 @@
  */
 import { isProviderError, ProviderError, type FieldError } from './errors';
 import { invalidate } from './invalidate';
+import { adminCoreMessage } from './messages';
 import type { DeleteOneOptions } from './provider';
 import { getDataProvider, notify } from './registry.svelte';
 
@@ -99,7 +100,7 @@ export class FormResource<T> {
 				this.#id !== undefined
 					? await getDataProvider().update<T>(this.#resource, this.#id, values)
 					: await getDataProvider().create<T>(this.#resource, values);
-			notify('success', '保存しました');
+			notify('success', adminCoreMessage('saved'));
 			invalidate(this.#resource);
 			return { ok: true, row };
 		} catch (err) {
@@ -132,7 +133,7 @@ export class FormResource<T> {
 		this.lastError = null;
 		try {
 			await getDataProvider().deleteOne(this.#resource, this.#id, options);
-			notify('success', '削除しました');
+			notify('success', adminCoreMessage('deleted'));
 			invalidate(this.#resource);
 			return true;
 		} catch (err) {

@@ -4,6 +4,8 @@
  * Rust unchanged once `TauriDataProvider` lands in Phase B.
  */
 
+import { adminCoreMessage } from './messages';
+
 export interface FieldError {
 	field: string;
 	message: string;
@@ -59,11 +61,11 @@ function describe(body: ErrorBody): string {
 		// allowed to do that"), unlike 'unauthorized', which normally never
 		// reaches a toast at all (it triggers a redirect to /login instead).
 		case 'forbidden':
-			return 'この操作を行う権限がありません';
+			return adminCoreMessage('forbidden');
 		// Like 'forbidden': a toast may show it as is ("someone else changed
 		// it first"), so it is the user-facing text, not the server's message.
 		case 'conflict':
-			return '他の人が先に変更しました。最新の内容を確かめてください';
+			return adminCoreMessage('conflict');
 		case 'storage':
 			return `storage error: ${body.message}`;
 		case 'other':

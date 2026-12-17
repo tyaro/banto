@@ -25,6 +25,7 @@
  * an error: it answers `validation` (empty = publishable) in the result.
  */
 import { ProviderError, type ErrorBody, type FieldError } from '../errors';
+import { adminCoreMessage } from '../messages';
 
 /** The revision of "no draft" (what `draftDiscard` answers, and the `ifRevision` of a first save). */
 export const CONFIG_DRAFT_ABSENT_REVISION = '0';
@@ -313,7 +314,6 @@ const ERROR_KINDS = new Set([
 	'other'
 ]);
 const UNEXPECTED_RESPONSE_MESSAGE = 'unexpected config response';
-const NETWORK_ERROR_MESSAGE = 'サーバーに接続できません';
 
 function isErrorBody(value: unknown): value is ErrorBody {
 	if (typeof value !== 'object' || value === null) return false;
@@ -636,13 +636,13 @@ export function createHttpConfigDrafts(options: HttpConfigDraftsOptions): Config
 			} catch {
 				throw new ProviderError({
 					kind: 'bad_request',
-					message: '送る内容を JSON にできません'
+					message: adminCoreMessage('bodyNotJson')
 				});
 			}
 			if (body === undefined) {
 				throw new ProviderError({
 					kind: 'bad_request',
-					message: '送る内容を JSON にできません'
+					message: adminCoreMessage('bodyNotJson')
 				});
 			}
 		}
@@ -655,7 +655,7 @@ export function createHttpConfigDrafts(options: HttpConfigDraftsOptions): Config
 			});
 		} catch {
 			throw new ProviderError(
-				{ kind: 'other', message: NETWORK_ERROR_MESSAGE },
+				{ kind: 'other', message: adminCoreMessage('networkError') },
 				{ networkFailure: 'network' }
 			);
 		}

@@ -38,10 +38,10 @@ import type {
 import { identityRefusalKind, parseUserManagement } from '../provider';
 import type { ListParams, ListResult } from '../types';
 import { ProviderError, StaleAnswerError, type ErrorBody, type NetworkFailure } from '../errors';
+import { adminCoreMessage } from '../messages';
 
 const CLIENT_HEADER_NAME = 'X-Banto-Client';
 const CLIENT_HEADER_VALUE = 'banto';
-const NETWORK_ERROR_MESSAGE = 'サーバーに接続できません';
 
 const ERROR_KINDS = new Set([
 	'not_found',
@@ -115,7 +115,7 @@ async function loginRefusal(
 /** The server never answered (Issue #637): same body as ever, marked `networkFailure`. */
 function networkError(failure: NetworkFailure = 'network'): ProviderError {
 	return new ProviderError(
-		{ kind: 'other', message: NETWORK_ERROR_MESSAGE },
+		{ kind: 'other', message: adminCoreMessage('networkError') },
 		{ networkFailure: failure }
 	);
 }
@@ -126,7 +126,7 @@ function networkError(failure: NetworkFailure = 'network'): ProviderError {
  * - nothing was learned about the connection.
  */
 function callerAbortedError(): ProviderError {
-	return new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+	return new ProviderError({ kind: 'other', message: adminCoreMessage('networkError') });
 }
 
 /** Default deadline of a `createHttpDataProvider` request (Issue #637). */
@@ -424,7 +424,6 @@ export interface HttpAuthProviderOptions {
 const DEFAULT_STORAGE_KEY = 'banto.auth.token';
 
 /** `LoginResult.error` when a login was superseded (Issue #260). */
-const SUPERSEDED_MESSAGE = '別のセッションが先に確定したため、このログインは適用されませんでした';
 
 /** Does `value` look like a wire `Identity` (`GET /api/auth/identity`'s 200 body)? */
 function isIdentity(value: unknown): value is Identity {
@@ -645,7 +644,7 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 					body: JSON.stringify(sent)
 				});
 			} catch {
-				return { success: false, error: NETWORK_ERROR_MESSAGE };
+				return { success: false, error: adminCoreMessage('networkError') };
 			}
 			if (!response.ok) {
 				return { success: false, ...(await loginRefusal(response)) };
@@ -655,7 +654,7 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 				// Issue #260 (S-40): a login/logout that finished while this one
 				// was in flight (here or in another tab) wins - do not overwrite.
 				if (!writeTokenIfUnchanged(start, body.token, params.remember === true)) {
-					return { success: false, error: SUPERSEDED_MESSAGE, superseded: true };
+					return { success: false, error: adminCoreMessage('loginSuperseded'), superseded: true };
 				}
 			}
 			return { success: body.success, error: body.error };
@@ -868,7 +867,7 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 					body: JSON.stringify({ currentPassword: current, newPassword: next })
 				});
 			} catch {
-				return { success: false, error: NETWORK_ERROR_MESSAGE };
+				return { success: false, error: adminCoreMessage('networkError') };
 			}
 			// Freshness audit of #266 (P3-4, S-106): a `401` means the session
 			// this change was sent with is no longer valid - clear THAT token

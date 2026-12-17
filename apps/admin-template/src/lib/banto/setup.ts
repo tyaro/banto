@@ -46,13 +46,15 @@ import {
 	createTauriDataProvider,
 	createTauriEventProvider,
 	createTauriUiSettings,
-	initBanto
+	initBanto,
+	setAdminCoreMessages
 } from '@banto/admin-core';
 import type { Notifier, UiSettingsProvider } from '@banto/admin-core';
 // Safe to import in a plain browser (no Tauri runtime): only ever *called*
 // when isTauri() is true.
 import { invoke } from '@tauri-apps/api/core';
 import { toastStore } from '#lib/toast.svelte.js';
+import { adminCoreMessages } from './adminCoreMessages';
 import { startConnectionMonitor } from './connection.svelte';
 import { CSRF_HEADER, isDemoBuild, isTauri, probeBackend } from './environment';
 import { startMessageOverrides } from './messageOverridesLoader';
@@ -118,6 +120,10 @@ let ready = false;
  * checks {@link isBantoReady} instead and defers (`startupGate.ts`).
  */
 export const bantoReady: Promise<void> = (async () => {
+	// The fixed sentences admin-core builds follow the display language (Issue #1266);
+	// before any provider exists, so every path below (demo / http / tauri) is covered.
+	setAdminCoreMessages(adminCoreMessages());
+
 	// Deployment kind is decided explicitly (Tauri / `VITE_BANTO_DEMO` build /
 	// a definitive "no Banto API here" answer); a transient probe failure is
 	// NOT "demo" - it stays on the splash screen with a retry button until the

@@ -6,7 +6,7 @@
  * LAN browser client served by the embedded server calls `fetch()` against
  * `/api/attachments/*` (`apps/admin-template/core/src/rest.rs`), and plain
  * `vite dev`/`vite preview` demo mode rejects every export with a
- * `ProviderError` carrying `DEMO_MODE_MESSAGE` (attachments-plan §2.2: "ブラウザデモ
+ * `ProviderError` carrying `demoModeMessage()` (attachments-plan §2.2: "ブラウザデモ
  * モードでの動作...InMemory実装は作らない").
  *
  * This is the "アプリ側（コピーして書き換える対象）" layer (attachments-plan §3.1
@@ -40,6 +40,8 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { getAuthProvider, isProviderError, ProviderError, type ErrorBody } from '@banto/admin-core';
+import * as m from '#lib/paraglide/messages.js';
+import { demoModeMessage, desktopOnlyMessage, networkErrorMessage } from './clientText';
 import { CSRF_HEADER, getBantoMode } from './setup';
 
 /** Mirrors `banto_attachments::AttachmentMeta` (camelCase on the wire, attachments-plan §3.2). */
@@ -62,10 +64,8 @@ export interface OpenFolderResult {
 	path: string;
 }
 
-export const DEMO_MODE_MESSAGE = 'デモモードでは利用できません';
-
 function demoModeError(): ProviderError {
-	return new ProviderError({ kind: 'other', message: DEMO_MODE_MESSAGE });
+	return new ProviderError({ kind: 'other', message: demoModeMessage() });
 }
 
 /** Is this environment backed by a real attachments service (Tauri or the embedded server)? False in plain-browser demo mode (attachments-plan §2.2). */
@@ -105,8 +105,6 @@ async function invokeCommand<T>(cmd: string, args?: Record<string, unknown>): Pr
 		throw toProviderError(err);
 	}
 }
-
-const NETWORK_ERROR_MESSAGE = 'サーバーに接続できません';
 
 /** Same token lookup as backupsAdmin.ts/usersAdmin.ts - see those files' doc comments. */
 function currentToken(): string | null {
@@ -154,7 +152,7 @@ async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 			body: hasBody ? JSON.stringify(init.body) : undefined
 		});
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}
 
 	if (!response.ok) throw await errorFromResponse(response);
@@ -190,11 +188,13 @@ export interface UploadAttachmentOptions {
 	canSend?: () => boolean;
 }
 
-export const UPLOAD_REFUSED_MESSAGE = 'セッションが切り替わったため、送信しませんでした';
+export function uploadRefusedMessage(): string {
+	return m['attachments.uploadRefused']();
+}
 
 function refuseIfNotSendable(options: UploadAttachmentOptions | undefined): void {
 	if (options?.canSend && !options.canSend()) {
-		throw new ProviderError({ kind: 'other', message: UPLOAD_REFUSED_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: uploadRefusedMessage() });
 	}
 }
 
@@ -246,7 +246,7 @@ export async function uploadAttachment(
 			body: bytes
 		});
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}
 	if (!response.ok) throw await errorFromResponse(response);
 	return (await response.json()) as AttachmentMeta;
@@ -273,7 +273,7 @@ async function fetchThumbnailBlob(id: number): Promise<Blob> {
 	try {
 		response = await fetch(`/api/attachments/${id}/thumbnail`, { headers: authHeaders() });
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}
 	if (!response.ok) throw await errorFromResponse(response);
 	return response.blob();
@@ -291,7 +291,7 @@ async function fetchAttachmentBlob(meta: AttachmentMeta): Promise<{ blob: Blob; 
 	try {
 		response = await fetch(`/api/attachments/${meta.id}/download`, { headers: authHeaders() });
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}
 	if (!response.ok) throw await errorFromResponse(response);
 	return { blob: await response.blob(), mime: response.headers.get('content-type') ?? meta.mime };
@@ -340,7 +340,7 @@ export async function openAttachmentsFolder(): Promise<OpenFolderResult> {
 	if (getBantoMode() !== 'tauri') {
 		throw new ProviderError({
 			kind: 'other',
-			message: 'この操作はデスクトップアプリでのみ利用できます'
+			message: desktopOnlyMessage()
 		});
 	}
 	return invokeCommand<OpenFolderResult>('attachments_open_folder');

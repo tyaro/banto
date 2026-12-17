@@ -30,11 +30,13 @@
  *
  * Plain `vite dev`/`vite preview` (spec §11.1's third environment, no Rust
  * backend at all): there is no database file to back up, so every export
- * here throws/rejects with a `ProviderError` carrying `DEMO_MODE_MESSAGE`,
+ * here throws/rejects with a `ProviderError` carrying `demoModeMessage()`,
  * mirroring `usersAdmin.ts`'s `isUsersAdminAvailable()`/`demoModeError()`.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { getAuthProvider, isProviderError, ProviderError, type ErrorBody } from '@banto/admin-core';
+import * as m from '#lib/paraglide/messages.js';
+import { demoModeMessage, desktopOnlyMessage, networkErrorMessage } from './clientText';
 import { CSRF_HEADER, getBantoMode } from './setup';
 
 /** Mirrors `admin_template_core::backup::BackupInfo` (camelCase on the wire). */
@@ -65,10 +67,8 @@ export interface OpenFolderResult {
 	path: string;
 }
 
-export const DEMO_MODE_MESSAGE = 'デモモードでは利用できません';
-
 function demoModeError(): ProviderError {
-	return new ProviderError({ kind: 'other', message: DEMO_MODE_MESSAGE });
+	return new ProviderError({ kind: 'other', message: demoModeMessage() });
 }
 
 /** Is this environment backed by a real backup/restore service (Tauri or the embedded server)? False in plain-browser demo mode. */
@@ -108,8 +108,6 @@ async function invokeCommand<T>(cmd: string, args?: Record<string, unknown>): Pr
 		throw toProviderError(err);
 	}
 }
-
-const NETWORK_ERROR_MESSAGE = 'サーバーに接続できません';
 
 /** Same token lookup as usersAdmin.ts/auditLogAdmin.ts - see those files' doc comments. */
 function currentToken(): string | null {
@@ -157,7 +155,7 @@ async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 			body: hasBody ? JSON.stringify(init.body) : undefined
 		});
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}
 
 	if (!response.ok) throw await errorFromResponse(response);
@@ -234,8 +232,7 @@ export async function downloadBackup(fileName: string): Promise<void> {
 	if (getBantoMode() === 'tauri') {
 		throw new ProviderError({
 			kind: 'other',
-			message:
-				'デスクトップアプリではダウンロードできません。「フォルダを開く」から直接コピーしてください'
+			message: m['backup.downloadDesktopUnavailable']()
 		});
 	}
 
@@ -245,7 +242,7 @@ export async function downloadBackup(fileName: string): Promise<void> {
 			headers: authHeaders()
 		});
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}
 	if (!response.ok) throw await errorFromResponse(response);
 
@@ -269,7 +266,7 @@ export async function openBackupsFolder(): Promise<OpenFolderResult> {
 	if (getBantoMode() !== 'tauri') {
 		throw new ProviderError({
 			kind: 'other',
-			message: 'この操作はデスクトップアプリでのみ利用できます'
+			message: desktopOnlyMessage()
 		});
 	}
 	return invokeCommand<OpenFolderResult>('backups_open_folder');
@@ -301,7 +298,7 @@ export async function uploadAndStageRestore(file: File): Promise<void> {
 	if (getBantoMode() !== 'server') {
 		throw new ProviderError({
 			kind: 'other',
-			message: 'ファイルからのリストアはLANブラウザでのみ利用できます。一覧から選択してください'
+			message: m['backup.restoreFileLanOnly']()
 		});
 	}
 
@@ -317,7 +314,7 @@ export async function uploadAndStageRestore(file: File): Promise<void> {
 			body: bytes
 		});
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}
 	if (!response.ok) throw await errorFromResponse(response);
 }
@@ -335,9 +332,10 @@ export function isTooLargeToImport(file: File): boolean {
 	return file.size > MAX_BACKUP_IMPORT_BYTES;
 }
 
-// Same text as the Rust side's refusal. The settings screen checks first and
-// shows the translated `backup.importTooLarge` instead.
-const IMPORT_TOO_LARGE_MESSAGE = `ファイルが大きすぎます（上限 ${MAX_BACKUP_IMPORT_BYTES / (1024 * 1024)} MB）。「フォルダを開く」で開いたバックアップフォルダへ手でコピーしてください`;
+// The settings screen checks first; this is the fallback for other callers.
+function importTooLargeMessage(): string {
+	return m['backup.importTooLarge']({ maxMb: MAX_BACKUP_IMPORT_BYTES / (1024 * 1024) });
+}
 
 /**
  * `admin`-only, Tauri only (issue #1169): take a backup file chosen anywhere
@@ -355,14 +353,13 @@ export async function importBackupFile(file: File): Promise<BackupInfo> {
 	if (isTooLargeToImport(file)) {
 		throw new ProviderError({
 			kind: 'validation',
-			field_errors: [{ field: 'file', message: IMPORT_TOO_LARGE_MESSAGE }]
+			field_errors: [{ field: 'file', message: importTooLargeMessage() }]
 		});
 	}
 	if (getBantoMode() !== 'tauri') {
 		throw new ProviderError({
 			kind: 'other',
-			message:
-				'ファイルからの取り込みはデスクトップ版でのみ利用できます。LANブラウザでは「ファイルからリストア」を使ってください'
+			message: m['backup.importFileDesktopOnly']()
 		});
 	}
 	const bytes = await file.arrayBuffer();

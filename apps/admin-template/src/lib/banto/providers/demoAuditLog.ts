@@ -3,7 +3,7 @@
  * conventions §10). Only `auditLogAdmin.ts` imports this, and only in `demo`
  * mode: there is no audit database there, so the audit-log screen shows these
  * fixed rows instead of an "unavailable" dead end. Writes (the retention
- * policy) stay refused (`DEMO_MODE_MESSAGE`).
+ * policy) stay refused (`demoModeMessage()`).
  *
  * Fixed values, no randomness. The rows use the real audit vocabulary
  * (`action`, `origin`, `result`, the `detail` JSON with `changes`) so the

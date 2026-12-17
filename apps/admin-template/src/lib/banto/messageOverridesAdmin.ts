@@ -18,6 +18,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getAuthProvider, isProviderError, ProviderError, type ErrorBody } from '@banto/admin-core';
 import * as m from '#lib/paraglide/messages.js';
+import { demoModeMessage } from './clientText';
 import { CSRF_HEADER, getBantoMode } from './setup';
 import { BUILD_FINGERPRINT } from './messageOverrides';
 import type { MessageOverrideEntry } from './messageOverridesCheck';
@@ -33,7 +34,6 @@ export interface MessageOverridesRemoved {
 	removed: number;
 }
 
-export const DEMO_MODE_MESSAGE = 'デモモードでは利用できません';
 const PATH = '/api/message-overrides';
 
 const ERROR_KINDS = new Set([
@@ -113,7 +113,7 @@ async function httpRequest<T>(path: string, method: string, body?: unknown): Pro
 
 function mode(): 'tauri' | 'server' {
 	const current = getBantoMode();
-	if (current === 'demo') throw new ProviderError({ kind: 'other', message: DEMO_MODE_MESSAGE });
+	if (current === 'demo') throw new ProviderError({ kind: 'other', message: demoModeMessage() });
 	return current;
 }
 

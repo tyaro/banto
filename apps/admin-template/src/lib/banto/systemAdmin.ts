@@ -14,11 +14,12 @@
  *
  * Plain `vite dev`/`vite preview` (demo mode, no Rust backend at all): there is
  * no live server to probe, so `getSystemInfo` rejects with a `ProviderError`
- * carrying `DEMO_MODE_MESSAGE`, and the settings card is hidden via
+ * carrying `demoModeMessage()`, and the settings card is hidden via
  * `isSystemInfoAvailable()` - mirroring the audit/backups cards.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { getAuthProvider, isProviderError, ProviderError, type ErrorBody } from '@banto/admin-core';
+import { demoModeMessage, networkErrorMessage } from './clientText';
 import { CSRF_HEADER, getBantoMode } from './setup';
 
 /**
@@ -71,10 +72,8 @@ export interface SystemMetrics {
 	cpuCount: number;
 }
 
-export const DEMO_MODE_MESSAGE = 'デモモードでは利用できません';
-
 function demoModeError(): ProviderError {
-	return new ProviderError({ kind: 'other', message: DEMO_MODE_MESSAGE });
+	return new ProviderError({ kind: 'other', message: demoModeMessage() });
 }
 
 /** Is this environment backed by a real server to probe (Tauri or the embedded server)? False in plain-browser demo mode. */
@@ -115,8 +114,6 @@ async function invokeCommand<T>(cmd: string, args?: Record<string, unknown>): Pr
 	}
 }
 
-const NETWORK_ERROR_MESSAGE = 'サーバーに接続できません';
-
 /** Same token lookup as auditLogAdmin.ts - see that file's doc comment. */
 function currentToken(): string | null {
 	const auth = getAuthProvider() as { getToken?: () => string | null };
@@ -143,7 +140,7 @@ async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 			body: hasBody ? JSON.stringify(init.body) : undefined
 		});
 	} catch {
-		throw new ProviderError({ kind: 'other', message: NETWORK_ERROR_MESSAGE });
+		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}
 
 	if (!response.ok) {

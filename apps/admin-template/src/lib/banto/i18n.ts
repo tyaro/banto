@@ -123,6 +123,7 @@ export function formValidationMessages(): ValidationMessages {
 		minLength: (_def, min) => m['validation.minLength']({ min }),
 		maxLength: (_def, max) => m['validation.maxLength']({ max }),
 		pattern: () => m['validation.pattern'](),
+		notANumber: () => m['validation.notANumber'](),
 		dateInvalid: () => m['validation.dateInvalid'](),
 		dateMin: (_def, min) => m['validation.dateMin']({ min }),
 		dateMax: (_def, max) => m['validation.dateMax']({ max }),

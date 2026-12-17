@@ -21,6 +21,7 @@
  * tab to hear from (no `storage` events for it).
  */
 import type { AuthProvider, CredentialRevision, ResolvedAuth } from '@banto/admin-core';
+import * as m from '#lib/paraglide/messages.js';
 
 const AUTH_KEY = 'banto.auth.demo';
 
@@ -66,13 +67,13 @@ export function createDemoAuthProvider(): AuthProvider {
 			const start = revision();
 			const { username, password } = params as { username?: string; password?: string };
 			if (username !== 'admin' || password !== 'admin') {
-				return { success: false, error: 'ユーザー名またはパスワードが違います' };
+				return { success: false, error: m['common.wrongCredentials']() };
 			}
 			if (!writeIfUnchanged(start, true)) {
 				return {
 					success: false,
 					superseded: true,
-					error: '別のセッションが先に確定したため、このログインは適用されませんでした'
+					error: m['common.loginSuperseded']()
 				};
 			}
 			return { success: true };
@@ -102,7 +103,7 @@ export function createDemoAuthProvider(): AuthProvider {
 		// the settings page hides the password-change section when this
 		// resolves to `success: false` (see its "note" fallback).
 		async changePassword() {
-			return { success: false, error: 'デモモードでは変更できません' };
+			return { success: false, error: m['common.demoModeReadOnly']() };
 		}
 	};
 }

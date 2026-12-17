@@ -21,7 +21,7 @@ vi.mock('./setup', () => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
-import { UPLOAD_REFUSED_MESSAGE, getAttachmentBlob, uploadAttachment } from './attachmentsAdmin';
+import { getAttachmentBlob, uploadAttachment, uploadRefusedMessage } from './attachmentsAdmin';
 
 const meta = { id: 1, fileName: 'a.txt' };
 
@@ -100,7 +100,7 @@ describe.each(['server', 'tauri'] as const)('uploadAttachment canSend (%s)', (mo
 		// Logout / another login while the file is still being read.
 		live = false;
 		release();
-		await expect(upload).rejects.toMatchObject({ body: { message: UPLOAD_REFUSED_MESSAGE } });
+		await expect(upload).rejects.toMatchObject({ body: { message: uploadRefusedMessage() } });
 		expect(sent()).toBe(0);
 	});
 
