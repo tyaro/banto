@@ -460,13 +460,20 @@ export async function startMessageOverrides(mode: 'tauri' | 'server'): Promise<v
 			await loaded;
 			return;
 		}
+		// Loaded here like `$app/paths`, and only for such a tab: it reads
+		// SvelteKit's navigation state. Without it the page is loaded again at once.
+		const reload = await import('./messageTrialReload').then(
+			(module) => module.reloadWhenSettled,
+			() => undefined
+		);
 		// The ordinary read still runs, with its stored copy: the trial is put on top of it.
 		await startMessageTrial({
 			code,
 			fingerprint: BUILD_FINGERPRINT,
 			mode,
 			usual: loaded.then(() => usual),
-			forget: forgetTrial
+			forget: forgetTrial,
+			reload
 		});
 	} catch {
 		// The standard texts are always there.

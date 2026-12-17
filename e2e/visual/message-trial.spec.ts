@@ -1,7 +1,8 @@
 /**
  * Trying an added language out on one tab before it is published (Issue #1266, ADR-0044
  * "試し表示"): the ways in, the band every screen shows, the display-language picker meanwhile,
- * and what happens when the texts cannot be read.
+ * what happens when the texts cannot be read, and that it ends when the session is no longer
+ * the administrator's it was read for.
  *
  * The preview has no server, so the routes are answered here by a small stand-in, as
  * message-languages.spec.ts does. It serves the public delivery by the server's rule (only
@@ -49,6 +50,14 @@ interface Server {
 	admin: 'ok' | 'down';
 	/** The fingerprint the row list names (another build's when changed). */
 	rowsFingerprint: string;
+	/**
+	 * How the session is confirmed: as it is, a server that cannot answer (500), or one that stops
+	 * answering once the texts of a trial are shown - it answers until the confirmation that follows
+	 * the two lists (the one a trial asks for right before it shows them), and no more after that.
+	 * A screen's guard confirms the session only when the screen is loaded, so this is how a page
+	 * that already shows the language meets a confirmation.
+	 */
+	identity: 'ok' | 'down' | 'downOnceShown';
 }
 
 const FR: Language = { code: 'fr', name: 'Français', fallbackLocale: 'en', published: false };
@@ -69,7 +78,8 @@ const newServer = (): Server => ({
 	],
 	role: 'admin',
 	admin: 'ok',
-	rowsFingerprint: FINGERPRINT
+	rowsFingerprint: FINGERPRINT,
+	identity: 'ok'
 });
 
 /** Makes the page a LAN browser of `server`, signed in, with `chosen` as its stored display language. */
@@ -79,6 +89,8 @@ async function attach(page: Page, server: Server, chosen: string = 'ja'): Promis
 		localStorage.setItem('banto.locale', chosen);
 		sessionStorage.setItem('banto.auth.token', 'stubbed');
 	}, chosen);
+	const listsRead = new Set<string>();
+	let confirmedSinceLists = 0;
 	await page.route(/\/api\//, async (route) => {
 		const request = route.request();
 		const path = decodeURIComponent(new URL(request.url()).pathname);
@@ -121,6 +133,8 @@ async function attach(page: Page, server: Server, chosen: string = 'ja'): Promis
 				});
 			}
 			if (server.admin === 'down') return route.fulfill({ status: 503, body: 'down' });
+			listsRead.add(path);
+			confirmedSinceLists = 0;
 			if (path.endsWith('/rows')) {
 				return route.fulfill({
 					json: {
@@ -143,6 +157,12 @@ async function attach(page: Page, server: Server, chosen: string = 'ja'): Promis
 					}))
 				}
 			});
+		}
+		if (path === '/api/auth/identity') {
+			const shown = listsRead.size === 2 && ++confirmedSinceLists > 1;
+			if (server.identity === 'down' || (server.identity === 'downOnceShown' && shown)) {
+				return route.fulfill({ status: 500, json: { kind: 'internal', message: 'down' } });
+			}
 		}
 		const replies: Record<string, unknown> = {
 			'/api/auth/check': { ok: true },
@@ -516,6 +536,96 @@ test('a screen without the shell (a popped-out panel) shows the band too', async
 	await page.goto('/panel/nothing');
 	await expect(band(page)).toHaveCount(1);
 	await expect(band(page)).toBeVisible();
+});
+
+/** Opens a screen with a trial of `fr` whose guard cannot verify the session: the 503 page, the language shown. */
+async function openOnErrorPage(page: Page, server: Server) {
+	server.identity = 'downOnceShown';
+	await page.goto('/dashboard?banto-messages=try:fr');
+	// The page's own words are in the language's fallback (English).
+	const retry = page.getByRole('button', { name: copy.en['app.error.retry'], exact: true });
+	await expect(retry).toBeVisible();
+	await expect(band(page)).toHaveAttribute('data-trial', 'on');
+	return retry;
+}
+
+test('the error page a screen of the shell ends on shows the band and its way out, once', async ({
+	page
+}) => {
+	const server = newServer();
+	await attach(page, server);
+	// The guard of the screen cannot verify the session: the 503 page, without the shell.
+	const retry = await openOnErrorPage(page, server);
+	await expect(page.getByRole('navigation')).toHaveCount(0);
+	// The session was not confirmed as anybody else's: the trial goes on, and says so.
+	await expect(band(page)).toHaveCount(1);
+	await expect(band(page)).toBeInViewport();
+	await expect(page.getByTestId('message-trial-text')).toHaveText(
+		t('messageOverrides.trialBand', { name: 'Français' })
+	);
+	await expect(page.getByTestId('message-trial-end')).toHaveCount(1);
+	await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+	await expect.poll(() => choice(page)).toBe('try:fr');
+
+	// The server answers again: the shell is back in the language, with one band - its own.
+	server.identity = 'ok';
+	await retry.click();
+	await expect(link(page, 'Paramètres')).toBeVisible();
+	await expect(band(page)).toHaveCount(1);
+	await expect(band(page)).toHaveAttribute('data-trial', 'on');
+
+	// A trial that could not even be started says so there too, and its way out works.
+	server.identity = 'down';
+	await page.reload();
+	await expect(retry).toHaveCount(0); // the usual texts
+	await expect(
+		page.getByRole('button', { name: copy.ja['app.error.retry'], exact: true })
+	).toBeVisible();
+	await expect(band(page)).toHaveCount(1);
+	await expect(band(page)).toHaveAttribute('data-trial', 'failed');
+	await expect(page.getByTestId('message-trial-reload')).toHaveCount(1);
+	await expect(page.getByTestId('message-trial-end')).toHaveCount(1);
+	await reopening(page, () => page.getByTestId('message-trial-end').click());
+	await expect(
+		page.getByRole('button', { name: copy.ja['app.error.retry'], exact: true })
+	).toBeVisible();
+	await expect(band(page)).toHaveCount(0);
+	await expect.poll(() => choice(page)).toBeNull();
+});
+
+test("the same user loses the administrator's role: the next confirmation of the session ends the trial, and nothing of the language stays", async ({
+	page
+}) => {
+	const server = newServer();
+	await attach(page, server);
+	const retry = await openOnErrorPage(page, server);
+	await expect.poll(() => choice(page)).toBe('try:fr');
+
+	// Still the same account and the same token - only the role. The screen that opens next
+	// confirms the session; the page is then loaded again, once.
+	server.role = 'viewer';
+	server.identity = 'ok';
+	let loads = 0;
+	page.on('load', () => loads++);
+	await reopening(page, () => retry.click());
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(link(page, 'Paramètres')).toHaveCount(0);
+	await expect(link(page, 'Home board')).toHaveCount(0);
+	await expect(band(page)).toHaveCount(0);
+	await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+	await expect.poll(() => choice(page)).toBeNull();
+	expect(loads).toBe(1);
+
+	// Gone for good: a reload does not ask for the texts again.
+	const asked: string[] = [];
+	page.on('request', (request) => {
+		const { pathname } = new URL(request.url());
+		if (pathname.startsWith('/api/message-overrides/')) asked.push(pathname);
+	});
+	await page.reload();
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(band(page)).toHaveCount(0);
+	expect(asked).toEqual([]);
 });
 
 // [scaffold:commandPalette] begin

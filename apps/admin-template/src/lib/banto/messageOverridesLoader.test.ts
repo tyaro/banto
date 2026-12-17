@@ -19,8 +19,51 @@ import {
 
 const tauri = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: tauri.invoke }));
-// Only the trial's reads ask for the credential (`messageTrial.ts`).
-vi.mock('@banto/admin-core', () => ({ getAuthProvider: () => ({ getToken: () => null }) }));
+// Only a trial asks for the credential and the session (`messageTrial.ts`): an
+// administrator is signed in until a test says otherwise (`signedIn.who`).
+const signedIn = vi.hoisted(() => ({
+	who: { id: '1', name: 'Admin', role: 'admin', accountId: 'uid-1' } as {
+		id: string;
+		name: string;
+		role: string;
+		accountId: string;
+	} | null,
+	controller: null as { resolve(): Promise<unknown> } | null
+}));
+const ADMIN = signedIn.who;
+// What loads the page again after a trial ended with its session (it waits for SvelteKit's navigation).
+const trialReload = vi.hoisted(() => ({ reloadWhenSettled: vi.fn() }));
+vi.mock('./messageTrialReload', () => trialReload);
+vi.mock('@banto/admin-core', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('@banto/admin-core')>();
+	const revision = '1.0' as ReturnType<
+		import('@banto/admin-core').AuthProvider['credentialRevision']
+	>;
+	const controller = actual.createSessionController(
+		{
+			login: async () => ({ success: true }),
+			logout: async () => {},
+			resolve: async () =>
+				signedIn.who === null
+					? { status: 'none', checked: revision, current: revision }
+					: {
+							status: 'active',
+							checked: revision,
+							current: revision,
+							identity: { ...signedIn.who }
+						},
+			credentialRevision: () => revision,
+			onCredentialChanged: () => () => {}
+		},
+		{ onNone: () => {}, onActive: () => {} }
+	);
+	signedIn.controller = controller;
+	return {
+		...actual,
+		getAuthProvider: () => ({ getToken: () => null }),
+		getSessionController: () => controller
+	};
+});
 
 const FP = 'a'.repeat(64);
 const OTHER_FP = 'b'.repeat(64);
@@ -588,6 +631,8 @@ describe('messageOverridesCopyKey', () => {
 describe('startMessageOverrides (the app wiring)', () => {
 	beforeEach(() => {
 		vi.resetModules();
+		signedIn.who = ADMIN;
+		trialReload.reloadWhenSettled.mockReset();
 		tauri.invoke.mockReset();
 	});
 	afterEach(() => void vi.unstubAllGlobals());
@@ -842,6 +887,18 @@ describe('startMessageOverrides (the app wiring)', () => {
 			}
 		);
 
+		it('nobody is signed in: the administrator routes are not even asked', async () => {
+			const fetchMock = server(allowed);
+			signedIn.who = null;
+			const { session, runtime, loader } = await page('?banto-messages=try:fr');
+			const trial = await import('./messageTrial');
+			await loader.startMessageOverrides('server');
+			expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/message-overrides']);
+			expect(trial.messageTrial()).toEqual({ status: 'off' });
+			expect(session.data.size).toBe(0);
+			expect(runtime.overrideMessage('common.save', 'en')).toBeUndefined();
+		});
+
 		it('no connection for the trial: as usual, and the tab still remembers it', async () => {
 			server(() => Promise.reject(new TypeError('Failed to fetch')));
 			const { session, runtime, loader } = await page('?banto-messages=try:fr');
@@ -857,8 +914,11 @@ describe('startMessageOverrides (the app wiring)', () => {
 			const { session, runtime, loader } = await page('?banto-messages=try:fr');
 			const trial = await import('./messageTrial');
 			await loader.startMessageOverrides('server');
-			expect(trial.trialSessionEnded({ status: 'none', owner: null })).toBe(true);
-			expect(trial.endMessageTrial()).toBe(true);
+			expect(trial.messageTrial().status).toBe('on');
+			signedIn.who = null;
+			await signedIn.controller?.resolve();
+			expect(trial.messageTrial()).toEqual({ status: 'off' });
+			expect(trialReload.reloadWhenSettled).toHaveBeenCalledTimes(1);
 			expect(session.data.size).toBe(0);
 			expect(runtime.overrideMessage('common.save', 'en')).toBeUndefined();
 			expect(runtime.overrideMessage('common.cancel', 'en')).toBe('Abort');

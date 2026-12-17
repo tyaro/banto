@@ -125,8 +125,11 @@
 		{:else}
 			<!-- A tab that tries a language out says so on every screen (ADR-0044
 			     "試し表示"). The shell shows the band under its own header; the
-			     screens without a shell (login, a popped-out panel) get it here. -->
-			{#if !page.route.id?.startsWith('/(app)')}
+			     screens without a shell (login, a popped-out panel) get it here.
+			     So does the error page: `+error.svelte` is this layout's own - the
+			     only one - so it replaces the shell also when a load under `(app)`
+			     fails (the guard's 503), while `page.route.id` still names `(app)`. -->
+			{#if !page.route.id?.startsWith('/(app)') || page.error !== null}
 				<MessageTrialBand />
 			{/if}
 			{@render children()}

@@ -6,7 +6,8 @@
 	 * Renders nothing on any other tab.
 	 *
 	 * - Mounted by the shell under its header (`(app)/+layout.svelte`) and by the
-	 *   root layout for the screens without a shell (login, a popped-out panel).
+	 *   root layout for the screens without a shell (login, a popped-out panel,
+	 *   the error page - also the one a screen of the shell ends on).
 	 *   It stays in the flow and sticks below the header, so it never covers the
 	 *   page; its height is published as `--banto-trial-band-height` for the
 	 *   launcher bar that sits at the top.
@@ -17,44 +18,26 @@
 	 *   administrator's name for the language is plain text. `lang` says so to a
 	 *   screen reader: the page itself is in the tried language.
 	 * - Not a live region (it holds buttons, Issue #1055), and not printed.
-	 * - It also ends the trial when the session does (a logout, an expired
-	 *   session, another user): the texts leave the memory at once, and the page
-	 *   is reloaded as soon as the logout's own sequence and any navigation are
-	 *   over (`logout.svelte.ts`), so nothing of the language stays on the login
-	 *   screen or for the next user.
+	 * - It only shows the trial. Ending it with the session is
+	 *   `messageTrial.ts`'s own work (it follows the session controller, with or
+	 *   without a band on screen); the band goes when the trial does.
 	 */
-	import { getSessionController } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
 	import { chosenLocale } from '#lib/banto/displayLanguage.js';
-	import { isLeavingForLogin } from '#lib/banto/logout.svelte.js';
 	import { reopenWithMessages } from '#lib/banto/messageOverridesLoader.js';
-	import { endMessageTrial, messageTrial, trialSessionEnded } from '#lib/banto/messageTrial.js';
-	import { isNavigationSettled } from '#lib/banto/navigationSettled.svelte.js';
+	import { messageTrial, onMessageTrialChange } from '#lib/banto/messageTrial.js';
 
-	/** Fixed for the page: a trial starts and ends with a page load. */
-	const trial = messageTrial();
+	/** A trial starts with a page load; it can end (with its session) while the page is shown. */
+	let trial = $state.raw(messageTrial());
 	const own = { locale: chosenLocale() };
 	let dismissed = $state(false);
 	let height = $state(0);
 
-	const SETTLE_POLL_MS = 50;
-	const SETTLE_MAX_MS = 10_000;
-
-	async function reloadWhenSettled(): Promise<void> {
-		for (
-			let waited = 0;
-			waited < SETTLE_MAX_MS && (isLeavingForLogin() || !isNavigationSettled());
-			waited += SETTLE_POLL_MS
-		) {
-			await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
-		}
-		location.reload();
-	}
-
 	$effect(() => {
-		if (trial.status !== 'on' && trial.status !== 'failed') return;
-		const { status, owner } = getSessionController().snapshot;
-		if (trialSessionEnded({ status, owner }) && endMessageTrial()) void reloadWhenSettled();
+		trial = messageTrial();
+		return onMessageTrialChange(() => {
+			trial = messageTrial();
+		});
 	});
 
 	$effect(() => {

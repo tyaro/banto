@@ -102,7 +102,7 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
     `tsconfig.json` の `include` の `"vite"`、
     `src/lib/commands.ts` の `messagesCommands` と import（`commands.test.ts` の該当の試験も）、
     `messages/{ja,en}.json` の `commandPalette.groupMessages`・`commandPalette.messages{Standard,Custom,TrialEnd}`。
-    試し表示: `src/lib/banto/messageTrial.ts`（と `.test.ts`）、`src/lib/components/MessageTrialBand.svelte` と 2 つのレイアウト
+    試し表示: `src/lib/banto/messageTrial.ts`・`messageTrialReload.ts`（と `.test.ts`）、`src/lib/components/MessageTrialBand.svelte` と 2 つのレイアウト
     （`routes/+layout.svelte`・`routes/(app)/+layout.svelte`）の import と置いた所、`displayLanguage.ts` の `setTrialLanguage` まわり、
     `locale.ts` と設定の「表示言語」（`AppearanceSection.svelte`）の `trialLanguage()` を見ている所、`settings.languageTrial`、
     `e2e/visual/message-trial.spec.ts`。
@@ -195,11 +195,17 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
 - **始める**: 言語の管理画面の各行、または編集画面でその言語を開いているときの「試し表示」。いまのページが、同じタブで開き直る。
   URL なら `?banto-messages=try:<コード>`（例: `?banto-messages=try:fr`）。
 - **終わる**: 画面の上の帯の「試し表示を終了」、検索欄（`Ctrl+K`）の「試し表示を終了（このタブだけ）」、`?banto-messages=custom`、
-  またはタブを閉じる。ログアウトしたとき・セッションが切れたとき・別の利用者に替わったときも終わる（ページが 1 回読み直される）。
-- 試し表示の間は、どの画面にも帯が出る。ほかのタブ・ほかの利用者・保存してある表示言語は変わらない。設定の「表示言語」は
+  またはタブを閉じる。ログアウトしたとき・セッションが切れたとき・別の利用者に替わったとき・自分の管理者のロールが
+  外されたときも終わる（その場で通常の文言に戻り、ページが 1 回読み直される）。別のタブでログインし直したときなど、
+  セッションを確かめ直す間も終わる（同じ利用者なら、もう一度始めればよい）。
+- 試し表示の間は、どの画面にも帯が出る（エラー画面にも）。ほかのタブ・ほかの利用者・保存してある表示言語は変わらない。設定の「表示言語」は
   操作できず、保存してある選択を見せる。
 - 訳は管理者の口（`/api/message-overrides/languages`・`/rows`）から読むので、管理者でない人が URL を開いても何も起きない。
-  読み込めなかったとき（通信の失敗・5 秒の時間切れ）は、通常の文言で開き、帯に再読み込みと終了のボタンが出る。
+  画面は、読む前と当てる直前にセッションを確かめ、読んだときと同じ管理者のセッションにだけ訳を出す（途中で利用者が
+  替わった・ロールが外されたら、訳は捨てる）。**派生アプリが管理者の口のガードを変えたら（ロールの床を変える・権限で守る）、
+  `messageTrial.ts` の `mayTry` も同じ条件に揃える**。
+  読み込めなかったとき（通信の失敗・セッションを確かめられない・全体で 5 秒の時間切れ）は、通常の文言で開き、帯に
+  再読み込みと終了のボタンが出る。
 - 指定は 3 節の「標準の文言で開き直す」と同じ仕組みで、タブが覚えるのはどちらか 1 つ。訳はそのページのメモリにだけ置く
   （`src/lib/banto/messageTrial.ts`、帯は `src/lib/components/MessageTrialBand.svelte`）。
 
