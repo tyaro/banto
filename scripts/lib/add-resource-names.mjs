@@ -73,6 +73,7 @@ const RESERVED_RESOURCE_NAMES = new Set([
 	'first_boot',
 	'items',
 	'login_notice',
+	'message_languages',
 	'message_overrides',
 	'permissions',
 	'reach_check',

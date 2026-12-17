@@ -1213,7 +1213,7 @@ const isAllowedPackageImport = (spec) =>
 // アプリ向けの土台だけの組（`migrations-joiner-sqlite/`・`migrations-joiner-postgres/`。`users` が
 // 無い）。リリース済みの従来の組は追記のみで、`ui_settings`・`auth.disabled` の既定が `users` に
 // 依るので、土台の側だけを取り出せない。そこで土台の表（settings・audit_log・ui_settings・
-// message_overrides・attachments・設定の下書きの 4 表）の定義が 2 か所にある。片方の組にだけ列や索引を足すと、
+// message_overrides・message_languages・attachments・設定の下書きの 4 表）の定義が 2 か所にある。片方の組にだけ列や索引を足すと、
 // その組のアプリだけが静かに壊れる（サービス層は 1 つで、両方の組の DB に同じ SQL を流す）。
 // ここで、migration を順に流した結果の「同じ名前の表・列・索引」を方言ごとに突き合わせる。比べる表は
 // 一覧（必須の土台の表＋有効な任意の機能の表）で決め、両方の組にあること・参加の組にそれ以外が無いことも見る
