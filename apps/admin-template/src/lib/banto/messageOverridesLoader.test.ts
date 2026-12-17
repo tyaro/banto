@@ -5,7 +5,7 @@
  * undone by an older copy.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MessageOverrideDelivery } from './messageOverrides';
+import type { AddedLanguage, MessageOverrideDelivery } from './messageOverrides';
 import {
 	loadMessageOverrides,
 	MESSAGE_OVERRIDES_TIMEOUT_MS,
@@ -47,22 +47,27 @@ const copyOf = (storage: ReturnType<typeof memoryStorage>) => {
 	expect(copies).toHaveLength(1);
 	return copies[0];
 };
-const stored = (delivery: MessageOverrideDelivery) =>
-	memoryStorage({ [`${KEY}#earlier`]: JSON.stringify(delivery) });
+const stored = (
+	delivery: Omit<MessageOverrideDelivery, 'languages'> & { languages?: readonly AddedLanguage[] }
+) => memoryStorage({ [`${KEY}#earlier`]: JSON.stringify(delivery) });
 
 /** Runs one load; `applied` is what the page ends up with (`undefined` = never called). */
 async function load(
 	options: Partial<LoadMessageOverridesOptions> & Pick<LoadMessageOverridesOptions, 'read'>
 ) {
 	const applied: Array<MessageOverrideDelivery['overrides'] | null> = [];
+	const languages: Array<readonly AddedLanguage[]> = [];
 	const source = await loadMessageOverrides({
 		fingerprint: FP,
 		storage: null,
 		copyKey: KEY,
-		apply: (overrides) => void applied.push(overrides),
+		apply: (overrides, list) => {
+			applied.push(overrides);
+			languages.push(list);
+		},
 		...options
 	});
-	return { source, applied };
+	return { source, applied, languages };
 }
 const answers = (value: unknown) => () => Promise.resolve(value);
 const fails = () => Promise.reject(new Error('offline'));
@@ -76,7 +81,7 @@ describe('loadMessageOverrides: a read that succeeded', () => {
 		});
 		expect(source).toBe('server');
 		expect(applied).toEqual([SAVE]);
-		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: SAVE });
+		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: SAVE, languages: [] });
 	});
 
 	it('ADR: an empty delivery replaces the copy, so a later failed read shows the standard texts', async () => {
@@ -87,7 +92,7 @@ describe('loadMessageOverrides: a read that succeeded', () => {
 		});
 		expect(first.source).toBe('server');
 		expect(first.applied).toEqual([{}]);
-		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: {} });
+		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: {}, languages: [] });
 		const second = await load({ read: fails, storage });
 		expect(second.applied).toEqual([{}]);
 	});
@@ -263,7 +268,7 @@ describe('loadMessageOverrides: the time limit', () => {
 		answer({ fingerprint: FP, overrides: {} });
 		await vi.advanceTimersByTimeAsync(0);
 		expect(applied).toEqual([SAVE]); // this page keeps what it started with
-		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: {} });
+		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: {}, languages: [] });
 	});
 
 	/** Starts a read that is answered by hand, after the page gave up waiting. */
@@ -288,7 +293,7 @@ describe('loadMessageOverrides: the time limit', () => {
 		vi.setSystemTime(Date.now() + shift);
 		// Another read starts later and finishes first: the texts were reset meanwhile.
 		await load({ read: answers({ fingerprint: FP, overrides: {} }), storage });
-		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: {} });
+		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: {}, languages: [] });
 		await answer({ fingerprint: FP, overrides: SAVE });
 		const offline = await load({ read: fails, storage });
 		expect(offline.applied).not.toContainEqual(SAVE);
@@ -322,7 +327,7 @@ describe('loadMessageOverrides: the time limit', () => {
 		await first({ fingerprint: FP, overrides: SAVE });
 		expect((await load({ read: fails, storage })).source).toBe('standard');
 		await load({ read: answers({ fingerprint: FP, overrides: SAVE }), storage });
-		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: SAVE });
+		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: SAVE, languages: [] });
 	});
 
 	it('a copy that cannot be written in full still keeps an older answer from being used', async () => {
@@ -381,6 +386,69 @@ describe('loadMessageOverrides: a build without the hook', () => {
 		expect(source).toBe('off');
 		expect(read).not.toHaveBeenCalled();
 		expect(applied).toEqual([]);
+	});
+});
+
+describe('loadMessageOverrides: the languages an administrator added', () => {
+	const FR = { code: 'fr', name: 'Français', fallbackLocale: 'en' };
+	const TEXTS = { fr: { 'common.save': 'Enregistrer' } };
+
+	it('hands the delivered list over with the texts and stores it with the copy', async () => {
+		const storage = memoryStorage();
+		const online = await load({
+			read: answers({ fingerprint: FP, overrides: TEXTS, languages: [FR] }),
+			storage
+		});
+		expect(online.languages).toEqual([[FR]]);
+		expect(copyOf(storage)).toEqual({ fingerprint: FP, overrides: TEXTS, languages: [FR] });
+		const offline = await load({ read: fails, storage });
+		expect(offline.source).toBe('copy');
+		expect(offline.languages).toEqual([[FR]]);
+	});
+
+	it('an answer without the field (a server that does not use the feature) means none', async () => {
+		const { languages } = await load({ read: answers({ fingerprint: FP, overrides: SAVE }) });
+		expect(languages).toEqual([[]]);
+	});
+
+	it('reads a copy stored before the field existed', async () => {
+		const storage = stored({ fingerprint: FP, overrides: SAVE });
+		const { source, applied, languages } = await load({ read: fails, storage });
+		expect(source).toBe('copy');
+		expect(applied).toEqual([SAVE]);
+		expect(languages).toEqual([[]]);
+	});
+
+	it('there are none with another fingerprint, from the server or from the copy', async () => {
+		const other = { fingerprint: OTHER_FP, overrides: TEXTS, languages: [FR] };
+		const storage = memoryStorage();
+		const online = await load({ read: answers(other), storage });
+		expect(online.languages).toEqual([[]]);
+		const offline = await load({ read: fails, storage });
+		expect(offline.source).toBe('standard');
+		expect(offline.languages).toEqual([[]]);
+	});
+
+	it('a malformed list is a failed read: the copy is used and stays', async () => {
+		const storage = stored({ fingerprint: FP, overrides: TEXTS, languages: [FR] });
+		const { source, languages } = await load({
+			read: answers({ fingerprint: FP, overrides: {}, languages: [{ code: 'de' }] }),
+			storage
+		});
+		expect(source).toBe('copy');
+		expect(languages).toEqual([[FR]]);
+		expect(copyOf(storage).languages).toEqual([FR]);
+	});
+
+	it('copies that differ only in the list are not used', async () => {
+		const storage = memoryStorage({
+			[`${KEY}#a`]: JSON.stringify({ fingerprint: FP, overrides: TEXTS, languages: [FR] }),
+			[`${KEY}#b`]: JSON.stringify({ fingerprint: FP, overrides: TEXTS, languages: [] })
+		});
+		const { source, applied, languages } = await load({ read: fails, storage });
+		expect(source).toBe('standard');
+		expect(applied).toEqual([null]);
+		expect(languages).toEqual([[]]);
 	});
 });
 
@@ -571,6 +639,46 @@ describe('startMessageOverrides (the app wiring)', () => {
 		await loader.startMessageOverrides('server');
 		expect(fetchMock).toHaveBeenCalledTimes(reads);
 		expect(session.data.has(STANDARD_MESSAGES_KEY)).toBe(choice === 'standard');
+	});
+
+	it('server: the chosen added language is shown once its list arrived, and its fallback is remembered', async () => {
+		const delivery = {
+			fingerprint: FP,
+			overrides: { fr: { 'common.save': 'Enregistrer' }, en: { 'common.cancel': 'Abort' } },
+			languages: [{ code: 'fr', name: 'Français', fallbackLocale: 'en' }]
+		};
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => json(200, delivery))
+		);
+		const { local, runtime, loader } = await page();
+		local.setItem('banto.locale', 'fr');
+		const language = await import('./displayLanguage');
+		// Before the list: the fallback is unknown, so the default locale.
+		expect(language.paraglideLocale()).toBe('ja');
+		await loader.startMessageOverrides('server');
+		expect(language.paraglideLocale()).toBe('en');
+		expect(language.shownLanguage()).toBe('fr');
+		expect(runtime.overrideMessage('common.save', 'en')).toBe('Enregistrer');
+		expect(runtime.overrideMessage('common.cancel', 'en')).toBe('Abort');
+		expect(local.getItem('banto.locale.fallback')).toBe('en');
+		expect(local.getItem('banto.locale')).toBe('fr');
+	});
+
+	it('`?banto-messages=standard`: no added language either', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => json(200, {}))
+		);
+		const { local, runtime, loader } = await page('?banto-messages=standard');
+		local.setItem('banto.locale', 'fr');
+		local.setItem('banto.locale.fallback', 'en');
+		const language = await import('./displayLanguage');
+		await loader.startMessageOverrides('server');
+		expect(language.shownLanguage()).toBe('en');
+		expect(language.addedLanguageChoices()).toEqual([]);
+		expect(runtime.hasMessageOverrides()).toBe(false);
+		expect(local.getItem('banto.locale')).toBe('fr');
 	});
 
 	it('a build without the hook reads nothing', async () => {

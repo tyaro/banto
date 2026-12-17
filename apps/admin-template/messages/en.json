@@ -531,6 +531,8 @@
   "settings.languageJa": "日本語",
   "settings.languageEn": "English",
   "settings.languageNote": "Switching languages reloads the page so every screen updates. Your choice is saved to this device and, while you are logged in, to the server.",
+  "settings.languageUnavailable": "The language you chose ({code}) is not available now, so {shown} is shown instead. It comes back when it is available again.",
+  "settings.languageKeepShown": "Keep using {shown}",
   "settings.kioskHeading": "Kiosk display",
   "settings.kioskDesc": "Collapses the sidebar, makes the header compact, and shows a fullscreen button (for a permanently-mounted dashboard).",
   "settings.kioskToggle": "Enable kiosk display",

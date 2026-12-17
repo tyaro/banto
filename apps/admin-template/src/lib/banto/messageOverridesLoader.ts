@@ -26,6 +26,11 @@
  *   answer, can therefore leave several copies; if they differ, which one is
  *   newer is unknown and none is used - the standard texts are the safe side -
  *   until the next successful read. No clock or lock is involved.
+ * - **The languages an administrator added** (`languages`, decision 3) travel
+ *   with the texts and follow the same rules: they are part of the stored
+ *   copy and of the comparison between copies, and there are none whenever
+ *   the overrides are not used (another fingerprint, no answer and no copy).
+ *   `displayLanguage.ts` is told the list together with the texts.
  * - Nothing here throws: storage that is missing, full or holds broken JSON
  *   only means "no copy".
  *
@@ -40,11 +45,13 @@
  * between screens keep it (see {@link standardMessagesRequested}).
  */
 import { invoke } from '@tauri-apps/api/core';
+import { setAddedLanguages } from './displayLanguage';
 import { CSRF_HEADER } from './environment';
 import {
 	BUILD_FINGERPRINT,
 	parseDelivery,
 	setMessageOverrides,
+	type AddedLanguage,
 	type MessageOverrideDelivery
 } from './messageOverrides';
 
@@ -77,8 +84,23 @@ export interface LoadMessageOverridesOptions {
 	/** What the keys of the copies in `storage` start with (`<copyKey>#<id>`). */
 	readonly copyKey: string;
 	readonly timeoutMs?: number;
-	/** Receives the texts to use (`null` = standard). Default: the app's runtime. */
-	readonly apply?: (overrides: MessageOverrideDelivery['overrides'] | null) => void;
+	/**
+	 * Receives the texts to use (`null` = standard) and the added languages
+	 * (none with the standard texts). Default: the app's runtime.
+	 */
+	readonly apply?: (
+		overrides: MessageOverrideDelivery['overrides'] | null,
+		languages: readonly AddedLanguage[]
+	) => void;
+}
+
+/** The app's runtime: the texts first, so the language that is then resolved finds them. */
+function applyToRuntime(
+	overrides: MessageOverrideDelivery['overrides'] | null,
+	languages: readonly AddedLanguage[]
+): void {
+	setMessageOverrides(overrides);
+	setAddedLanguages(languages);
 }
 
 /** The storage keys of all copies under `copyKey` (one per read that stored something). */
@@ -105,7 +127,10 @@ function readCopy(storage: CopyStore | null, copyKey: string): MessageOverrideDe
 		for (const key of copyKeys(storage, copyKey)) {
 			const delivery = parseDelivery(JSON.parse(storage?.getItem(key) ?? 'null'));
 			if (delivery === null) return null;
-			found.set(JSON.stringify([delivery.fingerprint, delivery.overrides]), delivery);
+			found.set(
+				JSON.stringify([delivery.fingerprint, delivery.overrides, delivery.languages]),
+				delivery
+			);
 		}
 	} catch {
 		return null; // Unavailable storage or broken JSON.
@@ -131,7 +156,7 @@ function storeCopy(
 ): void {
 	if (storage === null) return;
 	const key = `${copyKey}#${Date.now()}-${Math.random()}`;
-	const { fingerprint, overrides } = delivery;
+	const { fingerprint, overrides, languages } = delivery;
 	const write = (text: string): boolean => {
 		try {
 			storage.setItem(key, text);
@@ -140,7 +165,7 @@ function storeCopy(
 			return false;
 		}
 	};
-	const copy = JSON.stringify({ fingerprint, overrides });
+	const copy = JSON.stringify({ fingerprint, overrides, languages });
 	// Full: a small unreadable copy still keeps an older answer from being used.
 	const marker = 'null';
 	const complete = write(copy);
@@ -161,15 +186,15 @@ export async function loadMessageOverrides(
 	options: LoadMessageOverridesOptions
 ): Promise<MessageOverridesSource> {
 	const { fingerprint, storage, copyKey } = options;
-	const apply = options.apply ?? setMessageOverrides;
+	const apply = options.apply ?? applyToRuntime;
 	if (fingerprint === null) return 'off';
 
 	const use = (delivery: MessageOverrideDelivery | null, source: 'server' | 'copy') => {
 		if (delivery === null || delivery.fingerprint !== fingerprint) {
-			apply(null);
+			apply(null, []);
 			return 'standard' as const;
 		}
-		apply(delivery.overrides);
+		apply(delivery.overrides, delivery.languages);
 		return source;
 	};
 

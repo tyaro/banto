@@ -6,12 +6,16 @@ import {
 	hasMessageOverrides,
 	overrideMessage,
 	parseDelivery,
-	setMessageOverrides
+	setMessageOverrides,
+	useAddedLanguage
 } from './messageOverrides';
 
 const FP = 'a'.repeat(64);
 
-afterEach(() => setMessageOverrides(null));
+afterEach(() => {
+	setMessageOverrides(null);
+	useAddedLanguage(null);
+});
 
 describe('fillPlaceholders', () => {
 	it('fills the names the inputs have and leaves the others as written', () => {
@@ -92,14 +96,86 @@ describe('overrideMessage', () => {
 	});
 });
 
+describe('overrideMessage with a language the administrator added', () => {
+	const texts = {
+		fr: { 'common.save': 'Enregistrer', 'rows.count': '{count} lignes' },
+		en: { 'common.save': 'Store', 'common.cancel': 'Abort' },
+		ja: { 'common.save': '保管' }
+	};
+
+	it('looks in the added language first, then in the fallback locale Paraglide resolved', () => {
+		setMessageOverrides(texts);
+		useAddedLanguage('fr');
+		expect(overrideMessage('common.save', 'en')).toBe('Enregistrer');
+		expect(overrideMessage('rows.count', 'en', { count: 3 })).toBe('3 lignes');
+		// Not translated: the fallback locale's override, else the standard text.
+		expect(overrideMessage('common.cancel', 'en')).toBe('Abort');
+		expect(overrideMessage('common.delete', 'en')).toBeUndefined();
+	});
+
+	it('leaves the added language out when the caller named a locale', () => {
+		setMessageOverrides(texts);
+		useAddedLanguage('fr');
+		expect(overrideMessage('common.save', 'en', undefined, 'en')).toBe('Store');
+		expect(overrideMessage('common.save', 'ja', undefined, 'ja')).toBe('保管');
+		expect(overrideMessage('rows.count', 'en', { count: 3 }, 'en')).toBeUndefined();
+	});
+
+	it('is the same as before without an added language in use', () => {
+		setMessageOverrides(texts);
+		expect(overrideMessage('common.save', 'en')).toBe('Store');
+		expect(overrideMessage('rows.count', 'en', { count: 3 })).toBeUndefined();
+		useAddedLanguage('fr');
+		useAddedLanguage(null);
+		expect(overrideMessage('common.save', 'en')).toBe('Store');
+	});
+
+	it('an added language without any text of its own shows its fallback', () => {
+		setMessageOverrides({ en: { 'common.save': 'Store' } });
+		useAddedLanguage('de');
+		expect(overrideMessage('common.save', 'en')).toBe('Store');
+		setMessageOverrides(null);
+		expect(overrideMessage('common.save', 'en')).toBeUndefined();
+	});
+});
+
 describe('parseDelivery', () => {
 	it("accepts the server's answer", () => {
 		const delivery = { fingerprint: FP, overrides: { ja: { 'common.save': '保管' }, en: {} } };
-		expect(parseDelivery(delivery)).toEqual(delivery);
+		expect(parseDelivery(delivery)).toEqual({ ...delivery, languages: [] });
 		expect(parseDelivery({ fingerprint: FP, overrides: {} })).toEqual({
 			fingerprint: FP,
-			overrides: {}
+			overrides: {},
+			languages: []
 		});
+	});
+
+	it('reads the added languages, and ignores fields it does not know', () => {
+		const fr = { code: 'fr', name: 'Français', fallbackLocale: 'en' };
+		expect(
+			parseDelivery({
+				fingerprint: FP,
+				overrides: { fr: { 'common.save': 'Enregistrer' } },
+				languages: [{ ...fr, published: true, revision: 'r1' }],
+				later: { anything: 1 }
+			})
+		).toEqual({
+			fingerprint: FP,
+			overrides: { fr: { 'common.save': 'Enregistrer' } },
+			languages: [fr]
+		});
+		expect(parseDelivery({ fingerprint: FP, overrides: {}, languages: [] })?.languages).toEqual([]);
+	});
+
+	it.each([
+		['languages that are not a list', { fr: {} }],
+		['languages as null', null],
+		['a language that is not an object', ['fr']],
+		['a language without a name', [{ code: 'fr', fallbackLocale: 'en' }]],
+		['a language whose code is not a string', [{ code: 1, name: 'x', fallbackLocale: 'en' }]],
+		['a language without a fallback locale', [{ code: 'fr', name: 'Français' }]]
+	])('refuses %s', (_name, languages) => {
+		expect(parseDelivery({ fingerprint: FP, overrides: {}, languages })).toBeNull();
 	});
 
 	it.each([

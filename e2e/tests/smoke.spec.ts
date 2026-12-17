@@ -6066,4 +6066,213 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await context.close();
 		}
 	});
+
+	/**
+	 * Calls the REST API with the session of an already logged-in tab; answers
+	 * the status and the JSON body (`null` when there is none).
+	 */
+	async function api(
+		tab: Page,
+		method: string,
+		path: string,
+		body?: unknown
+	): Promise<{ status: number; json: unknown }> {
+		return tab.evaluate(
+			async ({ method, path, body }) => {
+				const token =
+					localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+				const response = await fetch(path, {
+					method,
+					headers: {
+						'X-Banto-Client': 'banto',
+						Authorization: `Bearer ${token}`,
+						...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+					},
+					body: body === undefined ? undefined : JSON.stringify(body)
+				});
+				return { status: response.status, json: await response.json().catch(() => null) };
+			},
+			{ method, path, body }
+		);
+	}
+
+	type AddedLanguageRow = { code: string; name: string; fallbackLocale: string; revision: string };
+
+	/** The added language `code` as the administrator's list has it, or `undefined`. */
+	async function addedLanguage(tab: Page, code: string): Promise<AddedLanguageRow | undefined> {
+		const list = await api(tab, 'GET', '/api/message-overrides/languages');
+		if (list.status !== 200) throw new Error(`list languages failed: ${list.status}`);
+		return (list.json as { languages: AddedLanguageRow[] }).languages.find(
+			(language) => language.code === code
+		);
+	}
+
+	/** Publishes or unpublishes the added language `code` (name and fallback stay). */
+	async function publishLanguage(tab: Page, code: string, published: boolean): Promise<void> {
+		const language = await addedLanguage(tab, code);
+		if (!language) throw new Error(`no language ${code}`);
+		const { revision, name, fallbackLocale } = language;
+		const update = await api(tab, 'PUT', `/api/message-overrides/languages/${code}`, {
+			revision,
+			name,
+			fallbackLocale,
+			published
+		});
+		expect(update.status, `set published=${published} for ${code}`).toBe(200);
+	}
+
+	/**
+	 * Removes the added language `code` with its texts, through the first tab
+	 * that has a session; never throws (cleanup, also of a run that was cut off).
+	 */
+	async function removeLanguage(code: string, ...tabs: Page[]): Promise<void> {
+		for (const tab of tabs) {
+			try {
+				const language = await addedLanguage(tab, code);
+				if (language) {
+					await api(
+						tab,
+						'DELETE',
+						`/api/message-overrides/languages/${code}?revision=${encodeURIComponent(language.revision)}`
+					);
+				}
+				return;
+			} catch {
+				// This tab has no session, or is in the middle of a reload: try the next.
+			}
+		}
+	}
+
+	test('17. settings: a language the administrator added can be chosen, falls back where it is not translated, and steps aside when unpublished', async ({
+		browser
+	}) => {
+		test.setTimeout(90_000);
+		const CODE = 'fr';
+		const NAME = 'Français (E2E)';
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		const tab = await context.newPage();
+		const lang = () => tab.evaluate(() => document.documentElement.lang);
+		const stored = (key: string) => tab.evaluate((k) => localStorage.getItem(k), key);
+		const heading = (name: string) => tab.getByRole('heading', { name, exact: true });
+		try {
+			// Start from Japanese, as in 15 (the page may reload once to adopt it).
+			await loginAsFirstAdmin(tab);
+			await putSavedLocale(tab, 'ja');
+			await expect(async () => {
+				await tab.goto('/settings/appearance', { timeout: 4_000 });
+			}).toPass({ timeout: 15_000 });
+			await expect(tab.getByLabel('表示言語')).toHaveValue('ja');
+
+			// The administrator adds French (fallback: English), translates one
+			// text and publishes it. A leftover of an earlier try goes first.
+			await removeLanguage(CODE, tab);
+			const added = await api(tab, 'POST', '/api/message-overrides/languages', {
+				code: CODE,
+				name: NAME,
+				fallbackLocale: 'en'
+			});
+			expect(added.status, 'add the language').toBe(200);
+			const saved = await api(tab, 'PUT', '/api/message-overrides', {
+				entries: [{ locale: CODE, key: 'settings.languageHeading', text: 'Langue' }]
+			});
+			expect(saved.status, 'save one French text').toBe(200);
+
+			// Not published yet: the picker does not offer it.
+			await tab.reload();
+			await expect(tab.getByLabel('表示言語')).toHaveValue('ja');
+			await expect(tab.getByLabel('表示言語').locator(`option[value="${CODE}"]`)).toHaveCount(0);
+
+			// Published: the next page load offers it after the standard languages,
+			// under the administrator's name.
+			await publishLanguage(tab, CODE, true);
+			await tab.reload();
+			const picker = tab.getByLabel('表示言語');
+			await expect(picker.locator('option').last()).toHaveText(NAME);
+			await picker.selectOption(CODE);
+
+			// The translated text is French, everything else is the fallback
+			// (English - the page was Japanese a moment ago), and the document says `fr`.
+			await expect(heading('Langue')).toBeVisible();
+			await expect(heading('Settings')).toBeVisible();
+			await expect(tab.getByLabel('Display language')).toHaveValue(CODE);
+			expect(await lang()).toBe(CODE);
+			expect(await stored('banto.locale')).toBe(CODE);
+			expect(await stored('banto.locale.fallback')).toBe('en');
+			await expect.poll(() => savedLocale(tab)).toBe(CODE);
+
+			// It stays across a reload, and names and numbers are formatted in
+			// French (the names of the languages on the texts screen).
+			await tab.reload();
+			await expect(heading('Langue')).toBeVisible();
+			expect(await lang()).toBe(CODE);
+			await tab.goto('/message-overrides');
+			await expect(tab.locator('option', { hasText: 'japonais (ja)' })).toHaveCount(1);
+			expect(await lang()).toBe(CODE);
+
+			// Switching to the very language French falls back to: Paraglide's
+			// locale stays `en`, so this must not be mistaken for "no change".
+			await tab.goto('/settings/appearance');
+			await tab.getByLabel('Display language').selectOption('en');
+			await expect(heading('Language')).toBeVisible();
+			await expect(tab.getByLabel('Display language')).toHaveValue('en');
+			expect(await lang()).toBe('en');
+			expect(await stored('banto.locale')).toBe('en');
+			await expect.poll(() => savedLocale(tab)).toBe('en');
+
+			// Back to French, then the administrator unpublishes it: the next
+			// page load shows the fallback, the picker shows that standard
+			// language, and the choice itself is left as it is (stored and saved).
+			await tab.getByLabel('Display language').selectOption(CODE);
+			await expect(heading('Langue')).toBeVisible();
+			await expect.poll(() => savedLocale(tab)).toBe(CODE);
+			await publishLanguage(tab, CODE, false);
+			await tab.reload();
+			await expect(heading('Language')).toBeVisible();
+			await expect(heading('Langue')).toHaveCount(0);
+			await expect(tab.getByLabel('Display language')).toHaveValue('en');
+			await expect(
+				tab.getByLabel('Display language').locator(`option[value="${CODE}"]`)
+			).toHaveCount(0);
+			expect(await lang()).toBe('en');
+			expect(await stored('banto.locale')).toBe(CODE);
+			// The sync has run by now and must not have rewritten the account's choice.
+			await tab.waitForTimeout(500);
+			expect(await savedLocale(tab)).toBe(CODE);
+			expect(await tab.evaluate(() => document.documentElement.lang)).toBe('en');
+
+			// Published again, it is back without choosing it again.
+			await publishLanguage(tab, CODE, true);
+			await tab.reload();
+			await expect(heading('Langue')).toBeVisible();
+			expect(await lang()).toBe(CODE);
+			await expect(tab.getByRole('button', { name: /^Keep using/ })).toHaveCount(0);
+
+			// Unpublished once more, and this time the user settles on the language
+			// shown instead. The picker cannot say that (it already has English), so
+			// the button does; French then stays away when it is published again.
+			await publishLanguage(tab, CODE, false);
+			await tab.reload();
+			const keep = tab.getByRole('button', { name: 'Keep using English', exact: true });
+			// The click ends in a reload: wait for it, or the reads below meet a page that is going away.
+			await Promise.all([tab.waitForEvent('load'), keep.click()]);
+			await expect(heading('Language')).toBeVisible();
+			await expect(keep).toHaveCount(0);
+			await expect.poll(() => savedLocale(tab)).toBe('en');
+			expect(await stored('banto.locale')).toBe('en');
+			await publishLanguage(tab, CODE, true);
+			await tab.reload();
+			await expect(heading('Language')).toBeVisible();
+			await expect(
+				tab.getByLabel('Display language').locator(`option[value="${CODE}"]`)
+			).toHaveCount(1);
+			await expect(tab.getByLabel('Display language')).toHaveValue('en');
+			expect(await savedLocale(tab)).toBe('en');
+		} finally {
+			// Leave no added language and the account in Japanese, as every other scenario expects.
+			await tab.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
+			await removeLanguage(CODE, page, tab);
+			await restoreJapanese(page, tab);
+			await context.close();
+		}
+	});
 });

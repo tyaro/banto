@@ -9,7 +9,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import * as m from '#lib/paraglide/messages.js';
-	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import type { MessageOverrideProblem } from '#lib/banto/messageOverridesCheck.js';
 	import {
@@ -61,7 +61,7 @@
 	onMount(() => heading?.focus());
 
 	const megabytes = (bytes: number): string =>
-		(bytes / 1_000_000).toLocaleString(getLocale(), {
+		(bytes / 1_000_000).toLocaleString(formatLocale(), {
 			minimumFractionDigits: 1,
 			maximumFractionDigits: 1
 		});

@@ -24,11 +24,19 @@
  * has no server runtime, so locale is resolved entirely client-side — no URL
  * prefixes, cookies parsed on a server, or SvelteKit hooks (ADR-0005).
  *
+ * **Languages an administrator added** (Issue #1266, ADR-0044 decision 3) are
+ * not Paraglide locales. `displayLanguage.ts` keeps the code the user chose
+ * (`fr`) apart from what Paraglide gets (that language's fallback locale);
+ * everything stored here - localStorage, the account's `ui.locale`, the
+ * not-yet-saved record - holds the chosen code. "locale" below means that
+ * code unless Paraglide is named.
+ *
  * Persistence rides on the mode-matched `UiSettingsProvider` (M12,
  * `getUiSettings()`) like theme: localStorage is the FOUC cache + demo
  * fallback, and the provider holds the account's choice. The provider is
- * written ONLY when the user actually switches the language (the strategy's
- * `setLocale` with a value different from this page's) - never by merely
+ * written ONLY when the user actually switches the language
+ * ({@link switchLanguage}, or the strategy's `setLocale` with a value
+ * different from this page's) - never by merely
  * opening a page (Paraglide's first `getLocale()` calls `setLocale(resolved)`
  * with the value it just read; that must stay a no-op, otherwise two devices
  * with different languages overwrite each other's account setting on every
@@ -39,25 +47,33 @@
  * per page load and confirmed session generation, and by reloading the page
  * once (never mid-edit, see its doc comment).
  *
- * The page's language is fixed for the whole page load (`pageLocale`): the
- * strategy's `getLocale` reads localStorage only once, so another tab or the
- * sync writing localStorage never mixes two languages inside one page.
+ * The page's language is fixed for the whole page load (`chosenLanguage()`):
+ * localStorage is read only once, so another tab or the sync writing
+ * localStorage never mixes two languages inside one page.
+ *
+ * **Switching goes through {@link switchLanguage}**, not Paraglide's
+ * `setLocale()`: Paraglide does nothing when its own locale stays the same
+ * (`fr` with the fallback `en` -> `en`), and it only knows its own locales.
+ * `setLocale('en' | 'ja')` keeps working as before for code that calls it.
  */
 import { getSessionController, uiSettingConflict } from '@banto/admin-core';
 import { hasUnsavedChanges } from '@banto/forms';
-import { defineCustomClientStrategy, isLocale, type Locale } from '#lib/paraglide/runtime.js';
+import { defineCustomClientStrategy } from '#lib/paraglide/runtime.js';
+import {
+	LOCALE_KEY,
+	applyHtmlLang,
+	chosenLanguage,
+	isLanguageCode,
+	isSelectableLanguage,
+	paraglideLocale,
+	setChosenLanguage,
+	shownLanguage,
+	shownLanguageOf,
+	storeFallbackHint
+} from './displayLanguage';
 import { isNavigationSettled } from './navigationSettled.svelte';
 import { getUiSettings } from './setup';
 
-/**
- * Effective default display locale when nothing is stored. Japanese keeps the
- * current UI byte-identical for single-language installs (zero visual
- * regression), even though the base/source locale is English (conventions §13).
- */
-const DEFAULT_LOCALE: Locale = 'ja';
-
-/** localStorage FOUC cache key — MUST match the restore snippet in app.html. */
-const LOCALE_KEY = 'banto.locale';
 /** sessionStorage key of the not-yet-saved choice: `{ locale, owner, choice }` (this tab only, survives a reload). */
 const PENDING_KEY = 'banto.locale.pending';
 /**
@@ -78,12 +94,6 @@ const SYNC_READ_TIMEOUT_MS = 3000;
 const SETTLE_POLL_MS = 50;
 const SETTLE_MAX_MS = 10_000;
 
-/**
- * The language of THIS page load. Set on the first `getLocale()` (from
- * localStorage) and only changed by an actual switch (`setLocale`). Module
- * state, so a reload (a new module instance) starts over.
- */
-let pageLocale: Locale | undefined;
 /** Counts real switches, so an in-flight sync can tell the user changed it. */
 let switchCount = 0;
 /** Session generations whose sync has already run in this page load. */
@@ -95,20 +105,6 @@ let writeChain: Promise<unknown> = Promise.resolve();
 /** The newest switch's save: what every returned `setLocale` promise waits for. */
 let latestSave: { done: Promise<unknown>; deadline: ReturnType<typeof timeout> } | undefined;
 
-/** Read + validate the cached locale; falls back to DEFAULT_LOCALE (ja). */
-function readCachedLocale(): Locale {
-	if (typeof localStorage === 'undefined') return DEFAULT_LOCALE;
-	const stored = localStorage.getItem(LOCALE_KEY);
-	return isLocale(stored) ? stored : DEFAULT_LOCALE;
-}
-
-/** Reflect the active locale onto `<html lang>` (client only). */
-function applyHtmlLang(locale: Locale): void {
-	if (typeof document !== 'undefined') {
-		document.documentElement.lang = locale;
-	}
-}
-
 // Register the custom Paraglide client strategy at module load (this module is
 // imported for its side effect from the root layout, before any route/component
 // renders), so getLocale()/setLocale() are wired before the first message call.
@@ -118,53 +114,84 @@ function applyHtmlLang(locale: Locale): void {
 defineCustomClientStrategy('custom-banto', {
 	getLocale: () => {
 		if (typeof localStorage === 'undefined') return undefined; // server → baseLocale
-		return currentPageLocale();
+		return paraglideLocale();
 	},
 	setLocale: (locale) => {
-		// Paraglide only ever passes a valid Locale here.
-		const next = locale as Locale;
 		// Paraglide's first getLocale() calls setLocale(<what it just read>):
-		// not a switch, so nothing is written anywhere.
-		if (next === currentPageLocale()) return;
-		pageLocale = next;
-		switchCount++;
-		if (typeof localStorage !== 'undefined') localStorage.setItem(LOCALE_KEY, next);
-		applyHtmlLang(next);
-		// Remember the choice until the provider confirmed it, so a failed or
-		// slow save is retried by the next page load (never lost to the stale
-		// saved value). Failures are swallowed (best-effort, e.g. unauthenticated).
-		const owner = currentOwner();
-		const choice = owner === null ? null : recordChoice(next, owner);
-		const done = enqueueSave(async () => {
-			const result = await getUiSettings().set(LOCALE_SETTING, next);
-			// Superseded = never sent: the later write may still fail.
-			if (choice !== null && !result.superseded) clearPendingIf(choice);
-		});
-		const deadline = timeout(SAVE_TIMEOUT_MS);
-		void done.then(deadline.cancel);
-		latestSave = { done, deadline };
-		// Returned so Paraglide waits for the save before it reloads the page
-		// (an in-flight request would be cancelled by the reload). Every returned
-		// promise waits for the NEWEST switch (never an earlier save's end), and
-		// that wait is capped at about 2 s from that switch.
-		return waitForLatestSave();
+		// not a switch, so nothing is written anywhere. With an added language
+		// that value is its fallback locale - which is why choosing that very
+		// locale has to go through switchLanguage().
+		if (locale === paraglideLocale()) return;
+		// Returned so Paraglide waits for the save before it reloads the page.
+		return choose(locale);
 	}
 });
 
-/** This page load's language: read from localStorage once, then fixed. */
-function currentPageLocale(): Locale {
-	pageLocale ??= readCachedLocale();
-	return pageLocale;
+/**
+ * An actual switch to `code`: this page's language, localStorage, the record
+ * of the unsaved choice and the queued save. The one place a switch is made,
+ * for Paraglide's `setLocale` and {@link switchLanguage} alike; the caller
+ * reloads the page when the returned promise resolves.
+ */
+function choose(code: string): Promise<void> {
+	setChosenLanguage(code);
+	switchCount++;
+	if (typeof localStorage !== 'undefined') {
+		localStorage.setItem(LOCALE_KEY, code);
+		storeFallbackHint(code);
+	}
+	applyHtmlLang();
+	// Remember the choice until the provider confirmed it, so a failed or
+	// slow save is retried by the next page load (never lost to the stale
+	// saved value). Failures are swallowed (best-effort, e.g. unauthenticated).
+	const owner = currentOwner();
+	const choice = owner === null ? null : recordChoice(code, owner);
+	const done = enqueueSave(async () => {
+		const result = await getUiSettings().set(LOCALE_SETTING, code);
+		// Superseded = never sent: the later write may still fail.
+		if (choice !== null && !result.superseded) clearPendingIf(choice);
+	});
+	const deadline = timeout(SAVE_TIMEOUT_MS);
+	void done.then(deadline.cancel);
+	latestSave = { done, deadline };
+	// An in-flight request would be cancelled by the reload, so the caller
+	// waits. Every returned promise waits for the NEWEST switch (never an
+	// earlier save's end), and that wait is capped at about 2 s from that switch.
+	return waitForLatestSave();
 }
 
 /**
- * Apply the page's locale to `<html lang>` on mount. Called once from the root
+ * Switches the display language to `code` - one of Paraglide's locales or a
+ * published added language - and reloads the page so every screen renders in
+ * it. **The language picker calls this**, not Paraglide's `setLocale()` (see
+ * the module doc). Does nothing for the language already chosen or a code that
+ * cannot be chosen now. The save to the account is waited for, at most about 2 s.
+ */
+export async function switchLanguage(code: string): Promise<void> {
+	if (typeof localStorage === 'undefined') return;
+	if (!isSelectableLanguage(code) || code === chosenLanguage()) return;
+	await choose(code);
+	location.reload();
+}
+
+/**
+ * The language to show as selected in the language picker: the one this page
+ * is shown in. That is the chosen one, or - while the chosen added language
+ * cannot be used - the standard language shown instead.
+ */
+export function selectedLanguage(): string {
+	return shownLanguage();
+}
+
+/**
+ * Apply the page's language to `<html lang>` on mount. Called once from the root
  * layout (next to `settings.init()`); no provider write since nothing changed.
- * app.html already sets `lang` before first paint, so this only keeps the DOM
- * in sync after hydration and centralizes the "lang follows locale" rule here.
+ * app.html already sets `lang` before first paint (to the Paraglide locale -
+ * an added language's code follows once the list of languages is there, see
+ * `displayLanguage.ts`), so this only keeps the DOM in sync after hydration.
  */
 export function initLocale(): void {
-	applyHtmlLang(currentPageLocale());
+	applyHtmlLang();
 }
 
 /** Resolves after `ms`; `cancel()` clears the timer. */
@@ -190,7 +217,8 @@ function currentOwner(): string | null {
 	return ownerOf();
 }
 
-type Pending = { locale: Locale; owner: string; choice: string };
+/** `locale` is a chosen code: well-formed, not necessarily usable now (kept and retried all the same). */
+type Pending = { locale: string; owner: string; choice: string };
 
 function readPending(): Pending | null {
 	try {
@@ -199,7 +227,7 @@ function readPending(): Pending | null {
 		const value = JSON.parse(raw) as Partial<Record<keyof Pending, unknown>> | null;
 		if (
 			value &&
-			isLocale(value.locale) &&
+			isLanguageCode(value.locale) &&
 			typeof value.owner === 'string' &&
 			typeof value.choice === 'string'
 		) {
@@ -211,7 +239,7 @@ function readPending(): Pending | null {
 	return null;
 }
 /** Records an actual switch (this tab's pending record + the cross-tab mark); returns its id. */
-function recordChoice(locale: Locale, owner: string): string {
+function recordChoice(locale: string, owner: string): string {
 	// Not crypto.randomUUID(): it does not exist on a plain-http LAN origin.
 	const choice = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 	try {
@@ -344,8 +372,10 @@ async function waitForNavigationSettled(): Promise<boolean> {
  * switched again in another tab; the retry never overwrites a value stored
  * while it runs.
  *
- * Otherwise it does something only when the saved value is a valid locale that
- * differs from this page's: it waits for any running navigation to end (a
+ * Otherwise it does something only when the saved value can be chosen now (one
+ * of Paraglide's locales, or an added language that is published - any other
+ * value is ignored and left as it is, e.g. a language that was unpublished)
+ * and differs from this page's: it waits for any running navigation to end (a
  * reload during login -> /dashboard would reload /login), re-checks, writes
  * localStorage (only then, so a session change never leaves the previous
  * user's language there), checks it reads back (otherwise the reload would
@@ -368,7 +398,7 @@ export async function syncLocaleFromProvider(generation: number): Promise<void> 
 	}
 	if (syncedGenerations.has(generation)) return;
 	syncedGenerations.add(generation);
-	const pageAtStart = currentPageLocale();
+	const pageAtStart = chosenLanguage();
 	const switchesAtStart = switchCount;
 	const { sameCredential } = confirmedSession;
 	const owner = ownerOf(generation);
@@ -398,7 +428,9 @@ export async function syncLocaleFromProvider(generation: number): Promise<void> 
 		}
 		const result = await Promise.race([getUiSettings().get(LOCALE_SETTING), limit.promise]);
 		if (result === 'timeout') return;
-		if (isLocale(result.value)) await apply(result.value);
+		if (typeof result.value === 'string' && isSelectableLanguage(result.value)) {
+			await apply(result.value);
+		}
 	} catch {
 		// Best-effort: offline/unauthenticated reads keep the current page.
 	} finally {
@@ -438,14 +470,17 @@ export async function syncLocaleFromProvider(generation: number): Promise<void> 
 	}
 
 	/** Makes `locale` the cached one and reloads if this page shows another. */
-	async function apply(locale: Locale): Promise<void> {
+	async function apply(locale: string): Promise<void> {
 		if (locale === pageAtStart && localStorage.getItem(LOCALE_KEY) === locale) return;
 		if (!stillCurrent()) return;
 		if (!(await waitForNavigationSettled())) return;
 		if (!stillCurrent()) return;
 		localStorage.setItem(LOCALE_KEY, locale);
 		if (localStorage.getItem(LOCALE_KEY) !== locale) return;
+		storeFallbackHint(locale);
 		if (locale === pageAtStart) return; // only the cache was corrected
+		// Nothing would look different (an unsaved choice that cannot be used now).
+		if (shownLanguageOf(locale) === shownLanguage()) return;
 		// Last, right before the reload: localStorage already holds the new
 		// value, so the next page load shows it without another reload.
 		if (hasUnsavedChanges() || editing.touched()) return;

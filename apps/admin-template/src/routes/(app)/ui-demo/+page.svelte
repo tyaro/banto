@@ -95,7 +95,7 @@
 		X
 	} from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
-	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { toastStore } from '#lib/toast.svelte.js';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import { page } from '$app/state';
@@ -1294,7 +1294,7 @@
 				<DateInput
 					id="ui-demo-due-date"
 					bind:value={dueDate}
-					locale={getLocale()}
+					locale={formatLocale()}
 					messages={dateMessages}
 				/>
 				<span class="caption" data-testid="ui-demo-due-date-value">
@@ -1309,7 +1309,7 @@
 					min="2026-11-02"
 					max="2026-11-27"
 					isDateDisabled={isWeekend}
-					locale={getLocale()}
+					locale={formatLocale()}
 					messages={dateMessages}
 				/>
 				<span class="caption" data-testid="ui-demo-ship-date-value">
@@ -1352,7 +1352,7 @@
 				<DateTimeInput
 					id="ui-demo-starts-at"
 					bind:value={startsAt}
-					locale={getLocale()}
+					locale={formatLocale()}
 					messages={dateTimeMessages}
 				/>
 				<span class="caption" data-testid="ui-demo-starts-at-value">
@@ -1367,7 +1367,7 @@
 					min="2026-11-02T09:00"
 					max="2026-11-27T18:00"
 					step={30}
-					locale={getLocale()}
+					locale={formatLocale()}
 					messages={dateTimeMessages}
 				/>
 				<span class="caption" data-testid="ui-demo-visit-at-value">
@@ -1385,7 +1385,7 @@
 					id="ui-demo-stay"
 					labelledBy="ui-demo-stay-label"
 					bind:value={stayRange}
-					locale={getLocale()}
+					locale={formatLocale()}
 					messages={dateRangeMessages}
 				/>
 				<span class="caption" data-testid="ui-demo-stay-value">
@@ -1404,7 +1404,7 @@
 					min="2026-11-02"
 					max="2026-11-27"
 					isDateDisabled={isWeekend}
-					locale={getLocale()}
+					locale={formatLocale()}
 					messages={dateRangeMessages}
 				/>
 				<span class="caption" data-testid="ui-demo-campaign-value">
@@ -1932,7 +1932,7 @@
 				<DatePicker
 					id="ui-demo-booking-date"
 					bind:value={bookingDate}
-					locale={getLocale()}
+					locale={formatLocale()}
 					messages={dateMessages}
 				/>
 				<span class="caption" data-testid="ui-demo-booking-date-value">
@@ -1945,7 +1945,7 @@
 					id="ui-demo-lodging"
 					labelledBy="ui-demo-lodging-label"
 					bind:value={lodgingRange}
-					locale={getLocale()}
+					locale={formatLocale()}
 					messages={dateRangePickerMessagesText}
 				/>
 				<span class="caption" data-testid="ui-demo-lodging-value">
@@ -2041,7 +2041,7 @@
 			<DateInput
 				id="ui-demo-modal-date"
 				bind:value={modalDate}
-				locale={getLocale()}
+				locale={formatLocale()}
 				messages={dateMessages}
 			/>
 		</div>

@@ -17,7 +17,7 @@
 	} from '@banto/charts';
 	import { createListResource } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
-	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import type { Item } from '#lib/banto/sampleData.js';
@@ -40,7 +40,7 @@
 	function weekdayLabel(id: string): string {
 		const index = WEEKDAY_LABELS.findIndex((label) => label === id);
 		// 2024-01-07 is a Sunday.
-		return new Intl.DateTimeFormat(getLocale(), { weekday: 'short', timeZone: 'UTC' }).format(
+		return new Intl.DateTimeFormat(formatLocale(), { weekday: 'short', timeZone: 'UTC' }).format(
 			new Date(Date.UTC(2024, 0, 7 + index))
 		);
 	}

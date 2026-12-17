@@ -24,7 +24,7 @@ import {
 import type { TreeMessages } from '@banto/tree-svelte';
 import type { UiMessages } from '@banto/ui';
 import * as m from '#lib/paraglide/messages.js';
-import { getLocale } from '#lib/paraglide/runtime.js';
+import { formatLocale } from '#lib/banto/displayLanguage.js';
 
 /**
  * Digit-grouped count in the app's display language (1,000 / 1.000 ...), never
@@ -32,14 +32,14 @@ import { getLocale } from '#lib/paraglide/runtime.js';
  * the same way as the rest of the UI (#1016).
  */
 export function formatCount(count: number): string {
-	return count.toLocaleString(getLocale());
+	return count.toLocaleString(formatLocale());
 }
 
 /** @banto/grid-svelte `messages` prop: FilterPopover / HeaderCell / BantoGrid / ColumnsMenu strings. */
 export function gridMessages(): Partial<GridMessages> {
 	return {
 		// Group header counts and the built-in count / sum / avg aggregates, in the display language like formatCount.
-		formatNumber: (value, options) => value.toLocaleString(getLocale(), options),
+		formatNumber: (value, options) => value.toLocaleString(formatLocale(), options),
 		filterOpContains: () => m['grid.filterContains'](),
 		filterOpStartsWith: () => m['grid.filterStartsWith'](),
 		filterOpEquals: () => m['grid.filterEquals'](),
@@ -307,9 +307,10 @@ export function joinerMessages(): UiMessages {
 
 /** `formatTime` of `IdentityLinkBanner`: date and time in the display language (not the device's). */
 export function formatVerifiedAt(at: number): string {
-	return new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(
-		at
-	);
+	return new Intl.DateTimeFormat(formatLocale(), {
+		dateStyle: 'medium',
+		timeStyle: 'short'
+	}).format(at);
 }
 
 /** @banto/ui `DateTimeInput` `messages` (date-time-pickers §5.5, PR-5): the calendar's copy, the time list's and its own. */

@@ -8,7 +8,9 @@
  * 1. **The hook.** Every message function Paraglide generates
  *    (`src/lib/paraglide/messages/<name>.js`) gets two lines right after its
  *    locale is resolved: "if the runtime has a text for this key and locale,
- *    return it". Call sites, key types and the compiled standard texts stay
+ *    return it". The hook also gets `options.locale`, so the runtime can tell
+ *    a caller that named a locale from one that follows the display language
+ *    (a language the administrator added is used only for the latter). Call sites, key types and the compiled standard texts stay
  *    as they are. A generated module that does not have the expected shape
  *    **fails the build** (and the dev server's request for it): a Paraglide
  *    update must not make the feature disappear without notice.
@@ -163,7 +165,7 @@ export function addOverrideHook(
 	const indent = locale[1];
 	const at = (locale.index as number) + locale[0].length;
 	const hook =
-		`\n${indent}const custom = ${HOOK_NAME}(${JSON.stringify(key)}, locale, ${inputs});` +
+		`\n${indent}const custom = ${HOOK_NAME}(${JSON.stringify(key)}, locale, ${inputs}, options.locale);` +
 		`\n${indent}if (custom !== undefined) return /** @type {LocalizedString} */ (custom);`;
 	return {
 		key,

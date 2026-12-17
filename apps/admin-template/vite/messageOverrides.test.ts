@@ -110,7 +110,7 @@ describe('addOverrideHook', () => {
 		const lines = code.split('\n');
 		const at = lines.findIndex((line) => line.includes('const locale = '));
 		expect(lines[at + 1]).toBe(
-			'\tconst custom = __bantoOverride("common.save", locale, undefined);'
+			'\tconst custom = __bantoOverride("common.save", locale, undefined, options.locale);'
 		);
 		expect(lines[at + 2]).toBe(
 			'\tif (custom !== undefined) return /** @type {LocalizedString} */ (custom);'
@@ -123,7 +123,9 @@ describe('addOverrideHook', () => {
 	});
 
 	it('passes the inputs of a message that has them', () => {
-		expect(hook(WITH_INPUTS)?.code).toContain('__bantoOverride("rows.count", locale, i);');
+		expect(hook(WITH_INPUTS)?.code).toContain(
+			'__bantoOverride("rows.count", locale, i, options.locale);'
+		);
 	});
 
 	// The server refuses an override of these too; they must not stop the build.

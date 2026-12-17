@@ -9,7 +9,7 @@
 	 */
 	import type { CellDateEditorProps } from '@banto/grid-svelte';
 	import { DateInput } from '@banto/ui';
-	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { dateInputMessages } from '#lib/banto/i18n.js';
 
 	let { inputEl = $bindable(), ...props }: CellDateEditorProps = $props();
@@ -17,4 +17,4 @@
 	const messages = dateInputMessages();
 </script>
 
-<DateInput bind:inputEl {...props} locale={getLocale()} {messages} />
+<DateInput bind:inputEl {...props} locale={formatLocale()} {messages} />

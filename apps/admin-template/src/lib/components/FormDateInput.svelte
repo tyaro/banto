@@ -8,7 +8,7 @@
 	 */
 	import type { DateFieldInputProps } from '@banto/forms';
 	import { DateInput } from '@banto/ui';
-	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { dateInputMessages } from '#lib/banto/i18n.js';
 
 	let props: DateFieldInputProps = $props();
@@ -16,4 +16,4 @@
 	const messages = dateInputMessages();
 </script>
 
-<DateInput {...props} locale={getLocale()} {messages} />
+<DateInput {...props} locale={formatLocale()} {messages} />

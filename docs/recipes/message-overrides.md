@@ -58,6 +58,14 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
 - どの失敗も起動を止めない。サーバーに接続できないときの起動画面と再試行（`startup.ts`）は、この読み込みより前に終わっていて、
   変わらない。
 - 起動画面（`bantoReady` を待つ間の表示）の文言は、読み込みより前に出るので標準の文言のままになる。
+- **追加した表示言語**（`with_languages()` のサーバーが配る `languages`）も同じ読み込みで届き、控えにも入る。公開された
+  言語は、設定の「表示言語」に標準の言語のあとへ並ぶ。選ぶと、訳した文言はその言語で、残りは補完用の言語で出る。
+  `localStorage['banto.locale']` とアカウントの `ui.locale` には選んだコード（`fr` など）が入り、起動中の表示のために
+  補完用の言語を `localStorage['banto.locale.fallback']` に控える。非公開・削除・通信なしで控えも無いときは補完用の言語で
+  開き、保存した選択は書き換えない（`src/lib/banto/displayLanguage.ts`）。
+- 自分の画面で日付・数値を書式するときは、`getLocale()` ではなく `formatLocale()`（`#lib/banto/displayLanguage.js`）を
+  渡す。言語を切り替える操作を自分で作るときは `switchLanguage(code)`（`#lib/banto/locale.js`）を呼ぶ
+  （[conventions §13](../conventions.md#i18n-messages)）。
 
 ## 3. 標準の文言で開き直す（そのタブだけ）
 
@@ -89,7 +97,8 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
 - `"keys"` のアプリで機能を外すには、`vite.config.ts` の `messageOverrides(),` の 1 行（と import）を消す。これだけで
   差し替え口も読み込みも止まり、編集画面はナビに出なくなる。ファイルごと消すなら、あわせて次を消す。サーバー側は残してよい。
   - 仕組み: `vite/messageOverrides.ts`・`vite/messageOverrides.test.ts`、`src/lib/banto/messageOverrides*.ts`、
-    `setup.ts` の `startMessageOverrides` の 2 行と import、`e2e/visual/message-overrides.spec.ts`、
+    `setup.ts` の `startMessageOverrides` の 2 行と import、`src/lib/banto/displayLanguage.ts` の
+    `useAddedLanguage` の import と呼び出し（`AddedLanguage` の型はその場に書く）、`e2e/visual/message-overrides.spec.ts`、
     `tsconfig.json` の `include` の `"vite"`、
     `src/lib/commands.ts` の `messagesCommands` と import（`commands.test.ts` の該当の試験も）、
     `messages/{ja,en}.json` の `commandPalette.groupMessages`・`commandPalette.messages{Standard,Custom}`。
@@ -98,7 +107,8 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
     `e2e/visual/message-overrides-edit.spec.ts`・`message-overrides-csv.spec.ts`。
 - 編集画面だけを外すなら、上の「編集画面」の行のものと、`src/lib/banto/messageOverrides{Admin,Check,Csv,Rows}.ts`（と `.test.ts`）を消す。
   文言は API（`PUT /api/message-overrides` など）で変えられる。追加した表示言語も API
-  （`/api/message-overrides/languages`、`with_languages()` のときだけ）で扱え、画面は後の PR で付く。
+  （`/api/message-overrides/languages`、`with_languages()` のときだけ）で扱え、追加・編集の画面は後の PR で付く
+  （公開した言語を選んで使う側は、設定の「表示言語」にある）。
 
 ## 5. 編集画面（`/message-overrides`）
 

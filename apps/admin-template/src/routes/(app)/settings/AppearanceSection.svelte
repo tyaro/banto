@@ -26,8 +26,10 @@
 		Pointer
 	} from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
-	import { getLocale, locales, setLocale, type Locale } from '#lib/paraglide/runtime.js';
-	import { SegmentedControl, SurfaceCard, type SegmentedOption } from '@banto/ui';
+	import { locales, type Locale } from '#lib/paraglide/runtime.js';
+	import { addedLanguageChoices, chosenLanguage } from '#lib/banto/displayLanguage.js';
+	import { selectedLanguage, switchLanguage } from '#lib/banto/locale.js';
+	import { Button, SegmentedControl, SurfaceCard, type SegmentedOption } from '@banto/ui';
 	import {
 		LAUNCHER_OPACITY_MAX,
 		LAUNCHER_OPACITY_MIN,
@@ -96,20 +98,32 @@
 	// Locale labels are shown in each language's OWN native name (日本語 /
 	// English) rather than translated - a picker reads better when each option
 	// names itself, so these two keys hold the same value in en.json and ja.json.
-	// `getLocale()` is the locale fixed for this page load; changing it goes
-	// through Paraglide's `setLocale()`, whose custom-banto strategy (locale.ts)
-	// writes localStorage, saves to the M12 provider (the only place the
-	// account's `ui.locale` is written; Paraglide waits for the save, capped at
-	// about 2 s) and then reloads so every screen re-renders in the new locale
-	// (the reload is Paraglide's default).
+	// After them come the languages an administrator added and published
+	// (Issue #1266), under the name the administrator gave them - plain text.
+	// `selectedLanguage()` is the language this page load is shown in; changing
+	// it goes through `switchLanguage()` (locale.ts), not Paraglide's
+	// `setLocale()`, which knows neither the added languages nor a switch that
+	// leaves its own locale unchanged. It writes localStorage, saves to the M12
+	// provider (the only place the account's `ui.locale` is written; the save
+	// is waited for, capped at about 2 s) and then reloads so every screen
+	// re-renders in the new language.
 	const localeLabels: Record<Locale, () => string> = {
 		ja: m['settings.languageJa'],
 		en: m['settings.languageEn']
 	};
+	const addedLanguages = addedLanguageChoices();
+	// The chosen added language cannot be used now (unpublished, removed, ...), so
+	// the picker already shows the standard language in its place - and choosing
+	// that one again is no `change`. The button below the picker makes it the
+	// choice; left alone, the added language comes back once it can be used.
+	const shownCode = selectedLanguage();
+	const unavailableCode = chosenLanguage() === shownCode ? null : chosenLanguage();
+	const shownName = localeLabels[shownCode as Locale]?.() ?? shownCode;
+	let keepingShown = $state(false);
 
-	function changeLocale(next: Locale): void {
-		if (next === getLocale()) return;
-		setLocale(next);
+	function keepShownLanguage(): void {
+		keepingShown = true;
+		void switchLanguage(shownCode).finally(() => (keepingShown = false));
 	}
 
 	// --- M12: window vibrancy (Tauri only, admin only, Windows only) --------
@@ -309,15 +323,29 @@
 		<label class="banto-field banto-field--stacked">
 			<select
 				class="banto-field-control"
-				value={getLocale()}
-				onchange={(event) => changeLocale(event.currentTarget.value as Locale)}
+				value={shownCode}
+				onchange={(event) => void switchLanguage(event.currentTarget.value)}
 			>
 				{#each locales as loc (loc)}
 					<option value={loc}>{localeLabels[loc]()}</option>
 				{/each}
+				{#each addedLanguages as language (language.code)}
+					<option value={language.code}>{language.name}</option>
+				{/each}
 			</select>
 			<span class="banto-field-label">{m['settings.languageLabel']()}</span>
 		</label>
+
+		{#if unavailableCode !== null}
+			<p class="note">
+				{m['settings.languageUnavailable']({ code: unavailableCode, shown: shownName })}
+			</p>
+			<div>
+				<Button variant="secondary" onclick={keepShownLanguage} loading={keepingShown}>
+					{m['settings.languageKeepShown']({ shown: shownName })}
+				</Button>
+			</div>
+		{/if}
 
 		<p class="note">
 			{m['settings.languageNote']()}

@@ -37,7 +37,7 @@
 	import { BantoGrid, columnsFromSchema, type CellTone } from '@banto/grid-svelte';
 	import { onMount } from 'svelte';
 	import * as m from '#lib/paraglide/messages.js';
-	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { copyText } from '#lib/clipboard.js';
 	import { columnValidationMessages, dateInputMessages, gridMessages } from '#lib/banto/i18n.js';
 	import {
@@ -498,7 +498,7 @@
 							<DateInput
 								id="theme-lab-sample-date"
 								bind:value={dueDate}
-								locale={getLocale()}
+								locale={formatLocale()}
 								messages={dateMessages}
 							/>
 						</div>

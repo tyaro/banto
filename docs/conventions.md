@@ -942,6 +942,13 @@ package.json の `imports` による subpath import で、拡張子が必須）�
   UI コンポーネントはロケール分岐を持たない。
 - ブランド名 "Banto" は翻訳しない。ロケール表示名（日本語 / English）は
   各言語のネイティブ名で持ち翻訳しない（両ロケールで同値のキー）。
+- **書式には `formatLocale()`、切り替えには `switchLanguage()`**（#1266、
+  [ADR-0044](adr/0044-runtime-message-overrides.md)「段階 4 で決めたこと（画面）」）。管理者が足した表示言語では、
+  Paraglide の `getLocale()` はその言語の**補完用の言語**（`en`・`ja`）を返す。日付・数値・言語名の書式
+  （`Intl.*`・`toLocaleString`）と日付入力の `locale` には `formatLocale()`（`#lib/banto/displayLanguage.js`）を渡す
+  [機械検査済み: eslint が `getLocale()` をこの 3 か所へ渡す書き方を断る]。表示言語の切り替えは
+  `switchLanguage(code)`（`#lib/banto/locale.js`）を呼ぶ。Paraglide の `setLocale()` は、追加した言語を知らず、
+  補完用の言語と同じ標準の言語への切り替えでは何もしない。
 
 現状の担保: `apps/admin-template/src` の `.svelte` と `.ts`（試験・生成物 `paraglide/`・辞書
 `messages/*.json` を除く。見本データと検索語のファイルだけスクリプトに理由付きで許可）に
