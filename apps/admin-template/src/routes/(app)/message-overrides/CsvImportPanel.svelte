@@ -391,12 +391,14 @@
 		border-radius: var(--banto-radius-sm);
 	}
 
+	/* Not a flex box: it would drop the spaces between the parts, and a screen reader reads the line as one word. */
 	.where {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--banto-space-1) var(--banto-space-3);
 		color: var(--banto-text-muted);
 		font-size: var(--banto-font-size-sm);
+	}
+
+	.where span:not(:last-child) {
+		margin-inline-end: var(--banto-space-2);
 	}
 
 	.where .key {
