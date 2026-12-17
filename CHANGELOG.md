@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): 外部利用 fixture の参照先を `v13.2.0` に更新し、[13.2.0] に検証結果を追記した。
+
 ## [13.2.0] - 2026-12-17
 
 管理者が、アプリをビルドし直さずに画面の文言を変えられるようになりました（編集画面、CSV の書き出しと取り込み、標準の文言で開き直すコマンド）。あわせて、英語表示でも日本語のまま残っていた表・添付・日報・グラフの文言を直しました。版の種類は minor です。公開 API の削除・変更はありません。
@@ -46,6 +48,17 @@
 - fix(admin-template): 商品の添付ファイルの欄、日報の「印刷」と警告の件数、グラフの補助の文言（データなし、ガントの「今日」など）が、英語表示でも日本語のままだった不具合を直した。派生アプリは `apps/admin-template/` の次の変更を取り込む: 新しい `src/lib/banto/attachmentsMessages.ts`・`src/lib/banto/chartMessages.ts`、`messages/{ja,en}.json` の `attachments.*`・`report.*`・`charts.*`、`src/routes/(app)/items/ItemAttachments.svelte`・`src/routes/(app)/items/report/+page.svelte`・`src/lib/components/dashboard/charts/*Widget.svelte` とチャートを置くほかの画面で部品に渡す `messages`。
 - fix(admin-template): ユーザー管理と監査ログの表の文言（読み上げ名、絞り込みのボタンと入力欄など）が、英語表示でも日本語のままだった不具合を直した。派生アプリは `apps/admin-template/src/routes/(app)/users/+page.svelte` と `apps/admin-template/src/routes/(app)/audit-log/+page.svelte` の `BantoGrid` に `messages={gridMessages()}` を渡す変更を取り込む。
 - chore(fixtures): 外部利用 fixture の参照先を `v13.1.1` に更新し、[13.1.1] に検証結果を追記した。
+
+### 検証した組み合わせ
+
+- 外部アプリから Git 依存で導入し、dev 起動・Playwright・型検査・ビルドと Rust の `cargo check`（既定・全 feature）を確認した。
+  - タグ公開前の main（`03709f1cc33636bc3c68958ad692de8bd4512da1`）で [run 49945209737](https://github.com/tyaro/banto/actions/runs/49945209737) が成功。
+  - 同じコミットのタグ `v13.2.0` で [run 49947629178](https://github.com/tyaro/banto/actions/runs/49947629178) が成功。
+- タグ経由の検証環境は Node.js 26.13.1、pnpm 10.33.0、Svelte 5.60.2、SvelteKit 3.5.2、Vite 8.4.2、vite-plugin-svelte 7.3.3、TypeScript 6.0.3、Rust 1.100.1（20ddd0171 2026-11-25）。
+- 同じ main の SHA で [Tauri check](https://github.com/tyaro/banto/actions/runs/49945193363) が成功。
+- 文言の編集画面は、版を上げる前のコード（`97f817b0`）の Tauri 実機（Windows、日本語表示）と NVDA で確認した。英語表示の読み上げは未確認。
+- CSV は Excel 16.0（Windows）で「CSV UTF-8」として保存し直し、日本語の全 1,755 行が元のまま取り込めることを確認した。
+- migration の番号が派生アプリのものと重なる場合の手順は、SQLite の従来の組・参加の組で確認した（既存のデータが残り、再起動も成功）。PostgreSQL では未確認。
 
 ## [13.1.1] - 2026-12-16
 
