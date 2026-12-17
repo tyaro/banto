@@ -580,6 +580,18 @@ test('a screen without the shell (a popped-out panel) shows the band too', async
 	await expect(band(page)).toBeVisible();
 });
 
+test("a panel's window title (kept by the browser's history) is never a text that is only tried out", async ({
+	page
+}) => {
+	const server = newServer();
+	server.rows.push(row('fr', 'panels.monthly', 'Tendance mensuelle'));
+	await attach(page, server);
+	await page.goto('/panel/monthly?banto-messages=try:fr');
+	await expect(band(page)).toHaveAttribute('data-trial', 'on');
+	await expect(page.getByText('Tendance mensuelle').first()).toBeVisible();
+	await expect(page).toHaveTitle(copy.ja['panels.monthly']);
+});
+
 /** Opens a screen with a trial of `fr` whose guard cannot verify the session: the 503 page, the language shown. */
 async function openOnErrorPage(page: Page, server: Server) {
 	server.identity = 'downOnceShown';
@@ -756,6 +768,128 @@ test('a trial that ends with its session hides the screen at once - not after th
 });
 
 // [scaffold:commandPalette] begin
+
+test('where the tab cannot remember its choice, a trial that ended with its session is gone from the URL too: a reload does not start it again', async ({
+	page
+}) => {
+	const server = newServer();
+	await attach(page, server);
+	// The tab's memory of the choice can be neither read nor written, as where sessionStorage is
+	// blocked. (Only that entry: the token of this stubbed sign-in is kept in sessionStorage too.)
+	// The app then leaves the parameter in the URL - the only memory there is.
+	await page.addInitScript((key) => {
+		const { getItem, setItem } = Storage.prototype;
+		const refuse = (storage: Storage, name: string) => {
+			if (storage === sessionStorage && name === key) {
+				throw new DOMException('refused', 'SecurityError');
+			}
+		};
+		Storage.prototype.getItem = function (name: string) {
+			refuse(this, name);
+			return getItem.call(this, name);
+		};
+		Storage.prototype.setItem = function (name: string, value: string) {
+			refuse(this, name);
+			setItem.call(this, name, value);
+		};
+	}, CHOICE_KEY);
+	const inUrl = () => new URL(page.url()).searchParams.get('banto-messages');
+	const retry = await openOnErrorPage(page, server);
+	await expect.poll(inUrl).toBe('try:fr');
+
+	// The same user loses the role: the trial ends with the next confirmation, and the page is
+	// loaded again. The URL no longer asks for the language.
+	server.role = 'viewer';
+	server.identity = 'ok';
+	await reopening(page, () => retry.click());
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(band(page)).toHaveCount(0);
+	await expect.poll(inUrl).toBeNull();
+	expect(new URL(page.url()).pathname).toBe('/dashboard');
+
+	// An administrator again (signed in anew, the role given back): a reload of this tab must
+	// not show the language, nor read its texts.
+	server.role = 'admin';
+	const asked: string[] = [];
+	page.on('request', (request) => {
+		const { pathname } = new URL(request.url());
+		if (pathname.startsWith('/api/message-overrides/')) asked.push(pathname);
+	});
+	await page.reload();
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(link(page, 'Paramètres')).toHaveCount(0);
+	await expect(band(page)).toHaveCount(0);
+	await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+	await expect.poll(inUrl).toBeNull();
+	expect(asked).toEqual([]);
+});
+
+test("a dashboard arranged while a language is tried out is saved with the usual titles: the tried language's texts reach neither this browser's storage nor the server", async ({
+	page
+}) => {
+	const server = newServer();
+	const TRIED = { lowStock: 'Stock le plus bas', memo: 'Bloc-notes' };
+	server.rows.push(
+		row('fr', 'panels.lowStock', TRIED.lowStock),
+		row('fr', 'panels.memo', TRIED.memo)
+	);
+	await attach(page, server);
+	// An account (the layout's copies are kept per user), and a server that stores UI settings.
+	await page.route('**/api/auth/identity', (route) =>
+		route.fulfill({ json: { id: '1', name: 'Admin', role: 'admin', accountId: 'uid-1' } })
+	);
+	const written: string[] = [];
+	await page.route('**/api/ui-settings/**', (route) => {
+		const request = route.request();
+		if (request.method() === 'GET') return route.fulfill({ json: { value: null, revision: '0' } });
+		written.push(`${request.method()} ${request.url()} ${request.postData() ?? ''}`);
+		return route.fulfill({ json: { revision: String(written.length) } });
+	});
+	/** Everything this origin keeps in the browser, as one text. */
+	const kept = () =>
+		page.evaluate(() =>
+			[localStorage, sessionStorage]
+				.flatMap((storage) => Object.keys(storage).map((key) => `${key}=${storage.getItem(key)}`))
+				.join('\n')
+		);
+	/** The first-paint copy of the dashboard's layout (one per user). */
+	const layoutCopy = () =>
+		page.evaluate(
+			() =>
+				Object.keys(localStorage)
+					.filter((key) => key.startsWith('banto.dashboard.widgets'))
+					.map((key) => localStorage.getItem(key))
+					.join('\n') || null
+		);
+
+	await page.goto('/dashboard?banto-messages=try:fr');
+	await expect(band(page)).toHaveAttribute('data-trial', 'on');
+	await expect.poll(() => choice(page)).toBe('try:fr');
+	const dock = page.locator('.dock-wrapper [data-dock-host]');
+	// The dock shows the tried language's titles.
+	await expect(dock.getByText(TRIED.lowStock, { exact: true }).first()).toBeVisible();
+	await expect(dock.getByText(TRIED.memo, { exact: true }).first()).toBeVisible();
+
+	// Rearranged: a pane goes to an edge band (a user's change, saved in both copies).
+	await dock.locator('[data-dock-autohide-for="lowStock"]').first().click();
+	await expect.poll(layoutCopy).toContain('"autoHidden"');
+	await expect.poll(() => written.filter((w) => w.includes('dashboard.widgets')).length).toBe(1);
+
+	const copies = `${await layoutCopy()}\n${written.join('\n')}`;
+	// Each copy names the panes in the stored language (ja) ...
+	expect((await layoutCopy()) ?? '').toContain(copy.ja['panels.lowStock']);
+	expect(written.join('\n')).toContain(copy.ja['panels.memo']);
+	// ... and neither the tried language's texts nor its fallback's are anywhere.
+	for (const text of [TRIED.lowStock, TRIED.memo, copy.en['panels.lowStock']]) {
+		expect(copies).not.toContain(text);
+	}
+	const everything = await kept();
+	expect(everything).not.toContain(TRIED.lowStock);
+	expect(everything).not.toContain(TRIED.memo);
+	expect(everything).not.toContain('Paramètres');
+	// The screen keeps the language: the band's tab carries the tried title.
+	await expect(dock.getByText(TRIED.lowStock, { exact: true }).first()).toBeVisible();
+});
 
 test('the search box ends the trial; the command is there only while one is on', async ({
 	page

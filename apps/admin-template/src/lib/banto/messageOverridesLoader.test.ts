@@ -14,6 +14,7 @@ import {
 	STANDARD_MESSAGES_KEY,
 	standardMessagesRequested,
 	urlWithoutMessagesChoice,
+	urlWithoutTrialChoice,
 	type LoadMessageOverridesOptions
 } from './messageOverridesLoader';
 
@@ -614,6 +615,28 @@ describe('urlWithoutMessagesChoice', () => {
 	});
 });
 
+describe('urlWithoutTrialChoice (a trial that ended; PR #1289 review)', () => {
+	it('takes a trial out, whatever the tab remembers, and keeps the other parameters and the hash', () => {
+		expect(
+			urlWithoutTrialChoice('http://localhost/items?id=3&banto-messages=try:fr&q=a%20b#row')?.href
+		).toBe('http://localhost/items?id=3&q=a+b#row');
+		expect(urlWithoutTrialChoice('http://localhost/items?banto-messages=try:pt-BR')?.href).toBe(
+			'http://localhost/items'
+		);
+	});
+
+	it.each([
+		'http://localhost/items?banto-messages=standard',
+		'http://localhost/items?banto-messages=custom',
+		'http://localhost/items?banto-messages=try:en',
+		'http://localhost/items?banto-messages=try:',
+		'http://localhost/items?id=3#row',
+		'not a url'
+	])('leaves %s alone', (href) => {
+		expect(urlWithoutTrialChoice(href)).toBeNull();
+	});
+});
+
 describe('messageOverridesCopyKey', () => {
 	it('separates the way of running and the base path', () => {
 		const keys = [
@@ -922,6 +945,82 @@ describe('startMessageOverrides (the app wiring)', () => {
 			expect(session.data.size).toBe(0);
 			expect(runtime.overrideMessage('common.save', 'en')).toBeUndefined();
 			expect(runtime.overrideMessage('common.cancel', 'en')).toBe('Abort');
+		});
+
+		describe('without usable sessionStorage the URL is the only memory (PR #1289 review)', () => {
+			/** Such a page: the parameter stays in the URL while the trial lasts. */
+			async function pageWithoutSession(href: string) {
+				const replaceState = vi.fn();
+				const place = { href, search: new URL(href).search, origin: 'http://localhost' };
+				vi.stubGlobal('__BANTO_MESSAGE_FINGERPRINT__', FP);
+				vi.stubGlobal('localStorage', memoryStorage());
+				vi.stubGlobal('sessionStorage', undefined);
+				vi.stubGlobal('location', place);
+				vi.stubGlobal('history', { state: { page: 1 }, replaceState });
+				const loader = await import('./messageOverridesLoader');
+				const trial = await import('./messageTrial');
+				return { loader, trial, replaceState, place };
+			}
+			const HREF = 'http://localhost/items?id=3&banto-messages=try:fr#row';
+
+			it('a trial that ends with its session leaves the URL too: a reload does not start it again', async () => {
+				server(allowed);
+				const { loader, trial, replaceState } = await pageWithoutSession(HREF);
+				await loader.startMessageOverrides('server');
+				expect(trial.messageTrial().status).toBe('on');
+				// While it lasts the parameter is what a reload finds.
+				expect(replaceState).not.toHaveBeenCalled();
+				signedIn.who = null;
+				await signedIn.controller?.resolve();
+				expect(trial.messageTrial()).toEqual({ status: 'leaving' });
+				expect(replaceState).toHaveBeenCalledTimes(1);
+				const [state, unused, url] = replaceState.mock.calls[0] as [unknown, string, URL];
+				expect(state).toEqual({ page: 1 });
+				expect(unused).toBe('');
+				expect(url.href).toBe('http://localhost/items?id=3#row');
+				// The reload: that URL asks for nothing.
+				expect(messagesChoiceRequested(url.search, null)).toBe('custom');
+			});
+
+			it.each([401, 403])('%i: a trial that is refused leaves the URL as well', async (status) => {
+				server(() => json(status, {}));
+				const { loader, trial, replaceState } = await pageWithoutSession(HREF);
+				await loader.startMessageOverrides('server');
+				expect(trial.messageTrial()).toEqual({ status: 'off' });
+				expect(replaceState).toHaveBeenCalledTimes(1);
+				expect((replaceState.mock.calls[0][2] as URL).href).toBe('http://localhost/items?id=3#row');
+			});
+
+			it('another choice the URL holds by then is not taken out', async () => {
+				server(allowed);
+				const { loader, trial, replaceState, place } = await pageWithoutSession(HREF);
+				await loader.startMessageOverrides('server');
+				place.href = 'http://localhost/items?banto-messages=standard';
+				expect(trial.endMessageTrial()).toBe(true);
+				expect(replaceState).not.toHaveBeenCalled();
+			});
+
+			it('a URL that cannot be rewritten does not keep the trial from ending', async () => {
+				server(allowed);
+				const { loader, trial, replaceState } = await pageWithoutSession(HREF);
+				replaceState.mockImplementation(() => {
+					throw new Error('SecurityError');
+				});
+				await loader.startMessageOverrides('server');
+				expect(trial.endMessageTrial()).toBe(true);
+				expect(replaceState).toHaveBeenCalledTimes(1);
+				expect(trial.messageTrial()).toEqual({ status: 'off' });
+			});
+
+			it('a tab that tries nothing out never touches the URL', async () => {
+				const fetchMock = vi.fn(async () => json(200, PUBLIC));
+				vi.stubGlobal('fetch', fetchMock);
+				const { loader, replaceState } = await pageWithoutSession(
+					'http://localhost/items?banto-messages=standard'
+				);
+				await loader.startMessageOverrides('server');
+				expect(replaceState).not.toHaveBeenCalled();
+			});
 		});
 
 		it("a page brought back by the Back button reloads only when the tab's choice is another", async () => {

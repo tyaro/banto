@@ -18,6 +18,10 @@
  * (#1014). It keeps the `@tauri-apps/api` imports in `lib/banto`
  * (conventions §10), out of the route.
  *
+ * One thing it does decide: the title a window is opened with on a tab that
+ * tries a language out (`usualPanelWindowArgs`, ADR-0044 "試し表示") - the
+ * plugin keeps that title outside the page.
+ *
  * It also holds the joint between the two packages that must not know each
  * other (conventions §4: admin-core imports no option): `createLayoutSaveWatch`
  * turns what `@banto/dock-svelte`'s layout store answers to each `commit`
@@ -27,11 +31,13 @@ import { createSubscriber } from 'svelte/reactivity';
 import { invoke } from '@tauri-apps/api/core'; // safe to import outside Tauri (see setup.ts) - only ever CALLED when isTauri()
 import {
 	createPanelPopOut,
+	PANEL_OPEN_COMMAND,
 	type PanelPopOut,
 	type PanelPopOutOptions,
 	type PanelPopOutStorage,
 	type PanelWindowContent
 } from '@banto/admin-core';
+import { languageWasTried, withUsualLanguage } from './displayLanguage';
 import { isTauri } from './setup';
 
 /**
@@ -164,6 +170,42 @@ export interface AppPanelPopOutOptions<C extends PanelWindowContent> extends Pic
 	 * panel. `null` = not remembered across a restart.
 	 */
 	storageKey: string | null;
+	/**
+	 * The title of the panel `id`, read from its definition at the call
+	 * (`undefined` = not a panel this app defines). Give it whenever the titles
+	 * are screen texts: the title of a window goes to the plugin, which keeps it
+	 * as the native window's title and in that window's initialization script -
+	 * outside this page. On a page that tries a language out (ADR-0044
+	 * "試し表示") the dock holds the panel's title in that language, so the
+	 * plugin is given this one instead, read in the usual language
+	 * ({@link usualPanelWindowArgs}). Without it - and for an id it does not
+	 * know - the title the caller passed goes on as it is.
+	 */
+	titleOf?: (id: string) => string | undefined;
+}
+
+/**
+ * What the plugin's `open` is given for a window, with the title a page that
+ * tries a language out must not hand over replaced (ADR-0044 "試し表示": its
+ * texts stay in the memory of the page; PR #1289 review). Every way to a
+ * window - a pop-out, `focus`, a window opened again - ends in this one
+ * command, so the title is settled here and not at each caller.
+ *
+ * On a page that never showed a trial the arguments are returned as they
+ * are. Otherwise the title is `titleOf(id)` read in the usual language
+ * (`withUsualLanguage`) - also after the trial ended, since the dock still
+ * holds the titles it was given meanwhile. An id `titleOf` does not know keeps
+ * its title.
+ */
+export function usualPanelWindowArgs(
+	args: Record<string, unknown> | undefined,
+	titleOf: ((id: string) => string | undefined) | undefined
+): Record<string, unknown> | undefined {
+	if (args === undefined || titleOf === undefined || !languageWasTried()) return args;
+	const { id } = args;
+	if (typeof id !== 'string') return args;
+	const title = withUsualLanguage(() => titleOf(id));
+	return title === undefined ? args : { ...args, title };
 }
 
 // --- The window's background colour (Issue #1015) -------------------------
@@ -295,10 +337,11 @@ export function readPageBackground(
 export function createAppPanelPopOut<C extends PanelWindowContent>(
 	options: AppPanelPopOutOptions<C>
 ): PanelPopOut<C> {
-	const { storageKey, ...rest } = options;
+	const { storageKey, titleOf, ...rest } = options;
 	const popOut = createPanelPopOut<C>({
 		isTauri,
-		invoke,
+		invoke: (command, args) =>
+			invoke(command, command === PANEL_OPEN_COMMAND ? usualPanelWindowArgs(args, titleOf) : args),
 		// Dynamic import: `listen` talks to a Tauri IPC channel that does not
 		// exist in a browser tab (same reasoning as setup.ts's event provider).
 		listen: async (event, cb) => (await import('@tauri-apps/api/event')).listen(event, cb),

@@ -21,6 +21,7 @@
 	import { page } from '$app/state';
 	import { getSessionController, resolveSettled } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
+	import { withUsualLanguage } from '#lib/banto/displayLanguage.js';
 	import { bantoReady } from '#lib/banto/setup.js';
 	import { notifyPanelReady } from '#lib/banto/popout.js';
 	import {
@@ -134,7 +135,9 @@
      `banto-tauri-panel` plugin names the document with it before this page has loaded, so
      the title a screen reader reads does not change when the page takes over. -->
 <svelte:head>
-	<title>{def?.title ?? id}</title>
+	<!-- The window's title and the browser's history outlive the page: never a text that is only
+	     tried out on this tab (ADR-0044 "試し表示"). -->
+	<title>{withUsualLanguage(() => def?.title) ?? id}</title>
 </svelte:head>
 
 {#if authState === 'checking'}

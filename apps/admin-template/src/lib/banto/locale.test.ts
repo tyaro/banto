@@ -1194,4 +1194,124 @@ describe('a language the administrator added (#1266)', () => {
 			expect([handler.getLocale(), root.lang, language.formatLocale()]).toEqual(['ja', 'de', 'de']);
 		});
 	});
+
+	describe('withUsualLanguage: what leaves the page is read without the trial (PR #1289 review)', () => {
+		/** What a screen text read right now comes from: Paraglide's locale, the shown language, the format locale. */
+		const reading = (language: typeof import('./displayLanguage'), handler: Handler) => [
+			handler.getLocale(),
+			language.shownLanguage(),
+			language.formatLocale()
+		];
+
+		it('without a trial it only calls `read`', async () => {
+			store.set('banto.locale', 'de');
+			const { handler, language } = await loadPageWith([DE]);
+			const before = new Map(store);
+			const read = vi.fn(() => reading(language, handler));
+			expect(language.languageWasTried()).toBe(false);
+			expect(language.withUsualLanguage(read)).toEqual(['ja', 'de', 'de']);
+			expect(read).toHaveBeenCalledTimes(1);
+			expect([...store]).toEqual([...before]);
+		});
+
+		it('reads in the chosen language, puts the trial back, and touches neither <html lang> nor the storage', async () => {
+			store.set('banto.locale', 'ja');
+			const { handler, language } = await loadPageWith([]);
+			language.setTrialLanguage(FR);
+			expect(language.languageWasTried()).toBe(true);
+			const before = new Map(store);
+			const langs: string[] = [];
+			const inside = language.withUsualLanguage(() => {
+				langs.push(root.lang);
+				return reading(language, handler);
+			});
+			expect(inside).toEqual(['ja', 'ja', 'ja']);
+			expect(langs).toEqual(['fr']);
+			expect(reading(language, handler)).toEqual(['en', 'fr', 'fr']);
+			expect(language.trialLanguage()).toEqual({ code: 'fr', name: 'Français' });
+			expect(root.lang).toBe('fr');
+			expect([...store]).toEqual([...before]);
+			expect(mocks.set).not.toHaveBeenCalled();
+		});
+
+		it('a chosen language that is a published added one is read as that language, not as its fallback', async () => {
+			store.set('banto.locale', 'de');
+			const { handler, language } = await loadPageWith([DE]);
+			const texts = await import('./messageOverrides');
+			const shown = { de: { 'panels.memo': 'Notiz' }, fr: { 'panels.memo': 'Note' } };
+			texts.setMessageOverrides(shown);
+			language.setTrialLanguage(FR, { usual: { de: shown.de }, shown });
+			const before = new Map(store);
+			const text = () => texts.overrideMessage('panels.memo', language.paraglideLocale());
+			expect(text()).toBe('Note');
+			expect(language.withUsualLanguage(() => [...reading(language, handler), text()])).toEqual([
+				'ja',
+				'de',
+				'de',
+				'Notiz'
+			]);
+			expect(text()).toBe('Note');
+			// The hint of the chosen language is not written while the trial is set aside.
+			expect([...store]).toEqual([...before]);
+		});
+
+		it('the chosen language has the code that is tried out: its usual texts are read, then the tried ones are back', async () => {
+			store.set('banto.locale', 'fr');
+			store.set('banto.locale.fallback', 'en');
+			const { language } = await loadPageWith([FR]);
+			const texts = await import('./messageOverrides');
+			const usual = { fr: { 'panels.memo': 'Note' } };
+			const shown = { fr: { 'panels.memo': 'Bloc-notes' } };
+			texts.setMessageOverrides(shown);
+			language.setTrialLanguage(FR, { usual, shown });
+			const text = () => texts.overrideMessage('panels.memo', language.paraglideLocale());
+			expect(text()).toBe('Bloc-notes');
+			expect(language.withUsualLanguage(text)).toBe('Note');
+			expect(text()).toBe('Bloc-notes');
+			expect(() =>
+				language.withUsualLanguage(() => {
+					throw new Error(text());
+				})
+			).toThrow('Note');
+			expect(text()).toBe('Bloc-notes');
+		});
+
+		it('puts the trial back when `read` throws, and a call inside a call is fine', async () => {
+			const { handler, language } = await loadPageWith([]);
+			language.setTrialLanguage(FR);
+			expect(() =>
+				language.withUsualLanguage(() => {
+					throw new Error('boom');
+				})
+			).toThrow('boom');
+			expect(reading(language, handler)).toEqual(['en', 'fr', 'fr']);
+			expect(
+				language.withUsualLanguage(() => language.withUsualLanguage(() => handler.getLocale()))
+			).toBe('ja');
+			expect(reading(language, handler)).toEqual(['en', 'fr', 'fr']);
+		});
+
+		it('an async `read` is covered only up to its first await (so: do not pass one)', async () => {
+			const { handler, language } = await loadPageWith([]);
+			language.setTrialLanguage(FR);
+			const seen = await language.withUsualLanguage(async () => {
+				const first = handler.getLocale();
+				await Promise.resolve();
+				return [first, handler.getLocale()];
+			});
+			expect(seen).toEqual(['ja', 'en']);
+		});
+
+		it('after the trial ended it only calls `read`, and the page still counts as one that tried a language', async () => {
+			const { handler, language } = await loadPageWith([]);
+			language.setTrialLanguage(FR);
+			language.setTrialLanguage(null);
+			expect(language.languageWasTried()).toBe(true);
+			expect(language.withUsualLanguage(() => reading(language, handler))).toEqual([
+				'ja',
+				'ja',
+				'ja'
+			]);
+		});
+	});
 });

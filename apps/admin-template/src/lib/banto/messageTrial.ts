@@ -428,8 +428,10 @@ export async function startMessageTrial(options: StartMessageTrialOptions): Prom
 		if (!heldBy(holder, now)) return settle({ status: 'off' });
 		try {
 			// The texts first, so the language that is then resolved finds them.
-			setMessageOverrides({ ...usual, [code]: result.texts });
-			if (setTrialLanguage(result.language)) {
+			const shown = { ...usual, [code]: result.texts };
+			setMessageOverrides(shown);
+			// The texts go along for `withUsualLanguage` (what leaves the page is read without them).
+			if (setTrialLanguage(result.language, { usual, shown })) {
 				return settle({ status: 'on', code, name: result.language.name.trim() || code });
 			}
 		} catch {

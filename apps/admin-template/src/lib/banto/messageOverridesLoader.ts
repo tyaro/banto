@@ -316,6 +316,25 @@ export function urlWithoutMessagesChoice(href: string, session: KeyValueStore | 
 }
 
 /**
+ * The URL without a choice that tries a language out; `null` when it has none
+ * (`standard` and `custom` stay, and so do the other parameters and the hash).
+ * For a trial that ended: unlike {@link urlWithoutMessagesChoice} it does not
+ * ask whether the tab remembers the choice - where sessionStorage does not
+ * work the parameter was left in as the only memory, and a later reload of
+ * that URL would start the trial again.
+ */
+export function urlWithoutTrialChoice(href: string): URL | null {
+	try {
+		const url = new URL(href);
+		if (trialCodeOf(url.searchParams.get(STANDARD_MESSAGES_PARAM)) === null) return null;
+		url.searchParams.delete(STANDARD_MESSAGES_PARAM);
+		return url;
+	} catch {
+		return null;
+	}
+}
+
+/**
  * Opens the current page again with the standard texts, with an added
  * language tried out (`trialChoice(code)`, `messageTrial.ts`), or with the
  * administrator's as usual, for this tab only (the search-box commands,
@@ -415,7 +434,10 @@ export function standardMessagesTab(): boolean {
 /**
  * The tab stops trying a language out (`messageTrial.ts` decides when): its
  * memory of the choice goes, and with it what a later reload or a page
- * brought back by the Back button is compared with.
+ * brought back by the Back button is compared with. The choice goes from the
+ * URL too, where it was left in because sessionStorage does not work
+ * ({@link urlWithoutMessagesChoice}): the reload that follows the end of a
+ * trial must not start it again (PR #1289 review).
  */
 function forgetTrial(): void {
 	if (trialCodeOf(choiceForThisPage) === null) return;
@@ -427,6 +449,13 @@ function forgetTrial(): void {
 		}
 	} catch {
 		// Best-effort: the page itself no longer shows the language.
+	}
+	try {
+		if (typeof history === 'undefined') return;
+		const url = urlWithoutTrialChoice(location.href);
+		if (url !== null) history.replaceState(history.state, '', url);
+	} catch {
+		// Best-effort, as above.
 	}
 }
 

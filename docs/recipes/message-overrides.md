@@ -207,7 +207,23 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
   読み込めなかったとき（通信の失敗・セッションを確かめられない・全体で 5 秒の時間切れ）は、通常の文言で開き、帯に
   再読み込みと終了のボタンが出る。
 - 指定は 3 節の「標準の文言で開き直す」と同じ仕組みで、タブが覚えるのはどちらか 1 つ。訳はそのページのメモリにだけ置く
-  （`src/lib/banto/messageTrial.ts`、帯は `src/lib/components/MessageTrialBand.svelte`）。
+  （`src/lib/banto/messageTrial.ts`、帯は `src/lib/components/MessageTrialBand.svelte`）。`sessionStorage` が使えない
+  ブラウザーでは指定が URL に残るが、試し表示が終わるときに URL からも消える（終わった後の読み直しで、また始まらない）。
+- **画面の文言をページの外へ出すコードは、`withUsualLanguage` の中で読み直す**（`src/lib/banto/displayLanguage.ts`）。
+  試し表示の間、`m[...]()` は試す言語の訳を返す。それを保存する（`localStorage`・UI 設定）・要求の本文に入れる・別の
+  ウィンドウや OS（ウィンドウの題名・通知）に渡すと、準備中の訳がそのタブの外に残る。
+
+  ```ts
+  import { withUsualLanguage } from '#lib/banto/displayLanguage.js';
+
+  // 試し表示でないタブでは read を呼ぶだけ。同期の関数だけを渡す（async は最初の await までしか効かない）。
+  const title = withUsualLanguage(() => m['panels.memo']());
+  ```
+
+  先に読んで持っている文字列を渡すのではなく、**その中で読み直す**。テンプレートは、ドックの配置の保存（パネルの題名。
+  `dockTitles.ts` の `savingUsualTitles`・`usualTitleStorage`）と、切り離したパネルのウィンドウの題名（`createAppPanelPopOut` の
+  `titleOf`）でこれを使っている。自分のドックやパネルを足したときは、同じように ID から題名を読み直す関数を渡す。
+  利用者が自分で書き出すもの（CSV・印刷・クリップボード）は、見えている画面の写しなので、そのままでよい。
 
 ### CSV の書き出しと取り込み
 

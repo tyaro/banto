@@ -134,6 +134,16 @@ export function defaultDashboardLayout(): DockLayout {
  * arrangement, but leaves holes (a split with one child, a share nobody fills) that the author's
  * new default was meant to replace; the default is the predictable answer.
  */
+/**
+ * A registered widget's title by id, read from the registry at the call (`undefined` = not a
+ * widget): for what hands a title on outside the page - the saved layout (`savingUsualTitles`,
+ * `usualTitleStorage`) and a pop-out window (`createAppPanelPopOut`'s `titleOf`), which read it
+ * in the usual language on a page that tries a language out (ADR-0044 "試し表示").
+ */
+export function dashboardWidgetTitle(id: string): string | undefined {
+	return findDashboardWidget(id)?.title;
+}
+
 export function validateDashboardLayout(json: string): string | null {
 	let unknown = false;
 	const refreshed = refreshPanelTitles(json, (id) => {

@@ -33,12 +33,19 @@
  * language, exactly as a published language that was chosen would be shown
  * (Paraglide's locale, `<html lang>`, {@link formatLocale}). The chosen code
  * stays what it was and nothing is stored: not the code, not the hint.
+ * A screen text that leaves the page meanwhile (stored, sent, handed to
+ * another window) is read through {@link withUsualLanguage}.
  *
  * Kept free of the app's providers on purpose: the loader and the formatting
  * helpers (`i18n.ts`) import it.
  */
 import { baseLocale, getLocale, isLocale, type Locale } from '#lib/paraglide/runtime.js';
-import { useAddedLanguage, type AddedLanguage } from './messageOverrides';
+import {
+	setMessageOverrides,
+	useAddedLanguage,
+	type AddedLanguage,
+	type MessageOverrideDelivery
+} from './messageOverrides';
 
 /**
  * Effective default display locale when nothing is stored. Japanese keeps the
@@ -77,6 +84,20 @@ let published: readonly Usable[] = [];
 let trial: Usable | null = null;
 /** The added language this page shows: the one tried out, else the chosen one when it is in `published`. */
 let shown: Usable | null = null;
+/** Whether a language was shown through {@link setTrialLanguage} since the page was loaded ({@link languageWasTried}). */
+let tried = false;
+/** The texts with and without the language that is tried out ({@link TrialTexts}), or `null`. */
+let trialTexts: TrialTexts | null = null;
+
+/**
+ * The texts of a page that tries a language out, for {@link withUsualLanguage}:
+ * what `setMessageOverrides` holds while it is shown (`shown`) and what it
+ * held before (`usual`; `null` = the standard texts).
+ */
+export interface TrialTexts {
+	readonly usual: MessageOverrideDelivery['overrides'] | null;
+	readonly shown: MessageOverrideDelivery['overrides'];
+}
 
 function readStored(key: string): string | null {
 	try {
@@ -225,10 +246,14 @@ export function storeFallbackHint(code: string): void {
  * the chosen one). For `messageTrial.ts` only: the language need not be
  * published, and nothing is stored. A fallback locale this build does not
  * have counts as the base locale, as the server serves a published language.
+ * `texts` are the texts it is shown with and the ones before it, which
+ * {@link withUsualLanguage} needs when the chosen language has the same code.
  * Returns whether the language can be shown (its code has the canonical form).
  */
-export function setTrialLanguage(language: AddedLanguage | null): boolean {
+export function setTrialLanguage(language: AddedLanguage | null, texts?: TrialTexts): boolean {
 	const usable = language !== null && isAddedLanguageCode(language.code);
+	trialTexts = usable ? (texts ?? null) : null;
+	if (usable) tried = true;
 	trial = usable
 		? {
 				code: language.code,
@@ -247,6 +272,67 @@ export function setTrialLanguage(language: AddedLanguage | null): boolean {
 export function trialLanguage(): { code: string; name: string } | null {
 	if (trial === null) return null;
 	return { code: trial.code, name: trial.name.trim() === '' ? trial.code : trial.name };
+}
+
+/**
+ * Whether this page has shown a language that was tried out, now or earlier.
+ * It stays `true` after the trial ended: until the page is loaded again, what
+ * was read while it lasted (a dock's panel titles, ...) can still hold its
+ * texts. Whoever hands texts on to somewhere that outlives the page asks this
+ * to know whether they must be read again ({@link withUsualLanguage}).
+ */
+export function languageWasTried(): boolean {
+	return tried;
+}
+
+/**
+ * Runs `read` with the language and the texts this page would show WITHOUT
+ * the language that is tried out, and returns what it returns (ADR-0044
+ * "試し表示": the texts of a trial stay in the memory of the page).
+ *
+ * **Use it for every screen text that leaves the page** - written to
+ * `localStorage` / `sessionStorage` or a UI setting, sent in a request, handed
+ * to another window or to the OS (a window title, a notification): read the
+ * text again inside `read` (`withUsualLanguage(() => m['panels.memo']())`),
+ * do not pass on one that was read before. Together with
+ * {@link languageWasTried} when the text at hand is only replaced on such a
+ * page.
+ *
+ * Without a trial it only calls `read`. With one, Paraglide's locale, the
+ * added language whose texts come first and {@link formatLocale} are those of
+ * the chosen language while `read` runs (a published added language that was
+ * chosen included - not just its fallback locale), and the trial is back when
+ * it returns or throws. `<html lang>`, what is stored and the hint are not
+ * touched.
+ *
+ * `read` must be **synchronous**, and must produce the text itself: an `async`
+ * function runs only up to its first `await` here (the rest sees the trial
+ * again), and a `$derived` first read inside it would keep the usual text on
+ * screen.
+ */
+export function withUsualLanguage<T>(read: () => T): T {
+	const held = trial;
+	if (held === null) return read();
+	const texts = trialTexts;
+	chosenLanguage();
+	const usual = pageCode === undefined ? null : find(pageCode);
+	// The trial's texts are held under its code. They are only reached when the
+	// chosen language has that code: then the usual texts are put back as well.
+	const swap = texts !== null && usual?.code === held.code;
+	trial = null;
+	trialTexts = null;
+	shown = usual;
+	try {
+		if (swap) setMessageOverrides(texts.usual);
+		useAddedLanguage(usual?.code ?? null);
+		return read();
+	} finally {
+		trial = held;
+		trialTexts = texts;
+		shown = held;
+		if (swap) setMessageOverrides(texts.shown);
+		useAddedLanguage(held.code);
+	}
 }
 
 /**
