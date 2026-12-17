@@ -101,12 +101,17 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
     `useAddedLanguage` の import と呼び出し（`AddedLanguage` の型はその場に書く）、`e2e/visual/message-overrides.spec.ts`、
     `tsconfig.json` の `include` の `"vite"`、
     `src/lib/commands.ts` の `messagesCommands` と import（`commands.test.ts` の該当の試験も）、
-    `messages/{ja,en}.json` の `commandPalette.groupMessages`・`commandPalette.messages{Standard,Custom}`。
+    `messages/{ja,en}.json` の `commandPalette.groupMessages`・`commandPalette.messages{Standard,Custom,TrialEnd}`。
+    試し表示: `src/lib/banto/messageTrial.ts`（と `.test.ts`）、`src/lib/components/MessageTrialBand.svelte` と 2 つのレイアウト
+    （`routes/+layout.svelte`・`routes/(app)/+layout.svelte`）の import と置いた所、`displayLanguage.ts` の `setTrialLanguage` まわり、
+    `locale.ts` と設定の「表示言語」（`AppearanceSection.svelte`）の `trialLanguage()` を見ている所、`settings.languageTrial`、
+    `e2e/visual/message-trial.spec.ts`。
   - 編集画面: `src/routes/(app)/message-overrides/`、`src/lib/navigation.ts` と `src/lib/navigation.test.ts` の
     `[scaffold:message-overrides]` の印で挟んだ所、`messages/{ja,en}.json` の `messageOverrides.*`、
     `e2e/visual/message-overrides-edit.spec.ts`・`message-overrides-csv.spec.ts`・`message-languages.spec.ts`。
 - 編集画面だけを外すなら、上の「編集画面」の行のものと、`src/lib/banto/messageOverrides{Admin,Check,Csv,Languages,Rows}.ts`（と `.test.ts`）を消す。
-  表示言語を足す画面（`message-overrides/languages/`）も一緒に外れる。
+  表示言語を足す画面（`message-overrides/languages/`）も一緒に外れる。試し表示は、入口のボタンが無くなるだけで残る
+  （URL で始められる）。帯の文言 `messageOverrides.trial*` の 8 キーは消さない（`pnpm scaffold --preset display` も残す）。
   文言は API（`PUT /api/message-overrides` など）で変えられる。追加した表示言語も API
   （`/api/message-overrides/languages`、`with_languages()` のときだけ）で扱える
   （公開した言語を選んで使う側は、設定の「表示言語」にある）。
@@ -182,6 +187,22 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
   保存時の文言（`sourceText`）と今の文言（`standardText`）を基準の言語で持つため。補完用の言語が基準の言語と違う（日本語にした）ときは、
   見比べる 2 つの文言は英語で出て、その下に補完用の言語の文言が出る。補完用の言語の文言だけが変わったときは、この表示は出ない。
 
+### 公開する前に試す（試し表示）
+
+追加した言語は、公開する前に、管理者が自分のタブだけで画面全体に当てて確かめられる（公開中の言語でもできる。
+[ADR-0044](../adr/0044-runtime-message-overrides.md)「段階 4 で決めたこと（試し表示）」）。
+
+- **始める**: 言語の管理画面の各行、または編集画面でその言語を開いているときの「試し表示」。いまのページが、同じタブで開き直る。
+  URL なら `?banto-messages=try:<コード>`（例: `?banto-messages=try:fr`）。
+- **終わる**: 画面の上の帯の「試し表示を終了」、検索欄（`Ctrl+K`）の「試し表示を終了（このタブだけ）」、`?banto-messages=custom`、
+  またはタブを閉じる。ログアウトしたとき・セッションが切れたとき・別の利用者に替わったときも終わる（ページが 1 回読み直される）。
+- 試し表示の間は、どの画面にも帯が出る。ほかのタブ・ほかの利用者・保存してある表示言語は変わらない。設定の「表示言語」は
+  操作できず、保存してある選択を見せる。
+- 訳は管理者の口（`/api/message-overrides/languages`・`/rows`）から読むので、管理者でない人が URL を開いても何も起きない。
+  読み込めなかったとき（通信の失敗・5 秒の時間切れ）は、通常の文言で開き、帯に再読み込みと終了のボタンが出る。
+- 指定は 3 節の「標準の文言で開き直す」と同じ仕組みで、タブが覚えるのはどちらか 1 つ。訳はそのページのメモリにだけ置く
+  （`src/lib/banto/messageTrial.ts`、帯は `src/lib/components/MessageTrialBand.svelte`）。
+
 ### CSV の書き出しと取り込み
 
 Excel などで文言をまとめて直すためのもの。書き出したファイルを直して、取り込む。
@@ -229,4 +250,5 @@ Excel などで文言をまとめて直すためのもの。書き出したフ�
 - 画面: `pnpm --filter admin-template build` のあと
   `BANTO_E2E_SERVERS=visual pnpm exec playwright test --config=e2e/playwright.config.ts --project=visual-ui message-overrides`
   （起動時の読み込みの `message-overrides.spec.ts` と、編集画面の `message-overrides-edit.spec.ts` の両方が走る。
-  表示言語を足す画面は `message-languages`、サーバーを通した一連の流れは `e2e/tests/smoke.spec.ts` の 18）
+  表示言語を足す画面は `message-languages`、試し表示は `message-trial`、サーバーを通した一連の流れは
+  `e2e/tests/smoke.spec.ts` の 18・19）

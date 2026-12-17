@@ -57,6 +57,7 @@ vi.mock('@banto/admin-core', () => ({
 	})
 }));
 vi.mock('#lib/paraglide/runtime.js', () => ({
+	baseLocale: 'en',
 	isLocale: (v: unknown) => v === 'ja' || v === 'en',
 	getLocale: () => (mocks.handler.current as Handler).getLocale(),
 	defineCustomClientStrategy: (_name: string, h: unknown) => {
@@ -1093,6 +1094,104 @@ describe('a language the administrator added (#1266)', () => {
 			store.set('banto.locale.fallback', 'en');
 			const unusable = await loadPageWith([]);
 			expect(unusable.language.formatLocale()).toBe('en');
+		});
+	});
+
+	describe('a language that is only tried out on this tab (ADR-0044 "試し表示")', () => {
+		/** Nothing the trial may leave behind: the cache, the hint, the account, the unsaved record. */
+		function expectNothingStored(before: Map<string, string>) {
+			expect([...store]).toEqual([...before]);
+			expect(mocks.set).not.toHaveBeenCalled();
+			expect(session.has('banto.locale.pending')).toBe(false);
+		}
+
+		it('shows like a published language that was chosen - and stores nothing', async () => {
+			const chosen = await (async () => {
+				store.set('banto.locale', 'fr');
+				store.set('banto.locale.fallback', 'en');
+				const { handler, language } = await loadPageWith([FR]);
+				return [handler.getLocale(), root.lang, language.formatLocale(), language.shownLanguage()];
+			})();
+			store.clear();
+			store.set('banto.locale', 'ja');
+			const before = new Map(store);
+			// Not published: the list does not have it.
+			const { mod, handler, language } = await loadPageWith([]);
+			await handler.setLocale('ja'); // Paraglide's first getLocale()
+			expect(language.setTrialLanguage(FR)).toBe(true);
+			expect([
+				handler.getLocale(),
+				root.lang,
+				language.formatLocale(),
+				language.shownLanguage()
+			]).toEqual(chosen);
+			expect(language.trialLanguage()).toEqual({ code: 'fr', name: 'Français' });
+			// The stored choice is what the picker shows, and what stays chosen.
+			expect(language.chosenLanguage()).toBe('ja');
+			expect(language.chosenLocale()).toBe('ja'); // what the band of the trial reads in
+			expect(mod.selectedLanguage()).toBe('ja');
+			expect(language.addedLanguageChoices()).toEqual([]);
+			expectNothingStored(before);
+		});
+
+		it('a fallback this build does not have counts as the base locale; a malformed code is refused', async () => {
+			const { handler, language } = await loadPageWith([]);
+			expect(language.setTrialLanguage({ ...FR, fallbackLocale: 'zz' })).toBe(true);
+			expect(handler.getLocale()).toBe('en');
+			expect(language.setTrialLanguage({ ...FR, code: 'en' })).toBe(false);
+			expect(language.setTrialLanguage({ ...FR, code: 'FR_fr' })).toBe(false);
+			expect(language.trialLanguage()).toBeNull();
+			expect(handler.getLocale()).toBe('ja');
+		});
+
+		it('the picker and setLocale switch nothing, and nothing is saved', async () => {
+			const before = new Map(store);
+			const { mod, handler, language } = await loadPageWith([FR, DE]);
+			language.setTrialLanguage(FR);
+			await mod.switchLanguage('de');
+			await mod.switchLanguage('en');
+			await handler.setLocale('ja');
+			await handler.setLocale('en');
+			expect(reload).not.toHaveBeenCalled();
+			expect(language.shownLanguage()).toBe('fr');
+			expectNothingStored(before);
+		});
+
+		it.each(['en', 'de'])(
+			'the saved language (%s) is not applied: no cache, no reload',
+			async (saved) => {
+				const before = new Map(store);
+				const { mod, language } = await loadPageWith([DE]);
+				language.setTrialLanguage(FR);
+				mocks.get.mockResolvedValue(saved);
+				await runSync(mod);
+				expect(reload).not.toHaveBeenCalled();
+				expect(language.shownLanguage()).toBe('fr');
+				expectNothingStored(before);
+			}
+		);
+
+		it('an unsaved choice is still retried, but it is never the tried language', async () => {
+			session.set(
+				'banto.locale.pending',
+				JSON.stringify({ locale: 'en', owner: 'u1', choice: 'c1' })
+			);
+			const { mod, language } = await loadPageWith([]);
+			language.setTrialLanguage(FR);
+			await runSync(mod);
+			expect(mocks.set.mock.calls).toEqual([['ui.locale', 'en']]);
+			expect(reload).not.toHaveBeenCalled();
+			expect(store.has('banto.locale')).toBe(false);
+			expect(language.shownLanguage()).toBe('fr');
+		});
+
+		it('ending it brings the chosen language back', async () => {
+			store.set('banto.locale', 'de');
+			const { handler, language } = await loadPageWith([DE]);
+			language.setTrialLanguage(FR);
+			expect(root.lang).toBe('fr');
+			language.setTrialLanguage(null);
+			expect([handler.getLocale(), root.lang, language.formatLocale()]).toEqual(['ja', 'de', 'de']);
 		});
 	});
 });

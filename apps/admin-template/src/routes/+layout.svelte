@@ -9,6 +9,7 @@
 	import { settings } from '#lib/settings.svelte.js';
 	import ToastHost from '#lib/components/ToastHost.svelte';
 	import ConfirmHost from '#lib/components/ConfirmHost.svelte';
+	import MessageTrialBand from '#lib/components/MessageTrialBand.svelte';
 	import StartupSplash from '#lib/components/StartupSplash.svelte';
 	import { isStartupDeferral } from '#lib/banto/startupGate.js';
 	import { provideCellEditors } from '@banto/grid-svelte';
@@ -122,6 +123,12 @@
 		{#if startupDeferred}
 			<StartupSplash />
 		{:else}
+			<!-- A tab that tries a language out says so on every screen (ADR-0044
+			     "試し表示"). The shell shows the band under its own header; the
+			     screens without a shell (login, a popped-out panel) get it here. -->
+			{#if !page.route.id?.startsWith('/(app)')}
+				<MessageTrialBand />
+			{/if}
 			{@render children()}
 			<ToastHost />
 			<ConfirmHost />

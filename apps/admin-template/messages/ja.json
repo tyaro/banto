@@ -85,6 +85,7 @@
   "commandPalette.groupMessages": "画面の文言",
   "commandPalette.messagesStandard": "標準の文言で開き直す（このタブだけ）",
   "commandPalette.messagesCustom": "変更した文言で開き直す（このタブだけ）",
+  "commandPalette.messagesTrialEnd": "試し表示を終了（このタブだけ）",
   "grid.filterContains": "含む",
   "grid.filterStartsWith": "で始まる",
   "grid.filterEquals": "一致する",
@@ -533,6 +534,7 @@
   "settings.languageNote": "言語を切り替えるとページが再読み込みされ、全画面に反映されます。選択はこの端末に保存され、ログイン中はサーバーにも保存されます。",
   "settings.languageUnavailable": "選んだ言語（{code}）はいま使えないため、{shown} で表示しています。また使えるようになると、その言語に戻ります。",
   "settings.languageKeepShown": "{shown} を使い続ける",
+  "settings.languageTrial": "このタブは、いま「{name}」を試し表示しています。表示言語を変えるには、先に画面の上の帯で試し表示を終了してください。保存してある選択は変わっていません。",
   "settings.kioskHeading": "キオスク表示",
   "settings.kioskDesc": "サイドバーを折り畳み、ヘッダーをコンパクトにし、全画面ボタンを表示します（常設ダッシュボード向け）",
   "settings.kioskToggle": "キオスク表示を有効にする",
@@ -1989,5 +1991,14 @@
   "messageOverrides.langConflict": "この言語は、ほかの画面で変更されました。一覧を読み直したので、内容を確かめてから、もう一度操作してください。入力した内容は残しています。",
   "messageOverrides.langDeleteConflict": "この言語の訳か設定が、ほかの画面で変更されたので、何も削除していません。一覧を読み直したので、内容を確かめてから、もう一度操作してください。",
   "messageOverrides.langGone": "この言語は、ほかの画面で削除されました。一覧を読み直しました。",
-  "messageOverrides.langRefused": "サーバーが受け付けませんでした。入力を確かめてください。"
+  "messageOverrides.langRefused": "サーバーが受け付けませんでした。入力を確かめてください。",
+  "messageOverrides.langTrial": "試し表示",
+  "messageOverrides.trialRegion": "試し表示",
+  "messageOverrides.trialBand": "「{name}」を試し表示中です。このタブだけの表示です。",
+  "messageOverrides.trialEnd": "試し表示を終了",
+  "messageOverrides.trialFailed": "試し表示（{code}）を読み込めませんでした。通常の文言で表示しています。",
+  "messageOverrides.trialReload": "再読み込み",
+  "messageOverrides.trialEndedGone": "試し表示を終了しました。言語（{code}）が見つかりません。",
+  "messageOverrides.trialEndedMismatch": "試し表示を終了しました。画面とサーバーの版が違います。ページを再読み込みしてから、もう一度お試しください。",
+  "messageOverrides.trialDismiss": "閉じる"
 }

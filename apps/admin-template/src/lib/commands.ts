@@ -23,6 +23,7 @@ import {
 	reopenWithMessages,
 	standardMessagesTab
 } from './banto/messageOverridesLoader';
+import { messageTrial } from './banto/messageTrial';
 import { resources } from './banto/resources';
 import { resourcePermissions } from './resource/permissions';
 import {
@@ -171,6 +172,15 @@ function messagesCommands(): PaletteCommand[] {
 			group,
 			keywords,
 			visible: () => messageOverridesEditable() && standardMessagesTab(),
+			run: () => reopenWithMessages('custom')
+		},
+		{
+			// Only on a tab that tries an added language out (ADR-0044 "試し表示").
+			id: 'messages.trialEnd',
+			title: m['commandPalette.messagesTrialEnd'](),
+			group,
+			keywords: [...keywords, '試し表示', 'trial', 'preview'],
+			visible: () => messageOverridesEditable() && messageTrial().status !== 'off',
 			run: () => reopenWithMessages('custom')
 		}
 	];

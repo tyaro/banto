@@ -27,10 +27,17 @@
  * shown in the hint's locale (else `ja`) and nothing stored is changed - it
  * comes back once it is published again.
  *
+ * **Trying a language out** (`messageTrial.ts`, ADR-0044 "試し表示"): an
+ * administrator can look at an added language - published or not - on one tab.
+ * {@link setTrialLanguage} makes this page show it INSTEAD of the chosen
+ * language, exactly as a published language that was chosen would be shown
+ * (Paraglide's locale, `<html lang>`, {@link formatLocale}). The chosen code
+ * stays what it was and nothing is stored: not the code, not the hint.
+ *
  * Kept free of the app's providers on purpose: the loader and the formatting
  * helpers (`i18n.ts`) import it.
  */
-import { getLocale, isLocale, type Locale } from '#lib/paraglide/runtime.js';
+import { baseLocale, getLocale, isLocale, type Locale } from '#lib/paraglide/runtime.js';
 import { useAddedLanguage, type AddedLanguage } from './messageOverrides';
 
 /**
@@ -66,7 +73,9 @@ let pageCode: string | undefined;
 let pageHint: Locale | undefined;
 /** The published added languages, once the start-up read decided them. */
 let published: readonly Usable[] = [];
-/** The added language this page shows: the chosen one, when it is in `published`. */
+/** The language this tab tries out ({@link setTrialLanguage}), or `null`. */
+let trial: Usable | null = null;
+/** The added language this page shows: the one tried out, else the chosen one when it is in `published`. */
 let shown: Usable | null = null;
 
 function readStored(key: string): string | null {
@@ -102,10 +111,17 @@ function find(code: string): Usable | null {
 
 /** Works out {@link shown} from the chosen code and the list, and tells the override hook. */
 function resolveShown(): void {
-	shown = pageCode === undefined ? null : find(pageCode);
+	shown = trial ?? (pageCode === undefined ? null : find(pageCode));
 	useAddedLanguage(shown?.code ?? null);
+	// A language that is only tried out leaves nothing behind.
+	if (trial !== null) return;
 	// Keep the hint current: the next start shows this locale until the list arrives.
 	if (shown !== null && readStored(FALLBACK_KEY) !== shown.fallback) storeFallbackHint(shown.code);
+}
+
+/** Whether `value` is shaped like the code of an added language (and is not one of Paraglide's locales). */
+export function isAddedLanguageCode(value: unknown): value is string {
+	return typeof value === 'string' && LANGUAGE_CODE.test(value) && !isLocale(value);
 }
 
 /** Whether `value` can be a chosen code: one of Paraglide's locales, or shaped like an added language's code. */
@@ -130,11 +146,24 @@ export function setChosenLanguage(code: string): void {
 	resolveShown();
 }
 
-/** What Paraglide's `getLocale()` answers: the chosen locale, or the fallback locale of the chosen added language. */
-export function paraglideLocale(): Locale {
+/**
+ * Paraglide's locale for the CHOSEN language, whatever is tried out: the
+ * chosen locale, or the fallback locale of the chosen added language. The
+ * band of a trial reads in it (`MessageTrialBand.svelte`), so the way out is
+ * in the language the administrator had before.
+ */
+export function chosenLocale(): Locale {
 	const code = chosenLanguage();
 	if (isLocale(code)) return code;
-	return shown?.fallback ?? hint();
+	return find(code)?.fallback ?? hint();
+}
+
+/**
+ * What Paraglide's `getLocale()` answers: {@link chosenLocale}, or the
+ * fallback locale of the language that is tried out.
+ */
+export function paraglideLocale(): Locale {
+	return trial?.fallback ?? chosenLocale();
 }
 
 /** The language `code` would be shown in: itself when it can be used, else the hint's locale. */
@@ -189,6 +218,35 @@ export function storeFallbackHint(code: string): void {
 	} catch {
 		// Storage unavailable / full: the next start falls back to the default.
 	}
+}
+
+/**
+ * Shows `language` on this page instead of the chosen one (`null` = back to
+ * the chosen one). For `messageTrial.ts` only: the language need not be
+ * published, and nothing is stored. A fallback locale this build does not
+ * have counts as the base locale, as the server serves a published language.
+ * Returns whether the language can be shown (its code has the canonical form).
+ */
+export function setTrialLanguage(language: AddedLanguage | null): boolean {
+	const usable = language !== null && isAddedLanguageCode(language.code);
+	trial = usable
+		? {
+				code: language.code,
+				name: language.name,
+				fallback: isLocale(language.fallbackLocale) ? language.fallbackLocale : baseLocale,
+				format: intlSupports(language.code) ? language.code : null
+			}
+		: null;
+	chosenLanguage();
+	resolveShown();
+	applyHtmlLang();
+	return usable;
+}
+
+/** The language this tab tries out, with the administrator's name (plain text), or `null`. */
+export function trialLanguage(): { code: string; name: string } | null {
+	if (trial === null) return null;
+	return { code: trial.code, name: trial.name.trim() === '' ? trial.code : trial.name };
 }
 
 /**

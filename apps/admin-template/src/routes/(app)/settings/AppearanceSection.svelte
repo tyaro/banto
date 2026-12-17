@@ -27,7 +27,11 @@
 	} from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { locales, type Locale } from '#lib/paraglide/runtime.js';
-	import { addedLanguageChoices, chosenLanguage } from '#lib/banto/displayLanguage.js';
+	import {
+		addedLanguageChoices,
+		chosenLanguage,
+		trialLanguage
+	} from '#lib/banto/displayLanguage.js';
 	import { selectedLanguage, switchLanguage } from '#lib/banto/locale.js';
 	import { Button, SegmentedControl, SurfaceCard, type SegmentedOption } from '@banto/ui';
 	import {
@@ -117,7 +121,12 @@
 	// that one again is no `change`. The button below the picker makes it the
 	// choice; left alone, the added language comes back once it can be used.
 	const shownCode = selectedLanguage();
-	const unavailableCode = chosenLanguage() === shownCode ? null : chosenLanguage();
+	// This tab tries a language out (ADR-0044 "試し表示"): the picker shows the
+	// stored choice, which the trial did not touch, and cannot be used until the
+	// trial is ended - so the language being tried is never saved from here.
+	const trial = trialLanguage();
+	const unavailableCode =
+		trial !== null || chosenLanguage() === shownCode ? null : chosenLanguage();
 	const shownName = localeLabels[shownCode as Locale]?.() ?? shownCode;
 	let keepingShown = $state(false);
 
@@ -324,6 +333,9 @@
 			<select
 				class="banto-field-control"
 				value={shownCode}
+				disabled={trial !== null}
+				aria-describedby={trial !== null ? 'settings-language-trial' : undefined}
+				data-testid="settings-language"
 				onchange={(event) => void switchLanguage(event.currentTarget.value)}
 			>
 				{#each locales as loc (loc)}
@@ -335,6 +347,12 @@
 			</select>
 			<span class="banto-field-label">{m['settings.languageLabel']()}</span>
 		</label>
+
+		{#if trial !== null}
+			<p class="note" id="settings-language-trial" data-testid="settings-language-trial">
+				{m['settings.languageTrial']({ name: trial.name })}
+			</p>
+		{/if}
 
 		{#if unavailableCode !== null}
 			<p class="note">

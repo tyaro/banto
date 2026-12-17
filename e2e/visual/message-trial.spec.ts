@@ -1,0 +1,550 @@
+/**
+ * Trying an added language out on one tab before it is published (Issue #1266, ADR-0044
+ * "試し表示"): the ways in, the band every screen shows, the display-language picker meanwhile,
+ * and what happens when the texts cannot be read.
+ *
+ * The preview has no server, so the routes are answered here by a small stand-in, as
+ * message-languages.spec.ts does. It serves the public delivery by the server's rule (only
+ * published languages) and the administrator's two lists, which is all a trial reads.
+ */
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { catalogFingerprint } from '../../apps/admin-template/vite/messageOverrides';
+import { DIAGONAL_MATRIX, primeLauncher, primeTheme } from './theme';
+
+type Locale = 'ja' | 'en';
+
+const catalog = (locale: Locale): Record<string, string> =>
+	JSON.parse(
+		readFileSync(
+			new URL(`../../apps/admin-template/messages/${locale}.json`, import.meta.url),
+			'utf8'
+		)
+	);
+const copy = { ja: catalog('ja'), en: catalog('en') };
+const FINGERPRINT = catalogFingerprint(copy.en);
+const t = (key: string, values: Record<string, string> = {}): string =>
+	copy.ja[key].replace(/\{(\w+)\}/g, (_, name: string) => values[name]);
+/** A text every screen of the shell shows: the navigation's link to the settings. */
+const PLAIN = 'nav.settings';
+const CHOICE_KEY = 'banto.messageOverrides.standard';
+
+interface Language {
+	code: string;
+	name: string;
+	fallbackLocale: Locale;
+	published: boolean;
+}
+interface Row {
+	locale: string;
+	key: string;
+	text: string;
+	status: 'active' | 'missingKey';
+}
+interface Server {
+	languages: Language[];
+	rows: Row[];
+	role: 'admin' | 'viewer';
+	/** How the administrator's two lists answer: as they are, or a server that is down. */
+	admin: 'ok' | 'down';
+	/** The fingerprint the row list names (another build's when changed). */
+	rowsFingerprint: string;
+}
+
+const FR: Language = { code: 'fr', name: 'Français', fallbackLocale: 'en', published: false };
+const DE: Language = { code: 'de', name: 'Deutsch', fallbackLocale: 'ja', published: true };
+const row = (locale: string, key: string, text: string, status: Row['status'] = 'active'): Row => ({
+	locale,
+	key,
+	text,
+	status
+});
+const newServer = (): Server => ({
+	languages: [structuredClone(FR), structuredClone(DE)],
+	rows: [
+		row('fr', PLAIN, 'Paramètres'),
+		row('fr', 'nav.gone', 'Parti', 'missingKey'),
+		row('de', PLAIN, 'Einstellungen'),
+		row('en', 'nav.dashboard', 'Home board')
+	],
+	role: 'admin',
+	admin: 'ok',
+	rowsFingerprint: FINGERPRINT
+});
+
+/** Makes the page a LAN browser of `server`, signed in, with `chosen` as its stored display language. */
+async function attach(page: Page, server: Server, chosen: string = 'ja'): Promise<void> {
+	await primeTheme(page, DIAGONAL_MATRIX[0]);
+	await page.addInitScript((chosen) => {
+		localStorage.setItem('banto.locale', chosen);
+		sessionStorage.setItem('banto.auth.token', 'stubbed');
+	}, chosen);
+	await page.route(/\/api\//, async (route) => {
+		const request = route.request();
+		const path = decodeURIComponent(new URL(request.url()).pathname);
+		const stored = (r: Row) => ({
+			...r,
+			sourceText: copy.en[r.key] ?? '',
+			standardText: copy.en[r.key] ?? null,
+			revision: `rev:${r.text}`,
+			updatedAt: '2026-12-17 00:00:00',
+			updatedBy: 'Admin'
+		});
+		if (request.method() !== 'GET') {
+			return route.fulfill({ status: 404, json: { kind: 'not_found', message: 'Not stubbed' } });
+		}
+		if (path === '/api/message-overrides') {
+			const published = server.languages.filter((l) => l.published);
+			const served = new Set(['ja', 'en', ...published.map((l) => l.code)]);
+			const overrides: Record<string, Record<string, string>> = {};
+			for (const r of server.rows) {
+				if (served.has(r.locale) && r.status === 'active')
+					(overrides[r.locale] ??= {})[r.key] = r.text;
+			}
+			return route.fulfill({
+				json: {
+					fingerprint: FINGERPRINT,
+					overrides,
+					languages: published.map(({ code, name, fallbackLocale }) => ({
+						code,
+						name,
+						fallbackLocale
+					}))
+				}
+			});
+		}
+		if (path === '/api/message-overrides/rows' || path === '/api/message-overrides/languages') {
+			if (server.role !== 'admin') {
+				return route.fulfill({
+					status: 403,
+					json: { kind: 'forbidden', message: '権限がありません' }
+				});
+			}
+			if (server.admin === 'down') return route.fulfill({ status: 503, body: 'down' });
+			if (path.endsWith('/rows')) {
+				return route.fulfill({
+					json: {
+						fingerprint: server.rowsFingerprint,
+						rows: server.rows.map(stored),
+						textsRevisions: {}
+					}
+				});
+			}
+			return route.fulfill({
+				json: {
+					languages: server.languages.map((l) => ({
+						...l,
+						revision: `rev-${l.code}`,
+						updatedBy: 'Admin',
+						updatedAt: '2026-12-17 00:00:00',
+						translated: server.rows.filter((r) => r.locale === l.code && r.status === 'active')
+							.length,
+						translatable: 100
+					}))
+				}
+			});
+		}
+		const replies: Record<string, unknown> = {
+			'/api/auth/check': { ok: true },
+			'/api/auth/identity': { id: '1', name: 'Admin', role: server.role },
+			'/api/auth/status': { grants: {} },
+			'/api/login-notice': { notice: '' }
+		};
+		return path in replies
+			? route.fulfill({ json: replies[path] })
+			: route.fulfill({ status: 404, json: { kind: 'not_found', message: 'Not stubbed' } });
+	});
+}
+
+const band = (page: Page) => page.getByTestId('message-trial-band');
+const link = (page: Page, name: string) => page.getByRole('link', { name, exact: true }).first();
+/** The tab's choice. Poll it: right after a load the app has not read the URL yet, and there is no band either. */
+const choice = (page: Page) => page.evaluate((key) => sessionStorage.getItem(key), CHOICE_KEY);
+/** What a trial must never write: the stored language, its hint, a copy of the texts. */
+const storedLanguage = (page: Page) =>
+	page.evaluate(() => ({
+		locale: localStorage.getItem('banto.locale'),
+		hint: localStorage.getItem('banto.locale.fallback'),
+		texts: Object.keys(localStorage)
+			.filter((key) => key.startsWith('banto.messageOverrides.'))
+			.map((key) => localStorage.getItem(key))
+			.join('\n')
+	}));
+/** How far the page is wider than the window (0 = nothing to scroll sideways). */
+const sideways = (page: Page) =>
+	page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+/** Clicks something that opens the page again, and waits for that load. */
+async function reopening(page: Page, click: () => Promise<void>): Promise<void> {
+	const loaded = page.waitForEvent('load');
+	await click();
+	await loaded;
+}
+
+test('the list of languages starts a trial of a language in preparation: this tab shows it, says so, and nothing is stored', async ({
+	page
+}) => {
+	const server = newServer();
+	await attach(page, server);
+	await page.goto('/message-overrides/languages?from=list');
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(band(page)).toHaveCount(0);
+
+	const start = page.getByTestId('language-fr').getByTestId('language-trial');
+	await expect(start).toHaveText(t('messageOverrides.langTrial'));
+	await reopening(page, () => start.click());
+
+	// The same page, in the language: its text first, then its fallback's (English) override and standard text.
+	await expect(page).toHaveURL(/\/message-overrides\/languages\?from=list$/);
+	await expect(link(page, 'Paramètres')).toBeVisible();
+	await expect(link(page, 'Home board')).toBeVisible();
+	await expect(page.getByRole('button', { name: copy.en['shell.openUserMenu'] })).toBeVisible();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+	await expect(band(page)).toHaveAttribute('data-trial', 'on');
+	// Its own sentences are not in the page's language: a screen reader is told.
+	await expect(band(page)).toHaveAttribute('lang', 'ja');
+	await expect(page.getByTestId('message-trial-text')).toHaveText(
+		t('messageOverrides.trialBand', { name: 'Français' })
+	);
+	// A region with a name, not a live region: it holds a button.
+	await expect(band(page)).toHaveAttribute('aria-label', t('messageOverrides.trialRegion'));
+	expect(
+		await band(page).evaluate(
+			(el) =>
+				el.closest('[role="alert"], [role="status"], [role="log"], [aria-live]') === null &&
+				el.querySelector('[role="alert"], [role="status"], [role="log"], [aria-live]') === null
+		)
+	).toBe(true);
+
+	// The tab remembers the trial; nothing else does.
+	await expect.poll(() => choice(page)).toBe('try:fr');
+	const stored = await storedLanguage(page);
+	expect(stored.locale).toBe('ja');
+	expect(stored.hint).toBeNull();
+	expect(stored.texts).not.toContain('Paramètres');
+
+	// Another screen and a reload keep it.
+	await link(page, 'Home board').click();
+	await expect(page).toHaveURL(/\/dashboard$/);
+	await expect(band(page)).toBeVisible();
+	await page.reload();
+	await expect(link(page, 'Paramètres')).toBeVisible();
+	await expect(band(page)).toBeVisible();
+
+	// Another tab of the same browser is not part of it.
+	const other = await page.context().newPage();
+	await attach(other, server);
+	await other.goto('/dashboard');
+	await expect(link(other, copy.ja[PLAIN])).toBeVisible();
+	await expect(band(other)).toHaveCount(0);
+	await other.close();
+
+	// The way out, with the keyboard.
+	const end = page.getByTestId('message-trial-end');
+	await expect(end).toHaveText(t('messageOverrides.trialEnd'));
+	await end.focus();
+	await reopening(page, () => page.keyboard.press('Enter'));
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(band(page)).toHaveCount(0);
+	await expect(page).toHaveURL(/\/dashboard$/);
+	await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+	await expect.poll(() => choice(page)).toBeNull();
+	expect((await storedLanguage(page)).locale).toBe('ja');
+});
+
+test('the edit screen starts a trial of the added language it has open, also a published one', async ({
+	page
+}) => {
+	await attach(page, newServer());
+	await page.goto('/message-overrides?locale=ja');
+	await expect(page.getByTestId('overrides-languages-note')).toBeVisible();
+	await expect(page.getByTestId('overrides-trial')).toHaveCount(0);
+
+	await page.goto('/message-overrides?locale=de');
+	await reopening(page, () => page.getByTestId('overrides-trial').click());
+	await expect(link(page, 'Einstellungen')).toBeVisible();
+	await expect(page.getByTestId('message-trial-text')).toHaveText(
+		t('messageOverrides.trialBand', { name: 'Deutsch' })
+	);
+	// The band's own texts are never the language's, and stay in the language the tab had before.
+	await expect(page.getByTestId('message-trial-end')).toHaveText(t('messageOverrides.trialEnd'));
+	await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+	expect((await storedLanguage(page)).locale).toBe('ja');
+});
+
+test('the display-language picker shows the stored choice and waits for the trial to end', async ({
+	page
+}) => {
+	await attach(page, newServer(), 'en');
+	await page.goto('/settings/appearance?banto-messages=try:fr');
+	await expect(band(page)).toBeVisible();
+	// The choice left the URL once the tab remembered it.
+	await expect(page).toHaveURL(/\/settings\/appearance$/);
+
+	const picker = page.getByTestId('settings-language');
+	await expect(picker).toBeDisabled();
+	await expect(picker).toHaveValue('en');
+	// Only what everybody can choose: the language in preparation is not offered.
+	await expect(picker.locator('option')).toHaveText([
+		copy.en['settings.languageEn'],
+		copy.en['settings.languageJa'],
+		'Deutsch'
+	]);
+	const note = page.getByTestId('settings-language-trial');
+	await expect(note).toHaveText(copy.en['settings.languageTrial'].replace('{name}', 'Français'));
+	await expect(picker).toHaveAttribute('aria-describedby', (await note.getAttribute('id')) ?? '-');
+	await expect(
+		page.getByRole('button', {
+			name: copy.en['settings.languageKeepShown'].replace('{shown}', 'English')
+		})
+	).toHaveCount(0);
+	expect((await storedLanguage(page)).locale).toBe('en');
+
+	await reopening(page, () => page.getByTestId('message-trial-end').click());
+	await expect(page.getByTestId('settings-language')).toBeEnabled();
+	await expect(page.getByTestId('settings-language')).toHaveValue('en');
+	await expect(page.getByTestId('settings-language-trial')).toHaveCount(0);
+});
+
+test('texts that cannot be read: the usual texts, with a way to try again and a way out', async ({
+	page
+}) => {
+	const server = newServer();
+	server.admin = 'down';
+	await attach(page, server);
+	await page.goto('/dashboard?banto-messages=try:fr');
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(band(page)).toHaveAttribute('data-trial', 'failed');
+	await expect(page.getByTestId('message-trial-text')).toHaveText(
+		t('messageOverrides.trialFailed', { code: 'fr' })
+	);
+	await expect.poll(() => choice(page)).toBe('try:fr');
+
+	// Still down: the same again. Then the server is back.
+	await reopening(page, () => page.getByTestId('message-trial-reload').click());
+	await expect(band(page)).toHaveAttribute('data-trial', 'failed');
+	server.admin = 'ok';
+	await page.getByTestId('message-trial-reload').focus();
+	await reopening(page, () => page.keyboard.press('Enter'));
+	await expect(link(page, 'Paramètres')).toBeVisible();
+	await expect(band(page)).toHaveAttribute('data-trial', 'on');
+
+	server.admin = 'down';
+	await page.reload();
+	await expect(band(page)).toHaveAttribute('data-trial', 'failed');
+	await reopening(page, () => page.getByTestId('message-trial-end').click());
+	await expect(band(page)).toHaveCount(0);
+	await expect.poll(() => choice(page)).toBeNull();
+});
+
+test('somebody who is not an administrator never sees a language in preparation: the trial is dropped without a word', async ({
+	page
+}) => {
+	const server = newServer();
+	server.role = 'viewer';
+	await attach(page, server);
+	await page.goto('/dashboard?banto-messages=try:fr');
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(link(page, 'Paramètres')).toHaveCount(0);
+	await expect(band(page)).toHaveCount(0);
+	await expect(page).toHaveURL(/\/dashboard$/);
+	await expect.poll(() => choice(page)).toBeNull();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+});
+
+test('a language that is gone, or a server of another version, ends the trial and says why once', async ({
+	page
+}) => {
+	const server = newServer();
+	await attach(page, server);
+	await page.goto('/dashboard?banto-messages=try:it');
+	await expect(band(page)).toHaveAttribute('data-trial', 'ended');
+	await expect(page.getByTestId('message-trial-text')).toHaveText(
+		t('messageOverrides.trialEndedGone', { code: 'it' })
+	);
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect.poll(() => choice(page)).toBeNull();
+	await page.getByTestId('message-trial-dismiss').focus();
+	await page.keyboard.press('Enter');
+	await expect(band(page)).toHaveCount(0);
+	await page.reload();
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(band(page)).toHaveCount(0);
+
+	server.rowsFingerprint = 'f'.repeat(64);
+	await page.goto('/dashboard?banto-messages=try:fr');
+	await expect(page.getByTestId('message-trial-text')).toHaveText(
+		t('messageOverrides.trialEndedMismatch')
+	);
+	await expect(link(page, 'Paramètres')).toHaveCount(0);
+	await expect.poll(() => choice(page)).toBeNull();
+});
+
+test("a code that is not an added language's is ignored, and the standard texts and a trial replace each other", async ({
+	page
+}) => {
+	await attach(page, newServer());
+	for (const value of ['try:en', 'try:fr_FR', 'try:']) {
+		await page.goto(`/dashboard?banto-messages=${encodeURIComponent(value)}`);
+		await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+		await expect(band(page)).toHaveCount(0);
+		await expect.poll(() => choice(page)).toBeNull();
+	}
+	await page.goto('/dashboard?banto-messages=try:fr');
+	await expect(band(page)).toBeVisible();
+	await page.goto('/message-overrides?banto-messages=standard');
+	await expect(page.getByTestId('overrides-standard-tab')).toBeVisible();
+	await expect(band(page)).toHaveCount(0);
+	await expect.poll(() => choice(page)).toBe('1');
+	await page.goto('/dashboard?banto-messages=try:fr');
+	await expect(band(page)).toBeVisible();
+	await expect(link(page, 'Paramètres')).toBeVisible();
+	await expect.poll(() => choice(page)).toBe('try:fr');
+});
+
+test('a page the browser brings back as it was left follows a trial started or ended since', async ({
+	page
+}) => {
+	await attach(page, newServer());
+	let loads = 0;
+	page.on('load', () => loads++);
+	// Playwright's headless browser has no back/forward cache: what it does is replayed here.
+	const comeBack = (stored: string | null) =>
+		page.evaluate(
+			([key, stored]) => {
+				if (stored === null) sessionStorage.removeItem(key as string);
+				else sessionStorage.setItem(key as string, stored);
+				dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+			},
+			[CHOICE_KEY, stored]
+		);
+	await page.goto('/dashboard');
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await comeBack('try:fr');
+	await expect(link(page, 'Paramètres')).toBeVisible();
+	expect(loads).toBe(2);
+	await comeBack(null);
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	expect(loads).toBe(3);
+});
+
+for (const [name, prime] of [
+	['the sidebar', async () => {}],
+	['the dock at the top', (page: Page) => primeLauncher(page, 'top')],
+	['the dock at the bottom', (page: Page) => primeLauncher(page, 'bottom')]
+] as const) {
+	test(`the band takes room of its own with ${name}: nothing covers it, and it covers nothing`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 1280, height: 600 });
+		await attach(page, newServer());
+		await prime(page);
+		await page.goto('/settings/appearance?banto-messages=try:fr');
+		await expect(band(page)).toBeVisible();
+		const check = async () => {
+			const boxes = await page.evaluate(() => {
+				const box = (el: Element | null) => el?.getBoundingClientRect().toJSON() ?? null;
+				const bandEl = document.querySelector('[data-testid="message-trial-band"]');
+				const end = document.querySelector('[data-testid="message-trial-end"]');
+				const at = end?.getBoundingClientRect();
+				return {
+					band: box(bandEl),
+					header: box(document.querySelector('.main > header')),
+					heading: box(document.querySelector('main h1, main h2')),
+					bar: box(document.querySelector('.launcher--top .launcher__bar')),
+					// What a click on the button's middle would hit.
+					hit:
+						at === undefined
+							? null
+							: (document
+									.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2)
+									?.getAttribute('data-testid') ?? null)
+				};
+			});
+			expect(boxes.hit).toBe('message-trial-end');
+			// Right below the header, above the page (and above a dock at the top).
+			expect(boxes.band!.top).toBeGreaterThanOrEqual(boxes.header!.bottom - 1);
+			if (boxes.bar !== null) expect(boxes.bar.top).toBeGreaterThanOrEqual(boxes.band!.bottom - 1);
+			return boxes;
+		};
+		const top = await check();
+		expect(top.heading!.top).toBeGreaterThanOrEqual(top.band!.bottom);
+		// It stays in sight while the page scrolls.
+		await page.mouse.wheel(0, 400);
+		await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+		await check();
+		await expect(band(page)).toBeInViewport();
+	});
+}
+
+test('at 390px the band wraps instead of widening the page, and it is not printed', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await attach(page, newServer());
+	await page.goto('/dashboard?banto-messages=try:fr');
+	await expect(band(page)).toBeVisible();
+	await expect(page.getByTestId('message-trial-end')).toBeInViewport();
+	expect(await sideways(page)).toBe(0);
+	const { bandBottom, mainTop } = await page.evaluate(() => ({
+		bandBottom: document
+			.querySelector('[data-testid="message-trial-band"]')!
+			.getBoundingClientRect().bottom,
+		mainTop: document.querySelector('main')!.getBoundingClientRect().top
+	}));
+	expect(mainTop).toBeGreaterThanOrEqual(bandBottom - 1);
+
+	// The longest state: the sentence and two buttons.
+	await page.unrouteAll({ behavior: 'wait' });
+	const down = newServer();
+	down.admin = 'down';
+	await attach(page, down);
+	await page.reload();
+	await expect(band(page)).toHaveAttribute('data-trial', 'failed');
+	await expect(page.getByTestId('message-trial-reload')).toBeInViewport();
+	await expect(page.getByTestId('message-trial-end')).toBeInViewport();
+	expect(await sideways(page)).toBe(0);
+
+	await page.emulateMedia({ media: 'print' });
+	await expect(band(page)).toBeHidden();
+});
+
+test('a screen without the shell (a popped-out panel) shows the band too', async ({ page }) => {
+	await attach(page, newServer());
+	await page.goto('/dashboard?banto-messages=try:fr');
+	await expect(band(page)).toBeVisible();
+	// Outside the shell there is no header: the root layout shows the band.
+	await page.goto('/panel/nothing');
+	await expect(band(page)).toHaveCount(1);
+	await expect(band(page)).toBeVisible();
+});
+
+// [scaffold:commandPalette] begin
+
+test('the search box ends the trial; the command is there only while one is on', async ({
+	page
+}) => {
+	await attach(page, newServer());
+	const find = async (query: string, locale: Locale) => {
+		await page.keyboard.press('Control+k');
+		await page.getByPlaceholder(copy[locale]['commandPalette.placeholder']).fill(query);
+	};
+	const title = copy.en['commandPalette.messagesTrialEnd'];
+	await page.goto('/dashboard');
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await find('試し表示', 'ja');
+	await expect(
+		page.getByRole('option', { name: copy.ja['commandPalette.messagesTrialEnd'] })
+	).toHaveCount(0);
+	await page.keyboard.press('Escape');
+
+	await page.goto('/dashboard?banto-messages=try:fr');
+	await expect(band(page)).toBeVisible();
+	// The title follows the language (English, its fallback); the fixed words find it.
+	await find('試し表示', 'en');
+	await reopening(page, () => page.getByRole('option', { name: title }).click());
+	await expect(link(page, copy.ja[PLAIN])).toBeVisible();
+	await expect(band(page)).toHaveCount(0);
+	await expect.poll(() => choice(page)).toBeNull();
+});
+
+// [scaffold:commandPalette] end

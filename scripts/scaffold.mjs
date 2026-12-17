@@ -1167,6 +1167,13 @@ function removeCommandPalette() {
 		'commandPalette',
 		1
 	);
+	// 「試し表示を終了」コマンド（ADR-0044「試し表示」）の試験。帯の「終了」ボタンは残る。
+	cutEveryMarked(
+		'e2e/visual/message-trial.spec.ts',
+		'message-trial.spec: 検索欄のコマンドの試験を除去',
+		'commandPalette',
+		1
+	);
 
 	removeFile(`${APP}/src/lib/components/CommandPalette.svelte`, 'CommandPalette.svelte 削除');
 	removeFile(`${APP}/src/lib/commandPalette.svelte.ts`, 'commandPalette.svelte.ts 削除');
@@ -2613,15 +2620,27 @@ function removeAdminPages() {
 		'audit.retentionRowsUnlimited',
 		'audit.retentionUnlimited'
 	];
+	// 試し表示の帯（MessageTrialBand.svelte、ADR-0044「試し表示」）はシェルに残る（差し替え口の無い display では
+	// 何も描かない）。帯の文言は `messageOverrides.` で始まるので、その分だけ残す。帯にキーを足したらここにも足す。
+	const KEEP_TRIAL_BAND = [
+		'messageOverrides.trialRegion',
+		'messageOverrides.trialBand',
+		'messageOverrides.trialEnd',
+		'messageOverrides.trialFailed',
+		'messageOverrides.trialReload',
+		'messageOverrides.trialEndedGone',
+		'messageOverrides.trialEndedMismatch',
+		'messageOverrides.trialDismiss'
+	];
 	for (const [file, label] of [
 		[MSG_JA, 'messages/ja'],
 		[MSG_EN, 'messages/en']
 	])
 		removeMessageKeys(
 			file,
-			`${label}: users.* / audit.*（設定画面が使う4キーを除く）/ messageOverrides.* / nav キー除去`,
+			`${label}: users.* / audit.*（設定画面が使う4キーを除く）/ messageOverrides.*（試し表示の帯の8キーを除く）/ nav キー除去`,
 			['users', 'audit', 'messageOverrides', 'nav.users', 'nav.auditLog'],
-			KEEP_AUDIT
+			[...KEEP_AUDIT, ...KEEP_TRIAL_BAND]
 		);
 }
 

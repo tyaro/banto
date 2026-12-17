@@ -44,6 +44,8 @@
 		type MessageLanguageRow
 	} from '#lib/banto/messageOverridesAdmin.js';
 	import { overridesToCsv } from '#lib/banto/messageOverridesCsv.js';
+	import { reopenWithMessages } from '#lib/banto/messageOverridesLoader.js';
+	import { trialChoice } from '#lib/banto/messageTrial.js';
 	import {
 		MAX_LANGUAGE_NAME_CHARS,
 		MAX_MESSAGE_LANGUAGES,
@@ -709,6 +711,17 @@
 										{row.published
 											? m['messageOverrides.langUnpublish']()
 											: m['messageOverrides.langPublish']()}
+									</button>
+									<!-- This tab only, published or not: the page is opened again (ADR-0044 "試し表示"). -->
+									<button
+										type="button"
+										class="banto-btn banto-btn--secondary"
+										disabled={busy !== null}
+										aria-describedby={nameId}
+										data-testid="language-trial"
+										onclick={() => reopenWithMessages(trialChoice(row.code))}
+									>
+										{m['messageOverrides.langTrial']()}
 									</button>
 									<button
 										type="button"

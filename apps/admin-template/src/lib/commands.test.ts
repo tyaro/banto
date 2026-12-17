@@ -12,12 +12,18 @@ vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => `/${path}` }));
 vi.mock('./banto/logout.svelte', () => ({ logoutAndLeave: vi.fn() }));
 vi.mock('./banto/logoutNotice', () => ({ notifyLogoutOutcome: vi.fn() }));
-const messages = vi.hoisted(() => ({ editable: true, standardTab: false, reopen: vi.fn() }));
+const messages = vi.hoisted(() => ({
+	editable: true,
+	standardTab: false,
+	trial: 'off',
+	reopen: vi.fn()
+}));
 vi.mock('./banto/messageOverridesLoader', () => ({
 	messageOverridesEditable: () => messages.editable,
 	standardMessagesTab: () => messages.standardTab,
 	reopenWithMessages: messages.reopen
 }));
+vi.mock('./banto/messageTrial', () => ({ messageTrial: () => ({ status: messages.trial }) }));
 vi.mock('./settings.svelte', () => ({ settings: {} }));
 
 import { buildCommands } from './commands';
@@ -34,7 +40,7 @@ describe('standard texts for this tab (ADR-0044 decision 9)', () => {
 		buildCommands().filter((c) => c.id.startsWith('messages.') && c.visible?.() !== false);
 
 	afterEach(() => {
-		Object.assign(messages, { editable: true, standardTab: false });
+		Object.assign(messages, { editable: true, standardTab: false, trial: 'off' });
 		messages.reopen.mockClear();
 		session.publicViewer = false;
 	});
@@ -50,6 +56,17 @@ describe('standard texts for this tab (ADR-0044 decision 9)', () => {
 		await visible()[0]?.run();
 		expect(messages.reopen).toHaveBeenCalledExactlyOnceWith(choice);
 	});
+
+	it.each(['on', 'failed', 'ended'])(
+		'a tab that tries a language out (%s) also offers to end it',
+		async (trial) => {
+			messages.trial = trial;
+			expect(visible().map((c) => c.id)).toEqual(['messages.standard', 'messages.trialEnd']);
+			expect(visible()[1]?.keywords).toEqual(expect.arrayContaining(['試し表示', 'trial']));
+			await visible()[1]?.run();
+			expect(messages.reopen).toHaveBeenCalledExactlyOnceWith('custom');
+		}
+	);
 
 	it('is found by fixed words in both languages, whatever the title says', () => {
 		for (const query of ['標準の文言', 'standard texts']) {
