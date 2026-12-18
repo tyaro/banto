@@ -2191,6 +2191,12 @@ function removeItems() {
 	// (3) フロント: ルート・リソース定義・デモデータ・ナビ
 	removeDir(`${APP}/src/routes/(app)/items`, 'items ルート一式削除');
 	// The two users of csvFile (audit-log and message-overrides) are also removed by display.
+	cutEveryMarked(
+		`${APP}/src/lib/banto/auditLogAdmin.test.ts`,
+		'auditLogAdmin.test: 監査 CSV の保存先の試験を除去',
+		'audit-csv',
+		1
+	);
 	removeFile(`${APP}/src/lib/banto/csvFile.ts`, 'csvFile.ts 削除');
 	removeFile(`${APP}/src/lib/banto/itemsAdmin.ts`, 'itemsAdmin.ts 削除');
 	removeFile(`${APP}/src/lib/banto/resources/items.ts`, 'resources/items.ts 削除');

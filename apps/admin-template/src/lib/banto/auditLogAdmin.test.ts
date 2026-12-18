@@ -184,6 +184,7 @@ describe('exportAuditLog (Issue #1298)', () => {
 		});
 		expect(invokeMock).toHaveBeenCalledWith('audit_log_export', { params: query });
 	});
+	// [scaffold:audit-csv] begin
 	it('does not send the snapshot to the ordinary desktop export command', async () => {
 		setupMock.mode = 'tauri';
 		invokeMock.mockResolvedValueOnce(null).mockResolvedValueOnce('/private/export.csv');
@@ -198,6 +199,7 @@ describe('exportAuditLog (Issue #1298)', () => {
 			['audit_log_save_csv', { content: 'header' }]
 		]);
 	});
+	// [scaffold:audit-csv] end
 
 	it('declines demo exports before any request', async () => {
 		setupMock.mode = 'demo';
