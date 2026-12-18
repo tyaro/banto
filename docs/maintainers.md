@@ -114,8 +114,10 @@
 
 ### 2.5 手元で流すときの準備
 
-- smoke の E2E は、先に `cargo build -p admin-template-core --bin banto-serve --features embed-ui` を回し、
-  `BANTO_E2E_SERVERS=smoke` を付ける。`cargo test` が UI を埋め込まない `banto-serve` で上書きすることがある。
+- smoke の E2E は、CI と同じく依存の導入 → `pnpm build` → `cargo build -p admin-template-core --bin banto-serve --features embed-ui`
+  → `BANTO_E2E_SERVERS=smoke` を付けて E2E、の順に回す。`embed-ui` が埋め込む `apps/admin-template/build` は Git 管理外で、
+  新しい worktree には無くてビルドできず、古いものが残っていれば変更前の画面を確かめることになる。画面を変えたら `pnpm build` から
+  やり直す。`cargo test` が UI を埋め込まない `banto-serve` で上書きすることがあるので、smoke の直前にもう一度 `cargo build` する。
 - デモだけなら `BANTO_E2E_SERVERS=demo`。`rename.mjs` は e2e の見出しも書き換える（#770）。
 - `visual-ui` を含む visual の E2E は作成済みのビルドを見るので、先に `pnpm build` する（§2.3）。
 - Vitest、`node --test scripts/*.test.mjs`、E2E は同時に流さない（時間切れで落ちる）。作業機の負荷が高いと、
