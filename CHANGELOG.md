@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): 外部利用 fixture の参照先を `v15.0.0` に更新し、[15.0.0] に検証結果を追記した。
+
 ## [15.0.0] - 2026-12-19
 
 ガントの行・帯の選択、監査ログの CSV 出力、登録端末の自動復帰、機械用 API トークン、添付の共有と SVG プレビューを追加しました。既存の添付 API が新規 SVG に返す MIME が変わるため、メジャー更新です。
@@ -43,6 +45,15 @@
 - feat(attachments): 新規添付の同一内容をハードリンクで共有し、親ごとのハッシュ照会と SVG の静止画プレビューを追加（#1297）。
 - feat(demo): ライブデモの「UI 部品の見本」（`/ui-demo`）に Wizard のカードを置き、`/ui-demo/wizard` を開かなくてもその場で操作できるようにした。テンプレートの見本だけの変更。
 - chore(fixtures): 外部利用 fixture の参照先を `v14.0.0` に更新し、[14.0.0] に検証結果を追記した。
+
+### 検証した組み合わせ
+
+- 外部アプリから Git 依存で導入し、dev 起動・Playwright・型検査・ビルドと Rust の `cargo check`（既定・全 feature）を確認した。
+  - タグ公開前の main（`8fb77826d50823735d2f4a75875a33f9bf726d12`）で [run 50354010272](https://github.com/tyaro/banto/actions/runs/50354010272) が成功。
+  - 同じコミットのタグ `v15.0.0` で [run 50356485260](https://github.com/tyaro/banto/actions/runs/50356485260) が成功。
+- タグ経由の検証環境は Node.js 26.15.0、pnpm 10.33.0、Svelte 5.60.2、SvelteKit 3.5.2、Vite 8.4.2、vite-plugin-svelte 7.3.3、TypeScript 6.0.3、Rust 1.100.1（20ddd0171 2026-11-25）。
+- 同じコミットで [CI](https://github.com/tyaro/banto/actions/runs/50353901152)・[Tauri check](https://github.com/tyaro/banto/actions/runs/50353901086)・[Template acceptance](https://github.com/tyaro/banto/actions/runs/50353901147) が成功。
+- 実際の下流 DB への migration、登録端末での再起動、Windows 実機での監査 CSV の保存と WebView2 での SVG プレビューは未確認。
 
 ## [14.0.0] - 2026-12-18
 
