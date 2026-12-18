@@ -102,10 +102,12 @@ struct ChangePasswordResponse {
 /// obtained with the old password does not.
 async fn auth_change_password_handler(
     State(state): State<UsersAuthState>,
+    MaybePeerAddr(peer): MaybePeerAddr,
     headers: HeaderMap,
     Json(body): Json<ChangePasswordRequest>,
 ) -> Result<Json<ChangePasswordResponse>, ApiError> {
-    let Some(token) = bearer_token(&headers) else {
+    let Some(token) = bearer_token(&headers).filter(|token| state.auth.allows_peer(token, peer))
+    else {
         return Err(ApiError(BantoError::Unauthorized));
     };
     let Some(session) = state.auth.authenticate(token).await? else {

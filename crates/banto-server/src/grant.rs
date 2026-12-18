@@ -11,13 +11,18 @@
 //! (conventions §6). Only the account re-check of ADR-0014 is skipped: a
 //! grant has a fixed identity and no account row behind it.
 //!
-//! What a kind states, all in one [`GrantSpec`] (review starts there):
+//! [`GrantRegistry::register_device`] also binds its kind to the direct
+//! connection's IP at issuance and at every HTTP authorization. Use
+//! [`crate::require_auth`] on device-accessible routes. A direct call to
+//! [`AuthState::authenticate`] has no transport information.
+//!
+//! What a kind states in its [`GrantSpec`]:
 //!
 //! - the FIXED [`Identity`] every token of the kind carries - the issuing
 //!   route takes no identity/role from the client, so there is no escalation
 //!   path (the property ADR-0012 relied on, kept for every kind);
 //! - the condition ([`GrantCondition`]) evaluated on EVERY request (status
-//!   and issuance share it through [`GrantRegistry::availability`]);
+//!   and issuance use the same peer and condition checks);
 //! - a per-kind FIFO cap (`max_sessions`, default 256) - issuance is cheap
 //!   and uncredentialed, so the cap (not a rate limit) bounds memory, and
 //!   reaching it evicts the OLDEST token of that kind rather than failing (a
@@ -63,6 +68,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
@@ -285,6 +291,8 @@ pub struct GrantGeneration(pub(crate) u64);
 #[derive(Default)]
 pub struct GrantRegistry {
     specs: BTreeMap<GrantKind, GrantSpec>,
+    // Keep the public GrantSpec struct constructible by existing consumers.
+    devices: BTreeMap<GrantKind, (IpAddr, Arc<AtomicBool>)>,
 }
 
 impl GrantRegistry {
@@ -319,6 +327,85 @@ impl GrantRegistry {
         Ok(())
     }
 
+    /// Register a fixed-address device (#1294). Use only on a trusted LAN
+    /// with a unique static address per terminal, never behind NAT or a
+    /// reverse proxy. The TCP peer (not forwarding headers) must match both
+    /// at issuance and when presenting the token to require_auth.
+    ///
+    /// Reserve the device_ kind prefix for this purpose in the application.
+    /// The fixed identity is device:<id>, the display name is <id>.
+    pub fn register_device(
+        &mut self,
+        id: &str,
+        peer: IpAddr,
+        role: &str,
+    ) -> Result<(), BantoError> {
+        let peer = peer.to_canonical();
+        let kind = GrantKind::new(&format!("device_{id}"))?;
+        if id.is_empty()
+            || !matches!(role, "editor" | "viewer")
+            || peer.is_loopback()
+            || peer.is_unspecified()
+            || peer.is_multicast()
+            || matches!(peer, IpAddr::V4(ip) if ip.is_broadcast())
+            || self.devices.values().any(|(ip, _)| *ip == peer)
+        {
+            return Err(BantoError::BadRequest(
+                "端末 ID・アドレスの重複・ロール（editor / viewer）を確認してください".into(),
+            ));
+        }
+        let active = Arc::new(AtomicBool::new(true));
+        let enabled = active.clone();
+        self.register(GrantSpec::new(
+            kind.clone(),
+            Identity {
+                id: format!("device:{id}"),
+                name: id.to_owned(),
+                role: role.to_owned(),
+                account_id: None,
+            },
+            Arc::new(move || {
+                let open = enabled.load(Ordering::Acquire);
+                Box::pin(async move { Ok(open) })
+            }),
+        ))?;
+        self.devices.insert(kind, (peer, active));
+        Ok(())
+    }
+
+    /// Disable a registered device for this registry's remaining lifetime.
+    /// Persist the removal in the application's configuration first, and
+    /// pass the same AuthState used by grant_router. As in ADR-0017 §2,
+    /// closing before revoking prevents a racing issuer from reopening it.
+    pub fn remove_device(&self, id: &str, auth: &AuthState) -> Result<usize, BantoError> {
+        let kind = GrantKind::new(&format!("device_{id}"))?;
+        let (_, active) = self
+            .devices
+            .get(&kind)
+            .ok_or_else(|| BantoError::NotFound {
+                resource: "device".into(),
+                id: id.to_owned(),
+            })?;
+        active.store(false, Ordering::Release);
+        Ok(auth.revoke_grant_tokens(&kind))
+    }
+
+    // A non-device grant is unbound. Never list another terminal's ID
+    // in the pre-login status response.
+    fn device_peer(
+        &self,
+        kind: &GrantKind,
+        peer: Option<SocketAddr>,
+    ) -> Result<Option<IpAddr>, BantoError> {
+        match self.devices.get(kind) {
+            None => Ok(None),
+            Some((ip, _)) if peer.is_some_and(|addr| addr.ip().to_canonical() == *ip) => {
+                Ok(Some(*ip))
+            }
+            Some(_) => Err(BantoError::Forbidden),
+        }
+    }
+
     /// The spec registered under `kind` (`None` for an unknown or malformed
     /// identifier).
     pub fn get(&self, kind: &str) -> Option<&GrantSpec> {
@@ -343,7 +430,8 @@ impl GrantRegistry {
         self.specs.values().map(|spec| spec.identity.id.as_str())
     }
 
-    /// Whether each kind may be issued to `peer` RIGHT NOW: `enabled()` and,
+    /// Device kinds for other addresses are omitted. For matching devices
+    /// and all other kinds, whether each may be issued RIGHT NOW: `enabled()` and,
     /// for `require_loopback_peer`, a known loopback peer. A kind whose
     /// condition fails (`Err`) is `false` (fail closed); the caller's own
     /// failures are not this
@@ -352,6 +440,9 @@ impl GrantRegistry {
     pub async fn availability(&self, peer: Option<SocketAddr>) -> BTreeMap<GrantKind, bool> {
         let mut out = BTreeMap::new();
         for (kind, spec) in &self.specs {
+            if self.device_peer(kind, peer).is_err() {
+                continue;
+            }
             let available = match judge(spec, peer).await {
                 Ok(()) => true,
                 Err(_) => false,
@@ -437,8 +528,9 @@ async fn grant_handler(
     };
     // Before the judgment (ADR-0017 §2 "発行と失効の直列化").
     let observed = state.auth.grant_generation(&spec.kind);
+    let bound_peer = state.registry.device_peer(&spec.kind, peer)?;
     judge(spec, peer).await?;
-    match state.auth.issue_grant_token(spec, observed) {
+    match state.auth.issue_grant_for_peer(spec, observed, bound_peer) {
         Some(token) => Ok(Json(GrantResponse {
             success: true,
             token,
@@ -464,7 +556,6 @@ mod tests {
     use axum::body::Body;
     use axum::extract::ConnectInfo;
     use axum::http::{Request as HttpRequest, StatusCode};
-    use std::sync::atomic::{AtomicBool, Ordering};
     use tower::ServiceExt;
 
     fn always(value: bool) -> GrantCondition {
@@ -537,6 +628,137 @@ mod tests {
     ));
 
     // --- kind grammar and registration -----------------------------------
+
+    #[test]
+    fn device_registration_rejects_ambiguous_addresses_and_privileged_roles() {
+        let mut r = GrantRegistry::new();
+        let ip = LAN.unwrap().ip();
+        for id in ["", "id/other", &"a".repeat(26)] {
+            assert!(r.register_device(id, ip, "editor").is_err());
+        }
+        for role in ["", "admin", "unknown"] {
+            assert!(r.register_device("panel", ip, role).is_err());
+        }
+        for invalid in ["::", "::ffff:127.0.0.1", "224.0.0.1", "255.255.255.255"] {
+            assert!(r
+                .register_device("panel", invalid.parse().unwrap(), "viewer")
+                .is_err());
+        }
+        r.register_device("panel", ip, "editor").unwrap();
+        assert!(r
+            .register_device("screen", "::ffff:192.168.1.20".parse().unwrap(), "viewer")
+            .is_err());
+        assert!(r
+            .register_device("panel", "192.168.1.21".parse().unwrap(), "viewer")
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn device_sessions_are_peer_bound_and_removal_is_scoped() {
+        let mut registry = GrantRegistry::new();
+        let panel = LAN.unwrap();
+        let screen: SocketAddr = "192.168.1.21:60000".parse().unwrap();
+        let mapped_panel: SocketAddr = "[::ffff:192.168.1.20]:2000".parse().unwrap();
+        registry
+            .register_device("panel", panel.ip(), "editor")
+            .unwrap();
+        registry
+            .register_device("screen", screen.ip(), "viewer")
+            .unwrap();
+        let registry = Arc::new(registry);
+        let auth = auth();
+        let protected = Router::new()
+            .route(
+                "/protected",
+                axum::routing::get(|| async { StatusCode::OK }),
+            )
+            .layer(axum::middleware::from_fn_with_state(
+                auth.clone(),
+                crate::require_auth,
+            ));
+        let router = grant_router(auth.clone(), registry.clone())
+            .merge(crate::auth_routes(auth.clone()))
+            .merge(protected);
+        for peer in [None, LOOPBACK, Some(screen)] {
+            let status = registry.availability(peer).await;
+            assert!(!status.contains_key(&GrantKind::new("device_panel").unwrap()));
+            let mut req = post("device_panel", peer);
+            req.headers_mut()
+                .insert("x-forwarded-for", "192.168.1.20".parse().unwrap());
+            assert_eq!(
+                router.clone().oneshot(req).await.unwrap().status(),
+                StatusCode::FORBIDDEN
+            );
+        }
+        let mut issued = vec![];
+        for (peer, id, role) in [
+            (mapped_panel, "panel", "editor"),
+            (screen, "screen", "viewer"),
+        ] {
+            let kind = format!("device_{id}");
+            let status = registry.availability(Some(peer)).await;
+            assert_eq!(status.len(), 1);
+            assert!(status[&GrantKind::new(&kind).unwrap()]);
+            let response = router
+                .clone()
+                .oneshot(post(&kind, Some(peer)))
+                .await
+                .unwrap();
+            let token = body_json(response).await["token"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let session = auth.authenticate(&token).await.unwrap().unwrap();
+            let actor = auth.audit_actor(&session);
+            assert_eq!(actor.kind, format!("grant:{kind}"));
+            assert_eq!(actor.username, format!("device:{id}"));
+            assert_eq!(actor.id, None);
+            assert_eq!(actor.role, role);
+            issued.push(token);
+        }
+        for peer in [None, Some(screen), LAN] {
+            for path in ["/protected", "/api/auth/check", "/api/auth/identity"] {
+                let mut req = HttpRequest::get(path)
+                    .header("authorization", format!("Bearer {}", issued[0]))
+                    .body(Body::empty())
+                    .unwrap();
+                if let Some(peer) = peer {
+                    req.extensions_mut().insert(ConnectInfo(peer));
+                }
+                let res = router.clone().oneshot(req).await.unwrap();
+                match path {
+                    "/protected" => assert_eq!(
+                        res.status(),
+                        if peer == LAN {
+                            StatusCode::OK
+                        } else {
+                            StatusCode::UNAUTHORIZED
+                        }
+                    ),
+                    "/api/auth/check" => assert_eq!(body_json(res).await, peer == LAN),
+                    _ => assert_eq!(body_json(res).await.is_null(), peer != LAN),
+                }
+            }
+        }
+        // An issuance that started before removal cannot insert afterwards.
+        let spec = registry.get("device_panel").unwrap();
+        let observed = auth.grant_generation(&spec.kind);
+        assert_eq!(registry.remove_device("panel", &auth).unwrap(), 1);
+        assert!(auth
+            .issue_grant_for_peer(spec, observed, Some(panel.ip()))
+            .is_none());
+        assert!(auth.revalidate(&issued[0]).await.unwrap().is_none());
+        assert!(auth.revalidate(&issued[1]).await.unwrap().is_some());
+        assert!(!registry.availability(LAN).await[&spec.kind]);
+        assert_eq!(
+            router
+                .oneshot(post("device_panel", LAN))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
 
     #[test]
     fn kind_grammar() {

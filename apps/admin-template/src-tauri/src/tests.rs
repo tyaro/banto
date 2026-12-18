@@ -586,6 +586,93 @@ async fn items_import_decides_on_the_account_as_it_is_when_the_rows_are_in() {
 }
 // [scaffold:items] end
 
+#[tokio::test]
+async fn machine_tokens_admin_only_and_audit_both_outcomes() {
+    let state = app_state().await;
+    let tokens = MachineTokens::new(&state.settings, true);
+    let viewer = state
+        .users
+        .create_user("viewer", "password123", "閲覧者", Role::Viewer)
+        .await
+        .unwrap();
+    let admin = state
+        .users
+        .create_user("manager", "password123", "管理者", Role::Admin)
+        .await
+        .unwrap();
+    let input = || MachineTokenInput {
+        name: "terminal".into(),
+        role: Role::Viewer,
+        expires_at: None,
+    };
+    state.set_session_for_test(Some(DesktopSession::Account(viewer)));
+    assert!(matches!(
+        machine_tokens_issue_body(&state, tokens.clone(), input()).await,
+        Err(BantoError::Forbidden)
+    ));
+    assert!(matches!(
+        machine_tokens_revoke_body(&state, tokens.clone(), "unknown").await,
+        Err(BantoError::Forbidden)
+    ));
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    let issued = machine_tokens_issue_body(&state, tokens.clone(), input())
+        .await
+        .unwrap();
+    tokens.authenticate(&issued.token).await.unwrap();
+    machine_tokens_revoke_body(&state, tokens.clone(), &issued.info.id)
+        .await
+        .unwrap();
+    assert!(tokens.authenticate(&issued.token).await.is_err());
+    let log = state.audit.list(ListParams::default()).await.unwrap();
+    let rows = log
+        .rows
+        .iter()
+        .filter(|e| e.resource == "machine_tokens" && e.origin == "tauri");
+    for (action, count) in [("denied", 2), ("create", 1), ("delete", 1)] {
+        assert_eq!(rows.clone().filter(|e| e.action == action).count(), count);
+    }
+}
+
+#[tokio::test]
+async fn audit_log_export_requires_admin_and_records_the_snapshot_size() {
+    let (state, _dir) = app_state_with_tempdir().await;
+    let viewer = state
+        .users
+        .create_user("viewer", "password123", "閲覧者", Role::Viewer)
+        .await
+        .unwrap();
+    state.set_session_for_test(Some(DesktopSession::Account(viewer)));
+    assert!(matches!(
+        audit_log_export_body(&state, ListParams::default()).await,
+        Err(BantoError::Forbidden)
+    ));
+
+    let admin = state
+        .users
+        .create_user("manager", "password123", "管理者", Role::Admin)
+        .await
+        .unwrap();
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    let response = audit_log_export_body(&state, ListParams::default())
+        .await
+        .unwrap();
+    assert!(response
+        .rows
+        .iter()
+        .any(|r| r.action == "denied" && r.resource == "audit_log" && r.origin == "tauri"));
+    assert!(!response.rows.iter().any(|r| r.action == "export"));
+    let log = state.audit.list(ListParams::default()).await.unwrap();
+    let releases: Vec<_> = log.rows.iter().filter(|r| r.action == "export").collect();
+    assert_eq!(releases.len(), 1);
+    assert_eq!(releases[0].actor_username.as_deref(), Some("manager"));
+    assert_eq!(releases[0].origin, "tauri");
+    assert_eq!(releases[0].resource, "audit_log");
+    assert_eq!(
+        releases[0].detail,
+        Some(serde_json::json!({"rowCount":response.total_count}).to_string())
+    );
+}
+
 // --- M17: SQLite backup/restore -------------------------------------------
 
 /// `admin` can create a backup, and it is recorded as `action: "backup"`

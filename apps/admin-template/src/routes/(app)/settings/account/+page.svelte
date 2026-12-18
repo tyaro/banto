@@ -4,10 +4,17 @@
 	 * state/CSS は AccountSection.svelte（段階 1 のまま co-located、移動なし）。
 	 */
 	import * as m from '#lib/paraglide/messages.js';
+	import { getSessionController } from '@banto/admin-core';
+	import { isAdmin } from '#lib/permissions.js';
+	import { sessionStore } from '#lib/session.svelte.js';
+	import MachineTokensCard from '../MachineTokensCard.svelte';
 	import AccountSection from '../AccountSection.svelte';
 </script>
 
 <section id="account" class="settings-section" aria-labelledby="account-heading">
 	<h2 id="account-heading" class="section-heading">{m['settings.sectionAccount']()}</h2>
 	<AccountSection />
+	{#if isAdmin(sessionStore.role) && getSessionController().snapshot.kind === 'account'}
+		<MachineTokensCard />
+	{/if}
 </section>

@@ -1,5 +1,5 @@
 /**
- * Hands the exported CSV of the message-overrides edit screen to the
+ * Hands the exported CSV of the audit log and message overrides to the
  * administrator, the way the list pages do (`ResourceListPage.svelte`'s
  * export): a LAN browser downloads it; the desktop app (WebView2 shows no
  * save dialog for a download) writes it into the app's `exports/` folder and

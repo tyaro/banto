@@ -1545,6 +1545,11 @@ function removeAttachmentsFromRestTests() {
 		'rest/tests: unused_attachments_service 宣言除去',
 		`    let attachments = unused_attachments_service(pool.clone());\n`
 	);
+	drop(
+		REST_TESTS,
+		'rest/tests: 機械トークンの items 連携テストの添付を除去',
+		`            unused_attachments_service(db.clone()),\n`
+	);
 	// (d) backup ヘルパの実 AttachmentsService 宣言（M17 テストで生き残るヘルパ内）。
 	drop(
 		REST_TESTS,
@@ -2192,6 +2197,8 @@ function removeItems() {
 
 	// (3) フロント: ルート・リソース定義・デモデータ・ナビ
 	removeDir(`${APP}/src/routes/(app)/items`, 'items ルート一式削除');
+	// The two users of csvFile (audit-log and message-overrides) are also removed by display.
+	removeFile(`${APP}/src/lib/banto/csvFile.ts`, 'csvFile.ts 削除');
 	removeFile(`${APP}/src/lib/banto/itemsAdmin.ts`, 'itemsAdmin.ts 削除');
 	removeFile(`${APP}/src/lib/banto/resources/items.ts`, 'resources/items.ts 削除');
 	removeFile(`${APP}/src/lib/banto/resources/items.test.ts`, 'resources/items.test.ts 削除');

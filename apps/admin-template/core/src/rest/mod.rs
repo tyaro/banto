@@ -47,6 +47,10 @@
 //! | GET    | `/api/ui-settings/{key}` | -          | `{value: string \| null, revision}` (any role; `revision` is `"0"` when nothing is stored, #786) |
 //! | PUT    | `/api/ui-settings/{key}` | `{value,ifRevision?}` | `{revision}` (any role; stale `ifRevision` -> 409 with `current: {value,revision}`, #786) |
 //! | DELETE | `/api/ui-settings/{key}?ifRevision=` | - | `{revision: "0"}` (any role; stale `ifRevision` -> 409, #786) |
+//! | GET    | `/api/machine-tokens` | - | `MachineTokenList` (admin) |
+//! | POST   | `/api/machine-tokens` | `MachineTokenInput` | `IssuedMachineToken` (admin) |
+//! | DELETE | `/api/machine-tokens/{id}` | - | 204 (admin) |
+//! | POST   | `/api/audit-log/export` | `ListParams` | `AuditLogExport` (admin, audited; #1298) |
 //! | POST   | `/api/audit-log/list?asOfId=` | `ListParams` | `AuditLogList` (`ListResult` + `asOfId`/`deletionEpoch`, admin; #248) |
 //! | GET    | `/api/audit-log/config` | -            | `AuditSettings` (admin) |
 //! | PUT    | `/api/audit-log/config` | `AuditSettings` | `AuditSettings` (admin) |
@@ -297,6 +301,7 @@ use crate::system_info::SystemInfoService;
 use crate::users::{Role, UsersService};
 
 mod attachments;
+pub(crate) mod devices;
 mod login_notice;
 // [scaffold:items] begin
 mod items;
@@ -374,7 +379,7 @@ pub struct Services {
 /// [`crate::startup::reserved_usernames`] (which reserves their fixed ids as
 /// account names, ADR-0034 §4).
 ///
-/// The template has exactly one - viewer-public (`server.viewer_public`, read
+/// The default is viewer-public (`server.viewer_public`, read
 /// live on every request so the settings screen's toggle takes effect without
 /// a restart). `GET /api/auth/status` reports its availability as
 /// `grants.publicViewer` and `POST /api/auth/grant/publicViewer` issues it.
@@ -386,7 +391,9 @@ pub struct Services {
 /// must not be the name of an existing account: the next startup stops with
 /// a message naming it ([`crate::startup::check`]).
 pub fn grant_registry(settings: SettingsService) -> GrantRegistry {
-    let mut grants = GrantRegistry::new();
+    // Startup reports invalid settings. Standalone router construction
+    // must also fail closed, without issuing any device grants.
+    let mut grants = devices::configured().unwrap_or_else(|_| GrantRegistry::new());
     grants
         .register(GrantSpec::public_viewer(settings))
         .expect("the viewer-public grant registers on an empty registry");
@@ -447,9 +454,15 @@ pub fn api_router(
             None,
         ))
         .merge(sse_route(auth.clone(), events.clone()))
+        .merge(banto_server::routes::machine_tokens::machine_tokens_router(
+            banto_server::routes::machine_tokens::MachineTokens::from_env(&settings),
+            audit.clone(),
+            auth.clone(),
+        ))
         // [scaffold:items] begin
         .merge(items_router(
             items.clone(),
+            banto_server::routes::machine_tokens::MachineTokens::from_env(&settings),
             audit.clone(),
             auth.clone(),
             attachments.clone(),

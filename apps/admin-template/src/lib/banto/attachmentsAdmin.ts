@@ -322,6 +322,8 @@ export async function getThumbnailUrl(meta: AttachmentMeta): Promise<string> {
 export async function getAttachmentBlob(meta: AttachmentMeta): Promise<Blob> {
 	if (!isAttachmentsAvailable()) throw demoModeError();
 	const { blob, mime } = await fetchAttachmentBlob(meta);
+	// A downloaded SVG must never receive a script-capable object URL.
+	if (meta.mime === 'image/svg+xml') return blob.slice(0, blob.size, 'application/octet-stream');
 	return mime && blob.type !== mime ? blob.slice(0, blob.size, mime) : blob;
 }
 

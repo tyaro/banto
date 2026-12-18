@@ -31,7 +31,7 @@ export async function load({ parent }) {
 
 	const visible: Record<SettingsCategoryId, boolean> = {
 		appearance: true,
-		account: true,
+		account: !sessionStore.device,
 		connectivity: isAdmin(sessionStore.role),
 		data: isAdmin(sessionStore.role) && (auditAvailable || backupsAvailable),
 		security: tauri && canManageAuthMode

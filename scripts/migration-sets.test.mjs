@@ -121,7 +121,8 @@ test('比べる表は、必須の土台の表＋有効な任意の機能の表',
 		'audit_log',
 		'ui_settings',
 		'message_overrides',
-		'message_languages'
+		'message_languages',
+		'machine_tokens'
 	]);
 	assert.deepEqual(
 		foundationTables(
@@ -136,6 +137,7 @@ test('比べる表は、必須の土台の表＋有効な任意の機能の表',
 			'ui_settings',
 			'message_overrides',
 			'message_languages',
+			'machine_tokens',
 			'attachments',
 			'config_drafts',
 			'config_history'

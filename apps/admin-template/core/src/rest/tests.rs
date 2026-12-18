@@ -212,6 +212,147 @@ async fn body_json(response: axum::response::Response) -> serde_json::Value {
 // and are intentionally left where they were.
 
 #[tokio::test]
+async fn machine_tokens_scope_audit_expiry_and_revocation() {
+    use banto_server::routes::machine_tokens::{machine_tokens_router, MachineTokens};
+    let db = migrate_memory().await.unwrap();
+    let settings = SettingsService::new(db.clone());
+    let audit = AuditLogService::new(db.clone());
+    let auth = demo_auth();
+    let admin = auth.login("admin", "admin").await.unwrap();
+    let user = auth.issue_token(Identity {
+        id: "eve".into(),
+        name: "Eve".into(),
+        role: "editor".into(),
+        account_id: None,
+    });
+    let tokens = MachineTokens::new(&settings, true);
+    let router =
+        machine_tokens_router(tokens.clone(), audit.clone(), auth.clone()).merge(items_router(
+            ItemsService::new(db.clone()),
+            tokens.clone(),
+            audit.clone(),
+            auth,
+            unused_attachments_service(db.clone()),
+        ));
+    let manage = "/api/machine-tokens";
+    let input = json!({"name":"reader","role":"viewer"});
+    for request in [
+        get_auth(manage, &user),
+        post_json_auth(manage, &user, input.clone()),
+        delete_auth("/api/machine-tokens/test", &user),
+    ] {
+        assert_eq!(
+            router.clone().oneshot(request).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    let response = router
+        .clone()
+        .oneshot(post_json_auth(manage, &admin, input.clone()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let issued = body_json(response).await;
+    let read = issued["token"].as_str().unwrap();
+    assert!(issued["info"]["lastUsedAt"].is_null());
+    let id = issued["info"]["id"].as_str().unwrap();
+    assert!(MachineTokens::new(&settings, false)
+        .authenticate(read)
+        .await
+        .is_err());
+    assert_eq!(
+        ui_call(&router, post_json_auth(manage, &admin, input))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (_, issued) = ui_call(
+        &router,
+        post_json_auth(manage, &admin, json!({"name":"writer","role":"editor"})),
+    )
+    .await;
+    let write = issued["token"].as_str().unwrap();
+    let item = json!({"name":"Alpha","price":10,"stock":1});
+    assert_eq!(
+        ui_call(&router, post_json_auth("/api/items", read, item.clone()))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, created) = ui_call(&router, post_json_auth("/api/items", write, item)).await;
+    assert_eq!(status, StatusCode::OK);
+    let path = format!("/api/items/{}", created["id"]);
+    assert_eq!(
+        ui_call(&router, get_auth(&path, read)).await.0,
+        StatusCode::OK
+    );
+    for request in [
+        get_auth(manage, write),
+        post_json_auth("/api/items/import", write, json!([])),
+        post_json_auth("/api/items/bulk-delete", write, json!({})),
+    ] {
+        assert_eq!(
+            router.clone().oneshot(request).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let (_, list) = ui_call(&router, get_auth(manage, &admin)).await;
+    assert!(list["tokens"][0]["lastUsedAt"].is_number());
+    assert!(!list.to_string().contains(read));
+    assert!(!list.to_string().contains("verifier"));
+    let pool = db.as_sqlite().unwrap();
+    let hash: String =
+        sqlx::query_scalar("SELECT verifier FROM machine_tokens WHERE name='reader'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_ne!(hash, read);
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(delete_auth(&format!("{manage}/{id}"), &admin))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        ui_call(&router, get_auth(&path, read)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    sqlx::query("UPDATE machine_tokens SET expires_at=1 WHERE name='writer'")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        ui_call(&router, get_auth(&path, write)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let rows = audit.list(ListParams::default()).await.unwrap().rows;
+    for (name, action) in [("reader", "denied"), ("writer", "create")] {
+        assert!(rows
+            .iter()
+            .any(|e| e.actor_kind.as_deref() == Some("machine")
+                && e.actor_username.as_deref() == Some(name)
+                && e.action == action
+                && e.resource == "items"
+                && e.actor_id.is_none()
+                && e.actor_uid.is_none()));
+    }
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.resource == "machine_tokens" && r.action == "denied")
+            .count(),
+        3
+    );
+    let encoded = serde_json::to_string(&rows).unwrap();
+    for value in [read, write, &hash] {
+        assert!(!encoded.contains(value));
+    }
+}
+
+#[tokio::test]
 async fn items_list_supports_sort_filter_and_pagination() {
     let (router, token) = router_with_token().await;
 
@@ -2530,6 +2671,98 @@ async fn router_with_role_tokens_and_backup() -> (Router, tempfile::TempDir, Str
     };
     let router = api_router(services, auth, tx);
     (router, dir, admin_token, editor_token, viewer_token)
+}
+
+#[tokio::test]
+async fn audit_log_export_is_admin_only_and_records_one_release() {
+    let (router, audit, admin, editor, viewer) = router_with_role_tokens_and_audit().await;
+    let path = "/api/audit-log/export";
+    let anonymous = router
+        .clone()
+        .oneshot(post_json(path, json!({})))
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    for token in [&editor, &viewer] {
+        let denied = router
+            .clone()
+            .oneshot(post_json_auth(path, token, json!({})))
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    }
+    let params = json!({
+        "pagination": {"offset": 100, "limit": 1},
+        "filters": [
+            {"field":"actorUsername", "op":"eq", "value":"manager"},
+            {"field":"action", "op":"eq", "value":"login"},
+            {"field":"ts", "op":"between", "value":["2000-01-01","2999-01-01"]}
+        ]
+    });
+    let response = router
+        .oneshot(post_json_auth(path, &admin, params))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let data = body_json(response).await;
+    assert_eq!(data["totalCount"], 1);
+    assert_eq!(data["limit"], 5000);
+    assert_eq!(data["rows"][0]["actorUsername"], "manager");
+    assert_eq!(data["rows"][0]["action"], "login");
+
+    let log = audit.list(ListParams::default()).await.unwrap();
+    let entries = log.rows.iter().filter(|r| r.resource == "audit_log");
+    assert_eq!(entries.clone().filter(|r| r.action == "denied").count(), 2);
+    let releases: Vec<_> = entries.filter(|r| r.action == "export").collect();
+    assert_eq!(releases.len(), 1);
+    assert_eq!(releases[0].actor_username.as_deref(), Some("manager"));
+    assert_eq!(releases[0].origin, "rest");
+    assert_eq!(releases[0].detail.as_deref(), Some(r#"{"rowCount":1}"#));
+}
+
+#[tokio::test]
+async fn audit_log_export_never_releases_a_partial_or_unconfirmed_result() {
+    use banto_server::routes::{export_audit_log, AuditActor};
+    let db = migrate_memory().await.unwrap();
+    let pool = db.as_sqlite().unwrap();
+    let settings = SettingsService::new(db.clone());
+    let audit = AuditLogService::new(db.clone());
+    let actor = AuditActor::account("manager", 1, None, "admin");
+    let export = || export_audit_log(&audit, &settings, &actor, "rest", ListParams::default());
+    sqlx::query(
+        "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 5000)
+         INSERT INTO audit_log(action, resource, origin) SELECT 'login', 'auth', 'rest' FROM seq",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let first = export().await.unwrap();
+    assert_eq!(first.rows.len(), 5000);
+    assert!(first.rows.iter().all(|row| row.action == "login"));
+    // The release record itself takes the next snapshot over the limit.
+    let next = export().await.unwrap();
+    assert_eq!(next.total_count, 5001);
+    assert!(next.rows.is_empty());
+    assert_eq!(
+        audit.list(ListParams::default()).await.unwrap().total_count,
+        5001
+    );
+
+    sqlx::query("DELETE FROM audit_log")
+        .execute(pool)
+        .await
+        .unwrap();
+    let empty = export().await.unwrap();
+    assert_eq!(empty.total_count, 0);
+    assert!(empty.rows.is_empty());
+    assert_eq!(
+        audit.list(ListParams::default()).await.unwrap().total_count,
+        1
+    );
+
+    sqlx::query("CREATE TRIGGER fail_export BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+        .execute(pool).await.unwrap();
+    assert!(matches!(export().await, Err(BantoError::Storage(_))));
 }
 
 /// (a) `/api/audit-log/list` is admin-only: 200 for admin, 403 for

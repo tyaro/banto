@@ -259,6 +259,8 @@ pub(super) struct TokenRecord {
     /// conventions §6): the grant kind that minted this token, `None` for an
     /// account session.
     pub(super) grant: Option<GrantKind>,
+    /// Only device grants are restricted to an exact, canonical TCP peer.
+    pub(super) bound_peer: Option<std::net::IpAddr>,
     /// A per-token lifetime (`GrantSpec::policy`) that overrides the state's
     /// `token_policy`/`remembered_policy`. `None` for every other token.
     pub(super) policy: Option<TokenPolicy>,

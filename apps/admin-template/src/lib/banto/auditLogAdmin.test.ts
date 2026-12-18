@@ -31,6 +31,24 @@ const params = {
 };
 const answer = { rows: [], totalCount: 0, asOfId: 0 };
 
+function initAuth() {
+	initBanto({
+		dataProvider: {} as DataProvider,
+		authProvider: {
+			login: async () => ({ success: true }),
+			logout: async () => {},
+			resolve: async () => ({
+				status: 'none',
+				checked: '0.0' as CredentialRevision,
+				current: '0.0' as CredentialRevision
+			}),
+			credentialRevision: () => '0.0' as CredentialRevision,
+			onCredentialChanged: () => () => {}
+		},
+		resources: []
+	});
+}
+
 afterEach(() => {
 	vi.unstubAllGlobals();
 	invokeMock.mockReset();
@@ -42,21 +60,7 @@ describe('listAuditLog (Issue #248)', () => {
 		['with a boundary', 42, '/api/audit-log/list?asOfId=42']
 	])('REST %s', async (_name, asOfId, path) => {
 		setupMock.mode = 'server';
-		initBanto({
-			dataProvider: {} as DataProvider,
-			authProvider: {
-				login: async () => ({ success: true }),
-				logout: async () => {},
-				resolve: async () => ({
-					status: 'none',
-					checked: '0.0' as CredentialRevision,
-					current: '0.0' as CredentialRevision
-				}),
-				credentialRevision: () => '0.0' as CredentialRevision,
-				onCredentialChanged: () => () => {}
-			},
-			resources: []
-		});
+		initAuth();
 		const fetchMock = vi.fn(async () => new Response(JSON.stringify(answer), { status: 200 }));
 		vi.stubGlobal('fetch', fetchMock);
 		const { listAuditLog } = await import('./auditLogAdmin');
@@ -139,5 +143,55 @@ describe('demo mode: read-only sample audit log (Issue #712)', () => {
 		await expect(setAuditConfig({ retentionDays: 1, retentionRows: 1 })).rejects.toMatchObject({
 			message: demoModeMessage()
 		});
+	});
+});
+
+describe('exportAuditLog (Issue #1298)', () => {
+	const query = {
+		sort: params.sort,
+		filters: [
+			{ field: 'ts', op: 'between' as const, value: ['2026-12-01', '2026-12-20'] },
+			{ field: 'actorUsername', op: 'contains' as const, value: 'sato' },
+			{ field: 'action', op: 'eq' as const, value: 'login' }
+		]
+	};
+	const overLimit = { rows: [], totalCount: 5001, limit: 5000 };
+
+	it('POSTs all current filters and sort without a page or boundary, returning an over-limit count', async () => {
+		setupMock.mode = 'server';
+		initAuth();
+		const fetchMock = vi.fn(async () => Response.json(overLimit));
+		vi.stubGlobal('fetch', fetchMock);
+		const { exportAuditLog } = await import('./auditLogAdmin');
+		const { signal } = new AbortController();
+		await expect(exportAuditLog(query, signal)).resolves.toEqual(overLimit);
+		expect(fetchMock).toHaveBeenCalledWith(
+			'/api/audit-log/export',
+			expect.objectContaining({
+				method: 'POST',
+				body: JSON.stringify(query),
+				headers: expect.objectContaining({ 'X-Banto-Client': 'banto' }),
+				signal
+			})
+		);
+	});
+	it('uses the dedicated Tauri command and preserves a denial', async () => {
+		setupMock.mode = 'tauri';
+		invokeMock.mockRejectedValue({ kind: 'forbidden', message: 'denied' });
+		const { exportAuditLog } = await import('./auditLogAdmin');
+		await expect(exportAuditLog(query)).rejects.toMatchObject({
+			body: { kind: 'forbidden', message: 'denied' }
+		});
+		expect(invokeMock).toHaveBeenCalledWith('audit_log_export', { params: query });
+	});
+	it('declines demo exports before any request', async () => {
+		setupMock.mode = 'demo';
+		const fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+		const { exportAuditLog } = await import('./auditLogAdmin');
+		const { demoModeMessage } = await import('./clientText');
+		await expect(exportAuditLog(query)).rejects.toMatchObject({ message: demoModeMessage() });
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(invokeMock).not.toHaveBeenCalled();
 	});
 });

@@ -36,6 +36,8 @@ export interface AttachmentsClient {
 	list(resource: string, resourceId: string): Promise<AttachmentMeta[]>;
 	upload(resource: string, resourceId: string, file: File): Promise<AttachmentMeta>;
 	remove(id: number): Promise<void>;
+	/** Optional raster preview. Never return an object URL of the original SVG. */
+	svgPreviewUrl?(meta: AttachmentMeta): Promise<string>;
 	thumbnailUrl(meta: AttachmentMeta): Promise<string>;
 	downloadUrl(meta: AttachmentMeta): Promise<string>;
 }

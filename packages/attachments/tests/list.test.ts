@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { fetchAttachmentList, partitionByThumbnail } from '../src/core/list';
+import {
+	fetchAttachmentList,
+	findAttachmentBySha256,
+	partitionByThumbnail
+} from '../src/core/list';
 import type { AttachmentMeta } from '../src/types';
 
 function meta(overrides: Partial<AttachmentMeta> = {}): AttachmentMeta {
@@ -71,5 +75,44 @@ describe('partitionByThumbnail', () => {
 
 	it('returns empty arrays for an empty list', () => {
 		expect(partitionByThumbnail([])).toEqual({ withThumbnail: [], withoutThumbnail: [] });
+	});
+});
+
+describe('findAttachmentBySha256', () => {
+	const hash = 'ab'.repeat(32);
+	it('calls the guarded list for one parent and returns its newest matching metadata', async () => {
+		const newest = meta({ id: 4, sha256: hash });
+		const client = {
+			async list(resource: string, id: string) {
+				expect([resource, id]).toEqual(['items', '42']);
+				return [
+					meta({ id: 6, sha256: hash, resourceId: '43' }),
+					meta({ id: 5 }),
+					newest,
+					meta({ sha256: hash })
+				];
+			}
+		};
+		expect(await findAttachmentBySha256(client, 'items', '42', hash.toUpperCase())).toBe(newest);
+		expect(await findAttachmentBySha256(client, 'items', '42', 'abc')).toBeUndefined();
+		expect(await findAttachmentBySha256(client, 'items', '42', 'cd'.repeat(32))).toBeUndefined();
+	});
+
+	it('does not cache matches after read access disappears', async () => {
+		let canRead = true;
+		const client = { list: async () => (canRead ? [meta({ sha256: hash })] : []) };
+		expect(await findAttachmentBySha256(client, 'items', '42', hash)).toBeDefined();
+		canRead = false;
+		expect(await findAttachmentBySha256(client, 'items', '42', hash)).toBeUndefined();
+	});
+});
+
+it('only requests bounded SVG previews from an opted-in client', () => {
+	const small = meta({ mime: 'image/svg+xml', hasThumbnail: false, sizeBytes: 1024 });
+	const large = { ...small, sizeBytes: 1024 * 1024 + 1 };
+	expect(partitionByThumbnail([small]).withThumbnail).toEqual([]);
+	expect(partitionByThumbnail([small, large], true)).toEqual({
+		withThumbnail: [small],
+		withoutThumbnail: [large]
 	});
 });

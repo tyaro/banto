@@ -1,7 +1,8 @@
 /**
  * Client for the `admin`-only audit-log API (spec M14, `docs/roadmap.md`).
  * Same Tauri/REST split as `usersAdmin.ts`: the Tauri webview calls
- * `invoke()` directly (the `audit_log_list`/`audit_config_get`/
+ * `invoke()` directly (the `audit_log_list`/`audit_log_export`/
+ * `audit_config_get`/
  * `audit_config_apply` commands, `apps/admin-template/src-tauri/src/lib.rs`),
  * a LAN browser client served by the embedded server calls `fetch()` against
  * `/api/audit-log/*` (`apps/admin-template/core/src/rest.rs`), reusing the
@@ -10,29 +11,22 @@
  *
  * Deliberately NOT built on `@banto/admin-core`'s generic
  * `DataProvider`/`getDataProvider()` - same reasoning as `usersAdmin.ts`:
- * this is a small, dedicated surface (one list read + one settings read/
+ * this is a small, dedicated surface (list, export and settings read/
  * write) with its own Tauri command names, not a `{resource}_list`-shaped
  * CRUD resource.
  *
  * Plain `vite dev`/`vite preview` (spec §11.1's third environment, no Rust
  * backend at all): there is no audit-log database. The two reads
  * (`listAuditLog`, `getAuditConfig`) answer with fixed sample data
- * (`providers/demoAuditLog.ts`; Issue #712, conventions §10); the write
- * (`setAuditConfig`) throws a `ProviderError` carrying `demoModeMessage()`.
+ * (`providers/demoAuditLog.ts`; Issue #712, conventions §10); both writes
+ * (`setAuditConfig`, `exportAuditLog`) throw a `ProviderError` carrying `demoModeMessage()`.
  * `isAuditLogAvailable()` stays false there: it gates the settings screen's
  * retention form and the record drawer's history tab, which need real data.
  */
-import { invoke } from '@tauri-apps/api/core';
-import {
-	getAuthProvider,
-	isProviderError,
-	ProviderError,
-	type ErrorBody,
-	type ListParams,
-	type SnapshotListResult
-} from '@banto/admin-core';
-import { demoModeMessage, networkErrorMessage } from './clientText';
-import { CSRF_HEADER, getBantoMode } from './setup';
+import { ProviderError, type ListParams, type SnapshotListResult } from '@banto/admin-core';
+import { demoModeMessage } from './clientText';
+import { getBantoMode } from './setup';
+import { httpRequest, invokeCommand } from './adminTransport';
 import { DEMO_AUDIT_SETTINGS, demoAuditLogList } from './providers/demoAuditLog';
 
 /** Mirrors `admin_template_core::audit::AuditLogEntry` (camelCase on the wire). */
@@ -96,90 +90,6 @@ export function isAuditLogAvailable(): boolean {
 	return getBantoMode() !== 'demo';
 }
 
-const ERROR_KINDS = new Set([
-	'not_found',
-	'validation',
-	'bad_request',
-	'unauthorized',
-	'forbidden',
-	'conflict',
-	'storage',
-	'other'
-]);
-
-/** Same type guard as providers/tauri.ts / providers/http.ts / usersAdmin.ts (spec §10/§11.1). */
-function isErrorBody(value: unknown): value is ErrorBody {
-	if (typeof value !== 'object' || value === null) return false;
-	const kind = (value as { kind?: unknown }).kind;
-	return typeof kind === 'string' && ERROR_KINDS.has(kind);
-}
-
-function toProviderError(err: unknown): ProviderError {
-	if (isProviderError(err)) return err;
-	if (isErrorBody(err)) return new ProviderError(err);
-	const message = err instanceof Error ? err.message : String(err);
-	return new ProviderError({ kind: 'other', message });
-}
-
-async function invokeCommand<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-	try {
-		return (await invoke(cmd, args)) as T;
-	} catch (err) {
-		throw toProviderError(err);
-	}
-}
-
-interface HttpInit {
-	method: string;
-	body?: unknown;
-	signal?: AbortSignal;
-}
-
-/** Same token lookup as usersAdmin.ts - see that file's doc comment. */
-function currentToken(): string | null {
-	const auth = getAuthProvider() as { getToken?: () => string | null };
-	return auth.getToken ? auth.getToken() : null;
-}
-
-async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
-	const hasBody = init.body !== undefined;
-	const headers: Record<string, string> = { ...CSRF_HEADER };
-	if (hasBody) headers['Content-Type'] = 'application/json';
-	const token = currentToken();
-	if (token) headers.Authorization = `Bearer ${token}`;
-
-	let response: Response;
-	try {
-		response = await fetch(path, {
-			method: init.method,
-			headers,
-			body: hasBody ? JSON.stringify(init.body) : undefined,
-			signal: init.signal
-		});
-	} catch {
-		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
-	}
-
-	if (!response.ok) {
-		let body: unknown;
-		try {
-			body = await response.json();
-		} catch {
-			throw new ProviderError({
-				kind: 'other',
-				message: `${response.status} ${response.statusText}`
-			});
-		}
-		if (isErrorBody(body)) throw new ProviderError(body);
-		throw new ProviderError({
-			kind: 'other',
-			message: `${response.status} ${response.statusText}`
-		});
-	}
-
-	return (await response.json()) as T;
-}
-
 /**
  * Filtered/sorted/paginated audit-log read (spec M14's admin-only viewer).
  *
@@ -205,6 +115,29 @@ export async function listAuditLog(
 	}
 	const query = asOfId === null ? '' : `?asOfId=${encodeURIComponent(String(asOfId))}`;
 	return httpRequest<AuditLogList>(`/api/audit-log/list${query}`, {
+		method: 'POST',
+		body: params,
+		signal
+	});
+}
+
+/** The server refuses an over-limit export by returning the matching count and no rows. */
+export interface AuditLogExport {
+	rows: AuditLogEntry[];
+	totalCount: number;
+	limit: number;
+}
+
+/** Fresh, audited export across all pages with the grid's current sort and filters (#1298). */
+export async function exportAuditLog(
+	params: Pick<ListParams, 'sort' | 'filters'>,
+	signal?: AbortSignal
+): Promise<AuditLogExport> {
+	if (!isAuditLogAvailable()) throw demoModeError();
+	if (getBantoMode() === 'tauri') {
+		return invokeCommand<AuditLogExport>('audit_log_export', { params });
+	}
+	return httpRequest<AuditLogExport>('/api/audit-log/export', {
 		method: 'POST',
 		body: params,
 		signal

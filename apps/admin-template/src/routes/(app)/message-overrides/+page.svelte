@@ -79,7 +79,7 @@
 	} from '#lib/banto/messageOverridesCsv.js';
 	import { loadStandardCatalog } from './standardMessages.js';
 	import CsvImportPanel from './CsvImportPanel.svelte';
-	import { saveCsvFile } from './csvFile.js';
+	import { saveCsvFile } from '#lib/banto/csvFile.js';
 	import { restoreLostFocus } from './focus.js';
 	import { standardLanguageName, withCode } from './languageNames.js';
 	import { overrideWording } from './wording.js';

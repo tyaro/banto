@@ -1147,6 +1147,8 @@ export type GrantStatus = { grants?: Record<string, boolean> };
 export interface GrantFallbackOptions {
 	/** The grant kind to obtain - the server's registered identifier (`'publicViewer'`, an app's `'commissioning'`, ...). */
 	kind: SessionKind;
+	/** Choose another advertised kind per status read, including retries. Undefined keeps `kind`. */
+	selectKind?: (status: GrantStatus) => SessionKind | undefined;
 	/**
 	 * Whether `status` says the kind is available right now. Default:
 	 * `status.grants?.[kind] === true` (a missing map or kind is "not
@@ -1192,9 +1194,7 @@ export async function grantFallback(
 	ticket: SessionTicket,
 	options: GrantFallbackOptions
 ): Promise<Exclude<ResolveResult, { outcome: 'superseded' }>> {
-	const { kind } = options;
 	const maxRetries = options.maxRetries ?? DEFAULT_GRANT_RETRIES;
-	const available = options.available ?? ((status: GrantStatus) => status.grants?.[kind] === true);
 	let current = ticket;
 	for (let retries = 0; ; retries++) {
 		let status: GrantStatus | undefined;
@@ -1207,9 +1207,15 @@ export async function grantFallback(
 		if (!controller.isCurrent(current)) {
 			// Synchronous check, no `await` until the confirmation below.
 			result = await resolveSettled(controller);
-		} else if (!status || !available(status) || !provider.enterGrant) {
-			return { outcome: 'confirmed', snapshot: controller.snapshot, ticket: current };
 		} else {
+			const kind = (status && options.selectKind?.(status)) ?? options.kind;
+			if (
+				!status ||
+				!provider.enterGrant ||
+				!(options.available?.(status) ?? status.grants?.[kind] === true)
+			) {
+				return { outcome: 'confirmed', snapshot: controller.snapshot, ticket: current };
+			}
 			const entered = normalizeEntered(
 				await provider.enterGrant(kind, { expectRevision: current.revision })
 			);

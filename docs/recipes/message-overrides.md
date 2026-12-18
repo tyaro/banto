@@ -130,7 +130,7 @@ dev server は、`messages/<baseLocale>.json` の変更で照合値が変わる�
 | `src/lib/banto/messageOverridesAdmin.ts`                      | 一覧・保存・標準へ戻す、の呼び出し（REST と Tauri の呼び分け）                                          |
 | `src/lib/banto/messageOverridesCsv.ts`                        | CSV の組み立てと読み取り、取り込みで何が変わるかの計算。画面に依らない                                  |
 | `src/routes/(app)/message-overrides/CsvImportPanel.svelte`    | CSV の取り込みの確認の表示                                                                              |
-| `src/routes/(app)/message-overrides/csvFile.ts`               | 書き出したファイルの渡し方（ブラウザはダウンロード、デスクトップは `exports/` フォルダ）                |
+| `src/lib/banto/csvFile.ts`                                    | 書き出したファイルの渡し方（ブラウザはダウンロード、デスクトップは `exports/` フォルダ）                |
 | `src/routes/(app)/message-overrides/wording.ts`               | 標準の言語と追加した言語とで変わる言い回し（「標準へ戻す」と「訳を削除」など）                          |
 | `src/routes/(app)/message-overrides/languages/`               | 表示言語を足す画面（下の「表示言語を足す」）。確認の文の組み立ては `languageTexts.ts`                   |
 | `src/lib/banto/messageOverridesLanguages.ts`                  | 言語のコードと名前の検査。サーバーと同じ規則で、問題をサーバーと同じ語で返す。画面に依らない            |

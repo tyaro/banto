@@ -80,6 +80,26 @@ describe('sessionStore (derived from the controller snapshot)', () => {
 		expect(sessionStore.role).toBe('editor');
 	});
 
+	it('uses the confirmed grant kind for a device, keeping its role separate from public viewing', async () => {
+		const p = provider([
+			(r) => ({
+				status: 'active',
+				checked: r,
+				current: r,
+				identity: { id: 'device:panel', name: 'panel', role: 'editor', kind: 'device_panel' }
+			}),
+			account('viewer')
+		]);
+		initBanto({ dataProvider: {} as DataProvider, authProvider: p.auth, resources: [] });
+		await resolveSettled(getSessionController());
+		expect(sessionStore.device).toBe(true);
+		expect(sessionStore.role).toBe('editor');
+		expect(sessionStore.publicViewer).toBe(false);
+		p.change();
+		await resolveSettled(getSessionController());
+		expect(sessionStore.device).toBe(false);
+	});
+
 	it('publicViewer follows the confirmed kind (the issuer marker), not the id', async () => {
 		const p = provider([
 			(r) => ({

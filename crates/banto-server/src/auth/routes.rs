@@ -48,6 +48,15 @@ pub(crate) fn bearer_token(req: &Request) -> Option<&str> {
         .and_then(|value| value.strip_prefix("Bearer "))
 }
 
+/// Extract an HTTP bearer only for its registered device, when bound.
+pub(crate) fn request_token<'a>(auth: &AuthState, req: &'a Request) -> Option<&'a str> {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0);
+    bearer_token(req).filter(|token| auth.allows_peer(token, peer))
+}
+
 /// Axum middleware: reject the request with `401 { "kind": "unauthorized" }`
 /// (banto-core's [`ErrorBody`]) unless `Authorization: Bearer <token>`
 /// carries a currently-valid token. Apply with
@@ -83,7 +92,7 @@ pub(crate) fn bearer_token(req: &Request) -> Option<&str> {
 /// already passed this point is not interrupted and runs to the end as the
 /// actor of its snapshot (conventions section 1).
 pub async fn require_auth(State(auth): State<AuthState>, mut req: Request, next: Next) -> Response {
-    let Some(token) = bearer_token(&req).map(str::to_owned) else {
+    let Some(token) = request_token(&auth, &req).map(str::to_owned) else {
         return unauthorized_response();
     };
     match auth.authenticate_with_permissions(&token).await {
@@ -273,7 +282,7 @@ async fn login_handler(
 }
 
 async fn logout_handler(State(auth): State<AuthState>, req: Request) -> StatusCode {
-    if let Some(token) = bearer_token(&req) {
+    if let Some(token) = request_token(&auth, &req) {
         auth.logout(token);
     }
     StatusCode::OK
@@ -298,7 +307,7 @@ async fn check_handler(
     State(auth): State<AuthState>,
     req: Request,
 ) -> Result<Json<bool>, crate::ApiError> {
-    let token = bearer_token(&req).map(str::to_owned);
+    let token = request_token(&auth, &req).map(str::to_owned);
     Ok(Json(authenticated_session(&auth, token).await?.is_some()))
 }
 
@@ -341,7 +350,7 @@ struct IdentityResponse {
 ///   [`IDENTITY_UNVERIFIED_KIND`] (`require_auth` keeps answering `500`), so
 ///   the screen can tell it from any other failure of this route.
 async fn identity_handler(State(auth): State<AuthState>, req: Request) -> Response {
-    let Some(token) = bearer_token(&req).map(str::to_owned) else {
+    let Some(token) = request_token(&auth, &req).map(str::to_owned) else {
         return Json(None::<IdentityResponse>).into_response();
     };
     #[cfg(feature = "identity")]

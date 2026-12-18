@@ -73,6 +73,9 @@ use admin_template_core::users::{
 };
 use banto_attachments::{AttachmentMeta, AttachmentsService, NewAttachment};
 use banto_core::{BantoError, FieldError, ListParams, ListResult};
+use banto_server::routes::machine_tokens::{
+    IssuedMachineToken, MachineTokenInput, MachineTokenList, MachineTokens,
+};
 use banto_server::routes::{
     list_users_with_permissions, permission_catalog_entries, record_as, record_denied_as,
     record_failed_as, record_login_failed_as, record_write_as, MetricsProbe, SystemInfo,
@@ -5248,6 +5251,76 @@ async fn audit_log_list(
     state.audit.list_as_of(params, as_of_id).await
 }
 
+#[tauri::command]
+async fn machine_tokens_list(state: State<'_, AppState>) -> Result<MachineTokenList, BantoError> {
+    let caller = require_role(&state, Role::Admin, "machine_tokens").await?;
+    MachineTokens::from_env(&state.settings)
+        .for_account(matches!(caller.ui_owner, UiSettingsOwner::Account(_)))
+        .list()
+        .await
+}
+
+#[tauri::command]
+async fn machine_tokens_issue(
+    state: State<'_, AppState>,
+    input: MachineTokenInput,
+) -> Result<IssuedMachineToken, BantoError> {
+    machine_tokens_issue_body(&state, MachineTokens::from_env(&state.settings), input).await
+}
+
+async fn machine_tokens_issue_body(
+    state: &AppState,
+    tokens: MachineTokens,
+    input: MachineTokenInput,
+) -> Result<IssuedMachineToken, BantoError> {
+    let caller = require_role(state, Role::Admin, "machine_tokens").await?;
+    tokens
+        .for_account(matches!(caller.ui_owner, UiSettingsOwner::Account(_)))
+        .issue(caller.as_ref(), &state.audit, "tauri", input)
+        .await
+}
+
+#[tauri::command]
+async fn machine_tokens_revoke(state: State<'_, AppState>, id: String) -> Result<(), BantoError> {
+    machine_tokens_revoke_body(&state, MachineTokens::from_env(&state.settings), &id).await
+}
+
+async fn machine_tokens_revoke_body(
+    state: &AppState,
+    tokens: MachineTokens,
+    id: &str,
+) -> Result<(), BantoError> {
+    let caller = require_role(state, Role::Admin, "machine_tokens").await?;
+    tokens
+        .for_account(matches!(caller.ui_owner, UiSettingsOwner::Account(_)))
+        .revoke(caller.as_ref(), &state.audit, "tauri", id)
+        .await
+}
+
+/// Issue #1298: same guard, snapshot and release audit as the REST route.
+async fn audit_log_export_body(
+    state: &AppState,
+    params: ListParams,
+) -> Result<banto_server::routes::AuditLogExport, BantoError> {
+    let actor = require_role(state, Role::Admin, "audit_log").await?;
+    banto_server::routes::export_audit_log(
+        &state.audit,
+        &state.settings,
+        actor.as_ref(),
+        "tauri",
+        params,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn audit_log_export(
+    state: State<'_, AppState>,
+    params: ListParams,
+) -> Result<banto_server::routes::AuditLogExport, BantoError> {
+    audit_log_export_body(&state, params).await
+}
+
 /// Current audit-log retention policy (spec M14 Phase B). `admin`-only, to
 /// mirror REST's `GET /api/audit-log/config` (guarded by the same
 /// `RoleGuard { min: Role::Admin }` as the rest of `audit_log_router`). The
@@ -6704,6 +6777,10 @@ pub fn run() {
             permissions_catalog,
             users_delete,
             audit_log_list,
+            audit_log_export,
+            machine_tokens_list,
+            machine_tokens_issue,
+            machine_tokens_revoke,
             audit_config_get,
             audit_config_apply,
             backups_create,

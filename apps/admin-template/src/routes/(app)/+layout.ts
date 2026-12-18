@@ -7,6 +7,7 @@ import {
 	resolveSettled
 } from '@banto/admin-core';
 import * as m from '#lib/paraglide/messages.js';
+import { deviceGrant } from '#lib/banto/deviceGrant.js';
 import { isBantoReady } from '#lib/banto/setup.js';
 import { deferUntilStarted } from '#lib/banto/startupGate.js';
 import { syncLocaleFromProvider } from '#lib/banto/locale.js';
@@ -37,7 +38,8 @@ import { isPathActive, publicNavItems, resolveAppPath } from '#lib/navigation.js
 //   me included) is kept, and "再試行" re-runs this load (S-36/S-60: after a
 //   switch of user it is NOT left automatically).
 // - viewer-public-plan §3.1-6 (ADR-0012): a CONFIRMED `none` goes through
-//   `grantFallback(..., { kind: 'publicViewer' })` - when `server.viewerPublic`
+//   grantFallback. A registered device has priority (#1294), including
+//   on a fresh check after a server restart. Otherwise, when `server.viewerPublic`
 //   is ON (`status()`'s `grants.publicViewer`) it enters the `publicViewer`
 //   grant (`enterGrant('publicViewer')`): the fixed-identity
 //   `{id:'public',role:'viewer'}` session bound to this
@@ -53,7 +55,8 @@ export async function load({ url }) {
 	if (result.outcome === 'unverified') sessionCheckFailed();
 	if (result.snapshot.status === 'none') {
 		result = await grantFallback(controller, getAuthProvider(), result.ticket, {
-			kind: 'publicViewer'
+			kind: 'publicViewer',
+			selectKind: deviceGrant
 		});
 		if (result.outcome === 'unverified') sessionCheckFailed();
 		if (result.snapshot.status !== 'active') redirect(307, resolve(`login`));

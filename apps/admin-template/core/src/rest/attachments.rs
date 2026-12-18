@@ -165,7 +165,15 @@ async fn attachments_download(
         read_attachment_body(&state.attachments, &state.parents, &caller, id).await?;
     let response = Response::builder()
         .status(StatusCode::OK)
-        .header(axum::http::header::CONTENT_TYPE, meta.mime)
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            if meta.mime == "image/svg+xml" {
+                "application/octet-stream"
+            } else {
+                meta.mime.as_str()
+            },
+        )
+        .header(axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(
             axum::http::header::CONTENT_DISPOSITION,
             content_disposition_header_value(&meta.file_name),

@@ -1626,6 +1626,7 @@ impl AuthState {
                 last_used: now,
                 remembered,
                 grant: None,
+                bound_peer: None,
                 policy: None,
                 stamp: None,
                 audit_as_builtin_admin: false,

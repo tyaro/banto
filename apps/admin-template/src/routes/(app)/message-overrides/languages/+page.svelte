@@ -59,7 +59,7 @@
 		withAddedLanguages,
 		type StandardCatalog
 	} from '#lib/banto/messageOverridesRows.js';
-	import { saveCsvFile } from '../csvFile.js';
+	import { saveCsvFile } from '#lib/banto/csvFile.js';
 	import { restoreLostFocus } from '../focus.js';
 	import { standardLanguageName, withCode } from '../languageNames.js';
 	import { loadStandardCatalog } from '../standardMessages.js';

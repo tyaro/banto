@@ -79,7 +79,7 @@
 
 	let fileInput: HTMLInputElement | undefined = $state();
 
-	const grouped = $derived(partitionByThumbnail(items));
+	const grouped = $derived(partitionByThumbnail(items, !!client.svgPreviewUrl));
 
 	// Bumped on every reload() and on effect teardown; lets an in-flight
 	// request that got superseded (resource/resourceId changed, or a second
@@ -95,12 +95,14 @@
 	}
 
 	async function loadThumbnails(list: AttachmentMeta[], token: number): Promise<void> {
-		const targets = list.filter((item) => item.hasThumbnail);
+		const targets = partitionByThumbnail(list, !!client.svgPreviewUrl).withThumbnail;
 		if (targets.length === 0) return;
 		const resolved = await Promise.all(
 			targets.map(async (item) => {
 				try {
-					const url = await client.thumbnailUrl(item);
+					const url = await (item.mime === 'image/svg+xml' && client.svgPreviewUrl
+						? client.svgPreviewUrl(item)
+						: client.thumbnailUrl(item));
 					return [item.id, url] as const;
 				} catch {
 					// One bad thumbnail (e.g. a stale backup restore, attachments-plan §8's
