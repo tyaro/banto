@@ -31,3 +31,19 @@ test('wizard validates, preserves drafts on Back and focuses the new step', asyn
 	await page.getByRole('button', { name: '最初からやり直す' }).click();
 	await expect(names).toHaveValue('');
 });
+
+test('wizard card on /ui-demo runs the same flow', async ({ page }) => {
+	test.setTimeout(120_000);
+	await primeThemeAndAuth(page, { theme: 'light', preset: 'standard' });
+	await page.goto('/ui-demo');
+	const card = page.getByTestId('ui-demo-wizard');
+	const next = card.getByRole('button', { name: '次へ', exact: true });
+	await expect(next).toBeVisible({ timeout: 60_000 });
+	await next.click();
+	await expect(card.getByRole('alert').filter({ hasText: '名前を' })).toBeVisible();
+	await card.getByLabel('名前（1 行に 1 件）').fill('Alpha\n\nBeta\n Alpha');
+	await next.click();
+	await expect(card.getByText('一覧に含める名前は 2 件です。')).toBeVisible();
+	await card.getByRole('button', { name: '一覧を作成', exact: true }).click();
+	await expect(card.getByRole('textbox')).toHaveValue('Alpha\nBeta');
+});
