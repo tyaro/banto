@@ -21,6 +21,7 @@
  * is the least-privileged `viewer` (fail closed, `parseRole`).
  */
 import { getSessionController, type Identity } from '@banto/admin-core';
+import { isDeviceGrant } from './banto/deviceGrant';
 import { parsePermissions, parseRole, type Role } from './permissions';
 
 class SessionStore {
@@ -63,6 +64,8 @@ class SessionStore {
 		const snapshot = getSessionController().snapshot;
 		return snapshot.status === 'active' && snapshot.kind === 'publicViewer';
 	});
+	/** Device grants carry a role but have no account or password. */
+	readonly device: boolean = $derived(isDeviceGrant(getSessionController().snapshot.kind));
 }
 
 export const sessionStore = new SessionStore();

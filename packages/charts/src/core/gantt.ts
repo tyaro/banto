@@ -15,6 +15,8 @@
 import { niceTicks } from './scale';
 
 export interface GanttTask {
+	/** Logical row identity for selection. Defaults to id. Layout stays one task per row. */
+	rowId?: string;
 	/** Stable identifier; also the Svelte `#each` key. */
 	id: string;
 	label: string;
@@ -118,4 +120,10 @@ function clamp01(n: number): number {
 	if (n < 0) return 0;
 	if (n > 1) return 1;
 	return n;
+}
+
+/** A null barId denotes activation of the row outside the time bar. */
+export interface GanttSelection {
+	rowId: string;
+	barId: string | null;
 }

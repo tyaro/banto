@@ -313,6 +313,7 @@ dock（背景レイヤーの見本）を残すなら、`e2e/demo/workspace-backg
    `migrations-postgres/0006_attachments.sql`）を削除（`attachments` テーブルは
    他のテーブルから参照されないため、単独で安全に外せる）。参加のアプリ向けの組の同じ表
    （`migrations-joiner-sqlite/0005_attachments.sql`・`migrations-joiner-postgres/0005_attachments.sql`）、
+   両 DB の索引（標準の `0021_attachments_sha256.sql` と参加用の `0010_attachments_sha256.sql`）、
    その試験（`core/src/joiner_set_tests.rs` の `[scaffold:attachments]` の区画）、一致の検査が比べる表の
    一覧（`scripts/lib/migration-sets.mjs` の `[scaffold:attachments]` の区画）も一緒に消す
    （片方だけ残すと `verify:architecture` の `foundation-tables-two-sets` が落ちる）。

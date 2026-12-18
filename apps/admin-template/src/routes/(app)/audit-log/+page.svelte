@@ -32,7 +32,7 @@
 		type GridColumn,
 		type SortState
 	} from '@banto/grid-svelte';
-	import { createSnapshotListResource } from '@banto/admin-core';
+	import { createSnapshotListResource, notify } from '@banto/admin-core';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as m from '#lib/paraglide/messages.js';
@@ -40,6 +40,7 @@
 	import { PageHeader, StatusBadge } from '@banto/ui';
 	import {
 		getAuditConfig,
+		exportAuditLog,
 		isAuditLogAvailable,
 		listAuditLog,
 		type AuditLogEntry
@@ -49,6 +50,8 @@
 		auditRecordScope,
 		hasAuditLogQuery
 	} from '#lib/banto/auditLogQuery.js';
+	import { auditLogCsv } from '#lib/banto/auditLogCsv.js';
+	import { saveAuditCsvFile } from '#lib/banto/csvFile.js';
 	import { gridMessages } from '#lib/banto/i18n.js';
 	import AuditChanges from '#lib/resource/AuditChanges.svelte';
 	import { auditDetailRest, parseAuditChanges } from '#lib/resource/auditChanges.js';
@@ -57,6 +60,7 @@
 	const sampleData = !isAuditLogAvailable();
 
 	const actionLabels: Record<string, string> = {
+		export: m['audit.actionExport'](),
 		create: m['audit.actionCreate'](),
 		update: m['audit.actionUpdate'](),
 		delete: m['audit.actionDelete'](),
@@ -93,7 +97,14 @@
 	}
 
 	const columns: GridColumn<AuditLogEntry>[] = [
-		{ id: 'ts', header: m['audit.colTs'](), accessor: 'ts', width: 175 },
+		{
+			id: 'ts',
+			header: m['audit.colTs'](),
+			accessor: 'ts',
+			width: 175,
+			filterable: true,
+			filterType: 'datetime'
+		},
 		{
 			id: 'actorUsername',
 			header: m['audit.colUser'](),
@@ -214,7 +225,10 @@
 	// aborts whatever is still in flight when the page is left.
 	$effect(() => {
 		untrack(() => auditLog.ensureRange(0, 100));
-		return () => auditLog.dispose();
+		return () => {
+			auditLog.dispose();
+			exportController.abort();
+		};
 	});
 
 	// 並べ替え・絞り込みの変更 = 新しい問い合わせ（前の行・件数・失敗は
@@ -265,6 +279,54 @@
 	// 使えなくならない）。
 	function reload(): void {
 		auditLog.refresh();
+	}
+
+	// A late response must not download another user's audit log after leaving the page.
+	const exportController = new AbortController();
+	let exporting = $state(false);
+	async function exportCsv(): Promise<void> {
+		if (exporting || sampleData) return;
+		exporting = true;
+		const { signal } = exportController;
+		try {
+			const snapshot = await exportAuditLog(
+				{ sort: gridState.sort, filters: gridState.filters },
+				signal
+			);
+			if (signal.aborted) return;
+			if (snapshot === null) {
+				notify('error', m['audit.exportDirectoryRequired']());
+				return;
+			}
+			const { rows, totalCount, limit } = snapshot;
+			if (totalCount > limit) {
+				notify(
+					'error',
+					m['audit.exportLimit']({ count: formatCount(totalCount), limit: formatCount(limit) })
+				);
+				return;
+			}
+			if (rows.length !== totalCount) throw new Error(m['audit.malformedResult']());
+			const { path } = await saveAuditCsvFile(
+				auditLogCsv(rows),
+				`audit-log-${new Date().toISOString().replaceAll(':', '-')}.csv`
+			);
+			if (signal.aborted) return;
+			notify(
+				'success',
+				path === null
+					? m['resource.exported']({ count: rows.length })
+					: m['resource.exportedToPath']({ count: rows.length, path })
+			);
+		} catch (err) {
+			if (!signal.aborted)
+				notify(
+					'error',
+					`${m['audit.exportFailed']()} ${err instanceof Error ? err.message : String(err)}`
+				);
+		} finally {
+			exporting = false;
+		}
 	}
 
 	// spec M14: result='denied'/'failed' の行を控えめな左ボーダーで視覚的に
@@ -383,6 +445,20 @@
 		</button>
 		<span class="note">{m['audit.reloadNote']()}</span>
 	</div>
+	{#if !sampleData}
+		<div class="actions">
+			<button
+				class="banto-btn banto-btn--secondary"
+				type="button"
+				onclick={exportCsv}
+				disabled={exporting}
+				aria-describedby="audit-export-note"
+			>
+				{exporting ? m['audit.exportBusy']() : m['resource.exportCsv']()}
+			</button>
+			<span class="note" id="audit-export-note">{m['audit.exportNote']()}</span>
+		</div>
+	{/if}
 	<FilterChips
 		state={gridState}
 		messages={gridMessages()}
@@ -499,6 +575,10 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--banto-space-2) var(--banto-space-3);
+	}
+
+	.actions .note {
+		flex: 1 1 20rem;
 	}
 
 	.grid-wrap {

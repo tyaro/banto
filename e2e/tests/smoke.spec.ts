@@ -2540,6 +2540,36 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await applyColumnFilter(page, 'アクション', 'login');
 		await expect(rowWithText(page, 'ログイン').first()).toBeVisible();
 
+		// #1298: export the matching day, actor and action with the same filters.
+		const day = (await rowWithText(page, 'ログイン').first().innerText()).match(
+			/\d{4}-\d{2}-\d{2}/
+		)?.[0];
+		if (!day) throw new Error('No date on the login record');
+		await applyColumnFilter(page, 'ユーザー', ADMIN_USERNAME);
+		await filterButton(page, '時刻').click();
+		const dialog = page.getByRole('dialog', { name: '時刻の絞り込み' });
+		await dialog.getByLabel('開始日', { exact: true }).fill(day);
+		await dialog.getByLabel('終了日', { exact: true }).fill(day);
+		await dialog.getByRole('button', { name: '適用' }).click();
+		await expect(rowWithText(page, 'ログイン').first()).toBeVisible();
+
+		const downloadPromise = page.waitForEvent('download');
+		await page.getByRole('button', { name: 'CSVエクスポート' }).click();
+		const download = await downloadPromise;
+		expect(download.suggestedFilename()).toMatch(/^audit-log-.*\.csv$/);
+		const csv = fs.readFileSync(await download.path(), 'utf8');
+		expect(csv.startsWith('\uFEFFid,ts,actorUsername,')).toBe(true);
+		const lines = csv.split('\r\n').slice(1);
+		expect(lines.length).toBeGreaterThan(0);
+		for (const line of lines) {
+			const cells = line.split(',');
+			expect(cells[1].startsWith(day)).toBe(true);
+			expect(cells[2]).toBe(ADMIN_USERNAME);
+			expect(cells[7]).toContain('login');
+		}
+		await clearColumnFilter(page, '時刻');
+		await clearColumnFilter(page, 'ユーザー');
+
 		// Filters AND together, so the previous one must be cleared before a
 		// resource-only filter is applied, or nothing would match.
 		await clearColumnFilter(page, 'アクション');
@@ -2796,6 +2826,40 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			historyTable.getByRole('cell', { name: `添付ファイル：削除（${TXT_FILE_NAME}）` })
 		).toBeVisible();
 		await page.goto(href);
+
+		// #1297: only a static raster reaches the panel. An SVG <script>
+		// would turn this green rectangle red in a document context.
+		await uploadInput.setInputFiles({
+			name: 'drawing.svg',
+			mimeType: 'application/octet-stream',
+			buffer: Buffer.from(
+				'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">' +
+					'<rect width="32" height="32" fill="green"/>' +
+					'<script>document.querySelector("rect").setAttribute("fill","red")</script></svg>'
+			)
+		});
+		const drawing = page.getByRole('img', { name: 'drawing.svg' });
+		await expect(drawing).toBeVisible();
+		expect(
+			await drawing.evaluate(async (node: HTMLImageElement) => {
+				await node.decode();
+				const ctx = document.createElement('canvas').getContext('2d')!;
+				ctx.drawImage(node, 0, 0);
+				return [node.naturalWidth, ...ctx.getImageData(5, 5, 1, 1).data];
+			})
+		).toEqual([256, 0, 128, 0, 255]);
+		await confirmInDialog(
+			page,
+			page
+				.locator('.thumb-tile')
+				.filter({ hasText: 'drawing.svg' })
+				.getByRole('button', { name: '削除' }),
+			{
+				title: '削除の確認',
+				confirm: '削除'
+			}
+		);
+		await expect(drawing).toHaveCount(0);
 
 		// 5. Re-upload one attachment and deliberately leave it in place: the
 		// cleanup step below deletes the item itself while it still owns an

@@ -61,14 +61,15 @@ mod audit;
 mod auth;
 mod backups;
 mod config_drafts;
+pub mod machine_tokens;
 mod message_overrides;
 mod system_info;
 mod ui_settings;
 mod users;
 
 pub use audit::{
-    audit_log_router, audit_logout_middleware, audited_credential_verifier, user_auth_state,
-    user_permission_reader, user_session_lookup, LogoutAuditState,
+    audit_log_router, audit_logout_middleware, audited_credential_verifier, export_audit_log,
+    user_auth_state, user_permission_reader, user_session_lookup, AuditLogExport, LogoutAuditState,
 };
 #[cfg(feature = "identity")]
 pub(crate) use auth::auth_status_router;
@@ -443,7 +444,11 @@ fn guarded_session(
     // Owned values only: a borrow of `req` held across the `.await` would
     // make the middleware's future `!Send`.
     let validated = req.extensions().get::<AuthenticatedSession>().cloned();
-    let token = bearer_token(req.headers()).map(str::to_owned);
+    let token = if validated.is_none() {
+        crate::auth::request_token(auth, req).map(str::to_owned)
+    } else {
+        None
+    };
     let auth = auth.clone();
     async move {
         match validated {
@@ -495,7 +500,11 @@ fn guarded_permissions(
         .get::<AuthenticatedSession>()
         .cloned()
         .zip(req.extensions().get::<SessionPermissions>().cloned());
-    let token = bearer_token(req.headers()).map(str::to_owned);
+    let token = if cached.is_none() {
+        crate::auth::request_token(auth, req).map(str::to_owned)
+    } else {
+        None
+    };
     let auth = auth.clone();
     async move {
         match (cached, token) {

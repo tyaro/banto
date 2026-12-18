@@ -377,7 +377,7 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
 - **MIME はマジックバイト判定。クライアント申告を使わない。** `banto-attachments`
   `detect_mime` は `image::guess_format` のマジックバイトで4フォーマットに限定、
   加えて先頭が `%PDF-` なら `application/pdf`（#1144。サムネイル対象外・ダウンロードは
-  `attachment` のまま）、それ以外は `application/octet-stream`。`NewAttachment` は `mime` フィールドを
+  `attachment` のまま）、UTF-8 の SVG 開始タグはプレビュー候補（#1297、原本はダウンロード専用、表示は画像デコーダー経由の PNG のみ）、それ以外は `application/octet-stream`。`NewAttachment` は `mime` フィールドを
   持たない（申告を受け取りすらしない）。**[機械検査済み: `NewAttachment` に
   mime フィールド無し（rule 9）]**
 - **ファイルパスにユーザー入力を使わない。** 添付本体は行 id で命名し、`file_name`

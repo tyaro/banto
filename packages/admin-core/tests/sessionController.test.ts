@@ -752,6 +752,48 @@ describe('§4.7 credential-less grants (I-10, I-13, I-18, I-21; ADR-0017)', () =
 		});
 	});
 
+	it('selects the advertised device again after the server restarts and forgets the token (#1294)', async () => {
+		const { p, controller } = setup();
+		const device = { id: 'device:line', name: 'line', role: 'editor', kind: 'device_line' };
+		const entered = controller.resolve();
+		p.active(0, device);
+		await entered;
+		controller.signal('unauthorized');
+		p.none(p.probes.length - 1, { clear: true });
+		await flush();
+		expect(controller.snapshot.status).toBe('none');
+		const ticket = controller.ticket();
+		const fallback = grantFallback(controller, p.provider, ticket, {
+			kind: 'publicViewer',
+			selectKind: ({ grants }) => (grants?.device_line ? 'device_line' : undefined)
+		});
+		p.statuses[0].resolve({ grants: { publicViewer: true, device_line: true } });
+		await flush();
+		expect(p.entries).toHaveLength(1);
+		expect(p.entries[0]).toMatchObject({ kind: 'device_line', expectRevision: ticket.revision });
+		p.change();
+		p.entries[0].answer.resolve({ success: true });
+		await flush();
+		p.active(p.probes.length - 1, device);
+		await expect(fallback).resolves.toMatchObject({
+			outcome: 'confirmed',
+			snapshot: { status: 'active', kind: 'device_line', owner: 'device_line' }
+		});
+	});
+
+	it('never enters an unavailable selected kind (#1294)', async () => {
+		const ctx = setup();
+		const { p, controller } = ctx;
+		const ticket = await confirmedNoneTicket(ctx);
+		const fallback = grantFallback(controller, p.provider, ticket, {
+			kind: 'publicViewer',
+			selectKind: () => 'device_old'
+		});
+		p.statuses[0].resolve({ grants: { publicViewer: true, device_old: false } });
+		expect((await fallback).snapshot.status).toBe('none');
+		expect(p.provider.enterGrant).not.toHaveBeenCalled();
+	});
+
 	it('S-114: after the lock-down the kind is unavailable: the `none` stands (the guard goes to /login)', async () => {
 		const { p, controller } = setup();
 		const entered = controller.resolve();

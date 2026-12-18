@@ -42,6 +42,9 @@
 		upload: guardUpload(attachmentsClient, live, refused),
 		remove: whileLive(attachmentsClient.remove, live, refused),
 		thumbnailUrl: whileLive(attachmentsClient.thumbnailUrl, live, refused),
+		svgPreviewUrl: attachmentsClient.svgPreviewUrl
+			? whileLive(attachmentsClient.svgPreviewUrl, live, refused)
+			: undefined,
 		// The fetch can finish after the session changed (and after this panel
 		// went away): the file is not saved then, the object URL is freed.
 		downloadUrl: async (item) => {

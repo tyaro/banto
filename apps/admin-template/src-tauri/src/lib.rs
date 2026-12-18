@@ -73,6 +73,9 @@ use admin_template_core::users::{
 };
 use banto_attachments::{AttachmentMeta, AttachmentsService, NewAttachment};
 use banto_core::{BantoError, FieldError, ListParams, ListResult};
+use banto_server::routes::machine_tokens::{
+    IssuedMachineToken, MachineTokenInput, MachineTokenList, MachineTokens,
+};
 use banto_server::routes::{
     list_users_with_permissions, permission_catalog_entries, record_as, record_denied_as,
     record_failed_as, record_login_failed_as, record_write_as, MetricsProbe, SystemInfo,
@@ -98,6 +101,8 @@ use tokio::sync::{broadcast, Mutex as AsyncMutex};
 
 /// App-wide state managed by Tauri (spec §10, §11).
 struct AppState {
+    // Outside the app data directory and never opened in Explorer (#1298).
+    audit_export_dir: Option<PathBuf>,
     /// A firewall change (UAC and the helper) is running in this process;
     /// overlapping requests answer `busy` ([`firewall_change::RunningGuard`],
     /// ADR-0021 decision 13). Separate from `server`, whose lock is not held
@@ -5248,6 +5253,146 @@ async fn audit_log_list(
     state.audit.list_as_of(params, as_of_id).await
 }
 
+#[tauri::command]
+async fn machine_tokens_list(state: State<'_, AppState>) -> Result<MachineTokenList, BantoError> {
+    let caller = require_role(&state, Role::Admin, "machine_tokens").await?;
+    MachineTokens::from_env(&state.settings)
+        .for_account(matches!(caller.ui_owner, UiSettingsOwner::Account(_)))
+        .list()
+        .await
+}
+
+#[tauri::command]
+async fn machine_tokens_issue(
+    state: State<'_, AppState>,
+    input: MachineTokenInput,
+) -> Result<IssuedMachineToken, BantoError> {
+    machine_tokens_issue_body(&state, MachineTokens::from_env(&state.settings), input).await
+}
+
+async fn machine_tokens_issue_body(
+    state: &AppState,
+    tokens: MachineTokens,
+    input: MachineTokenInput,
+) -> Result<IssuedMachineToken, BantoError> {
+    let caller = require_role(state, Role::Admin, "machine_tokens").await?;
+    tokens
+        .for_account(matches!(caller.ui_owner, UiSettingsOwner::Account(_)))
+        .issue(caller.as_ref(), &state.audit, "tauri", input)
+        .await
+}
+
+#[tauri::command]
+async fn machine_tokens_revoke(state: State<'_, AppState>, id: String) -> Result<(), BantoError> {
+    machine_tokens_revoke_body(&state, MachineTokens::from_env(&state.settings), &id).await
+}
+
+async fn machine_tokens_revoke_body(
+    state: &AppState,
+    tokens: MachineTokens,
+    id: &str,
+) -> Result<(), BantoError> {
+    let caller = require_role(state, Role::Admin, "machine_tokens").await?;
+    tokens
+        .for_account(matches!(caller.ui_owner, UiSettingsOwner::Account(_)))
+        .revoke(caller.as_ref(), &state.audit, "tauri", id)
+        .await
+}
+
+/// The operator provisions a private directory. Never silently create it
+/// with inherited permissions or accept a path from the webview.
+fn audit_destination(data: &std::path::Path, dir: &std::path::Path) -> Option<PathBuf> {
+    if !dir.is_absolute() || !dir.is_dir() {
+        return None;
+    }
+    let data = data.canonicalize().ok()?;
+    let dir = dir.canonicalize().ok()?;
+    if dir.starts_with(&data) || data.starts_with(&dir) {
+        return None;
+    }
+    // Also reject an exports/ junction pointing outside the data directory.
+    if let Ok(shared) = data.join("exports").canonicalize() {
+        if dir.starts_with(&shared) || shared.starts_with(&dir) {
+            return None;
+        }
+    }
+    Some(dir)
+}
+
+fn audit_directory(state: &AppState) -> Option<&std::path::Path> {
+    let dir = state.audit_export_dir.as_deref()?;
+    (dir.is_dir() && dir.canonicalize().ok()? == dir).then_some(dir)
+}
+
+/// Issue #1298: same guard, snapshot and release audit as the REST route.
+/// None means local saving is disabled. Do not release or record a snapshot.
+async fn audit_log_export_body(
+    state: &AppState,
+    params: ListParams,
+) -> Result<Option<banto_server::routes::AuditLogExport>, BantoError> {
+    let actor = require_role(state, Role::Admin, "audit_log").await?;
+    if audit_directory(state).is_none() {
+        return Ok(None);
+    }
+    banto_server::routes::export_audit_log(
+        &state.audit,
+        &state.settings,
+        actor.as_ref(),
+        "tauri",
+        params,
+    )
+    .await
+    .map(Some)
+}
+
+#[tauri::command]
+async fn audit_log_export(
+    state: State<'_, AppState>,
+    params: ListParams,
+) -> Result<Option<banto_server::routes::AuditLogExport>, BantoError> {
+    audit_log_export_body(&state, params).await
+}
+
+/// The JS grid has formatted the already audited snapshot. A role change
+/// between release and save must stop the save. No folder is opened.
+async fn audit_log_save_csv_body(state: &AppState, content: &str) -> Result<String, BantoError> {
+    use std::io::Write;
+    require_role(state, Role::Admin, "audit_log").await?;
+    let dir = audit_directory(state).ok_or(BantoError::Forbidden)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| BantoError::Other(e.to_string()))?
+        .as_nanos();
+    let path = dir.join(format!("audit-log-{stamp}.csv"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&path)
+        .map_err(|e| BantoError::Other(e.to_string()))?;
+    if let Err(e) = file
+        .write_all(content.as_bytes())
+        .and_then(|_| file.sync_all())
+    {
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        return Err(BantoError::Other(e.to_string()));
+    }
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+async fn audit_log_save_csv(
+    state: State<'_, AppState>,
+    content: String,
+) -> Result<String, BantoError> {
+    audit_log_save_csv_body(&state, &content).await
+}
+
 /// Current audit-log retention policy (spec M14 Phase B). `admin`-only, to
 /// mirror REST's `GET /api/audit-log/config` (guarded by the same
 /// `RoleGuard { min: Role::Admin }` as the rest of `audit_log_router`). The
@@ -6592,6 +6737,8 @@ pub fn run() {
             }
 
             app.manage(AppState {
+                audit_export_dir: std::env::var_os("BANTO_AUDIT_EXPORT_DIR")
+                    .and_then(|path| audit_destination(&data_dir, &PathBuf::from(path))),
                 // [scaffold:items] begin
                 items,
                 exports_dir,
@@ -6704,6 +6851,11 @@ pub fn run() {
             permissions_catalog,
             users_delete,
             audit_log_list,
+            audit_log_export,
+            audit_log_save_csv,
+            machine_tokens_list,
+            machine_tokens_issue,
+            machine_tokens_revoke,
             audit_config_get,
             audit_config_apply,
             backups_create,

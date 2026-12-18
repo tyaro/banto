@@ -1476,24 +1476,17 @@ function removeAttachments() {
 
 	// (5) マイグレーション（他テーブルから参照されないため単独で外せる）。
 	//     V2 で SQLite/Postgres の2系統に分かれたため両方から削除する。
-	removeFile(
-		`${APP}/core/migrations-sqlite/0006_attachments.sql`,
-		'migrations-sqlite/0006_attachments.sql 削除'
-	);
-	removeFile(
-		`${APP}/core/migrations-postgres/0006_attachments.sql`,
-		'migrations-postgres/0006_attachments.sql 削除'
-	);
-	//     参加のアプリ向けの土台だけの組（ADR-0042 段 B6c）にも同じ表がある。片方の組にだけ
-	//     残すと verify:architecture の foundation-tables-two-sets が落ちるので、一緒に外す。
-	removeFile(
-		`${APP}/core/migrations-joiner-sqlite/0005_attachments.sql`,
-		'migrations-joiner-sqlite/0005_attachments.sql 削除'
-	);
-	removeFile(
-		`${APP}/core/migrations-joiner-postgres/0005_attachments.sql`,
-		'migrations-joiner-postgres/0005_attachments.sql 削除'
-	);
+	//     表と重複検出用の索引を、従来の組と参加の組から一緒に外す（#1297）。
+	for (const dialect of ['sqlite', 'postgres']) {
+		for (const migration of [
+			`migrations-${dialect}/0006_attachments.sql`,
+			`migrations-${dialect}/0021_attachments_sha256.sql`,
+			`migrations-joiner-${dialect}/0005_attachments.sql`,
+			`migrations-joiner-${dialect}/0010_attachments_sha256.sql`
+		]) {
+			removeFile(`${APP}/core/${migration}`, `${migration} 削除`);
+		}
+	}
 	//     参加の組の試験（core/src/joiner_set_tests.rs）の、添付の表を使う部分。
 	cutEveryMarked(CORE_JOINER_TESTS, 'core: 参加の組の試験の添付の部分を除去', 'attachments', 1);
 	//     一致の検査が比べる表の一覧（「どの任意の機能が有効か」を知る唯一の所）からも外す。
@@ -1544,6 +1537,11 @@ function removeAttachmentsFromRestTests() {
 		REST_TESTS,
 		'rest/tests: unused_attachments_service 宣言除去',
 		`    let attachments = unused_attachments_service(pool.clone());\n`
+	);
+	drop(
+		REST_TESTS,
+		'rest/tests: 機械トークンの items 連携テストの添付を除去',
+		`            unused_attachments_service(db.clone()),\n`
 	);
 	// (d) backup ヘルパの実 AttachmentsService 宣言（M17 テストで生き残るヘルパ内）。
 	drop(
@@ -2192,6 +2190,14 @@ function removeItems() {
 
 	// (3) フロント: ルート・リソース定義・デモデータ・ナビ
 	removeDir(`${APP}/src/routes/(app)/items`, 'items ルート一式削除');
+	// The two users of csvFile (audit-log and message-overrides) are also removed by display.
+	cutEveryMarked(
+		`${APP}/src/lib/banto/auditLogAdmin.test.ts`,
+		'auditLogAdmin.test: 監査 CSV の保存先の試験を除去',
+		'audit-csv',
+		1
+	);
+	removeFile(`${APP}/src/lib/banto/csvFile.ts`, 'csvFile.ts 削除');
 	removeFile(`${APP}/src/lib/banto/itemsAdmin.ts`, 'itemsAdmin.ts 削除');
 	removeFile(`${APP}/src/lib/banto/resources/items.ts`, 'resources/items.ts 削除');
 	removeFile(`${APP}/src/lib/banto/resources/items.test.ts`, 'resources/items.test.ts 削除');

@@ -35,6 +35,7 @@ test('audit-log: sample rows are listed read-only', async ({ page }) => {
 		timeout: 60_000
 	});
 	await expect(page.getByTestId('audit-count-note')).toContainText(/40\s*件/);
+	await expect(page.getByRole('button', { name: 'CSVエクスポート' })).toHaveCount(0);
 });
 
 test('audit-log: a sample row detail has no link to the target record', async ({ page }) => {

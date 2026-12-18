@@ -387,8 +387,8 @@
 		onclick={() => settings.toggleThemeMode()}
 	/>
 
-	{#if sessionStore.publicViewer}
-		<!-- viewer-public-plan §3.1-6 (ADR-0012): a LAN "viewer-public" session
+	{#if sessionStore.publicViewer || sessionStore.device}
+		<!-- viewer-public-plan §3.1-6 (ADR-0012): a LAN viewer or device grant
 		     has no account/menu at all - offer the way back to a real login
 		     instead of the user menu. Role chip above still shows 閲覧者
 		     (unchanged). -->

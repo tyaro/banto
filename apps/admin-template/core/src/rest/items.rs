@@ -1,4 +1,34 @@
 use super::*;
+use banto_server::routes::machine_tokens::{MachineTokens, MACHINE_TOKEN_PREFIX};
+
+/// Machine credentials work only on the listed item routes. In particular
+/// they cannot import a streamed body, bulk delete, or manage other tokens.
+async fn require_item_auth(
+    State((auth, tokens)): State<(AuthState, MachineTokens)>,
+    mut req: axum::extract::Request,
+    next: middleware::Next,
+) -> Result<axum::response::Response, ApiError> {
+    let Some(token) = banto_server::routes::bearer_token(req.headers())
+        .filter(|token| token.starts_with(MACHINE_TOKEN_PREFIX))
+    else {
+        return Ok(require_auth(State(auth), req, next).await);
+    };
+    let path = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|p| p.as_str());
+    if !matches!(
+        (req.method().as_str(), path),
+        ("GET" | "PUT" | "DELETE", Some("/api/items/{id}"))
+            | ("POST", Some("/api/items" | "/api/items/list"))
+    ) {
+        return Err(banto_core::BantoError::Unauthorized.into());
+    }
+    let (session, actor) = tokens.authenticate(token).await?;
+    req.extensions_mut().insert(actor);
+    req.extensions_mut().insert(session);
+    Ok(next.run(req).await)
+}
 
 /// Per-row byte budget backing the import route's `DefaultBodyLimit` (set on
 /// `/api/items/import` alone in `items_write_router`) (spec M15 / M-review 2026-08 M-14). Same two-tier
@@ -214,12 +244,15 @@ async fn items_import(
 
 /// Read-only `items` routes (spec M10: `viewer` and up - i.e. any
 /// authenticated role, `require_auth` alone is sufficient).
-fn items_read_router(items: ItemsService, auth: AuthState) -> Router {
+fn items_read_router(items: ItemsService, auth: AuthState, tokens: MachineTokens) -> Router {
     Router::new()
         .route("/api/items/list", post(items_list))
         .route("/api/items/{id}", get(items_get))
         .with_state(items)
-        .layer(middleware::from_fn_with_state(auth, require_auth))
+        .layer(middleware::from_fn_with_state(
+            (auth, tokens),
+            require_item_auth,
+        ))
 }
 
 /// Mutating `items` routes (spec M10: `editor` and up). Layered
@@ -244,6 +277,7 @@ fn items_read_router(items: ItemsService, auth: AuthState) -> Router {
 /// not raise the cap of another route without adding that check to it.
 fn items_write_router(
     items: ItemsService,
+    tokens: MachineTokens,
     audit: AuditLogService,
     auth: AuthState,
     attachments: AttachmentsService,
@@ -277,7 +311,10 @@ fn items_write_router(
             },
             require_role_at_least,
         ))
-        .layer(middleware::from_fn_with_state(auth, require_auth))
+        .layer(middleware::from_fn_with_state(
+            (auth, tokens),
+            require_item_auth,
+        ))
 }
 
 /// `/api/items/*` (spec M10): merges the read (any role) and write
@@ -285,12 +322,14 @@ fn items_write_router(
 /// split across HTTP methods.
 pub(super) fn items_router(
     items: ItemsService,
+    tokens: MachineTokens,
     audit: AuditLogService,
     auth: AuthState,
     attachments: AttachmentsService,
 ) -> Router {
-    items_read_router(items.clone(), auth.clone()).merge(items_write_router(
+    items_read_router(items.clone(), auth.clone(), tokens.clone()).merge(items_write_router(
         items,
+        tokens,
         audit,
         auth,
         attachments,

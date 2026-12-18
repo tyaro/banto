@@ -19,6 +19,7 @@ import {
 	uploadAttachment,
 	deleteAttachment,
 	getThumbnailUrl,
+	getAttachmentBlob,
 	getDownloadUrl
 } from './attachmentsAdmin';
 
@@ -32,5 +33,31 @@ export const attachmentsClient: AttachmentsClient & SessionGuardedUpload = {
 		uploadAttachment(resource, resourceId, file, guard),
 	remove: deleteAttachment,
 	thumbnailUrl: getThumbnailUrl,
+	svgPreviewUrl: async (meta) => {
+		const body = await getAttachmentBlob(meta);
+		if (body.size > 1024 * 1024) throw new RangeError();
+		// Decode as an image (no script or external resources). A data URL
+		// avoids even a temporary same-origin SVG document URL. Only the
+		// static PNG is ever exposed to the DOM or the context menu.
+		const image = new Image();
+		image.src = await new Promise<string>((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(String(reader.result));
+			reader.onerror = () => reject(reader.error);
+			reader.readAsDataURL(body.slice(0, body.size, 'image/svg+xml'));
+		});
+		await image.decode();
+		const canvas = document.createElement('canvas');
+		const scale = 256 / Math.max(1, image.naturalWidth, image.naturalHeight);
+		canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+		canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+		const ctx = canvas.getContext('2d');
+		if (!ctx) throw new Error();
+		ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+		const png = await new Promise<Blob>((resolve, reject) => {
+			canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error())), 'image/png');
+		});
+		return URL.createObjectURL(png);
+	},
 	downloadUrl: getDownloadUrl
 };

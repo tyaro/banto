@@ -241,6 +241,7 @@ pub struct MigrationManifest {
     baseline_version: i64,
     required_tables: Vec<String>,
     candidate_check: Option<CandidateCheck>,
+    revoke_machine_tokens: bool,
 }
 
 /// The app's startup conditions, run on a restore candidate (ADR-0034 §9).
@@ -403,6 +404,7 @@ impl MigrationManifest {
             baseline_version,
             required_tables: REQUIRED_TABLES.iter().map(|t| t.to_string()).collect(),
             candidate_check: None,
+            revoke_machine_tokens: false,
         }
     }
 
@@ -423,6 +425,13 @@ impl MigrationManifest {
     /// candidate, after the history check passed (see [`CandidateCheck`]).
     pub fn with_candidate_check(mut self, check: CandidateCheck) -> Self {
         self.candidate_check = Some(check);
+        self
+    }
+
+    /// Opt in when the app owns the machine_tokens table (#1295). An older
+    /// backup without the table remains restorable and will migrate normally.
+    pub fn with_machine_token_revocation(mut self) -> Self {
+        self.revoke_machine_tokens = true;
         self
     }
 
@@ -847,6 +856,43 @@ fn compact_stamp(iso_datetime: &str) -> String {
 fn vacuum_into_sql(path: &Path) -> String {
     let escaped = path.to_string_lossy().replace('\'', "''");
     format!("VACUUM INTO '{escaped}'")
+}
+
+/// Revoke before the atomic swap so a crash cannot restore a usable
+/// credential. Only the validated pending file is changed, never the source
+/// backup or live database. DELETE journaling keeps the result in the file
+/// that will be renamed (a WAL sidecar would not be moved with it).
+async fn revoke_restored_machine_tokens(path: &Path) -> Result<(), BantoError> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(false)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Delete);
+    let mut conn = SqliteConnection::connect_with(&options)
+        .await
+        .map_err(banto_storage::storage_error)?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='machine_tokens')",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .map_err(banto_storage::storage_error)?;
+    if exists {
+        sqlx::query("UPDATE machine_tokens SET revoked=TRUE WHERE NOT revoked")
+            .execute(&mut conn)
+            .await
+            .map_err(banto_storage::storage_error)?;
+        let active: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM machine_tokens WHERE NOT revoked)")
+                .fetch_one(&mut conn)
+                .await
+                .map_err(banto_storage::storage_error)?;
+        if active {
+            return Err(BantoError::Other(
+                "復元する機械トークンを失効できませんでした".into(),
+            ));
+        }
+    }
+    conn.close().await.map_err(banto_storage::storage_error)
 }
 
 /// Pick a `{dir}/{base_stem}.{ext}` path, appending `-1`, `-2`, ... on a
@@ -2171,6 +2217,12 @@ impl BackupService {
         // attachment files AND the wiring said where they live.
         let restore_attachments = swap.as_ref().filter(|_| embedded_count.is_some());
 
+        if manifest.revoke_machine_tokens {
+            revoke_restored_machine_tokens(&pending_path)
+                .await
+                .map_err(NotApplied)?;
+        }
+
         // Step 3: best-effort checkpoint of the CURRENT db (see doc comment
         // above) - swallow every error, this is purely to make step 4's
         // copy as complete as possible, never a reason to abort the apply.
@@ -2922,6 +2974,34 @@ mod tests {
             BackupService::new(db_path, Db::Sqlite(pool)).with_migrations(test_manifest()),
             dir,
         )
+    }
+
+    #[tokio::test]
+    async fn machine_tokens_are_revoked_in_the_pending_file_even_after_a_retry() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("pending.sqlite3");
+        let pool = migrated_file_db(&path).await;
+        pool.close().await;
+        revoke_restored_machine_tokens(&path).await.unwrap();
+        let pool = banto_storage::connect_sqlite(&path).await.unwrap();
+        sqlx::query("CREATE TABLE machine_tokens (revoked BOOLEAN NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO machine_tokens VALUES (FALSE),(TRUE)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        for _ in 0..2 {
+            revoke_restored_machine_tokens(&path).await.unwrap();
+        }
+        let pool = banto_storage::connect_sqlite(&path).await.unwrap();
+        let revoked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM machine_tokens WHERE revoked")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(revoked, 2);
     }
 
     #[tokio::test]

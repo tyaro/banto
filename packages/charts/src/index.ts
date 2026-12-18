@@ -59,7 +59,14 @@ export {
 	roundedTopBarPath,
 	type Point
 } from './core/path';
-export { toMs, ganttDomain, ganttLayout, type GanttTask, type GanttBar } from './core/gantt';
+export {
+	toMs,
+	ganttDomain,
+	ganttLayout,
+	type GanttTask,
+	type GanttSelection,
+	type GanttBar
+} from './core/gantt';
 export { everyNthIndex } from './core/ticks-time';
 export {
 	seriesColorVar,

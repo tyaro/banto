@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { getAuthProvider, notify } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
+	import { deviceGrant } from '#lib/banto/deviceGrant.js';
 	import { bantoReady, getBantoMode } from '#lib/banto/setup.js';
 	import { Button, SurfaceCard } from '@banto/ui';
 	import { PasswordInput } from '@banto/forms';
@@ -64,7 +65,10 @@
 			// `status()` is optional on an `AuthProvider` (spec §3.3); without
 			// it there is no grant to offer.
 			const status = await getAuthProvider().status?.();
-			showContinueAsViewer = getBantoMode() === 'server' && status?.grants?.publicViewer === true;
+			showContinueAsViewer =
+				getBantoMode() === 'server' &&
+				status?.grants?.publicViewer === true &&
+				!deviceGrant(status);
 			ready = true;
 		})();
 	});

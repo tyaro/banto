@@ -5,3 +5,4 @@
 export type { AttachmentMeta, AttachmentsClient } from './types';
 export { default as AttachmentsPanel } from './AttachmentsPanel.svelte';
 export { defaultAttachmentsMessages, type AttachmentsMessages } from './messages';
+export { findAttachmentBySha256 } from './core/list';

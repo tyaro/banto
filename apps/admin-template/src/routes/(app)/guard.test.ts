@@ -134,3 +134,28 @@ describe('(app) guard: public-viewer screen allowlist (viewer-public-plan §3.1-
 		}
 	});
 });
+
+it('prefers the single enabled device grant and retains the existing fallback otherwise (#1294)', async () => {
+	mocks.ready = true;
+	const ticket = {};
+	mocks.resolveSettled.mockResolvedValue({
+		outcome: 'confirmed',
+		snapshot: { status: 'none' },
+		ticket
+	});
+	mocks.grantFallback.mockResolvedValue({
+		outcome: 'confirmed',
+		snapshot: { status: 'active', kind: 'device_panel', generation: 4 }
+	});
+	await expect(load(event)).resolves.toEqual({ sessionGeneration: 4 });
+	const [, , passedTicket, { kind, selectKind }] = mocks.grantFallback.mock.lastCall!;
+	expect(passedTicket).toBe(ticket);
+	expect(kind).toBe('publicViewer');
+	expect(
+		selectKind({ grants: { publicViewer: true, device_panel: true, device_other: false } })
+	).toBe('device_panel');
+	expect(selectKind({ grants: { publicViewer: true, device_panel: false } })).toBeUndefined();
+	expect(selectKind({ grants: { device_panel: true, device_other: true } })).toBeUndefined();
+	expect(selectKind({ grants: { commissioning: true, device_: true } })).toBeUndefined();
+	expect(selectKind({})).toBeUndefined();
+});

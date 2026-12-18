@@ -169,6 +169,7 @@ pub(crate) async fn check_for(
     remedy: Remedy,
     set: MigrationSet,
 ) -> Result<Startup, BantoError> {
+    crate::rest::devices::configured()?;
     let settings = SettingsService::new(db.clone());
     // The local accounts, only for a set that has them: `users` is read
     // through this service and nowhere else in this function.

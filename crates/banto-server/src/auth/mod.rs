@@ -144,12 +144,12 @@ pub use policy::{
     AuthMode, LoginOutcome, RateLimitPolicy, TokenPolicy, MAX_CONCURRENT_VERIFICATIONS,
     MAX_IN_FLIGHT_PER_IP,
 };
-pub(crate) use routes::MaybePeerAddr;
 pub use routes::{
     auth_routes, require_auth, IDENTITY_UNREACHABLE_KIND, IDENTITY_UNVERIFIED_KIND,
     LOGIN_DISABLED_MESSAGE, LOGIN_IDENTITY_UNREACHABLE_MESSAGE, LOGIN_IDENTITY_UNVERIFIED_MESSAGE,
     SESSION_IDENTITY_UNVERIFIED_MESSAGE,
 };
+pub(crate) use routes::{request_token, MaybePeerAddr};
 pub use session::{
     AuthenticatedSession, CredentialVerifier, Identity, PermissionReader, SessionAccount,
     SessionLookup, SessionPermissions, SessionStamp, SessionValidation,

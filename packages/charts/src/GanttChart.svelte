@@ -11,8 +11,16 @@
 	 * axis/tooltip formatting is delegated to `formatDate` so the caller owns
 	 * locale/granularity. Height is derived from `rowHeight` × task count.
 	 */
+	import { handleMarkKeydown, isKeyboardFocus, onMarkDetached } from './internal/mark-keys';
 	import { linearScale } from './core/scale';
-	import { ganttDomain, ganttLayout, ganttTimeTicks, toMs, type GanttTask } from './core/gantt';
+	import {
+		ganttDomain,
+		ganttLayout,
+		ganttTimeTicks,
+		toMs,
+		type GanttTask,
+		type GanttSelection
+	} from './core/gantt';
 	import { seriesColorVar } from './core/color';
 	import { leftMarginFor, rightMarginForLastTick, truncateLabel } from './core/labels';
 	import { DEFAULT_LABEL_FONT_SIZE, trackFontSize } from './internal/label-font';
@@ -23,6 +31,10 @@
 
 	interface Props {
 		tasks: GanttTask[];
+		/** Opt in to row and bar buttons, in that order for each task. */
+		onMarkActivate?: (selection: GanttSelection) => void;
+		/** Controlled by the caller. Pass null to clear the highlight. */
+		selection?: GanttSelection | null;
 		label: string;
 		/** Height per task row in px (total chart height is derived from this). */
 		rowHeight?: number;
@@ -36,7 +48,17 @@
 		messages?: Partial<ChartMessages>;
 	}
 
-	let { tasks, label, rowHeight = 28, formatDate, today, margins, messages = {} }: Props = $props();
+	let {
+		tasks,
+		onMarkActivate,
+		selection,
+		label,
+		rowHeight = 28,
+		formatDate,
+		today,
+		margins,
+		messages = {}
+	}: Props = $props();
 
 	// `messages` is merged with the defaults via `$derived`, so a parent that
 	// swaps the bundle later (a locale switch) is followed. Named `msg` (not
@@ -140,7 +162,19 @@
 		todayMs !== null && domain !== null && todayMs >= domain[0] && todayMs <= domain[1]
 	);
 
-	let hoveredIndex: number | null = $state(null);
+	let pointed = $state<string | null>(null);
+	let focused = $state<string | null>(null);
+	let stop = $state<{ id: string; bar: boolean } | null>(null);
+	const tabIndex = $derived.by(() => {
+		const i = tasks.findIndex((task) => task.id === stop?.id);
+		return i < 0 ? 0 : 2 * i + Number(stop?.bar);
+	});
+	const hoveredIndex = $derived(tasks.findIndex((task) => task.id === (pointed ?? focused)));
+
+	function forget(id: string) {
+		if (pointed === id) pointed = null;
+		if (focused === id) focused = null;
+	}
 
 	function tooltipRows(index: number): TooltipRow[] {
 		const t = tasks[index];
@@ -158,7 +192,14 @@
 </script>
 
 <div class="banto-gantt">
-	<ChartContainer {label} {height} empty={isEmpty} bind:width={plotWidth} {messages}>
+	<ChartContainer
+		interactive={!!onMarkActivate}
+		{label}
+		{height}
+		empty={isEmpty}
+		bind:width={plotWidth}
+		{messages}
+	>
 		{#snippet plot()}
 			{@const m = metrics}
 			<!-- Time gridlines + top axis ticks. -->
@@ -227,17 +268,64 @@
 						fill-opacity="0.9"
 					/>
 				{/if}
-				<!-- Per-row hover capture (transparent, full plot width). -->
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<rect
-					x={m.innerLeft}
-					y={rowY(bar.index)}
-					width={m.innerWidth}
-					height={rowHeight}
-					fill="transparent"
-					onpointerenter={() => (hoveredIndex = bar.index)}
-					onpointerleave={() => (hoveredIndex = null)}
-				/>
+				{@const task = tasks[bar.index]}
+				{@const rowId = task.rowId ?? task.id}
+				{#if onMarkActivate}
+					{#each [false, true] as isBar (isBar)}
+						{@const idx = 2 * bi + Number(isBar)}
+						{@const barId = isBar ? task.id : null}
+						{@const activate = () => onMarkActivate?.({ rowId, barId })}
+						<rect
+							class="mark"
+							role="button"
+							aria-label={isBar
+								? msg.markLabel(
+										full,
+										tooltipRows(bar.index)
+											.map((r) => msg.markLabel(r.label, r.value))
+											.join(', ')
+									)
+								: full}
+							aria-pressed={selection?.rowId === rowId && selection.barId === barId}
+							tabindex={tabIndex === idx ? 0 : -1}
+							data-mark-index={idx}
+							x={isBar ? bx : 1}
+							y={isBar ? y : rowY(bar.index) + 1}
+							width={isBar ? bw : Math.max(1, m.innerRight - 2)}
+							height={isBar ? barHeight : Math.max(1, rowHeight - 2)}
+							fill="transparent"
+							onclick={activate}
+							onkeydown={(event) =>
+								handleMarkKeydown(
+									event,
+									idx,
+									bars.length * 2,
+									activate,
+									(next) => (stop = { id: tasks[Math.floor(next / 2)].id, bar: next % 2 === 1 })
+								)}
+							onfocus={(event) => {
+								stop = { id: task.id, bar: isBar };
+								if (isKeyboardFocus(event.currentTarget)) focused = task.id;
+							}}
+							onblur={() => (focused = null)}
+							onpointerenter={() => (pointed = task.id)}
+							onpointerleave={() => (pointed = null)}
+							{@attach (node: Element) => onMarkDetached(node, () => forget(task.id))}
+						/>
+					{/each}
+				{:else}
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<rect
+						x={m.innerLeft}
+						y={rowY(bar.index)}
+						width={m.innerWidth}
+						height={rowHeight}
+						fill="transparent"
+						onpointerenter={() => (pointed = task.id)}
+						onpointerleave={() => (pointed = null)}
+						{@attach (node: Element) => onMarkDetached(node, () => forget(task.id))}
+					/>
+				{/if}
 			{/each}
 
 			<!-- "Today" marker (drawn last, above bars). -->
@@ -250,7 +338,7 @@
 			{/if}
 		{/snippet}
 		{#snippet overlay()}
-			{#if hoveredIndex !== null}
+			{#if hoveredIndex >= 0}
 				<Tooltip
 					x={metrics.innerLeft + bars[hoveredIndex].startFrac * metrics.innerWidth}
 					y={rowY(hoveredIndex)}
@@ -267,6 +355,22 @@
 <style>
 	.banto-gantt {
 		width: 100%;
+	}
+
+	.mark {
+		cursor: pointer;
+		outline: none;
+	}
+
+	.mark[aria-pressed='true'] {
+		stroke: var(--banto-text);
+		stroke-width: 2;
+	}
+
+	.mark:focus-visible {
+		stroke: var(--banto-text);
+		stroke-width: 3;
+		stroke-dasharray: 4 2;
 	}
 
 	.gridline {

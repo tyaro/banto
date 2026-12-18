@@ -44,6 +44,8 @@ async fn reset_schema(url: &str) {
         "DROP TABLE IF EXISTS config_locks, config_drafts, config_history, config_published CASCADE",
         // Issue #1266 (`0018_message_overrides.sql`, `0019_message_languages.sql`).
         "DROP TABLE IF EXISTS message_overrides, message_languages CASCADE",
+        // Issue #1295 (0020_machine_tokens.sql).
+        "DROP TABLE IF EXISTS machine_tokens CASCADE",
         "DROP FUNCTION IF EXISTS banto_audit_parent_detail(TEXT, TEXT)",
         "DROP TABLE IF EXISTS _sqlx_migrations",
     ] {

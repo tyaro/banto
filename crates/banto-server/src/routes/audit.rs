@@ -157,7 +157,7 @@ pub async fn audit_logout_middleware(
         req.method() == axum::http::Method::POST && req.uri().path() == "/api/auth/logout";
     // The actor is read BEFORE the handler drops the token (ADR-0034 section
     // 3: the snapshot of the session being ended).
-    let actor = if is_logout {
+    let actor = if is_logout && crate::auth::request_token(&state.auth, &req).is_some() {
         actor_for_token(req.headers(), &state.auth)
     } else {
         None
@@ -223,6 +223,71 @@ async fn audit_log_list(
     Ok(Json(state.audit.list_as_of(params, query.as_of_id).await?))
 }
 
+/// Issue #1298. An over-limit response has a count but no rows: a partial
+/// CSV would be misleading. The client formats the rows only after admission.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditLogExport {
+    pub rows: Vec<banto_admin_services::audit::AuditLogEntry>,
+    pub total_count: u64,
+    pub limit: u64,
+}
+
+/// Shared REST/Tauri wiring. Call only after the admin guard. Record release
+/// of a fresh snapshot (not successful file saving), without recording filter
+/// values. The export event itself cannot enter that snapshot.
+pub async fn export_audit_log(
+    audit: &AuditLogService,
+    settings: &SettingsService,
+    actor: &AuditActor,
+    origin: &str,
+    mut params: ListParams,
+) -> Result<AuditLogExport, BantoError> {
+    const LIMIT: u64 = 5_000;
+    params.pagination = Some(banto_core::Pagination {
+        offset: 0,
+        limit: LIMIT,
+    });
+    audit.prune_before_list(settings, None).await;
+    let page = audit.list_as_of(params, None).await?;
+    let mut export = AuditLogExport {
+        rows: Vec::new(),
+        total_count: page.total_count,
+        limit: LIMIT,
+    };
+    if page.total_count > LIMIT {
+        return Ok(export);
+    }
+    let confirmed = audit
+        .record_confirmed(AuditEntry::by(
+            Some(actor),
+            origin,
+            "export",
+            "audit_log",
+            None,
+            Some(json!({"rowCount": page.total_count})),
+            "ok",
+        ))
+        .await;
+    if !confirmed {
+        return Err(BantoError::Storage(
+            "audit export record unconfirmed".into(),
+        ));
+    }
+    export.rows = page.rows;
+    Ok(export)
+}
+
+async fn audit_log_export(
+    State(state): State<AuditLogState>,
+    axum::Extension(actor): axum::Extension<AuditActor>,
+    Json(params): Json<ListParams>,
+) -> Result<Json<AuditLogExport>, ApiError> {
+    Ok(Json(
+        export_audit_log(&state.audit, &state.settings, &actor, "rest", params).await?,
+    ))
+}
+
 /// `POST /api/audit-log/list?asOfId=`'s query string (Issue #248).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -277,8 +342,8 @@ async fn audit_config_apply(
 /// denial is tagged `"settings"` too — matching the Tauri twin
 /// (`audit_config_get`/`audit_config_apply` call
 /// `require_role(.., "settings")`) and keeping denied/success filterable
-/// under one resource. Only `list` is a read of the audit log itself and
-/// keeps `resource: "audit_log"` (conventions §1: identical audit on both
+/// under one resource. Both `list` and `export` use `resource: "audit_log"`
+/// (conventions §1: identical audit on both
 /// paths; drift found by maintenance-review-2026-08 §5.3 H-4).
 pub fn audit_log_router(
     audit: AuditLogService,
@@ -291,6 +356,7 @@ pub fn audit_log_router(
     };
     let list = Router::new()
         .route("/api/audit-log/list", post(audit_log_list))
+        .route("/api/audit-log/export", post(audit_log_export))
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(
             RoleGuard {

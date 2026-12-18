@@ -350,6 +350,7 @@ impl MigrationSet {
             self.baseline_version(),
         )
         .with_required_tables(self.required_tables().iter().copied())
+        .with_machine_token_revocation()
     }
 
     /// The checksum (hex) a known pre-v8 database recorded for

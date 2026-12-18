@@ -817,6 +817,15 @@ impl AuthState {
     /// expired grant is simply re-issued by the client's fallback, so an
     /// anonymous LAN client never holds a 30-day token.
     pub fn issue_grant_token(&self, spec: &GrantSpec, observed: GrantGeneration) -> Option<String> {
+        self.issue_grant_for_peer(spec, observed, None)
+    }
+
+    pub(crate) fn issue_grant_for_peer(
+        &self,
+        spec: &GrantSpec,
+        observed: GrantGeneration,
+        bound_peer: Option<IpAddr>,
+    ) -> Option<String> {
         let token = Uuid::new_v4().to_string();
         let now = self.inner.clock.now();
         // Lock order: `grants` -> `tokens` (same as `revoke_grant_tokens`).
@@ -842,6 +851,7 @@ impl AuthState {
                 last_used: now,
                 remembered: false,
                 grant: Some(spec.kind.clone()),
+                bound_peer,
                 policy: spec.policy,
                 stamp: None,
                 audit_as_builtin_admin: spec.audit_as_builtin_admin,
@@ -928,6 +938,7 @@ impl AuthState {
                 last_used: now,
                 remembered,
                 grant: None,
+                bound_peer: None,
                 policy: None,
                 stamp,
                 audit_as_builtin_admin: false,
@@ -995,6 +1006,18 @@ impl AuthState {
     /// call [`AuthState::authenticate`] itself.
     pub fn identity_for(&self, token: &str) -> Option<Identity> {
         self.session_for(token).map(|session| session.identity)
+    }
+
+    /// Check the transport restriction before any validation that could
+    /// refresh the idle window. Lifetime and revocation are still checked by
+    /// authenticate; a token's peer binding never changes.
+    pub(crate) fn allows_peer(&self, token: &str, peer: Option<std::net::SocketAddr>) -> bool {
+        let tokens = self.inner.tokens.read().expect("auth token lock poisoned");
+        tokens
+            .records
+            .get(token)
+            .and_then(|r| r.bound_peer)
+            .is_none_or(|ip| peer.is_some_and(|addr| addr.ip().to_canonical() == ip))
     }
 
     /// Validate `token` for a request (Issue #204): the in-memory checks of

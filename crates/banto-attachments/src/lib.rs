@@ -44,7 +44,7 @@
 //! **One `base_dir` per database.** Row ids are only unique within one
 //! database, so a directory shared by two databases maps two different
 //! attachments to the same file name. [`base_dir_for_target`] keeps databases
-//! apart; as a second line of defense the body is written with `create_new`,
+//! apart; a new body uses either a hard link to equal bytes or `create_new`,
 //! so an upload whose id already has a file on disk FAILS instead of
 //! overwriting it (Issue #208: before this, the second database's upload
 //! silently replaced the first database's body). Ids are never reused by
@@ -303,6 +303,46 @@ fn validate_bytes(bytes: &[u8]) -> Result<(), BantoError> {
     Ok(())
 }
 
+/// SVG is only a preview candidate. A prefix does not prove safe content:
+/// the app serves the original as a download and rasterizes in image mode.
+fn svg_prefix(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    let text = if text.starts_with("<?xml ") {
+        let Some((_, body)) = text.split_once("?>") else {
+            return false;
+        };
+        body.trim_start()
+    } else {
+        text
+    };
+    text.strip_prefix("<svg")
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|c| c.is_ascii_whitespace() || matches!(c, '>' | '/'))
+}
+
+#[test]
+fn svg_preview_uses_the_body_prefix() {
+    for bytes in [
+        "<svg/>",
+        "  <svg></svg>",
+        "\u{feff}<?xml version='1.0'?>\n<svg width='1'/>",
+    ] {
+        assert_eq!(detect_mime(bytes.as_bytes()), "image/svg+xml");
+        assert!(!is_thumbnailable_mime("image/svg+xml"));
+    }
+    for bytes in [
+        "<svgx/>",
+        "<html><svg/></html>",
+        "<?xml <svg/>",
+        "<!DOCTYPE svg><svg/>",
+    ] {
+        assert_eq!(detect_mime(bytes.as_bytes()), DEFAULT_MIME);
+    }
+}
+
 /// Detect the true MIME type from magic bytes (attachments-plan §3.4: "クライアント申告
 /// MIME は信用しない"). A body starting with `%PDF-`
 /// ([`banto_core::local_document::PDF_MAGIC`]) is `application/pdf` (#1144;
@@ -322,6 +362,7 @@ fn detect_mime(bytes: &[u8]) -> String {
         Ok(ImageFormat::Png) => "image/png".to_string(),
         Ok(ImageFormat::WebP) => "image/webp".to_string(),
         Ok(ImageFormat::Gif) => "image/gif".to_string(),
+        _ if svg_prefix(bytes) => "image/svg+xml".into(),
         _ => DEFAULT_MIME.to_string(),
     }
 }
@@ -584,6 +625,16 @@ impl AttachmentsService {
         let mime = detect_mime(&input.bytes);
         let created_at = iso8601_utc_from_system_time(SystemTime::now());
 
+        // Issue #1297. Concurrent uploads of the same content must not both
+        // miss the first copy. Stripe by the first digest byte; neither the
+        // number of handles nor the number of distinct uploads grows the lock
+        // table. Separate server processes may still store independent copies.
+        static WRITERS: [tokio::sync::Mutex<()>; 256] =
+            [const { tokio::sync::Mutex::const_new(()) }; 256];
+        let stripe = u8::from_str_radix(&sha256[..2], 16).expect("internal SHA-256 hex");
+        let writer = WRITERS[usize::from(stripe)].lock().await;
+        let candidate = self.matching_body(&sha256).await?;
+
         let dialect = self.db.dialect();
         // The `has_thumbnail` literal (initially false) sits between the
         // placeholders, so they run 1..=6 then 7..=8 around it. The literal is
@@ -638,7 +689,7 @@ impl AttachmentsService {
         }
         .map_err(storage_error)?;
 
-        if let Err(write_err) = self.write_body(meta.id, &input.bytes).await {
+        if let Err(write_err) = self.write_body(meta.id, &input.bytes, candidate).await {
             // The row must not outlive its body file - best-effort cleanup;
             // if even the delete fails, the original write error is still
             // what the caller needs to see.
@@ -666,6 +717,8 @@ impl AttachmentsService {
             }
             return Err(write_err);
         }
+
+        drop(writer);
 
         if is_thumbnailable_mime(&mime) {
             if let Some(thumb_bytes) = make_thumbnail(&input.bytes) {
@@ -726,17 +779,82 @@ impl AttachmentsService {
         Ok(meta)
     }
 
+    // Private, database-local storage optimization. Never return another
+    // parent's existence, id or metadata to the uploader.
+    async fn matching_body(&self, hash: &str) -> Result<Option<i64>, BantoError> {
+        match &self.db {
+            Db::Sqlite(pool) => {
+                sqlx::query_scalar(
+                    "SELECT id FROM attachments WHERE sha256 = ? ORDER BY id DESC LIMIT 1",
+                )
+                .bind(hash)
+                .fetch_optional(pool)
+                .await
+            }
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => {
+                sqlx::query_scalar(
+                    "SELECT id FROM attachments WHERE sha256 = $1 ORDER BY id DESC LIMIT 1",
+                )
+                .bind(hash)
+                .fetch_optional(pool)
+                .await
+            }
+        }
+        .map_err(storage_error)
+    }
+
+    // Body paths are immutable and never reused. A concurrent delete either
+    // unlinks the old name after we link, or makes this attempt fail. A stale
+    // DB hash, a missing file or a filesystem without hard links must not
+    // prevent storing the supplied bytes. Never follow a symlink as a source.
+    async fn link_equal_body(
+        &self,
+        source: i64,
+        target: &Path,
+        bytes: &[u8],
+    ) -> std::io::Result<bool> {
+        use tokio::io::AsyncReadExt;
+
+        let source = self.body_path(source);
+        let metadata = tokio::fs::symlink_metadata(&source).await?;
+        if !metadata.is_file() || metadata.len() != bytes.len() as u64 {
+            return Ok(false);
+        }
+        let mut file = tokio::fs::File::open(&source).await?;
+        let mut buf = vec![0; 64 * 1024];
+        for chunk in bytes.chunks(buf.len()) {
+            file.read_exact(&mut buf[..chunk.len()]).await?;
+            if &buf[..chunk.len()] != chunk {
+                return Ok(false);
+            }
+        }
+        drop(file);
+        tokio::fs::hard_link(source, target).await?;
+        Ok(true)
+    }
+
     /// Write a new body file. Never overwrites: if `{base_dir}/{id}` already
     /// exists the upload fails (see "One `base_dir` per database" in this
     /// module's doc comment). A file this call created but could not finish
     /// writing is removed again, best-effort.
-    async fn write_body(&self, id: i64, bytes: &[u8]) -> Result<(), BantoError> {
+    async fn write_body(
+        &self,
+        id: i64,
+        bytes: &[u8],
+        candidate: Option<i64>,
+    ) -> Result<(), BantoError> {
         use tokio::io::AsyncWriteExt;
 
         tokio::fs::create_dir_all(&self.base_dir)
             .await
             .map_err(|err| io_err("添付ファイル保存用ディレクトリの作成に失敗しました", err))?;
         let path = self.body_path(id);
+        if let Some(source) = candidate {
+            if matches!(self.link_equal_body(source, &path, bytes).await, Ok(true)) {
+                return Ok(());
+            }
+        }
         let mut file = tokio::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -766,7 +884,7 @@ impl AttachmentsService {
     }
 
     /// Overwriting is fine here: it only runs after [`Self::write_body`]
-    /// claimed this id with `create_new`, so a thumbnail already at this id
+    /// claimed this id without replacing an existing path, so a thumbnail already at this id
     /// is a leftover no row of this database refers to.
     async fn write_thumbnail(&self, id: i64, bytes: &[u8]) -> Result<(), BantoError> {
         tokio::fs::create_dir_all(&self.base_dir)
@@ -1140,7 +1258,8 @@ mod tests {
     /// that is what attachment bodies/thumbnails are actually written to.
     ///
     /// The schema below MUST be kept in sync with
-    /// `apps/admin-template/core/migrations-sqlite/0006_attachments.sql` - this
+    /// `apps/admin-template/core/migrations-sqlite/0006_attachments.sql` and
+    /// the `0021_attachments_sha256.sql` index - this
     /// crate cannot depend on that app crate's migrations, so it re-states
     /// the same `CREATE TABLE`/`CREATE INDEX` here instead. (This SQLite test
     /// DDL is deliberately NOT unified with the migration file: doing so would
@@ -1171,6 +1290,10 @@ mod tests {
             .execute(&pool)
             .await
             .expect("create index");
+        sqlx::query("CREATE INDEX idx_attachments_sha256_id ON attachments(sha256, id DESC)")
+            .execute(&pool)
+            .await
+            .expect("create digest index");
 
         let dir = tempfile::tempdir().expect("tempdir");
         let base_dir = dir.path().join("attachments");
@@ -1520,6 +1643,94 @@ mod tests {
         let (svc, _dir) = service().await;
         let count = svc.delete_for_record("items", "999").await.unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn identical_uploads_share_the_body_until_last_delete() {
+        let (svc, _dir) = service().await;
+        let mut uploads = Vec::new();
+        for n in 0..10 {
+            let svc = svc.clone();
+            uploads.push(tokio::spawn(async move {
+                svc.upload(new_attachment(
+                    "items",
+                    &n.to_string(),
+                    "part.pdf",
+                    b"%PDF-drawing".to_vec(),
+                ))
+                .await
+                .unwrap()
+            }));
+        }
+        let mut rows = Vec::new();
+        for upload in uploads {
+            rows.push(upload.await.unwrap());
+        }
+        let last = rows.pop().unwrap();
+        let path = svc.body_path(last.id);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().nlink(), 10);
+        }
+        for row in rows {
+            svc.delete(row.id).await.unwrap();
+            assert!(!svc.body_path(row.id).exists());
+        }
+        assert_eq!(svc.read_body(last.id).await.unwrap().1, b"%PDF-drawing");
+        svc.delete(last.id).await.unwrap();
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn stale_hash_does_not_share_a_corrupted_body_or_replace_an_existing_path() {
+        let (svc, _dir) = service().await;
+        let upload = || new_attachment("items", "1", "part", b"good".to_vec());
+        let first = svc.upload(upload()).await.unwrap();
+        std::fs::write(svc.body_path(first.id), b"oops").unwrap();
+        let second = svc.upload(upload()).await.unwrap();
+        assert_eq!(svc.read_body(second.id).await.unwrap().1, b"good");
+        assert_eq!(std::fs::read(svc.body_path(first.id)).unwrap(), b"oops");
+
+        let taken = svc.body_path(second.id + 1);
+        std::fs::write(&taken, b"taken").unwrap();
+        assert!(svc.upload(upload()).await.is_err());
+        assert_eq!(std::fs::read(taken).unwrap(), b"taken");
+        assert_eq!(svc.list_for_record("items", "1").await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn deleting_the_source_during_upload_keeps_the_new_copy_readable() {
+        let (svc, _dir) = service().await;
+        let first = svc
+            .upload(new_attachment("items", "1", "a", b"body".to_vec()))
+            .await
+            .unwrap();
+        let second = new_attachment("items", "2", "b", b"body".to_vec());
+        let (deleted, uploaded) = tokio::join!(svc.delete(first.id), svc.upload(second));
+        deleted.unwrap();
+        let second = uploaded.unwrap();
+        assert_eq!(svc.read_body(second.id).await.unwrap().1, b"body");
+        assert!(!svc.body_path(first.id).exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_symlink_is_not_a_candidate_for_sharing() {
+        let (svc, dir) = service().await;
+        let first = svc
+            .upload(new_attachment("items", "1", "a", b"body".to_vec()))
+            .await
+            .unwrap();
+        let moved = dir.path().join("outside");
+        std::fs::rename(svc.body_path(first.id), &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, svc.body_path(first.id)).unwrap();
+        let second = svc
+            .upload(new_attachment("items", "2", "b", b"body".to_vec()))
+            .await
+            .unwrap();
+        std::fs::remove_file(moved).unwrap();
+        assert_eq!(svc.read_body(second.id).await.unwrap().1, b"body");
     }
 
     // --- Issue #208: no overwrite, legacy import ------------------------------
