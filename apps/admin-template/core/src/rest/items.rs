@@ -7,7 +7,7 @@ async fn require_item_auth(
     State((auth, tokens)): State<(AuthState, MachineTokens)>,
     mut req: axum::extract::Request,
     next: middleware::Next,
-) -> Result<Response, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     let Some(token) = banto_server::routes::bearer_token(req.headers())
         .filter(|token| token.starts_with(MACHINE_TOKEN_PREFIX))
     else {

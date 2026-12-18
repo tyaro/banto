@@ -101,6 +101,8 @@ use tokio::sync::{broadcast, Mutex as AsyncMutex};
 
 /// App-wide state managed by Tauri (spec §10, §11).
 struct AppState {
+    // Outside the app data directory and never opened in Explorer (#1298).
+    audit_export_dir: Option<PathBuf>,
     /// A firewall change (UAC and the helper) is running in this process;
     /// overlapping requests answer `busy` ([`firewall_change::RunningGuard`],
     /// ADR-0021 decision 13). Separate from `server`, whose lock is not held
@@ -5297,12 +5299,41 @@ async fn machine_tokens_revoke_body(
         .await
 }
 
+/// The operator provisions a private directory. Never silently create it
+/// with inherited permissions or accept a path from the webview.
+fn audit_destination(data: &std::path::Path, dir: &std::path::Path) -> Option<PathBuf> {
+    if !dir.is_absolute() || !dir.is_dir() {
+        return None;
+    }
+    let data = data.canonicalize().ok()?;
+    let dir = dir.canonicalize().ok()?;
+    if dir.starts_with(&data) || data.starts_with(&dir) {
+        return None;
+    }
+    // Also reject an exports/ junction pointing outside the data directory.
+    if let Ok(shared) = data.join("exports").canonicalize() {
+        if dir.starts_with(&shared) || shared.starts_with(&dir) {
+            return None;
+        }
+    }
+    Some(dir)
+}
+
+fn audit_directory(state: &AppState) -> Option<&std::path::Path> {
+    let dir = state.audit_export_dir.as_deref()?;
+    (dir.is_dir() && dir.canonicalize().ok()? == dir).then_some(dir)
+}
+
 /// Issue #1298: same guard, snapshot and release audit as the REST route.
+/// None means local saving is disabled. Do not release or record a snapshot.
 async fn audit_log_export_body(
     state: &AppState,
     params: ListParams,
-) -> Result<banto_server::routes::AuditLogExport, BantoError> {
+) -> Result<Option<banto_server::routes::AuditLogExport>, BantoError> {
     let actor = require_role(state, Role::Admin, "audit_log").await?;
+    if audit_directory(state).is_none() {
+        return Ok(None);
+    }
     banto_server::routes::export_audit_log(
         &state.audit,
         &state.settings,
@@ -5311,14 +5342,55 @@ async fn audit_log_export_body(
         params,
     )
     .await
+    .map(Some)
 }
 
 #[tauri::command]
 async fn audit_log_export(
     state: State<'_, AppState>,
     params: ListParams,
-) -> Result<banto_server::routes::AuditLogExport, BantoError> {
+) -> Result<Option<banto_server::routes::AuditLogExport>, BantoError> {
     audit_log_export_body(&state, params).await
+}
+
+/// The JS grid has formatted the already audited snapshot. A role change
+/// between release and save must stop the save. No folder is opened.
+async fn audit_log_save_csv_body(state: &AppState, content: &str) -> Result<String, BantoError> {
+    use std::io::Write;
+    require_role(state, Role::Admin, "audit_log").await?;
+    let dir = audit_directory(state).ok_or(BantoError::Forbidden)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| BantoError::Other(e.to_string()))?
+        .as_nanos();
+    let path = dir.join(format!("audit-log-{stamp}.csv"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&path)
+        .map_err(|e| BantoError::Other(e.to_string()))?;
+    if let Err(e) = file
+        .write_all(content.as_bytes())
+        .and_then(|_| file.sync_all())
+    {
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        return Err(BantoError::Other(e.to_string()));
+    }
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+async fn audit_log_save_csv(
+    state: State<'_, AppState>,
+    content: String,
+) -> Result<String, BantoError> {
+    audit_log_save_csv_body(&state, &content).await
 }
 
 /// Current audit-log retention policy (spec M14 Phase B). `admin`-only, to
@@ -6665,6 +6737,8 @@ pub fn run() {
             }
 
             app.manage(AppState {
+                audit_export_dir: std::env::var_os("BANTO_AUDIT_EXPORT_DIR")
+                    .and_then(|path| audit_destination(&data_dir, &PathBuf::from(path))),
                 // [scaffold:items] begin
                 items,
                 exports_dir,
@@ -6778,6 +6852,7 @@ pub fn run() {
             users_delete,
             audit_log_list,
             audit_log_export,
+            audit_log_save_csv,
             machine_tokens_list,
             machine_tokens_issue,
             machine_tokens_revoke,

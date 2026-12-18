@@ -171,6 +171,7 @@ async fn app_state() -> AppState {
     // startup check.
     let builtin_admin_id = started_for_tests!(pool);
     AppState {
+        audit_export_dir: None,
         // [scaffold:items] begin
         items: ItemsService::new(pool.clone()).with_events(events.clone()),
         exports_dir: PathBuf::from("unused-in-tests").join("exports"),
@@ -240,6 +241,7 @@ async fn app_state_in(dir: &tempfile::TempDir) -> AppState {
     // startup check.
     let builtin_admin_id = started_for_tests!(pool);
     AppState {
+        audit_export_dir: None,
         // [scaffold:items] begin
         items: ItemsService::new(pool.clone()).with_events(events.clone()),
         exports_dir: dir.path().join("exports"),
@@ -635,7 +637,7 @@ async fn machine_tokens_admin_only_and_audit_both_outcomes() {
 
 #[tokio::test]
 async fn audit_log_export_requires_admin_and_records_the_snapshot_size() {
-    let (state, _dir) = app_state_with_tempdir().await;
+    let (mut state, app) = app_state_with_tempdir().await;
     let viewer = state
         .users
         .create_user("viewer", "password123", "閲覧者", Role::Viewer)
@@ -653,8 +655,18 @@ async fn audit_log_export_requires_admin_and_records_the_snapshot_size() {
         .await
         .unwrap();
     state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    assert!(audit_log_export_body(&state, ListParams::default())
+        .await
+        .unwrap()
+        .is_none());
+    let private = tempfile::tempdir().unwrap();
+    let shared = app.path().join("exports");
+    std::fs::create_dir_all(&shared).unwrap();
+    assert!(audit_destination(app.path(), &shared).is_none());
+    state.audit_export_dir = audit_destination(app.path(), private.path());
     let response = audit_log_export_body(&state, ListParams::default())
         .await
+        .unwrap()
         .unwrap();
     assert!(response
         .rows
@@ -671,6 +683,20 @@ async fn audit_log_export_requires_admin_and_records_the_snapshot_size() {
         releases[0].detail,
         Some(serde_json::json!({"rowCount":response.total_count}).to_string())
     );
+    let saved = audit_log_save_csv_body(&state, "header").await.unwrap();
+    assert_eq!(std::fs::read_to_string(saved).unwrap(), "header");
+    assert_eq!(std::fs::read_dir(&shared).unwrap().count(), 0);
+    let viewer = state
+        .users
+        .create_user("next", "password123", "次の閲覧者", Role::Viewer)
+        .await
+        .unwrap();
+    state.set_session_for_test(Some(DesktopSession::Account(viewer)));
+    assert!(matches!(
+        audit_log_save_csv_body(&state, "refused").await,
+        Err(BantoError::Forbidden)
+    ));
+    assert_eq!(std::fs::read_dir(private.path()).unwrap().count(), 1);
 }
 
 // --- M17: SQLite backup/restore -------------------------------------------

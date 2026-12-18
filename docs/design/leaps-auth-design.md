@@ -38,7 +38,7 @@
 
 環境変数 `BANTO_MACHINE_TOKENS=1` のときだけ、ログインした管理者が設定画面で発行・失効できる。名前は前後の空白を除いて 1〜64 文字で、失効後も同名では発行できない。発行時に一度だけ表示する秘密は OS の乱数 32 バイトから作る。標準の migration `0020` と参加用の `0009` が追加する `machine_tokens` 表には、ID、名前、ロール、照合用の SHA-256、期限、最終利用時刻、失効状態を持つ。期限と最終利用時刻の単位は UTC の Unix 秒。認証に成功した時点で最終利用時刻を更新する。後段のロール判定で拒否した場合も含む。
 
-[items の配線](../../apps/admin-template/core/src/rest/items.rs)でのみ機械の Bearer を受理する。既存のクライアントヘッダー `X-Banto-Client: banto` も送る。HTTPS を使い、トークンを URL、ログや監査に残さない。
+items の配線（`apps/admin-template/core/src/rest/items.rs`）でのみ機械の Bearer を受理する。既存のクライアントヘッダー `X-Banto-Client: banto` も送る。HTTPS を使い、トークンを URL、ログや監査に残さない。
 
 | 操作 | 必要なロール |
 | --- | --- |

@@ -51,7 +51,7 @@
 		hasAuditLogQuery
 	} from '#lib/banto/auditLogQuery.js';
 	import { auditLogCsv } from '#lib/banto/auditLogCsv.js';
-	import { saveCsvFile } from '#lib/banto/csvFile.js';
+	import { saveAuditCsvFile } from '#lib/banto/csvFile.js';
 	import { gridMessages } from '#lib/banto/i18n.js';
 	import AuditChanges from '#lib/resource/AuditChanges.svelte';
 	import { auditDetailRest, parseAuditChanges } from '#lib/resource/auditChanges.js';
@@ -289,11 +289,16 @@
 		exporting = true;
 		const { signal } = exportController;
 		try {
-			const { rows, totalCount, limit } = await exportAuditLog(
+			const snapshot = await exportAuditLog(
 				{ sort: gridState.sort, filters: gridState.filters },
 				signal
 			);
 			if (signal.aborted) return;
+			if (snapshot === null) {
+				notify('error', m['audit.exportDirectoryRequired']());
+				return;
+			}
+			const { rows, totalCount, limit } = snapshot;
 			if (totalCount > limit) {
 				notify(
 					'error',
@@ -302,7 +307,7 @@
 				return;
 			}
 			if (rows.length !== totalCount) throw new Error(m['audit.malformedResult']());
-			const { path } = await saveCsvFile(
+			const { path } = await saveAuditCsvFile(
 				auditLogCsv(rows),
 				`audit-log-${new Date().toISOString().replaceAll(':', '-')}.csv`
 			);

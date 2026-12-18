@@ -1258,7 +1258,8 @@ mod tests {
     /// that is what attachment bodies/thumbnails are actually written to.
     ///
     /// The schema below MUST be kept in sync with
-    /// `apps/admin-template/core/migrations-sqlite/0006_attachments.sql` - this
+    /// `apps/admin-template/core/migrations-sqlite/0006_attachments.sql` and
+    /// the `0021_attachments_sha256.sql` index - this
     /// crate cannot depend on that app crate's migrations, so it re-states
     /// the same `CREATE TABLE`/`CREATE INDEX` here instead. (This SQLite test
     /// DDL is deliberately NOT unified with the migration file: doing so would
@@ -1289,6 +1290,10 @@ mod tests {
             .execute(&pool)
             .await
             .expect("create index");
+        sqlx::query("CREATE INDEX idx_attachments_sha256_id ON attachments(sha256, id DESC)")
+            .execute(&pool)
+            .await
+            .expect("create digest index");
 
         let dir = tempfile::tempdir().expect("tempdir");
         let base_dir = dir.path().join("attachments");

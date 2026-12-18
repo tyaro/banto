@@ -132,10 +132,10 @@ export interface AuditLogExport {
 export async function exportAuditLog(
 	params: Pick<ListParams, 'sort' | 'filters'>,
 	signal?: AbortSignal
-): Promise<AuditLogExport> {
+): Promise<AuditLogExport | null> {
 	if (!isAuditLogAvailable()) throw demoModeError();
 	if (getBantoMode() === 'tauri') {
-		return invokeCommand<AuditLogExport>('audit_log_export', { params });
+		return invokeCommand<AuditLogExport | null>('audit_log_export', { params });
 	}
 	return httpRequest<AuditLogExport>('/api/audit-log/export', {
 		method: 'POST',

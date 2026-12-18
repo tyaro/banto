@@ -462,6 +462,17 @@ test('必須の土台の表は、どちらの組に欠けても落とす', () =>
 	assert.equal(neither.length, 2, neither.join('\n'));
 });
 
+test('添付の重複判定で最新の一致を引く索引を両方の組に持つ', whenEnabled('attachments'), () => {
+	for (const dir of DIALECTS.flat()) {
+		const schema = readSchema(filesOf(dir));
+		assert.equal(
+			schema.indexes.get('idx_attachments_sha256_id')?.definition,
+			'CREATE INDEX idx_attachments_sha256_id ON attachments(sha256,id DESC)',
+			dir
+		);
+	}
+});
+
 test(
 	'片方の組だけ添付の migration を外した形を、両方の向きで落とす',
 	whenEnabled('attachments'),
@@ -474,7 +485,9 @@ test(
 					files.some((file) => file.name === name),
 					`${name} が無い`
 				);
-				return files.filter((file) => file.name !== name);
+				return files.filter(
+					(file) => file.name !== name && !file.name.endsWith('_attachments_sha256.sql')
+				);
 			};
 
 			// 参加の組だけ添付なし（両方言で同じ外し方でも、ファイル名の検査では拾えない形）。

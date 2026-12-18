@@ -184,6 +184,21 @@ describe('exportAuditLog (Issue #1298)', () => {
 		});
 		expect(invokeMock).toHaveBeenCalledWith('audit_log_export', { params: query });
 	});
+	it('does not send the snapshot to the ordinary desktop export command', async () => {
+		setupMock.mode = 'tauri';
+		invokeMock.mockResolvedValueOnce(null).mockResolvedValueOnce('/private/export.csv');
+		const { exportAuditLog } = await import('./auditLogAdmin');
+		const { saveAuditCsvFile } = await import('./csvFile');
+		await expect(exportAuditLog(query)).resolves.toBeNull();
+		await expect(saveAuditCsvFile('header', 'unused.csv')).resolves.toEqual({
+			path: '/private/export.csv'
+		});
+		expect(invokeMock.mock.calls).toEqual([
+			['audit_log_export', { params: query }],
+			['audit_log_save_csv', { content: 'header' }]
+		]);
+	});
+
 	it('declines demo exports before any request', async () => {
 		setupMock.mode = 'demo';
 		const fetchMock = vi.fn();

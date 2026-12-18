@@ -679,6 +679,8 @@ const isAllowedPackageImport = (spec) =>
 		// `banto-tauri-panel` の `open`（`plugin:banto-tauri-panel|open`。開いている窓の id を返す `list`、窓を閉じる `close` も同じ）で、lib.rs の
 		// トップレベルのコマンドではないので rule 8 の走査に入らない。データを書かず監査も無い
 		// desktop-only の操作（旧 `panel_open` と同じ分類）で、REST の対は作らない。
+		// Local save of a snapshot already audited by audit_log_export (#1298).
+		'audit_log_save_csv',
 		'backups_open_folder',
 		'attachments_open_folder',
 		'items_export_csv_to_folder'

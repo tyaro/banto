@@ -81,7 +81,7 @@
     修正はコミットまでにして、画像が載ってから取り込む。
   - 新しい e2e が 1 件でも落ちると、run は何もコミットしない。先に e2e を直す。
   - bot の push では CI が自動では走らない。基準画像のコミットの CI は `action_required` で止まっているので、
-    `gh run rerun <run-id>` で起動する（[e2e/visual/README.md](../e2e/visual/README.md)。External consumer・Template acceptance も同じ）。
+    `gh run rerun <run-id>` で起動する（`e2e/visual/README.md`。External consumer・Template acceptance も同じ）。
     PR の CI が先に一度走っていれば、この再実行は E2E (visual + axe-core) 以外を飛ばす（§2.1、2026-12-18 に #1293 で確認）。
 - **揺らぎの扱い**: 再生成では、関係のない画像（dashboard-*・command-palette・chart-gallery・kiosk・ui-demo）が
   よく揺らぐ。意図した変化でないものは main の版に戻す。
