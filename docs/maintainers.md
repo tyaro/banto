@@ -80,7 +80,9 @@
   - ワークフローが走っている間は、そのブランチへ push しない（non-fast-forward で bot の push が落ちる）。
     修正はコミットまでにして、画像が載ってから取り込む。
   - 新しい e2e が 1 件でも落ちると、run は何もコミットしない。先に e2e を直す。
-  - bot の push では CI が走らない。続けて自分で push するか、PR を閉じて開き直す。
+  - bot の push では CI が自動では走らない。基準画像のコミットの CI は `action_required` で止まっているので、
+    `gh run rerun <run-id>` で起動する（[e2e/visual/README.md](../e2e/visual/README.md)。External consumer・Template acceptance も同じ）。
+    PR の CI が先に一度走っていれば、この再実行は E2E (visual + axe-core) 以外を飛ばす（§2.1、2026-12-18 に #1293 で確認）。
 - **揺らぎの扱い**: 再生成では、関係のない画像（dashboard-*・command-palette・chart-gallery・kiosk・ui-demo）が
   よく揺らぐ。意図した変化でないものは main の版に戻す。
   - 揺らぎと決める前に、**run をまたいで画素数を比べる**。run の中の試行ごとに数が違っても、
@@ -93,6 +95,7 @@
     command-palette は背景に dashboard が写るので、dashboard を変えた PR では本当の差分
     （戻さず、再生成の版を採る）。
   - ui-demo の見本を足すと、date/time/datetime picker の画像も変わる（同じページを撮るため）。
+    ページが縦に伸びるので、`ui-demo` 全体（`fullPage`）と `ui-demo-grid-row-tone` も変わる（#1293 では表全体が 1px ずれただけ）。
 - visual は 2 つの project に分かれている（#798）。`visual` = 画像を撮る spec だけ（`e2e/playwright.config.ts` の `SNAPSHOT_SPECS`、今は `visual.spec.ts`、workers 2）、`visual-ui` = それ以外の機能・axe の spec（並列、workers 4）。
   再生成（`visual-baselines.yml`）と CI は `pnpm e2e:visual`（= `--project=visual`）で同じ対象を選ぶ。**画像を撮る spec を足すときは `SNAPSHOT_SPECS` に入れる**（入れ忘れると `visual-ui` 側で基準画像なしに落ちる）。
 - ローカルの visual の e2e は既存のビルドを preview で配信するので、確かめる前に
@@ -107,6 +110,32 @@
 - e2e が「遷移の副作用」で通っていた不具合は、画面遷移をやめると表に出る。
   CI の trace（artifact `playwright-test-results`）の pageError と network で原因を絞れる。
 - SvelteKit の shallow `replaceState` は `page.url` を更新しない（URL は `window.location` から作る）。
+- 日付に依存する試験は `vi.setSystemTime` で時計を固定する（#1111。年をまたぐと落ちる型は #1259・#1260）。
+
+### 2.5 手元で流すときの準備
+
+- smoke の E2E は、CI と同じく依存の導入 → `pnpm build` → `cargo build -p admin-template-core --bin banto-serve --features embed-ui`
+  → `BANTO_E2E_SERVERS=smoke` を付けて E2E、の順に回す。`embed-ui` が埋め込む `apps/admin-template/build` は Git 管理外で、
+  新しい worktree には無くてビルドできず、古いものが残っていれば変更前の画面を確かめることになる。画面を変えたら `pnpm build` から
+  やり直す。`cargo test` が UI を埋め込まない `banto-serve` で上書きすることがあるので、smoke の直前にもう一度 `cargo build` する。
+- デモだけなら `BANTO_E2E_SERVERS=demo`。`rename.mjs` は e2e の見出しも書き換える（#770）。
+- `visual-ui` を含む visual の E2E は作成済みのビルドを見るので、先に `pnpm build` する（§2.3）。
+- Vitest、`node --test scripts/*.test.mjs`、E2E は同時に流さない（時間切れで落ちる）。作業機の負荷が高いと、
+  `recordSearch.test.ts`（30 秒）や `panel-visibility.test.ts`（60 秒に近い）、theme の Glass の重ねた光の試験
+  （1 件 5〜7 秒、#1073 で 60 秒の上限）が上限に当たる。CI で通るなら負荷を疑う。
+- 残った worktree のせいで `pnpm format:check` が落ちるときは、変更したファイルだけ `prettier --check` で確かめる。
+
+### 2.6 実機確認（WebView2・NVDA）
+
+- NVDA の読み上げはスピーチビューアーで読んで記録する（耳で聞いた記憶に頼らない）。
+- WebView2 を外から操作するときは、`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` に `--remote-debugging-port=9333` を
+  指定して `pnpm tauri dev` を起動し、CDP でつなぐ。
+  - CDP は、ネイティブの select の候補や離脱確認のダイアログを出している間は止まる。
+  - 幅を変えるときは `Emulation.setDeviceMetricsOverride`。
+  - 起動直後の最初の読み込みが 500 になったら `location.href = '/?t=' + Date.now()` で読み直す。
+- 確認用のビルドは専用の ID（識別子）・専用の DB・専用の WebView2 プロファイルで作り、終わったら消す。
+  ふだん使う `dev.banto.admin` のデータには触れない。
+- 共有の `target` に、消した worktree のパスが残ってビルドが落ちるときは `cargo clean -p banto-tauri-panel -p admin-template`。
 
 ## 3. リリースの流れ
 
@@ -308,7 +337,7 @@ packages の CSS に生の色を書くと raw-colors で Frontend と Scaffold 4
 ### 6.2 e2e と visual
 
 - visual の失敗を揺らぎと決める前の確かめ方は §2.3。
-- e2e の書き方は §2.4。
+- e2e の書き方は §2.4、手元で流すときの準備は §2.5、WebView2・NVDA の実機確認は §2.6。
 
 ### 6.3 環境
 
@@ -316,6 +345,7 @@ packages の CSS に生の色を書くと raw-colors で Frontend と Scaffold 4
 - Windows で CHANGELOG 等を書き換えるときは、改行を保って書く（CRLF が混ざると prettier が落ちる）。
 - 作業中に起こした `vite preview`・`banto-serve` や待機コマンドが worktree を掴んで消せないことがある。止めてから消す。
 - 新しい worktree には `node_modules` が無い（§4）。
+- `gh` が GitHub GraphQL の 504 を返したら再試行する。続くときは REST（`gh api --paginate`）で確かめる。
 
 ### 6.4 まだ追っているもの
 
