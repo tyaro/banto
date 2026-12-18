@@ -1906,3 +1906,13 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 5. **画面とサーバーの両方をビルドし直す**。片方だけ新しいと、言語の口と画面が噛み合わない。
 6. 認証なしの `GET /api/message-overrides` に、公開した言語の `code`・`name`・`fallbackLocale` が増える（`with_languages()` のサービスだけ）。言語の名前に、公開して困る内容を付けない。
 7. 確認: `pnpm check`・`pnpm test`・`pnpm build`・`pnpm verify:architecture`・`cargo test`。管理者で「画面の文言」から言語を足し（準備中で始まる）、「試し表示」で画面全体がその言語になること、公開して別のブラウザーの設定の「表示言語」で選べること、非公開にすると補完用の言語で開くこと、削除すると選択肢と訳が消えること。取り込んだ範囲（英語表示の修正・表示言語の追加・migration の番号）を同期記録に残す。
+
+### 例 29: v14.0.0 → v15.0.0（ガント・監査 CSV・端末と機械・添付）
+
+1. **A（Git 依存）**。参照を `v15.0.0` に揃えてロックファイルを更新する。ガントの選択は任意。添付の MIME で処理を分ける場合は、以前の SVG と新たな `image/svg+xml` の両方で原本を直接表示しない。ハードリンクで本体を共有することがあるので、保存ファイルを直接編集しない。
+2. **B（テンプレート）**。`git diff --stat v14.0.0 v15.0.0 -- apps/admin-template` で差分を確認する。各機能で `messages/{ja,en}.json` と `core`・サーバー・`src-tauri` の対応する変更も取り込む。
+   - 監査 CSV は `src/lib/banto/` の `auditLogAdmin.ts`・`auditLogCsv.ts`・`csvFile.ts` と監査ログ画面。
+   - 端末と機械は `adminTransport.ts`・`deviceGrant.ts`・`machineTokensAdmin.ts`、セッション、ヘッダー、ログイン、アプリと設定のレイアウト、アカウント設定、文言管理の画面。設定は[利用方法](recipes/leaps-features.md)を参照。
+   - 添付は `attachmentsAdmin.ts`・`attachmentsClient.ts` と `ItemAttachments.svelte`。Wizard の見本は `ui-demo` 以下だけで、業務画面には不要。
+3. **C（DB）**。DB と添付を一緒に退避する。標準の 0020・0021 または共通認証参加用の 0009・0010 を確認する。自前の番号と重なる場合は取り込む側を次の空き番号にする。添付を外した場合は添付用索引を除く。起動時に適用し、旧版に戻すときは更新前の控えから両方を復元する（更新後の書き込みは失われる）。
+4. 画面とサーバーを再ビルドする。採用した機能ごとに、登録端末の再起動、機械トークンの失効、管理者以外の CSV 出力拒否、同一内容の添付を片方だけ削除した後の読み出しと SVG の静止画表示を確認する。
