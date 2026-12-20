@@ -881,7 +881,7 @@ jobs:
       # binaries instead of compiling from source, which would otherwise
       # add several minutes to this job.
       - name: Install cargo-audit
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-audit
 
