@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- feat(pdf-viewer): アプリの更新で古い版の worker がサーバーから無くなり PDF を開けないとき、画面の再読み込みを促す文を出すようにした（自動では読み込み直さない。#1309）。`PdfViewerMessages` に任意の `workerMissing` を追加。自分の文言の束を持つアプリは、この項目を足さないと日本語の既定が出る（テンプレートは `pdfViewerMessages.ts` と `messages/{ja,en}.json` の `pdfViewer.workerMissing`）。
 - chore(fixtures): 外部利用 fixture の参照先を `v15.0.0` に更新し、[15.0.0] に検証結果を追記した。
 
 ## [15.0.0] - 2026-12-19

@@ -1764,6 +1764,7 @@
   "pdfViewer.pageImage": "PDF の {page} ページ目（全 {count} ページ）",
   "pdfViewer.loading": "読み込み中…",
   "pdfViewer.openFailed": "PDF を開けません。ファイルが壊れているか、PDF ではありません。",
+  "pdfViewer.workerMissing": "PDF を開けません。アプリが更新された可能性があります。入力中の内容を保存してから、画面を再読み込みしてください。",
   "pdfViewer.renderFailed": "このページを表示できません。",
   "passwordInput.show": "パスワードを表示",
   "passwordInput.hide": "パスワードを隠す",

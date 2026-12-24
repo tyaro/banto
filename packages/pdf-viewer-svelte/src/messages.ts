@@ -24,6 +24,12 @@ export interface PdfViewerMessages {
 	loading?: () => string;
 	/** Notice when the bytes cannot be opened (broken, not a PDF, password-protected). */
 	openFailed?: () => string;
+	/**
+	 * Notice when the bytes could not be opened because the server no longer has
+	 * `workerSrc` (the app was updated under this page). The viewer does not reload
+	 * by itself: unsaved input would be lost.
+	 */
+	workerMissing?: () => string;
 	/** Notice when the document opened but a page could not be drawn. */
 	renderFailed?: () => string;
 }
@@ -41,5 +47,7 @@ export const defaultPdfViewerMessages: Required<PdfViewerMessages> = {
 	pageImage: (page, count) => `PDF の ${page} ページ目（全 ${count} ページ）`,
 	loading: () => '読み込み中…',
 	openFailed: () => 'PDF を開けません。ファイルが壊れているか、PDF ではありません。',
+	workerMissing: () =>
+		'PDF を開けません。アプリが更新された可能性があります。入力中の内容を保存してから、画面を再読み込みしてください。',
 	renderFailed: () => 'このページを表示できません。'
 };

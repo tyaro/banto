@@ -108,6 +108,14 @@ vi.mock('pdfjs-dist', () => ({
 	}
 }));
 
+/** What the server answers for `workerSrc` after a failed open. */
+let fetched = vi.fn<typeof fetch>();
+function workerAnswers(status: number, type: string): void {
+	fetched = vi.fn<typeof fetch>(
+		async () => new Response('', { status, headers: { 'content-type': type } })
+	);
+}
+
 /** What was copied onto the visible canvas, as "<doc>:<page>". */
 let drawn: string[] = [];
 let width = 600;
@@ -119,6 +127,8 @@ beforeEach(() => {
 	pdfjs.workerSrc = '';
 	pdfjs.holdRenders = false;
 	drawn = [];
+	// No test reaches the network: the worker is served unless a test says otherwise.
+	workerAnswers(200, 'text/javascript');
 	width = 600;
 	resizeCallbacks = [];
 	// jsdom has no layout and no canvas: give the viewport a width and the canvas a context.
@@ -128,6 +138,7 @@ beforeEach(() => {
 			drawn.push(`${source.dataset.doc}:${source.dataset.page}`);
 		}
 	})) as unknown as HTMLCanvasElement['getContext']);
+	vi.stubGlobal('fetch', (...args: Parameters<typeof fetch>) => fetched(...args));
 	vi.stubGlobal(
 		'ResizeObserver',
 		class {
@@ -511,5 +522,94 @@ describe('PdfViewer', () => {
 		expect(button('Next page')).toBeTruthy();
 		// Keys that were not passed keep the Japanese default.
 		expect(button('前のページ')).toBeTruthy();
+	});
+
+	const GENERAL = 'PDF を開けません。ファイルが壊れているか、PDF ではありません。';
+	const RELOAD =
+		'PDF を開けません。アプリが更新された可能性があります。入力中の内容を保存してから、画面を再読み込みしてください。';
+	const workerFailure = () => new Error('Setting up fake worker failed: "x".');
+	const alertText = async () => (await screen.findByRole('alert')).textContent?.trim();
+
+	it.each([
+		['a 404', 404, 'text/plain'],
+		['the SPA page instead', 200, 'text/html; charset=utf-8']
+	])('asks for a reload when the worker is gone (%s)', async (_name, status, type) => {
+		workerAnswers(status, type);
+		const onerror = vi.fn();
+		render(PdfViewer, props(bytes(1), { onerror }));
+		await taskCount(1);
+		const error = workerFailure();
+		tasks[0].fail(error);
+
+		expect(await alertText()).toBe(RELOAD);
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+		expect(fetched.mock.calls[0][0]).toBe('/pdfjs/pdf.worker.min.mjs');
+		expect(onerror).toHaveBeenCalledExactlyOnceWith({ kind: 'open', error });
+	});
+
+	it('keeps the ordinary notice when the server cannot be reached', async () => {
+		fetched = vi.fn<typeof fetch>(async () => {
+			throw new TypeError('Failed to fetch');
+		});
+		render(PdfViewer, props(bytes(1)));
+		await taskCount(1);
+		tasks[0].fail(workerFailure());
+		expect(await alertText()).toBe(GENERAL);
+	});
+
+	it.each(['InvalidPDFException', 'PasswordException'])(
+		'does not ask for a reload for %s, and asks the server nothing',
+		async (name) => {
+			// Even if the worker is gone meanwhile (this one ran from the cache).
+			workerAnswers(404, 'text/plain');
+			render(PdfViewer, props(bytes(1)));
+			await taskCount(1);
+			tasks[0].fail(Object.assign(new Error('x'), { name }));
+			expect(await alertText()).toBe(GENERAL);
+			expect(fetched).not.toHaveBeenCalled();
+		}
+	);
+
+	it('asks the server nothing when the document opens', async () => {
+		render(PdfViewer, props(bytes(1)));
+		await taskCount(1);
+		tasks[0].open('A', 1);
+		await vi.waitFor(() => expect(drawn).toEqual(['A:1']));
+		expect(fetched).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['another document', () => bytes(2)],
+		['no document', () => null]
+	])('drops the answer about the worker after a switch to %s', async (_name, next) => {
+		const answer = deferred<Response>();
+		fetched = vi.fn<typeof fetch>(() => answer.promise);
+		const view = render(PdfViewer, props(bytes(1)));
+		await taskCount(1);
+		tasks[0].fail(workerFailure());
+		await vi.waitFor(() => expect(fetched).toHaveBeenCalled());
+		// Still loading while the answer is awaited; no notice yet.
+		expect(screen.getByRole('status')).toBeTruthy();
+		expect(screen.queryByRole('alert')).toBeNull();
+
+		const data = next();
+		await view.rerender(props(data));
+		expect(fetched.mock.calls[0][1]?.signal?.aborted).toBe(true);
+		if (data) {
+			await taskCount(2);
+			tasks[1].open('B', 1);
+			await vi.waitFor(() => expect(drawn).toEqual(['B:1']));
+		}
+		answer.resolve(new Response('', { status: 404 }));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('takes the reload notice from the messages prop', async () => {
+		workerAnswers(404, 'text/plain');
+		render(PdfViewer, props(bytes(1), { messages: { workerMissing: () => 'Reload the page.' } }));
+		await taskCount(1);
+		tasks[0].fail(workerFailure());
+		expect(await alertText()).toBe('Reload the page.');
 	});
 });
