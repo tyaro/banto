@@ -1775,3 +1775,378 @@ describe('createPanelPopOut: session (Issue #1128)', () => {
 		stop();
 	});
 });
+
+describe('createPanelPopOut: a closed notice of a window that focus has replaced (Issue #1308)', () => {
+	const flush = async () => {
+		for (let i = 0; i < 20; i += 1) await Promise.resolve();
+	};
+
+	/**
+	 * The plugin as far as these tests need it: `open` builds the window of an
+	 * id that has none (and only focuses one that is there), `list` names the
+	 * windows, `close` destroys one. `hold(command)` makes the next call of that
+	 * command wait - it takes effect (and answers) when the returned function
+	 * is called. The closed notice is not sent from here: the tests fire it,
+	 * since when it arrives is what they are about.
+	 */
+	function fakeWindows() {
+		const windows = new Set<string>();
+		const held = new Map<string, Promise<void>>();
+		let listError: unknown = null;
+		const invoke = vi.fn(async (command: string, args?: unknown): Promise<unknown> => {
+			const gate = held.get(command);
+			held.delete(command);
+			const id = (args as { id?: string } | undefined)?.id ?? '';
+			if (command === PANEL_LIST_COMMAND) {
+				// What the plugin answers is decided when it is asked, like the real one.
+				if (listError !== null) {
+					const error = listError;
+					if (gate) await gate;
+					throw error;
+				}
+				const answer = [...windows];
+				if (gate) await gate;
+				return answer;
+			}
+			if (gate) await gate;
+			if (command === PANEL_OPEN_COMMAND) {
+				windows.add(id);
+				return undefined;
+			}
+			if (command === PANEL_CLOSE_COMMAND) return windows.delete(id);
+			return undefined;
+		});
+		return {
+			invoke,
+			windows,
+			/** The user closes the window (its notice is fired by the test). */
+			userCloses: (id: string) => windows.delete(id),
+			failList: (error: unknown) => {
+				listError = error;
+			},
+			hold: (command: string) => {
+				let release!: () => void;
+				held.set(command, new Promise<void>((resolve) => (release = resolve)));
+				return release;
+			},
+			calls: (command: string) => invoke.mock.calls.filter(([name]) => name === command).length
+		};
+	}
+
+	function fakeStorage(initial: string[] = []) {
+		const state = { ids: initial };
+		return {
+			state,
+			storage: {
+				load: () => [...state.ids],
+				save: (ids: string[]) => {
+					state.ids = [...ids];
+				}
+			}
+		};
+	}
+
+	/** Connected, with "memo" out in a window. */
+	async function poppedOut(overrides: Partial<Parameters<typeof createPanelPopOut>[0]> = {}) {
+		const events = fakeListen();
+		const plugin = fakeWindows();
+		const restore = vi.fn();
+		const { state, storage } = fakeStorage();
+		const popOut = createPanelPopOut({
+			isTauri: () => true,
+			invoke: plugin.invoke,
+			listen: events.listen,
+			restore,
+			storage,
+			...overrides
+		});
+		const stop = popOut.connect();
+		await flush();
+		popOut.onPopOut?.(MEMO);
+		await flush();
+		expect(popOut.isPoppedOut('memo')).toBe(true);
+		expect(plugin.windows.has('memo')).toBe(true);
+		return { popOut, plugin, restore, events, state, stop };
+	}
+
+	it('the old notice that comes after focus has opened a new window does not put the panel back', async () => {
+		const { popOut, plugin, restore, events, state } = await poppedOut();
+		plugin.userCloses('memo');
+		// The menu is used before the notice has come: the plugin builds a new window.
+		await popOut.focus(MEMO);
+		expect(plugin.windows.has('memo')).toBe(true);
+
+		events.fire('memo');
+		await flush();
+		expect(restore).not.toHaveBeenCalled();
+		expect(popOut.isPoppedOut('memo')).toBe(true);
+		expect(state.ids).toEqual(['memo']);
+	});
+
+	it('the old notice that comes while focus is still opening the new window does not put the panel back', async () => {
+		const { popOut, plugin, restore, events, state } = await poppedOut();
+		plugin.userCloses('memo');
+		const opened = plugin.hold(PANEL_OPEN_COMMAND);
+		const focused = popOut.focus(MEMO);
+		await flush();
+
+		events.fire('memo');
+		await flush();
+		// Not decided before the open has answered: nothing is asked yet.
+		expect(plugin.calls(PANEL_LIST_COMMAND)).toBe(0);
+		expect(restore).not.toHaveBeenCalled();
+
+		opened();
+		await focused;
+		await flush();
+		expect(plugin.calls(PANEL_LIST_COMMAND)).toBe(1);
+		expect(restore).not.toHaveBeenCalled();
+		expect(popOut.isPoppedOut('memo')).toBe(true);
+		expect(state.ids).toEqual(['memo']);
+	});
+
+	it('closing the new window afterwards puts the panel back once, without asking the plugin again', async () => {
+		const { popOut, plugin, restore, events, state } = await poppedOut();
+		plugin.userCloses('memo');
+		await popOut.focus(MEMO);
+		events.fire('memo');
+		await flush();
+		expect(restore).not.toHaveBeenCalled();
+		const asked = plugin.calls(PANEL_LIST_COMMAND);
+
+		plugin.userCloses('memo');
+		events.fire('memo');
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(restore).toHaveBeenCalledWith('memo');
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+		expect(state.ids).toEqual([]);
+		await flush();
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(plugin.calls(PANEL_LIST_COMMAND)).toBe(asked);
+	});
+
+	it('a window that focus only brought to the front and that is closed right after puts the panel back', async () => {
+		const { popOut, plugin, restore, events, state } = await poppedOut();
+		await popOut.focus(MEMO);
+
+		plugin.userCloses('memo');
+		events.fire('memo');
+		await flush();
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(restore).toHaveBeenCalledWith('memo');
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+		expect(state.ids).toEqual([]);
+	});
+
+	it('a window closed while focus is bringing it to the front puts the panel back', async () => {
+		const { popOut, plugin, restore, events } = await poppedOut();
+		// The plugin has focused the window; its answer is on its way.
+		let answer!: () => void;
+		plugin.invoke.mockImplementationOnce(
+			() => new Promise<unknown>((resolve) => (answer = () => resolve(undefined)))
+		);
+		const focused = popOut.focus(MEMO);
+		await flush();
+		plugin.userCloses('memo');
+		events.fire('memo');
+		await flush();
+		expect(restore).not.toHaveBeenCalled();
+
+		answer();
+		await focused;
+		await flush();
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+	});
+
+	it('a window closed without any focus is put back at once, and the plugin is not asked', async () => {
+		const { popOut, plugin, restore, events } = await poppedOut();
+		plugin.userCloses('memo');
+		events.fire('memo');
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+		await flush();
+		expect(plugin.calls(PANEL_LIST_COMMAND)).toBe(0);
+	});
+
+	it('puts the panel back when the plugin cannot be asked (never a panel in neither place)', async () => {
+		const onListError = vi.fn();
+		const { popOut, plugin, restore, events, state } = await poppedOut({ onListError });
+		await popOut.focus(MEMO);
+		plugin.failList(new Error('banto-tauri-panel.list not allowed'));
+
+		plugin.userCloses('memo');
+		events.fire('memo');
+		await flush();
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+		expect(state.ids).toEqual([]);
+		// The panel did come back: not the "nothing was restored" report.
+		expect(onListError).not.toHaveBeenCalled();
+	});
+
+	it('the notice of the new window that comes while the old one is being checked puts the panel back once', async () => {
+		const { popOut, plugin, restore, events } = await poppedOut();
+		plugin.userCloses('memo');
+		await popOut.focus(MEMO);
+		const answer = plugin.hold(PANEL_LIST_COMMAND);
+		events.fire('memo');
+		await flush();
+		expect(plugin.calls(PANEL_LIST_COMMAND)).toBe(1);
+
+		// The new window is closed before the plugin's answer (which still names it) is here.
+		plugin.userCloses('memo');
+		events.fire('memo');
+		expect(restore).toHaveBeenCalledTimes(1);
+		answer();
+		await flush();
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+	});
+
+	it('an answer asked for before another focus opened a window is not trusted: the plugin is asked again', async () => {
+		const { popOut, plugin, restore, events } = await poppedOut();
+		await popOut.focus(MEMO);
+		plugin.userCloses('memo');
+		const answer = plugin.hold(PANEL_LIST_COMMAND);
+		events.fire('memo');
+		await flush();
+		expect(plugin.calls(PANEL_LIST_COMMAND)).toBe(1);
+
+		// The menu again, while the answer "no window" is on its way.
+		await popOut.focus(MEMO);
+		answer();
+		await flush();
+		expect(plugin.calls(PANEL_LIST_COMMAND)).toBe(2);
+		expect(restore).not.toHaveBeenCalled();
+		expect(popOut.isPoppedOut('memo')).toBe(true);
+
+		plugin.userCloses('memo');
+		events.fire('memo');
+		await flush();
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+	});
+
+	it('two windows closed and replaced before either notice: neither old notice puts the panel back', async () => {
+		const { popOut, plugin, restore, events, state } = await poppedOut();
+		plugin.userCloses('memo');
+		await popOut.focus(MEMO);
+		plugin.userCloses('memo');
+		await popOut.focus(MEMO);
+
+		events.fire('memo');
+		await flush();
+		events.fire('memo');
+		await flush();
+		expect(restore).not.toHaveBeenCalled();
+		expect(popOut.isPoppedOut('memo')).toBe(true);
+
+		// The third window's own notice.
+		plugin.userCloses('memo');
+		events.fire('memo');
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(state.ids).toEqual([]);
+	});
+
+	it('closeWindows during the check closes the new window, and neither notice restores the panel', async () => {
+		const { popOut, plugin, restore, events, state } = await poppedOut();
+		plugin.userCloses('memo');
+		await popOut.focus(MEMO);
+		const answer = plugin.hold(PANEL_LIST_COMMAND);
+		events.fire('memo');
+		await flush();
+
+		// A layout reset: the dock has the panel again.
+		await expect(popOut.closeWindows()).resolves.toEqual({ closed: ['memo'], failed: [] });
+		expect(plugin.windows.has('memo')).toBe(false);
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+		answer();
+		await flush();
+		// The notice of the window closeWindows closed.
+		events.fire('memo');
+		await flush();
+		expect(restore).not.toHaveBeenCalled();
+		expect(state.ids).toEqual([]);
+
+		// Nothing is left owed: a later pop-out comes back on its notice.
+		popOut.onPopOut?.(MEMO);
+		await flush();
+		expect(popOut.isPoppedOut('memo')).toBe(true);
+		plugin.userCloses('memo');
+		events.fire('memo');
+		await flush();
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(state.ids).toEqual([]);
+	});
+
+	it('closeWindows before the old notice: the old notice is the one swallowed, and the later one restores nothing', async () => {
+		const { popOut, plugin, restore, events, state } = await poppedOut();
+		plugin.userCloses('memo');
+		await popOut.focus(MEMO);
+		await expect(popOut.closeWindows()).resolves.toEqual({ closed: ['memo'], failed: [] });
+
+		events.fire('memo');
+		events.fire('memo');
+		await flush();
+		expect(restore).not.toHaveBeenCalled();
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+		expect(state.ids).toEqual([]);
+	});
+
+	it('stopped during the check: nothing is restored then, and the next connect() restores a panel without a window', async () => {
+		const { popOut, plugin, restore, events, state, stop } = await poppedOut();
+		await popOut.focus(MEMO);
+		plugin.userCloses('memo');
+		const answer = plugin.hold(PANEL_LIST_COMMAND);
+		events.fire('memo');
+		await flush();
+
+		stop();
+		answer();
+		await flush();
+		expect(restore).not.toHaveBeenCalled();
+		expect(popOut.isPoppedOut('memo')).toBe(true);
+		expect(state.ids).toEqual(['memo']);
+
+		popOut.connect();
+		await flush();
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+		expect(state.ids).toEqual([]);
+	});
+
+	it('reconnected during the check with the new window open: the panel stays out, and closing that window restores it once', async () => {
+		const { popOut, plugin, restore, events, state, stop } = await poppedOut();
+		plugin.userCloses('memo');
+		await popOut.focus(MEMO);
+		const answer = plugin.hold(PANEL_LIST_COMMAND);
+		events.fire('memo');
+		await flush();
+
+		stop();
+		popOut.connect();
+		await flush();
+		answer();
+		await flush();
+		expect(restore).not.toHaveBeenCalled();
+		expect(popOut.isPoppedOut('memo')).toBe(true);
+
+		plugin.userCloses('memo');
+		events.fire('memo');
+		await flush();
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(popOut.isPoppedOut('memo')).toBe(false);
+		expect(state.ids).toEqual([]);
+	});
+
+	it('withdraws no ticket of the new window on the old notice (session)', async () => {
+		const session = { admit: vi.fn(() => 'ticket'), revoke: vi.fn() };
+		const { popOut, plugin, events } = await poppedOut({ session });
+		plugin.userCloses('memo');
+		await popOut.focus(MEMO);
+		events.fire('memo');
+		await flush();
+		expect(session.revoke).not.toHaveBeenCalled();
+	});
+});
