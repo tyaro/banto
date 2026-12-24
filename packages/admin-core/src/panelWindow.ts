@@ -796,6 +796,9 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 		for (;;) {
 			await opensSettled(id);
 			if (!live()) return;
+			// Another `open` may have started before this went on: its window is
+			// not in the answer yet, and `asked` below would count it as known.
+			if (opens.has(id)) continue;
 			const asked = generationOf(id);
 			let open: string[] | null = null;
 			try {

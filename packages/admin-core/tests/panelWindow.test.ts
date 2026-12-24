@@ -1959,6 +1959,27 @@ describe('createPanelPopOut: a closed notice of a window that focus has replaced
 		expect(popOut.isPoppedOut('memo')).toBe(false);
 	});
 
+	it('a focus that starts right after the notice is waited for before the plugin is asked', async () => {
+		const { popOut, plugin, restore, events, state } = await poppedOut();
+		await popOut.focus(MEMO);
+		plugin.userCloses('memo');
+		const opened = plugin.hold(PANEL_OPEN_COMMAND);
+		// No open is in flight when the notice comes; one starts in the same tick.
+		events.fire('memo');
+		const focused = popOut.focus(MEMO);
+		await flush();
+		expect(plugin.calls(PANEL_LIST_COMMAND)).toBe(0);
+		expect(restore).not.toHaveBeenCalled();
+
+		opened();
+		await focused;
+		await flush();
+		expect(plugin.windows.has('memo')).toBe(true);
+		expect(restore).not.toHaveBeenCalled();
+		expect(popOut.isPoppedOut('memo')).toBe(true);
+		expect(state.ids).toEqual(['memo']);
+	});
+
 	it('a window closed without any focus is put back at once, and the plugin is not asked', async () => {
 		const { popOut, plugin, restore, events } = await poppedOut();
 		plugin.userCloses('memo');
