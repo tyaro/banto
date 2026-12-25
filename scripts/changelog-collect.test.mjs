@@ -129,22 +129,37 @@ test('断片が 0 個なら何もせず成功する', (t) => {
 	assert.equal(changelogOf(root), 'no section\n');
 });
 
-test('途中で止まった後の再実行は、同じ項目を 2 度足さない', (t) => {
+test('[Unreleased] に同じ文がある断片は、足しも消しもせずに止まる', (t) => {
 	const files = { '1.md': '- a\n  - 詳しく\n', '2.md': '- b\n' };
-	const expected = CHANGELOG.replace('- old\n', '- old\n- a\n  - 詳しく\n- b\n');
-	// CHANGELOG.md を置き換えた直後と、1 件だけ消した後。間に新しい断片が増えても、それだけ足す。
-	for (const left of [['1.md', '2.md'], ['2.md']]) {
-		const root = tempRepo(t, Object.fromEntries(left.map((n) => [n, files[n]])), expected);
-		assert.equal(run(root).status, 0);
-		assert.equal(changelogOf(root), expected);
-		assert.deepEqual(filesOf(root), ['README.md']);
+	const collected = CHANGELOG.replace('- old\n', '- old\n- a\n  - 詳しく\n- b\n');
+	const cases = [
+		// 中断の残り: CHANGELOG.md を置き換えた直後と、1 件だけ消した後。
+		[files, collected, ['1.md', '2.md']],
+		[{ '2.md': files['2.md'] }, collected, ['2.md']],
+		// 別の PR の、たまたま同じ文の新しい断片。ほかの正しい断片も足さない。
+		[{ '2000.md': '- old\n', '3.md': '- c\n' }, CHANGELOG, ['2000.md']]
+	];
+	for (const [fragments, changelog, reported] of cases) {
+		const root = tempRepo(t, fragments, changelog);
+		for (const args of [[], ['--check'], ['--dry-run']]) {
+			const res = run(root, ...args);
+			assert.equal(res.status, 1);
+			for (const name of Object.keys(fragments)) {
+				assert.equal(res.stderr.includes(`changelog.d/${name}: 同じ文が`), reported.includes(name));
+			}
+			assert.equal(changelogOf(root), changelog);
+			assert.deepEqual(filesOf(root), [...Object.keys(fragments), 'README.md'].sort());
+		}
 	}
-	const root = tempRepo(t, { '2.md': files['2.md'], '3.md': '- c\n' }, expected);
-	assert.equal(run(root).status, 0);
-	assert.equal(changelogOf(root), expected.replace('- b\n', '- b\n- c\n'));
 });
 
-test('前の版と同じ文・一部だけ同じ項目は、まとめ済みとみなさない', (t) => {
+test('同じ文の断片どうしは、どちらも足す', (t) => {
+	const root = tempRepo(t, { '1.md': '- a\n', '2.md': '- a\n' });
+	assert.equal(run(root).status, 0);
+	assert.equal(changelogOf(root), CHANGELOG.replace('- old\n', '- old\n- a\n- a\n'));
+});
+
+test('前の版と同じ文・一部だけ同じ項目は、同じ文とみなさない', (t) => {
 	const root = tempRepo(t, { '1.md': '- first\n', '2.md': '- old\n  - 続き\n', '3.md': '- ol\n' });
 	assert.equal(run(root).status, 0);
 	assert.equal(

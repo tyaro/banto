@@ -150,8 +150,9 @@
 1. **準備 PR**: `[Unreleased]` の切り出しと版上げ。**タグは打たない**。
    - 最初に `pnpm changelog:collect` で `changelog.d/` の断片を `[Unreleased]` の末尾へまとめる
      （断片は消える。足される項目は `--dry-run` で先に見られる）。版の判定と切り出しはその後。
-     準備 PR 用のきれいな worktree で、1 人で行う。途中で止まったら、CHANGELOG.md を直す前にもう一度走らせる
-     （`[Unreleased]` に既にある断片は、足さずに消すだけになる）。
+     準備 PR 用のきれいな worktree（未コミットの変更が無い状態）で、1 人で行う。途中で止まったら
+     `git restore CHANGELOG.md changelog.d` で元に戻してからやり直す。`[Unreleased]` と同じ文の断片が
+     あると、中断の残りか別の変更かを決められないので、何も変えずに止まる。
    - 次の版を決める前に、`git diff -U0 <前タグ> HEAD -- 'crates/*/src/*'` の `^-\s*pub` と
      `packages/*/src/index.ts` の削除された export を見る。
    - CHANGELOG の B 節（テンプレート）は、`git diff --stat vX.Y.Z HEAD -- apps/admin-template/src` で

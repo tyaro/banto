@@ -7,8 +7,8 @@
  *
  * 並び順: 番号の昇順（同じ番号は名前なし → 名前順）、番号の無いものは後ろに名前順。
  * 書式の誤りが 1 つでもあれば、何も書き換えずに exit 1。
- * 途中で止まったとき（CHANGELOG.md を置き換えた後、断片を消し終える前）は、もう一度走らせる:
- * 同じ文が `[Unreleased]` に既にある断片は、足さずに消すだけにする。
+ * 同じ文が `[Unreleased]` に既にある断片も誤りにする: 前の実行が途中で止まった残りか、たまたま
+ * 同じ文の別の変更かは、文からは決められない。足せば二重になり、消せば記録を失うので、人が決める。
  *
  * 実行:
  *   node scripts/changelog-collect.mjs            まとめて断片を消す（README.md は残す）
@@ -112,7 +112,7 @@ function unreleasedRange(changelog) {
  * body がそのまま（行の単位で）`[Unreleased]` にあるか。ほかの版の節は見ない（前の版と
  * 同じ文の断片を落とさない）。続きの字下げの行があれば、別の項目とみなす。
  */
-export function isCollected(changelog, body) {
+export function isInUnreleased(changelog, body) {
 	const range = unreleasedRange(changelog);
 	if (!range) return false;
 	const section = `${changelog.slice(range.index, range.end)}\n`;
@@ -130,7 +130,6 @@ export function isCollected(changelog, body) {
 export function insertIntoUnreleased(changelog, bodies) {
 	const range = unreleasedRange(changelog);
 	if (!range) return null;
-	if (bodies.length === 0) return changelog;
 	const contentEnd = range.end;
 	const before = changelog.slice(0, contentEnd);
 	let after = changelog.slice(contentEnd);
@@ -143,13 +142,11 @@ export function insertIntoUnreleased(changelog, bodies) {
 
 /**
  * まとめる内容を作る（何も書かない）。
- * `{ errors, fragments, collected, changelog }`。collected は `[Unreleased]` に既にある断片
- * （足さずに消すだけ）。断片が 0 個か errors があれば changelog は null。
+ * `{ errors, fragments, changelog }`。断片が 0 個か errors があれば changelog は null。
  */
 export function planCollect(root = ROOT) {
 	const { fragments, errors } = readFragments(root);
 	let changelog = null;
-	let collected = [];
 	if (errors.length === 0 && fragments.length > 0) {
 		const file = path.join(root, CHANGELOG);
 		const text = fs.existsSync(file) ? readUtf8(file) : null;
@@ -157,15 +154,20 @@ export function planCollect(root = ROOT) {
 		else if (text.includes('\r'))
 			errors.push(`${CHANGELOG}: 改行が CRLF（または CR）です（LF にする）`);
 		else {
-			collected = fragments.filter((f) => isCollected(text, f.body));
 			changelog = insertIntoUnreleased(
 				text,
-				fragments.filter((f) => !collected.includes(f)).map((f) => f.body)
+				fragments.map((f) => f.body)
 			);
 			if (changelog === null) errors.push(`${CHANGELOG}: \`## [Unreleased]\` の節がありません`);
+			for (const f of fragments.filter((f) => isInUnreleased(text, f.body))) {
+				errors.push(
+					`${f.path}: 同じ文が ${CHANGELOG} の [Unreleased] に既にあります。まとめる途中で止まった残りなら \`git restore ${CHANGELOG} ${FRAGMENT_DIR}\` で戻してからやり直し、別の変更なら番号を入れるなどして文を分けてください`
+				);
+			}
+			if (errors.length > 0) changelog = null;
 		}
 	}
-	return { errors, fragments, collected, changelog };
+	return { errors, fragments, changelog };
 }
 
 function main(argv) {
@@ -178,7 +180,7 @@ function main(argv) {
 		console.error('[changelog-collect] --require-empty は --check と一緒に使います');
 		return 1;
 	}
-	const { errors, fragments, collected, changelog } = planCollect();
+	const { errors, fragments, changelog } = planCollect();
 	if (errors.length > 0) {
 		for (const e of errors) console.error(e);
 		console.error(`[changelog-collect] ${errors.length} 件の誤り。何も書き換えていません。`);
@@ -200,10 +202,7 @@ function main(argv) {
 		return 0;
 	}
 	if (argv.includes('--dry-run')) {
-		for (const f of fragments) {
-			const note = collected.includes(f) ? '（[Unreleased] に既にある。足さずに消す）' : '';
-			console.log(`# ${f.path}${note}\n${f.body}`);
-		}
+		for (const f of fragments) console.log(`# ${f.path}\n${f.body}`);
 		console.log(`[changelog-collect] --dry-run: ${fragments.length} 件（変更しません）。`);
 		return 0;
 	}
@@ -213,13 +212,8 @@ function main(argv) {
 	fs.writeFileSync(tmp, changelog);
 	fs.renameSync(tmp, file);
 	for (const f of fragments) fs.rmSync(path.join(ROOT, f.path));
-	for (const f of collected) {
-		console.log(
-			`[changelog-collect] ${f.path} は [Unreleased] に既にあるので、消すだけにしました。`
-		);
-	}
 	console.log(
-		`[changelog-collect] ${fragments.length - collected.length} 件を ${CHANGELOG} の [Unreleased] へまとめました。`
+		`[changelog-collect] ${fragments.length} 件を ${CHANGELOG} の [Unreleased] へまとめました。`
 	);
 	return 0;
 }
