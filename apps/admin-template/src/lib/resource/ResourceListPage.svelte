@@ -162,6 +162,7 @@
 		initialLoadMode,
 		listLoadModes
 	} from './listState';
+	import { readAllRows } from './exportRows';
 	import {
 		SAVED_VIEW_LIMIT,
 		VIEW_LABEL_MAX,
@@ -1433,6 +1434,9 @@
 	// implementations in lockstep). Entries on a column that is not a real
 	// resource column (a client-only derived field) are dropped
 	// (`exportListParams`).
+	/** The export stops once the screen is left or the session changes owner. */
+	const isExportActive = () => !destroyed && isCurrentSessionScope(scope);
+
 	async function handleExport(): Promise<void> {
 		if (exporting) return;
 		exporting = true;
@@ -1440,14 +1444,19 @@
 			const active = mode === 'client' ? clientGridState : serverGridState;
 			const validFields = new Set(csvColumns.map((column) => column.id));
 			const { sort, filters } = exportListParams(active, validFields);
-
-			const result = await getDataProvider().getList<ResourceRow>(name, {
-				pagination: { offset: 0, limit: 20_000 },
-				sort,
-				filters,
-				// #555 (3): the rows on screen are also narrowed by the quick search.
-				search
-			});
+			// #1325: every matching row, read in pages. The conditions are those of
+			// the press (a later search must not change the pages half way).
+			// #555 (3): the rows on screen are also narrowed by the quick search.
+			const result = await readAllRows<ResourceRow>(
+				(params) => getDataProvider().getList<ResourceRow>(name, params),
+				{ sort, filters, search },
+				{ isActive: isExportActive }
+			);
+			if (result.kind === 'stopped') return;
+			if (result.kind === 'changed') {
+				notify('error', m['resource.exportChanged']());
+				return;
+			}
 			const csv = csvForExcel(toCsv(csvColumns, result.rows, { formulaSafe: true }));
 			const filename = csvFilename(name);
 			if (getBantoMode() === 'tauri' && toFolder) {
@@ -1474,7 +1483,7 @@
 				notify('success', m['resource.exported']({ count: result.rows.length }));
 			}
 		} catch (err) {
-			notify('error', isProviderError(err) ? err.message : String(err));
+			if (isExportActive()) notify('error', isProviderError(err) ? err.message : String(err));
 		} finally {
 			exporting = false;
 		}
@@ -1667,6 +1676,12 @@
 	let serverGridRef: ReturnType<typeof ResourceServerGrid> | undefined = $state();
 	function focusGrid() {
 		pageEl?.querySelector<HTMLElement>('[role="grid"]')?.focus();
+	}
+	// #1325: the pressed button goes away with the client grid; keep the focus on the list.
+	async function switchToServer() {
+		mode = 'server';
+		await tick();
+		focusGrid();
 	}
 </script>
 
@@ -2086,6 +2101,7 @@
 			onSelectionChange={handleSelectionChange}
 			bulkActions={canBulkDelete ? bulkDeleteActions : undefined}
 			empty={emptyList}
+			onSwitchToServer={hasServer ? switchToServer : undefined}
 		/>
 	{:else}
 		<ResourceServerGrid

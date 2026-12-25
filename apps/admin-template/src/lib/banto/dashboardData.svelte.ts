@@ -33,20 +33,18 @@ import {
 	type DashboardDimension,
 	type DashboardFilter
 } from './dashboardPeriod';
+import { ROW_READ_LIMIT, rowsTruncated } from '#lib/resource/rowLimit.js';
 import type { Item } from './sampleData';
 
-/** The most rows one read asks for (the same limit the page and each panel used before W1). */
-export const DASHBOARD_ROW_LIMIT = 20_000;
+/** The most rows one read asks for: the app-wide limit (`$lib/resource/rowLimit`, #1325). */
+export const DASHBOARD_ROW_LIMIT = ROW_READ_LIMIT;
 
 /**
- * Did the read leave rows out (the server holds more than the `DASHBOARD_ROW_LIMIT` it read)?
- * `readRows` is the count BEFORE the period narrows anything: narrowing is not a truncation
+ * Truncation of the dashboard's read (`rowsTruncated`): narrowing by the period is not one
  * (#882 D3, crossfilter-drilldown-design §7.2). Then the dashboard's numbers cover the rows read,
  * while the list a mark opens shows every row that matches.
  */
-export function rowsTruncated(totalCount: number, readRows: number): boolean {
-	return totalCount > readRows;
-}
+export { rowsTruncated };
 
 /** What a widget / the KPI strip may read. Read-only: only the owner loads and disposes. */
 export interface DashboardData {

@@ -17,6 +17,7 @@
 	} from '@banto/charts';
 	import { createListResource } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
+	import { ROW_READ_LIMIT, rowsTruncated } from '#lib/resource/rowLimit.js';
 	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
@@ -46,7 +47,7 @@
 	}
 
 	const list = createListResource<Item>('items', {
-		initialParams: { pagination: { offset: 0, limit: 20_000 } }
+		initialParams: { pagination: { offset: 0, limit: ROW_READ_LIMIT } }
 	});
 
 	$effect(() => {
@@ -74,6 +75,15 @@
 
 <div class="page">
 	<PageHeader hideTitle title={m['nav.chartGallery']()} description={m['chartGallery.intro']()} />
+
+	{#if rowsTruncated(list.totalCount, list.rows.length)}
+		<p class="truncated-note" role="status">
+			{m['resource.truncatedAggregate']({
+				total: formatCount(list.totalCount),
+				shown: formatCount(list.rows.length)
+			})}
+		</p>
+	{/if}
 
 	{#if list.loading && list.rows.length === 0}
 		<LoadingState label={m['items.loadingData']()} />
@@ -182,6 +192,12 @@
 </div>
 
 <style>
+	.truncated-note {
+		margin: 0;
+		color: var(--banto-text-muted);
+		font-size: var(--banto-font-size-sm);
+	}
+
 	.page {
 		display: flex;
 		flex-direction: column;

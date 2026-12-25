@@ -5364,6 +5364,45 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(page.getByText(note)).toHaveCount(0);
 	});
 
+	// #1325: the client-mode list and the report read at most 20,000 rows and must say so. The
+	// server's count is raised in the answer: the demo data never reaches the limit.
+	test('13k9b. items: a list and a report cut at the row limit say so', async () => {
+		const patch = async (route: Route) => {
+			const request = route.request();
+			const body = request.postDataJSON() as { pagination?: { limit?: number } } | null;
+			if (request.method() !== 'POST' || body?.pagination?.limit !== 20_000) {
+				return route.fallback();
+			}
+			const response = await route.fetch();
+			const json = (await response.json()) as { totalCount: number };
+			await route.fulfill({ response, json: { ...json, totalCount: 20_005 } });
+		};
+		await page.route('**/api/items/list', patch);
+		try {
+			await page.goto('/items');
+			await chooseItemsMode(page, { trigger: '表示', item: '全件を読み込む（グループ化できる）' });
+			const notice = page.getByRole('status').filter({ hasText: '全 20,005 件のうち先頭' });
+			await expect(notice).toBeVisible();
+			await expect(notice).toContainText('検索・絞り込み・並べ替え・グループの集計も');
+			await page.getByRole('button', { name: '少しずつ読み込む方式に切り替える' }).click();
+			await expectItemsMode(
+				page,
+				{ trigger: '表示', item: '少しずつ読み込む（大量データ向け）' },
+				true
+			);
+			await chooseItemsMode(page, { trigger: '表示', item: '全件を読み込む（グループ化できる）' });
+			await expect(notice).toBeVisible();
+
+			await page.goto('/items/report');
+			await expect(page.locator('.report-body')).toContainText('注意: 全20,005件のうち先頭');
+			await page.emulateMedia({ media: 'print' });
+			await expect(page.getByText('注意: 全20,005件のうち先頭')).toBeVisible();
+		} finally {
+			await page.emulateMedia({ media: null });
+			await page.unroute('**/api/items/list', patch);
+		}
+	});
+
 	// The popped-out window (Tauri `WebviewWindow`, here its route in a plain tab) has no
 	// drill-down: the donut is an image, nothing in it takes the focus.
 	test('13k10. dashboard: the panel route has no selectable marks and nothing takes the focus', async () => {
