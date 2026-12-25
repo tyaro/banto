@@ -31,9 +31,17 @@ function userKey(snapshot: SessionSnapshot): string {
 	return snapshot.owner !== null ? `owner:${snapshot.owner}` : `unowned:${snapshot.generation}`;
 }
 
-/** The user before the first snapshot seen: known when that one is a session being confirmed again. */
+/**
+ * The user before the first snapshot seen. `null` (whoever is confirmed first
+ * is no change) only at start-up: an `unknown` that is not the initial one
+ * (`generation` 0) follows a confirmed state, and without a known owner the
+ * next confirmed user cannot be shown to be the same.
+ */
 function userBefore(snapshot: SessionSnapshot): string | null {
-	return snapshot.previousActiveOwner !== null ? `owner:${snapshot.previousActiveOwner}` : null;
+	if (snapshot.previousActiveOwner !== null) return `owner:${snapshot.previousActiveOwner}`;
+	return snapshot.status === 'unknown' && snapshot.generation > 0
+		? `unowned:${snapshot.generation}`
+		: null;
 }
 
 /** Call `onChange` each time the confirmed user changes; returns the unsubscribe function. */

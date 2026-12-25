@@ -105,6 +105,13 @@ describe('watching from a session being confirmed again', () => {
 	});
 });
 
+it('watching from an account without an accountId being confirmed again: anyone next is another user', () => {
+	const t = setup({ status: 'unknown', generation: 2 });
+	t.store.push('error', 'on screen');
+	t.commit(bob);
+	expect(t.messages()).toEqual([]);
+});
+
 describe('createUserNotify (#1326)', () => {
 	function held(t: ReturnType<typeof setup>) {
 		return createUserNotify(t.controller, (kind, message) => void t.store.push(kind, message));

@@ -144,6 +144,33 @@ describe.each(operations)('%s: a late failure', (name, start) => {
 		expect(toasts).toEqual(expected);
 	});
 
+	it.each([
+		['another user', BOB],
+		['the same login name', { id: 'shared', name: 'Shared', role: 'admin' }]
+	])(
+		'first followed while an account without an accountId is confirmed again: %s',
+		async (_label, next) => {
+			const t = setup();
+			await t.confirm({ id: 'shared', name: 'Shared', role: 'admin' });
+			t.change();
+			const { status, previousActiveOwner } = getSessionController().snapshot;
+			expect([status, previousActiveOwner]).toEqual(['unknown', null]);
+			const running = start();
+			await t.confirm(next);
+			await fail(running);
+			expect(toasts).toEqual([]);
+		}
+	);
+
+	it('is toasted when started before the first confirmation of all', async () => {
+		const t = setup();
+		expect(getSessionController().snapshot.status).toBe('unknown');
+		const running = start();
+		await t.confirm(ALICE);
+		await fail(running);
+		expect(toasts).toEqual(['error:failed']);
+	});
+
 	it('is toasted without a confirmed session', async () => {
 		setup();
 		await fail(start());
