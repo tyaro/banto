@@ -22,9 +22,12 @@
  * The filter is not saved, and changing it reads nothing again: narrowing happens here, on the rows
  * already read. Without `filter` (the pop-out route) nothing is narrowed.
  *
+ * #1326: a failed read is not "0 rows". `error` / `loaded` say what happened (`readState.svelte.ts`);
+ * the page and the pop-out route draw the failure, the widgets do not.
+ *
  * App layer, items demo: removed with the dashboard page by `scripts/scaffold.mjs` (`removeDashboard`).
  */
-import { createListResource } from '@banto/admin-core';
+import { createListResource, type ProviderError } from '@banto/admin-core';
 import { computeStatTiles, type StatTiles } from './dashboard';
 import {
 	DASHBOARD_DIMENSIONS,
@@ -33,6 +36,7 @@ import {
 	type DashboardDimension,
 	type DashboardFilter
 } from './dashboardPeriod';
+import { createReadState } from '#lib/resource/readState.svelte.js';
 import { ROW_READ_LIMIT, rowsTruncated } from '#lib/resource/rowLimit.js';
 import type { Item } from './sampleData';
 
@@ -55,6 +59,10 @@ export interface DashboardData {
 	readonly rows: Item[];
 	/** A read is in flight. */
 	readonly loading: boolean;
+	/** The last settled read's failure (kept while a reload is in flight). `rows` are then the earlier read's, if any. */
+	readonly error: ProviderError | null;
+	/** There are rows to show (`ReadState.loaded`). While `false`, `rows` / `stats` / `totalCount` are not numbers to show. */
+	readonly loaded: boolean;
 	/** The server's count of all rows (may exceed what was read past `DASHBOARD_ROW_LIMIT`). Never narrowed. */
 	readonly totalCount: number;
 	/** The read left rows out (`rowsTruncated`): the numbers cover the rows read, not every row. Never narrowed. */
@@ -111,6 +119,7 @@ export function createDashboardData(options: DashboardDataOptions = {}): Dashboa
 	const list = createListResource<Item>('items', {
 		initialParams: { pagination: { offset: 0, limit: DASHBOARD_ROW_LIMIT } }
 	});
+	const read = createReadState(list);
 	const filterNow = () => options.filter?.() ?? DEFAULT_DASHBOARD_FILTER;
 	const allStats = $derived(computeStatTiles(list.rows));
 	// With nothing to narrow by `rows` is `list.rows` itself, and `stats` is `allStats` (the
@@ -138,6 +147,12 @@ export function createDashboardData(options: DashboardDataOptions = {}): Dashboa
 		},
 		get loading() {
 			return list.loading;
+		},
+		get error() {
+			return read.error;
+		},
+		get loaded() {
+			return read.loaded;
 		},
 		get totalCount() {
 			return list.totalCount;
@@ -169,6 +184,12 @@ export function createDashboardData(options: DashboardDataOptions = {}): Dashboa
 		get loading() {
 			return pageView.loading;
 		},
+		get error() {
+			return pageView.error;
+		},
+		get loaded() {
+			return pageView.loaded;
+		},
 		get totalCount() {
 			return pageView.totalCount;
 		},
@@ -182,6 +203,9 @@ export function createDashboardData(options: DashboardDataOptions = {}): Dashboa
 		byPeriod: periodView,
 		without: (dimension) => withoutViews[dimension],
 		load: () => list.load(),
-		dispose: () => list.dispose()
+		dispose: () => {
+			read.dispose();
+			list.dispose();
+		}
 	};
 }

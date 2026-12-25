@@ -32,6 +32,8 @@ function dataOf(rows: Item[]): DashboardData {
 		loading: false,
 		totalCount: rows.length,
 		truncated: false,
+		error: null,
+		loaded: true,
 		stats: computeStatTiles(rows)
 	};
 }
