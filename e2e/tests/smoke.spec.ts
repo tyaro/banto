@@ -1213,11 +1213,19 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	});
 
 	// #1328: a failed load shows what the server answered (the ID an
-	// administrator looks up in the log) on both list modes and the detail page.
+	// administrator looks up in the log) on both list modes, the detail page and
+	// the history tab. An internal error without an ID (an older server) may
+	// carry the database's text: that is not shown.
 	test('3d2b. items: a failed load shows the error ID; a successful reload clears it', async () => {
 		const body = JSON.stringify({ kind: 'storage', message: 'internal error (id: 1a2b3c4d)' });
 		const fail = (route: Route) =>
 			route.fulfill({ status: 500, contentType: 'application/json', body });
+		const failOld = (route: Route) =>
+			route.fulfill({
+				status: 500,
+				contentType: 'application/json',
+				body: JSON.stringify({ kind: 'storage', message: 'no such table: secret_table' })
+			});
 		const banner = page.getByRole('alert').filter({ hasText: '読み込みに失敗しました' });
 		const openButtons = page.getByRole('button', { name: /^ID \d+ を開く$/ });
 		const listUrl = (url: URL) => url.pathname === '/api/items/list';
@@ -1244,6 +1252,15 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			} finally {
 				await page.unroute(listUrl, fail);
 			}
+			await page.route(listUrl, failOld);
+			try {
+				await page.getByRole('button', { name: '再読み込み', exact: true }).click();
+				await expect(banner).toContainText('続くときは管理者に連絡してください');
+				await expect(banner).not.toContainText('secret_table');
+				await expect(banner).not.toContainText('通信状態');
+			} finally {
+				await page.unroute(listUrl, failOld);
+			}
 			await page.getByRole('button', { name: '再読み込み', exact: true }).click();
 			await expect(openButtons.first()).toBeVisible();
 			await expect(banner).toHaveCount(0);
@@ -1264,6 +1281,24 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await page.getByRole('button', { name: '再読み込み', exact: true }).click();
 		await expect(page.getByRole('spinbutton', { name: /^価格/ })).toBeVisible();
 		await expect(banner).toHaveCount(0);
+
+		const auditUrl = (url: URL) => url.pathname === '/api/audit-log/list';
+		await page.goto(`/items?id=${itemId}`);
+		const drawer = itemDrawer(page, itemId);
+		await expect(drawer).toBeVisible();
+		const historyError = drawer
+			.getByRole('alert')
+			.filter({ hasText: '履歴を読み込めませんでした' });
+		await page.route(auditUrl, fail);
+		try {
+			await drawer.getByRole('tab', { name: '履歴', exact: true }).click();
+			await expect(historyError).toContainText('(ID: 1a2b3c4d)');
+		} finally {
+			await page.unroute(auditUrl, fail);
+		}
+		await drawer.getByRole('button', { name: '再読み込み', exact: true }).click();
+		await expect(drawer.getByRole('tab', { name: '履歴', exact: true })).toBeVisible();
+		await expect(historyError).toHaveCount(0);
 	});
 
 	// #555 (4): the dashboard's 在庫僅少 tile opens /items on the `low-stock`

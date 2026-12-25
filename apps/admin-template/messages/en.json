@@ -369,6 +369,7 @@
   "resource.notFoundDesc": "It may have been deleted, or the URL may be incorrect.",
   "resource.loadError": "Failed to load",
   "resource.loadErrorDesc": "Check your connection and reload.",
+  "resource.loadErrorInternal": "An internal server error occurred. If it keeps happening, contact your administrator.",
   "resource.loadTimeout": "The server did not answer within {seconds} seconds.",
   "resource.malformedResult": "The server's answer was not in the expected form.",
   "resource.deleteConfirm": "Delete this record?",

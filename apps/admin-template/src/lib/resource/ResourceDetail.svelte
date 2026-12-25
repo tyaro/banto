@@ -86,7 +86,7 @@
 	import { resourcePermissions } from './permissions';
 	import { sendingWhile } from './sessionUpload';
 	import type { AppResourceDefinition, ResourceRow } from './types';
-	import { isInternalFailure, loadFailureDetail } from './loadFailure';
+	import { isInternalFailure, loadFailureDescription, loadFailureDetail } from './loadFailure';
 
 	interface Props {
 		resource: AppResourceDefinition;
@@ -584,8 +584,8 @@
 		<ErrorState
 			title={m['resource.loadError']()}
 			description={isInternalFailure(formResource.error)
-				? loadFailureDetail(formResource.error)
-				: `${m['resource.loadErrorDesc']()} ${loadFailureDetail(formResource.error)}`}
+				? (loadFailureDetail(formResource.error) ?? undefined)
+				: loadFailureDescription(formResource.error, m['resource.loadErrorDesc']())}
 		>
 			{#snippet action()}
 				<div class="error-actions">

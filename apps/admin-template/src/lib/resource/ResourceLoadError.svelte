@@ -13,13 +13,15 @@
 	}
 
 	let { error, onReload }: Props = $props();
+
+	const detail = $derived(loadFailureDetail(error));
 </script>
 
 <div class="load-error">
 	<p role="alert">
 		<strong>{m['resource.loadError']()}</strong>
 		{#if !isInternalFailure(error)}<span>{m['resource.loadErrorDesc']()}</span>{/if}
-		<span>{loadFailureDetail(error)}</span>
+		{#if detail !== null}<span>{detail}</span>{/if}
 	</p>
 	<button type="button" class="banto-btn banto-btn--secondary" onclick={onReload}>
 		{m['common.reload']()}
