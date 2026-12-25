@@ -51,6 +51,7 @@ use admin_template_core::first_boot::seed_first_boot_settings;
 // [scaffold:items] begin
 use admin_template_core::items::{ImportResult, Item, ItemImportRow, ItemInput, ItemsService};
 // [scaffold:items] end
+use admin_template_core::list_views::SharedViews;
 use admin_template_core::message_overrides::{
     message_language_audit_detail, message_overrides_audit_detail, MessageLanguage,
     MessageLanguageList, MessageLanguageSettings, MessageLanguagesDelivery, MessageOverrideInput,
@@ -3922,6 +3923,62 @@ async fn login_notice_set_body(state: &AppState, notice: &str) -> Result<String,
     Ok(saved)
 }
 
+// --- Shared list views (Issue #1312) -----------------------------------------
+//
+// The Tauri twins of `/api/list-views/{resource}`: the same service, the same
+// floors and the same audit row (`origin` aside, conventions §1).
+
+/// The shared views of one resource (any role). A derived app that limits who
+/// may read a resource must add its own check here and to the REST GET.
+#[tauri::command]
+async fn list_views_get(
+    state: State<'_, AppState>,
+    resource: String,
+) -> Result<SharedViews, BantoError> {
+    list_views_get_body(&state, &resource).await
+}
+
+async fn list_views_get_body(state: &AppState, resource: &str) -> Result<SharedViews, BantoError> {
+    require_role(state, Role::Viewer, "list_views").await?;
+    state.settings.shared_views_get(resource).await
+}
+
+/// Replace the shared views of one resource (`admin`).
+#[tauri::command]
+async fn list_views_set(
+    state: State<'_, AppState>,
+    resource: String,
+    value: String,
+    if_revision: String,
+) -> Result<SharedViews, BantoError> {
+    list_views_set_body(&state, &resource, &value, &if_revision).await
+}
+
+async fn list_views_set_body(
+    state: &AppState,
+    resource: &str,
+    value: &str,
+    if_revision: &str,
+) -> Result<SharedViews, BantoError> {
+    let actor = require_role(state, Role::Admin, "list_views").await?;
+    let saved = state
+        .settings
+        .shared_views_set(resource, value, if_revision)
+        .await?;
+    if let Some(detail) = saved.audit_detail {
+        record_ok(
+            &state.audit,
+            &actor,
+            "update",
+            "list_views",
+            Some(resource),
+            Some(detail),
+        )
+        .await;
+    }
+    Ok(saved.current)
+}
+
 // --- Message overrides (Issue #1266, ADR-0044 decision 6) ---------------
 //
 // The Tauri twins of `/api/message-overrides*`
@@ -4247,6 +4304,11 @@ async fn settings_set_body(
     if key == "login.notice" {
         return Err(BantoError::BadRequest(
             "ログイン画面のお知らせは login_notice_set で変更してください".to_string(),
+        ));
+    }
+    if SettingsService::is_shared_views_key(&key) {
+        return Err(BantoError::BadRequest(
+            "共有ビューは list_views_set で変更してください".to_string(),
         ));
     }
     state.settings.set(&key, &value).await?;
@@ -6814,6 +6876,8 @@ pub fn run() {
             settings_set,
             login_notice_get,
             login_notice_set,
+            list_views_get,
+            list_views_set,
             message_overrides_get,
             message_overrides_list,
             message_overrides_save,

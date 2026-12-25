@@ -427,6 +427,13 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
   権限）。UI 設定だけは別コマンド `ui_settings_get`（viewer 可・自名前空間限定）に
   分離する。「同一ストアでも権限の非対称を作らない」。**[機械検査済み:
   `settings_get`/`settings_set` が同一 Admin ゲート（rule 9）]**
+- **一覧の共有ビューは専用の口だけで書く（Issue #1312）。** `settings` のキー `list.shared_views.<resource>`
+  （resource は `[A-Za-z0-9_-]{1,64}`）。読み取り（`GET /api/list-views/{resource}` / `list_views_get`）は
+  `viewer` 以上の全セッションで、閲覧公開の grant も含むので、ビューの名前と絞り込みの値が見える。書き込み
+  （`PUT` / `list_views_set`）は `admin` だけで、`ifRevision`（保存値の SHA-256。無ければ `"0"`）が必須。比較と書き込みは
+  1 つの判定にする（古い値を条件にした 1 文）。汎用の `settings_set` はこの前置を拒否する。監査は `update` /
+  `list_views`、対象 id は resource 名で、ビューの名前だけを残す（絞り込みの値は書かない）。**リソースごとに読む権限を
+  分ける派生アプリは、REST と Tauri の両方の GET に自分の判定を足す。**
 - **ui-settings の持ち主は、認可したセッションの種類から配線が作る（Issue #786、
   [ADR-0034](adr/0034-owner-identity-builtin-admin.md) 決定 §8）。** 保存先は表 `ui_settings` で、持ち主は
   `UiSettingsOwner`（アカウントは `users.id`、grant は kind、Tauri のログインなしは `local`）。REST は `require_auth` が

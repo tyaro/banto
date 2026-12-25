@@ -566,6 +566,7 @@ async fn app_layer_crud_round_trips_on_postgres() {
 
     concurrent_admin_removals_on_postgres(&url).await;
     ui_settings_conditional_writes_on_postgres(&url).await;
+    shared_views_conditional_writes_on_postgres(&db).await;
     // [scaffold:config-drafts] begin
     config_drafts_on_postgres(&db).await;
     // [scaffold:config-drafts] end
@@ -1596,6 +1597,45 @@ async fn config_drafts_on_postgres(db: &banto_storage::Db) {
     }
 }
 // [scaffold:config-drafts] end
+
+/// Issue #1312: the shared views' conditional statements (insert, update,
+/// delete by the old value) on PostgreSQL.
+async fn shared_views_conditional_writes_on_postgres(db: &banto_storage::Db) {
+    let settings = SettingsService::new(db.clone());
+    let one = r#"{"version":1,"views":[{"id":"a","label":"A"}]}"#;
+    let two = r#"{"version":1,"views":[{"id":"a","label":"B"}]}"#;
+    let (first, second) = tokio::join!(
+        settings.shared_views_set("pg_smoke", one, "0"),
+        settings.shared_views_set("pg_smoke", two, "0"),
+    );
+    assert_ne!(first.is_ok(), second.is_ok(), "exactly one insert wins");
+    let current = settings.shared_views_get("pg_smoke").await.unwrap();
+    let updated = settings
+        .shared_views_set(
+            "pg_smoke",
+            r#"{"version":1,"views":[{"id":"b","label":"C"}]}"#,
+            &current.revision,
+        )
+        .await
+        .expect("update");
+    settings
+        .shared_views_set("pg_smoke", one, &current.revision)
+        .await
+        .expect_err("stale revision");
+    let emptied = settings
+        .shared_views_set(
+            "pg_smoke",
+            r#"{"version":1,"views":[]}"#,
+            &updated.current.revision,
+        )
+        .await
+        .expect("delete");
+    assert_eq!(emptied.current.revision, "0");
+    assert_eq!(
+        settings.get("list.shared_views.pg_smoke").await.unwrap(),
+        None
+    );
+}
 
 /// Issue #1266 (ADR-0044): message overrides on the standard set's
 /// PostgreSQL migrations (`0018_message_overrides.sql` and, for the added

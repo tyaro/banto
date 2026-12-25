@@ -8008,3 +8008,61 @@ async fn issue786_ui_settings_need_a_session() {
         Err(BantoError::Unauthorized)
     ));
 }
+
+/// Issue #1312: the desktop's shared views - `viewer` reads, only `admin`
+/// writes (audited), and the generic `settings_set` cannot reach the key.
+#[tokio::test]
+async fn list_views_tauri_roles_audit_and_generic_setting_refusal() {
+    let value = serde_json::json!({ "version": 1, "views": [{ "id": "a", "label": "A" }] });
+    let value = value.to_string();
+
+    let state = state_signed_in_as(Role::Editor).await;
+    assert!(matches!(
+        list_views_set_body(&state, "items", &value, "0").await,
+        Err(BantoError::Forbidden)
+    ));
+    let empty = list_views_get_body(&state, "items").await.unwrap();
+    assert_eq!((empty.value, empty.revision.as_str()), (None, "0"));
+
+    let state = state_signed_in_as(Role::Admin).await;
+    let saved = list_views_set_body(&state, "items", &value, "0")
+        .await
+        .unwrap();
+    assert_eq!(
+        list_views_get_body(&state, "items").await.unwrap(),
+        saved.clone()
+    );
+    assert!(matches!(
+        list_views_set_body(&state, "items", &value, "0").await,
+        Err(BantoError::Conflict { .. })
+    ));
+    let rows = state.audit.list(ListParams::default()).await.unwrap().rows;
+    let row = rows
+        .iter()
+        .find(|row| row.resource == "list_views")
+        .unwrap();
+    assert_eq!(
+        (
+            row.action.as_str(),
+            row.entity_id.as_deref(),
+            row.origin.as_str()
+        ),
+        ("update", Some("items"), "tauri")
+    );
+
+    let actor = require_role(&state, Role::Admin, "settings").await.unwrap();
+    let raw = settings_set_body(
+        &state,
+        &actor,
+        "list.shared_views.items".to_string(),
+        "{}".to_string(),
+    )
+    .await;
+    assert!(matches!(raw, Err(BantoError::BadRequest(_))), "{raw:?}");
+
+    state.set_session_for_test(None);
+    assert!(matches!(
+        list_views_get_body(&state, "items").await,
+        Err(BantoError::Unauthorized)
+    ));
+}

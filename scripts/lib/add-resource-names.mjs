@@ -72,6 +72,7 @@ const RESERVED_RESOURCE_NAMES = new Set([
 	'events',
 	'first_boot',
 	'items',
+	'list_views',
 	'login_notice',
 	'machine_tokens',
 	'message_languages',
