@@ -120,10 +120,10 @@ describe('createToastStore: auto-dismiss', () => {
 		store.push('info', 'first', { id: 'k' });
 		store.push('info', 'b');
 		vi.advanceTimersByTime(3000);
-		store.push('error', 'second', { id: 'k' });
+		store.push('warning', 'second', { id: 'k' });
 		expect(store.toasts.map((toast) => [toast.id, toast.kind, toast.message])).toEqual([
 			['toast-1', 'info', 'a'],
-			['k', 'error', 'second'],
+			['k', 'warning', 'second'],
 			['toast-2', 'info', 'b']
 		]);
 		vi.advanceTimersByTime(3000); // the old timer would have fired here
@@ -150,6 +150,66 @@ describe('createToastStore: maxToasts', () => {
 		store.push('info', 'one again', { id: 'one', durationMs: 10_000 });
 		vi.advanceTimersByTime(4000);
 		expect(messagesOf(store)).toEqual(['one again']);
+	});
+});
+
+describe('createToastStore: errors stay (#1326)', () => {
+	const HOUR = 60 * 60 * 1000;
+
+	it('by default an error stays, the other kinds time out', () => {
+		const store = createToastStore();
+		store.push('success', 'ok');
+		store.push('info', 'fyi');
+		store.push('warning', 'careful');
+		store.push('error', 'failed');
+		vi.advanceTimersByTime(HOUR);
+		expect(messagesOf(store)).toEqual(['failed']);
+	});
+
+	it('a time given by the caller (per toast or store-wide) applies to an error too', () => {
+		const store = createToastStore();
+		store.push('error', 'short', { durationMs: 1000 });
+		vi.advanceTimersByTime(1000);
+		expect(store.toasts).toHaveLength(0);
+		const wide = createToastStore({ autoDismissMs: 2000 });
+		wide.push('error', 'failed');
+		vi.advanceTimersByTime(2000);
+		expect(wide.toasts).toHaveLength(0);
+	});
+
+	it('the same error again is one toast, under a new id (so it is announced again)', () => {
+		const store = createToastStore();
+		const first = store.push('error', 'failed');
+		store.push('error', 'other');
+		const second = store.push('error', 'failed');
+		expect(second).not.toBe(first);
+		expect(messagesOf(store)).toEqual(['other', 'failed']);
+		expect(store.toasts[1].id).toBe(second);
+	});
+
+	it('does not merge toasts that time out, have their own id or an action, or differ in kind', () => {
+		const store = createToastStore();
+		const action = { label: 'Undo', onAction: () => {} };
+		store.push('success', 'saved');
+		store.push('success', 'saved');
+		store.push('error', 'x', { id: 'mine' });
+		store.push('error', 'x', { action });
+		store.push('error', 'x', { action });
+		store.push('warning', 'x', { durationMs: 0 });
+		store.push('error', 'x');
+		expect(store.toasts).toHaveLength(7);
+	});
+
+	it('over maxToasts, a toast that would time out goes before an older error', () => {
+		const store = createToastStore({ maxToasts: 2 });
+		store.push('error', 'unread');
+		store.push('info', 'one');
+		store.push('info', 'two');
+		expect(messagesOf(store)).toEqual(['unread', 'two']);
+		store.push('error', 'second');
+		expect(messagesOf(store)).toEqual(['unread', 'second']);
+		store.push('error', 'third');
+		expect(messagesOf(store)).toEqual(['second', 'third']);
 	});
 });
 

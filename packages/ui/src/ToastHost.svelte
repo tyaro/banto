@@ -12,6 +12,11 @@
 	 * (banto-hub's undo, standard here) and always a close button; both are
 	 * plain focusable buttons. The look follows admin-template (tint per
 	 * kind, slide-in from the right, glass opt-in via `--banto-backdrop`).
+	 *
+	 * Toasts can stay (an `error` does by default, #1326), so the stack is at
+	 * most half the viewport high and scrolls, newest at the bottom. While a
+	 * modal is open its buttons are inert, so the whole toast lets clicks and
+	 * taps through to what it covers.
 	 */
 	import { defaultUiMessages, type UiMessages } from './messages';
 	import type { Toast, ToastStore } from './toast.svelte';
@@ -58,27 +63,50 @@
 
 <!-- Live regions: while a modal is open the text is still announced, the buttons are inert (layering.ts). -->
 <div class="toast-host">
-	<div class="toast-group" class:empty={polite.length === 0} role="status" aria-live="polite">
-		{#each polite as toast (toast.id)}
-			{@render toastItem(toast)}
-		{/each}
-	</div>
-	<div class="toast-group" class:empty={assertive.length === 0} role="alert" aria-live="assertive">
-		{#each assertive as toast (toast.id)}
-			{@render toastItem(toast)}
-		{/each}
+	<div class="toast-stack">
+		<div class="toast-group" class:empty={polite.length === 0} role="status" aria-live="polite">
+			{#each polite as toast (toast.id)}
+				{@render toastItem(toast)}
+			{/each}
+		</div>
+		<div
+			class="toast-group"
+			class:empty={assertive.length === 0}
+			role="alert"
+			aria-live="assertive"
+		>
+			{#each assertive as toast (toast.id)}
+				{@render toastItem(toast)}
+			{/each}
+		</div>
 	</div>
 </div>
 
 <style>
+	/* The padding (taken back from the offsets) leaves room for the shadows
+	   (`--banto-shadow-lg`) inside the scrolling box; only the toasts themselves
+	   take the pointer. `column-reverse` keeps the scroll at the bottom, where
+	   the newest is. */
 	.toast-host {
+		--toast-bleed: 32px;
 		position: fixed;
-		right: var(--banto-toast-right, var(--banto-space-4));
-		bottom: var(--banto-toast-bottom, var(--banto-space-4));
+		right: calc(var(--banto-toast-right, var(--banto-space-4)) - var(--toast-bleed));
+		bottom: calc(var(--banto-toast-bottom, var(--banto-space-4)) - var(--toast-bleed));
 		display: flex;
-		flex-direction: column;
+		flex-direction: column-reverse;
 		z-index: var(--banto-z-toast);
-		max-width: 320px;
+		box-sizing: border-box;
+		max-width: calc(320px + 2 * var(--toast-bleed));
+		max-height: calc(50vh + 2 * var(--toast-bleed));
+		padding: var(--toast-bleed);
+		overflow: hidden auto;
+		pointer-events: none;
+	}
+
+	.toast-stack {
+		display: flex;
+		flex: none;
+		flex-direction: column;
 	}
 
 	.toast-group {
@@ -93,6 +121,7 @@
 	}
 
 	.toast {
+		pointer-events: auto;
 		display: flex;
 		align-items: center;
 		gap: var(--banto-space-3);
@@ -152,8 +181,16 @@
 		color: var(--banto-primary);
 	}
 
+	/* Under a modal (layering.ts made the buttons inert) the toast cannot be
+	   operated, so it must not block the dialog behind it either. */
+	.toast:has(> :global(button[inert])) {
+		pointer-events: none;
+	}
+
 	.message {
 		flex: 1;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 
 	/* Action button (banto-hub's undo): outlined in the toast's own text

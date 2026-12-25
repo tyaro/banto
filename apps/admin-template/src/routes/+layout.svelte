@@ -1,13 +1,16 @@
 <script lang="ts">
 	import '../app.css';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { refreshAll, snapshot } from '$app/navigation';
 	import { page } from '$app/state';
+	import { getSessionController } from '@banto/admin-core';
 	import { provideFieldInputs } from '@banto/forms';
 	import { bantoReady } from '#lib/banto/setup.js'; // initBanto() (+ EventProvider) before any route guard runs (spec §3, §11.1)
 	import { initLocale } from '#lib/banto/locale.js'; // registers the Paraglide client strategy + syncs <html lang> (ADR-0005)
 	import { settings } from '#lib/settings.svelte.js';
 	import ToastHost from '#lib/components/ToastHost.svelte';
+	import { toastStore } from '#lib/toast.svelte.js';
+	import { watchErrorToastOwner } from '#lib/banto/errorToastOwner.js';
 	import ConfirmHost from '#lib/components/ConfirmHost.svelte';
 	import MessageTrialBand from '#lib/components/MessageTrialBand.svelte';
 	import MessageTrialLeaving from '#lib/components/MessageTrialLeaving.svelte';
@@ -48,6 +51,10 @@
 		settings.init();
 		initLocale();
 	});
+
+	// Error toasts stay until dismissed (#1326): not across users. Here, not in
+	// the (app) layout, which is unmounted by the logout itself.
+	$effect(() => untrack(() => watchErrorToastOwner(getSessionController(), toastStore)));
 
 	// Issue #1024: drop the static "loading" line app.html places outside the
 	// app's root (so a screen reader never meets an empty document). The splash
