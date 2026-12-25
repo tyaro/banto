@@ -62,10 +62,14 @@ function setup(def: FieldDef, inputs?: FieldInputs) {
 	return { draft, onCommit, input, outside };
 }
 
-/** What the keypad does on confirm (TouchKeysHost): write, `input`, `change`. */
+/**
+ * What the keypad does on confirm (TouchKeysHost): write, `input`, `change` in
+ * one task. Not `fireEvent`: it renders between the two events.
+ */
 function confirm(input: HTMLInputElement, text: string) {
-	void fireEvent.input(input, { target: { value: text } });
-	void fireEvent.change(input);
+	input.value = text;
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	input.dispatchEvent(new Event('change', { bubbles: true }));
 	flushSync();
 }
 
@@ -131,6 +135,23 @@ describe.each(kinds)('DraftDateField $def.type: programmatic change', (kind) => 
 	);
 });
 
+describe('DraftDateField: retyping the committed value in another form', () => {
+	it.each([
+		['date', kinds[0]!, '2026/11/7', '2026-11-07'],
+		['time', kinds[1]!, '930', '09:30'],
+		['datetime', kinds[2]!, '2026/11/7 9:30', '2026-11-07 09:30']
+	] as const)('%s: the confirm shows the canonical text again', (_, kind, retyped, shown) => {
+		const { onCommit, input, outside } = setup(kind.def, kind.inputs);
+		confirm(input, kind.typed);
+		expect(input.value).toBe(shown);
+		confirm(input, retyped);
+		expect(input.value).toBe(shown);
+		leave(outside);
+		expect(input.value).toBe(shown);
+		expect(onCommit).toHaveBeenCalledTimes(2);
+	});
+});
+
 describe('DraftDateField: what a change does not commit', () => {
 	it('a change after another confirm of the same text (Enter, then change)', async () => {
 		const { onCommit, input } = setup(due, { date: DateInput });
@@ -148,6 +169,34 @@ describe('DraftDateField: what a change does not commit', () => {
 		flushSync();
 		leave(outside);
 		expect(onCommit).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		['accepted', '2026/11/7', true],
+		['refused', '2027/1/2', false]
+	])('another field changing after an %s confirm does not notify again', (_, text, valid) => {
+		const { draft, onCommit, input, outside } = setup(due, { date: DateInput });
+		onCommit.mockImplementation(() => draft.setValue('other', 'x'));
+		confirm(input, text);
+		draft.setValue('other', 'y');
+		leave(outside);
+		expect(onCommit).toHaveBeenCalledExactlyOnceWith(valid);
+		expect(!draft.errors.due).toBe(valid);
+	});
+
+	it('after discard(), the same refused text typed again is notified', async () => {
+		for (const finish of ['enter', 'blur']) {
+			const { draft, onCommit, input, outside } = setup(due, { date: DateInput });
+			confirm(input, '2027/1/2');
+			draft.discard();
+			flushSync();
+			void fireEvent.input(input, { target: { value: '2027/1/2' } });
+			flushSync();
+			if (finish === 'enter') await enter(input);
+			else leave(outside);
+			expect(onCommit.mock.calls, finish).toEqual([[false], [false]]);
+			cleanup();
+		}
 	});
 
 	it('another input inside the injected part', () => {

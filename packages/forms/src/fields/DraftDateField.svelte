@@ -22,7 +22,7 @@
 	 *   browser's own `change` is left to blur / Enter: a native date / time
 	 *   input fires it while the value is still being typed (year 0002).
 	 */
-	import type { Component } from 'svelte';
+	import { flushSync, type Component } from 'svelte';
 	import {
 		formatDateTimeText,
 		nativeTimeStep,
@@ -99,69 +99,74 @@
 			: nativeTimeStep(def.type === 'time' ? 'time' : 'datetime', step, min)
 	);
 
-	function setText(next: string) {
-		if (editable) draft.setRaw(def.name, next);
-	}
-
-	// What a commit left behind. It still describes the field while the draft's
-	// `revision` is unchanged (no input, `setRaw()`, `discard()` or swapped
-	// `draft` since).
+	// The field as the last commit left it. Compared by the field's own text and
+	// value, not by the draft's `revision`: that moves with the other fields too.
 	interface Mark {
 		draft: FormDraft;
 		name: string;
+		raw: string | undefined;
+		value: unknown;
 		revision: number;
-		text: string | undefined;
 		valid: boolean;
+		/** Committed by a `change`: the blur / Enter after it must not notify again. */
+		byChange: boolean;
 	}
 	let last: Mark | undefined;
-	// Set while the last commit came from a `change`: the blur / Enter that
-	// follows the same confirm must not notify `onCommit` again.
-	let changed: Mark | undefined;
 
-	const sameField = (mark: Mark) => mark.draft === draft && mark.name === def.name;
-	const current = (mark: Mark | undefined) =>
-		!!mark && sameField(mark) && mark.revision === draft.revision;
+	const describesField = (mark: Mark) =>
+		mark.draft === draft &&
+		mark.name === def.name &&
+		mark.raw === draft.raw[def.name] &&
+		mark.value === draft.values[def.name];
 
-	const canonical = (value: string | undefined) => {
-		const parse =
-			def.type === 'datetime'
-				? parseDateTimeText
-				: def.type === 'time'
-					? parseTimeText
-					: parseDateText;
-		return value === undefined ? null : parse(value);
-	};
+	const canonical = (value: string) =>
+		(def.type === 'datetime'
+			? parseDateTimeText
+			: def.type === 'time'
+				? parseTimeText
+				: parseDateText)(value);
+
+	function setText(next: string) {
+		if (!editable) return;
+		// A refused lenient text (`2027/1/2`) stays raw; on blur / Enter the
+		// injected input rewrites it to the canonical form and reports it. That is
+		// still the text already committed. Any other text is a new edit.
+		const rewritten =
+			last?.raw !== undefined &&
+			describesField(last) &&
+			canonical(last.raw) !== null &&
+			canonical(last.raw) === canonical(next);
+		last = last && rewritten ? { ...last, raw: next } : undefined;
+		draft.setRaw(def.name, next);
+	}
 
 	function commit(byChange = false) {
 		if (!editable) return;
-		if (current(byChange ? last : changed)) return;
-		const text = draft.raw[def.name];
+		const known = last && describesField(last) && (byChange || last.byChange) ? last : undefined;
+		if (known?.revision === draft.revision) return;
+		// Something else in the draft moved since: validate again, but notify
+		// only when the outcome is another one.
 		const valid = draft.commit(def.name);
-		// A refused lenient text (`2027/1/2`) stays raw; on blur / Enter the
-		// injected input rewrites it to the canonical form and reports it. That
-		// is the confirm already notified, so restore the error silently.
-		const rewritten =
-			!byChange &&
-			!valid &&
-			!!changed &&
-			!changed.valid &&
-			sameField(changed) &&
-			canonical(changed.text) !== null &&
-			canonical(changed.text) === canonical(draft.raw[def.name]);
 		last = {
 			draft,
 			name: def.name,
+			raw: draft.raw[def.name],
+			value: draft.values[def.name],
 			revision: draft.revision,
-			text: draft.raw[def.name] ?? text,
-			valid
+			valid,
+			byChange: byChange || !!known?.byChange
 		};
-		changed = byChange || rewritten ? last : undefined;
-		if (!rewritten) onCommit?.(valid);
+		if (known?.valid !== valid) onCommit?.(valid);
 	}
 
 	/** Only a `change` dispatched by code: the user's own one is followed by blur / Enter. */
 	function handleChange(event: Event) {
-		if (!event.isTrusted) commit(true);
+		if (event.isTrusted) return;
+		// `input` and `change` arrive in one task. Render the typed text first:
+		// when it commits to the value the field already had (`905` over `09:05`),
+		// the box's text would not change and it would keep showing `905`.
+		flushSync();
+		commit(true);
 	}
 
 	// The injected input's `change` bubbles to its wrapper. Only its text box
