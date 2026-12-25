@@ -26,6 +26,7 @@
 - fix(forms): `BantoForm` の送信が検証（または `setServerErrors`）で止まると最初の不正な項目へフォーカスを移して件数を読み上げ、必須の入力に `aria-required` が付くようにした。タグを上げるだけで変わる動きです（読み上げの文は `formMessages` で差し替えられます）（#1349）。
 - chore(fixtures): 外部利用 fixture の参照先を `v15.1.0` に更新し、[15.1.0] に検証結果を追記した。
 - docs: 古くなった導入の記述を直した（windows-setup の初回起動と pnpm の入れ方、README の生成器の案内、upgrading と各パッケージ README の「次リリース」を v6.10.0 に。#1334）。
+- chore(ci): 呼ばれていなかった `check-doc-links`・`i18n-mode` の試験を CI に足し、週次の Template acceptance の失敗を Issue に起票するようにした。CI で検証されない `-win32` の visual の基準画像を削除して gitignore した（#1344）。
 
 ## [15.1.0] - 2026-12-25
 

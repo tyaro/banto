@@ -194,5 +194,8 @@ fixtures/external-consumer/rust/Cargo.lock
 # Editor settings (personal)
 .vscode/
 
+# Windows で visual を流すとできる手元用の基準画像（比較の根拠は Linux の画像だけ）
+e2e/**/*-snapshots/*-win32.png
+
 # Local hand-off notes across /clear (never committed)
 docs/STATUS.md

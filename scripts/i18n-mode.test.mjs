@@ -92,15 +92,23 @@ test('verify-architecture: banto.i18n = "raw" だと raw-jp-in-app をスキッ�
 	);
 });
 
-test('verify-architecture: banto.i18n 未設定（既定 "keys"）は従来どおり raw-jp-in-app を実行する', () => {
-	const tmp = copyRepo();
-	const res = spawnSync(process.execPath, ['scripts/verify-architecture.mjs'], {
-		cwd: tmp,
-		encoding: 'utf8'
-	});
-	assert.equal(res.status, 0, `非0終了:\n${res.stdout}\n${res.stderr}`);
-	assert.match(res.stdout, /✔ \[raw-jp-in-app\]/);
-});
+// display プリセットを適用した派生先は banto.i18n = "raw"（画面に直書きの文言がある）。
+// ci.yml は派生先にも引き継がれるので、そこでは「keys のときは実行する」を確かめない。
+const repoIsRaw = readI18nMode(path.join(repoRoot, 'apps/admin-template/package.json')) === 'raw';
+
+test(
+	'verify-architecture: banto.i18n が "keys" なら従来どおり raw-jp-in-app を実行する',
+	{ skip: repoIsRaw },
+	() => {
+		const tmp = copyRepo();
+		const res = spawnSync(process.execPath, ['scripts/verify-architecture.mjs'], {
+			cwd: tmp,
+			encoding: 'utf8'
+		});
+		assert.equal(res.status, 0, `非0終了:\n${res.stdout}\n${res.stderr}`);
+		assert.match(res.stdout, /✔ \[raw-jp-in-app\]/);
+	}
+);
 
 test('check-i18n-nonempty: banto.i18n = "raw" だとスキップして exit 0（生成物が無くても）', () => {
 	const tmp = copyRepo();
