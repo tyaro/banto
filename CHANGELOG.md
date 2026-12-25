@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- chore(fixtures): 外部利用 fixture の参照先を `v15.1.0` に更新し、[15.1.0] に検証結果を追記した。
+
 ## [15.1.0] - 2026-12-25
 
 一覧の保存ビューを全員で共有できるようになりました。あわせて、タッチの盤で打った日付・時刻がその場で確定しない、閉じた直後のパネルが窓と dock の両方に出る、という 2 つの不具合を直しました。版の種類は minor です。公開 API の削除・変更と、DB の migration はありません。
@@ -52,8 +54,13 @@
 
 ### 検証した組み合わせ
 
+- 外部アプリから Git 依存で導入し、dev 起動・Playwright・型検査・ビルドと Rust の `cargo check`（既定・全 feature）を確認した。
+  - タグ公開前の main（`2759e7725a2ceac93a1efb35c016dbfa0e093a93`）で [run 51733292573](https://github.com/tyaro/banto/actions/runs/51733292573) が成功。
+  - 同じコミットのタグ `v15.1.0` で [run 51735621620](https://github.com/tyaro/banto/actions/runs/51735621620) が成功。
+- タグ経由の検証環境は Node.js 26.15.0、pnpm 10.33.0、Svelte 5.61.1、SvelteKit 3.5.3、Vite 8.4.4、vite-plugin-svelte 7.3.3、TypeScript 6.0.3、Rust 1.101.0（4fe83d837 2026-12-22）。
+- 同じコミットで [CI](https://github.com/tyaro/banto/actions/runs/51733284693)・[Tauri check](https://github.com/tyaro/banto/actions/runs/51733284551)・[Template acceptance](https://github.com/tyaro/banto/actions/runs/51733284809) が成功。
 - 共有ビュー（#1312）は、Windows 11 の Tauri（WebView2 159）で、共有・競合・同名の上書き・読み直し・再起動・閲覧者での表示・削除・監査ログを確認した（[記録](https://github.com/tyaro/banto/issues/1312#issuecomment-8056385012)）。LAN のブラウザーと Tauri の窓を同時に使った競合と、閲覧公開の画面は未確認。
-- 盤での日付・時刻・日時の確定（#1310）は、同じ環境に擬似タッチを送って確認した（[記録](https://github.com/tyaro/banto/issues/1310#issuecomment-8056398872)）。実物のタッチパネルは未確認。
+- 盤での日付・時刻・日時の確定（#1310）は、同じ環境に擬似タッチを送って確認した（[記録](https://github.com/tyaro/banto/issues/1310#issuecomment-8056398872)）。実物のタッチパネルと、入力部品を注入しない標準の日付欄の WebView2 での動きは未確認。
 - パネルの二重表示（#1308）は、Windows の Tauri で直す前の再現と直した後を確認した（[記録](https://github.com/tyaro/banto/issues/1308#issuecomment-8050762761)）。
 - PDF の再読み込みの案内（#1309）は、WebView2・Firefox・Safari では未確認。
 
