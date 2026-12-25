@@ -29,6 +29,8 @@ interface ScannedPage {
 	name: string;
 	path: string;
 	heading: string;
+	/** Where `path` redirects to, when it does (the URL the scan must end up on). */
+	landsOn?: string;
 	/** Protected (app) route vs. the public login screen. */
 	authed: boolean;
 	/** Not openable in the browser demo: run as a stubbed server's LAN browser / the desktop app. */
@@ -40,6 +42,7 @@ interface ScannedPage {
 const PAGES: ScannedPage[] = [
 	{ name: 'dashboard', path: '/dashboard', heading: 'ダッシュボード', authed: true },
 	{ name: 'items', path: '/items', heading: '商品', authed: true },
+	// [scaffold:charts] begin
 	{ name: 'chart-gallery', path: '/chart-gallery', heading: 'チャート見本', authed: true },
 	{
 		name: 'chart-marks',
@@ -47,10 +50,17 @@ const PAGES: ScannedPage[] = [
 		heading: '印を選べるチャート',
 		authed: true
 	},
+	// [scaffold:charts] end
 	// settings-routes step 2 (choiapp-feedback-2026-09 §3.2): categories are
 	// now separate routes, so axe scans each one individually instead of
 	// relying on a single page showing everything at once.
-	{ name: 'settings', path: '/settings', heading: '設定', authed: true },
+	{
+		name: 'settings',
+		path: '/settings',
+		landsOn: '/settings/appearance',
+		heading: '設定',
+		authed: true
+	},
 	{ name: 'settings-account', path: '/settings/account', heading: '設定', authed: true },
 	{ name: 'settings-connectivity', path: '/settings/connectivity', heading: '設定', authed: true },
 	{ name: 'login', path: '/login', heading: 'Banto', authed: false },
@@ -72,6 +82,7 @@ const PAGES: ScannedPage[] = [
 			await expect(page.getByRole('gridcell').first()).toBeVisible();
 		}
 	},
+	// [scaffold:tree] begin
 	{
 		name: 'tree',
 		path: '/tree',
@@ -79,6 +90,7 @@ const PAGES: ScannedPage[] = [
 		authed: true,
 		ready: (page) => expect(page.getByRole('treeitem').first()).toBeVisible()
 	},
+	// [scaffold:tree] end
 	{
 		name: 'settings-appearance',
 		path: '/settings/appearance',
@@ -140,6 +152,9 @@ function formatViolations(violations: import('axe-core').Result[]): string {
 async function gotoScanned(page: Page, target: ScannedPage): Promise<void> {
 	await page.goto(target.runAs === 'desktop' ? tauriUrl(target.path) : target.path);
 	await expect(page.getByRole('heading', { name: target.heading })).toBeVisible();
+	// A redirect to another screen with the same heading (settings) must not pass for the target.
+	await expect(page).toHaveURL((url) => url.pathname === (target.landsOn ?? target.path));
+	// [scaffold:charts] begin
 	// Chart-heavy pages (dashboard) render async off the seeded dataset -
 	// same rationale as visual.spec.ts: wait for a concrete element, not a
 	// network signal.
@@ -150,6 +165,7 @@ async function gotoScanned(page: Page, target: ScannedPage): Promise<void> {
 	) {
 		await expect(page.locator('svg').first()).toBeVisible();
 	}
+	// [scaffold:charts] end
 	await target.ready?.(page);
 }
 
@@ -207,6 +223,7 @@ for (const combo of DIAGONAL_MATRIX) {
 		expect(results.violations, formatViolations(results.violations)).toEqual([]);
 	});
 }
+// [scaffold:charts] begin
 
 // #882 C2: the dashboard with marks chosen - the band under the heading (chips, clear all) and
 // the marks as pressed / not pressed toggles.
@@ -216,7 +233,10 @@ for (const combo of DIAGONAL_MATRIX) {
 	}) => {
 		await primeThemeAndAuth(page, combo);
 		await gotoScanned(page, PAGES[0]);
-		const price = page.locator('[data-dock-drop-id="priceBuckets"] g.mark[role="button"]');
+		// The widget is a dock pane, or a card of the stack in a copy scaffolded without the dock.
+		const price = page.locator(
+			':is([data-dock-drop-id="priceBuckets"], [aria-labelledby="dashboard-stack-priceBuckets"]) g.mark[role="button"]'
+		);
 		// A hydration-late first click is retried (#810).
 		await expect(async () => {
 			await price.first().dispatchEvent('click');
@@ -229,6 +249,7 @@ for (const combo of DIAGONAL_MATRIX) {
 		expect(results.violations, formatViolations(results.violations)).toEqual([]);
 	});
 }
+// [scaffold:charts] end
 
 // A vertical dock (D4): one side and one combo - the same markup as the
 // bottom bar, but the tooltips, the active dot and the separator move.

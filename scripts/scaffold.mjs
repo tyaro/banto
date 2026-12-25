@@ -483,6 +483,8 @@ function removeCharts() {
 	removeFile(CHART_MESSAGES, 'chartMessages.ts 削除');
 	removeFile(`${APP}/src/lib/banto/chartMessages.test.ts`, 'chartMessages.test.ts 削除');
 	removeFile('e2e/visual/chart-messages.spec.ts', 'e2e/visual/chart-messages.spec.ts 削除');
+	// axe の走査（#1343）: チャート見本の 2 画面、チャートの描画待ち、印を選んだダッシュボードの走査。
+	cutEveryMarked('e2e/visual/a11y.spec.ts', 'a11y.spec: チャートの走査を除去', 'charts', 3);
 	for (const [file, label] of [
 		[MSG_JA, 'messages/ja'],
 		[MSG_EN, 'messages/en']
@@ -1848,6 +1850,9 @@ function removeGlassSrcTauri() {
 // 残しても他に影響しない）。
 
 function removeTree() {
+	// axe の走査（#1343）: 消える /tree を開く項目。
+	cutEveryMarked('e2e/visual/a11y.spec.ts', 'a11y.spec: /tree の走査を除去', 'tree', 1);
+
 	// (1) デモルートとサンプルデータ
 	removeDir(`${APP}/src/routes/(app)/tree`, 'tree デモルート削除');
 	removeFile(`${APP}/src/lib/banto/treeSample.ts`, 'treeSample.ts 削除');
