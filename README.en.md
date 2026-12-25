@@ -139,15 +139,16 @@ pnpm install
 pnpm dev        # http://localhost:1420 (standalone browser demo, log in as admin / admin)
 ```
 
-Once it's running, there are three files to edit next (see
-[docs/recipes/add-resource.md](docs/recipes/add-resource.md) for the full
-walkthrough):
+Once it's running, these are the three central files to read first:
 
 1. `apps/admin-template/src/lib/banto/resources/items.ts` — resource
    definition and schema
 2. `apps/admin-template/core/migrations-sqlite/0001_items.sql` — table
    definition (PostgreSQL version in `migrations-postgres/0001_items.sql`)
 3. `apps/admin-template/core/src/items.rs` — service layer (CRUD)
+
+To add a **new CRUD resource**, don't start by copying these files by hand; use
+the generator, `pnpm banto add resource <name>` (described below).
 
 To turn this template into your own app, go in this order: copy → rename →
 pick a scaffold preset (drop unused optional assets) → implement your own
@@ -186,6 +187,29 @@ For assets scaffold doesn't touch, or to remove things by hand, see
 Japanese). The other app-author guides (rename details, consuming `@banto/*`
 as a git dependency, LAN access, database/backup, Windows setup) live under
 [docs/recipes/](docs/recipes/) as well.
+
+**Implement your own screens and logic.** The `items` demo is the worked
+example; add your own resources with the generator:
+
+```sh
+pnpm banto add resource orders                       # a resource with only a required name
+pnpm banto add resource orders --fields orders.json  # pass field definitions (JSON)
+pnpm banto add resource orders --dry-run             # list what would be written, write nothing
+```
+
+- **It writes:** migrations (SQLite / PostgreSQL), the service layer, the REST
+  routes and Tauri commands (with tests that include denied cases), their entries
+  in the dual-path check, the resource definition and three routes (nav, list,
+  detail, new), and the en/ja messages.
+- **It does not write:** CSV import, bulk delete, data for the in-memory browser
+  demo, dashboard panels, or E2E tests.
+- The output is ordinary code and is never regenerated. Edit the wording and the
+  rest by hand, then check with `cargo test`, `pnpm check` and
+  `pnpm verify:architecture`.
+
+For the field definition format, the manual steps (without the generator, using
+`items` as the model), what to adjust afterwards and how to remove `items`, see
+[docs/recipes/add-resource.en.md](docs/recipes/add-resource.en.md).
 
 ## Security note
 

@@ -399,6 +399,7 @@
 	aria-controls={listed ? listId : undefined}
 	aria-activedescendant={listed && active >= 0 ? optionId(active) : undefined}
 	aria-invalid={!!error}
+	aria-required={def.required || undefined}
 	aria-describedby={describedBy}
 	aria-busy={phase === 'loading' ? 'true' : undefined}
 	oninput={handleInput}

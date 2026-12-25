@@ -75,6 +75,7 @@
 		value={text === '' ? null : text}
 		{describedBy}
 		invalid={!!error}
+		required={def.required}
 		{disabled}
 		readonly={def.readonly}
 		{min}
@@ -104,6 +105,7 @@
 		readonly={def.readonly}
 		class:muted={def.readonly}
 		aria-invalid={!!error}
+		aria-required={def.required || undefined}
 		aria-describedby={describedBy}
 		oninput={(event) => {
 			if (editable) onInput(fromText(event.currentTarget.value));

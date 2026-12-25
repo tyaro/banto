@@ -48,6 +48,7 @@
 	{disabled}
 	readonly={def.readonly}
 	aria-invalid={!!error}
+	aria-required={def.required || undefined}
 	aria-describedby={describedBy}
 	autocomplete="new-password"
 	{messages}

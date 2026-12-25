@@ -6,6 +6,7 @@
  * packages/forms.
  * Runs against `vite dev` with VITE_BANTO_DEMO=1 (the `demo` project).
  */
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { primeThemeAndAuth } from '../visual/theme';
 
@@ -79,4 +80,50 @@ test('two columns on a wide form, one column when narrow', async ({ page }) => {
 		expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
 		expect(Math.abs(b.x - a.x)).toBeLessThan(2);
 	}).toPass({ timeout: 10_000 });
+});
+
+// Issue #1349: in the drawer of a short window the first invalid field has
+// scrolled out of view when the save button is pressed.
+test('a stopped submit moves to the first invalid field inside the drawer', async ({ page }) => {
+	await page.setViewportSize({ width: 1000, height: 320 });
+	await page.goto('/items');
+	const grid = page.getByRole('grid').first();
+	await expect(grid.locator('.row [role="gridcell"]').first()).toBeVisible({ timeout: 60_000 });
+	const drawer = page.getByRole('dialog');
+	await expect(async () => {
+		await grid.locator('.row[aria-rowindex="2"] [data-resource-open] button').click();
+		await expect(drawer).toBeVisible({ timeout: 2_000 });
+	}).toPass({ timeout: 60_000 });
+
+	const name = drawer.getByRole('textbox').first();
+	await expect(name).toHaveAttribute('aria-required', 'true');
+	await name.fill('');
+	const save = drawer.getByRole('button', { name: '保存', exact: true });
+	await save.scrollIntoViewIfNeeded();
+	await expect(name).not.toBeInViewport();
+	await save.click();
+
+	await expect(name).toBeFocused();
+	await expect(name).toBeInViewport();
+	await expect(name).toHaveAccessibleDescription('必須項目です');
+	await expect(drawer.locator('[data-form-announcement]')).toHaveText(
+		'入力内容の誤りが1件あります'
+	);
+	const { violations } = await new AxeBuilder({ page })
+		.include('.banto-form')
+		.withRules(['aria-allowed-attr', 'aria-valid-attr-value', 'aria-required-attr'])
+		.analyze();
+	expect(violations).toEqual([]);
+});
+
+test('the choice and date fields of the demo forms pass the ARIA checks', async ({ page }) => {
+	await page.goto('/ui-demo');
+	await expect(page.getByTestId('ui-demo-form').getByLabel('名称')).toBeVisible({
+		timeout: 60_000
+	});
+	const { violations } = await new AxeBuilder({ page })
+		.include('.banto-form')
+		.withRules(['aria-allowed-attr', 'aria-valid-attr-value', 'aria-required-attr'])
+		.analyze();
+	expect(violations).toEqual([]);
 });

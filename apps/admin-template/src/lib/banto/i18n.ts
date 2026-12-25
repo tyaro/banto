@@ -16,6 +16,7 @@ import {
 	fileErrorText,
 	formatFileSize,
 	type AppPermissionsMessages,
+	type BantoFormMessages,
 	type FileFieldMessages,
 	type PasswordInputMessages,
 	type ReferenceFieldMessages,
@@ -141,6 +142,14 @@ export function formValidationMessages(): ValidationMessages {
 			m['validation.fileTooLarge']({ size: formatFileSize(maxBytes) }),
 		fileTypeNotAccepted: (_def, accept) => m['validation.fileTypeNotAccepted']({ accept }),
 		fileTooMany: (_def, max) => m['validation.fileTooMany']({ max })
+	};
+}
+
+/** @banto/forms `BantoFormMessages` (BantoForm `formMessages`): what the form reads out itself (#1349). */
+export function formMessages(): BantoFormMessages {
+	return {
+		invalidCount: (count) => m['form.invalidCount']({ count }),
+		requiredHint: () => m['form.requiredHint']()
 	};
 }
 

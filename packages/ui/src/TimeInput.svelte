@@ -83,6 +83,8 @@
 		/** Extra ids for the text box's `aria-describedby` (the format hint is always included). */
 		describedBy?: string;
 		invalid?: boolean;
+		/** The text box takes `aria-required` (never the native `required`). */
+		required?: boolean;
 		disabled?: boolean;
 		readonly?: boolean;
 		/** Earliest selectable time in the list (canonical `HH:mm`, inclusive). */
@@ -109,6 +111,7 @@
 		label,
 		describedBy,
 		invalid = false,
+		required = false,
 		disabled = false,
 		readonly = false,
 		min,
@@ -386,6 +389,7 @@
 			aria-activedescendant={open && activeTime ? optionId(activeTime) : undefined}
 			aria-describedby={describedBy ? `${hintId} ${describedBy}` : hintId}
 			aria-invalid={invalid ? 'true' : undefined}
+			aria-required={required ? 'true' : undefined}
 			{disabled}
 			{readonly}
 			value={shownText}

@@ -79,6 +79,7 @@
 		readonly={def.readonly}
 		class:muted={def.readonly}
 		aria-invalid={!!error}
+		aria-required={def.required || undefined}
 		aria-describedby={described}
 		oninput={(event) => {
 			if (!disabled && !def.readonly) draft.setRaw(def.name, event.currentTarget.value);

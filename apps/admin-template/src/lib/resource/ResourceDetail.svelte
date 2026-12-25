@@ -59,6 +59,7 @@
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		fileFieldMessages,
+		formMessages,
 		passwordInputMessages,
 		formValidationMessages,
 		referenceFieldMessages
@@ -605,6 +606,7 @@
 			fileParentId={isNew ? null : parsedId}
 			fileMessages={fileFieldMessages()}
 			passwordMessages={passwordInputMessages()}
+			formMessages={formMessages()}
 		>
 			<UnsavedChangesNotice pending={guard.pending} label={m['unsaved.notice']()} />
 			{#if !isNew && perms.delete}

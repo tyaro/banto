@@ -154,6 +154,8 @@
   "validation.fileTooLarge": "{size}以下のファイルを選んでください",
   "validation.fileTypeNotAccepted": "この種類のファイルは選べません（{accept}）",
   "validation.fileTooMany": "ファイルは{max}件までです",
+  "form.invalidCount": "入力内容の誤りが{count}件あります",
+  "form.requiredHint": "入力必須",
   "reference.loading": "検索中…",
   "reference.noResults": "「{query}」に該当する候補がありません",
   "reference.noResultsEmpty": "候補がありません",
