@@ -1424,6 +1424,9 @@
 
 	let exporting = $state(false);
 
+	/** The export stops once the screen is left or the session changes owner. */
+	const isExportActive = () => !destroyed && isCurrentSessionScope(scope);
+
 	// Export always reflects whichever grid is currently on screen: the
 	// server grid's sort/filters are sent straight through to
 	// getDataProvider().getList() (they ARE ListParams already); the client
@@ -1434,9 +1437,6 @@
 	// implementations in lockstep). Entries on a column that is not a real
 	// resource column (a client-only derived field) are dropped
 	// (`exportListParams`).
-	/** The export stops once the screen is left or the session changes owner. */
-	const isExportActive = () => !destroyed && isCurrentSessionScope(scope);
-
 	async function handleExport(): Promise<void> {
 		if (exporting) return;
 		exporting = true;
