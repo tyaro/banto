@@ -405,7 +405,8 @@ without a runtime guard are **upheld by reviewing every call site**.
   resource name as the target id, recording view names only (never filter
   values). **A derived app that limits who may read a resource must add its own
   check to both GET paths (REST and Tauri).** If it limits administrators too, the
-  desktop's `settings_get` (admin only) needs it as well: it can read the same key.
+  desktop's `settings_get` (admin only) needs it as well: it can read the same key. So does the write (`PUT` / `list_views_set`): its 409
+  answers with the content as it is now (`current`).
 - **The owner of a UI setting is made by the wiring from the kind of the session
   it authorized (Issue #786, [ADR-0034](adr/0034-owner-identity-builtin-admin.en.md)
   decision §8).** The values live in the `ui_settings` table and the owner is a
