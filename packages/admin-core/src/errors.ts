@@ -43,6 +43,15 @@ export type ErrorBody =
 	| { kind: 'storage'; message: string }
 	| { kind: 'other'; message: string };
 
+/**
+ * The correlation id in a `storage` body's message (Issue #1328), or `null`.
+ * The server writes the failure's text to its stderr under the same id
+ * (`crates/banto-core/src/error.rs` `report_internal`).
+ */
+export function internalErrorId(message: string): string | null {
+	return /^internal error \(id: ([0-9a-f]{8})\)$/.exec(message)?.[1] ?? null;
+}
+
 function describe(body: ErrorBody): string {
 	switch (body.kind) {
 		case 'not_found':
@@ -66,8 +75,16 @@ function describe(body: ErrorBody): string {
 		// it first"), so it is the user-facing text, not the server's message.
 		case 'conflict':
 			return adminCoreMessage('conflict');
-		case 'storage':
-			return `storage error: ${body.message}`;
+		// Issue #1328: the server keeps an internal failure's text and sends
+		// `internal error (id: 1a2b3c4d)`. Show our own sentence with that id,
+		// so the user can quote it and the operator can find the record. A
+		// message without an id (an older server) is shown as before.
+		case 'storage': {
+			const id = internalErrorId(body.message);
+			return id === null
+				? `storage error: ${body.message}`
+				: `${adminCoreMessage('internalError')} (ID: ${id})`;
+		}
 		case 'other':
 			return body.message;
 	}

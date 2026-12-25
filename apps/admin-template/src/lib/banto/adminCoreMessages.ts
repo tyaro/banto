@@ -18,6 +18,7 @@ export function adminCoreMessages(): Required<AdminCoreMessages> {
 		loginSuperseded: () => m['common.loginSuperseded'](),
 		panelLoginUnavailable: () => m['common.panelLoginUnavailable'](),
 		panelPasswordUnavailable: () => m['common.panelPasswordUnavailable'](),
-		bodyNotJson: () => m['common.bodyNotJson']()
+		bodyNotJson: () => m['common.bodyNotJson'](),
+		internalError: () => m['common.internalError']()
 	};
 }

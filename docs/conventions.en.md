@@ -354,6 +354,33 @@ without a runtime guard are **upheld by reviewing every call site**.
   `application/octet-stream`.
   `NewAttachment` has no `mime` field (it does not even receive a declaration).
   **[machine-checked: `NewAttachment` has no mime field (rule 9)]**
+- **The text of an internal failure does not go into a response (Issue #1328).**
+  `BantoError::Storage` holds text written by the database, a library or the OS.
+  A response body (a REST 500, a Tauri command's error) carries only the fixed
+  sentence `internal error (id: 1a2b3c4d)`; the text is written to stderr as one
+  line under the same id (ADR-0004, `banto: internal error id=...: ...`). The body
+  is made in one place, `banto-core`'s `ErrorBody::from`, which both REST's
+  `ApiError` and Tauri's `Serialize` go through. So **convert once, when
+  answering**, and a handler does not `eprintln!` the same failure itself (one
+  failure, one line). `Display` keeps the text (a CLI and the startup output
+  print the cause).
+  - `BantoError::Other` is a sentence written for the person at the screen (why
+    it was refused, what to do next) and arrives as written. Do not put a
+    library's or the OS's error text in `Other` (use `Storage`). A sentence that
+    quotes its cause writes `format!("... ({})", err.public_text())` (a `Storage`
+    cause becomes the fixed sentence and its id).
+  - Never in the record: the credentials of a connection URL (written as
+    `scheme://***@host`), a `password=` value, line breaks (turned into spaces),
+    PostgreSQL's `detail` (it quotes the row), and text that can quote a value
+    (the message of a PostgreSQL SQLSTATE class 22 error, the source of a decode
+    failure). Kept: the kind of failure, the SQLSTATE / SQLite extended code,
+    the names of tables, columns and constraints. `banto_storage::storage_error`
+    does this selection for database errors, so convert a `sqlx::Error` with it
+    and not with `e.to_string()` (a `Storage` built from `e.to_string()` still
+    gets the fixed body, but skips the selection of values).
+  - The audit `detail` rows that carry a failure's text (a failed backup, a
+    failed apply of the server settings) keep the text as before (only an admin
+    who can read `audit_log` sees it).
 - **Do not use user input in file paths.** The attachment body is named by the
   row id, and `file_name` is display-only. For backups, `safe_backup_path`
   rejects all separators, `..`, and anything outside `[A-Za-z0-9._-]` (which

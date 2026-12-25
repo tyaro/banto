@@ -462,6 +462,7 @@
   "common.saved": "Saved",
   "common.deleted": "Deleted",
   "common.bodyNotJson": "The content to send cannot be converted to JSON",
+  "common.internalError": "An internal server error occurred. Give the ID to your administrator",
   "role.admin": "Admin",
   "role.editor": "Editor",
   "role.viewer": "Viewer",

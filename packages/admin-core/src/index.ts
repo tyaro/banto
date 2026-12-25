@@ -61,7 +61,8 @@ export {
 	validation,
 	StaleAnswerError,
 	isStaleAnswerError,
-	isNetworkError
+	isNetworkError,
+	internalErrorId
 } from './errors';
 
 export type { ResourceDefinition, InitBantoConfig } from './registry.svelte';

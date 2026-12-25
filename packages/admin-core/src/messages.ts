@@ -25,6 +25,11 @@ export interface AdminCoreMessages {
 	panelPasswordUnavailable: () => string;
 	/** The request body cannot be turned into JSON. */
 	bodyNotJson: () => string;
+	/**
+	 * `storage` error body (Issue #1328): the server failed internally. The
+	 * correlation id is appended after it, as ` (ID: 1a2b3c4d)`.
+	 */
+	internalError: () => string;
 }
 
 export const defaultAdminCoreMessages: Required<AdminCoreMessages> = {
@@ -37,7 +42,8 @@ export const defaultAdminCoreMessages: Required<AdminCoreMessages> = {
 	panelLoginUnavailable: () => 'この窓ではログインできません。メインの窓でログインしてください',
 	panelPasswordUnavailable: () =>
 		'この窓ではパスワードを変更できません。メインの窓で変更してください',
-	bodyNotJson: () => '送る内容を JSON にできません'
+	bodyNotJson: () => '送る内容を JSON にできません',
+	internalError: () => 'サーバーの内部でエラーが発生しました。管理者に ID を伝えてください'
 };
 
 let current: Required<AdminCoreMessages> = defaultAdminCoreMessages;

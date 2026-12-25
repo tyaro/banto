@@ -297,9 +297,14 @@ impl CandidateRefusal {
     fn into_error(self) -> BantoError {
         match self {
             Self::Invalid(err) => err,
+            // Issue #1328: the cause is a database or I/O error's text
+            // (`Storage`), and this sentence goes to the screen: quote the
+            // cause's public text (a fixed sentence with the id of the record
+            // that has the text), not the text.
             Self::Unchecked(err) => BantoError::Other(format!(
                 "リストアの候補を検査できませんでした（候補の内容の問題ではありません）。\
-                 空き容量や権限を確かめて、もう一度お試しください: {err}"
+                 空き容量や権限を確かめて、もう一度お試しください: {}",
+                err.public_text()
             )),
         }
     }
