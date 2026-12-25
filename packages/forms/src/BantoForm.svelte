@@ -389,6 +389,8 @@
 
 <style>
 	form {
+		/* Holds `.announcement`, so it cannot add scroll to an outer pane or the page. */
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: var(--banto-space-4);
