@@ -19,6 +19,7 @@ import { convertCsvRow, mapCsvHeader, parseCsv, type GridColumn } from '@banto/g
 import type { FormSchema } from '@banto/forms';
 import type { StatusBadgeVariant } from '@banto/ui';
 import * as m from '#lib/paraglide/messages.js';
+import type { CsvEncoding } from './csvDecode';
 import type {
 	AppResourceDefinition,
 	ResourceCsvImport,
@@ -42,6 +43,8 @@ export interface ImportRowPreview {
 
 export interface ImportPreviewState {
 	fileName: string;
+	/** How the file's bytes were read (`decodeCsvBytes`); the panel says so for Shift_JIS. */
+	encoding: CsvEncoding;
 	/** Header cells that matched no known column - shown as "無視される列". */
 	ignoredHeaders: string[];
 	/** Required fields missing from the header entirely - fatal, `rows` is left empty. */
@@ -114,7 +117,8 @@ export function buildImportPreview(
 	options: Pick<ResourceCsvImport, 'required' | 'idType'>,
 	columns: GridColumn<ResourceRow>[],
 	fileName: string,
-	text: string
+	text: string,
+	encoding: CsvEncoding = 'utf-8'
 ): ImportPreviewState | null {
 	const parsed = parseCsv(text);
 	if (parsed.length === 0) return null;
@@ -156,6 +160,7 @@ export function buildImportPreview(
 
 	return {
 		fileName,
+		encoding,
 		ignoredHeaders: unknown,
 		missingRequired,
 		writtenFields: valueMapping.map((entry) => entry.column.id),

@@ -36,6 +36,7 @@
 	readonly={def.readonly}
 	class:muted={def.readonly}
 	aria-invalid={!!error}
+	aria-required={def.required || undefined}
 	aria-describedby={describedBy}
 	rows="4"
 	oninput={(event) => {

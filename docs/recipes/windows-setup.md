@@ -9,7 +9,8 @@ Windows でデスクトップアプリ（Tauri）として開発・起動する�
 ## 前提ツール（未導入のもののみ）
 
 1. **Node.js 26+**: https://nodejs.org/
-2. **pnpm 10+**: 管理者不要。`corepack enable pnpm` または `npm i -g pnpm`
+2. **pnpm 10+**: 管理者不要。`npm i -g pnpm@10.33.0`（版はルートの `package.json` の
+   `packageManager` に合わせる。Node.js 25 以降は Corepack が同梱されない）
 3. **Rust**: https://rustup.rs/ （MSVCツールチェーン。インストーラの指示に従い
    Visual Studio Build Tools の「C++によるデスクトップ開発」を入れる）
 4. **WebView2 Runtime**: Windows 10/11 は通常プリインストール済み
@@ -27,9 +28,10 @@ pnpm install
 pnpm --filter admin-template tauri dev
 ```
 
-初回起動時は管理者アカウント作成画面が表示されるので、ユーザー名・
-表示名・パスワード（8文字以上）を入力してアカウントを作成する。以降の
-起動ではそのアカウントでログインする（アカウントを作らずに始める選択肢は
+新しい DB はアカウントなし・ログインなしで起動し、そのままアプリに入る
+（v8.0.0 から。初回セットアップの画面は無い。起動時ロールは `admin`）。
+ログイン必須にするには、ユーザー管理で管理者のアカウントを作ってから、
+設定 → セキュリティで切り替える（ログインなしのまま使う場合の制約は
 [no-login-app.md](no-login-app.md)）。Tauriウィンドウ内ではRust+SQLite
 （初回起動時に1,000件シード）、ブラウザ実行（`pnpm dev`）ではInMemory
 （10,000件）が自動選択される。SQLiteファイルは
