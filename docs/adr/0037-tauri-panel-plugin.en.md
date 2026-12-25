@@ -181,6 +181,18 @@ from the frontend.
     closed one, so a list of panels (the View menu) reads these to show it as on screen and, when it is selected,
     brings its window to the front (showing it in the dock would duplicate it). `focus` does nothing for a panel that
     is not popped out. Changes are told through a plain subscription (admin-core does not depend on Svelte).
+    - A `focus` right after the window was closed, before its notice has arrived, makes the plugin's `open` build a new
+      window. The closed notice carries the id alone, so trusting the old window's late notice would put the panel in
+      its window and in the dock (Issue #1308). So a notice that comes after a `focus` (one per `focus`) is checked:
+      once every `open` in flight has answered, the plugin's `list` is asked, and the panel goes back only when no
+      window is listed. The plugin untracks a destroyed window before it sends the notice and tracks a new one before
+      `open` answers, so that `list` is about the window that is there now. If `list` fails the panel goes back (a
+      duplicate is the lesser harm than a panel in neither place). A notice without a `focus` before it puts the panel
+      back at once, as before, and `list` is not called.
+    - Rejected: a window generation in the notice - it changes the payload (a public promise), and `list` is enough.
+    - Rejected: swallowing the next notice when `open` built a new window - if the old window's notice never comes
+      (e.g. a gap in the subscription), the new window's rightful notice is swallowed and the panel is in neither
+      place. The count is only used to decide whether to check (one too many costs one more `list`).
 - It does not import `@banto/dock-svelte` (conventions §4). `PanelWindowContent` (`id` and `title`) is the part of
   the dock's `PanelContent` this module reads.
 

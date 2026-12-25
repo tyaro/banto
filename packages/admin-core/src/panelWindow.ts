@@ -398,6 +398,14 @@ export interface PanelPopOut<C extends PanelWindowContent = PanelWindowContent> 
 	 * `open` only focuses a window that exists). Does nothing for a panel that
 	 * is not popped out - it never opens a second copy of a panel the dock
 	 * shows - and outside Tauri. Rejects with the plugin's message.
+	 *
+	 * If the window is already gone and its closed notice has not come yet,
+	 * the plugin builds a new window. The late notice of the old one then does
+	 * not put the panel back (Issue #1308): after a `focus`, the next closed
+	 * notice of the id is checked with the plugin's `list`, and `restore` runs
+	 * only when no window is listed (or `list` fails) - so not in the same
+	 * tick as the notice. Without a `focus` in between, a notice restores at
+	 * once and nothing is asked.
 	 */
 	focus: (content: PanelWindowContent) => Promise<void>;
 	/**
@@ -476,6 +484,13 @@ export interface PanelPopOut<C extends PanelWindowContent = PanelWindowContent> 
  * panel the user closes afterwards stays closed. A panel popped out again
  * while its save is still awaited is simply popped out: the older answer is
  * ignored.
+ *
+ * A closed notice only carries the panel id. After `focus` it may be the
+ * notice of a window `focus` has already replaced (the window was closed,
+ * and the menu was used before the notice arrived), so the first notice of
+ * an id after each `focus` puts the panel back only when the plugin lists no
+ * window for it (Issue #1308; if `list` fails the panel goes back - never a
+ * panel in neither place). Any other notice restores at once.
  *
  * `closeWindows` is the other way a panel stops being popped out (Issue
  * #1021): the dock took the panels back by itself (a layout reset), so their
@@ -572,6 +587,39 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 	const generation = new Map<string, number>();
 	const generationOf = (id: string) => generation.get(id) ?? 0;
 	const startOpening = (id: string) => generation.set(id, generationOf(id) + 1);
+	// The `open` calls the plugin has not answered yet, per id (#1308).
+	const opens = new Map<string, Set<Promise<void>>>();
+	/** `openPanelWindow`, known to `opensSettled` until the plugin has answered. */
+	const openWindow = async (content: PanelWindowContent): Promise<void> => {
+		const { id } = content;
+		const call = openPanelWindow(content, openOptions);
+		const settled = call.then(
+			() => {},
+			() => {}
+		);
+		const running = opens.get(id) ?? new Set<Promise<void>>();
+		opens.set(id, running.add(settled));
+		void settled.then(() => {
+			running.delete(settled);
+			if (running.size === 0 && opens.get(id) === running) opens.delete(id);
+		});
+		await call;
+	};
+	/** Resolves once no `open` of `id` is waiting for the plugin's answer. */
+	const opensSettled = async (id: string): Promise<void> => {
+		for (let running = opens.get(id); running; running = opens.get(id)) {
+			await Promise.all(running);
+		}
+	};
+	// Per id, how many times `focus` has asked the plugin to open it, less the
+	// closed notices checked since (#1308). `focus` builds a NEW window when the
+	// old one is already gone, and the old one's notice - an id, nothing else -
+	// may still be on its way: each `focus` can leave one such notice behind, so
+	// that many notices are no proof that the panel has no window, and
+	// `onClosed` asks the plugin (`confirmClosed`). The count only says when to
+	// ask, never what the answer is: one that is too high (the window was only
+	// brought to the front, a notice never came) costs a `list` and no more.
+	const refocused = new Map<string, number>();
 	const listeners = new Set<() => void>();
 	// Put back into the dock, but the layout that has them again is not known
 	// to be saved (#1019): id -> the `restore` call whose answer is awaited.
@@ -720,7 +768,59 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 		awaitSaved(id, call, result as PromiseLike<unknown>);
 	};
 
-	/** A closed notice: the panel goes back, unless `closeWindows` closed that window. */
+	/**
+	 * A closed notice for an id that `focus` has opened, one notice per `focus`
+	 * (#1308): it may be the notice of the window before the one `focus` built,
+	 * which is open. So the panel only goes back when the plugin lists no
+	 * window for it - asked after every `open` in flight has answered: the
+	 * plugin untracks a destroyed window before it sends the notice and tracks
+	 * a new one before `open` answers, so that answer is about the window (if
+	 * any) that is there now.
+	 *
+	 * If the plugin cannot be asked, the panel goes back: a notice did come, so
+	 * a window is gone, and a panel that may be shown twice (the dock, and a
+	 * window whose closing "restores" it once more) is the lesser harm than one
+	 * that is in neither place. `onListError` is not called - that report says
+	 * nothing was restored.
+	 *
+	 * Stopped or replaced `connect()` meanwhile: nothing is done. The panel
+	 * stays remembered, and the next `connect()` asks the plugin again.
+	 */
+	const confirmClosed = async (id: string): Promise<void> => {
+		const heard = subscription;
+		const live = () => subscription === heard;
+		// This notice is one of those a `focus` may have left behind.
+		const left = (refocused.get(id) ?? 0) - 1;
+		if (left > 0) refocused.set(id, left);
+		else refocused.delete(id);
+		for (;;) {
+			await opensSettled(id);
+			if (!live()) return;
+			// Another `open` may have started before this went on: its window is
+			// not in the answer yet, and `asked` below would count it as known.
+			if (opens.has(id)) continue;
+			const asked = generationOf(id);
+			let open: string[] | null = null;
+			try {
+				open = await listPanelWindows(options);
+			} catch {
+				// Not known: treated as "no window" below.
+			}
+			if (!live()) return;
+			// A window started opening after the question: ask again.
+			if (generationOf(id) !== asked) continue;
+			// Still out (a later notice, `closeWindows` or a reconciliation may
+			// have dealt with it meanwhile), and no window.
+			if (popped.has(id) && !open?.includes(id)) putBack(id);
+			return;
+		}
+	};
+
+	/**
+	 * A closed notice: the panel goes back, unless `closeWindows` closed that
+	 * window - at once, or after asking the plugin when `focus` may have
+	 * replaced the window the notice is about (`confirmClosed`).
+	 */
 	const onClosed = (id: string) => {
 		// The oldest window first: a notice owed for a window closed earlier is
 		// that window's, also while a later close of the id is in flight.
@@ -733,6 +833,10 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 		const close = closing.get(id);
 		if (close) {
 			close.noticed = true;
+			return;
+		}
+		if (refocused.has(id)) {
+			void confirmClosed(id);
 			return;
 		}
 		putBack(id);
@@ -883,7 +987,7 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 				remember(id);
 			}
 			try {
-				await openPanelWindow(content, openOptions);
+				await openWindow(content);
 			} catch (error) {
 				// The panel has left the dock but has no window: put it back rather
 				// than leave it nowhere.
@@ -929,8 +1033,11 @@ export function createPanelPopOut<C extends PanelWindowContent = PanelWindowCont
 			const owns = !opening.has(id);
 			opening.add(id);
 			startOpening(id);
+			// The window may be built anew (the old one gone, its notice not here
+			// yet): the next closed notice of this id is checked with the plugin.
+			refocused.set(id, (refocused.get(id) ?? 0) + 1);
 			try {
-				await openPanelWindow(content, openOptions);
+				await openWindow(content);
 			} catch (error) {
 				// No window came of it: do not leave the panel nowhere. Ask again
 				// (it may have been opened by someone else) and put it back if not.
