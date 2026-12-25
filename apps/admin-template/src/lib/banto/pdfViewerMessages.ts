@@ -25,6 +25,7 @@ export function pdfViewerMessages(): Required<PdfViewerMessages> {
 		pageImage: (page, count) => m['pdfViewer.pageImage']({ page, count }),
 		loading: () => m['pdfViewer.loading'](),
 		openFailed: () => m['pdfViewer.openFailed'](),
+		workerMissing: () => m['pdfViewer.workerMissing'](),
 		renderFailed: () => m['pdfViewer.renderFailed']()
 	};
 }

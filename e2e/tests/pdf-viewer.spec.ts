@@ -11,8 +11,8 @@
  *   (`/pdfjs/<pdf.js version>/`, emitted by the `pdfjsAssets()` plugin), and the
  *   page logs no CSP violation while it draws;
  * - the files exist only under the version folder, and a page whose pdf.js is of
- *   a version the server no longer has shows the load error (it never gets the
- *   worker of another version);
+ *   a version the server no longer has asks for a reload (it never gets the
+ *   worker of another version); broken bytes keep the ordinary load error;
  * - the first page is drawn, page turning and zoom work;
  * - broken bytes and a missing file each show their notice;
  * - a CJK PDF that embeds no font shows its text, and does not without the CMaps;
@@ -26,6 +26,10 @@ import { expect, test, type Locator, type Page, type Route } from '@playwright/t
 import { loginAsFirstAdmin } from '../first-admin';
 
 test.describe.configure({ mode: 'serial' });
+
+/** The notice when the server no longer has this page's worker (the app was updated). */
+const RELOAD =
+	'PDF を開けません。アプリが更新された可能性があります。入力中の内容を保存してから、画面を再読み込みしてください。';
 
 let page: Page;
 /** Console messages about the Content Security Policy, since the last reset. */
@@ -126,7 +130,7 @@ test('draws the first page with the worker and the standard fonts from the same 
 // The files sit in a folder named after the pdf.js version, so that a page loaded before the
 // app was updated (old pdf.js code in memory) cannot be handed the new worker under the same
 // URL - pdf.js refuses a worker of another version. It asks for its own version instead.
-test('a page with another pdf.js version gets the load error, not a mismatched worker', async () => {
+test('a page with another pdf.js version is asked to reload, not given a mismatched worker', async () => {
 	// The server has the worker under the version folder only.
 	await open('ui-demo-pdf-open-sample');
 	await expect.poll(ink).toBeGreaterThan(5_000);
@@ -156,10 +160,9 @@ test('a page with another pdf.js version gets the load error, not a mismatched w
 		const response = await route.fetch({ url });
 		await route.fulfill({ response });
 	});
+	// Here that is the SPA fallback: 200 with `index.html`.
 	await open('ui-demo-pdf-open-sample');
-	await expect(dialog().getByRole('alert')).toHaveText(
-		'PDF を開けません。ファイルが壊れているか、PDF ではありません。'
-	);
+	await expect(dialog().getByRole('alert')).toHaveText(RELOAD);
 	await expect(canvas()).toBeHidden();
 	await close();
 
@@ -171,6 +174,21 @@ test('a page with another pdf.js version gets the load error, not a mismatched w
 	await open('ui-demo-pdf-open-sample');
 	await expect(pageOf()).toHaveText('1 / 2 ページ');
 	await expect.poll(ink).toBeGreaterThan(5_000);
+});
+
+test('a worker the server answers 404 for is reported with the request to reload', async () => {
+	// A server without an SPA fallback for its files.
+	await page.route('**/pdfjs/*/pdf.worker.min.mjs', (route) =>
+		route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' })
+	);
+	await open('ui-demo-pdf-open-sample');
+	await expect(dialog().getByRole('alert')).toHaveText(RELOAD);
+	await expect(canvas()).toBeHidden();
+	await close();
+
+	// pdf.js does not try its worker again in this page: the next test needs a new one.
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await page.reload();
 });
 
 test('turns the page, zooms, and reopens after closing', async () => {

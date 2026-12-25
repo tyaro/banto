@@ -50,8 +50,8 @@ CSP の `script-src 'self'`・`connect-src 'self'` のまま動く）。
 **URL に `pdfjs-dist` の版が入る**（例: `/pdfjs/6.5.438/pdf.worker.min.mjs`）。pdf.js は、本体と worker の版が違うと
 開けない。アプリを更新しても、更新の前から開いている画面は古い版の本体を持ったままなので、版の入らない同じ URL で
 配ると、新しい版の worker と組み合わさって開けなくなる。版をフォルダの名前にしておけば、古い画面は古い版の URL を
-指す。サーバーにその版がもう無ければ、要求が失敗して「PDF を開けません」の知らせが出る（黙って壊れない。画面を
-読み込み直すと、新しい版で開ける）。URL は手で書かず、パッケージの `pdfjsAssetUrls()` で作る（§3）。
+指す。サーバーにその版がもう無ければ開けず、部品が「アプリが更新された可能性があります。…画面を再読み込みして
+ください」の知らせを出す（黙って壊れない。画面を読み込み直すと、新しい版で開ける。§3）。URL は手で書かず、パッケージの `pdfjsAssetUrls()` で作る（§3）。
 
 注: pdf.js の既定では、Helvetica・Times・Courier などは**端末のフォント**で描く（`standard_fonts/` は読まない）。
 `standard_fonts/` のファイルを読むのは Symbol と ZapfDingbats（記号）。`/ui-demo` の見本の PDF はこの両方を含む。
@@ -135,6 +135,11 @@ for (const [name, file] of pdfjsAssetFiles()) {
   `wasmUrl`・`iccUrl` も）。版は、そのアプリのバンドルに入った `pdfjs-dist` のもの（`PDFJS_VERSION`）なので、開いている
   画面の本体と必ず合う（§2）。`/pdfjs/pdf.worker.min.mjs` のように版の無い URL を手で書かない（配られていない）。
 - `workerSrc` は 1 つのアプリで 1 つにする（pdf.js が全体で 1 つ持つ）。
+- **更新の前から開いている画面**: 開けなかったときだけ、部品が `workerSrc` をサーバーに確かめる（`cache: 'no-store'`。
+  本文は読まない）。404・410 か、ファイルの代わりに HTML の画面が返る（`banto-serve` や Tauri の SPA のフォールバック）
+  ときは、`messages` の `workerMissing`（画面の再読み込みの案内）を出す。**自動では読み込み直さない**（未保存の入力を
+  失うため）。壊れた PDF・パスワードつきの PDF、通信できないとき、ほかの状態コード、5 秒以内に応答が無いときは
+  `openFailed` のまま。`workerSrc` の書き間違いや配り忘れでも同じ案内が出るので、最初に PDF が開くことを確かめる。
 - 文言は `messages` で渡す（Paraglide の束）。テンプレートの束は `src/lib/banto/pdfViewerMessages.ts` と
   `messages/{ja,en}.json` の `pdfViewer.*`。渡さなかった項目は、パッケージの日本語の既定になる。
 - ボタンの 1 辺は CSS 変数 `--banto-pdf-viewer-button-size`（既定 `48px`）。
@@ -242,7 +247,7 @@ for (const [name, file] of pdfjsAssetFiles()) {
 確かめ方: `e2e/tests/pdf-viewer.spec.ts`（`banto-serve` が実際に CSP を返す構成）で、応答の CSP が既定のままであること、
 worker が `/pdfjs/<版>/pdf.worker.min.mjs` から起動すること、描画中に CSP の違反がコンソールに出ないこと、外の配信元への
 要求が無いことを見ている。版のフォルダの外（`/pdfjs/pdf.worker.min.mjs` や別の版）には worker が無いこと、サーバーに無い版を
-指す画面では「PDF を開けません」が出ることも見ている。
+指す画面や worker が 404 の画面では再読み込みの案内が出ること、壊れた PDF では出ないことも見ている。
 
 **WebAssembly（`wasmUrl`）は既定で使わない。** 渡すと、JPEG 2000・JBIG2 の画像の復号と色の管理に WebAssembly を使うが、
 CSP の `script-src` に `'wasm-unsafe-eval'` が要る。banto の CSP は許しておらず、`SecurityHeaders` で広げられるのは

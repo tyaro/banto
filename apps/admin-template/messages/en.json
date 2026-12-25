@@ -1764,6 +1764,7 @@
   "pdfViewer.pageImage": "Page {page} of the PDF ({count} pages)",
   "pdfViewer.loading": "Loading…",
   "pdfViewer.openFailed": "The PDF cannot be opened. The file is broken or is not a PDF.",
+  "pdfViewer.workerMissing": "The PDF cannot be opened. The app may have been updated. Save anything you are editing, then reload the page.",
   "pdfViewer.renderFailed": "This page cannot be shown.",
   "passwordInput.show": "Show password",
   "passwordInput.hide": "Hide password",
