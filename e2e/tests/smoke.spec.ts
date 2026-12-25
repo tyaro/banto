@@ -3744,6 +3744,26 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	const loadFailed = () => page.getByRole('alert').filter({ hasText: '読み込みに失敗しました' });
 	const reloadButton = () => page.getByRole('button', { name: '再読み込み', exact: true });
 	const FORBIDDEN = 'この操作を行う権限がありません';
+	/** The API as another client uses it: the screens hear of the change and read again. */
+	const itemsApi = (method: string, path: string, body?: unknown) =>
+		page.evaluate(
+			async ({ method, path, body }) => {
+				const token =
+					localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+				const res = await fetch(path, {
+					method,
+					headers: {
+						'Content-Type': 'application/json',
+						'X-Banto-Client': 'banto',
+						Authorization: `Bearer ${token}`
+					},
+					body: body === undefined ? undefined : JSON.stringify(body)
+				});
+				if (!res.ok) throw new Error(`${method} ${path} failed: ${res.status}`);
+				return method === 'DELETE' ? null : ((await res.json()) as { id: number });
+			},
+			{ method, path, body }
+		);
 
 	test('12b. items: a failed load shows no report and nothing to print (#1326)', async () => {
 		test.skip(!HAS_REPORT, 'needs @banto/report');
@@ -3775,15 +3795,29 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	test('12c. dashboard: a failed load shows no zeros; a failed reload keeps the numbers (#1326)', async () => {
 		const values = page.locator('.stat-value');
 		const widgets = page.locator('[data-dock-host], [data-dashboard-stack]');
-		await page.route(itemsList, failItems[500]);
+		const count = page.getByText(/商品データ\s*[\d,]+\s*件/);
+		// Before the first answer there is no number either.
+		let answer = () => {};
+		const answered = new Promise<void>((resolve) => (answer = resolve));
+		const failLate = async (route: Route) => {
+			await answered;
+			await failItems[500](route);
+		};
+		await page.route(itemsList, failLate);
 		try {
 			await page.goto('/dashboard');
+			await expect(page.getByRole('heading', { name: 'ダッシュボード' })).toBeVisible();
+			await expect(page.getByText('商品データを読み込み中…')).toBeVisible();
+			await expect(values).toHaveCount(0);
+			await expect(count).toHaveCount(0);
+			answer();
 			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
 			await expect(loadFailed()).toHaveCount(1);
 			await expect(values).toHaveCount(0);
 			await expect(widgets).toHaveCount(0);
 		} finally {
-			await page.unroute(itemsList, failItems[500]);
+			answer();
+			await page.unroute(itemsList, failLate);
 		}
 		await page.route(itemsList, failItems[403]);
 		try {
@@ -3799,37 +3833,37 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(loadFailed()).toHaveCount(0);
 
 		// A change from elsewhere makes the page read again; that read fails.
-		const api = (method: string, path: string, body?: unknown) =>
-			page.evaluate(
-				async ({ method, path, body }) => {
-					const token =
-						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
-					const res = await fetch(path, {
-						method,
-						headers: {
-							'Content-Type': 'application/json',
-							'X-Banto-Client': 'banto',
-							Authorization: `Bearer ${token}`
-						},
-						body: body === undefined ? undefined : JSON.stringify(body)
-					});
-					if (!res.ok) throw new Error(`${method} ${path} failed: ${res.status}`);
-					return method === 'DELETE' ? null : ((await res.json()) as { id: number });
-				},
-				{ method, path, body }
-			);
 		const before = await values.first().innerText();
 		let createdId: number | undefined;
 		await page.route(itemsList, failItems[500]);
 		try {
-			createdId = (await api('POST', '/api/items', { name: 'E2E失敗確認', price: 1, stock: 1 }))!
-				.id;
+			createdId = (await itemsApi('POST', '/api/items', {
+				name: 'E2E失敗確認',
+				price: 1,
+				stock: 1
+			}))!.id;
 			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
 			await expect(values.first()).toHaveText(before);
 			await expect(widgets).toHaveCount(1);
-		} finally {
+			// Refused: the earlier numbers go too, and a later failure of another kind does not
+			// bring them back.
 			await page.unroute(itemsList, failItems[500]);
-			if (createdId !== undefined) await api('DELETE', `/api/items/${createdId}`);
+			await page.route(itemsList, failItems[403]);
+			await reloadButton().click();
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(values).toHaveCount(0);
+			await expect(count).toHaveCount(0);
+			await expect(widgets).toHaveCount(0);
+			await page.unroute(itemsList, failItems[403]);
+			await page.route(itemsList, failItems[500]);
+			await reloadButton().click();
+			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
+			await expect(values).toHaveCount(0);
+			await expect(widgets).toHaveCount(0);
+		} finally {
+			await page.unroute(itemsList, failItems[403]);
+			await page.unroute(itemsList, failItems[500]);
+			if (createdId !== undefined) await itemsApi('DELETE', `/api/items/${createdId}`);
 		}
 		await expect(loadFailed()).toHaveCount(0);
 		await expect(values.first()).toHaveText(before);
@@ -3856,6 +3890,22 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(widget.getByRole('row').nth(1)).toBeVisible();
 			await expect(loadFailed()).toHaveCount(0);
 		}
+		// Drawn, then refused on a later read: the rows go.
+		let createdId: number | undefined;
+		await page.route(itemsList, failItems[403]);
+		try {
+			createdId = (await itemsApi('POST', '/api/items', {
+				name: 'E2E拒否確認',
+				price: 1,
+				stock: 1
+			}))!.id;
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(widget).toHaveCount(0);
+		} finally {
+			await page.unroute(itemsList, failItems[403]);
+			if (createdId !== undefined) await itemsApi('DELETE', `/api/items/${createdId}`);
+		}
+		await expect(widget.getByRole('row').nth(1)).toBeVisible();
 		await page.goto('/items');
 	});
 

@@ -120,6 +120,32 @@ describe('a failed read (#1326)', () => {
 		expect(readFailureView(data)).toBe('banner');
 		data.dispose();
 	});
+
+	it.each(['forbidden', 'unauthorized'] as const)(
+		'hides the earlier rows after %s until a read succeeds, whatever fails in between',
+		async (kind) => {
+			const { getList } = setup([item(1, 100, 3)]);
+			const data = createDashboardData();
+			await data.load();
+			expect(data.loaded).toBe(true);
+
+			getList.mockRejectedValueOnce(new ProviderError({ kind }));
+			await data.load();
+			expect(readFailureView(data)).toBe('replace');
+			getList.mockRejectedValueOnce(failure());
+			const again = data.load();
+			expect(readFailureView(data)).toBe('replace');
+			await again;
+			expect(data.error?.message).toContain('1a2b3c4d');
+			expect(data.loaded).toBe(false);
+			expect(readFailureView(data)).toBe('replace');
+
+			await data.load();
+			expect(data.loaded).toBe(true);
+			expect(readFailureView(data)).toBeNull();
+			data.dispose();
+		}
+	);
 });
 
 describe('the row limit (#882 D3)', () => {

@@ -61,7 +61,7 @@ export interface DashboardData {
 	readonly loading: boolean;
 	/** The last settled read's failure (kept while a reload is in flight). `rows` are then the earlier read's, if any. */
 	readonly error: ProviderError | null;
-	/** A read has succeeded at least once: without it, empty `rows` / `stats` are not numbers to show. */
+	/** There are rows to show (`ReadState.loaded`). While `false`, `rows` / `stats` / `totalCount` are not numbers to show. */
 	readonly loaded: boolean;
 	/** The server's count of all rows (may exceed what was read past `DASHBOARD_ROW_LIMIT`). Never narrowed. */
 	readonly totalCount: number;
@@ -203,6 +203,9 @@ export function createDashboardData(options: DashboardDataOptions = {}): Dashboa
 		byPeriod: periodView,
 		without: (dimension) => withoutViews[dimension],
 		load: () => list.load(),
-		dispose: () => list.dispose()
+		dispose: () => {
+			read.dispose();
+			list.dispose();
+		}
 	};
 }

@@ -161,7 +161,7 @@
 		<div class="panel-body">
 			{#if failure === 'replace' && data?.error}
 				<ResourceLoadFailure error={data.error} onReload={() => void data?.load()} />
-			{:else if data === null || (data.loading && !data.loaded)}
+			{:else if data === null || !data.loaded}
 				<p class="panel-status">{m['common.loading']()}</p>
 			{:else if def}
 				{#if failure === 'banner' && data.error}

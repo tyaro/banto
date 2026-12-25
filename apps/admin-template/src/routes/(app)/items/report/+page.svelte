@@ -41,7 +41,10 @@
 
 	$effect(() => {
 		void list.load();
-		return () => list.dispose();
+		return () => {
+			read.dispose();
+			list.dispose();
+		};
 	});
 
 	// `LOW_STOCK_THRESHOLD` (resources/items.ts) is the same cutoff the

@@ -159,12 +159,13 @@
 	function focusPeriod(): void {
 		document.querySelector<HTMLElement>('input[name="dashboard-period"]:checked')?.focus();
 	}
-	// #1326: `replace` = nothing was read, so no KPI and no widget (they would say 0); `banner` = a
-	// reload failed, and the earlier read's numbers stay under the failure.
+	// #1326: no count, KPI or widget while `!data.loaded` (they would say 0 before the first answer,
+	// or numbers the user may no longer read). A failure is then `replace`; `banner` = a reload
+	// failed, and the earlier read's numbers stay under it.
 	const failure = $derived(readFailureView(data));
 	// The read left rows out (the limit): say so next to the count, in one sentence.
 	const summary = $derived.by(() => {
-		if (failure === 'replace') return undefined;
+		if (!data.loaded) return undefined;
 		const base = m['dashboard.summary']({ count: formatCount(data.totalCount) });
 		if (!data.truncated) return base;
 		const note = m['dashboard.truncatedNote']({ limit: formatCount(DASHBOARD_ROW_LIMIT) });
@@ -644,7 +645,7 @@
 				bind:value={filter.period}
 			/>
 			<!-- [scaffold:dock] begin -->
-			{#if arrange && dockShown && failure !== 'replace'}
+			{#if arrange && dockShown && data.loaded}
 				<PageViewMenu label={m['dashboard.viewMenu']()} items={viewMenuItems} />
 			{/if}
 			<!-- [scaffold:dock] end -->
@@ -655,24 +656,26 @@
 	<!-- At the page root, not in PageHeader's actions: the header is a
 	     containing block for fixed descendants (annotation.svelte.ts). -->
 	<AnnotationDrawer>
-		{#if failure !== 'replace'}
+		{#if data.loaded}
 			<p>{m['dashboard.aboutNote']({ count: formatCount(data.totalCount) })}</p>
 		{/if}
 	</AnnotationDrawer>
 
-	<DashboardSelectionBar
-		{filter}
-		{anchorDay}
-		truncated={data.truncated}
-		onClear={(dimension) => select.toggle(dimension, '')}
-		onClearAll={() => (filter.selection = {})}
-		onEmptied={focusPeriod}
-	/>
+	{#if data.loaded}
+		<DashboardSelectionBar
+			{filter}
+			{anchorDay}
+			truncated={data.truncated}
+			onClear={(dimension) => select.toggle(dimension, '')}
+			onClearAll={() => (filter.selection = {})}
+			onEmptied={focusPeriod}
+		/>
+	{/if}
 
 	{#if failure === 'banner' && data.error}
 		<ResourceLoadError error={data.error} onReload={() => void data.load()} />
 	{/if}
-	{#if failure !== 'replace'}
+	{#if data.loaded}
 		<DashboardKpiStrip {data} {filter} />
 	{/if}
 
@@ -681,7 +684,7 @@
 	<!-- [scaffold:dock] end -->
 	{#if failure === 'replace' && data.error}
 		<ResourceLoadFailure error={data.error} onReload={() => void data.load()} />
-	{:else if data.loading && !data.loaded}
+	{:else if !data.loaded}
 		<LoadingState label={m['items.loadingData']()} />
 	{:else}
 		<!-- [scaffold:dock] begin -->
