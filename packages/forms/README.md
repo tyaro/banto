@@ -262,6 +262,9 @@ pane の外（ページや controller）で `createFormDraft` を作り、pane �
   フォーカスが部品全体（入力欄・ボタン・カレンダー）から出たときだけ走る。
 - **FormDraft の経路**（`DraftDateField`）: 打った文字列は `draft.raw` に入り、`commit` が寛容な形（`2026/11/7`・
   全角・`11/7` は今年）を `YYYY-MM-DD` に直して検証する。カレンダーで選んだ日はすぐに確定する。
+  打った文字の確定は blur・Enter。コードが出す `change`（タッチの盤の確定）でも確定し、その後の blur・Enter で
+  `onCommit` は重ねて呼ばれない（利用者の操作による `change` は使わない。ブラウザー標準の日付の入力欄は打っている
+  途中にも出すため、#1310）。
 - `appearance="underline"` のフォームでも、注入した部品は自分の枠のまま（下線にならない）。ラベルは上に並ぶ。
 
 ## 時刻・日時の型（date-time-pickers PR-5）

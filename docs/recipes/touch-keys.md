@@ -158,8 +158,17 @@ OS のタッチキーボードが同時に出る環境があれば（`inputmode=
   **実キーボードで打っている途中の保存は別**: 打った文字は blur・Enter まで確定しない（`DraftNumberField` は submit を見ず、標準の `BantoForm` の送信は
   `FormStore.validateAll()` で `FormDraft` を確定しない）。フォーカスが残ったまま送れる画面では、保存ハンドラーで `draft.commitAll()` が成功してから確定値を読む。
 - **ほかの欄**: `TextField`・`NumberField`・`PasswordField` は `input` のたびに `FormStore` へ値が入るので、盤の確定で値が入る
-  （エラーの表示は、実キーボードで打ったときと同じく blur の後）。`DraftDateField` と日付・時刻の欄は盤の対象にしない
-  （下の `data-touch-keys="off"`。注入した日付の入力欄に盤で書いても、確定は blur・Enter を待つ）。
+  （エラーの表示は、実キーボードで打ったときと同じく blur の後）。
+- **日付・時刻の欄**:
+  - **`DraftDateField` は盤の確定で、値の確定と検証まで走る**（#1310）。`input` に続く `change` で `draft.commit()` を呼び
+    （`2026/11/7` は `2026-11-07` になる）、その後の blur・Enter で `onCommit` は重ねて呼ばれない。注入した入力欄は、
+    約束の `id` を付けた文字の欄から `change` が泡立てばよく、部品の変更は要らない。
+  - **`BantoForm` の日付・時刻の欄**は `TextField` と同じで、盤の確定で値（打った文字のまま）が入り、正規の形への直しと
+    エラーの表示は blur・Enter の後。
+  - ブラウザー標準の `<input type="date">`・`"time"`・`"datetime-local"`（注入しない場合）には、盤はそもそも出ない。
+  - 注入した日付・時刻の入力欄は文字の欄なので、盤を出すと出るのは**文字キーボード**（日付用の盤は無い）。盤が開いている間は
+    カレンダーのボタンが 2 回のタップになる（1 回目は盤を閉じるだけ）。カレンダーで選ばせる欄は、引き続き
+    下の `data-touch-keys="off"` で外すのを勧める。盤で打たせる欄は外さなくてよい。
 
 ```svelte
 <TouchKeysHost
