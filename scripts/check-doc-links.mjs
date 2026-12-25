@@ -8,7 +8,8 @@
  * 拾うもの: `[x](target)`・`![x](target)`・参照定義 `[x]: target`。コードフェンスと
  * インラインコードの中は見ない。http: / https: / mailto: / `#` だけは飛ばす。
  * `#anchor` と末尾の `:行番号` は外してパスだけを見る。先頭が `/` ならリポジトリの
- * ルートから、それ以外はファイルのある場所から辿る。
+ * ルートから、それ以外はファイルのある場所から辿る。ただし changelog.d/ の断片（README.md を
+ * 除く）は、CHANGELOG.md へそのまま移すのでルートから辿る（#1378）。
  *
  * 派生アプリ（scaffold 後）では、scaffold が全プリセットで消す banto 本体専用の path
  * （`scaffold.mjs --list-banto-only`。fixtures/external-consumer 等）が全部無い。その
@@ -90,11 +91,14 @@ export function normalizeTarget(raw) {
 	return t;
 }
 
+/** CHANGELOG.md へまとめる断片（相対リンクはルートから）。 */
+const CHANGELOG_FRAGMENT = /^changelog\.d\/(?!README\.md$)[^/]+\.md$/;
+
 /** 解決後の path（ルート相対、/ 区切り）。 */
 export function resolveTarget(fromFile, target) {
 	const abs = target.startsWith('/')
 		? path.join(ROOT, target)
-		: path.resolve(ROOT, path.dirname(fromFile), target);
+		: path.resolve(ROOT, CHANGELOG_FRAGMENT.test(fromFile) ? '.' : path.dirname(fromFile), target);
 	return path.relative(ROOT, abs).split(path.sep).join('/');
 }
 
@@ -154,7 +158,8 @@ export function listMarkdownFiles(cwd = ROOT) {
 }
 
 function main() {
-	const files = listMarkdownFiles();
+	// 消してまだ commit していないファイルは読まない（changelog:collect の直後など）。
+	const files = listMarkdownFiles().filter((f) => fs.existsSync(path.join(ROOT, f)));
 	const broken = findBrokenLinks(files, { bantoOnly: listBantoOnly() });
 	if (broken.length === 0) {
 		console.log(`[check-doc-links] OK: ${files.length} ファイルのリンクを確かめた。`);

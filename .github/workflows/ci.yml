@@ -46,7 +46,7 @@ jobs:
   # それ以外のパスの差分は、どれも full=true。判定の理由はログに出す。
   # docs だけの差分: pull_request・fork でなく、merge commit の
   # `git diff HEAD^1 HEAD`（検証する base からの差分。過去の run の記録は要らない）が
-  # すべて docs（^docs/、ルート直下の *.md、任意の場所の README*.md）なら、
+  # すべて docs（^docs/、ルート直下の *.md、任意の場所の README*.md、changelog.d/*.md）なら、
   # docs=true・full=false（記録も false）にし、重いジョブを飛ばして frontend ジョブの
   # 軽い step（architecture / format / リンクの検査）だけを走らせる。この判定は基準画像の
   # 判定より前。reports/*.md（帳票の DSL、`?raw` で import される）は docs ではない。
@@ -157,7 +157,7 @@ jobs:
           echo "検証する merge commit: base=$VBASE head=$VHEAD"
           [ "$HEAD_REPO" = "$REPO" ] || full "fork からの PR"
           dfiles=$(git diff --no-renames --name-only HEAD^1 HEAD) || full "docs 判定の git diff に失敗"
-          dother=$(printf '%s\n' "$dfiles" | grep -v -E '^$|^docs/|^[^/]+\.md$|(^|/)README(\.[A-Za-z-]+)?\.md$' || true)
+          dother=$(printf '%s\n' "$dfiles" | grep -v -E '^$|^docs/|^[^/]+\.md$|(^|/)README(\.[A-Za-z-]+)?\.md$|^changelog\.d/[^/]+\.md$' || true)
           if [ -n "$dfiles" ] && [ -z "$dother" ]; then
             echo "差分のファイル（base からの全部）:"; echo "$dfiles"
             echo "判定: docs だけの差分。重いジョブを飛ばし、frontend ジョブの軽い step だけ走らせる"
@@ -309,6 +309,15 @@ jobs:
 
       - name: Format check (Prettier)
         run: pnpm format:check
+
+      # CHANGELOG の断片（changelog.d/、#1378）の書式と、まとめるスクリプトの試験。断片だけの
+      # PR は docs だけの差分なので、docs でも走らせる。派生アプリでは scaffold が
+      # スクリプトごと消すので、無ければ飛ばす。
+      - name: Check changelog fragments
+        if: hashFiles('scripts/changelog-collect.mjs') != ''
+        run: |
+          node --test scripts/changelog-collect.test.mjs
+          pnpm changelog:check
 
       # Markdown の相対リンクの実在（docs だけの PR でも走る）。
       - name: Check doc links

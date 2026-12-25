@@ -209,8 +209,10 @@ private リポジトリの場合、消費側の Cargo/Git 認証（SSH鍵 or
   fixture の `pnpm check` はローカルで失敗する。PR の SHA に差し替える CI では通る）
 - **下流に固有の注意があれば**、[downstream-notes.md](downstream-notes.md) にその版の節を足す
 - タグは軽量タグ（`git tag v15.1.0`）で可。変更履歴は
-  [CHANGELOG.md](../CHANGELOG.md) で手動管理する（PR ごとに `[Unreleased]` へ
-  追記 → リリース時に版節へ切り出し）
+  [CHANGELOG.md](../CHANGELOG.md) で手動管理する（PR ごとに断片
+  `changelog.d/<番号>.md` を書く → リリースの準備 PR で `pnpm changelog:collect` が
+  `[Unreleased]` へまとめ、版の節へ切り出す。書き方は
+  [changelog.d/README.md](../changelog.d/README.md)、#1378）
 
 `admin_template_core`/`src-tauri` はアプリ固有のためタグ参照の対象外
 （`admin-template` は banto リポジトリそのものをクローンして使う前提）。

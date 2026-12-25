@@ -191,7 +191,9 @@ stage of roadmap §7):
   `pnpm e2e`, etc.
 - **Verification that could not be run**: things skipped due to environment
   constraints, e.g. compiling src-tauri
-- **Whether docs were updated**: reflected into README / docs / CHANGELOG
+- **Whether docs were updated**: reflected into README / docs / CHANGELOG (PRs to
+  banto itself do not edit `CHANGELOG.md`; they add a fragment
+  `changelog.d/<number>.md`, #1378)
 
 ## How work proceeds (roadmap §7)
 

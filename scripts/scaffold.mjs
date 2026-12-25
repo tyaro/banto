@@ -35,7 +35,7 @@
  * `--dry-run` の計画表示も `--strict` の扱いも removers と同一になる。
  *
  * **全プリセット共通（full を含む）で、banto 本体のリリース検証専用のもの
- * （外部利用 fixture 一式、#271）を除去する**（`removeBantoReleaseOnly()`）。
+ * （外部利用 fixture 一式 #271・CHANGELOG の断片の仕組み #1378）を除去する**（`removeBantoReleaseOnly()`）。
  * fixture は `github:tyaro/banto#<sha>` を取りに行く banto 本体の検証で、派生
  * アプリには意味が無い（派生側の SHA は tyaro/banto に無い）うえ、crates/ を
  * 減らすプリセットでは verify:architecture の fixture 検査と食い違う。資産の
@@ -87,6 +87,22 @@ const BANTO_RELEASE_ONLY = [
 		kind: 'file',
 		path: 'scripts/external-fixture-set-ref.test.mjs',
 		label: 'fixture の ref 書き換えスクリプトのテスト削除（banto 本体専用）'
+	},
+	// CHANGELOG の断片（#1378）。中身は banto 本体の変更の記録で、まとめるのは本体のリリース手順。
+	{
+		kind: 'dir',
+		path: 'changelog.d',
+		label: 'CHANGELOG の断片を削除（banto 本体専用）'
+	},
+	{
+		kind: 'file',
+		path: 'scripts/changelog-collect.mjs',
+		label: 'CHANGELOG の断片をまとめるスクリプト削除（banto 本体専用）'
+	},
+	{
+		kind: 'file',
+		path: 'scripts/changelog-collect.test.mjs',
+		label: 'CHANGELOG の断片をまとめるスクリプトのテスト削除（banto 本体専用）'
 	}
 ];
 
@@ -2821,7 +2837,16 @@ function applyDisplayDefaults() {
 // ref 書き換えスクリプト。banto 本体のリリース検証（docs/upgrading.md §8.2）に
 // しか使わない。verify-architecture の rule `external-consumer-fixture` は
 // fixture が無ければ対象外としてスキップする。
+// CHANGELOG の断片の仕組み（#1378）も同じで、ci.yml の step はスクリプトが無ければ飛ぶ。
 function removeBantoReleaseOnly() {
+	// 資産の区間の外なので、削除系の drop ではなく置き換えで消す。
+	swapText(
+		'package.json',
+		'root package.json: changelog スクリプト除去',
+		`    "changelog:check": "node scripts/changelog-collect.mjs --check",\n` +
+			`    "changelog:collect": "node scripts/changelog-collect.mjs",\n`,
+		''
+	);
 	for (const e of BANTO_RELEASE_ONLY) {
 		if (e.kind === 'dir') removeDir(e.path, e.label);
 		else removeFile(e.path, e.label);
