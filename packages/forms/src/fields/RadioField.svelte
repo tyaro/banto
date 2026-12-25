@@ -58,6 +58,7 @@
 	class={['group', className]}
 	role="radiogroup"
 	aria-invalid={!!error}
+	aria-required={def.required || undefined}
 	class:muted={def.readonly}
 	aria-describedby={describedBy}
 	disabled={isDisabled}

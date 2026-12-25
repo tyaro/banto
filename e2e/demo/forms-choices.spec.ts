@@ -61,7 +61,7 @@ test('segmented is a named radio group with a clearly chosen segment', async ({ 
 test('a multiselect needs one item and submits an array', async ({ page }) => {
 	const card = await openChoices(page);
 	const extras = card.getByRole('group', { name: /同梱物/ });
-	await expect(extras).toHaveAccessibleDescription('1 つ以上選ぶ。');
+	await expect(extras).toHaveAccessibleDescription('入力必須 1 つ以上選ぶ。');
 	const values = page.getByTestId('ui-demo-choices-values');
 
 	await expect(async () => {

@@ -37,6 +37,8 @@ export interface DateFieldInputProps {
 	/** Extra ids for the text box's `aria-describedby` (the field's error). */
 	describedBy?: string;
 	invalid?: boolean;
+	/** The field is required: say so on the text box (`aria-required`, not the native `required`). */
+	required?: boolean;
 	disabled?: boolean;
 	readonly?: boolean;
 	/** Earliest day (canonical, inclusive). */

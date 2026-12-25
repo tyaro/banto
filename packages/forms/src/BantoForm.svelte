@@ -4,6 +4,10 @@
 	 * single column (default layout), wires value/blur to the FormStore, and
 	 * runs full validation on submit before calling `onSubmit`.
 	 *
+	 * A submit that stops on errors (the form's own validation, or
+	 * `store.setServerErrors` inside `onSubmit`) moves focus to the first
+	 * invalid field in display order and reads out how many there are (#1349).
+	 *
 	 * Date / time / datetime fields render the input of their type injected
 	 * by `provideFieldInputs` (context) or the `fieldInputs` prop (which wins,
 	 * per type), else the native input (date-time-pickers §5.7, D1-a / D3-a).
@@ -13,6 +17,8 @@
 	import type { FormStore } from './store.svelte';
 	import { focusCandidateNames, layoutOf } from './layout';
 	import { getFieldInputs, type FieldInputs } from './fieldInputs';
+	import { focusFirstInvalid } from './focusInvalid';
+	import { defaultBantoFormMessages, type BantoFormMessages } from './formMessages';
 	import TextField from './fields/TextField.svelte';
 	import PasswordField from './fields/PasswordField.svelte';
 	import TextareaField from './fields/TextareaField.svelte';
@@ -53,6 +59,8 @@
 		fileMessages?: Partial<FileFieldMessages>;
 		/** Texts of the show / hide button of `password` fields; defaults are Japanese. */
 		passwordMessages?: Partial<PasswordInputMessages>;
+		/** Texts read out by the form itself (invalid count, required hint); defaults are Japanese. */
+		formMessages?: Partial<BantoFormMessages>;
 	}
 
 	let {
@@ -67,7 +75,8 @@
 		referenceMessages,
 		fileParentId = null,
 		fileMessages,
-		passwordMessages
+		passwordMessages,
+		formMessages
 	}: Props = $props();
 
 	const providedInputs = getFieldInputs();
@@ -128,11 +137,59 @@
 		});
 	});
 
+	const texts = $derived({ ...defaultBantoFormMessages, ...formMessages });
+
+	// The polite live region. It is emptied at each submit and filled a moment
+	// later, so the same count is read again; the delay also keeps the focus
+	// move's own speech from cutting it off.
+	let announcement = $state('');
+	let announceTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(announceTimer));
+
+	/** Move to the first invalid field and read out how many there are. */
+	async function revealErrors(fromServer: boolean) {
+		// Let `aria-invalid`, the error texts and `disabled={submitting}` render.
+		await tick();
+		if (!formEl?.isConnected) return;
+		const invalidFields = () =>
+			[...(formEl?.querySelectorAll<HTMLElement>('.grid > [data-field]') ?? [])].filter((field) =>
+				Object.hasOwn(store.errors, field.dataset.field ?? '')
+			);
+		const invalid = invalidFields();
+		if (invalid.length === 0) return;
+		// An answer that arrives later must not pull focus out of wherever the
+		// user (or a dialog opened by `onSubmit`) has put it in the meantime.
+		const active = document.activeElement;
+		const elsewhere = !!active && !formEl.contains(active) && !active.contains(formEl);
+		if (!fromServer || !elsewhere) {
+			focusFirstInvalid(formEl, invalid, (name) => {
+				const at = schema.fields.findIndex((d) => d.name === name);
+				return `${formId}-field-${at}`;
+			});
+		}
+		clearTimeout(announceTimer);
+		announceTimer = setTimeout(() => {
+			// Counted now: an error fixed (or a store replaced) meanwhile is not read.
+			const count = invalidFields().length;
+			announcement = count > 0 ? texts.invalidCount(count) : '';
+		}, 150);
+	}
+
 	async function handleSubmit(event: SubmitEvent) {
 		event.preventDefault();
-		if (!store.validateAll()) return;
+		clearTimeout(announceTimer);
+		announcement = '';
+		if (!store.validateAll()) {
+			await revealErrors(false);
+			return;
+		}
+		const submitted = store;
+		const revision = submitted.serverErrorRevision;
 		// Hidden (`visibleWhen`) fields are not part of what is submitted.
 		await onSubmit(store.submitValues);
+		if (store === submitted && submitted.serverErrorRevision !== revision) {
+			await revealErrors(true);
+		}
 	}
 
 	/** A group of inputs: it draws its own `fieldset` + `legend`, so the form adds no label (and no underline look). */
@@ -178,11 +235,16 @@
 					{@const inputId = `${formId}-field-${index}`}
 					{@const errorId = `${formId}-error-${index}`}
 					{@const helpId = `${formId}-help-${index}`}
+					{@const grouped = isGroupType(def)}
+					<!-- A group role (checkboxes, file) has no `aria-required`: say it in words. -->
+					{@const requiredHintId =
+						def.required && (def.type === 'multiselect' || def.type === 'file')
+							? `${formId}-required-${index}`
+							: ''}
 					{@const describedBy =
-						[def.help ? helpId : '', store.errors[def.name] ? errorId : '']
+						[requiredHintId, def.help ? helpId : '', store.errors[def.name] ? errorId : '']
 							.filter(Boolean)
 							.join(' ') || undefined}
-					{@const grouped = isGroupType(def)}
 					{@const underline = appearance === 'underline' && def.type !== 'checkbox' && !grouped}
 					{@const temporalInput = isTemporalType(def.type) ? inputs[def.type] : undefined}
 					<!-- A reference is a composite too (text box + list of candidates). -->
@@ -285,6 +347,9 @@
 							</label>
 							{@render control()}
 						{/if}
+						{#if requiredHintId}
+							<span id={requiredHintId} hidden>{texts.requiredHint()}</span>
+						{/if}
 						{#if def.help}
 							<p id={helpId} class="help">{def.help}</p>
 						{/if}
@@ -319,10 +384,16 @@
 		{/if}
 		<button type="submit" disabled={submitting}>{submitLabel}</button>
 	</div>
+	<!-- No `role="status"`: apps and tests look that role up for their own notices. -->
+	<div class="announcement" aria-live="polite" aria-atomic="true" data-form-announcement>
+		{announcement}
+	</div>
 </form>
 
 <style>
 	form {
+		/* Holds `.announcement`, so it cannot add scroll to an outer pane or the page. */
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: var(--banto-space-4);
@@ -403,6 +474,15 @@
 		margin: 0;
 		font-size: var(--banto-font-size-sm);
 		color: var(--banto-danger);
+	}
+
+	.announcement {
+		position: absolute;
+		inline-size: 1px;
+		block-size: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 
 	.footer {
