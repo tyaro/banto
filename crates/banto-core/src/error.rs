@@ -173,24 +173,50 @@ fn redact_url_credentials(text: &str) -> String {
     out
 }
 
-/// `password=secret` (a key/value connection string) -> `password=***`.
+/// `password=secret` (a key/value connection string) -> `password=***`. The
+/// value may be quoted (`'a b'`, with `\\` escaping the next character) and the
+/// `=` may have spaces around it. A quote that never closes takes the rest.
 fn redact_password_values(text: &str) -> String {
-    const KEY: &str = "password=";
+    const KEY: &str = "password";
     // ASCII lowercasing keeps every byte offset.
     let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
     while let Some(found) = lower[from..].find(KEY) {
-        let value_start = from + found + KEY.len();
+        let key_end = from + found + KEY.len();
+        let Some(value) = text[key_end..].trim_start().strip_prefix('=') else {
+            out.push_str(&text[from..key_end]);
+            from = key_end;
+            continue;
+        };
+        let value = value.trim_start();
+        let value_start = text.len() - value.len();
         out.push_str(&text[from..value_start]);
         out.push_str("***");
-        let value_len = text[value_start..]
-            .find(|c: char| c.is_whitespace() || matches!(c, '&' | ';' | '"' | '\''))
-            .unwrap_or(text.len() - value_start);
-        from = value_start + value_len;
+        from = value_start + password_value_len(value);
     }
     out.push_str(&text[from..]);
     out
+}
+
+/// Bytes of the value at the start of `value`, its quotes included.
+fn password_value_len(value: &str) -> usize {
+    let mut chars = value.char_indices();
+    match chars.next() {
+        Some((_, quote @ ('\'' | '"'))) => {
+            while let Some((at, c)) = chars.next() {
+                if c == '\\' {
+                    chars.next();
+                } else if c == quote {
+                    return at + c.len_utf8();
+                }
+            }
+            value.len()
+        }
+        _ => value
+            .find(|c: char| c.is_whitespace() || matches!(c, '&' | ';' | '"' | '\''))
+            .unwrap_or(value.len()),
+    }
 }
 
 thread_local! {
@@ -473,6 +499,31 @@ mod tests {
         assert!(
             line.contains("password=*** user=banto PASSWORD=***;x"),
             "{line}"
+        );
+    }
+
+    #[test]
+    fn a_quoted_password_is_dropped_whole() {
+        for (input, expected) in [
+            ("password='hunter 2' user=banto", "password=*** user=banto"),
+            (
+                "password=\"hunter 2\";user=banto",
+                "password=***;user=banto",
+            ),
+            (r"password='hun\'ter' user=banto", "password=*** user=banto"),
+            (
+                "Password = 'hunter2' user=banto",
+                "Password = *** user=banto",
+            ),
+            ("password='hunter2 user=banto", "password=***"),
+            ("password= user=banto", "password= ***"),
+        ] {
+            assert_eq!(sanitize_record(input), expected, "{input}");
+        }
+        // Not a key/value pair: a sentence about a password is kept.
+        assert_eq!(
+            sanitize_record("password authentication failed for user \"banto\""),
+            "password authentication failed for user \"banto\""
         );
     }
 
