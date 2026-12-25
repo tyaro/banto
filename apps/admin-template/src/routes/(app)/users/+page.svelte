@@ -20,7 +20,12 @@
 	import { onDestroy, untrack, type Component } from 'svelte';
 	import { BantoGrid, type GridColumn } from '@banto/grid-svelte';
 	import { BantoForm, PasswordInput, createFormStore } from '@banto/forms';
-	import { formValidationMessages, gridMessages, passwordInputMessages } from '#lib/banto/i18n.js';
+	import {
+		formValidationMessages,
+		gridMessages,
+		formMessages,
+		passwordInputMessages
+	} from '#lib/banto/i18n.js';
 	import type { FormSchema } from '@banto/forms';
 	import { createRequestOwner, isProviderError } from '@banto/admin-core';
 	import {
@@ -545,6 +550,7 @@
 						submitting={creating}
 						submitLabel={m['common.create']()}
 						passwordMessages={passwordInputMessages()}
+						formMessages={formMessages()}
 					/>
 				</section>
 			</SurfaceCard>

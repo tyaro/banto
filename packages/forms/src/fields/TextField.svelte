@@ -37,6 +37,7 @@
 	readonly={def.readonly}
 	class:muted={def.readonly}
 	aria-invalid={!!error}
+	aria-required={def.required || undefined}
 	aria-describedby={describedBy}
 	oninput={(event) => {
 		if (!disabled && !def.readonly) onInput(event.currentTarget.value);

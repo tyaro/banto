@@ -13,6 +13,7 @@
 	data-max={props.max}
 	aria-describedby={props.describedBy}
 	aria-invalid={props.invalid ? 'true' : undefined}
+	aria-required={props.required ? 'true' : undefined}
 	readonly={props.readonly}
 	disabled={props.disabled}
 	oninput={(event) => props.onTextInput?.(event.currentTarget.value)}

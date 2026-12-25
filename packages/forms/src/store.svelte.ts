@@ -31,6 +31,9 @@ export class FormStore {
 	errors: Record<string, string> = $state({});
 	touched: Record<string, boolean> = $state({});
 
+	/** Counts `setServerErrors` calls, so `BantoForm` can tell that a submit was answered with field errors. */
+	serverErrorRevision = 0;
+
 	#schema: FormSchema;
 	#messages: ValidationMessages;
 	// `$state` (issue #214): `markClean()` moves the baseline without touching
@@ -126,6 +129,7 @@ export class FormStore {
 
 	/** Merge server-side field errors (e.g. from a failed submit) onto the current errors. */
 	setServerErrors(fieldErrors: FieldError[]): void {
+		if (fieldErrors.length > 0) this.serverErrorRevision += 1;
 		this.errors = {
 			...this.errors,
 			...Object.fromEntries(fieldErrors.map((e) => [e.field, e.message]))

@@ -103,6 +103,23 @@ DOM の参照は項目名の `#id` ではなく、ラベルやフォーム内の
 各 field のフォーカス枠は、通常のテーマの影に加えて透明な outline を持つ。
 forced-colors で影が無効になってもシステム色の outline が残る。
 
+## 検証で送信が止まったとき（Issue #1349）
+
+`BantoForm` は、自前の検証で送信が止まったとき、または `onSubmit` の中の `store.setServerErrors` で
+項目のエラーが返ったとき、次のように動きます（設定は要りません）。
+
+- 画面の並び順で最初の不正な項目の、フォーカスできる要素へフォーカスを移し、見える位置へスクロールします
+  （無効・非表示の要素は飛ばします）。サーバーの応答の場合、待っている間にフォーカスがフォームの外へ
+  移っていれば動かしません。
+- 不正な項目の件数を、polite の live region で読み上げます。
+- 必須の入力には `aria-required="true"` が付きます（ネイティブの `required` は付けません）。
+  `multiselect` と `file` は「入力必須」の説明をグループに付けます。
+- エラーの文は、入力（グループの型は `fieldset`）の `aria-describedby` で結ばれます。
+
+読み上げる文は `formMessages`（`invalidCount(count)`・`requiredHint()`、既定は日本語）で差し替えます。
+注入する日付・時刻の入力には `required` が渡るので、テキスト欄に `aria-required` を付けてください
+（`@banto/ui` の `DateInput` / `TimeInput` / `DateTimeInput` は対応済み）。
+
 ## 未保存の変更の確認（issue #214）
 
 保存型の画面では、`guardUnsavedChanges` をコンポーネントの初期化中に呼ぶと、

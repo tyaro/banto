@@ -22,6 +22,7 @@
 
 ## [Unreleased]
 
+- fix(forms): `BantoForm` の送信が検証（または `setServerErrors`）で止まると最初の不正な項目へフォーカスを移して件数を読み上げ、必須の入力に `aria-required` が付くようにした。タグを上げるだけで変わる動きです（読み上げの文は `formMessages` で差し替えられます）（#1349）。
 - chore(fixtures): 外部利用 fixture の参照先を `v15.1.0` に更新し、[15.1.0] に検証結果を追記した。
 
 ## [15.1.0] - 2026-12-25

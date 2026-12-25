@@ -115,6 +115,7 @@
 		dateRangePickerMessages,
 		dateTimeInputMessages,
 		fileFieldMessages,
+		formMessages,
 		passwordInputMessages,
 		formValidationMessages,
 		gridMessages,
@@ -1419,6 +1420,7 @@
 	<SurfaceCard title="BantoForm" description={m['uiDemo.form.desc']()}>
 		<div data-testid="ui-demo-form">
 			<BantoForm
+				formMessages={formMessages()}
 				schema={formDemoSchema}
 				store={formDemoStore}
 				submitLabel={m['uiDemo.form.submit']()}
@@ -1437,6 +1439,7 @@
 	<SurfaceCard title="BantoForm" description={m['uiDemo.choices.desc']()}>
 		<div data-testid="ui-demo-choices">
 			<BantoForm
+				formMessages={formMessages()}
 				schema={choicesDemoSchema}
 				store={choicesDemoStore}
 				submitLabel={m['uiDemo.form.submit']()}
@@ -1456,6 +1459,7 @@
 	<SurfaceCard title="BantoForm" description={m['uiDemo.reference.desc']()}>
 		<div data-testid="ui-demo-reference">
 			<BantoForm
+				formMessages={formMessages()}
 				schema={referenceDemoSchema}
 				store={referenceDemoStore}
 				submitLabel={m['uiDemo.form.submit']()}
@@ -1476,6 +1480,7 @@
 	<SurfaceCard title="BantoForm" description={m['uiDemo.file.desc']()}>
 		<div data-testid="ui-demo-file">
 			<BantoForm
+				formMessages={formMessages()}
 				schema={fileDemoSchema}
 				store={fileDemoStore}
 				submitLabel={fileDemoParentId === null
