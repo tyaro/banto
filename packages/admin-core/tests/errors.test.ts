@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { isProviderError, ProviderError } from '../src/errors';
+import { afterEach, describe, expect, it } from 'vitest';
+import { internalErrorId, isProviderError, ProviderError } from '../src/errors';
+import { setAdminCoreMessages, type AdminCoreMessages } from '../src/messages';
 
 describe('ProviderError kind "forbidden" (spec M10 RBAC)', () => {
 	it('carries the wire-shaped body with no extra fields, mirroring BantoError::Forbidden', () => {
@@ -39,5 +40,55 @@ describe('ProviderError kind "conflict" (Issue #638 optimistic lock)', () => {
 		const err = new ProviderError({ kind: 'conflict', message: 'changed' });
 
 		expect(err.message).toBe('他の人が先に変更しました。最新の内容を確かめてください');
+	});
+});
+
+describe('ProviderError kind "storage" (Issue #1328)', () => {
+	afterEach(() => setAdminCoreMessages({}));
+
+	it('shows the fixed sentence with the correlation id, not the server text', () => {
+		const error = new ProviderError({ kind: 'storage', message: 'internal error (id: 1a2b3c4d)' });
+		expect(error.message).toBe(
+			'サーバーの内部でエラーが発生しました。管理者に ID を伝えてください (ID: 1a2b3c4d)'
+		);
+		expect(error.body).toEqual({ kind: 'storage', message: 'internal error (id: 1a2b3c4d)' });
+	});
+
+	it('follows the sentence an app registers', () => {
+		setAdminCoreMessages({ internalError: () => 'Internal server error' });
+		const error = new ProviderError({ kind: 'storage', message: 'internal error (id: 00ff00ff)' });
+		expect(error.message).toBe('Internal server error (ID: 00ff00ff)');
+	});
+
+	it('takes an app written before the sentence existed, and uses the default for it', () => {
+		// Type check included: every item of `AdminCoreMessages` as of v15.1.0.
+		const written: Required<AdminCoreMessages> = {
+			forbidden: () => 'a',
+			conflict: () => 'b',
+			saved: () => 'c',
+			deleted: () => 'd',
+			networkError: () => 'e',
+			loginSuperseded: () => 'f',
+			panelLoginUnavailable: () => 'g',
+			panelPasswordUnavailable: () => 'h',
+			bodyNotJson: () => 'i'
+		};
+		setAdminCoreMessages(written);
+		const error = new ProviderError({ kind: 'storage', message: 'internal error (id: 00ff00ff)' });
+		expect(error.message).toBe(
+			'サーバーの内部でエラーが発生しました。管理者に ID を伝えてください (ID: 00ff00ff)'
+		);
+	});
+
+	it('reads the id only from the exact sentence', () => {
+		expect(internalErrorId('internal error (id: 1a2b3c4d)')).toBe('1a2b3c4d');
+		expect(internalErrorId('internal error (id: 1A2B3C4D)')).toBeNull();
+		expect(internalErrorId('x internal error (id: 1a2b3c4d)')).toBeNull();
+		expect(internalErrorId('database is locked')).toBeNull();
+	});
+
+	it('shows a message without an id as before (an older server)', () => {
+		const error = new ProviderError({ kind: 'storage', message: 'database is locked' });
+		expect(error.message).toBe('storage error: database is locked');
 	});
 });

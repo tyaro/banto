@@ -106,7 +106,7 @@ fn io_err(context: &str, err: std::io::Error) -> BantoError {
 }
 
 fn storage_error(err: sqlx::Error) -> BantoError {
-    BantoError::Storage(err.to_string())
+    banto_storage::storage_error(err)
 }
 
 fn not_found(err: sqlx::Error, id: i64) -> BantoError {

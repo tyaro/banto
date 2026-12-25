@@ -53,7 +53,7 @@ export {
 export type { FieldError, ErrorBody, NetworkFailure } from './errors';
 // Issue #1266: swap the fixed sentences admin-core builds (default Japanese).
 export { defaultAdminCoreMessages, setAdminCoreMessages } from './messages';
-export type { AdminCoreMessages } from './messages';
+export type { AdminCoreExtraMessages, AdminCoreMessages } from './messages';
 export {
 	ProviderError,
 	isProviderError,
@@ -61,7 +61,8 @@ export {
 	validation,
 	StaleAnswerError,
 	isStaleAnswerError,
-	isNetworkError
+	isNetworkError,
+	internalErrorId
 } from './errors';
 
 export type { ResourceDefinition, InitBantoConfig } from './registry.svelte';
