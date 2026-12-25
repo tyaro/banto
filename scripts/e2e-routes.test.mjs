@@ -49,6 +49,7 @@ function specFiles(dir) {
 const SKIPPED_WITHOUT = {
 	'e2e/tests/smoke.spec.ts': {
 		'/chart-gallery': '@banto/charts',
+		'/items/report': '@banto/report',
 		'/panel/': '@banto/dock-svelte'
 	}
 };
@@ -63,16 +64,41 @@ function skippedAtRuntime(rel, url) {
 const TARGET =
 	/(?:\bgoto\(\s*|\btauriUrl\(\s*|\bpath: |\bconst [A-Z_]*(?:PATH|PICKED) = )(['"`])(\/[^'"`]*)\1/g;
 
+/** 動的な区間に語（窓の名前など）が入るルート。ほかの `[id]` はレコードの番号。 */
+const WORD_PARAM_ROUTES = ['panel/[id]'];
+
+/**
+ * 動的な区間（`[id]`）に合わせるのは、数字か、変数を埋めた区間だけ（上の表のルートは語も）。
+ * どこでも語を合わせると、消えた固定のルート（`/items/report`）が `/items/[id]` に合って見落とす。
+ */
+function routeExists(patterns, url) {
+	const parts = url.split(/[?#]/)[0].split('/').filter(Boolean);
+	return patterns.some((route) => {
+		const words = WORD_PARAM_ROUTES.includes(route.join('/'));
+		return (
+			route.length === parts.length &&
+			route.every((s, i) => {
+				if (parts[i].includes('${')) return true;
+				return /^\[.*\]$/.test(s) ? words || /^\d+$/.test(parts[i]) : s === parts[i];
+			})
+		);
+	});
+}
+
+test('消えた固定のルートを、動的なルートで有ることにしない', () => {
+	const without = [['items'], ['items', '[id]']];
+	const full = [...without, ['items', 'report']];
+	assert.equal(routeExists(full, '/items/report'), true);
+	assert.equal(routeExists(without, '/items/report'), false);
+	for (const url of ['/items', '/items?view=low', '/items/1', '/items/${itemId}#x'])
+		assert.equal(routeExists(without, url), true, url);
+	assert.equal(routeExists(without, '/panel/monthly'), false);
+	assert.equal(routeExists([['panel', '[id]']], '/panel/monthly'), true);
+});
+
 test('e2e が開く path はすべてルートに実在する', () => {
 	const patterns = routePatterns(routes);
-	const exists = (url) => {
-		const parts = url.split(/[?#]/)[0].split('/').filter(Boolean);
-		return patterns.some(
-			(route) =>
-				route.length === parts.length &&
-				route.every((s, i) => /^\[.*\]$/.test(s) || parts[i].includes('${') || s === parts[i])
-		);
-	};
+	const exists = (url) => routeExists(patterns, url);
 	let seen = 0;
 	const missing = [];
 	for (const file of specFiles(e2e)) {

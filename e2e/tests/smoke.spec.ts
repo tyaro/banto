@@ -6252,12 +6252,14 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(unsaved).toHaveCount(0);
 			expect(putBodies).toHaveLength(1);
 
-			// Ctrl+K from the textarea opens and closes the palette.
-			await memoInput.focus();
-			await page.keyboard.press('Control+K');
-			await expect(palette).toBeVisible();
-			await page.keyboard.press('Control+K');
-			await expect(palette).toHaveCount(0);
+			// Ctrl+K from the textarea opens and closes the palette (a copy can keep the dock without it).
+			if (HAS_PALETTE) {
+				await memoInput.focus();
+				await page.keyboard.press('Control+K');
+				await expect(palette).toBeVisible();
+				await page.keyboard.press('Control+K');
+				await expect(palette).toHaveCount(0);
+			}
 
 			// Another modal on screen (the close prompt): Ctrl+K does not open the palette.
 			await memoInput.fill('typed again');
