@@ -5,7 +5,7 @@
 // every generated step can run and fast-check shrinks towards a flat even split and few steps.
 // A failure is reported with the tree's shape and the steps as text (`describeCase`), which is
 // what goes into a pinned case.
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { autoHiddenPanelIds } from '../../src/core/autohide';
 import { collectPanelIds, dockPanelIntoTree, findNode, removePanel } from '../../src/core/tree';
 import { createDockState, type DockState } from '../../src/state.svelte';

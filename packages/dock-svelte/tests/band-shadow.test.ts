@@ -7,7 +7,7 @@
 //
 // ここは性質（fast-check、ADR-0033）と、形を固定した例。S の中身の不変条件は
 // `shadow-parallel.test.ts` の `notFollowing` が毎手確かめる（帯の墓石と保存の木も）。
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import { regionPanelIds } from '../src/core/autohide';
 import { bandTreeOf, readBandTree, shadowBandIds } from '../src/core/bandTree';
@@ -117,8 +117,8 @@ function unsound(dock: DockState, all: string[]): string | null {
 }
 
 describe('regions in the edge bands and floated panes: any order back (#782 PR8b)', () => {
-	it('floated panes and up to two regions in their bands, put back in any order: the tree is as it was', () => {
-		fc.assert(
+	it('floated panes and up to two regions in their bands, put back in any order: the tree is as it was', async () => {
+		await fc.assert(
 			fc.property(
 				treeRecipe,
 				ops(0, 3),
@@ -169,8 +169,8 @@ describe('regions in the edge bands and floated panes: any order back (#782 PR8b
 		);
 	});
 
-	it('two regions in their bands come back to the same tree in either order, also after a save and a load', () => {
-		fc.assert(
+	it('two regions in their bands come back to the same tree in either order, also after a save and a load', async () => {
+		await fc.assert(
 			fc.property(
 				treeRecipe,
 				ops(0, 2),
@@ -204,8 +204,8 @@ describe('regions in the edge bands and floated panes: any order back (#782 PR8b
 });
 
 describe('serialize -> hydrate keeps the places of the edge bands (#782 PR8b)', () => {
-	it('a save and a load at any point: every region comes back where it does without one', () => {
-		fc.assert(
+	it('a save and a load at any point: every region comes back where it does without one', async () => {
+		await fc.assert(
 			fc.property(
 				treeRecipe,
 				ops(0, 3),

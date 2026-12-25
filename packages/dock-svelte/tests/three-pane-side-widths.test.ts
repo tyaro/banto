@@ -5,7 +5,7 @@
 // have their px exactly; without, the centre keeps its minimum and no side goes below its own; the
 // px kept do not drift however the width goes back and forth (the shares at a width depend on the
 // px and the width only). And the saved value is the same version-4 layout of shares.
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import { resizeSplit } from '../src/core/tree';
 import { validateDockLayout } from '../src/core/validate';
@@ -52,8 +52,8 @@ const rootOf = (layout: DockLayout) => layout.docked as DockSplitNode;
 const pxOf = (layout: DockLayout, width: number) => rootOf(layout).sizes.map((s) => s * width);
 
 describe('threePaneSideShares (#892)', () => {
-	it('is a valid row at any width: positive shares summing to 1, the centre at least the dock minimum', () => {
-		fc.assert(
+	it('is a valid row at any width: positive shares summing to 1, the centre at least the dock minimum', async () => {
+		await fc.assert(
 			fc.property(rowRecipe, widthRecipe, ({ px, centre }, width) => {
 				const shares = threePaneSideShares(px, centre, width);
 				expect(shares).toHaveLength(px.length);
@@ -68,8 +68,8 @@ describe('threePaneSideShares (#892)', () => {
 		);
 	});
 
-	it('gives every side its px exactly when the width has room for them and the centre minimum', () => {
-		fc.assert(
+	it('gives every side its px exactly when the width has room for them and the centre minimum', async () => {
+		await fc.assert(
 			fc.property(rowRecipe, fc.double({ min: 0, max: 3000, noNaN: true }), (row, extra) => {
 				const width = sideSum(row.px, row.centre) + centerMinWidth + extra;
 				const shares = threePaneSideShares(row.px, row.centre, width);
@@ -82,8 +82,8 @@ describe('threePaneSideShares (#892)', () => {
 		);
 	});
 
-	it('keeps the centre minimum and each side at least min(px, sideMinWidth) whenever those fit', () => {
-		fc.assert(
+	it('keeps the centre minimum and each side at least min(px, sideMinWidth) whenever those fit', async () => {
+		await fc.assert(
 			fc.property(rowRecipe, widthRecipe, ({ px, centre }, width) => {
 				const floors = sideSum(px, centre, (p) => Math.min(p, sideMinWidth));
 				fc.pre(width >= floors + centerMinWidth);
@@ -105,8 +105,8 @@ describe('fitThreePaneSideWidths / followThreePaneSideWidths (#892)', () => {
 	const start = (width: number, leftWidth: number, rightWidth: number) =>
 		threePaneDockLayout({ hostWidth: width, leftWidth, rightWidth, panels: panes });
 
-	it('keeps the px of the sides however the width goes back and forth (no drift)', () => {
-		fc.assert(
+	it('keeps the px of the sides however the width goes back and forth (no drift)', async () => {
+		await fc.assert(
 			fc.property(
 				fc.integer({ min: 120, max: 500 }),
 				fc.integer({ min: 120, max: 500 }),
@@ -236,8 +236,8 @@ describe('the drawn px and the divider (#892 review)', () => {
 		return grows.map((g, i) => (shut[i] ? frame.band : room * (total < 1 ? g : g / total)));
 	};
 
-	it('draws the open side at its px beside a side collapsed to a band, at any width, and reads the px back', () => {
-		fc.assert(
+	it('draws the open side at its px beside a side collapsed to a band, at any width, and reads the px back', async () => {
+		await fc.assert(
 			fc.property(
 				fc.integer({ min: 120, max: 500 }),
 				fc.integer({ min: 120, max: 500 }),
@@ -308,8 +308,8 @@ describe('the drawn px and the divider (#892 review)', () => {
 		expect(grown.sizes[1] * 2000).toBeCloseTo(119, 6);
 	});
 
-	it('never moves a pane the other way from the drag, nor past it (any shares, any delta)', () => {
-		fc.assert(
+	it('never moves a pane the other way from the drag, nor past it (any shares, any delta)', async () => {
+		await fc.assert(
 			fc.property(
 				fc.array(fc.double({ min: 0, max: 1, noNaN: true }), { minLength: 2, maxLength: 5 }),
 				fc.nat(),

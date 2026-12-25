@@ -132,6 +132,21 @@ export default tseslint.config(
 			]
 		}
 	},
+	{
+		// fast-check 5: `fc.assert` returns a promise. Without `await` the test ends before its
+		// property has run, and a failure is not reported as that test's (ADR-0033).
+		files: ['packages/dock-svelte/tests/**/*.ts'],
+		rules: {
+			'no-restricted-syntax': [
+				'error',
+				{
+					selector:
+						"ExpressionStatement > CallExpression[callee.object.name='fc'][callee.property.name='assert']",
+					message: 'Write `await fc.assert(...)`: it is asynchronous since fast-check 5.'
+				}
+			]
+		}
+	},
 	// Disable stylistic rules that fight Prettier's formatting.
 	prettierConfig,
 	svelte.configs.prettier
