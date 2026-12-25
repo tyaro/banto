@@ -2599,6 +2599,13 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await openViews(admin);
 			await expect(admin.getByRole('menuitem', { name: '今の表示を保存…' })).toBeVisible();
 			await expect(sharedGroup(admin)).toHaveCount(0);
+
+			// The viewer's page still holds the view: opening the menu with a key reads again.
+			await viewerDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+			await expect(viewerDialog).toBeHidden();
+			await viewer.getByRole('button', { name: 'ビュー', exact: true }).press('Enter');
+			await expect(viewer.getByRole('menuitem', { name: '今の表示を保存…' })).toBeVisible();
+			await expect(sharedGroup(viewer)).toHaveCount(0);
 		} finally {
 			for (const context of contexts) await context.close();
 		}

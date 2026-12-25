@@ -1656,10 +1656,10 @@
 								props.onclick(event);
 							}}
 							onkeydown={(event) => {
-								if (!props['aria-expanded'] && event.key.startsWith('Arrow')) {
-									void loadSharedViews();
-								}
+								// The menu takes (`preventDefault`) exactly the keys that open it.
+								const wasOpen = props['aria-expanded'];
 								props.onkeydown(event);
+								if (!wasOpen && event.defaultPrevented) void loadSharedViews();
 							}}
 						>
 							<Bookmark size={14} aria-hidden="true" />
