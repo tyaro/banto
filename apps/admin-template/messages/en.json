@@ -154,6 +154,8 @@
   "validation.fileTooLarge": "Choose a file of {size} or less",
   "validation.fileTypeNotAccepted": "This kind of file cannot be chosen ({accept})",
   "validation.fileTooMany": "No more than {max} files",
+  "form.invalidCount": "Fields with errors: {count}",
+  "form.requiredHint": "Required",
   "reference.loading": "Searching…",
   "reference.noResults": "No matches for \"{query}\"",
   "reference.noResultsEmpty": "No candidates",

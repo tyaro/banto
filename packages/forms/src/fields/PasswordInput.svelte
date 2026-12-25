@@ -39,6 +39,7 @@
 		readonly?: boolean;
 		required?: boolean;
 		'aria-invalid'?: boolean;
+		'aria-required'?: boolean;
 		'aria-describedby'?: string;
 		messages?: Partial<PasswordInputMessages>;
 		/** The input's own `input` event (after `value` is updated). */
@@ -57,6 +58,7 @@
 		readonly = false,
 		required = false,
 		'aria-invalid': ariaInvalid,
+		'aria-required': ariaRequired,
 		'aria-describedby': describedBy,
 		messages,
 		oninput,
@@ -120,6 +122,7 @@
 		{required}
 		class:muted={readonly}
 		aria-invalid={ariaInvalid}
+		aria-required={ariaRequired}
 		aria-describedby={describedBy}
 		{oninput}
 		{onblur}

@@ -31,6 +31,7 @@ export {
 } from './layout';
 export { validateField, validateAll, type ValidationMessages } from './validate';
 export { FormStore, createFormStore } from './store.svelte';
+export { defaultBantoFormMessages, type BantoFormMessages } from './formMessages';
 
 // Picker components injected by the app (date-time-pickers §5.7, D1-a): forms
 // never imports @banto/ui; without an injected component the native input is used.
