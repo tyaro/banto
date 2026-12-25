@@ -18,6 +18,7 @@
 //! half (`packages/admin-core/src/events.ts`) - and auto-starts the server
 //! if it was left enabled on a previous run.
 
+mod desktop_log;
 mod documents_setting;
 mod elevated_launch;
 mod firewall_change;
@@ -6263,12 +6264,23 @@ async fn documents_dir_set(
 fn exit_startup_refused(reason: impl std::fmt::Display) -> ! {
     let reason = reason.to_string();
     eprintln!("banto: 起動できません: {reason}");
+    // Issue #1332: in the log file before the dialog blocks and the process
+    // ends (no-op when stderr was not redirected).
+    desktop_log::flush();
     startup_dialog::show_startup_refused(&reason);
     std::process::exit(1);
 }
 
 pub fn run() {
+    // Issue #1332: before anything can write a line. A release build on
+    // Windows that has no stderr gets a log file; everywhere else this does
+    // nothing. See `desktop_log`.
+    desktop_log::install();
     if let Err(err) = tauri::Builder::default()
+        // Issue #1332: ahead of every other plugin - its setup tells the log
+        // where the app data dir is, so the lines of the plugins below (and
+        // of a start they refuse) reach `logs/app.log`.
+        .plugin(desktop_log::init())
         // Issue #1028: first, so its `setup` (run inside `build`, before any
         // window and before the `setup` closure below) takes the
         // single-instance lock and the data folder lock ahead of everything

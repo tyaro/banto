@@ -35,6 +35,19 @@ conventions §3 が明示的に「入れない依存」として挙げたもの�
   `tracing` と同程度なのに、非同期・構造化の表現力で劣る。ログ基盤を足すなら
   `tracing` の方が目標に近いので、`log` は選ばない。
 
+## 追記（2026-12-25、Issue #1332）: デスクトップ版の出力先
+
+Windows のデスクトップ版（リリースビルド）は `windows_subsystem = "windows"` で、スタートメニューなどから
+起動すると stderr の行き先が無く、`eprintln!` の行がどこにも残らなかった。この場合に限り、プロセスの stderr を
+パイプに付け替え、読み側のスレッドが `%APPDATA%\<識別子>\logs\app.log` に書く（大きさの上限と世代つき。
+`banto_admin_services::log_file` と `apps/admin-template/src-tauri/src/desktop_log.rs`）。
+
+**足したのは出力先だけで、本 ADR の決定（ログは `eprintln!`、`tracing`・`log` は入れない）は変えない。**
+呼び出し側は 1 か所も書き換えず、レベル・構造化フィールド・フィルタも足していない。依存も足していない
+（std の `std::io::pipe` と、`src-tauri` が既に直接の依存にしている `windows-sys` の feature 2 つ）。
+stderr に行き先があるとき（端末・リダイレクト）、debug ビルド、`banto-serve`、macOS・Linux の動きは同じ。
+置き場と探し方は [windows-setup.md](../recipes/windows-setup.md#デスクトップ版のログ)。
+
 ## 帰結
 
 - conventions §3 の表は `tracing → eprintln!` のまま維持する。

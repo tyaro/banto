@@ -714,6 +714,7 @@ fn guard_single_instance(lock_path: &Path, endpoint_path: &Path) -> Option<Singl
             Ok(SingleInstance::First(lock)) => lock,
             Ok(SingleInstance::Activated) => {
                 println!("banto: すでに起動しています。起動中の窓を前に出しました");
+                crate::desktop_log::flush();
                 std::process::exit(0);
             }
             Ok(SingleInstance::NoAnswer) => crate::exit_startup_refused(already_running_message()),
@@ -808,6 +809,7 @@ pub(crate) fn init<R: Runtime>() -> TauriPlugin<R> {
                     match activate_data_holder(&endpoint_path, ACTIVATE_WAIT, ACTIVATE_RETRY_WAIT) {
                         DataHolder::Raised => {
                             println!("banto: すでに起動しています。起動中の窓を前に出しました");
+                            crate::desktop_log::flush();
                             std::process::exit(0);
                         }
                         DataHolder::NoWindow => {

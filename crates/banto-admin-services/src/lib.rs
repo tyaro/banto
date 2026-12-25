@@ -35,6 +35,10 @@
 //! wiring hands over. It adds no dependency (`sha2` was already one), so it
 //! is not behind a feature.
 //!
+//! [`log_file`] (Issue #1332) is the one module here that is not a service
+//! over a `Db`: a size-bounded log file fed from a byte stream, for an app
+//! that has no stderr (the desktop release build on Windows). std only.
+//!
 //! Like every Banto service (conventions §2), the services here take a
 //! `banto_storage::Db` handle, return `Result<_, banto_core::BantoError>`,
 //! and know nothing about `axum`/`tauri`/RBAC/HTTP - authorization, audit,
@@ -54,6 +58,7 @@ pub mod config_drafts;
 #[cfg(feature = "identity")]
 pub mod identity;
 pub mod list_views;
+pub mod log_file;
 pub mod machine_tokens;
 pub mod message_overrides;
 pub mod permissions;

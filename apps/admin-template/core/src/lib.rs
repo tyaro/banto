@@ -61,6 +61,9 @@ pub fn permission_catalog() -> users::PermissionCatalog {
 // Message overrides (Issue #1266, ADR-0044): the screen texts an admin
 // replaces at run time. Core - every `pnpm scaffold` preset keeps it.
 pub use banto_admin_services::message_overrides;
+// The desktop build's log file (Issue #1332): `src-tauri/src/desktop_log.rs`
+// feeds it the process's stderr when there is none (Windows release build).
+pub use banto_admin_services::log_file;
 
 /// The locale the keys, the placeholders and the fingerprint are taken from:
 /// `baseLocale` of `project.inlang/settings.json` (a test compares the two).

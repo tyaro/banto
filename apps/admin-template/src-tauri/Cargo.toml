@@ -117,9 +117,15 @@ window-vibrancy = { workspace = true }
 # - Win32_System_Threading: WaitForSingleObject / GetExitCodeProcess
 # - Win32_UI_Shell: ShellExecuteExW / SEE_MASK_NOCLOSEPROCESS / SEE_MASK_NOASYNC
 # - Win32_UI_WindowsAndMessaging: SW_HIDE
+# Issue #1332 (`src/desktop_log.rs`, the same exception: features of the crate
+# already here, no new crate):
+# - Win32_System_Console: GetStdHandle / SetStdHandle (is there a stderr; point it at the log's pipe)
+# - Win32_Storage_FileSystem: GetFileType (does the handle name anything)
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Console",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Shell",

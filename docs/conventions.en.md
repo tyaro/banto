@@ -363,7 +363,11 @@ without a runtime guard are **upheld by reviewing every call site**.
   `ApiError` and Tauri's `Serialize` go through. So **convert once, when
   answering**, and a handler does not `eprintln!` the same failure itself (one
   failure, one line). `Display` keeps the text (a CLI and the startup output
-  print the cause).
+  print the cause). The desktop build on Windows (release build) has no stderr,
+  so in that case only, the process's stderr goes to
+  `%APPDATA%\<identifier>\logs\app.log` (Issue #1332,
+  `src-tauri/src/desktop_log.rs` and `banto_admin_services::log_file`). Call
+  sites stay `eprintln!`, and every line goes through the same redaction.
   - `BantoError::Other` is a sentence written for the person at the screen (why
     it was refused, what to do next) and arrives as written. Do not put a
     library's or the OS's error text in `Other` (use `Storage`). A sentence that
