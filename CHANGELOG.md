@@ -23,6 +23,7 @@
 ## [Unreleased]
 
 - chore(fixtures): 外部利用 fixture の参照先を `v15.1.0` に更新し、[15.1.0] に検証結果を追記した。
+- docs: 古くなった導入の記述を直した（windows-setup の初回起動と pnpm の入れ方、README の生成器の案内、upgrading と各パッケージ README の「次リリース」を v6.10.0 に。#1334）。
 
 ## [15.1.0] - 2026-12-25
 

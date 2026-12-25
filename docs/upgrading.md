@@ -85,7 +85,7 @@ cargo check --workspace
   （値と丸めの目安は [design/theme-dimension-tokens.md](design/theme-dimension-tokens.md) §5.2、一覧は
   `packages/theme/README.md`）。置き換えると 1〜2px 動くことがあるので、画面を開いて確かめる。
 
-#### 共通フォームの ID と readonly（次リリース）
+#### 共通フォームの ID と readonly（v6.10.0）
 
 `BantoForm` 内の入力 ID は項目名そのものからフォームごとの生成 ID に変わる。
 `#name` のような CSS / テスト / DOM 参照をしている場合は、ラベルやフォーム内の要素からの参照へ移す。
@@ -102,7 +102,7 @@ readonly / disabled 時の入力・blur・数値ドラフトの確定は抑止�
 商品・ユーザー管理の更新された markup を取り込む場合も
 両方を同じ対応版へ更新する。各 field の追加 `class` はネイティブ要素へ渡される。
 
-#### グリッドのエラー領域（次リリース、ADR-0027）
+#### グリッドのエラー領域（v6.10.0、ADR-0027）
 
 `BantoGrid` の外側に常設の `.banto-grid-frame` が入り、スクロールする `.banto-grid` と
 エラーを読む `.cell-error-region` が兄弟になる。表の寸法や入力 DOM は維持するが、
@@ -117,7 +117,7 @@ readonly / disabled 時の入力・blur・数値ドラフトの確定は抑止�
 
 新しい `GridMessages.inlineEditErrorLabel(header)` / `inlineEditErrorHint()` は省略可能で、日本語が既定。
 多言語アプリは message bundle も更新する。admin-template では対応する日英の辞書と bridge を取り込む。
-詳細は [grid README](../packages/grid-svelte/README.md#長いエラーの全文を読む次リリースadr-0027) を参照。
+詳細は [grid README](../packages/grid-svelte/README.md#長いエラーの全文を読むv6100adr-0027) を参照。
 
 適用済みフィルタの説明にも、任意の `GridMessages.filterAppliedDescription(header)` を追加した。
 既定は日本語なので、多言語利用は対応する辞書と bridge も取り込む。
@@ -218,22 +218,22 @@ readonly / disabled 時の入力・blur・数値ドラフトの確定は抑止�
 
 ### 3.2 B: コピーしたテンプレート部分の取り込み
 
-設定のスイッチ共有化（次リリース、ADR-0026）は `banto-switch-field` / `banto-switch` を使う。
+設定のスイッチ共有化（v6.10.0、ADR-0026）は `banto-switch-field` / `banto-switch` を使う。
 更新済み markup と対応版の theme CSS を同時に取り込む。forms / 列表示メニューの checkbox は
 package 内の CSS と `1.1rem` fallback を持ち、旧 theme でも寸法を保つ。
 
-シェルにページタイトルを表示する画面は `PageHeader hideTitle`（次リリース）を使い、
+シェルにページタイトルを表示する画面は `PageHeader hideTitle`（v6.10.0）を使い、
 内容側の重複タイトルを表示しない。読み上げ用の `<h1>`、説明・操作は維持する。
 更新済みの markup と同じ対応版の `@banto/ui` を取り込む。部品単独の既定表示は変わらない。
 
-入力背景の透明化（次リリース、ADR-0025）は `appearance="default"` と field の直接利用にも適用する。
+入力背景の透明化（v6.10.0、ADR-0025）は `appearance="default"` と field の直接利用にも適用する。
 従来の `.banto-input` も透明になる。枠・下線・レイアウト・状態属性は維持し、背景色だけを意図的に更新する。
 独自の親背景を使う画面では、文字や下線の読みやすさを確認する。
 
-共有スタイルへの移行（次リリース、ADR-0023）では、設定の入力・ページナビとログイン・初回セットアップの入力が
+共有スタイルへの移行（v6.10.0、ADR-0023）では、設定の入力・ページナビとログイン・初回セットアップの入力が
 `@banto/theme/css` の専用クラスを使う。更新された画面の markup を取り込む場合は theme も
 同じ版へ更新する。従来の `.banto-input` や `@banto/forms` の既定の枠・配置は維持し、背景は ADR-0025 により透明になる。
-他画面での利用は [theme README](../packages/theme/README.md#入力とページナビの共通スタイル次リリース) を参照。
+他画面での利用は [theme README](../packages/theme/README.md#入力とページナビの共通スタイルv6100) を参照。
 
 **v6.1.0 以降の admin-template は `components/ui/` の 7 部品（EmptyState・ErrorState・IconButton・LoadingState・PageHeader・
 StatusBadge・SurfaceCard）を持たず、`@banto/ui` から import する**（#220）。派生側が写した `components/ui/` はそのまま

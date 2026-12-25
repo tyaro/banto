@@ -58,7 +58,7 @@ TS / Svelte の `<script>` から副作用の import（`import '@banto/theme/css
 条件は `packages/theme/tests/chart-palette.test.ts` が CSS から読んで確かめる。1〜8 の値と実測は
 [visual-refresh-plan.md](../../docs/design/visual-refresh-plan.md) の付録 A.3a。
 
-## 入力とページナビの共通スタイル（次リリース）
+## 入力とページナビの共通スタイル（v6.10.0）
 
 `@banto/theme/css` だけで使える opt-in の HTML クラス（[ADR-0023](../../docs/adr/0023-shared-control-styles.md)）。
 app.css・Tailwind・Svelte の wrapper は不要。下線型を選ばない欄の枠や配置は変わらない。
@@ -116,7 +116,7 @@ app.css・Tailwind・Svelte の wrapper は不要。下線型を選ばない欄�
 スキーマフォームでは `BantoForm` の `appearance="underline"` で固定上表示を選べる
 （[forms README](../forms/README.md)、ADR-0024）。省略時は従来の枠型の構造を保つ。
 
-## スイッチとチェックボックス（次リリース、ADR-0026）
+## スイッチとチェックボックス（v6.10.0、ADR-0026）
 
 ```html
 <label class="banto-switch-field">
