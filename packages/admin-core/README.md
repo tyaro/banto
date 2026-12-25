@@ -549,6 +549,9 @@ const messages: Required<AdminCoreMessages> = {
 setAdminCoreMessages(messages);
 ```
 
+後から足した文は、既存のアプリを型エラーにしないよう任意の `AdminCoreExtraMessages` に分けてある（今は `internalError`。#1328）。
+渡さなければ日本語の既定が出るので、多言語のアプリは一緒に渡す。
+
 状態はモジュールのグローバル。試験で差し替えたら `setAdminCoreMessages({})` で戻す。
 
 ## 依存

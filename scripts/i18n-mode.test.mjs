@@ -11,7 +11,7 @@
  *
  * 実行: `node --test scripts/i18n-mode.test.mjs`
  */
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -65,8 +65,22 @@ const shouldSkip = (src) =>
 	SKIP.some((s) => src === path.join(repoRoot, s) || src.includes(`${path.sep}${s}${path.sep}`)) ||
 	src.includes('-snapshots');
 
+// copyRepo が作ったディレクトリだけを、試験の終わりに消す。rmSync はリンク（junction）を
+// たどらず、リンクそのものを消す。
+const copies = [];
+after(() => {
+	for (const dir of copies) {
+		try {
+			fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+		} catch (error) {
+			console.warn(`一時コピーを消せなかった: ${dir}: ${error.message}`);
+		}
+	}
+});
+
 function copyRepo() {
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'banto-i18n-skip-'));
+	copies.push(tmp);
 	fs.cpSync(repoRoot, tmp, { recursive: true, filter: (src) => !shouldSkip(src) });
 	return tmp;
 }

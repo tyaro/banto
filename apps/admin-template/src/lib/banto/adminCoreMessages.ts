@@ -5,10 +5,10 @@
  * Every item is mapped (`Required`): an item left out would show the package's
  * Japanese default under the English locale.
  */
-import type { AdminCoreMessages } from '@banto/admin-core';
+import type { AdminCoreExtraMessages, AdminCoreMessages } from '@banto/admin-core';
 import * as m from '#lib/paraglide/messages.js';
 
-export function adminCoreMessages(): Required<AdminCoreMessages> {
+export function adminCoreMessages(): Required<AdminCoreMessages & AdminCoreExtraMessages> {
 	return {
 		forbidden: () => m['common.forbidden'](),
 		conflict: () => m['common.conflict'](),
@@ -18,6 +18,7 @@ export function adminCoreMessages(): Required<AdminCoreMessages> {
 		loginSuperseded: () => m['common.loginSuperseded'](),
 		panelLoginUnavailable: () => m['common.panelLoginUnavailable'](),
 		panelPasswordUnavailable: () => m['common.panelPasswordUnavailable'](),
-		bodyNotJson: () => m['common.bodyNotJson']()
+		bodyNotJson: () => m['common.bodyNotJson'](),
+		internalError: () => m['common.internalError']()
 	};
 }
