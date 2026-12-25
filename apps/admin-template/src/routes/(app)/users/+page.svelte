@@ -40,7 +40,6 @@
 	} from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { confirmAction } from '#lib/confirm.svelte.js';
-	import { toastStore } from '#lib/toast.svelte.js';
 	import {
 		PageHeader,
 		SurfaceCard,
@@ -72,6 +71,10 @@
 	} from '#lib/banto/usersAdmin.js';
 	import type { Role } from '#lib/permissions.js';
 	import PermissionsField from './PermissionsField.svelte';
+	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+
+	// Silent once the user this screen was built for is gone (#1326).
+	const notify = createUserNotify();
 
 	// Ids for the password boxes' sibling labels (a wrapping <label> would take the eye button's name).
 	const uid = $props.id();
@@ -158,7 +161,7 @@
 			const loaded = await listUsers();
 			if (token === loadToken) users = loaded;
 		} catch (err) {
-			if (token === loadToken) toastStore.push('error', errorMessage(err));
+			if (token === loadToken) notify('error', errorMessage(err));
 		} finally {
 			if (token === loadToken) loading = false;
 		}
@@ -185,7 +188,7 @@
 		} catch (err) {
 			if (!request.isCurrent()) return;
 			catalogStatus = 'error';
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		} finally {
 			request.finish();
 		}
@@ -207,14 +210,14 @@
 				displayName: String(values.displayName),
 				role: values.role as Role
 			});
-			toastStore.push('success', m['users.created']());
+			notify('success', m['users.created']());
 			createStore = newCreateStore();
 			await reload();
 		} catch (err) {
 			if (isProviderError(err) && err.body.kind === 'validation') {
 				createStore.setServerErrors(err.body.field_errors);
 			} else {
-				toastStore.push('error', errorMessage(err));
+				notify('error', errorMessage(err));
 			}
 		} finally {
 			creating = false;
@@ -368,7 +371,7 @@
 		saving = true;
 		try {
 			const updated = await updateUser(targetId, { ...draft, permissions });
-			toastStore.push('success', m['users.updated']());
+			notify('success', m['users.updated']());
 			if (epoch === selectionEpoch && selected?.id === targetId) {
 				selected = updated;
 				editVersion = updated.version;
@@ -413,11 +416,11 @@
 				// base version follows) instead of overwriting them.
 				showLatest(conflictCurrent(err), targetId, epoch);
 				const snapshot = conflictSnapshot();
-				toastStore.push('error', m['users.conflictNotSaved']());
+				notify('error', m['users.conflictNotSaved']());
 				await reload();
 				syncPermissions(targetId, epoch, snapshot);
 			} else {
-				toastStore.push('error', errorMessage(err));
+				notify('error', errorMessage(err));
 			}
 		} finally {
 			saving = false;
@@ -433,7 +436,7 @@
 	async function saveReset(): Promise<void> {
 		if (!selected || resetting) return;
 		if (resetPassword.length < 8) {
-			toastStore.push('error', m['auth.passwordTooShort']());
+			notify('error', m['auth.passwordTooShort']());
 			return;
 		}
 		const targetId = selected.id;
@@ -442,13 +445,13 @@
 		resetting = true;
 		try {
 			await resetUserPassword(targetId, password);
-			toastStore.push('success', m['users.passwordReset']());
+			notify('success', m['users.passwordReset']());
 			if (epoch === selectionEpoch && selected?.id === targetId && resetPassword === password) {
 				resetPassword = '';
 				resetBoxKey++;
 			}
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		} finally {
 			resetting = false;
 		}
@@ -492,7 +495,7 @@
 		deleting = true;
 		try {
 			await deleteUser(targetId, version);
-			toastStore.push('success', m['users.deleted']());
+			notify('success', m['users.deleted']());
 			// roadmap M10: even a new selection of this ID no longer exists.
 			// Advance the epoch so pending saves cannot reopen the deleted user.
 			if (selected?.id === targetId) {
@@ -506,11 +509,11 @@
 				// Show their latest values and re-read the list.
 				showLatest(conflictCurrent(err), targetId, epoch);
 				const snapshot = conflictSnapshot();
-				toastStore.push('error', m['users.conflictNotDeleted']());
+				notify('error', m['users.conflictNotDeleted']());
 				await reload();
 				syncPermissions(targetId, epoch, snapshot);
 			} else {
-				toastStore.push('error', errorMessage(err));
+				notify('error', errorMessage(err));
 			}
 		} finally {
 			deleting = false;

@@ -12,7 +12,17 @@
 	 * (banto-hub's undo, standard here) and always a close button; both are
 	 * plain focusable buttons. The look follows admin-template (tint per
 	 * kind, slide-in from the right, glass opt-in via `--banto-backdrop`).
+	 *
+	 * Toasts can stay (an `error` does by default, #1326), so the stack is at
+	 * most half the viewport high. The `alert` region is above the `status`
+	 * region and each scrolls on its own (newest at the bottom), so a new
+	 * success/info toast, which times out, is in view however many errors
+	 * wait and wherever the user has scrolled them. A close button that has
+	 * the focus hands it to the same message pushed again. While a
+	 * modal is open its buttons are inert, so the whole toast lets clicks and
+	 * taps through to what it covers.
 	 */
+	import { tick } from 'svelte';
 	import { defaultUiMessages, type UiMessages } from './messages';
 	import type { Toast, ToastStore } from './toast.svelte';
 
@@ -30,10 +40,41 @@
 	const urgent = (toast: Toast) => toast.kind === 'error' || toast.kind === 'warning';
 	const polite = $derived(store.toasts.filter((toast) => !urgent(toast)));
 	const assertive = $derived(store.toasts.filter(urgent));
+
+	let host: HTMLDivElement | undefined = $state();
+
+	const rendered = () => [...(host?.querySelectorAll<HTMLElement>('.toast') ?? [])];
+
+	// The same error pushed again is a new toast (so it is announced again):
+	// the old element goes, and with it the focus on its close button. Before
+	// the DOM is updated, note what was focused; after it, focus the new one.
+	$effect.pre(() => {
+		const toasts = store.toasts;
+		const focused = document.activeElement;
+		if (!host || !focused?.matches('.close') || !host.contains(focused)) return;
+		const old = focused.closest<HTMLElement>('.toast');
+		if (!old || toasts.some((toast) => toast.id === old.dataset.toastId)) return;
+		const shown = new Set(rendered().map((element) => element.dataset.toastId));
+		const next = [...toasts]
+			.reverse()
+			.find(
+				(toast) =>
+					!shown.has(toast.id) &&
+					toast.kind === old.dataset.kind &&
+					toast.message === old.querySelector('.message')?.textContent
+			);
+		if (!next) return;
+		void tick().then(() => {
+			rendered()
+				.find((element) => element.dataset.toastId === next.id)
+				?.querySelector<HTMLElement>('.close')
+				?.focus();
+		});
+	});
 </script>
 
 {#snippet toastItem(toast: Toast)}
-	<div class="toast {toast.kind}" data-kind={toast.kind}>
+	<div class="toast {toast.kind}" data-kind={toast.kind} data-toast-id={toast.id}>
 		<span class="message">{toast.message}</span>
 		{#if toast.action}
 			<button
@@ -57,21 +98,27 @@
 {/snippet}
 
 <!-- Live regions: while a modal is open the text is still announced, the buttons are inert (layering.ts). -->
-<div class="toast-host">
-	<div class="toast-group" class:empty={polite.length === 0} role="status" aria-live="polite">
-		{#each polite as toast (toast.id)}
-			{@render toastItem(toast)}
-		{/each}
+<div class="toast-host" bind:this={host}>
+	<div class="toast-scroll urgent" class:empty={assertive.length === 0}>
+		<div class="toast-group" role="alert" aria-live="assertive">
+			{#each assertive as toast (toast.id)}
+				{@render toastItem(toast)}
+			{/each}
+		</div>
 	</div>
-	<div class="toast-group" class:empty={assertive.length === 0} role="alert" aria-live="assertive">
-		{#each assertive as toast (toast.id)}
-			{@render toastItem(toast)}
-		{/each}
+	<div class="toast-scroll" class:empty={polite.length === 0}>
+		<div class="toast-group" role="status" aria-live="polite">
+			{#each polite as toast (toast.id)}
+				{@render toastItem(toast)}
+			{/each}
+		</div>
 	</div>
 </div>
 
 <style>
+	/* Only the toasts themselves take the pointer. */
 	.toast-host {
+		--toast-bleed: 32px;
 		position: fixed;
 		right: var(--banto-toast-right, var(--banto-space-4));
 		bottom: var(--banto-toast-bottom, var(--banto-space-4));
@@ -79,20 +126,52 @@
 		flex-direction: column;
 		z-index: var(--banto-z-toast);
 		max-width: 320px;
+		max-height: 50vh;
+		pointer-events: none;
+	}
+
+	/* The padding (taken back by the margin) leaves room for the shadows
+	   (`--banto-shadow-lg`) inside the scrolling box. `column-reverse` keeps
+	   the scroll at the bottom, where the newest is. */
+	.toast-scroll {
+		display: flex;
+		flex-direction: column-reverse;
+		box-sizing: border-box;
+		margin: calc(-1 * var(--toast-bleed));
+		padding: var(--toast-bleed);
+		overflow: hidden auto;
+	}
+
+	/* The `status` region keeps its height (up to half of the stack while
+	   errors wait below the limit); the `alert` region takes what is left. */
+	.toast-scroll.urgent {
+		flex: 0 1 auto;
+		min-height: 0;
+	}
+
+	.toast-scroll:not(.urgent) {
+		flex: none;
+		max-height: calc(25vh + 2 * var(--toast-bleed));
+	}
+
+	.toast-scroll.urgent.empty + .toast-scroll {
+		max-height: calc(50vh + 2 * var(--toast-bleed));
+	}
+
+	/* The gap between the two live regions only exists while both show toasts. */
+	.toast-scroll:not(.empty) + .toast-scroll:not(.empty) {
+		margin-top: calc(var(--banto-space-2) - var(--toast-bleed));
 	}
 
 	.toast-group {
 		display: flex;
+		flex: none;
 		flex-direction: column;
 		gap: var(--banto-space-2);
 	}
 
-	/* The gap between the two live regions only exists while both show toasts. */
-	.toast-group:not(.empty) ~ .toast-group:not(.empty) {
-		margin-top: var(--banto-space-2);
-	}
-
 	.toast {
+		pointer-events: auto;
 		display: flex;
 		align-items: center;
 		gap: var(--banto-space-3);
@@ -152,8 +231,16 @@
 		color: var(--banto-primary);
 	}
 
+	/* Under a modal (layering.ts made the buttons inert) the toast cannot be
+	   operated, so it must not block the dialog behind it either. */
+	.toast:has(> :global(button[inert])) {
+		pointer-events: none;
+	}
+
 	.message {
 		flex: 1;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 
 	/* Action button (banto-hub's undo): outlined in the toast's own text

@@ -9,7 +9,7 @@
  * Timers are faked; after advancing them `flushSync()` lets the DOM catch up.
  */
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
-import { flushSync } from 'svelte';
+import { flushSync, tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	createToastStore,
@@ -120,10 +120,10 @@ describe('createToastStore: auto-dismiss', () => {
 		store.push('info', 'first', { id: 'k' });
 		store.push('info', 'b');
 		vi.advanceTimersByTime(3000);
-		store.push('error', 'second', { id: 'k' });
+		store.push('warning', 'second', { id: 'k' });
 		expect(store.toasts.map((toast) => [toast.id, toast.kind, toast.message])).toEqual([
 			['toast-1', 'info', 'a'],
-			['k', 'error', 'second'],
+			['k', 'warning', 'second'],
 			['toast-2', 'info', 'b']
 		]);
 		vi.advanceTimersByTime(3000); // the old timer would have fired here
@@ -150,6 +150,75 @@ describe('createToastStore: maxToasts', () => {
 		store.push('info', 'one again', { id: 'one', durationMs: 10_000 });
 		vi.advanceTimersByTime(4000);
 		expect(messagesOf(store)).toEqual(['one again']);
+	});
+});
+
+describe('createToastStore: errors stay (#1326)', () => {
+	const HOUR = 60 * 60 * 1000;
+
+	it('by default an error stays, the other kinds time out', () => {
+		const store = createToastStore();
+		store.push('success', 'ok');
+		store.push('info', 'fyi');
+		store.push('warning', 'careful');
+		store.push('error', 'failed');
+		vi.advanceTimersByTime(HOUR);
+		expect(messagesOf(store)).toEqual(['failed']);
+	});
+
+	it('a time given by the caller (per toast or store-wide) applies to an error too', () => {
+		const store = createToastStore();
+		store.push('error', 'short', { durationMs: 1000 });
+		vi.advanceTimersByTime(1000);
+		expect(store.toasts).toHaveLength(0);
+		const wide = createToastStore({ autoDismissMs: 2000 });
+		wide.push('error', 'failed');
+		vi.advanceTimersByTime(2000);
+		expect(wide.toasts).toHaveLength(0);
+	});
+
+	it('the same error again is one toast, under a new id (so it is announced again)', () => {
+		const store = createToastStore();
+		const first = store.push('error', 'failed');
+		store.push('error', 'other');
+		const second = store.push('error', 'failed');
+		expect(second).not.toBe(first);
+		expect(messagesOf(store)).toEqual(['other', 'failed']);
+		expect(store.toasts[1].id).toBe(second);
+	});
+
+	it('does not merge toasts that time out, have their own id or an action, or differ in kind', () => {
+		const store = createToastStore();
+		const action = { label: 'Undo', onAction: () => {} };
+		store.push('success', 'saved');
+		store.push('success', 'saved');
+		store.push('error', 'x', { id: 'mine' });
+		store.push('error', 'x', { action });
+		store.push('error', 'x', { action });
+		store.push('warning', 'x', { durationMs: 0 });
+		store.push('error', 'x');
+		expect(store.toasts).toHaveLength(7);
+	});
+
+	it('over maxToasts, a toast that would time out goes before an older error', () => {
+		const store = createToastStore({ maxToasts: 2 });
+		store.push('error', 'unread');
+		store.push('info', 'one');
+		store.push('info', 'two');
+		expect(messagesOf(store)).toEqual(['unread', 'two']);
+		store.push('error', 'second');
+		expect(messagesOf(store)).toEqual(['unread', 'second']);
+		store.push('error', 'third');
+		expect(messagesOf(store)).toEqual(['second', 'third']);
+	});
+});
+
+describe('createToastStore: maxToasts: 1 (#1326)', () => {
+	it('the toast just pushed is never dropped, so it replaces even an unread error', () => {
+		const store = createToastStore({ maxToasts: 1 });
+		store.push('error', 'unread');
+		store.push('success', 'saved');
+		expect(messagesOf(store)).toEqual(['saved']);
 	});
 });
 
@@ -285,6 +354,61 @@ describe('ToastHost', () => {
 		expect(within(region).getByText(`msg-${kind}`)).toBeTruthy();
 		expect(within(other).queryByText(`msg-${kind}`)).toBeNull();
 		expect(region.querySelector('.toast')?.getAttribute('data-kind')).toBe(kind);
+	});
+
+	it('the alert region is above the status region (new success toasts stay in view)', () => {
+		render(ToastHost, { store: createToastStore() });
+		expect(alertRegion().compareDocumentPosition(statusRegion())).toBe(
+			Node.DOCUMENT_POSITION_FOLLOWING
+		);
+	});
+
+	const closeButtons = () =>
+		screen.getAllByRole('button', { name: defaultUiMessages.toastClose() });
+
+	it('a focused close button hands the focus to the same error pushed again', async () => {
+		const store = createToastStore();
+		render(ToastHost, { store });
+		store.push('error', 'failed');
+		flushSync();
+		const [first] = closeButtons();
+		first.focus();
+		store.push('error', 'failed');
+		flushSync();
+		await tick();
+		const [second] = closeButtons();
+		expect(second).not.toBe(first);
+		expect(document.activeElement).toBe(second);
+		await fireEvent.click(second);
+		expect(store.toasts).toHaveLength(0);
+	});
+
+	it('leaves the focus where it is when it was not on a toast', async () => {
+		const store = createToastStore();
+		render(ToastHost, { store });
+		const outside = document.createElement('button');
+		document.body.append(outside);
+		store.push('error', 'failed');
+		flushSync();
+		outside.focus();
+		store.push('error', 'failed');
+		flushSync();
+		await tick();
+		expect(document.activeElement).toBe(outside);
+		outside.remove();
+	});
+
+	it('a toast the user closes does not send the focus to an identical one', async () => {
+		const store = createToastStore();
+		render(ToastHost, { store });
+		store.push('success', 'saved');
+		store.push('success', 'saved');
+		flushSync();
+		const [first] = closeButtons();
+		first.focus();
+		await fireEvent.click(first);
+		await tick();
+		expect(document.activeElement).toBe(document.body);
 	});
 
 	it('a toast disappears from the DOM when its timer fires', () => {

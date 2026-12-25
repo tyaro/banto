@@ -76,6 +76,7 @@ import {
 } from './blockFetch';
 import { onInvalidate } from './invalidate';
 import { getDataProvider, notify } from './registry.svelte';
+import { captureSessionUser } from './sessionUser';
 import type { FilterState, ListResult, SortState } from './types';
 
 /** Default for {@link CreateWindowedListResourceOptions.requestTimeoutMs}: 30 s. */
@@ -266,6 +267,7 @@ export class WindowedListResource<T> {
 		// becomes a rejected promise, so this block always settles after
 		// the `await` below, never in the middle of `#load`.
 		let request: Promise<ListResult<T>>;
+		const sameUser = captureSessionUser();
 		try {
 			request = Promise.resolve(
 				getDataProvider().getList<T>(this.#resource, {
@@ -326,7 +328,9 @@ export class WindowedListResource<T> {
 		// reject the promise ensureRange()/refresh() callers await.
 		if (failure) {
 			try {
-				if (shouldNotify(this.#notify, failure)) notify('error', failure.error.message);
+				if (shouldNotify(this.#notify, failure) && sameUser()) {
+					notify('error', failure.error.message);
+				}
 			} catch {
 				// Ignored on purpose (see above).
 			}

@@ -21,7 +21,6 @@
 		currentSessionScope,
 		isCurrentSessionScope,
 		isProviderError,
-		notify,
 		searchCommands,
 		type PaletteCommand
 	} from '@banto/admin-core';
@@ -29,6 +28,7 @@
 	import { loadRecentCommandIds, recordRecentCommand } from '#lib/recentCommands.js';
 	import { recentRecordCommands, recordSources } from '#lib/recordSearch.js';
 	import { commandPaletteStore } from '#lib/commandPalette.svelte.js';
+	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
 
 	// Built once per mount (navItems is static).
 	const commands: PaletteRow[] = buildCommands();
@@ -104,6 +104,8 @@
 		// Captured BEFORE running: a command that ends the session (logout)
 		// must not record into the next one (#258).
 		const scope = currentSessionScope();
+		// The palette outlives a login: the user of THIS run (#1326).
+		const notify = createUserNotify();
 		try {
 			await command.run();
 		} catch (err) {

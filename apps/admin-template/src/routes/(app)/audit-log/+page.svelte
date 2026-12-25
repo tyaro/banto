@@ -32,7 +32,7 @@
 		type GridColumn,
 		type SortState
 	} from '@banto/grid-svelte';
-	import { createSnapshotListResource, notify } from '@banto/admin-core';
+	import { createSnapshotListResource } from '@banto/admin-core';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as m from '#lib/paraglide/messages.js';
@@ -56,6 +56,10 @@
 	import AuditChanges from '#lib/resource/AuditChanges.svelte';
 	import { auditDetailRest, parseAuditChanges } from '#lib/resource/auditChanges.js';
 	import { auditTargetHref } from '#lib/resource/auditTarget.js';
+	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+
+	// Silent once the user this screen was built for is gone (#1326).
+	const notify = createUserNotify();
 
 	const sampleData = !isAuditLogAvailable();
 

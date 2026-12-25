@@ -2991,6 +2991,64 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		}
 	});
 
+	// #1326: an error toast stays, so a save that fails only after the next user
+	// logged in must say nothing to them (their own failures still show).
+	test('6d. items: a save that fails after another user logged in is not toasted to them', async ({
+		browser
+	}) => {
+		const OLD_FAILURE = '前の利用者の保存の失敗';
+		const OWN_FAILURE = '今の利用者の読み込みの失敗';
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		const other = await context.newPage();
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const errorToasts = other.locator('.toast[data-kind="error"]');
+		const login = async (username: string, password: string) => {
+			await other.getByLabel('ユーザー名').fill(username);
+			await other.getByLabel('パスワード', { exact: true }).fill(password);
+			await other.getByRole('button', { name: 'ログイン' }).click();
+			await expect(other).toHaveURL(/\/dashboard$/);
+		};
+		// Client-side navigation only: a reload would drop the old page's request.
+		const openItems = () => other.getByRole('link', { name: '商品', exact: true }).first().click();
+		try {
+			await other.goto('/login');
+			await login(ADMIN_USERNAME, ADMIN_PASSWORD);
+			await openItems();
+			// Answered here, so nothing is written.
+			await other.route('**/api/items/*', async (route) => {
+				if (route.request().method() !== 'PUT') return route.fallback();
+				await held;
+				await route.fulfill({ status: 500, json: { kind: 'other', message: OLD_FAILURE } });
+			});
+			const grid = other.getByRole('grid');
+			await grid.locator('[data-cell-field="price"]').first().dblclick();
+			await grid.locator('.cell-editor').fill('4321');
+			const sent = other.waitForRequest((request) => request.method() === 'PUT');
+			await other.keyboard.press('Enter');
+			await sent;
+
+			await logout(other);
+			await expect(other).toHaveURL(/\/login/);
+			await login(VIEWER_USERNAME, VIEWER_PASSWORD);
+			const answered = other.waitForResponse((response) => response.request().method() === 'PUT');
+			release();
+			await (await answered).finished();
+
+			await other.route('**/api/items/list', (route) =>
+				route.fulfill({ status: 500, json: { kind: 'other', message: OWN_FAILURE } })
+			);
+			await openItems();
+			// The new user's own failure is on screen, so the old one, answered
+			// before it, would be too.
+			await expect(errorToasts.filter({ hasText: OWN_FAILURE })).toHaveCount(1);
+			await expect(errorToasts.filter({ hasText: OLD_FAILURE })).toHaveCount(0);
+		} finally {
+			release();
+			await context.close();
+		}
+	});
+
 	test('7. admin: audit log shows the login and items records', async () => {
 		await logout(page);
 		await expect(page).toHaveURL(/\/login$/);

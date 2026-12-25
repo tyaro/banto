@@ -11,6 +11,7 @@ import { isProviderError, ProviderError } from './errors';
 import { onInvalidate } from './invalidate';
 import { getDataProvider, notify } from './registry.svelte';
 import { createRequestOwner } from './request.svelte';
+import { captureSessionUser } from './sessionUser';
 import type { ListParams } from './types';
 
 export interface CreateListResourceOptions {
@@ -45,6 +46,7 @@ export class ListResource<T> {
 	/** Fetch rows for the current `params`. Does not auto-run; call once from the component. */
 	async load(): Promise<void> {
 		const request = this.#requests.begin();
+		const sameUser = captureSessionUser();
 		this.loading = true;
 		this.error = null;
 		try {
@@ -58,7 +60,7 @@ export class ListResource<T> {
 				? err
 				: new ProviderError({ kind: 'other', message: String(err) });
 			this.error = providerError;
-			notify('error', providerError.message);
+			if (sameUser()) notify('error', providerError.message);
 		} finally {
 			if (request.finish()) this.loading = false;
 		}

@@ -184,17 +184,26 @@ blur・Enter で正規の形に直す。表示は全ロケールで `HH:mm`（�
 - **`push(kind, message, options?)`** は id（文字列）を返す。`kind` は `'success' | 'error' | 'info' | 'warning'`
   （admin-core の `NotificationKind` と構造的に同じ）。`options`: `action?: { label, onAction }`・
   `durationMs?`・`id?`。
-- **自動で消す**: 既定 4000ms（`autoDismissMs` か `durationMs` で変える。`0`・負・`Infinity` は消さない）。
+- **自動で消す**: 既定 4000ms。**`error` だけは既定で消えず、閉じるまで残る**（#1326）。`autoDismissMs`（ストア全体、
+  `error` を含む）か `durationMs`（1 件）で時間を指定すれば、それに従う（`0`・負・`Infinity` は消さない）。
+  残るトーストは、同じ `kind`・同じ文をもう一度出すと重ねず 1 つにする（新しい id で出し直すので、もう一度
+  読み上げる。明示の `id` とアクション付きは対象外）。
   `dismiss` すると時間の数えも止まる。既に出ている `id` を渡すと、その場で置き換えて時間を数え直す
   （明示の `id` は意図した置き換え用。`id` を省くと `toast-N` を自動で振り、いま出ているどの `id` とも重ならない）。
-  `maxToasts` を超えると古いものから消す（既定は無制限）。
+  `maxToasts` を超えると、時間で消えるトーストの古いものから先に消し、無ければいちばん古いものを消す
+  （既定は無制限）。**例外**: いま出したトーストは追い出さないので、`maxToasts: 1` では未読の `error` も次の
+  `success` で消える（エラーを残すなら 2 以上にする）。
 - **アクション**: 押すと `onAction` を呼び、例外でもそのあとで閉じる。閉じた後（時間切れ・二度押し）は呼ばない。
   ボタンは `data-testid="toast-action-<id>"`。
 - **読み上げ**: 常設の 2 つの領域に分ける。`error`・`warning` は `role="alert"`（`aria-live="assertive"`）、
   `success`・`info` は `role="status"`（`aria-live="polite"`）。閉じるボタンは `messages.toastClose()` の名前。
   アクション・閉じるはどちらも普通の `<button>`（Tab で届く）。
 - **置き場所**: 右下の固定。CSS 変数 `--banto-toast-right`・`--banto-toast-bottom`（既定 `1rem`）で動かす。
-  重なりは `--banto-z-toast`。
+  重なりは `--banto-z-toast`。高さは画面の半分まで。`alert` の領域が上、`status` の領域が下で、それぞれが
+  スクロールする（新しいものが下）。エラーが溜まっていても、また上へスクロールして読んでいる間でも、新しい
+  `success`・`info` は見える（エラーがある間の `status` は画面の 4 分の 1 まで）。閉じるボタンにフォーカスが
+  あるときに同じエラーがもう一度来たら、フォーカスは新しいトーストの閉じるボタンへ移る。
+  モーダルが開いている間はボタンが `inert` になり、トースト全体がクリックとタッチを下へ通す。
 - **ストアが `.svelte.ts`**: `@banto/ui` を使う派生アプリは Vite の **`optimizeDeps.exclude` に `'@banto/ui'` を足す**
   （[ADR-0007](../../docs/adr/0007-derived-app-dev-optimizer-exclude.md)）。足さないと `pnpm dev` が 500 になる。
 

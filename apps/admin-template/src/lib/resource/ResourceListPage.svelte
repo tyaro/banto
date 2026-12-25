@@ -81,7 +81,6 @@
 		loadActiveListMode,
 		loadLastOpenedId,
 		loadListViewState,
-		notify,
 		saveActiveListMode,
 		saveListViewState,
 		takeLastEditedRecord,
@@ -193,6 +192,10 @@
 	import ResourceImportPanel from './ResourceImportPanel.svelte';
 	import ResourceServerGrid from './ResourceServerGrid.svelte';
 	import type { AppResourceDefinition, ListLoadMode, ResourceRow } from './types';
+	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+
+	// Silent once the user this screen was built for is gone (#1326).
+	const notify = createUserNotify();
 
 	interface Props {
 		resource: AppResourceDefinition;

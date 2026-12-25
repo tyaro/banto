@@ -49,7 +49,6 @@
 		isCurrentSessionScope,
 		getDataProvider,
 		isProviderError,
-		notify,
 		noteLastEditedRecord,
 		saveLastOpenedId
 	} from '@banto/admin-core';
@@ -87,6 +86,10 @@
 	import { sendingWhile } from './sessionUpload';
 	import type { AppResourceDefinition, ResourceRow } from './types';
 	import { isInternalFailure, loadFailureDescription, loadFailureDetail } from './loadFailure';
+	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+
+	// Silent once the user this screen was built for is gone (#1326).
+	const notify = createUserNotify();
 
 	interface Props {
 		resource: AppResourceDefinition;

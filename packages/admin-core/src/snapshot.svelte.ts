@@ -132,6 +132,7 @@ import {
 	type ListBlockNotify
 } from './blockFetch';
 import { notify } from './registry.svelte';
+import { captureSessionUser } from './sessionUser';
 import type { FilterState, ListResult, Pagination, SortState } from './types';
 import { DEFAULT_WINDOWED_REQUEST_TIMEOUT_MS, type WindowedParams } from './windowed.svelte';
 
@@ -223,6 +224,8 @@ interface FailureRecord {
 }
 
 interface InFlightRequest {
+	/** Still the user who asked (#1326): no error toast to the next one. */
+	sameUser: () => boolean;
 	controller: AbortController;
 	timer: ReturnType<typeof setTimeout> | undefined;
 }
@@ -439,7 +442,11 @@ export class SnapshotListResource<T> {
 		// Bookkeeping first, requests second: every block of this pump is in
 		// the in-flight map before any fetcher runs.
 		const started = blocks.map((block) => {
-			const request: InFlightRequest = { controller: new AbortController(), timer: undefined };
+			const request: InFlightRequest = {
+				controller: new AbortController(),
+				timer: undefined,
+				sameUser: captureSessionUser()
+			};
 			this.#inFlight.set(block, request);
 			return { block, request };
 		});
@@ -504,7 +511,9 @@ export class SnapshotListResource<T> {
 		// boundary is fixed).
 		if (failure?.kind === 'error') {
 			try {
-				if (shouldNotify(this.#notify, failure)) notify('error', failure.error.message);
+				if (shouldNotify(this.#notify, failure) && entry.sameUser()) {
+					notify('error', failure.error.message);
+				}
 			} catch {
 				// Ignored on purpose (see above).
 			}

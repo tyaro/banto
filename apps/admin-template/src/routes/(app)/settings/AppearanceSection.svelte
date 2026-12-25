@@ -44,12 +44,15 @@
 		type NavLayout
 	} from '#lib/settings.svelte.js';
 	import { applyVibrancy, getVibrancyStatus, type VibrancyStatus } from '#lib/banto/vibrancy.js';
-	import { toastStore } from '#lib/toast.svelte.js';
 	import { sessionStore } from '#lib/session.svelte.js';
 	import { isAdmin } from '#lib/permissions.js';
 	import { errorMessage, tauri } from './shared';
 	import { canEditLoginNotice } from '#lib/banto/loginNotice.js';
 	import LoginNoticeCard from './LoginNoticeCard.svelte';
+	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+
+	// Silent once the user this screen was built for is gone (#1326).
+	const notify = createUserNotify();
 
 	// M12 preset axis (standard/glass), orthogonal to light/dark (which is
 	// switched from the header's sun/moon button, not on this page).
@@ -162,7 +165,7 @@
 			const enabled = await applyVibrancy(next);
 			if (vibrancyStatus) vibrancyStatus = { ...vibrancyStatus, enabled };
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 			input.checked = vibrancyStatus?.enabled ?? false;
 		} finally {
 			applyingVibrancy = false;
