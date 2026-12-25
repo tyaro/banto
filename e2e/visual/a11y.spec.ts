@@ -4,7 +4,8 @@
  * browser demo mode) and theme-priming helpers as visual.spec.ts, but
  * asserting on `axe-core` violations instead of pixels.
  *
- * Scope: dashboard / items / settings / login, each scanned once per the
+ * Scope: the screens in `PAGES` (dashboard, items, users, audit log, every
+ * settings category, ...) and login, each scanned once per the
  * diagonal matrix (light/standard, dark/glass) - contrast is theme-
  * dependent, so both ends of the matrix must be checked; wcag2a/wcag2aa
  * violations that are NOT contrast (roles, labels, ...) are theme-
@@ -21,6 +22,8 @@ import {
 	primeTheme,
 	primeThemeAndAuth
 } from './theme';
+import { serveStubbedDesktop, serveStubbedServer } from './a11y-fixtures';
+import { tauriUrl } from '../tests/tauri-settings-fixture';
 
 interface ScannedPage {
 	name: string;
@@ -28,6 +31,10 @@ interface ScannedPage {
 	heading: string;
 	/** Protected (app) route vs. the public login screen. */
 	authed: boolean;
+	/** Not openable in the browser demo: run as a stubbed server's LAN browser / the desktop app. */
+	runAs?: 'server' | 'desktop';
+	/** The screen's own content has arrived (rows, values) - the heading alone does not say so. */
+	ready?: (page: Page) => Promise<void>;
 }
 
 const PAGES: ScannedPage[] = [
@@ -46,7 +53,78 @@ const PAGES: ScannedPage[] = [
 	{ name: 'settings', path: '/settings', heading: '設定', authed: true },
 	{ name: 'settings-account', path: '/settings/account', heading: '設定', authed: true },
 	{ name: 'settings-connectivity', path: '/settings/connectivity', heading: '設定', authed: true },
-	{ name: 'login', path: '/login', heading: 'Banto', authed: false }
+	{ name: 'login', path: '/login', heading: 'Banto', authed: false },
+	// Issue #1343
+	{
+		name: 'users',
+		path: '/users',
+		heading: 'ユーザー管理',
+		authed: true,
+		ready: (page) => expect(page.getByRole('gridcell', { name: 'sato', exact: true })).toBeVisible()
+	},
+	{
+		name: 'audit-log',
+		path: '/audit-log',
+		heading: '監査ログ',
+		authed: true,
+		ready: async (page) => {
+			await expect(page.getByTestId('audit-count-note')).toContainText('件の記録があります');
+			await expect(page.getByRole('gridcell').first()).toBeVisible();
+		}
+	},
+	{
+		name: 'tree',
+		path: '/tree',
+		heading: 'ツリービュー',
+		authed: true,
+		ready: (page) => expect(page.getByRole('treeitem').first()).toBeVisible()
+	},
+	{
+		name: 'settings-appearance',
+		path: '/settings/appearance',
+		heading: '設定',
+		authed: true,
+		ready: (page) => expect(page.locator('input[name="theme-preset"]:checked')).toHaveCount(1)
+	},
+	{
+		name: 'settings-data',
+		path: '/settings/data',
+		heading: '設定',
+		authed: false,
+		runAs: 'server',
+		ready: async (page) => {
+			await expect(page.getByLabel('保持日数')).toHaveValue('90');
+			await expect(page.getByText('banto-20261216-000000.sqlite3')).toBeVisible();
+		}
+	},
+	{
+		name: 'settings-security',
+		path: '/settings/security',
+		heading: '設定',
+		authed: false,
+		runAs: 'desktop',
+		ready: (page) => expect(page.getByRole('switch').first()).toBeEnabled()
+	},
+	{
+		name: 'message-overrides',
+		path: '/message-overrides',
+		heading: '画面の文言',
+		authed: false,
+		runAs: 'server',
+		ready: async (page) => {
+			// The list is loaded: the one stored change is counted, and rows are drawn.
+			await expect(page.getByRole('radio', { name: '変更あり（1）' })).toBeVisible();
+			await expect(page.getByRole('gridcell').first()).toBeVisible();
+		}
+	},
+	{
+		name: 'message-languages',
+		path: '/message-overrides/languages',
+		heading: '表示言語の管理',
+		authed: false,
+		runAs: 'server',
+		ready: (page) => expect(page.getByTestId('language-fr')).toBeVisible()
+	}
 ];
 
 /** Readable failure message: rule id + impact + affected node selectors, so a CI failure is actionable without opening the HTML report. */
@@ -60,7 +138,7 @@ function formatViolations(violations: import('axe-core').Result[]): string {
 }
 
 async function gotoScanned(page: Page, target: ScannedPage): Promise<void> {
-	await page.goto(target.path);
+	await page.goto(target.runAs === 'desktop' ? tauriUrl(target.path) : target.path);
 	await expect(page.getByRole('heading', { name: target.heading })).toBeVisible();
 	// Chart-heavy pages (dashboard) render async off the seeded dataset -
 	// same rationale as visual.spec.ts: wait for a concrete element, not a
@@ -72,17 +150,20 @@ async function gotoScanned(page: Page, target: ScannedPage): Promise<void> {
 	) {
 		await expect(page.locator('svg').first()).toBeVisible();
 	}
+	await target.ready?.(page);
 }
 
 for (const combo of DIAGONAL_MATRIX) {
 	test.describe(`a11y ${comboLabel(combo)}`, () => {
 		for (const target of PAGES) {
-			test(`${target.name} has no wcag2a/wcag2aa violations`, async ({ page }) => {
+			test(`${target.name} has no wcag2a/wcag2aa violations`, async ({ page, baseURL }) => {
 				if (target.authed) {
 					await primeThemeAndAuth(page, combo);
 				} else {
 					await primeTheme(page, combo);
 				}
+				if (target.runAs === 'server') await serveStubbedServer(page);
+				if (target.runAs === 'desktop') await serveStubbedDesktop(page, baseURL);
 				await gotoScanned(page, target);
 
 				const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
@@ -185,5 +266,66 @@ for (const combo of DIAGONAL_MATRIX) {
 
 		const open = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
 		expect(open.violations, formatViolations(open.violations)).toEqual([]);
+	});
+}
+
+// Issue #1343: the items list's drawer, create form and delete confirmation. One combo each (the
+// panels' surfaces and colours are tokens the screens above already scan in both).
+const OVERLAYS: {
+	name: string;
+	combo: (typeof DIAGONAL_MATRIX)[number];
+	open: (page: Page) => Promise<void>;
+}[] = [
+	{
+		name: 'item detail drawer',
+		combo: DIAGONAL_MATRIX[0],
+		open: openItemDetail
+	},
+	{
+		name: 'item create form',
+		combo: DIAGONAL_MATRIX[1],
+		// The create form is a page of its own (/items/new), reached from the list.
+		open: async (page) => {
+			// A hydration-late first click is retried (#810).
+			await expect(async () => {
+				await page.getByRole('button', { name: '新規作成', exact: true }).click();
+				await expect(page).toHaveURL(/\/items\/new$/, { timeout: 2_000 });
+			}).toPass({ timeout: 30_000 });
+			await expect(page.getByRole('textbox', { name: '商品名' })).toBeVisible();
+		}
+	},
+	{
+		name: 'delete confirmation',
+		combo: DIAGONAL_MATRIX[1],
+		open: async (page) => {
+			await openItemDetail(page);
+			await page.getByRole('dialog').getByRole('button', { name: '削除', exact: true }).click();
+			await expect(page.getByRole('alertdialog')).toBeVisible();
+		}
+	}
+];
+
+/** Row 1's detail, once the record's values are in the form. */
+async function openItemDetail(page: Page): Promise<void> {
+	const panel = page.getByRole('dialog');
+	await expect(async () => {
+		await page.getByRole('button', { name: 'ID 1 を開く', exact: true }).click();
+		await expect(panel).toBeVisible({ timeout: 2_000 });
+	}).toPass({ timeout: 30_000 });
+	await expect(panel.getByRole('textbox', { name: '商品名' })).toHaveValue(/.+/);
+}
+
+for (const overlay of OVERLAYS) {
+	test(`a11y ${comboLabel(overlay.combo)} ${overlay.name} has no wcag2a/wcag2aa violations`, async ({
+		page
+	}) => {
+		await primeThemeAndAuth(page, overlay.combo);
+		await page.goto('/items');
+		await expect(page.getByRole('gridcell').first()).toBeVisible();
+		await overlay.open(page);
+
+		const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
+
+		expect(results.violations, formatViolations(results.violations)).toEqual([]);
 	});
 }
