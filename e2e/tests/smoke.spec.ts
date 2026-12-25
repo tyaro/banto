@@ -1930,6 +1930,55 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		}
 	});
 
+	// The page in the old session must not report into the new one (as bulk delete).
+	test('4b4. CSV import: a result that arrives after a new login is not shown to the new session', async ({
+		browser
+	}) => {
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		const other = await context.newPage();
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const login = async () => {
+			await other.getByLabel('ユーザー名').fill(ADMIN_USERNAME);
+			await other.getByLabel('パスワード', { exact: true }).fill(ADMIN_PASSWORD);
+			await other.getByRole('button', { name: 'ログイン' }).click();
+			await expect(other).toHaveURL(/\/dashboard$/);
+		};
+		try {
+			await other.goto('/login');
+			await login();
+			// Client-side navigation from here on: a reload would drop the old page.
+			await other.getByRole('link', { name: '商品', exact: true }).first().click();
+			// Answered here, so nothing is written.
+			await other.route('**/api/items/import', async (route) => {
+				await held;
+				await route.fulfill({ json: { created: 7, updated: 0, errors: [] } });
+			});
+			await other.locator('input[type="file"][accept=".csv,.txt"]').setInputFiles({
+				name: 'old-session.csv',
+				mimeType: 'text/csv',
+				buffer: Buffer.from('name,price,stock\nold,100,1', 'utf-8')
+			});
+			const sent = other.waitForRequest('**/api/items/import');
+			await other.getByRole('button', { name: 'インポート実行' }).click();
+			await sent;
+
+			await logout(other);
+			await expect(other).toHaveURL(/\/login/);
+			await login();
+			const answered = other.waitForResponse('**/api/items/import');
+			release();
+			await (await answered).finished();
+			// A notification would be on screen by now. Counted once: a retrying
+			// `toHaveCount(0)` would just wait until it closes by itself.
+			await other.waitForTimeout(1_000);
+			expect(await other.getByText('インポートしました').count()).toBe(0);
+		} finally {
+			release();
+			await context.close();
+		}
+	});
+
 	// #757: the import's run -> reload path. Its rows (E2E_IMPORT_PREFIX) are the
 	// ones 4d later selects and deletes, so nothing here outlives that test.
 	test('4c. CSV import: a file with an error row cannot run; a clean one imports and the list reloads with the new rows', async () => {

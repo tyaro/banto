@@ -1556,11 +1556,12 @@
 		const file = input.files?.[0];
 		input.value = ''; // allow re-selecting the same file (e.g. after fixing it) later
 		// No new file while an import runs (its controls are disabled too).
-		if (!file || !importOption || importSubmitting) return;
+		if (!file || !canImport || importSubmitting || !isCurrentSessionScope(scope)) return;
 		const selection = ++importSelection;
 		importPreview = null;
-		// Another file was selected, or the page was left, while this one was read.
-		const stale = () => selection !== importSelection || destroyed;
+		// Another file was selected, the page was left or the session changed
+		// while this one was read.
+		const stale = () => selection !== importSelection || destroyed || !isCurrentSessionScope(scope);
 		let bytes: Uint8Array;
 		try {
 			bytes = new Uint8Array(await file.arrayBuffer());
@@ -1570,7 +1571,7 @@
 			notify('error', m['resource.csvReadFailed']({ reason }));
 			return;
 		}
-		if (stale()) return;
+		if (stale() || !importOption) return;
 		const decoded = decodeCsvBytes(bytes);
 		if (!decoded) {
 			notify('error', m['resource.csvUnreadable']());
@@ -1596,7 +1597,11 @@
 	// row rejected together.
 	async function executeImport(): Promise<void> {
 		const preview = importPreview;
-		if (!preview || !importOption || !canRunImport(preview)) return;
+		if (!preview || !importOption || !canImport || importSubmitting) return;
+		if (!canRunImport(preview)) return;
+		// As in `bulkDelete`: an instance left over from an earlier session (until
+		// the layout rebuilds it) never sends.
+		if (destroyed || !isCurrentSessionScope(scope)) return;
 		// The result goes to the panel only if this preview is still the one shown.
 		// Compared by number: `$state` proxies the object. The notification and
 		// the list reload happen either way.
@@ -1606,6 +1611,9 @@
 		try {
 			// Same validated rows the preview table renders (issue #218).
 			const result = await importOption.run(toImportPayload(preview.rows));
+			// What was sent stays done on the server, but its result is not the new
+			// session's to see. (Leaving the page in the same session still reports.)
+			if (!isCurrentSessionScope(scope)) return;
 			if (result.errors.length > 0) {
 				// Keep the panel open so the user sees exactly what to fix. A
 				// partial apply (a `run` that is not all-or-nothing) still
@@ -1635,6 +1643,7 @@
 				if (selection === importSelection) importPreview = null;
 			}
 		} catch (err) {
+			if (!isCurrentSessionScope(scope)) return;
 			notify('error', isProviderError(err) ? err.message : String(err));
 		} finally {
 			importSubmitting = false;
