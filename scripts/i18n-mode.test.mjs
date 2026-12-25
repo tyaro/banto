@@ -11,7 +11,7 @@
  *
  * 実行: `node --test scripts/i18n-mode.test.mjs`
  */
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -65,8 +65,22 @@ const shouldSkip = (src) =>
 	SKIP.some((s) => src === path.join(repoRoot, s) || src.includes(`${path.sep}${s}${path.sep}`)) ||
 	src.includes('-snapshots');
 
+// copyRepo が作ったディレクトリだけを、試験の終わりに消す。rmSync はリンク（junction）を
+// たどらず、リンクそのものを消す。
+const copies = [];
+after(() => {
+	for (const dir of copies) {
+		try {
+			fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+		} catch (error) {
+			console.warn(`一時コピーを消せなかった: ${dir}: ${error.message}`);
+		}
+	}
+});
+
 function copyRepo() {
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'banto-i18n-skip-'));
+	copies.push(tmp);
 	fs.cpSync(repoRoot, tmp, { recursive: true, filter: (src) => !shouldSkip(src) });
 	return tmp;
 }
@@ -92,15 +106,23 @@ test('verify-architecture: banto.i18n = "raw" だと raw-jp-in-app をスキッ�
 	);
 });
 
-test('verify-architecture: banto.i18n 未設定（既定 "keys"）は従来どおり raw-jp-in-app を実行する', () => {
-	const tmp = copyRepo();
-	const res = spawnSync(process.execPath, ['scripts/verify-architecture.mjs'], {
-		cwd: tmp,
-		encoding: 'utf8'
-	});
-	assert.equal(res.status, 0, `非0終了:\n${res.stdout}\n${res.stderr}`);
-	assert.match(res.stdout, /✔ \[raw-jp-in-app\]/);
-});
+// display プリセットを適用した派生先は banto.i18n = "raw"（画面に直書きの文言がある）。
+// ci.yml は派生先にも引き継がれるので、そこでは「keys のときは実行する」を確かめない。
+const repoIsRaw = readI18nMode(path.join(repoRoot, 'apps/admin-template/package.json')) === 'raw';
+
+test(
+	'verify-architecture: banto.i18n が "keys" なら従来どおり raw-jp-in-app を実行する',
+	{ skip: repoIsRaw },
+	() => {
+		const tmp = copyRepo();
+		const res = spawnSync(process.execPath, ['scripts/verify-architecture.mjs'], {
+			cwd: tmp,
+			encoding: 'utf8'
+		});
+		assert.equal(res.status, 0, `非0終了:\n${res.stdout}\n${res.stderr}`);
+		assert.match(res.stdout, /✔ \[raw-jp-in-app\]/);
+	}
+);
 
 test('check-i18n-nonempty: banto.i18n = "raw" だとスキップして exit 0（生成物が無くても）', () => {
 	const tmp = copyRepo();
