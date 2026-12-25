@@ -3723,6 +3723,142 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(categoryRows).toHaveCount(12);
 	});
 
+	// #1326: a failed read is not "0 rows". The report is not drawn (nothing to
+	// print), the dashboard and the pop-out window show no KPI / widget until a
+	// read succeeds, and a failed RE-read keeps the earlier numbers.
+	const failItems = {
+		500: (route: Route) =>
+			route.fulfill({
+				status: 500,
+				contentType: 'application/json',
+				body: JSON.stringify({ kind: 'storage', message: 'internal error (id: 1a2b3c4d)' })
+			}),
+		403: (route: Route) =>
+			route.fulfill({
+				status: 403,
+				contentType: 'application/json',
+				body: JSON.stringify({ kind: 'forbidden' })
+			})
+	};
+	const itemsList = (url: URL) => url.pathname === '/api/items/list';
+	const loadFailed = () => page.getByRole('alert').filter({ hasText: '読み込みに失敗しました' });
+	const reloadButton = () => page.getByRole('button', { name: '再読み込み', exact: true });
+	const FORBIDDEN = 'この操作を行う権限がありません';
+
+	test('12b. items: a failed load shows no report and nothing to print (#1326)', async () => {
+		test.skip(!HAS_REPORT, 'needs @banto/report');
+		const report = page.locator('.report-body');
+		const print = page.getByRole('button', { name: '印刷', exact: true });
+		await page.route(itemsList, failItems[500]);
+		try {
+			await page.goto('/items/report');
+			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
+			await expect(report).toHaveCount(0);
+			await expect(print).toHaveCount(0);
+		} finally {
+			await page.unroute(itemsList, failItems[500]);
+		}
+		await page.route(itemsList, failItems[403]);
+		try {
+			await reloadButton().click();
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(report).toHaveCount(0);
+		} finally {
+			await page.unroute(itemsList, failItems[403]);
+		}
+		await reloadButton().click();
+		await expect(report).toBeVisible();
+		await expect(print).toBeVisible();
+		await expect(loadFailed()).toHaveCount(0);
+	});
+
+	test('12c. dashboard: a failed load shows no zeros; a failed reload keeps the numbers (#1326)', async () => {
+		const values = page.locator('.stat-value');
+		const widgets = page.locator('[data-dock-host], [data-dashboard-stack]');
+		await page.route(itemsList, failItems[500]);
+		try {
+			await page.goto('/dashboard');
+			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
+			await expect(loadFailed()).toHaveCount(1);
+			await expect(values).toHaveCount(0);
+			await expect(widgets).toHaveCount(0);
+		} finally {
+			await page.unroute(itemsList, failItems[500]);
+		}
+		await page.route(itemsList, failItems[403]);
+		try {
+			await reloadButton().click();
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(values).toHaveCount(0);
+		} finally {
+			await page.unroute(itemsList, failItems[403]);
+		}
+		await reloadButton().click();
+		await expect(values.first()).not.toHaveText('0');
+		await expect(widgets).toHaveCount(1);
+		await expect(loadFailed()).toHaveCount(0);
+
+		// A change from elsewhere makes the page read again; that read fails.
+		const api = (method: string, path: string, body?: unknown) =>
+			page.evaluate(
+				async ({ method, path, body }) => {
+					const token =
+						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+					const res = await fetch(path, {
+						method,
+						headers: {
+							'Content-Type': 'application/json',
+							'X-Banto-Client': 'banto',
+							Authorization: `Bearer ${token}`
+						},
+						body: body === undefined ? undefined : JSON.stringify(body)
+					});
+					if (!res.ok) throw new Error(`${method} ${path} failed: ${res.status}`);
+					return method === 'DELETE' ? null : ((await res.json()) as { id: number });
+				},
+				{ method, path, body }
+			);
+		const before = await values.first().innerText();
+		let createdId: number | undefined;
+		await page.route(itemsList, failItems[500]);
+		try {
+			createdId = (await api('POST', '/api/items', { name: 'E2E失敗確認', price: 1, stock: 1 }))!
+				.id;
+			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
+			await expect(values.first()).toHaveText(before);
+			await expect(widgets).toHaveCount(1);
+		} finally {
+			await page.unroute(itemsList, failItems[500]);
+			if (createdId !== undefined) await api('DELETE', `/api/items/${createdId}`);
+		}
+		await expect(loadFailed()).toHaveCount(0);
+		await expect(values.first()).toHaveText(before);
+		// Leave no unseen-changes badge for the next scenario.
+		await page.goto('/items');
+	});
+
+	test('12d. popped-out panel: a failed load shows no widget (#1326)', async () => {
+		test.skip(!HAS_DOCK, 'needs @banto/dock-svelte');
+		const widget = page.locator('.panel-widget');
+		for (const [status, text] of [
+			[500, '(ID: 1a2b3c4d)'],
+			[403, FORBIDDEN]
+		] as const) {
+			await page.route(itemsList, failItems[status]);
+			try {
+				await page.goto('/panel/lowStock');
+				await expect(loadFailed()).toContainText(text);
+				await expect(widget).toHaveCount(0);
+			} finally {
+				await page.unroute(itemsList, failItems[status]);
+			}
+			await reloadButton().click();
+			await expect(widget.getByRole('row').nth(1)).toBeVisible();
+			await expect(loadFailed()).toHaveCount(0);
+		}
+		await page.goto('/items');
+	});
+
 	// Nav badge (choiapp-feedback-2026-09 §4.1): a `resource_changed` server
 	// event for a resource whose page is NOT on screen shows an
 	// unseen-updates badge on that resource's sidebar entry

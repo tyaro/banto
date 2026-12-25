@@ -8,13 +8,17 @@
 	 * around createListResource) since the report aggregates the full set,
 	 * not a paginated window.
 	 *
-	 * No PageHeader here (unlike every other route) - deliberate: the
+	 * No visible PageHeader here (unlike every other route) - deliberate: the
 	 * report's own `<h1>` (rendered from the template's `# 日報（...）`
 	 * heading, inside ReportView's paper preview) is the page's real
 	 * heading. A second PageHeader `<h1>` above it would be redundant chrome
 	 * competing with the "looks like an actual printed page" preview this
 	 * page exists to show off - only a small text-link back to the list
 	 * takes PageHeader's place.
+	 *
+	 * #1326: after a failed read there is no report (nothing to print), only the
+	 * failure and a reload - a report of 0 or of older rows would pass for
+	 * today's.
 	 */
 	import { resolve } from '$app/paths';
 	import { createListResource } from '@banto/admin-core';
@@ -24,12 +28,16 @@
 	import type { Item } from '#lib/banto/sampleData.js';
 	import { byCategory, categoryCounts, computeStatTiles } from '#lib/banto/dashboard.js';
 	import { LOW_STOCK_THRESHOLD } from '#lib/banto/resources/items.js';
-	import { LoadingState } from '@banto/ui';
+	import { LoadingState, PageHeader } from '@banto/ui';
+	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
+	import { createReadState } from '#lib/resource/readState.svelte.js';
 	import dailyTemplate from '#lib/banto/reports/daily.md?raw';
 
 	const list = createListResource<Item>('items', {
 		initialParams: { pagination: { offset: 0, limit: ROW_READ_LIMIT } }
 	});
+
+	const read = createReadState(list);
 
 	$effect(() => {
 		void list.load();
@@ -104,7 +112,11 @@
 <div class="page">
 	<a class="back-link" href={resolve(`items`)}>{m['items.reportBack']()}</a>
 
-	{#if list.loading && list.rows.length === 0}
+	{#if read.error}
+		<!-- The report's own heading is not there: keep the document's h1. -->
+		<PageHeader hideTitle title={m['items.report']()} />
+		<ResourceLoadFailure error={read.error} onReload={() => void list.load()} />
+	{:else if !read.loaded}
 		<LoadingState label={m['items.loadingData']()} />
 	{:else}
 		<ReportView

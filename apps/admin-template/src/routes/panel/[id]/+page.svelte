@@ -31,6 +31,9 @@
 	import { findDashboardWidget } from '#lib/banto/dashboardWidgets.js';
 	import PanelIcon from '#lib/components/PanelIcon.svelte';
 	import DashboardWidgetFrame from '#lib/components/dashboard/DashboardWidgetFrame.svelte';
+	import ResourceLoadError from '#lib/resource/ResourceLoadError.svelte';
+	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
+	import { readFailureView } from '#lib/resource/readState.svelte.js';
 	import { createSessionData } from './sessionData.js';
 
 	const id = $derived(page.params.id ?? '');
@@ -113,6 +116,9 @@
 			: null
 	);
 
+	// #1326: see the dashboard page. A failed first read draws no widget (it would say 0).
+	const failure = $derived(data ? readFailureView(data) : null);
+
 	// #1224: focus the first panel heading once. A session recheck can
 	// remount it later, when the user may already be working in the panel.
 	let initialFocusHandled = false;
@@ -153,10 +159,17 @@
 			<h1 class="title" bind:this={heading} tabindex="-1">{def?.title ?? id}</h1>
 		</header>
 		<div class="panel-body">
-			{#if data === null || (data.loading && data.rows.length === 0)}
+			{#if failure === 'replace' && data?.error}
+				<ResourceLoadFailure error={data.error} onReload={() => void data?.load()} />
+			{:else if data === null || (data.loading && !data.loaded)}
 				<p class="panel-status">{m['common.loading']()}</p>
 			{:else if def}
-				<DashboardWidgetFrame widget={def} {data} />
+				{#if failure === 'banner' && data.error}
+					<ResourceLoadError error={data.error} onReload={() => void data?.load()} />
+				{/if}
+				<div class="panel-widget">
+					<DashboardWidgetFrame widget={def} {data} />
+				</div>
 			{:else}
 				<p class="panel-status">{m['dashboard.unknownPanel']()}</p>
 			{/if}
@@ -215,5 +228,13 @@
 		box-sizing: border-box;
 		padding: var(--banto-space-3);
 		background: var(--banto-surface);
+		display: flex;
+		flex-direction: column;
+	}
+
+	/* The widget takes what the failure banner (#1326) leaves. */
+	.panel-widget {
+		flex: 1;
+		min-height: 0;
 	}
 </style>

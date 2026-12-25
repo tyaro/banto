@@ -15,11 +15,13 @@ import { describe, expect, it, vi } from 'vitest';
 import {
 	createInMemoryDataProvider,
 	initBanto,
+	ProviderError,
 	type AuthProvider,
 	type CredentialRevision
 } from '@banto/admin-core';
 import { DASHBOARD_ROW_LIMIT, createDashboardData, rowsTruncated } from './dashboardData.svelte';
 import type { DashboardFilter } from './dashboardPeriod';
+import { readFailureView } from '#lib/resource/readState.svelte.js';
 import { DASHBOARD_WIDGETS, dashboardDataFor, type DashboardWidgetDef } from './dashboardWidgets';
 import { itemsResource } from './resources/items';
 import type { Item } from './sampleData';
@@ -73,6 +75,49 @@ describe('createDashboardData (#716 W1)', () => {
 		void data.stats;
 		void data.rows;
 		expect(getList).toHaveBeenCalledTimes(1);
+		data.dispose();
+	});
+});
+
+describe('a failed read (#1326)', () => {
+	const failure = () =>
+		new ProviderError({ kind: 'storage', message: 'internal error (id: 1a2b3c4d)' });
+
+	it('replaces the content when nothing was ever read, also while it is read again', async () => {
+		const { getList } = setup([item(1, 100, 3)]);
+		getList.mockRejectedValueOnce(failure());
+		const data = createDashboardData();
+		expect(readFailureView(data)).toBeNull();
+
+		await data.load();
+		expect(data.error?.message).toContain('1a2b3c4d');
+		expect(data.all.error).toBe(data.error);
+		expect(data.loaded).toBe(false);
+		expect(readFailureView(data)).toBe('replace');
+
+		// The reload has not answered yet: the failure stays (no flash of "0").
+		const reload = data.load();
+		expect(data.loading).toBe(true);
+		expect(readFailureView(data)).toBe('replace');
+		await reload;
+		expect(data.error).toBeNull();
+		expect(data.loaded).toBe(true);
+		expect(readFailureView(data)).toBeNull();
+		data.dispose();
+	});
+
+	it.each([
+		['rows', [item(1, 100, 3)]],
+		['no rows', [] as Item[]]
+	])('keeps what an earlier read gave (%s) and says the failure above it', async (_, rows) => {
+		const { getList } = setup(rows);
+		const data = createDashboardData();
+		await data.load();
+		getList.mockRejectedValueOnce(failure());
+		await data.load();
+		expect(data.rows).toHaveLength(rows.length);
+		expect(data.loaded).toBe(true);
+		expect(readFailureView(data)).toBe('banner');
 		data.dispose();
 	});
 });
