@@ -9,8 +9,11 @@
  *    `low-stock` that the dashboard's KPI card opens with `?view=low-stock`;
  *  - the user's own saved views, stored as ONE value per resource in the
  *    per-user UI settings (`UiSettingsProvider`, spec M12: the account's own
- *    rows of `ui_settings` on the server, localStorage in the demo build). Personal only - a view
- *    shared with everyone is a later issue.
+ *    rows of `ui_settings` on the server, localStorage in the demo build);
+ *  - the views shared with everyone (Issue #1312): one value per resource,
+ *    read by every session and written by `admin` only
+ *    (`banto/listViewsAdmin.ts`, `sharedViews.svelte.ts`). Same stored format
+ *    as the user's own.
  */
 import { isListViewSnapshot } from '@banto/admin-core';
 import type { FilterState, SortState } from '@banto/grid-svelte';
@@ -42,6 +45,8 @@ export const SAVED_VIEW_LIMIT = 50;
 /** Longest view name accepted by the save dialog. */
 export const VIEW_LABEL_MAX = 60;
 
+/** The server's resource names of shared views (`.` is not allowed there). */
+const SHARED_RESOURCE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 /** The UI settings key wire contract (`[A-Za-z0-9._-]{1,64}`, spec M12). */
 const KEY_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 /** Format version of the stored value. */
@@ -54,6 +59,25 @@ const STORED_VERSION = 1;
 export function savedViewsKey(resourceName: string): string | null {
 	const key = `list.views.${resourceName}`;
 	return KEY_PATTERN.test(key) ? key : null;
+}
+
+/** Can this resource have shared views at all? */
+export function sharedViewsSupported(resourceName: string): boolean {
+	return SHARED_RESOURCE_PATTERN.test(resourceName);
+}
+
+/**
+ * The stored shared value -> its views. `readable: false`: something is stored
+ * that this build cannot interpret (broken, or a newer format version) - it
+ * must not be overwritten.
+ */
+export function parseSharedViews(value: string | null): {
+	views: SavedListView[];
+	readable: boolean;
+} {
+	if (value === null) return { views: [], readable: true };
+	const views = parseSavedViews(value);
+	return views ? { views, readable: true } : { views: [], readable: false };
 }
 
 /**
@@ -291,13 +315,19 @@ export function serializeSavedViews(views: readonly SavedListView[]): string {
 export function newSavedViewId(
 	views: readonly SavedListView[],
 	random: () => number = Math.random,
-	now: () => number = Date.now
+	now: () => number = Date.now,
+	prefix = 'my-'
 ): string {
 	const taken = new Set(views.map((view) => view.id));
 	for (;;) {
-		const id = `my-${now().toString(36)}${random().toString(36).slice(2, 8)}`;
+		const id = `${prefix}${now().toString(36)}${random().toString(36).slice(2, 8)}`;
 		if (!taken.has(id)) return id;
 	}
+}
+
+/** A fresh shared-view id (`shared-`: never the same as one of the user's own). */
+export function newSharedViewId(views: readonly SavedListView[]): string {
+	return newSavedViewId(views, Math.random, Date.now, 'shared-');
 }
 
 export type UpsertResult =

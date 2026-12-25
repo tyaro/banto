@@ -21,7 +21,10 @@ import {
 	serializeSavedViews,
 	upsertSavedView,
 	viewForFields,
-	type SavedListView
+	type SavedListView,
+	newSharedViewId,
+	parseSharedViews,
+	sharedViewsSupported
 } from './listViews';
 import type { ResourceListView } from './types';
 
@@ -386,5 +389,32 @@ describe('view arguments (#882)', () => {
 	it('applying a link removes only view and arg.*', () => {
 		const names = viewLinkParamNames(q('id=7&view=v&arg.band=1&arg.band=2&q=z&argx=1'));
 		expect(names.sort()).toEqual(['arg.band', 'view']);
+	});
+});
+
+describe('shared views (Issue #1312)', () => {
+	it("accepts only the server's resource names", () => {
+		expect(sharedViewsSupported('items')).toBe(true);
+		expect(sharedViewsSupported('a'.repeat(64))).toBe(true);
+		expect(sharedViewsSupported('a'.repeat(65))).toBe(false);
+		expect(sharedViewsSupported('plant.items')).toBe(false);
+		expect(sharedViewsSupported('')).toBe(false);
+	});
+
+	it('marks a value this build cannot interpret as not writable', () => {
+		expect(parseSharedViews(null)).toEqual({ views: [], readable: true });
+		for (const value of ['{', '{"version":2,"views":[]}', '[]']) {
+			expect(parseSharedViews(value)).toEqual({ views: [], readable: false });
+		}
+		// A malformed entry is dropped on its own.
+		expect(parseSharedViews('{"version":1,"views":[{"id":"shared-x"}]}')).toEqual({
+			views: [],
+			readable: true
+		});
+	});
+
+	it('gives shared views their own id prefix', () => {
+		expect(newSharedViewId([])).toMatch(/^shared-/);
+		expect(newSavedViewId([])).toMatch(/^my-/);
 	});
 });

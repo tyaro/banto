@@ -131,6 +131,7 @@
 	import AnnotationButton from '#lib/components/AnnotationButton.svelte';
 	import AnnotationDrawer from '#lib/components/AnnotationDrawer.svelte';
 	import { detailHref, resourceColumns } from './columns';
+	import { createSharedViews, type SharedWriteResult } from './sharedViews.svelte';
 	import {
 		BULK_DELETE_MAX_ROWS,
 		bulkDeleteOffered,
@@ -176,6 +177,7 @@
 		sameViewContent,
 		savedViewsKey,
 		serializeSavedViews,
+		sharedViewsSupported,
 		upsertSavedView,
 		viewForFields,
 		type ListViewContent,
@@ -593,10 +595,11 @@
 	// only the entries it has a column for), so the chips, the search box and
 	// - in server mode - the fetched rows follow. Pinned columns (#713): a
 	// saved view carries them; a view without them (a definition view, one
-	// saved before pinning) puts each grid back to its column definitions'. Sources: the definition's `list.views`, then the
-	// user's own saved views in the per-user UI settings. `?view=<id>` opens
-	// the list with either; the parameter is then removed from the URL (a
-	// reload must not re-apply it over what the user changed since).
+	// saved before pinning) puts each grid back to its column definitions'. Sources: the definition's `list.views`, the
+	// views shared with everyone (#1312) and the user's own saved views in the
+	// per-user UI settings. `?view=<id>` opens the list with one of them
+	// (definition, then own, then shared); the parameter is then removed from
+	// the URL (a reload must not re-apply it over what the user changed since).
 
 	const presetViews = def.list?.views ?? [];
 	const savedViewsSettingKey = savedViewsKey(name);
@@ -620,7 +623,15 @@
 	const savedViews = $derived(canSaveViews ? (savedViewsSetting?.saved ?? []) : []);
 	// A view with a required argument (#882) is opened by a link only.
 	const menuPresetViews = menuViews(presetViews);
-	const hasViewsMenu = $derived(menuPresetViews.length > 0 || canSaveViews);
+	// #1312: every session reads the shared views; only `admin` gets the controls
+	// that write them (the server decides).
+	const sharedStore = sharedViewsSupported(name) ? createSharedViews(name) : null;
+	const sharedViews = $derived(sharedStore?.views ?? []);
+	const canShareViews = $derived(sharedStore !== null && isAdmin(sessionStore.role));
+	const hasViewsMenu = $derived(
+		menuPresetViews.length > 0 || canSaveViews || sharedViews.length > 0
+	);
+	let viewsMenuRef: Menu | undefined = $state();
 
 	/** A `?view=` id that names a saved view, waiting for the saved views to load. */
 	let pendingViewId: string | null = null;
@@ -632,15 +643,34 @@
 		});
 	});
 	$effect(() => () => savedViewsSetting?.dispose());
+	$effect(() => {
+		if (!sharedStore) return;
+		untrack(() => void loadSharedViews());
+		return () => sharedStore.dispose();
+	});
+
+	/** Read the shared views: when the list opens, and again when the menu opens. */
+	async function loadSharedViews(): Promise<void> {
+		if (!sharedStore) return;
+		await sharedStore.reload();
+		retryPendingView();
+		// The menu may be open: its height follows the number of views.
+		await tick();
+		viewsMenuRef?.reposition();
+	}
+
+	function retryPendingView(): void {
+		const pending = pendingViewId;
+		pendingViewId = null;
+		if (pending) resolveViewRequest(pending, true, new URLSearchParams());
+	}
 
 	async function loadSavedViews(setting: SavedSetting<SavedListView[]>): Promise<void> {
 		savedViewsLoad = 'loading';
 		const result = await setting.load();
 		if (result === 'stale') return;
 		savedViewsLoad = result === 'failed' ? 'failed' : 'ready';
-		const pending = pendingViewId;
-		pendingViewId = null;
-		if (pending) resolveViewRequest(pending, true, new URLSearchParams());
+		retryPendingView();
 	}
 
 	function setGridView(state: GridState<ResourceRow>, content: ListViewContent): void {
@@ -669,7 +699,7 @@
 		if (refetch && mode === 'server') serverGridRef?.applyStateParams();
 	}
 
-	/** `?view=<id>`: a definition view, else a saved one (once loaded), else a notice. */
+	/** `?view=<id>`: a definition view, else an own one, else a shared one (once loaded), else a notice. */
 	function resolveViewRequest(
 		id: string,
 		refetch: boolean,
@@ -692,7 +722,12 @@
 			return;
 		}
 		const own = savedViews.find((view) => view.id === id);
-		if (own) applyView(own, refetch);
+		if (!own && sharedStore && (sharedStore.load === 'idle' || sharedStore.load === 'loading')) {
+			pendingViewId = id;
+			return;
+		}
+		const saved = own ?? sharedStore?.views.find((view) => view.id === id);
+		if (saved) applyView(saved, refetch);
 		else notify('info', m['resource.viewNotFound']({ id }));
 	}
 
@@ -769,13 +804,76 @@
 	let saveViewName = $state('');
 	let saveViewBusy = $state(false);
 
+	/** #1312: save for everyone (`admin` only; off each time the dialog opens). */
+	let saveViewShared = $state(false);
+	const sharing = $derived(canShareViews && saveViewShared);
+	const shareBlockedReason = $derived.by(() => {
+		switch (sharedStore?.block) {
+			case 'loading':
+				return m['resource.viewShareLoading']();
+			case 'failed':
+				return m['resource.viewShareLoadFailed']();
+			case 'unreadable':
+				return m['resource.viewShareUnreadable']();
+			default:
+				return null;
+		}
+	});
+
 	function openSaveView(): void {
 		if (savedViewsLoad !== 'ready') {
 			notify('error', m['resource.viewSaveFailed']());
 			return;
 		}
 		saveViewName = '';
+		saveViewShared = false;
 		saveViewOpen = true;
+	}
+
+	/** Tell why a shared write did not happen (`done`, `cancelled` and `busy` say nothing). */
+	function notifySharedFailure(result: SharedWriteResult, failed: () => string): void {
+		if (result.kind === 'conflict') notify('error', m['resource.viewSharedConflict']());
+		else if (result.kind === 'limit') {
+			notify('error', m['resource.viewLimit']({ count: SAVED_VIEW_LIMIT }));
+		} else if (result.kind === 'blocked') notify('error', shareBlockedReason ?? failed());
+		else if (result.kind === 'error') {
+			notify('error', `${failed()}: ${saveErrorMessage(result.error, failed)}`);
+		}
+	}
+
+	/** The dialog stays open (with its input) unless the view was stored. */
+	async function submitSharedView(label: string, content: ListViewContent): Promise<void> {
+		if (!sharedStore) return;
+		const result = await sharedStore.save(label, content, (existing) =>
+			confirmAction({
+				title: m['resource.viewOverwriteSharedTitle'](),
+				message: m['resource.viewOverwriteSharedMessage']({ name: existing }),
+				confirmLabel: m['resource.viewOverwriteConfirm']()
+			})
+		);
+		if (result.kind === 'done') {
+			notify('success', m['resource.viewSaved']({ name: label }));
+			saveViewOpen = false;
+		} else {
+			notifySharedFailure(result, m['resource.viewSaveFailed']);
+		}
+	}
+
+	async function deleteSharedView(view: SavedListView): Promise<void> {
+		if (!sharedStore) return;
+		const result = await sharedStore.remove(view.id, () =>
+			confirmAction({
+				title: m['resource.viewDeleteTitle'](),
+				message: m['resource.viewDeleteSharedMessage']({ name: view.label }),
+				confirmLabel: m['common.delete'](),
+				danger: true
+			})
+		);
+		if (result.kind === 'done') {
+			notify('success', m['resource.viewDeleted']({ name: view.label }));
+		} else {
+			notifySharedFailure(result, m['resource.viewDeleteFailed']);
+		}
 	}
 
 	async function submitSaveView(event: SubmitEvent): Promise<void> {
@@ -785,6 +883,10 @@
 		const content = { ...currentViewContent(), search: searchInput };
 		saveViewBusy = true;
 		try {
+			if (sharing) {
+				await submitSharedView(label, content);
+				return;
+			}
 			const ok = await mutateSavedViews((stored) => {
 				const result = upsertSavedView(stored, label, content, () => newSavedViewId(stored));
 				return result.kind === 'limit' ? null : result.views;
@@ -1538,9 +1640,28 @@
 			<!-- #555 (4): named views (filters + sort + search term). The one
 			     the list shows right now carries the check mark. -->
 			{#if hasViewsMenu}
-				<Menu label={m['resource.savedViewsMenu']()} placement="bottom-start">
+				<Menu
+					bind:this={viewsMenuRef}
+					label={m['resource.savedViewsMenu']()}
+					placement="bottom-start"
+				>
 					{#snippet trigger(props)}
-						<button {...props} type="button" class="banto-btn banto-btn--ghost views-trigger">
+						<!-- Opening reads the shared views again (another admin's changes). -->
+						<button
+							{...props}
+							type="button"
+							class="banto-btn banto-btn--ghost views-trigger"
+							onclick={(event) => {
+								if (!props['aria-expanded']) void loadSharedViews();
+								props.onclick(event);
+							}}
+							onkeydown={(event) => {
+								// The menu takes (`preventDefault`) exactly the keys that open it.
+								const wasOpen = props['aria-expanded'];
+								props.onkeydown(event);
+								if (!wasOpen && event.defaultPrevented) void loadSharedViews();
+							}}
+						>
 							<Bookmark size={14} aria-hidden="true" />
 							{m['resource.savedViewsMenu']()}
 						</button>
@@ -1552,6 +1673,17 @@
 									label={view.label()}
 									checked={isShownView(presetViewContent(view))}
 									onSelect={() => applyView(presetViewContent(view), true)}
+								/>
+							{/each}
+						</MenuGroup>
+					{/if}
+					{#if sharedViews.length > 0}
+						<MenuGroup label={m['resource.viewsShared']()}>
+							{#each sharedViews as view (view.id)}
+								<MenuItem
+									label={view.label}
+									checked={isShownView(view)}
+									onSelect={() => applyView(view, true)}
 								/>
 							{/each}
 						</MenuGroup>
@@ -1568,7 +1700,7 @@
 						</MenuGroup>
 					{/if}
 					{#if canSaveViews}
-						{#if menuPresetViews.length > 0 || savedViews.length > 0}
+						{#if menuPresetViews.length > 0 || sharedViews.length > 0 || savedViews.length > 0}
 							<MenuSeparator />
 						{/if}
 						<MenuItem
@@ -1576,8 +1708,18 @@
 							disabled={savedViewsLoad !== 'ready'}
 							onSelect={openSaveView}
 						/>
-						{#if savedViews.length > 0}
+						{#if savedViews.length > 0 || (canShareViews && sharedViews.length > 0)}
 							<MenuGroup label={m['resource.viewDeleteGroup']()}>
+								{#if canShareViews}
+									{#each sharedViews as view (view.id)}
+										<MenuItem
+											label={m['resource.viewDeleteSharedItem']({ name: view.label })}
+											danger
+											disabled={sharedStore?.busy}
+											onSelect={() => void deleteSharedView(view)}
+										/>
+									{/each}
+								{/if}
 								{#each savedViews as view (view.id)}
 									<MenuItem
 										label={m['resource.viewDeleteItem']({ name: view.label })}
@@ -1791,6 +1933,23 @@
 						bind:value={saveViewName}
 					/>
 				</label>
+				{#if canShareViews}
+					<div class="save-view-share">
+						<label class="save-view-share-label">
+							<!-- Stays clickable once checked, so it can always be cleared. -->
+							<input
+								type="checkbox"
+								bind:checked={saveViewShared}
+								disabled={saveViewBusy || (shareBlockedReason !== null && !saveViewShared)}
+								aria-describedby="save-view-share-hint"
+							/>
+							<span>{m['resource.viewShare']()}</span>
+						</label>
+						<p id="save-view-share-hint" class="save-view-hint">
+							{shareBlockedReason ?? m['resource.viewShareHint']()}
+						</p>
+					</div>
+				{/if}
 				<div class="save-view-actions">
 					<Button
 						variant="secondary"
@@ -1803,7 +1962,7 @@
 						variant="primary"
 						type="submit"
 						loading={saveViewBusy}
-						disabled={saveViewName.trim() === ''}
+						disabled={saveViewName.trim() === '' || (sharing && shareBlockedReason !== null)}
 					>
 						{m['common.save']()}
 					</Button>
@@ -2110,6 +2269,20 @@
 		flex-direction: column;
 		gap: var(--banto-space-1);
 		font-size: var(--banto-font-size-sm);
+	}
+
+	.save-view-share {
+		display: flex;
+		flex-direction: column;
+		gap: var(--banto-space-1);
+		font-size: var(--banto-font-size-sm);
+	}
+
+	.save-view-share-label {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--banto-space-2);
+		align-self: flex-start;
 	}
 
 	.save-view-actions {

@@ -29,6 +29,7 @@
 - chore(deps): npm の依存 12 件を更新した（svelte 5.61.1・@sveltejs/kit 3.5.3・vite 8.4.4・@playwright/test 1.66.0 など。#1306）。外部利用 fixture の版の指定も揃えた。
 - fix(admin-core): パネルの窓を閉じた直後、閉じた知らせ（`banto://panel-closed`）が届く前に表示メニューでそのパネルを選ぶと、パネルが窓と dock の両方に出ることがある問題を直した（#1308）。`createPanelPopOut` の `focus` が新しい窓を作った後に、古い窓の知らせが届いて dock に戻していた。`focus` の後に届く知らせは（`focus` 1 回につき 1 つ）、進行中の `open` の応答を待ってから plugin の `list` で確かめ、窓が無いときだけ `restore` する（`list` が失敗したら今までどおり戻す）。このとき `restore` は知らせと同じ tick では呼ばれない。`focus` を挟まない閉じ方は今までどおりその場で戻し、`list` も呼ばない。plugin（`banto-tauri-panel`）と知らせの payload は変えていない。capability に `banto-tauri-panel:allow-list` が無いアプリでは `list` が失敗するので、この競合は直らない（動きは今までと同じ）。Tauri の実機では未確認（単体試験で順序を再現）。
 - feat(list-views): 一覧の保存ビューを全員で共有するサーバー側の口を足した（`GET` / `PUT /api/list-views/{resource}` と Tauri の `list_views_get` / `list_views_set`。読むのは viewer 以上、書くのは管理者。#1312）。画面は次の PR。
+- feat(list-views): 一覧の「ビュー」メニューに共有のビューを足した（#1312 の画面側）。全員が選んで適用でき、管理者は保存のダイアログの「全員で使う」で共有し、削除できる。ほかの人が先に変えていた保存・削除は行わず、最新の内容を読み込んで知らせる。テンプレート（B）を取り込むなら `lib/resource/`（`ResourceListPage.svelte`・`listViews.ts`・`sharedViews.svelte.ts`）、`lib/banto/listViewsAdmin.ts`、`messages/` の `resource.view*` を写す。デモは localStorage に保存する。
 - feat(pdf-viewer): アプリの更新で古い版の worker がサーバーから無くなり PDF を開けないとき、画面の再読み込みを促す文を出すようにした（自動では読み込み直さない。#1309）。`PdfViewerMessages` に任意の `workerMissing` を追加。自分の文言の束を持つアプリは、この項目を足さないと日本語の既定が出る（テンプレートは `pdfViewerMessages.ts` と `messages/{ja,en}.json` の `pdfViewer.workerMissing`）。
 - chore(fixtures): 外部利用 fixture の参照先を `v15.0.0` に更新し、[15.0.0] に検証結果を追記した。
 

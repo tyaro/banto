@@ -30,6 +30,7 @@ import {
 	expect,
 	test,
 	type APIRequestContext,
+	type BrowserContext,
 	type Dialog,
 	type Locator,
 	type Page,
@@ -2522,6 +2523,92 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		).toHaveValue('茶');
 		await page.keyboard.press('Escape');
 		await clearColumnFilter(page, '商品名');
+	});
+
+	// #1312: an admin shares a view; a viewer sees and applies it but cannot
+	// save for everyone or delete it; the admin removes it. Own contexts, so the
+	// shared page's session and list state are left as they are.
+	test('6c. items: a view shared by the admin is applied by a viewer, who cannot change it', async ({
+		browser
+	}) => {
+		const contexts: BrowserContext[] = [];
+		async function signIn(username: string, password: string): Promise<Page> {
+			const context = await browser.newContext({ reducedMotion: 'reduce' });
+			contexts.push(context);
+			const tab = await context.newPage();
+			await tab.goto('/login');
+			await tab.getByLabel('ユーザー名').fill(username);
+			await tab.getByLabel('パスワード', { exact: true }).fill(password);
+			await tab.getByRole('button', { name: 'ログイン' }).click();
+			await expect(tab).toHaveURL(/\/dashboard$/);
+			await tab.goto('/items');
+			await expect(tab.getByRole('grid')).toBeVisible();
+			return tab;
+		}
+		const sharedGroup = (tab: Page) => tab.getByRole('group', { name: '共有のビュー' });
+		const sharedItem = (tab: Page) =>
+			sharedGroup(tab).getByRole('menuitemradio', { name: 'e2e 共有', exact: true });
+		async function openViews(tab: Page): Promise<void> {
+			await tab.getByRole('button', { name: 'ビュー', exact: true }).click();
+		}
+		async function saveShared(tab: Page): Promise<Locator> {
+			await openViews(tab);
+			await tab.getByRole('menuitem', { name: '今の表示を保存…', exact: true }).click();
+			const dialog = tab.getByRole('dialog', { name: '今の表示をビューとして保存' });
+			await dialog.getByLabel('ビューの名前').fill('e2e 共有');
+			await dialog.getByLabel('全員で使う').check();
+			await dialog.getByRole('button', { name: '保存', exact: true }).click();
+			return dialog;
+		}
+
+		try {
+			const admin = await signIn(ADMIN_USERNAME, ADMIN_PASSWORD);
+			await applyColumnFilter(admin, '商品名', '茶');
+			await expect(await saveShared(admin)).toBeHidden();
+			// The same name again: asked first, then replaced.
+			const again = await saveShared(admin);
+			const overwrite = admin.getByRole('alertdialog', { name: '共有のビューの上書き' });
+			await overwrite.getByRole('button', { name: '上書き', exact: true }).click();
+			await expect(again).toBeHidden();
+			await openViews(admin);
+			await expect(sharedItem(admin)).toHaveCount(1);
+			await admin.keyboard.press('Escape');
+
+			const viewer = await signIn(VIEWER_USERNAME, VIEWER_PASSWORD);
+			await openViews(viewer);
+			await sharedItem(viewer).click();
+			await expect(
+				viewer.getByRole('button', { name: '商品名の絞り込みを外す', exact: true })
+			).toBeVisible();
+			await openViews(viewer);
+			await expect(sharedItem(viewer)).toHaveAttribute('aria-checked', 'true');
+			await expect(
+				viewer.getByRole('menuitem', { name: '共有の「e2e 共有」を削除', exact: true })
+			).toHaveCount(0);
+			await viewer.getByRole('menuitem', { name: '今の表示を保存…', exact: true }).click();
+			const viewerDialog = viewer.getByRole('dialog', { name: '今の表示をビューとして保存' });
+			await expect(viewerDialog.getByLabel('ビューの名前')).toBeVisible();
+			await expect(viewerDialog.getByLabel('全員で使う')).toHaveCount(0);
+
+			await openViews(admin);
+			await admin.getByRole('menuitem', { name: '共有の「e2e 共有」を削除', exact: true }).click();
+			const confirmDelete = admin.getByRole('alertdialog', { name: 'ビューの削除' });
+			await expect(confirmDelete).toContainText('全員の画面から消えます');
+			await confirmDelete.getByRole('button', { name: '削除', exact: true }).click();
+			await expect(confirmDelete).toBeHidden();
+			await openViews(admin);
+			await expect(admin.getByRole('menuitem', { name: '今の表示を保存…' })).toBeVisible();
+			await expect(sharedGroup(admin)).toHaveCount(0);
+
+			// The viewer's page still holds the view: opening the menu with a key reads again.
+			await viewerDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+			await expect(viewerDialog).toBeHidden();
+			await viewer.getByRole('button', { name: 'ビュー', exact: true }).press('Enter');
+			await expect(viewer.getByRole('menuitem', { name: '今の表示を保存…' })).toBeVisible();
+			await expect(sharedGroup(viewer)).toHaveCount(0);
+		} finally {
+			for (const context of contexts) await context.close();
+		}
 	});
 
 	test('7. admin: audit log shows the login and items records', async () => {

@@ -399,11 +399,13 @@ without a runtime guard are **upheld by reviewing every call site**.
   included, so view names and filter values are visible to it. Only `admin`
   writes (`PUT` / `list_views_set`), with a required `ifRevision` (SHA-256 of the
   stored value, `"0"` when there is none); the check and the write are one
-  decision (one statement conditioned on the old value). The generic
-  `settings_set` refuses the prefix. Audited as `update` / `list_views` with the
+  decision (one statement conditioned on the old value). The revision is a hash
+  of the content, not a generation: it matches again when the value went back to
+  the same content. The generic `settings_set` refuses the prefix. Audited as `update` / `list_views` with the
   resource name as the target id, recording view names only (never filter
   values). **A derived app that limits who may read a resource must add its own
-  check to both GET paths (REST and Tauri).**
+  check to both GET paths (REST and Tauri).** If it limits administrators too, the
+  desktop's `settings_get` (admin only) needs it as well: it can read the same key.
 - **The owner of a UI setting is made by the wiring from the kind of the session
   it authorized (Issue #786, [ADR-0034](adr/0034-owner-identity-builtin-admin.en.md)
   decision §8).** The values live in the `ui_settings` table and the owner is a
