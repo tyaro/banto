@@ -115,7 +115,9 @@ own requests). The recipe is written the same way.
   that has no version in it, the next PDF that page opens would pair that code with the new worker, and pdf.js
   refuses the pair. With the version as a folder name, the old page asks for the URL of its own version. If the
   server no longer has that version, the request fails and the existing "cannot open" notice is shown (no silent
-  breakage; a reload fixes it). Nothing is served under a URL without the version.
+  breakage; a reload fixes it). Since issue #1309, after a failed open the component asks for `workerSrc` and, if the
+  server no longer has it, words the notice as a request to reload (it never reloads by itself). Nothing is served
+  under a URL without the version.
 - The URLs are built by `pdfjsAssetUrls(base)` of the package. `src/pdfjs.ts` takes the version from
   `pdfjs-dist/package.json` (only the version string enters the bundle; "only `src/pdfjs.ts` may import
   `pdfjs-dist`" of §3 still holds). It is the version of the same package whose code is in the app's bundle, so the

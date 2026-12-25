@@ -2,8 +2,9 @@
 	/**
 	 * Draws PDF bytes one page at a time on a canvas (pdf.js, ADR-0041).
 	 *
-	 * The component does no IO of its own: the caller reads the bytes (with its
-	 * own authentication) and passes them as `data`. It owns the loading / error
+	 * The component does not read the PDF itself: the caller reads the bytes (with
+	 * its own authentication) and passes them as `data`. (The one request it makes
+	 * of its own is for `workerSrc` after a failed open, see `workerProbe.ts`.) It owns the loading / error
 	 * states (conventions §5) and the life of the pdf.js document:
 	 *
 	 * - New `data` (or `null`, or unmount) destroys the previous document.
@@ -27,6 +28,7 @@
 	} from './core/zoom';
 	import { defaultPdfViewerMessages, type PdfViewerMessages } from './messages';
 	import { documentParameters, loadPdfjs } from './pdfjs';
+	import { isDocumentError, isWorkerMissing } from './workerProbe';
 
 	interface Props {
 		/**
@@ -54,7 +56,11 @@
 		messages?: PdfViewerMessages;
 		/** The document opened. */
 		onload?: (detail: { pageCount: number }) => void;
-		/** The bytes could not be opened, or a page could not be drawn. The viewer already shows the notice. */
+		/**
+		 * The bytes could not be opened, or a page could not be drawn. The viewer shows the
+		 * notice itself; after a failed open it can follow a moment later (while the viewer
+		 * asks whether `workerSrc` is still served).
+		 */
 		onerror?: (detail: { kind: 'open' | 'render'; error: unknown }) => void;
 	}
 
@@ -81,6 +87,8 @@
 
 	let status = $state<'empty' | 'loading' | 'ready' | 'open-failed'>('empty');
 	let renderFailed = $state(false);
+	/** With `open-failed`: the server no longer has the worker, so the notice asks for a reload. */
+	let workerMissing = $state(false);
 	/** The open document. `$state.raw`: a pdf.js proxy object must not be deeply proxied. */
 	let doc = $state.raw<PdfDocument | null>(null);
 	let pageCount = $state(0);
@@ -115,6 +123,7 @@
 		const urls = { workerSrc, cMapUrl, standardFontDataUrl, wasmUrl, iccUrl };
 		let stale = false;
 		let task: { destroy(): Promise<void> } | null = null;
+		const probe = new AbortController();
 
 		untrack(() => {
 			doc = null;
@@ -147,13 +156,21 @@
 				onload?.({ pageCount: opened.numPages });
 			} catch (error) {
 				if (stale) return;
-				status = 'open-failed';
+				// One notice, decided before it is shown: "loading" stays until then.
+				const fail = (missing: boolean) => {
+					if (stale) return;
+					workerMissing = missing;
+					status = 'open-failed';
+				};
+				if (isDocumentError(error)) fail(false);
+				else void isWorkerMissing(urls.workerSrc, probe.signal).then(fail);
 				onerror?.({ kind: 'open', error });
 			}
 		})();
 
 		return () => {
 			stale = true;
+			probe.abort();
 			// Destroys the document, its pages and its worker; also aborts an open in flight.
 			void task?.destroy().catch(() => {});
 		};
@@ -351,7 +368,9 @@
 		{#if status === 'loading' || (ready && waitingForPage)}
 			<p class="message" role="status">{t.loading()}</p>
 		{:else if status === 'open-failed'}
-			<p class="message error" role="alert">{t.openFailed()}</p>
+			<p class="message error" role="alert">
+				{workerMissing ? t.workerMissing() : t.openFailed()}
+			</p>
 		{:else if ready && renderFailed}
 			<p class="message error" role="alert">{t.renderFailed()}</p>
 		{/if}
