@@ -392,6 +392,18 @@ without a runtime guard are **upheld by reviewing every call site**.
   their own namespace). "Do not create an asymmetry of privilege within the same
   store." **[machine-checked: `settings_get`/`settings_set` share the same Admin
   gate (rule 9)]**
+- **The shared views of a list are written only through their own routes (Issue
+  #1312).** `settings` key `list.shared_views.<resource>` (resource
+  `[A-Za-z0-9_-]{1,64}`). Every session of `viewer` or above reads them
+  (`GET /api/list-views/{resource}` / `list_views_get`), the public-viewing grant
+  included, so view names and filter values are visible to it. Only `admin`
+  writes (`PUT` / `list_views_set`), with a required `ifRevision` (SHA-256 of the
+  stored value, `"0"` when there is none); the check and the write are one
+  decision (one statement conditioned on the old value). The generic
+  `settings_set` refuses the prefix. Audited as `update` / `list_views` with the
+  resource name as the target id, recording view names only (never filter
+  values). **A derived app that limits who may read a resource must add its own
+  check to both GET paths (REST and Tauri).**
 - **The owner of a UI setting is made by the wiring from the kind of the session
   it authorized (Issue #786, [ADR-0034](adr/0034-owner-identity-builtin-admin.en.md)
   decision §8).** The values live in the `ui_settings` table and the owner is a

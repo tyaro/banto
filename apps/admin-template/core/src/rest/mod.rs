@@ -19,6 +19,8 @@
 //! | GET    | `/api/events`        | -              | SSE stream of `ServerEvent` |
 //! | GET    | `/api/login-notice`  | -              | `{notice}` (NO auth required) |
 //! | PUT    | `/api/login-notice`  | `{notice}`     | `{notice}` (admin) |
+//! | GET    | `/api/list-views/{resource}` | -     | `{value: string \| null, revision}` (any role incl. a grant; `revision` is `"0"` when nothing is stored, `Cache-Control: no-store`, #1312) |
+//! | PUT    | `/api/list-views/{resource}` | `{value,ifRevision}` | `{value,revision}` (admin; stale `ifRevision` -> 409 with `current: {value,revision}`, #1312) |
 //! | GET    | `/api/message-overrides` | -          | `{fingerprint,overrides,languages?}` (NO auth required; `overrides` = locale -> key -> text, `languages` = the published added languages, `Cache-Control: no-store`, #1266) |
 //! | GET    | `/api/message-overrides/rows` | -     | `{fingerprint,rows,textsRevisions}` (admin; every stored row with its `status`; `textsRevisions` = locale -> what that locale's rows are recognised by, from the same rows, a locale without a row left out, #1266) |
 //! | PUT    | `/api/message-overrides` | `{entries: [{locale,key,text}]}` | `{saved}` (admin; all or nothing, a refused entry -> 422 with `field` = `<locale>/<key>`) |
@@ -302,6 +304,7 @@ use crate::users::{Role, UsersService};
 
 mod attachments;
 pub(crate) mod devices;
+mod list_views;
 mod login_notice;
 // [scaffold:items] begin
 mod items;
@@ -322,6 +325,7 @@ pub use banto_server::routes::audited_credential_verifier;
 pub use banto_server::routes::user_auth_state;
 
 use attachments::attachments_router;
+use list_views::list_views_router;
 use login_notice::login_notice_router;
 // [scaffold:items] begin
 use items::items_router;
@@ -480,6 +484,11 @@ pub fn api_router(
             auth.clone(),
             audit.clone(),
             metrics,
+        ))
+        .merge(list_views_router(
+            settings.clone(),
+            audit.clone(),
+            auth.clone(),
         ))
         .merge(login_notice_router(
             settings.clone(),

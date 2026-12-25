@@ -534,6 +534,8 @@ const isAllowedPackageImport = (spec) =>
 		{ tauri: 'ui_settings_set', rest: 'PUT /api/ui-settings/{key}', role: 'Viewer' },
 		{ tauri: 'ui_settings_delete', rest: 'DELETE /api/ui-settings/{key}', role: 'Viewer' },
 		{ tauri: 'login_notice_set', rest: 'PUT /api/login-notice', role: 'Admin' },
+		// Issue #1312: 一覧の共有ビューの保存（管理者だけ）。
+		{ tauri: 'list_views_set', rest: 'PUT /api/list-views/{resource}', role: 'Admin' },
 		// Issue #1266（ADR-0044 決定 6）: 画面の文言の上書きの保存と、標準へ戻す 2 つ（管理者だけ）。
 		{ tauri: 'message_overrides_save', rest: 'PUT /api/message-overrides', role: 'Admin' },
 		{
@@ -616,6 +618,8 @@ const isAllowedPackageImport = (spec) =>
 			role: 'Admin'
 		},
 		// [scaffold:config-drafts] end
+		// Issue #1312: 一覧の共有ビューの読み取り（viewer 以上）。
+		{ tauri: 'list_views_get', rest: 'GET /api/list-views/{resource}', role: 'Viewer' },
 		// Issue #697: the app's permission catalog (admin only, both paths).
 		{ tauri: 'permissions_catalog', rest: 'GET /api/permissions', role: 'Admin' }
 	];
@@ -711,6 +715,7 @@ const isAllowedPackageImport = (spec) =>
 		'firewall_rule_status',
 		'items_get',
 		'items_list',
+		'list_views_get',
 		'login_notice_get',
 		// Issue #1266: the texts in use (no session, like `login_notice_get`) and the
 		// admin's list (role floor in ROLE_READ).
@@ -743,6 +748,7 @@ const isAllowedPackageImport = (spec) =>
 		// [banto:add-resource:rest-read]
 		'GET /api/auth/status',
 		'GET /api/machine-tokens',
+		'GET /api/list-views/{resource}',
 		'GET /api/login-notice',
 		'GET /api/message-overrides',
 		'GET /api/message-overrides/languages',

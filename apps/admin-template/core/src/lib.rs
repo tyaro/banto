@@ -42,7 +42,7 @@ mod message_overrides_tests;
 // resolve unchanged: the services' location changed, not the REST/Tauri
 // exposure (conventions §1 両経路対称は不変).
 pub use banto_admin_services::{
-    audit, backup, settings, system_info, system_metrics, ui_settings, users,
+    audit, backup, list_views, settings, system_info, system_metrics, ui_settings, users,
 };
 
 /// The permissions this app registers (Issue #697, user-permissions-plan
