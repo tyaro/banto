@@ -16,13 +16,16 @@
 	import { passwordInputMessages } from '#lib/banto/i18n.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { Button, SurfaceCard } from '@banto/ui';
-	import { toastStore } from '#lib/toast.svelte.js';
 	import { sessionStore } from '#lib/session.svelte.js';
 	import { isAdmin } from '#lib/permissions.js';
 	import { enableAutologin, disableAutologin } from '#lib/banto/authAdmin.js';
 	import { guardUnsavedChanges } from '#lib/unsavedChanges.js';
 	import { errorMessage, tauri } from './shared';
 	import { authSettingsStore } from './authSettingsStore.svelte';
+	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+
+	// Silent once the user this screen was built for is gone (#1326).
+	const notify = createUserNotify();
 
 	// Ids for the password boxes' sibling labels (a wrapping <label> would take the eye button's name).
 	const uid = $props.id();
@@ -85,7 +88,7 @@
 				currentPassword = '';
 				newPassword = '';
 				newPasswordConfirm = '';
-				toastStore.push('success', m['settings.passwordChanged']());
+				notify('success', m['settings.passwordChanged']());
 			} else {
 				passwordError = result.error ?? m['settings.passwordChangeFailed']();
 			}
@@ -105,10 +108,10 @@
 		try {
 			await enableAutologin(autologinUsername, autologinPassword);
 			autologinPassword = '';
-			toastStore.push('success', m['settings.autologinEnabledToast']());
+			notify('success', m['settings.autologinEnabledToast']());
 			await authSettingsStore.load();
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		} finally {
 			enablingAutologin = false;
 		}
@@ -118,10 +121,10 @@
 		disablingAutologin = true;
 		try {
 			await disableAutologin();
-			toastStore.push('success', m['settings.autologinDisabledToast']());
+			notify('success', m['settings.autologinDisabledToast']());
 			await authSettingsStore.load();
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		} finally {
 			disablingAutologin = false;
 		}

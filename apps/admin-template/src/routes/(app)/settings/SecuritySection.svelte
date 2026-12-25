@@ -46,6 +46,10 @@
 		showPermissionsField,
 		withPermission
 	} from './disabledPermissions';
+	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+
+	// Silent once the user this screen was built for is gone (#1326).
+	const notify = createUserNotify();
 
 	const authDisabledRoleOptions: { value: Role; label: string }[] = [
 		{ value: 'admin', label: m['role.admin']() },
@@ -178,6 +182,8 @@
 				disabledRoleDraft,
 				permissionsToSend(permissionsDraft, saved, catalog)
 			);
+			// Not `notify`: saving this can itself change who the session is
+			// (authentication off/on), and the result must still be told.
 			toastStore.push('success', m['settings.authSettingsUpdated']());
 			// Issue #214: the save is done - clear the unsaved state NOW, not
 			// after `refreshAll()` below. Its `guardCategory` redirect (when
@@ -207,7 +213,7 @@
 		} catch (err) {
 			// 排他違反（LANアクセス有効中の有効化など）はサーバ側の日本語メッセージ
 			// (kind: 'other') をそのままトーストに出す（spec M11）。
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		} finally {
 			applyingAuth = false;
 		}

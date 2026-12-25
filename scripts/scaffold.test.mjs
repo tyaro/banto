@@ -705,7 +705,8 @@ test('ガラスを外すプリセットでは AppearanceSection に vibrancy 専
 			assert.equal(res.status, 0, `${preset} が失敗:\n${res.stdout}\n${res.stderr}`);
 			const src = fs.readFileSync(path.join(dir, section), 'utf8');
 			for (const unused of [
-				"import { toastStore } from '#lib/toast.svelte.js';",
+				"import { createUserNotify } from '#lib/banto/errorToastOwner.js';",
+				'const notify = createUserNotify();',
 				"import { errorMessage, tauri } from './shared';"
 			])
 				assert.ok(!src.includes(unused), `${preset}: 余る import が残っている: ${unused}`);

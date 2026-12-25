@@ -906,8 +906,13 @@ function removeGlass() {
 	// `pnpm lint`（--max-warnings=0）が未使用警告で落ちる。import 行を変えたらここも更新。
 	drop(
 		SETTINGS_APPEARANCE,
-		'toastStore import 除去（vibrancy 専用）',
-		`\timport { toastStore } from '#lib/toast.svelte.js';\n`
+		'createUserNotify import 除去（vibrancy 専用）',
+		`\timport { createUserNotify } from '#lib/banto/errorToastOwner.js';\n`
+	);
+	drop(
+		SETTINGS_APPEARANCE,
+		'vibrancy の失敗を出す notify 除去',
+		`\n\t// Silent once the user this screen was built for is gone (#1326).\n\tconst notify = createUserNotify();\n`
 	);
 	drop(
 		SETTINGS_APPEARANCE,

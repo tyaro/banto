@@ -9,7 +9,7 @@
  * Timers are faked; after advancing them `flushSync()` lets the DOM catch up.
  */
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
-import { flushSync } from 'svelte';
+import { flushSync, tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	createToastStore,
@@ -213,6 +213,15 @@ describe('createToastStore: errors stay (#1326)', () => {
 	});
 });
 
+describe('createToastStore: maxToasts: 1 (#1326)', () => {
+	it('the toast just pushed is never dropped, so it replaces even an unread error', () => {
+		const store = createToastStore({ maxToasts: 1 });
+		store.push('error', 'unread');
+		store.push('success', 'saved');
+		expect(messagesOf(store)).toEqual(['saved']);
+	});
+});
+
 describe('createToastStore: action', () => {
 	it('onAction runs the handler and then dismisses the toast', () => {
 		const store = createToastStore();
@@ -345,6 +354,61 @@ describe('ToastHost', () => {
 		expect(within(region).getByText(`msg-${kind}`)).toBeTruthy();
 		expect(within(other).queryByText(`msg-${kind}`)).toBeNull();
 		expect(region.querySelector('.toast')?.getAttribute('data-kind')).toBe(kind);
+	});
+
+	it('the alert region is above the status region (new success toasts stay in view)', () => {
+		render(ToastHost, { store: createToastStore() });
+		expect(alertRegion().compareDocumentPosition(statusRegion())).toBe(
+			Node.DOCUMENT_POSITION_FOLLOWING
+		);
+	});
+
+	const closeButtons = () =>
+		screen.getAllByRole('button', { name: defaultUiMessages.toastClose() });
+
+	it('a focused close button hands the focus to the same error pushed again', async () => {
+		const store = createToastStore();
+		render(ToastHost, { store });
+		store.push('error', 'failed');
+		flushSync();
+		const [first] = closeButtons();
+		first.focus();
+		store.push('error', 'failed');
+		flushSync();
+		await tick();
+		const [second] = closeButtons();
+		expect(second).not.toBe(first);
+		expect(document.activeElement).toBe(second);
+		await fireEvent.click(second);
+		expect(store.toasts).toHaveLength(0);
+	});
+
+	it('leaves the focus where it is when it was not on a toast', async () => {
+		const store = createToastStore();
+		render(ToastHost, { store });
+		const outside = document.createElement('button');
+		document.body.append(outside);
+		store.push('error', 'failed');
+		flushSync();
+		outside.focus();
+		store.push('error', 'failed');
+		flushSync();
+		await tick();
+		expect(document.activeElement).toBe(outside);
+		outside.remove();
+	});
+
+	it('a toast the user closes does not send the focus to an identical one', async () => {
+		const store = createToastStore();
+		render(ToastHost, { store });
+		store.push('success', 'saved');
+		store.push('success', 'saved');
+		flushSync();
+		const [first] = closeButtons();
+		first.focus();
+		await fireEvent.click(first);
+		await tick();
+		expect(document.activeElement).toBe(document.body);
 	});
 
 	it('a toast disappears from the DOM when its timer fires', () => {

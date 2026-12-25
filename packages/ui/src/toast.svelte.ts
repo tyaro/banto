@@ -44,7 +44,7 @@ export interface ToastPushOptions {
 export interface ToastStoreOptions {
 	/** Default `durationMs` for toasts that do not set one, `error` included. Default: 4000, and `error` stays until dismissed. */
 	autoDismissMs?: number;
-	/** Most toasts shown at once; pushing past it dismisses the oldest that would time out, or, when none would, the oldest. Default: no limit. */
+	/** Most toasts shown at once; pushing past it dismisses the oldest that would time out, or, when none would, the oldest. The toast just pushed is never the one dropped, so with `maxToasts: 1` a new `success` does replace an unread `error`. Default: no limit. */
 	maxToasts?: number;
 }
 

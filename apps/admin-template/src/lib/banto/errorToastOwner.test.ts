@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionController, SessionSnapshot } from '@banto/admin-core';
 import { createToastStore } from '@banto/ui';
-import { watchErrorToastOwner } from './errorToastOwner';
+import { createUserNotify, watchErrorToastOwner } from './errorToastOwner';
 
 function setup(initial: Partial<SessionSnapshot> = { status: 'unknown' }) {
-	let listener: (snapshot: SessionSnapshot) => void = () => {};
+	const listeners: ((snapshot: SessionSnapshot) => void)[] = [];
 	const snap = (part: Partial<SessionSnapshot>) =>
 		({ owner: null, identity: null, kind: null, ...part }) as SessionSnapshot;
 	const controller = {
 		snapshot: snap(initial),
 		subscribe: (next: (snapshot: SessionSnapshot) => void) => {
-			listener = next;
+			listeners.push(next);
 			return () => {};
 		}
 	} as unknown as SessionController;
@@ -18,7 +18,11 @@ function setup(initial: Partial<SessionSnapshot> = { status: 'unknown' }) {
 	watchErrorToastOwner(controller, store);
 	return {
 		store,
-		commit: (part: Partial<SessionSnapshot>) => listener(snap(part)),
+		controller,
+		commit: (part: Partial<SessionSnapshot>) => {
+			(controller as { snapshot: SessionSnapshot }).snapshot = snap(part);
+			for (const listener of listeners) listener(controller.snapshot);
+		},
 		messages: () => store.toasts.map((toast) => toast.message)
 	};
 }
@@ -51,6 +55,53 @@ describe('watchErrorToastOwner (#1326)', () => {
 		t.commit(alice);
 		t.commit({ status: 'unknown' });
 		t.commit(alice);
+		expect(t.messages()).toEqual(['startup']);
+	});
+});
+
+describe('createUserNotify (#1326)', () => {
+	function held(t: ReturnType<typeof setup>) {
+		return createUserNotify(t.controller, (kind, message) => void t.store.push(kind, message));
+	}
+
+	it.each([
+		['logout', { status: 'none' } as const],
+		['another user', bob]
+	])('says nothing after %s, neither errors nor successes', (_name, next) => {
+		const t = setup(alice);
+		const notify = held(t);
+		t.commit(next);
+		notify('error', 'late failure');
+		notify('success', 'late save');
+		expect(t.messages()).toEqual([]);
+	});
+
+	it('stays silent when the same user logs in again after a logout', () => {
+		const t = setup(alice);
+		const notify = held(t);
+		t.commit({ status: 'none' });
+		t.commit(alice);
+		notify('error', 'late failure');
+		expect(t.messages()).toEqual([]);
+	});
+
+	it('speaks over a re-confirmation of the same user, and for the user of now', () => {
+		const t = setup(alice);
+		const notify = held(t);
+		t.commit({ status: 'unknown' });
+		notify('error', 'while unknown');
+		t.commit(alice);
+		notify('error', 'after');
+		t.commit(bob);
+		held(t)('error', 'bob failed');
+		expect(t.messages()).toEqual(['bob failed']);
+	});
+
+	it('the first confirmation is no change', () => {
+		const t = setup();
+		const notify = held(t);
+		t.commit(alice);
+		notify('error', 'startup');
 		expect(t.messages()).toEqual(['startup']);
 	});
 });

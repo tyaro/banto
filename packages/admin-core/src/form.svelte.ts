@@ -8,6 +8,7 @@ import { invalidate } from './invalidate';
 import { adminCoreMessage } from './messages';
 import type { DeleteOneOptions } from './provider';
 import { getDataProvider, notify } from './registry.svelte';
+import { captureSessionUser } from './sessionUser';
 
 export interface FormResourceOptions {
 	/**
@@ -95,12 +96,13 @@ export class FormResource<T> {
 	async submit(values: Record<string, unknown>): Promise<SubmitResult<T>> {
 		this.saving = true;
 		this.lastError = null;
+		const sameUser = captureSessionUser();
 		try {
 			const row =
 				this.#id !== undefined
 					? await getDataProvider().update<T>(this.#resource, this.#id, values)
 					: await getDataProvider().create<T>(this.#resource, values);
-			notify('success', adminCoreMessage('saved'));
+			if (sameUser()) notify('success', adminCoreMessage('saved'));
 			invalidate(this.#resource);
 			return { ok: true, row };
 		} catch (err) {
@@ -112,11 +114,13 @@ export class FormResource<T> {
 			if (conflict && this.#options.handlesConflict) {
 				return { ok: false, fieldErrors: [], conflict };
 			}
-			notify(
-				'error',
-				this.#options.submitErrorMessage?.(err) ??
-					(isProviderError(err) ? err.message : String(err))
-			);
+			if (sameUser()) {
+				notify(
+					'error',
+					this.#options.submitErrorMessage?.(err) ??
+						(isProviderError(err) ? err.message : String(err))
+				);
+			}
 			return conflict ? { ok: false, fieldErrors: [], conflict } : { ok: false, fieldErrors: [] };
 		} finally {
 			this.saving = false;
@@ -131,14 +135,15 @@ export class FormResource<T> {
 	async remove(options?: DeleteOneOptions): Promise<boolean> {
 		if (this.#id === undefined) return false;
 		this.lastError = null;
+		const sameUser = captureSessionUser();
 		try {
 			await getDataProvider().deleteOne(this.#resource, this.#id, options);
-			notify('success', adminCoreMessage('deleted'));
+			if (sameUser()) notify('success', adminCoreMessage('deleted'));
 			invalidate(this.#resource);
 			return true;
 		} catch (err) {
 			this.lastError = toProviderError(err);
-			if (!(this.#options.handlesConflict && conflictOf(err))) {
+			if (sameUser() && !(this.#options.handlesConflict && conflictOf(err))) {
 				notify('error', isProviderError(err) ? err.message : String(err));
 			}
 			return false;

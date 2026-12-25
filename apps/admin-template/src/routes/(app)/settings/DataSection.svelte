@@ -34,13 +34,16 @@
 		type BackupInfo,
 		type PendingRestoreInfo
 	} from '#lib/banto/backupsAdmin.js';
-	import { toastStore } from '#lib/toast.svelte.js';
 	import { sessionStore } from '#lib/session.svelte.js';
 	import { isAdmin } from '#lib/permissions.js';
 	import { errorMessage, formatBytes, tauri } from './shared';
 	import PostgresBackups from './PostgresBackups.svelte';
 	import DocumentsDirCard from './DocumentsDirCard.svelte';
 	import { systemInfoStore } from './systemInfoStore.svelte';
+	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+
+	// Silent once the user this screen was built for is gone (#1326).
+	const notify = createUserNotify();
 
 	// --- M14: audit-log retention policy (Tauri + LAN browser) --------------
 	// Unlike server/auth-mode settings, this section is not Tauri-only:
@@ -88,9 +91,9 @@
 					retentionRows: retentionRowsDraft > 0 ? retentionRowsDraft : null
 				})
 			);
-			toastStore.push('success', m['settings.auditUpdated']());
+			notify('success', m['settings.auditUpdated']());
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		} finally {
 			applyingAudit = false;
 		}
@@ -152,10 +155,10 @@
 		backupsError = null;
 		try {
 			await createBackup();
-			toastStore.push('success', m['backup.created']());
+			notify('success', m['backup.created']());
 			await reloadBackups();
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		} finally {
 			creatingBackup = false;
 		}
@@ -165,7 +168,7 @@
 		try {
 			await downloadBackup(fileName);
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		}
 	}
 
@@ -173,10 +176,10 @@
 		try {
 			const result = await openBackupsFolder();
 			if (!result.opened) {
-				toastStore.push('info', m['backup.openFolderUnsupported']({ path: result.path }));
+				notify('info', m['backup.openFolderUnsupported']({ path: result.path }));
 			}
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		}
 	}
 
@@ -218,10 +221,10 @@
 		stagingRestore = true;
 		try {
 			await stageRestoreFromBackup(fileName);
-			toastStore.push('success', m['backup.restoreStaged']());
+			notify('success', m['backup.restoreStaged']());
 			await reloadPendingRestore();
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		} finally {
 			stagingRestore = false;
 		}
@@ -242,10 +245,10 @@
 		stagingRestore = true;
 		try {
 			await uploadAndStageRestore(file);
-			toastStore.push('success', m['backup.restoreStaged']());
+			notify('success', m['backup.restoreStaged']());
 			await reloadPendingRestore();
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		} finally {
 			stagingRestore = false;
 		}
@@ -265,7 +268,7 @@
 		// Refused before the file is read into memory; the way in for a big
 		// file is a copy by hand into the folder.
 		if (isTooLargeToImport(file)) {
-			toastStore.push(
+			notify(
 				'error',
 				m['backup.importTooLarge']({ maxMb: MAX_BACKUP_IMPORT_BYTES / (1024 * 1024) })
 			);
@@ -274,10 +277,10 @@
 		importingBackup = true;
 		try {
 			const info = await importBackupFile(file);
-			toastStore.push('success', m['backup.imported']({ fileName: info.fileName }));
+			notify('success', m['backup.imported']({ fileName: info.fileName }));
 			await reloadBackups();
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		} finally {
 			importingBackup = false;
 		}
@@ -287,10 +290,10 @@
 		cancellingRestore = true;
 		try {
 			await cancelPendingRestore();
-			toastStore.push('success', m['backup.restoreCancelled']());
+			notify('success', m['backup.restoreCancelled']());
 			pendingRestore = null;
 		} catch (err) {
-			toastStore.push('error', errorMessage(err));
+			notify('error', errorMessage(err));
 		} finally {
 			cancellingRestore = false;
 		}
