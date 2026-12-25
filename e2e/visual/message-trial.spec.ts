@@ -839,6 +839,10 @@ test("a dashboard arranged while a language is tried out is saved with the usual
 	await page.route('**/api/auth/identity', (route) =>
 		route.fulfill({ json: { id: '1', name: 'Admin', role: 'admin', accountId: 'uid-1' } })
 	);
+	// The dashboard is drawn only when its read succeeds (#1326).
+	await page.route('**/api/items/list', (route) =>
+		route.fulfill({ json: { rows: [], totalCount: 0 } })
+	);
 	const written: string[] = [];
 	await page.route('**/api/ui-settings/**', (route) => {
 		const request = route.request();
