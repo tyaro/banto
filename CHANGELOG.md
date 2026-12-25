@@ -23,6 +23,7 @@
 ## [Unreleased]
 
 - feat(list-views): 一覧の保存ビューを全員で共有するサーバー側の口を足した（`GET` / `PUT /api/list-views/{resource}` と Tauri の `list_views_get` / `list_views_set`。読むのは viewer 以上、書くのは管理者。#1312）。画面は次の PR。
+- feat(list-views): 一覧の「ビュー」メニューに共有のビューを足した（#1312 の画面側）。全員が選んで適用でき、管理者は保存のダイアログの「全員で使う」で共有し、削除できる。ほかの人が先に変えていた保存・削除は行わず、最新の内容を読み込んで知らせる。テンプレート（B）を取り込むなら `lib/resource/`（`ResourceListPage.svelte`・`listViews.ts`・`sharedViews.svelte.ts`）、`lib/banto/listViewsAdmin.ts`、`messages/` の `resource.view*` を写す。デモは localStorage に保存する。
 - chore(deps): `@banto/dock-svelte` の試験だけで使う `fast-check` を 5.0.1 に上げた（#1307）。性質の試験が非同期になったので 52 か所すべてを `await` で待つようにし、付け忘れを ESLint で見つけるようにした。公開するコードに変更はない。
 - fix(template): 起動時に `setup.ts` を必ず最初に読み込むよう `apps/admin-template/src/hooks.client.ts` を足した（#1306）。SvelteKit 3.5.3 から、クライアントはルートの layout の読み込みを待たずに始まるようになり、(1) `?banto-messages=` が URL に残る、(2) 循環 import の途中から読まれて一覧画面が「読み込み中」や 500 のまま止まることがある、の 2 つが起きていた。**派生アプリへの注意**: `@sveltejs/kit` を 3.5.3 以降に上げるときは、このファイルを一緒に写す（既に `hooks.client.ts` があるなら、先頭に `import '#lib/banto/setup.js';` を足す）。
 - chore(deps): npm の依存 12 件を更新した（svelte 5.61.1・@sveltejs/kit 3.5.3・vite 8.4.4・@playwright/test 1.66.0 など。#1306）。外部利用 fixture の版の指定も揃えた。
