@@ -143,6 +143,40 @@ describe('createSharedViews', () => {
 		expect(client.set).not.toHaveBeenCalled();
 	});
 
+	it('does not remove unless the stored views were read and hold the view', async () => {
+		const confirm = vi.fn(yes);
+		const unknown = JSON.stringify({ version: 2, views: [view('shared-a', 'A')] });
+		const { store, client } = await loaded({ value: unknown, revision: 'r1' });
+		await expect(store.remove('shared-a', confirm)).resolves.toEqual({ kind: 'blocked' });
+
+		// The first read failed; then a read works, but another admin removed the view.
+		const second = await loaded(stored('r1', view('shared-b', 'B')));
+		second.client.get.mockRejectedValueOnce(new Error('offline'));
+		const fresh = createSharedViews('items', second.client);
+		await fresh.reload();
+		await expect(fresh.remove('shared-b', confirm)).resolves.toEqual({ kind: 'blocked' });
+		await fresh.reload();
+		await expect(fresh.remove('shared-a', confirm)).resolves.toEqual({ kind: 'blocked' });
+
+		// A later read failed: the view is still shown, but not removed.
+		second.client.get.mockRejectedValueOnce(new Error('offline'));
+		await second.store.reload();
+		expect(labels(second.store)).toEqual(['B']);
+		await expect(second.store.remove('shared-b', confirm)).resolves.toEqual({ kind: 'blocked' });
+
+		expect(confirm).not.toHaveBeenCalled();
+		expect(client.set).not.toHaveBeenCalled();
+		expect(second.client.set).not.toHaveBeenCalled();
+	});
+
+	it.each(['unauthorized', 'forbidden'] as const)('drops what it holds on %s', async (kind) => {
+		const { store, client } = await loaded(stored('r1', view('shared-a', 'A')));
+		client.get.mockRejectedValueOnce(new ProviderError({ kind }));
+		await store.reload();
+		expect(store.views).toEqual([]);
+		expect(store.block).toBe('failed');
+	});
+
 	it('drops a read that answers after a newer one', async () => {
 		const { store, client } = await loaded(stored('r1'));
 		const slow = deferred<SharedViewsSnapshot>();

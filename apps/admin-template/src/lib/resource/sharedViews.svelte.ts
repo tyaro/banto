@@ -6,12 +6,15 @@
  * - A write names the revision that was read when the user asked for it
  *   (`ifRevision`). On a `conflict` the answer's `current` replaces what is
  *   held and nothing is sent again: the user looks and decides once more.
- * - Sharing (saving) is refused while the last read failed, or when the stored
- *   value cannot be interpreted (it must not be overwritten).
+ * - Every write replaces the whole value, so saving AND removing are refused
+ *   while the last read failed, or when the stored value cannot be interpreted
+ *   (it must not be overwritten).
+ * - A read refused by the server (401 / 403) also drops what is held: this
+ *   session may no longer see it. Any other failure keeps it.
  * - A read that answers after a later read or write, or after `dispose()`, is
  *   dropped.
  */
-import { uiSettingConflict } from '@banto/admin-core';
+import { isProviderError, uiSettingConflict } from '@banto/admin-core';
 import { getSharedViews, setSharedViews, type SharedViewsSnapshot } from '../banto/listViewsAdmin';
 import {
 	newSharedViewId,
@@ -23,7 +26,7 @@ import {
 	type SavedListView
 } from './listViews';
 
-/** Why a view cannot be shared right now. */
+/** Why the shared views cannot be written right now. */
 export type ShareBlock = 'loading' | 'failed' | 'unreadable';
 
 export type SharedWriteResult =
@@ -66,9 +69,12 @@ export function createSharedViews(resource: string, client: SharedViewsClient = 
 			const snapshot = await client.get(resource);
 			if (disposed || mine !== generation) return;
 			take(snapshot);
-		} catch {
+		} catch (error) {
 			if (disposed || mine !== generation) return;
 			load = 'failed';
+			if (isProviderError(error) && ['unauthorized', 'forbidden'].includes(error.body.kind)) {
+				views = [];
+			}
 		}
 	}
 
@@ -149,11 +155,14 @@ export function createSharedViews(resource: string, client: SharedViewsClient = 
 				return write(result.views, baseRevision);
 			});
 		},
-		/** Remove a shared view after `confirm` said yes. */
+		/** Remove a shared view after `confirm` said yes. `blocked` also when it is no longer there. */
 		remove(id: string, confirm: () => Promise<boolean>): Promise<SharedWriteResult> {
 			return exclusive(async () => {
 				const base = views;
 				const baseRevision = revision;
+				if (shareBlock() !== null || !base.some((view) => view.id === id)) {
+					return { kind: 'blocked' };
+				}
 				if (!(await confirm())) return { kind: 'cancelled' };
 				if (disposed) return { kind: 'disposed' };
 				return write(removeSavedView(base, id), baseRevision);
