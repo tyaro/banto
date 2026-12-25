@@ -212,7 +212,7 @@
 			await stageRestoreFromBackup(fileName);
 			notify('success', m['backup.restoreStaged']());
 			// Applied at the next start: never leave the earlier "none" on screen.
-			await pendingRead.open();
+			await pendingRead.renew();
 		} catch (err) {
 			notify('error', errorMessage(err));
 		} finally {
@@ -237,7 +237,7 @@
 			await uploadAndStageRestore(file);
 			notify('success', m['backup.restoreStaged']());
 			// Applied at the next start: never leave the earlier "none" on screen.
-			await pendingRead.open();
+			await pendingRead.renew();
 		} catch (err) {
 			notify('error', errorMessage(err));
 		} finally {

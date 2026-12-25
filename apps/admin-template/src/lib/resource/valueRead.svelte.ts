@@ -79,4 +79,12 @@ export class ValueRead<T> {
 		this.#refused = false;
 		return this.load();
 	}
+
+	/**
+	 * The value on screen is known to be out of date (an operation changed it):
+	 * drop it, then read. Unlike `open()`, a refusal stands until a read succeeds.
+	 */
+	renew(): Promise<boolean> {
+		return this.#refused ? this.load() : this.open();
+	}
 }

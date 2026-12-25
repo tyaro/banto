@@ -94,6 +94,23 @@ describe('ValueRead (Issue #1326)', () => {
 		expect(read.refused).toBe(false);
 	});
 
+	it('renew() drops the value but keeps a refusal', async () => {
+		const { read, calls } = controlled();
+		await answer(read.load(), () => calls[0].ok('a'));
+		const next = read.renew();
+		expect(read.value).toBeNull();
+		await answer(next, () => calls[1].fail(refused()));
+
+		const again = read.renew();
+		expect(read.refused).toBe(true);
+		expect(read.error).not.toBeNull();
+		await answer(again, () => calls[2].fail(broken()));
+		expect(read.refused).toBe(true);
+		await answer(read.renew(), () => calls[3].ok('b'));
+		expect(read.refused).toBe(false);
+		expect(read.value).toBe('b');
+	});
+
 	it('open() forgets the earlier visit', async () => {
 		const { read, calls } = controlled();
 		await answer(read.load(), () => calls[0].ok('a'));

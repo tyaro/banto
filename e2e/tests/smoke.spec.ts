@@ -4092,11 +4092,13 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		const create = page.getByRole('button', { name: '今すぐバックアップ' });
 		const file = page.getByText(fileName, { exact: true });
 		const unknown = page.getByText('復元の予約の状態を確かめられていません');
-		const reserved = page.getByText('再起動後に適用されます');
+		const reserved = page.getByText('再起動後に適用されます: ');
 		const cancel = page.getByRole('button', { name: '取消', exact: true });
 		let reservation: 'none' | 'staged' | 403 | 500 = 'none';
 		let entries = [backupEntry(fileName)];
 		let listGate: Promise<void> = Promise.resolve();
+		let pendingGate: Promise<void> = Promise.resolve();
+		let restoreGate: Promise<void> = Promise.resolve();
 		const list = async (route: Route) => {
 			if (route.request().method() === 'POST') {
 				return route.fulfill({ json: backupEntry(addedName) });
@@ -4106,6 +4108,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		};
 		const pending = async (route: Route) => {
 			if (route.request().method() === 'DELETE') return route.fulfill({ status: 204 });
+			await pendingGate;
 			if (typeof reservation === 'number') return failItems[reservation](route);
 			await route.fulfill({
 				json:
@@ -4115,7 +4118,10 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			});
 		};
 		const restoreUrl = (url: URL) => url.pathname === `/api/backups/${fileName}/restore`;
-		const restore = (route: Route) => route.fulfill({ status: 204 });
+		const restore = async (route: Route) => {
+			await restoreGate;
+			await route.fulfill({ status: 204 });
+		};
 		const stage = () =>
 			confirmInDialog(
 				page,
@@ -4175,6 +4181,40 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			reservation = 'none';
 			await reloadButton().click();
 			await expect(file).toBeVisible();
+			await expect(loadFailed()).toHaveCount(0);
+
+			// Refused while a reservation is on its way: its late success does
+			// not bring the card back, only a successful read does.
+			reservation = 500;
+			await page.goto('/settings/data');
+			await expect(unknown).toBeVisible();
+			await expect(file).toBeVisible();
+			let releaseRestore!: () => void;
+			restoreGate = new Promise<void>((resolve) => (releaseRestore = resolve));
+			const posted = page.waitForRequest((request) => restoreUrl(new URL(request.url())));
+			await stage();
+			await posted;
+			reservation = 403;
+			await reloadButton().click();
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(file).toHaveCount(0);
+			let releasePending!: () => void;
+			pendingGate = new Promise<void>((resolve) => (releasePending = resolve));
+			reservation = 500;
+			const renewed = page.waitForRequest((request) => pendingRestore(new URL(request.url())));
+			releaseRestore();
+			await renewed;
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(file).toHaveCount(0);
+			await expect(create).toHaveCount(0);
+			releasePending();
+			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
+			await expect(file).toHaveCount(0);
+			await expect(create).toHaveCount(0);
+			reservation = 'staged';
+			await reloadButton().click();
+			await expect(file).toBeVisible();
+			await expect(reserved).toBeVisible();
 			await expect(loadFailed()).toHaveCount(0);
 		} finally {
 			await page.unroute(backupList, list);
