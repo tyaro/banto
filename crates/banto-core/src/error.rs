@@ -122,8 +122,17 @@ fn correlation_id() -> String {
 /// Longest record text kept (in characters); the rest is cut with a mark.
 const MAX_RECORD_CHARS: usize = 2000;
 
+/// The redaction every line of a diagnostic record goes through (Issue #1328,
+/// #1332): the credentials of a connection URL (`scheme://user:pass@host` ->
+/// `scheme://***@host`) and a `password=` value (-> `password=***`). Nothing
+/// else changes, and a text that already went through it comes back the same,
+/// so a log writer can apply it to lines [`report_internal`] already wrote.
+pub fn redact_secrets(text: &str) -> String {
+    redact_password_values(&redact_url_credentials(text))
+}
+
 fn sanitize_record(detail: &str) -> String {
-    let redacted = redact_password_values(&redact_url_credentials(detail));
+    let redacted = redact_secrets(detail);
     let mut out = String::with_capacity(redacted.len());
     let mut last_was_space = false;
     let mut count = 0usize;
@@ -533,6 +542,17 @@ mod tests {
             sanitize_record("open http://127.0.0.1:8080/api failed: 接続できません"),
             "open http://127.0.0.1:8080/api failed: 接続できません"
         );
+    }
+
+    #[test]
+    fn redacting_twice_changes_nothing_more() {
+        let line = "connect postgres://app:s3cret@db:5432/x password='a b' password=p1 \tend";
+        let once = redact_secrets(line);
+        assert_eq!(
+            once,
+            "connect postgres://***@db:5432/x password=*** password=*** \tend"
+        );
+        assert_eq!(redact_secrets(&once), once);
     }
 
     #[test]

@@ -39,6 +39,21 @@ conditions below (the P1-5 criteria) are met.**
   and structured expressiveness. If we are going to add a logging foundation,
   `tracing` is closer to the goal, so `log` is not chosen.
 
+## Addendum (2026-12-25, Issue #1332): where the desktop build's lines go
+
+The desktop build on Windows (release build) uses `windows_subsystem = "windows"`. Started from the Start
+menu it has no stderr, so the `eprintln!` lines were kept nowhere. In that case only, the process's stderr is
+pointed at a pipe, and a thread on the reading side writes `%APPDATA%\<identifier>\logs\app.log` (with a
+size limit and a fixed number of earlier files; `banto_admin_services::log_file` and
+`apps/admin-template/src-tauri/src/desktop_log.rs`).
+
+**Only a destination was added; the decision of this ADR (logging is `eprintln!`, no `tracing` / `log`) does
+not change.** No call site was rewritten, and no levels, structured fields or filters were added. No dependency
+was added either (std's `std::io::pipe`, and two features of `windows-sys`, which `src-tauri` already depends on
+directly). Nothing changes when stderr has a destination (a terminal, a redirect), in a debug build, in
+`banto-serve`, or on macOS / Linux. Where the file is and how to search it:
+[windows-setup.md](../recipes/windows-setup.md#デスクトップ版のログ) (Japanese).
+
 ## Consequences
 
 - The conventions §3 table stays as `tracing → eprintln!`.

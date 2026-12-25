@@ -4,7 +4,8 @@
 //! has no console: the "起動できません" line on stderr goes nowhere and the
 //! window simply never appears. On Windows a native message box is shown
 //! before the process exits; other platforms keep the stderr line only.
-//! No log file is written (decision on #975).
+//! The line itself is also kept: since Issue #1332 a build without a stderr
+//! writes it to `logs/app.log` (`desktop_log`).
 
 /// Title of the message box.
 #[cfg_attr(not(windows), allow(dead_code))]

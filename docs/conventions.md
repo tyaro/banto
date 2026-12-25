@@ -386,6 +386,9 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
   `banto-core` の `ErrorBody::from` の 1 か所で、REST の `ApiError` も Tauri の `Serialize` もここを通る。だから
   **変換は応答するときの 1 回だけ**にし、ハンドラは同じ失敗を自分で `eprintln!` しない（1 つの失敗につき 1 行）。
   `Display` は元の文のまま（CLI・起動時の出力は原因を出す）。
+  Windows のデスクトップ版（リリースビルド）は stderr の行き先が無いので、その場合だけ、プロセスの stderr を
+  `%APPDATA%\<識別子>\logs\app.log` へ流す（Issue #1332。`src-tauri/src/desktop_log.rs` と
+  `banto_admin_services::log_file`）。呼び出し側は `eprintln!` のままで、全行が同じ伏字を通る。
   - `BantoError::Other` は「画面の前の人に向けて書いた文」（断った理由・次にすること）で、そのまま届く。
     ライブラリや OS のエラーの文を `Other` に入れない（`Storage` を使う）。原因を引く文は
     `format!("…（{}）", err.public_text())` と書く（`Storage` の原因は定型の文と ID になる）。

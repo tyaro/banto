@@ -35,6 +35,32 @@ pnpm --filter admin-template tauri dev
 （10,000件）が自動選択される。SQLiteファイルは
 `%APPDATA%\dev.banto.admin\admin-template.sqlite3` に作成される。
 
+## デスクトップ版のログ
+
+リリースビルドのデスクトップ版（Windows）は、コンソールを持たない。スタートメニューやエクスプローラーから
+起動したときは、診断の行（`eprintln!` の出力と panic の文）を次のファイルに書く（Issue #1332）。
+
+- **置き場**: `%APPDATA%\<識別子>\logs\app.log`（テンプレートのままなら `%APPDATA%\dev.banto.admin\logs\app.log`。
+  DB と同じフォルダーの下）。エクスプローラーのアドレス欄に `%APPDATA%\dev.banto.admin\logs` と打てば開く。
+- **行の形**: `2026-12-25T09:15:02Z [1234] banto: …`（時刻は UTC、`[ ]` の中はプロセス ID）。
+- **画面の ID から原因を探す**: 「サーバーの内部でエラーが発生しました…(ID: 1a2b3c4d)」と出たら、同じ ID の行を探す。
+
+  ```powershell
+  Select-String -Path "$env:APPDATA\dev.banto.admin\logs\app*.log" -Pattern 'id=1a2b3c4d'
+  ```
+
+  `banto: internal error id=1a2b3c4d: …` の行に、元のエラーの文がある（[conventions.md §6](../conventions.md)）。
+
+- **世代**: 1 ファイルは 5 MB まで。超える前に `app.1.log` へ移し、`app.3.log` までの 3 世代を残す（合計で最大
+  約 20 MB。それより古い行は消える）。アプリを止めていれば、手で消してよい。
+- **秘密**: 接続 URL の資格情報（`scheme://***@host`）と `password=` の値は伏字にして書く。パスワード・トークンは
+  もともと出力していない。ファイルのパスや利用者の操作の内容は載るので、外に渡す前に一度目を通す。
+- **ファイルができない場合**: `pnpm tauri dev`・debug ビルド・`banto-serve`・macOS・Linux と、端末から
+  リダイレクトをつけて起動したとき（例: `admin-template.exe 2> err.txt`）は、今までどおり stderr に出て、
+  ファイルは作らない。
+- **書けないとき**: フォルダーを作れない・ディスクが満杯などでログを書けなくても、アプリは止まらない（その間の行は少しだけ覚えておき、
+  あふれた分は捨てて、書けるようになった後に「…行を捨てました」と 1 行残す）。
+
 ## 補足
 
 - Windowsでは`tauri dev`/`tauri build`に`icons/icon.ico`が必須（同梱済み）。
