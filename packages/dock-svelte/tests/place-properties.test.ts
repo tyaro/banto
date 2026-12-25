@@ -19,7 +19,7 @@
 // reports it: take the mark off then. None is left: the 4 of the edge bands (2 by hide / show, 2
 // by floats) pass since #782 PR8b put the bands on the shadow tree, and the 14 by floats that
 // #782 PR6 passed are ordinary cases too.
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import { autoHiddenPanelIds, regionPanelIds } from '../src/core/autohide';
 import { collectPanelIds, findNode, findParent, removePanel } from '../src/core/tree';
@@ -101,8 +101,8 @@ const even = (n: number): number[] => Array.from({ length: n }, () => 1 / n);
 const row = (ids: string[]): DockNode => split('s1', 'row', even(ids.length), ids.map(panel));
 
 describe('hidden panes come back at their default place, in any order (#782 PR5 property 1)', () => {
-	it('panes hidden and shown in any sequence: the tree is always the default tree without the panes still hidden', () => {
-		fc.assert(
+	it('panes hidden and shown in any sequence: the tree is always the default tree without the panes still hidden', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(2, 14), (recipe, recipes) => {
 				const tree = buildTree(recipe);
 				const dock = newDock(tree);
@@ -122,8 +122,8 @@ describe('hidden panes come back at their default place, in any order (#782 PR5 
 	});
 
 	// The decision of 2026-11-22 (#782, 3): the order panes are shown in does not matter.
-	it('2 to 4 panes hidden, shown in every order: the default shape each time', () => {
-		fc.assert(
+	it('2 to 4 panes hidden, shown in every order: the default shape each time', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(2, 5), (recipe, out) => {
 				const tree = buildTree(recipe);
 				const before = newDock(tree);
@@ -151,8 +151,8 @@ describe('hidden panes come back at their default place, in any order (#782 PR5 
 	// The place is the default one; of the size only one number is kept (the share the pane held
 	// when it was hidden). So the sizes come back exactly when the panes are shown in the reverse
 	// of the order they were hidden in, and are what those shares give in any other order.
-	it('shown in the reverse of the order hidden: the tree as it was, sizes too', () => {
-		fc.assert(
+	it('shown in the reverse of the order hidden: the tree as it was, sizes too', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(1, 6), (recipe, out) => {
 				const tree = buildTree(recipe);
 				const dock = newDock(tree);
@@ -169,7 +169,7 @@ describe('hidden panes come back at their default place, in any order (#782 PR5 
 	// One split, 2 to 4 of its panes hidden one after the other, shown in every order: the sizes
 	// too. (Panes of nested splits hidden until a split is gone are not covered: the share a pane
 	// keeps is of the split it was in when it was hidden.)
-	it('panes of one split hidden, shown in every order: the tree as it was, sizes too (#939)', () => {
+	it('panes of one split hidden, shown in every order: the tree as it was, sizes too (#939)', async () => {
 		const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
 		const rowCase = fc.integer({ min: 3, max: 6 }).chain((n) =>
 			fc.record({
@@ -181,7 +181,7 @@ describe('hidden panes come back at their default place, in any order (#782 PR5 
 				column: fc.boolean()
 			})
 		);
-		fc.assert(
+		await fc.assert(
 			fc.property(rowCase, ({ weights, order, column }) => {
 				const total = weights.reduce((x, y) => x + y, 0);
 				const tree = split(
@@ -222,14 +222,14 @@ describe('hidden panes come back at their default place, in any order (#782 PR5 
 			}
 	});
 
-	it('a tab group and panes of one split hidden in any order, shown in any order: the sizes (#939)', () => {
+	it('a tab group and panes of one split hidden in any order, shown in any order: the sizes (#939)', async () => {
 		const ids = ['a', 'b', 'x', 'y', 'z'];
 		const mixed = fc.record({
 			weights: fc.array(fc.integer({ min: 1, max: 20 }), { minLength: 5, maxLength: 5 }),
 			hide: fc.shuffledSubarray(ids, { minLength: 2, maxLength: 5 }),
 			seed: fc.array(fc.nat(), { minLength: 5, maxLength: 5 })
 		});
-		fc.assert(
+		await fc.assert(
 			fc.property(mixed, ({ weights, hide, seed }) => {
 				const total = weights.reduce((x, y) => x + y, 0);
 				// row[tabs[a, b], x, c, y, z]: c stays.
@@ -268,7 +268,7 @@ describe('hidden panes come back at their default place, in any order (#782 PR5 
 	// The same over generated cases: a row with a nested column, the column's panes and some of the
 	// row's hidden in any order with the column's LAST pane hidden after the others of the column,
 	// shown so that the column comes back by that pane first - the order a share is known for.
-	it('a nested split hidden as a whole among its siblings: the inner shares stay (#939)', () => {
+	it('a nested split hidden as a whole among its siblings: the inner shares stay (#939)', async () => {
 		const nested = fc.record({
 			outer: fc.array(fc.integer({ min: 1, max: 20 }), { minLength: 4, maxLength: 4 }),
 			inner: fc.array(fc.integer({ min: 1, max: 20 }), { minLength: 2, maxLength: 2 }),
@@ -276,7 +276,7 @@ describe('hidden panes come back at their default place, in any order (#782 PR5 
 			hide: fc.shuffledSubarray(['a', 'c', 'e'], { minLength: 3 }),
 			back: fc.shuffledSubarray(['c', 'e', 'b'], { minLength: 3 })
 		});
-		fc.assert(
+		await fc.assert(
 			fc.property(nested, ({ outer, inner, hide, back }) => {
 				const sum = (xs: number[]) => xs.reduce((x, y) => x + y, 0);
 				const tree = split(
@@ -338,12 +338,12 @@ describe('showing a pane changes nothing else (#782 PR5 property 2)', () => {
 			expect(hiddenIds(dock)).toEqual([]);
 		});
 
-	it('after panes were hidden and docked panes moved (beside another, into a tab group, to an outer edge): the pane shown is docked, the rest is as it was', () => {
-		fc.assert(showsOnly(treeRecipe, ['hide', 'hide', 'move', 'tab', 'edge']), params(300));
+	it('after panes were hidden and docked panes moved (beside another, into a tab group, to an outer edge): the pane shown is docked, the rest is as it was', async () => {
+		await fc.assert(showsOnly(treeRecipe, ['hide', 'hide', 'move', 'tab', 'edge']), params(300));
 	});
 
-	it('the same with panes floated and docked back in between', () => {
-		fc.assert(
+	it('the same with panes floated and docked back in between', async () => {
+		await fc.assert(
 			showsOnly(treeRecipe, ['hide', 'hide', 'move', 'tab', 'edge', 'float', 'back']),
 			params(300)
 		);
@@ -404,8 +404,8 @@ describe('showing a pane changes nothing else (#782 PR5 property 2)', () => {
 });
 
 describe('a docked pane that leaves the layout (#743, #782 PR5 property 3)', () => {
-	it('the hidden panes shown in any order: the default shape without the pane that left', () => {
-		fc.assert(
+	it('the hidden panes shown in any order: the default shape without the pane that left', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(1, 3), fc.nat({ max: 6 }), (recipe, out, pick) => {
 				const tree = buildTree(recipe);
 				const before = newDock(tree);
@@ -467,16 +467,16 @@ describe('a region in an edge band and hidden panes (#739, #782 PR5 property 4)'
 			if (diff) failCase(tree, steps, diff);
 		});
 
-	it('a region auto-hidden to a band and put back, then the hidden panes shown: the tree is as it was', () => {
-		fc.assert(bandRoundTrip(false), params(300));
+	it('a region auto-hidden to a band and put back, then the hidden panes shown: the tree is as it was', async () => {
+		await fc.assert(bandRoundTrip(false), params(300));
 	});
 
 	// Was a KNOWN FAILURE until #782 PR8b: the hidden panes shown while the region is in its band.
 	// The region's place is its tombstone in the shadow tree now - a hidden pane shown meanwhile
 	// lands beside it, in default order -, and a share counts the region in its band as there.
 	// Smallest case: the pinned one below.
-	it('the hidden panes shown first, then the region put back from its band', () => {
-		fc.assert(bandRoundTrip(true), params(300));
+	it('the hidden panes shown first, then the region put back from its band', async () => {
+		await fc.assert(bandRoundTrip(true), params(300));
 	});
 	it('(pinned) row[column[a, b], c], a hidden, b to its band, a shown, b put back', () => {
 		const tree = split('s1', 'row', even(2), [
@@ -493,8 +493,8 @@ describe('a region in an edge band and hidden panes (#739, #782 PR5 property 4)'
 });
 
 describe('saving and loading changes nothing (#782 property 5)', () => {
-	it('serialize / hydrate between any two steps, into the same state and into a new one made from the saved text (given the default layout again): the tree, and the tree with every hidden pane shown and back in the dock, are the same as without the save', () => {
-		fc.assert(
+	it('serialize / hydrate between any two steps, into the same state and into a new one made from the saved text (given the default layout again): the tree, and the tree with every hidden pane shown and back in the dock, are the same as without the save', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(1, 8), fc.nat({ max: 8 }), (recipe, recipes, cut) => {
 				const tree = buildTree(recipe);
 				const plain = newDock(tree);
@@ -610,19 +610,22 @@ const inEveryBackOrder = (tree: DockNode, steps: string[], floated: string[]): s
 ];
 
 describe('floated panes: the order they are docked back in does not matter (#782 property 1, floats)', () => {
-	it('panes floated, docked back in any order (#733)', () => {
-		fc.assert(sameInAnyBackOrder(treeRecipe, ['float'], [], 0), params(300));
+	it('panes floated, docked back in any order (#733)', async () => {
+		await fc.assert(sameInAnyBackOrder(treeRecipe, ['float'], [], 0), params(300));
 	});
 
-	it('then docked panes moved to an outer edge (dockExistingAtEdge), trees without tab groups (#777, #781): the same tree in every order', () => {
-		fc.assert(sameInAnyBackOrder(splitTreeRecipe, ['float'], ['edge'], 2, false), params(300));
+	it('then docked panes moved to an outer edge (dockExistingAtEdge), trees without tab groups (#777, #781): the same tree in every order', async () => {
+		await fc.assert(
+			sameInAnyBackOrder(splitTreeRecipe, ['float'], ['edge'], 2, false),
+			params(300)
+		);
 	});
 
 	// Was a KNOWN FAILURE until #782 PR6 (PR1's 1, by floats): when the panes next to the floated ones are all moved to
 	// outer edges, their places are gone ("back" is not offered) - so the property above holds by
 	// every order being wrong the same way. Smallest case: the pinned one below.
-	it('the same, every pane back in the dock', () => {
-		fc.assert(sameInAnyBackOrder(splitTreeRecipe, ['float'], ['edge'], 2), params(300));
+	it('the same, every pane back in the dock', async () => {
+		await fc.assert(sameInAnyBackOrder(splitTreeRecipe, ['float'], ['edge'], 2), params(300));
 	});
 	it('pinned: row[a, b, c, d, e], a, b and c floated, d moved to the right edge and e to the left', () => {
 		const tree = row(['a', 'b', 'c', 'd', 'e']);
@@ -633,8 +636,8 @@ describe('floated panes: the order they are docked back in does not matter (#782
 	// Was a KNOWN FAILURE until #782 PR6 (PR1's 2, by floats): a pane moved out of its tab group to an outer edge is
 	// still what its floated tab mate goes back to, when that mate is docked back before the panes
 	// of the split around. Smallest case: the pinned one below.
-	it('then docked panes moved to an outer edge, trees with tab groups', () => {
-		fc.assert(sameInAnyBackOrder(treeRecipe, ['float'], ['edge'], 2, false), params(300));
+	it('then docked panes moved to an outer edge, trees with tab groups', async () => {
+		await fc.assert(sameInAnyBackOrder(treeRecipe, ['float'], ['edge'], 2, false), params(300));
 	});
 	it('pinned: row[a, tabs[b, c], d], b and d floated, c moved to the left edge', () => {
 		const tree = split('s1', 'row', even(3), [panel('a'), tabs('t1', ['b', 'c']), panel('d')]);
@@ -643,8 +646,8 @@ describe('floated panes: the order they are docked back in does not matter (#782
 
 	// Was a KNOWN FAILURE until #782 PR6 (#780, decided in #782: passes with PR6): a pane moved beside another docked
 	// pane with `dockExisting`. By hide / show this no longer arises (PR5); by floats it does.
-	it('#780: then docked panes moved beside another (dockExisting at a side)', () => {
-		fc.assert(sameInAnyBackOrder(splitTreeRecipe, ['float'], ['move'], 2), params(300));
+	it('#780: then docked panes moved beside another (dockExisting at a side)', async () => {
+		await fc.assert(sameInAnyBackOrder(splitTreeRecipe, ['float'], ['move'], 2), params(300));
 	});
 	it('#780 (pinned): the case of the issue', () => {
 		const tree = split('s1', 'column', even(3), [
@@ -673,8 +676,8 @@ describe('floated panes: the order they are docked back in does not matter (#782
 
 	// Was a KNOWN FAILURE until #782 PR6 (PR1's, by floats): the pane between two floated ones moved into a tab group -
 	// the two come back in the order they are docked back.
-	it("then docked panes moved into another pane's tab group (dockExisting center)", () => {
-		fc.assert(sameInAnyBackOrder(splitTreeRecipe, ['float'], ['tab'], 2), params(300));
+	it("then docked panes moved into another pane's tab group (dockExisting center)", async () => {
+		await fc.assert(sameInAnyBackOrder(splitTreeRecipe, ['float'], ['tab'], 2), params(300));
 	});
 	it("pinned: row[a, b, c, d], a and c floated, b moved into d's tab group", () => {
 		const tree = row(['a', 'b', 'c', 'd']);
@@ -683,8 +686,11 @@ describe('floated panes: the order they are docked back in does not matter (#782
 
 	// Was a KNOWN FAILURE until #782 PR6 (PR1's, by floats): a pane moved to an outer edge and then floated itself, with
 	// a pane floated before the move.
-	it('edge moves between the floats (a moved pane may be floated after)', () => {
-		fc.assert(sameInAnyBackOrder(splitTreeRecipe, ['float', 'float', 'edge'], [], 0), params(300));
+	it('edge moves between the floats (a moved pane may be floated after)', async () => {
+		await fc.assert(
+			sameInAnyBackOrder(splitTreeRecipe, ['float', 'float', 'edge'], [], 0),
+			params(300)
+		);
 	});
 	it('pinned: row[a, b, c], a floated, b moved to the left edge, b floated', () => {
 		const tree = row(['a', 'b', 'c']);
@@ -708,8 +714,8 @@ describe('floated panes: the order they are docked back in does not matter (#782
 });
 
 describe('floated panes: out and back is the tree as it was (#782 property 2, floats)', () => {
-	it('floated, then docked back in any order', () => {
-		fc.assert(
+	it('floated, then docked back in any order', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(1, 6), ops(6, 6), (recipe, out, back) => {
 				const tree = buildTree(recipe);
 				const dock = newDock(tree);
@@ -757,14 +763,14 @@ describe('floated panes: a pane moved to an outer edge stays there (#782 propert
 			}
 		);
 
-	it('panes floated at any depth, one docked pane moved to an edge, docked back in any order: trees without tab groups (#777, #781)', () => {
-		fc.assert(staysAtEdge(splitTreeRecipe), params(300));
+	it('panes floated at any depth, one docked pane moved to an edge, docked back in any order: trees without tab groups (#777, #781)', async () => {
+		await fc.assert(staysAtEdge(splitTreeRecipe), params(300));
 	});
 
 	// Was a KNOWN FAILURE until #782 PR6 (PR1's, by floats; the same case as property 1's with tab groups): the floated
 	// tab mate of the moved pane comes back to it at the edge, not to the place of their group.
-	it('the same with tab groups', () => {
-		fc.assert(staysAtEdge(treeRecipe), params(300));
+	it('the same with tab groups', async () => {
+		await fc.assert(staysAtEdge(treeRecipe), params(300));
 	});
 	it('pinned: row[a, tabs[b, c], d], a and b floated, c moved to the left edge', () => {
 		const tree = split('s1', 'row', even(3), [panel('a'), tabs('t1', ['b', 'c']), panel('d')]);
@@ -788,8 +794,8 @@ describe('hidden and floated panes together (#782 PR6)', () => {
 
 	// The default place is worked out on the shadow tree: the place of a floated pane is a default
 	// sibling that is there, so a hidden pane shown first lands beside it, in default order.
-	it('shown and docked back in any order: the shape of the default tree', () => {
-		fc.assert(
+	it('shown and docked back in any order: the shape of the default tree', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(2, 5), (recipe, out) => {
 				const { tree, steps, back } = mixedOut(recipe, out);
 				fc.pre(back.length >= 2 && back.length <= 4);
@@ -876,8 +882,8 @@ describe('hidden and floated panes together (#782 PR6)', () => {
 describe('floated panes: shares are kept (#782 property 4, floats)', () => {
 	// #782 PR7: where the floated panes land, and with what share, is the rule of an assignment
 	// from outside (below, and `shadow-rebuild.test.ts`) - not the tree without the pane any more.
-	it('a docked pane that leaves the layout: the floated panes all go back docked, the sizes are sound (#743)', () => {
-		fc.assert(
+	it('a docked pane that leaves the layout: the floated panes all go back docked, the sizes are sound (#743)', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(1, 3), fc.nat({ max: 6 }), (recipe, out, pick) => {
 				const tree = buildTree(recipe);
 				const before = newDock(tree);
@@ -933,15 +939,15 @@ describe('floated panes: shares are kept (#782 property 4, floats)', () => {
 			if (diff) failCase(tree, steps, diff);
 		});
 
-	it('a region auto-hidden to a band and put back, then the floated panes docked back: the tree is as it was (#739)', () => {
-		fc.assert(bandRoundTrip(false), params(300));
+	it('a region auto-hidden to a band and put back, then the floated panes docked back: the tree is as it was (#739)', async () => {
+		await fc.assert(bandRoundTrip(false), params(300));
 	});
 
 	// Was a KNOWN FAILURE until #782 PR8b (PR1's, by floats): the floated panes docked back while
 	// the region is in its band. The region comes back at the share its tombstone holds in the
 	// shadow tree, not by the `size` of a slot (#739).
-	it('the floated panes docked back first, then the region put back from its band', () => {
-		fc.assert(bandRoundTrip(true), params(300));
+	it('the floated panes docked back first, then the region put back from its band', async () => {
+		await fc.assert(bandRoundTrip(true), params(300));
 	});
 	it('(pinned) row[a, b, c], a floated, b to its band, a docked back, b put back', () => {
 		const tree = row(['a', 'b', 'c']);
@@ -954,11 +960,11 @@ describe('floated panes: shares are kept (#782 property 4, floats)', () => {
 });
 
 describe('the generators (#782 PR1)', () => {
-	it('make a valid tree of 3 to 7 panes, splits 1 to 3 deep', () => {
+	it('make a valid tree of 3 to 7 panes, splits 1 to 3 deep', async () => {
 		const depthOf = (n: DockNode): number =>
 			n.type === 'split' ? 1 + Math.max(...n.children.map(depthOf)) : 0;
 		const seen = new Set<string>();
-		fc.assert(
+		await fc.assert(
 			fc.property(treeRecipe, (recipe) => {
 				const tree = buildTree(recipe);
 				expect(badSizes(tree)).toEqual([]);
@@ -983,8 +989,8 @@ describe('the generators (#782 PR1)', () => {
 describe('floated panes: assignments from outside in between (#782 PR7)', () => {
 	const OUTSIDE: OpKind[] = ['drop', 'assign', 'assignTab'];
 
-	it('docked panes removed and moved by assignments: every floated pane goes back docked, the sizes are sound', () => {
-		fc.assert(
+	it('docked panes removed and moved by assignments: every floated pane goes back docked, the sizes are sound', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(1, 4), ops(1, 3), ops(0, 2), (recipe, out, outside, more) => {
 				const tree = buildTree(recipe);
 				const dock = newDock(tree);
@@ -1009,8 +1015,8 @@ describe('floated panes: assignments from outside in between (#782 PR7)', () => 
 		);
 	});
 
-	it('with a region in an edge band meanwhile: no pane is lost, the sizes are sound', () => {
-		fc.assert(
+	it('with a region in an edge band meanwhile: no pane is lost, the sizes are sound', async () => {
+		await fc.assert(
 			fc.property(
 				treeRecipe,
 				ops(1, 3),
@@ -1055,9 +1061,9 @@ describe('floated panes: assignments from outside in between (#782 PR7)', () => 
 		);
 	});
 
-	it('a floated pane goes back into the split / tab group it was in when that is still in the tree', () => {
+	it('a floated pane goes back into the split / tab group it was in when that is still in the tree', async () => {
 		const seen = { there: 0, gone: 0 };
-		fc.assert(
+		await fc.assert(
 			fc.property(treeRecipe, ops(1, 4), ops(1, 3), (recipe, out, outside) => {
 				const tree = buildTree(recipe);
 				const dock = newDock(tree);
@@ -1258,9 +1264,9 @@ describe('collapsed regions over floats, edge bands and hidden panes (#782 PR8d)
 		return node.children.some((c) => holdsLone(c, flags));
 	};
 
-	it('S shows the docked tree with its flags, and a step changes the flags of its own regions only', () => {
+	it('S shows the docked tree with its flags, and a step changes the flags of its own regions only', async () => {
 		const seen = { kept: 0, alone: 0, held: 0 };
-		fc.assert(
+		await fc.assert(
 			fc.property(treeRecipe, ops(4, 24), (recipe, recipes) => {
 				const tree = buildTree(recipe);
 				const dock = newDock(tree);
@@ -1292,9 +1298,9 @@ describe('collapsed regions over floats, edge bands and hidden panes (#782 PR8d)
 		}
 	});
 
-	it('panes out and back in any order: the bands of the regions they were not in are as they were', () => {
+	it('panes out and back in any order: the bands of the regions they were not in are as they were', async () => {
 		let cases = 0;
-		fc.assert(
+		await fc.assert(
 			fc.property(
 				treeRecipe,
 				ops(1, 4),

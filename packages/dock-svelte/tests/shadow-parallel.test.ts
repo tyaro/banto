@@ -20,7 +20,7 @@
 //
 // Seeds and counts are fixed as in `place-properties.test.ts` (`DOCK_PROPERTY_SEED` /
 // `DOCK_PROPERTY_RUNS` to look for more).
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import {
 	markAway,
@@ -251,12 +251,12 @@ const followed = (kinds: OpKind[], exact: boolean) =>
 	});
 
 describe('S follows the layout (#782 PR4)', () => {
-	it('after every step of any kind, the projection of S is the docked tree', () => {
-		fc.assert(followed(ALL, false), params(1500));
+	it('after every step of any kind, the projection of S is the docked tree', async () => {
+		await fc.assert(followed(ALL, false), params(1500));
 	});
 
-	it('with dividers, tabs, bands, saves and assignments between the steps too', () => {
-		fc.assert(
+	it('with dividers, tabs, bands, saves and assignments between the steps too', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(1, 10), ops(10, 10), (recipe: TreeRecipe, recipes, others) => {
 				const tree = buildTree(recipe);
 				const { dock, follows } = watched(tree);
@@ -314,12 +314,12 @@ describe('every step is done on S (#782 PR6)', () => {
 	// pane floated out, about one `dockExisting` / `show` / `dockBack` in ten made S again
 	// (`rebuilt`) or differed in sizes (`written`). Now the step is done on S and the docked tree
 	// is what S shows.
-	it('panes hidden, shown, floated, docked back and moved (side, tab, outer edge) in any order: `same` always', () => {
-		fc.assert(followed(ALL, true), params(1500));
+	it('panes hidden, shown, floated, docked back and moved (side, tab, outer edge) in any order: `same` always', async () => {
+		await fc.assert(followed(ALL, true), params(1500));
 	});
 
-	it('a divider dragged between the steps: `same` too', () => {
-		fc.assert(
+	it('a divider dragged between the steps: `same` too', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(1, 10), ops(10, 10), (recipe: TreeRecipe, recipes, others) => {
 				const tree = buildTree(recipe);
 				const { dock, follows } = watched(tree);
@@ -346,8 +346,8 @@ describe('every step is done on S (#782 PR6)', () => {
 describe('the prediction of a drop is the drop (#782 PR6)', () => {
 	// `droppedTree` / `droppedAtEdgeTree` are what the drag controller asks the panes a drop pushes
 	// out by: made on S like the drop itself, so they cannot say another tree.
-	it('a docked pane moved (side, tab, outer edge), with panes hidden and floated around it', () => {
-		fc.assert(
+	it('a docked pane moved (side, tab, outer edge), with panes hidden and floated around it', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(1, 12), (recipe: TreeRecipe, recipes) => {
 				const tree = buildTree(recipe);
 				const dock = newDock(tree);
@@ -828,8 +828,8 @@ describe('writeShadowView (#782 PR4)', () => {
 		expect(writeShadowView(null, panel('a'))).toBe(undefined);
 	});
 
-	it('any docked tree with other sizes, tabs and flags is written onto its S with panes away', () => {
-		fc.assert(
+	it('any docked tree with other sizes, tabs and flags is written onto its S with panes away', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(0, 6), ops(4, 4), (recipe: TreeRecipe, outs, others) => {
 				const tree = buildTree(recipe);
 				// S of a state with panes out, and the docked tree after changes that move no pane.

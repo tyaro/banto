@@ -8,7 +8,7 @@
 //
 // Fixed seed and number of cases, as in `place-properties.test.ts` (`DOCK_PROPERTY_SEED` /
 // `DOCK_PROPERTY_RUNS` to look further).
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import { validateDockLayout } from '../src/core/validate';
 import {
@@ -774,8 +774,8 @@ const sameS = (a: ShadowNode | null, b: ShadowNode | null): string | null => {
 describe('properties of the shadow tree (#782 PR2)', () => {
 	const ops = (max: number): fc.Arbitrary<OpRecipe[]> => fc.array(opRecipe, { maxLength: max });
 
-	it('with no tombstone, S is the docked tree: every step agrees with tree.ts exactly', () => {
-		fc.assert(
+	it('with no tombstone, S is the docked tree: every step agrees with tree.ts exactly', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(10), (recipe, list) => {
 				const { s } = run(
 					buildTree(recipe),
@@ -790,10 +790,10 @@ describe('properties of the shadow tree (#782 PR2)', () => {
 		);
 	});
 
-	it('with tombstones, the projection after a step is tree.ts on the projection before it', () => {
+	it('with tombstones, the projection after a step is tree.ts on the projection before it', async () => {
 		// away = removePanel, remove = removePanel, edge = dockPanelAtEdge, resize = resizeSplit,
 		// a tab = dockPanelIntoTree (center). Side drops are left to the next property and to #780.
-		fc.assert(
+		await fc.assert(
 			fc.property(treeRecipe, ops(14), (recipe, list) => {
 				run(buildTree(recipe), list, ALL, true);
 			}),
@@ -801,8 +801,8 @@ describe('properties of the shadow tree (#782 PR2)', () => {
 		);
 	});
 
-	it('hide in any order, come back in any order: the first tree again, shape and sizes', () => {
-		fc.assert(
+	it('hide in any order, come back in any order: the first tree again, shape and sizes', async () => {
+		await fc.assert(
 			fc.property(
 				treeRecipe,
 				fc.array(fc.nat({ max: 6 }), { maxLength: 4 }),
@@ -831,8 +831,8 @@ describe('properties of the shadow tree (#782 PR2)', () => {
 		);
 	});
 
-	it('after any steps, every order of coming back ends in the same S', () => {
-		fc.assert(
+	it('after any steps, every order of coming back ends in the same S', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, ops(12), (recipe, list) => {
 				const tree = buildTree(recipe);
 				const { s, steps } = run(tree, list, ALL, false);
@@ -854,8 +854,8 @@ describe('properties of the shadow tree (#782 PR2)', () => {
 		);
 	});
 
-	it('a pane that is away keeps its share of S through resizes of what shows', () => {
-		fc.assert(
+	it('a pane that is away keeps its share of S through resizes of what shows', async () => {
+		await fc.assert(
 			fc.property(treeRecipe, fc.nat({ max: 6 }), ops(8), (recipe, pick, list) => {
 				const tree = buildTree(recipe);
 				const all = collectPanelIds(tree);
