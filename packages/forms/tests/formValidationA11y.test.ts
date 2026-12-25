@@ -155,10 +155,34 @@ describe('BantoForm: a submit that stops on errors (#1349)', () => {
 				expect(field.querySelector('[aria-required]')).toBeNull();
 				const ids = field.querySelector('fieldset')!.getAttribute('aria-describedby')!;
 				expect(document.getElementById(ids.split(' ')[0])!.textContent).toBe('入力必須');
+			} else if (name === 'checkbox') {
+				// Unchecked is a valid value of a required checkbox (see the next test).
+				expect(field.querySelector('[aria-required]')).toBeNull();
 			} else {
 				expect(field.querySelectorAll('[aria-required="true"]')).toHaveLength(1);
 			}
 		}
+	});
+
+	it('submits a required checkbox left unchecked, and does not call it required', async () => {
+		const schema: FormSchema = {
+			fields: [{ name: 'active', label: 'active', type: 'checkbox', required: true }]
+		};
+		const onSubmit = vi.fn();
+		render(BantoForm, { schema, store: createFormStore(schema, { active: false }), onSubmit });
+		expect(screen.getByRole('checkbox').hasAttribute('aria-required')).toBe(false);
+		await submit();
+		expect(onSubmit).toHaveBeenCalledWith({ active: false });
+	});
+
+	it('does not read a count that was fixed before it is read', async () => {
+		const schema = schemaOf('text', 'number');
+		const store = createFormStore(schema);
+		const { container } = render(BantoForm, { schema, store, onSubmit: vi.fn() });
+		await fireEvent.click(screen.getByRole('button', { name: '保存' }));
+		store.errors = {};
+		await vi.advanceTimersByTimeAsync(200);
+		expect(live(container)).toBe('');
 	});
 
 	it('keeps error ids apart between two forms', async () => {

@@ -151,9 +151,11 @@
 		// Let `aria-invalid`, the error texts and `disabled={submitting}` render.
 		await tick();
 		if (!formEl?.isConnected) return;
-		const invalid = [...formEl.querySelectorAll<HTMLElement>('.grid > [data-field]')].filter(
-			(field) => Object.hasOwn(store.errors, field.dataset.field ?? '')
-		);
+		const invalidFields = () =>
+			[...(formEl?.querySelectorAll<HTMLElement>('.grid > [data-field]') ?? [])].filter((field) =>
+				Object.hasOwn(store.errors, field.dataset.field ?? '')
+			);
+		const invalid = invalidFields();
 		if (invalid.length === 0) return;
 		// An answer that arrives later must not pull focus out of wherever the
 		// user (or a dialog opened by `onSubmit`) has put it in the meantime.
@@ -165,10 +167,11 @@
 				return `${formId}-field-${at}`;
 			});
 		}
-		const count = invalid.length;
 		clearTimeout(announceTimer);
 		announceTimer = setTimeout(() => {
-			announcement = texts.invalidCount(count);
+			// Counted now: an error fixed (or a store replaced) meanwhile is not read.
+			const count = invalidFields().length;
+			announcement = count > 0 ? texts.invalidCount(count) : '';
 		}, 150);
 	}
 
