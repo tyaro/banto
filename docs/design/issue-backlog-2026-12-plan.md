@@ -100,6 +100,9 @@ Issue の本文にある行番号は 2026-12-25 の main（`91da512e`）のも�
      テンプレートと既知の下流で洗い、分割取得か全件専用の口に移す。ここまでは互換のまま。
   2. 上限の導入は別の判断（§8 の 1）。入れる版では、`limit` が巨大・省略・境界値のときの挙動を REST / Tauri /
      SQLite / PostgreSQL で確かめ、**一部だけを返したことを呼び出し側が知れる契約**にする。
+  3. 第 1 段が終わっても Issue は閉じない。既存の口に上限が無いあいだは、大きい応答でサーバーに負荷を
+     掛けられる問題が残る。§8 の 1 で (a) か (c) を選んで既存の口が残る場合は、その残りの危険を Issue と
+     この文書に書いてから閉じる。§7 では第 1 段と第 2 段を別の行で追う。
 - **A6 の基準画像**は、A6 の PR を作る前にそのブランチで作り直す。A3 の表示の直しも画像が変わるなら、その PR で作り直す。
 - 波 A が終わったらリリースする（A5 の 2 は、判断しだいでこの版に入れない）。
 
@@ -238,7 +241,8 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | A | [#1325](https://github.com/tyaro/banto/issues/1325) | 未着手 | | |
 | A | [#1326](https://github.com/tyaro/banto/issues/1326) | 未着手 | | |
 | A | [#1328](https://github.com/tyaro/banto/issues/1328) | 未着手 | | |
-| A | [#1324](https://github.com/tyaro/banto/issues/1324) | 未着手 | | |
+| A | [#1324](https://github.com/tyaro/banto/issues/1324) 第 1 段（全件の経路の移し替え） | 未着手 | | |
+| A | [#1324](https://github.com/tyaro/banto/issues/1324) 第 2 段（上限の判断と導入。§8 の 1） | 未着手（判断待ち） | | |
 | A | [#1346](https://github.com/tyaro/banto/issues/1346) | 未着手 | | |
 | A | [#1349](https://github.com/tyaro/banto/issues/1349) | 未着手 | | |
 | A | [#1358](https://github.com/tyaro/banto/issues/1358) | 未着手 | | |
