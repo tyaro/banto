@@ -82,10 +82,9 @@ DB（SQLite）に保存される本来の形で動かすには、Rust を入れ�
    （PostgreSQL 版は `migrations-postgres/0001_items.sql`）
 3. `apps/admin-template/core/src/items.rs` — サービス層（CRUD）
 
-ただし**新しい CRUD リソースを1本通す**には、両経路（REST/Tauri）・認可対称テスト・
-ページ・ナビ等を含む**9ステップ**が必要（上の3ファイルはその入口）。正式な手順は
-[docs/recipes/add-resource.md](docs/recipes/add-resource.md) のチェックリストに従う
-（AI にそのまま指示として渡せる）。自分のアプリを作り始める順序は次節
+**新しい CRUD リソース**は、この3ファイルを手で写すところから始めず、生成器
+`pnpm banto add resource <name>` で足す（両経路（REST/Tauri）・認可のテスト・ページ・ナビまで書く。
+[3. 業務画面・処理を実装する](#3-業務画面処理を実装するitems-の差し替え)）。自分のアプリを作り始める順序は次節
 [テンプレートから自分のアプリを作る](#テンプレートから自分のアプリを作る)。
 
 ## テンプレートから自分のアプリを作る
@@ -142,10 +141,26 @@ pnpm install                      # 外れた依存の反映
 ### 3. 業務画面・処理を実装する（`items` の差し替え）
 
 サンプルの `items`（商品）は一覧・詳細・新規作成・CSV インポート/エクスポート・ダッシュボード集計を
-貫通させたお手本。リソースのページは動的ルートによる自動生成ではなく、**`items` の
-ルート一式をコピーして書き換える**のがこのテンプレートの正式な方式（2026-07-18 決定）。
-**正式な手順・層別の関与ファイル全量・`sqlx::migrate!` を同一 DB で2クレート以上使えない
-注意は [docs/recipes/add-resource.md](docs/recipes/add-resource.md)**（チェックリスト形式。
+貫通させたお手本。自分のリソースは、生成器で足すのが入口:
+
+```sh
+pnpm banto add resource orders                       # 必須の name だけのリソース
+pnpm banto add resource orders --fields orders.json  # フィールド定義（JSON）を渡す
+pnpm banto add resource orders --dry-run             # 何を書くかだけを出す（何も書かない）
+```
+
+- **作るもの**: マイグレーション（SQLite / PostgreSQL）、サービス層、REST と Tauri コマンド
+  （認可の拒否を含むテスト付き）、両経路の検査への登録、リソース定義とルート 3 本（ナビ・一覧・詳細・新規）、
+  メッセージ（ja/en）。
+- **作らないもの**: CSV の取込、一括削除、ブラウザデモ（InMemory）のデータ、ダッシュボードのパネル、E2E。
+- 生成物は普通のコードで、再生成はしない。生成後に文言などを手で直し、`cargo test`・`pnpm check`・
+  `pnpm verify:architecture` で確かめる。
+
+リソースのページは動的ルートによる自動生成ではなく、**`items` と同じ形のコード（定義 1 つとルート 3 本）を
+アプリが持つ**のがこのテンプレートの正式な方式（2026-07-18 決定）。
+**フィールド定義の書式、生成器を使わない場合の手順（`items` を手本にする 9 ステップ）、生成後に
+手を入れる所、`items` の削除、層別の関与ファイル全量、`sqlx::migrate!` を同一 DB で2クレート以上
+使えない注意は [docs/recipes/add-resource.md](docs/recipes/add-resource.md)**（チェックリスト形式。
 AI に委譲するときはレシピをそのまま指示に使える）。
 `display` プリセットで `items` を外した場合の読み替えは
 [docs/recipes/remove-optional-assets.md](docs/recipes/remove-optional-assets.md#--preset-display表示専用アプリ)。

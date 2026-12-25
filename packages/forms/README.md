@@ -56,7 +56,7 @@ textarea/number/date/select/checkbox/password の各フィールド
 `class` は `<input>` に付く。省略すると `PasswordInput` が自分で枠を描く。タッチの盤との関係は
 [touch-keys のレシピ](../../docs/recipes/touch-keys.md)。
 
-## 下線型表示を選ぶ（次リリース、ADR-0024）
+## 下線型表示を選ぶ（v6.10.0、ADR-0024）
 
 `BantoForm` に `appearance="underline"` を渡すと、対応版の `@banto/theme/css` の共有スタイルを使う。
 forms と theme は同じ対応版へ更新し、アプリで theme CSS を読み込む。
