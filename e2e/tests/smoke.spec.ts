@@ -1826,6 +1826,28 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(panel).toHaveCount(0);
 	});
 
+	// #1327: Excel on Japanese Windows saves "CSV (comma delimited)" as Shift_JIS.
+	test('4b2. CSV import: a Shift_JIS file is read as such and the panel says so', async () => {
+		await page.goto('/items');
+
+		// The name is the CP932 bytes of 商品～①髙 (Node has no Shift_JIS encoder).
+		await page.locator('input[type="file"][accept=".csv,.txt"]').setInputFiles({
+			name: 'sjis.csv',
+			mimeType: 'text/csv',
+			buffer: Buffer.concat([
+				Buffer.from('name,price,stock\r\n'),
+				Buffer.from('8fa4956981608740fbfc', 'hex'),
+				Buffer.from(',100,1\r\n')
+			])
+		});
+
+		const panel = page.locator('section.import-panel');
+		await expect(panel.getByText('Shift_JIS として読み込みました')).toBeVisible();
+		await expect(panel.getByRole('cell', { name: '商品～①髙' })).toBeVisible();
+		await panel.getByRole('button', { name: 'キャンセル' }).click();
+		await expect(panel).toHaveCount(0);
+	});
+
 	// #757: the import's run -> reload path. Its rows (E2E_IMPORT_PREFIX) are the
 	// ones 4d later selects and deletes, so nothing here outlives that test.
 	test('4c. CSV import: a file with an error row cannot run; a clean one imports and the list reloads with the new rows', async () => {

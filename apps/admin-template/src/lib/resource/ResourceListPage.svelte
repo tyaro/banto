@@ -154,6 +154,7 @@
 		withImportResult,
 		type ImportPreviewState
 	} from './csvImport';
+	import { decodeCsvBytes } from './csvDecode';
 	import {
 		composeEditableValues,
 		editableFieldNames,
@@ -1540,15 +1541,34 @@
 			(mode === 'client' ? clientGridState.filters : serverGridState.filters).length > 0
 	);
 
+	/** Counts file selections: reading is async, and only the latest one may set the preview. */
+	let importSelection = 0;
+
 	async function handleImportFileChange(event: Event): Promise<void> {
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		input.value = ''; // allow re-selecting the same file (e.g. after fixing it) later
 		if (!file || !importOption) return;
-		const text = await file.text();
+		const selection = ++importSelection;
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		// Another file was selected, or the page was left, while this one was read.
+		if (selection !== importSelection || destroyed) return;
+		const decoded = decodeCsvBytes(bytes);
+		if (!decoded) {
+			notify('error', m['resource.csvUnreadable']());
+			importPreview = null;
+			return;
+		}
 		// Base columns, not the permission-narrowed ones: `editable` there marks
 		// a writable schema field (the `import` permission implies `edit` anyway).
-		const preview = buildImportPreview(def, importOption, baseColumns, file.name, text);
+		const preview = buildImportPreview(
+			def,
+			importOption,
+			baseColumns,
+			file.name,
+			decoded.text,
+			decoded.encoding
+		);
 		if (!preview) notify('error', m['resource.csvEmpty']());
 		importPreview = preview;
 	}

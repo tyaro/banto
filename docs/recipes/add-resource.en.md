@@ -206,6 +206,14 @@ same database pool (`_sqlx_migrations` is per-database, so two migrators collide
 with `VersionMismatch`/`VersionMissing`). Both moved there from the README on
 2026-10-08.
 
+## Character encodings of CSV import
+
+CSV import reads **UTF-8 (with or without a BOM) and Shift_JIS (CP932)**: UTF-8 first, then
+Shift_JIS (the confirmation panel says so). Any other file (UTF-16 and so on) is not imported.
+A short Shift_JIS file whose only Japanese text is half-width kana can also be valid UTF-8 and is
+then read as UTF-8 (check the preview for garbled text). The message CSV
+([message-overrides.md](message-overrides.md)) accepts UTF-8 only.
+
 ## When deleting items
 
 Once the replacement with your own resource is done, the full set of files in
