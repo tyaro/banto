@@ -162,6 +162,7 @@
 		initialLoadMode,
 		listLoadModes
 	} from './listState';
+	import { readAllRows } from './exportRows';
 	import {
 		SAVED_VIEW_LIMIT,
 		VIEW_LABEL_MAX,
@@ -1423,6 +1424,9 @@
 
 	let exporting = $state(false);
 
+	/** The export stops once the screen is left or the session changes owner. */
+	const isExportActive = () => !destroyed && isCurrentSessionScope(scope);
+
 	// Export always reflects whichever grid is currently on screen: the
 	// server grid's sort/filters are sent straight through to
 	// getDataProvider().getList() (they ARE ListParams already); the client
@@ -1434,20 +1438,29 @@
 	// resource column (a client-only derived field) are dropped
 	// (`exportListParams`).
 	async function handleExport(): Promise<void> {
-		if (exporting) return;
+		if (exporting || !canExport || !isExportActive()) return;
 		exporting = true;
 		try {
+			// One provider for every page of this export.
+			const provider = getDataProvider();
 			const active = mode === 'client' ? clientGridState : serverGridState;
 			const validFields = new Set(csvColumns.map((column) => column.id));
 			const { sort, filters } = exportListParams(active, validFields);
-
-			const result = await getDataProvider().getList<ResourceRow>(name, {
-				pagination: { offset: 0, limit: 20_000 },
-				sort,
-				filters,
-				// #555 (3): the rows on screen are also narrowed by the quick search.
-				search
-			});
+			// #1325: every matching row, read in pages. The conditions are those of
+			// the press (a later search must not change the pages half way).
+			// #555 (3): the rows on screen are also narrowed by the quick search.
+			const result = await readAllRows<ResourceRow>(
+				(params) => provider.getList<ResourceRow>(name, params),
+				{ sort, filters, search },
+				{ isActive: isExportActive }
+			);
+			// Asked again after every await, as in the CSV import: nothing is
+			// reported or saved for a session that no longer owns this screen.
+			if (result.kind === 'stopped' || !isExportActive() || !canExport) return;
+			if (result.kind === 'changed') {
+				notify('error', m['resource.exportChanged']());
+				return;
+			}
 			const csv = csvForExcel(toCsv(csvColumns, result.rows, { formulaSafe: true }));
 			const filename = csvFilename(name);
 			if (getBantoMode() === 'tauri' && toFolder) {
@@ -1457,6 +1470,9 @@
 				// "no native save dialog in v1" fallback as
 				// `openBackupsFolder`/backups' folder UX.
 				const folderResult = await toFolder(csv, filename);
+				// The file is saved (nothing to take back), but its path is not the
+				// next session's to see.
+				if (!isExportActive()) return;
 				// Always show the saved path (the folder opens on success, but
 				// the toast makes the location explicit so the file is never
 				// "missing"). `opened: false` = non-Windows, where no folder opens.
@@ -1474,7 +1490,7 @@
 				notify('success', m['resource.exported']({ count: result.rows.length }));
 			}
 		} catch (err) {
-			notify('error', isProviderError(err) ? err.message : String(err));
+			if (isExportActive()) notify('error', isProviderError(err) ? err.message : String(err));
 		} finally {
 			exporting = false;
 		}
@@ -1667,6 +1683,12 @@
 	let serverGridRef: ReturnType<typeof ResourceServerGrid> | undefined = $state();
 	function focusGrid() {
 		pageEl?.querySelector<HTMLElement>('[role="grid"]')?.focus();
+	}
+	// #1325: the pressed button goes away with the client grid; keep the focus on the list.
+	async function switchToServer() {
+		mode = 'server';
+		await tick();
+		focusGrid();
 	}
 </script>
 
@@ -2086,6 +2108,7 @@
 			onSelectionChange={handleSelectionChange}
 			bulkActions={canBulkDelete ? bulkDeleteActions : undefined}
 			empty={emptyList}
+			onSwitchToServer={hasServer ? switchToServer : undefined}
 		/>
 	{:else}
 		<ResourceServerGrid

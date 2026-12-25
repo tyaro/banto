@@ -20,6 +20,7 @@
 	import { createListResource } from '@banto/admin-core';
 	import { ReportView } from '@banto/report';
 	import * as m from '#lib/paraglide/messages.js';
+	import { ROW_READ_LIMIT, rowsTruncated } from '#lib/resource/rowLimit.js';
 	import type { Item } from '#lib/banto/sampleData.js';
 	import { byCategory, categoryCounts, computeStatTiles } from '#lib/banto/dashboard.js';
 	import { LOW_STOCK_THRESHOLD } from '#lib/banto/resources/items.js';
@@ -27,7 +28,7 @@
 	import dailyTemplate from '#lib/banto/reports/daily.md?raw';
 
 	const list = createListResource<Item>('items', {
-		initialParams: { pagination: { offset: 0, limit: 20_000 } }
+		initialParams: { pagination: { offset: 0, limit: ROW_READ_LIMIT } }
 	});
 
 	$effect(() => {
@@ -85,6 +86,10 @@
 
 		return {
 			date: todayYmd(),
+			// #1325: the template prints a note when the read left rows out (every
+			// number below then covers the rows read only). Keep both in a copy.
+			truncated: rowsTruncated(list.totalCount, items.length),
+			allCount: list.totalCount,
 			totalCount: stats.count,
 			stockTotal: stats.stockTotal,
 			avgPrice: stats.avgPrice,

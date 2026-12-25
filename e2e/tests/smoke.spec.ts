@@ -49,6 +49,7 @@ import {
 } from '../items-view-mode';
 import { reloadAndReadIdentity } from '../reload-identity';
 import { expectCheckOutageKeepsTheSession } from './session-check-outage';
+import { installTauriStub, serveOnTauriOrigin, tauriUrl } from './tauri-settings-fixture';
 
 // items の「表示」メニュー（読み込み方の切り替え、#553）。
 const CLIENT_MODE: ItemsViewLabels = {
@@ -1975,6 +1976,135 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			expect(await other.getByText('インポートしました').count()).toBe(0);
 		} finally {
 			release();
+			await context.close();
+		}
+	});
+
+	// #1325: the export reads page by page; a read still running when the session
+	// changes owner asks for no further page and saves and reports nothing.
+	test('4b5. CSV export: a read that outlives its session stops without a file or a notification', async ({
+		browser
+	}) => {
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		const other = await context.newPage();
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const login = async () => {
+			await other.getByLabel('ユーザー名').fill(ADMIN_USERNAME);
+			await other.getByLabel('パスワード', { exact: true }).fill(ADMIN_PASSWORD);
+			await other.getByRole('button', { name: 'ログイン' }).click();
+			await expect(other).toHaveURL(/\/dashboard$/);
+		};
+		try {
+			await other.goto('/login');
+			await login();
+			// Client-side navigation from here on: a reload would drop the old page.
+			await other.getByRole('link', { name: '商品', exact: true }).first().click();
+			await expect(other.getByRole('grid').first()).toBeVisible();
+			let downloads = 0;
+			other.on('download', () => downloads++);
+			// Full reads only (the list's own blocks are smaller): the export's, and after
+			// the next login the dashboard's (offset 0). The count is raised so that the
+			// export needs a second page.
+			const offsets: number[] = [];
+			await other.route('**/api/items/list', async (route) => {
+				const body = route.request().postDataJSON() as {
+					pagination?: { offset: number; limit: number };
+				} | null;
+				if (body?.pagination?.limit !== 20_000) return route.fallback();
+				offsets.push(body.pagination.offset);
+				const response = await route.fetch();
+				const json = (await response.json()) as { totalCount: number };
+				await held;
+				await route.fulfill({ response, json: { ...json, totalCount: 20_005 } });
+			});
+			const sent = other.waitForRequest((request) =>
+				(request.postData() ?? '').includes('"limit":20000')
+			);
+			await chooseItemsMoreAction(other, 'その他の操作', 'CSVエクスポート');
+			const first = await sent;
+
+			await logout(other);
+			await expect(other).toHaveURL(/\/login/);
+			await login();
+			release();
+			await (await first.response())!.finished();
+			// A next page, a download or a notification would be here by now. Counted
+			// once: a retrying `toHaveCount(0)` would wait until a toast closes.
+			await other.waitForTimeout(1_000);
+			expect(offsets.filter((offset) => offset > 0)).toEqual([]);
+			expect(downloads).toBe(0);
+			expect(await other.getByText('エクスポートしました').count()).toBe(0);
+			expect(await other.getByText('CSV を出力しませんでした').count()).toBe(0);
+		} finally {
+			release();
+			await context.close();
+		}
+	});
+
+	// #1325: the desktop save (`toFolder`) is one more await. The Tauri IPC is the
+	// settings suite's stub, plus a list, a held save, and a logout/login that move
+	// its session slot.
+	test('4b6. CSV export: a desktop save that returns after a new login is not reported', async ({
+		browser,
+		baseURL
+	}) => {
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		const other = await context.newPage();
+		try {
+			await serveOnTauriOrigin(other, baseURL);
+			await installTauriStub(other);
+			await other.addInitScript(() => {
+				const host = window as unknown as {
+					__bantoMock: { slot: { seq: number; local: boolean; none: boolean; role: string } };
+					__TAURI_INTERNALS__: {
+						invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+					};
+					a2rSaves: number;
+					a2rRelease: () => void;
+				};
+				const gate = new Promise<void>((resolve) => (host.a2rRelease = resolve));
+				host.a2rSaves = 0;
+				const original = host.__TAURI_INTERNALS__.invoke;
+				host.__TAURI_INTERNALS__.invoke = async (command, args) => {
+					const { slot } = host.__bantoMock;
+					if (command === 'auth_logout' || command === 'auth_login') {
+						host.__bantoMock.slot = {
+							...slot,
+							seq: slot.seq + 1,
+							none: command === 'auth_logout'
+						};
+						return { success: true, seq: slot.seq + 1 };
+					}
+					if (command === 'items_list') {
+						return { rows: [{ id: 1, name: 'a2r', price: 1, stock: 1 }], totalCount: 1 };
+					}
+					if (command === 'items_export_csv_to_folder') {
+						host.a2rSaves++;
+						await gate;
+						return { path: 'C:\\a2r\\items.csv', opened: true };
+					}
+					return original(command, args);
+				};
+			});
+			await other.goto(tauriUrl('/items'));
+			await expect(other.getByRole('grid').first()).toBeVisible();
+			await chooseItemsMoreAction(other, 'その他の操作', 'CSVエクスポート');
+			const saves = () =>
+				other.evaluate(() => (window as unknown as { a2rSaves: number }).a2rSaves);
+			await expect.poll(saves).toBe(1);
+
+			await logout(other);
+			await expect(other).toHaveURL(/\/login/);
+			await other.getByLabel('ユーザー名').fill(ADMIN_USERNAME);
+			await other.getByLabel('パスワード', { exact: true }).fill(ADMIN_PASSWORD);
+			await other.getByRole('button', { name: 'ログイン' }).click();
+			await expect(other).toHaveURL(/\/dashboard$/);
+			await other.evaluate(() => (window as unknown as { a2rRelease: () => void }).a2rRelease());
+			// Counted once, as above.
+			await other.waitForTimeout(1_000);
+			expect(await other.getByText('エクスポートしました').count()).toBe(0);
+		} finally {
 			await context.close();
 		}
 	});
@@ -5362,6 +5492,45 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await page.reload();
 		await expect(page.locator('.stat-value').first()).not.toHaveText('0');
 		await expect(page.getByText(note)).toHaveCount(0);
+	});
+
+	// #1325: the client-mode list and the report read at most 20,000 rows and must say so. The
+	// server's count is raised in the answer: the demo data never reaches the limit.
+	test('13k9b. items: a list and a report cut at the row limit say so', async () => {
+		const patch = async (route: Route) => {
+			const request = route.request();
+			const body = request.postDataJSON() as { pagination?: { limit?: number } } | null;
+			if (request.method() !== 'POST' || body?.pagination?.limit !== 20_000) {
+				return route.fallback();
+			}
+			const response = await route.fetch();
+			const json = (await response.json()) as { totalCount: number };
+			await route.fulfill({ response, json: { ...json, totalCount: 20_005 } });
+		};
+		await page.route('**/api/items/list', patch);
+		try {
+			await page.goto('/items');
+			await chooseItemsMode(page, { trigger: '表示', item: '全件を読み込む（グループ化できる）' });
+			const notice = page.getByRole('status').filter({ hasText: '全 20,005 件のうち先頭' });
+			await expect(notice).toBeVisible();
+			await expect(notice).toContainText('検索・絞り込み・並べ替え・グループの集計も');
+			await page.getByRole('button', { name: '少しずつ読み込む方式に切り替える' }).click();
+			await expectItemsMode(
+				page,
+				{ trigger: '表示', item: '少しずつ読み込む（大量データ向け）' },
+				true
+			);
+			await chooseItemsMode(page, { trigger: '表示', item: '全件を読み込む（グループ化できる）' });
+			await expect(notice).toBeVisible();
+
+			await page.goto('/items/report');
+			await expect(page.locator('.report-body')).toContainText('注意: 全20,005件のうち先頭');
+			await page.emulateMedia({ media: 'print' });
+			await expect(page.getByText('注意: 全20,005件のうち先頭')).toBeVisible();
+		} finally {
+			await page.emulateMedia({ media: null });
+			await page.unroute('**/api/items/list', patch);
+		}
 	});
 
 	// The popped-out window (Tauri `WebviewWindow`, here its route in a plain tab) has no

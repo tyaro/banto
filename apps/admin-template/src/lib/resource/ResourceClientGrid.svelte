@@ -28,6 +28,7 @@
 	import { formatCount } from '#lib/banto/i18n.js';
 	import { gridMessages } from '#lib/banto/i18n.js';
 	import { LoadingState } from '@banto/ui';
+	import { ROW_READ_LIMIT, rowsTruncated } from './rowLimit';
 	import type { ResourceRow } from './types';
 
 	interface Props {
@@ -94,6 +95,8 @@
 		bulkActions?: Snippet<[GridBulkActionsContext]>;
 		/** Shown in place of the grid's plain "no data" text once a load has settled without error. */
 		empty?: Snippet;
+		/** #1325: offered beside the truncation notice when the resource has a server mode. */
+		onSwitchToServer?: () => void;
 	}
 
 	let {
@@ -114,7 +117,8 @@
 		selectedRowIds = $bindable([]),
 		onSelectionChange,
 		bulkActions,
-		empty
+		empty,
+		onSwitchToServer
 	}: Props = $props();
 
 	// The resource name is fixed for this instance (the page remounts per route).
@@ -122,7 +126,7 @@
 	const name = resource;
 
 	const list = createListResource<ResourceRow>(name, {
-		initialParams: { pagination: { offset: 0, limit: 20_000 } }
+		initialParams: { pagination: { offset: 0, limit: ROW_READ_LIMIT } }
 	});
 
 	$effect(() => {
@@ -131,6 +135,9 @@
 	});
 
 	const rows = $derived(searchRows(toRow ? list.rows.map(toRow) : list.rows, search, columns));
+
+	// #1325: search, filters, sort and group totals below only see the rows read.
+	const truncated = $derived(rowsTruncated(list.totalCount, list.rows.length));
 
 	// Publish confirmed saves before allowing another edit (spec §4.5).
 	// Replace by ID only: a changed query may have removed or moved the row.
@@ -172,7 +179,22 @@
 	}
 </script>
 
-<p class="note">{m['resource.rowCount']({ count: formatCount(list.totalCount) })}</p>
+<!-- The status region is always there (empty on a normal list), so the notice
+     is announced when it appears. -->
+<p class={['note', truncated && 'note--truncated']}>
+	{#if !truncated}{m['resource.rowCount']({ count: formatCount(list.totalCount) })}{/if}
+	<span role="status">
+		{#if truncated}{m['resource.truncatedList']({
+				total: formatCount(list.totalCount),
+				shown: formatCount(list.rows.length)
+			})}{/if}
+	</span>
+	{#if truncated && onSwitchToServer}
+		<button type="button" class="banto-btn banto-btn--ghost" onclick={onSwitchToServer}>
+			{m['resource.switchToServer']()}
+		</button>
+	{/if}
+</p>
 
 {#if list.loading && list.rows.length === 0}
 	<div class="loading">
@@ -207,6 +229,19 @@
 		margin: 0 0 var(--banto-space-3);
 		color: var(--banto-text-muted);
 		font-size: var(--banto-font-size-sm);
+	}
+
+	.note--truncated {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--banto-space-3);
+		padding: var(--banto-space-2) var(--banto-space-3);
+		border-left: 3px solid var(--banto-warning);
+		border-radius: var(--banto-radius-sm);
+		background: color-mix(in srgb, var(--banto-warning) 8%, transparent);
+		color: var(--banto-text);
 	}
 
 	.loading {

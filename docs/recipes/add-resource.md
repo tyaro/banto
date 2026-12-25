@@ -210,7 +210,7 @@ Rust 側 → フロント側の順に進める。各ステップの「手本」�
 | 4   | Tauri コマンド追加（`require_role` + `audit.record(...)` — REST と**同一の**認可・監査）                                                                                                                                                                                                                                                                                                                                                                                 | `apps/admin-template/src-tauri/src/lib.rs` の `items_*` コマンドと `AppState.items`                                   |
 | 5   | **両経路の認可対称テスト**（許可ロールの成功 + denied の記録、REST/Tauri 双方。読み取り系は監査しない — conventions §1）                                                                                                                                                                                                                                                                                                                                                 | `rest/tests.rs` / 各サービスの `#[cfg(test)]`                                                                         |
 | 6   | 監査イベントの確認（mutating 操作すべてが `record_write`/`audit.record` を通ること。detail に秘密を入れない — conventions §6）                                                                                                                                                                                                                                                                                                                                           | 同上                                                                                                                  |
-| 7   | フロント: リソース定義 + スキーマ登録（`resources/<yours>.ts` に `defineResource({...})` で `AppResourceDefinition` を書き、`resources/index.ts` の配列に追加。ナビは `nav`、一覧の読み込み方・列の調整は `list`、CSV 出力・取込は `csv` で決める。権限は `capabilities` と role から `resourcePermissions` が導く — ADR-0030 §3・§5）                                                                                                                                   | `apps/admin-template/src/lib/banto/resources/items.ts`・同 `resources/index.ts`                                       |
+| 7   | フロント: リソース定義 + スキーマ登録（`resources/<yours>.ts` に `defineResource({...})` で `AppResourceDefinition` を書き、`resources/index.ts` の配列に追加。ナビは `nav`、一覧の読み込み方（全件を読み込む方式は 20,000 件まで。超えると注記が出る）・列の調整は `list`、CSV 出力（全件を分けて読む）・取込は `csv` で決める。権限は `capabilities` と role から `resourcePermissions` が導く — ADR-0030 §3・§5）                                                     | `apps/admin-template/src/lib/banto/resources/items.ts`・同 `resources/index.ts`                                       |
 | 8   | フロント: ルート 3 本（一覧 `<ResourceListPage resource={…}>`・`[id]` と `new` の `<ResourceDetail>` を呼ぶ薄いファイル。ナビ・ページ題・「<label>を新規作成」コマンドは定義から導出されるので `navigation.ts` は触らない。一覧の列はスキーマから導出され、手書きは `list.columns` の `overrides` だけ — M23）                                                                                                                                                           | `apps/admin-template/src/routes/(app)/items/`（`+page.svelte`・`[id]/+page.svelte`・`new/+page.svelte`）              |
 | 9   | （必要なら）CSV 取込: 取込の API（`DataProvider` に口が無いので専用のクライアント）を作り、定義の `csv.import` に `run`（行を API の型に直して送る）・`rules`（取込の規則の文言。取込ボタンの title と確認パネルに出る）・`available`（demo では false）を書く。必須列と確認表の列は既定でスキーマの `required` の欄、文字列の id は `idType: 'string'`。取込は `capabilities` の `create` と `edit` を両方持つときだけ出る。ほかにダッシュボードパネル・E2E スモーク1本 | `itemsAdmin.ts` の `importItems`・`items.ts` の `csv.import`・`src/lib/banto/dashboard.ts`・`e2e/tests/smoke.spec.ts` |
 
@@ -245,6 +245,12 @@ create/update/delete の監査 `detail.changes` は変更表用の予約キー�
 
 `admin-template-core`/Tauri/REST の三経路で同一のサービス層を通す構造
 （[template-scope.md §2.1](../template-scope.md)）は維持すること。
+
+## 一覧の CSV 出力が保証しないこと
+
+一覧の CSV 出力は条件に合う全件を分けて読み、読む間に行がずれたと分かれば出力しない。ただし
+ある一時点の厳密なスナップショットではなく、読み終えた範囲の中で同じ数の行が追加・削除されたり、
+行が更新されたりしても検出できない（その時点の正確な控えが要るときはバックアップを使う）。
 
 ## CSV インポートの文字コード
 
