@@ -36,7 +36,7 @@
   ブランチを消すのは、オーナーが後片付けを指示したとき、またはマージの承認とあわせて許されたときだけ。
   **マージの承認とは別の判断**で、担当が終わったことを理由に消さない。
 - 積み上げた PR（base が別の PR のブランチ）は、下を squash でマージすると上が衝突する。
-  上の base を main に付け替え、main を取り込んで（CHANGELOG は両方の節を残す）push する。
+  上の base を main に付け替え、main を取り込んで push する（CHANGELOG の記録は PR ごとの\n  断片 `changelog.d/` なので、そこでは衝突しない）。
   base が main でない間は CI の一部が走らない。
 
 ## 2. CI の仕組み
@@ -54,12 +54,12 @@
   落ちているので visual の失敗は許す）の記録の base が今と一致し、差分が基準画像だけなら、
   e2e-visual 以外を飛ばす（#740。Rust は matrix のため中身だけ飛ばしてチェック名を保つ）。
   template-acceptance は範囲外。
-- 差分が docs だけ（`^docs/`・ルート直下の `*.md`・任意の場所の `README*.md`。帳票の DSL
+- 差分が docs だけ（`^docs/`・ルート直下の `*.md`・任意の場所の `README*.md`・`changelog.d/*.md`。帳票の DSL
   `reports/*.md` は含めない）の PR は、記録に頼らず merge commit の base からの差分で判定し、
   重いジョブ（e2e-visual を含む）を飛ばし、必須チェックの frontend ジョブだけを軽く走らせる
   （失敗をマージの条件に残すため、別ジョブにはしない）。走る step は verify:architecture・
   format:check・`pnpm check:doc-links`（相対リンクの実在。許可リストは
-  `scripts/check-doc-links.mjs`）で、Lint・型検査・テスト・ビルド等は
+  `scripts/check-doc-links.mjs`）・CHANGELOG の断片の検査（`pnpm changelog:check` とスクリプトの試験）で、Lint・型検査・テスト・ビルド等は
   `if: needs.changes.outputs.docs != 'true'` で飛ばす。
 
 ### 2.2 Template acceptance
@@ -147,6 +147,8 @@
 「タグ運用規約」。手順は次のとおり。
 
 1. **準備 PR**: `[Unreleased]` の切り出しと版上げ。**タグは打たない**。
+   - 最初に `pnpm changelog:collect` で `changelog.d/` の断片を `[Unreleased]` の末尾へまとめる
+     （断片は消える。`--dry-run` で先に確かめられる）。版の判定と切り出しはその後。
    - 次の版を決める前に、`git diff -U0 <前タグ> HEAD -- 'crates/*/src/*'` の `^-\s*pub` と
      `packages/*/src/index.ts` の削除された export を見る。
    - CHANGELOG の B 節（テンプレート）は、`git diff --stat vX.Y.Z HEAD -- apps/admin-template/src` で
@@ -186,8 +188,10 @@
   - 新しい worktree には `node_modules` が無い。`pnpm install --frozen-lockfile`（`--offline` 可）から始める。
   - 並行の担当はスクラッチ用のディレクトリを共有することがあり、同名のスクリプトが上書きされた。
     一時ファイルの名前は担当ごとに分ける。
-- 同じ計画書の状態行や CHANGELOG の先頭を書き換えると、1 本マージするたびに残りが衝突する
-  （両方の行を残して main を取り込む）。並行で委譲するときは、CHANGELOG・README を触る PR を 1 本に寄せる
+- 変更の記録は PR ごとの断片 `changelog.d/<番号>.md` に書き、`CHANGELOG.md` は直接書き換えない
+  （#1378。書き方は [changelog.d/README.md](../changelog.d/README.md)）。
+- 同じ計画書の状態行や README の同じ場所を書き換えると、1 本マージするたびに残りが衝突する
+  （両方の行を残して main を取り込む）。並行で委譲するときは、その文書を触る PR を 1 本に寄せる
   （#686・#687）。同じファイルの自動マージは、手元で該当テストと check を回してから push する。
 - Rust を触ったら、push 前に `cargo fmt --all -- --check` も回す。
 - 文書の機械置換では、`re.S`（DOTALL）の正規表現で本文を置換しない（誤って本文を消した例がある）。

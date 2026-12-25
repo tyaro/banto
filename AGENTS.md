@@ -154,7 +154,8 @@ ci.yml を一次情報とする。
 - **追加・更新したテスト**: ファイルとテスト名
 - **実行した検証コマンドと結果**: `pnpm check` / `cargo test` / `pnpm e2e` 等
 - **実行できなかった検証**: src-tauri のコンパイル等、環境制約で飛ばしたもの
-- **ドキュメント更新の有無**: README / docs / CHANGELOG への反映
+- **ドキュメント更新の有無**: README / docs / CHANGELOG への反映（banto 本体の PR は
+  `CHANGELOG.md` を書き換えず、断片 `changelog.d/<番号>.md` を足す。#1378）
 
 ## 進め方（roadmap §7）
 
