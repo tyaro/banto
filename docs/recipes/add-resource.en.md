@@ -206,6 +206,13 @@ same database pool (`_sqlx_migrations` is per-database, so two migrators collide
 with `VersionMismatch`/`VersionMissing`). Both moved there from the README on
 2026-10-08.
 
+## What the list's CSV export does not guarantee
+
+The list's CSV export reads every matching row in pages and exports nothing when it sees the rows
+move while it reads. It is not a strict snapshot of one moment, though: an equal number of rows added
+and deleted inside the range already read, or a row updated there, goes unnoticed (use a backup when
+you need an exact copy of one point in time).
+
 ## Character encodings of CSV import
 
 CSV import reads **UTF-8 (with or without a BOM) and Shift_JIS (CP932)**: UTF-8 first, then

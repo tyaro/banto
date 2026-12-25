@@ -8,8 +8,12 @@
  * Rows can still move while they are read. Each page starts one row BEFORE the
  * end of the previous one: if that row is not the same, rows were inserted or
  * deleted before the boundary (even when the count stayed equal). Together with
- * "the collected ids must equal the last `totalCount`", a set with missing rows
- * is not returned. It is read once more, then given up (`changed`).
+ * "the collected ids must equal the last `totalCount`", a move seen this way is
+ * not returned: it is read once more, then given up (`changed`).
+ *
+ * This is NOT a snapshot of one moment. A change inside the range already read
+ * goes unnoticed: an equal number of rows added and deleted there (the boundary
+ * row and the count stay), or a row updated after its page was read.
  */
 import type { ListParams, ListResult } from '@banto/admin-core';
 import { ROW_READ_LIMIT } from './rowLimit';

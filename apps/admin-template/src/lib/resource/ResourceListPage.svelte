@@ -1438,9 +1438,11 @@
 	// resource column (a client-only derived field) are dropped
 	// (`exportListParams`).
 	async function handleExport(): Promise<void> {
-		if (exporting) return;
+		if (exporting || !canExport || !isExportActive()) return;
 		exporting = true;
 		try {
+			// One provider for every page of this export.
+			const provider = getDataProvider();
 			const active = mode === 'client' ? clientGridState : serverGridState;
 			const validFields = new Set(csvColumns.map((column) => column.id));
 			const { sort, filters } = exportListParams(active, validFields);
@@ -1448,11 +1450,13 @@
 			// the press (a later search must not change the pages half way).
 			// #555 (3): the rows on screen are also narrowed by the quick search.
 			const result = await readAllRows<ResourceRow>(
-				(params) => getDataProvider().getList<ResourceRow>(name, params),
+				(params) => provider.getList<ResourceRow>(name, params),
 				{ sort, filters, search },
 				{ isActive: isExportActive }
 			);
-			if (result.kind === 'stopped') return;
+			// Asked again after every await, as in the CSV import: nothing is
+			// reported or saved for a session that no longer owns this screen.
+			if (result.kind === 'stopped' || !isExportActive() || !canExport) return;
 			if (result.kind === 'changed') {
 				notify('error', m['resource.exportChanged']());
 				return;
@@ -1466,6 +1470,9 @@
 				// "no native save dialog in v1" fallback as
 				// `openBackupsFolder`/backups' folder UX.
 				const folderResult = await toFolder(csv, filename);
+				// The file is saved (nothing to take back), but its path is not the
+				// next session's to see.
+				if (!isExportActive()) return;
 				// Always show the saved path (the folder opens on success, but
 				// the toast makes the location explicit so the file is never
 				// "missing"). `opened: false` = non-Windows, where no folder opens.
