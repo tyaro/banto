@@ -28,16 +28,23 @@
 		return errorMessage(error);
 	}
 
+	// The retry can be pressed again while a read is in flight: only the latest
+	// one may write, so a late answer never replaces what was typed since.
+	let latestLoad = 0;
+
 	async function load(): Promise<void> {
+		const ticket = ++latestLoad;
 		loading = true;
 		try {
-			notice = await getLoginNotice();
+			const value = await getLoginNotice();
+			if (ticket !== latestLoad) return;
+			notice = value;
 			loadError = null;
 		} catch (error) {
+			if (ticket !== latestLoad) return;
 			loadError = toLoadError(error);
-		} finally {
-			loading = false;
 		}
+		loading = false;
 	}
 
 	onMount(() => {

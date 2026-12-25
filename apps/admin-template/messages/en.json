@@ -904,6 +904,7 @@
   "backup.pgRestore": "To restore, run pg_restore on the server and restore any attachments separately.",
   "backup.createNow": "Back up now",
   "backup.openFolder": "Open folder",
+  "backup.pendingUnknown": "The restore reservation could not be checked.",
   "backup.pendingApplied": "Will be applied after restart: ",
   "backup.cancel": "Cancel",
   "backup.empty": "No backups yet.",

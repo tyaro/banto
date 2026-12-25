@@ -15,7 +15,7 @@ function controlled() {
 	return { read, calls };
 }
 
-async function answer(promise: Promise<void>, act: () => void): Promise<void> {
+async function answer(promise: Promise<unknown>, act: () => void): Promise<void> {
 	act();
 	await promise;
 }
@@ -61,6 +61,37 @@ describe('ValueRead (Issue #1326)', () => {
 		read.value = 'saved';
 		await answer(before, () => calls[2].ok('old'));
 		expect(read.value).toBe('saved');
+	});
+
+	it('load() says whether its value was taken', async () => {
+		const { read, calls } = controlled();
+		const taken = read.load();
+		calls[0].ok('a');
+		await expect(taken).resolves.toBe(true);
+
+		const slow = read.load();
+		const fast = read.load();
+		calls[2].ok('b');
+		await expect(fast).resolves.toBe(true);
+		calls[1].ok('old');
+		await expect(slow).resolves.toBe(false);
+
+		const failed = read.load();
+		calls[3].fail(broken());
+		await expect(failed).resolves.toBe(false);
+		expect(read.value).toBe('b');
+	});
+
+	it('stays refused until a read succeeds', async () => {
+		const { read, calls } = controlled();
+		await answer(read.load(), () => calls[0].fail(broken()));
+		expect(read.refused).toBe(false);
+		await answer(read.load(), () => calls[1].fail(refused()));
+		expect(read.refused).toBe(true);
+		await answer(read.load(), () => calls[2].fail(broken()));
+		expect(read.refused).toBe(true);
+		await answer(read.load(), () => calls[3].ok('a'));
+		expect(read.refused).toBe(false);
 	});
 
 	it('open() forgets the earlier visit', async () => {

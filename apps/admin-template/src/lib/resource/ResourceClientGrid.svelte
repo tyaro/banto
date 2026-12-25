@@ -153,8 +153,12 @@
 	// Invalidation is synchronous with publication, superseding older GETs.
 	function publishSaved(saved: ResourceRow[]): void {
 		if (saved.length === 0) return;
-		const byId = new Map(saved.map((row) => [row.id, row]));
-		list.rows = list.rows.map((row) => byId.get(row.id) ?? row);
+		// #1326: rows hidden after a refusal stay hidden - a new array would look
+		// like a successful read to `createReadState`. The read below brings them back.
+		if (read.loaded) {
+			const byId = new Map(saved.map((row) => [row.id, row]));
+			list.rows = list.rows.map((row) => byId.get(row.id) ?? row);
+		}
 		invalidate(name);
 	}
 

@@ -9,6 +9,8 @@
  *   the failure said beside it.
  * - `error` is kept while the next read is in flight, so the failure view (and
  *   its button) stays put until the answer is in.
+ * - `refused`: refused and not read since, whatever the later reads failed
+ *   with - for a screen that draws this value together with others.
  */
 import type { ProviderError } from '@banto/admin-core';
 import { isRefusal, toLoadError } from './loadFailure';
@@ -16,6 +18,7 @@ import { isRefusal, toLoadError } from './loadFailure';
 export class ValueRead<T> {
 	#value: T | null = $state(null);
 	#error: ProviderError | null = $state(null);
+	#refused = $state(false);
 	#read: () => Promise<T>;
 	// Only the latest read (or assignment) may write.
 	#latest = 0;
@@ -33,31 +36,47 @@ export class ValueRead<T> {
 		this.#latest++;
 		this.#value = next;
 		this.#error = null;
+		this.#refused = false;
 	}
 
 	get error(): ProviderError | null {
 		return this.#error;
 	}
 
-	/** Read (again). Never rejects: the failure is in `error`. */
-	async load(): Promise<void> {
+	get refused(): boolean {
+		return this.#refused;
+	}
+
+	/**
+	 * Read (again). Never rejects: the failure is in `error`. `true` only when
+	 * this read's value was taken (not failed, not overtaken), so a caller can
+	 * copy it into its own drafts.
+	 */
+	async load(): Promise<boolean> {
 		const ticket = ++this.#latest;
 		try {
 			const value = await this.#read();
-			if (ticket !== this.#latest) return;
+			if (ticket !== this.#latest) return false;
 			this.#value = value;
 			this.#error = null;
+			this.#refused = false;
+			return true;
 		} catch (error) {
-			if (ticket !== this.#latest) return;
+			if (ticket !== this.#latest) return false;
 			this.#error = toLoadError(error);
-			if (isRefusal(this.#error)) this.#value = null;
+			if (isRefusal(this.#error)) {
+				this.#value = null;
+				this.#refused = true;
+			}
+			return false;
 		}
 	}
 
 	/** Forget what an earlier screen read, then read: for a module singleton's next visit. */
-	open(): Promise<void> {
+	open(): Promise<boolean> {
 		this.#value = null;
 		this.#error = null;
+		this.#refused = false;
 		return this.load();
 	}
 }

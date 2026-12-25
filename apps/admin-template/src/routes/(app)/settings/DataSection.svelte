@@ -74,8 +74,8 @@
 	}
 
 	async function loadAuditConfig(): Promise<void> {
-		await auditRead.load();
-		if (auditRead.value) applyAuditConfigToDrafts(auditRead.value);
+		// An overtaken or failed read leaves what is being typed alone.
+		if ((await auditRead.load()) && auditRead.value) applyAuditConfigToDrafts(auditRead.value);
 	}
 
 	$effect(() => {
@@ -106,13 +106,26 @@
 	// LAN browser admin gets this section too, not just the desktop app.
 	const backupsAvailable = isBackupsAvailable();
 
-	// The list and the staged restore are one card: read together.
-	const backupsRead = new ValueRead(async () => {
-		const [backups, pendingRestore] = await Promise.all([listBackups(), getPendingRestore()]);
-		return { backups, pendingRestore };
-	});
-	const backups = $derived(backupsRead.value?.backups ?? []);
-	const pendingRestore = $derived(backupsRead.value?.pendingRestore ?? null);
+	// The list and the staged restore share one card but are read apart, so that
+	// a failure of one never hides what the other answered. The reservation is
+	// wrapped: "none" (`pending: null`) is not the same as not read.
+	const backupsRead = new ValueRead(listBackups);
+	const pendingRead = new ValueRead(async () => ({ pending: await getPendingRestore() }));
+	const backups = $derived(backupsRead.value ?? []);
+	const pendingRestore = $derived(pendingRead.value?.pending ?? null);
+	// Refused (403 / 401) on either: the whole card goes until that one is read again.
+	const refusedError = $derived(
+		(backupsRead.refused ? backupsRead.error : null) ??
+			(pendingRead.refused ? pendingRead.error : null)
+	);
+	const nothingAnswered = $derived(
+		!backupsRead.value && !backupsRead.error && !pendingRead.value && !pendingRead.error
+	);
+
+	function loadBackups(): void {
+		void backupsRead.load();
+		void pendingRead.load();
+	}
 	let creatingBackup = $state(false);
 	let stagingRestore = $state(false);
 	let importingBackup = $state(false);
@@ -124,7 +137,7 @@
 
 	$effect(() => {
 		if (!backupsAvailable || !isAdmin(sessionStore.role) || dialect !== 'sqlite') return;
-		untrack(() => void backupsRead.load());
+		untrack(loadBackups);
 	});
 
 	async function handleCreateBackup(): Promise<void> {
@@ -198,7 +211,8 @@
 		try {
 			await stageRestoreFromBackup(fileName);
 			notify('success', m['backup.restoreStaged']());
-			await backupsRead.load();
+			// Applied at the next start: never leave the earlier "none" on screen.
+			await pendingRead.open();
 		} catch (err) {
 			notify('error', errorMessage(err));
 		} finally {
@@ -222,7 +236,8 @@
 		try {
 			await uploadAndStageRestore(file);
 			notify('success', m['backup.restoreStaged']());
-			await backupsRead.load();
+			// Applied at the next start: never leave the earlier "none" on screen.
+			await pendingRead.open();
 		} catch (err) {
 			notify('error', errorMessage(err));
 		} finally {
@@ -267,7 +282,7 @@
 		try {
 			await cancelPendingRestore();
 			notify('success', m['backup.restoreCancelled']());
-			if (backupsRead.value) backupsRead.value = { ...backupsRead.value, pendingRestore: null };
+			if (!pendingRead.refused) pendingRead.value = { pending: null };
 		} catch (err) {
 			notify('error', errorMessage(err));
 		} finally {
@@ -362,48 +377,60 @@
 					{:else}
 						<p role="status">{m['common.loading']()}</p>
 					{/if}
-				{:else if backupsRead.error && !backupsRead.value}
-					<ResourceLoadFailure error={backupsRead.error} onReload={() => void backupsRead.load()} />
-				{:else if !backupsRead.value}
+				{:else if refusedError}
+					<ResourceLoadFailure error={refusedError} onReload={loadBackups} />
+				{:else if nothingAnswered}
 					<p class="note" role="status">{m['common.loading']()}</p>
 				{:else}
-					{#if backupsRead.error}
-						<ResourceLoadError error={backupsRead.error} onReload={() => void backupsRead.load()} />
-					{/if}
-					<div class="backup-toolbar">
-						<Button variant="primary" onclick={handleCreateBackup} loading={creatingBackup}>
-							{m['backup.createNow']()}
-						</Button>
-						{#if tauri}
-							<button
-								type="button"
-								class="banto-btn banto-btn--secondary"
-								onclick={handleOpenBackupsFolder}
-							>
-								{m['backup.openFolder']()}
-							</button>
-							<button
-								type="button"
-								class="banto-btn banto-btn--secondary"
-								onclick={handleImportFileButtonClick}
-								disabled={importingBackup}
-							>
-								{m['backup.importFromFile']()}
-							</button>
-							<input
-								class="file-input"
-								type="file"
-								accept=".sqlite3"
-								aria-label={m['backup.importFromFile']()}
-								bind:this={importFileInput}
-								onchange={handleImportFileChange}
+					{#if backupsRead.value}
+						{#if backupsRead.error}
+							<ResourceLoadError
+								error={backupsRead.error}
+								onReload={() => void backupsRead.load()}
 							/>
 						{/if}
-					</div>
-					{#if tauri}
-						<p class="note">{m['backup.copyHint']()}</p>
+						<div class="backup-toolbar">
+							<Button variant="primary" onclick={handleCreateBackup} loading={creatingBackup}>
+								{m['backup.createNow']()}
+							</Button>
+							{#if tauri}
+								<button
+									type="button"
+									class="banto-btn banto-btn--secondary"
+									onclick={handleOpenBackupsFolder}
+								>
+									{m['backup.openFolder']()}
+								</button>
+								<button
+									type="button"
+									class="banto-btn banto-btn--secondary"
+									onclick={handleImportFileButtonClick}
+									disabled={importingBackup}
+								>
+									{m['backup.importFromFile']()}
+								</button>
+								<input
+									class="file-input"
+									type="file"
+									accept=".sqlite3"
+									aria-label={m['backup.importFromFile']()}
+									bind:this={importFileInput}
+									onchange={handleImportFileChange}
+								/>
+							{/if}
+						</div>
+						{#if tauri}
+							<p class="note">{m['backup.copyHint']()}</p>
+						{/if}
 					{/if}
 
+					{#if pendingRead.error}
+						<p class="note">{m['backup.pendingUnknown']()}</p>
+						<ResourceLoadError error={pendingRead.error} onReload={() => void pendingRead.load()} />
+					{/if}
+					{#if !pendingRead.value && !pendingRead.error}
+						<p class="note" role="status">{m['common.loading']()}</p>
+					{/if}
 					{#if pendingRestore}
 						<p class="pending-restore">
 							{m['backup.pendingApplied']()}<strong>
@@ -418,70 +445,79 @@
 						</p>
 					{/if}
 
-					{#if backups.length === 0}
-						<p class="note">{m['backup.empty']()}</p>
-					{:else}
-						<ul class="backup-list">
-							{#each backups as backup (backup.fileName)}
-								<li>
-									<div class="backup-info">
-										<span class="file-name">{backup.fileName}</span>
-										<span class="meta">
-											{metaLine(
-												formatBytes(backup.sizeBytes),
-												backup.createdAt,
-												attachmentsLabel(backup.attachmentCount)
-											)}
-										</span>
-									</div>
-									<div class="backup-actions">
-										{#if !tauri}
+					{#if backupsRead.value}
+						{#if backups.length === 0}
+							<p class="note">{m['backup.empty']()}</p>
+						{:else}
+							<ul class="backup-list">
+								{#each backups as backup (backup.fileName)}
+									<li>
+										<div class="backup-info">
+											<span class="file-name">{backup.fileName}</span>
+											<span class="meta">
+												{metaLine(
+													formatBytes(backup.sizeBytes),
+													backup.createdAt,
+													attachmentsLabel(backup.attachmentCount)
+												)}
+											</span>
+										</div>
+										<div class="backup-actions">
+											{#if !tauri}
+												<button
+													type="button"
+													class="banto-btn banto-btn--secondary"
+													onclick={() => handleDownloadBackup(backup.fileName)}
+												>
+													{m['backup.download']()}
+												</button>
+											{/if}
 											<button
 												type="button"
-												class="banto-btn banto-btn--secondary"
-												onclick={() => handleDownloadBackup(backup.fileName)}
+												class="banto-btn banto-btn--danger"
+												onclick={() => handleRestoreFromExisting(backup)}
+												disabled={stagingRestore}
 											>
-												{m['backup.download']()}
+												{m['backup.restoreFromThis']()}
 											</button>
-										{/if}
-										<button
-											type="button"
-											class="banto-btn banto-btn--danger"
-											onclick={() => handleRestoreFromExisting(backup)}
-											disabled={stagingRestore}
-										>
-											{m['backup.restoreFromThis']()}
-										</button>
-									</div>
-								</li>
-							{/each}
-						</ul>
-					{/if}
+										</div>
+									</li>
+								{/each}
+							</ul>
+						{/if}
 
-					{#if !tauri}
-						<div class="restore-upload">
-							<button
-								type="button"
-								class="banto-btn banto-btn--danger"
-								onclick={handleRestoreFileButtonClick}
-								disabled={stagingRestore}
-							>
-								{m['backup.restoreFromFile']()}
-							</button>
-							<input
-								class="file-input"
-								type="file"
-								accept=".sqlite3"
-								aria-label={m['backup.restoreFromFile']()}
-								bind:this={restoreFileInput}
-								onchange={handleRestoreFileChange}
-							/>
-						</div>
-					{/if}
+						{#if !tauri}
+							<div class="restore-upload">
+								<button
+									type="button"
+									class="banto-btn banto-btn--danger"
+									onclick={handleRestoreFileButtonClick}
+									disabled={stagingRestore}
+								>
+									{m['backup.restoreFromFile']()}
+								</button>
+								<input
+									class="file-input"
+									type="file"
+									accept=".sqlite3"
+									aria-label={m['backup.restoreFromFile']()}
+									bind:this={restoreFileInput}
+									onchange={handleRestoreFileChange}
+								/>
+							</div>
+						{/if}
 
-					<p class="note">
-						{m['backup.note']()}
-					</p>
+						<p class="note">
+							{m['backup.note']()}
+						</p>
+					{:else if backupsRead.error}
+						<ResourceLoadFailure
+							error={backupsRead.error}
+							onReload={() => void backupsRead.load()}
+						/>
+					{:else}
+						<p class="note" role="status">{m['common.loading']()}</p>
+					{/if}
 				{/if}
 			</SurfaceCard>
 		</div>

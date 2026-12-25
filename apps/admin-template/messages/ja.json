@@ -904,6 +904,7 @@
   "backup.pgRestore": "復元にはサーバー側で pg_restore と添付ファイルの復元作業が必要です。",
   "backup.createNow": "今すぐバックアップ",
   "backup.openFolder": "フォルダを開く",
+  "backup.pendingUnknown": "復元の予約の状態を確かめられていません。",
   "backup.pendingApplied": "再起動後に適用されます: ",
   "backup.cancel": "取消",
   "backup.empty": "バックアップはまだありません。",

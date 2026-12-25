@@ -105,18 +105,25 @@
 	}
 
 	/**
-	 * A later read of the status (after a failed apply, and the retry of one
-	 * that failed): only `serverStatus` is replaced, the drafts keep what the
-	 * user typed. A failure keeps the earlier status, except a refusal.
+	 * Every later read of the status: only `serverStatus` is replaced, the drafts
+	 * keep what the user typed. A refusal (Issue #1326) takes the status off the
+	 * screen and says so; any other failure is the caller's to show.
 	 */
-	async function rereadServerStatus(): Promise<void> {
+	async function readServerStatusAgain(): Promise<StatusRefresh> {
 		const result = await statusRequests.refresh(getServerStatus);
 		if (result.kind === 'ok') {
 			loadError = null;
-		} else if (result.kind === 'unavailable') {
+		} else if (result.kind === 'unavailable' && isRefusal(result.error)) {
 			loadError = toLoadError(result.error);
-			if (isRefusal(loadError)) serverStatus = null;
+			serverStatus = null;
 		}
+		return result;
+	}
+
+	/** After a failed apply, and the retry of a read that failed: a failure keeps the status. */
+	async function rereadServerStatus(): Promise<void> {
+		const result = await readServerStatusAgain();
+		if (result.kind === 'unavailable') loadError = toLoadError(result.error);
 	}
 
 	$effect(() => {
@@ -126,13 +133,11 @@
 
 	/**
 	 * Issue #219: re-read the live status for the firewall information
-	 * (before it copies anything). Only `serverStatus` is replaced - like the
-	 * failed-apply path below, the drafts keep what the user typed. `null`
-	 * `superseded` when an apply or a newer read came after it (nothing is
-	 * replaced then).
+	 * (before it copies anything). `superseded` when an apply or a newer read
+	 * came after it (nothing is replaced then).
 	 */
 	function refreshServerStatus(): Promise<StatusRefresh> {
-		return statusRequests.refresh(getServerStatus);
+		return readServerStatusAgain();
 	}
 
 	// Issue #214: the drafts above differ from the last loaded/applied
