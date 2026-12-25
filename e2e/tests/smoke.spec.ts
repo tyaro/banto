@@ -1212,6 +1212,60 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(openButtons.first()).toBeVisible();
 	});
 
+	// #1328: a failed load shows what the server answered (the ID an
+	// administrator looks up in the log) on both list modes and the detail page.
+	test('3d2b. items: a failed load shows the error ID; a successful reload clears it', async () => {
+		const body = JSON.stringify({ kind: 'storage', message: 'internal error (id: 1a2b3c4d)' });
+		const fail = (route: Route) =>
+			route.fulfill({ status: 500, contentType: 'application/json', body });
+		const banner = page.getByRole('alert').filter({ hasText: '読み込みに失敗しました' });
+		const openButtons = page.getByRole('button', { name: /^ID \d+ を開く$/ });
+		const listUrl = (url: URL) => url.pathname === '/api/items/list';
+		let itemId = '';
+
+		await page.goto('/items');
+		for (const mode of [SERVER_MODE, CLIENT_MODE]) {
+			await chooseItemsMode(page, mode);
+			await expectItemsMode(page, mode, true);
+			await expect(openButtons.first()).toBeVisible();
+			itemId = await rowItemId(page.getByRole('row').filter({ has: openButtons }).first());
+			await page.route(listUrl, fail);
+			try {
+				await page.goto('/items');
+				await expect(banner).toContainText('(ID: 1a2b3c4d)');
+				await expect(banner).not.toContainText('通信状態');
+				const size = page.viewportSize()!;
+				await page.setViewportSize({ width: 320, height: size.height });
+				await expect(banner).toBeVisible();
+				expect(await banner.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
+					0
+				);
+				await page.setViewportSize(size);
+			} finally {
+				await page.unroute(listUrl, fail);
+			}
+			await page.getByRole('button', { name: '再読み込み', exact: true }).click();
+			await expect(openButtons.first()).toBeVisible();
+			await expect(banner).toHaveCount(0);
+		}
+		// Back to the mode later scenarios expect (it is session-persisted).
+		await chooseItemsMode(page, SERVER_MODE);
+		await expectItemsMode(page, SERVER_MODE, true);
+
+		const oneUrl = (url: URL) => url.pathname === `/api/items/${itemId}`;
+		await page.route(oneUrl, fail);
+		try {
+			await page.goto(`/items/${itemId}`);
+			await expect(banner).toContainText('(ID: 1a2b3c4d)');
+			await expect(banner).not.toContainText('通信状態');
+		} finally {
+			await page.unroute(oneUrl, fail);
+		}
+		await page.getByRole('button', { name: '再読み込み', exact: true }).click();
+		await expect(page.getByRole('spinbutton', { name: /^価格/ })).toBeVisible();
+		await expect(banner).toHaveCount(0);
+	});
+
 	// #555 (4): the dashboard's 在庫僅少 tile opens /items on the `low-stock`
 	// view (the view id leaves the URL once applied), then a saved view round
 	// trip: save the current view, find it checked in the menu, delete it.

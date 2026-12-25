@@ -29,6 +29,7 @@
 	import { formatCount } from '#lib/banto/i18n.js';
 	import { gridMessages } from '#lib/banto/i18n.js';
 	import type { ResourceRow } from './types';
+	import ResourceLoadError from './ResourceLoadError.svelte';
 
 	interface Props {
 		/** The resource name (`createWindowedListResource` / `invalidate`). */
@@ -294,15 +295,9 @@
 <p class="note">{m['resource.rowCount']({ count: formatCount(windowed.totalCount) })}</p>
 
 {#if windowed.failures.length > 0}
-	<div class="load-error">
-		<p role="alert">
-			<strong>{m['resource.loadError']()}</strong>
-			<span>{m['resource.loadErrorDesc']()}</span>
-		</p>
-		<button type="button" class="banto-btn banto-btn--secondary" onclick={handleReload}>
-			{m['common.reload']()}
-		</button>
-	</div>
+	<!-- One banner for all failed blocks: the first block's, so it does not
+	     change (and is not read again) as later blocks fail too. -->
+	<ResourceLoadError error={windowed.failures[0].error} onReload={handleReload} />
 {/if}
 
 <div class="grid-wrap" bind:this={gridWrapEl}>
@@ -338,28 +333,6 @@
 		margin: 0 0 var(--banto-space-3);
 		color: var(--banto-text-muted);
 		font-size: var(--banto-font-size-sm);
-	}
-
-	.load-error {
-		flex: 0 0 auto;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--banto-space-3);
-		margin: 0 0 var(--banto-space-3);
-		padding: var(--banto-space-2) var(--banto-space-3);
-		border-left: 3px solid var(--banto-danger-solid);
-		border-radius: var(--banto-radius-sm);
-		background: var(--banto-danger-tint);
-		color: var(--banto-danger-tint-text);
-		font-size: var(--banto-font-size-md);
-	}
-
-	.load-error p {
-		margin: 0;
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--banto-space-1) var(--banto-space-2);
 	}
 
 	.grid-wrap {

@@ -30,6 +30,7 @@
 	import { LoadingState } from '@banto/ui';
 	import { ROW_READ_LIMIT, rowsTruncated } from './rowLimit';
 	import type { ResourceRow } from './types';
+	import ResourceLoadError from './ResourceLoadError.svelte';
 
 	interface Props {
 		/** The resource name (`createListResource` / `invalidate`). */
@@ -149,6 +150,13 @@
 		invalidate(name);
 	}
 
+	// #1328: kept while a reload runs (`load()` clears `error` as it starts), so
+	// the banner and its button stay put until the answer is in.
+	let shownError: typeof list.error = $state(null);
+	$effect(() => {
+		if (!list.loading) shownError = list.error;
+	});
+
 	let wasLoading = false;
 	$effect(() => {
 		const loading = list.loading;
@@ -195,6 +203,10 @@
 		</button>
 	{/if}
 </p>
+
+{#if shownError}
+	<ResourceLoadError error={shownError} onReload={() => void list.load()} />
+{/if}
 
 {#if list.loading && list.rows.length === 0}
 	<div class="loading">
