@@ -284,6 +284,13 @@ jobs:
         if: needs.changes.outputs.docs != 'true'
         run: node --test scripts/add-resource.test.mjs
 
+      # `banto.i18n = "raw"`（display プリセット）の読み取りと、そのときに
+      # verify:architecture の raw-jp-in-app と check-i18n-nonempty が飛ばすこと。
+      # リポジトリのコピーを作るので数十秒かかる。
+      - name: i18n mode switch tests
+        if: needs.changes.outputs.docs != 'true'
+        run: node --test scripts/i18n-mode.test.mjs
+
       # マニフェスト間の version 一致を強制する（CR-7 通常CI。タグ名一致は
       # リリース/タグワークフローで `node scripts/check-versions.mjs --tag <name>`
       # として別途検査する）。ルート package.json は private=0.0.0 で例外。
@@ -305,7 +312,9 @@ jobs:
 
       # Markdown の相対リンクの実在（docs だけの PR でも走る）。
       - name: Check doc links
-        run: pnpm check:doc-links
+        run: |
+          node --test scripts/check-doc-links.test.mjs
+          pnpm check:doc-links
 
       - name: Type check (svelte-check + tsc)
         if: needs.changes.outputs.docs != 'true'

@@ -44,6 +44,9 @@
 ジョブの一覧と増減は `.github/workflows/ci.yml` が一次情報（AGENTS.md「ビルドと検証」）。
 ここには運用で効く点だけを書く。
 
+週次の `tauri-check.yml`・`dock-exhaustive.yml`・`template-acceptance.yml` は、失敗すると追跡用の Issue を起票する
+（`external-consumer.yml` はタグのときだけ）。
+
 ### 2.1 必須チェックと `changes` ジョブ
 
 - PR の CI は `changes` ジョブが、検証した merge commit の base/head を artifact `ci-verified-base`
@@ -74,6 +77,7 @@
 ### 2.3 visual の基準画像
 
 - 基準画像は **Linux でだけ**作る。`visual-baselines.yml` を dispatch して再生成する（ローカルでは作らない）。
+  Windows の手元で流すと自分用の `-win32` の画像ができるだけで（`.gitignore` 済み）、比較の根拠にはならない。
   - 見た目が変わる PR は、**PR を作る前**に基準画像を作る。CI は `pull_request` と `main` への push でだけ起動し（`.github/workflows/ci.yml` の `on:`）、
     作業ブランチへの push だけでは走らないので、ブランチを push → `gh workflow run visual-baselines.yml --ref <branch>`（`commit` の既定は true。試すだけなら `-f commit=false`）→
     bot のコミットを待って PR を作る、とすると CI が 1 回で済む。委譲の指示にも書く。

@@ -87,11 +87,12 @@ below. Re-rendering the same build twice in one environment differs by
 exactly 0 pixels, so a red run always means something actually changed.
 
 **Baseline images are OS-specific.** Playwright appends the platform to
-each snapshot's filename (e.g. `...-linux.png`). This repo's baselines were
-generated on Linux; running `--update-snapshots` on macOS or Windows adds
-`-darwin`/`-win32` files alongside them rather than replacing them. Generate
-baselines on Linux (matches CI) unless you specifically need another
-platform's set.
+each snapshot's filename (e.g. `...-linux.png`). Only the Linux baselines
+are committed and compared in CI. Running the suite on Windows just creates
+your own local `-win32` images (gitignored): they are not a basis for any
+comparison, and can be stale relative to the current UI. Likewise, running
+`--update-snapshots` on macOS adds `-darwin` files alongside the Linux ones
+rather than replacing them; do not commit them.
 
 Without a Linux box, dispatch `.github/workflows/visual-baselines.yml` on the
 branch carrying the visual change: it regenerates the `-linux` baselines on
