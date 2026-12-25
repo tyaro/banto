@@ -5,7 +5,7 @@
  * offset of an element inside the content that scrolls by itself.
  *
  * jsdom has no layout (every `scrollTop` is 0 and nothing is clamped), so this runs in a real
- * browser. Same harness as `dock-persistent-focus.spec.ts`: on /tree/workspace-dock the spec
+ * browser. Same harness as `dock-persistent-focus.spec.ts`: on /dashboard the spec
  * imports the package's public entry and `svelte` through the dev server's `/@fs/` and mounts
  * its own `ThreePaneDock` with a `persistent` right pane over the page.
  */
@@ -42,8 +42,8 @@ async function mountHarness(
 	tabbed = false
 ): Promise<void> {
 	await primeThemeAndAuth(page, { theme: 'light', preset: 'standard' });
-	await page.goto('/tree/workspace-dock');
-	await expect(page.getByTestId('workspace-dock-center')).toBeVisible({ timeout: 60_000 });
+	await page.goto('/dashboard');
+	await expect(page.locator('[data-dock-host]')).toBeVisible({ timeout: 60_000 });
 	// The dev server may reload the page once more while it optimises deps: mount until it holds.
 	await expect(async () => {
 		const urls = await dockUrls(page);

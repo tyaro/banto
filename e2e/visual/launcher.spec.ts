@@ -112,7 +112,7 @@ test.describe('dock layout (primed)', () => {
 		await page.mouse.move(box.x + box.width / 2 + 3, box.y + box.height / 2 + 2);
 		await expect(tooltip).toBeHidden();
 	});
-
+	// [scaffold:commandPalette] begin
 	test('with the command palette open, Esc closes the palette and leaves the tooltip alone', async ({
 		page
 	}) => {
@@ -129,6 +129,7 @@ test.describe('dock layout (primed)', () => {
 		// The launcher yielded to the layer above: it did not mark the item quiet.
 		await expect(item).not.toHaveClass(/launcher__item--quiet/);
 	});
+	// [scaffold:commandPalette] end
 
 	test('a keyboard-shown tooltip hides on Esc, focus stays, and the next item shows its own (§7.2-3)', async ({
 		page
@@ -227,7 +228,7 @@ test.describe('dock layout (primed)', () => {
 		await expect.poll(barAlpha).toBeCloseTo(0.95, 2);
 	});
 });
-
+// [scaffold:glass] begin
 test('glass gives the header an 84% surface and the header and launcher a 16px blur', async ({
 	page
 }) => {
@@ -253,6 +254,7 @@ test('glass gives the header an 84% surface and the header and launcher a 16px b
 			.evaluate((el) => getComputedStyle(el, '::before').backdropFilter)
 	).toContain('blur(16px)');
 });
+// [scaffold:glass] end
 
 interface Box {
 	x: number;
@@ -586,7 +588,7 @@ test('settings: choosing Dock shows the opacity slider, which applies live; Side
 	await expect(page.locator('html')).not.toHaveAttribute('data-banto-shell-nav', 'launcher');
 	await expect(page.locator('html')).not.toHaveAttribute('data-banto-shell-launcher-position');
 });
-
+// [scaffold:glass] begin
 // #428 review: under glass the surfaces are already translucent, so the
 // tab bar mixes an opaque base (`--banto-shell-launcher-tabbar-base`) - the
 // 85% floor must hold there too, not drop to ~0.43-0.53.
@@ -607,3 +609,4 @@ test.describe('dock tab bar floor under glass', () => {
 		});
 	}
 });
+// [scaffold:glass] end

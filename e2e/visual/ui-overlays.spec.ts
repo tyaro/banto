@@ -294,7 +294,7 @@ test('non-zero exit: a leaving layer is unreachable by keyboard; reopening mid-e
 // backdrop-filter that way, does): the stacked Modal's backdrop then covers
 // only the Drawer, and a click left of the Drawer lands on the Drawer's own
 // backdrop. That click must not close the Drawer (and the Modal with it).
-test('glass: a click on the Drawer backdrop beside a stacked Modal closes nothing', async ({
+test('confined backdrop: a click on the Drawer backdrop beside a stacked Modal closes nothing', async ({
 	page
 }) => {
 	await primeThemeAndAuth(page, DIAGONAL_MATRIX[1]);

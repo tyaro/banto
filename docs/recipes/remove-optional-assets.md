@@ -100,6 +100,11 @@ scaffold の各 remover はこの手順を 1 対 1 で自動化したもの（`s
 scaffold が触らない箇所（`src-tauri` 側のポップアウト配線・システムメトリクス）は
 ここだけに手順がある。
 
+資産を外すと、その画面や機能を開く e2e も外す必要がある（#1379）。下の各節は e2e の全部は挙げないので、
+`scripts/scaffold.mjs` の該当 remover の `e2e/` の行（spec ごと消すもの、`[scaffold:<tag>]` の印で
+挟んだ区画を消すもの）を grep で見て合わせる。開く画面が残っていないかは
+`node --test scripts/e2e-routes.test.mjs scripts/a11y-pages.test.mjs` で確かめる。
+
 ### `@banto/dock-svelte`（ダッシュボードのドッキングレイアウト）
 
 `apps/admin-template/src/routes/(app)/dashboard/+page.svelte` の

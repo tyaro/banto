@@ -35,7 +35,7 @@ async function gotoDashboard(page: Page): Promise<void> {
 	await expect(page.getByRole('heading', { name: 'ダッシュボード' })).toBeVisible();
 	await expect(mainNav(page).getByRole('link', { name: 'ダッシュボード' })).toBeVisible();
 }
-
+// [scaffold:dock] begin
 /** The dashboard's View menu in the bar (#663 ①-C): its own fixed nav after the admin one. */
 function pageMenuNav(page: Page): Locator {
 	return page.getByRole('navigation', { name: 'ページのメニュー' });
@@ -45,6 +45,7 @@ function pageMenuNav(page: Page): Locator {
 function pageHeaderViewButton(page: Page): Locator {
 	return page.getByRole('main').getByRole('button', { name: '表示', exact: true });
 }
+// [scaffold:dock] end
 
 /**
  * Leaves the bar a fixed, small room. The production nav has few entries, so
@@ -52,9 +53,18 @@ function pageHeaderViewButton(page: Page): Locator {
  * fonts; capping the bar (still above the "その他" button's width, so not the
  * §4.9 fallback) makes the overflow certain without counting items. The cap
  * includes the admin nav and the dashboard's View menu (#663 ①-C).
+ * A scaffolded copy has fewer entries (#1379), so the cap tightens until "その他" shows.
  */
 async function narrowTheBar(page: Page): Promise<void> {
-	await page.addStyleTag({ content: 'header .menubar { max-width: 340px; }' });
+	const more = mainNav(page).getByRole('button', { name: /その他/ });
+	for (const width of [340, 300, 260]) {
+		await page.addStyleTag({ content: `header .menubar { max-width: ${width}px; }` });
+		const shown = await more.waitFor({ timeout: 2_000 }).then(
+			() => true,
+			() => false
+		);
+		if (shown) return;
+	}
 }
 
 async function focusedText(page: Page): Promise<string> {
@@ -81,7 +91,9 @@ test.describe('menu bar layout (primed)', () => {
 		await expect(header.getByRole('navigation', { name: '管理ナビゲーション' })).toBeVisible();
 		// D6: the search is the icon only, the page title stays.
 		await expect(header.locator('.search-pill')).toBeHidden();
+		// [scaffold:commandPalette] begin
 		await expect(header.getByRole('button', { name: /コマンドパレットを開く/ })).toBeVisible();
+		// [scaffold:commandPalette] end
 		await expect(header.locator('.page-title')).toHaveText('ダッシュボード');
 	});
 
@@ -193,6 +205,9 @@ test.describe('menu bar layout (primed)', () => {
 		await moved.click();
 		// `/settings` redirects to its first section, so allow a sub-path.
 		await expect(page).toHaveURL(new RegExp(`${href}(/[^/]+)?$`));
+		// The page it went to may have no View menu: with few entries (a scaffolded copy) there is
+		// then room for all of them again.
+		await narrowTheBar(page);
 		await expect(more).toHaveClass(/active/);
 	});
 
@@ -245,7 +260,7 @@ test.describe('menu bar layout (primed)', () => {
 		await page.setViewportSize({ width: 1200, height: 800 });
 		await expect(mainNav(page).getByRole('link', { name: 'ダッシュボード' })).toBeFocused();
 	});
-
+	// [scaffold:dock] begin
 	test("the dashboard's View menu is in the bar while it shows, in the page header otherwise (#663 ①-C)", async ({
 		page
 	}) => {
@@ -313,6 +328,7 @@ test.describe('menu bar layout (primed)', () => {
 		await expect(pageHeaderViewButton(page)).toBeVisible();
 		await expect(pageHeaderViewButton(page)).not.toBeFocused();
 	});
+	// [scaffold:dock] end
 
 	test('an open admin dropdown closes when the drawer stands in (§4.9)', async ({ page }) => {
 		await page.setViewportSize({ width: 1000, height: 800 });

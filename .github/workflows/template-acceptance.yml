@@ -35,6 +35,7 @@ on:
       - 'scripts/rename.test.mjs'
       - 'scripts/scaffold.test.mjs'
       - 'scripts/a11y-pages.test.mjs'
+      - 'scripts/e2e-routes.test.mjs'
       - 'scripts/scaffold.mjs'
       - 'scripts/check-doc-links.mjs'
       - 'scripts/lib/template-edit.mjs'
@@ -84,6 +85,7 @@ on:
       - 'scripts/rename.test.mjs'
       - 'scripts/scaffold.test.mjs'
       - 'scripts/a11y-pages.test.mjs'
+      - 'scripts/e2e-routes.test.mjs'
       - 'scripts/scaffold.mjs'
       - 'scripts/check-doc-links.mjs'
       - 'scripts/lib/template-edit.mjs'
@@ -157,7 +159,7 @@ jobs:
 
       # 軽量ガード: rename/scaffold が約束どおりの書き換えを行い、--dry-run が無変更なこと。
       - name: rename / scaffold integration tests
-        run: node --test scripts/rename.test.mjs scripts/scaffold.test.mjs scripts/a11y-pages.test.mjs
+        run: node --test scripts/rename.test.mjs scripts/scaffold.test.mjs scripts/a11y-pages.test.mjs scripts/e2e-routes.test.mjs
 
       # end-to-end: 実際にコピー＆リネームして、リネーム後のテンプレートが
       # 型検査・cargo check を通ることを確認する（第三者導線の証明）。
@@ -291,10 +293,11 @@ jobs:
         working-directory: ${{ env.DEST }}
         run: pnpm verify:architecture
 
-      # axe の走査（#1343）に、この preset で消えた画面を開く項目が残っていないこと。
-      - name: Accessibility scan targets exist in the scaffolded copy
+      # axe の走査（#1343）とほかの e2e の spec に、この preset で消えた画面を開くものが
+      # 残っていないこと（#1379）。
+      - name: e2e targets exist in the scaffolded copy
         working-directory: ${{ env.DEST }}
-        run: node --test scripts/a11y-pages.test.mjs
+        run: node --test scripts/a11y-pages.test.mjs scripts/e2e-routes.test.mjs
 
       # scaffold が消したものを指す Markdown の相対リンクが残っていないこと。
       # コピーには .git が無い（rsync で除外）ので、git の追跡対象を作ってから検査する。

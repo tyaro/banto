@@ -5,7 +5,7 @@
  * The tabs now shrink and the titles turn into an ellipsis, whichever tab is in front.
  *
  * jsdom has no layout, so this runs in a real browser. Same harness as the other dock specs:
- * on /tree/workspace-dock the spec imports the package's public entry and `svelte` through the
+ * on /dashboard the spec imports the package's public entry and `svelte` through the
  * dev server's `/@fs/` and mounts its own `DockHost` in a 240px box.
  */
 import { expect, test } from '@playwright/test';
@@ -20,8 +20,8 @@ test('a 240px tab strip with three tabs does not overflow, for each front tab', 
 	page
 }) => {
 	await primeThemeAndAuth(page, { theme: 'light', preset: 'standard' });
-	await page.goto('/tree/workspace-dock');
-	await expect(page.getByTestId('workspace-dock-center')).toBeVisible({ timeout: 60_000 });
+	await page.goto('/dashboard');
+	await expect(page.locator('[data-dock-host]')).toBeVisible({ timeout: 60_000 });
 	// The dev server may reload the page once more while it optimises deps: mount until it holds.
 	await expect(async () => {
 		const urls = await dockUrls(page);

@@ -569,7 +569,7 @@ test('at 390px the band wraps instead of widening the page, and it is not printe
 	await page.emulateMedia({ media: 'print' });
 	await expect(band(page)).toBeHidden();
 });
-
+// [scaffold:dock] begin
 test('a screen without the shell (a popped-out panel) shows the band too', async ({ page }) => {
 	await attach(page, newServer());
 	await page.goto('/dashboard?banto-messages=try:fr');
@@ -591,6 +591,7 @@ test("a panel's window title (kept by the browser's history) is never a text tha
 	await expect(page.getByText('Tendance mensuelle').first()).toBeVisible();
 	await expect(page).toHaveTitle(copy.ja['panels.monthly']);
 });
+// [scaffold:dock] end
 
 /** Opens a screen with a trial of `fr` whose guard cannot verify the session: the 503 page, the language shown. */
 async function openOnErrorPage(page: Page, server: Server) {

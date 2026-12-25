@@ -7,18 +7,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DIAGONAL_MATRIX } from './theme';
+import { bantoCss } from './theme-css';
 
 const prefix = '/__grid-error-fixture/';
 const requireGrid = createRequire(
 	new URL('../../packages/grid-svelte/package.json', import.meta.url)
 );
-const themeCss = readFileSync(
-	new URL('../../packages/theme/src/css/banto.css', import.meta.url),
-	'utf8'
-).replace(
-	"@import './banto-glass.css';",
-	readFileSync(new URL('../../packages/theme/src/css/banto-glass.css', import.meta.url), 'utf8')
-);
+const themeCss = bantoCss();
 let bundleDir: string;
 
 test.beforeAll(async () => {

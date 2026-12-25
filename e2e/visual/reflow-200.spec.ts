@@ -43,7 +43,7 @@ for (const path of ['/items', '/dashboard']) {
 		expect(widths.scroll, (await stray(page)).join('\n')).toBeLessThanOrEqual(widths.client);
 	});
 }
-
+// [scaffold:commandPalette] begin
 test('the header search pill keeps its shortcut inside the frame at 200% text', async ({
 	page
 }) => {
@@ -82,6 +82,7 @@ test('the header search pill keeps the shortcut inside its frame at 100% text', 
 	expect(m.pill, JSON.stringify(m)).toBeLessThanOrEqual(30);
 	expect(m.pill - m.kbd, JSON.stringify(m)).toBeGreaterThanOrEqual(0);
 });
+// [scaffold:commandPalette] end
 
 test('a small button grows with its label instead of overflowing at 200% text', async ({
 	page

@@ -481,6 +481,30 @@ function removeCharts() {
 		`	'chart-gallery': ChartColumn,
 `
 	);
+	// 「見本」グループの試験（demo）はチャート見本のリンクを 1 つの項目として使う。残る /theme-lab に替える。
+	const groups = 'e2e/demo/menubar-groups.spec.ts';
+	swapText(
+		groups,
+		'menubar-groups.spec: 使う見本をテーマを試すに',
+		`'チャート見本'`,
+		`'テーマを試す'`
+	);
+	swapText(
+		groups,
+		'menubar-groups.spec: 遷移先を /theme-lab に',
+		`\\/chart-gallery$`,
+		`\\/theme-lab$`
+	);
+	drop(
+		'e2e/demo/nav-group.spec.ts',
+		'nav-group.spec: 一覧からチャート見本を除去',
+		`\t\t'チャート見本',\n`
+	);
+	drop(
+		'e2e/demo/nav-group.spec.ts',
+		'nav-group.spec: dock のチャート見本の確認を除去',
+		`\tawait expect(main.getByRole('link', { name: 'チャート見本' })).toBeVisible();\n`
+	);
 	// /theme-lab（テーマを試すデモ専用ルート）はチャート見本の部分だけを charts と
 	// 一緒に外す（ページ本体は charts なしでも使えるので残す）。ThemeLabCharts.svelte
 	// と、ページの import・チャートの節（`[scaffold:charts]` の印で挟む）・文言キーを消す。
@@ -501,6 +525,16 @@ function removeCharts() {
 	removeFile('e2e/visual/chart-messages.spec.ts', 'e2e/visual/chart-messages.spec.ts 削除');
 	// axe の走査（#1343）: チャート見本の 2 画面、チャートの描画待ち、印を選んだダッシュボードの走査。
 	cutEveryMarked('e2e/visual/a11y.spec.ts', 'a11y.spec: チャートの走査を除去', 'charts', 3);
+	// チャートの画面・印だけを試す spec（#1379）と、visual.spec のチャート見本・印を選んだダッシュボード。
+	removeFile('e2e/visual/chart-marks.spec.ts', 'e2e/visual/chart-marks.spec.ts 削除');
+	removeFile('e2e/visual/chart-label-font.spec.ts', 'e2e/visual/chart-label-font.spec.ts 削除');
+	cutEveryMarked('e2e/visual/visual.spec.ts', 'visual.spec: チャートの撮影を除去', 'charts', 4);
+	cutEveryMarked(
+		'e2e/visual/page-titles.spec.ts',
+		'page-titles.spec: チャート見本を除去',
+		'charts',
+		1
+	);
 	for (const [file, label] of [
 		[MSG_JA, 'messages/ja'],
 		[MSG_EN, 'messages/en']
@@ -571,9 +605,43 @@ function removeControlRoomZoomSpec() {
 	if (fs.existsSync(path.join(repoRoot, rel))) removeFile(rel, `${rel} 削除`);
 }
 
+/**
+ * `/tree/workspace-dock`（3 ペインの dock 版の画面）だけを試す e2e（#1379）。この画面は tree と dock の
+ * どちらを外しても無くなるので、先に外れた側で消す（`removeControlRoomZoomSpec` と同じ扱い）。
+ */
+function removeTreeDockE2e() {
+	for (const rel of [
+		'e2e/demo/dock-layout-commit.spec.ts',
+		'e2e/visual/three-pane-workspace-dock.spec.ts'
+	])
+		if (fs.existsSync(path.join(repoRoot, rel))) removeFile(rel, `${rel} 削除`);
+	const visual = path.join(repoRoot, 'e2e/visual/visual.spec.ts');
+	if (fs.existsSync(visual) && fs.readFileSync(visual, 'utf8').includes('[scaffold:tree-dock]'))
+		cutEveryMarked(
+			'e2e/visual/visual.spec.ts',
+			'visual.spec: dock の 3 ペインを除去',
+			'tree-dock',
+			1
+		);
+}
+
 function removeDock() {
 	// script 2 領域、markup 5 領域（表示メニュー / 幅の計測 / dock / メモ確認 / snippet）、CSS 1 領域。
 	cutEveryMarked(DASH, 'dashboard: dock の配線と CSS 除去', 'dock', 8);
+	// #1379: pop-out の窓（/panel。dock と一緒に消える）と、dock が前提の試験。
+	removeFile('e2e/visual/panel-window-sr.spec.ts', 'e2e/visual/panel-window-sr.spec.ts 削除');
+	cutEveryMarked(
+		'e2e/visual/message-trial.spec.ts',
+		'message-trial.spec: /panel の試験を除去',
+		'dock',
+		1
+	);
+	cutEveryMarked(
+		'e2e/visual/menubar.spec.ts',
+		'menubar.spec: dock の表示メニューの試験を除去',
+		'dock',
+		2
+	);
 	// W2: 既定の配置・dock の高さ・保存キー・保存値の確かめ。dock の型を import する。
 	removeFile(`${APP}/src/lib/banto/dashboardLayout.ts`, 'dashboardLayout.ts 削除');
 	removeFile(`${APP}/src/lib/banto/dashboardLayout.test.ts`, 'dashboardLayout.test.ts 削除');
@@ -644,6 +712,15 @@ function removeDock() {
 	cutEveryMarked(THEME_LAB, 'theme-lab: 背景レイヤーの見本へのリンク除去', 'dock', 2);
 	removeFile('e2e/demo/workspace-background.spec.ts', 'e2e/demo/workspace-background.spec.ts 削除');
 	removeControlRoomZoomSpec();
+	// #1379: ダッシュボードの上に自前の dock を載せる 3 本（と harness）。dock が無いと成り立たない。
+	for (const rel of [
+		'e2e/demo/dock-persistent-focus.spec.ts',
+		'e2e/demo/dock-persistent-scroll.spec.ts',
+		'e2e/demo/dock-tab-strip-overflow.spec.ts',
+		'e2e/demo/dock-harness.ts'
+	])
+		removeFile(rel, `${rel} 削除`);
+	removeTreeDockE2e();
 	for (const [file, label] of [
 		[MSG_JA, 'messages/ja'],
 		[MSG_EN, 'messages/en']
@@ -772,6 +849,23 @@ function dropListItem(rel, label, item, indent) {
  * src-tauri（lib.rs / Cargo）は本サンドボックスでは非コンパイル（コードレビュー担保）。
  */
 function removeGlass() {
+	// --- visual 系の e2e（#1379） ---
+	// 組の片側は dark/glass。glass が無いと Standard で表示されるので、組と試験名を使えるテーマに合わせる。
+	swapText(
+		'e2e/visual/theme.ts',
+		'visual: FULL_MATRIX から glass を除去',
+		`,\n\t{ theme: 'light', preset: 'glass' },\n\t{ theme: 'dark', preset: 'glass' }\n];`,
+		`\n];`
+	);
+	swapText(
+		'e2e/visual/theme.ts',
+		'visual: DIAGONAL_MATRIX の dark を standard に',
+		`{ theme: 'light', preset: 'standard' },\n\t{ theme: 'dark', preset: 'glass' }\n];`,
+		`{ theme: 'light', preset: 'standard' },\n\t{ theme: 'dark', preset: 'standard' }\n];`
+	);
+	// ガラス調そのものを確かめる試験。
+	cutEveryMarked('e2e/visual/launcher.spec.ts', 'launcher.spec: glass の試験除去', 'glass', 2);
+
 	// --- テーマパッケージ ---
 	dropPresetToken('glass');
 	dropAppHtmlPreset('glass');
@@ -1193,6 +1287,37 @@ function removeCommandPalette() {
 		1
 	);
 
+	cutEveryMarked(
+		'e2e/tests-public-viewer/public-viewer.spec.ts',
+		'public-viewer.spec: パレットの確認を除去',
+		'commandPalette',
+		1
+	);
+	cutEveryMarked(
+		'e2e/visual/visual.spec.ts',
+		'visual.spec: パレットの撮影を除去',
+		'commandPalette',
+		1
+	);
+	// パレットを開く・検索の枠（パレットの入口）を見る試験（#1379）。
+	cutEveryMarked(
+		'e2e/visual/launcher.spec.ts',
+		'launcher.spec: パレットの試験を除去',
+		'commandPalette',
+		1
+	);
+	cutEveryMarked(
+		'e2e/visual/menubar.spec.ts',
+		'menubar.spec: パレットのボタンの確認を除去',
+		'commandPalette',
+		1
+	);
+	cutEveryMarked(
+		'e2e/visual/reflow-200.spec.ts',
+		'reflow-200.spec: 検索の枠の試験を除去',
+		'commandPalette',
+		1
+	);
 	removeFile(`${APP}/src/lib/components/CommandPalette.svelte`, 'CommandPalette.svelte 削除');
 	removeFile(`${APP}/src/lib/commandPalette.svelte.ts`, 'commandPalette.svelte.ts 削除');
 	removeFile(`${APP}/src/lib/commands.ts`, 'commands.ts 削除');
@@ -1868,6 +1993,37 @@ function removeGlassSrcTauri() {
 function removeTree() {
 	// axe の走査（#1343）: 消える /tree を開く項目。
 	cutEveryMarked('e2e/visual/a11y.spec.ts', 'a11y.spec: /tree の走査を除去', 'tree', 1);
+	// #1379: /tree/workspace を開く spec と撮影。
+	removeFile(
+		'e2e/visual/three-pane-workspace.spec.ts',
+		'e2e/visual/three-pane-workspace.spec.ts 削除'
+	);
+	cutEveryMarked('e2e/visual/visual.spec.ts', 'visual.spec: 3 ペインの撮影を除去', 'tree', 1);
+	cutEveryMarked('e2e/visual/page-titles.spec.ts', 'page-titles.spec: /tree を除去', 'tree', 1);
+	// メニューバーの試験は主要ナビの全項目を数える。
+	swapText(
+		'e2e/visual/menubar.spec.ts',
+		'menubar.spec: MAIN_LINKS からツリービュー除去',
+		`'ツリービュー', `,
+		``
+	);
+	swapText(
+		'e2e/visual/menubar.spec.ts',
+		'menubar.spec: MAIN_PATHS から /tree 除去',
+		`'/tree', `,
+		``
+	);
+	// dock の文言の試験は 2 画面を回す。dock を残すコピーではダッシュボードだけにする（dock を先に外すと
+	// spec ごと無い）。
+	const dockI18n = 'e2e/visual/dock-i18n.spec.ts';
+	if (fs.existsSync(path.join(repoRoot, dockI18n)))
+		swapText(
+			dockI18n,
+			'dock-i18n.spec: /tree/workspace-dock を除去',
+			`, '/tree/workspace-dock']`,
+			`]`
+		);
+	removeTreeDockE2e();
 
 	// (1) デモルートとサンプルデータ
 	removeDir(`${APP}/src/routes/(app)/tree`, 'tree デモルート削除');
@@ -2410,6 +2566,8 @@ function replaceE2eForDisplay() {
 		'e2e: スモークを display の1シナリオに差し替え'
 	);
 	removeDir('e2e/tests-public-viewer', 'e2e: 閲覧公開スイート削除');
+	// 元の smoke と閲覧公開だけが使う helper（/items を開く）。
+	removeFile('e2e/tests/session-check-outage.ts', 'e2e: セッション確認の失敗の helper 削除');
 	removeDir('e2e/visual', 'e2e: ビジュアル回帰 + axe-core スイート削除');
 	removeDir('e2e/tests-add-resource', 'e2e: リソース生成の確認スイート削除（#715）');
 	// demo スイートは `../visual/theme` を import し、project も webServer も下で外れる。

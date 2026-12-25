@@ -16,11 +16,15 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		['/items', copy['nav.items'], resource],
 		['/items/new', copy['resource.createTitle'].replace('{resource}', resource)],
 		['/items/1', copy['resource.editTitle'].replace('{resource}', resource)],
+		// [scaffold:tree] begin
 		['/tree', copy['nav.tree']],
+		// [scaffold:tree] end
 		['/users', copy['nav.users']],
 		['/audit-log', copy['nav.auditLog']],
 		['/ui-demo', copy['nav.uiDemo']],
+		// [scaffold:charts] begin
 		['/chart-gallery', copy['nav.chartGallery']],
+		// [scaffold:charts] end
 		['/theme-lab', copy['nav.themeLab']],
 		['/settings/account', copy['nav.settings']]
 	];
