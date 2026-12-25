@@ -345,6 +345,7 @@
   "resource.importRun": "Run import",
   "resource.csvEmpty": "The CSV file has no data",
   "resource.csvUnreadable": "This file cannot be read (it is neither UTF-8 nor Shift_JIS). In Excel, save it again as \"CSV UTF-8 (Comma delimited)\"",
+  "resource.csvReadFailed": "The file could not be read ({reason}). Check that it has not been moved or deleted and that you may open it, then select it again",
   "resource.importIdInvalid": "Enter an integer ID (leave blank to create a new record)",
   "resource.updatedCount": "Updated {count} records",
   "resource.skippedCells": "Skipped {count} cells",

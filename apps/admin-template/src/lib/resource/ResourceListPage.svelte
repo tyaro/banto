@@ -1492,6 +1492,7 @@
 	let importFileInput: HTMLInputElement | undefined = $state();
 
 	function handleImportButtonClick(): void {
+		if (importSubmitting) return;
 		if (importOption?.available && !importOption.available()) {
 			notify('info', m['resource.importUnavailable']());
 			return;
@@ -1508,6 +1509,7 @@
 		label: string;
 		icon: typeof Plus;
 		primary: boolean;
+		disabled?: boolean;
 		run: () => void;
 	}
 	const emptyActions = $derived.by((): EmptyAction[] => {
@@ -1529,6 +1531,7 @@
 				label: m['resource.emptyImport'](),
 				icon: Upload,
 				primary: false,
+				disabled: importSubmitting,
 				run: handleImportButtonClick
 			});
 		}
@@ -1541,22 +1544,36 @@
 			(mode === 'client' ? clientGridState.filters : serverGridState.filters).length > 0
 	);
 
-	/** Counts file selections: reading is async, and only the latest one may set the preview. */
+	/**
+	 * Counts file selections: reading is async, and only the latest one may set
+	 * the preview. A selection also removes the preview on screen at once, so no
+	 * import can run while a file is being read.
+	 */
 	let importSelection = 0;
 
 	async function handleImportFileChange(event: Event): Promise<void> {
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		input.value = ''; // allow re-selecting the same file (e.g. after fixing it) later
-		if (!file || !importOption) return;
+		// No new file while an import runs (its controls are disabled too).
+		if (!file || !importOption || importSubmitting) return;
 		const selection = ++importSelection;
-		const bytes = new Uint8Array(await file.arrayBuffer());
+		importPreview = null;
 		// Another file was selected, or the page was left, while this one was read.
-		if (selection !== importSelection || destroyed) return;
+		const stale = () => selection !== importSelection || destroyed;
+		let bytes: Uint8Array;
+		try {
+			bytes = new Uint8Array(await file.arrayBuffer());
+		} catch (err) {
+			if (stale()) return;
+			const reason = err instanceof Error ? err.message : String(err);
+			notify('error', m['resource.csvReadFailed']({ reason }));
+			return;
+		}
+		if (stale()) return;
 		const decoded = decodeCsvBytes(bytes);
 		if (!decoded) {
 			notify('error', m['resource.csvUnreadable']());
-			importPreview = null;
 			return;
 		}
 		// Base columns, not the permission-narrowed ones: `editable` there marks
@@ -1580,6 +1597,10 @@
 	async function executeImport(): Promise<void> {
 		const preview = importPreview;
 		if (!preview || !importOption || !canRunImport(preview)) return;
+		// The result goes to the panel only if this preview is still the one shown.
+		// Compared by number: `$state` proxies the object. The notification and
+		// the list reload happen either way.
+		const selection = importSelection;
 
 		importSubmitting = true;
 		try {
@@ -1589,7 +1610,7 @@
 				// Keep the panel open so the user sees exactly what to fix. A
 				// partial apply (a `run` that is not all-or-nothing) still
 				// changed rows: reload the list, and the run button stays off.
-				importPreview = withImportResult(preview, result);
+				if (selection === importSelection) importPreview = withImportResult(preview, result);
 				if (result.created + result.updated > 0) {
 					notify(
 						'error',
@@ -1611,7 +1632,7 @@
 				// Both grids subscribe to `invalidate(<resource>)`: the server grid
 				// refetches its blocks, the client grid its full list.
 				invalidate(name);
-				importPreview = null;
+				if (selection === importSelection) importPreview = null;
 			}
 		} catch (err) {
 			notify('error', isProviderError(err) ? err.message : String(err));
@@ -1884,6 +1905,7 @@
 						<MenuItem
 							label={m['resource.importCsv']()}
 							icon={Upload}
+							disabled={importSubmitting}
 							onSelect={handleImportButtonClick}
 						/>
 					{/if}
@@ -1896,6 +1918,7 @@
 					accept=".csv,.txt"
 					aria-label={m['resource.importCsv']()}
 					bind:this={importFileInput}
+					disabled={importSubmitting}
 					onchange={handleImportFileChange}
 				/>
 			{/if}
@@ -2107,6 +2130,7 @@
 				type="button"
 				class={['banto-btn', action.primary ? 'banto-btn--primary' : 'banto-btn--secondary']}
 				data-empty-action={action.key}
+				disabled={action.disabled}
 				onclick={action.run}
 			>
 				<action.icon size={16} aria-hidden="true" />

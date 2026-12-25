@@ -345,6 +345,7 @@
   "resource.importRun": "インポート実行",
   "resource.csvEmpty": "CSVにデータがありません",
   "resource.csvUnreadable": "このファイルは読み込めません（UTF-8 でも Shift_JIS でもありません）。Excel では「CSV UTF-8（コンマ区切り）」で保存し直してください",
+  "resource.csvReadFailed": "ファイルを読み込めませんでした（{reason}）。ファイルの移動・削除や権限を確認して、選び直してください",
   "resource.importIdInvalid": "整数のIDを指定してください（新規作成する場合は空欄にしてください）",
   "resource.updatedCount": "{count}件更新しました",
   "resource.skippedCells": "{count}セルはスキップされました",
