@@ -2,14 +2,17 @@
 	import { onMount } from 'svelte';
 	import { MessageSquareText } from '@lucide/svelte';
 	import { Button, SurfaceCard } from '@banto/ui';
-	import { isProviderError } from '@banto/admin-core';
+	import { isProviderError, type ProviderError } from '@banto/admin-core';
+	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
+	import { toLoadError } from '#lib/resource/loadFailure.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { getLoginNotice, setLoginNotice } from '#lib/banto/loginNotice.js';
 	import { errorMessage } from './shared';
 
 	let notice = $state('');
 	let loading = $state(true);
-	let loadFailed = $state(false);
+	// Issue #1326: a failed read draws no field or save button.
+	let loadError = $state<ProviderError | null>(null);
 	let saving = $state(false);
 	let feedback = $state('');
 	function noticeError(error: unknown): string {
@@ -27,13 +30,11 @@
 
 	async function load(): Promise<void> {
 		loading = true;
-		loadFailed = false;
-		feedback = '';
 		try {
 			notice = await getLoginNotice();
+			loadError = null;
 		} catch (error) {
-			loadFailed = true;
-			feedback = noticeError(error);
+			loadError = toLoadError(error);
 		} finally {
 			loading = false;
 		}
@@ -45,7 +46,7 @@
 
 	async function save(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
-		if (saving || loading || loadFailed) return;
+		if (saving || loading || loadError) return;
 		saving = true;
 		feedback = '';
 		if ([...notice.trim()].length > 200) {
@@ -72,26 +73,25 @@
 			<p>{m['settings.loginNoticeDesc']()}</p>
 		</div>
 	</div>
-	<form onsubmit={save}>
-		<label class="banto-field banto-field--stacked">
-			<input
-				class="banto-field-control"
-				type="text"
-				bind:value={notice}
-				disabled={loading || saving || loadFailed}
-			/>
-			<span class="banto-field-label">{m['settings.loginNoticeLabel']()}</span>
-		</label>
-		<div class="save-row">
-			<Button type="submit" variant="primary" loading={saving} disabled={loading || loadFailed}>
-				{m['settings.loginNoticeSave']()}
-			</Button>
-			{#if loadFailed}
-				<Button type="button" variant="secondary" onclick={load}>
-					{m['settings.loginNoticeRetry']()}
+	{#if loadError}
+		<ResourceLoadFailure error={loadError} onReload={() => void load()} />
+	{:else}
+		<form onsubmit={save}>
+			<label class="banto-field banto-field--stacked">
+				<input
+					class="banto-field-control"
+					type="text"
+					bind:value={notice}
+					disabled={loading || saving}
+				/>
+				<span class="banto-field-label">{m['settings.loginNoticeLabel']()}</span>
+			</label>
+			<div class="save-row">
+				<Button type="submit" variant="primary" loading={saving} disabled={loading}>
+					{m['settings.loginNoticeSave']()}
 				</Button>
-			{/if}
-		</div>
-		{#if feedback}<p class="note" role="status">{feedback}</p>{/if}
-	</form>
+			</div>
+			{#if feedback}<p class="note" role="status">{feedback}</p>{/if}
+		</form>
+	{/if}
 </SurfaceCard>

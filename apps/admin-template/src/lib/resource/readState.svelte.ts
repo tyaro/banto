@@ -4,7 +4,8 @@
  * read STARTS, so a screen reading it directly would drop the failure (and show
  * the empty numbers) while a reload is in flight.
  */
-import { isProviderError, type ListResource, type ProviderError } from '@banto/admin-core';
+import type { ListResource, ProviderError } from '@banto/admin-core';
+import { isRefusal } from './loadFailure';
 
 export interface ReadState {
 	/** The last SETTLED read's failure: kept while the next read is in flight. */
@@ -17,13 +18,6 @@ export interface ReadState {
 	readonly loaded: boolean;
 	/** Stop following the list. Call from the owner's cleanup. */
 	dispose(): void;
-}
-
-function isRefusal(error: ProviderError | null): boolean {
-	return (
-		isProviderError(error) &&
-		(error.body.kind === 'forbidden' || error.body.kind === 'unauthorized')
-	);
 }
 
 /** Call before the first `load()`. */

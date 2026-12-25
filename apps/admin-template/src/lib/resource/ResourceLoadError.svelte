@@ -5,7 +5,7 @@
 	 */
 	import type { ProviderError } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
-	import { isInternalFailure, loadFailureDetail } from './loadFailure';
+	import { isInternalFailure, isRefusal, loadFailureDetail } from './loadFailure';
 
 	interface Props {
 		error: ProviderError;
@@ -20,7 +20,9 @@
 <div class="load-error">
 	<p role="alert">
 		<strong>{m['resource.loadError']()}</strong>
-		{#if !isInternalFailure(error)}<span>{m['resource.loadErrorDesc']()}</span>{/if}
+		{#if !isInternalFailure(error) && !isRefusal(error)}
+			<span>{m['resource.loadErrorDesc']()}</span>
+		{/if}
 		{#if detail !== null}<span>{detail}</span>{/if}
 	</p>
 	<button type="button" class="banto-btn banto-btn--secondary" onclick={onReload}>

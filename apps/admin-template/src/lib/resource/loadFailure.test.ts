@@ -1,7 +1,13 @@
 import { ProviderError } from '@banto/admin-core';
 import { describe, expect, it } from 'vitest';
 import * as m from '#lib/paraglide/messages.js';
-import { isInternalFailure, loadFailureDescription, loadFailureDetail } from './loadFailure';
+import {
+	isInternalFailure,
+	isRefusal,
+	loadFailureDescription,
+	loadFailureDetail,
+	toLoadError
+} from './loadFailure';
 
 const HINT = 'try again';
 
@@ -29,9 +35,24 @@ describe('load failure text', () => {
 		const other = new ProviderError({ kind: 'other', message: 'Failed to fetch' });
 		expect(loadFailureDescription(other, HINT)).toBe('try again Failed to fetch');
 		expect(isInternalFailure(other)).toBe(false);
-		const forbidden = new ProviderError({ kind: 'forbidden' });
-		expect(loadFailureDetail(forbidden)).toBe(forbidden.message);
-		expect(isInternalFailure(forbidden)).toBe(false);
+	});
+
+	it.each([
+		['forbidden', () => m['resource.loadErrorForbidden']()],
+		['unauthorized', () => m['resource.loadErrorUnauthorized']()]
+	] as const)('says only why when refused (%s), without the reload hint', (kind, text) => {
+		const error = new ProviderError({ kind });
+		expect(isRefusal(error)).toBe(true);
+		expect(loadFailureDescription(error, HINT)).toBe(text());
+		expect(loadFailureDetail(error)).toBe(text());
+		expect(isInternalFailure(error)).toBe(false);
+	});
+
+	it('wraps whatever a read threw', () => {
+		const known = new ProviderError({ kind: 'storage', message: 'x' });
+		expect(toLoadError(known)).toBe(known);
+		expect(toLoadError('boom').body).toEqual({ kind: 'other', message: 'boom' });
+		expect(isRefusal(toLoadError('boom'))).toBe(false);
 	});
 
 	it('adds nothing for an exception that is not a ProviderError', () => {

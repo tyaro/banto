@@ -3967,6 +3967,78 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await page.goto('/items');
 	});
 
+	// #1326 (the settings sections): a failed read is not a default, "off" or
+	// "nothing there" - no field or save button until it is read.
+	test('12e. settings: a failed load shows the failure, nothing to save, and a retry (#1326)', async () => {
+		const days = page.getByLabel('保持日数');
+		const save = page.getByRole('button', { name: '保存', exact: true });
+		const create = page.getByRole('button', { name: '今すぐバックアップ' });
+		const auditConfig = (url: URL) => url.pathname === '/api/audit-log/config';
+		const backups = (url: URL) => url.pathname === '/api/backups';
+		for (const [status, text] of [
+			[500, '(ID: 1a2b3c4d)'],
+			[403, FORBIDDEN]
+		] as const) {
+			await page.route(auditConfig, failItems[status]);
+			try {
+				await page.goto('/settings/data');
+				await expect(loadFailed()).toContainText(text);
+				await expect(loadFailed()).toHaveCount(1);
+				await expect(days).toHaveCount(0);
+				await expect(save).toHaveCount(0);
+				// The other card is not taken down with it.
+				await expect(create).toBeVisible();
+			} finally {
+				await page.unroute(auditConfig, failItems[status]);
+			}
+			await reloadButton().click();
+			await expect(days).toBeVisible();
+			await expect(save).toBeVisible();
+			await expect(loadFailed()).toHaveCount(0);
+
+			await page.route(backups, failItems[status]);
+			try {
+				await page.goto('/settings/data');
+				await expect(loadFailed()).toContainText(text);
+				await expect(create).toHaveCount(0);
+				await expect(page.getByText('バックアップはまだありません')).toHaveCount(0);
+				await expect(days).toBeVisible();
+			} finally {
+				await page.unroute(backups, failItems[status]);
+			}
+			await reloadButton().click();
+			await expect(create).toBeVisible();
+			await expect(loadFailed()).toHaveCount(0);
+		}
+
+		// A list that was drawn and is refused on a later read drops its rows.
+		// Earlier scenarios' filters are kept for the tab: start from an unfiltered list.
+		await page.evaluate(() => {
+			for (const key of Object.keys(sessionStorage)) {
+				if (!key.startsWith('banto.auth')) sessionStorage.removeItem(key);
+			}
+		});
+		await page.goto('/items');
+		const cells = page.locator('[data-cell-field="id"]');
+		await expect(cells.first()).toBeVisible();
+		let createdId: number | undefined;
+		await page.route(itemsList, failItems[403]);
+		try {
+			createdId = (await itemsApi('POST', '/api/items', {
+				name: 'E2E一覧拒否確認',
+				price: 1,
+				stock: 1
+			}))!.id;
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(cells).toHaveCount(0);
+		} finally {
+			await page.unroute(itemsList, failItems[403]);
+			if (createdId !== undefined) await itemsApi('DELETE', `/api/items/${createdId}`);
+		}
+		await expect(cells.first()).toBeVisible();
+		await expect(loadFailed()).toHaveCount(0);
+	});
+
 	// Nav badge (choiapp-feedback-2026-09 §4.1): a `resource_changed` server
 	// event for a resource whose page is NOT on screen shows an
 	// unseen-updates badge on that resource's sidebar entry

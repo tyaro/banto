@@ -12,47 +12,17 @@
  *   own `$effect` whenever `.value` changes here - including when
  *   AccountSection's autologin actions call `load()`.
  *
- * The INITIAL load (settings-routes step 2, Copilot review on PR #198) now
- * runs once in the persistent `settings/+layout.svelte` instead of inside
- * SecuritySection's own mount effect - a direct visit to
- * `/settings/account` or `/settings/connectivity` needs this value too
- * (autologin status / the LAN auth-disabled gate) and neither of those
- * sections' own routes used to run SecuritySection's effect. `error` mirrors
- * that same move: the layout's load effect writes here instead of a
- * SecuritySection-local `authError`, so the section can keep showing the
- * same error text without owning the fetch.
+ * The INITIAL load (settings-routes step 2, Copilot review on PR #198) runs
+ * once in the persistent `settings/+layout.svelte` (`open()`) instead of inside
+ * SecuritySection's own mount effect - a direct visit to `/settings/account`
+ * or `/settings/connectivity` needs this value too (autologin status / the LAN
+ * auth-disabled gate). `open()` forgets what an earlier visit read (stale
+ * drafts could otherwise be saved over newer settings, Copilot review on PR
+ * #197). A later `load()` - AccountSection's after an autologin change, or a
+ * retry - keeps the earlier value if it fails (`valueRead.svelte.ts`, Issue
+ * #1326).
  */
-import { getAuthSettings, type AuthSettings } from '#lib/banto/authAdmin.js';
-import { errorMessage } from './shared';
+import { getAuthSettings } from '#lib/banto/authAdmin.js';
+import { ValueRead } from '#lib/resource/valueRead.svelte.js';
 
-class AuthSettingsStore {
-	value: AuthSettings | null = $state(null);
-	error: string | null = $state(null);
-
-	async load(): Promise<void> {
-		// Module singleton (unlike the former page-local `$state(null)`): a
-		// revisit of /settings would otherwise render the PREVIOUS response
-		// while this fetch is pending (stale uptime/sessions/metrics, or
-		// drafts seeded from an old AuthSettings that a save could then
-		// overwrite). Reset first so consumers see "unknown" until it lands -
-		// same lifecycle the old per-mount state had (Copilot review on PR #197).
-		this.value = null;
-		this.value = await getAuthSettings();
-	}
-}
-
-export const authSettingsStore = new AuthSettingsStore();
-
-/**
- * Load with the error written to `authSettingsStore.error` instead of thrown:
- * the layout's initial load, and SecuritySection's retry button (owner
- * review on PR #232 - its drafts stay disabled until this succeeds).
- */
-export async function reloadAuthSettings(): Promise<void> {
-	authSettingsStore.error = null;
-	try {
-		await authSettingsStore.load();
-	} catch (err) {
-		authSettingsStore.error = errorMessage(err);
-	}
-}
+export const authSettingsStore = new ValueRead(getAuthSettings);

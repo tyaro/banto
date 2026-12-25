@@ -12,6 +12,10 @@
 		type MachineTokenInfo
 	} from '#lib/banto/machineTokensAdmin.js';
 	import type { Role } from '#lib/permissions.js';
+	import type { ProviderError } from '@banto/admin-core';
+	import ResourceLoadError from '#lib/resource/ResourceLoadError.svelte';
+	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
+	import { isRefusal, toLoadError } from '#lib/resource/loadFailure.js';
 
 	const roles: Record<Role, string> = {
 		viewer: m['role.viewer'](),
@@ -21,6 +25,8 @@
 	let tokens = $state<MachineTokenInfo[] | null>(null);
 	let busy = $state(false);
 	let error = $state('');
+	// Issue #1326: a failed read is not "tokens are off" (which hides the card).
+	let loadError = $state<ProviderError | null>(null);
 	let name = $state('');
 	let role = $state<Role>('viewer');
 	let expiry = $state('');
@@ -42,9 +48,13 @@
 		error = '';
 		try {
 			const result = await listMachineTokens();
-			if (alive) tokens = result.enabled ? result.tokens : null;
-		} catch {
-			if (alive) error = m['machineTokens.failed']();
+			if (!alive) return;
+			loadError = null;
+			tokens = result.enabled ? result.tokens : null;
+		} catch (cause) {
+			if (!alive) return;
+			loadError = toLoadError(cause);
+			if (isRefusal(loadError)) tokens = null;
 		} finally {
 			busy = false;
 		}
@@ -166,6 +176,7 @@
 			</form>
 		{/if}
 		{#if error}<p role="alert" class="error">{error}</p>{/if}
+		{#if loadError}<ResourceLoadError error={loadError} onReload={reload} />{/if}
 		{#each tokens as token (token.id)}
 			<div class="token">
 				<div>
@@ -194,6 +205,10 @@
 				{/if}
 			</div>
 		{/each}
+	</SurfaceCard>
+{:else if loadError}
+	<SurfaceCard title={m['machineTokens.title']()} description={m['machineTokens.intro']()}>
+		<ResourceLoadFailure error={loadError} onReload={reload} />
 	</SurfaceCard>
 {/if}
 

@@ -14,16 +14,18 @@
  * rendered for any admin - see `+page.svelte`'s `showConnectivity`).
  *
  * The load effect itself (settings-routes step 2, Copilot review on PR
- * #198) lives in the persistent `settings/+layout.svelte`, not in
+ * #198) lives in the persistent `settings/+layout.svelte` (`open()`), not in
  * ConnectivitySection anymore - `DataSection`'s dialect gate
  * needs this value on a DIRECT visit to `/settings/data` too, which never
- * mounted ConnectivitySection to trigger its old effect. `error` is written
- * by that same layout effect so ConnectivitySection can keep showing the
- * same error text without owning the fetch.
+ * mounted ConnectivitySection to trigger its old effect. Both readers show a
+ * failed read (`error`) and retry with `load()` (`valueRead.svelte.ts`, Issue
+ * #1326); `open()` forgets the previous visit's numbers (stale uptime /
+ * sessions / metrics, Copilot review on PR #197).
  */
 import { getSystemInfo, isSystemInfoAvailable, type SystemInfo } from '#lib/banto/systemAdmin.js';
+import { ValueRead } from '#lib/resource/valueRead.svelte.js';
 
-class SystemInfoStore {
+class SystemInfoStore extends ValueRead<SystemInfo> {
 	/**
 	 * Getter, not a field evaluated once at construction (Issue #244): this
 	 * module is a singleton instantiated at import time, which can happen
@@ -41,19 +43,6 @@ class SystemInfoStore {
 	get available(): boolean {
 		return isSystemInfoAvailable();
 	}
-	value: SystemInfo | null = $state(null);
-	error: string | null = $state(null);
-
-	async load(): Promise<void> {
-		// Module singleton (unlike the former page-local `$state(null)`): a
-		// revisit of /settings would otherwise render the PREVIOUS response
-		// while this fetch is pending (stale uptime/sessions/metrics, or
-		// drafts seeded from an old AuthSettings that a save could then
-		// overwrite). Reset first so consumers see "unknown" until it lands -
-		// same lifecycle the old per-mount state had (Copilot review on PR #197).
-		this.value = null;
-		this.value = await getSystemInfo();
-	}
 }
 
-export const systemInfoStore = new SystemInfoStore();
+export const systemInfoStore = new SystemInfoStore(getSystemInfo);

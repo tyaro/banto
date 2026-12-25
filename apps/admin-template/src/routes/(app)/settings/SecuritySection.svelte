@@ -27,7 +27,6 @@
 	import {
 		applyAuthSettings,
 		getPermissionCatalog,
-		type PermissionEntry,
 		type UserPermission
 	} from '#lib/banto/authAdmin.js';
 	import { isAdmin, type Role } from '#lib/permissions.js';
@@ -36,7 +35,10 @@
 	import { toastStore } from '#lib/toast.svelte.js';
 	import { guardUnsavedChanges } from '#lib/unsavedChanges.js';
 	import { errorMessage } from './shared';
-	import { authSettingsStore, reloadAuthSettings } from './authSettingsStore.svelte';
+	import { authSettingsStore } from './authSettingsStore.svelte';
+	import ResourceLoadError from '#lib/resource/ResourceLoadError.svelte';
+	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
+	import { ValueRead } from '#lib/resource/valueRead.svelte.js';
 	import {
 		draftFromSaved,
 		permissionDescription,
@@ -63,10 +65,11 @@
 
 	// Issue #697 PR-2b: the permissions login-not-required mode's session holds.
 	// The vocabulary is the app's catalog (empty for the template -> no field).
-	// `null` = not loaded (or not asked: only an admin can read it - the escape
-	// hatch's non-admin session never sees the field, and a save then sends no
-	// `permissions`, i.e. leaves them as they are).
-	let catalog = $state<PermissionEntry[] | null>(null);
+	// `null` = not loaded, failed, or not asked: only an admin can read it (the
+	// escape hatch's non-admin session never sees the field). A save then sends
+	// no `permissions`, i.e. leaves them as they are.
+	const catalogRead = new ValueRead(getPermissionCatalog);
+	const catalog = $derived(catalogRead.value);
 	let permissionsDraft = $state<UserPermission[]>([]);
 
 	/** An app's message key -> its text; a key the app has no message for gives `undefined` (the label falls back to the permission key). */
@@ -75,24 +78,8 @@
 		return typeof message === 'function' ? message() : undefined;
 	}
 
-	// The catalog is read once on mount. If the section is left before it
-	// answers, the answer is dropped (no write to a destroyed component's
-	// state); a failure just leaves the field out.
 	onMount(() => {
-		let alive = true;
-		if (isAdmin(sessionStore.role)) {
-			getPermissionCatalog().then(
-				(entries) => {
-					if (alive) catalog = entries;
-				},
-				() => {
-					if (alive) catalog = [];
-				}
-			);
-		}
-		return () => {
-			alive = false;
-		};
+		if (isAdmin(sessionStore.role)) void catalogRead.load();
 	});
 
 	// The draft follows the saved value (and the catalog once it arrives; the
@@ -141,16 +128,6 @@
 	// placeholders with nothing to compare against - an edit could never be
 	// detected as unsaved - so they stay disabled until it loads (retry below).
 	const editable = $derived(authSettingsStore.value !== null);
-	let reloading = $state(false);
-
-	async function retryLoad(): Promise<void> {
-		reloading = true;
-		try {
-			await reloadAuthSettings();
-		} finally {
-			reloading = false;
-		}
-	}
 
 	/** Put the drafts back to the saved AuthSettings (the "discard" button, and after a save). */
 	function resetDraftsToSaved(): void {
@@ -231,117 +208,130 @@
 				</div>
 			</div>
 
-			<label class="banto-switch-field">
-				<input
-					type="checkbox"
-					role="switch"
-					class="banto-switch"
-					bind:checked={disabledDraft}
-					disabled={!editable || needsAdminAccount}
-					aria-describedby={needsAdminAccount ? 'auth-needs-admin-account' : undefined}
+			<!-- Issue #1326: never read (or refused) - no field or save button
+			     drawn from placeholders. -->
+			{#if authSettingsStore.value === null && authSettingsStore.error}
+				<ResourceLoadFailure
+					error={authSettingsStore.error}
+					onReload={() => void authSettingsStore.load()}
 				/>
-				{m['settings.authDisableToggle']()}
-			</label>
-			{#if needsAdminAccount}
-				<p id="auth-needs-admin-account" class="note">
-					{m['settings.authRequireLoginNeedsAdmin']()}
-					{#if usersNav}
-						<a href={resolveAppPath(usersNav.path)}>{m['settings.authRequireLoginOpenUsers']()}</a>
-					{:else}
-						{m['settings.authRequireLoginUseCli']()}
-					{/if}
-				</p>
-			{/if}
-
-			<div class="server-fields">
-				<label class="banto-field banto-field--stacked">
-					<select
-						class="banto-field-control"
-						bind:value={disabledRoleDraft}
-						disabled={!editable || !disabledDraft}
-					>
-						{#each authDisabledRoleOptions as option (option.value)}
-							<option value={option.value}>{option.label}</option>
-						{/each}
-					</select>
-					<span class="banto-field-label">{m['settings.startupRole']()}</span>
-				</label>
-			</div>
-
-			{#if catalog && showPermissionsField(catalog)}
-				<fieldset class="perm-fields" aria-describedby="auth-disabled-permissions-desc">
-					<legend>{m['settings.authDisabledPermissionsHeading']()}</legend>
-					<p id="auth-disabled-permissions-desc" class="note">
-						{m['settings.authDisabledPermissionsDesc']()}
-					</p>
-					{#each catalog as entry (entry.key)}
-						{@const description = permissionDescription(entry, lookupMessage)}
-						<label class="perm-option">
-							<input
-								type="checkbox"
-								checked={permissionsDraft.includes(entry.key)}
-								disabled={!editable || !disabledDraft || applyingAuth}
-								onchange={(event) =>
-									(permissionsDraft = withPermission(
-										permissionsDraft,
-										catalog ?? [],
-										entry.key,
-										event.currentTarget.checked
-									))}
-							/>
-							<span>
-								{permissionLabel(entry, lookupMessage)}
-								{#if description}<small class="perm-desc">{description}</small>{/if}
-							</span>
-						</label>
-					{/each}
-				</fieldset>
-			{/if}
-
-			<p class="note">{m['settings.explicitSaveHint']()}</p>
-			<div class="save-row">
-				<Button
-					variant="primary"
-					onclick={saveAuthSettings}
-					loading={applyingAuth}
-					disabled={!editable}
-				>
-					{m['settings.saveAndApply']()}
-				</Button>
-				{#if dirty}
-					<button
-						type="button"
-						class="banto-btn banto-btn--ghost"
-						onclick={resetDraftsToSaved}
-						disabled={applyingAuth}
-					>
-						{m['unsaved.discard']()}
-					</button>
+			{:else}
+				{#if authSettingsStore.error}
+					<ResourceLoadError
+						error={authSettingsStore.error}
+						onReload={() => void authSettingsStore.load()}
+					/>
 				{/if}
-				<UnsavedChangesNotice pending={guard.pending} label={m['unsaved.notice']()} />
-			</div>
 
-			{#if authSettingsStore.error}
-				<p class="error">{m['settings.savedValuesUnavailable']()} {authSettingsStore.error}</p>
-				<Button variant="secondary" onclick={retryLoad} loading={reloading}>
-					{m['common.reload']()}
-				</Button>
-			{/if}
+				<label class="banto-switch-field">
+					<input
+						type="checkbox"
+						role="switch"
+						class="banto-switch"
+						bind:checked={disabledDraft}
+						disabled={!editable || needsAdminAccount}
+						aria-describedby={needsAdminAccount ? 'auth-needs-admin-account' : undefined}
+					/>
+					{m['settings.authDisableToggle']()}
+				</label>
+				{#if needsAdminAccount}
+					<p id="auth-needs-admin-account" class="note">
+						{m['settings.authRequireLoginNeedsAdmin']()}
+						{#if usersNav}
+							<a href={resolveAppPath(usersNav.path)}>
+								{m['settings.authRequireLoginOpenUsers']()}
+							</a>
+						{:else}
+							{m['settings.authRequireLoginUseCli']()}
+						{/if}
+					</p>
+				{/if}
 
-			{#if authSettingsStore.value}
-				<p class="status">
-					{m['settings.statusLabel']()}
-					<strong>
-						{authSettingsStore.value.disabled
-							? m['settings.authDisabledOn']()
-							: m['settings.authDisabledOff']()}
-					</strong>
+				<div class="server-fields">
+					<label class="banto-field banto-field--stacked">
+						<select
+							class="banto-field-control"
+							bind:value={disabledRoleDraft}
+							disabled={!editable || !disabledDraft}
+						>
+							{#each authDisabledRoleOptions as option (option.value)}
+								<option value={option.value}>{option.label}</option>
+							{/each}
+						</select>
+						<span class="banto-field-label">{m['settings.startupRole']()}</span>
+					</label>
+				</div>
+
+				{#if catalogRead.error && !catalog}
+					<ResourceLoadFailure error={catalogRead.error} onReload={() => void catalogRead.load()} />
+				{:else if catalog && showPermissionsField(catalog)}
+					<fieldset class="perm-fields" aria-describedby="auth-disabled-permissions-desc">
+						<legend>{m['settings.authDisabledPermissionsHeading']()}</legend>
+						<p id="auth-disabled-permissions-desc" class="note">
+							{m['settings.authDisabledPermissionsDesc']()}
+						</p>
+						{#each catalog as entry (entry.key)}
+							{@const description = permissionDescription(entry, lookupMessage)}
+							<label class="perm-option">
+								<input
+									type="checkbox"
+									checked={permissionsDraft.includes(entry.key)}
+									disabled={!editable || !disabledDraft || applyingAuth}
+									onchange={(event) =>
+										(permissionsDraft = withPermission(
+											permissionsDraft,
+											catalog ?? [],
+											entry.key,
+											event.currentTarget.checked
+										))}
+								/>
+								<span>
+									{permissionLabel(entry, lookupMessage)}
+									{#if description}<small class="perm-desc">{description}</small>{/if}
+								</span>
+							</label>
+						{/each}
+					</fieldset>
+				{/if}
+
+				<p class="note">{m['settings.explicitSaveHint']()}</p>
+				<div class="save-row">
+					<Button
+						variant="primary"
+						onclick={saveAuthSettings}
+						loading={applyingAuth}
+						disabled={!editable}
+					>
+						{m['settings.saveAndApply']()}
+					</Button>
+					{#if dirty}
+						<button
+							type="button"
+							class="banto-btn banto-btn--ghost"
+							onclick={resetDraftsToSaved}
+							disabled={applyingAuth}
+						>
+							{m['unsaved.discard']()}
+						</button>
+					{/if}
+					<UnsavedChangesNotice pending={guard.pending} label={m['unsaved.notice']()} />
+				</div>
+
+				{#if authSettingsStore.value}
+					<p class="status">
+						{m['settings.statusLabel']()}
+						<strong>
+							{authSettingsStore.value.disabled
+								? m['settings.authDisabledOn']()
+								: m['settings.authDisabledOff']()}
+						</strong>
+					</p>
+				{/if}
+
+				<p class="note warning">
+					{m['settings.authDisableNote']()}
 				</p>
 			{/if}
-
-			<p class="note warning">
-				{m['settings.authDisableNote']()}
-			</p>
 		</SurfaceCard>
 	</div>
 </div>

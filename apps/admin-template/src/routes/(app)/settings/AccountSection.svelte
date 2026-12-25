@@ -22,6 +22,8 @@
 	import { guardUnsavedChanges } from '#lib/unsavedChanges.js';
 	import { errorMessage, tauri } from './shared';
 	import { authSettingsStore } from './authSettingsStore.svelte';
+	import ResourceLoadError from '#lib/resource/ResourceLoadError.svelte';
+	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
 
 	// Silent once the user this screen was built for is gone (#1326).
@@ -230,7 +232,23 @@
 
 			{#if sessionStore.authDisabled}
 				<p class="note">{m['settings.autologinUnneeded']()}</p>
+			{:else if !authSettingsStore.value}
+				<!-- Issue #1326: not read is not "disabled". -->
+				{#if authSettingsStore.error}
+					<ResourceLoadFailure
+						error={authSettingsStore.error}
+						onReload={() => void authSettingsStore.load()}
+					/>
+				{:else}
+					<p class="note" role="status">{m['common.loading']()}</p>
+				{/if}
 			{:else}
+				{#if authSettingsStore.error}
+					<ResourceLoadError
+						error={authSettingsStore.error}
+						onReload={() => void authSettingsStore.load()}
+					/>
+				{/if}
 				<p class="status">
 					{m['settings.statusLabel']()}
 					<strong>

@@ -18,7 +18,7 @@
 	 * 情報・規則の状態は「詳しく」に畳む（消さない）。
 	 */
 	import { tick, untrack } from 'svelte';
-	import { isProviderError } from '@banto/admin-core';
+	import { isProviderError, type ProviderError } from '@banto/admin-core';
 	import { Server, Wifi } from '@lucide/svelte';
 	import { UnsavedChangesNotice } from '@banto/forms';
 	import * as m from '#lib/paraglide/messages.js';
@@ -39,6 +39,9 @@
 		pickPrimaryLanUrl
 	} from '#lib/banto/connectivityScope.js';
 	import { lanShareStatus, lanShareSummary } from '#lib/banto/lanShare.svelte.js';
+	import ResourceLoadError from '#lib/resource/ResourceLoadError.svelte';
+	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
+	import { isRefusal, toLoadError } from '#lib/resource/loadFailure.js';
 	import FirewallInfoPanel from './FirewallInfoPanel.svelte';
 	import LanReachCheckPanel from './LanReachCheckPanel.svelte';
 	import { lanUiMissing, reachCheckAvailable, type ReachView } from './lanReachCheck';
@@ -64,9 +67,10 @@
 	// The saved status could not be read (yet). Owner review on PR #232:
 	// until it is, the drafts are only placeholders with nothing to compare
 	// against, so they are NOT editable (an edit here could never be detected
-	// as unsaved) - `loadError` offers a retry instead.
+	// as unsaved) - `loadError` offers a retry instead. Never read (or refused):
+	// no field or save button at all (Issue #1326).
 	let loadingStatus = $state(false);
-	let loadError: string | null = $state(null);
+	let loadError = $state<ProviderError | null>(null);
 	const editable = $derived(serverStatus !== null && !loadingStatus);
 
 	function applyStatusToDrafts(status: ServerStatus): void {
@@ -90,14 +94,29 @@
 	/** Initial load, and the retry button while it keeps failing. */
 	async function loadServerStatus(): Promise<void> {
 		loadingStatus = true;
-		loadError = null;
 		const result = await statusRequests.refresh(getServerStatus);
 		if (result.kind === 'ok') {
+			loadError = null;
 			applyStatusToDrafts(result.status);
 		} else if (result.kind === 'unavailable') {
-			loadError = isProviderError(result.error) ? result.error.message : String(result.error);
+			loadError = toLoadError(result.error);
 		}
 		loadingStatus = false;
+	}
+
+	/**
+	 * A later read of the status (after a failed apply, and the retry of one
+	 * that failed): only `serverStatus` is replaced, the drafts keep what the
+	 * user typed. A failure keeps the earlier status, except a refusal.
+	 */
+	async function rereadServerStatus(): Promise<void> {
+		const result = await statusRequests.refresh(getServerStatus);
+		if (result.kind === 'ok') {
+			loadError = null;
+		} else if (result.kind === 'unavailable') {
+			loadError = toLoadError(result.error);
+			if (isRefusal(loadError)) serverStatus = null;
+		}
 	}
 
 	$effect(() => {
@@ -140,7 +159,10 @@
 			const applied = await statusRequests.apply(() =>
 				applyServerSettings(enabledDraft, bindDraft, portDraft, viewerPublicDraft)
 			);
-			if (applied) applyStatusToDrafts(applied);
+			if (applied) {
+				loadError = null;
+				applyStatusToDrafts(applied);
+			}
 		} catch (err) {
 			serverError = isProviderError(err) ? err.message : String(err);
 			// Issue #287: a failed apply may have stopped/restarted the server
@@ -149,9 +171,7 @@
 			// is replaced - the drafts keep what the user typed, so they can
 			// fix the value (e.g. a port in use) and retry; "変更を破棄" then
 			// resets them to this actual status.
-			// An unavailable/superseded read keeps the previous status; the error
-			// above is already shown.
-			await statusRequests.refresh(getServerStatus);
+			await rereadServerStatus();
 		} finally {
 			applying = false;
 			// Issue #558: the header's "LAN 共有中" follows at once, not at its next poll.
@@ -308,7 +328,19 @@
 				<p>{m['settings.lanDesc']()}</p>
 			</div>
 		</div>
-		{#if tauri}
+		{#if tauri && loadError && !serverStatus}
+			{#if serverError}
+				<p class="error">{serverError}</p>
+			{/if}
+			<ResourceLoadFailure error={loadError} onReload={() => void loadServerStatus()} />
+		{:else if tauri}
+			{#if authSettingsStore.error}
+				<!-- The login mode gates the LAN switch below. -->
+				<ResourceLoadError
+					error={authSettingsStore.error}
+					onReload={() => void authSettingsStore.load()}
+				/>
+			{/if}
 			{#if serverStatus}
 				<!-- Issue #216: the status wording says how far the running
 				     server actually reaches (`scope`, derived from the applied
@@ -420,10 +452,7 @@
 			{/if}
 
 			{#if loadError}
-				<p class="error">{m['settings.savedValuesUnavailable']()} {loadError}</p>
-				<Button variant="secondary" onclick={loadServerStatus} loading={loadingStatus}>
-					{m['common.reload']()}
-				</Button>
+				<ResourceLoadError error={loadError} onReload={() => void rereadServerStatus()} />
 			{/if}
 
 			<!-- Issue #558: everything else stays, folded under "詳しく". Its
@@ -561,9 +590,18 @@
 				</div>
 			</div>
 
-			{#if systemInfoStore.error}
-				<p class="error">{systemInfoStore.error}</p>
+			{#if systemInfoStore.error && !systemInfoStore.value}
+				<ResourceLoadFailure
+					error={systemInfoStore.error}
+					onReload={() => void systemInfoStore.load()}
+				/>
 			{:else if systemInfoStore.value}
+				{#if systemInfoStore.error}
+					<ResourceLoadError
+						error={systemInfoStore.error}
+						onReload={() => void systemInfoStore.load()}
+					/>
+				{/if}
 				<p class="status">
 					{m['settings.systemInfoAppVersion']()} <strong>{systemInfoStore.value.appVersion}</strong>
 				</p>

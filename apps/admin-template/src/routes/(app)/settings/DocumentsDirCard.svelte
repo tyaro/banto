@@ -10,7 +10,9 @@
 	import { onMount } from 'svelte';
 	import { FolderOpen } from '@lucide/svelte';
 	import { Button, SurfaceCard } from '@banto/ui';
-	import { isProviderError } from '@banto/admin-core';
+	import { isProviderError, type ProviderError } from '@banto/admin-core';
+	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
+	import { toLoadError } from '#lib/resource/loadFailure.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import {
 		getDocumentsDir,
@@ -21,7 +23,8 @@
 
 	let dir = $state('');
 	let loading = $state(true);
-	let loadFailed = $state(false);
+	// Issue #1326: a failed read draws no field or save button.
+	let loadError = $state<ProviderError | null>(null);
 	let saving = $state(false);
 	let saved = $state('');
 	let problem = $state('');
@@ -41,13 +44,11 @@
 
 	async function load(): Promise<void> {
 		loading = true;
-		loadFailed = false;
-		problem = '';
 		try {
 			dir = await getDocumentsDir();
+			loadError = null;
 		} catch (error) {
-			loadFailed = true;
-			problem = failureText(error);
+			loadError = toLoadError(error);
 		} finally {
 			loading = false;
 		}
@@ -59,7 +60,7 @@
 
 	async function save(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
-		if (saving || loading || loadFailed) return;
+		if (saving || loading || loadError) return;
 		saving = true;
 		saved = '';
 		problem = '';
@@ -89,40 +90,39 @@
 			<p>{m['settings.documentsDirDesc']()}</p>
 		</div>
 	</div>
-	<form onsubmit={save}>
-		<label class="banto-field banto-field--stacked">
-			<input
-				class="banto-field-control"
-				type="text"
-				bind:value={dir}
-				disabled={loading || saving || loadFailed}
-				autocomplete="off"
-				spellcheck="false"
-				aria-invalid={problem && !loadFailed ? 'true' : undefined}
-				aria-describedby={problem && !loadFailed
-					? 'documents-dir-hint documents-dir-problem'
-					: 'documents-dir-hint'}
-				oninput={() => {
-					saved = '';
-					if (!loadFailed) problem = '';
-				}}
-			/>
-			<span class="banto-field-label">{m['settings.documentsDirLabel']()}</span>
-		</label>
-		<p id="documents-dir-hint" class="note">{m['settings.documentsDirHint']()}</p>
-		{#if problem}
-			<p id="documents-dir-problem" class="error" role="alert">{problem}</p>
-		{/if}
-		<div class="save-row">
-			<Button type="submit" variant="primary" loading={saving} disabled={loading || loadFailed}>
-				{m['settings.documentsDirSave']()}
-			</Button>
-			{#if loadFailed}
-				<Button type="button" variant="secondary" onclick={load}>
-					{m['settings.documentsDirRetry']()}
-				</Button>
+	{#if loadError}
+		<ResourceLoadFailure error={loadError} onReload={() => void load()} />
+	{:else}
+		<form onsubmit={save}>
+			<label class="banto-field banto-field--stacked">
+				<input
+					class="banto-field-control"
+					type="text"
+					bind:value={dir}
+					disabled={loading || saving}
+					autocomplete="off"
+					spellcheck="false"
+					aria-invalid={problem ? 'true' : undefined}
+					aria-describedby={problem
+						? 'documents-dir-hint documents-dir-problem'
+						: 'documents-dir-hint'}
+					oninput={() => {
+						saved = '';
+						problem = '';
+					}}
+				/>
+				<span class="banto-field-label">{m['settings.documentsDirLabel']()}</span>
+			</label>
+			<p id="documents-dir-hint" class="note">{m['settings.documentsDirHint']()}</p>
+			{#if problem}
+				<p id="documents-dir-problem" class="error" role="alert">{problem}</p>
 			{/if}
-		</div>
-		{#if saved}<p class="note" role="status">{saved}</p>{/if}
-	</form>
+			<div class="save-row">
+				<Button type="submit" variant="primary" loading={saving} disabled={loading}>
+					{m['settings.documentsDirSave']()}
+				</Button>
+			</div>
+			{#if saved}<p class="note" role="status">{saved}</p>{/if}
+		</form>
+	{/if}
 </SurfaceCard>

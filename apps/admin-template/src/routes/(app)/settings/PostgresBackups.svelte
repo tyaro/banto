@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { isProviderError } from '@banto/admin-core';
+	import { isProviderError, type ProviderError } from '@banto/admin-core';
+	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
+	import { isRefusal, toLoadError } from '#lib/resource/loadFailure.js';
 	import { Button } from '@banto/ui';
 	import * as m from '#lib/paraglide/messages.js';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -14,7 +16,7 @@
 
 	let status = $state<PostgresBackupStatus>();
 	let reading = $state(false);
-	let readFailed = $state(false);
+	let readError = $state<ProviderError | null>(null);
 	let submitting = $state(false);
 	let awaitingReceipt = $state(false);
 	let notice = $state<'conflict' | 'unknown' | null>(null);
@@ -81,14 +83,16 @@
 			const next = await getPostgresBackups();
 			if (disposed) return;
 			status = next;
-			readFailed = false;
+			readError = null;
 			retries = 0;
 			if (next.operation && next.operation.id === accepted?.id) accepted = next.operation;
 			if (running) {
 				timer = setTimeout(refresh, 1500);
 			}
-		} catch {
-			readFailed = true;
+		} catch (cause) {
+			readError = toLoadError(cause);
+			// Refused: the earlier status and history go (Issue #1326).
+			if (isRefusal(readError)) status = undefined;
 			if (!disposed && running && retries < 3) {
 				timer = setTimeout(refresh, 1500 * 2 ** retries++);
 			}
@@ -98,7 +102,7 @@
 	}
 
 	async function create() {
-		if (!status?.available || reading || readFailed || submitting || running) return;
+		if (!status?.available || reading || readError || submitting || running) return;
 		submitting = true;
 		try {
 			const confirmed = await confirmAction({
@@ -130,80 +134,85 @@
 	}
 </script>
 
-{#if status?.available}
+{#if readError && !status}
+	<!-- Never read (or refused): the failure in place of the card's content. -->
+	<ResourceLoadFailure error={readError} onReload={() => void refresh()} />
+{:else if status?.available}
 	<p>{m['backup.pgScope']()}</p>
 {:else if status}
 	<p class="note warning">{m['backup.pgDisabled']()}</p>
 {/if}
-<div class="backup-toolbar">
-	{#if status?.available}
-		<Button
-			variant="primary"
-			onclick={create}
-			disabled={submitting || reading || readFailed || !!running}
-		>
-			{m['backup.createNow']()}
+{#if status || !readError}
+	<div class="backup-toolbar">
+		{#if status?.available}
+			<Button
+				variant="primary"
+				onclick={create}
+				disabled={submitting || reading || !!readError || !!running}
+			>
+				{m['backup.createNow']()}
+			</Button>
+		{/if}
+		<Button onclick={refresh} disabled={reading || submitting}>
+			{m['backup.pgRefresh']()}
 		</Button>
-	{/if}
-	<Button onclick={refresh} disabled={reading || submitting}>
-		{m['backup.pgRefresh']()}
-	</Button>
-</div>
+	</div>
 
-<div role="status" aria-atomic="true">
-	{#if readFailed}
-		<p class="error">{m['backup.pgReadError']()}</p>
-	{:else if !status || awaitingReceipt}
-		<p>{m['common.loading']()}</p>
-	{:else}
-		{#if accepted}
-			<div class="backup-info">
-				<strong>{m['backup.pgOwn']()}</strong>
-				<span>{ownResult}</span>
-				<span class="file-name">{accepted.id}</span>
-			</div>
+	<div role="status" aria-atomic="true">
+		{#if readError}
+			<p class="error">{m['backup.pgReadError']()}</p>
+		{:else if !status || awaitingReceipt}
+			<p>{m['common.loading']()}</p>
+		{:else}
+			{#if accepted}
+				<div class="backup-info">
+					<strong>{m['backup.pgOwn']()}</strong>
+					<span>{ownResult}</span>
+					<span class="file-name">{accepted.id}</span>
+				</div>
+			{/if}
+			{#if operation && operation.id !== accepted?.id}
+				<div class="backup-info">
+					<strong>{m['backup.pgServer']()}</strong>
+					<span>{phaseText(operation)}</span>
+					<span class="file-name">{operation.id}</span>
+				</div>
+			{/if}
 		{/if}
-		{#if operation && operation.id !== accepted?.id}
-			<div class="backup-info">
-				<strong>{m['backup.pgServer']()}</strong>
-				<span>{phaseText(operation)}</span>
-				<span class="file-name">{operation.id}</span>
-			</div>
+		{#if notice}
+			<p class="note warning">
+				{notice === 'conflict' ? m['backup.pgConflict']() : m['backup.pgUnknown']()}
+			</p>
 		{/if}
-	{/if}
-	{#if notice}
-		<p class="note warning">
-			{notice === 'conflict' ? m['backup.pgConflict']() : m['backup.pgUnknown']()}
-		</p>
-	{/if}
-</div>
+	</div>
 
-{#if status?.historyUnavailable}
-	<p class="error" role="alert">{m['backup.pgHistoryError']()}</p>
-{:else if status}
-	{#if status.partialCount && !running}
-		<p class="note warning">{m['backup.pgPartial']({ count: status.partialCount })}</p>
-	{/if}
-	{#if latest}
-		<p>{m['backup.pgLatest']({ date: latest.finishedUtc })}</p>
-		<h4>{m['backup.pgHistory']()}</h4>
-		<ul class="backup-list">
-			{#each status.history as row (row.id)}
-				<li>
-					<div class="backup-info">
-						<span class="file-name">{row.finishedUtc} UTC</span>
-						<span class="meta">
-							{formatBytes(row.payloadBytes)} · {row.attachmentCount === null
-								? m['backup.pgNoAttachments']()
-								: m['backup.attachmentCount']({ count: row.attachmentCount })}
-						</span>
-						<span class="file-name">{row.id}</span>
-					</div>
-				</li>
-			{/each}
-		</ul>
-	{:else if status.available}
-		<p class="note">{m['backup.pgEmpty']()}</p>
+	{#if status?.historyUnavailable}
+		<p class="error" role="alert">{m['backup.pgHistoryError']()}</p>
+	{:else if status}
+		{#if status.partialCount && !running}
+			<p class="note warning">{m['backup.pgPartial']({ count: status.partialCount })}</p>
+		{/if}
+		{#if latest}
+			<p>{m['backup.pgLatest']({ date: latest.finishedUtc })}</p>
+			<h4>{m['backup.pgHistory']()}</h4>
+			<ul class="backup-list">
+				{#each status.history as row (row.id)}
+					<li>
+						<div class="backup-info">
+							<span class="file-name">{row.finishedUtc} UTC</span>
+							<span class="meta">
+								{formatBytes(row.payloadBytes)} · {row.attachmentCount === null
+									? m['backup.pgNoAttachments']()
+									: m['backup.attachmentCount']({ count: row.attachmentCount })}
+							</span>
+							<span class="file-name">{row.id}</span>
+						</div>
+					</li>
+				{/each}
+			</ul>
+		{:else if status.available}
+			<p class="note">{m['backup.pgEmpty']()}</p>
+		{/if}
 	{/if}
 {/if}
 <p class="note">{m['backup.pgRestore']()}</p>

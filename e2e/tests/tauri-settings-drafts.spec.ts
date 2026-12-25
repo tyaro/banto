@@ -13,8 +13,8 @@
  * What it pins down:
  * - Until the saved values load, the drafts cannot be edited (an edit then
  *   would have nothing to compare against, so it could never be detected
- *   as unsaved). A slow load and a failed load both keep them disabled; a
- *   failed one offers 再読み込み.
+ *   as unsaved). A slow load keeps them disabled; a failed one shows the
+ *   failure and 再読み込み in their place (Issue #1326).
  * - Once loaded, an edit is protected: switching category asks, and so does
  *   closing the desktop window (close-requested is only watched while
  *   something is unsaved).
@@ -113,21 +113,23 @@ test.describe('Tauri settings drafts (stubbed IPC)', () => {
 		await expect(port).toBeDisabled();
 		await expect(save).toBeDisabled();
 
-		// It then fails: still not editable, with a retry.
+		// It then fails: no field or save button, the failure and a retry (#1326).
 		await mock(page, { serverStatusFails: true });
 		await page.evaluate(() =>
 			(
 				window as unknown as { __bantoMock: { releaseServerStatus: () => void } }
 			).__bantoMock.releaseServerStatus()
 		);
-		await expect(page.getByText('保存済みの設定を読み込めなかったため')).toBeVisible();
-		await expect(port).toBeDisabled();
-		await expect(save).toBeDisabled();
+		const failure = page.getByRole('alert').filter({ hasText: '読み込みに失敗しました' });
+		await expect(failure).toContainText('server status unavailable (stub)');
+		await expect(port).toHaveCount(0);
+		await expect(save).toHaveCount(0);
 		await expect(unsaved).toHaveCount(0);
 
 		// Retry succeeds: the saved values arrive and become editable.
 		await mock(page, { serverStatusFails: false, serverStatusGate: null });
 		await page.getByRole('button', { name: '再読み込み' }).click();
+		await openLanDetails(page);
 		await expect(port).toBeEnabled();
 		await expect(port).toHaveValue('8721');
 		await expect(save).toBeEnabled();
@@ -241,9 +243,10 @@ test.describe('Tauri settings drafts (stubbed IPC)', () => {
 		const toggle = page.getByRole('switch', { name: 'ログイン不要モードを有効にする' });
 		const save = page.getByRole('button', { name: '保存して適用' });
 
-		await expect(page.getByText('保存済みの設定を読み込めなかったため')).toBeVisible();
-		await expect(toggle).toBeDisabled();
-		await expect(save).toBeDisabled();
+		const failure = page.getByRole('alert').filter({ hasText: '読み込みに失敗しました' });
+		await expect(failure).toContainText('auth settings unavailable (stub)');
+		await expect(toggle).toHaveCount(0);
+		await expect(save).toHaveCount(0);
 
 		await mock(page, { authConfigFails: false });
 		await page.getByRole('button', { name: '再読み込み' }).click();

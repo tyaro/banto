@@ -22,7 +22,7 @@
 	 *
 	 * Copilot review on PR #198 also moved the shared cross-category stores'
 	 * INITIAL loads here (see the `$effect`s below) - previously
-	 * `authSettingsStore.load()`/`systemInfoStore.load()` only ran inside
+	 * `authSettingsStore` / `systemInfoStore` were only read inside
 	 * whichever section happened to own the mount effect
 	 * (SecuritySection/ConnectivitySection), which was fine back when every
 	 * category rendered on one page but left a direct visit to a
@@ -34,16 +34,16 @@
 	 * guarantees the value is fetched regardless of which category is opened
 	 * first. Sections keep their own POST-SAVE reloads unchanged (only the
 	 * mount-time fetch moved); see `authSettingsStore.svelte.ts` /
-	 * `systemInfoStore.svelte.ts`'s doc comments for the corresponding
-	 * `error` fields these effects write to.
+	 * `systemInfoStore.svelte.ts`'s doc comments; each section draws a failed
+	 * read from the store's `error`.
 	 */
 	import { page } from '$app/state';
 	import * as m from '#lib/paraglide/messages.js';
 	import { sessionStore } from '#lib/session.svelte.js';
 	import { isAdmin } from '#lib/permissions.js';
 	import { isPathActive, resolveAppPath } from '#lib/navigation.js';
-	import { errorMessage, tauri } from './shared';
-	import { reloadAuthSettings } from './authSettingsStore.svelte';
+	import { tauri } from './shared';
+	import { authSettingsStore } from './authSettingsStore.svelte';
 	import { systemInfoStore } from './systemInfoStore.svelte';
 	import type { SettingsCategory } from './categories';
 	import type { LayoutProps } from './$types';
@@ -68,21 +68,14 @@
 	// only, same condition SecuritySection's own mount effect used.
 	$effect(() => {
 		if (!tauri) return;
-		void reloadAuthSettings();
+		void authSettingsStore.open();
 	});
 
 	// systemInfoStore's initial load (M-review 2026-08 §2.4) - same
 	// availability/role gate ConnectivitySection's own mount effect used.
 	$effect(() => {
 		if (!systemInfoStore.available || !isAdmin(sessionStore.role)) return;
-		void (async () => {
-			systemInfoStore.error = null;
-			try {
-				await systemInfoStore.load();
-			} catch (err) {
-				systemInfoStore.error = errorMessage(err);
-			}
-		})();
+		void systemInfoStore.open();
 	});
 </script>
 
