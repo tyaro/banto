@@ -380,6 +380,22 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
   `attachment` のまま）、UTF-8 の SVG 開始タグはプレビュー候補（#1297、原本はダウンロード専用、表示は画像デコーダー経由の PNG のみ）、それ以外は `application/octet-stream`。`NewAttachment` は `mime` フィールドを
   持たない（申告を受け取りすらしない）。**[機械検査済み: `NewAttachment` に
   mime フィールド無し（rule 9）]**
+- **内部の失敗の文は応答に載せない（Issue #1328）。** `BantoError::Storage` は「DB・ライブラリ・OS が書いた文」の
+  入れ物で、応答の本文（REST の 500、Tauri のコマンドのエラー）には定型の文 `internal error (id: 1a2b3c4d)` だけを
+  載せる。元の文は同じ ID を付けて stderr に 1 行で残す（ADR-0004。`banto: internal error id=… : …`）。本文を作るのは
+  `banto-core` の `ErrorBody::from` の 1 か所で、REST の `ApiError` も Tauri の `Serialize` もここを通る。だから
+  **変換は応答するときの 1 回だけ**にし、ハンドラは同じ失敗を自分で `eprintln!` しない（1 つの失敗につき 1 行）。
+  `Display` は元の文のまま（CLI・起動時の出力は原因を出す）。
+  - `BantoError::Other` は「画面の前の人に向けて書いた文」（断った理由・次にすること）で、そのまま届く。
+    ライブラリや OS のエラーの文を `Other` に入れない（`Storage` を使う）。原因を引く文は
+    `format!("…（{}）", err.public_text())` と書く（`Storage` の原因は定型の文と ID になる）。
+  - 記録に残さないもの: 接続 URL の資格情報（`scheme://***@host` にする）、`password=` の値、改行（空白に潰す）、
+    PostgreSQL の `detail`（行の値が入る）、値を引用し得る文（PostgreSQL の SQLSTATE クラス 22 のメッセージ、
+    デコードの失敗の原因）。残すもの: 失敗の種別、SQLSTATE / SQLite の拡張コード、表・列・制約の名前。
+    DB のエラーの選別は `banto_storage::storage_error` が行うので、`sqlx::Error` は `e.to_string()` ではなく
+    これで変換する（`e.to_string()` で作った `Storage` も本文は定型になるが、値の選別は通らない）。
+  - 監査の detail に失敗の文を入れている箇所（バックアップの失敗、サーバー設定の適用の失敗）は今までどおり
+    元の文（読めるのは `audit_log` を読める admin だけ）。
 - **ファイルパスにユーザー入力を使わない。** 添付本体は行 id で命名し、`file_name`
   は表示専用。バックアップは `safe_backup_path` がセパレータ・`..`・
   `[A-Za-z0-9._-]` 外を全拒否（Content-Disposition 注入・Windows 予約名も同時に

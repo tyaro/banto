@@ -2390,6 +2390,9 @@ async fn autologin_enable_body(
         // different keyring entry.)
         if previous.as_deref() != Some(username) {
             if let Err(delete_err) = keyring_store::delete_password(username) {
+                // Issue #1328: `save_err` can be a `Storage`; the screen gets
+                // its public text (the cause goes to the record).
+                let save_err = save_err.public_text();
                 return Err(BantoError::Other(format!(
                     "{save_err}。さらに、キーリングに保存した資格情報の取り消しにも失敗しました（{delete_err}）。OS のキーリングから「{username}」の資格情報を手で削除してください"
                 )));
@@ -3641,15 +3644,24 @@ async fn server_apply_body(
             };
             let left_closed = outcome == PreviousServerOutcome::LeftClosed;
             let restored = !left_closed && outcome != PreviousServerOutcome::RestoreFailed;
+            // The audit row keeps the cause as before; the screen gets the
+            // public text of it (Issue #1328: a `Storage` cause is a fixed
+            // sentence with the id of its record, never the database's text).
+            let audit_error;
             let err = if left_closed {
                 // The user sees this text: the settings are NOT the narrower
                 // ones, and nothing is listening.
-                BantoError::Other(format!(
-                    "設定を保存できませんでした（{err}）。処理中の書き込みが残っているため、\
-                     前の設定のサーバーは起動し直していません（停止したままです）。\
-                     少し待ってから、もう一度適用してください。"
-                ))
+                let sentence = |cause: &str| {
+                    format!(
+                        "設定を保存できませんでした（{cause}）。処理中の書き込みが残っているため、\
+                         前の設定のサーバーは起動し直していません（停止したままです）。\
+                         少し待ってから、もう一度適用してください。"
+                    )
+                };
+                audit_error = sentence(&err.to_string());
+                BantoError::Other(sentence(&err.public_text()))
             } else {
+                audit_error = err.to_string();
                 err
             };
             slot.apply_failure = Some(ServerApplyFailure {
@@ -3669,7 +3681,7 @@ async fn server_apply_body(
                 "viewerPublic": config.viewer_public,
                 "saved": false,
                 "restoredPrevious": restored,
-                "error": err.to_string(),
+                "error": audit_error,
             });
             if let Some(remaining) = &remaining_writes {
                 detail["remainingWrites"] = remaining.clone();

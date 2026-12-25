@@ -471,6 +471,7 @@
   "common.saved": "保存しました",
   "common.deleted": "削除しました",
   "common.bodyNotJson": "送る内容を JSON にできません",
+  "common.internalError": "サーバーの内部でエラーが発生しました。管理者に ID を伝えてください",
   "role.admin": "管理者",
   "role.editor": "編集者",
   "role.viewer": "閲覧者",

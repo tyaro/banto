@@ -8066,3 +8066,34 @@ async fn list_views_tauri_roles_audit_and_generic_setting_refusal() {
         Err(BantoError::Unauthorized)
     ));
 }
+
+/// Issue #1328: what a command's `Err(BantoError::Storage(..))` becomes on
+/// its way to the webview (`tauri::ipc::InvokeError::from` serializes it) is
+/// the same body REST's 500 carries - the fixed sentence and an id, with the
+/// database's text in the record under that id. One failure, one line.
+#[test]
+fn a_storage_error_crosses_the_ipc_as_the_fixed_sentence() {
+    let capture = banto_core::error::InternalRecordCapture::start();
+    let tauri::ipc::InvokeError(body) =
+        tauri::ipc::InvokeError::from(BantoError::Storage("no such table: items".to_string()));
+    let lines = capture.lines();
+
+    assert_eq!(body["kind"], "storage");
+    let message = body["message"].as_str().unwrap();
+    assert!(!message.contains("items"), "{message}");
+    let id = message
+        .strip_prefix("internal error (id: ")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("not the fixed sentence: {message}"));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains(&format!("id={id}: storage error: no such table: items")),
+        "{lines:?}"
+    );
+
+    // A sentence written for the user crosses as written.
+    let tauri::ipc::InvokeError(body) = tauri::ipc::InvokeError::from(BantoError::Other(
+        "自分自身を削除することはできません".to_string(),
+    ));
+    assert_eq!(body["message"], "自分自身を削除することはできません");
+}
