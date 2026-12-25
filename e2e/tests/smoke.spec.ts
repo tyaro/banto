@@ -1826,6 +1826,159 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(panel).toHaveCount(0);
 	});
 
+	// #1327: Excel on Japanese Windows saves "CSV (comma delimited)" as Shift_JIS.
+	test('4b2. CSV import: a Shift_JIS file is read as such and the panel says so', async () => {
+		await page.goto('/items');
+
+		// The name is the CP932 bytes of 商品～①髙 (Node has no Shift_JIS encoder).
+		await page.locator('input[type="file"][accept=".csv,.txt"]').setInputFiles({
+			name: 'sjis.csv',
+			mimeType: 'text/csv',
+			buffer: Buffer.concat([
+				Buffer.from('name,price,stock\r\n'),
+				Buffer.from('8fa4956981608740fbfc', 'hex'),
+				Buffer.from(',100,1\r\n')
+			])
+		});
+
+		const panel = page.locator('section.import-panel');
+		await expect(panel.getByText('Shift_JIS として読み込みました')).toBeVisible();
+		await expect(panel.getByRole('cell', { name: '商品～①髙' })).toBeVisible();
+		await panel.getByRole('button', { name: 'キャンセル' }).click();
+		await expect(panel).toHaveCount(0);
+	});
+
+	// #1327: reading a file is async, and so is running an import. `File.arrayBuffer`
+	// is replaced in the page (by file name) and the import API is held by a route;
+	// both are undone at the end.
+	test('4b3. CSV import: a preview never outlives a new selection, and no file is taken while an import runs', async () => {
+		await page.goto('/items');
+		const fileInput = page.locator('input[type="file"][accept=".csv,.txt"]');
+		const panel = page.locator('section.import-panel');
+		const runButton = panel.getByRole('button', { name: 'インポート実行' });
+		const csv = (name: string) => ({
+			name,
+			mimeType: 'text/csv',
+			buffer: Buffer.from(`name,price,stock\n${name},100,1`, 'utf-8')
+		});
+
+		await page.evaluate(() => {
+			const original = File.prototype.arrayBuffer;
+			const w = window as unknown as {
+				a1bFailRead?: () => void;
+				a1bRestoreRead?: () => void;
+			};
+			File.prototype.arrayBuffer = function (this: File) {
+				if (this.name !== 'held.csv') return original.call(this);
+				return new Promise<ArrayBuffer>((_resolve, reject) => {
+					w.a1bFailRead = () => reject(new Error('e2e-read-error'));
+				});
+			};
+			w.a1bRestoreRead = () => {
+				File.prototype.arrayBuffer = original;
+			};
+		});
+
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const importUrl = '**/api/items/import';
+		try {
+			// While the second file is being read, the first one's preview is gone.
+			await fileInput.setInputFiles(csv('first.csv'));
+			await expect(runButton).toBeEnabled();
+			await fileInput.setInputFiles(csv('held.csv'));
+			await expect(panel).toHaveCount(0);
+
+			// The read fails: it is reported, and the old preview does not come back.
+			await page.evaluate(() => (window as unknown as { a1bFailRead: () => void }).a1bFailRead());
+			await expect(
+				page.getByText('ファイルを読み込めませんでした（e2e-read-error）', { exact: false })
+			).toBeVisible();
+			await expect(panel).toHaveCount(0);
+
+			// While an import runs, another file cannot be selected. The request is
+			// answered here, so nothing is written.
+			await page.route(importUrl, async (route) => {
+				await held;
+				await route.fulfill({
+					json: { created: 0, updated: 0, errors: [{ row: 0, message: 'e2e-held' }] }
+				});
+			});
+			await fileInput.setInputFiles(csv('running.csv'));
+			await runButton.click();
+			await expect(fileInput).toBeDisabled();
+			// The handler refuses it too, not only the disabled control.
+			const left = await fileInput.evaluate((input: HTMLInputElement) => {
+				const files = new DataTransfer();
+				files.items.add(new File(['name,price,stock\nlate,1,1'], 'late.csv'));
+				input.files = files.files;
+				input.dispatchEvent(new Event('change', { bubbles: true }));
+				return input.files?.length;
+			});
+			expect(left).toBe(0); // the handler ran (it empties the input)
+			await expect(panel.getByRole('heading', { name: 'running.csv' })).toBeVisible();
+			release();
+			await expect(panel.getByText('e2e-held', { exact: false })).toBeVisible();
+			await expect(fileInput).toBeEnabled();
+			await panel.getByRole('button', { name: 'キャンセル' }).click();
+		} finally {
+			release();
+			await page.unroute(importUrl);
+			await page.evaluate(() =>
+				(window as unknown as { a1bRestoreRead: () => void }).a1bRestoreRead()
+			);
+		}
+	});
+
+	// The page in the old session must not report into the new one (as bulk delete).
+	test('4b4. CSV import: a result that arrives after a new login is not shown to the new session', async ({
+		browser
+	}) => {
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		const other = await context.newPage();
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const login = async () => {
+			await other.getByLabel('ユーザー名').fill(ADMIN_USERNAME);
+			await other.getByLabel('パスワード', { exact: true }).fill(ADMIN_PASSWORD);
+			await other.getByRole('button', { name: 'ログイン' }).click();
+			await expect(other).toHaveURL(/\/dashboard$/);
+		};
+		try {
+			await other.goto('/login');
+			await login();
+			// Client-side navigation from here on: a reload would drop the old page.
+			await other.getByRole('link', { name: '商品', exact: true }).first().click();
+			// Answered here, so nothing is written.
+			await other.route('**/api/items/import', async (route) => {
+				await held;
+				await route.fulfill({ json: { created: 7, updated: 0, errors: [] } });
+			});
+			await other.locator('input[type="file"][accept=".csv,.txt"]').setInputFiles({
+				name: 'old-session.csv',
+				mimeType: 'text/csv',
+				buffer: Buffer.from('name,price,stock\nold,100,1', 'utf-8')
+			});
+			const sent = other.waitForRequest('**/api/items/import');
+			await other.getByRole('button', { name: 'インポート実行' }).click();
+			await sent;
+
+			await logout(other);
+			await expect(other).toHaveURL(/\/login/);
+			await login();
+			const answered = other.waitForResponse('**/api/items/import');
+			release();
+			await (await answered).finished();
+			// A notification would be on screen by now. Counted once: a retrying
+			// `toHaveCount(0)` would just wait until it closes by itself.
+			await other.waitForTimeout(1_000);
+			expect(await other.getByText('インポートしました').count()).toBe(0);
+		} finally {
+			release();
+			await context.close();
+		}
+	});
+
 	// #757: the import's run -> reload path. Its rows (E2E_IMPORT_PREFIX) are the
 	// ones 4d later selects and deletes, so nothing here outlives that test.
 	test('4c. CSV import: a file with an error row cannot run; a clean one imports and the list reloads with the new rows', async () => {

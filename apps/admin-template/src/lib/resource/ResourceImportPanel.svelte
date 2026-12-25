@@ -74,6 +74,9 @@
 		<StatusBadge {variant} label={statusLabel} />
 		<h3>{preview.fileName}</h3>
 	</header>
+	{#if preview.encoding === 'shift_jis'}
+		<p class="panel-text muted">{m['resource.importShiftJis']()}</p>
+	{/if}
 	{#if preview.missingRequired.length > 0}
 		<p class="panel-text">
 			{m['resource.importMissingRequiredDetail']({

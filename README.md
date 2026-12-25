@@ -307,7 +307,7 @@ PC1台で使う間は何も設定しない（組み込み Web サーバは既定
   `NavGroupKey`（辞書キー。`nav.group.demo` が見本）を付けると、メニューバーではドロップダウン、サイドバーでは
   見出し、ドックでは区切り線になる。新しいグループは `NavGroupKey` の union に足し、名前を `messages/ja.json` と
   `en.json` に書く。`group` を付けなければ従来どおり。管理者専用の項目（`adminOnly`）は `group` を無視する。
-- **CSV/Excel 入出力**（M15）・**コマンドパレット**（M16、Ctrl+K）・**通知トースト**
+- **CSV/Excel 入出力**（M15。取り込みは UTF-8 と Shift_JIS を読む）・**コマンドパレット**（M16、Ctrl+K）・**通知トースト**
   （[docs/recipes/notifications.md](docs/recipes/notifications.md)）。
 - **SQLite バックアップ/リストア**（M17）: 設定画面から。保存先は DB ファイルごとの
   `<DBの親フォルダ>/backups/<DBファイル名>/`（#280）。PostgreSQL では下記の別設定を使う。

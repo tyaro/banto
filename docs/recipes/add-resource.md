@@ -246,6 +246,18 @@ create/update/delete の監査 `detail.changes` は変更表用の予約キー�
 `admin-template-core`/Tauri/REST の三経路で同一のサービス層を通す構造
 （[template-scope.md §2.1](../template-scope.md)）は維持すること。
 
+## CSV インポートの文字コード
+
+CSV インポートが読める文字コードは **UTF-8（BOM の有無は問わない）と Shift_JIS（CP932）**。
+まず UTF-8 として読み、読めなければ Shift_JIS として読む（そのときは確認の表示にその旨が出る）。
+どちらでもないファイル（UTF-16 など）は取り込まない。半角カナのほかに日本語が無い短い Shift_JIS は、
+UTF-8 としても正しいバイト列になることがあり、その場合は UTF-8 と読む（確認の表示で文字化けを確かめる）。
+文言の CSV（[message-overrides.md](message-overrides.md)）は UTF-8 だけ。
+
+Excel で保存するときは **「CSV UTF-8（コンマ区切り）」を勧める**。「CSV（コンマ区切り）」（Shift_JIS）では、日本語と `"` の
+両方を含むセルの内容を Excel が壊して保存することがある（Excel 16.0 build 20625 で確認。例: `改行"と` の `と` が
+別の文字になる）。壊れるのは保存のときなので、取り込みの側では直せない。
+
 ## `sqlx::migrate!` は同一DBに1クレートまで
 
 `apps/admin-template/core/src/db.rs` はアプリ自身のスキーマを

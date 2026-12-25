@@ -79,7 +79,7 @@ Architecture overview (Japanese, Mermaid diagrams):
   the header shows demo-mode / current-role status chips.
   The settings page is organized into titled category sections with an
   in-page jump nav.
-- **CSV/Excel import & export**, a command palette (Ctrl+K), and SQLite
+- **CSV/Excel import & export** (import reads UTF-8 and Shift_JIS), a command palette (Ctrl+K), and SQLite
   backup/restore.
 - **Toast notifications** with four kinds (info/success/warning/error) and a
   server-pushed `Notice` event recipe (SSE), plus an admin-only **system info
