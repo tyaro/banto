@@ -6,7 +6,14 @@ import { createUserNotify, watchErrorToastOwner } from './errorToastOwner';
 function setup(initial: Partial<SessionSnapshot> = { status: 'unknown' }) {
 	const listeners: ((snapshot: SessionSnapshot) => void)[] = [];
 	const snap = (part: Partial<SessionSnapshot>) =>
-		({ owner: null, identity: null, kind: null, ...part }) as SessionSnapshot;
+		({
+			owner: null,
+			identity: null,
+			kind: null,
+			generation: 0,
+			previousActiveOwner: null,
+			...part
+		}) as SessionSnapshot;
 	const controller = {
 		snapshot: snap(initial),
 		subscribe: (next: (snapshot: SessionSnapshot) => void) => {
@@ -56,6 +63,45 @@ describe('watchErrorToastOwner (#1326)', () => {
 		t.commit({ status: 'unknown' });
 		t.commit(alice);
 		expect(t.messages()).toEqual(['startup']);
+	});
+});
+
+describe('an account without an accountId (no owner)', () => {
+	const unowned = (generation: number) =>
+		({
+			status: 'active',
+			kind: 'account',
+			identity: { id: 'shared' },
+			generation
+		}) as Partial<SessionSnapshot>;
+
+	it('the same login name confirmed again is another user', () => {
+		const t = setup(unowned(1));
+		const notify = createUserNotify(t.controller, (kind, text) => void t.store.push(kind, text));
+		t.store.push('error', 'on screen');
+		t.commit({ status: 'unknown', generation: 2 });
+		t.commit(unowned(3));
+		notify('error', 'late');
+		expect(t.messages()).toEqual([]);
+	});
+
+	it('a commit that changes nothing is no change', () => {
+		const t = setup(unowned(1));
+		t.store.push('error', 'on screen');
+		t.commit(unowned(1));
+		expect(t.messages()).toEqual(['on screen']);
+	});
+});
+
+describe('watching from a session being confirmed again', () => {
+	it.each([
+		['another user', bob, []],
+		['the same user', alice, ['on screen']]
+	])('%s', (_name, next, expected) => {
+		const t = setup({ status: 'unknown', previousActiveOwner: 'acct:alice' });
+		t.store.push('error', 'on screen');
+		t.commit(next);
+		expect(t.messages()).toEqual(expected);
 	});
 });
 

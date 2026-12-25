@@ -21,15 +21,27 @@ import {
 } from '@banto/admin-core';
 import type { ToastStore } from '@banto/ui';
 
+/**
+ * Whose session a confirmed snapshot is. An account without an `accountId` has
+ * no owner: its login name can be given to someone else (ADR-0034), so the
+ * same name confirmed again counts as another user (the `generation`).
+ */
+function userKey(snapshot: SessionSnapshot): string {
+	if (snapshot.status === 'none') return 'none';
+	return snapshot.owner !== null ? `owner:${snapshot.owner}` : `unowned:${snapshot.generation}`;
+}
+
+/** The user before the first snapshot seen: known when that one is a session being confirmed again. */
+function userBefore(snapshot: SessionSnapshot): string | null {
+	return snapshot.previousActiveOwner !== null ? `owner:${snapshot.previousActiveOwner}` : null;
+}
+
 /** Call `onChange` each time the confirmed user changes; returns the unsubscribe function. */
 function followUser(controller: SessionController, onChange: () => void): () => void {
-	let user: string | null = null;
+	let user = userBefore(controller.snapshot);
 	const apply = (snapshot: SessionSnapshot): void => {
 		if (snapshot.status === 'unknown') return;
-		const next =
-			snapshot.status === 'none'
-				? 'none'
-				: `${snapshot.kind}:${snapshot.owner ?? snapshot.identity?.id ?? ''}`;
+		const next = userKey(snapshot);
 		if (user !== null && user !== next) onChange();
 		user = next;
 	};

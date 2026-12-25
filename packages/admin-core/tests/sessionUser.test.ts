@@ -59,7 +59,8 @@ function setup(overrides: Partial<DataProvider> = {}) {
 			probe.change();
 			await confirm(identity);
 		},
-		confirm
+		confirm,
+		change: () => probe.change()
 	};
 }
 
@@ -106,6 +107,41 @@ describe.each(operations)('%s: a late failure', (name, start) => {
 		expect(getSessionController().snapshot.generation).toBeGreaterThan(generation);
 		await fail(running);
 		expect(toasts).toEqual(['error:failed']);
+	});
+
+	it('is not toasted when the same login name without an accountId is confirmed again', async () => {
+		const unowned = { id: 'shared', name: 'Shared', role: 'admin' };
+		const t = setup();
+		await t.confirm(unowned);
+		const running = start();
+		await t.signIn({ ...unowned });
+		expect(getSessionController().snapshot.owner).toBeNull();
+		await fail(running);
+		expect(toasts).toEqual([]);
+	});
+
+	it('is toasted when an account without an accountId is confirmed without a change', async () => {
+		const unowned = { id: 'shared', name: 'Shared', role: 'admin' };
+		const t = setup();
+		await t.confirm(unowned);
+		const running = start();
+		await t.confirm({ ...unowned });
+		await fail(running);
+		expect(toasts).toEqual(['error:failed']);
+	});
+
+	it.each([
+		['another user', BOB, []],
+		['the same user', ALICE, ['error:failed']]
+	])('first followed while being confirmed again: %s', async (_label, next, expected) => {
+		const t = setup();
+		await t.confirm(ALICE);
+		t.change();
+		expect(getSessionController().snapshot.status).toBe('unknown');
+		const running = start();
+		await t.confirm(next);
+		await fail(running);
+		expect(toasts).toEqual(expected);
 	});
 
 	it('is toasted without a confirmed session', async () => {

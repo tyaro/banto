@@ -18,17 +18,26 @@ import {
 
 const followed = new WeakMap<SessionController, { changes: number }>();
 
+/**
+ * Whose session a confirmed snapshot is. An account without an `accountId` has
+ * no owner: its login name can be given to someone else (ADR-0034), so the
+ * same name confirmed again counts as another user (the `generation`).
+ */
 function userKey(snapshot: SessionSnapshot): string {
-	return snapshot.status === 'none'
-		? 'none'
-		: `${snapshot.kind}:${snapshot.owner ?? snapshot.identity?.id ?? ''}`;
+	if (snapshot.status === 'none') return 'none';
+	return snapshot.owner !== null ? `owner:${snapshot.owner}` : `unowned:${snapshot.generation}`;
+}
+
+/** The user before the first snapshot seen: known when that one is a session being confirmed again. */
+function userBefore(snapshot: SessionSnapshot): string | null {
+	return snapshot.previousActiveOwner !== null ? `owner:${snapshot.previousActiveOwner}` : null;
 }
 
 function follow(controller: SessionController): { changes: number } {
 	let state = followed.get(controller);
 	if (state) return state;
 	const created = { changes: 0 };
-	let user: string | null = null;
+	let user = untrack(() => userBefore(controller.snapshot));
 	const apply = (snapshot: SessionSnapshot): void => {
 		if (snapshot.status === 'unknown') return;
 		const next = userKey(snapshot);
