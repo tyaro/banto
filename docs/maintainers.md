@@ -143,7 +143,7 @@
 「タグ運用規約」。手順は次のとおり。
 
 1. **準備 PR**: `[Unreleased]` の切り出しと版上げ。**タグは打たない**。
-   - 次の版を決める前に、`git diff -U0 <前タグ> HEAD -- 'crates/*/src'` の `^-\s*pub` と
+   - 次の版を決める前に、`git diff -U0 <前タグ> HEAD -- 'crates/*/src/*'` の `^-\s*pub` と
      `packages/*/src/index.ts` の削除された export を見る。
    - CHANGELOG の B 節（テンプレート）は、`git diff --stat vX.Y.Z HEAD -- apps/admin-template/src` で
      取り込むファイルを洗う（v7.6.0 で ShellMenubar・Header・dashboardMemo が漏れた）。

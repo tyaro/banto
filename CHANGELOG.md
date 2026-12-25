@@ -22,16 +22,40 @@
 
 ## [Unreleased]
 
+## [15.1.0] - 2026-12-25
+
+一覧の保存ビューを全員で共有できるようになりました。あわせて、タッチの盤で打った日付・時刻がその場で確定しない、閉じた直後のパネルが窓と dock の両方に出る、という 2 つの不具合を直しました。版の種類は minor です。公開 API の削除・変更と、DB の migration はありません。
+
+### 下流での取り込み
+
+- **A（共通パッケージ・クレート）**。Git 依存は `v15.1.0` に揃えられます。直すコードはありません。`banto-admin-services` に `list_views` モジュール（`SettingsService::shared_views_get`・`shared_views_set`）が追加されました。タグを上げるだけで変わる動きは次の 3 つです。
+  - `@banto/forms` の `DraftDateField` は、コードが出す `change`（`@banto/touch-keys-svelte` の盤の確定など）でも、値の確定・検証と `onCommit` を行います。注入した入力部品は `display: contents` の `div` で包まれるので、入力部品を直接の子として選ぶ CSS（`>`）があれば見直してください。
+  - `@banto/admin-core` の `createPanelPopOut` は、`focus` の後に届いた閉じた知らせを、plugin の `list` で確かめてから処理します。capability に `banto-tauri-panel:allow-list` が無いアプリの動きは今までと同じです。
+  - `@banto/pdf-viewer-svelte` は、アプリの更新で古い worker が無くなったとき、画面の再読み込みを促します。文言を自分で渡しているアプリは、任意の `workerMissing` を足してください（足さないと日本語の既定が出ます）。
+- **B（コピーしたテンプレート）**。**`@sveltejs/kit` を 3.5.3 以降に上げるときは、`src/hooks.client.ts` を必ず一緒に**取り込んでください（既にあるなら、先頭に `import '#lib/banto/setup.js';` を足す）。無いと、一覧画面が読み込み中や 500 のまま止まることがあります。共有ビューは任意で、画面とサーバー（REST と Tauri）を**一組で**取り込みます。
+- **C（DB・設定）**。migration はありません。共有ビューは既存の `settings` 表に保存します（キーは `list.shared_views.<resource>`）。旧版に戻しても DB はそのまま使え、共有ビューが画面に出なくなるだけです。
+- **公開範囲**: 共有ビューの名前・絞り込みの値・検索語は、閲覧公開を含む閲覧者以上の全員に見えます。リソースごとに読む権限を分けるアプリは、自分の判定を足してください（[conventions.md](docs/conventions.md) §6）。
+- 手順は [更新手順・例 30](docs/upgrading.md#例-30-v1500--v1510一覧の共有ビューと盤の日付の確定) と [下流の追従メモ](docs/downstream-notes.md#v1510) を参照してください。
+
+### 変更と検証の記録
+
 - fix(forms): `DraftDateField`（日付・時刻・日時）が、コードが出す `change`（タッチの盤の確定）でも値の確定と検証を行うようにした。ブラウザー標準の入力欄・注入した入力欄の両方で効き、注入する部品の約束と公開の型は変えていない。利用者の操作による `change` は今までどおり blur・Enter を待つ（#1310）。
 - refactor(admin-services): `backup.rs` と `audit.rs` の末尾の `mod tests` を `backup/tests.rs`・`audit/tests.rs` に移した（#1311）。テスト名の一覧は前後で同じ。動きに変更はない。
 - chore(deps): `@banto/dock-svelte` の試験だけで使う `fast-check` を 5.0.1 に上げた（#1307）。性質の試験が非同期になったので 52 か所すべてを `await` で待つようにし、付け忘れを ESLint で見つけるようにした。公開するコードに変更はない。
 - fix(template): 起動時に `setup.ts` を必ず最初に読み込むよう `apps/admin-template/src/hooks.client.ts` を足した（#1306）。SvelteKit 3.5.3 から、クライアントはルートの layout の読み込みを待たずに始まるようになり、(1) `?banto-messages=` が URL に残る、(2) 循環 import の途中から読まれて一覧画面が「読み込み中」や 500 のまま止まることがある、の 2 つが起きていた。**派生アプリへの注意**: `@sveltejs/kit` を 3.5.3 以降に上げるときは、このファイルを一緒に写す（既に `hooks.client.ts` があるなら、先頭に `import '#lib/banto/setup.js';` を足す）。
 - chore(deps): npm の依存 12 件を更新した（svelte 5.61.1・@sveltejs/kit 3.5.3・vite 8.4.4・@playwright/test 1.66.0 など。#1306）。外部利用 fixture の版の指定も揃えた。
-- fix(admin-core): パネルの窓を閉じた直後、閉じた知らせ（`banto://panel-closed`）が届く前に表示メニューでそのパネルを選ぶと、パネルが窓と dock の両方に出ることがある問題を直した（#1308）。`createPanelPopOut` の `focus` が新しい窓を作った後に、古い窓の知らせが届いて dock に戻していた。`focus` の後に届く知らせは（`focus` 1 回につき 1 つ）、進行中の `open` の応答を待ってから plugin の `list` で確かめ、窓が無いときだけ `restore` する（`list` が失敗したら今までどおり戻す）。このとき `restore` は知らせと同じ tick では呼ばれない。`focus` を挟まない閉じ方は今までどおりその場で戻し、`list` も呼ばない。plugin（`banto-tauri-panel`）と知らせの payload は変えていない。capability に `banto-tauri-panel:allow-list` が無いアプリでは `list` が失敗するので、この競合は直らない（動きは今までと同じ）。Tauri の実機では未確認（単体試験で順序を再現）。
-- feat(list-views): 一覧の保存ビューを全員で共有するサーバー側の口を足した（`GET` / `PUT /api/list-views/{resource}` と Tauri の `list_views_get` / `list_views_set`。読むのは viewer 以上、書くのは管理者。#1312）。画面は次の PR。
+- fix(admin-core): パネルの窓を閉じた直後、閉じた知らせ（`banto://panel-closed`）が届く前に表示メニューでそのパネルを選ぶと、パネルが窓と dock の両方に出ることがある問題を直した（#1308）。`createPanelPopOut` の `focus` が新しい窓を作った後に、古い窓の知らせが届いて dock に戻していた。`focus` の後に届く知らせは（`focus` 1 回につき 1 つ）、進行中の `open` の応答を待ってから plugin の `list` で確かめ、窓が無いときだけ `restore` する（`list` が失敗したら今までどおり戻す）。このとき `restore` は知らせと同じ tick では呼ばれない。`focus` を挟まない閉じ方は今までどおりその場で戻し、`list` も呼ばない。plugin（`banto-tauri-panel`）と知らせの payload は変えていない。capability に `banto-tauri-panel:allow-list` が無いアプリでは `list` が失敗するので、この競合は直らない（動きは今までと同じ）。
+- feat(list-views): 一覧の保存ビューを全員で共有するサーバー側の口を足した（`GET` / `PUT /api/list-views/{resource}` と Tauri の `list_views_get` / `list_views_set`。読むのは viewer 以上、書くのは管理者。#1312）。
 - feat(list-views): 一覧の「ビュー」メニューに共有のビューを足した（#1312 の画面側）。全員が選んで適用でき、管理者は保存のダイアログの「全員で使う」で共有し、削除できる。ほかの人が先に変えていた保存・削除は行わず、最新の内容を読み込んで知らせる。テンプレート（B）を取り込むなら `lib/resource/`（`ResourceListPage.svelte`・`listViews.ts`・`sharedViews.svelte.ts`）、`lib/banto/listViewsAdmin.ts`、`messages/` の `resource.view*` を写す。デモは localStorage に保存する。
 - feat(pdf-viewer): アプリの更新で古い版の worker がサーバーから無くなり PDF を開けないとき、画面の再読み込みを促す文を出すようにした（自動では読み込み直さない。#1309）。`PdfViewerMessages` に任意の `workerMissing` を追加。自分の文言の束を持つアプリは、この項目を足さないと日本語の既定が出る（テンプレートは `pdfViewerMessages.ts` と `messages/{ja,en}.json` の `pdfViewer.workerMissing`）。
 - chore(fixtures): 外部利用 fixture の参照先を `v15.0.0` に更新し、[15.0.0] に検証結果を追記した。
+
+### 検証した組み合わせ
+
+- 共有ビュー（#1312）は、Windows 11 の Tauri（WebView2 159）で、共有・競合・同名の上書き・読み直し・再起動・閲覧者での表示・削除・監査ログを確認した（[記録](https://github.com/tyaro/banto/issues/1312#issuecomment-8056385012)）。LAN のブラウザーと Tauri の窓を同時に使った競合と、閲覧公開の画面は未確認。
+- 盤での日付・時刻・日時の確定（#1310）は、同じ環境に擬似タッチを送って確認した（[記録](https://github.com/tyaro/banto/issues/1310#issuecomment-8056398872)）。実物のタッチパネルは未確認。
+- パネルの二重表示（#1308）は、Windows の Tauri で直す前の再現と直した後を確認した（[記録](https://github.com/tyaro/banto/issues/1308#issuecomment-8050762761)）。
+- PDF の再読み込みの案内（#1309）は、WebView2・Firefox・Safari では未確認。
 
 ## [15.0.0] - 2026-12-19
 

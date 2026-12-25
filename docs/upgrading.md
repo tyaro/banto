@@ -1916,3 +1916,16 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
    - 添付は `attachmentsAdmin.ts`・`attachmentsClient.ts` と `ItemAttachments.svelte`。Wizard の見本は `ui-demo` 以下だけで、業務画面には不要。
 3. **C（DB）**。DB と添付を一緒に退避する。標準の 0020・0021 または共通認証参加用の 0009・0010 を確認する。自前の番号と重なる場合は取り込む側を次の空き番号にする。添付を外した場合は添付用索引を除く。起動時に適用し、旧版に戻すときは更新前の控えから両方を復元する（更新後の書き込みは失われる）。
 4. 画面とサーバーを再ビルドする。採用した機能ごとに、登録端末の再起動、機械トークンの失効、管理者以外の CSV 出力拒否、同一内容の添付を片方だけ削除した後の読み出しと SVG の静止画表示を確認する。
+
+### 例 30: v15.0.0 → v15.1.0（一覧の共有ビューと盤の日付の確定）
+
+1. **A（Git 依存）**。利用する `@banto/*` と `banto-*` の参照を公開済みの `v15.1.0` タグに揃え、消費側のロックファイルを更新する。追加と修正だけなので、直すコードは無い。`DraftDateField` に自分の入力部品を注入し、直接の子として選ぶ CSS（`>`）を書いているアプリは、間に `display: contents` の `div` が入るので表示を確かめる。`PdfViewer` に文言を渡しているアプリは `workerMissing` を足す（テンプレートは `src/lib/banto/pdfViewerMessages.ts` と `messages/{ja,en}.json` の `pdfViewer.workerMissing`）。
+2. **B: SvelteKit 3.5.3 以降に上げるアプリ（必須）**。`src/hooks.client.ts` を取り込む（`src/lib/banto/messageOverridesLoader.ts` の変更は説明文だけ）。既に `hooks.client.ts` があるなら、先頭に `import '#lib/banto/setup.js';` を足す。無いと、一覧画面が読み込み中や 500 のまま止まることがある。
+3. **B: 一覧の共有ビュー（任意）**。次を一組で取り込む。使い方は [add-resource.md](recipes/add-resource.md)。
+   - サーバー: `core/src/rest/list_views.rs`、`core/src/rest/mod.rs` と `core/src/lib.rs` の対応する行、`src-tauri/src/lib.rs` の `list_views_get`・`list_views_set`（コマンドの登録と、`settings_set` で専用のキーを断る判定を含む）。
+   - 画面: `src/lib/resource/` の `ResourceListPage.svelte`・`listViews.ts`・`sharedViews.svelte.ts`、`src/lib/banto/listViewsAdmin.ts`、`messages/{ja,en}.json` の `resource.view*`。
+   - 検査と試験: `scripts/verify-architecture.mjs`、`scripts/lib/add-resource-names.mjs`、各 `.test.ts` と `core/src/rest/tests/list_views.rs`、`e2e/tests/smoke.spec.ts` の `6c.`。
+   - 共有ビューの名前・絞り込みの値・検索語は、閲覧公開を含む閲覧者以上の全員に見える。リソースごとに読む権限を分けるアプリは、REST と Tauri の両方の口に自分の判定を足す（[conventions.md](conventions.md) §6）。
+4. **C（DB）**。migration は無い。共有ビューは既存の `settings` 表に入る。旧版に戻しても DB はそのまま使える。
+5. 画面とサーバーの両方をビルドし直す。画面だけ新しいと、共有ビューは出ず、管理者の「全員で使う」も選べない。
+6. 確認: `pnpm check`・`pnpm test`・`pnpm build`・`pnpm verify:architecture`・`cargo test`。一覧画面を何度か再読み込みして止まらないこと。共有ビューを取り込んだら、管理者が共有したビューを閲覧者が選べ、閲覧者には「全員で使う」と削除が出ないこと。

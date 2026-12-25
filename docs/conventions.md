@@ -435,7 +435,8 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
   内容に戻っていれば一致する。汎用の `settings_set` はこの前置を拒否する。監査は `update` /
   `list_views`、対象 id は resource 名で、ビューの名前だけを残す（絞り込みの値は書かない）。**リソースごとに読む権限を
   分ける派生アプリは、REST と Tauri の両方の GET に自分の判定を足す。** 管理者にも制限を設けるなら、同じキーを読める
-  Tauri の `settings_get`（管理者だけ）にも要る。
+  Tauri の `settings_get`（管理者だけ）にも要る。保存の 409 の応答（`current`）にも今の内容が入るので、`PUT` /
+  `list_views_set` にも同じ判定を足す。
 - **ui-settings の持ち主は、認可したセッションの種類から配線が作る（Issue #786、
   [ADR-0034](adr/0034-owner-identity-builtin-admin.md) 決定 §8）。** 保存先は表 `ui_settings` で、持ち主は
   `UiSettingsOwner`（アカウントは `users.id`、grant は kind、Tauri のログインなしは `local`）。REST は `require_auth` が
