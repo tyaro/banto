@@ -214,6 +214,10 @@ A short Shift_JIS file whose only Japanese text is half-width kana can also be v
 then read as UTF-8 (check the preview for garbled text). The message CSV
 ([message-overrides.md](message-overrides.md)) accepts UTF-8 only.
 
+When saving from Excel, prefer **"CSV UTF-8 (Comma delimited)"**. With "CSV (Comma delimited)" (Shift_JIS), Excel can
+write a cell that contains both Japanese text and `"` with wrong characters (seen with Excel 16.0 build 20625: the `と` of
+`改行"と` becomes another character). The file is already wrong when saved, so the import cannot repair it.
+
 ## When deleting items
 
 Once the replacement with your own resource is done, the full set of files in
