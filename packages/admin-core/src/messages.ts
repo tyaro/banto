@@ -25,14 +25,24 @@ export interface AdminCoreMessages {
 	panelPasswordUnavailable: () => string;
 	/** The request body cannot be turned into JSON. */
 	bodyNotJson: () => string;
+}
+
+/**
+ * Sentences added after `AdminCoreMessages` was published. They are optional and
+ * kept out of it, so an app that implements `Required<AdminCoreMessages>`
+ * still compiles; a sentence it does not register uses the default.
+ */
+export interface AdminCoreExtraMessages {
 	/**
 	 * `storage` error body (Issue #1328): the server failed internally. The
 	 * correlation id is appended after it, as ` (ID: 1a2b3c4d)`.
 	 */
-	internalError: () => string;
+	internalError?: () => string;
 }
 
-export const defaultAdminCoreMessages: Required<AdminCoreMessages> = {
+type AllMessages = Required<AdminCoreMessages & AdminCoreExtraMessages>;
+
+export const defaultAdminCoreMessages: AllMessages = {
 	forbidden: () => 'この操作を行う権限がありません',
 	conflict: () => '他の人が先に変更しました。最新の内容を確かめてください',
 	saved: () => '保存しました',
@@ -46,12 +56,14 @@ export const defaultAdminCoreMessages: Required<AdminCoreMessages> = {
 	internalError: () => 'サーバーの内部でエラーが発生しました。管理者に ID を伝えてください'
 };
 
-let current: Required<AdminCoreMessages> = defaultAdminCoreMessages;
+let current: AllMessages = defaultAdminCoreMessages;
 
 /** Replace the fixed sentences. Unspecified entries fall back to the defaults. */
-export function setAdminCoreMessages(messages: Partial<AdminCoreMessages>): void {
+export function setAdminCoreMessages(
+	messages: Partial<AdminCoreMessages> & AdminCoreExtraMessages
+): void {
 	const next = { ...defaultAdminCoreMessages };
-	for (const key of Object.keys(messages) as (keyof AdminCoreMessages)[]) {
+	for (const key of Object.keys(messages) as (keyof AllMessages)[]) {
 		const fn = messages[key];
 		if (fn) next[key] = fn;
 	}
@@ -63,7 +75,7 @@ export function setAdminCoreMessages(messages: Partial<AdminCoreMessages>): void
  * default: the text only describes a result, so it must not turn a save that
  * reached the server into a failure (the user would save again).
  */
-export function adminCoreMessage(key: keyof AdminCoreMessages): string {
+export function adminCoreMessage(key: keyof AllMessages): string {
 	try {
 		return current[key]();
 	} catch (err) {

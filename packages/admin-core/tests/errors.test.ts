@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { internalErrorId, isProviderError, ProviderError } from '../src/errors';
-import { setAdminCoreMessages } from '../src/messages';
+import { setAdminCoreMessages, type AdminCoreMessages } from '../src/messages';
 
 describe('ProviderError kind "forbidden" (spec M10 RBAC)', () => {
 	it('carries the wire-shaped body with no extra fields, mirroring BantoError::Forbidden', () => {
@@ -58,6 +58,26 @@ describe('ProviderError kind "storage" (Issue #1328)', () => {
 		setAdminCoreMessages({ internalError: () => 'Internal server error' });
 		const error = new ProviderError({ kind: 'storage', message: 'internal error (id: 00ff00ff)' });
 		expect(error.message).toBe('Internal server error (ID: 00ff00ff)');
+	});
+
+	it('takes an app written before the sentence existed, and uses the default for it', () => {
+		// Type check included: every item of `AdminCoreMessages` as of v15.1.0.
+		const written: Required<AdminCoreMessages> = {
+			forbidden: () => 'a',
+			conflict: () => 'b',
+			saved: () => 'c',
+			deleted: () => 'd',
+			networkError: () => 'e',
+			loginSuperseded: () => 'f',
+			panelLoginUnavailable: () => 'g',
+			panelPasswordUnavailable: () => 'h',
+			bodyNotJson: () => 'i'
+		};
+		setAdminCoreMessages(written);
+		const error = new ProviderError({ kind: 'storage', message: 'internal error (id: 00ff00ff)' });
+		expect(error.message).toBe(
+			'サーバーの内部でエラーが発生しました。管理者に ID を伝えてください (ID: 00ff00ff)'
+		);
 	});
 
 	it('reads the id only from the exact sentence', () => {

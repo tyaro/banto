@@ -23,7 +23,7 @@
 ## [Unreleased]
 
 - fix(server): 500 の本文に DB のエラーの文がそのまま載り、サーバー側に記録が残らなかった（#1328）。`BantoError::Storage` の応答の本文（REST・Tauri とも）は定型の文と相関 ID（`internal error (id: 1a2b3c4d)`）になり、元の文は同じ ID を付けて stderr に 1 行で残る。記録からは、接続 URL の資格情報・`password=` の値・改行・値を引用し得る DB の文（PostgreSQL のクラス 22、デコードの失敗の原因）を落とす。`BantoError::Other`（利用者に向けて書いた文）はそのまま届く。画面は「サーバーの内部でエラーが発生しました…(ID: …)」と表示する。規約は [conventions.md §6](docs/conventions.md)。
-  - **消費側への注意**: 応答の形（`kind`・`message`）は同じですが、`kind: "storage"` の `message` の中身が DB の文から定型の文に変わります。`message` の文面で分岐・表示している箇所（「UNIQUE constraint failed」を探すなど）があれば直してください。原因は、サーバーの stderr を相関 ID で探します。`banto_storage::storage_error` が作る `Storage` の文字列にはコードが付きます（`… (code 2067)`）。`@banto/admin-core` の `AdminCoreMessages` に `internalError` が増えました（`Required<AdminCoreMessages>` で全項目を渡しているアプリは 1 項目足す。`internalErrorId` も公開）。自分のコードで `BantoError::Other(e.to_string())` と書いている箇所は本文にそのまま出るので、内部のエラーは `BantoError::Storage` にしてください。
+  - **消費側への注意**: 応答の形（`kind`・`message`）は同じですが、`kind: "storage"` の `message` の中身が DB の文から定型の文に変わります。`message` の文面で分岐・表示している箇所（「UNIQUE constraint failed」を探すなど）があれば直してください。原因は、サーバーの stderr を相関 ID で探します。`banto_storage::storage_error` が作る `Storage` の文字列にはコードが付きます（`… (code 2067)`）。画面の文は `setAdminCoreMessages` の任意の項目 `internalError`（型は `AdminCoreExtraMessages`）で差し替えます。渡さなければ日本語の既定が出るので、多言語のアプリは足してください（`AdminCoreMessages` は変えていないので、型エラーにはなりません。`internalErrorId` も公開）。自分のコードで `BantoError::Other(e.to_string())` と書いている箇所は本文にそのまま出るので、内部のエラーは `BantoError::Storage` にしてください。
 
 - chore(fixtures): 外部利用 fixture の参照先を `v15.1.0` に更新し、[15.1.0] に検証結果を追記した。
 

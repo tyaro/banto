@@ -199,24 +199,22 @@ fn redact_password_values(text: &str) -> String {
     out
 }
 
-/// Bytes of the value at the start of `value`, its quotes included.
+/// Bytes of the value at the start of `value`, its quotes included. A
+/// backslash escapes the next character, quoted or not.
 fn password_value_len(value: &str) -> usize {
-    let mut chars = value.char_indices();
-    match chars.next() {
-        Some((_, quote @ ('\'' | '"'))) => {
-            while let Some((at, c)) = chars.next() {
-                if c == '\\' {
-                    chars.next();
-                } else if c == quote {
-                    return at + c.len_utf8();
-                }
+    let quote = value.chars().next().filter(|c| matches!(c, '\'' | '"'));
+    let mut chars = value.char_indices().skip(usize::from(quote.is_some()));
+    while let Some((at, c)) = chars.next() {
+        match quote {
+            _ if c == '\\' => {
+                chars.next();
             }
-            value.len()
+            Some(quote) if c == quote => return at + c.len_utf8(),
+            None if c.is_whitespace() || matches!(c, '&' | ';' | '"' | '\'') => return at,
+            _ => {}
         }
-        _ => value
-            .find(|c: char| c.is_whitespace() || matches!(c, '&' | ';' | '"' | '\''))
-            .unwrap_or(value.len()),
     }
+    value.len()
 }
 
 thread_local! {
@@ -517,6 +515,8 @@ mod tests {
             ),
             ("password='hunter2 user=banto", "password=***"),
             ("password= user=banto", "password= ***"),
+            (r"password=abc\ def user=banto", "password=*** user=banto"),
+            (r"password=abc\", "password=***"),
         ] {
             assert_eq!(sanitize_record(input), expected, "{input}");
         }
