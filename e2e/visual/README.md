@@ -15,7 +15,8 @@ never runs together with smoke.
 - `visual.spec.ts` - `expect(page).toHaveScreenshot()` baselines for login,
   dashboard, items, users, settings, and the command palette.
 - `a11y.spec.ts` - `@axe-core/playwright` scans (`wcag2a`/`wcag2aa`) of
-  dashboard, items, settings, and login.
+  the screens in its `PAGES` (login included) and the items list's drawer, create form and delete
+  confirmation. Screens the demo cannot open run against the stubs in `a11y-fixtures.ts`.
 - `settings-controls.spec.ts` - checks fixed upper labels against selected and typed
   values, empty/error states, and a narrow English layout.
 - `ui-overlays.spec.ts` - `@banto/ui` Modal / Drawer on `/ui-demo`: the Esc /

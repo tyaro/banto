@@ -33,6 +33,7 @@
   - **A（クレート）**: `banto-admin-services` に `log_file` モジュール（`LogFiles`・`LogPump`）、`banto-core` に `error::redact_secrets` を追加した（追加だけ）。
   - **B（コピーしたテンプレート）**: 取り込むなら `src-tauri/src/desktop_log.rs` と `src-tauri/src/desktop_log/tests.rs`（新規）、`src-tauri/src/lib.rs`（`mod desktop_log;`、`run()` の先頭の `desktop_log::install()` と最初の `.plugin(desktop_log::init())`、`exit_startup_refused` の `desktop_log::flush()`）、`src-tauri/src/instance_guard.rs`（`std::process::exit(0)` の前の `flush()` 2 か所）、`src-tauri/Cargo.toml`（`windows-sys` の feature に `Win32_System_Console`・`Win32_Storage_FileSystem`）、`core/src/lib.rs`（`pub use banto_admin_services::log_file;`）を一組で写す。plugin は必ずほかの plugin より前に登録する。
 - chore(ci): 呼ばれていなかった `check-doc-links`・`i18n-mode` の試験を CI に足し、週次の Template acceptance の失敗を Issue に起票するようにした。CI で検証されない `-win32` の visual の基準画像を削除して gitignore した（#1344）。
+- test(a11y): axe の走査の対象に、ユーザー管理・監査ログ・ツリービュー・画面の文言と表示言語の管理・設定の外観/データ管理/セキュリティと、商品の詳細のドロワー・新規作成・削除の確認を足した（#1343。違反は見つからず、製品のコードは変えていない）。
 
 ## [15.1.0] - 2026-12-25
 
