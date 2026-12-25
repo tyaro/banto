@@ -28,7 +28,11 @@ export interface DateFieldInputProps {
 	text?: string;
 	/** Every change of the typed text. */
 	onTextInput?: (text: string) => void;
-	/** id of the text box (the form's `<label for>` points at it). */
+	/**
+	 * id of the text box (the form's `<label for>` points at it). `DraftDateField`
+	 * also commits on a `change` that code dispatches on that box and that bubbles
+	 * (a touch keypad's confirm); there is nothing to pass through for it.
+	 */
 	id?: string;
 	/** Extra ids for the text box's `aria-describedby` (the field's error). */
 	describedBy?: string;
