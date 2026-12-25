@@ -86,6 +86,7 @@
 	import { resourcePermissions } from './permissions';
 	import { sendingWhile } from './sessionUpload';
 	import type { AppResourceDefinition, ResourceRow } from './types';
+	import { isInternalFailure, loadFailureDescription, loadFailureDetail } from './loadFailure';
 
 	interface Props {
 		resource: AppResourceDefinition;
@@ -580,7 +581,12 @@
 	{:else if formResource?.loading}
 		<LoadingState label={m['common.loading']()} />
 	{:else if !isNew && formResource?.error}
-		<ErrorState title={m['resource.loadError']()} description={m['resource.loadErrorDesc']()}>
+		<ErrorState
+			title={m['resource.loadError']()}
+			description={isInternalFailure(formResource.error)
+				? (loadFailureDetail(formResource.error) ?? undefined)
+				: loadFailureDescription(formResource.error, m['resource.loadErrorDesc']())}
+		>
 			{#snippet action()}
 				<div class="error-actions">
 					<button

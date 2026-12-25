@@ -369,6 +369,7 @@
   "resource.notFoundDesc": "削除されたか、URLが正しくない可能性があります。",
   "resource.loadError": "読み込みに失敗しました",
   "resource.loadErrorDesc": "通信状態を確認し、再読み込みしてください。",
+  "resource.loadErrorInternal": "サーバーの内部でエラーが発生しました。続くときは管理者に連絡してください。",
   "resource.loadTimeout": "サーバーが{seconds}秒以内に応答しませんでした。",
   "resource.malformedResult": "サーバーの応答の形が正しくありませんでした。",
   "resource.deleteConfirm": "削除しますか？",

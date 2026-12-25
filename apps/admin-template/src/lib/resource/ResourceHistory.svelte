@@ -32,6 +32,7 @@
 	} from './recordHistory';
 	import AuditChanges from './AuditChanges.svelte';
 	import { parseAuditChanges } from './auditChanges';
+	import { loadFailureDescription } from './loadFailure';
 
 	interface Props {
 		/** The resource name as the audit log records it (`ResourceDefinition.name`). */
@@ -100,7 +101,7 @@
 	{:else if state.status === 'error'}
 		<ErrorState
 			title={m['resource.historyLoadError']()}
-			description={m['resource.historyLoadErrorDesc']()}
+			description={loadFailureDescription(state.error, m['resource.historyLoadErrorDesc']())}
 		>
 			{#snippet action()}
 				<button type="button" class="banto-btn banto-btn--secondary" onclick={reload}>
