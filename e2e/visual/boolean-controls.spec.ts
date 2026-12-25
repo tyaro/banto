@@ -1,16 +1,10 @@
 /** Portable theme switches use native checkbox state, labels, keyboard and form submission. */
-import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { FULL_MATRIX, comboLabel } from './theme';
+import { bantoCss } from './theme-css';
 
-const css = readFileSync(
-	new URL('../../packages/theme/src/css/banto.css', import.meta.url),
-	'utf8'
-).replace(
-	"@import './banto-glass.css';",
-	readFileSync(new URL('../../packages/theme/src/css/banto-glass.css', import.meta.url), 'utf8')
-);
+const css = bantoCss();
 const markup = `<!doctype html><html lang="en"><head><title>Boolean settings</title><style>${css}</style></head><body><main><h1>Boolean settings</h1><form aria-label="Preferences">
 <label class="banto-switch-field"><input class="banto-switch" type="checkbox" role="switch" name="sync" value="yes">Automatically synchronize new records across connected devices</label>
 <label class="banto-switch-field"><input class="banto-switch" type="checkbox" role="switch" checked>Notifications</label>

@@ -74,7 +74,7 @@ test.describe.serial('Banto viewer-public mode', () => {
 		// Allowlist: no admin nav, and settings is not public either.
 		await expect(page.getByRole('link', { name: 'ユーザー管理' })).toHaveCount(0);
 		await expect(page.getByRole('link', { name: '設定' })).toHaveCount(0);
-
+		// [scaffold:commandPalette] begin
 		// The Ctrl+K palette follows the same allowlist (navSections()): it lists
 		// the public screen but not the ones the route guard would bounce.
 		await page.keyboard.press('Control+K');
@@ -85,6 +85,7 @@ test.describe.serial('Banto viewer-public mode', () => {
 		await expect(palette.getByText('設定', { exact: true })).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(palette).toHaveCount(0);
+		// [scaffold:commandPalette] end
 	});
 
 	// Issue #321: a wall monitor opening its screen while the server is

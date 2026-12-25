@@ -1,19 +1,10 @@
 /** Theme-only HTML consumer: no app.css, Tailwind, router, or Svelte wrapper. */
-import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator } from '@playwright/test';
 import { FULL_MATRIX, comboLabel } from './theme';
+import { bantoCss } from './theme-css';
 
-const glass = readFileSync(
-	new URL('../../packages/theme/src/css/banto-glass.css', import.meta.url),
-	'utf8'
-);
-// setContent has no stylesheet base URL. Expand the relative import in place
-// so the standalone consumer exercises the real presets and cascade.
-const css = readFileSync(
-	new URL('../../packages/theme/src/css/banto.css', import.meta.url),
-	'utf8'
-).replace("@import './banto-glass.css';", glass);
+const css = bantoCss();
 const markup = `<!doctype html><html lang="en"><head><title>Native controls</title>
 <style>${css}</style></head><body><main>
 <h1>Native controls</h1>

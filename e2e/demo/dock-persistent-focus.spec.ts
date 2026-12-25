@@ -7,8 +7,9 @@
  * receptacle (another window moved / resized, a divider dragged) does not move the pane at all.
  *
  * jsdom fires no `blur` when a focused element leaves the document, so this runs in a real
- * browser. The example is not an app route: on /tree/workspace-dock (a page that already loads
- * `@banto/dock-svelte`, so the dev server serves its entry) the spec imports the package's public
+ * browser. The example is not an app route: on /dashboard (a page that already loads
+ * `@banto/dock-svelte`, so the dev server serves its entry; the dock is what this tests, so it
+ * does not borrow a demo screen that a preset removes - #1379) the spec imports the package's public
  * entry and `svelte` through the dev server's `/@fs/` (the `demo` project runs `vite dev`) and
  * mounts its own `ThreePaneDock` with a `persistent` right pane over the page.
  */
@@ -35,8 +36,8 @@ interface FocusReport {
 
 async function mountHarness(page: Page): Promise<void> {
 	await primeThemeAndAuth(page, { theme: 'light', preset: 'standard' });
-	await page.goto('/tree/workspace-dock');
-	await expect(page.getByTestId('workspace-dock-center')).toBeVisible({ timeout: 60_000 });
+	await page.goto('/dashboard');
+	await expect(page.locator('[data-dock-host]')).toBeVisible({ timeout: 60_000 });
 	// The dev server may reload the page once more while it optimises deps: mount until it holds.
 	await expect(async () => {
 		const urls = await dockUrls(page);
@@ -50,6 +51,7 @@ async function mountHarness(page: Page): Promise<void> {
 					render: () => `<div data-pane="${name}">${name}<input aria-label="${name} input" /></div>`
 				}));
 			const target = document.createElement('div');
+			target.id = 'dock763'; // the dashboard behind has a dock of its own
 			target.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#fff';
 			document.body.append(target);
 			const dock = dockMod.createDockState();
@@ -179,7 +181,7 @@ test.describe('a persistent pane keeps the focus through a re-arrangement (#763)
 		page
 	}) => {
 		expect(await call(page, 'tabWithLeft')).toBe('applied');
-		const tabs = page.getByRole('tab');
+		const tabs = page.locator('#dock763 [role="tab"]');
 		await expect(tabs).toHaveCount(2);
 		const rightIndex = (await tabs.nth(0).getAttribute('aria-selected')) === 'true' ? 0 : 1;
 		await tabs.nth(1 - rightIndex).click();
@@ -257,7 +259,7 @@ test.describe('a persistent pane keeps the focus through a re-arrangement (#763)
 			const frame = () =>
 				new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 			const before = JSON.stringify(dock.layout);
-			const host = document.querySelector<HTMLElement>('[data-dock-host]')!;
+			const host = document.querySelector<HTMLElement>('#dock763 [data-dock-host]')!;
 			const { width, height } = host.getBoundingClientRect();
 			dock.move('left', 24, 16, width, height);
 			await frame();

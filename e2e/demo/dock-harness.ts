@@ -1,5 +1,6 @@
 /**
- * Shared harness for the `ThreePaneDock` specs on /tree/workspace-dock (`dock-persistent-*`):
+ * Shared harness for the dock specs that mount their own dock over /dashboard (`dock-persistent-*`,
+ * `dock-tab-strip-overflow`):
  * the module URLs the spec imports through the dev server's `/@fs/` (the `demo` project runs
  * `vite dev`).
  */

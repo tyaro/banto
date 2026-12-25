@@ -179,6 +179,12 @@ const APP_DEPENDENCIES: Record<string, string> =
 	).dependencies ?? {};
 const HAS_CHARTS = '@banto/charts' in APP_DEPENDENCIES;
 const HAS_DOCK = '@banto/dock-svelte' in APP_DEPENDENCIES;
+const HAS_ATTACHMENTS = '@banto/attachments' in APP_DEPENDENCIES;
+const HAS_REPORT = '@banto/report' in APP_DEPENDENCIES;
+// The command palette is app code, not a package: its component file says whether it is there.
+const HAS_PALETTE = fs.existsSync(
+	new URL('../../apps/admin-template/src/lib/components/CommandPalette.svelte', import.meta.url)
+);
 
 function minimalPngBuffer(): Buffer {
 	return Buffer.from(MIN_PNG_BASE64, 'base64');
@@ -2766,9 +2772,11 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			.filter({ has: page.locator('[data-resource-open]') })
 			.first();
 		const viewerDrawer = await openInDrawer(page, anyRow, await rowItemId(anyRow));
-		await expect(viewerDrawer.getByRole('heading', { name: '添付ファイル' })).toBeVisible();
-		await expect(viewerDrawer.getByLabel('添付ファイルをアップロード')).toHaveCount(0);
-		await expect(viewerDrawer.getByRole('button', { name: 'アップロード' })).toHaveCount(0);
+		if (HAS_ATTACHMENTS) {
+			await expect(viewerDrawer.getByRole('heading', { name: '添付ファイル' })).toBeVisible();
+			await expect(viewerDrawer.getByLabel('添付ファイルをアップロード')).toHaveCount(0);
+			await expect(viewerDrawer.getByRole('button', { name: 'アップロード' })).toHaveCount(0);
+		}
 		await expect(viewerDrawer.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
 		await page.keyboard.press('Escape');
 		await expect(viewerDrawer).toBeHidden();
@@ -3210,6 +3218,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	});
 
 	test('8. items detail: attachments upload, thumbnail, history, and delete', async () => {
+		test.skip(!HAS_ATTACHMENTS, 'needs @banto/attachments');
 		await page.goto('/items');
 		await page.getByRole('button', { name: '新規作成' }).click();
 		await expect(page).toHaveURL(/\/items\/new$/);
@@ -3347,6 +3356,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	});
 
 	test('8b. items: files chosen on the create form upload after the save; a failed upload is retried on the edit form (#714)', async () => {
+		test.skip(!HAS_ATTACHMENTS, 'needs @banto/attachments');
 		const name = `E2Eファイル欄商品-${Date.now()}`;
 		const fillItem = async () => {
 			await page.goto('/items/new');
@@ -3408,6 +3418,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	});
 
 	test('8c. items: a second save while the files of a create are still uploading does not create the record twice (#714)', async () => {
+		test.skip(!HAS_ATTACHMENTS, 'needs @banto/attachments');
 		const name = `E2E二重保存商品-${Date.now()}`;
 		let release: () => void = () => {};
 		const held = new Promise<void>((resolve) => (release = resolve));
@@ -3450,6 +3461,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	});
 
 	test('9. command palette: search and navigate to the audit log', async () => {
+		test.skip(!HAS_PALETTE, 'needs the command palette');
 		await page.goto('/items');
 		// The Ctrl+K listener lives on (app)/+layout.svelte's `<svelte:window>`,
 		// which only mounts after the route guard's async work (bantoReady,
@@ -3473,6 +3485,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	// composition never toggles it; a held key toggles once and its repeats are
 	// still kept from the browser.
 	test('9a. command palette: Ctrl+K closes it from its own search box; IME and held keys do not toggle it', async () => {
+		test.skip(!HAS_PALETTE, 'needs the command palette');
 		await page.goto('/items');
 		await expect(page.getByRole('button', { name: '新規作成' })).toBeVisible();
 		const palette = page.getByRole('dialog', { name: 'コマンドパレット' });
@@ -3512,6 +3525,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	// list's drawer; the record then shows under "recently opened" for an empty
 	// query. The record is created here and deleted at the end.
 	test('9b. command palette: search a record, open it in the drawer, then find it under recent records', async () => {
+		test.skip(!HAS_PALETTE, 'needs the command palette');
 		const name = `E2Eパレット商品-${Date.now()}`;
 		await page.goto('/items/new');
 		await page.getByLabel('商品名').fill(name);
@@ -3694,6 +3708,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	// (net zero), so the grid is back to its 1,000-row seed baseline and
 	// the report's total-count string is deterministic.
 	test('12. items: 日報 report renders a heading, totals, and a category table', async () => {
+		test.skip(!HAS_REPORT, 'needs @banto/report');
 		await page.goto('/items');
 		await chooseItemsMoreAction(page, 'その他の操作', '日報');
 		await expect(page).toHaveURL(/\/items\/report$/);
@@ -4635,8 +4650,10 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 
 			// #258: a command palette left open by the previous user must not
 			// outlive the switch (its query/selection/history are that user's).
-			await tab.keyboard.press('Control+K');
-			await expect(tab.getByRole('dialog', { name: 'コマンドパレット' })).toBeVisible();
+			if (HAS_PALETTE) {
+				await tab.keyboard.press('Control+K');
+				await expect(tab.getByRole('dialog', { name: 'コマンドパレット' })).toBeVisible();
+			}
 
 			await loginRemembered(other, ADMIN_USERNAME, ADMIN_PASSWORD);
 
@@ -5029,11 +5046,15 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await page.reload();
 		await expect(page.locator('html')).toHaveAttribute('data-banto-density', 'touch');
 		await expect(densityGroup().getByRole('radio', { name: 'タッチ' })).toBeChecked();
-		// Dock window buttons are a tap target: at least the small control height.
-		await page.goto('/dashboard');
-		const dockButton = page.locator('.dock-wrapper .close-btn, .dock-wrapper .popout-btn').first();
-		await dockButton.scrollIntoViewIfNeeded();
-		expect((await dockButton.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+		if (HAS_DOCK) {
+			// Dock window buttons are a tap target: at least the small control height.
+			await page.goto('/dashboard');
+			const dockButton = page
+				.locator('.dock-wrapper .close-btn, .dock-wrapper .popout-btn')
+				.first();
+			await dockButton.scrollIntoViewIfNeeded();
+			expect((await dockButton.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+		}
 		await page.goto('/settings/appearance');
 		await densityGroup().getByText('標準', { exact: true }).click();
 		await expect(page.locator('html')).toHaveAttribute('data-banto-density', 'standard');
@@ -5612,10 +5633,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await chooseItemsMode(page, { trigger: '表示', item: '全件を読み込む（グループ化できる）' });
 			await expect(notice).toBeVisible();
 
-			await page.goto('/items/report');
-			await expect(page.locator('.report-body')).toContainText('注意: 全20,005件のうち先頭');
-			await page.emulateMedia({ media: 'print' });
-			await expect(page.getByText('注意: 全20,005件のうち先頭')).toBeVisible();
+			if (HAS_REPORT) {
+				await page.goto('/items/report');
+				await expect(page.locator('.report-body')).toContainText('注意: 全20,005件のうち先頭');
+				await page.emulateMedia({ media: 'print' });
+				await expect(page.getByText('注意: 全20,005件のうち先頭')).toBeVisible();
+			}
 		} finally {
 			await page.emulateMedia({ media: null });
 			await page.unroute('**/api/items/list', patch);
@@ -5814,6 +5837,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	// open by routing the memo's ui-settings PUT, so input typed while it is in
 	// flight must keep the pane open and dirty after v1 is saved.
 	test('13l. dashboard memo: unapplied input survives dock / undock / tabs; close settles it; leaving asks', async () => {
+		test.skip(!HAS_DOCK, 'needs @banto/dock-svelte');
 		test.setTimeout(90_000);
 		const dialogs = trackDialogs(page);
 		const mainNav = page.getByRole('navigation', { name: '主要ナビゲーション' });
@@ -6000,6 +6024,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	// its side; the band tab slides it out over the docked tree, Esc slides it
 	// back (the focus returns to the tab), and its pin puts it back in its place.
 	test('13l2. dashboard dock: unpin to the edge band, slide out, Esc, pin back', async () => {
+		test.skip(!HAS_DOCK, 'needs @banto/dock-svelte');
 		await page.goto('/dashboard');
 		await resetDashboardLayout(page);
 		const wrapper = page.locator('.dock-wrapper');
@@ -6040,6 +6065,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	// inside is not "outside" for the flyout's outside-click / focusout / Esc, so the flyout stays,
 	// Esc closes only the Modal, and the focus goes back into the flyout.
 	test('13l3. dashboard dock: a Modal opened from a slid-out pane keeps the flyout; Esc closes only the Modal', async () => {
+		test.skip(!HAS_DOCK, 'needs @banto/dock-svelte');
 		const settleDialog = page.getByRole('dialog', { name: '保存していないメモ' });
 		const memoInput = page.getByRole('textbox', { name: 'メモの本文' });
 		const wrapper = page.locator('.dock-wrapper');
@@ -6105,6 +6131,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	// #694 PR-3b: the same Modal over a FLOATING window - clicking in it, and closing it, does not
 	// move or close the window, and the focus comes back into the window.
 	test('13l4. dashboard dock: a Modal opened from a floating window leaves the window as it was', async () => {
+		test.skip(!HAS_DOCK, 'needs @banto/dock-svelte');
 		const settleDialog = page.getByRole('dialog', { name: '保存していないメモ' });
 		const memoWindow = page.getByRole('dialog', { name: 'メモ', exact: true });
 		const memoInput = page.getByRole('textbox', { name: 'メモの本文' });
@@ -6164,6 +6191,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	// Ctrl+K is taken in the textarea too, but not while another modal (the
 	// memo's close prompt) is on screen.
 	test('13m. dashboard memo: Ctrl+S saves from the textarea; Ctrl+K does not open over the close prompt', async () => {
+		test.skip(!HAS_DOCK, 'needs @banto/dock-svelte');
 		const memoWindow = page.getByRole('dialog', { name: 'メモ' });
 		const memoInput = page.getByRole('textbox', { name: 'メモの本文' });
 		const workspace = page.locator('.dock-wrapper');
@@ -6224,12 +6252,14 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(unsaved).toHaveCount(0);
 			expect(putBodies).toHaveLength(1);
 
-			// Ctrl+K from the textarea opens and closes the palette.
-			await memoInput.focus();
-			await page.keyboard.press('Control+K');
-			await expect(palette).toBeVisible();
-			await page.keyboard.press('Control+K');
-			await expect(palette).toHaveCount(0);
+			// Ctrl+K from the textarea opens and closes the palette (a copy can keep the dock without it).
+			if (HAS_PALETTE) {
+				await memoInput.focus();
+				await page.keyboard.press('Control+K');
+				await expect(palette).toBeVisible();
+				await page.keyboard.press('Control+K');
+				await expect(palette).toHaveCount(0);
+			}
 
 			// Another modal on screen (the close prompt): Ctrl+K does not open the palette.
 			await memoInput.fill('typed again');
@@ -6252,6 +6282,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	// #694 PR-1/PR-2: a drop on the outer left button of the dock host wraps the whole
 	// docked tree and the pane spans that side (full height, a quarter of the width).
 	test('13m2. dock: a floating pane dropped on the outer left edge spans the full height', async () => {
+		test.skip(!HAS_DOCK, 'needs @banto/dock-svelte');
 		const memoWindow = page.getByRole('dialog', { name: 'メモ' });
 		await page.setViewportSize(DOCK_VIEWPORT);
 		await page.goto('/dashboard');
@@ -6314,6 +6345,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	// (a WAI-ARIA menu button): dock at the outer left edge, float, and dock back where it was.
 	// Each result is read out by the host's polite live region.
 	test('13m3. dock: keyboard only - panel actions menu docks at the left edge, floats, docks back', async () => {
+		test.skip(!HAS_DOCK, 'needs @banto/dock-svelte');
 		const memoWindow = page.getByRole('dialog', { name: 'メモ' });
 		await page.goto('/dashboard');
 		await resetDashboardLayout(page);
