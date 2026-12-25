@@ -149,7 +149,9 @@
 
 1. **準備 PR**: `[Unreleased]` の切り出しと版上げ。**タグは打たない**。
    - 最初に `pnpm changelog:collect` で `changelog.d/` の断片を `[Unreleased]` の末尾へまとめる
-     （断片は消える。`--dry-run` で先に確かめられる）。版の判定と切り出しはその後。
+     （断片は消える。足される項目は `--dry-run` で先に見られる）。版の判定と切り出しはその後。
+     準備 PR 用のきれいな worktree で、1 人で行う。途中で止まったら、CHANGELOG.md を直す前にもう一度走らせる
+     （`[Unreleased]` に既にある断片は、足さずに消すだけになる）。
    - 次の版を決める前に、`git diff -U0 <前タグ> HEAD -- 'crates/*/src/*'` の `^-\s*pub` と
      `packages/*/src/index.ts` の削除された export を見る。
    - CHANGELOG の B 節（テンプレート）は、`git diff --stat vX.Y.Z HEAD -- apps/admin-template/src` で
@@ -157,9 +159,14 @@
    - 公開の union に種類を足した版は、型エラーの注意に全部の union を挙げる。
    - 移行手順の「変更不要」は、どの経路の利用者に当てはまるかまで限る（例: `serialize()` → `hydrate()` なら不要だが、
      文字列を JSON として読んで `replaceLayout` に渡すなら `saved: true` が要る、#746）。
+   - マージの直前に main を取り込み、`pnpm changelog:check --require-empty` で断片が 0 件なのを確かめる。
+     並行の PR が先に入って断片が残っていたら（CHANGELOG は衝突しないので、ほかに気付く所が無い）、
+     まとめ直して、版の判定・「消費側への注意」・B 節もやり直す。
 2. 準備 PR をマージ。
 3. main の SHA で `external-consumer.yml` を dispatch する。
-4. 緑ならタグ（軽量）を push する。タグの push の run も確かめる。
+4. タグを打つ commit で、もう一度 `pnpm changelog:check --require-empty` を通す（準備 PR の後に入った PR の
+   断片が残っていれば、タグを打たずに 1 からやり直す）。緑ならタグ（軽量）を push する。タグの push の run も
+   確かめる（この run も断片が 0 件なのを確かめる）。
 5. **後片付け PR**: `external-fixture-set-ref.mjs`、fixture の install、CHANGELOG の「検証した組み合わせ」。
 6. GitHub リリース。本文は CHANGELOG の節、リンクは `blob/vX.Y.Z` の絶対 URL。
 

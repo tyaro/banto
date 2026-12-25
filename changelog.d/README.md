@@ -26,4 +26,4 @@ PR ごとの変更の記録は、[CHANGELOG.md](../CHANGELOG.md) を直接書き
   CHANGELOG.md へそのまま移すため。
 - 改行は LF。
 
-書式は `pnpm changelog:check`、まとめた結果は `pnpm changelog:collect --dry-run` で確かめる。
+書式は `pnpm changelog:check`、足される項目と順番は `pnpm changelog:collect --dry-run` で確かめる。

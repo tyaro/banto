@@ -168,6 +168,10 @@ jobs:
           if [ "$mode" = tag ]; then
             # この時点の作業ツリーはタグの commit（version はタグの commit で比べる）。
             node scripts/check-versions.mjs --tag "$ref"
+            # CHANGELOG にまとめていない断片（#1378）がタグに残っていないこと。仕組みより前のタグには無い。
+            if [ -f scripts/changelog-collect.mjs ]; then
+              node scripts/changelog-collect.mjs --check --require-empty
+            fi
             label='タグの経路（依存にタグ名、version の一致も検査）'
             # fixture とスクリプトは workflow 自身の commit のものを使う。
             checkout="$GITHUB_SHA"

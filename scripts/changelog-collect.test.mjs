@@ -129,6 +129,47 @@ test('断片が 0 個なら何もせず成功する', (t) => {
 	assert.equal(changelogOf(root), 'no section\n');
 });
 
+test('途中で止まった後の再実行は、同じ項目を 2 度足さない', (t) => {
+	const files = { '1.md': '- a\n  - 詳しく\n', '2.md': '- b\n' };
+	const expected = CHANGELOG.replace('- old\n', '- old\n- a\n  - 詳しく\n- b\n');
+	// CHANGELOG.md を置き換えた直後と、1 件だけ消した後。間に新しい断片が増えても、それだけ足す。
+	for (const left of [['1.md', '2.md'], ['2.md']]) {
+		const root = tempRepo(t, Object.fromEntries(left.map((n) => [n, files[n]])), expected);
+		assert.equal(run(root).status, 0);
+		assert.equal(changelogOf(root), expected);
+		assert.deepEqual(filesOf(root), ['README.md']);
+	}
+	const root = tempRepo(t, { '2.md': files['2.md'], '3.md': '- c\n' }, expected);
+	assert.equal(run(root).status, 0);
+	assert.equal(changelogOf(root), expected.replace('- b\n', '- b\n- c\n'));
+});
+
+test('前の版と同じ文・一部だけ同じ項目は、まとめ済みとみなさない', (t) => {
+	const root = tempRepo(t, { '1.md': '- first\n', '2.md': '- old\n  - 続き\n', '3.md': '- ol\n' });
+	assert.equal(run(root).status, 0);
+	assert.equal(
+		changelogOf(root),
+		CHANGELOG.replace('- old\n', '- old\n- first\n- old\n  - 続き\n- ol\n')
+	);
+	const longer = CHANGELOG.replace('- old\n', '- old\n  - 続き\n');
+	const short = tempRepo(t, { '1.md': '- old\n' }, longer);
+	assert.equal(run(short).status, 0);
+	assert.equal(changelogOf(short), longer.replace('  - 続き\n', '  - 続き\n- old\n'));
+});
+
+test('--check --require-empty は断片が残っていれば止まり、何も書き換えない', (t) => {
+	const root = tempRepo(t, { '1.md': '- a\n' });
+	const res = run(root, '--check', '--require-empty');
+	assert.equal(res.status, 1);
+	assert.match(res.stderr, /^changelog\.d\/1\.md: /);
+	assert.equal(changelogOf(root), CHANGELOG);
+	assert.deepEqual(filesOf(root), ['1.md', 'README.md']);
+	assert.equal(run(root, '--require-empty').status, 1);
+	assert.deepEqual(filesOf(root), ['1.md', 'README.md']);
+	assert.equal(run(root).status, 0);
+	assert.equal(run(root, '--check', '--require-empty').status, 0);
+});
+
 test('今の CHANGELOG.md の実物でも、[Unreleased] の末尾に足すだけで他は変えない', (t) => {
 	const real = fs.readFileSync(REAL_CHANGELOG, 'utf8');
 	const root = tempRepo(t, { '1.md': '- added-by-test\n' }, real);
