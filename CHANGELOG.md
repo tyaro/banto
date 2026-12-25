@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+- fix(template): 起動時に `setup.ts` を必ず最初に読み込むよう `apps/admin-template/src/hooks.client.ts` を足した（#1306）。SvelteKit 3.5.3 から、クライアントはルートの layout の読み込みを待たずに始まるようになり、(1) `?banto-messages=` が URL に残る、(2) 循環 import の途中から読まれて一覧画面が「読み込み中」や 500 のまま止まることがある、の 2 つが起きていた。**派生アプリへの注意**: `@sveltejs/kit` を 3.5.3 以降に上げるときは、このファイルを一緒に写す（既に `hooks.client.ts` があるなら、先頭に `import '#lib/banto/setup.js';` を足す）。
+- chore(deps): npm の依存 12 件を更新した（svelte 5.61.1・@sveltejs/kit 3.5.3・vite 8.4.4・@playwright/test 1.66.0 など。#1306）。外部利用 fixture の版の指定も揃えた。
 - fix(admin-core): パネルの窓を閉じた直後、閉じた知らせ（`banto://panel-closed`）が届く前に表示メニューでそのパネルを選ぶと、パネルが窓と dock の両方に出ることがある問題を直した（#1308）。`createPanelPopOut` の `focus` が新しい窓を作った後に、古い窓の知らせが届いて dock に戻していた。`focus` の後に届く知らせは（`focus` 1 回につき 1 つ）、進行中の `open` の応答を待ってから plugin の `list` で確かめ、窓が無いときだけ `restore` する（`list` が失敗したら今までどおり戻す）。このとき `restore` は知らせと同じ tick では呼ばれない。`focus` を挟まない閉じ方は今までどおりその場で戻し、`list` も呼ばない。plugin（`banto-tauri-panel`）と知らせの payload は変えていない。capability に `banto-tauri-panel:allow-list` が無いアプリでは `list` が失敗するので、この競合は直らない（動きは今までと同じ）。Tauri の実機では未確認（単体試験で順序を再現）。
 - feat(pdf-viewer): アプリの更新で古い版の worker がサーバーから無くなり PDF を開けないとき、画面の再読み込みを促す文を出すようにした（自動では読み込み直さない。#1309）。`PdfViewerMessages` に任意の `workerMissing` を追加。自分の文言の束を持つアプリは、この項目を足さないと日本語の既定が出る（テンプレートは `pdfViewerMessages.ts` と `messages/{ja,en}.json` の `pdfViewer.workerMissing`）。
 - chore(fixtures): 外部利用 fixture の参照先を `v15.0.0` に更新し、[15.0.0] に検証結果を追記した。

@@ -399,9 +399,9 @@ function reloadIfChoiceChanged(): void {
 }
 
 /**
- * Runs with the module. The root layout imports it, and SvelteKit loads that
- * layout before it reads the URL, so neither the router nor a screen that
- * writes its own query back ever sees the parameter.
+ * Runs with the module. `hooks.client.ts` imports it (through `setup.ts`), and
+ * SvelteKit evaluates that file before it reads the URL, so neither the router
+ * nor a screen that writes its own query back ever sees the parameter.
  */
 function takeChoiceOutOfUrl(): void {
 	if (BUILD_FINGERPRINT === null || typeof history === 'undefined') return;
