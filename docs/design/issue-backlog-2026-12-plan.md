@@ -1,6 +1,6 @@
 # 2026-12 の洗い出しで起票した Issue の消化計画
 
-作成日: 2026-12-25
+作成日: 2026-12-25（同日、[PR #1368](https://github.com/tyaro/banto/pull/1368) のレビューを受けて §2・§4.1・§4.4・§6・§7・§8・§10 を直した）
 状態: **計画**（オーナーの確認待ち。§8 の判断点が決まったら「確定」に直す。実装の進み具合は §7 の表）
 トラック: 保守者向け（トラックA）
 Issue: 親 [#1323](https://github.com/tyaro/banto/issues/1323)、子 [#1324](https://github.com/tyaro/banto/issues/1324)〜[#1367](https://github.com/tyaro/banto/issues/1367)（44 件）
@@ -40,8 +40,10 @@ Issue の本文にある行番号は 2026-12-25 の main（`91da512e`）のも�
 4. **文書と CI は、リリースを待たずに並行で入れる**（波 D）。版に載らないものは、ほかの波の合間に進める。
 5. **大きい機能は設計書から始める**（波 G）。設計書でオーナーの判断を取ってから実装に入る。入れるかどうかは
    [template-scope.md §1](../template-scope.md) の 4 条件で先に判定する。
-6. **基準画像の作り直しは、波の終わりに 1 回**。画面を変える PR が続く波（A の一部・E）では、PR ごとに
-   作り直さない（[maintainers.md](../maintainers.md) §2.3 の手順で `visual-baselines.yml` を dispatch する）。
+6. **基準画像は、見た目が変わる PR ごとに作り直す**（[maintainers.md](../maintainers.md) §2.3。PR を作る前に
+   そのブランチで `visual-baselines.yml` を dispatch する）。E2E (visual + axe-core) は必須チェックなので、
+   作り直しを波の終わりへ後回しにはできない。同じ画面に続けて触る直しは、1 つの PR にまとめて作り直しの
+   回数を減らす（§4.1 の A6、§4.4）。
 7. **不変条件は波に関係なく守る**。mutating な操作は REST と Tauri の両経路 + denied の試験（conventions §1）、
    依存を足さない（ADR-0002）、UI の文言はキー経由（conventions §13）。
 
@@ -50,7 +52,7 @@ Issue の本文にある行番号は 2026-12-25 の main（`91da512e`）のも�
 | 波 | 中身 | Issue | 版の見込み |
 | --- | --- | --- | --- |
 | 0 | オーナーの設定だけで済むもの | [#1342](https://github.com/tyaro/banto/issues/1342)（設定の部分）、[#1340](https://github.com/tyaro/banto/issues/1340)（非公開の報告の口） | なし |
-| A | 黙って欠ける・失敗が見えない | [#1327](https://github.com/tyaro/banto/issues/1327)、[#1325](https://github.com/tyaro/banto/issues/1325)、[#1326](https://github.com/tyaro/banto/issues/1326)、[#1328](https://github.com/tyaro/banto/issues/1328)、[#1324](https://github.com/tyaro/banto/issues/1324)、[#1346](https://github.com/tyaro/banto/issues/1346)、[#1349](https://github.com/tyaro/banto/issues/1349)、[#1358](https://github.com/tyaro/banto/issues/1358) | patch か minor（§8 の 1・2） |
+| A | 黙って欠ける・失敗が見えない | [#1327](https://github.com/tyaro/banto/issues/1327)、[#1325](https://github.com/tyaro/banto/issues/1325)、[#1326](https://github.com/tyaro/banto/issues/1326)、[#1328](https://github.com/tyaro/banto/issues/1328)、[#1324](https://github.com/tyaro/banto/issues/1324)、[#1346](https://github.com/tyaro/banto/issues/1346)、[#1349](https://github.com/tyaro/banto/issues/1349)、[#1358](https://github.com/tyaro/banto/issues/1358) | 規約に照らして判定（§8 の 1・2・3） |
 | D | 文書・CI（並行） | [#1334](https://github.com/tyaro/banto/issues/1334)、[#1335](https://github.com/tyaro/banto/issues/1335)、[#1341](https://github.com/tyaro/banto/issues/1341)、[#1343](https://github.com/tyaro/banto/issues/1343)、[#1344](https://github.com/tyaro/banto/issues/1344)、[#1340](https://github.com/tyaro/banto/issues/1340)、[#1342](https://github.com/tyaro/banto/issues/1342)、[#1336](https://github.com/tyaro/banto/issues/1336)、[#1339](https://github.com/tyaro/banto/issues/1339) | なし（[#1335](https://github.com/tyaro/banto/issues/1335)・[#1341](https://github.com/tyaro/banto/issues/1341) は次の版に載る） |
 | B | 運用 | [#1329](https://github.com/tyaro/banto/issues/1329)、[#1330](https://github.com/tyaro/banto/issues/1330)、[#1333](https://github.com/tyaro/banto/issues/1333)、[#1331](https://github.com/tyaro/banto/issues/1331)、[#1356](https://github.com/tyaro/banto/issues/1356)、[#1332](https://github.com/tyaro/banto/issues/1332)、[#1338](https://github.com/tyaro/banto/issues/1338)、[#1337](https://github.com/tyaro/banto/issues/1337)、[#1345](https://github.com/tyaro/banto/issues/1345) | minor |
 | E | 画面の体裁 | [#1347](https://github.com/tyaro/banto/issues/1347)、[#1348](https://github.com/tyaro/banto/issues/1348)、[#1350](https://github.com/tyaro/banto/issues/1350) | minor |
@@ -82,16 +84,24 @@ Issue の本文にある行番号は 2026-12-25 の main（`91da512e`）のも�
 | A2 | [#1325](https://github.com/tyaro/banto/issues/1325) 20,000 件の打ち切りの表示 | 小 | フロントだけ。A5 の上限の値と合わせる |
 | A3 | [#1326](https://github.com/tyaro/banto/issues/1326) 読み込みの失敗の表示 | 小〜中 | PR を分ける: 一覧・日報 / ダッシュボード / 設定 / トースト |
 | A4 | [#1328](https://github.com/tyaro/banto/issues/1328) 500 の本文と記録 | 小〜中 | フロントが `message` を当てにしていないかを先に確かめる |
-| A5 | [#1324](https://github.com/tyaro/banto/issues/1324) 一覧の `limit` の上限 | 小 | 全件が要る経路（CSV 出力・帳票・ダッシュボード）を先に洗う |
+| A5 | [#1324](https://github.com/tyaro/banto/issues/1324) 一覧の `limit` の上限 | 小〜中 | この波では **全件が要る経路の洗い出しと移し替えまで**。上限そのものは別の判断（下の説明、§8 の 1） |
 | A6 | [#1346](https://github.com/tyaro/banto/issues/1346) 日時とロールの表示 | 小 | 基準画像が変わる |
 | A7 | [#1349](https://github.com/tyaro/banto/issues/1349) フォームの検証の a11y | 小 | NVDA で確かめる |
 | A8 | [#1358](https://github.com/tyaro/banto/issues/1358) 書式の言語追従 | 小 | report と charts は追加のみにする |
 
-- A1〜A3 は互いに独立。並行で進めてよい（A2 と A3 は `ResourceClientGrid.svelte` と日報の見本で
-  同じファイルに触るので、同じエージェントに続けて任せるか、順に入れる）。
-- A5 は A2 の後に入れる。上限を 20,000 より小さくすると、A2 の「先頭 20,000 件」の表示と食い違う。
-- A6 の基準画像は、波 A の最後にまとめて作り直す。
-- 波 A が終わったらリリースする。
+- **A1 → A2 → A3 は順に入れる**。A1 と A2 は `ResourceListPage.svelte`、A2 と A3 は `ResourceClientGrid.svelte` と
+  日報の見本に触る（§5 の「同じファイルに触る組」）。同じエージェントに続けて任せるか、前の PR のマージを待つ。
+  A8 も日報の見本に触るので A3 の後。A4・A7 はこれらと別のファイルなので、並行でよい。
+- **A5（[#1324](https://github.com/tyaro/banto/issues/1324)）は 2 段に分ける**。いまは `pagination` を省いた要求が全件を返すので、サーバーが黙って
+  切り詰める（200 のまま一部だけを返す）と、全件のつもりで受けていた派生アプリが一部を全件として扱う。
+  呼び出しがエラーにならなくても、実行時の意味は変わる（[publishing.md](../publishing.md) の規約では major の検討が要る）。
+  波 A の目的（黙って欠けるのを無くす）にも反する。
+  1. この波でやること: A2（[#1325](https://github.com/tyaro/banto/issues/1325)）を先に出す。全件が要る経路（CSV 出力・帳票・ダッシュボード・クライアント側モード）を
+     テンプレートと既知の下流で洗い、分割取得か全件専用の口に移す。ここまでは互換のまま。
+  2. 上限の導入は別の判断（§8 の 1）。入れる版では、`limit` が巨大・省略・境界値のときの挙動を REST / Tauri /
+     SQLite / PostgreSQL で確かめ、**一部だけを返したことを呼び出し側が知れる契約**にする。
+- **A6 の基準画像**は、A6 の PR を作る前にそのブランチで作り直す。A3 の表示の直しも画像が変わるなら、その PR で作り直す。
+- 波 A が終わったらリリースする（A5 の 2 は、判断しだいでこの版に入れない）。
 
 ### 4.2 波 D: 文書・CI（並行）
 
@@ -132,7 +142,9 @@ D1〜D3 は最初の週に入れてよい。D3 で落ちた画面は、波 E の
 | E2 | [#1348](https://github.com/tyaro/banto/issues/1348) ダッシュボード | 中 | 並び（2 列・KPI）と中身（前期比・当月・軸ラベル）で PR を分ける |
 | E3 | [#1350](https://github.com/tyaro/banto/issues/1350) チャートの代替の表 | 中 | 意図した設計の再考。方針をオーナーに確かめてから（§8 の 6） |
 
-基準画像は波の終わりに 1 回だけ作り直す。`dashboard-widgets.md` の記述を E2 と一緒に直す。
+基準画像は PR ごとに作り直す（PR を作る前。方針の 6）。回数を減らすため、同じ画像に効く直しは 1 つの PR にまとめる:
+E1 は画面ごと（ユーザー管理 / 監査ログ / 商品一覧）に 1 PR、E2 は `/dashboard` を写す画像が全部変わるので、
+並びと中身を続けて入れるなら 1 つの PR にまとめてよい。`dashboard-widgets.md` の記述を E2 と一緒に直す。
 
 ### 4.5 波 F: 一覧・CSV・フォームの小さい機能
 
@@ -205,8 +217,10 @@ F1・F2 は `ResourceListPage.svelte`・`ResourceDetail.svelte` に触る。F3 �
   新しいエージェントに任せる。
 - **モデルの目安**: 文書・軽い直し（波 D の大半、A1・A2・A6、F1・F2）は軽いモデル。サーバーの認可・監査・
   migration に触るもの（A4・A5、B4、U1・U2）と、波 G の設計は上位のモデル。
-- **検証**: `pnpm check`・`pnpm lint`・`pnpm format:check`・`cargo test`・`pnpm e2e`。フロントだけの変更でも、
-  構造を変えたら `pnpm scaffold --dry-run` で確かめる（template-acceptance は走り直さない）。
+- **検証**: `pnpm check`・`pnpm lint`・`pnpm format:check`・`cargo test`・`pnpm e2e`。template-acceptance・external-consumer は、
+  ワークフローの対象の条件と [maintainers.md](../maintainers.md) の決まりをそのまま守る（赤ならマージしない）。
+  `pnpm scaffold --dry-run` は、template-acceptance が走らない変更（フロントだけの構造の変更）で足す自己確認で、
+  template-acceptance の代わりにはしない。
 - **実機の確認が要るもの**: A1（Excel 16 の CSV、WebView2）、A7（NVDA）、B1（Windows のサービス停止）、
   B6（リリースビルド）、F4（Tauri の添付）。終わらなかった確認は [#757](https://github.com/tyaro/banto/issues/757) に足す。
 - **PostgreSQL**: A5・B4・U1・G2・G4 は PostgreSQL でも確かめる。
@@ -214,7 +228,7 @@ F1・F2 は `ResourceListPage.svelte`・`ResourceDetail.svelte` に触る。F3 �
 
 ## 7. 進み具合
 
-PR を入れるたびに、この表を直す。状態は「未着手 / 設計中 / 実装中 / マージ済み / リリース済み / 見送り」。
+PR を入れるたびに、この表を直す。状態は「未着手 / 設計中 / 実装中 / マージ済み / リリース済み / 設定確認済み / 見送り」。版に載らないもの（波 0・D の一部。版の列が「—」）は、「マージ済み」か「設定確認済み」で完了。
 
 | 波 | Issue | 状態 | PR | 版 |
 | --- | --- | --- | --- | --- |
@@ -269,16 +283,24 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 
 着手の前に決める。推奨を添える。
 
-1. **[#1324](https://github.com/tyaro/banto/issues/1324) の上限の値と、超えた要求の扱い**。推奨: 上限は 20,000（いまのクライアント側モードの取得と同じ）、
-   超えた要求は切り詰める。`pagination` を省いた要求は既定の件数にする。既存の呼び出しが動かなくならない
-   ので、版は patch か minor で済む。断る（422）にすると、実行時の意味が変わるので major の検討が要る。
+1. **[#1324](https://github.com/tyaro/banto/issues/1324) の上限を入れるかどうかと、その形**。黙って切り詰める（200）のも、断る（422）のも、
+   `pagination` を省いた要求を既定の件数にするのも、既存の機能の実行時の意味が変わるので、
+   [publishing.md](../publishing.md) の規約では major の検討が要る。選べる形:
+   - (a) 既存の口はそのままにし、上限つきの新しい口（または明示の指定）を足す。互換なので minor。
+   - (b) 既存の口に上限を入れ、一部だけを返したことが分かる契約にする。非互換なので major と移行の案内。
+   - (c) 上限は入れず、全件の経路の移し替え（§4.1 の A5 の 1）と文書だけで終える。
+
+   推奨: 波 A では A5 の 1 までを入れ、(a)〜(c) は洗い出しの結果を見てから決める。
 2. **[#1328](https://github.com/tyaro/banto/issues/1328) で 500 の本文を定型の文にすること**。応答の `message` の中身が変わる。推奨: 形（フィールド）は
-   変えず、文だけを定型にする。下流が文面を当てにしていないかを、リリースの前に確かめる。
+   変えず、文を定型にし、サーバーの記録と突き合わせる相関 ID を付ける。記録の側にも、認証情報・DB の接続文字列
+   などをそのまま残さない（何を落とすかを実装の前に決める）。下流が文面を当てにしていないかを、リリースの前に確かめる。
 3. **[#1326](https://github.com/tyaro/banto/issues/1326) のエラーのトーストの既定**。推奨: エラーは自動で消さない。`@banto/ui` の既定が変わるので、
    CHANGELOG の「消費側への注意」に書く。
 4. **[#1340](https://github.com/tyaro/banto/issues/1340) の、外部の PR・Issue を受けるかどうか**。方針が決まれば 1 行で済む。
 5. **[#1351](https://github.com/tyaro/banto/issues/1351) の migration**。列の追加だけなら minor（[publishing.md](../publishing.md) の規約）。
-   既存の利用者の既定値（有効、変更の強制なし）を確かめる。
+   既存の利用者の既定値（有効、変更の強制なし）を確かめる。**無効化で既存のセッションをすぐ失効させること**は、
+   列の追加とは別の話（認可の意味の変更）。ADR-0014 の失効の仕組みに載るか、共通認証・資格情報なしのセッションで
+   どうなるかを、設計の確認で先に決める。
 6. **[#1350](https://github.com/tyaro/banto/issues/1350) のチャートの代替の表**。ポインター専用は意図した設計。再考するかどうか。
 7. **波 G のどれを入れるか**。推奨の順は G1（明細行）→ G2（ごみ箱）。G7（コメント）は要望待ち。
 8. **波の順番**。推奨は A → B → E → F → U → G（D は並行）。画面の体裁（E）を先に見せたいなら、
@@ -302,6 +324,6 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 ## 10. この文書の扱い
 
 - §7 の表は、PR のマージとリリースのたびに直す。冒頭の `状態:` も同時に直す。
-- 44 件が「リリース済み」か「見送り」になったら、状態を「完了」にして [docs/history/](../history/) へ移す
+- 44 件が「リリース済み」・「見送り」か、版に載らないものは「マージ済み」・「設定確認済み」になったら、状態を「完了」にして [docs/history/](../history/) へ移す
   （移す前に、コードからの参照を `rg` で確かめる）。
 - 下流の要請や新しい Issue で順番が変わったら、§3 と §5 を直す。
