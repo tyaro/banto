@@ -57,8 +57,10 @@
 //! (same "no I/O until actually needed" convention as `backup.rs`'s
 //! `backups_dir()`).
 
+mod check;
 pub mod location;
 
+pub use check::{AttachmentRef, FileCheck, SizeMismatch};
 pub use location::{base_dir_for_target, legacy_base_dir, postgres_storage_key, sqlite_base_dir};
 
 use std::path::{Path, PathBuf};
@@ -525,7 +527,8 @@ impl AttachmentsService {
     }
 
     fn thumbnail_path(&self, id: i64) -> PathBuf {
-        self.base_dir.join(format!("{id}.thumb.jpg"))
+        self.base_dir
+            .join(format!("{id}{}", check::THUMBNAIL_SUFFIX))
     }
 
     /// All attachments for one record, newest first (attachments-plan §3.5: `POST
@@ -1244,7 +1247,7 @@ impl AttachmentsService {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Cursor;
 
@@ -1265,7 +1268,7 @@ mod tests {
     /// DDL is deliberately NOT unified with the migration file: doing so would
     /// require a reverse dependency on the app crate, which conventions §"逆
     /// 依存禁止" forbids - so the duplication is kept, per PR3 item 4.)
-    async fn service() -> (AttachmentsService, tempfile::TempDir) {
+    pub(crate) async fn service() -> (AttachmentsService, tempfile::TempDir) {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:")
             .await
             .expect("connect in-memory sqlite");
@@ -1300,7 +1303,7 @@ mod tests {
         (AttachmentsService::new(Db::Sqlite(pool), base_dir), dir)
     }
 
-    fn new_attachment(
+    pub(crate) fn new_attachment(
         resource: &str,
         resource_id: &str,
         file_name: &str,
