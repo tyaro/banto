@@ -20,6 +20,9 @@ use tokio::sync::broadcast;
 /// sender each).
 #[derive(Clone)]
 pub struct AppResources {
+    /// The handle [`AppResources::new`] was given, for what only needs to
+    /// reach the database (the readiness check, `rest::health`).
+    db: Db,
     // [banto:add-resource:resource-fields]
 }
 
@@ -28,9 +31,15 @@ impl AppResources {
     /// writes on `events` (`ServerEvent::ResourceChanged`).
     pub fn new(db: &Db, events: &broadcast::Sender<ServerEvent>) -> Self {
         // Nothing reads these until the first resource is added.
-        let _ = (db, events);
+        let _ = events;
         Self {
+            db: db.clone(),
             // [banto:add-resource:resource-init]
         }
+    }
+
+    /// The database handle the resources were built over.
+    pub fn db(&self) -> &Db {
+        &self.db
     }
 }
