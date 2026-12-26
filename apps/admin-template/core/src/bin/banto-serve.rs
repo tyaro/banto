@@ -20,7 +20,9 @@
 //! instead of the real frontend build - useful for exercising the REST API
 //! alone.)
 //!
-//! Env vars: `PORT` (default `8721`), `BANTO_BIND` (default `0.0.0.0`, so
+//! Env vars: `PORT` (default `8721`, also when empty; `0` = a free port;
+//! surrounding whitespace is ignored), `BANTO_BIND` (an IP address or a host
+//! name; default `0.0.0.0`, also when empty, so
 //! the LAN-access URLs printed at startup are actually reachable - the
 //! Tauri app's default of `127.0.0.1`-only is a setting applied at the
 //! settings-screen layer, Phase B, not a property of this dev vehicle),
@@ -30,11 +32,16 @@
 //! `BANTO_ATTACHMENTS_DIR` (required when `BANTO_DB` is PostgreSQL: the root
 //! under which each database gets its own attachments subdirectory, Issue
 //! #208; ignored for SQLite, whose attachments stay next to the DB file),
-//! `BANTO_VIEWER_PUBLIC` (`1` to
+//! `BANTO_VIEWER_PUBLIC` (unset, empty, `0` or `false` = off; `1` to
 //! seed `server.viewer_public = true` at startup so LAN clients may mint a
 //! viewer-public grant session through `POST /api/auth/grant/publicViewer`
 //! without logging in - Issue #189, `docs/design/viewer-public-plan.md` §3.1-5,
 //! ADR-0012; grants in general: ADR-0017).
+//!
+//! Any other value of those three stops the start before the database is
+//! opened, naming every wrong one (exit code 2). An address or port that
+//! cannot be listened on stops it with what to do next (exit code 1).
+//! Issue #1333.
 //!
 //! ## The first administrator: `banto-serve create-admin`
 //!
@@ -93,6 +100,9 @@
 // process-wide state (console mode) and must be called once.
 #[path = "banto_serve_parts/password_input.rs"]
 mod password_input;
+// The checks of `PORT`, `BANTO_BIND` and `BANTO_VIEWER_PUBLIC` (Issue #1333).
+#[path = "banto_serve_parts/server_env.rs"]
+mod server_env;
 
 use admin_template_core::assets::FrontendAssets;
 use admin_template_core::audit::AuditLogService;
@@ -114,12 +124,10 @@ use admin_template_core::system_metrics::SystemMetricsSampler;
 use admin_template_core::users::UsersService;
 use banto_attachments::AttachmentsService;
 use banto_server::{
-    lan_urls_for_bind, start, static_router, with_security_headers, AuthMode, ServerConfig,
+    lan_urls_for_bind, static_router, with_security_headers, AuthMode, BoundServer,
 };
 use std::path::PathBuf;
 
-const DEFAULT_PORT: u16 = 8721;
-const DEFAULT_BIND: &str = "0.0.0.0";
 const DEFAULT_DB_PATH: &str = "./banto-dev.sqlite3";
 
 const USAGE: &str = "使い方:
@@ -624,14 +632,27 @@ async fn main() {
         }
     }
 
-    let port: u16 = std::env::var("PORT")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(DEFAULT_PORT);
-    let bind = std::env::var("BANTO_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_string());
-    let seed_viewer_public = std::env::var("BANTO_VIEWER_PUBLIC")
-        .map(|value| value == "1")
-        .unwrap_or(false);
+    // Issue #1333: checked here, before the database is opened and before a
+    // staged restore is applied. All wrong values are named at once.
+    let env = server_env::parse(
+        std::env::var_os("PORT").as_deref(),
+        std::env::var_os("BANTO_BIND").as_deref(),
+        std::env::var_os("BANTO_VIEWER_PUBLIC").as_deref(),
+    );
+    let server_env::ServerEnv {
+        port,
+        bind,
+        viewer_public: seed_viewer_public,
+    } = match env {
+        Ok(env) => env,
+        Err(errors) => {
+            for error in errors {
+                eprintln!("banto-serve: {error}");
+            }
+            eprintln!("banto-serve: 環境変数を直してから起動してください（DB には触れていません）");
+            std::process::exit(2);
+        }
+    };
 
     // What stops THIS entry point's start - and so what a restore candidate
     // is held to before it is swapped in (ADR-0034 §9).
@@ -1046,15 +1067,23 @@ async fn main() {
     let stop_signals =
         StopSignals::register().expect("banto-serve: could not register the stop signal handlers");
 
-    let server = start(
-        ServerConfig {
-            bind: bind.clone(),
-            port,
-        },
-        app,
-    )
-    .await
-    .expect("server should start");
+    // Bound here rather than through `banto_server::start`, so that the kind
+    // of a failure is known (Issue #1333). The address text is the same one
+    // `banto_server::bind` makes. Nothing runs in the background yet: a backup
+    // starts only from a request.
+    let server = match tokio::net::TcpListener::bind(format!("{bind}:{port}"))
+        .await
+        .map_err(|err| server_env::bind_failure_message(&bind, port, &err))
+        .and_then(|listener| {
+            BoundServer::from_listener(listener)
+                .map_err(|err| format!("banto-serve: 起動できません: {err}"))
+        }) {
+        Ok(bound) => bound.serve(app),
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+    };
 
     // Issue #208: never print the connection credentials.
     println!("banto-serve: DB at {}", display_target(&db_path));
