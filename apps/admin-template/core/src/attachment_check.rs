@@ -310,6 +310,13 @@ impl AttachmentCheck {
 
         if !self.has_differences() {
             let _ = writeln!(out, "\n食い違いはありません。");
+            if self.unverifiable_parents > 0 {
+                let _ = writeln!(
+                    out,
+                    "ただし、親を確かめられない添付が {} 件あります。それらの親の記録があるかは分かりません。",
+                    self.unverifiable_parents
+                );
+            }
             return out;
         }
         let _ = writeln!(out, "\n次にすること:");
@@ -321,14 +328,16 @@ impl AttachmentCheck {
             let _ = writeln!(
                 out,
                 "- 1・2: このあいだは SQLite のバックアップの作成が失敗します（控えはサーバーを止めてファイルをコピー）。\n  \
-                 本体の控えがあれば、添付のフォルダに id の名前で戻します。無ければ、親の記録の画面の添付の欄から\n  \
-                 その添付を削除すると行が消えます（本体が無くても削除できます）。"
+                 本体の控えから戻すなら、サーバーを止め、控えの大きさと SHA-256 が行の記録と同じことを確かめてから、\n  \
+                 ファイルごと置き換えます。今あるファイルを開いて上書きしないでください（同じ中身のほかの添付と\n  \
+                 ファイルを共有していて、そちらの中身も変わります）。手順は docs/recipes/database-backup.md にあります。\n  \
+                 控えが無ければ、親の記録の画面の添付の欄からその添付を削除すると行が消えます（本体が無くても削除できます）。"
             );
         }
         if !files.orphan_files.is_empty() {
             let _ = writeln!(
                 out,
-                "- 3: この DB はどの行からも使っていません。控えを取ってから手で消せます。"
+                "- 3: この DB はどの行からも使っていません。サーバーを止めてもう一度点検し、残ったものを、控えを取ってから手で消します。"
             );
             if !self.is_postgres {
                 let _ = writeln!(
