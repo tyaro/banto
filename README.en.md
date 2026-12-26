@@ -215,6 +215,8 @@ For the field definition format, the manual steps (without the generator, using
 
 ## Security note
 
+Report vulnerabilities privately, not in a public issue: see [SECURITY.md](SECURITY.md).
+
 The LAN server is plain HTTP by default — enable it only on trusted
 networks. See [docs/recipes/lan-access.md](docs/recipes/lan-access.md)
 (Japanese) for the TLS reverse-proxy recipe (Caddy example).

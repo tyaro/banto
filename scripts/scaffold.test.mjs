@@ -523,6 +523,8 @@ test('編集対象の一覧（verify-architecture の入力）に既知のファ
 test('--list-banto-only は removeBantoReleaseOnly の消す path と一致する（check-doc-links が使う一覧）', () => {
 	const listed = run(['--list-banto-only'], '').stdout.split(/\r?\n/).filter(Boolean);
 	assert.ok(listed.includes('fixtures/external-consumer'));
+	// 報告先が banto のままの SECURITY.md を派生アプリに残さない（#1340）。
+	assert.ok(listed.includes('SECURITY.md'));
 	const plan = run(['--preset', 'minimal', '--dry-run'], '').stdout;
 	for (const p of listed) assert.ok(plan.includes(p), `計画に ${p} が無い`);
 });
@@ -581,6 +583,75 @@ test('Git 管理のファイルに、開発機の絶対パスが無い（#1335�
 		if ((config.test(file) ? anyDrive : devMachine).test(readRepo(file))) hits.push(file);
 	}
 	assert.deepEqual(hits, []);
+});
+
+test('どのプリセットでも、banto の脆弱性の報告先と、消えた SECURITY.md への案内を残さない（#1340）', () => {
+	for (const preset of ['minimal', 'standard', 'full', 'display']) {
+		const dir = copyRepo();
+		try {
+			const res = runIn(dir, ['--preset', preset, '--strict']);
+			assert.equal(res.status, 0, `${preset} が失敗:\n${res.stdout}\n${res.stderr}`);
+			assert.ok(!fs.existsSync(path.join(dir, 'SECURITY.md')), preset);
+			for (const rel of ['README.md', 'README.en.md'])
+				assert.doesNotMatch(
+					fs.readFileSync(path.join(dir, rel), 'utf8'),
+					/SECURITY\.md|security\/advisories/,
+					`${preset}: ${rel}`
+				);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}
+});
+
+/** SECURITY.md・README を書き換えたコピーに standard を適用し、結果と適用後の読み取りを渡す。 */
+function withSecurityDocs(edits, check) {
+	const dir = copyRepo();
+	try {
+		const read = (rel) => fs.readFileSync(path.join(dir, rel), 'utf8');
+		for (const [rel, edit] of Object.entries(edits))
+			fs.writeFileSync(path.join(dir, rel), edit(read(rel)));
+		const before = Object.fromEntries(
+			['SECURITY.md', 'README.md', 'README.en.md', 'package.json'].map((rel) => [rel, read(rel)])
+		);
+		check(runIn(dir, ['--preset', 'standard']), before, read, dir);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}
+const BANTO_REPORT = 'https://github.com/tyaro/banto/security/advisories/new';
+
+test('SECURITY.md が本体のままで、書き換えた README がそこを指すなら、何も変えずに止める（#1340）', () => {
+	const own = '# My App\n\n報告先は [SECURITY.md](SECURITY.md)。\n';
+	withSecurityDocs({ 'README.md': () => own }, (res, before, read) => {
+		assert.equal(res.status, 1, res.stdout);
+		assert.match(res.stderr, /README\.md が SECURITY\.md を指しています/);
+		for (const [rel, text] of Object.entries(before)) assert.equal(read(rel), text, rel);
+	});
+});
+
+test('SECURITY.md を指さない、書き換えた README は変えない（#1340）', () => {
+	const own = '# My App\n';
+	withSecurityDocs({ 'README.md': () => own }, (res, _before, read, dir) => {
+		assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+		assert.equal(read('README.md'), own);
+		assert.ok(!fs.existsSync(path.join(dir, 'SECURITY.md')));
+	});
+});
+
+test('書き換えた SECURITY.md は README の案内ごと残し、banto の報告先が残っていれば知らせる（#1340）', () => {
+	const cases = [
+		['自分の報告先だけ', () => '# Security\n\n報告先: security@example.com\n', false],
+		['表示の文字列だけ', (s) => s.replace('Security タブの', '下の'), true],
+		['日本語の側だけ', (s) => s.replace(BANTO_REPORT, 'https://example.com/report'), true]
+	];
+	for (const [name, edit, warns] of cases)
+		withSecurityDocs({ 'SECURITY.md': edit }, (res, before, read) => {
+			assert.equal(res.status, 0, `${name}: ${res.stdout}\n${res.stderr}`);
+			for (const rel of ['SECURITY.md', 'README.md', 'README.en.md'])
+				assert.equal(read(rel), before[rel], `${name}: ${rel}`);
+			assert.equal(/警告: SECURITY\.md に banto の報告先/.test(res.stderr), warns, name);
+		});
 });
 
 test('チャートと dock を外す minimal では、ダッシュボードの登録・KPI・ページにその参照（未使用警告の元）が残らない', () => {
