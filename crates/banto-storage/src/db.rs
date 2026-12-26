@@ -165,6 +165,19 @@ mod handle {
             Ok(Db::Postgres(crate::postgres::connect(url).await?))
         }
 
+        /// [`Db::connect_postgres`] with the size of the pool chosen by the
+        /// caller. Thin wrapper over
+        /// [`crate::postgres::connect_with_max_connections`].
+        #[cfg(feature = "postgres")]
+        pub async fn connect_postgres_with_max_connections(
+            url: &str,
+            max_connections: u32,
+        ) -> Result<Self, BantoError> {
+            Ok(Db::Postgres(
+                crate::postgres::connect_with_max_connections(url, max_connections).await?,
+            ))
+        }
+
         /// The SQL [`Dialect`] this handle speaks, for the placeholder /
         /// `now_expr` helpers.
         pub fn dialect(&self) -> Dialect {

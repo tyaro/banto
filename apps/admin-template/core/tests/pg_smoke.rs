@@ -18,7 +18,7 @@
 
 use admin_template_core::audit::{AuditEntry, AuditLogService};
 use admin_template_core::backup::BackupService;
-use admin_template_core::db::init_db_from_target;
+use admin_template_core::db::{init_db_from_target, init_db_from_target_with_pg_max_connections};
 use admin_template_core::items::{
     BulkDeleteItem, BulkDeleteTarget, ImportResult, ItemImportRow, ItemInput, ItemsService,
 };
@@ -617,6 +617,57 @@ async fn app_layer_crud_round_trips_on_postgres() {
         backup.pending_restore().await.is_none(),
         "pending_restore reports nothing staged on Postgres"
     );
+
+    smallest_allowed_pool_starts_and_writes(&url).await;
+}
+
+/// Issue #1333: the smallest `BANTO_PG_MAX_CONNECTIONS` that `banto-serve`
+/// takes (2) is enough for a start on an empty database and for audited writes,
+/// two of them at once. Called at the end of the test above (the schema is
+/// shared); a pool that waits for itself fails here by timing out.
+async fn smallest_allowed_pool_starts_and_writes(url: &str) {
+    reset_schema(url).await;
+    tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        let db = init_db_from_target_with_pg_max_connections(url, Some(2))
+            .await
+            .expect("start with 2 connections");
+        let pool = db.as_postgres().unwrap();
+        assert_eq!(pool.options().get_max_connections(), 2);
+
+        let users = UsersService::new(db.clone());
+        let audit = AuditLogService::new(db.clone());
+        let write = |name: &'static str| {
+            let (users, audit) = (&users, &audit);
+            async move {
+                users
+                    .create_user(name, "correct horse battery", name, Role::Editor)
+                    .await
+                    .expect("create_user");
+                audit
+                    .try_record(AuditEntry {
+                        actor_username: Some(name),
+                        actor_id: None,
+                        actor_role: Some("editor"),
+                        actor_kind: None,
+                        actor_uid: None,
+                        action: "create",
+                        resource: "users",
+                        entity_id: None,
+                        detail: None,
+                        origin: "rest",
+                        result: "ok",
+                    })
+                    .await
+                    .expect("audit try_record");
+            }
+        };
+        tokio::join!(write("poola"), write("poolb"));
+        let rows = audit.list(ListParams::default()).await.expect("audit list");
+        assert_eq!(rows.total_count, 2);
+        pool.close().await;
+    })
+    .await
+    .expect("2 connections must be enough");
 }
 
 async fn audit_related_record_history_on_postgres(audit: &AuditLogService, db: &banto_storage::Db) {
