@@ -6282,6 +6282,18 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			}
 			await route.fulfill({ json: { rows: answered, totalCount: rows.length } });
 		};
+		const events = (url: URL) => url.pathname === '/api/events';
+		let signal = () => {};
+		const signalled = new Promise<void>((resolve) => (signal = resolve));
+		const unauthorized = async (route: Route) => {
+			await signalled;
+			await route.fulfill({
+				status: 401,
+				contentType: 'application/json',
+				body: JSON.stringify({ kind: 'unauthorized', message: 'unauthorized' })
+			});
+		};
+		let restoreChecks: (() => Promise<void>) | undefined;
 		const report = page.locator('.report-body');
 		const reload = page.getByRole('button', { name: '再読み込み', exact: true });
 		// 101 + … + 107
@@ -6316,7 +6328,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await reload.click();
 			await expect(report).toContainText(totals);
 
-			// A change while a read is in flight: the newer read is drawn, and the replaced one
+			// A change takes the drawn report away (its numbers are known to be old), until
+			// the new read is in. A change while a read is in flight: the newer read is drawn, and the replaced one
 			// asks for no further page.
 			mode = 'hold';
 			offsets = [];
@@ -6326,6 +6339,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				stock: 1
 			}))!.id;
 			await expect.poll(() => offsets).toEqual([0]);
+			await expect(report).toHaveCount(0);
+			await expect(page.getByRole('button', { name: '印刷', exact: true })).toHaveCount(0);
 			await itemsApi('DELETE', `/api/items/${createdId}`);
 			createdId = undefined;
 			await expect.poll(() => offsets).toEqual([0, 0, 2, 4]);
@@ -6335,8 +6350,28 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await page.waitForTimeout(500);
 			await expect(report).toContainText(totals);
 			expect(offsets).toEqual([0, 0, 2, 4]);
+
+			// A session check that fails for a moment (the event stream answers 401, then the
+			// check a 500) leaves the report as it is.
+			await page.route(events, unauthorized);
+			await page.reload();
+			await expect(report).toContainText(totals);
+			offsets = [];
+			restoreChecks = await failSessionChecks(page);
+			const failedCheck = page.waitForResponse(
+				(response) =>
+					new URL(response.url()).pathname === '/api/auth/identity' && response.status() === 500
+			);
+			signal();
+			await (await failedCheck).finished();
+			await page.waitForTimeout(500);
+			await expect(report).toContainText(totals);
+			expect(offsets).toEqual([]);
 		} finally {
 			release();
+			signal();
+			await restoreChecks?.();
+			await page.unroute(events, unauthorized);
 			await page.emulateMedia({ media: null });
 			await page.unroute(itemsList, answer);
 			if (createdId !== undefined) await itemsApi('DELETE', `/api/items/${createdId}`);

@@ -6,7 +6,8 @@
 	 * data bind + print CSS) against real app data. The report prints totals, so
 	 * it reads EVERY row, page by page (`readAllRows`, #1324): a number that
 	 * covered only the first rows would pass for the whole on paper. A change of
-	 * `items` reads again, and the read it replaces asks for no further page.
+	 * `items` takes the report away until it is read again (numbers known to be
+	 * old must not be printed), and the read it replaces asks for no further page.
 	 *
 	 * No visible PageHeader here (unlike every other route) - deliberate: the
 	 * report's own `<h1>` (rendered from the template's `# 日報（...）`
@@ -20,6 +21,7 @@
 	 * failure and a reload - a report of 0 or of older rows would pass for
 	 * today's. The same when the data moved during both reads (`changed`).
 	 */
+	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import {
 		currentSessionScope,
@@ -40,8 +42,8 @@
 	import { ValueRead } from '#lib/resource/valueRead.svelte.js';
 	import dailyTemplate from '#lib/banto/reports/daily.md?raw';
 
-	// Only the latest read goes on: an older one, or one of a screen that was left,
-	// stops after the request it is waiting for.
+	// Only the latest read goes on: an older one, one of a screen that was left, or
+	// one of an earlier session stops after the request it is waiting for.
 	let latestRead = 0;
 	let left = false;
 
@@ -54,7 +56,7 @@
 			return await readAllRows<Item>(
 				(params) => provider.getList<Item>('items', params),
 				{ sort: [], filters: [] },
-				{ isActive: () => !left && ticket === latestRead }
+				{ isActive: () => !left && ticket === latestRead && isCurrentSessionScope(scope) }
 			);
 		} catch (error) {
 			// The toast `createListResource` showed: for the latest read, to the same session.
@@ -66,8 +68,10 @@
 	});
 
 	$effect(() => {
-		const stopFollowing = onInvalidate('items', () => void read.load());
-		void read.load();
+		const stopFollowing = onInvalidate('items', () => void read.renew());
+		// Untracked: a read looks at the session first, and a session check that only
+		// failed for a moment must not tear this down (`left`).
+		untrack(() => void read.load());
 		return () => {
 			left = true;
 			stopFollowing();
