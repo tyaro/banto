@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { filterButton } from '../grid-filter-button';
 
+// A fixed zone: the picked LOCAL day goes out as the UTC text the server stores (#1346).
+test.use({ timezoneId: 'Asia/Tokyo' });
+
 // The live smoke covers the happy path. Exercise a fresh export reaching the
 // limit after the screen loaded, without seeding thousands of real records.
 test('audit CSV uses the current filters and refuses a partial download', async ({ page }) => {
@@ -43,7 +46,7 @@ test('audit CSV uses the current filters and refuses a partial download', async 
 	await page.getByRole('button', { name: 'CSVエクスポート' }).click();
 	expect((await request).postDataJSON()).toEqual({
 		sort: [{ field: 'ts', direction: 'desc' }],
-		filters: [{ field: 'ts', op: 'between', value: ['2026-12-19', '2026-12-20'] }]
+		filters: [{ field: 'ts', op: 'between', value: ['2026-12-18 15:00:00', '2026-12-19 15:00:00'] }]
 	});
 	await expect(page.getByText(/期間や条件を絞って5,000件以下にしてください/).first()).toBeVisible();
 	expect(downloads).toBe(0);
