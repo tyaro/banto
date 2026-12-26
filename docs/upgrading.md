@@ -14,7 +14,11 @@ Banto を使うアプリ（banto-industrial の banto-hub・chronogazer など�
 ## 版ごとの必ずやること
 
 **使い方**: 今の版より後、上げ先の版以下の行を、下（古い版）から順に全部見る。
-行が無い版に、必須の作業は無い。見た目や挙動の確認、任意の機能の取り込みは、その版の CHANGELOG を読む。
+表は、**今ある機能をそのまま動かし続けるための作業**の索引。当てはまる行は「詳しい手順」と、その版の CHANGELOG も読む。
+
+**載せていないもの**: 新しい機能を使い始めるときに要る作業（例: v6.5.0 の監査の保留は migration 0008 と起動時の配線、
+v13.2.0 の文言の変更は画面・サーバー・migration 0018 か参加の 0007 を一組で）と、見た目や挙動の確認だけのもの。
+使う機能が入った版の CHANGELOG を読む。
 
 - 「経路」は、作業がある取り込み経路（A: 依存、B: コピーしたテンプレート、C: DB・設定。[1 節](#1-最初に知ること-取り込み経路は-3-種類ある)）。
 - 「〜するアプリは」の条件に当てはまらなければ、その作業は要らない。
@@ -55,6 +59,7 @@ Banto を使うアプリ（banto-industrial の banto-hub・chronogazer など�
 | v6.9.0 | Windows のインストーラの既定が perMachine | B | `tauri.conf.json` などを取り込むなら、インストール先の移り方を確認し、`tauri:build:windows` と `uiEmbedded` に対応する | [4.1 節](#41-windows-のインストール形態が-permachine-に変わる219-段階-2) |
 | v6.8.0 | ドックと共有部品の追加 | A | `@banto/dock-svelte` を使うアプリは、配置の復元、操作の取消、IME 中の挙動を確かめる | [例 5](#例-5-v67x--v680共有部品の追加a-が中心破壊的変更なし) |
 | v6.3.1 | 存在しない `/api/...` が 404 の JSON になる | A | `static_router` を使うアプリは、200 の HTML を前提にした呼び出し側を確かめる | [CHANGELOG 6.3.1](../CHANGELOG.md#631---2026-10-09) |
+| v6.3.0 | `LineChart` の `bands` が、プロット領域の外にはみ出さない | A | 軸の範囲の外にバンドを置いて見せている画面は、軸の範囲を広げるか `from`／`to` を `null` にする | [CHANGELOG 6.3.0](../CHANGELOG.md#630---2026-10-08) |
 | v6.2.0 | `@banto/ui` にパレット・トースト | A | `@banto/ui` を使うアプリは Vite の `optimizeDeps.exclude` に足す（無いと `pnpm dev` が 500） | [CHANGELOG 6.2.0](../CHANGELOG.md#620---2026-10-08)・[3.1 節](#31-a-共通パッケージクレートの更新) |
 | v6.0.0 | `WindowedListResource` の失敗の形 | A・B | `failures`・`ListBlockError` に置き換える。コピーした一覧と `core/build.rs` を取り込む | [CHANGELOG 6.0.0](../CHANGELOG.md#600---2026-10-07) |
 | v5.0.0 | `SnapshotListResource` の失敗の形 | A・B | `failures`・`code`・`messages` に置き換える。コピーした監査ログ画面などを直す | [CHANGELOG 5.0.0](../CHANGELOG.md#500---2026-10-06) |
@@ -67,9 +72,10 @@ Banto を使うアプリ（banto-industrial の banto-hub・chronogazer など�
 | v3.0.0 | 資格情報なしのログインを grant に一本化 | A・B | 削除された API を移行先に書き換える。A と B を一緒に上げる | [例 3](#例-3-v21x--v300grant-への一本化a-と-b-がセット破壊的変更) |
 | v2.1.0 | バックアップの保存先の変更 | A・C | SQLite のバックアップと予約は、新しい `backups/<DB ファイル名>/` に手で移す | [CHANGELOG 2.1.0](../CHANGELOG.md#210---2026-10-02) |
 | v2.0.0 | SessionController（旧セッション API の削除） | A・B | `AuthProvider` に 3 メソッドを足し、ログイン周りのコピーを取り込む | [例 2](#例-2-v17x--v200sessioncontrollera-と-b-がセット破壊的変更) |
+| v1.7.2 | セッションの失効を、開いている画面に伝える | B | 保護ルートのレイアウトに `onSessionEnded` の購読を 1 行足す（無いと、失効しても次の再読み込みまでログイン画面へ移らない） | [CHANGELOG 1.7.2](../CHANGELOG.md#172---2026-09-26) |
 | v1.7.0 | セッションの失効、添付の保存先 | A・B・C | `AuthState` に `SessionValidation` を渡し、migration 0007 を足す。PostgreSQL は `BANTO_ATTACHMENTS_DIR` を設定する | [CHANGELOG 1.7.0](../CHANGELOG.md#170---2026-09-24) |
 | v1.5.0 | 閲覧公開、CPU/メモリの API | A・B | Rust の構造体リテラルと `extra_auth_router` の呼び出しを直す | [CHANGELOG 1.5.0](../CHANGELOG.md#150---2026-09-14) |
-| v1.4.0 | `sqlx` 0.9（rustc 1.94.0 が要る） | A | 自分の `sqlx` を 0.9 に揃え、ツールチェーンを上げる | [CHANGELOG 1.4.0](../CHANGELOG.md#140---2026-08-29) |
+| v1.4.0 | `sqlx` 0.9（rustc 1.94.0 が要る） | A | 自分の `sqlx` を 0.9 に揃え、ツールチェーンを上げる。保存済みの grid の列の配置は一度リセットされる | [CHANGELOG 1.4.0](../CHANGELOG.md#140---2026-08-29) |
 | v1.3.0 | エラーの種類の追加 | A | `BantoError` を網羅する所に `BadRequest` を足す。400・422 に変わるステータスで分岐する所を確かめる | [CHANGELOG 1.3.0](../CHANGELOG.md#130---2026-08-20) |
 
 ## 1. 最初に知ること: 取り込み経路は 3 種類ある
