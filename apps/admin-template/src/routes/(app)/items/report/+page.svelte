@@ -3,10 +3,10 @@
 	 * M19 report demo (docs/design/report-plan.md §3.5, deletable per
 	 * docs/template-scope.md §3): a daily report ("日報") built from the
 	 * `items` list, showing `@banto/report` end to end (Markdown template +
-	 * data bind + print CSS) against real app data. Same "load once, whole
-	 * dataset" pattern as dashboard/+page.svelte ($effect load/dispose
-	 * around createListResource) since the report aggregates the full set,
-	 * not a paginated window.
+	 * data bind + print CSS) against real app data. The report prints totals, so
+	 * it reads EVERY row, page by page (`readAllRows`, #1324): a number that
+	 * covered only the first rows would pass for the whole on paper. A change of
+	 * `items` reads again, and the read it replaces asks for no further page.
 	 *
 	 * No visible PageHeader here (unlike every other route) - deliberate: the
 	 * report's own `<h1>` (rendered from the template's `# 日報（...）`
@@ -18,32 +18,59 @@
 	 *
 	 * #1326: after a failed read there is no report (nothing to print), only the
 	 * failure and a reload - a report of 0 or of older rows would pass for
-	 * today's.
+	 * today's. The same when the data moved during both reads (`changed`).
 	 */
 	import { resolve } from '$app/paths';
-	import { createListResource } from '@banto/admin-core';
+	import {
+		currentSessionScope,
+		getDataProvider,
+		isCurrentSessionScope,
+		notify,
+		onInvalidate
+	} from '@banto/admin-core';
 	import { ReportView } from '@banto/report';
 	import * as m from '#lib/paraglide/messages.js';
-	import { ROW_READ_LIMIT, rowsTruncated } from '#lib/resource/rowLimit.js';
+	import { readAllRows } from '#lib/resource/exportRows.js';
 	import type { Item } from '#lib/banto/sampleData.js';
 	import { byCategory, categoryCounts, computeStatTiles } from '#lib/banto/dashboard.js';
 	import { LOW_STOCK_THRESHOLD } from '#lib/banto/resources/items.js';
-	import { LoadingState, PageHeader } from '@banto/ui';
+	import { ErrorState, LoadingState, PageHeader } from '@banto/ui';
 	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
-	import { createReadState } from '#lib/resource/readState.svelte.js';
+	import { toLoadError } from '#lib/resource/loadFailure.js';
+	import { ValueRead } from '#lib/resource/valueRead.svelte.js';
 	import dailyTemplate from '#lib/banto/reports/daily.md?raw';
 
-	const list = createListResource<Item>('items', {
-		initialParams: { pagination: { offset: 0, limit: ROW_READ_LIMIT } }
+	// Only the latest read goes on: an older one, or one of a screen that was left,
+	// stops after the request it is waiting for.
+	let latestRead = 0;
+	let left = false;
+
+	const read = new ValueRead(async () => {
+		const ticket = ++latestRead;
+		const scope = currentSessionScope();
+		// One provider for every page of this read.
+		const provider = getDataProvider();
+		try {
+			return await readAllRows<Item>(
+				(params) => provider.getList<Item>('items', params),
+				{ sort: [], filters: [] },
+				{ isActive: () => !left && ticket === latestRead }
+			);
+		} catch (error) {
+			// The toast `createListResource` showed: for the latest read, to the same session.
+			if (ticket === latestRead && isCurrentSessionScope(scope)) {
+				notify('error', toLoadError(error).message);
+			}
+			throw error;
+		}
 	});
 
-	const read = createReadState(list);
-
 	$effect(() => {
-		void list.load();
+		const stopFollowing = onInvalidate('items', () => void read.load());
+		void read.load();
 		return () => {
-			read.dispose();
-			list.dispose();
+			left = true;
+			stopFollowing();
 		};
 	});
 
@@ -86,8 +113,7 @@
 		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 	}
 
-	const reportData = $derived.by(() => {
-		const items = list.rows;
+	function reportData(items: Item[]) {
 		const stats = computeStatTiles(items);
 		const lowStock = items
 			.filter((item) => item.stock < LOW_STOCK_THRESHOLD)
@@ -97,10 +123,6 @@
 
 		return {
 			date: todayYmd(),
-			// #1325: the template prints a note when the read left rows out (every
-			// number below then covers the rows read only). Keep both in a copy.
-			truncated: rowsTruncated(list.totalCount, items.length),
-			allCount: list.totalCount,
 			totalCount: stats.count,
 			stockTotal: stats.stockTotal,
 			avgPrice: stats.avgPrice,
@@ -109,7 +131,7 @@
 			categories: mergeCategoryRows(items),
 			lowStock
 		};
-	});
+	}
 </script>
 
 <div class="page">
@@ -118,19 +140,32 @@
 	{#if read.error}
 		<!-- The report's own heading is not there: keep the document's h1. -->
 		<PageHeader hideTitle title={m['items.report']()} />
-		<ResourceLoadFailure error={read.error} onReload={() => void list.load()} />
-	{:else if !read.loaded}
-		<LoadingState label={m['items.loadingData']()} />
-	{:else}
+		<ResourceLoadFailure error={read.error} onReload={() => void read.load()} />
+	{:else if read.value?.kind === 'changed'}
+		<PageHeader hideTitle title={m['items.report']()} />
+		<ErrorState title={m['resource.loadError']()} description={m['report.dataChanged']()}>
+			{#snippet action()}
+				<button
+					type="button"
+					class="banto-btn banto-btn--secondary"
+					onclick={() => void read.load()}
+				>
+					{m['common.reload']()}
+				</button>
+			{/snippet}
+		</ErrorState>
+	{:else if read.value?.kind === 'ok'}
 		<ReportView
 			template={dailyTemplate}
-			data={reportData}
+			data={reportData(read.value.rows)}
 			title={m['items.report']()}
 			messages={{
 				print: () => m['report.print'](),
 				warningCount: (count) => m['report.warningCount']({ count })
 			}}
 		/>
+	{:else}
+		<LoadingState label={m['items.loadingData']()} />
 	{/if}
 </div>
 

@@ -1,0 +1,5 @@
+- fix(report): 日報を、条件に合う全件を分けて読んで集計するようにした（#1324）。これまでは先頭 20,000 件だけを集計して注記を出していた。
+  - 読む間にデータが変わったと分かれば（`readAllRows` が 2 回試して `changed`）帳票を出さず、その旨と再読み込みを出す。途中の要求が失敗したときも帳票を出さない。
+  - 全件を読むので、超過の注記（テンプレートの `{{#if truncated}}` と `truncated`・`allCount`）は無くした。文言キー `report.dataChanged` を追加した。
+  - 派生アプリ向けに「全件が要る処理の書き方」を [docs/recipes/add-resource.md](docs/recipes/add-resource.md)（英語版も）に書いた。
+  - **B（コピーしたテンプレート）**: `routes/(app)/items/report/+page.svelte`・`lib/banto/reports/daily.md`・`messages/ja.json`・`en.json` を取り込む。`lib/resource/exportRows.ts`（#1376）と `lib/resource/valueRead.svelte.ts` が要る。`daily.md` を書き換えた帳票は `truncated`・`allCount` の行を消す。

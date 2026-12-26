@@ -213,6 +213,34 @@ move while it reads. It is not a strict snapshot of one moment, though: an equal
 and deleted inside the range already read, or a row updated there, goes unnoticed (use a backup when
 you need an exact copy of one point in time).
 
+## Writing work that needs every row (Issue #1324)
+
+Totals, reports, exports, reconciliation with another system — work that needs **every** row matching
+its conditions is written like this.
+
+- **Do not omit `pagination`.** Today omitting it returns every row, but if the list API gets an upper
+  limit, the same call could return only part of them.
+- **When you need every row, read in pages with `readAllRows`**
+  (`apps/admin-template/src/lib/resource/exportRows.ts`). Use the rows only when the result is `ok`,
+  not on `changed` (the data moved while it was read) or `stopped` (`isActive` returned `false`); a
+  failed request rejects. The CSV export and the daily report (`routes/(app)/items/report`) do this.
+- **For rows that stay on screen**, read up to `ROW_READ_LIMIT` in one request and, when
+  `rowsTruncated` says rows were left out, say so on the screen (`lib/resource/rowLimit.ts`).
+- `readAllRows` is not a snapshot of one moment (the same limits as "What the list's CSV export does
+  not guarantee" above).
+
+In a derived app, find the places that read a list and check for each whether it passes `pagination`
+and whether it expects every row.
+
+```bash
+# Frontend (the DataProvider and the list composables)
+grep -rnE "getList|createListResource|createSnapshotListResource" src
+# Rust (direct calls of the services)
+grep -rnE "ListParams::default\(\)|pagination: None" src-tauri crates --include=*.rs
+```
+
+Clients that call the API directly (`fetch`, `invoke`) do not match these; check them separately.
+
 ## Character encodings of CSV import
 
 CSV import reads **UTF-8 (with or without a BOM) and Shift_JIS (CP932)**: UTF-8 first, then

@@ -1805,6 +1805,7 @@
   "attachments.deleteConfirm": "「{fileName}」を削除しますか？",
   "attachments.uploadRefused": "セッションが切り替わったため、送信しませんでした",
   "attachments.unknownError": "不明なエラーが発生しました",
+  "report.dataChanged": "読み込みの間にデータが変わったため、日報を作りませんでした。再読み込みしてください。",
   "report.print": "印刷",
   "report.warningCount": "警告 {count}件",
   "charts.empty": "データがありません",

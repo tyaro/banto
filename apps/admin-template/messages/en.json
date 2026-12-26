@@ -1805,6 +1805,7 @@
   "attachments.deleteConfirm": "Delete \"{fileName}\"?",
   "attachments.uploadRefused": "The session changed, so nothing was sent",
   "attachments.unknownError": "An unknown error occurred",
+  "report.dataChanged": "The data changed while it was read, so no report was made. Reload the page.",
   "report.print": "Print",
   "report.warningCount": "Warnings: {count}",
   "charts.empty": "No data",

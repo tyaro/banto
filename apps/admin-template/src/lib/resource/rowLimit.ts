@@ -1,8 +1,9 @@
 /**
  * The most rows one `getList` read asks for (#1325). Screens that load a set once
- * (the client-mode list, the dashboard, the report and chart samples) read at most
- * this many and MUST say so when the server holds more (`rowsTruncated`). The CSV
- * export reads in pages of this size instead (`exportRows.ts`).
+ * and keep it on screen (the client-mode list, the dashboard, the chart sample)
+ * read at most this many and MUST say so when the server holds more
+ * (`rowsTruncated`). Work that needs every row (the CSV export, the daily report)
+ * reads in pages of this size instead (`exportRows.ts`).
  */
 export const ROW_READ_LIMIT = 20_000;
 
