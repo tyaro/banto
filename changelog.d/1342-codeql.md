@@ -1,0 +1,2 @@
+- ci(repo): CodeQL の検査を足した（`codeql.yml`。#1342）。PR では JavaScript / TypeScript と GitHub Actions、週に 1 回は Rust も見る。必須チェックにはしない。あわせて `ci.yml`・`tauri-check.yml`・`template-acceptance.yml` の既定の権限を `contents: read` に絞った。
+  - **B（コピーしたテンプレート）**: `codeql.yml` は banto 本体専用なので取り込まない（`pnpm scaffold` が消す）。`ci.yml`・`tauri-check.yml` の `permissions: contents: read` は取り込むとよい。自分で書き込みの要るジョブを足しているなら、そのジョブに `permissions` を書く。

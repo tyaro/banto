@@ -50,6 +50,10 @@
 `dependency-audit.yml`（#1342）は ci.yml の `audit` と同じ監査に開発依存の `pnpm audit --dev` を足したもの。
 監査の内容を変えるときは両方を揃える。
 
+**CodeQL**（`codeql.yml`、#1342）: 必須ではないが、結果は Security タブの Code scanning で見る。指摘は、直すか、
+理由を付けて閉じる（Rust は試験コードへの誤検知が多い）。**指摘の中身を公開の Issue・PR・コミットに書かない**。
+失敗しても起票はしない。
+
 **Rust の最低版**（#1341）: rust ジョブの `scripts/check-rust-version.mjs` は、依存が求める版が `rust-version` を
 超えると落ちる。Dependabot の PR で落ちたら、その版の機能や修正が要らなければ依存を据え置き（`dependabot.yml` の
 ignore）、要るなら `rust-version` と README などの記述を上げて `changelog.d/` に書く。版の区分は

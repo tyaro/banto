@@ -1,0 +1,59 @@
+# CodeQL（コードの静的な脆弱性検査。#1342）。banto 本体専用。
+#
+# - PR: JavaScript / TypeScript と GitHub Actions だけ（数分で終わる）。
+# - 週次と手動: 上の 2 つに Rust を足す。Rust は時間がかかり、試験コードへの誤検知も多いので PR では回さない。
+#
+# 必須チェックにはしない。結果は Security タブの Code scanning で見る。**指摘の中身を公開の場所
+# （Issue・PR・コミット・ログ）に書かない**。直すまでの扱いは SECURITY.md と同じ。
+#
+# 派生アプリでは scaffold が消し、消さなくても走らない（非公開のリポジトリでは Code scanning に別の契約が要り、
+# そのままでは毎回失敗するため）。使うときは `if` を外す。
+#
+# サードパーティのアクションは commit SHA で固定する（ci.yml の冒頭の方針）。
+name: CodeQL
+
+on:
+  pull_request:
+  schedule:
+    # 毎週日曜 22:00 UTC = 月曜 07:00 JST（ほかの週次は 18:00〜21:00）。
+    - cron: '0 22 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: CodeQL (${{ matrix.language }})
+    if: github.repository == 'tyaro/banto'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # 結果を Code scanning に載せるため。
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(github.event_name == 'pull_request' && '["javascript-typescript","actions"]' || '["javascript-typescript","actions","rust"]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+          upload-database: false

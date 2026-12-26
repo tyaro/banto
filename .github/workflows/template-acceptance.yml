@@ -141,6 +141,10 @@ on:
       - '.github/workflows/ci.yml'
   workflow_dispatch:
 
+# 既定の権限は読み取りだけ。書き込みの要るジョブは、そのジョブに permissions を書く（#1342）。
+permissions:
+  contents: read
+
 concurrency:
   group: template-acceptance-${{ github.ref }}
   cancel-in-progress: true
