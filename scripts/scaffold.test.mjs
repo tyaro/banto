@@ -523,6 +523,8 @@ test('編集対象の一覧（verify-architecture の入力）に既知のファ
 test('--list-banto-only は removeBantoReleaseOnly の消す path と一致する（check-doc-links が使う一覧）', () => {
 	const listed = run(['--list-banto-only'], '').stdout.split(/\r?\n/).filter(Boolean);
 	assert.ok(listed.includes('fixtures/external-consumer'));
+	// 報告先が banto のままの SECURITY.md を派生アプリに残さない（#1340）。
+	assert.ok(listed.includes('SECURITY.md'));
 	const plan = run(['--preset', 'minimal', '--dry-run'], '').stdout;
 	for (const p of listed) assert.ok(plan.includes(p), `計画に ${p} が無い`);
 });
@@ -581,6 +583,53 @@ test('Git 管理のファイルに、開発機の絶対パスが無い（#1335�
 		if ((config.test(file) ? anyDrive : devMachine).test(readRepo(file))) hits.push(file);
 	}
 	assert.deepEqual(hits, []);
+});
+
+test('どのプリセットでも、banto の脆弱性の報告先と、消えた SECURITY.md への案内を残さない（#1340）', () => {
+	for (const preset of ['minimal', 'standard', 'full', 'display']) {
+		const dir = copyRepo();
+		try {
+			const res = runIn(dir, ['--preset', preset, '--strict']);
+			assert.equal(res.status, 0, `${preset} が失敗:\n${res.stdout}\n${res.stderr}`);
+			assert.ok(!fs.existsSync(path.join(dir, 'SECURITY.md')), preset);
+			for (const rel of ['README.md', 'README.en.md'])
+				assert.doesNotMatch(
+					fs.readFileSync(path.join(dir, rel), 'utf8'),
+					/SECURITY\.md|security\/advisories/,
+					`${preset}: ${rel}`
+				);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}
+});
+
+test('自分のアプリ向けに書き換えた README でも scaffold は成功し、その中身を変えない（#1340）', () => {
+	const dir = copyRepo();
+	try {
+		const own = '# My App\n\n報告先は [SECURITY.md](SECURITY.md)。\n';
+		fs.writeFileSync(path.join(dir, 'README.md'), own);
+		const res = runIn(dir, ['--preset', 'standard']);
+		assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+		assert.equal(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), own);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('自分の報告先に書き換えた SECURITY.md は、README の案内ごと残す（#1340）', () => {
+	const dir = copyRepo();
+	try {
+		const own = '# Security\n\n報告先: security@example.com（banto 自体の問題は tyaro/banto へ）\n';
+		fs.writeFileSync(path.join(dir, 'SECURITY.md'), own);
+		const res = runIn(dir, ['--preset', 'standard']);
+		assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+		assert.equal(fs.readFileSync(path.join(dir, 'SECURITY.md'), 'utf8'), own);
+		for (const rel of ['README.md', 'README.en.md'])
+			assert.match(fs.readFileSync(path.join(dir, rel), 'utf8'), /\]\(SECURITY\.md\)/, rel);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test('チャートと dock を外す minimal では、ダッシュボードの登録・KPI・ページにその参照（未使用警告の元）が残らない', () => {

@@ -87,9 +87,13 @@ Banto は**コピーして使う**前提のテンプレート（[template-scope.
 - ワークフロー `deploy-demo.yml`（ライブデモの公開）・`template-acceptance.yml`（テンプレート自体の
   受け入れ）・`external-consumer.yml`（Git 依存の検証）
 - `fixtures/external-consumer/`・`changelog.d/` と、それぞれのスクリプト
+- `SECURITY.md`（脆弱性の報告先が banto のもの）と、README の日本語版・英語版にあるその案内。自分の報告先に
+  書き換えた `SECURITY.md` は、案内ごと残す
 
 scaffold を使わず rename だけのコピーでは、これらは残る。上の 3 つのワークフローは
 `github.repository == 'tyaro/banto'` のときだけ走るので、何もしない（要らなければ消してよい）。
+**`SECURITY.md` は、消すか自分の報告先に書き直す**（残すと、アプリの問題の報告が banto へ届く）。
+消すときは、`README.md`・`README.en.md` の `SECURITY.md` への案内も消す。
 
 どちらの場合も残るが、そのままで害は無いもの（要らなければ消してよい）:
 
