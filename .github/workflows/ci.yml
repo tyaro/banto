@@ -12,6 +12,10 @@ on:
     branches: [main]
   pull_request:
 
+# 既定の権限は読み取りだけ。書き込みの要るジョブは、そのジョブに permissions を書く（#1342）。
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

@@ -120,6 +120,11 @@ const BANTO_RELEASE_ONLY = [
 		path: '.github/workflows/template-acceptance.yml',
 		label: 'template-acceptance ワークフロー削除（banto 本体専用）'
 	},
+	{
+		kind: 'file',
+		path: '.github/workflows/codeql.yml',
+		label: 'codeql ワークフロー削除（banto 本体専用）'
+	},
 	// 脆弱性の報告の口（#1340）。残すと、派生アプリの問題の報告が banto へ届いてしまう。
 	{
 		kind: 'file',
