@@ -237,18 +237,18 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | --- | --- | --- | --- | --- |
 | 0 | [#1342](https://github.com/tyaro/banto/issues/1342)（設定） | 未着手 | — | — |
 | 0 | [#1340](https://github.com/tyaro/banto/issues/1340)（設定） | 未着手 | — | — |
-| A | [#1327](https://github.com/tyaro/banto/issues/1327) | 未着手 | | |
-| A | [#1325](https://github.com/tyaro/banto/issues/1325) | 未着手 | | |
-| A | [#1326](https://github.com/tyaro/banto/issues/1326) | 未着手 | | |
-| A | [#1328](https://github.com/tyaro/banto/issues/1328) | 未着手 | | |
-| A | [#1324](https://github.com/tyaro/banto/issues/1324) 第 1 段（全件の経路の移し替え） | 未着手 | | |
-| A | [#1324](https://github.com/tyaro/banto/issues/1324) 第 2 段（上限の判断と導入。§8 の 1） | 未着手（判断待ち） | | |
-| A | [#1346](https://github.com/tyaro/banto/issues/1346) | 未着手 | | |
-| A | [#1349](https://github.com/tyaro/banto/issues/1349) | 未着手 | | |
-| A | [#1358](https://github.com/tyaro/banto/issues/1358) | 未着手 | | |
-| D | [#1334](https://github.com/tyaro/banto/issues/1334) | 未着手 | | — |
-| D | [#1344](https://github.com/tyaro/banto/issues/1344) | 未着手 | | — |
-| D | [#1343](https://github.com/tyaro/banto/issues/1343) | 未着手 | | — |
+| A | [#1327](https://github.com/tyaro/banto/issues/1327) | マージ済み（Excel・WebView2 の実機の確認待ち） | [#1371](https://github.com/tyaro/banto/pull/1371) | |
+| A | [#1325](https://github.com/tyaro/banto/issues/1325) | マージ済み | [#1376](https://github.com/tyaro/banto/pull/1376) | |
+| A | [#1326](https://github.com/tyaro/banto/issues/1326) | マージ済み | [#1383](https://github.com/tyaro/banto/pull/1383)、[#1384](https://github.com/tyaro/banto/pull/1384)、[#1385](https://github.com/tyaro/banto/pull/1385)、[#1386](https://github.com/tyaro/banto/pull/1386) | |
+| A | [#1328](https://github.com/tyaro/banto/issues/1328) | マージ済み | [#1373](https://github.com/tyaro/banto/pull/1373)、[#1381](https://github.com/tyaro/banto/pull/1381) | |
+| A | [#1324](https://github.com/tyaro/banto/issues/1324) 第 1 段（全件の経路の移し替え） | マージ済み | [#1376](https://github.com/tyaro/banto/pull/1376)、[#1387](https://github.com/tyaro/banto/pull/1387) | |
+| A | [#1324](https://github.com/tyaro/banto/issues/1324) 第 2 段（上限の判断と導入。§8 の 1） | マージ済み（(a) に決定） | [#1388](https://github.com/tyaro/banto/pull/1388) | |
+| A | [#1346](https://github.com/tyaro/banto/issues/1346) | マージ済み | [#1389](https://github.com/tyaro/banto/pull/1389) | |
+| A | [#1349](https://github.com/tyaro/banto/issues/1349) | マージ済み（NVDA の実機の確認待ち） | [#1372](https://github.com/tyaro/banto/pull/1372) | |
+| A | [#1358](https://github.com/tyaro/banto/issues/1358) | マージ済み | [#1390](https://github.com/tyaro/banto/pull/1390) | |
+| D | [#1334](https://github.com/tyaro/banto/issues/1334) | マージ済み | [#1370](https://github.com/tyaro/banto/pull/1370) | — |
+| D | [#1344](https://github.com/tyaro/banto/issues/1344) | マージ済み | [#1374](https://github.com/tyaro/banto/pull/1374) | — |
+| D | [#1343](https://github.com/tyaro/banto/issues/1343) | マージ済み | [#1377](https://github.com/tyaro/banto/pull/1377) | — |
 | D | [#1335](https://github.com/tyaro/banto/issues/1335) | 未着手 | | |
 | D | [#1341](https://github.com/tyaro/banto/issues/1341) | 未着手 | | |
 | D | [#1340](https://github.com/tyaro/banto/issues/1340)（文書） | 未着手 | | — |
@@ -260,7 +260,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | B | [#1333](https://github.com/tyaro/banto/issues/1333) | 未着手 | | |
 | B | [#1331](https://github.com/tyaro/banto/issues/1331) | 未着手 | | |
 | B | [#1356](https://github.com/tyaro/banto/issues/1356) | 未着手 | | |
-| B | [#1332](https://github.com/tyaro/banto/issues/1332) | 未着手 | | |
+| B | [#1332](https://github.com/tyaro/banto/issues/1332) | マージ済み | [#1375](https://github.com/tyaro/banto/pull/1375) | |
 | B | [#1338](https://github.com/tyaro/banto/issues/1338) | 未着手 | | — |
 | B | [#1337](https://github.com/tyaro/banto/issues/1337) | 未着手 | | — |
 | B | [#1345](https://github.com/tyaro/banto/issues/1345) | 未着手 | | — |
