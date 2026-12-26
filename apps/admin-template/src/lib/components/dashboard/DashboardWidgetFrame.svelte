@@ -10,7 +10,14 @@
 	 * took 16px off, which left the widget 8px taller than the room it had.
 	 *
 	 * The caller's box needs a height (a pane, a fixed-height card body); this fills it.
+	 *
+	 * Issue #1326: an exception while drawing one widget stays inside this box - a failure message
+	 * with a button that draws it again takes the widget's place, the other widgets stay. No retry
+	 * by itself (a widget that keeps failing would loop). `<svelte:boundary>` catches rendering
+	 * and effects only: an exception in an event handler or in asynchronous work (`setTimeout`,
+	 * a promise) does NOT get here, the widget has to handle those itself.
 	 */
+	import { ErrorState } from '@banto/ui';
 	import type { DashboardPageData } from '#lib/banto/dashboardData.svelte.js';
 	import type { DashboardDrill } from '#lib/banto/dashboardDrill.js';
 	import {
@@ -18,6 +25,7 @@
 		type DashboardSelect,
 		type DashboardWidgetDef
 	} from '#lib/banto/dashboardWidgets.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	interface Props {
 		widget: DashboardWidgetDef;
@@ -52,17 +60,55 @@
 	/** A widget is not told to be smaller than this; a smaller box cuts it off. */
 	const MIN_HEIGHT = 120;
 
+	/** The screen shows no text of the exception; the console gets it, with the widget's id. */
+	function report(error: unknown) {
+		console.error(`Dashboard widget "${widget.id}" failed to render`, error);
+	}
+
 	let measured = $state(0);
 	const height = $derived(measured > 0 ? Math.max(MIN_HEIGHT, measured) : UNMEASURED_HEIGHT);
 </script>
 
 <div class="widget-frame" bind:clientHeight={measured}>
-	<widget.component data={widgetData} {height} {onDrill} {onSelect} {selected} />
+	<!-- Keyed: a failure belongs to the widget that failed, not to the box. -->
+	{#key widget.id}
+		<svelte:boundary onerror={report}>
+			<widget.component data={widgetData} {height} {onDrill} {onSelect} {selected} />
+
+			{#snippet failed(_error, reset)}
+				<!-- The title is not repeated: every caller shows it above this box. -->
+				<div class="widget-failure">
+					<ErrorState title={m['dashboard.widgetFailed']()}>
+						{#snippet action()}
+							<button type="button" class="banto-btn banto-btn--secondary" onclick={reset}>
+								{m['dashboard.widgetRetry']()}
+							</button>
+						{/snippet}
+					</ErrorState>
+				</div>
+			{/snippet}
+		</svelte:boundary>
+	{/key}
 </div>
 
 <style>
 	.widget-frame {
 		height: 100%;
 		min-height: 0;
+	}
+
+	/*
+	 * The page-level `ErrorState`, tightened so that its button shows in the lowest box a widget is
+	 * given (MIN_HEIGHT); a box lower still scrolls, so that the button stays reachable.
+	 */
+	.widget-failure {
+		height: 100%;
+		overflow: auto;
+	}
+
+	.widget-failure > :global(*) {
+		box-sizing: border-box;
+		min-height: 100%;
+		padding: var(--banto-space-1) var(--banto-space-2);
 	}
 </style>

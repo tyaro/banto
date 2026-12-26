@@ -449,6 +449,8 @@
   "dashboard.memoCloseApply": "Save and close",
   "dashboard.memoCloseDiscard": "Discard and close",
   "dashboard.unknownPanel": "Unknown panel",
+  "dashboard.widgetFailed": "This widget could not be shown",
+  "dashboard.widgetRetry": "Show again",
   "dashboard.lowStockCategory": "Category",
   "dashboard.panelChecking": "Checking…",
   "dashboard.panelLoginRequired": "Login is required. Please log in from the main window.",

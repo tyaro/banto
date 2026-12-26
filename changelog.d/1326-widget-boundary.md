@@ -1,0 +1,3 @@
+- fix(dashboard): ウィジェット 1 つの描画の例外を、そのウィジェットの中だけに留める（#1326）。例外を投げたウィジェットの所に「このウィジェットを表示できませんでした」と「もう一度表示」のボタンを出し、ほかのウィジェットはそのまま残る（ドックの区画・1 列の表示・切り出した窓のすべて）。例外は画面に出さず、ウィジェットの id と一緒に `console.error` に出す。自動の再試行はしない。イベント処理と非同期の処理の例外は対象外。
+  - 文言キー `dashboard.widgetFailed`・`dashboard.widgetRetry` を追加した。
+  - **B（コピーしたテンプレート）**: `lib/components/dashboard/DashboardWidgetFrame.svelte`、`messages/ja.json`・`en.json` を取り込む。試験も取り込むなら `e2e/demo/dashboard-widget-boundary.spec.ts`。
