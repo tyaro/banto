@@ -510,6 +510,8 @@ pub struct ${serviceType} {
     /// Source of the \`updated_at\` date; tests pin it with
     /// [\`${serviceType}::with_today\`].
     today: fn() -> String,
+    /// See [\`${serviceType}::with_max_rows\`]; \`None\` = no cap.
+    max_rows: Option<u64>,
 }
 
 impl ${serviceType} {
@@ -518,12 +520,22 @@ impl ${serviceType} {
             db,
             events: None,
             today: local_today,
+            max_rows: None,
         }
     }
 
     /// Replace the "today" source used to stamp \`updated_at\` (for tests).
     pub fn with_today(mut self, today: fn() -> String) -> Self {
         self.today = today;
+        self
+    }
+
+    /// Cap the number of rows one [\`${serviceType}::list\`] request may return
+    /// (off by default). A request without \`pagination\` or with a larger
+    /// \`limit\` is a \`BadRequest\`. The screens read up to 20,000 rows at
+    /// once, so keep it at or above that when using them.
+    pub fn with_max_rows(mut self, max: u64) -> Self {
+        self.max_rows = Some(max);
         self
     }
 
@@ -544,7 +556,10 @@ impl ${serviceType} {
     }
 
     pub async fn list(&self, params: ListParams) -> Result<ListResult<${rowType}>, BantoError> {
-        let columns = column_map();
+        let mut columns = column_map();
+        if let Some(max) = self.max_rows {
+            columns = columns.max_rows(max);
+        }
         // \`list_query\` is per backend, so the list dispatches on it. Sort and
         // filter names go through \`columns\` only (conventions section 6).
         match &self.db {

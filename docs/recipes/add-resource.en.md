@@ -218,8 +218,8 @@ you need an exact copy of one point in time).
 Totals, reports, exports, reconciliation with another system — work that needs **every** row matching
 its conditions is written like this.
 
-- **Do not omit `pagination`.** Today omitting it returns every row, but if the list API gets an upper
-  limit, the same call could return only part of them.
+- **Do not omit `pagination`.** An app without a row limit returns every row when it is omitted, but
+  once a limit is set (below) such a request is refused with an error.
 - **When you need every row, read in pages with `readAllRows`**
   (`apps/admin-template/src/lib/resource/exportRows.ts`). Use the rows only when the result is `ok`,
   not on `changed` (the data moved while it was read) or `stopped` (`isActive` returned `false`); a
@@ -240,6 +240,30 @@ grep -rnE "ListParams::default\(\)|pagination: None" src-tauri crates --include=
 ```
 
 Clients that call the API directly (`fetch`, `invoke`) do not match these; check them separately.
+
+### A row limit for lists (set by the app)
+
+**There is no limit by default.** An app that sets none keeps the risk that a request without
+`pagination`, or with a huge `limit`, produces a very large response and loads the server. Set the
+limit on the server side (Rust), where the service is built (both `banto-serve.rs` and
+`src-tauri/src/lib.rs`). It applies to REST and Tauri alike.
+
+```rust
+let items = ItemsService::new(db.clone())
+    .with_events(events.clone())
+    .with_max_rows(20_000);
+// The audit log has the same method (the template's viewer reads 200 rows at a time; the CSV export
+// bounds its own read and is not affected)
+let audit = AuditLogService::new(db).with_max_rows(1_000);
+```
+
+- **With the template's screens, keep the limit of items and the like at 20,000 (`ROW_READ_LIMIT`) or
+  above.** The screens and `readAllRows` ask for up to 20,000 rows in one request.
+- A request over the limit is not cut short: it is refused with `BadRequest` (400 on REST). The fix is
+  on the caller's side: pass `pagination` with a `limit` at or below the maximum and read in pages
+  (for `readAllRows`, set `pageSize` at or below it).
+- A service of your own adds `.max_rows(n)` to its `column_map()` (`apply_list_params` then refuses).
+  If it runs `COUNT(*)` before the rows, call `ColumnMap::check_row_limit` first.
 
 ## Character encodings of CSV import
 

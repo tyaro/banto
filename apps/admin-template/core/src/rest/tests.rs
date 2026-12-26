@@ -411,6 +411,43 @@ async fn items_list_supports_sort_filter_and_pagination() {
     assert_eq!(json["totalCount"], 3);
 }
 
+/// Issue #1324: a cap set on the service reaches the REST list as a 400.
+#[tokio::test]
+async fn items_list_over_the_row_cap_is_bad_request() {
+    let pool = migrate_memory().await.expect("migrate_memory");
+    let (tx, _rx) = broadcast::channel(16);
+    let auth = demo_auth();
+    let token = auth.login("admin", "admin").await.expect("login");
+    let services = Services {
+        items: ItemsService::new(pool.clone()).with_max_rows(100),
+        users: reserved_users(&pool),
+        settings: SettingsService::new(pool.clone()),
+        backup: unused_backup_service(pool.clone()),
+        attachments: unused_attachments_service(pool.clone()),
+        system_info: SystemInfoService::new(pool.clone()),
+        metrics: None,
+        resources: AppResources::new(&pool, &tx),
+        audit: AuditLogService::new(pool),
+    };
+    let router = api_router(services, auth, tx);
+
+    for body in [
+        json!({}),
+        json!({"pagination": {"offset": 0, "limit": 101}}),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(post_json_auth("/api/items/list", &token, body))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let json = body_json(response).await;
+        assert_eq!(json["kind"], "bad_request");
+        let message = json["message"].as_str().expect("message");
+        assert!(message.contains("limit <= 100"), "{message}");
+    }
+}
+
 #[tokio::test]
 async fn items_get_missing_id_returns_404_not_found_shape() {
     let (router, token) = router_with_token().await;
@@ -2730,6 +2767,9 @@ async fn audit_log_export_never_releases_a_partial_or_unconfirmed_result() {
     let settings = SettingsService::new(db.clone());
     let audit = AuditLogService::new(db.clone());
     let actor = AuditActor::account("manager", 1, None, "admin");
+    // Issue #1324: the export bounds its own read, so a smaller list cap does
+    // not stop it.
+    let audit = audit.with_max_rows(10);
     let export = || export_audit_log(&audit, &settings, &actor, "rest", ListParams::default());
     sqlx::query(
         "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 5000)
@@ -2746,7 +2786,13 @@ async fn audit_log_export_never_releases_a_partial_or_unconfirmed_result() {
     assert_eq!(next.total_count, 5001);
     assert!(next.rows.is_empty());
     assert_eq!(
-        audit.list(ListParams::default()).await.unwrap().total_count,
+        audit
+            .clone()
+            .without_max_rows()
+            .list(ListParams::default())
+            .await
+            .unwrap()
+            .total_count,
         5001
     );
 
@@ -2758,7 +2804,13 @@ async fn audit_log_export_never_releases_a_partial_or_unconfirmed_result() {
     assert_eq!(empty.total_count, 0);
     assert!(empty.rows.is_empty());
     assert_eq!(
-        audit.list(ListParams::default()).await.unwrap().total_count,
+        audit
+            .clone()
+            .without_max_rows()
+            .list(ListParams::default())
+            .await
+            .unwrap()
+            .total_count,
         1
     );
 

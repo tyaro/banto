@@ -475,6 +475,8 @@ pub struct AuditLogService {
     /// spool, so [`AuditLogService::with_log_sink`] works before or after
     /// [`AuditLogService::with_spool`].
     log: AuditLogSink,
+    /// See [`AuditLogService::with_max_rows`]; `None` = no cap.
+    max_rows: Option<u64>,
 }
 
 /// A destination for the warning lines [`AuditLogService`] logs, set with
@@ -621,7 +623,26 @@ impl AuditLogService {
             db,
             spool: None,
             log: stderr_sink(),
+            max_rows: None,
         }
+    }
+
+    /// Cap the number of rows one [`AuditLogService::list`] /
+    /// [`AuditLogService::list_as_of`] request may return (Issue #1324; off by
+    /// default). A request without `pagination` or with a larger `limit` is a
+    /// `BadRequest` (see `ColumnMap::max_rows`). The template's viewer reads
+    /// blocks of 200 rows.
+    pub fn with_max_rows(mut self, max: u64) -> Self {
+        self.max_rows = Some(max);
+        self
+    }
+
+    /// Drop the cap of [`AuditLogService::with_max_rows`]. For server code
+    /// that bounds its own read, such as the CSV export (a clone of the
+    /// service is cheap), never for parameters a client chose.
+    pub fn without_max_rows(mut self) -> Self {
+        self.max_rows = None;
+        self
     }
 
     /// Send every warning line this service logs - the `record` failure
@@ -922,7 +943,10 @@ impl AuditLogService {
         params: ListParams,
         as_of_id: Option<i64>,
     ) -> Result<AuditLogList, BantoError> {
-        let columns = column_map();
+        let mut columns = column_map();
+        if let Some(max) = self.max_rows {
+            columns = columns.max_rows(max);
+        }
         // The bounded set is wrapped as a subquery aliased `audit_log`, so the
         // column whitelist (`column_map`) and `apply_list_params` apply to it
         // unchanged (`append_where` writes its own ` WHERE `). Migration 0010
