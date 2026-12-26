@@ -10,8 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {
 	EXCLUDED_MD,
+	checksUpgradeTable,
 	extractTargets,
 	findBrokenLinks,
+	findMissingMajorRows,
 	listBantoOnly,
 	listMarkdownFiles,
 	normalizeTarget,
@@ -126,4 +128,33 @@ test('日本語のファイル名の Markdown も git ls-files から正しく�
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test('CHANGELOG のメジャーの版が更新手順の表に無ければ報告する', () => {
+	const changelog = [
+		'## [Unreleased]',
+		'## [3.0.0] - 2026-01-03',
+		'## [2.1.0] - 2026-01-02',
+		'## [2.0.0] - 2026-01-01',
+		'## [1.0.0] - 2025-12-31'
+	].join('\n');
+	const doc = (rows) => `# 手順\n\n## 版ごとの必ずやること\n\n${rows}\n\n## 1. 経路\n| v2.0.0 |`;
+	assert.deepEqual(findMissingMajorRows(changelog, doc('| v3.0.0 | a |\n| v2.0.0 | b |')), []);
+	// 節の外の行は数えない。minor と v1.0.0 は求めない。
+	assert.deepEqual(findMissingMajorRows(changelog, doc('| v3.0.0 | a |')), ['2.0.0']);
+});
+
+test('更新手順の表の検査は banto 本体だけで、rename・scaffold したコピーでは走らない', () => {
+	assert.equal(
+		checksUpgradeTable('banto', () => true),
+		true
+	);
+	assert.equal(
+		checksUpgradeTable('my-app', () => true),
+		false
+	);
+	assert.equal(
+		checksUpgradeTable('banto', () => false),
+		false
+	);
 });

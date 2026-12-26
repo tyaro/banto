@@ -11,6 +11,67 @@ Banto を使うアプリ（banto-industrial の banto-hub・chronogazer など�
 > 版ごとの実際の変更は [CHANGELOG.md](../CHANGELOG.md)。特定の下流に固有の注意は
 > [downstream-notes.md](downstream-notes.md)。
 
+## 版ごとの必ずやること
+
+**使い方**: 今の版より後、上げ先の版以下の行を、下（古い版）から順に全部見る。
+行が無い版に、必須の作業は無い。見た目や挙動の確認、任意の機能の取り込みは、その版の CHANGELOG を読む。
+
+- 「経路」は、作業がある取り込み経路（A: 依存、B: コピーしたテンプレート、C: DB・設定。[1 節](#1-最初に知ること-取り込み経路は-3-種類ある)）。
+- 「〜するアプリは」の条件に当てはまらなければ、その作業は要らない。
+- migration を適用した DB は、旧版に戻せない。戻すには更新前のバックアップが要る（[4 節](#4-db設定配布資産の移行)）。
+
+### v5.0.0 以降
+
+| 版 | 何が変わったか | 経路 | 必ずやること | 詳しい手順 |
+| --- | --- | --- | --- | --- |
+| v15.1.0 | 一覧の共有ビュー、盤で打った日付の確定 | A・B | `@sveltejs/kit` を 3.5.3 以降にするなら `src/hooks.client.ts` を取り込む。`DraftDateField` の入力部品を `>` で指す CSS があれば表示を確かめる | [例 30](#例-30-v1500--v1510一覧の共有ビューと盤の日付の確定) |
+| v15.0.0 | 添付の新規 SVG の MIME が `image/svg+xml` に変わる | A・C | 添付の MIME で分岐する所は両方の値を扱う。テンプレートの migration を使うなら、DB と添付をバックアップする（0020・0021、参加の組は 0009・0010） | [例 29](#例-29-v1400--v1500ガント監査-csv端末と機械添付) |
+| v14.0.0 | 表示言語の追加、「(なし)」グループのキーの変更 | A | `GroupEntry.key` を `"(なし)"` と比べる所を `EMPTY_GROUP_KEY` に。`MessageOverrideList` を組み立てる所に `texts_revisions` を足す | [例 28](#例-28-v1320--v1400表示言語の追加と英語表示の修正) |
+| v13.0.0 | 参加アプリのログイン必須化の保存に、管理者の確認が要る | A | `without_local_accounts()` を使うアプリは `disabled=false` の保存を `require_login` に移す。ほかは作業なし | [例 24](#例-24-v1200--v1300参加アプリの認証設定の保存1212) |
+| v12.0.0 | 共通の利用者管理の部品、監査の `actor_uid` | A・B・C | Rust の型の追加でコンパイルが通らない所を直す。自分の migration を持つアプリは **0017** を取り込む（無いと監査の書き込みが失敗する） | [例 23](#例-23-v117x--v1200共通の利用者管理の部品監査の-actor_uiduisettingsownersubjecta-と-b-と-crust-の型の破壊的変更) |
+| v11.4.0 | 内蔵バックアップに添付が入る | A | `BackupInfo` などを構造体リテラルで作る所に欄を足す。添付を使うアプリは `with_attachments_dir` と起動時の適用を配線する | [CHANGELOG 11.4.0](../CHANGELOG.md#1140---2026-12-06) |
+| v11.3.0 | PDF の添付の MIME が `application/pdf` になる | A | `application/octet-stream` を前提にした添付の扱いを見直す（登録済みの行は変わらない） | [CHANGELOG 11.3.0](../CHANGELOG.md#1130---2026-12-04) |
+| v11.2.0 | 添付のフックに権限キー、削除の後のフック | B | `AttachmentCaller` を組み立てる所に `permissions` を足す。`attachments.delete` の直接の呼び出しは `delete_attachment` に替える | [CHANGELOG 11.2.0](../CHANGELOG.md#1120---2026-12-04) |
+| v11.1.0 | パネルの窓へのセッションの受け渡し、添付の認可の修正 | A・B | #1129 を取り込むなら `Services` に `resources` を足す。visual の基準画像と、`on_window_created` を使う配線を確かめる | [CHANGELOG 11.1.0](../CHANGELOG.md#1110---2026-12-04) |
+| v11.0.0 | dock の配置の読み込みに失敗しても、既定で上書きしない | A | `createDockLayoutStore` を使うアプリは、`load()` が失敗したときの画面を確かめる | [例 22](#例-22-v104x--v1100createdocklayoutstore-の-load-が失敗のとき既定で上書きしないa-だけ挙動の変更) |
+| v10.3.0 | パネルの窓の URL をアプリが決める口 | A | `banto-tauri-panel` の `Builder` を型に書く所は `Builder<tauri::Wry>` にする | [例 20](#例-20-v102x--v1030banto-tauri-panel-のパネルの窓の-url-を決める口と読み込み前の口a-だけrust-の型の書き方) |
+| v10.2.0 | 外観のプリセット control-room、tauri 2.13 | A | `ThemePreset` の網羅に分岐を足す。見出しの中身をセレクタで指す CSS・試験を直す | [例 19](#例-19-v101x--v1020外観のプリセット-control-roomワークスペースの背景レイヤー入れ子のプリセットの境界tauri-213a-と-b挙動の変更) |
+| v10.1.0 | grid のページ表示、Glass の状態色 | A | 日本語以外の表示で集計を使うなら `formatNumber` を渡す。`Required<…Messages>` のキーを足し、Glass の基準画像を作り直す | [例 18](#例-18-v100x--v1010grid-のページ表示と-paginationrowtone状態の段のトークン外部の-url-と手元の-pdf-を開く口a-と-b挙動の変更) |
+| v10.0.0 | モーダルの外側が `inert`、grid の NVDA 対応 | A・B | モーダル中に外側を操作させる画面、grid の Enter や絞り込みボタンの名前に頼る試験を直す。pop-out は capability を足す | [例 17](#例-17-v93x--v1000モーダルの外側の-inertgrid-の-nvda-対応pop-out-の直し単一起動a-と-b挙動の変更) |
+| v9.1.0 | パスワード欄の表示・非表示の切り替え | A | パスワード欄をラベルの部分一致で探す試験は `exact: true` か `id` にする | [例 13](#例-13-v90x--v910パスワード欄の表示非表示writeledgerstop_withina-と-b挙動の変更) |
+| v9.0.0 | grid がタッチ・ペンのタップで編集を始める | A | タップで編集させない grid は `editOnTap={false}`。テンプレートの migration を取り込むと 0016 が当たる | [例 12](#例-12-v80x--v900grid-のタッチペンのタップで編集touch-keys設定の下書きa-と-b-と-c挙動の変更) |
+| v8.0.0 | **DB を作り直す**（旧版の DB とバックアップは読めない） | A・B・C | 残すデータは旧版で書き出し、`banto-serve` は新しい DB で先に `create-admin`。配線、`admin` という名前の試験、dock の配置の扱いを直す | [4.2 節](#42-v800-基準の作り直しdb-を作り直すデータの移行は無い)・[CHANGELOG 8.0.0](../CHANGELOG.md#800---2026-11-24) |
+| v7.10.0 | grid の行選択・列の固定、欄の型の追加 | A | `FieldType`・`SchemaFieldType` を網羅する所に 3 種類を足す | [例 10](#例-10-v79x--v7100グリッドの行選択列の固定フォームの配置と欄の型a-と-b) |
+| v7.9.0 | dock の拡張（保存形式に `version: 3`） | A・B | `Required<DockMessages>`・`Required<DockCapabilities>` を埋める。配置を自分で保存するなら `savedLayout()` を使う | [例 9](#例-9-v78x--v790dock-の拡張a-と-b) |
+| v7.8.0 | UI 設定の書き込みの直列化 | A | Tauri のアプリは `createTauriUiSettings` に `getSessionRevision` を渡す | [例 8](#例-8-v77x--v780uisettings-の書き込みの直列化a-と-b) |
+| v7.7.0 | dock の操作の作り直し、ユーザー個別の権限 | A・C | `DockPanelChange` と `DockMessages` の追加分、ドラッグの E2E を直す。自分の migration で `UsersService` を使うなら 0013 を取り込む | [例 7](#例-7-v76x--v770ユーザーへ個別に付ける権限と-dock-の自動で隠すa-と-b-と-c) |
+| v7.6.0 | フローティングパネル、ヘッダーのメニュー項目 | A | `DockPanelChange`・`HeaderNavEntry` を網羅する所に分岐を足す | [CHANGELOG 7.6.0](../CHANGELOG.md#760---2026-11-18) |
+| v7.4.0 | users の楽観ロック | A・C | `UsersService` を使うアプリは `users.version` 列（migration 0012）を足す。`UserSummary` のリテラルに `version` | [CHANGELOG 7.4.0](../CHANGELOG.md#740---2026-11-18) |
+| v7.3.0 | items の楽観ロック、エラー種別 `conflict` | A・B・C | `ErrorBody`・`BantoError`・`ThemeDensity` の網羅を直す。テンプレートの items を使うなら migration 0011 | [CHANGELOG 7.3.0](../CHANGELOG.md#730---2026-11-17) |
+| v7.2.0 | メニューバー表示、レコード履歴の充実 | A・C | `users` の `update` の監査 `detail` を読む処理と、`login.notice` を書く処理を確かめる。監査の新しい絞り込みは 0010 が要る | [例 6](#例-6-v71x--v720メニューバー表示とナビのグループa-と-b)・[CHANGELOG 7.2.0](../CHANGELOG.md#720---2026-11-17) |
+| v7.1.0 | 一覧・詳細の共通化、クイック検索 | A | `ListParams { .. }` を全部の欄で組み立てる所と、`append_where` で件数を数えるサービスを直す | [CHANGELOG 7.1.0](../CHANGELOG.md#710---2026-11-14) |
+| v7.0.0 | 日付・時刻の入力と期間の絞り込み | A・C | date の空は `null`。`into_error` の呼び出し、`FilterOp::Between` を直す。テンプレートの migration 0009 | [CHANGELOG 7.0.0](../CHANGELOG.md#700---2026-11-09)・[3.1 節の日付の項](#日付のフィールドv700date-time-pickers-pr-3) |
+| v6.10.0 | アクセシビリティの修正、入力の見た目 | A | `BantoForm` の入力 ID・背景と、grid のセルのエラー表示に頼る画面や試験を確かめる | [CHANGELOG 6.10.0](../CHANGELOG.md#6100---2026-11-05)・[3.1 節](#31-a-共通パッケージクレートの更新) |
+| v6.9.0 | Windows のインストーラの既定が perMachine | B | `tauri.conf.json` などを取り込むなら、インストール先の移り方を確認し、`tauri:build:windows` と `uiEmbedded` に対応する | [4.1 節](#41-windows-のインストール形態が-permachine-に変わる219-段階-2) |
+| v6.8.0 | ドックと共有部品の追加 | A | `@banto/dock-svelte` を使うアプリは、配置の復元、操作の取消、IME 中の挙動を確かめる | [例 5](#例-5-v67x--v680共有部品の追加a-が中心破壊的変更なし) |
+| v6.3.1 | 存在しない `/api/...` が 404 の JSON になる | A | `static_router` を使うアプリは、200 の HTML を前提にした呼び出し側を確かめる | [CHANGELOG 6.3.1](../CHANGELOG.md#631---2026-10-09) |
+| v6.2.0 | `@banto/ui` にパレット・トースト | A | `@banto/ui` を使うアプリは Vite の `optimizeDeps.exclude` に足す（無いと `pnpm dev` が 500） | [CHANGELOG 6.2.0](../CHANGELOG.md#620---2026-10-08)・[3.1 節](#31-a-共通パッケージクレートの更新) |
+| v6.0.0 | `WindowedListResource` の失敗の形 | A・B | `failures`・`ListBlockError` に置き換える。コピーした一覧と `core/build.rs` を取り込む | [CHANGELOG 6.0.0](../CHANGELOG.md#600---2026-10-07) |
+| v5.0.0 | `SnapshotListResource` の失敗の形 | A・B | `failures`・`code`・`messages` に置き換える。コピーした監査ログ画面などを直す | [CHANGELOG 5.0.0](../CHANGELOG.md#500---2026-10-06) |
+
+### v1.0.0〜v4.0.0
+
+| 版 | 何が変わったか | 経路 | 必ずやること | 詳しい手順 |
+| --- | --- | --- | --- | --- |
+| v4.0.0 | SvelteKit 3・TypeScript 6 | A・B | 依存の範囲を合わせ、コピーしたテンプレートを移行する（Kit 2 に留まるなら v3.0.x のまま） | [例 4](#例-4-v30x--v400sveltekit-3--typescript-6b-が中心破壊的変更) |
+| v3.0.0 | 資格情報なしのログインを grant に一本化 | A・B | 削除された API を移行先に書き換える。A と B を一緒に上げる | [例 3](#例-3-v21x--v300grant-への一本化a-と-b-がセット破壊的変更) |
+| v2.1.0 | バックアップの保存先の変更 | A・C | SQLite のバックアップと予約は、新しい `backups/<DB ファイル名>/` に手で移す | [CHANGELOG 2.1.0](../CHANGELOG.md#210---2026-10-02) |
+| v2.0.0 | SessionController（旧セッション API の削除） | A・B | `AuthProvider` に 3 メソッドを足し、ログイン周りのコピーを取り込む | [例 2](#例-2-v17x--v200sessioncontrollera-と-b-がセット破壊的変更) |
+| v1.7.0 | セッションの失効、添付の保存先 | A・B・C | `AuthState` に `SessionValidation` を渡し、migration 0007 を足す。PostgreSQL は `BANTO_ATTACHMENTS_DIR` を設定する | [CHANGELOG 1.7.0](../CHANGELOG.md#170---2026-09-24) |
+| v1.5.0 | 閲覧公開、CPU/メモリの API | A・B | Rust の構造体リテラルと `extra_auth_router` の呼び出しを直す | [CHANGELOG 1.5.0](../CHANGELOG.md#150---2026-09-14) |
+| v1.4.0 | `sqlx` 0.9（rustc 1.94.0 が要る） | A | 自分の `sqlx` を 0.9 に揃え、ツールチェーンを上げる | [CHANGELOG 1.4.0](../CHANGELOG.md#140---2026-08-29) |
+| v1.3.0 | エラーの種類の追加 | A | `BantoError` を網羅する所に `BadRequest` を足す。400・422 に変わるステータスで分岐する所を確かめる | [CHANGELOG 1.3.0](../CHANGELOG.md#130---2026-08-20) |
+
 ## 1. 最初に知ること: 取り込み経路は 3 種類ある
 
 Banto の成果物は更新の届き方が違う。リリースノートの項目も、この 3 つに分けて読む。
@@ -34,6 +95,7 @@ Banto の成果物は更新の届き方が違う。リリースノートの項�
 
 1. **リリースノートを読む。** [CHANGELOG.md](../CHANGELOG.md) の該当版の冒頭（「消費側への注意」・影響範囲）と、
    各項目の A / B / C の別を確認する。複数版を跨ぐなら、間の全版を読む（破壊的変更は 1 つの版にしか書かれない）。
+   手作業がある版は「[版ごとの必ずやること](#版ごとの必ずやること)」の表で先に拾える。
 2. **自分の基準版を確認する。** 派生リポジトリの同期記録（5 節）で、依存タグとテンプレートの同期元を別々に確認する。
 3. **ブランチを切り、バックアップを取る**（4 節。DB・設定を触る版だけでなく、実機があるなら習慣にする）。
 4. **A: 依存タグを更新する**（3.1）。まず**タグだけ**上げ、型検査・build が通る状態にする。

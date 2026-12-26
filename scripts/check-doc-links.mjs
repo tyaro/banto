@@ -15,6 +15,9 @@
  * （`scaffold.mjs --list-banto-only`。fixtures/external-consumer 等）が全部無い。その
  * path を指すリンクは壊れている扱いにしない（一覧は scaffold が持つ唯一のもの）。
  *
+ * あわせて、banto 本体では CHANGELOG のメジャーの版が docs/upgrading.md の
+ * 「版ごとの必ずやること」の表に全部あることも確かめる（#1336）。
+ *
  * 実行: `node scripts/check-doc-links.mjs`（壊れていれば exit 1）
  */
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -160,16 +163,48 @@ export function listMarkdownFiles(cwd = ROOT) {
 		.filter(Boolean);
 }
 
+/** 更新手順の「版ごとの必ずやること」の節の見出し。 */
+const UPGRADE_TABLE_HEADING = '## 版ごとの必ずやること';
+
+/**
+ * CHANGELOG のメジャーの版（v2.0.0 以降）のうち、更新手順の表に行が無いもの（#1336）。
+ * minor・patch は、手作業の有無を機械で決められないので見ない。
+ */
+export function findMissingMajorRows(changelog, upgrading) {
+	const section = upgrading.split(/^(?=## )/m).find((s) => s.startsWith(UPGRADE_TABLE_HEADING));
+	const rows = new Set(
+		Array.from((section ?? '').matchAll(/^\|\s*v(\d+\.0\.0)\s*\|/gm), (m) => m[1])
+	);
+	return Array.from(changelog.matchAll(/^## \[((\d+)\.0\.0)\]/gm))
+		.filter((m) => Number(m[2]) >= 2 && !rows.has(m[1]))
+		.map((m) => m[1]);
+}
+
+/** 表の検査は banto 本体だけ（コピー先は、版も CHANGELOG も自分のもの）。 */
+export function checksUpgradeTable(packageName, exists) {
+	return packageName === 'banto' && exists(DERIVED_MARKER);
+}
+
 function main() {
 	// 消してまだ commit していないファイルは読まない（changelog:collect の直後など）。
 	const files = listMarkdownFiles().filter((f) => fs.existsSync(path.join(ROOT, f)));
 	const broken = findBrokenLinks(files, { bantoOnly: listBantoOnly() });
-	if (broken.length === 0) {
+	const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+	const exists = (rel) => fs.existsSync(path.join(ROOT, rel));
+	const missing = checksUpgradeTable(JSON.parse(read('package.json')).name, exists)
+		? findMissingMajorRows(read('CHANGELOG.md'), read('docs/upgrading.md'))
+		: [];
+	for (const v of missing) {
+		console.error(`docs/upgrading.md: 「版ごとの必ずやること」の表に v${v} の行が無い`);
+	}
+	if (broken.length === 0 && missing.length === 0) {
 		console.log(`[check-doc-links] OK: ${files.length} ファイルのリンクを確かめた。`);
 		return;
 	}
 	for (const b of broken) console.error(`${b.file}:${b.line}  リンク切れ: ${b.target}`);
-	console.error(`[check-doc-links] ${broken.length} 件のリンク切れ。`);
+	console.error(
+		`[check-doc-links] リンク切れ ${broken.length} 件、表に無いメジャーの版 ${missing.length} 件。`
+	);
 	process.exit(1);
 }
 
