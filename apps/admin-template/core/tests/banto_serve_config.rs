@@ -69,6 +69,18 @@ fn wrong_settings_stop_before_the_database_is_opened() {
     assert!(!dir.path().join("app.db").exists());
 }
 
+/// Unlike an unset one, which listens on every interface (Issue #1333).
+#[test]
+fn an_empty_bind_address_stops_instead_of_listening_everywhere() {
+    for bind in ["", " "] {
+        let dir = tempfile::tempdir().unwrap();
+        let (code, stderr) = run(dir.path(), banto_serve(dir.path()).env("BANTO_BIND", bind));
+        assert_eq!(code, Some(2), "{stderr}");
+        assert!(stderr.contains(&format!("BANTO_BIND={bind:?}")), "{stderr}");
+        assert!(!dir.path().join("app.db").exists());
+    }
+}
+
 #[test]
 fn a_wrong_pool_size_stops_even_a_sqlite_start() {
     let dir = tempfile::tempdir().unwrap();
