@@ -59,6 +59,9 @@ on:
       # 本体専用の残り物の検査（#1335、scaffold.test.mjs）が読むファイル
       - '.github/workflows/**'
       - '.claude/launch.json'
+      # scaffold が SECURITY.md への案内を消す（#1340）
+      - 'README.md'
+      - 'README.en.md'
       # scaffold のアンカー対象（remover が編集するファイル群）
       - 'apps/admin-template/src/routes/**'
       - 'apps/admin-template/src/lib/**'
@@ -112,6 +115,9 @@ on:
       # 本体専用の残り物の検査（#1335、scaffold.test.mjs）が読むファイル
       - '.github/workflows/**'
       - '.claude/launch.json'
+      # scaffold が SECURITY.md への案内を消す（#1340）
+      - 'README.md'
+      - 'README.en.md'
       # scaffold のアンカー対象（push 側と同一に保つ）
       - 'apps/admin-template/src/routes/**'
       - 'apps/admin-template/src/lib/**'

@@ -236,7 +236,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | 波 | Issue | 状態 | PR | 版 |
 | --- | --- | --- | --- | --- |
 | 0 | [#1342](https://github.com/tyaro/banto/issues/1342)（設定） | 未着手 | — | — |
-| 0 | [#1340](https://github.com/tyaro/banto/issues/1340)（設定） | 未着手 | — | — |
+| 0 | [#1340](https://github.com/tyaro/banto/issues/1340)（設定） | 済み（12/27 に有効化） | — | — |
 | A | [#1327](https://github.com/tyaro/banto/issues/1327) | マージ済み（Excel・WebView2 の実機の確認待ち） | [#1371](https://github.com/tyaro/banto/pull/1371) | |
 | A | [#1325](https://github.com/tyaro/banto/issues/1325) | マージ済み | [#1376](https://github.com/tyaro/banto/pull/1376) | |
 | A | [#1326](https://github.com/tyaro/banto/issues/1326) | マージ済み | [#1383](https://github.com/tyaro/banto/pull/1383)、[#1384](https://github.com/tyaro/banto/pull/1384)、[#1385](https://github.com/tyaro/banto/pull/1385)、[#1386](https://github.com/tyaro/banto/pull/1386) | |
@@ -249,11 +249,11 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | D | [#1334](https://github.com/tyaro/banto/issues/1334) | マージ済み | [#1370](https://github.com/tyaro/banto/pull/1370) | — |
 | D | [#1344](https://github.com/tyaro/banto/issues/1344) | マージ済み | [#1374](https://github.com/tyaro/banto/pull/1374) | — |
 | D | [#1343](https://github.com/tyaro/banto/issues/1343) | マージ済み | [#1377](https://github.com/tyaro/banto/pull/1377) | — |
-| D | [#1335](https://github.com/tyaro/banto/issues/1335) | 未着手 | | |
-| D | [#1341](https://github.com/tyaro/banto/issues/1341) | 未着手 | | |
-| D | [#1340](https://github.com/tyaro/banto/issues/1340)（文書） | 未着手 | | — |
-| D | [#1342](https://github.com/tyaro/banto/issues/1342)（ワークフロー） | 未着手 | | — |
-| D | [#1336](https://github.com/tyaro/banto/issues/1336) | 未着手 | | — |
+| D | [#1335](https://github.com/tyaro/banto/issues/1335) | マージ済み | [#1393](https://github.com/tyaro/banto/pull/1393) | |
+| D | [#1341](https://github.com/tyaro/banto/issues/1341) | マージ済み | [#1392](https://github.com/tyaro/banto/pull/1392) | |
+| D | [#1340](https://github.com/tyaro/banto/issues/1340)（文書） | 一部マージ済み | [#1394](https://github.com/tyaro/banto/pull/1394) | CONTRIBUTING の方針は未決（§8 の 4） |
+| D | [#1342](https://github.com/tyaro/banto/issues/1342)（ワークフロー） | マージ済み | [#1395](https://github.com/tyaro/banto/pull/1395)、[#1397](https://github.com/tyaro/banto/pull/1397) | |
+| D | [#1336](https://github.com/tyaro/banto/issues/1336) | 一部マージ済み | [#1396](https://github.com/tyaro/banto/pull/1396) | 非推奨の予告の方針は保留（12/27） |
 | D | [#1339](https://github.com/tyaro/banto/issues/1339) | 未着手 | | — |
 | B | [#1329](https://github.com/tyaro/banto/issues/1329) | 未着手 | | |
 | B | [#1330](https://github.com/tyaro/banto/issues/1330) | 未着手 | | |

@@ -52,6 +52,7 @@
  * 依存を足さない文化に従い Node 標準の `node:readline/promises` のみを使う
  * （新規依存なし、conventions §3 / ADR-0002）。
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -60,6 +61,26 @@ import readline from 'node:readline/promises';
 import { createEditor, dropBlock, swap, cut, cutToEnd } from './lib/template-edit.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * 本体の SECURITY.md（改行は LF）の SHA-256。同じなら手つかずなので消し、違えば派生アプリの文書とみなして残す（#1340）。
+ * SECURITY.md を変えたらここも直す（scaffold.test.mjs が違いを検出する）。
+ */
+const BANTO_SECURITY_POLICY_SHA256 =
+	'5b28a596e7eeb58e791001a24f341c5040d8c6566b3442c1e4bf978309fe0e99';
+const BANTO_REPORT_URL = 'github.com/tyaro/banto/security/advisories';
+
+/** README にある SECURITY.md への案内。本体の SECURITY.md と一緒に消す。 */
+const README_SECURITY_NOTICES = [
+	{
+		path: 'README.md',
+		text: `## セキュリティ\n\n脆弱性は公開の Issue に書かず、[SECURITY.md](SECURITY.md) の手順で非公開で知らせてください。\n\n`
+	},
+	{
+		path: 'README.en.md',
+		text: `Report vulnerabilities privately, not in a public issue: see [SECURITY.md](SECURITY.md).\n\n`
+	}
+];
 
 /**
  * banto 本体のリリース検証専用で、全プリセットが除去するもの（#271）。
@@ -103,6 +124,12 @@ const BANTO_RELEASE_ONLY = [
 		kind: 'file',
 		path: '.github/workflows/codeql.yml',
 		label: 'codeql ワークフロー削除（banto 本体専用）'
+	},
+	// 脆弱性の報告の口（#1340）。残すと、派生アプリの問題の報告が banto へ届いてしまう。
+	{
+		kind: 'file',
+		path: 'SECURITY.md',
+		label: 'SECURITY.md 削除（報告先が banto 本体。派生アプリは自分の報告先で書く）'
 	},
 	// CHANGELOG の断片（#1378）。中身は banto 本体の変更の記録で、まとめるのは本体のリリース手順。
 	{
@@ -3019,6 +3046,7 @@ function applyDisplayDefaults() {
 // ライブデモの公開とテンプレートの受け入れのワークフロー（#1335）も本体だけのもの。
 // CHANGELOG の断片の仕組み（#1378）も同じで、ci.yml の step はスクリプトが無ければ飛ぶ。
 function removeBantoReleaseOnly() {
+	const keepSecurityPolicy = keepsSecurityPolicy();
 	// 資産の区間の外なので、削除系の drop ではなく置き換えで消す。
 	swapText(
 		'package.json',
@@ -3027,10 +3055,49 @@ function removeBantoReleaseOnly() {
 			`    "changelog:collect": "node scripts/changelog-collect.mjs",\n`,
 		''
 	);
+	if (!keepSecurityPolicy) {
+		// 残すと、無い SECURITY.md へ誘導する。
+		for (const { path: rel, text } of README_SECURITY_NOTICES)
+			swapText(rel, `${rel}: 脆弱性の報告の案内を除去（SECURITY.md は banto 本体専用）`, text, '');
+	}
 	for (const e of BANTO_RELEASE_ONLY) {
+		if (e.path === 'SECURITY.md' && keepSecurityPolicy) continue;
 		if (e.kind === 'dir') removeDir(e.path, e.label);
 		else removeFile(e.path, e.label);
 	}
+}
+
+/**
+ * SECURITY.md を残すか（#1340）。書き込みの前に呼ぶ。
+ * - 本体のまま: 消す。ただし書き換えた README がまだ SECURITY.md を指していれば、リンクが切れるので何も変えずに止める。
+ * - 書き換え済み: README の案内ごと残す。banto の報告先が残っていれば知らせる。
+ */
+function keepsSecurityPolicy() {
+	const read = (rel) => {
+		const abs = path.join(repoRoot, rel);
+		return fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8').replaceAll('\r\n', '\n') : null;
+	};
+	const policy = read('SECURITY.md');
+	if (policy === null) return false;
+	const hash = crypto.createHash('sha256').update(policy).digest('hex');
+	if (hash !== BANTO_SECURITY_POLICY_SHA256) {
+		console.log('SECURITY.md は書き換え済みなので、README の案内と一緒に残します。');
+		if (policy.includes(BANTO_REPORT_URL))
+			console.warn(
+				`警告: SECURITY.md に banto の報告先（${BANTO_REPORT_URL}）が残っています。` +
+					'アプリの問題の報告が banto へ届かないか、日本語・英語の両方を確かめてください。'
+			);
+		return true;
+	}
+	const linking = README_SECURITY_NOTICES.filter(({ path: rel, text }) =>
+		read(rel)?.replace(text, '').includes('SECURITY.md')
+	).map((n) => n.path);
+	if (linking.length > 0)
+		fail(
+			`${linking.join('・')} が SECURITY.md を指していますが、SECURITY.md は banto の報告先のままなので消す対象です。` +
+				'SECURITY.md を自分の報告先に書き換えるか、README の案内を消してから、もう一度実行してください（何も変更していません）。'
+		);
+	return false;
 }
 
 const REMOVERS = {

@@ -473,6 +473,10 @@ WebView2 Runtime を入れて `pnpm install` → `pnpm --filter admin-template t
 （`%APPDATA%\dev.banto.admin\admin-template.sqlite3`）・アイコン差し替え等の補足は
 [docs/recipes/windows-setup.md](docs/recipes/windows-setup.md)。
 
+## セキュリティ
+
+脆弱性は公開の Issue に書かず、[SECURITY.md](SECURITY.md) の手順で非公開で知らせてください。
+
 ## ライセンス
 
 [MIT](LICENSE) © tyaro
