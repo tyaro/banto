@@ -25,8 +25,12 @@ export function checkMetadata({ packages, workspace_members: memberIds }) {
 	const errors = members
 		.filter((p) => !p.rust_version)
 		.map((p) => `${p.name}: rust-version の宣言が無い（rust-version.workspace = true を書く）`);
-	const declared = members.flatMap((p) => p.rust_version ?? []).sort(compare)[0];
+	const versions = [...new Set(members.flatMap((p) => p.rust_version ?? []))].sort(compare);
+	const declared = versions[0];
 	if (!declared) return errors;
+	if (versions.length > 1) {
+		errors.push(`ワークスペースの crate の rust-version が揃っていない（${versions.join('、')}）`);
+	}
 	const newer = packages
 		.filter((p) => !isMember.has(p.id) && p.rust_version)
 		.filter((p) => compare(p.rust_version, declared) > 0)

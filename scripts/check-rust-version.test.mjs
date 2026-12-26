@@ -23,6 +23,14 @@ test('宣言の無いワークスペースの crate は落とす', () => {
 	assert.match(run(pkg('app', null), pkg('a', '1.96'))[0], /app: rust-version の宣言が無い/);
 });
 
+test('ワークスペースの crate の宣言が食い違えば落とす', () => {
+	const errors = checkMetadata({
+		packages: [pkg('app', '1.95'), pkg('core', '1.96')],
+		workspace_members: ['app', 'core']
+	});
+	assert.deepEqual(errors, ['ワークスペースの crate の rust-version が揃っていない（1.95、1.96）']);
+});
+
 test('文書の版の記述は、宣言と違うものだけを返す', () => {
 	const text =
 		'Rust 1.95 以上 / Rust 1.95 or later / | Rust       | 1.94 以上 | / **Rust** 1.96 or newer';
