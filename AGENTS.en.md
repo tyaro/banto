@@ -178,7 +178,7 @@ dispatch), `external-consumer.yml` (external-consumer fixture: installs
 build and cargo check; on PRs touching packages/crates, tags and dispatch -
 docs/upgrading.md §8; not a required check, but do not merge a PR while it is
 red), and `deploy-demo.yml` (GitHub Pages live demo). `template-acceptance.yml`,
-`external-consumer.yml` and `deploy-demo.yml` are for the banto repository only;
+`external-consumer.yml`, `deploy-demo.yml` and `codeql.yml` are for the banto repository only;
 `pnpm scaffold` removes them from copies. ci.yml is the
 source of truth for the job list.
 
