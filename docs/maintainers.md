@@ -45,8 +45,10 @@
 ジョブの一覧と増減は `.github/workflows/ci.yml` が一次情報（AGENTS.md「ビルドと検証」）。
 ここには運用で効く点だけを書く。
 
-週次の `tauri-check.yml`・`dock-exhaustive.yml`・`template-acceptance.yml` は、失敗すると追跡用の Issue を起票する
-（`external-consumer.yml` はタグのときだけ）。
+週次の `tauri-check.yml`・`dock-exhaustive.yml`・`template-acceptance.yml`・`dependency-audit.yml` は、
+失敗すると追跡用の Issue を起票する（`external-consumer.yml` はタグのときだけ）。
+`dependency-audit.yml`（#1342）は ci.yml の `audit` と同じ監査に開発依存の `pnpm audit --dev` を足したもの。
+監査の内容を変えるときは両方を揃える。
 
 **Rust の最低版**（#1341）: rust ジョブの `scripts/check-rust-version.mjs` は、依存が求める版が `rust-version` を
 超えると落ちる。Dependabot の PR で落ちたら、その版の機能や修正が要らなければ依存を据え置き（`dependabot.yml` の
