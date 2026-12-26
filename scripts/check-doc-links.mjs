@@ -117,6 +117,8 @@ export function listBantoOnly() {
 	return res.stdout.split(/\r?\n/).filter(Boolean);
 }
 
+const DERIVED_MARKER = 'fixtures/external-consumer';
+
 /** resolved が、消えた banto 本体専用の path（またはその下）か。 */
 function isRemovedBantoOnly(resolved, bantoOnly) {
 	return bantoOnly.some((p) => resolved === p || resolved.startsWith(`${p}/`));
@@ -126,8 +128,9 @@ export function findBrokenLinks(
 	files,
 	{ exists = (p) => fs.existsSync(path.join(ROOT, p)), read, bantoOnly = [] } = {}
 ) {
-	// 一覧の path が 1 つでも在れば banto 本体（そこで消えていたら本当のリンク切れ）。
-	const derived = bantoOnly.length > 0 && bantoOnly.every((p) => !exists(p));
+	// 目印（本体専用の fixture）が在れば banto 本体（そこで消えていたら本当のリンク切れ）。
+	// 一覧の全部が無いことは求めない: 派生アプリが同じ名前のワークフロー等を置き直すことがある。
+	const derived = bantoOnly.includes(DERIVED_MARKER) && !exists(DERIVED_MARKER);
 	const broken = [];
 	for (const file of files) {
 		if (EXCLUDED_MD.test(file)) continue;

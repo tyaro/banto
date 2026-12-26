@@ -141,7 +141,9 @@ ci.yml の `changes` ジョブの判定で e2e-visual 以外を飛ばす）、
 `external-consumer.yml`（外部利用 fixture: `@banto/*`・`banto-*` を Git 依存で導入して
 dev 起動・描画・check・build・cargo check。packages/crates を触る PR・タグ・dispatch、
 docs/upgrading.md §8。必須チェックではないが、赤なら PR をマージしない）、
-`deploy-demo.yml`（GitHub Pages ライブデモ配信）が回る。ジョブの増減は
+`deploy-demo.yml`（GitHub Pages ライブデモ配信）が回る
+（`template-acceptance.yml`・`external-consumer.yml`・`deploy-demo.yml` は banto 本体専用で、scaffold が
+コピー先から消す）。ジョブの増減は
 ci.yml を一次情報とする。
 
 ## Definition of Done（委譲タスクの完了報告様式）

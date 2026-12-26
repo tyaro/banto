@@ -4,6 +4,10 @@
 # ベースパスを切り替える仕組み（Tauri/LAN は既定の base=''、この
 # ワークフローだけ `/banto` を指定）を使う。
 #
+# banto 本体専用（Issue #1335）: `scripts/scaffold.mjs` はこのファイルを消し、消さずにコピーした
+# リポジトリでは build ジョブの `if` で走らない（deploy は needs で一緒に飛ぶ）。自分のアプリの
+# デモを公開するときは docs/recipes/rename.md を読む。
+#
 # サードパーティ Action は ci.yml のポリシーどおりコミット SHA 固定。
 name: Deploy demo
 
@@ -29,6 +33,7 @@ concurrency:
 jobs:
   build:
     name: Build demo (BASE_PATH=/banto)
+    if: github.repository == 'tyaro/banto'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
