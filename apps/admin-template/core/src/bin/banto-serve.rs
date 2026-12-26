@@ -76,6 +76,19 @@
 //! no migration and no staged restore, and writes one audit row. SQLite only.
 //! Details: `admin_template_core::offline_backup` (Issue #1176).
 //!
+//! ## Checking the attachments: `banto-serve check-attachments`
+//!
+//! ```text
+//! BANTO_DB=./app.sqlite3 banto-serve check-attachments
+//! ```
+//!
+//! Counts the differences between the attachment rows, their files and their
+//! parent records, and prints the ids. It reads only: no migration, no seed,
+//! nothing created, removed or repaired, no audit row. The server may be
+//! running. Exits 0 = no difference; 1 = could not check; 2 = bad arguments;
+//! 3 = differences found. PostgreSQL needs `BANTO_ATTACHMENTS_DIR`, as a
+//! start does. Details: `admin_template_core::attachment_check` (Issue #1333).
+//!
 //! `BANTO_VIEWER_PUBLIC` is a dev/e2e entry point: it WRITES the persisted
 //! setting (rather than overriding it per-process) because the flag is read live from
 //! `SettingsService` by `/api/auth/status` and `/api/auth/grant/publicViewer`, so
@@ -142,6 +155,9 @@ const USAGE: &str = "使い方:
       BANTO_DB の DB（SQLite）と、その隣の添付ファイルから、設定画面のバックアップと
       同じ形のファイルを作ります。アプリやサーバーが動いていても実行できます。
       出力先が既にあれば上書きせずに止まります。出力先のフォルダは先に作っておいてください。
+  banto-serve check-attachments
+      BANTO_DB の DB と添付ファイルの食い違いを数えて id を表示します。読み取りだけで、何も変えません。
+      終了コード: 0 = 食い違い無し、1 = 点検できない、2 = 引数の誤り、3 = 食い違いあり。
   banto-serve verify-pg-backup <保管 ID> <復元先 PostgreSQL メジャー版>
       postgres 機能付きビルド専用。BANTO_PG_BACKUP_DIR と BANTO_PG_BACKUP_ID を指定し、
       保存した一式の整合性を検査します。DB への接続や復元は行いません。
@@ -537,6 +553,34 @@ async fn backup(args: &[String], db_target: &str) -> i32 {
         }
     }
 }
+// [scaffold:attachments-check] begin
+/// `banto-serve check-attachments` (Issue #1333): no socket, no router, no
+/// write. Returns the process exit code.
+async fn check_attachments(args: &[String], db_target: &str) -> i32 {
+    if let Some(other) = args.first() {
+        eprintln!("banto-serve: 知らない引数です: {other}\n\n{USAGE}");
+        return 2;
+    }
+    let root = std::env::var_os("BANTO_ATTACHMENTS_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    match admin_template_core::attachment_check::check_attachments(db_target, root.as_deref()).await
+    {
+        Ok(check) => {
+            print!("{}", check.report());
+            if check.has_differences() {
+                3
+            } else {
+                0
+            }
+        }
+        Err(err) => {
+            eprintln!("banto-serve: 添付を点検できませんでした: {err}");
+            1
+        }
+    }
+}
+// [scaffold:attachments-check] end
 
 /// Prints a line of the stop sequence. `println!` / `eprintln!` panic when the
 /// output is gone (a closed console, a pipe whose reader ended), and that would
@@ -556,6 +600,11 @@ async fn main() {
         None => {}
         Some("create-admin") => std::process::exit(create_admin(&args[1..], &db_path).await),
         Some("backup") => std::process::exit(backup(&args[1..], &db_path).await),
+        // [scaffold:attachments-check] begin
+        Some("check-attachments") => {
+            std::process::exit(check_attachments(&args[1..], &db_path).await)
+        }
+        // [scaffold:attachments-check] end
         #[cfg(feature = "postgres")]
         Some("verify-pg-backup") => std::process::exit(verify_pg_backup(&args[1..], None).await),
         #[cfg(feature = "postgres")]

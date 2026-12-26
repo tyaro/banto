@@ -21,6 +21,7 @@
 use std::path::Path;
 use std::str::FromStr;
 
+use admin_template_core::attachment_check::check_attachments;
 use admin_template_core::db::init_db_from_target;
 use banto_attachments::{base_dir_for_target, AttachmentsService, NewAttachment};
 use sqlx::postgres::{PgConnectOptions, PgPool};
@@ -1521,4 +1522,53 @@ async fn check_backup_jobs(
     let status = service.postgres_status().await.unwrap();
     assert_eq!(status.operation.unwrap().phase, Phase::Failed);
     assert_eq!(status.history.len(), before + 2);
+}
+
+/// `banto-serve check-attachments` on PostgreSQL (Issue #1333): a database
+/// without the tables is refused and left as it is, and the differences are
+/// counted against the parent records.
+#[tokio::test]
+async fn the_attachment_check_counts_differences_and_migrates_nothing() {
+    let Some(admin) = admin_url() else { return };
+    let pool = admin_pool(&admin).await;
+    let prefix = "banto1333_check_";
+    let name = format!("{prefix}{}", std::process::id());
+    cleanup(&pool, prefix).await;
+    exec(&pool, &format!("CREATE DATABASE \"{name}\"")).await;
+    let url = url_for(&admin, &name, None);
+    let root = tempfile::tempdir().expect("tempdir");
+
+    check_attachments(&url, Some(root.path()))
+        .await
+        .expect_err("an empty database is refused");
+    let empty = PgPool::connect(&url).await.expect("connect");
+    let tables: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM pg_tables WHERE schemaname = 'public'")
+            .fetch_one(&empty)
+            .await
+            .expect("count tables");
+    assert_eq!(tables, 0);
+    empty.close().await;
+
+    let (db, service) = open(&url, root.path()).await;
+    let kept = service.upload(attachment(b"kept")).await.expect("upload");
+    let lost = service.upload(attachment(b"lost")).await.expect("upload");
+    let dir = base_dir_for_target(&url, true, Some(root.path())).expect("base dir");
+    std::fs::remove_file(dir.join(lost.id.to_string())).expect("remove a body");
+    let orphan = (lost.id + 100).to_string();
+    std::fs::write(dir.join(&orphan), b"left").expect("orphan");
+
+    let found = check_attachments(&url, Some(root.path()))
+        .await
+        .expect("check");
+    assert_eq!(found.files.row_count, 2);
+    let missing: Vec<i64> = found.files.missing_bodies.iter().map(|r| r.id).collect();
+    assert_eq!(missing, [lost.id]);
+    assert_eq!(found.files.orphan_files, [orphan]);
+    assert!(found.missing_parents.is_empty(), "items 1 is seeded");
+    assert!(dir.join(kept.id.to_string()).exists());
+
+    close(db).await;
+    cleanup(&pool, prefix).await;
+    pool.close().await;
 }

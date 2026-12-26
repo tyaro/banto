@@ -1606,6 +1606,28 @@ function removeAttachments() {
 	);
 	//   rest/tests.rs（cargo test 対象。api_router の attachments 引数除去に追随）
 	removeAttachmentsFromRestTests();
+	//   添付の点検（#1333）: サブコマンド・モジュール・実プロセスの試験
+	drop(CORE_LIB, 'core/lib.rs: pub mod attachment_check 除去', `pub mod attachment_check;\n`);
+	removeFile(`${APP}/core/src/attachment_check.rs`, 'core/src/attachment_check.rs 削除');
+	removeFile(
+		`${APP}/core/tests/banto_serve_check_attachments.rs`,
+		'core/tests/banto_serve_check_attachments.rs 削除'
+	);
+	cutEveryMarked(BANTO_SERVE, 'banto-serve: check-attachments 除去', 'attachments-check', 2);
+	cutRegion(
+		BANTO_SERVE,
+		'banto-serve: check-attachments の doc 除去',
+		'//! ## Checking the attachments',
+		'//! start does. Details: `admin_template_core::attachment_check` (Issue #1333).\n//!\n'
+	);
+	drop(
+		BANTO_SERVE,
+		'banto-serve: check-attachments の USAGE 除去',
+		`  banto-serve check-attachments
+      BANTO_DB の DB と添付ファイルの食い違いを数えて id を表示します。読み取りだけで、何も変えません。
+      終了コード: 0 = 食い違い無し、1 = 点検できない、2 = 引数の誤り、3 = 食い違いあり。
+`
+	);
 	//   banto-serve.rs（AttachmentsService の構築 + api_router 実引数）
 	drop(
 		BANTO_SERVE,
