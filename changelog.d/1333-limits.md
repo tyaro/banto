@@ -1,0 +1,1 @@
+- docs(recipes): 上限を持たないものと対処を書いた（#1333）。添付の総量（[database-backup.md](docs/recipes/database-backup.md)「添付の総量と空き容量」）と、遅い接続・同時接続数（[lan-access.md](docs/recipes/lan-access.md)「遅い接続と同時接続数」）。動きは変わらない。
