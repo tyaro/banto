@@ -76,7 +76,7 @@ const cases: [string, unknown, Record<string, unknown>, string][] = [
 	[
 		'RadarChart',
 		RadarChart,
-		{ data: [...rows, { name: 'c', v: 2000 }], axisKey: name, series },
+		{ data: [...rows, { name: 'c', v: 2000 }], axis: name, series },
 		'formatValue'
 	],
 	['StackedAreaChart', StackedAreaChart, { data: rows, x: name, series }, 'formatY']
