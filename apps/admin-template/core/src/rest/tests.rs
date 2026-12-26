@@ -418,16 +418,24 @@ async fn items_list_over_the_row_cap_is_bad_request() {
     let (tx, _rx) = broadcast::channel(16);
     let auth = demo_auth();
     let token = auth.login("admin", "admin").await.expect("login");
+    let items = ItemsService::new(pool.clone()).with_max_rows(100);
+    let users = reserved_users(&pool);
+    let settings = SettingsService::new(pool.clone());
+    let backup = unused_backup_service(pool.clone());
+    let attachments = unused_attachments_service(pool.clone());
+    let system_info = SystemInfoService::new(pool.clone());
+    let resources = AppResources::new(&pool, &tx);
+    let audit = AuditLogService::new(pool);
     let services = Services {
-        items: ItemsService::new(pool.clone()).with_max_rows(100),
-        users: reserved_users(&pool),
-        settings: SettingsService::new(pool.clone()),
-        backup: unused_backup_service(pool.clone()),
-        attachments: unused_attachments_service(pool.clone()),
-        system_info: SystemInfoService::new(pool.clone()),
+        items,
+        users,
+        settings,
+        audit,
+        backup,
+        attachments,
+        system_info,
         metrics: None,
-        resources: AppResources::new(&pool, &tx),
-        audit: AuditLogService::new(pool),
+        resources,
     };
     let router = api_router(services, auth, tx);
 
