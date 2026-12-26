@@ -1,7 +1,7 @@
 //! Issue #1330: `GET /api/health` / `GET /api/health/ready`.
 
 use super::*;
-use crate::rest::health::{health_routes, HealthState};
+use crate::rest::health::{health_routes, log_change, HealthState};
 use axum::response::Response;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -99,6 +99,48 @@ async fn readiness_gives_up_in_two_seconds_when_the_pool_is_full() {
     .await;
     assert!(started.elapsed() <= Duration::from_secs(2));
     assert_eq!(state.queries.load(Ordering::SeqCst), 1);
+}
+
+/// A failure is reused for a second too, and does not outlive the recovery.
+#[tokio::test]
+async fn readiness_recovers_with_the_database() {
+    let db = migrate_memory().await.expect("migrate_memory");
+    let state = HealthState::new(db.clone());
+    let router = health_routes(state.clone());
+    let held = exhaust(&db).await;
+    tokio::time::pause();
+    for _ in 0..5 {
+        assert_answer(
+            &router,
+            "/api/health/ready",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+        )
+        .await;
+    }
+    assert_eq!(state.queries.load(Ordering::SeqCst), 1);
+
+    tokio::time::advance(Duration::from_millis(1100)).await;
+    tokio::time::resume();
+    drop(held);
+    assert_answer(&router, "/api/health/ready", StatusCode::OK, "ok").await;
+    assert_eq!(state.queries.load(Ordering::SeqCst), 2);
+}
+
+/// `ready` logs after it kept the result, so this is all a lost stderr can do.
+#[test]
+fn a_log_that_cannot_be_written_is_ignored() {
+    struct Gone;
+    impl std::io::Write for Gone {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    log_change(Gone, false);
+    log_change(Gone, true);
 }
 
 #[tokio::test]

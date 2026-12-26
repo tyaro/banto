@@ -77,20 +77,29 @@ impl HealthState {
             let ok = tokio::time::timeout(CHECK_TIMEOUT, select_one(&db))
                 .await
                 .unwrap_or(false);
-            // Logged only when the state changes (requests must not flood the
-            // log), and without the error, which may name the server or path.
-            let was_ok = !matches!(*last, Some((_, false)));
-            if was_ok && !ok {
-                eprintln!("health: the database does not answer");
-            } else if !was_ok && ok {
-                eprintln!("health: the database answers again");
+            // Kept before it is logged: the answer must not depend on the log.
+            let previous = last.replace((Instant::now(), ok));
+            let was_ok = !matches!(previous, Some((_, false)));
+            if was_ok != ok {
+                log_change(std::io::stderr(), ok);
             }
-            *last = Some((Instant::now(), ok));
             ok
         })
         .await
         .unwrap_or(false)
     }
+}
+
+/// Called only when the state changes (requests must not flood the log), and
+/// without the error, which may name the server or path. A failed write is
+/// ignored: `eprintln!` would panic when stderr is gone.
+pub(super) fn log_change(mut out: impl std::io::Write, ok: bool) {
+    let state = if ok {
+        "answers again"
+    } else {
+        "does not answer"
+    };
+    let _ = writeln!(out, "health: the database {state}");
 }
 
 async fn select_one(db: &Db) -> bool {
