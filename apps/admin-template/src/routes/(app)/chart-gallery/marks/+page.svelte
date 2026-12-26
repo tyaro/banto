@@ -12,6 +12,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 
 	interface StockRow {
 		category: string;
@@ -50,6 +51,7 @@
 				label={m['chartGallery.marksBarAria']()}
 				onMarkActivate={select}
 				{markLabel}
+				locale={formatLocale()}
 			/>
 		</section>
 		<section class="card">
@@ -63,6 +65,7 @@
 				label={m['chartGallery.marksPieAria']()}
 				onMarkActivate={select}
 				{markLabel}
+				locale={formatLocale()}
 			/>
 		</section>
 	</div>

@@ -10,6 +10,7 @@
 	import { DIV_RAMP, Heatmap, PieChart } from '@banto/charts';
 	import * as m from '#lib/paraglide/messages.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 
 	const categories = Array.from({ length: 8 }, (_, i) => ({
 		name: `${i + 1}`,
@@ -37,6 +38,7 @@
 			value={(row) => row.count}
 			label={m['themeLab.charts.categoryAria']()}
 			height={200}
+			locale={formatLocale()}
 		/>
 	</section>
 	<section>
@@ -49,6 +51,7 @@
 			value={(row) => row.value}
 			label={m['themeLab.charts.sequentialAria']()}
 			height={160}
+			locale={formatLocale()}
 		/>
 	</section>
 	<section>
@@ -62,6 +65,7 @@
 			ramp={[...DIV_RAMP]}
 			label={m['themeLab.charts.divergingAria']()}
 			height={160}
+			locale={formatLocale()}
 		/>
 	</section>
 </div>

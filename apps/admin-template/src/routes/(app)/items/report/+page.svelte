@@ -32,6 +32,8 @@
 	} from '@banto/admin-core';
 	import { ReportView } from '@banto/report';
 	import * as m from '#lib/paraglide/messages.js';
+	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { readAllRows } from '#lib/resource/exportRows.js';
 	import type { Item } from '#lib/banto/sampleData.js';
 	import { byCategory, categoryCounts, computeStatTiles } from '#lib/banto/dashboard.js';
@@ -40,7 +42,13 @@
 	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
 	import { toLoadError } from '#lib/resource/loadFailure.js';
 	import { ValueRead } from '#lib/resource/valueRead.svelte.js';
-	import dailyTemplate from '#lib/banto/reports/daily.md?raw';
+	import dailyTemplateJa from '#lib/banto/reports/daily.md?raw';
+	import dailyTemplateEn from '#lib/banto/reports/daily.en.md?raw';
+
+	// The template is prose, so it follows Paraglide's locale: an added language reads its
+	// fallback's template. Numbers follow `formatLocale()`, the chosen language (#1358).
+	// The language is fixed for a page load (switching reloads).
+	const dailyTemplate = getLocale() === 'ja' ? dailyTemplateJa : dailyTemplateEn;
 
 	// Only the latest read goes on: an older one, one of a screen that was left, or
 	// one of an earlier session stops after the request it is waiting for.
@@ -162,6 +170,7 @@
 		<ReportView
 			template={dailyTemplate}
 			data={reportData(read.value.rows)}
+			locale={formatLocale()}
 			title={m['items.report']()}
 			messages={{
 				print: () => m['report.print'](),

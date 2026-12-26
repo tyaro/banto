@@ -33,6 +33,7 @@
 	import { everyNthIndex } from './core/ticks-time';
 	import { seriesColorVar } from './core/color';
 	import { getValue, toNumber, type Accessor, type ChartMargin, type TooltipRow } from './types';
+	import { defaultNumberFormat } from './internal/format';
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Legend from './internal/Legend.svelte';
 	import Tooltip from './internal/Tooltip.svelte';
@@ -51,6 +52,11 @@
 		label: string;
 		height?: number;
 		formatY?: (n: number) => string;
+		/**
+		 * BCP 47 locale of the default number format (e.g. `'de-DE'`); `formatY` wins over it.
+		 * Omitted: the device's locale. A string `Intl` rejects throws `RangeError`.
+		 */
+		locale?: string;
 		formatX?: (v: unknown) => string;
 		/** Per-side overrides merged over the defaults. */
 		margins?: Partial<ChartMargin>;
@@ -65,6 +71,7 @@
 		label,
 		height = 240,
 		formatY,
+		locale,
 		formatX,
 		margins,
 		messages = {}
@@ -77,7 +84,7 @@
 	const DEFAULT_MARGIN: ChartMargin = { top: 12, right: 16, bottom: 28, left: 48 };
 	const MIN_TICK_SPACING = 70;
 
-	const formatYValue = $derived(formatY ?? ((n: number) => n.toLocaleString()));
+	const formatYValue = $derived(formatY ?? defaultNumberFormat(locale));
 	const formatXValue = $derived(formatX ?? ((v: unknown) => String(v ?? '')));
 
 	const count = $derived(data.length);

@@ -15,6 +15,7 @@
 		type MarkProps,
 		type TooltipRow
 	} from './types';
+	import { defaultNumberFormat } from './internal/format';
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Legend from './internal/Legend.svelte';
 	import Tooltip from './internal/Tooltip.svelte';
@@ -28,6 +29,11 @@
 		label: string;
 		height?: number;
 		formatValue?: (n: number) => string;
+		/**
+		 * BCP 47 locale of the default number format (e.g. `'de-DE'`); `formatValue` wins over it.
+		 * Omitted: the device's locale. A string `Intl` rejects throws `RangeError`.
+		 */
+		locale?: string;
 		/** i18n layer 1 (docs/conventions.md §13): overrides forwarded to `ChartContainer`'s empty-state text. Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
 	}
@@ -40,13 +46,14 @@
 		label,
 		height = 240,
 		formatValue,
+		locale,
 		messages = {},
 		onMarkActivate,
 		markLabel,
 		markSelected
 	}: Props = $props();
 
-	const formatValueDisplay = $derived(formatValue ?? ((n: number) => n.toLocaleString()));
+	const formatValueDisplay = $derived(formatValue ?? defaultNumberFormat(locale));
 
 	const t = $derived({ ...defaultChartMessages, ...messages });
 

@@ -33,6 +33,7 @@
 	} from './core/labels';
 	import { DEFAULT_LABEL_FONT_SIZE, trackFontSize } from './internal/label-font';
 	import type { ChartMargin, TooltipRow } from './types';
+	import { defaultNumberFormat } from './internal/format';
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Legend from './internal/Legend.svelte';
 	import Tooltip from './internal/Tooltip.svelte';
@@ -48,6 +49,11 @@
 		normalCurve?: boolean;
 		/** Formats bin-edge values (x-axis ticks, tooltip range). Counts are always plain integers. */
 		formatValue?: (n: number) => string;
+		/**
+		 * BCP 47 locale of the default number format (e.g. `'de-DE'`); `formatValue` wins over it. The bin counts use it either way.
+		 * Omitted: the device's locale. A string `Intl` rejects throws `RangeError`.
+		 */
+		locale?: string;
 		/** Per-side overrides merged over the computed defaults. */
 		margins?: Partial<ChartMargin>;
 		/** i18n layer 1 (docs/conventions.md §13): overrides for this component's visible strings (and `ChartContainer`'s empty-state text). Defaults reproduce today's Japanese output. */
@@ -61,6 +67,7 @@
 		binCount,
 		normalCurve = false,
 		formatValue,
+		locale,
 		margins,
 		messages = {}
 	}: Props = $props();
@@ -112,8 +119,8 @@
 	const RADIUS = 4;
 	const CURVE_SAMPLES = 64;
 
-	const formatValueDisplay = $derived(formatValue ?? ((n: number) => n.toLocaleString()));
-	const formatCount = (n: number) => n.toLocaleString();
+	const formatValueDisplay = $derived(formatValue ?? defaultNumberFormat(locale));
+	const formatCount = $derived(defaultNumberFormat(locale));
 
 	const bins = $derived(histogramBins(values, { binCount }));
 	const isEmpty = $derived(bins.length === 0);
