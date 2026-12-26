@@ -523,6 +523,8 @@ test('編集対象の一覧（verify-architecture の入力）に既知のファ
 test('--list-banto-only は removeBantoReleaseOnly の消す path と一致する（check-doc-links が使う一覧）', () => {
 	const listed = run(['--list-banto-only'], '').stdout.split(/\r?\n/).filter(Boolean);
 	assert.ok(listed.includes('fixtures/external-consumer'));
+	// 報告先が banto のままの SECURITY.md を派生アプリに残さない（#1340）。
+	assert.ok(listed.includes('SECURITY.md'));
 	const plan = run(['--preset', 'minimal', '--dry-run'], '').stdout;
 	for (const p of listed) assert.ok(plan.includes(p), `計画に ${p} が無い`);
 });

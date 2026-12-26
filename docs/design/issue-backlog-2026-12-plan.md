@@ -249,8 +249,8 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | D | [#1334](https://github.com/tyaro/banto/issues/1334) | マージ済み | [#1370](https://github.com/tyaro/banto/pull/1370) | — |
 | D | [#1344](https://github.com/tyaro/banto/issues/1344) | マージ済み | [#1374](https://github.com/tyaro/banto/pull/1374) | — |
 | D | [#1343](https://github.com/tyaro/banto/issues/1343) | マージ済み | [#1377](https://github.com/tyaro/banto/pull/1377) | — |
-| D | [#1335](https://github.com/tyaro/banto/issues/1335) | 未着手 | | |
-| D | [#1341](https://github.com/tyaro/banto/issues/1341) | 未着手 | | |
+| D | [#1335](https://github.com/tyaro/banto/issues/1335) | マージ済み | [#1393](https://github.com/tyaro/banto/pull/1393) | |
+| D | [#1341](https://github.com/tyaro/banto/issues/1341) | マージ済み | [#1392](https://github.com/tyaro/banto/pull/1392) | |
 | D | [#1340](https://github.com/tyaro/banto/issues/1340)（文書） | 未着手 | | — |
 | D | [#1342](https://github.com/tyaro/banto/issues/1342)（ワークフロー） | 未着手 | | — |
 | D | [#1336](https://github.com/tyaro/banto/issues/1336) | 未着手 | | — |

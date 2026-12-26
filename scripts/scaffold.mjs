@@ -99,6 +99,12 @@ const BANTO_RELEASE_ONLY = [
 		path: '.github/workflows/template-acceptance.yml',
 		label: 'template-acceptance ワークフロー削除（banto 本体専用）'
 	},
+	// 脆弱性の報告の口（#1340）。残すと、派生アプリの問題の報告が banto へ届いてしまう。
+	{
+		kind: 'file',
+		path: 'SECURITY.md',
+		label: 'SECURITY.md 削除（報告先が banto 本体。派生アプリは自分の報告先で書く）'
+	},
 	// CHANGELOG の断片（#1378）。中身は banto 本体の変更の記録で、まとめるのは本体のリリース手順。
 	{
 		kind: 'dir',
