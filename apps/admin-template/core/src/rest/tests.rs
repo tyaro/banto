@@ -19,6 +19,8 @@ mod config_drafts;
 // [scaffold:config-drafts] end
 // Issue #793: a write survives its client disconnecting (real socket).
 mod detach;
+// Issue #1330: `/api/health` and `/api/health/ready`.
+mod health;
 // Issue #1312: `/api/list-views/{resource}`.
 mod list_views;
 // Issue #1266: `/api/message-overrides*` as this app mounts it.
@@ -163,7 +165,11 @@ async fn router_with_role_tokens() -> (Router, String, String, String) {
 }
 
 async fn router_with_token() -> (Router, String) {
-    let pool = migrate_memory().await.expect("migrate_memory");
+    router_with_token_over(migrate_memory().await.expect("migrate_memory")).await
+}
+
+/// [`router_with_token`] over a pool the caller keeps a handle to.
+async fn router_with_token_over(pool: banto_storage::Db) -> (Router, String) {
     let (tx, _rx) = broadcast::channel(16);
     let items = ItemsService::new(pool.clone()).with_events(tx.clone());
     let users = reserved_users(&pool);

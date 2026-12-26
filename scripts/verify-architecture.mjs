@@ -745,6 +745,10 @@ const isAllowedPackageImport = (spec) =>
 
 	// 読み取り系 REST ルート（GET と、body を使うため POST の *_list）。
 	const REST_READ = new Set([
+		// Issue #1330: 生存・準備の確認（監視・リバースプロキシ向け。認証もヘッダーも無い読み取り。
+		// デスクトップは同じプロセス内なので Tauri の対は持たない）。
+		'GET /api/health',
+		'GET /api/health/ready',
 		// [banto:add-resource:rest-read]
 		'GET /api/auth/status',
 		'GET /api/machine-tokens',

@@ -443,6 +443,45 @@ TLSが必要な環境では、Banto自体はHTTPのまま `127.0.0.1` バイン�
 プロキシが `Host` を書き換える設定や共有キャッシュを前段に置く構成での CSP の注意は
 [conventions.md §6](../conventions.md)（`request_is_loopback_local` の項）。
 
+## ヘルスチェック（監視・リバースプロキシ向け）
+
+サーバー（`banto-serve` と、設定画面で有効にした LAN 配信）には、状態を確かめる口が 2 つある。
+
+| 口                      | 分かること                      | 応答                                                                          |
+| ----------------------- | ------------------------------- | ----------------------------------------------------------------------------- |
+| `GET /api/health`       | 生存（プロセスが応える）        | 常に 200 `{"status":"ok"}`                                                    |
+| `GET /api/health/ready` | 準備（DB が問い合わせに応える） | 200 `{"status":"ok"}`。失敗か 2 秒の時間切れは 503 `{"status":"unavailable"}` |
+
+- **再起動の判断には `/api/health`** を使う。生存の側は DB を見ないので、DB の一時的な不調で
+  アプリが再起動され続けない。
+- **要求を振り向けるかの判断と、通知には `/api/health/ready`** を使う。
+- 準備の確認は `SELECT 1` を送るだけなので、ディスクの空きやデータの壊れまでは分からない。
+  結果は約 1 秒使い回し、同時の要求は 1 つの問い合わせにまとめる。
+- ログインも `X-Banto-Client` ヘッダーも要らない。`HEAD` でも同じ状態コードになる。
+  **届く人なら LAN の誰でも呼べる**。返すのは状態だけ（版・DB の種類や場所・件数・エラーの文は出ない）
+  なので、平文の HTTP でも秘密は流れない。監査ログにも残らない。
+
+```sh
+curl -i http://127.0.0.1:8721/api/health
+curl -i http://127.0.0.1:8721/api/health/ready
+```
+
+上の Caddy の例で、Caddy 自身に定期的に確かめさせるなら
+[`health_uri`](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) を足す:
+
+```
+:8443 {
+	reverse_proxy 127.0.0.1:8721 {
+		health_uri /api/health/ready
+		health_interval 10s
+		health_timeout 5s
+	}
+}
+```
+
+転送先が 1 つの構成でこうすると、DB が応えない間は Caddy がアプリ全体（画面も）を転送しなくなる。
+画面は出したままにしたいなら、`health_uri` は `/api/health` にする。
+
 ## PWA（ホーム画面に追加 / インストール）
 
 LANブラウザ配信は Web マニフェスト（`static/manifest.webmanifest` + アイコン）

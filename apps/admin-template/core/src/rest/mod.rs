@@ -8,6 +8,8 @@
 //!
 //! | Method | Path               | Body           | Response              |
 //! |--------|--------------------|----------------|------------------------|
+//! | GET    | `/api/health`        | -              | `{status}` = `ok` (liveness, no database; NO auth and NO `X-Banto-Client`; `no-store`, #1330) |
+//! | GET    | `/api/health/ready`  | -              | `{status}`: 200 `ok` / 503 `unavailable` (the database answers within 2s; NO auth and NO `X-Banto-Client`; `no-store`, #1330) |
 //! | GET    | `/api/auth/status`   | -              | `{grants}` (NO auth required) |
 //! | POST   | `/api/auth/grant/{kind}` | -          | `{success,token}` (NO auth required; 404 unless `kind` is registered, 403 unless its condition holds - `publicViewer` = `server.viewer_public`, ADR-0017) |
 //! | POST   | `/api/reach-check`   | `{token}`      | `{result}` (NO auth required, never a session; Tauri embedded server only - `banto_server::reach_check`, Issue #219) |
@@ -185,7 +187,10 @@
 //!
 //! Every `/api/*` route requires the `X-Banto-Client: banto` header
 //! (`banto_server::csrf`) and, except for the auth routes themselves, a
-//! valid bearer token (`banto_server::auth::require_auth`).
+//! valid bearer token (`banto_server::auth::require_auth`). The exceptions to
+//! both are `GET /api/health` and `/api/health/ready` (module [`health`]):
+//! monitoring tools and proxies cannot add either, and they answer the state
+//! only.
 //!
 //! ## RBAC (spec M10, `docs/roadmap.md`)
 //!
@@ -304,6 +309,7 @@ use crate::users::{Role, UsersService};
 
 mod attachments;
 pub(crate) mod devices;
+mod health;
 mod list_views;
 mod login_notice;
 // [scaffold:items] begin
@@ -323,6 +329,8 @@ pub use banto_server::routes::audited_credential_verifier;
 // (`audited_credential_verifier` + the per-request account re-check).
 // `bin/banto-serve.rs` and `src-tauri`'s `run()` build their state with it.
 pub use banto_server::routes::user_auth_state;
+
+pub use health::health_router;
 
 use attachments::attachments_router;
 use list_views::list_views_router;
@@ -421,6 +429,8 @@ pub fn api_router(
     auth: AuthState,
     events: broadcast::Sender<ServerEvent>,
 ) -> Router {
+    let health = health_router(services.resources.db().clone());
+
     let Services {
         // [scaffold:items] begin
         items,
@@ -504,6 +514,9 @@ pub fn api_router(
         ))
         .merge(ui_settings_router(settings, auth))
         .layer(middleware::from_fn(require_banto_client_header))
+        // Merged AFTER the CSRF layer: monitoring tools cannot send the
+        // header, and these reads answer the state only (module `health`).
+        .merge(health)
 }
 
 /// The routes of the resources added by `pnpm banto add resource`

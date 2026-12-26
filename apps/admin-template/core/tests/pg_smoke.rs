@@ -1929,3 +1929,37 @@ async fn period_filter_uses_the_collate_c_index(url: &str) {
     drop(conn);
     pool.close().await;
 }
+
+/// Issue #1330: the readiness check reaches PostgreSQL, and answers `503`
+/// once the database cannot be queried. Reads nothing, so it does not care
+/// about the schema the test above resets.
+#[tokio::test]
+async fn health_ready_follows_the_postgres_connection() {
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    let Ok(url) = std::env::var("BANTO_TEST_PG_URL") else {
+        eprintln!("pg_smoke: BANTO_TEST_PG_URL unset - skipping (no PostgreSQL server)");
+        return;
+    };
+    let pool = banto_storage::connect_postgres(&url)
+        .await
+        .expect("connect");
+    let ready = |db| async {
+        admin_template_core::rest::health_router(db)
+            .oneshot(
+                Request::get("/api/health/ready")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+    };
+
+    let db = banto_storage::Db::Postgres(pool.clone());
+    assert_eq!(ready(db.clone()).await, StatusCode::OK);
+    pool.close().await;
+    // A new router: no result to reuse.
+    assert_eq!(ready(db).await, StatusCode::SERVICE_UNAVAILABLE);
+}
