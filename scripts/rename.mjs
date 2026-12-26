@@ -31,6 +31,8 @@
  *   - e2e のヘッダー/サイドバーのブランド名アサーション（menubar / launcher / sidebar）… --title
  *   - Cargo.toml workspace.package.repository /
  *     packages/星/package.json repository.url … --repo（指定時のみ）
+ *   - AGENTS.md / AGENTS.en.md / CLAUDE.md … docs/templates/ の派生アプリ向けの
+ *     ひな形に差し替える（手つかずの本体の文書だけ。判定は lib/app-docs.mjs）
  *
  * 各置換は「ファイル内の現在値」を読み取ってから書き換えるため、2回目の
  * 実行や部分的にリネーム済みのツリーでも安全（見つからない置換は明示的に
@@ -41,6 +43,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { createEditor, replaceAll } from './lib/template-edit.mjs';
+import { replaceAppDocs } from './lib/app-docs.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -280,13 +283,27 @@ if (editor.report(args.dryRun ? '--dry-run: 以下を書き換えます\n' : '�
 	process.exit(1);
 }
 
+// --- 6. AI エージェント向けの文書の差し替え ----------------------------------
+
+const docMessages = replaceAppDocs({
+	repoRoot,
+	dryRun: args.dryRun,
+	values: { TITLE: args.title, PACKAGE: appName, DESCRIPTION: description }
+});
+if (docMessages.length) {
+	console.log(
+		`${args.dryRun ? '--dry-run: AI エージェント向けの文書（以下の予定）' : 'AI エージェント向けの文書'}\n${docMessages.join('\n')}`
+	);
+}
+
 console.log(`
 残りの手動ステップ:
   1. pnpm install を再実行（ワークスペース名変更の反映）
   2. アイコン差し替え: pnpm --filter ${appName} tauri icon <画像>
   3. LICENSE の著作権者名・README/docs の文言は必要に応じて手動更新
      （docs/ 内のコマンド例は旧アプリ名のまま — ハードフォークなら docs/ は
-     削除してよい。README「ドキュメントの2トラック」参照）
+     削除してよい。README「ドキュメントの2トラック」参照）。
+     AGENTS.md の「要書き換え」の欄（アプリの説明と決まり）を埋める
   4. visual regression のスナップショットは旧ブランドの見た目で撮られている
      ため再生成する: pnpm e2e:visual --update-snapshots （Linux 環境で）
   5. identifier 変更により、旧 identifier のアプリデータ

@@ -396,3 +396,119 @@ test('rename.mjs --dry-run は何も書き換えない', () => {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+// --- AI エージェント向けの文書の差し替え（#1339） ---------------------------
+
+const AGENT_DOCS = ['AGENTS.md', 'AGENTS.en.md', 'CLAUDE.md'];
+const TEMPLATES = ['AGENTS.app.md', 'AGENTS.app.en.md', 'CLAUDE.app.md'];
+
+function renameIn(dir, ...extra) {
+	const res = spawnSync(
+		process.execPath,
+		[
+			path.join(dir, 'scripts/rename.mjs'),
+			'--name',
+			SAMPLE.name,
+			'--title',
+			SAMPLE.title,
+			'--identifier',
+			SAMPLE.identifier,
+			...extra
+		],
+		{ cwd: dir, encoding: 'utf8' }
+	);
+	assert.equal(res.status, 0, `rename.mjs が非0終了:\n${res.stdout}\n${res.stderr}`);
+	return res.stdout;
+}
+
+const readText = (dir, rel) => fs.readFileSync(path.join(dir, rel), 'utf8');
+const hasTemplate = (dir, name) => fs.existsSync(path.join(dir, 'docs/templates', name));
+
+function gitIn(dir, ...args) {
+	const res = spawnSync(
+		'git',
+		['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args],
+		{ cwd: dir, encoding: 'utf8' }
+	);
+	assert.equal(res.status, 0, `git ${args.join(' ')}:\n${res.stderr}`);
+}
+
+/** 差し替わった文書の形: アプリ名が入り、相対リンクが全部実在する。 */
+function assertAppDoc(dir, rel) {
+	const text = readText(dir, rel);
+	assert.ok(text.includes(SAMPLE.title), `${rel} にアプリ名が無い`);
+	assert.doesNotMatch(text, /\{\{APP_|\]\(\.\.\/|\.app(\.en)?\.md/, `${rel} にひな形の形が残る`);
+	const targets = [...text.matchAll(/\]\(([^)#]+)/g)].map((m) => m[1]);
+	assert.ok(targets.length > 0, `${rel} にリンクが無い`);
+	for (const target of targets) {
+		assert.ok(fs.existsSync(path.join(dir, target)), `${rel} のリンク切れ: ${target}`);
+	}
+}
+
+test('rename.mjs は手つかずの AI 向け文書を派生アプリ向けに差し替え、再実行しても変えない', () => {
+	const dir = copyRepo();
+	try {
+		const before = AGENT_DOCS.map((f) => readText(dir, f));
+		renameIn(dir, '--dry-run');
+		assert.deepEqual(
+			AGENT_DOCS.map((f) => readText(dir, f)),
+			before,
+			'--dry-run が文書を書き換えた'
+		);
+		for (const t of TEMPLATES) assert.ok(hasTemplate(dir, t), `--dry-run が ${t} を消した`);
+
+		renameIn(dir);
+		for (const f of AGENT_DOCS) assertAppDoc(dir, f);
+		assert.ok(readText(dir, 'AGENTS.md').includes(`--filter ${SAMPLE.name}-app tauri dev`));
+		assert.ok(!fs.existsSync(path.join(dir, 'docs/templates')), 'ひな形が残っている');
+
+		const after = AGENT_DOCS.map((f) => readText(dir, f));
+		const second = renameIn(dir);
+		assert.doesNotMatch(second, /AI エージェント向けの文書/);
+		assert.deepEqual(
+			AGENT_DOCS.map((f) => readText(dir, f)),
+			after
+		);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('rename.mjs は書き換えた AGENTS.md を残し（git なし）、ほかは差し替える', () => {
+	const dir = copyRepo();
+	try {
+		const mine = '# AGENTS.md — 自分で書いた案内\n';
+		fs.writeFileSync(path.join(dir, 'AGENTS.md'), mine);
+		for (let i = 0; i < 2; i++) {
+			assert.match(renameIn(dir), /残しました: AGENTS\.md/);
+			assert.equal(readText(dir, 'AGENTS.md'), mine);
+		}
+		assertAppDoc(dir, 'CLAUDE.md');
+		assertAppDoc(dir, 'AGENTS.en.md');
+		for (const t of TEMPLATES) assert.ok(hasTemplate(dir, t), `${t} が消えた`);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('rename.mjs は git で書き換えが分かる文書を、見出しが本体のままでも残す', () => {
+	const dir = copyRepo();
+	try {
+		gitIn(dir, 'init', '-q');
+		gitIn(dir, 'add', ...AGENT_DOCS);
+		gitIn(dir, 'commit', '-qm', 'initial');
+		const append = (f) => fs.appendFileSync(path.join(dir, f), '\n自分の決まり\n');
+		append('AGENTS.md'); // コミットした書き換え
+		gitIn(dir, 'commit', '-qm', 'edit', 'AGENTS.md');
+		append('AGENTS.en.md'); // コミットしていない書き換え
+		const mine = [readText(dir, 'AGENTS.md'), readText(dir, 'AGENTS.en.md')];
+
+		const out = renameIn(dir);
+		assert.match(out, /残しました: AGENTS\.md/);
+		assert.match(out, /残しました: AGENTS\.en\.md/);
+		assert.deepEqual([readText(dir, 'AGENTS.md'), readText(dir, 'AGENTS.en.md')], mine);
+		assertAppDoc(dir, 'CLAUDE.md');
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
