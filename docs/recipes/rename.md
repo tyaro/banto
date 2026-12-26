@@ -99,10 +99,12 @@ scaffold を使わず rename だけのコピーでは、これらは残る。上
   `repository`
 - ワークフロー `dock-exhaustive.yml`（`@banto/dock-svelte` の週次の総当たりテスト。`packages/` を
   持つ間は通る）・`visual-baselines.yml`（手動実行だけ。display プリセットは消す）
+- ワークフロー `dependency-audit.yml`（週次の依存の監査。開発依存も見る。要らなければ消してよいが、
+  開発を止めている間の脆弱性に気づく手段が減る）
 - `.github/dependabot.yml`・`.claude/launch.json` — コピー先でもそのまま使える
 
-`ci.yml`・`tauri-check.yml` はコピー先の CI として使う。週次の `tauri-check.yml`・`dock-exhaustive.yml`
-は、失敗すると**コピー先の**リポジトリに Issue を立てる。
+`ci.yml`・`tauri-check.yml` はコピー先の CI として使う。週次の `tauri-check.yml`・`dock-exhaustive.yml`・
+`dependency-audit.yml` は、失敗すると**コピー先の**リポジトリに Issue を立てる。
 
 ### 自分のアプリのデモを GitHub Pages に公開するとき
 

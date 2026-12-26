@@ -862,6 +862,7 @@ jobs:
             e2e/test-results-demo/
           retention-days: 3
 
+  # 監査の内容は週次の `.github/workflows/dependency-audit.yml`（#1342）と**揃えること**。
   audit:
     name: Dependency audit (pnpm audit / cargo audit)
     needs: changes
