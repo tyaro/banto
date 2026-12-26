@@ -11,7 +11,7 @@ Banto の帳票/印刷パッケージ（M19、オプション扱い）。Markdow
 <script lang="ts">
 	import { ReportView } from '@banto/report';
 
-	const template = '# {{title}}\n\n合計: {{yen total}}';
+	const template = '# {{title}}\n\n合計: {{ total | yen }}';
 	const data = { title: '日報', total: 12000 };
 </script>
 
