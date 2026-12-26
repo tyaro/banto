@@ -22,7 +22,7 @@
 //!
 //! Env vars: `PORT` (default `8721`, also when empty; `0` = a free port;
 //! surrounding whitespace is ignored), `BANTO_BIND` (an IP address or a host
-//! name; default `0.0.0.0`, also when empty, so
+//! name; an empty value is refused; default `0.0.0.0` when unset, so
 //! the LAN-access URLs printed at startup are actually reachable - the
 //! Tauri app's default of `127.0.0.1`-only is a setting applied at the
 //! settings-screen layer, Phase B, not a property of this dev vehicle),

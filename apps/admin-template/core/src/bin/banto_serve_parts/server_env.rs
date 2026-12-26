@@ -67,18 +67,25 @@ fn parse_port(value: Option<&OsStr>) -> Result<u16, String> {
 
 /// Accepts what the bind itself accepts, by asking the same resolver about the
 /// same `address:port` text (an IPv4 or IPv6 address, or a host name).
+///
+/// Only an unset value is the default. An empty one is refused, unlike
+/// `PORT`: the default listens on every interface, and a variable meant to
+/// keep the server on loopback that expanded to nothing must not open it.
 fn parse_bind(value: Option<&OsStr>) -> Result<String, String> {
-    let Some(value) = value.filter(|value| !value.is_empty()) else {
+    let Some(value) = value else {
         return Ok(DEFAULT_BIND.to_string());
     };
     let refused = |reason: String| {
         format!(
-            "BANTO_BIND={value:?} は使えません（{reason}）。待ち受ける IP アドレス（例: 0.0.0.0、127.0.0.1、::1）かホスト名だけを指定してください（ポートは PORT で指定します。未設定・空なら {DEFAULT_BIND}）"
+            "BANTO_BIND={value:?} は使えません（{reason}）。待ち受ける IP アドレス（例: 0.0.0.0、127.0.0.1、::1）かホスト名だけを指定してください（ポートは PORT で指定します。指定そのものを消すと {DEFAULT_BIND} = すべてのアドレス）"
         )
     };
     let Some(bind) = value.to_str() else {
         return Err(refused("Unicode の文字列ではありません".to_string()));
     };
+    if bind.trim().is_empty() {
+        return Err(refused("値が空です".to_string()));
+    }
     match format!("{bind}:0")
         .to_socket_addrs()
         .map(|mut addrs| addrs.next())
@@ -150,9 +157,9 @@ mod tests {
     }
 
     #[test]
-    fn unset_and_empty_are_the_defaults() {
+    fn unset_is_the_default_and_so_is_an_empty_port_or_viewer() {
         assert_eq!(read(None, None, None), Ok(defaults()));
-        assert_eq!(read(Some(""), Some(""), Some("")), Ok(defaults()));
+        assert_eq!(read(Some(""), None, Some("")), Ok(defaults()));
         assert_eq!(read(Some("  "), None, None), Ok(defaults()));
     }
 
@@ -181,7 +188,7 @@ mod tests {
 
     #[test]
     fn bind_refuses_what_the_listener_cannot_take() {
-        for text in ["  ", "not a host", "127.0.0.1:8080", "http://127.0.0.1"] {
+        for text in ["", "  ", "not a host", "127.0.0.1:8080", "http://127.0.0.1"] {
             let errors = read(None, Some(text), None).unwrap_err();
             assert_eq!(errors.len(), 1, "{text:?}");
             assert!(errors[0].starts_with("BANTO_BIND="), "{errors:?}");
