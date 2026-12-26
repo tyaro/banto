@@ -169,7 +169,9 @@ side / dependency graph and on main pushes, plus a weekly schedule). CI runs
 the jobs in `.github/workflows/ci.yml` (frontend / i18n-offline / rust /
 storage-postgres / app-postgres / e2e / audit), plus the weekly/triggered
 workflows `template-acceptance.yml` (copy→rename→check + the four scaffold
-presets), `visual-baselines.yml` (Linux visual-baseline regeneration,
+presets), `dependency-audit.yml` (weekly dependency audit: the same checks as
+ci.yml's `audit` job plus dev dependencies; files an issue on failure),
+`visual-baselines.yml` (Linux visual-baseline regeneration,
 dispatch), `external-consumer.yml` (external-consumer fixture: installs
 `@banto/*` / `banto-*` as Git dependencies, then dev server + browser, check,
 build and cargo check; on PRs touching packages/crates, tags and dispatch -

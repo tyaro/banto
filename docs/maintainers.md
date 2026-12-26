@@ -45,8 +45,10 @@
 ジョブの一覧と増減は `.github/workflows/ci.yml` が一次情報（AGENTS.md「ビルドと検証」）。
 ここには運用で効く点だけを書く。
 
-週次の `tauri-check.yml`・`dock-exhaustive.yml`・`template-acceptance.yml` は、失敗すると追跡用の Issue を起票する
-（`external-consumer.yml` はタグのときだけ）。
+週次の `tauri-check.yml`・`dock-exhaustive.yml`・`template-acceptance.yml`・`dependency-audit.yml` は、
+失敗すると追跡用の Issue を起票する（`external-consumer.yml` はタグのときだけ）。
+`dependency-audit.yml`（#1342）は ci.yml の `audit` と同じ監査に開発依存の `pnpm audit --dev` を足したもの。
+監査の内容を変えるときは両方を揃える。
 
 **Rust の最低版**（#1341）: rust ジョブの `scripts/check-rust-version.mjs` は、依存が求める版が `rust-version` を
 超えると落ちる。Dependabot の PR で落ちたら、その版の機能や修正が要らなければ依存を据え置き（`dependabot.yml` の
@@ -164,6 +166,9 @@ ignore）、要るなら `rust-version` と README などの記述を上げて `
    - CHANGELOG の B 節（テンプレート）は、`git diff --stat vX.Y.Z HEAD -- apps/admin-template/src` で
      取り込むファイルを洗う（v7.6.0 で ShellMenubar・Header・dashboardMemo が漏れた）。
    - 公開の union に種類を足した版は、型エラーの注意に全部の union を挙げる。
+   - 必須の作業がある版（メジャーは全部。minor・patch は「消費側への注意」に手作業を書いた版）なら、
+     [upgrading.md「版ごとの必ずやること」](upgrading.md#版ごとの必ずやること)の表の一番上に 1 行足す（**タグの前に**）。
+     メジャーの行が無いと `pnpm check:doc-links` が落ちる。minor・patch の行は機械で確かめないので、ここで判断する。
    - 移行手順の「変更不要」は、どの経路の利用者に当てはまるかまで限る（例: `serialize()` → `hydrate()` なら不要だが、
      文字列を JSON として読んで `replaceLayout` に渡すなら `saved: true` が要る、#746）。
    - マージの直前に main を取り込み、`pnpm changelog:check --require-empty` で断片が 0 件なのを確かめる。
