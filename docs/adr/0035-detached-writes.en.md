@@ -169,8 +169,10 @@ of transport; the symmetry of authorization and audit (conventions §1) is uncha
 
 ### 8. Exit
 
-- Headless (`banto-serve`): Ctrl-C calls `stop()`, which waits up to the bound; anything left is logged and the
-  process ends.
+- Headless (`banto-serve`): a stop signal calls `stop()`, which waits up to the bound; anything left is logged and
+  the process ends. The signals are Ctrl-C, SIGTERM on Unix, and Ctrl-Break, closing the console and a system
+  shutdown on Windows (added 2026-12-27, #1329; before that only Ctrl-C). For a closed console and a shutdown the
+  OS time limit can be shorter than the bound; the process then ends with writes still running.
 - Desktop: exit does not stop the embedded server today (the process just goes away), and Tauri commands are in
   the same position, so this PR does not change it. A database transaction is either committed or rolled back, and
   nothing writes after the process is gone. Waiting before exit, if wanted, is to be decided separately and for

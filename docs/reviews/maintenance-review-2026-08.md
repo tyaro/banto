@@ -319,7 +319,7 @@ Rust 側は JSON 化済み行の一括適用のみ）。rest/attachments.rs は�
 | M-12 | import_apply_postgres（SQLite 版の手書き複製、items.rs:608-672）が**どのテスト・CI からも一度も実行されない** | pg_smoke.rs に import の round trip + ロールバック系を各1本（PG ジョブは既存） |
 | M-13 | api_router の10位置引数が10箇所（テストヘルパー6本含む）に展開され、scaffold が字面位置依存のテキスト除去を行う。「single call site」コメントは実態と乖離 | Services 構造体に束ねて api_router(services, auth, events, allow_setup) へ。利用者のサービス追加コストと scaffold の頑健性が同時に改善 |
 | M-14 | POST /api/items/import に明示 body limit がなく、仕様上有効な10,000行が axum 既定 2MB に先に当たり 422 でなく 413 で落ち得る（attachments は二段構えを明文化済みで import だけ欠落） | attachments と同型の明示 DefaultBodyLimit + 境界テスト1本 |
-| low | RFC5987（非 ASCII ファイル名）の単体テスト空白 / attachments の resource/resourceId 無検証（脆弱性ではない・孤児行のみ）/ banto-serve が SIGTERM 非対応 + init_db 失敗が生 panic / **civil_from_days が3クレート目に複製されたが conventions §3 の表は2箇所のまま** | conventions §3 表の更新は PR-2 へ。「4箇所目が生えたら banto-core へ」の判断を脚注に残す |
+| low | RFC5987（非 ASCII ファイル名）の単体テスト空白 / attachments の resource/resourceId 無検証（脆弱性ではない・孤児行のみ）/ banto-serve が SIGTERM 非対応 + init_db 失敗が生 panic / **civil_from_days が3クレート目に複製されたが conventions §3 の表は2箇所のまま** | conventions §3 表の更新は PR-2 へ。「4箇所目が生えたら banto-core へ」の判断を脚注に残す。SIGTERM は 2026-12-27 に対応済み（#1329） |
 
 template-scope §7 の宿題⑤（db.rs ランナー移設）は**「やらない」が正しい**と判定
 （sqlx::migrate! はマクロ呼び出し側クレート相対で SQL を埋め込むため、移設は Migrator

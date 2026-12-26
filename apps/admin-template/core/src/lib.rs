@@ -22,6 +22,8 @@ pub mod items;
 pub mod resources;
 pub mod rest;
 pub mod startup;
+// The signals that stop the headless server (`bin/banto-serve.rs`, #1329).
+pub mod stop_signal;
 
 // The foundation-only migration set of a joining app (ADR-0042 段 B6c), on
 // the real migrations: the template does not select it, so its tests reach
