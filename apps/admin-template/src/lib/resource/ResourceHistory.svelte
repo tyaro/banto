@@ -21,6 +21,7 @@
 	import { EmptyState, ErrorState, LoadingState } from '@banto/ui';
 	import * as m from '#lib/paraglide/messages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
+	import { formatStoredDateTime } from '#lib/banto/dateTime.js';
 	import { listAuditLog } from '#lib/banto/auditLogAdmin.js';
 	import { auditLogLink } from '#lib/banto/auditLogQuery.js';
 	import { resources } from '#lib/banto/resources/index.js';
@@ -128,7 +129,7 @@
 					{#each state.rows as row (row.id)}
 						{@const fileName = relatedHistoryFileName(row.detail)}
 						<tr>
-							<td class="ts">{row.ts}</td>
+							<td class="ts">{formatStoredDateTime(row.ts)}</td>
 							<td>
 								{#if row.resource === resource && row.entityId === String(id)}
 									{label(actionLabels, row.action)}

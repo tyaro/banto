@@ -25,6 +25,7 @@
  */
 import { ProviderError, type ListParams, type SnapshotListResult } from '@banto/admin-core';
 import { demoModeMessage } from './clientText';
+import { localDayFiltersAsStored } from './dateTime';
 import { getBantoMode } from './setup';
 import { httpRequest, invokeCommand } from './adminTransport';
 import { DEMO_AUDIT_SETTINGS, demoAuditLogList } from './providers/demoAuditLog';
@@ -91,6 +92,17 @@ export function isAuditLogAvailable(): boolean {
 }
 
 /**
+ * The grid's `ts` day range, sent as the UTC instants of those LOCAL days
+ * (#1346): the screen shows local time, the server compares stored UTC text.
+ * Both the list and the export go through here.
+ */
+function asStored<P extends Pick<ListParams, 'filters'>>(params: P): P {
+	return params.filters
+		? { ...params, filters: localDayFiltersAsStored(params.filters, 'ts') }
+		: params;
+}
+
+/**
  * Filtered/sorted/paginated audit-log read (spec M14's admin-only viewer).
  *
  * `asOfId` (Issue #248) is the snapshot boundary: `null` (the default) reads
@@ -106,6 +118,7 @@ export async function listAuditLog(
 	asOfId: number | null = null,
 	signal?: AbortSignal
 ): Promise<AuditLogList> {
+	params = asStored(params);
 	if (getBantoMode() === 'demo') return demoAuditLogList(params, asOfId);
 	if (getBantoMode() === 'tauri') {
 		return invokeCommand<AuditLogList>(
@@ -134,6 +147,7 @@ export async function exportAuditLog(
 	signal?: AbortSignal
 ): Promise<AuditLogExport | null> {
 	if (!isAuditLogAvailable()) throw demoModeError();
+	params = asStored(params);
 	if (getBantoMode() === 'tauri') {
 		return invokeCommand<AuditLogExport | null>('audit_log_export', { params });
 	}

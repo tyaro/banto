@@ -3066,10 +3066,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(rowWithText(page, 'ログイン').first()).toBeVisible();
 
 		// #1298: export the matching day, actor and action with the same filters.
-		const day = (await rowWithText(page, 'ログイン').first().innerText()).match(
-			/\d{4}-\d{2}-\d{2}/
+		// The cell shows the LOCAL time (`2026/11/02 16:20:00`), the CSV the stored UTC text.
+		const shown = (await rowWithText(page, 'ログイン').first().innerText()).match(
+			/\d{4}\/\d{2}\/\d{2}/
 		)?.[0];
-		if (!day) throw new Error('No date on the login record');
+		if (!shown) throw new Error('No date on the login record');
+		const day = shown.replaceAll('/', '-');
 		await applyColumnFilter(page, 'ユーザー', ADMIN_USERNAME);
 		await filterButton(page, '時刻').click();
 		const dialog = page.getByRole('dialog', { name: '時刻の絞り込み' });
@@ -3088,7 +3090,10 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		expect(lines.length).toBeGreaterThan(0);
 		for (const line of lines) {
 			const cells = line.split(',');
-			expect(cells[1].startsWith(day)).toBe(true);
+			expect(cells[1]).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+			// The browser shares this process's time zone: `sv-SE` writes YYYY-MM-DD.
+			const stored = new Date(`${cells[1].replace(' ', 'T')}Z`);
+			expect(stored.toLocaleDateString('sv-SE')).toBe(day);
 			expect(cells[2]).toBe(ADMIN_USERNAME);
 			expect(cells[7]).toContain('login');
 		}
@@ -3161,6 +3166,38 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			`${(before + 1).toLocaleString('ja-JP')}件の記録があります`
 		);
 		await expect(rowWithText(page, '設定変更').first()).toBeVisible();
+	});
+
+	test('7a2. audit log: filtering by a local day keeps records whose UTC day differs (#1346)', async ({
+		browser
+	}) => {
+		// A zone whose calendar day differs from UTC's right now, whatever the hour.
+		const zone = new Date().getUTCHours() >= 10 ? 'Pacific/Kiritimati' : 'Etc/GMT+12';
+		// Its own context: the shared page keeps its time zone and session.
+		const context = await browser.newContext({ reducedMotion: 'reduce', timezoneId: zone });
+		try {
+			const tab = await context.newPage();
+			await loginAsFirstAdmin(tab);
+			await tab.goto('/audit-log');
+			await applyColumnFilter(tab, 'アクション', 'login');
+			// Newest first: the first row is the login just made.
+			const newest = tab.locator('[data-cell-field="ts"][role="gridcell"]').first();
+			const day = new Intl.DateTimeFormat('sv-SE', { timeZone: zone }).format(new Date());
+			expect(day).not.toBe(new Date().toISOString().slice(0, 10));
+			await expect(newest).toContainText(day.replaceAll('-', '/'));
+			const shown = await newest.innerText();
+
+			await filterButton(tab, '時刻').click();
+			const dialog = tab.getByRole('dialog', { name: '時刻の絞り込み' });
+			await dialog.getByLabel('開始日', { exact: true }).fill(day);
+			await dialog.getByLabel('終了日', { exact: true }).fill(day);
+			await dialog.getByRole('button', { name: '適用' }).click();
+			await expect(dialog).toHaveCount(0);
+			await expect(tab.getByTestId('audit-count-note')).toContainText('件の記録があります');
+			await expect(newest).toHaveText(shown);
+		} finally {
+			await context.close();
+		}
 	});
 
 	// #591 stage 2: the drawer's 履歴 tab (the audit log of the record) is for

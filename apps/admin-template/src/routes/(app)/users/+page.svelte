@@ -70,6 +70,8 @@
 		type UserSummary
 	} from '#lib/banto/usersAdmin.js';
 	import type { Role } from '#lib/permissions.js';
+	import { formatStoredDateTime } from '#lib/banto/dateTime.js';
+	import { roleLabel } from '#lib/banto/roleLabel.js';
 	import PermissionsField from './PermissionsField.svelte';
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
 
@@ -80,14 +82,10 @@
 	const uid = $props.id();
 
 	const roleOptions: { value: Role; label: string }[] = [
-		{ value: 'admin', label: m['role.admin']() },
-		{ value: 'editor', label: m['role.editor']() },
-		{ value: 'viewer', label: m['role.viewer']() }
+		{ value: 'admin', label: roleLabel('admin') },
+		{ value: 'editor', label: roleLabel('editor') },
+		{ value: 'viewer', label: roleLabel('viewer') }
 	];
-
-	function roleLabel(role: Role): string {
-		return roleOptions.find((option) => option.value === role)?.label ?? role;
-	}
 
 	// StatusBadge (visual-refresh-design.md §10): role never relies on color
 	// alone - admin gets the "info" variant, editor/viewer both "neutral" but
@@ -249,7 +247,13 @@
 			width: 110,
 			format: (value) => roleLabel(value as Role)
 		},
-		{ id: 'createdAt', header: m['users.colCreatedAt'](), accessor: 'createdAt', width: 180 }
+		{
+			id: 'createdAt',
+			header: m['users.colCreatedAt'](),
+			accessor: 'createdAt',
+			width: 220,
+			format: (value) => formatStoredDateTime(String(value))
+		}
 	];
 
 	let selected: UserSummary | null = $state(null);

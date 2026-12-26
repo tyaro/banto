@@ -277,6 +277,13 @@ When saving from Excel, prefer **"CSV UTF-8 (Comma delimited)"**. With "CSV (Com
 write a cell that contains both Japanese text and `"` with wrong characters (seen with Excel 16.0 build 20625: the `と` of
 `改行"と` becomes another character). The file is already wrong when saved, so the import cannot repair it.
 
+## Showing timestamps
+
+Values from `datetime('now')` / `now()::text` are **UTC**, and the SQLite form has no zone mark (`new Date()`
+would read it as local time). On screen, use `formatStoredDateTime` from `lib/banto/dateTime.ts`, e.g. in a
+column's `format` (the value is unchanged, so copy and CSV keep the stored text). If you filter that column by a
+day range, send the `filters` through `localDayFiltersAsStored` (see `auditLogAdmin.ts`). Not for day-only columns.
+
 ## When deleting items
 
 Once the replacement with your own resource is done, the full set of files in
