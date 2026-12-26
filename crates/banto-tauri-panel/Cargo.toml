@@ -3,6 +3,7 @@ name = "banto-tauri-panel"
 description = "Banto: pop-out panel windows for Tauri v2 (open / focus, closed notice, per-id window geometry memory, close with the main window). ADR-0037"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 # Required by `tauri-plugin`'s build step (it hands the generated permission

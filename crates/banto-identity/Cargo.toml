@@ -3,6 +3,7 @@ name = "banto-identity"
 description = "Banto identity: signed identity assertions (Ed25519), key lists and handover chains, and the refresh rules for sharing users across apps (ADR-0042). Pure - no IO, clock or randomness"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

@@ -3,6 +3,7 @@ name = "admin-template-fw-elev"
 description = "admin-template's UAC-elevated firewall helper (admin-template-fw-elev.exe): adds/removes the one program rule of Issue #219 stage 2 (ADR-0021)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false

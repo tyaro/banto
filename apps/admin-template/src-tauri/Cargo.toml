@@ -3,6 +3,7 @@ name = "admin-template"
 description = "Banto admin template Tauri app"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

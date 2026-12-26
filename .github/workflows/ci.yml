@@ -474,6 +474,14 @@ jobs:
         if: needs.changes.outputs.full != 'false'
         run: cargo test -p banto-tauri-panel --no-default-features
 
+      # #1341: 依存の更新で必要な Rust の版が上がったのに、ワークスペースの `rust-version` が
+      # そのままになるのを見つける。依存の宣言（cargo metadata）を見るだけなので 1 つの OS で足りる。
+      - name: Check rust-version against dependencies
+        if: needs.changes.outputs.full != 'false' && matrix.os == 'ubuntu-latest'
+        run: |
+          node --test scripts/check-rust-version.test.mjs
+          node scripts/check-rust-version.mjs
+
   # banto-storage の PostgreSQL 接続ヘルパ（feature `postgres`）向け統合テスト。
   # 上の `rust` ジョブは default feature（sqlite のみ）でビルドしているため
   # ここに切り出す。実 PostgreSQL への接続が要る唯一のテスト

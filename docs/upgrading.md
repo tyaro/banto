@@ -919,7 +919,10 @@ fixture が commit している ref は現行リリースタグなので、**mai
 | SvelteKit  | `^3.0`（v4.0.0 から。v3.x までは `^2.70`）              |
 | TypeScript | `^6.0`（kit 3 の peer。7 は対象外）                     |
 | Vite       | `^8.3`                                                  |
-| Rust       | stable（`dtolnay/rust-toolchain@stable`、edition 2021） |
+| Rust       | 1.95 以上（`rust-version`。CI は stable、edition 2021） |
+
+`banto-*` を Git 依存で使うアプリの Rust がこれより古いと、cargo はコンパイルの前に版の不足を知らせて止まる
+（`rustup update stable` で上げる）。
 
 組み合わせを変える版（Vite のメジャーなど）は、リリースノートにその旨を書き、fixture の依存の版も揃える
 （fixture の Vite／Svelte 系の devDependencies は `apps/admin-template/package.json` と同じ範囲指定に揃え、

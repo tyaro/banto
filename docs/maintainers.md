@@ -48,6 +48,10 @@
 週次の `tauri-check.yml`・`dock-exhaustive.yml`・`template-acceptance.yml` は、失敗すると追跡用の Issue を起票する
 （`external-consumer.yml` はタグのときだけ）。
 
+**Rust の最低版**（#1341）: rust ジョブの `scripts/check-rust-version.mjs` は、依存が求める版が `rust-version` を
+超えると落ちる。Dependabot の PR で落ちたら、その版の機能や修正が要らなければ依存を据え置き（`dependabot.yml` の
+ignore）、要るなら `rust-version` と README などの記述を上げて `changelog.d/` に書く。
+
 ### 2.1 必須チェックと `changes` ジョブ
 
 - PR の CI は `changes` ジョブが、検証した merge commit の base/head を artifact `ci-verified-base`

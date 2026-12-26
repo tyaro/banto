@@ -16,6 +16,9 @@ members = [
 [workspace.package]
 version = "15.1.0"
 edition = "2021"
+# 最低版（#1341）。依存が求める版を下回らないことを scripts/check-rust-version.mjs が検査する。
+# 上げるときは README などの記述も直す（check:versions が突き合わせる）。
+rust-version = "1.95"
 license = "MIT"
 repository = "https://github.com/tyaro/banto"
 
