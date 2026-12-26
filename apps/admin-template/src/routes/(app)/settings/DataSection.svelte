@@ -11,6 +11,7 @@
 	import { DatabaseBackup, ScrollText } from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
+	import { formatStoredDateTime } from '#lib/banto/dateTime.js';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import { Button, SurfaceCard } from '@banto/ui';
 	import {
@@ -434,7 +435,7 @@
 					{#if pendingRestore}
 						<p class="pending-restore">
 							{m['backup.pendingApplied']()}<strong>
-								{pendingRestore.stagedAt}
+								{formatStoredDateTime(pendingRestore.stagedAt)}
 							</strong>（{metaLine(
 								formatBytes(pendingRestore.sizeBytes),
 								attachmentsLabel(pendingRestore.attachmentCount)
@@ -457,7 +458,7 @@
 											<span class="meta">
 												{metaLine(
 													formatBytes(backup.sizeBytes),
-													backup.createdAt,
+													formatStoredDateTime(backup.createdAt),
 													attachmentsLabel(backup.attachmentCount)
 												)}
 											</span>

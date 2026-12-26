@@ -135,6 +135,25 @@ describe('demo mode: read-only sample audit log (Issue #712)', () => {
 		expect(bounded.asOfId).toBe(5);
 	});
 
+	it('narrows the sample by the LOCAL day, across the day boundary (#1346)', async () => {
+		setupMock.mode = 'demo';
+		vi.stubEnv('TZ', 'Asia/Tokyo');
+		const { listAuditLog } = await import('./auditLogAdmin');
+		const { parseStoredTimestamp } = await import('./dateTime');
+		const day = await listAuditLog(
+			demoParams({
+				pagination: { offset: 0, limit: 500 },
+				filters: [{ field: 'ts', op: 'between', value: ['2026-11-02', '2026-11-03'] }]
+			})
+		);
+		const local = day.rows.map((row) => parseStoredTimestamp(row.ts) as Date);
+		expect(local.length).toBeGreaterThan(0);
+		expect(local.every((date) => date.getDate() === 2 && date.getMonth() === 10)).toBe(true);
+		// Early local morning is the previous day in UTC: it must be in.
+		expect(day.rows.some((row) => row.ts.startsWith('2026-11-01'))).toBe(true);
+		vi.unstubAllEnvs();
+	});
+
 	it('reads the retention config, and refuses to change it', async () => {
 		setupMock.mode = 'demo';
 		const { getAuditConfig, setAuditConfig } = await import('./auditLogAdmin');
@@ -146,6 +165,10 @@ describe('demo mode: read-only sample audit log (Issue #712)', () => {
 	});
 });
 
+function storedDayStart(year: number, month: number, day: number): string {
+	return new Date(year, month - 1, day).toISOString().slice(0, 19).replace('T', ' ');
+}
+
 describe('exportAuditLog (Issue #1298)', () => {
 	const query = {
 		sort: params.sort,
@@ -156,6 +179,36 @@ describe('exportAuditLog (Issue #1298)', () => {
 		]
 	};
 	const overLimit = { rows: [], totalCount: 5001, limit: 5000 };
+	// The `ts` days are sent as the UTC instants where those LOCAL days begin (#1346).
+	const sent = {
+		...query,
+		filters: [
+			{
+				field: 'ts',
+				op: 'between' as const,
+				value: [storedDayStart(2026, 12, 1), storedDayStart(2026, 12, 20)]
+			},
+			...query.filters.slice(1)
+		]
+	};
+
+	it('sends the list the same local days', async () => {
+		setupMock.mode = 'server';
+		initAuth();
+		const fetchMock = vi.fn(async () => Response.json(answer));
+		vi.stubGlobal('fetch', fetchMock);
+		const { listAuditLog } = await import('./auditLogAdmin');
+		const list = { ...query, pagination: params.pagination };
+		await listAuditLog(list);
+		expect(fetchMock).toHaveBeenCalledWith(
+			'/api/audit-log/list',
+			expect.objectContaining({
+				body: JSON.stringify({ ...sent, pagination: params.pagination })
+			})
+		);
+		// The caller's filters (the grid's state) keep the days.
+		expect(list.filters[0].value).toEqual(['2026-12-01', '2026-12-20']);
+	});
 
 	it('POSTs all current filters and sort without a page or boundary, returning an over-limit count', async () => {
 		setupMock.mode = 'server';
@@ -169,7 +222,7 @@ describe('exportAuditLog (Issue #1298)', () => {
 			'/api/audit-log/export',
 			expect.objectContaining({
 				method: 'POST',
-				body: JSON.stringify(query),
+				body: JSON.stringify(sent),
 				headers: expect.objectContaining({ 'X-Banto-Client': 'banto' }),
 				signal
 			})
@@ -182,7 +235,7 @@ describe('exportAuditLog (Issue #1298)', () => {
 		await expect(exportAuditLog(query)).rejects.toMatchObject({
 			body: { kind: 'forbidden', message: 'denied' }
 		});
-		expect(invokeMock).toHaveBeenCalledWith('audit_log_export', { params: query });
+		expect(invokeMock).toHaveBeenCalledWith('audit_log_export', { params: sent });
 	});
 	// [scaffold:audit-csv] begin
 	it('does not send the snapshot to the ordinary desktop export command', async () => {
@@ -195,7 +248,7 @@ describe('exportAuditLog (Issue #1298)', () => {
 			path: '/private/export.csv'
 		});
 		expect(invokeMock.mock.calls).toEqual([
-			['audit_log_export', { params: query }],
+			['audit_log_export', { params: sent }],
 			['audit_log_save_csv', { content: 'header' }]
 		]);
 	});

@@ -37,6 +37,8 @@
 	import { page } from '$app/state';
 	import * as m from '#lib/paraglide/messages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
+	import { formatStoredDateTime } from '#lib/banto/dateTime.js';
+	import { roleLabel } from '#lib/banto/roleLabel.js';
 	import { PageHeader, StatusBadge } from '@banto/ui';
 	import {
 		getAuditConfig,
@@ -105,9 +107,10 @@
 			id: 'ts',
 			header: m['audit.colTs'](),
 			accessor: 'ts',
-			width: 175,
+			width: 220,
 			filterable: true,
-			filterType: 'datetime'
+			filterType: 'datetime',
+			format: (value) => formatStoredDateTime(String(value))
 		},
 		{
 			id: 'actorUsername',
@@ -121,7 +124,8 @@
 			id: 'actorRole',
 			header: m['common.role'](),
 			accessor: (row) => row.actorRole ?? '-',
-			width: 90
+			width: 90,
+			format: (value) => roleLabel(String(value))
 		},
 		{
 			id: 'action',
@@ -491,11 +495,11 @@
 			<h3>{m['audit.detailHeading']({ id: selected.id })}</h3>
 			<dl>
 				<dt>{m['audit.colTs']()}</dt>
-				<dd>{selected.ts}</dd>
+				<dd>{formatStoredDateTime(selected.ts)}</dd>
 				<dt>{m['audit.colUser']()}</dt>
 				<dd>{selected.actorUsername ?? '-'}</dd>
 				<dt>{m['common.role']()}</dt>
-				<dd>{selected.actorRole ?? '-'}</dd>
+				<dd>{selected.actorRole === null ? '-' : roleLabel(selected.actorRole)}</dd>
 				<dt>{m['audit.colActorKind']()}</dt>
 				<dd>{selected.actorKind ?? '-'}</dd>
 				<dt>{m['audit.colAction']()}</dt>

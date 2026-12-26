@@ -22,6 +22,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import * as m from '#lib/paraglide/messages.js';
+	import { roleLabel } from '#lib/banto/roleLabel.js';
 	import { loginBrand } from '#lib/banto/loginBrand.js';
 	import { logoutAndLeave } from '#lib/banto/logout.svelte.js';
 	import { notifyLogoutOutcome } from '#lib/banto/logoutNotice.js';
@@ -184,12 +185,6 @@
 	});
 	const lanShare = $derived(watchLanShare ? lanShareStatus.summary : null);
 
-	const roleLabels = {
-		admin: m['role.admin'],
-		editor: m['role.editor'],
-		viewer: m['role.viewer']
-	} as const;
-
 	async function logout() {
 		// Issue #215/#255, #260 (I-10): log out, confirm the session, and go
 		// to /login only when it is confirmed ended (another tab's login
@@ -337,7 +332,7 @@
 			</a>
 		{/if}
 		{#if !sessionStore.authDisabled}
-			<StatusBadge variant="neutral" label={roleLabels[sessionStore.role]()} />
+			<StatusBadge variant="neutral" label={roleLabel(sessionStore.role)} />
 		{/if}
 	</div>
 

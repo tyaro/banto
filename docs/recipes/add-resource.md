@@ -310,6 +310,13 @@ Excel で保存するときは **「CSV UTF-8（コンマ区切り）」を勧�
 両方を含むセルの内容を Excel が壊して保存することがある（Excel 16.0 build 20625 で確認。例: `改行"と` の `と` が
 別の文字になる）。壊れるのは保存のときなので、取り込みの側では直せない。
 
+## 時刻を画面に出す
+
+DB の `datetime('now')` / `now()::text` の値は **UTC** で、SQLite の形にはゾーンの印が無い
+（`new Date()` に渡すとローカル時刻と誤読する）。画面では `lib/banto/dateTime.ts` の `formatStoredDateTime` を
+列の `format` などで使う（値は変わらず、コピー・CSV は保存された値のまま）。その列を日付の範囲で絞るなら、
+サーバーへ渡す `filters` を `localDayFiltersAsStored` に通す（`auditLogAdmin.ts` が例）。暦日だけの列には使わない。
+
 ## `sqlx::migrate!` は同一DBに1クレートまで
 
 `apps/admin-template/core/src/db.rs` はアプリ自身のスキーマを

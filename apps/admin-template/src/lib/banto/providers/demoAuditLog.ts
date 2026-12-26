@@ -43,7 +43,8 @@ function buildRows(): AuditLogEntry[] {
 		const id = rows.length + 1;
 		rows.push({
 			id,
-			ts: new Date(base + id * 47 * 60 * 1000).toISOString(),
+			// The stored form of the real table: UTC without a zone mark.
+			ts: new Date(base + id * 47 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' '),
 			actorUsername: actor?.name ?? null,
 			actorId: actor?.id ?? null,
 			actorRole: actor?.role ?? null,
