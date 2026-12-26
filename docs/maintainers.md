@@ -166,6 +166,9 @@ ignore）、要るなら `rust-version` と README などの記述を上げて `
    - CHANGELOG の B 節（テンプレート）は、`git diff --stat vX.Y.Z HEAD -- apps/admin-template/src` で
      取り込むファイルを洗う（v7.6.0 で ShellMenubar・Header・dashboardMemo が漏れた）。
    - 公開の union に種類を足した版は、型エラーの注意に全部の union を挙げる。
+   - 必須の作業がある版（メジャーは全部。minor・patch は「消費側への注意」に手作業を書いた版）なら、
+     [upgrading.md「版ごとの必ずやること」](upgrading.md#版ごとの必ずやること)の表の一番上に 1 行足す（**タグの前に**）。
+     メジャーの行が無いと `pnpm check:doc-links` が落ちる。minor・patch の行は機械で確かめないので、ここで判断する。
    - 移行手順の「変更不要」は、どの経路の利用者に当てはまるかまで限る（例: `serialize()` → `hydrate()` なら不要だが、
      文字列を JSON として読んで `replaceLayout` に渡すなら `saved: true` が要る、#746）。
    - マージの直前に main を取り込み、`pnpm changelog:check --require-empty` で断片が 0 件なのを確かめる。
