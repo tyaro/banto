@@ -3028,6 +3028,19 @@ function removeBantoReleaseOnly() {
 			`    "changelog:collect": "node scripts/changelog-collect.mjs",\n`,
 		''
 	);
+	// README の案内も一緒に消す（#1340）。残すと、無い SECURITY.md へ誘導する。書き換え済みの README は触らない。
+	swapText(
+		'README.md',
+		'README: 脆弱性の報告の案内を除去（SECURITY.md は banto 本体専用）',
+		`## セキュリティ\n\n脆弱性は公開の Issue に書かず、[SECURITY.md](SECURITY.md) の手順で非公開で知らせてください。\n\n`,
+		''
+	);
+	swapText(
+		'README.en.md',
+		'README.en: 脆弱性の報告の案内を除去（SECURITY.md は banto 本体専用）',
+		`Report vulnerabilities privately, not in a public issue: see [SECURITY.md](SECURITY.md).\n\n`,
+		''
+	);
 	for (const e of BANTO_RELEASE_ONLY) {
 		if (e.kind === 'dir') removeDir(e.path, e.label);
 		else removeFile(e.path, e.label);

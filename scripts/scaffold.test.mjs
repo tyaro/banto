@@ -585,6 +585,38 @@ test('Git 管理のファイルに、開発機の絶対パスが無い（#1335�
 	assert.deepEqual(hits, []);
 });
 
+test('どのプリセットでも、banto の脆弱性の報告先と、消えた SECURITY.md への案内を残さない（#1340）', () => {
+	for (const preset of ['minimal', 'standard', 'full', 'display']) {
+		const dir = copyRepo();
+		try {
+			const res = runIn(dir, ['--preset', preset, '--strict']);
+			assert.equal(res.status, 0, `${preset} が失敗:\n${res.stdout}\n${res.stderr}`);
+			assert.ok(!fs.existsSync(path.join(dir, 'SECURITY.md')), preset);
+			for (const rel of ['README.md', 'README.en.md'])
+				assert.doesNotMatch(
+					fs.readFileSync(path.join(dir, rel), 'utf8'),
+					/SECURITY\.md|security\/advisories/,
+					`${preset}: ${rel}`
+				);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}
+});
+
+test('自分のアプリ向けに書き換えた README でも scaffold は成功し、その中身を変えない（#1340）', () => {
+	const dir = copyRepo();
+	try {
+		const own = '# My App\n\n報告先は [SECURITY.md](SECURITY.md)。\n';
+		fs.writeFileSync(path.join(dir, 'README.md'), own);
+		const res = runIn(dir, ['--preset', 'standard']);
+		assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+		assert.equal(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), own);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('チャートと dock を外す minimal では、ダッシュボードの登録・KPI・ページにその参照（未使用警告の元）が残らない', () => {
 	// #716 W1: ページはチャートを import しない。チャートは登録の行 + 部品のファイルで、
 	// scaffold は `[scaffold:charts]` / `[scaffold:dock]` の領域と部品を消す。
