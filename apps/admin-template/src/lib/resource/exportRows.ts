@@ -1,5 +1,6 @@
 /**
- * Reads EVERY row the conditions match, page by page, for the CSV export (#1325).
+ * Reads EVERY row the conditions match, page by page: the CSV export (#1325) and
+ * the daily report (#1324).
  *
  * The pages line up because the order is total: banto-storage and the InMemory
  * provider break ties on the sort columns by the unique key (#243), and an
@@ -20,9 +21,9 @@ import { ROW_READ_LIMIT } from './rowLimit';
 
 export type ReadAllRowsResult<Row> =
 	| { kind: 'ok'; rows: Row[] }
-	/** The data moved during both reads: nothing to export. */
+	/** The data moved during both reads: there are no rows to use. */
 	| { kind: 'changed' }
-	/** `isActive` turned false (screen left, session changed): say and save nothing. */
+	/** `isActive` turned false (screen left, session changed, read replaced): say and save nothing. */
 	| { kind: 'stopped' };
 
 export interface ReadAllRowsOptions {

@@ -6210,9 +6210,9 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(page.getByText(note)).toHaveCount(0);
 	});
 
-	// #1325: the client-mode list and the report read at most 20,000 rows and must say so. The
-	// server's count is raised in the answer: the demo data never reaches the limit.
-	test('13k9b. items: a list and a report cut at the row limit say so', async () => {
+	// #1325: the client-mode list reads at most 20,000 rows and must say so. The server's count is
+	// raised in the answer: the demo data never reaches the limit.
+	test('13k9b. items: a list cut at the row limit says so', async () => {
 		const patch = async (route: Route) => {
 			const request = route.request();
 			const body = request.postDataJSON() as { pagination?: { limit?: number } } | null;
@@ -6238,16 +6238,143 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			);
 			await chooseItemsMode(page, { trigger: '表示', item: '全件を読み込む（グループ化できる）' });
 			await expect(notice).toBeVisible();
-
-			if (HAS_REPORT) {
-				await page.goto('/items/report');
-				await expect(page.locator('.report-body')).toContainText('注意: 全20,005件のうち先頭');
-				await page.emulateMedia({ media: 'print' });
-				await expect(page.getByText('注意: 全20,005件のうち先頭')).toBeVisible();
-			}
 		} finally {
-			await page.emulateMedia({ media: null });
 			await page.unroute('**/api/items/list', patch);
+		}
+	});
+
+	// #1324: the report prints totals, so it reads every row, page by page. A page is 20,000 rows:
+	// the answers are stand-ins that give 3 of 7 rows at the asked offset, so no large data is made.
+	test('13k9c. items: the report adds up every page, and draws nothing from a part of them', async () => {
+		test.skip(!HAS_REPORT, 'needs @banto/report');
+		const itemsList = (url: URL) => url.pathname === '/api/items/list';
+		const rows = Array.from({ length: 7 }, (_, i) => ({
+			id: i + 1,
+			name: `帳票 ${i + 1}`,
+			price: 100,
+			stock: 101 + i,
+			updatedAt: '2026-01-01T00:00:00Z',
+			version: 1
+		}));
+		let mode: 'ok' | 'fail' | 'moving' | 'hold' = 'ok';
+		let offsets: number[] = [];
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const answer = async (route: Route) => {
+			const body = route.request().postDataJSON() as { pagination: { offset: number } };
+			const { offset } = body.pagination;
+			offsets.push(offset);
+			if (mode === 'fail' && offset > 0) {
+				return route.fulfill({
+					status: 500,
+					contentType: 'application/json',
+					body: JSON.stringify({ kind: 'storage', message: 'internal error (id: 5e6f7a8b)' })
+				});
+			}
+			// `moving`: a row before the boundary is gone each time the next page is asked for.
+			const from = mode === 'moving' && offset > 0 ? offset + 1 : offset;
+			let answered = rows.slice(from, from + 3);
+			if (mode === 'hold') {
+				// The first request only: its answer is old (stock 1) when it arrives.
+				mode = 'ok';
+				answered = answered.map((row) => ({ ...row, stock: 1 }));
+				await held;
+			}
+			await route.fulfill({ json: { rows: answered, totalCount: rows.length } });
+		};
+		const events = (url: URL) => url.pathname === '/api/events';
+		let signal = () => {};
+		const signalled = new Promise<void>((resolve) => (signal = resolve));
+		const unauthorized = async (route: Route) => {
+			await signalled;
+			await route.fulfill({
+				status: 401,
+				contentType: 'application/json',
+				body: JSON.stringify({ kind: 'unauthorized', message: 'unauthorized' })
+			});
+		};
+		let restoreChecks: (() => Promise<void>) | undefined;
+		const report = page.locator('.report-body');
+		const reload = page.getByRole('button', { name: '再読み込み', exact: true });
+		// 101 + … + 107
+		const totals = '商品総数は 7件、在庫合計は 728個';
+		let createdId: number | undefined;
+		await page.route(itemsList, answer);
+		try {
+			await page.goto('/items/report');
+			await expect(report).toContainText(totals);
+			await expect(report).not.toContainText('注意');
+			expect(offsets).toEqual([0, 2, 4]);
+			await page.emulateMedia({ media: 'print' });
+			await expect(page.getByText(totals)).toBeVisible();
+			await page.emulateMedia({ media: null });
+
+			// The second page fails: no report of the first page's rows.
+			mode = 'fail';
+			await page.reload();
+			await expect(loadFailed()).toContainText('(ID: 5e6f7a8b)');
+			await expect(report).toHaveCount(0);
+
+			// The data moves during both reads: no report; a reload reads it again.
+			mode = 'moving';
+			offsets = [];
+			await reload.click();
+			await expect(
+				page.getByRole('alert').filter({ hasText: '読み込みの間にデータが変わったため' })
+			).toBeVisible();
+			await expect(report).toHaveCount(0);
+			expect(offsets).toEqual([0, 2, 0, 2]);
+			mode = 'ok';
+			await reload.click();
+			await expect(report).toContainText(totals);
+
+			// A change takes the drawn report away (its numbers are known to be old), until
+			// the new read is in. A change while a read is in flight: the newer read is drawn, and the replaced one
+			// asks for no further page.
+			mode = 'hold';
+			offsets = [];
+			createdId = (await itemsApi('POST', '/api/items', {
+				name: 'E2E帳票の通知',
+				price: 1,
+				stock: 1
+			}))!.id;
+			await expect.poll(() => offsets).toEqual([0]);
+			await expect(report).toHaveCount(0);
+			await expect(page.getByRole('button', { name: '印刷', exact: true })).toHaveCount(0);
+			await itemsApi('DELETE', `/api/items/${createdId}`);
+			createdId = undefined;
+			await expect.poll(() => offsets).toEqual([0, 0, 2, 4]);
+			const late = page.waitForResponse((response) => itemsList(new URL(response.url())));
+			release();
+			await late;
+			await page.waitForTimeout(500);
+			await expect(report).toContainText(totals);
+			expect(offsets).toEqual([0, 0, 2, 4]);
+
+			// A session check that fails for a moment (the event stream answers 401, then the
+			// check a 500) leaves the report as it is.
+			await page.route(events, unauthorized);
+			await page.reload();
+			await expect(report).toContainText(totals);
+			offsets = [];
+			restoreChecks = await failSessionChecks(page);
+			const failedCheck = page.waitForResponse(
+				(response) =>
+					new URL(response.url()).pathname === '/api/auth/identity' && response.status() === 500
+			);
+			signal();
+			await (await failedCheck).finished();
+			await page.waitForTimeout(500);
+			await expect(report).toContainText(totals);
+			expect(offsets).toEqual([]);
+		} finally {
+			release();
+			signal();
+			await restoreChecks?.();
+			await page.unroute(events, unauthorized);
+			await page.emulateMedia({ media: null });
+			await page.unroute(itemsList, answer);
+			if (createdId !== undefined) await itemsApi('DELETE', `/api/items/${createdId}`);
 		}
 	});
 

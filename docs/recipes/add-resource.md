@@ -252,6 +252,31 @@ create/update/delete の監査 `detail.changes` は変更表用の予約キー�
 ある一時点の厳密なスナップショットではなく、読み終えた範囲の中で同じ数の行が追加・削除されたり、
 行が更新されたりしても検出できない（その時点の正確な控えが要るときはバックアップを使う）。
 
+## 全件が要る処理の書き方（Issue #1324）
+
+合計・帳票・出力・取込先との突き合わせなど、条件に合う**全件**が要る処理は次のとおり書く。
+
+- **`pagination` を省かない。** 今は省くと全件が返るが、一覧の API に上限が入ると、同じ呼び出しのまま
+  一部の行だけになり得る。
+- **全件が要るなら `readAllRows`**（`apps/admin-template/src/lib/resource/exportRows.ts`）で分けて読む。
+  結果が `ok` のときだけ行を使う。`changed`（読む間にデータが動いた）と `stopped`（`isActive` が
+  `false`）では使わず、要求の失敗は例外で届く。CSV 出力と日報（`routes/(app)/items/report`）が例。
+- **画面に出し続ける行**は、1 回で `ROW_READ_LIMIT` まで読み、`rowsTruncated` で超えたと分かれば
+  画面で知らせる（`lib/resource/rowLimit.ts`）。
+- `readAllRows` はある一時点の写しではない（上の「一覧の CSV 出力が保証しないこと」と同じ限界）。
+
+派生アプリで確かめるときは、一覧を読んでいる箇所を探し、それぞれが `pagination` を渡しているかと、
+全件のつもりかを見る。
+
+```bash
+# 画面側（DataProvider と一覧の composable）
+grep -rnE "getList|createListResource|createSnapshotListResource" src
+# Rust 側（サービスを直接呼ぶ所）
+grep -rnE "ListParams::default\(\)|pagination: None" src-tauri crates --include=*.rs
+```
+
+API を直接呼ぶクライアント（`fetch`・`invoke`）は、上の検索に掛からないので別に見る。
+
 ## CSV インポートの文字コード
 
 CSV インポートが読める文字コードは **UTF-8（BOM の有無は問わない）と Shift_JIS（CP932）**。
