@@ -36,9 +36,12 @@
 //! seed `server.viewer_public = true` at startup so LAN clients may mint a
 //! viewer-public grant session through `POST /api/auth/grant/publicViewer`
 //! without logging in - Issue #189, `docs/design/viewer-public-plan.md` §3.1-5,
-//! ADR-0012; grants in general: ADR-0017).
+//! ADR-0012; grants in general: ADR-0017),
+//! `BANTO_PG_MAX_CONNECTIONS` (the most connections the PostgreSQL pool opens,
+//! 2 to 10000; default `5`, also when empty; surrounding whitespace is ignored;
+//! checked but not used for SQLite).
 //!
-//! Any other value of those three stops the start before the database is
+//! Any other value of those four stops the start before the database is
 //! opened, naming every wrong one (exit code 2). An address or port that
 //! cannot be listened on stops it with what to do next (exit code 1).
 //! Issue #1333.
@@ -113,14 +116,17 @@
 // process-wide state (console mode) and must be called once.
 #[path = "banto_serve_parts/password_input.rs"]
 mod password_input;
-// The checks of `PORT`, `BANTO_BIND` and `BANTO_VIEWER_PUBLIC` (Issue #1333).
+// The checks of `PORT`, `BANTO_BIND`, `BANTO_VIEWER_PUBLIC` and
+// `BANTO_PG_MAX_CONNECTIONS` (Issue #1333).
 #[path = "banto_serve_parts/server_env.rs"]
 mod server_env;
 
 use admin_template_core::assets::FrontendAssets;
 use admin_template_core::audit::AuditLogService;
 use admin_template_core::backup::BackupService;
-use admin_template_core::db::{display_target, init_db_from_target, is_postgres_url};
+use admin_template_core::db::{
+    display_target, init_db_from_target_with_pg_max_connections, is_postgres_url,
+};
 use admin_template_core::events::event_channel;
 use admin_template_core::first_account::{create_admin_and_require_login, NewAdmin};
 use admin_template_core::first_boot::seed_first_boot_settings;
@@ -687,11 +693,13 @@ async fn main() {
         std::env::var_os("PORT").as_deref(),
         std::env::var_os("BANTO_BIND").as_deref(),
         std::env::var_os("BANTO_VIEWER_PUBLIC").as_deref(),
+        std::env::var_os("BANTO_PG_MAX_CONNECTIONS").as_deref(),
     );
     let server_env::ServerEnv {
         port,
         bind,
         viewer_public: seed_viewer_public,
+        pg_max_connections,
     } = match env {
         Ok(env) => env,
         Err(errors) => {
@@ -766,7 +774,7 @@ async fn main() {
     // A database that cannot be opened (a pre-v8 one among them) stops the
     // start with one message and exit code 1, like the checks below - not a
     // panic (Issue: v8 pre-release check, #757).
-    let db = match init_db_from_target(&db_path).await {
+    let db = match init_db_from_target_with_pg_max_connections(&db_path, pg_max_connections).await {
         Ok(db) => db,
         Err(err) => {
             eprintln!("banto-serve: 起動できません: {err}");
