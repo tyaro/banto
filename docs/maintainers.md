@@ -52,7 +52,9 @@
 
 **CodeQL**（`codeql.yml`、#1342）: 必須ではないが、結果は Security タブの Code scanning で見る。指摘は、直すか、
 理由を付けて閉じる（Rust は試験コードへの誤検知が多い）。**指摘の中身を公開の Issue・PR・コミットに書かない**。
-失敗しても起票はしない。
+ただし PR の差分への指摘は、GitHub が PR の注釈として出すので誰でも読める。マージ前の変更への指摘なので許し、
+直してからマージする。既にリリースしたコードにも当てはまる指摘なら、注釈には返信せず、非公開の報告と同じに扱う。
+失敗しても起票はしないので、週次の結果は Actions の `CodeQL` と Security タブで見る。
 
 **Rust の最低版**（#1341）: rust ジョブの `scripts/check-rust-version.mjs` は、依存が求める版が `rust-version` を
 超えると落ちる。Dependabot の PR で落ちたら、その版の機能や修正が要らなければ依存を据え置き（`dependabot.yml` の
