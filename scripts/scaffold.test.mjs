@@ -527,6 +527,62 @@ test('--list-banto-only は removeBantoReleaseOnly の消す path と一致す�
 	for (const p of listed) assert.ok(plan.includes(p), `計画に ${p} が無い`);
 });
 
+// --- 派生アプリに本体専用の物を残さない（#1335） -------------------------------
+
+const WORKFLOWS = '.github/workflows';
+const readRepo = (rel) =>
+	fs.readFileSync(path.join(repoRoot, rel), 'utf8').replaceAll('\r\n', '\n');
+
+/** `jobs:` 直下のジョブごとの本文。 */
+function jobsOf(yml) {
+	const body = yml.slice(yml.indexOf('\njobs:\n') + '\njobs:\n'.length);
+	return body.split(/^(?= {2}[\w-]+:\n)/m).filter((s) => /^ {2}[\w-]+:\n/.test(s));
+}
+
+test('本体専用のワークフローは scaffold が消し、消さないコピーでも走らない（#1335）', () => {
+	const listed = run(['--list-banto-only'], '').stdout.split(/\r?\n/).filter(Boolean);
+	for (const name of ['deploy-demo', 'template-acceptance', 'external-consumer'])
+		assert.ok(listed.includes(`${WORKFLOWS}/${name}.yml`), `${name}.yml が一覧に無い`);
+	for (const rel of listed.filter((p) => p.startsWith(`${WORKFLOWS}/`))) {
+		const jobs = jobsOf(readRepo(rel));
+		assert.ok(jobs.length > 0, `${rel}: ジョブを読めない`);
+		for (const job of jobs) {
+			// needs を持つジョブは、前のジョブが飛べば一緒に飛ぶ。
+			if (/^ {4}needs:/m.test(job)) continue;
+			assert.match(
+				job,
+				/^ {4}if:.*(\n {6}.*)*?github\.repository == 'tyaro\/banto'/m,
+				`${rel}: ${job.split('\n')[0].trim()} に本体だけで走る if が無い`
+			);
+		}
+	}
+	// 残るワークフローは、Pages への公開も tyaro/banto の固定も持たない。
+	for (const name of fs.readdirSync(path.join(repoRoot, WORKFLOWS))) {
+		const rel = `${WORKFLOWS}/${name}`;
+		if (listed.includes(rel)) continue;
+		const code = readRepo(rel).replace(/^\s*#.*$/gm, '');
+		assert.doesNotMatch(code, /actions\/deploy-pages|tyaro\/banto(?![\w-])/, rel);
+	}
+});
+
+test('Git 管理のファイルに、開発機の絶対パスが無い（#1335）', () => {
+	const res = spawnSync('git', ['ls-files', '-z'], { cwd: repoRoot, encoding: 'utf8' });
+	assert.equal(res.status, 0, res.stderr);
+	// 設定は、ドライブ文字で始まるパスを一切持たない。ほかのコードは、開発機の形（D:\develop\…、
+	// 実在しそうな利用者のフォルダ）だけを見る（テストの `C:\Program Files`・`C:\Users\me` 等は正当）。
+	// 文書（.md）は例示があるので対象外。
+	const config = /^(\.claude|\.github|\.vscode)\/|(^|\/)package\.json$/;
+	const anyDrive = /(?<![A-Za-z])[A-Za-z]:(\\{1,2}|\/(?!\/))[A-Za-z]/;
+	const devMachine = /(?<![A-Za-z])[A-Za-z]:[\\/]+(develop[\\/]|Users[\\/]+(?!Public\b)\w{3,})/;
+	const hits = [];
+	for (const file of res.stdout.split('\0')) {
+		if (!/\.(json|toml|ya?ml|[cm]?[jt]s|svelte|rs|ps1|sh|cmd|bat|nsh)$/.test(file)) continue;
+		if (file === 'scripts/scaffold.test.mjs') continue;
+		if ((config.test(file) ? anyDrive : devMachine).test(readRepo(file))) hits.push(file);
+	}
+	assert.deepEqual(hits, []);
+});
+
 test('チャートと dock を外す minimal では、ダッシュボードの登録・KPI・ページにその参照（未使用警告の元）が残らない', () => {
 	// #716 W1: ページはチャートを import しない。チャートは登録の行 + 部品のファイルで、
 	// scaffold は `[scaffold:charts]` / `[scaffold:dock]` の領域と部品を消す。

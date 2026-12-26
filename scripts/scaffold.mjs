@@ -88,6 +88,17 @@ const BANTO_RELEASE_ONLY = [
 		path: 'scripts/external-fixture-set-ref.test.mjs',
 		label: 'fixture の ref 書き換えスクリプトのテスト削除（banto 本体専用）'
 	},
+	// ライブデモの公開（BASE_PATH が /banto 固定）とテンプレート自体の受け入れ（#1335）。
+	{
+		kind: 'file',
+		path: '.github/workflows/deploy-demo.yml',
+		label: 'deploy-demo ワークフロー削除（banto 本体専用）'
+	},
+	{
+		kind: 'file',
+		path: '.github/workflows/template-acceptance.yml',
+		label: 'template-acceptance ワークフロー削除（banto 本体専用）'
+	},
 	// CHANGELOG の断片（#1378）。中身は banto 本体の変更の記録で、まとめるのは本体のリリース手順。
 	{
 		kind: 'dir',
@@ -3000,6 +3011,7 @@ function applyDisplayDefaults() {
 // ref 書き換えスクリプト。banto 本体のリリース検証（docs/upgrading.md §8.2）に
 // しか使わない。verify-architecture の rule `external-consumer-fixture` は
 // fixture が無ければ対象外としてスキップする。
+// ライブデモの公開とテンプレートの受け入れのワークフロー（#1335）も本体だけのもの。
 // CHANGELOG の断片の仕組み（#1378）も同じで、ci.yml の step はスクリプトが無ければ飛ぶ。
 function removeBantoReleaseOnly() {
 	// 資産の区間の外なので、削除系の drop ではなく置き換えで消す。

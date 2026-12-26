@@ -77,6 +77,38 @@ Banto は**コピーして使う**前提のテンプレート（[template-scope.
 - トラックA の文書（`docs/`・`AGENTS.md`・`CLAUDE.md`）の削除。アップストリームを
   追わずハードフォークするなら不要になれば削除してよい（テンプレートの「すべては
   削除可能」方針、[README「ドキュメントの2トラック」](../../README.md#ドキュメントの2トラック)）
+- banto 本体専用の物の削除（下記）
+
+## コピー先に残る banto 本体の物
+
+`pnpm scaffold`（どのプリセットでも）は、次の本体専用の物を消す。一覧は
+`node scripts/scaffold.mjs --list-banto-only`。
+
+- ワークフロー `deploy-demo.yml`（ライブデモの公開）・`template-acceptance.yml`（テンプレート自体の
+  受け入れ）・`external-consumer.yml`（Git 依存の検証）
+- `fixtures/external-consumer/`・`changelog.d/` と、それぞれのスクリプト
+
+scaffold を使わず rename だけのコピーでは、これらは残る。上の 3 つのワークフローは
+`github.repository == 'tyaro/banto'` のときだけ走るので、何もしない（要らなければ消してよい）。
+
+どちらの場合も残るが、そのままで害は無いもの（要らなければ消してよい）:
+
+- `CHANGELOG.md`・`docs/reviews/`・`docs/design/`・`docs/history/`・`docs/adr/` — banto の記録。
+  消すときは、そこを指すリンクを `pnpm check:doc-links` で確かめる
+- `tyaro/banto` を指す URL（文書・コメント・各パッケージの README）と、`--repo` を指定しなかったときの
+  `repository`
+- ワークフロー `dock-exhaustive.yml`（`@banto/dock-svelte` の週次の総当たりテスト。`packages/` を
+  持つ間は通る）・`visual-baselines.yml`（手動実行だけ。display プリセットは消す）
+- `.github/dependabot.yml`・`.claude/launch.json` — コピー先でもそのまま使える
+
+`ci.yml`・`tauri-check.yml` はコピー先の CI として使う。週次の `tauri-check.yml`・`dock-exhaustive.yml`
+は、失敗すると**コピー先の**リポジトリに Issue を立てる。
+
+### 自分のアプリのデモを GitHub Pages に公開するとき
+
+`deploy-demo.yml` を雛形にし、build ジョブの `if` の値を自分の `<owner>/<repo>` に、`BASE_PATH`
+（とジョブ名）を `/<repo>` に直す。`pnpm scaffold` を使うなら、実行前に別の名前（例
+`deploy-pages.yml`）へ写しておく（元の名前のファイルは scaffold が消す）。
 
 ## 別リポジトリから git 依存として参照する場合
 

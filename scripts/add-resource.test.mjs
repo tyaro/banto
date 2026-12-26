@@ -671,30 +671,38 @@ test('CLI: --dry-run は計画だけを出し、何も書かない。既定は n
 	});
 });
 
-test('scaffold のどのプリセットの後でも、全部のアンカーが残っていて生成できる', () => {
-	for (const preset of ['minimal', 'standard', 'full', 'display']) {
-		withCopy((dir) => {
-			const res = spawnSync(
-				process.execPath,
-				[path.join(dir, 'scripts/scaffold.mjs'), '--preset', preset],
-				{ cwd: dir, encoding: 'utf8' }
-			);
-			assert.equal(res.status, 0, `scaffold ${preset} が失敗:\n${res.stdout}\n${res.stderr}`);
-			// display は items の migration（0001・0009・0011）を消すが、番号は最大の次のまま。
-			const number = migrationNumber(dir, 1);
-			const plan = planAddResource(dir, 'orders', ORDERS);
-			assert.equal(
-				plan.created[0].file,
-				`${APP}/core/migrations-sqlite/${number}_orders.sql`,
-				`${preset}: migration の番号`
-			);
-			applyPlan(dir, plan);
-			if (preset === 'display')
-				assert.equal(fs.existsSync(path.join(dir, `${APP}/core/src/items.rs`)), false);
-			assert.match(
-				read(dir, `${APP}/src/lib/banto/resources/index.ts`),
-				/resources\.push\(ordersResource\);/
-			);
-		});
+// このテストはテンプレートそのもの（scaffold 前）にプリセットを当てる。scaffold 済みの派生アプリ
+// でも ci.yml はこのファイルを流すので、本体専用の fixture が無ければ飛ばす（#1335）。
+const PRISTINE = fs.existsSync(path.join(repoRoot, 'fixtures/external-consumer'));
+
+test(
+	'scaffold のどのプリセットの後でも、全部のアンカーが残っていて生成できる',
+	{ skip: !PRISTINE },
+	() => {
+		for (const preset of ['minimal', 'standard', 'full', 'display']) {
+			withCopy((dir) => {
+				const res = spawnSync(
+					process.execPath,
+					[path.join(dir, 'scripts/scaffold.mjs'), '--preset', preset],
+					{ cwd: dir, encoding: 'utf8' }
+				);
+				assert.equal(res.status, 0, `scaffold ${preset} が失敗:\n${res.stdout}\n${res.stderr}`);
+				// display は items の migration（0001・0009・0011）を消すが、番号は最大の次のまま。
+				const number = migrationNumber(dir, 1);
+				const plan = planAddResource(dir, 'orders', ORDERS);
+				assert.equal(
+					plan.created[0].file,
+					`${APP}/core/migrations-sqlite/${number}_orders.sql`,
+					`${preset}: migration の番号`
+				);
+				applyPlan(dir, plan);
+				if (preset === 'display')
+					assert.equal(fs.existsSync(path.join(dir, `${APP}/core/src/items.rs`)), false);
+				assert.match(
+					read(dir, `${APP}/src/lib/banto/resources/index.ts`),
+					/resources\.push\(ordersResource\);/
+				);
+			});
+		}
 	}
-});
+);
