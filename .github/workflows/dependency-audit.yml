@@ -8,8 +8,8 @@
 # `cargo audit`。無視の一覧は `.cargo/audit.toml`）。共通の reusable workflow にしないのは、
 # ci.yml の必須チェックの名前が変わるため。違いは、開発依存も見る step を週次だけに持つこと。
 #
-# 公開リポジトリでも使えるよう、起票する本文には run へのリンクと対処の入口だけを書き、
-# 脆弱性の中身は書かない。
+# 起票する本文には run へのリンクと対処の入口だけを書き、脆弱性の中身は書かない。公開リポジトリでは
+# run のログ（監査の結果）を誰でも読めるが、載るのは公表済みの勧告だけ。未公表の脆弱性はここでは扱わない。
 #
 # サードパーティのアクションは commit SHA で固定する（ci.yml の冒頭の方針）。
 name: Weekly dependency audit
@@ -86,6 +86,18 @@ jobs:
           script: |
             const label = 'dependency-audit-failure';
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            // 重複の検知はラベルで行うので、無ければ先に作る（コピー先の初回も同じ）。
+            try {
+              await github.rest.issues.createLabel({
+                ...context.repo,
+                name: label,
+                color: 'd93f0b',
+                description: '週次の依存の監査の失敗（dependency-audit.yml）'
+              });
+            } catch (error) {
+              // 422 = 既にある。ほかの失敗は隠さない。
+              if (error.status !== 422) throw error;
+            }
             const { data: open } = await github.rest.issues.listForRepo({
               ...context.repo,
               state: 'open',
