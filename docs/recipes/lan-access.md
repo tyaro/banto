@@ -312,6 +312,25 @@ embed-ui`を省略すると組み込みのプレースホルダページを返�
 （[no-login-app.md](no-login-app.md)「ヘッドレスの最初の管理者」）。初回セットアップの口
 （`POST /api/auth/setup`・`BANTO_ALLOW_SETUP`）は v8.0.0 で無くなった。
 
+**停止**（#1329）: Ctrl-C のほか、SIGTERM（`systemctl stop`・`docker stop`）、Windows では
+Ctrl-Break・コンソールのウィンドウを閉じる・システムのシャットダウンでも、同じ停止処理を通る
+（新しい書き込みを断り、受け付けた書き込みを最大 10 秒待つ。[ADR-0035](../adr/0035-detached-writes.md)）。
+どの合図で止まったかは `shutting down (SIGTERM)` のように表示する。待受を始める前
+（起動処理・マイグレーションの最中）の合図は、OS の既定どおりにそのまま終わる。
+
+- **SIGHUP は受けない**。受けると `nohup` の「SIGHUP を無視する」設定を上書きし、端末を閉じただけで
+  止まるため。SIGHUP では OS の既定（停止処理なしで終了。`nohup` の下では無視）のまま。
+- **Windows の猶予**: ウィンドウを閉じる・シャットダウンは、OS が待つ時間が決まっている
+  （[Microsoft の文書](https://learn.microsoft.com/en-us/windows/console/handlerroutine#timeouts)では、
+  閉じる操作は既定 5 秒、シャットダウンはサービスが既定 20 秒・それ以外が既定 5 秒）。上の 10 秒より
+  短いことがあり、間に合わない書き込みは残り得る（DB のトランザクションは確定か取り消しのどちらかになる）。
+- **ログオフの合図は受けない**。Windows はこれをサービスにだけ、**どの利用者の**ログオフでも送るので、
+  受けるとサービスとして動かしたサーバーが他人のログオフで止まる。同じ文書によれば、対話で動かしている
+  プログラムにはログオフ・シャットダウンの通知が届かない（その前に終了させられる）。この場合に停止処理が
+  走ることは確かめていない。止める前にサーバーを止めること。
+- 停止を待っている最中にもう一度合図を送ると、Windows では待たずに終わる。Unix では無視するので、
+  急ぐときは SIGKILL。
+
 詳細（PostgreSQL は `--features postgres` でのビルドが必要、`BANTO_VIEWER_PUBLIC` は
 設定を永続化するので外しても OFF に戻らない等）は
 `apps/admin-template/core/src/bin/banto-serve.rs` 冒頭の doc コメントが一次情報。

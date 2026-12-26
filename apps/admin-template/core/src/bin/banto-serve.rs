@@ -77,6 +77,14 @@
 //! screen, or a fresh DB. It only ever sets the one flag; `server.enabled`
 //! and the bind/port keys are left exactly as they were.
 //!
+//! ## Stopping
+//!
+//! Ctrl-C, SIGTERM (`systemctl stop`, `docker stop`) and on Windows also
+//! Ctrl-Break, closing the console and a system shutdown take the same way
+//! out: no new writes are taken and the accepted ones are waited for, with an
+//! upper bound (ADR-0035). The signals, and why SIGHUP and logoff are not
+//! among them: `admin_template_core::stop_signal` (Issue #1329).
+//!
 //! `--features system-metrics` (ON by default, ADR-0013, Issue #185): wires a
 //! `SystemMetricsSampler` into the System Info card's `metrics` field. Off
 //! (`--no-default-features`), or on an unsupported host, `metrics` is `null`.
@@ -99,6 +107,7 @@ use admin_template_core::resources::AppResources;
 use admin_template_core::rest::{api_router, resources_router, user_auth_state, Services};
 use admin_template_core::settings::SettingsService;
 use admin_template_core::startup::{self, sqlite_attachments_dir, sqlite_restore_manifest, Wiring};
+use admin_template_core::stop_signal::StopSignals;
 use admin_template_core::system_info::SystemInfoService;
 #[cfg(feature = "system-metrics")]
 use admin_template_core::system_metrics::SystemMetricsSampler;
@@ -519,6 +528,13 @@ async fn backup(args: &[String], db_target: &str) -> i32 {
             1
         }
     }
+}
+
+/// Prints a line of the stop sequence. `println!` / `eprintln!` panic when the
+/// output is gone (a closed console, a pipe whose reader ended), and that would
+/// skip the stop itself (Issue #1329): here a failed write is ignored.
+fn print_on_stop(mut out: impl std::io::Write, line: std::fmt::Arguments<'_>) {
+    let _ = writeln!(out, "banto-serve: {line}");
 }
 
 #[tokio::main]
@@ -1025,6 +1041,11 @@ async fn main() {
             .merge(static_router::<FrontendAssets>()),
     );
 
+    // Issue #1329: the handlers are installed before the listener opens, so no
+    // signal is missed once the server can accept a write.
+    let stop_signals =
+        StopSignals::register().expect("banto-serve: could not register the stop signal handlers");
+
     let server = start(
         ServerConfig {
             bind: bind.clone(),
@@ -1064,10 +1085,11 @@ async fn main() {
     }
     println!("banto-serve: press Ctrl-C to stop");
 
-    tokio::signal::ctrl_c()
-        .await
-        .expect("failed to listen for ctrl-c");
-    println!("banto-serve: shutting down");
+    let signal = stop_signals.wait().await;
+    print_on_stop(
+        std::io::stdout(),
+        format_args!("shutting down ({})", signal.name()),
+    );
     backup_shutdown.stop_postgres_backups();
     // Issue #793 / ADR-0035: the stop waits (with an upper bound) for the
     // writes that were accepted. What is still running then ends with the
@@ -1080,13 +1102,18 @@ async fn main() {
         )
     );
     if let Some(remaining) = stopped.remaining() {
-        eprintln!(
-            "banto-serve: {} write(s) were still running at exit",
-            remaining.count()
+        print_on_stop(
+            std::io::stderr(),
+            format_args!("{} write(s) were still running at exit", remaining.count()),
         );
     }
     if drained.is_err() {
-        eprintln!("banto-serve: バックアップの完了を確認できません。再起動後に保存先と監査記録を確認してください");
+        print_on_stop(
+            std::io::stderr(),
+            format_args!(
+                "バックアップの完了を確認できません。再起動後に保存先と監査記録を確認してください"
+            ),
+        );
         // Tokio runtime teardown itself can wait indefinitely for blocked
         // filesystem work. The server's shutdown budget is already spent.
         std::process::exit(1);
