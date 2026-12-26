@@ -64,6 +64,15 @@
 4. 確かめる: `pnpm --filter admin-template test`（登録の単体テストが id の重複・title・部品を見る）、`pnpm check`、画面で
    「表示」メニューに出ること。
 
+### 部品が例外を投げたとき
+
+枠（`DashboardWidgetFrame.svelte`）は部品を `<svelte:boundary>` で囲んでいる。描画中の例外は、そのウィジェットの中の
+「このウィジェットを表示できませんでした」と「もう一度表示」のボタンになり、ほかのウィジェットは残る（#1326）。
+例外の中身は画面に出さず、ウィジェットの id と一緒に `console.error` に出す。自動では描き直さない。
+
+受けるのは描画と `$effect` の例外だけである。**イベント処理（`onclick` など）と非同期の処理（`setTimeout`・Promise）の
+例外は受けない**ので、部品の中で扱う。
+
 ## KPI のタイルを足す
 
 `banto/dashboardKpis.ts` の `DASHBOARD_KPIS` に 1 件足す（`id`・`label` の getter・`icon`・`value(data)`）。帯は固定で、

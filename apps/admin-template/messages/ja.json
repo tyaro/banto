@@ -449,6 +449,8 @@
   "dashboard.memoCloseApply": "保存して閉じる",
   "dashboard.memoCloseDiscard": "破棄して閉じる",
   "dashboard.unknownPanel": "不明なパネルです",
+  "dashboard.widgetFailed": "このウィジェットを表示できませんでした",
+  "dashboard.widgetRetry": "もう一度表示",
   "dashboard.lowStockCategory": "カテゴリ",
   "dashboard.panelChecking": "確認中…",
   "dashboard.panelLoginRequired": "ログインが必要です。メインウィンドウでログインしてください。",
