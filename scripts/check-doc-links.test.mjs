@@ -84,7 +84,7 @@ test('帳票の DSL（reports/*.md）は対象外で、README の正規表現に
 	assert.deepEqual(broken, []);
 });
 
-test('scaffold が消す banto 本体専用の path を指すリンクは、派生先（全部無い）でだけ許す', () => {
+test('scaffold が消す banto 本体専用の path を指すリンクは、派生先（fixture が無い）でだけ許す', () => {
 	const files = {
 		'docs/a.md':
 			'[w](../.github/workflows/external-consumer.yml) [f](../fixtures/external-consumer/)'
@@ -96,9 +96,11 @@ test('scaffold が消す banto 本体専用の path を指すリンクは、派�
 			read: (f) => files[f],
 			bantoOnly
 		});
-	// 派生先: 一覧が全部無いので、どちらも許す。
+	// 派生先: 目印の fixture が無いので、どちらも許す。
 	assert.deepEqual(run(['docs/a.md']), []);
-	// 本体: 一覧のどれかが在る。在るものは通り、消えたもの（workflow）は本当のリンク切れ。
+	// 派生先が同じ名前のワークフローを置き直しても、派生先のまま（#1335）。
+	assert.deepEqual(run(['docs/a.md', '.github/workflows/external-consumer.yml']), []);
+	// 本体: 目印の fixture が在る。在るものは通り、消えたもの（workflow）は本当のリンク切れ。
 	const broken = run(['docs/a.md', 'fixtures/external-consumer']);
 	assert.deepEqual(
 		broken.map((b) => b.target),

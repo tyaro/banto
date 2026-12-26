@@ -6,7 +6,7 @@
       "runtimeExecutable": "cmd",
       "runtimeArgs": [
         "/c",
-        "set BANTO_BIND=127.0.0.1&& set PORT=8721&& set BANTO_DB=apps/admin-template/core/banto-dev.sqlite3&& cargo run -p admin-template-core --bin banto-serve --features embed-ui"
+        "cd /d apps\\admin-template\\core&& set BANTO_BIND=127.0.0.1&& set PORT=8721&& cargo run -p admin-template-core --bin banto-serve --features embed-ui"
       ],
       "port": 8721
     },
