@@ -3,7 +3,7 @@
 //! from a test without `unsafe`; they were checked by hand.
 #![cfg(unix)]
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -45,16 +45,52 @@ fn create_admin(dir: &Path) {
     assert!(child.wait().unwrap().success(), "create-admin");
 }
 
+fn serve(dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_banto-serve"));
+    command
+        .current_dir(dir)
+        .env("BANTO_DB", dir.join("app.db"))
+        .env("BANTO_BIND", "127.0.0.1")
+        .env("PORT", "0")
+        .stdin(Stdio::null());
+    command
+}
+
 impl Server {
+    /// The server whose stdout and stderr readers went away once it listens.
+    fn start_with_closed_output() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        create_admin(dir.path());
+        let child = serve(dir.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut server = Server {
+            child,
+            dir,
+            port: 0,
+        };
+        drop(server.child.stderr.take());
+        let stdout = BufReader::new(server.child.stdout.take().unwrap());
+        for line in stdout.lines() {
+            let line = line.unwrap();
+            if let Some(port) = line.trim().strip_prefix("http://127.0.0.1:") {
+                server.port = port.trim_end_matches('/').parse().unwrap();
+            }
+            // The last line before the wait; nothing is printed until the stop.
+            if line.contains("press Ctrl-C to stop") {
+                break;
+            }
+        }
+        assert_ne!(server.port, 0, "the server did not start");
+        server
+    }
+
     fn start() -> Self {
         let dir = tempfile::tempdir().unwrap();
         create_admin(dir.path());
-        let child = Command::new(env!("CARGO_BIN_EXE_banto-serve"))
-            .current_dir(dir.path())
-            .env("BANTO_DB", dir.path().join("app.db"))
-            .env("BANTO_BIND", "127.0.0.1")
-            .env("PORT", "0")
-            .stdin(Stdio::null())
+        let child = serve(dir.path())
             .stdout(std::fs::File::create(dir.path().join("stdout")).unwrap())
             .stderr(std::fs::File::create(dir.path().join("stderr")).unwrap())
             .spawn()
@@ -151,6 +187,18 @@ async fn connect(database: &Path) -> sqlx::SqliteConnection {
 #[tokio::test]
 async fn sigterm_waits_for_a_write_it_accepted() {
     let mut server = Server::start();
+    stop_during_a_write(&mut server).await;
+    server.assert_stopped_cleanly("SIGTERM");
+}
+
+/// The messages cannot be printed any more; the stop must not depend on them.
+#[tokio::test]
+async fn a_closed_output_does_not_skip_the_wait() {
+    let mut server = Server::start_with_closed_output();
+    stop_during_a_write(&mut server).await;
+}
+
+async fn stop_during_a_write(server: &mut Server) {
     let mut lock = connect(&server.database()).await;
     sqlx::query("BEGIN IMMEDIATE")
         .execute(&mut lock)
@@ -183,7 +231,7 @@ async fn sigterm_waits_for_a_write_it_accepted() {
     );
     sqlx::query("COMMIT").execute(&mut lock).await.unwrap();
 
-    server.assert_stopped_cleanly("SIGTERM");
+    assert_eq!(server.wait_exit().code(), Some(0));
     let written: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'login_failed'")
             .fetch_one(&mut lock)

@@ -530,6 +530,13 @@ async fn backup(args: &[String], db_target: &str) -> i32 {
     }
 }
 
+/// Prints a line of the stop sequence. `println!` / `eprintln!` panic when the
+/// output is gone (a closed console, a pipe whose reader ended), and that would
+/// skip the stop itself (Issue #1329): here a failed write is ignored.
+fn print_on_stop(mut out: impl std::io::Write, line: std::fmt::Arguments<'_>) {
+    let _ = writeln!(out, "banto-serve: {line}");
+}
+
 #[tokio::main]
 async fn main() {
     let db_path = std::env::var("BANTO_DB").unwrap_or_else(|_| DEFAULT_DB_PATH.to_string());
@@ -1079,7 +1086,10 @@ async fn main() {
     println!("banto-serve: press Ctrl-C to stop");
 
     let signal = stop_signals.wait().await;
-    println!("banto-serve: shutting down ({})", signal.name());
+    print_on_stop(
+        std::io::stdout(),
+        format_args!("shutting down ({})", signal.name()),
+    );
     backup_shutdown.stop_postgres_backups();
     // Issue #793 / ADR-0035: the stop waits (with an upper bound) for the
     // writes that were accepted. What is still running then ends with the
@@ -1092,13 +1102,18 @@ async fn main() {
         )
     );
     if let Some(remaining) = stopped.remaining() {
-        eprintln!(
-            "banto-serve: {} write(s) were still running at exit",
-            remaining.count()
+        print_on_stop(
+            std::io::stderr(),
+            format_args!("{} write(s) were still running at exit", remaining.count()),
         );
     }
     if drained.is_err() {
-        eprintln!("banto-serve: バックアップの完了を確認できません。再起動後に保存先と監査記録を確認してください");
+        print_on_stop(
+            std::io::stderr(),
+            format_args!(
+                "バックアップの完了を確認できません。再起動後に保存先と監査記録を確認してください"
+            ),
+        );
         // Tokio runtime teardown itself can wait indefinitely for blocked
         // filesystem work. The server's shutdown budget is already spent.
         std::process::exit(1);
