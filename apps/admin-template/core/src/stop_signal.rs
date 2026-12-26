@@ -91,7 +91,7 @@ impl StopSignals {
     pub fn register() -> io::Result<Self> {
         use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown};
 
-        // The listeners are five different types with the same `recv`.
+        // The listeners are different types with the same `recv`.
         macro_rules! source {
             ($listen:ident, $which:expr) => {{
                 let mut listener = $listen()?;
