@@ -85,10 +85,10 @@ Banto は**コピーして使う**前提のテンプレート（[template-scope.
 `node scripts/scaffold.mjs --list-banto-only`。
 
 - ワークフロー `deploy-demo.yml`（ライブデモの公開）・`template-acceptance.yml`（テンプレート自体の
-  受け入れ）・`external-consumer.yml`（Git 依存の検証）
+  受け入れ）・`external-consumer.yml`（Git 依存の検証）・`codeql.yml`（CodeQL の検査）
 - `fixtures/external-consumer/`・`changelog.d/` と、それぞれのスクリプト
 
-scaffold を使わず rename だけのコピーでは、これらは残る。上の 3 つのワークフローは
+scaffold を使わず rename だけのコピーでは、これらは残る。上の 4 つのワークフローは
 `github.repository == 'tyaro/banto'` のときだけ走るので、何もしない（要らなければ消してよい）。
 
 どちらの場合も残るが、そのままで害は無いもの（要らなければ消してよい）:

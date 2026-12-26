@@ -171,6 +171,7 @@ storage-postgres / app-postgres / e2e / audit), plus the weekly/triggered
 workflows `template-acceptance.yml` (copy→rename→check + the four scaffold
 presets), `dependency-audit.yml` (weekly dependency audit: the same checks as
 ci.yml's `audit` job plus dev dependencies; files an issue on failure),
+`codeql.yml` (CodeQL: JS/TS and Actions on PRs, plus Rust weekly; not required),
 `visual-baselines.yml` (Linux visual-baseline regeneration,
 dispatch), `external-consumer.yml` (external-consumer fixture: installs
 `@banto/*` / `banto-*` as Git dependencies, then dev server + browser, check,

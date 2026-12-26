@@ -541,7 +541,7 @@ function jobsOf(yml) {
 
 test('本体専用のワークフローは scaffold が消し、消さないコピーでも走らない（#1335）', () => {
 	const listed = run(['--list-banto-only'], '').stdout.split(/\r?\n/).filter(Boolean);
-	for (const name of ['deploy-demo', 'template-acceptance', 'external-consumer'])
+	for (const name of ['deploy-demo', 'template-acceptance', 'external-consumer', 'codeql'])
 		assert.ok(listed.includes(`${WORKFLOWS}/${name}.yml`), `${name}.yml が一覧に無い`);
 	for (const rel of listed.filter((p) => p.startsWith(`${WORKFLOWS}/`))) {
 		const jobs = jobsOf(readRepo(rel));

@@ -99,6 +99,11 @@ const BANTO_RELEASE_ONLY = [
 		path: '.github/workflows/template-acceptance.yml',
 		label: 'template-acceptance ワークフロー削除（banto 本体専用）'
 	},
+	{
+		kind: 'file',
+		path: '.github/workflows/codeql.yml',
+		label: 'codeql ワークフロー削除（banto 本体専用）'
+	},
 	// CHANGELOG の断片（#1378）。中身は banto 本体の変更の記録で、まとめるのは本体のリリース手順。
 	{
 		kind: 'dir',
