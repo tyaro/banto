@@ -263,7 +263,7 @@ create/update/delete の監査 `detail.changes` は変更表用の予約キー�
   `false`）では使わず、要求の失敗は例外で届く。CSV 出力と日報（`routes/(app)/items/report`）が例。
 - **画面に出し続ける行**は、1 回で `ROW_READ_LIMIT` まで読み、`rowsTruncated` で超えたと分かれば
   画面で知らせる（`lib/resource/rowLimit.ts`）。
-- `readAllRows` はある一時点の写しではない（下の「一覧の CSV 出力が保証しないこと」と同じ限界）。
+- `readAllRows` はある一時点の写しではない（上の「一覧の CSV 出力が保証しないこと」と同じ限界）。
 
 派生アプリで確かめるときは、一覧を読んでいる箇所を探し、それぞれが `pagination` を渡しているかと、
 全件のつもりかを見る。
