@@ -31,6 +31,7 @@
 	import { ROW_READ_LIMIT, rowsTruncated } from './rowLimit';
 	import type { ResourceRow } from './types';
 	import ResourceLoadError from './ResourceLoadError.svelte';
+	import { createReadState } from './readState.svelte';
 
 	interface Props {
 		/** The resource name (`createListResource` / `invalidate`). */
@@ -130,23 +131,34 @@
 		initialParams: { pagination: { offset: 0, limit: ROW_READ_LIMIT } }
 	});
 
+	// #1326: after a refused read (403 / 401) the earlier rows are not drawn.
+	const read = createReadState(list);
+	const readRows = $derived(read.loaded ? list.rows : []);
+
 	$effect(() => {
 		void list.load();
-		return () => list.dispose();
+		return () => {
+			read.dispose();
+			list.dispose();
+		};
 	});
 
-	const rows = $derived(searchRows(toRow ? list.rows.map(toRow) : list.rows, search, columns));
+	const rows = $derived(searchRows(toRow ? readRows.map(toRow) : readRows, search, columns));
 
 	// #1325: search, filters, sort and group totals below only see the rows read.
-	const truncated = $derived(rowsTruncated(list.totalCount, list.rows.length));
+	const truncated = $derived(read.loaded && rowsTruncated(list.totalCount, list.rows.length));
 
 	// Publish confirmed saves before allowing another edit (spec §4.5).
 	// Replace by ID only: a changed query may have removed or moved the row.
 	// Invalidation is synchronous with publication, superseding older GETs.
 	function publishSaved(saved: ResourceRow[]): void {
 		if (saved.length === 0) return;
-		const byId = new Map(saved.map((row) => [row.id, row]));
-		list.rows = list.rows.map((row) => byId.get(row.id) ?? row);
+		// #1326: rows hidden after a refusal stay hidden - a new array would look
+		// like a successful read to `createReadState`. The read below brings them back.
+		if (read.loaded) {
+			const byId = new Map(saved.map((row) => [row.id, row]));
+			list.rows = list.rows.map((row) => byId.get(row.id) ?? row);
+		}
 		invalidate(name);
 	}
 
@@ -165,7 +177,7 @@
 	});
 
 	$effect(() => {
-		registerCurrentRow?.((rowId) => list.rows.find((row) => row.id === rowId));
+		registerCurrentRow?.((rowId) => readRows.find((row) => row.id === rowId));
 		return () => registerCurrentRow?.(undefined);
 	});
 
@@ -190,7 +202,9 @@
 <!-- The status region is always there (empty on a normal list), so the notice
      is announced when it appears. -->
 <p class={['note', truncated && 'note--truncated']}>
-	{#if !truncated}{m['resource.rowCount']({ count: formatCount(list.totalCount) })}{/if}
+	{#if !truncated && !(shownError && !read.loaded)}
+		{m['resource.rowCount']({ count: formatCount(list.totalCount) })}
+	{/if}
 	<span role="status">
 		{#if truncated}{m['resource.truncatedList']({
 				total: formatCount(list.totalCount),

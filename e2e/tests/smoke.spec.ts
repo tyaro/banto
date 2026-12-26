@@ -3967,6 +3967,368 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await page.goto('/items');
 	});
 
+	// #1326 (the settings sections): a failed read is not a default, "off" or
+	// "nothing there" - no field or save button until it is read.
+	test('12e. settings: a failed load shows the failure, nothing to save, and a retry (#1326)', async () => {
+		const days = page.getByLabel('保持日数');
+		const save = page.getByRole('button', { name: '保存', exact: true });
+		const create = page.getByRole('button', { name: '今すぐバックアップ' });
+		const auditConfig = (url: URL) => url.pathname === '/api/audit-log/config';
+		const backups = (url: URL) => url.pathname === '/api/backups';
+		for (const [status, text] of [
+			[500, '(ID: 1a2b3c4d)'],
+			[403, FORBIDDEN]
+		] as const) {
+			await page.route(auditConfig, failItems[status]);
+			try {
+				await page.goto('/settings/data');
+				await expect(loadFailed()).toContainText(text);
+				await expect(loadFailed()).toHaveCount(1);
+				await expect(days).toHaveCount(0);
+				await expect(save).toHaveCount(0);
+				// The other card is not taken down with it.
+				await expect(create).toBeVisible();
+			} finally {
+				await page.unroute(auditConfig, failItems[status]);
+			}
+			await reloadButton().click();
+			await expect(days).toBeVisible();
+			await expect(save).toBeVisible();
+			await expect(loadFailed()).toHaveCount(0);
+
+			await page.route(backups, failItems[status]);
+			try {
+				await page.goto('/settings/data');
+				await expect(loadFailed()).toContainText(text);
+				await expect(create).toHaveCount(0);
+				await expect(page.getByText('バックアップはまだありません')).toHaveCount(0);
+				await expect(days).toBeVisible();
+			} finally {
+				await page.unroute(backups, failItems[status]);
+			}
+			await reloadButton().click();
+			await expect(create).toBeVisible();
+			await expect(loadFailed()).toHaveCount(0);
+		}
+
+		// A list that was drawn and is refused on a later read drops its rows.
+		// Earlier scenarios' filters are kept for the tab: start from an unfiltered list.
+		await page.evaluate(() => {
+			for (const key of Object.keys(sessionStorage)) {
+				if (!key.startsWith('banto.auth')) sessionStorage.removeItem(key);
+			}
+		});
+		await page.goto('/items');
+		const cells = page.locator('[data-cell-field="id"]');
+		await expect(cells.first()).toBeVisible();
+		let createdId: number | undefined;
+		await page.route(itemsList, failItems[403]);
+		try {
+			createdId = (await itemsApi('POST', '/api/items', {
+				name: 'E2E一覧拒否確認',
+				price: 1,
+				stock: 1
+			}))!.id;
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(cells).toHaveCount(0);
+		} finally {
+			await page.unroute(itemsList, failItems[403]);
+			if (createdId !== undefined) await itemsApi('DELETE', `/api/items/${createdId}`);
+		}
+		await expect(cells.first()).toBeVisible();
+		await expect(loadFailed()).toHaveCount(0);
+	});
+
+	// #1326: the backup list and the staged restore are two reads in one card - a
+	// refusal of either hides all of it, whichever answer arrives first.
+	const backupList = (url: URL) => url.pathname === '/api/backups';
+	const pendingRestore = (url: URL) => url.pathname === '/api/backups/pending-restore';
+	const backupEntry = (fileName: string) => ({
+		fileName,
+		sizeBytes: 1024,
+		createdAt: '2026-01-02 03:04:05',
+		attachmentCount: null
+	});
+
+	test('12e2. settings: a refused backup read hides the whole card (#1326)', async () => {
+		const create = page.getByRole('button', { name: '今すぐバックアップ' });
+		const upload = page.getByRole('button', { name: 'ファイルからリストア' });
+		for (const [firstUrl, firstStatus, secondUrl, secondStatus] of [
+			[backupList, 500, pendingRestore, 403],
+			[pendingRestore, 403, backupList, 500]
+		] as const) {
+			let answered!: () => void;
+			const firstAnswered = new Promise<void>((resolve) => (answered = resolve));
+			const second = async (route: Route) => {
+				await firstAnswered;
+				await failItems[secondStatus](route);
+			};
+			await page.route(firstUrl, failItems[firstStatus]);
+			await page.route(secondUrl, second);
+			try {
+				const first = page.waitForResponse((response) => firstUrl(new URL(response.url())));
+				await page.goto('/settings/data');
+				await (await first).finished();
+				answered();
+				await expect(loadFailed()).toContainText(FORBIDDEN);
+				await expect(loadFailed()).toHaveCount(1);
+				await expect(create).toHaveCount(0);
+				await expect(upload).toHaveCount(0);
+				await expect(page.getByText('バックアップはまだありません')).toHaveCount(0);
+			} finally {
+				await page.unroute(firstUrl, failItems[firstStatus]);
+				await page.unroute(secondUrl, second);
+			}
+			await reloadButton().click();
+			await expect(create).toBeVisible();
+			await expect(loadFailed()).toHaveCount(0);
+		}
+	});
+
+	// Everything that would write a backup or stage a restore is answered here.
+	test('12e3. settings: an unread restore reservation is not shown as "none" (#1326)', async () => {
+		const fileName = 'e2e-1326.sqlite3';
+		const addedName = 'e2e-1326-added.sqlite3';
+		const create = page.getByRole('button', { name: '今すぐバックアップ' });
+		const file = page.getByText(fileName, { exact: true });
+		const unknown = page.getByText('復元の予約の状態を確かめられていません');
+		const reserved = page.getByText('再起動後に適用されます: ');
+		const cancel = page.getByRole('button', { name: '取消', exact: true });
+		let reservation: 'none' | 'staged' | 403 | 500 = 'none';
+		let entries = [backupEntry(fileName)];
+		let listGate: Promise<void> = Promise.resolve();
+		let pendingGate: Promise<void> = Promise.resolve();
+		let restoreGate: Promise<void> = Promise.resolve();
+		const list = async (route: Route) => {
+			if (route.request().method() === 'POST') {
+				return route.fulfill({ json: backupEntry(addedName) });
+			}
+			await listGate;
+			await route.fulfill({ json: entries });
+		};
+		const pending = async (route: Route) => {
+			if (route.request().method() === 'DELETE') return route.fulfill({ status: 204 });
+			await pendingGate;
+			if (typeof reservation === 'number') return failItems[reservation](route);
+			await route.fulfill({
+				json:
+					reservation === 'none'
+						? null
+						: { stagedAt: '2026-01-02 03:04:05', sizeBytes: 1024, attachmentCount: null }
+			});
+		};
+		const restoreUrl = (url: URL) => url.pathname === `/api/backups/${fileName}/restore`;
+		const restore = async (route: Route) => {
+			await restoreGate;
+			await route.fulfill({ status: 204 });
+		};
+		const stage = () =>
+			confirmInDialog(
+				page,
+				page.getByRole('button', { name: 'このバックアップからリストア' }).last(),
+				{
+					title: 'リストアの確認',
+					confirm: 'リストアを予約',
+					type: fileName
+				}
+			);
+		await page.route(backupList, list);
+		await page.route(pendingRestore, pending);
+		await page.route(restoreUrl, restore);
+		try {
+			await page.goto('/settings/data');
+			await expect(file).toBeVisible();
+			await expect(reserved).toHaveCount(0);
+
+			reservation = 500;
+			await stage();
+			await expect(unknown).toBeVisible();
+			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
+			await expect(file).toBeVisible();
+			reservation = 'staged';
+			await reloadButton().click();
+			await expect(reserved).toBeVisible();
+			await expect(unknown).toHaveCount(0);
+
+			// Cancelling keeps the list read that is still in flight.
+			let release!: () => void;
+			listGate = new Promise<void>((resolve) => (release = resolve));
+			entries = [backupEntry(addedName), backupEntry(fileName)];
+			const reread = page.waitForRequest(
+				(request) => request.method() === 'GET' && backupList(new URL(request.url()))
+			);
+			await create.click();
+			await reread;
+			await cancel.click();
+			await expect(reserved).toHaveCount(0);
+			release();
+			await expect(page.getByText(addedName, { exact: true })).toBeVisible();
+
+			// Refused after it was drawn: the whole card goes, and a later
+			// failure of another kind does not bring it back.
+			reservation = 403;
+			await stage();
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(file).toHaveCount(0);
+			await expect(create).toHaveCount(0);
+			reservation = 500;
+			const retried = page.waitForResponse((response) => pendingRestore(new URL(response.url())));
+			await reloadButton().click();
+			await (await retried).finished();
+			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
+			await expect(file).toHaveCount(0);
+			await expect(create).toHaveCount(0);
+			reservation = 'none';
+			await reloadButton().click();
+			await expect(file).toBeVisible();
+			await expect(loadFailed()).toHaveCount(0);
+
+			// Refused while a reservation is on its way: its late success does
+			// not bring the card back, only a successful read does.
+			reservation = 500;
+			await page.goto('/settings/data');
+			await expect(unknown).toBeVisible();
+			await expect(file).toBeVisible();
+			let releaseRestore!: () => void;
+			restoreGate = new Promise<void>((resolve) => (releaseRestore = resolve));
+			const posted = page.waitForRequest((request) => restoreUrl(new URL(request.url())));
+			await stage();
+			await posted;
+			reservation = 403;
+			await reloadButton().click();
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(file).toHaveCount(0);
+			let releasePending!: () => void;
+			pendingGate = new Promise<void>((resolve) => (releasePending = resolve));
+			reservation = 500;
+			const renewed = page.waitForRequest((request) => pendingRestore(new URL(request.url())));
+			releaseRestore();
+			await renewed;
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(file).toHaveCount(0);
+			await expect(create).toHaveCount(0);
+			releasePending();
+			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
+			await expect(file).toHaveCount(0);
+			await expect(create).toHaveCount(0);
+			reservation = 'staged';
+			await reloadButton().click();
+			await expect(file).toBeVisible();
+			await expect(reserved).toBeVisible();
+			await expect(loadFailed()).toHaveCount(0);
+		} finally {
+			await page.unroute(backupList, list);
+			await page.unroute(pendingRestore, pending);
+			await page.unroute(restoreUrl, restore);
+		}
+	});
+
+	test('12e4. items: a save answered after a refused read does not bring the rows back (#1326)', async () => {
+		await page.evaluate(() => {
+			for (const key of Object.keys(sessionStorage)) {
+				if (!key.startsWith('banto.auth')) sessionStorage.removeItem(key);
+			}
+		});
+		await page.goto('/items');
+		await chooseItemsMode(page, CLIENT_MODE);
+		await expectItemsMode(page, CLIENT_MODE, true);
+		const cells = page.locator('[data-cell-field="id"]');
+		const count = page.getByText(/件のデータを表示しています/);
+		await expect(cells.first()).toBeVisible();
+		const itemId = Number((await cells.first().innerText()).trim());
+
+		// The save is answered here (nothing is written), after the refusal.
+		let releaseSave!: () => void;
+		const saveGate = new Promise<void>((resolve) => (releaseSave = resolve));
+		const itemUrl = (url: URL) => url.pathname === `/api/items/${itemId}`;
+		const save = async (route: Route) => {
+			if (route.request().method() !== 'PUT') return route.fallback();
+			await saveGate;
+			await route.fulfill({ json: { ...route.request().postDataJSON(), id: itemId } });
+		};
+		let releaseList!: () => void;
+		const listGate = new Promise<void>((resolve) => (releaseList = resolve));
+		let heldLists = 0;
+		const holdList = async (route: Route) => {
+			heldLists++;
+			await listGate;
+			await route.continue();
+		};
+		let createdId: number | undefined;
+		await page.route(itemUrl, save);
+		try {
+			const grid = page.getByRole('grid');
+			await grid.locator('[data-cell-field="price"]').first().dblclick();
+			await grid.locator('.cell-editor').fill('4321');
+			const sent = page.waitForRequest((request) => request.method() === 'PUT');
+			await page.keyboard.press('Enter');
+			await sent;
+
+			await page.route(itemsList, failItems[403]);
+			createdId = (await itemsApi('POST', '/api/items', {
+				name: 'E2E保存後拒否確認',
+				price: 1,
+				stock: 1
+			}))!.id;
+			await expect(loadFailed()).toContainText(FORBIDDEN);
+			await expect(cells).toHaveCount(0);
+			await expect(count).toHaveCount(0);
+
+			await page.route(itemsList, holdList);
+			releaseSave();
+			// The read the save asks for is on its way: the answer was taken in.
+			await expect.poll(() => heldLists).toBeGreaterThan(0);
+			await expect(cells).toHaveCount(0);
+			await expect(count).toHaveCount(0);
+
+			releaseList();
+			await expect(cells.first()).toBeVisible();
+			await expect(count).toBeVisible();
+			await expect(loadFailed()).toHaveCount(0);
+		} finally {
+			releaseSave();
+			releaseList();
+			await page.unroute(itemUrl, save);
+			await page.unroute(itemsList, holdList);
+			await page.unroute(itemsList, failItems[403]);
+			if (createdId !== undefined) await itemsApi('DELETE', `/api/items/${createdId}`);
+		}
+		await chooseItemsMode(page, SERVER_MODE);
+		await expectItemsMode(page, SERVER_MODE, true);
+	});
+
+	test('12e5. settings: an older retry of the login notice does not overwrite the input (#1326)', async () => {
+		const noticeUrl = (url: URL) => url.pathname === '/api/login-notice';
+		const input = page.getByLabel('お知らせ', { exact: true });
+		const held: Route[] = [];
+		let failing = true;
+		const notice = async (route: Route) => {
+			if (failing) return failItems[500](route);
+			held.push(route);
+		};
+		await page.route(noticeUrl, notice);
+		try {
+			await page.goto('/settings/appearance');
+			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
+			failing = false;
+			await reloadButton().click();
+			await reloadButton().click();
+			await expect.poll(() => held.length).toBe(2);
+			await held[1].fulfill({ json: { notice: '新しいお知らせ' } });
+			await expect(input).toHaveValue('新しいお知らせ');
+			await input.fill('編集中のお知らせ');
+			const late = page.waitForResponse((response) => noticeUrl(new URL(response.url())));
+			await held[0].fulfill({ json: { notice: '古いお知らせ' } });
+			await (await late).finished();
+			// Give the page the chance to (wrongly) take the late answer.
+			await page.waitForTimeout(500);
+			await expect(input).toHaveValue('編集中のお知らせ');
+		} finally {
+			await page.unroute(noticeUrl, notice);
+		}
+		await page.goto('/items');
+	});
+
 	// Nav badge (choiapp-feedback-2026-09 §4.1): a `resource_changed` server
 	// event for a resource whose page is NOT on screen shows an
 	// unseen-updates badge on that resource's sidebar entry
