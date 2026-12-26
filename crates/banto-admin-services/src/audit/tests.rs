@@ -2116,3 +2116,20 @@ fn attribute_follows_the_mark_and_nothing_else() {
     assert_eq!(grant_actor_kind("publicViewer"), "grant:publicViewer");
     assert_eq!((ACTOR_KIND_LOCAL, ACTOR_KIND_CLI), ("local", "cli"));
 }
+
+/// Issue #1324: no cap by default; with one, an over-cap request is refused,
+/// and `without_max_rows` (the CSV export) reads as before.
+#[tokio::test]
+async fn max_rows_refuses_until_it_is_dropped() {
+    let svc = service().await.with_max_rows(10);
+    let refused = svc.list(ListParams::default()).await;
+    assert!(matches!(refused, Err(BantoError::BadRequest(_))));
+    let refused = svc.list(page(0, 11, ts_desc())).await;
+    assert!(matches!(refused, Err(BantoError::BadRequest(_))));
+    assert!(svc.list(page(0, 10, ts_desc())).await.is_ok());
+    assert!(svc
+        .without_max_rows()
+        .list(ListParams::default())
+        .await
+        .is_ok());
+}

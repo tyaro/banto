@@ -459,6 +459,8 @@ pub struct ItemsService {
     /// Source of the `updated_at` date (`YYYY-MM-DD`); [`local_today`] by
     /// default, replaceable via [`ItemsService::with_today`] so tests can pin it.
     today: fn() -> String,
+    /// See [`ItemsService::with_max_rows`]; `None` = no cap.
+    max_rows: Option<u64>,
 }
 
 impl ItemsService {
@@ -467,6 +469,7 @@ impl ItemsService {
             db,
             events: None,
             today: local_today,
+            max_rows: None,
         }
     }
 
@@ -474,6 +477,16 @@ impl ItemsService {
     /// fixed date with this; production keeps the local date).
     pub fn with_today(mut self, today: fn() -> String) -> Self {
         self.today = today;
+        self
+    }
+
+    /// Cap the number of rows one [`ItemsService::list`] request may return
+    /// (Issue #1324; off by default). A request without `pagination` or with a
+    /// larger `limit` is a `BadRequest` (see `ColumnMap::max_rows`). The
+    /// template's screens read up to 20,000 rows at once, so keep it at or
+    /// above that when using them.
+    pub fn with_max_rows(mut self, max: u64) -> Self {
+        self.max_rows = Some(max);
         self
     }
 
@@ -498,7 +511,10 @@ impl ItemsService {
     }
 
     pub async fn list(&self, params: ListParams) -> Result<ListResult<Item>, BantoError> {
-        let columns = column_map();
+        let mut columns = column_map();
+        if let Some(max) = self.max_rows {
+            columns = columns.max_rows(max);
+        }
         const SELECT_ROWS: &str = "SELECT id, name, price, stock, updated_at, version FROM items";
         const SELECT_COUNT: &str = "SELECT COUNT(*) FROM items";
 
@@ -1154,6 +1170,36 @@ mod tests {
     async fn service() -> ItemsService {
         let pool = migrate_memory().await.expect("migrate_memory");
         ItemsService::new(pool)
+    }
+
+    #[tokio::test]
+    async fn max_rows_is_off_by_default_and_refuses_when_set() {
+        let svc = service().await;
+        for name in ["a", "b", "c"] {
+            svc.create(ItemInput {
+                name: name.into(),
+                price: 1,
+                stock: 1,
+                version: None,
+            })
+            .await
+            .expect("create");
+        }
+        assert_eq!(svc.list(ListParams::default()).await.unwrap().rows.len(), 3);
+
+        let svc = svc.with_max_rows(2);
+        let result = svc.list(ListParams::default()).await;
+        assert!(matches!(result, Err(BantoError::BadRequest(_))));
+        let page = ListParams {
+            pagination: Some(Pagination {
+                offset: 0,
+                limit: 2,
+            }),
+            ..Default::default()
+        };
+        let result = svc.list(page).await.expect("list");
+        assert_eq!(result.rows.len(), 2);
+        assert_eq!(result.total_count, 3);
     }
 
     #[tokio::test]

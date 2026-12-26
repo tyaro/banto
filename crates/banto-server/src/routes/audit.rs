@@ -249,7 +249,13 @@ pub async fn export_audit_log(
         limit: LIMIT,
     });
     audit.prune_before_list(settings, None).await;
-    let page = audit.list_as_of(params, None).await?;
+    // The export bounds its own read (`LIMIT` above), so the app's list cap
+    // does not apply to it (Issue #1324).
+    let page = audit
+        .clone()
+        .without_max_rows()
+        .list_as_of(params, None)
+        .await?;
     let mut export = AuditLogExport {
         rows: Vec::new(),
         total_count: page.total_count,

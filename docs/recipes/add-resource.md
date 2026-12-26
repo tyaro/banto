@@ -256,8 +256,8 @@ create/update/delete の監査 `detail.changes` は変更表用の予約キー�
 
 合計・帳票・出力・取込先との突き合わせなど、条件に合う**全件**が要る処理は次のとおり書く。
 
-- **`pagination` を省かない。** 今は省くと全件が返るが、一覧の API に上限が入ると、同じ呼び出しのまま
-  一部の行だけになり得る。
+- **`pagination` を省かない。** 上限を設定していないアプリでは省くと全件が返るが、上限（下の節）を
+  設定すると、省いた要求はエラーで断られる。
 - **全件が要るなら `readAllRows`**（`apps/admin-template/src/lib/resource/exportRows.ts`）で分けて読む。
   結果が `ok` のときだけ行を使う。`changed`（読む間にデータが動いた）と `stopped`（`isActive` が
   `false`）では使わず、要求の失敗は例外で届く。CSV 出力と日報（`routes/(app)/items/report`）が例。
@@ -276,6 +276,27 @@ grep -rnE "ListParams::default\(\)|pagination: None" src-tauri crates --include=
 ```
 
 API を直接呼ぶクライアント（`fetch`・`invoke`）は、上の検索に掛からないので別に見る。
+
+### 一覧の件数の上限（アプリが設定する）
+
+**既定は上限なし。** 設定しないアプリには、`pagination` を省くか大きな `limit` を指定した要求で
+大きい応答を作らせ、サーバーに負荷を掛けられる危険が残る。上限はサーバー側（Rust）で、サービスを
+組み立てる所（`banto-serve.rs` と `src-tauri/src/lib.rs` の両方）に足す。REST と Tauri の両方に効く。
+
+```rust
+let items = ItemsService::new(db.clone())
+    .with_events(events.clone())
+    .with_max_rows(20_000);
+// 監査ログも同じ形（テンプレートの画面は 200 行ずつ読む。CSV 出力は自前の上限で読むので影響しない）
+let audit = AuditLogService::new(db).with_max_rows(1_000);
+```
+
+- **テンプレートの画面を使うなら、items などの上限は 20,000（`ROW_READ_LIMIT`）以上にする。**
+  画面と `readAllRows` は 1 回で 20,000 行まで要求する。
+- 超えた要求は切り詰めず、`BadRequest`（REST は 400）で断る。断られたら、呼び出し側で `pagination` を
+  指定し、`limit` を上限以下にして分けて読む（`readAllRows` は `pageSize` を上限以下にする）。
+- 自分で書いたサービスは `column_map()` に `.max_rows(n)` を付ける（`apply_list_params` が断る）。
+  行より先に `COUNT(*)` を流すなら、先に `ColumnMap::check_row_limit` を呼ぶ。
 
 ## CSV インポートの文字コード
 

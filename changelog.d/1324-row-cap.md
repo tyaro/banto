@@ -1,0 +1,6 @@
+- feat(storage): アプリがサーバー側で設定できる、一覧の件数の上限を足した（#1324）。**既定は上限なしで、既存の動きは変わらない**。
+  - `ColumnMap::max_rows`・`ColumnMap::check_row_limit`、テンプレートの `ItemsService::with_max_rows`、`AuditLogService::with_max_rows`（外すのは `without_max_rows`）。`pnpm banto add resource` が作るサービスにも `with_max_rows` が付く。
+  - 上限を設定すると、`pagination` が無い要求と `limit` が上限を超える要求は、切り詰めずに `BadRequest` で断る。監査ログの CSV 出力は自前の上限で読むので影響しない。
+  - fix: `limit`・`offset` が `i64::MAX` を超えると負の値に折り返していたのを、`i64::MAX` に丸めるようにした。
+  - **消費側への注意**: 設定しないアプリには、大きい応答でサーバーに負荷を掛けられる危険が残る。テンプレートの画面を使うなら 20,000 以上にする（[docs/recipes/add-resource.md](docs/recipes/add-resource.md)）。
+  - **B（コピーしたテンプレート）**: 上限を使うなら `apps/admin-template/core/src/items.rs` の `with_max_rows` を取り込む。

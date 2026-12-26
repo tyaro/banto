@@ -66,6 +66,8 @@ pub struct ColumnMap {
     /// Wire fields registered with [`ColumnMap::text_column`], in
     /// registration order (so the generated SQL is deterministic).
     text_fields: Vec<String>,
+    /// See [`ColumnMap::max_rows`]; `None` = no cap.
+    max_rows: Option<u64>,
 }
 
 /// See [`ColumnMap`]'s doc comment for the precedence.
@@ -132,6 +134,36 @@ impl ColumnMap {
     pub fn without_unique_key(mut self) -> Self {
         self.unique_key = UniqueKey::Disabled;
         self
+    }
+
+    /// Cap the number of rows one list request may ask for (Issue #1324).
+    /// Off by default. When set, [`ColumnMap::check_row_limit`] - and so
+    /// `apply_list_params` - refuses a request without `pagination` or with a
+    /// `limit` above `max`; the request is never cut short.
+    pub fn max_rows(mut self, max: u64) -> Self {
+        self.max_rows = Some(max);
+        self
+    }
+
+    /// Refuse `pagination` that asks for more rows than
+    /// [`ColumnMap::max_rows`] allows (`BadRequest`); always `Ok` when no cap
+    /// is set. `apply_list_params` calls this itself. A service that runs its
+    /// `COUNT(*)` before the rows query can call it first, so that a refused
+    /// request costs no query.
+    pub fn check_row_limit(&self, pagination: Option<Pagination>) -> Result<(), BantoError> {
+        let Some(max) = self.max_rows else {
+            return Ok(());
+        };
+        match pagination {
+            Some(p) if p.limit <= max => Ok(()),
+            Some(p) => Err(BantoError::BadRequest(format!(
+                "pagination limit {} is over the maximum of {max} rows: read in pages with limit <= {max}",
+                p.limit
+            ))),
+            None => Err(BantoError::BadRequest(format!(
+                "pagination is required: this list returns at most {max} rows per request, read in pages with limit <= {max}"
+            ))),
+        }
     }
 
     /// Resolve a wire field name to its SQL column name, if whitelisted.
@@ -248,12 +280,14 @@ macro_rules! impl_list_query {
 
             /// Append `WHERE ... ORDER BY ... LIMIT ... OFFSET ...` for
             /// `params` onto `builder`. Field names are resolved only
-            /// through `columns` (whitelist).
+            /// through `columns` (whitelist). A request over the cap of
+            /// [`ColumnMap::max_rows`] is refused before any SQL is appended.
             pub fn apply_list_params(
                 builder: &mut QueryBuilder<$db>,
                 columns: &ColumnMap,
                 params: &ListParams,
             ) -> Result<(), BantoError> {
+                columns.check_row_limit(params.pagination)?;
                 append_list_where(builder, columns, params)?;
                 append_order_by(builder, columns, &params.sort);
                 append_pagination(builder, params.pagination);
@@ -381,16 +415,18 @@ macro_rules! impl_list_query {
             }
 
             /// Append only `LIMIT .. OFFSET ..` (no-op when `pagination`
-            /// is `None`).
+            /// is `None`). A value above `i64::MAX` is bound as `i64::MAX`
+            /// (a huge `limit` stays "every row", a huge `offset` skips every
+            /// row). Does not check [`ColumnMap::max_rows`].
             pub fn append_pagination(
                 builder: &mut QueryBuilder<$db>,
                 pagination: Option<Pagination>,
             ) {
                 if let Some(p) = pagination {
                     builder.push(" LIMIT ");
-                    builder.push_bind(p.limit as i64);
+                    builder.push_bind(i64::try_from(p.limit).unwrap_or(i64::MAX));
                     builder.push(" OFFSET ");
-                    builder.push_bind(p.offset as i64);
+                    builder.push_bind(i64::try_from(p.offset).unwrap_or(i64::MAX));
                 }
             }
 
@@ -1351,6 +1387,63 @@ mod tests {
         let mut builder = QueryBuilder::new("SELECT name FROM widgets");
         let result = apply_list_params(&mut builder, &columns(), &params);
         assert!(matches!(result, Err(BantoError::BadRequest(_))));
+    }
+
+    // ---- Issue #1324: the optional row cap and huge pagination values ---
+
+    async fn row_count(
+        pool: &SqlitePool,
+        columns: &ColumnMap,
+        pagination: Option<Pagination>,
+    ) -> Result<usize, BantoError> {
+        let params = ListParams {
+            pagination,
+            ..Default::default()
+        };
+        let mut builder = QueryBuilder::new("SELECT name FROM widgets");
+        apply_list_params(&mut builder, columns, &params)?;
+        Ok(builder.build().fetch_all(pool).await.expect("fetch").len())
+    }
+
+    fn slice(offset: u64, limit: u64) -> Option<Pagination> {
+        Some(Pagination { offset, limit })
+    }
+
+    #[tokio::test]
+    async fn without_a_row_cap_huge_values_do_not_wrap_negative() {
+        let pool = setup().await;
+        let columns = columns();
+        assert_eq!(row_count(&pool, &columns, None).await.unwrap(), 5);
+        for limit in [u64::MAX, i64::MAX as u64 + 1] {
+            let rows = row_count(&pool, &columns, slice(0, limit)).await;
+            assert_eq!(rows.unwrap(), 5, "limit {limit}");
+        }
+        // A wrapped (negative) offset would be read as 0 and return rows.
+        for offset in [u64::MAX, i64::MAX as u64 + 1] {
+            let rows = row_count(&pool, &columns, slice(offset, 10)).await;
+            assert_eq!(rows.unwrap(), 0, "offset {offset}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_row_cap_refuses_instead_of_truncating() {
+        let pool = setup().await;
+        let columns = columns().max_rows(3);
+        assert_eq!(row_count(&pool, &columns, slice(0, 3)).await.unwrap(), 3);
+        assert_eq!(row_count(&pool, &columns, slice(3, 3)).await.unwrap(), 2);
+        assert_eq!(row_count(&pool, &columns, slice(0, 0)).await.unwrap(), 0);
+        for pagination in [None, slice(0, 4), slice(0, u64::MAX)] {
+            let Err(BantoError::BadRequest(message)) = row_count(&pool, &columns, pagination).await
+            else {
+                panic!("{pagination:?} should be refused");
+            };
+            assert!(message.contains("limit <= 3"), "{message}");
+            assert!(columns.check_row_limit(pagination).is_err());
+        }
+        // Refused before any SQL is appended.
+        let mut builder = QueryBuilder::new("SELECT name FROM widgets");
+        assert!(apply_list_params(&mut builder, &columns, &ListParams::default()).is_err());
+        assert_eq!(builder.sql(), "SELECT name FROM widgets");
     }
 
     // ---- Issue #243: a total order for paging --------------------------
@@ -2472,5 +2565,46 @@ mod postgres_tests {
         };
         let result = apply_list_params(&mut builder, &columns(), &params);
         assert!(matches!(result, Err(BantoError::BadRequest(_))));
+    }
+
+    /// Issue #1324: the SQLite cases of the row cap and huge values, on a
+    /// real server (PostgreSQL rejects a negative LIMIT / OFFSET outright).
+    #[tokio::test]
+    async fn row_cap_and_huge_pagination_values() {
+        let Some(pool) = pool_or_skip().await else {
+            eprintln!("skip row_cap_and_huge_pagination_values: BANTO_TEST_PG_URL not set");
+            return;
+        };
+        seed(&pool, "widgets_row_cap").await;
+        let count = |columns: ColumnMap, pagination: Option<Pagination>| {
+            let pool = pool.clone();
+            async move {
+                let params = ListParams {
+                    pagination,
+                    ..Default::default()
+                };
+                let mut builder =
+                    QueryBuilder::<sqlx::Postgres>::new("SELECT name FROM widgets_row_cap");
+                apply_list_params(&mut builder, &columns, &params)?;
+                let rows = builder.build().fetch_all(&pool).await.expect("fetch");
+                Ok::<_, BantoError>(rows.len())
+            }
+        };
+        let slice = |offset, limit| Some(Pagination { offset, limit });
+
+        assert_eq!(count(columns(), None).await.unwrap(), 5);
+        assert_eq!(count(columns(), slice(0, u64::MAX)).await.unwrap(), 5);
+        assert_eq!(count(columns(), slice(u64::MAX, 10)).await.unwrap(), 0);
+
+        let capped = columns().max_rows(3);
+        assert_eq!(count(capped.clone(), slice(0, 3)).await.unwrap(), 3);
+        assert_eq!(count(capped.clone(), slice(0, 0)).await.unwrap(), 0);
+        for pagination in [None, slice(0, 4), slice(0, u64::MAX)] {
+            let result = count(capped.clone(), pagination).await;
+            assert!(
+                matches!(result, Err(BantoError::BadRequest(_))),
+                "{pagination:?}"
+            );
+        }
     }
 }
