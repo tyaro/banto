@@ -3,6 +3,7 @@ name = "banto-admin-services"
 description = "Banto admin services: domain-agnostic service layer (RBAC role vocabulary, settings, audit log) shared by template adopters (docs/template-scope.md §7, theme C PR-C1)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

@@ -11,8 +11,9 @@ Windows でデスクトップアプリ（Tauri）として開発・起動する�
 1. **Node.js 26+**: https://nodejs.org/
 2. **pnpm 10+**: 管理者不要。`npm i -g pnpm@10.33.0`（版はルートの `package.json` の
    `packageManager` に合わせる。Node.js 25 以降は Corepack が同梱されない）
-3. **Rust**: https://rustup.rs/ （MSVCツールチェーン。インストーラの指示に従い
-   Visual Studio Build Tools の「C++によるデスクトップ開発」を入れる）
+3. **Rust 1.95 以上**: https://rustup.rs/ （MSVCツールチェーン。インストーラの指示に従い
+   Visual Studio Build Tools の「C++によるデスクトップ開発」を入れる。古い版を使っている場合は
+   `rustup update stable`）
 4. **WebView2 Runtime**: Windows 10/11 は通常プリインストール済み
    （詳細: https://tauri.app/start/prerequisites/ ）
 

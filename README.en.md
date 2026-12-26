@@ -127,7 +127,9 @@ Architecture overview (Japanese, Mermaid diagrams):
 
 Requirements: Node 26+ / pnpm 10+. This is the standalone browser **demo
 mode**: data lives in memory and `admin / admin` is a demo-only fixed account.
-To run the real thing with a SQLite database, install Rust and start the
+To run the real thing with a SQLite database, install Rust 1.95 or later (also
+required by apps that use the `banto-*` crates as Git dependencies; an older
+cargo reports the version mismatch before compiling) and start the
 desktop app (`pnpm --filter admin-template tauri dev`; a new database opens with no
 account and no login; see [docs/recipes/windows-setup.md](docs/recipes/windows-setup.md),
 Japanese).

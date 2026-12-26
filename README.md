@@ -405,7 +405,8 @@ Rust クレート（`crates/`、MIT）:
 
 ## 開発
 
-前提: Node 26+ / pnpm 10+ / Rust（Tauri の[プラットフォーム別前提条件](https://tauri.app/start/prerequisites/)）。
+前提: Node 26+ / pnpm 10+ / Rust 1.95 以上（Tauri の[プラットフォーム別前提条件](https://tauri.app/start/prerequisites/)）。
+`banto-*` の crate を Git 依存で使うアプリも同じです（古い Rust では、cargo がコンパイルの前に版の不足を知らせます）。
 Windows の手順は [docs/recipes/windows-setup.md](docs/recipes/windows-setup.md)。
 
 ```sh
@@ -466,7 +467,7 @@ SQLite（WAL）の同時アクセス、Caddy による TLS 終端とプロキシ
 
 ## Windowsでのローカルセットアップ
 
-Node.js 26+ / pnpm 10+ / Rust（MSVC ツールチェーン + Visual Studio Build Tools）/
+Node.js 26+ / pnpm 10+ / Rust 1.95 以上（MSVC ツールチェーン + Visual Studio Build Tools）/
 WebView2 Runtime を入れて `pnpm install` → `pnpm --filter admin-template tauri dev`。
 初回起動はアカウントなし・ログインなしでアプリに入る（アカウントはユーザー管理で作る）。前提ツールの入手先・SQLite ファイルの置き場
 （`%APPDATA%\dev.banto.admin\admin-template.sqlite3`）・アイコン差し替え等の補足は

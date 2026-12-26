@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findDocMismatches } from './check-rust-version.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
@@ -53,6 +54,21 @@ if (versions.length > 1) {
 	for (const s of sources) console.error(`      ${s.rel}: ${s.version}`);
 }
 const version = sources[0]?.version;
+
+// 文書の「Rust X.Y 以上」は、workspace の `rust-version`（#1341）と一致すること。
+// 宣言や記述の無いコピー先・古いタグでは何も見ない。
+const rustVersion = read('Cargo.toml').match(/\nrust-version\s*=\s*"([^"]+)"/)?.[1];
+const rustDocs = [
+	'README.md',
+	'README.en.md',
+	'docs/recipes/windows-setup.md',
+	'docs/upgrading.md'
+];
+for (const rel of rustVersion ? rustDocs.filter(exists) : []) {
+	for (const v of findDocMismatches(read(rel), rustVersion)) {
+		fail(`${rel}: Rust ${v} の記述が Cargo.toml の rust-version ${rustVersion} と違う`);
+	}
+}
 
 const tagIdx = process.argv.indexOf('--tag');
 if (tagIdx !== -1) {
