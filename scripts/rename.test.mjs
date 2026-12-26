@@ -445,9 +445,17 @@ function assertAppDoc(dir, rel) {
 	}
 }
 
+/** 手順どおり、履歴を切り離して最初のコミットをした状態にする（見るのは 3 つの文書だけ）。 */
+function firstCommit(dir) {
+	gitIn(dir, 'init', '-q');
+	gitIn(dir, 'add', ...AGENT_DOCS);
+	gitIn(dir, 'commit', '-qm', 'initial');
+}
+
 test('rename.mjs は手つかずの AI 向け文書を派生アプリ向けに差し替え、再実行しても変えない', () => {
 	const dir = copyRepo();
 	try {
+		firstCommit(dir);
 		const before = AGENT_DOCS.map((f) => readText(dir, f));
 		renameIn(dir, '--dry-run');
 		assert.deepEqual(
@@ -463,6 +471,7 @@ test('rename.mjs は手つかずの AI 向け文書を派生アプリ向けに�
 		assert.ok(!fs.existsSync(path.join(dir, 'docs/templates')), 'ひな形が残っている');
 
 		const after = AGENT_DOCS.map((f) => readText(dir, f));
+		gitIn(dir, 'commit', '-qam', 'rename');
 		const second = renameIn(dir);
 		assert.doesNotMatch(second, /AI エージェント向けの文書/);
 		assert.deepEqual(
@@ -474,11 +483,12 @@ test('rename.mjs は手つかずの AI 向け文書を派生アプリ向けに�
 	}
 });
 
-test('rename.mjs は書き換えた AGENTS.md を残し（git なし）、ほかは差し替える', () => {
+test('rename.mjs は見出しから書き換えた AGENTS.md を残し、ほかは差し替える', () => {
 	const dir = copyRepo();
 	try {
 		const mine = '# AGENTS.md — 自分で書いた案内\n';
 		fs.writeFileSync(path.join(dir, 'AGENTS.md'), mine);
+		firstCommit(dir);
 		for (let i = 0; i < 2; i++) {
 			assert.match(renameIn(dir), /残しました: AGENTS\.md/);
 			assert.equal(readText(dir, 'AGENTS.md'), mine);
@@ -494,9 +504,7 @@ test('rename.mjs は書き換えた AGENTS.md を残し（git なし）、ほか
 test('rename.mjs は git で書き換えが分かる文書を、見出しが本体のままでも残す', () => {
 	const dir = copyRepo();
 	try {
-		gitIn(dir, 'init', '-q');
-		gitIn(dir, 'add', ...AGENT_DOCS);
-		gitIn(dir, 'commit', '-qm', 'initial');
+		firstCommit(dir);
 		const append = (f) => fs.appendFileSync(path.join(dir, f), '\n自分の決まり\n');
 		append('AGENTS.md'); // コミットした書き換え
 		gitIn(dir, 'commit', '-qm', 'edit', 'AGENTS.md');
@@ -508,6 +516,56 @@ test('rename.mjs は git で書き換えが分かる文書を、見出しが本�
 		assert.match(out, /残しました: AGENTS\.en\.md/);
 		assert.deepEqual([readText(dir, 'AGENTS.md'), readText(dir, 'AGENTS.en.md')], mine);
 		assertAppDoc(dir, 'CLAUDE.md');
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('rename.mjs は書き換えの有無を確かめられない文書を残し、最初のコミットの後の再実行で差し替える', () => {
+	const dir = copyRepo();
+	try {
+		// 見出しを残して決まりを書き足した。
+		fs.appendFileSync(path.join(dir, 'AGENTS.md'), '\n自分の決まり\n');
+		const mine = AGENT_DOCS.map((f) => readText(dir, f));
+		const assertKept = (name) => {
+			const out = renameIn(dir);
+			for (const f of AGENT_DOCS)
+				assert.ok(
+					out.includes(`残しました: ${f}（書き換えの有無を git で`),
+					`${name}: ${f}\n${out}`
+				);
+			assert.deepEqual(
+				AGENT_DOCS.map((f) => readText(dir, f)),
+				mine,
+				name
+			);
+			for (const t of TEMPLATES) assert.ok(hasTemplate(dir, t), `${name}: ${t} が消えた`);
+		};
+		assertKept('git なし');
+		gitIn(dir, 'init', '-q');
+		assertKept('未追跡');
+		gitIn(dir, 'add', ...AGENT_DOCS);
+		assertKept('コミットなし');
+		gitIn(dir, 'commit', '-qm', 'initial');
+		renameIn(dir);
+		for (const f of AGENT_DOCS) assertAppDoc(dir, f);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('rename.mjs は履歴が浅い clone の文書を残す', () => {
+	const dir = copyRepo();
+	try {
+		firstCommit(dir);
+		const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+		fs.writeFileSync(path.join(dir, '.git/shallow'), head.stdout);
+		const before = AGENT_DOCS.map((f) => readText(dir, f));
+		assert.match(renameIn(dir), /残しました: AGENTS\.md（履歴が浅い/);
+		assert.deepEqual(
+			AGENT_DOCS.map((f) => readText(dir, f)),
+			before
+		);
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}

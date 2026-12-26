@@ -97,7 +97,7 @@ Banto は**コピーして使う**前提のテンプレート（[docs/template-s
 ### 1. コピーとリネーム
 
 リポジトリをコピー（GitHub の「Use this template」、または `git clone` 後に
-`rm -rf .git && git init`）し、リネームスクリプトで名称・識別子を一括書き換えする:
+`rm -rf .git && git init`、続けて最初のコミット）し、リネームスクリプトで名称・識別子を一括書き換えする:
 
 ```sh
 node scripts/rename.mjs \
