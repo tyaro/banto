@@ -29,13 +29,19 @@ describe('parseStoredTimestamp (#1346)', () => {
 		expect(parseStoredTimestamp(value)?.getTime()).toBe(instant);
 	});
 
-	it.each(['', '-', '2026-11-02', '2026-02-30 00:00:00', '2026-11-02 24:00:00', 'yesterday'])(
-		'refuses %j',
-		(value) => {
-			expect(parseStoredTimestamp(value)).toBeNull();
-			expect(formatStoredDateTime(value)).toBe(value);
-		}
-	);
+	it.each([
+		'',
+		'-',
+		'2026-11-02',
+		'2026-02-30 00:00:00',
+		'2026-11-02 24:00:00',
+		'2026-11-02 16:20:05+24:00',
+		'2026-11-02 16:20:05+09:60',
+		'yesterday'
+	])('refuses %j', (value) => {
+		expect(parseStoredTimestamp(value)).toBeNull();
+		expect(formatStoredDateTime(value)).toBe(value);
+	});
 
 	it('shows local time to the second, in the display language', () => {
 		useZone('Asia/Tokyo', -540);

@@ -13,7 +13,10 @@ const TIMESTAMP =
 	/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|([+-])(\d{2})(?::?(\d{2}))?)?$/;
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-/** The instant of a stored timestamp; no zone mark = UTC. `null` when it is not one. */
+/**
+ * The instant of a stored timestamp, to the second (a fraction is dropped); no
+ * zone mark = UTC. `null` when it is not one.
+ */
 export function parseStoredTimestamp(value: string): Date | null {
 	const match = TIMESTAMP.exec(value);
 	if (!match) return null;
@@ -30,8 +33,10 @@ export function parseStoredTimestamp(value: string): Date | null {
 		`${value.slice(0, 10)}T${pad(hour)}:${pad(minute)}:${pad(second)}`
 	)
 		return null;
-	const sign = match[7] === '-' ? -1 : 1;
-	const offset = sign * (Number(match[8] ?? 0) * 60 + Number(match[9] ?? 0));
+	const offsetHour = Number(match[8] ?? 0);
+	const offsetMinute = Number(match[9] ?? 0);
+	if (offsetHour > 23 || offsetMinute > 59) return null;
+	const offset = (match[7] === '-' ? -1 : 1) * (offsetHour * 60 + offsetMinute);
 	return new Date(date.getTime() - offset * 60_000);
 }
 

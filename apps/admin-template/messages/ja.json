@@ -951,7 +951,7 @@
   "audit.originTauri": "デスクトップ",
   "audit.originRest": "LAN/ブラウザ",
   "audit.actionExport": "CSV 書き出し",
-  "audit.exportNote": "日時の絞り込みは表示上の開始日・終了日を含みます。CSV には現在の条件に合う最新の記録も含まれます。書き出しは監査ログに残ります。",
+  "audit.exportNote": "日時の絞り込みは表示上の開始日・終了日を含みます。CSV には現在の条件に合う最新の記録も含まれます。書き出しは監査ログに残ります。画面の時刻はこの端末の現地時刻、CSV の時刻は UTC です。",
   "audit.exportBusy": "CSV を書き出しています…",
   "audit.exportLimit": "{count}件が該当します。期間や条件を絞って{limit}件以下にしてください。",
   "audit.exportDirectoryRequired": "監査専用の保存先が必要です。管理者に BANTO_AUDIT_EXPORT_DIR の設定を依頼してください。",

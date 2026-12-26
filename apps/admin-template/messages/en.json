@@ -951,7 +951,7 @@
   "audit.originTauri": "Desktop",
   "audit.originRest": "LAN / browser",
   "audit.actionExport": "CSV export",
-  "audit.exportNote": "The Time filter includes both dates as displayed. CSV uses the current filters and includes newer records. Each export is logged.",
+  "audit.exportNote": "The Time filter includes both dates as displayed. CSV uses the current filters and includes newer records. Each export is logged. Times on screen are in this device's time zone; times in the CSV are in UTC.",
   "audit.exportBusy": "Exporting CSV…",
   "audit.exportLimit": "{count} records match. Narrow the date range or add filters to export at most {limit} records.",
   "audit.exportDirectoryRequired": "A private audit folder is required. Ask your administrator to configure BANTO_AUDIT_EXPORT_DIR.",
