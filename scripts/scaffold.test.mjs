@@ -617,6 +617,21 @@ test('自分のアプリ向けに書き換えた README でも scaffold は成�
 	}
 });
 
+test('自分の報告先に書き換えた SECURITY.md は、README の案内ごと残す（#1340）', () => {
+	const dir = copyRepo();
+	try {
+		const own = '# Security\n\n報告先: security@example.com（banto 自体の問題は tyaro/banto へ）\n';
+		fs.writeFileSync(path.join(dir, 'SECURITY.md'), own);
+		const res = runIn(dir, ['--preset', 'standard']);
+		assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+		assert.equal(fs.readFileSync(path.join(dir, 'SECURITY.md'), 'utf8'), own);
+		for (const rel of ['README.md', 'README.en.md'])
+			assert.match(fs.readFileSync(path.join(dir, rel), 'utf8'), /\]\(SECURITY\.md\)/, rel);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('チャートと dock を外す minimal では、ダッシュボードの登録・KPI・ページにその参照（未使用警告の元）が残らない', () => {
 	// #716 W1: ページはチャートを import しない。チャートは登録の行 + 部品のファイルで、
 	// scaffold は `[scaffold:charts]` / `[scaffold:dock]` の領域と部品を消す。

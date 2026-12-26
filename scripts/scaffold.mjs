@@ -61,6 +61,10 @@ import { createEditor, dropBlock, swap, cut, cutToEnd } from './lib/template-edi
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/** 本体の SECURITY.md にある報告先のリンク。これが無ければ、派生アプリが自分用に書き換えたものとみなす。 */
+const BANTO_REPORT_LINK =
+	'[Security タブの「Report a vulnerability」](https://github.com/tyaro/banto/security/advisories/new)';
+
 /**
  * banto 本体のリリース検証専用で、全プリセットが除去するもの（#271）。
  * `removeBantoReleaseOnly()` はこの一覧だけを消す。`--list-banto-only` で出すので、
@@ -3028,23 +3032,36 @@ function removeBantoReleaseOnly() {
 			`    "changelog:collect": "node scripts/changelog-collect.mjs",\n`,
 		''
 	);
-	// README の案内も一緒に消す（#1340）。残すと、無い SECURITY.md へ誘導する。書き換え済みの README は触らない。
-	swapText(
-		'README.md',
-		'README: 脆弱性の報告の案内を除去（SECURITY.md は banto 本体専用）',
-		`## セキュリティ\n\n脆弱性は公開の Issue に書かず、[SECURITY.md](SECURITY.md) の手順で非公開で知らせてください。\n\n`,
-		''
-	);
-	swapText(
-		'README.en.md',
-		'README.en: 脆弱性の報告の案内を除去（SECURITY.md は banto 本体専用）',
-		`Report vulnerabilities privately, not in a public issue: see [SECURITY.md](SECURITY.md).\n\n`,
-		''
-	);
+	// 自分の報告先に書き換えた SECURITY.md は、README の案内ごと残す（#1340）。
+	const keepSecurityPolicy = hasOwnSecurityPolicy();
+	if (keepSecurityPolicy) {
+		console.log('SECURITY.md は書き換え済みなので、README の案内と一緒に残します。');
+	} else {
+		// README の案内も一緒に消す。残すと、無い SECURITY.md へ誘導する。書き換え済みの README は触らない。
+		swapText(
+			'README.md',
+			'README: 脆弱性の報告の案内を除去（SECURITY.md は banto 本体専用）',
+			`## セキュリティ\n\n脆弱性は公開の Issue に書かず、[SECURITY.md](SECURITY.md) の手順で非公開で知らせてください。\n\n`,
+			''
+		);
+		swapText(
+			'README.en.md',
+			'README.en: 脆弱性の報告の案内を除去（SECURITY.md は banto 本体専用）',
+			`Report vulnerabilities privately, not in a public issue: see [SECURITY.md](SECURITY.md).\n\n`,
+			''
+		);
+	}
 	for (const e of BANTO_RELEASE_ONLY) {
+		if (e.path === 'SECURITY.md' && keepSecurityPolicy) continue;
 		if (e.kind === 'dir') removeDir(e.path, e.label);
 		else removeFile(e.path, e.label);
 	}
+}
+
+/** 派生アプリが自分の報告先に書き換えた SECURITY.md があるか（#1340）。 */
+function hasOwnSecurityPolicy() {
+	const abs = path.join(repoRoot, 'SECURITY.md');
+	return fs.existsSync(abs) && !fs.readFileSync(abs, 'utf8').includes(BANTO_REPORT_LINK);
 }
 
 const REMOVERS = {
