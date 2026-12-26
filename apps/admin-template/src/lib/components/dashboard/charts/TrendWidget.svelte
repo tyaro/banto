@@ -11,6 +11,7 @@
 	import { nextTrendPoint, seedTrendPoints, type TrendPoint } from '#lib/banto/dashboard.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import type { DashboardWidgetProps } from '#lib/banto/dashboardWidgets.js';
 	import ChartFit from './ChartFit.svelte';
 
@@ -29,6 +30,13 @@
 	});
 
 	onDestroy(() => clearInterval(trendTimer));
+
+	/** Fixed decimals, with the display language's decimal separator. */
+	const fixed = (n: number, digits: number) =>
+		n.toLocaleString(formatLocale(), {
+			minimumFractionDigits: digits,
+			maximumFractionDigits: digits
+		});
 
 	const trendBands = [
 		{ from: 66, to: 70, label: m['dashboard.trendBandControl'](), colorVar: 'var(--banto-success)' }
@@ -59,8 +67,8 @@
 			bands={trendBands}
 			markers={trendMarkers}
 			formatX={(v) => `#${v}`}
-			formatY={(n) => `${n.toFixed(1)}℃`}
-			formatYRight={(n) => `${n.toFixed(2)}MPa`}
+			formatY={(n) => `${fixed(n, 1)}℃`}
+			formatYRight={(n) => `${fixed(n, 2)}MPa`}
 		/>
 	{/snippet}
 </ChartFit>

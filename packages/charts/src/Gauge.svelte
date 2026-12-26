@@ -19,6 +19,7 @@
 		type GaugeThresholds
 	} from './core/gauge';
 	import { DEFAULT_LABEL_FONT_SIZE, trackFontSize } from './internal/label-font';
+	import { defaultNumberFormat } from './internal/format';
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import { defaultChartMessages, type ChartMessages } from './messages';
 
@@ -29,6 +30,11 @@
 		max: number;
 		label: string;
 		formatValue?: (n: number) => string;
+		/**
+		 * BCP 47 locale of the default number format (e.g. `'de-DE'`); `formatValue` wins over it.
+		 * Omitted: the device's locale. A string `Intl` rejects throws `RangeError`.
+		 */
+		locale?: string;
 		thresholds?: GaugeThresholds;
 		height?: number;
 		/** i18n layer 1 (docs/conventions.md §13): overrides forwarded to `ChartContainer`'s empty-state text. Defaults reproduce today's Japanese output. */
@@ -41,6 +47,7 @@
 		max,
 		label,
 		formatValue,
+		locale,
 		thresholds,
 		height = 160,
 		messages = {}
@@ -59,7 +66,7 @@
 
 	const t = $derived({ ...defaultChartMessages, ...messages });
 
-	const formatValueDisplay = $derived(formatValue ?? ((n: number) => n.toLocaleString()));
+	const formatValueDisplay = $derived(formatValue ?? defaultNumberFormat(locale));
 
 	// Rendered range-label font (read from the min label, 11px until it can be read).
 	let rangeFontSize = $state(DEFAULT_LABEL_FONT_SIZE);

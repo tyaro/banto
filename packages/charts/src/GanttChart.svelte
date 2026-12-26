@@ -25,6 +25,7 @@
 	import { leftMarginFor, rightMarginForLastTick, truncateLabel } from './core/labels';
 	import { DEFAULT_LABEL_FONT_SIZE, trackFontSize } from './internal/label-font';
 	import type { ChartMargin, TooltipRow } from './types';
+	import { defaultDateFormat } from './internal/format';
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Tooltip from './internal/Tooltip.svelte';
 	import { defaultChartMessages, type ChartMessages } from './messages';
@@ -40,6 +41,11 @@
 		rowHeight?: number;
 		/** Formats an epoch-ms instant for the time axis and tooltips. */
 		formatDate?: (ms: number) => string;
+		/**
+		 * BCP 47 locale of the default date format (e.g. `'de-DE'`); `formatDate` wins over it.
+		 * Omitted: the device's locale. A string `Intl` rejects throws `RangeError`.
+		 */
+		locale?: string;
 		/** Optional "today"/now marker instant (number/Date/string). */
 		today?: number | Date | string;
 		/** Per-side overrides merged over the defaults (left auto-fits labels). */
@@ -55,6 +61,7 @@
 		label,
 		rowHeight = 28,
 		formatDate,
+		locale,
 		today,
 		margins,
 		messages = {}
@@ -73,9 +80,7 @@
 	const MIN_TICK_SPACING = 80;
 	const BAR_RATIO = 0.6;
 
-	const formatDateValue = $derived(
-		formatDate ?? ((ms: number) => (Number.isFinite(ms) ? new Date(ms).toLocaleDateString() : '-'))
-	);
+	const formatDateValue = $derived(formatDate ?? defaultDateFormat(locale));
 
 	const domain = $derived(ganttDomain(tasks));
 	const isEmpty = $derived(tasks.length === 0 || domain === null);

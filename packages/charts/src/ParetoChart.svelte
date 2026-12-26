@@ -21,6 +21,7 @@
 	import { leftMarginForTicks, rightMarginForTicks, thinVerticalLabels } from './core/labels';
 	import { DEFAULT_LABEL_FONT_SIZE, trackFontSize } from './internal/label-font';
 	import type { ChartMargin, TooltipRow } from './types';
+	import { defaultNumberFormat } from './internal/format';
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Legend from './internal/Legend.svelte';
 	import Tooltip from './internal/Tooltip.svelte';
@@ -36,13 +37,18 @@
 		label: string;
 		height?: number;
 		formatValue?: (n: number) => string;
+		/**
+		 * BCP 47 locale of the default number format (e.g. `'de-DE'`); `formatValue` wins over it.
+		 * Omitted: the device's locale. A string `Intl` rejects throws `RangeError`.
+		 */
+		locale?: string;
 		/** Per-side overrides merged over the defaults below. */
 		margins?: Partial<ChartMargin>;
 		/** i18n layer 1 (docs/conventions.md §13): overrides for this component's visible strings (and `ChartContainer`'s empty-state text). Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
 	}
 
-	let { items, label, height = 240, formatValue, margins, messages = {} }: Props = $props();
+	let { items, label, height = 240, formatValue, locale, margins, messages = {} }: Props = $props();
 
 	// `messages` is merged with the defaults via `$derived`, so a parent that
 	// swaps the bundle later (a locale switch) is followed.
@@ -77,7 +83,7 @@
 	const MIN_TICK_SPACING = 60;
 	const THRESHOLD_PERCENT = 80;
 
-	const formatValueDisplay = $derived(formatValue ?? ((n: number) => n.toLocaleString()));
+	const formatValueDisplay = $derived(formatValue ?? defaultNumberFormat(locale));
 	const formatPercent = (n: number) => `${Math.round(n)}%`;
 
 	const data = $derived(paretoData(items));

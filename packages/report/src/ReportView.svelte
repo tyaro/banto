@@ -16,6 +16,8 @@
 		template: string;
 		data: unknown;
 		formatters?: RenderOptions['formatters'];
+		/** Locale of the default `yen` / `number` formats (`RenderOptions.locale`). */
+		locale?: RenderOptions['locale'];
 		title?: string;
 		orientation?: 'portrait' | 'landscape';
 		/** i18n layer 1 (docs/conventions.md §13): overrides for this component's visible strings. Defaults reproduce today's Japanese output. */
@@ -26,6 +28,7 @@
 		template,
 		data,
 		formatters,
+		locale,
 		title,
 		orientation = 'portrait',
 		messages = {}
@@ -35,7 +38,7 @@
 	// later (locale switch), so merge reactively.
 	const t = $derived({ ...defaultReportMessages, ...messages });
 
-	const result = $derived(renderReport(template, data, { formatters }));
+	const result = $derived(renderReport(template, data, { formatters, locale }));
 
 	function handlePrint(): void {
 		window.print();

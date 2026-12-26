@@ -20,6 +20,7 @@
 	import { seriesColorVar } from './core/color';
 	import { DEFAULT_LABEL_FONT_SIZE, trackFontSize } from './internal/label-font';
 	import { getValue, toNumber, type Accessor, type TooltipRow } from './types';
+	import { defaultNumberFormat } from './internal/format';
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Legend from './internal/Legend.svelte';
 	import Tooltip from './internal/Tooltip.svelte';
@@ -39,6 +40,11 @@
 		height?: number;
 		max?: number;
 		formatValue?: (n: number) => string;
+		/**
+		 * BCP 47 locale of the default number format (e.g. `'de-DE'`); `formatValue` wins over it.
+		 * Omitted: the device's locale. A string `Intl` rejects throws `RangeError`.
+		 */
+		locale?: string;
 		/** i18n layer 1 (docs/conventions.md §13): overrides forwarded to `ChartContainer`'s empty-state text. Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
 	}
@@ -51,6 +57,7 @@
 		height = 240,
 		max,
 		formatValue,
+		locale,
 		messages = {}
 	}: Props = $props();
 
@@ -65,7 +72,7 @@
 	const RING_RATIOS = [0.25, 0.5, 0.75, 1];
 	const VERTEX_RADIUS = 4;
 
-	const formatValueDisplay = $derived(formatValue ?? ((n: number) => n.toLocaleString()));
+	const formatValueDisplay = $derived(formatValue ?? defaultNumberFormat(locale));
 
 	const axisLabels = $derived(data.map((row) => getValue(row, axis)));
 	const labelWidths = $derived(

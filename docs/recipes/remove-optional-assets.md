@@ -333,7 +333,7 @@ DB/バックエンド配線を一切持たない最小デモのため、以下�
    囲んである。残るのは `<ResourceListPage resource={itemsResource}>` の呼び出しだけ
    （CSV 取込は定義の `csv.import` で部品が描く）。
 2. `apps/admin-template/src/routes/(app)/items/report/`（ルート丸ごと）と
-   `src/lib/banto/reports/`（`daily.md`・`raw.d.ts`）を削除。`messages/{ja,en}.json` の `report.*` と
+   `src/lib/banto/reports/`（`daily.md`・`daily.en.md`・`daily.test.ts`・`raw.d.ts`）を削除。`messages/{ja,en}.json` の `report.*` と
    `e2e/visual/report-messages.spec.ts` も外す。
 3. `apps/admin-template/package.json` の `@banto/report` 依存、
    `src/app.css` の `@import '@banto/report/print.css'` と
@@ -341,6 +341,10 @@ DB/バックエンド配線を一切持たない最小デモのため、以下�
    `@banto/report` パッケージ自体（`packages/report`）はテンプレートに
    同梱したままでも他に影響しないが、完全に外す場合は
    `pnpm-workspace.yaml` の対象から漏れないことを確認する。
+
+日報は残して日本語だけでよいアプリは、`src/lib/banto/reports/daily.en.md` と `daily.test.ts` を消し、
+`items/report/+page.svelte` の `daily.en.md` の import と選び分けをやめて `daily.md` を渡す。
+`e2e/visual/report-messages.spec.ts` の `en` の行（テンプレートの追従の試験）も消す。
 
 ### ツリーデモ（`@banto/tree-svelte` + `/tree` デモ、M-review 2026-08）
 

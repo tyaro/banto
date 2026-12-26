@@ -63,7 +63,7 @@ HTML として描画・印刷する帳票エンジンを提供する。日報・
 | 構文 | 意味 |
 |---|---|
 | `{{ path.to.field }}` | 値の挿入（常に HTML エスケープ） |
-| `{{ value \| yen }}` | フォーマッタ適用（既定: `yen` / `number` / `date`。`formatters` オプションで追加登録可） |
+| `{{ value \| yen }}` | フォーマッタ適用（既定: `yen` / `number` / `date`。`formatters` オプションで追加登録可。`yen` / `number` の桁区切りは `locale` オプション、省略時は端末の言語） |
 | `{{#each path}}` 〜 `{{/each}}` | 配列の繰り返し（行単位のブロック構文。表の行を囲めば行リピート） |
 | `{{#if path}}` 〜 `{{/if}}` | 真値のとき出力 |
 
@@ -115,6 +115,8 @@ HTML として描画・印刷する帳票エンジンを提供する。日報・
 - ページ内容: items 全件から集計した日報（日付・総件数・在庫合計・
   カテゴリ別集計表・在庫僅少一覧）を `#lib/banto/reports/daily.md?raw`
   テンプレート + `renderReport` で描画し `ReportView` で表示
+- テンプレートは日本語（`daily.md`）と英語（`daily.en.md`）の 2 つで、表示言語で選ぶ（追加した言語は
+  代替の言語の方）。数値の書式は `locale={formatLocale()}`（#1358）
 - 集計はダッシュボードの既存ヘルパ（`#lib/banto/dashboard`）を再利用し、
   新しい集計ロジックは書かない
 - 削除手順（ボタン1行 + ルート1ディレクトリ + テンプレート + package.json

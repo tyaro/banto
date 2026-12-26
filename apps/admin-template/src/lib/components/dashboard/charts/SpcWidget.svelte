@@ -9,6 +9,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
+	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import type { DashboardWidgetProps } from '#lib/banto/dashboardWidgets.js';
 
 	let { data }: DashboardWidgetProps = $props();
@@ -46,6 +47,7 @@
 			height={220}
 			normalCurve
 			formatValue={yen}
+			locale={formatLocale()}
 		/>
 	</section>
 	<section class="spc-chart">

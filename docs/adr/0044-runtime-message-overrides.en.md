@@ -57,7 +57,7 @@ return it. Call sites (`m['key']()`), key types and the built-in texts do not ch
 - **Sentences made by the server**, such as input errors. They are Japanese sentences without keys and already appear
   in Japanese on an English screen. Renaming a term leaves the old term in them. Errors must first be returned as
   codes; that belongs in a separate issue.
-- **The daily report template** (`reports/daily.md`). It is a file each app rewrites, not a message key.
+- **The daily report templates** (`reports/daily.md`, `daily.en.md`). They are files each app rewrites, not message keys.
 - The single startup line that does not go through Paraglide (`app.html`), and Tauri's OS-side texts.
 
 ## Prototype results

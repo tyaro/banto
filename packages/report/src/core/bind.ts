@@ -29,26 +29,27 @@ export interface BindResult {
 export type Formatter = (value: unknown) => string;
 export type FormatterMap = Record<string, Formatter>;
 
-/** Default formatters (report-plan §3.2): `yen`, `number`, `date`. */
-export const DEFAULT_FORMATTERS: FormatterMap = {
-	yen: formatYen,
-	number: formatNumber,
-	date: formatDate
-};
-
-function formatYen(value: unknown): string {
-	if (typeof value === 'number' && Number.isFinite(value)) {
-		return `¥${value.toLocaleString()}`;
-	}
-	return String(value);
+/**
+ * Default formatters (report-plan §3.2): `yen`, `number`, `date`. `locale`
+ * (BCP 47; a string `Intl` rejects throws `RangeError`) sets the digit grouping
+ * of `yen`/`number`, the device's locale when omitted. `¥` is the currency's
+ * symbol, not a locale's; `date` is always `YYYY-MM-DD`.
+ */
+function defaultFormatters(locale: string | undefined): FormatterMap {
+	const number = (value: unknown): string =>
+		typeof value === 'number' && Number.isFinite(value)
+			? value.toLocaleString(locale)
+			: String(value);
+	return {
+		yen: (value) =>
+			typeof value === 'number' && Number.isFinite(value) ? `¥${number(value)}` : String(value),
+		number,
+		date: formatDate
+	};
 }
 
-function formatNumber(value: unknown): string {
-	if (typeof value === 'number' && Number.isFinite(value)) {
-		return value.toLocaleString();
-	}
-	return String(value);
-}
+/** The defaults in the device's locale. */
+export const DEFAULT_FORMATTERS: FormatterMap = defaultFormatters(undefined);
 
 function formatDate(value: unknown): string {
 	if (value instanceof Date) {
@@ -113,12 +114,15 @@ function resolvePath(scope: unknown, path: string): { found: boolean; value: unk
 export function bind(
 	parsed: ParseResult,
 	data: unknown,
-	options: { formatters?: FormatterMap } = {}
+	options: { formatters?: FormatterMap; locale?: string } = {}
 ): BindResult {
 	const warnings = new Set<string>();
 	for (const error of parsed.errors) warnings.add(error);
 
-	const formatters: FormatterMap = { ...DEFAULT_FORMATTERS, ...(options.formatters ?? {}) };
+	const formatters: FormatterMap = {
+		...defaultFormatters(options.locale),
+		...(options.formatters ?? {})
+	};
 	const blocks = bindBlocks(parsed.blocks, data, formatters, warnings);
 	return { blocks, warnings: Array.from(warnings) };
 }

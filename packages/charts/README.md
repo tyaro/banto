@@ -87,6 +87,14 @@ Banto のチャート。依存ライブラリなしの SVG フルスクラッチ
 `rowHeight`、全体の高さはタスク数から自動算出する。時間軸・ツールチップの表示は
 `formatDate` で制御する（依存を足さないため日付ライブラリは同梱しない）。
 
+### 既定の書式の言語（`locale`）
+
+値や日付の書式を持つチャート（`Sparkline` と `ScatterChart` 以外）は、任意の `locale`（BCP 47。例 `'de-DE'`）を
+受け付ける。**既定の書式**の桁区切り・日付の形だけに効き、`formatValue`・`formatY`・`formatDate` を渡した所は
+そちらが優先する（`Histogram` の件数は `formatValue` を渡していても `locale` に従う）。渡さなければ端末の言語。
+`Intl` が受け付けない文字列（`''` など）は `RangeError` を投げる。アプリの表示言語に合わせるときは、
+その言語を渡す（テンプレートでは `locale={formatLocale()}`）。
+
 ### 欠測の扱い・バンドの範囲・ゲージの値なし
 
 ```svelte

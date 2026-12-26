@@ -61,6 +61,7 @@
 		type TooltipRow
 	} from './types';
 	import { formatTooltipValue, type FormatTooltip } from './core/tooltip';
+	import { defaultNumberFormat } from './internal/format';
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Legend from './internal/Legend.svelte';
 	import Tooltip from './internal/Tooltip.svelte';
@@ -82,6 +83,11 @@
 		label: string;
 		height?: number;
 		formatY?: (n: number) => string;
+		/**
+		 * BCP 47 locale of the default number format (e.g. `'de-DE'`); `formatY` / `formatYRight` wins over it.
+		 * Omitted: the device's locale. A string `Intl` rejects throws `RangeError`.
+		 */
+		locale?: string;
 		formatX?: (v: unknown) => string;
 		/** Per-side overrides merged over the defaults below. */
 		margins?: Partial<ChartMargin>;
@@ -129,6 +135,7 @@
 		label,
 		height = 240,
 		formatY,
+		locale,
 		formatX,
 		margins,
 		zoomable = false,
@@ -154,7 +161,7 @@
 	const ZOOM_IN = 0.8;
 	const ZOOM_OUT = 1 / ZOOM_IN;
 
-	const formatYValue = $derived(formatY ?? ((n: number) => n.toLocaleString()));
+	const formatYValue = $derived(formatY ?? defaultNumberFormat(locale));
 	const formatYRightValue = $derived(formatYRight ?? formatYValue);
 	const formatXValue = $derived(formatX ?? ((v: unknown) => String(v ?? '')));
 
