@@ -32,6 +32,20 @@ Banto の対応 DB は **SQLite（既定）と PostgreSQL**。V2 でアプリ全
 - 環境変数の一覧（`PORT` / `BANTO_BIND` / `BANTO_VIEWER_PUBLIC` 等）は
   [lan-access.md「`banto-serve`」](lan-access.md#banto-servetauri不要の開発用バイナリ)。
 
+### 接続プールの大きさ（`BANTO_PG_MAX_CONNECTIONS`）
+
+`banto-serve` が PostgreSQL に開く接続の最大数は、既定で 5。`BANTO_PG_MAX_CONNECTIONS` で
+2〜10000 に変えられる（範囲の外や数でない値は、起動を止める）。SQLite のプールは変わらない。
+
+- **サーバー側の `max_connections`（PostgreSQL の既定は 100）を超えないこと。** 同じサーバーを使う
+  起動中のプロセスすべての合計で考える（別の DB でも数える。更新の入れ替えで新旧が重なる間は 2 倍）。
+  バックアップの作成中は、プールの外の接続がさらに増える（`pg_dump` の分を含む）。
+  管理者が `psql` でつなぐ分と、`superuser_reserved_connections`（既定 3）の余裕も残す。
+- 下限が 2 なのは、1 だと長い書き込みが 1 本あるだけで、他のすべての要求（`/api/health/ready` を含む）が
+  待たされるため。コピーしたアプリに処理を足すときは、トランザクションを持ったままプールから
+  もう 1 本取らない（小さいプールでは、自分を待って時間切れになる）。
+- 増やしても速くなるとは限らない。同じテーブルを書く操作は、ロックで順に進む。
+
 ## SQLite バックアップ/リストア（設定画面、M17）
 
 `VACUUM INTO` と起動時のファイル差し替えは **SQLite 専用**。PostgreSQL では設定画面が

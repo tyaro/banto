@@ -298,16 +298,18 @@ cargo run -p admin-template-core --bin banto-serve --features embed-ui
 Tauriを起動せずにREST + 静的配信のフルスタックを試せる（`--features
 embed-ui`を省略すると組み込みのプレースホルダページを返す）。環境変数:
 
-| 環境変数                | 既定                    | 内容                                                                                                                                                                                                                    |
-| ----------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                  | `8721`                  | 待ち受けポート（0〜65535。`0` は空きポート。空なら既定、前後の空白は無視）                                                                                                                                              |
-| `BANTO_BIND`            | `0.0.0.0`               | バインドアドレス（IP アドレスかホスト名。ポートは含めない。空なら既定）                                                                                                                                                 |
-| `BANTO_DB`              | `./banto-dev.sqlite3`   | DB。`postgres://` URL にすると PostgreSQL 経路（[database-backup.md](database-backup.md)）                                                                                                                              |
-| `BANTO_ATTACHMENTS_DIR` | （SQLite では使わない） | `BANTO_DB` が PostgreSQL のとき**必須**。添付ファイルの保存先の親ディレクトリで、DB ごとに `pg_<ホスト>_<ポート>_<DB名>_<ハッシュ>` のサブディレクトリを作る。SQLite では使わず、添付は DB ファイルの隣の `attachments` |
-| `BANTO_VIEWER_PUBLIC`   | 未設定                  | `1` で、起動時に閲覧公開を ON に seed する（未設定・空・`0`・`false` は何もしない）。e2e とローカル確認用                                                                                                               |
+| 環境変数                   | 既定                    | 内容                                                                                                                                                                                                                                                |
+| -------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                     | `8721`                  | 待ち受けポート（0〜65535。`0` は空きポート。空なら既定、前後の空白は無視）                                                                                                                                                                          |
+| `BANTO_BIND`               | `0.0.0.0`               | バインドアドレス（IP アドレスかホスト名。ポートは含めない。空なら既定）                                                                                                                                                                             |
+| `BANTO_DB`                 | `./banto-dev.sqlite3`   | DB。`postgres://` URL にすると PostgreSQL 経路（[database-backup.md](database-backup.md)）                                                                                                                                                          |
+| `BANTO_ATTACHMENTS_DIR`    | （SQLite では使わない） | `BANTO_DB` が PostgreSQL のとき**必須**。添付ファイルの保存先の親ディレクトリで、DB ごとに `pg_<ホスト>_<ポート>_<DB名>_<ハッシュ>` のサブディレクトリを作る。SQLite では使わず、添付は DB ファイルの隣の `attachments`                             |
+| `BANTO_PG_MAX_CONNECTIONS` | `5`                     | PostgreSQL の接続プールの最大数（2〜10000。空なら既定、前後の空白は無視）。サーバー側の `max_connections` との関係は [database-backup.md](database-backup.md#接続プールの大きさbanto_pg_max_connections)。SQLite では使わない（値の確認だけはする） |
+| `BANTO_VIEWER_PUBLIC`      | 未設定                  | `1` で、起動時に閲覧公開を ON に seed する（未設定・空・`0`・`false` は何もしない）。e2e とローカル確認用                                                                                                                                           |
 
-**指定の誤り**（#1333）: `PORT`・`BANTO_BIND`・`BANTO_VIEWER_PUBLIC` に上の表に無い値（`PORT=80a`、
-`BANTO_BIND=127.0.0.1:8080`、`BANTO_VIEWER_PUBLIC=true` など）があると、DB を開く前に、誤りをすべて
+**指定の誤り**（#1333）: `PORT`・`BANTO_BIND`・`BANTO_VIEWER_PUBLIC`・`BANTO_PG_MAX_CONNECTIONS` に
+上の表に無い値（`PORT=80a`、`BANTO_BIND=127.0.0.1:8080`、`BANTO_VIEWER_PUBLIC=true`、
+`BANTO_PG_MAX_CONNECTIONS=1` など）があると、DB を開く前に、誤りをすべて
 表示して終了コード 2 で止まる。そのアドレス・ポートで待ち受けられないとき（使用中・権限なし・この
 コンピューターに無いアドレス）は、次にすることを表示して終了コード 1 で止まる。
 

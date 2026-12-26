@@ -51,3 +51,5 @@ pub use sqlite::{connect as connect_sqlite, connect_memory as connect_sqlite_mem
 
 #[cfg(feature = "postgres")]
 pub use postgres::connect as connect_postgres;
+#[cfg(feature = "postgres")]
+pub use postgres::connect_with_max_connections as connect_postgres_with_max_connections;

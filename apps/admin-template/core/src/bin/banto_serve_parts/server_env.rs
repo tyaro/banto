@@ -8,20 +8,33 @@ use std::net::ToSocketAddrs;
 
 pub const DEFAULT_PORT: u16 = 8721;
 pub const DEFAULT_BIND: &str = "0.0.0.0";
+/// Smallest `BANTO_PG_MAX_CONNECTIONS`. No code here takes a second pooled
+/// connection while it holds one, so 1 would not wait for itself; 2 keeps one
+/// long write from making every other request, the readiness check among them,
+/// wait, and leaves room for an app's own code.
+pub const MIN_PG_MAX_CONNECTIONS: u32 = 2;
+/// Largest value, only to stop a slip of the keyboard: the pool reserves room
+/// for this many connections when it is made, and a server's own
+/// `max_connections` is normally in the hundreds.
+pub const MAX_PG_MAX_CONNECTIONS: u32 = 10_000;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ServerEnv {
     pub port: u16,
     pub bind: String,
     pub viewer_public: bool,
+    /// `None` = not set: the default of `banto-storage`.
+    pub pg_max_connections: Option<u32>,
 }
 
-/// The values of `PORT`, `BANTO_BIND` and `BANTO_VIEWER_PUBLIC` (`None` =
-/// not set), or one message for EVERY value that cannot be used.
+/// The values of `PORT`, `BANTO_BIND`, `BANTO_VIEWER_PUBLIC` and
+/// `BANTO_PG_MAX_CONNECTIONS` (`None` = not set), or one message for EVERY
+/// value that cannot be used.
 pub fn parse(
     port: Option<&OsStr>,
     bind: Option<&OsStr>,
     viewer_public: Option<&OsStr>,
+    pg_max_connections: Option<&OsStr>,
 ) -> Result<ServerEnv, Vec<String>> {
     let mut errors = Vec::new();
     let port = parse_port(port).unwrap_or_else(|err| {
@@ -36,11 +49,16 @@ pub fn parse(
         errors.push(err);
         false
     });
+    let pg_max_connections = parse_pg_max_connections(pg_max_connections).unwrap_or_else(|err| {
+        errors.push(err);
+        None
+    });
     if errors.is_empty() {
         Ok(ServerEnv {
             port,
             bind,
             viewer_public,
+            pg_max_connections,
         })
     } else {
         Err(errors)
@@ -104,6 +122,27 @@ fn parse_viewer_public(value: Option<&OsStr>) -> Result<bool, String> {
     }
 }
 
+/// Surrounding whitespace is ignored; nothing left means the default, as for
+/// `PORT`.
+fn parse_pg_max_connections(value: Option<&OsStr>) -> Result<Option<u32>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let parsed = match value.to_str().map(str::trim) {
+        Some("") => return Ok(None),
+        Some(text) => text.parse().ok(),
+        None => None,
+    };
+    match parsed {
+        Some(max) if (MIN_PG_MAX_CONNECTIONS..=MAX_PG_MAX_CONNECTIONS).contains(&max) => {
+            Ok(Some(max))
+        }
+        _ => Err(format!(
+            "BANTO_PG_MAX_CONNECTIONS={value:?} は使えません。{MIN_PG_MAX_CONNECTIONS}〜{MAX_PG_MAX_CONNECTIONS} の数を指定してください（未設定・空なら 5）"
+        )),
+    }
+}
+
 /// What to tell the person when the listener could not be opened.
 pub fn bind_failure_message(bind: &str, port: u16, err: &std::io::Error) -> String {
     let next = match err.kind() {
@@ -138,7 +177,12 @@ mod tests {
             port.map(OsStr::new),
             bind.map(OsStr::new),
             viewer.map(OsStr::new),
+            None,
         )
+    }
+
+    fn read_pool(value: &str) -> Result<Option<u32>, Vec<String>> {
+        parse(None, None, None, Some(OsStr::new(value))).map(|env| env.pg_max_connections)
     }
 
     fn defaults() -> ServerEnv {
@@ -146,6 +190,7 @@ mod tests {
             port: DEFAULT_PORT,
             bind: DEFAULT_BIND.to_string(),
             viewer_public: false,
+            pg_max_connections: None,
         }
     }
 
@@ -201,9 +246,34 @@ mod tests {
     }
 
     #[test]
+    fn pg_max_connections_takes_the_range_and_nothing_else() {
+        assert_eq!(read(None, None, None).unwrap().pg_max_connections, None);
+        for text in ["", "  "] {
+            assert_eq!(read_pool(text), Ok(None), "{text:?}");
+        }
+        for (text, max) in [("2", 2), ("5", 5), (" 20\r\n", 20), ("10000", 10_000)] {
+            assert_eq!(read_pool(text), Ok(Some(max)), "{text:?}");
+        }
+        for text in ["0", "1", "-1", "10001", "4294967296", "ten", "2.5"] {
+            let errors = read_pool(text).unwrap_err();
+            assert_eq!(errors.len(), 1, "{text:?}");
+            assert!(
+                errors[0].starts_with("BANTO_PG_MAX_CONNECTIONS="),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
     fn every_wrong_value_is_reported_at_once() {
-        let errors = read(Some("x"), Some("not a host"), Some("yes")).unwrap_err();
-        assert_eq!(errors.len(), 3, "{errors:?}");
+        let errors = parse(
+            Some(OsStr::new("x")),
+            Some(OsStr::new("not a host")),
+            Some(OsStr::new("yes")),
+            Some(OsStr::new("0")),
+        )
+        .unwrap_err();
+        assert_eq!(errors.len(), 4, "{errors:?}");
     }
 
     #[test]
@@ -212,8 +282,8 @@ mod tests {
         let value: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(vec![0xff]);
         #[cfg(windows)]
         let value: std::ffi::OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0xd800]);
-        let errors = parse(Some(&value), Some(&value), Some(&value)).unwrap_err();
-        assert_eq!(errors.len(), 3, "{errors:?}");
+        let errors = parse(Some(&value), Some(&value), Some(&value), Some(&value)).unwrap_err();
+        assert_eq!(errors.len(), 4, "{errors:?}");
     }
 
     #[test]

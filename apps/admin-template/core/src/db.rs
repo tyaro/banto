@@ -36,15 +36,29 @@ pub async fn init_db(path: impl AsRef<std::path::Path>) -> Result<Db, BantoError
 /// it takes to run the whole app on Postgres; a plain path keeps the existing
 /// SQLite behavior untouched.
 pub async fn init_db_from_target(target: &str) -> Result<Db, BantoError> {
+    init_db_from_target_with_pg_max_connections(target, None).await
+}
+
+/// [`init_db_from_target`] with the size of the PostgreSQL connection pool
+/// (`None` = the default of `banto-storage`). A SQLite target does not use it.
+/// `banto-serve` passes its `BANTO_PG_MAX_CONNECTIONS` here (Issue #1333).
+pub async fn init_db_from_target_with_pg_max_connections(
+    target: &str,
+    pg_max_connections: Option<u32>,
+) -> Result<Db, BantoError> {
     if is_postgres_url(target) {
         #[cfg(feature = "postgres")]
         {
-            let db = Db::connect_postgres(target).await?;
+            let db = match pg_max_connections {
+                Some(max) => Db::connect_postgres_with_max_connections(target, max).await?,
+                None => Db::connect_postgres(target).await?,
+            };
             run_migrations_and_seed(&db).await?;
             Ok(db)
         }
         #[cfg(not(feature = "postgres"))]
         {
+            let _ = pg_max_connections;
             Err(BantoError::Storage(format!(
                 "connection target {:?} is a PostgreSQL URL but this build was compiled without the `postgres` feature",
                 display_target(target)
