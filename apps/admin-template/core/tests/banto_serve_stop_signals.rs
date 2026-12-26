@@ -71,18 +71,36 @@ impl Server {
             dir,
             port: 0,
         };
-        drop(server.child.stderr.take());
         let stdout = BufReader::new(server.child.stdout.take().unwrap());
-        for line in stdout.lines() {
-            let line = line.unwrap();
-            if let Some(port) = line.trim().strip_prefix("http://127.0.0.1:") {
-                server.port = port.trim_end_matches('/').parse().unwrap();
+        let (lines, received) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            for line in stdout.lines() {
+                let line = line.unwrap();
+                // The last line before the wait; nothing is printed until the stop.
+                let last = line.contains("press Ctrl-C to stop");
+                if lines.send(line).is_err() || last {
+                    break;
+                }
             }
-            // The last line before the wait; nothing is printed until the stop.
-            if line.contains("press Ctrl-C to stop") {
-                break;
+        });
+        let deadline = Instant::now() + TIMEOUT;
+        // Ends when the reader is done (or fails after the time limit).
+        loop {
+            match received.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(line) => {
+                    if let Some(port) = line.trim().strip_prefix("http://127.0.0.1:") {
+                        server.port = port.trim_end_matches('/').parse().unwrap();
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    panic!("the server did not start")
+                }
             }
         }
+        // Both readers go away only now, once the server listens.
+        reader.join().unwrap();
+        drop(server.child.stderr.take());
         assert_ne!(server.port, 0, "the server did not start");
         server
     }
