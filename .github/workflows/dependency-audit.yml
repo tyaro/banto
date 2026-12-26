@@ -20,8 +20,6 @@ on:
     # dock-exhaustive 20:00 と重ねない）。
     - cron: '0 21 * * 0'
   workflow_dispatch:
-  push: # TEMP-TRIAL
-    branches: [ci/1342-weekly-audit]
 
 permissions:
   contents: read
