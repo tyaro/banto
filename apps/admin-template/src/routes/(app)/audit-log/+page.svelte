@@ -405,28 +405,63 @@
 </script>
 
 <div class="page" bind:this={pageEl}>
-	<PageHeader hideTitle title={m['nav.auditLog']()} description={m['audit.pageDescription']()} />
+	<div class="head">
+		<PageHeader hideTitle title={m['nav.auditLog']()}>
+			{#snippet actions()}
+				<!-- 「再読み込み」は常に出す（#248）: 失敗からの再試行に加え、境界を固定しているので
+				     新しい記録を取り込む唯一の導線。処理中でも押せる。 -->
+				<button type="button" class="banto-btn banto-btn--secondary" onclick={reload}>
+					{m['common.reload']()}
+				</button>
+				{#if !sampleData}
+					<button
+						class="banto-btn banto-btn--secondary"
+						type="button"
+						onclick={exportCsv}
+						disabled={exporting}
+						aria-describedby="audit-export-note"
+					>
+						{exporting ? m['audit.exportBusy']() : m['resource.exportCsv']()}
+					</button>
+					<!-- 閉じた <details> の中身は Chromium の支援技術向けの説明に入らないので、
+					     ボタンの説明は折りたたみの外に置く（`hidden` でも説明には使われる）。 -->
+					<span id="audit-export-note" hidden>{m['audit.exportNote']()}</span>
+				{/if}
+			{/snippet}
+		</PageHeader>
+
+		<!--
+			見出しより後に置き、表示の順は CSS で先にする。件数は「まだ読めていない」
+			「読めなかった」「0 件」を別々に出し（#248）、`null` のうちは件数を言わない。
+		-->
+		<p class="note summary">
+			<span>{m['audit.pageDescription']()}</span>
+			<span data-testid="audit-count-note">
+				{#if auditLog.totalCount === null}
+					{auditLog.failures.length > 0 ? m['audit.notLoadedNote']() : m['audit.loadingNote']()}
+				{:else if auditLog.totalCount === 0}
+					{m['audit.emptyNote']()}
+				{:else}
+					{m['audit.recordCountNote']({ count: formatCount(auditLog.totalCount) })}
+				{/if}
+			</span>
+		</p>
+	</div>
 
 	{#if sampleData}
 		<p class="note">{m['audit.demoNotice']()}</p>
 	{/if}
-	{#if retentionNote}
-		<p class="note">{retentionNote}</p>
-	{/if}
 
-	<!--
-			「まだ読めていない」「読めなかった」「0 件」を別々に出す（#248）。件数が
-			`null` のうちは件数を言わない（0 件と言い切らない）。
-		-->
-	<p class="note" data-testid="audit-count-note">
-		{#if auditLog.totalCount === null}
-			{auditLog.failures.length > 0 ? m['audit.notLoadedNote']() : m['audit.loadingNote']()}
-		{:else if auditLog.totalCount === 0}
-			{m['audit.emptyNote']()}
-		{:else}
-			{m['audit.recordCountNote']({ count: formatCount(auditLog.totalCount) })}
+	<details class="more">
+		<summary>{m['audit.more']()}</summary>
+		{#if retentionNote}
+			<p class="note">{retentionNote}</p>
 		{/if}
-	</p>
+		<p class="note">{m['audit.reloadNote']()}</p>
+		{#if !sampleData}
+			<p class="note">{m['audit.exportNote']()}</p>
+		{/if}
+	</details>
 
 	{#if loadFailure?.kind === 'error'}
 		<div class="load-error" role="alert">
@@ -443,30 +478,6 @@
 		</div>
 	{/if}
 
-	<!--
-			「再読み込み」は常に出す（#248）: 失敗からの再試行だけでなく、境界を固定
-			しているので新しい記録を取り込む唯一の導線でもある。処理中でも押せる。
-		-->
-	<div class="actions">
-		<button type="button" class="banto-btn banto-btn--secondary" onclick={reload}>
-			{m['common.reload']()}
-		</button>
-		<span class="note">{m['audit.reloadNote']()}</span>
-	</div>
-	{#if !sampleData}
-		<div class="actions">
-			<button
-				class="banto-btn banto-btn--secondary"
-				type="button"
-				onclick={exportCsv}
-				disabled={exporting}
-				aria-describedby="audit-export-note"
-			>
-				{exporting ? m['audit.exportBusy']() : m['resource.exportCsv']()}
-			</button>
-			<span class="note" id="audit-export-note">{m['audit.exportNote']()}</span>
-		</div>
-	{/if}
 	<FilterChips
 		state={gridState}
 		messages={gridMessages()}
@@ -556,6 +567,43 @@
 		font-size: var(--banto-font-size-sm);
 	}
 
+	.head {
+		flex: 0 0 auto;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--banto-space-2) var(--banto-space-4);
+	}
+
+	.summary {
+		order: -1;
+		flex: 1 1 20rem;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 var(--banto-space-2);
+	}
+
+	.more {
+		flex: 0 0 auto;
+	}
+
+	.more summary {
+		width: fit-content;
+		cursor: pointer;
+		color: var(--banto-text-muted);
+		font-size: var(--banto-font-size-sm);
+	}
+
+	.more summary:focus-visible {
+		outline: var(--banto-border-width-strong) solid var(--banto-primary);
+		outline-offset: var(--banto-border-width);
+	}
+
+	.more .note {
+		margin-top: var(--banto-space-1);
+	}
+
 	.load-error {
 		flex: 0 0 auto;
 		padding: var(--banto-space-2) var(--banto-space-3);
@@ -575,18 +623,6 @@
 
 	.load-error-detail {
 		opacity: 0.8;
-	}
-
-	.actions {
-		flex: 0 0 auto;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--banto-space-2) var(--banto-space-3);
-	}
-
-	.actions .note {
-		flex: 1 1 20rem;
 	}
 
 	.grid-wrap {

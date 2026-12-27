@@ -82,6 +82,18 @@ const PAGES: ScannedPage[] = [
 			await expect(page.getByRole('gridcell').first()).toBeVisible();
 		}
 	},
+	// #1347: the folded notes, opened.
+	{
+		name: 'audit-log-notes-open',
+		path: '/audit-log',
+		heading: '監査ログ',
+		authed: true,
+		ready: async (page) => {
+			await expect(page.getByRole('gridcell').first()).toBeVisible();
+			await page.locator('summary', { hasText: '詳しく' }).click();
+			await expect(page.getByText('新しい記録は「再読み込み」で取り込みます。')).toBeVisible();
+		}
+	},
 	// [scaffold:tree] begin
 	{
 		name: 'tree',
