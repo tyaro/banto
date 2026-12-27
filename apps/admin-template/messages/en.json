@@ -1002,6 +1002,7 @@
   "audit.malformedResult": "The server's answer was not in the expected form.",
   "audit.snapshotExpired": "Older records were deleted by the retention policy while the list was loading. Reading on would shift the rows, so loading has stopped. Use \"Reload\" to read the current records again.",
   "audit.reloadNote": "The list shows the records as of when it was loaded. Use \"Reload\" to include newer records.",
+  "audit.more": "Details",
   "audit.detailHeading": "Details (ID: {id})",
   "audit.openTarget": "Open the target",
   "audit.detailJson": "Details (JSON)",
