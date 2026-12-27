@@ -13,6 +13,8 @@
 	const categoryPriceBand = $derived(stockByCategoryPriceBand(data.rows));
 </script>
 
+<!-- Horizontal (#1348): under vertical bars a narrow chart dropped most category names, and
+     shortening them left names that could not be read. -->
 <ChartFit {height}>
 	{#snippet children(chartHeight)}
 		<BarChart
@@ -25,6 +27,7 @@
 				{ id: 'high', label: m['dashboard.priceBandHigh'](), value: (row) => row.high }
 			]}
 			stacked
+			horizontal
 			label={m['dashboard.stackedBarAria']()}
 			height={chartHeight}
 			formatValue={(n) => formatCount(n)}
