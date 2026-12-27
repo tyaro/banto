@@ -63,7 +63,8 @@ use admin_template_core::rest::{
     api_router, message_overrides_api_router, resources_router, user_auth_state, Services,
 };
 use admin_template_core::settings::{
-    auth_server_combination_allowed, AuditSettings, AuthSettings, ServerSettings, SettingsService,
+    auth_server_combination_allowed, AuditSettings, AuthSettings, BackupSettings, ServerSettings,
+    SettingsService,
 };
 use admin_template_core::system_info::SystemInfoService;
 #[cfg(feature = "system-metrics")]
@@ -79,10 +80,10 @@ use banto_server::routes::machine_tokens::{
     IssuedMachineToken, MachineTokenInput, MachineTokenList, MachineTokens,
 };
 use banto_server::routes::{
-    delete_backup, list_users_with_permissions, permission_catalog_entries, record_as,
-    record_denied_as, record_failed_as, record_login_failed_as, record_write_as, BackupToDelete,
-    MetricsProbe, SystemInfo, UserWithPermissions, MESSAGE_LANGUAGES_RESOURCE,
-    MESSAGE_OVERRIDES_RESOURCE,
+    apply_backup_config, create_backup, delete_backup, list_users_with_permissions,
+    permission_catalog_entries, record_as, record_denied_as, record_login_failed_as,
+    record_write_as, BackupToDelete, MetricsProbe, SystemInfo, UserWithPermissions,
+    MESSAGE_LANGUAGES_RESOURCE, MESSAGE_OVERRIDES_RESOURCE,
 };
 use banto_server::{
     bind as bind_listener, bind_with_port_fallback, bind_without_fallback, lan_addrs_for_bind,
@@ -5529,36 +5530,51 @@ async fn audit_config_apply(
 /// test` - `tauri::State` cannot be constructed outside a running tauri app.
 async fn backups_create_body(state: &AppState) -> Result<BackupInfo, BantoError> {
     let actor = require_role(state, Role::Admin, "backups").await?;
-    let info = match state.backup.create().await {
-        Ok(info) => info,
-        Err(err) => {
-            // Issue #1162: a run that failed (an attachment file missing or
-            // not matching its row, among others) leaves no backup behind;
-            // the audit log is where it is kept. Same row as REST's
-            // `POST /api/backups` (conventions section 1).
-            record_failed_as(
-                &state.audit,
-                AsRef::<AuditActor>::as_ref(&actor),
-                "tauri",
-                "backup",
-                "backups",
-                None,
-                Some(serde_json::json!({ "error": err.to_string() })),
-            )
-            .await;
-            return Err(err);
-        }
-    };
-    record_ok(
+    create_backup(
+        &state.backup,
         &state.audit,
-        &actor,
-        "backup",
-        "backups",
-        Some(&info.file_name),
-        Some(serde_json::json!({ "sizeBytes": info.size_bytes })),
+        AsRef::<AuditActor>::as_ref(&actor),
+        "tauri",
     )
-    .await;
-    Ok(info)
+    .await
+}
+
+/// Body of [`backups_config_set`] (spec M14 split-function pattern). The save
+/// and its audit row are REST's own ([`apply_backup_config`]).
+async fn backups_config_set_body(
+    state: &AppState,
+    keep_count: Option<i64>,
+) -> Result<BackupSettings, BantoError> {
+    let actor = require_role(state, Role::Admin, "settings").await?;
+    apply_backup_config(
+        &state.backup,
+        &state.audit,
+        AsRef::<AuditActor>::as_ref(&actor),
+        "tauri",
+        BackupSettings { keep_count },
+    )
+    .await
+}
+
+async fn backups_config_get_body(state: &AppState) -> Result<BackupSettings, BantoError> {
+    require_role(state, Role::Admin, "settings").await?;
+    state.backup.settings().backup_config().await
+}
+
+/// `admin`-only (Issue #1331): how many backups to keep. The REST twin is
+/// `GET /api/backups/config`.
+#[tauri::command]
+async fn backups_config_get(state: State<'_, AppState>) -> Result<BackupSettings, BantoError> {
+    backups_config_get_body(&state).await
+}
+
+/// `admin`-only (Issue #1331): save how many backups to keep.
+#[tauri::command]
+async fn backups_config_set(
+    state: State<'_, AppState>,
+    keep_count: Option<i64>,
+) -> Result<BackupSettings, BantoError> {
+    backups_config_set_body(&state, keep_count).await
 }
 
 async fn postgres_backups_create_body(state: &AppState) -> Result<PgOperation, BantoError> {
@@ -6998,6 +7014,8 @@ pub fn run() {
             postgres_backups_create,
             postgres_backups_list,
             postgres_backups_delete,
+            backups_config_get,
+            backups_config_set,
             backups_list,
             backups_delete,
             backups_open_folder,

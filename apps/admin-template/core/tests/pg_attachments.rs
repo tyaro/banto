@@ -1361,6 +1361,19 @@ async fn check_backup_jobs(
         .destination
         .join(".e5812812-104f-4b02-ba12-7bd828d959ce.partial");
     std::fs::create_dir(&partial).unwrap();
+    // For the run after the stop, which closes `service` for good.
+    let spare = banto_admin_services::backup::postgres::PostgresBackup {
+        pool: worker.pool.clone(),
+        bin_dir: worker.bin_dir.clone(),
+        passfile: worker.passfile.clone(),
+        destination: worker.destination.clone(),
+        attachments: worker.attachments.clone(),
+        app_id: worker.app_id.clone(),
+        app_version: worker.app_version.clone(),
+        database_id: worker.database_id,
+        max_bytes: worker.max_bytes,
+        timeout: worker.timeout,
+    };
     let service = BackupService::new("unused".into(), db.clone())
         .with_postgres_backup(worker)
         .await
@@ -1543,6 +1556,37 @@ async fn check_backup_jobs(
     assert_eq!(status.history.len(), before + 1);
     assert!(status.history.iter().all(|s| s.id != id));
     assert_eq!(status.partial_count, partial_count);
+
+    // Issue #1331: with a saved number, a finished run deletes the older sets
+    // and records each. `service` was stopped above, so another one runs it.
+    let backup = BackupService::new("unused".into(), db.clone())
+        .with_postgres_backup(spare)
+        .await
+        .unwrap();
+    let actor = AuditActor::account("manager", 1, None, "admin");
+    let config = banto_admin_services::settings::BackupSettings {
+        keep_count: Some(1),
+    };
+    banto_server::routes::apply_backup_config(&backup, &audit, &actor, "tauri", config)
+        .await
+        .unwrap();
+    let older = status.history.len();
+    let created = start_postgres_backup(&backup, &audit, actor, "tauri").unwrap();
+    backup.drain_postgres_backups().await;
+    let status = backup.postgres_status().await.unwrap();
+    assert_eq!(status.operation.unwrap().phase, Phase::Completed);
+    assert_eq!(status.history.len(), 1);
+    assert_eq!(status.history[0].id, created.id);
+    let log = audit
+        .list(banto_core::ListParams::default())
+        .await
+        .unwrap()
+        .rows;
+    let swept = log
+        .iter()
+        .filter(|r| r.action == "delete" && r.origin == "tauri" && r.result == "ok")
+        .count();
+    assert_eq!(swept, older);
     assert!(!root.join(id).exists());
     let log = audit
         .list(banto_core::ListParams::default())

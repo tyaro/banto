@@ -16,6 +16,7 @@ async function openData(page: Page, role = 'admin') {
 		posts: 0,
 		reads: 0,
 		sqlite: 0,
+		keep: { keepCount: null as number | null },
 		offline: false,
 		conflict: false,
 		lostReceipt: false
@@ -26,7 +27,8 @@ async function openData(page: Page, role = 'admin') {
 	});
 	await page.route('**/api/**', async (route) => {
 		const path = new URL(route.request().url()).pathname;
-		if (path.startsWith('/api/backups')) state.sqlite++;
+		// The retention setting is shared with PostgreSQL, not a SQLite backup.
+		if (path.startsWith('/api/backups') && path !== '/api/backups/config') state.sqlite++;
 		switch (path) {
 			case '/api/auth/check':
 				return route.fulfill({ status: 401, json: { kind: 'unauthorized' } });
@@ -57,6 +59,10 @@ async function openData(page: Page, role = 'admin') {
 				return route.fulfill({
 					json: { available, historyUnavailable, operation, history, partialCount }
 				});
+			}
+			case '/api/backups/config': {
+				if (route.request().method() === 'PUT') state.keep = route.request().postDataJSON();
+				return route.fulfill({ json: state.keep });
 			}
 			case '/api/audit-log/config':
 				return route.fulfill({ json: { retentionRows: 100000, retentionDays: 90 } });
@@ -193,6 +199,16 @@ test('a PostgreSQL backup is deleted only after confirmation', async ({ page }) 
 	await dialog.getByRole('button', { name: '削除', exact: true }).click();
 	await expect(page.getByText(/保存済みのバックアップはありません/)).toBeVisible();
 	expect(deleted).toEqual(['DELETE /api/postgres-backups/previous']);
+});
+
+test('the number of PostgreSQL backups to keep is saved', async ({ page }) => {
+	const state = await openData(page);
+	const field = page.getByLabel('残す数（0=無制限）');
+	await expect(field).toHaveValue('0');
+	await field.fill('3');
+	await page.getByRole('button', { name: '残す数を保存' }).click();
+	await expect(page.getByText('残す数を保存しました')).toBeVisible();
+	expect(state.keep).toEqual({ keepCount: 3 });
 });
 
 test('a viewer cannot open the PostgreSQL backup controls', async ({ page }) => {

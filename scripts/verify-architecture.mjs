@@ -568,6 +568,7 @@ const isAllowedPackageImport = (spec) =>
 		{ tauri: 'machine_tokens_revoke', rest: 'DELETE /api/machine-tokens/{id}', role: 'Admin' },
 		{ tauri: 'audit_log_export', rest: 'POST /api/audit-log/export', role: 'Admin' },
 		{ tauri: 'backups_create', rest: 'POST /api/backups', role: 'Admin' },
+		{ tauri: 'backups_config_set', rest: 'PUT /api/backups/config', role: 'Admin' },
 		{ tauri: 'postgres_backups_create', rest: 'POST /api/postgres-backups', role: 'Admin' },
 		{ tauri: 'backups_stage_restore', rest: 'POST /api/backups/restore', role: 'Admin' },
 		{ tauri: 'backups_stage_restore', rest: 'POST /api/backups/{fileName}/restore', role: 'Admin' },
@@ -598,6 +599,7 @@ const isAllowedPackageImport = (spec) =>
 	// `audit_config_get`（Tauri=Viewer / REST=Admin）が非対称だった。
 	const ROLE_READ = [
 		{ tauri: 'audit_config_get', rest: 'GET /api/audit-log/config', role: 'Admin' },
+		{ tauri: 'backups_config_get', rest: 'GET /api/backups/config', role: 'Admin' },
 		{ tauri: 'machine_tokens_list', rest: 'GET /api/machine-tokens', role: 'Admin' },
 		{ tauri: 'audit_log_list', rest: 'POST /api/audit-log/list', role: 'Admin' },
 		{ tauri: 'system_info', rest: 'GET /api/system/info', role: 'Admin' },
@@ -699,6 +701,7 @@ const isAllowedPackageImport = (spec) =>
 		'attachments_read_body',
 		'attachments_read_thumbnail',
 		'audit_config_get',
+		'backups_config_get',
 		'machine_tokens_list',
 		'audit_log_list',
 		'auth_check',
@@ -776,6 +779,7 @@ const isAllowedPackageImport = (spec) =>
 		'GET /api/audit-log/config',
 		'GET /api/system/info',
 		'GET /api/backups',
+		'GET /api/backups/config',
 		'GET /api/postgres-backups',
 		'GET /api/backups/{fileName}',
 		'GET /api/backups/pending-restore',

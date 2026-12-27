@@ -96,6 +96,16 @@ impl Jobs {
             false
         }
     }
+    #[cfg(feature = "postgres")]
+    pub(super) fn destination(&self) -> Option<std::path::PathBuf> {
+        self.backend.as_ref().map(|b| b.destination.clone())
+    }
+    /// The completed sets, newest first; `None` when they cannot be read.
+    #[cfg(feature = "postgres")]
+    pub(super) async fn history(&self) -> Option<Vec<HistoryEntry>> {
+        let (history, _) = self.backend.as_ref()?.history().await.ok()?;
+        Some(history)
+    }
     fn reserve(&self) -> Result<Job, BantoError> {
         let id = Uuid::new_v4();
         let mut result = Err(unavailable());
@@ -228,6 +238,11 @@ impl BackupService {
         self.pg_jobs.cancel.send_replace(true);
     }
 
+    /// Has [`stop_postgres_backups`](Self::stop_postgres_backups) been called?
+    pub fn postgres_backups_stopping(&self) -> bool {
+        self.pg_jobs.state.borrow().stopping
+    }
+
     /// Wait through the final audit write. The owner controls its shutdown deadline.
     pub async fn drain_postgres_backups(&self) {
         let mut rx = self.pg_jobs.state.subscribe();
@@ -268,7 +283,19 @@ impl Job {
         self.phase(Phase::AuditUnconfirmed);
         self.finished = true;
     }
-    pub async fn finish(mut self, success: bool) {
+    pub async fn finish(self, success: bool) {
+        self.finish_with(success, async {}).await;
+    }
+
+    /// [`finish`](Self::finish), running `published` once the new set is in
+    /// the history and before the job counts as over: no other run starts and
+    /// `drain_postgres_backups` waits meanwhile. Not run when the run failed
+    /// or the set could not be put in the history.
+    pub async fn finish_with(
+        mut self,
+        success: bool,
+        published: impl std::future::Future<Output = ()>,
+    ) {
         #[cfg(feature = "postgres")]
         if success {
             if let Some(worker) = &self.jobs.backend {
@@ -276,7 +303,11 @@ impl Job {
                     return;
                 }
             }
+            published.await;
         }
+        // Without the backend there is nothing to clean up after.
+        #[cfg(not(feature = "postgres"))]
+        drop(published);
         self.phase(if success {
             Phase::Completed
         } else {
@@ -408,6 +439,90 @@ mod tests {
             assert!(dir.exists(), "{dir:?}");
         }
     }
+    /// Hand-made sets: the pool never connects.
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn postgres_retention_takes_only_older_sets_of_the_history() {
+        use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("sets");
+        std::fs::create_dir(&root).unwrap();
+        let passfile = dir.path().join("pgpass");
+        std::fs::write(&passfile, b"").unwrap();
+        let pool = PgPoolOptions::new().connect_lazy_with(
+            PgConnectOptions::new()
+                .host("127.0.0.1")
+                .database("banto")
+                .username("banto")
+                .ssl_mode(PgSslMode::Disable),
+        );
+        // The settings live in the database: the plan is asked for with a
+        // number, so this test needs no connection.
+        let database_id = Uuid::from_u128(1);
+        let service =
+            BackupService::new("unused".into(), banto_storage::Db::Postgres(pool.clone()))
+                .with_postgres_backup(super::super::postgres::PostgresBackup {
+                    pool,
+                    bin_dir: dir.path().to_path_buf(),
+                    passfile,
+                    destination: root.clone(),
+                    attachments: None,
+                    app_id: "test".into(),
+                    app_version: "1".into(),
+                    database_id,
+                    max_bytes: 100,
+                    timeout: std::time::Duration::from_secs(5),
+                })
+                .await
+                .unwrap();
+
+        // Every set has the same finish time but `newer`, which is dated
+        // after the one just created (a clock that went back).
+        let [first, second, created, newer, foreign, pending] =
+            [2, 3, 4, 5, 6, 7].map(Uuid::from_u128);
+        for id in [first, second, created] {
+            set(&root, id, database_id);
+        }
+        let newer_index = set(&root, newer, database_id).join("history.json");
+        let index = std::fs::read_to_string(&newer_index)
+            .unwrap()
+            .replace("2026-12-13", "2027-01-01");
+        std::fs::write(&newer_index, index).unwrap();
+        set(&root, foreign, Uuid::from_u128(9));
+        std::fs::write(
+            set(&root, pending, database_id).join("history.pending"),
+            b"",
+        )
+        .unwrap();
+
+        let names = |plan: super::super::RetentionPlan| {
+            plan.targets
+                .into_iter()
+                .map(|target| target.name)
+                .collect::<Vec<_>>()
+        };
+        let plan = service
+            .postgres_retention_targets(&created.to_string(), 2)
+            .await
+            .unwrap();
+        assert_eq!(names(plan), [second.to_string(), first.to_string()]);
+        let plan = service
+            .postgres_retention_targets(&created.to_string(), 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            names(plan),
+            [second.to_string(), first.to_string(), newer.to_string()]
+        );
+        // A set that is not in the history: nothing is taken.
+        for missing in [pending, foreign, Uuid::from_u128(8)] {
+            assert!(service
+                .postgres_retention_targets(&missing.to_string(), 1)
+                .await
+                .is_none());
+        }
+    }
+
     #[tokio::test]
     async fn clones_share_conflict_and_interrupted_worker_releases_slot() {
         let jobs = Jobs::default();

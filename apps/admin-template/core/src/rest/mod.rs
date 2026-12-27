@@ -63,6 +63,8 @@
 //! | POST   | `/api/postgres-backups` | - | 202 + operation ID (admin) |
 //! | GET    | `/api/postgres-backups` | - | availability, operation and history (admin) |
 //! | GET    | `/api/backups`        | -              | `BackupInfo[]` (admin)  |
+//! | GET    | `/api/backups/config` | -      | `BackupSettings` (admin, Issue #1331) |
+//! | PUT    | `/api/backups/config` | `BackupSettings` | `BackupSettings` (admin, Issue #1331) |
 //! | GET    | `/api/backups/{fileName}` | -          | raw bytes, `Content-Disposition: attachment` (admin) |
 //! | POST   | `/api/backups/restore?fileName=` | raw bytes (`application/octet-stream`) | 204 (admin) |
 //! | POST   | `/api/backups/{fileName}/restore` | -   | 204 (admin)             |
@@ -235,7 +237,9 @@
 //! `action: "backup"`; either restore-staging route records
 //! `action: "restore_staged"`; `DELETE /api/backups/pending-restore` records
 //! `action: "restore_cancelled"`; deleting a backup records
-//! `action: "delete"` - all `resource: "backups"`. Reads (`GET
+//! `action: "delete"` - all `resource: "backups"`. `PUT /api/backups/config`
+//! (how many to keep, Issue #1331) is a setting: `action: "settings_change"`,
+//! `resource: "settings"`, its refusals too. Reads (`GET
 //! /api/backups`, the per-file download, `GET .../pending-restore`) are
 //! never audited, same "read routes are never audited" convention as
 //! everywhere else in this module. `action: "restore_applied"` is

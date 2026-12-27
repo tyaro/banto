@@ -3787,6 +3787,34 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			return response.status;
 		}, fileName);
 		expect(status).toBe(404);
+
+		// #1331: the number to keep is saved and read back. Set back to
+		// unlimited so that the later scenarios keep their backups.
+		const keep = page.getByLabel('残す数（0=無制限）');
+		const save = page.getByRole('button', { name: '残す数を保存' });
+		await expect(keep).toHaveValue('0');
+		await keep.fill('1');
+		await save.click();
+		await expect(page.getByText('残す数を保存しました').first()).toBeVisible();
+		await page.getByRole('button', { name: '今すぐバックアップ' }).click();
+		await expect(backupRows).toHaveCount(1);
+		const first = await backupRows.locator('.file-name').innerText();
+		await page.getByRole('button', { name: '今すぐバックアップ' }).click();
+		await expect(backupRows.locator('.file-name')).not.toHaveText(first);
+		await expect(backupRows).toHaveCount(1);
+		await page.reload();
+		await expect(keep).toHaveValue('1');
+		await keep.fill('0');
+		await save.click();
+		await expect(page.getByText('残す数を保存しました').first()).toBeVisible();
+		await page.reload();
+		await expect(keep).toHaveValue('0');
+		const last = await backupRows.locator('.file-name').innerText();
+		await confirmInDialog(page, page.getByRole('button', { name: `削除: ${last}` }), {
+			title: 'バックアップの削除',
+			confirm: '削除'
+		});
+		await expect(backupRows).toHaveCount(0);
 	});
 
 	// Copilot review on PR #198 (settings-routes step 2): authSettingsStore/

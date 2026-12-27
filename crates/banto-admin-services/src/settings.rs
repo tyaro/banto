@@ -30,6 +30,7 @@ const KEY_AUTOLOGIN_USERNAME: &str = "auth.autologin.username";
 const KEY_AUDIT_RETENTION_DAYS: &str = "audit.retention_days";
 const KEY_AUDIT_RETENTION_ROWS: &str = "audit.retention_rows";
 const KEY_LOGIN_NOTICE: &str = "login.notice";
+const KEY_BACKUP_KEEP_COUNT: &str = "backup.keep_count";
 /// Marker row of the first-boot seed (ADR-0034 §5): present once the seed has
 /// run on this database. Written in the same transaction as the seeded rows,
 /// and restored with the database (a backup of a seeded database is not
@@ -170,6 +171,9 @@ fn parse_retention(raw: Option<String>, default: Option<i64>) -> Option<i64> {
     }
 }
 
+/// The largest number of backups [`BackupSettings::keep_count`] can ask to keep.
+pub const MAX_BACKUP_KEEP_COUNT: i64 = 1000;
+
 /// Max length (in `char`s) of a per-user UI-settings `key` (spec M12).
 const MAX_UI_KEY_LEN: usize = 64;
 /// Max length (in bytes) of a per-user UI-settings `value` (spec M12): a
@@ -302,6 +306,15 @@ impl Default for AuditSettings {
             retention_rows: Some(DEFAULT_AUDIT_RETENTION_ROWS),
         }
     }
+}
+
+/// How many backups to keep (Issue #1331): after a backup is created, older
+/// ones beyond this number are deleted. `None` = unlimited (the default:
+/// nothing is deleted).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupSettings {
+    pub keep_count: Option<i64>,
 }
 
 /// Generic key/value settings store, backed by the `settings` table
@@ -952,6 +965,36 @@ impl SettingsService {
     /// leave the saved settings disagreeing with the listener that is running.
     pub fn is_server_key(key: &str) -> bool {
         key.starts_with("server.")
+    }
+
+    /// Read how many backups to keep (Issue #1331). Deleting cannot be
+    /// undone, so anything but a stored number in
+    /// `1..=`[`MAX_BACKUP_KEEP_COUNT`] reads as unlimited.
+    pub async fn backup_config(&self) -> Result<BackupSettings, BantoError> {
+        let keep_count = self
+            .get(KEY_BACKUP_KEEP_COUNT)
+            .await?
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|keep| (1..=MAX_BACKUP_KEEP_COUNT).contains(keep));
+        Ok(BackupSettings { keep_count })
+    }
+
+    /// Save how many backups to keep. `None` and `0` are unlimited; a
+    /// negative number or one above [`MAX_BACKUP_KEEP_COUNT`] is a
+    /// `Validation` error. Saving deletes nothing.
+    pub async fn set_backup_config(&self, config: &BackupSettings) -> Result<(), BantoError> {
+        let keep = config.keep_count.unwrap_or(0);
+        if !(0..=MAX_BACKUP_KEEP_COUNT).contains(&keep) {
+            return Err(BantoError::Validation {
+                field_errors: vec![banto_core::FieldError {
+                    field: "keepCount".to_string(),
+                    message: format!(
+                        "残す数は 1〜{MAX_BACKUP_KEEP_COUNT}、または 0（無制限）で指定してください"
+                    ),
+                }],
+            });
+        }
+        self.set(KEY_BACKUP_KEEP_COUNT, &keep.to_string()).await
     }
 
     /// Read the audit-log retention settings (spec M14), falling back to
@@ -1813,6 +1856,40 @@ mod tests {
     }
 
     // --- Audit-log retention settings (spec M14) ---------------------------
+
+    #[tokio::test]
+    async fn backup_config_is_unlimited_unless_a_number_in_range_is_stored() {
+        let svc = service().await;
+        assert_eq!(svc.backup_config().await.unwrap().keep_count, None);
+        for keep_count in [Some(1), Some(1000)] {
+            svc.set_backup_config(&BackupSettings { keep_count })
+                .await
+                .unwrap();
+            assert_eq!(svc.backup_config().await.unwrap().keep_count, keep_count);
+        }
+        for keep_count in [Some(-1), Some(1001)] {
+            assert!(matches!(
+                svc.set_backup_config(&BackupSettings { keep_count }).await,
+                Err(BantoError::Validation { .. })
+            ));
+        }
+        // A refused save leaves the stored value.
+        assert_eq!(svc.backup_config().await.unwrap().keep_count, Some(1000));
+        for keep_count in [Some(0), None] {
+            svc.set_backup_config(&BackupSettings { keep_count })
+                .await
+                .unwrap();
+            assert_eq!(svc.backup_config().await.unwrap().keep_count, None);
+        }
+        for stored in ["", "x", "-3", "1001", "2.5", " 3"] {
+            svc.set(KEY_BACKUP_KEEP_COUNT, stored).await.unwrap();
+            assert_eq!(
+                svc.backup_config().await.unwrap().keep_count,
+                None,
+                "{stored:?}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn audit_config_defaults_when_unset() {

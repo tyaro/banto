@@ -4,6 +4,8 @@ use tempfile::tempdir;
 /// Issue #1162: backups that carry attachment files.
 mod attachments;
 mod migration_sets;
+/// Issue #1331: which backups the configured number does not keep.
+mod retention;
 
 /// Create the tables [`validate_sqlite_file`] requires ([`REQUIRED_TABLES`])
 /// inline, with the columns the tests below insert into. This crate owns no
@@ -1428,12 +1430,10 @@ async fn delete_refuses_another_file_under_the_same_name() {
     let bytes = svc.read(&seen.file_name).await.unwrap();
     svc.delete(&seen.file_name, &seen.version).await.unwrap();
     // Same name, same content, same size: only the file is another one.
-    let imported = svc
-        .import_from_bytes(&seen.file_name, &bytes)
-        .await
-        .unwrap();
-    assert_eq!(imported.file_name, seen.file_name);
-    assert_eq!(imported.size_bytes, seen.size_bytes);
+    std::fs::write(svc.scope_dir().unwrap().join(&seen.file_name), &bytes).unwrap();
+    let replaced = svc.list().await.unwrap().remove(0);
+    assert_eq!(replaced.file_name, seen.file_name);
+    assert_eq!(replaced.size_bytes, seen.size_bytes);
 
     for stale in [seen.version.as_str(), ""] {
         assert!(matches!(
@@ -1443,7 +1443,7 @@ async fn delete_refuses_another_file_under_the_same_name() {
     }
     let listed = svc.list().await.unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].version, imported.version);
+    assert_eq!(listed[0].version, replaced.version);
     svc.delete(&seen.file_name, &listed[0].version)
         .await
         .unwrap();
