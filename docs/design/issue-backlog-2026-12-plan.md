@@ -264,7 +264,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | B | [#1338](https://github.com/tyaro/banto/issues/1338) | マージ済み | [#1408](https://github.com/tyaro/banto/pull/1408) | 文書だけ |
 | B | [#1337](https://github.com/tyaro/banto/issues/1337) | マージ済み | [#1413](https://github.com/tyaro/banto/pull/1413) | 文書だけ |
 | B | [#1345](https://github.com/tyaro/banto/issues/1345) | マージ済み | [#1415](https://github.com/tyaro/banto/pull/1415) | 起動の確認は見送り。Firefox / WebKit の e2e は別の PR |
-| E | [#1347](https://github.com/tyaro/banto/issues/1347) | 実装中 | | ユーザー管理 → 監査ログ → 商品一覧の 3 PR |
+| E | [#1347](https://github.com/tyaro/banto/issues/1347) | 実装中 | [#1417](https://github.com/tyaro/banto/pull/1417) | ユーザー管理 → 監査ログ → 商品一覧の 3 PR |
 | E | [#1348](https://github.com/tyaro/banto/issues/1348) | 未着手 | | |
 | E | [#1350](https://github.com/tyaro/banto/issues/1350) | 未着手 | | |
 | F | [#1354](https://github.com/tyaro/banto/issues/1354) | 未着手 | | |
