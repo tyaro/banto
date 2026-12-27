@@ -57,8 +57,11 @@ pub fn start_postgres_backup(
 
 /// The one backup a delete names (Issue #1331).
 pub enum BackupToDelete<'a> {
-    /// A SQLite backup, by file name.
-    Sqlite(&'a str),
+    /// A SQLite backup, by file name and the `version` the list gave for it.
+    Sqlite {
+        file_name: &'a str,
+        version: &'a str,
+    },
     /// A PostgreSQL set, by the id the history shows.
     Postgres(&'a str),
 }
@@ -66,7 +69,7 @@ pub enum BackupToDelete<'a> {
 /// Delete one backup and record it. Called only after the admin guard, by the
 /// REST routes and the desktop commands alike, so that the two paths write the
 /// same row but for `origin` (conventions section 1). A refused target
-/// (`Validation`, `NotFound`, no PostgreSQL backup configured) leaves none.
+/// (`Validation`, `NotFound`, `Conflict`, no PostgreSQL backup configured) leaves none.
 pub async fn delete_backup(
     backup: &BackupService,
     audit: &AuditLogService,
@@ -76,9 +79,10 @@ pub async fn delete_backup(
 ) -> Result<(), banto_core::BantoError> {
     use banto_core::BantoError;
     let (result, entity_id) = match target {
-        BackupToDelete::Sqlite(file_name) => {
-            (backup.delete(file_name).await, file_name.to_string())
-        }
+        BackupToDelete::Sqlite { file_name, version } => (
+            backup.delete(file_name, version).await,
+            file_name.to_string(),
+        ),
         // The name the creation of the same set was recorded under.
         BackupToDelete::Postgres(id) => (
             backup.delete_postgres_backup(id).await,
@@ -102,6 +106,7 @@ pub async fn delete_backup(
         Err(
             err @ (BantoError::Validation { .. }
             | BantoError::NotFound { .. }
+            | BantoError::Conflict { .. }
             | BantoError::BadRequest(_)),
         ) => Err(err),
         Err(err) => {
@@ -120,17 +125,36 @@ pub async fn delete_backup(
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct DeleteBackupQuery {
+    version: Option<String>,
+}
+
+/// `DELETE /api/backups/{fileName}?version=`: `version` is the list's, so a
+/// list that is out of date cannot delete another file of the same name.
 async fn backups_delete_handler(
     State(state): State<BackupsState>,
     axum::Extension(actor): axum::Extension<AuditActor>,
     Path(file_name): Path<String>,
+    Query(query): Query<DeleteBackupQuery>,
 ) -> Result<StatusCode, ApiError> {
+    let Some(version) = query.version else {
+        return Err(ApiError(BantoError::Validation {
+            field_errors: vec![banto_core::FieldError {
+                field: "version".to_string(),
+                message: "一覧で得た version を指定してください".to_string(),
+            }],
+        }));
+    };
     delete_backup(
         &state.backup,
         &state.audit,
         &actor,
         "rest",
-        BackupToDelete::Sqlite(&file_name),
+        BackupToDelete::Sqlite {
+            file_name: &file_name,
+            version: &version,
+        },
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)

@@ -68,7 +68,7 @@
 //! | POST   | `/api/backups/{fileName}/restore` | -   | 204 (admin)             |
 //! | GET    | `/api/backups/pending-restore` | -      | `PendingRestoreInfo \| null` (admin) |
 //! | DELETE | `/api/backups/pending-restore` | -      | 204 (admin)             |
-//! | DELETE | `/api/backups/{fileName}` | -           | 204 (admin, Issue #1331) |
+//! | DELETE | `/api/backups/{fileName}?version=` | - | 204, 409 when the name is another file now (admin, Issue #1331) |
 //! | DELETE | `/api/postgres-backups/{id}` | -        | 204 (admin, Issue #1331) |
 //! | POST   | `/api/attachments/list` | `{resource,resourceId}` | `AttachmentMeta[]` (any role, spec M20) |
 //! | GET    | `/api/attachments/{id}/download` | -    | raw bytes, `Content-Disposition: attachment` (any role) |

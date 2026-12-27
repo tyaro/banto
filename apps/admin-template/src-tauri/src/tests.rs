@@ -842,7 +842,7 @@ async fn backups_delete_is_for_admins_and_is_recorded() {
         .await
         .expect("create_user");
     state.set_session_for_test(Some(DesktopSession::Account(viewer)));
-    let err = backups_delete_body(&state, &info.file_name)
+    let err = backups_delete_body(&state, &info.file_name, &info.version)
         .await
         .unwrap_err();
     assert!(matches!(err, BantoError::Forbidden));
@@ -853,7 +853,7 @@ async fn backups_delete_is_for_admins_and_is_recorded() {
     assert_eq!(state.backup.list().await.unwrap().len(), 1);
 
     state.set_session_for_test(Some(DesktopSession::Account(admin)));
-    backups_delete_body(&state, &info.file_name)
+    backups_delete_body(&state, &info.file_name, &info.version)
         .await
         .expect("delete");
     assert!(state.backup.list().await.unwrap().is_empty());

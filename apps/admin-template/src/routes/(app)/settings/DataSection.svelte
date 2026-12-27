@@ -156,17 +156,17 @@
 		}
 	}
 
-	async function handleDeleteBackup(fileName: string): Promise<void> {
+	async function handleDeleteBackup(backup: BackupInfo): Promise<void> {
 		const confirmed = await confirmAction({
 			title: m['backup.deleteConfirmTitle'](),
-			message: m['backup.deleteConfirm']({ target: fileName }),
+			message: m['backup.deleteConfirm']({ target: backup.fileName }),
 			confirmLabel: m['common.delete'](),
 			danger: true
 		});
 		if (!confirmed || deletingBackup) return;
 		deletingBackup = true;
 		try {
-			await deleteBackup(fileName);
+			await deleteBackup(backup);
 			notify('success', m['backup.deleted']());
 		} catch (err) {
 			notify('error', errorMessage(err));
@@ -506,7 +506,7 @@
 											<button
 												type="button"
 												class="banto-btn banto-btn--danger"
-												onclick={() => handleDeleteBackup(backup.fileName)}
+												onclick={() => handleDeleteBackup(backup)}
 												disabled={deletingBackup}
 												aria-label={m['backup.deleteLabel']({ target: backup.fileName })}
 											>

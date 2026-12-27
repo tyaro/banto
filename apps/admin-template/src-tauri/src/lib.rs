@@ -5588,22 +5588,30 @@ async fn postgres_backups_list(state: State<'_, AppState>) -> Result<PgBackupSta
 
 /// Body of [`backups_delete`] (spec M14 split-function pattern). The delete
 /// and its audit row are REST's own ([`delete_backup`], conventions section 1).
-async fn backups_delete_body(state: &AppState, file_name: &str) -> Result<(), BantoError> {
+async fn backups_delete_body(
+    state: &AppState,
+    file_name: &str,
+    version: &str,
+) -> Result<(), BantoError> {
     let actor = require_role(state, Role::Admin, "backups").await?;
     delete_backup(
         &state.backup,
         &state.audit,
         AsRef::<AuditActor>::as_ref(&actor),
         "tauri",
-        BackupToDelete::Sqlite(file_name),
+        BackupToDelete::Sqlite { file_name, version },
     )
     .await
 }
 
 /// `admin`-only (Issue #1331): delete one SQLite backup.
 #[tauri::command]
-async fn backups_delete(state: State<'_, AppState>, file_name: String) -> Result<(), BantoError> {
-    backups_delete_body(&state, &file_name).await
+async fn backups_delete(
+    state: State<'_, AppState>,
+    file_name: String,
+    version: String,
+) -> Result<(), BantoError> {
+    backups_delete_body(&state, &file_name, &version).await
 }
 
 /// Body of [`postgres_backups_delete`], like [`backups_delete_body`].

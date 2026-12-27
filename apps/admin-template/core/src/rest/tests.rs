@@ -6885,8 +6885,21 @@ async fn admin_can_delete_a_backup_and_it_is_audited() {
         .unwrap();
     let info = body_json(created).await;
     let file_name = info["fileName"].as_str().unwrap().to_string();
-    let path = format!("/api/backups/{file_name}");
+    let bare = format!("/api/backups/{file_name}");
+    let path = format!("{bare}?version={}", info["version"].as_str().unwrap());
 
+    // Without the list's version, or with another one, nothing is deleted.
+    for (path, status) in [
+        (bare.clone(), StatusCode::UNPROCESSABLE_ENTITY),
+        (format!("{bare}?version=0-0"), StatusCode::CONFLICT),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(delete_auth(&path, &admin))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
     for (token, status) in [
         (&editor[..], StatusCode::FORBIDDEN),
         (&viewer[..], StatusCode::FORBIDDEN),

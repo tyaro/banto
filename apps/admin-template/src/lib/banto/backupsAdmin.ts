@@ -51,6 +51,8 @@ export interface BackupInfo {
 	 * database without attachments.
 	 */
 	attachmentCount: number | null;
+	/** Which file the name stands for; {@link deleteBackup} sends it back. Opaque. */
+	version: string;
 }
 
 /** Mirrors `admin_template_core::backup::PendingRestoreInfo` (camelCase on the wire). */
@@ -217,14 +219,21 @@ export async function deletePostgresBackup(id: string): Promise<void> {
 	});
 }
 
-/** `admin`-only: delete one backup listed by `listBackups()`. Cannot be undone. */
-export async function deleteBackup(fileName: string): Promise<void> {
+/**
+ * `admin`-only: delete one backup listed by `listBackups()`. Cannot be undone.
+ * Rejects with `conflict` when the name stands for another file by now.
+ */
+export async function deleteBackup({
+	fileName,
+	version
+}: Pick<BackupInfo, 'fileName' | 'version'>): Promise<void> {
 	if (!isBackupsAvailable()) throw demoModeError();
 	if (getBantoMode() === 'tauri') {
-		await invokeCommand<void>('backups_delete', { fileName });
+		await invokeCommand<void>('backups_delete', { fileName, version });
 		return;
 	}
-	await httpRequest<void>(`/api/backups/${encodeURIComponent(fileName)}`, {
+	const query = new URLSearchParams({ version });
+	await httpRequest<void>(`/api/backups/${encodeURIComponent(fileName)}?${query.toString()}`, {
 		method: 'DELETE',
 		expectNoContent: true
 	});
