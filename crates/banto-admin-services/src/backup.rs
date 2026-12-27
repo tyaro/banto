@@ -131,17 +131,37 @@ async fn listed_metadata(entry: &tokio::fs::DirEntry) -> Option<std::fs::Metadat
         .filter(|metadata| metadata.is_file())
 }
 
-/// Which file a name in the list stood for: the full-resolution mtime and the
-/// size. A name can be used again (delete, then import a file of that name),
-/// so [`BackupService::delete`] asks for this besides the name. For equality
-/// only.
+/// Which file a name in the list stood for. A name can be used again (delete,
+/// then import a file of that name), so [`BackupService::delete`] asks for this
+/// besides the name. For equality only.
+///
+/// The full-resolution mtime and the size, and what a copy that keeps the mtime
+/// does not carry over: the inode and its change time on Unix, the creation
+/// time on Windows. A change that is not another file (a `chmod`) also makes a
+/// new version; the only cost is to read the list again. Empty when the mtime
+/// cannot be read: such a file cannot be told from another one, and `delete`
+/// refuses it.
 fn file_version(metadata: &std::fs::Metadata) -> String {
-    let nanos = metadata
-        .modified()
-        .ok()
-        .and_then(|modified| modified.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map_or(0, |since| since.as_nanos());
-    format!("{nanos}-{}", metadata.len())
+    let nanos = |time: SystemTime| match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(since) => since.as_nanos().to_string(),
+        Err(before) => format!("-{}", before.duration().as_nanos()),
+    };
+    let Ok(modified) = metadata.modified() else {
+        return String::new();
+    };
+    #[cfg(unix)]
+    let identity = {
+        use std::os::unix::fs::MetadataExt;
+        format!(
+            "{}.{}.{}",
+            metadata.ino(),
+            metadata.ctime(),
+            metadata.ctime_nsec()
+        )
+    };
+    #[cfg(not(unix))]
+    let identity = metadata.created().map(nanos).unwrap_or_default();
+    format!("{}_{}_{identity}", nanos(modified), metadata.len())
 }
 
 /// The largest backup file taken in as one in-memory body: LAN's
@@ -1817,7 +1837,14 @@ impl BackupService {
             }
         };
 
-        if file_version(&metadata) != version {
+        let current = file_version(&metadata);
+        if current.is_empty() {
+            return Err(BantoError::Other(
+                "ファイルの更新時刻を読み取れず、一覧で見たものと同じか確かめられないため、削除しませんでした"
+                    .to_string(),
+            ));
+        }
+        if current != version {
             return Err(BantoError::Conflict {
                 message: "同じ名前の別のバックアップに替わっているため、削除しませんでした。一覧を確かめてから、もう一度削除してください"
                     .to_string(),

@@ -1448,3 +1448,34 @@ async fn delete_refuses_another_file_under_the_same_name() {
         .await
         .unwrap();
 }
+
+/// A file put there by hand that keeps the name, the size and the mtime of the
+/// one in the list is still another file. Unix only: Windows gives a name that
+/// is used again within seconds the creation time of the file before it.
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_refuses_another_file_with_the_same_mtime_and_size() {
+    let (svc, _dir) = service().await;
+    let seen = svc.create().await.unwrap();
+    let path = svc.scope_dir().unwrap().join(&seen.file_name);
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let metadata = std::fs::metadata(&path).unwrap();
+    assert_eq!(metadata.modified().unwrap(), modified);
+    assert_eq!(metadata.len(), seen.size_bytes);
+
+    assert!(matches!(
+        svc.delete(&seen.file_name, &seen.version).await,
+        Err(BantoError::Conflict { .. })
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
