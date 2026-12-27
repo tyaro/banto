@@ -49,7 +49,15 @@ export async function serveStubbedServer(page: Page): Promise<void> {
 			}
 		],
 		'/api/backups/pending-restore': null,
-		'/api/backups/config': { keepCount: null },
+		'/api/backups/config': { keepCount: null, reminderDays: 7 },
+		'/api/backups/status': {
+			available: true,
+			historyUnavailable: false,
+			lastBackupAt: '2026-12-16 00:00:00',
+			elapsedDays: 12,
+			reminderDays: 7,
+			due: true
+		},
 		'/api/message-overrides': {
 			fingerprint: catalogFingerprint(en),
 			overrides: { ja: { 'nav.settings': '環境設定' } },

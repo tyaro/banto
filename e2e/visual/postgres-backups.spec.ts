@@ -16,7 +16,7 @@ async function openData(page: Page, role = 'admin') {
 		posts: 0,
 		reads: 0,
 		sqlite: 0,
-		keep: { keepCount: null as number | null },
+		keep: { keepCount: null as number | null, reminderDays: 7 },
 		offline: false,
 		conflict: false,
 		lostReceipt: false
@@ -28,7 +28,12 @@ async function openData(page: Page, role = 'admin') {
 	await page.route('**/api/**', async (route) => {
 		const path = new URL(route.request().url()).pathname;
 		// The retention setting is shared with PostgreSQL, not a SQLite backup.
-		if (path.startsWith('/api/backups') && path !== '/api/backups/config') state.sqlite++;
+		if (
+			path.startsWith('/api/backups') &&
+			path !== '/api/backups/config' &&
+			path !== '/api/backups/status'
+		)
+			state.sqlite++;
 		switch (path) {
 			case '/api/auth/check':
 				return route.fulfill({ status: 401, json: { kind: 'unauthorized' } });
@@ -63,6 +68,19 @@ async function openData(page: Page, role = 'admin') {
 			case '/api/backups/config': {
 				if (route.request().method() === 'PUT') state.keep = route.request().postDataJSON();
 				return route.fulfill({ json: state.keep });
+			}
+			case '/api/backups/status': {
+				const last = state.history[0]?.finishedUtc ?? null;
+				return route.fulfill({
+					json: {
+						available: state.available,
+						historyUnavailable: state.historyUnavailable,
+						lastBackupAt: last,
+						elapsedDays: last === null ? null : 3,
+						reminderDays: state.keep.reminderDays,
+						due: false
+					}
+				});
 			}
 			case '/api/audit-log/config':
 				return route.fulfill({ json: { retentionRows: 100000, retentionDays: 90 } });
@@ -206,9 +224,11 @@ test('the number of PostgreSQL backups to keep is saved', async ({ page }) => {
 	const field = page.getByLabel('残す数（0=無制限）');
 	await expect(field).toHaveValue('0');
 	await field.fill('3');
-	await page.getByRole('button', { name: '残す数を保存' }).click();
-	await expect(page.getByText('残す数を保存しました')).toBeVisible();
-	expect(state.keep).toEqual({ keepCount: 3 });
+	await page.getByRole('button', { name: 'バックアップの設定を保存' }).click();
+	await expect(page.getByText('バックアップの設定を保存しました')).toBeVisible();
+	expect(state.keep).toEqual({ keepCount: 3, reminderDays: 7 });
+	// Issue #1356: the card says how old the newest set is.
+	await expect(page.getByText('最後のバックアップ: 3 日前', { exact: false })).toBeVisible();
 });
 
 test('a viewer cannot open the PostgreSQL backup controls', async ({ page }) => {

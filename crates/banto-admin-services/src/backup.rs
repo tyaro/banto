@@ -85,6 +85,8 @@ use sqlx::{Connection, SqliteConnection, SqlitePool};
 
 mod embedded;
 pub mod pg_jobs;
+mod reminder;
+pub use reminder::BackupReminderStatus;
 mod retention;
 pub use retention::ExpiredBackup;
 #[cfg(feature = "postgres")]

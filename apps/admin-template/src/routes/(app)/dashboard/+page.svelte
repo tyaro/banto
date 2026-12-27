@@ -85,6 +85,7 @@
 	import DashboardSelectionBar from '#lib/components/dashboard/DashboardSelectionBar.svelte';
 	import DashboardWidgetStack from '#lib/components/dashboard/DashboardWidgetStack.svelte';
 	import DashboardKpiStrip from '#lib/components/DashboardKpiStrip.svelte';
+	import BackupReminder from '#lib/components/BackupReminder.svelte';
 	import ResourceLoadError from '#lib/resource/ResourceLoadError.svelte';
 	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
 	import { readFailureView } from '#lib/resource/readState.svelte.js';
@@ -660,6 +661,8 @@
 			<p>{m['dashboard.aboutNote']({ count: formatCount(data.totalCount) })}</p>
 		{/if}
 	</AnnotationDrawer>
+
+	<BackupReminder />
 
 	{#if data.loaded}
 		<DashboardSelectionBar

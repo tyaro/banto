@@ -599,6 +599,7 @@ const isAllowedPackageImport = (spec) =>
 	// `audit_config_get`（Tauri=Viewer / REST=Admin）が非対称だった。
 	const ROLE_READ = [
 		{ tauri: 'audit_config_get', rest: 'GET /api/audit-log/config', role: 'Admin' },
+		{ tauri: 'backups_status', rest: 'GET /api/backups/status', role: 'Admin' },
 		{ tauri: 'backups_config_get', rest: 'GET /api/backups/config', role: 'Admin' },
 		{ tauri: 'machine_tokens_list', rest: 'GET /api/machine-tokens', role: 'Admin' },
 		{ tauri: 'audit_log_list', rest: 'POST /api/audit-log/list', role: 'Admin' },
@@ -701,6 +702,7 @@ const isAllowedPackageImport = (spec) =>
 		'attachments_read_body',
 		'attachments_read_thumbnail',
 		'audit_config_get',
+		'backups_status',
 		'backups_config_get',
 		'machine_tokens_list',
 		'audit_log_list',
@@ -779,6 +781,7 @@ const isAllowedPackageImport = (spec) =>
 		'GET /api/audit-log/config',
 		'GET /api/system/info',
 		'GET /api/backups',
+		'GET /api/backups/status',
 		'GET /api/backups/config',
 		'GET /api/postgres-backups',
 		'GET /api/backups/{fileName}',

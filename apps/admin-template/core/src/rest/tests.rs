@@ -3895,6 +3895,69 @@ async fn editor_and_viewer_cannot_access_backups_routes() {
     }
 }
 
+/// Issue #1356: the age of the last backup is read by an admin only, and is
+/// not audited.
+#[tokio::test]
+async fn backup_status_is_for_admins_and_not_audited() {
+    let (router, _dir, admin, editor, viewer) = router_with_role_tokens_and_backup().await;
+    let get = |token: &str| {
+        let request = get_auth("/api/backups/status", token);
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            (status, body_json(response).await)
+        }
+    };
+
+    // No backup yet, on a database that was just set up.
+    assert_eq!(
+        get(&admin).await,
+        (
+            StatusCode::OK,
+            json!({
+                "available": true,
+                "historyUnavailable": false,
+                "lastBackupAt": null,
+                "elapsedDays": null,
+                "reminderDays": 7,
+                "due": false,
+            })
+        )
+    );
+    let created = router
+        .clone()
+        .oneshot(post_bytes_auth("/api/backups", &admin, Vec::new()))
+        .await
+        .unwrap();
+    let created = body_json(created).await;
+    let status = get(&admin).await.1;
+    assert_eq!(status["lastBackupAt"], created["createdAt"]);
+    assert_eq!(status["elapsedDays"], json!(0));
+
+    for token in [&editor, &viewer] {
+        assert_eq!(get(token).await.0, StatusCode::FORBIDDEN);
+    }
+    let unauthenticated = router
+        .clone()
+        .oneshot(
+            HttpRequest::get("/api/backups/status")
+                .header(CLIENT_HEADER.0, CLIENT_HEADER.1)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+    let rows = audit_rows_as(&router, &admin).await;
+    let denied = rows
+        .iter()
+        .filter(|r| r["action"] == "denied" && r["resource"] == "backups")
+        .count();
+    assert_eq!(denied, 2, "{rows:?}");
+}
+
 /// Uploading garbage bytes to `/api/backups/restore` must be rejected
 /// (spec M17: "壊れたファイルのリストアが検証で拒否される") - `Validation`
 /// maps to `422` (`banto_server::response::status_for`), and no pending
@@ -6950,23 +7013,39 @@ async fn a_saved_keep_count_deletes_older_backups_after_a_creation() {
         }
     };
 
-    assert_eq!(config(&admin, None).await.1, json!({ "keepCount": null }));
+    assert_eq!(
+        config(&admin, None).await.1,
+        json!({ "keepCount": null, "reminderDays": 7 })
+    );
     let first = create().await.1;
     create().await;
     assert_eq!(list().await.len(), 2);
 
     for token in [&editor, &viewer] {
         assert_eq!(config(token, None).await.0, StatusCode::FORBIDDEN);
-        let body = Some(json!({ "keepCount": 1 }));
+        let body = Some(json!({ "keepCount": 1, "reminderDays": 0 }));
         assert_eq!(config(token, body).await.0, StatusCode::FORBIDDEN);
     }
-    for keep in [-1, 1001] {
-        let body = Some(json!({ "keepCount": keep }));
+    for (keep, days) in [(-1, 7), (1001, 7), (2, -1), (2, 366)] {
+        let body = Some(json!({ "keepCount": keep, "reminderDays": days }));
         let status = config(&admin, body).await.0;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let saved = config(&admin, Some(json!({ "keepCount": 2 }))).await;
-    assert_eq!(saved, (StatusCode::OK, json!({ "keepCount": 2 })));
+    // Issue #1356: a save that names only one of the two is refused, so that
+    // the other is not reset.
+    for body in [json!({ "keepCount": 1 }), json!({ "reminderDays": 1 })] {
+        let request = HttpRequest::put("/api/backups/config")
+            .header(CLIENT_HEADER.0, CLIENT_HEADER.1)
+            .header("Authorization", format!("Bearer {admin}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let both = json!({ "keepCount": 2, "reminderDays": 30 });
+    let saved = config(&admin, Some(both.clone())).await;
+    assert_eq!(saved, (StatusCode::OK, both));
     // Saving deletes nothing.
     assert_eq!(list().await.len(), 2);
 
@@ -6994,7 +7073,10 @@ async fn a_saved_keep_count_deletes_older_backups_after_a_creation() {
         .collect();
     assert_eq!(saves.len(), 1, "{rows:?}");
     assert_eq!(saves[0]["origin"], "rest");
-    assert_eq!(saves[0]["detail"], r#"{"backupKeepCount":2}"#);
+    assert_eq!(
+        saves[0]["detail"],
+        r#"{"backupKeepCount":2,"backupReminderDays":30}"#
+    );
     let at = rows.iter().position(|r| r["action"] == "delete").unwrap();
     assert_eq!(rows[at - 1]["action"], "backup");
     assert_eq!(rows[at - 1]["entityId"], third["fileName"]);

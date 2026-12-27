@@ -90,9 +90,9 @@ impl BackupService {
         })
     }
 
-    /// Save how many backups to keep and answer what is stored. Once this
-    /// returns, no clean-up deletes by the number before it.
-    pub async fn save_keep_count(
+    /// Save the backup settings and answer what is stored. Once this returns,
+    /// no clean-up deletes by the number before it.
+    pub async fn save_backup_config(
         &self,
         config: &BackupSettings,
     ) -> Result<BackupSettings, BantoError> {

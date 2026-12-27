@@ -19,6 +19,7 @@ async fn keep(svc: &BackupService, keep_count: i64) {
     svc.settings()
         .set_backup_config(&BackupSettings {
             keep_count: Some(keep_count),
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -170,9 +171,12 @@ async fn a_change_between_two_steps_stops_the_clean_up() {
             "unreadable" => svc.settings().set("backup.keep_count", "?").await.unwrap(),
             _ => {
                 let keep_count = Some(if change == "more" { 3 } else { 0 });
-                svc.save_keep_count(&BackupSettings { keep_count })
-                    .await
-                    .unwrap();
+                svc.save_backup_config(&BackupSettings {
+                    keep_count,
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
             }
         }
         assert!(sweep(&svc, CREATED).await.is_empty(), "{change}");
@@ -188,8 +192,8 @@ async fn deletes_and_saves_take_turns() {
     let made = svc.create().await.unwrap();
     let guard = svc.delete_guard().await.unwrap();
     let wait = Duration::from_millis(100);
-    let config = BackupSettings { keep_count: None };
-    assert!(tokio::time::timeout(wait, svc.save_keep_count(&config))
+    let config = BackupSettings::default();
+    assert!(tokio::time::timeout(wait, svc.save_backup_config(&config))
         .await
         .is_err());
     let delete = svc.delete(&made.file_name, &made.version);

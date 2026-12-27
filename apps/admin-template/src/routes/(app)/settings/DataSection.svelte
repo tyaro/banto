@@ -41,6 +41,7 @@
 	import { errorMessage, formatBytes, tauri } from './shared';
 	import PostgresBackups from './PostgresBackups.svelte';
 	import BackupRetention from './BackupRetention.svelte';
+	import LastBackup from './LastBackup.svelte';
 	import DocumentsDirCard from './DocumentsDirCard.svelte';
 	import { systemInfoStore } from './systemInfoStore.svelte';
 	import ResourceLoadError from '#lib/resource/ResourceLoadError.svelte';
@@ -130,6 +131,7 @@
 		void pendingRead.load();
 	}
 	let creatingBackup = $state(false);
+	let settingsSaves = $state(0);
 	let stagingRestore = $state(false);
 	let importingBackup = $state(false);
 	let deletingBackup = $state(false);
@@ -413,6 +415,8 @@
 								onReload={() => void backupsRead.load()}
 							/>
 						{/if}
+						<!-- Read again after whatever changes the list or the settings. -->
+						<LastBackup revision={[backupsRead.value, settingsSaves]} />
 						<div class="backup-toolbar">
 							<Button variant="primary" onclick={handleCreateBackup} loading={creatingBackup}>
 								{m['backup.createNow']()}
@@ -446,7 +450,7 @@
 						{#if tauri}
 							<p class="note">{m['backup.copyHint']()}</p>
 						{/if}
-						<BackupRetention sqlite />
+						<BackupRetention sqlite onSaved={() => settingsSaves++} />
 					{/if}
 
 					{#if pendingRead.error}

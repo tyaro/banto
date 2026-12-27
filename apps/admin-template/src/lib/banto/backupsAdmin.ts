@@ -165,9 +165,12 @@ async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 	return (await response.json()) as T;
 }
 
-/** How many backups to keep (Issue #1331); `null` = unlimited. */
+/** The backup settings; a save must name both. */
 export interface BackupSettings {
+	/** How many backups to keep (Issue #1331); `null` = unlimited. */
 	keepCount: number | null;
+	/** Tell the admins once the last backup is this many days old (Issue #1356); `0` = never. */
+	reminderDays: number;
 }
 
 /** `admin`-only. */
@@ -178,15 +181,33 @@ export async function getBackupConfig(): Promise<BackupSettings> {
 }
 
 /** `admin`-only. Saving deletes nothing; the next backup created does. */
-export async function setBackupConfig({ keepCount }: BackupSettings): Promise<BackupSettings> {
+export async function setBackupConfig(config: BackupSettings): Promise<BackupSettings> {
 	if (!isBackupsAvailable()) throw demoModeError();
 	if (getBantoMode() === 'tauri') {
-		return invokeCommand<BackupSettings>('backups_config_set', { keepCount });
+		return invokeCommand<BackupSettings>('backups_config_set', { config });
 	}
-	return httpRequest<BackupSettings>('/api/backups/config', {
-		method: 'PUT',
-		body: { keepCount }
-	});
+	return httpRequest<BackupSettings>('/api/backups/config', { method: 'PUT', body: config });
+}
+
+/** The age of the last backup (Issue #1356), counted by the server. */
+export interface BackupStatus {
+	/** `false` on PostgreSQL without a configured backup. */
+	available: boolean;
+	/** The history could not be read: there may or may not be backups. */
+	historyUnavailable: boolean;
+	/** UTC, as `BackupInfo.createdAt`; `null` when there is none. */
+	lastBackupAt: string | null;
+	elapsedDays: number | null;
+	reminderDays: number;
+	/** Should the admins be told? */
+	due: boolean;
+}
+
+/** `admin`-only. */
+export async function getBackupStatus(): Promise<BackupStatus> {
+	if (!isBackupsAvailable()) throw demoModeError();
+	if (getBantoMode() === 'tauri') return invokeCommand<BackupStatus>('backups_status');
+	return httpRequest<BackupStatus>('/api/backups/status', { method: 'GET' });
 }
 
 export interface PostgresOperation {
