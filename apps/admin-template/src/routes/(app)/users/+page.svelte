@@ -862,7 +862,7 @@
 
 	/* The list is the page's main content: it takes the height left below the header. */
 	.grid-wrap {
-		height: max(320px, calc(100vh - var(--banto-shell-header-height) - 14rem));
+		height: max(320px, calc(100vh - var(--banto-shell-header-height) - 15rem));
 	}
 
 	/* Stacked (narrow): shorten the list while editing, so the panel comes into view. */
