@@ -27,8 +27,9 @@ PostgreSQL を使うなら `--features embed-ui,postgres`。アプリ名を変�
 読み替える。
 
 - **専用の、権限の低いユーザー**で動かす。管理者や `root` で動かさない。
-- **`BANTO_DB` は必ず絶対パスで指定する。** 未指定の既定は `./banto-dev.sqlite3`（作業フォルダーの下）
-  なので、起動のしかたで作業フォルダーが変わると別の DB ができる。
+- **SQLite では、`BANTO_DB` を必ず絶対パスで指定する。** 未指定の既定は `./banto-dev.sqlite3`（作業フォルダーの下）
+  なので、起動のしかたで作業フォルダーが変わると別の DB ができる。PostgreSQL では接続 URL を指定し、
+  添付の保存先 `BANTO_ATTACHMENTS_DIR` も絶対パスで指定する（[DB の選択](database-backup.md#db-の選択banto_db)）。
 - **秘密（PostgreSQL の URL とパスワード）は、コマンドラインにも、誰でも読めるファイルにも書かない。**
   下の例のように、サービスのユーザーと管理者だけが読めるファイルに置く。
 - 最初の管理者のパスワードは、ファイルや引数に書かず、`create-admin` の非表示の入力で入れる。
@@ -197,15 +198,61 @@ Get-Process banto-serve -ErrorAction SilentlyContinue   # 何も出なければ�
 
 ### 更新の手順
 
+**止めてから、最後のバックアップを取る。** 動いたまま取ると、そのあと止めるまでに入った変更が
+バックアップに無く、元の版に戻したときに消える。
+
 1. 新しい `banto-serve` をビルドする。コピーしたアプリに Banto の新版を取り込むときは
    [upgrading.md](../upgrading.md) を読む。
-2. [バックアップ](#バックアップを毎日とる)を取り、サーバーを止める。
-3. 古い実行ファイルを別名で残してから、新しいものに置き換える。
-4. 起動して、ログ・`/api/health/ready`・ログインを確かめる。
+2. サーバーを止め、プロセスが残っていないことを確かめる。同じ DB を使うほかのもの（デスクトップ版、
+   DB に書き込む自作の処理）も止める。
+3. 止めたまま、**今の（古い）実行ファイル**でバックアップを取り、終了コードが 0 であることを確かめる。
+   サーバーが止まっていても取れる。
+
+   ```powershell
+   cmd /c 'call C:\banto\env.cmd && C:\banto\banto-serve.exe backup --out C:\banto\backups\before-update.sqlite3'
+   ```
+
+   ```sh
+   sudo -u banto env BANTO_DB=/var/lib/banto/app.sqlite3 /opt/banto/banto-serve backup --out /var/lib/banto/export/before-update.sqlite3
+   ```
+
+   同じ名前のファイルがあると止まるので、更新のたびに名前を変える。
+
+4. 古い実行ファイルを別名で残してから、新しいものに置き換える。
+5. 起動して、ログ・`/api/health/ready`・ログインを確かめる。
+
+**PostgreSQL の場合**は、`backup --out` を使えず、画面からの保存はサーバーが動いている間にしかできない。
+利用者と機械からの接続を先に止め（プロキシやファイアウォールで、作業する端末だけにする）、
+設定画面で保存して完了を確かめてから、サーバーを止める。更新の前に
+[旧世代の復元手段](database-backup.md#アプリを更新する前に旧世代の復元手段を確保する)（保管 ID・古い実行ファイル・
+設定・別の DB への試験復元）を用意する。
+
+### 元の版に戻す（SQLite）
 
 起動時に DB の移行が適用される。**移行したあとの DB は、古い版では開けない**
 （`migration … was previously applied but is missing in the resolved migrations` で止まる）。
-戻すには、古い実行ファイルと更新前のバックアップの両方が要る。
+画面も開けないので、更新前のバックアップを「リストアの予約」の名前で置いて、古い版を起動する。
+**更新のあとに入った変更は、戻すと無くなる。**
+
+1. サーバーを止め、古い実行ファイルに戻す。
+2. 更新前のバックアップを、`<DB のフォルダー>/backups/<DB のファイル名>/restore-pending.sqlite3` に
+   **コピーする**（移動しない。予約が不正と判断されると、そのファイルは消される）。
+
+   ```powershell
+   New-Item -ItemType Directory -Force C:\banto\data\backups\app.sqlite3 | Out-Null
+   Copy-Item C:\banto\backups\before-update.sqlite3 C:\banto\data\backups\app.sqlite3\restore-pending.sqlite3
+   ```
+
+   ```sh
+   sudo -u banto mkdir -p /var/lib/banto/backups/app.sqlite3
+   sudo -u banto cp /var/lib/banto/export/before-update.sqlite3 /var/lib/banto/backups/app.sqlite3/restore-pending.sqlite3
+   ```
+
+3. 起動する。ログに `起動時にリストアを適用しました（適用前の自動バックアップ: pre-restore-….sqlite3）` と出る。
+   戻す直前の DB は、この控えに残る。
+
+**バックアップのファイルを `BANTO_DB` の場所へ直接置かない。** 中に入っている添付ファイルが取り出されない。
+PostgreSQL は[試験復元と切替の手順](database-backup.md#postgresql-バックアップ一式を試験復元する)に従う。
 
 ## バックアップを毎日とる
 
@@ -271,8 +318,8 @@ Register-ScheduledTask -TaskName 'banto-backup' -Action $action -Trigger $trigge
 
 ### Linux（cron）
 
-`/opt/banto/backup.sh`（`chmod 755`）。出力先は先に作る（`sudo -u banto mkdir /var/lib/banto/export`）。`set -e` があるので、バックアップに失敗した回は後の行を
-実行しない。
+`/opt/banto/backup.sh`（`chmod 755`）。出力先は先に作る（`sudo -u banto mkdir /var/lib/banto/export`）。`set -e` があるので、
+バックアップに失敗した回は後の行を実行しない。
 
 ```sh
 #!/bin/sh
@@ -348,7 +395,7 @@ find "$dir" -maxdepth 1 -type f -name 'app-????????-??????.sqlite3' -mtime +14 -
 | `unable to open database file (code 14)`                                                           | DB のフォルダーが無い、または実行ユーザーに権限が無い                                                                                                                           |
 | `database is locked (code 5)`（起動時は `初回起動の既定設定を書き込めませんでした: …` として出る） | ほかのプロセスが DB に書き込み中。もう 1 つの `banto-serve`・デスクトップ版・DB を開いた道具を閉じる                                                                            |
 | `file is not a database (code 26)`                                                                 | `BANTO_DB` が DB でないファイルを指している、または壊れている。バックアップから戻す                                                                                             |
-| `migration … was previously applied but is missing…`                                               | 新しい版が使った DB を、古い版で開いた。新しい版を使うか、古い版で取ったバックアップに戻す                                                                                      |
+| `migration … was previously applied but is missing…`                                               | 新しい版が使った DB を、古い版で開いた。新しい版を使うか、[元の版に戻す](#元の版に戻すsqlite)                                                                                   |
 | `この DB は v8.0.0 より前の版のものです`                                                           | [upgrading.md の v8.0.0](../upgrading.md#42-v800-基準の作り直しdb-を作り直すデータの移行は無い)                                                                                 |
 | `前回のリストアが途中で止まり、添付フォルダを元に戻せませんでした…`                                | 何も消していない。ファイルを開いているほかのプログラム・権限・空き容量を直して、もう一度起動する                                                                                |
 | `前回のリストアの後片付けがまだ終わっていないため、バックアップを作成できません`                   | サーバーを一度起動して後片付けを終わらせてから、もう一度実行する                                                                                                                |
