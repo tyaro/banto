@@ -12,9 +12,6 @@ import type { Component } from 'svelte';
 import { JapaneseYen, Package, TriangleAlert, Warehouse } from '@lucide/svelte';
 import * as m from '#lib/paraglide/messages.js';
 import { formatCount } from '#lib/banto/i18n.js';
-// [scaffold:charts] begin
-import { updatesByMonth } from './dashboard';
-// [scaffold:charts] end
 import type { DashboardData } from './dashboardData.svelte';
 import type { DashboardDrill } from './dashboardDrill';
 import { LOW_STOCK_THRESHOLD } from './resources/items';
@@ -33,8 +30,10 @@ export interface DashboardKpiDef {
 	 */
 	link?: { readonly drill: DashboardDrill; readonly title: string };
 	/**
-	 * The values of a small trend line beside the number (the charts package's sparkline).
-	 * `scripts/scaffold.mjs` (`removeCharts`) drops the entries' values and the strip's drawing of it.
+	 * The values of a small trend line beside the number (the charts package's sparkline); no
+	 * standard tile has one. Give only the history of the number itself, never another value's.
+	 * A line that includes an unfinished month gets no note.
+	 * `scripts/scaffold.mjs` (`removeCharts`) drops the strip's drawing of it.
 	 */
 	sparkline?: (data: DashboardData) => number[];
 }
@@ -56,9 +55,6 @@ export const DASHBOARD_KPIS: DashboardKpiDef[] = [
 			return m['dashboard.statStockTotal']();
 		},
 		icon: Warehouse,
-		// [scaffold:charts] begin
-		sparkline: (data) => updatesByMonth(data.rows).map((mc) => mc.count),
-		// [scaffold:charts] end
 		value: (data) => formatCount(data.stats.stockTotal)
 	},
 	{

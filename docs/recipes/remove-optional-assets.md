@@ -157,8 +157,8 @@ crate 本体（`crates/banto-tauri-panel`）は、モノレポを写したアプ
 `apps/admin-template/src/lib/banto/dashboardWidgets.ts` の `[scaffold:charts]` の領域（部品の import と、
 ウィジェットの行）と、その単体テスト `dashboardWidgets.test.ts` の同じ印の領域、
 `src/lib/components/dashboard/charts/`（チャートのウィジェットの部品。ディレクトリごと）、
-KPI の帯の `Sparkline`（`src/lib/banto/dashboardKpis.ts` と `src/lib/components/DashboardKpiStrip.svelte` の
-`[scaffold:charts]` の領域）、`src/lib/banto/dashboard.ts` の
+KPI の帯の `Sparkline`（`src/lib/components/DashboardKpiStrip.svelte` の
+`[scaffold:charts]` の領域。`dashboardKpis.ts` のタイルに自分で `sparkline` を足していれば、それも消す）、`src/lib/banto/dashboard.ts` の
 `@banto/charts` に依存する集計処理（`// --- M24 chart demo data` 以降と `GanttTask` の import）を削除。
 dock を残すなら、dock には一覧（在庫の少ない商品）とメモのパネルが残る（既定の配置は登録に在るものだけで組まれ、
 dock の高さも 1 行ぶん = 300px になる。`dashboardLayout.ts`）。dock も外すなら、一覧だけを積む。

@@ -193,6 +193,14 @@ describe('the shared period (#716 W3)', () => {
 		expect(data.truncated).toBe(false);
 		expect(data.all.truncated).toBe(false);
 
+		// #1348: the days the rows cover, for the unfinished months. The read itself has no start.
+		expect(data.range).toEqual({ latestDay: '2026-07-02', after: '2026-06-02' });
+		expect(data.byPeriod.range).toEqual(data.range);
+		expect(data.all.range).toEqual({ latestDay: '2026-07-02', after: null });
+		filter.selection = { category: 'no such category' };
+		expect(data.range).toEqual({ latestDay: '2026-07-02', after: '2026-06-02' });
+		filter.selection = {};
+
 		filter.period = '12m';
 		expect(data.rows.map((row) => row.id)).toEqual([1, 2, 3]);
 
