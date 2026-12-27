@@ -190,14 +190,9 @@ describe('DASHBOARD_KPIS (#716 W1)', () => {
 		expect(link.drill).toEqual({ kind: 'lowStock' });
 		expect(link.title.trim()).not.toBe('');
 	});
-	// [scaffold:charts] begin
 
-	it('draws a sparkline of the updates per month beside the stock total only', () => {
-		expect(DASHBOARD_KPIS.filter((def) => def.sparkline).map((def) => def.id)).toEqual([
-			'stockTotal'
-		]);
-		const values = kpi('stockTotal').sparkline!(data);
-		expect(values.reduce((sum, n) => sum + n, 0)).toBe(3);
+	it('draws no trend line on the standard tiles', () => {
+		// A line of another value beside a number reads as that number's history (#1348).
+		expect(DASHBOARD_KPIS.filter((def) => def.sparkline)).toEqual([]);
 	});
-	// [scaffold:charts] end
 });

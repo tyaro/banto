@@ -73,11 +73,64 @@ for (const [width, expected] of [
 	test(`the KPI tiles stand ${expected.join(' + ')} at ${width}px`, async ({ page }) => {
 		await openDashboard(page, width);
 		await expect.poll(() => tilesPerRow(page)).toEqual(expected);
-		// The sparkline is drawn whole (72px) or not at all, never squeezed.
-		const drawn = await page
-			.locator('.stat-tile .banto-sparkline')
-			.evaluateAll((lines) => lines.map((line) => line.getBoundingClientRect().width));
-		for (const lineWidth of drawn) expect([0, 72]).toContain(Math.round(lineWidth));
+	});
+}
+
+test('no trend line stands beside a standard KPI, for every period', async ({ page }) => {
+	await openDashboard(page, 1440);
+	const lines = page.locator('.stat-tile .banto-sparkline');
+	await expect(lines).toHaveCount(0);
+	const count = page.locator('.stat-value').first();
+	const all = await count.textContent();
+	// A hydration-late first click is retried.
+	await expect(async () => {
+		await page.getByText('直近30日', { exact: true }).click();
+		await expect(count).not.toHaveText(all!, { timeout: 2_000 });
+	}).toPass({ timeout: 30_000 });
+	await expect(lines).toHaveCount(0);
+});
+
+/**
+ * What of the link tile lies under its chevron: the text column, and each line of words. Empty
+ * when they are apart.
+ */
+async function underChevron(page: Page): Promise<string[]> {
+	await expect(page.locator('.stat-link .stat-link-icon')).toBeVisible();
+	return page.locator('.stat-link').evaluate((tile) => {
+		const icon = tile.querySelector('.stat-link-icon')!.getBoundingClientRect();
+		const covered = (r: DOMRect) =>
+			r.right > icon.left + 0.5 &&
+			r.left < icon.right &&
+			r.bottom > icon.top &&
+			r.top < icon.bottom;
+		const out: string[] = [];
+		if (covered(tile.querySelector('.stat-body')!.getBoundingClientRect())) out.push('(column)');
+		const walker = document.createTreeWalker(tile, NodeFilter.SHOW_TEXT);
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			const range = document.createRange();
+			range.selectNodeContents(node);
+			if ([...range.getClientRects()].some(covered)) out.push(node.textContent!.trim());
+		}
+		return out;
+	});
+}
+
+async function primeLocale(page: Page, locale: string): Promise<void> {
+	await page.addInitScript((value) => localStorage.setItem('banto.locale', value), locale);
+}
+
+for (const locale of ['ja', 'en']) {
+	test(`the KPI link chevron covers no text at 375px (${locale})`, async ({ page }) => {
+		await primeLocale(page, locale);
+		await openDashboard(page, 375);
+		expect(await underChevron(page)).toEqual([]);
+	});
+
+	test(`the KPI link chevron covers no text at 200% text (${locale})`, async ({ page }) => {
+		await primeLocale(page, locale);
+		await open(page, '/dashboard', 375);
+		await expect(page.locator('.stat-tile')).toHaveCount(4);
+		expect(await underChevron(page)).toEqual([]);
 	});
 }
 
@@ -87,32 +140,35 @@ test('the kiosk KPI tiles are two by two where four do not fit', async ({ page }
 	await expect.poll(() => tilesPerRow(page)).toEqual([2, 2]);
 });
 
-test('at 375px no KPI text is cut or broken and the page does not scroll sideways', async ({
-	page
-}) => {
-	await openDashboard(page, 375);
-	await expect(page.locator('.stat-value').nth(1)).toHaveText('2,499,963');
-	const bad = await page.locator('.stat-value, .stat-label').evaluateAll((texts) =>
-		texts
-			.filter((el) => {
-				const tile = el.closest('.stat-tile')!.getBoundingClientRect();
-				const box = el.getBoundingClientRect();
-				const oneLine = box.height < parseFloat(getComputedStyle(el).fontSize) * 2;
-				return (
-					el.scrollWidth > el.clientWidth ||
-					box.right > tile.right ||
-					(el.classList.contains('stat-value') && !oneLine)
-				);
-			})
-			.map((el) => el.textContent)
-	);
-	expect(bad).toEqual([]);
-	const widths = await page.evaluate(() => ({
-		scroll: document.documentElement.scrollWidth,
-		client: document.documentElement.clientWidth
-	}));
-	expect(widths.scroll, (await stray(page)).join('\n')).toBeLessThanOrEqual(widths.client);
-});
+// The two narrowest tiles: two by two on a phone, and four in a row at 1211px.
+for (const width of [375, 1211]) {
+	test(`at ${width}px no KPI text is cut or broken and the page does not scroll sideways`, async ({
+		page
+	}) => {
+		await openDashboard(page, width);
+		await expect(page.locator('.stat-value').nth(1)).toHaveText('2,499,963');
+		const bad = await page.locator('.stat-value, .stat-label').evaluateAll((texts) =>
+			texts
+				.filter((el) => {
+					const tile = el.closest('.stat-tile')!.getBoundingClientRect();
+					const box = el.getBoundingClientRect();
+					const oneLine = box.height < parseFloat(getComputedStyle(el).fontSize) * 2;
+					return (
+						el.scrollWidth > el.clientWidth ||
+						box.right > tile.right ||
+						(el.classList.contains('stat-value') && !oneLine)
+					);
+				})
+				.map((el) => el.textContent)
+		);
+		expect(bad).toEqual([]);
+		const widths = await page.evaluate(() => ({
+			scroll: document.documentElement.scrollWidth,
+			client: document.documentElement.clientWidth
+		}));
+		expect(widths.scroll, (await stray(page)).join('\n')).toBeLessThanOrEqual(widths.client);
+	});
+}
 
 // [scaffold:charts] begin
 test('the monthly chart says which months are unfinished', async ({ page }) => {
@@ -126,6 +182,22 @@ test('the monthly chart says which months are unfinished', async ({ page }) => {
 	await page.getByText('直近30日', { exact: true }).click();
 	await expect(note).toHaveText('2026-06、2026-07 は途中の集計です');
 });
+
+// The note under the number is the tile's longest text, and only a chosen mark draws it.
+for (const locale of ['ja', 'en']) {
+	test(`the KPI link chevron covers no text with a mark chosen (${locale})`, async ({ page }) => {
+		await primeLocale(page, locale);
+		await openDashboard(page, 375);
+		const mark = page.locator('g.mark[role="button"]').first();
+		// A hydration-late first click is retried (#810).
+		await expect(async () => {
+			await mark.click({ timeout: 2_000 });
+			await expect(mark).toHaveAttribute('aria-pressed', 'true', { timeout: 2_000 });
+		}).toPass({ timeout: 30_000 });
+		await expect(page.locator('[data-stat-note]')).toBeVisible();
+		expect(await underChevron(page)).toEqual([]);
+	});
+}
 // [scaffold:charts] end
 
 // [scaffold:commandPalette] begin

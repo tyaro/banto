@@ -158,8 +158,13 @@
 		color: var(--banto-text-muted);
 	}
 
-	/* The chevron sits in the tile's right padding, so every tile's text column is as wide as the
-	   others' (and the numbers are one size). The kiosk keeps it in the row. */
+	/* The chevron (16px) sits in the tile's right padding. Every tile gets a padding at least that
+	   wide, so the text never runs under it and the numbers stay one size. The kiosk keeps the
+	   chevron in the row. */
+	:global(.shell:not(.kiosk)) .stat-tile {
+		padding-right: max(var(--banto-space-4), 16px);
+	}
+
 	:global(.shell:not(.kiosk)) .stat-link {
 		position: relative;
 	}
@@ -206,9 +211,10 @@
 		text-wrap: pretty;
 	}
 
-	/* Shrinks a little in a narrow column, never below xl; then it wraps. */
+	/* Shrinks in a narrow column so that "2,499,963" keeps to one line in a wide font too (about
+	   5.7em in Verdana / DejaVu Sans Bold); never below xl, then it wraps. */
 	.stat-value {
-		font-size: min(var(--banto-font-size-2xl), max(var(--banto-font-size-xl), 21cqi));
+		font-size: min(var(--banto-font-size-2xl), max(var(--banto-font-size-xl), 17cqi));
 		overflow-wrap: anywhere;
 		font-weight: 650;
 		color: var(--banto-text);
@@ -243,6 +249,7 @@
 
 		:global(.shell:not(.kiosk)) .stat-tile {
 			padding: var(--banto-space-3);
+			padding-right: max(var(--banto-space-3), 16px);
 			gap: var(--banto-space-1);
 		}
 	}

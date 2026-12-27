@@ -394,7 +394,6 @@ const DASH_LIB = `${APP}/src/lib/banto/dashboard.ts`;
 // #716 W1: ダッシュボードの登録（ウィジェット・KPI）と、それを描く部品。
 const DASH_WIDGETS = `${APP}/src/lib/banto/dashboardWidgets.ts`;
 const DASH_WIDGETS_TEST = `${APP}/src/lib/banto/dashboardWidgets.test.ts`;
-const DASH_KPIS = `${APP}/src/lib/banto/dashboardKpis.ts`;
 const DASH_KPI_STRIP = `${APP}/src/lib/components/DashboardKpiStrip.svelte`;
 const DASH_WIDGET_DIR = `${APP}/src/lib/components/dashboard`;
 const TREE_PAGE = `${APP}/src/routes/(app)/tree/+page.svelte`;
@@ -452,7 +451,7 @@ const CI_WORKFLOW = '.github/workflows/ci.yml';
 
 /**
  * `@banto/charts`（SVGチャート）。remove-optional-assets.md「`@banto/charts`」。
- * ダッシュボードのチャートのウィジェット（登録の行と部品のファイル）・KPI の Sparkline・
+ * ダッシュボードのチャートのウィジェット（登録の行と部品のファイル）・KPI の Sparkline の描画・
  * @banto/charts 依存を外す。`dashboard.ts` は KPI の帯が `computeStatTiles` を使うため残す
  * （未使用の集計エクスポートはビルドを壊さない）。
  *
@@ -461,8 +460,7 @@ const CI_WORKFLOW = '.github/workflows/ci.yml';
  * 登録 1 件 + 部品 1 ファイル）で、ここは「登録の行と部品のファイルを消す」だけ:
  *   - `dashboardWidgets.ts` の `[scaffold:charts]` の領域（部品の import と、ウィジェットの行）
  *   - `components/dashboard/charts/`（チャートのウィジェットの部品。ディレクトリごと）
- *   - KPI の Sparkline（`dashboardKpis.ts` の値の欄と集計の import、`DashboardKpiStrip.svelte` の
- *     import と描画。どれも `[scaffold:charts]` の領域）
+ *   - KPI の Sparkline（`DashboardKpiStrip.svelte` の import と描画。どちらも `[scaffold:charts]` の領域）
  * ページの markup を文字列で切り取らないので、ページを変えても型紙はずれない。チャートの
  * ウィジェットを足すときは、登録の行を `[scaffold:charts]` の領域の中に、部品を
  * `components/dashboard/charts/` に置くこと（領域の外に置くと、外した後に参照が残る）。
@@ -480,9 +478,8 @@ function removeCharts() {
 	cutEveryMarked(DASH_WIDGETS, '登録: チャートのウィジェット（import と行）除去', 'charts', 2);
 	removeDir(`${DASH_WIDGET_DIR}/charts`, 'チャートのウィジェットの部品 削除');
 	// 登録の単体テストのうち、チャートのウィジェット・Sparkline を名指しするもの。
-	cutEveryMarked(DASH_WIDGETS_TEST, '登録のテスト: チャートのウィジェットの検査 除去', 'charts', 2);
-	// KPI の帯の Sparkline（在庫の合計の横の小さな線）。値の欄ごと消すので、帯は数字だけを描く。
-	cutEveryMarked(DASH_KPIS, 'KPI: Sparkline の値の欄と集計 import 除去', 'charts', 2);
+	cutEveryMarked(DASH_WIDGETS_TEST, '登録のテスト: チャートのウィジェットの検査 除去', 'charts', 1);
+	// KPI の帯の Sparkline の描画（標準のタイルは値を持たない。作者が足す欄は残り、帯は数字だけを描く）。
 	cutEveryMarked(DASH_KPI_STRIP, 'KPI の帯: Sparkline の import と描画 除去', 'charts', 2);
 	cutEveryMarked(
 		'e2e/visual/reflow-200.spec.ts',
