@@ -91,7 +91,7 @@ test.describe.serial('Banto viewer-public mode with accounts', () => {
 		await expect(loginButton(page)).toHaveCount(0);
 		await page.goto('/users');
 		await expect(page).toHaveURL(/\/users$/);
-		await expect(page.locator('section.create')).toBeVisible();
+		await expect(page.getByRole('button', { name: '新規作成', exact: true })).toBeVisible();
 		await page.goto('/settings');
 		await expect(page).toHaveURL(/\/settings$/);
 		await expect(page.getByRole('link', { name: 'ユーザー管理' })).toBeVisible();

@@ -6,10 +6,14 @@
 	 * 見本ユーザーを表示し、書き込みは provider が拒否する（#712。注意書きの出し分けは
 	 * isUsersAdminWritable() で、画面は環境を見ない）。
 	 *
+	 * 一覧が主で、作成は「新規作成」（商品の一覧と同じ位置・見た目）から開くパネル
+	 * （#1347。設定の「入力の表示」に従い Drawer か Modal。未保存の確認は商品の詳細
+	 * パネルと同じ文言）。編集の欄は行を選んだときだけ出し、それまで一覧は全幅。
+	 *
 	 * 一覧はBantoGrid（クライアントモード、全件を一度に取得）。BantoGridの
 	 * セル編集は「1カラム=1値」のインライン編集向けで、行ごとの複数ボタン（削除
-	 * ＋パスワードリセット）を埋め込む手段がないため、行クリックで選択→下に
-	 * 詳細/編集/リセット/削除パネルを表示する構成にしている（items.[id]ページの
+	 * ＋パスワードリセット）を埋め込む手段がないため、行クリックで選択→横（狭い
+	 * 画面では下）に詳細/編集/リセット/削除パネルを表示する構成にしている（items.[id]ページの
 	 * 「クリックで編集ページへ」と同じ発想を、別ページ遷移ではなくページ内表示
 	 * にしたもの）。
 	 *
@@ -17,9 +21,9 @@
 	 * の文脈メニューを開く（#889 の見本。BantoGrid の onRowContextMenu の座標を
 	 * `@banto/ui` の Menu.openAt に渡す。閉じるとフォーカスは表へ戻る）。
 	 */
-	import { onDestroy, untrack, type Component } from 'svelte';
+	import { onDestroy, tick, untrack, type Component } from 'svelte';
 	import { BantoGrid, type GridColumn } from '@banto/grid-svelte';
-	import { BantoForm, PasswordInput, createFormStore } from '@banto/forms';
+	import { BantoForm, PasswordInput, UnsavedChangesNotice, createFormStore } from '@banto/forms';
 	import {
 		formValidationMessages,
 		gridMessages,
@@ -32,11 +36,12 @@
 		Eye,
 		KeyRound,
 		Pencil,
+		Plus,
 		ShieldAlert,
 		ShieldCheck,
 		Trash2,
-		UserRoundPlus,
-		Users
+		Users,
+		X
 	} from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -45,9 +50,11 @@
 		SurfaceCard,
 		StatusBadge,
 		type StatusBadgeVariant,
-		EmptyState,
 		LoadingState,
 		Button,
+		Drawer,
+		IconButton,
+		Modal,
 		Menu,
 		MenuItem
 	} from '@banto/ui';
@@ -74,6 +81,8 @@
 	import { roleLabel } from '#lib/banto/roleLabel.js';
 	import PermissionsField from './PermissionsField.svelte';
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+	import { settings } from '#lib/settings.svelte.js';
+	import { guardUnsavedChanges } from '#lib/unsavedChanges.js';
 
 	// Silent once the user this screen was built for is gone (#1326).
 	const notify = createUserNotify();
@@ -148,6 +157,61 @@
 	let createStore = $state(newCreateStore());
 	let creating = $state(false);
 
+	// #1347: the create panel. `Drawer` or `Modal` from the "form display" setting,
+	// fixed when it opens (swapping the component would drop the typed input).
+	let createOpen = $state(false);
+	let createPresentation = $state(settings.formPresentation);
+	const CreatePanel = $derived(createPresentation === 'dialog' ? Modal : Drawer);
+	const panelMessages = { overlayClose: () => m['common.close']() };
+	/** The discard question is on screen: a second close request waits for it. */
+	let confirmingDiscard = false;
+
+	// Leaving the page (menu, back button, window close) asks like the items form does.
+	const createGuard = guardUnsavedChanges({
+		isDirty: () => createOpen && createStore.isDirty,
+		isSaving: () => creating
+	});
+
+	function openCreate(): void {
+		createPresentation = settings.formPresentation;
+		createOpen = true;
+	}
+
+	/** Close and drop what was typed (the password must not outlive the panel). */
+	function closeCreateNow(): void {
+		createOpen = false;
+		createStore = newCreateStore();
+	}
+
+	/** Esc / scrim / × / the form's close button: `false` keeps the panel open. */
+	function requestCloseCreate(): boolean {
+		// A create in flight cannot be called off, so "discard" would be a lie.
+		if (creating) return false;
+		if (!createStore.isDirty) return true;
+		void confirmDiscardCreate();
+		return false;
+	}
+
+	async function confirmDiscardCreate(): Promise<void> {
+		if (confirmingDiscard) return;
+		confirmingDiscard = true;
+		try {
+			const discard = await confirmAction({
+				title: m['resource.discardTitle'](),
+				message: m['resource.discardMessage'](),
+				confirmLabel: m['unsaved.discard'](),
+				danger: true
+			});
+			if (discard) closeCreateNow();
+		} finally {
+			confirmingDiscard = false;
+		}
+	}
+
+	function closeCreateFromForm(): void {
+		if (requestCloseCreate()) closeCreateNow();
+	}
+
 	let users: UserSummary[] = $state([]);
 	let loading = $state(false);
 	let loadToken = 0;
@@ -157,7 +221,10 @@
 		loading = true;
 		try {
 			const loaded = await listUsers();
-			if (token === loadToken) users = loaded;
+			if (token !== loadToken) return;
+			users = loaded;
+			// The selected account is gone (deleted elsewhere): close its panel.
+			if (selected && !loaded.some((user) => user.id === selected?.id)) void closeEdit();
 		} catch (err) {
 			if (token === loadToken) notify('error', errorMessage(err));
 		} finally {
@@ -200,6 +267,7 @@
 	});
 
 	async function handleCreate(values: Record<string, unknown>): Promise<void> {
+		if (creating) return;
 		creating = true;
 		try {
 			await createUser({
@@ -209,7 +277,7 @@
 				role: values.role as Role
 			});
 			notify('success', m['users.created']());
-			createStore = newCreateStore();
+			closeCreateNow();
 			await reload();
 		} catch (err) {
 			if (isProviderError(err) && err.body.kind === 'validation') {
@@ -292,6 +360,26 @@
 		resetPassword = '';
 		resetBoxKey++;
 		if (catalogStatus === 'error') void loadCatalog();
+	}
+
+	let pageEl: HTMLDivElement | undefined = $state();
+	let editEl: HTMLDivElement | undefined = $state();
+
+	/**
+	 * Close the edit panel: the list takes the full width again. If focus was in
+	 * the panel (or already lost with a removed control), it goes to the list.
+	 */
+	async function closeEdit(): Promise<void> {
+		if (!selected) return;
+		const active = document.activeElement;
+		const moveFocus = !active || active === document.body || (editEl?.contains(active) ?? false);
+		selectionEpoch++;
+		selected = null;
+		resetPassword = '';
+		resetBoxKey++;
+		if (!moveFocus) return;
+		await tick();
+		pageEl?.querySelector<HTMLElement>('[role="grid"]')?.focus();
 	}
 
 	/** The `current` of a `conflict` error (the other side's latest row), or null when absent / not a user row. */
@@ -502,10 +590,7 @@
 			notify('success', m['users.deleted']());
 			// roadmap M10: even a new selection of this ID no longer exists.
 			// Advance the epoch so pending saves cannot reopen the deleted user.
-			if (selected?.id === targetId) {
-				selectionEpoch++;
-				selected = null;
-			}
+			if (selected?.id === targetId) await closeEdit();
 			await reload();
 		} catch (err) {
 			if (isProviderError(err) && err.body.kind === 'conflict') {
@@ -525,43 +610,24 @@
 	}
 </script>
 
-<div class="page">
-	<PageHeader hideTitle title={m['nav.users']()} description={m['users.pageDescription']()} />
+<div class="page" bind:this={pageEl}>
+	<PageHeader hideTitle title={m['nav.users']()} description={m['users.pageDescription']()}>
+		{#snippet actions()}
+			<!-- Same button, same place as the items list (ResourceListPage). -->
+			<button type="button" class="banto-btn banto-btn--primary" onclick={openCreate}>
+				<Plus size={16} aria-hidden="true" />
+				{m['resource.create']()}
+			</button>
+		{/snippet}
+	</PageHeader>
 
 	{#if demoReadOnly}
 		<p class="demo-note">{m['users.demoNotice']()}</p>
 	{/if}
-	<!-- >=1100px: list (create + grid) and edit panel side by side; below
-		     that, stacked (plan Phase 5 "作成、一覧、選択ユーザー編集の関係を明確
-		     にする" / "広い画面では一覧と編集を2カラム、狭い画面では縦積み"). -->
-	<div class="workspace">
+	<!-- The list takes the full width until a row is selected; then >=1100px
+		     puts the edit panel beside it, narrower screens stack it below. -->
+	<div class="workspace" class:editing={selected !== null}>
 		<div class="list-column">
-			<SurfaceCard>
-				<div class="card-head">
-					<UserRoundPlus size={20} aria-hidden="true" />
-					<div>
-						<h2>{m['users.createHeading']()}</h2>
-						<p>{m['users.createDesc']()}</p>
-					</div>
-				</div>
-				<!-- class="create" kept as a literal <section> (not SurfaceCard's
-					     own <section>) - e2e smoke scenario 5 scopes its locators to
-					     `section.create` to avoid ambiguity with the grid's column
-					     filter buttons below. -->
-				<section class="create">
-					<BantoForm
-						appearance="underline"
-						schema={createSchema}
-						store={createStore}
-						onSubmit={handleCreate}
-						submitting={creating}
-						submitLabel={m['common.create']()}
-						passwordMessages={passwordInputMessages()}
-						formMessages={formMessages()}
-					/>
-				</section>
-			</SurfaceCard>
-
 			<SurfaceCard>
 				<div class="card-head">
 					<Users size={20} aria-hidden="true" />
@@ -605,8 +671,8 @@
 			</SurfaceCard>
 		</div>
 
-		<div class="edit-column">
-			{#if selected}
+		{#if selected}
+			<div class="edit-column" bind:this={editEl}>
 				<SurfaceCard>
 					<div class="card-head">
 						<Pencil size={20} aria-hidden="true" />
@@ -614,6 +680,9 @@
 							<h2>{m['users.editHeading']({ username: selected.username })}</h2>
 							<p>{m['users.editDesc']()}</p>
 						</div>
+						<span class="card-close">
+							<IconButton label={m['common.close']()} icon={X} size="sm" onclick={closeEdit} />
+						</span>
 					</div>
 
 					<div class="role-row">
@@ -685,16 +754,42 @@
 						</div>
 					</div>
 				</SurfaceCard>
-			{:else}
-				<EmptyState
-					icon={Users}
-					title={m['users.selectPrompt']()}
-					description={m['users.selectHint']()}
-				/>
-			{/if}
-		</div>
+			</div>
+		{/if}
 	</div>
 </div>
+
+<!-- The create panel (#1347): the drawer or, per the appearance setting, a centred dialog. -->
+<CreatePanel
+	open={createOpen}
+	title={m['users.createHeading']()}
+	width="40rem"
+	messages={panelMessages}
+	onRequestClose={requestCloseCreate}
+	onclose={closeCreateNow}
+>
+	{#if createOpen}
+		<!-- class="create": the e2e specs scope their locators to `section.create`. -->
+		<section class="create">
+			<p class="note">{m['users.createDesc']()}</p>
+			<BantoForm
+				appearance="underline"
+				schema={createSchema}
+				store={createStore}
+				onSubmit={handleCreate}
+				submitting={creating}
+				submitLabel={m['common.create']()}
+				passwordMessages={passwordInputMessages()}
+				formMessages={formMessages()}
+			>
+				<UnsavedChangesNotice pending={createGuard.pending} label={m['unsaved.notice']()} />
+				<button type="button" class="banto-btn banto-btn--ghost" onclick={closeCreateFromForm}>
+					{m['common.close']()}
+				</button>
+			</BantoForm>
+		</section>
+	{/if}
+</CreatePanel>
 
 <style>
 	.page {
@@ -711,19 +806,21 @@
 
 	.workspace {
 		display: grid;
-		grid-template-columns: minmax(320px, 1fr) minmax(360px, 1fr);
+		/* minmax(0, …): a wide grid scrolls inside itself, not the page (375px). */
+		grid-template-columns: minmax(0, 1fr);
 		align-items: start;
 		gap: var(--banto-space-4);
 	}
 
-	@media (max-width: 1099.98px) {
-		.workspace {
-			grid-template-columns: 1fr;
+	@media (min-width: 1100px) {
+		.workspace.editing {
+			grid-template-columns: minmax(0, 1fr) minmax(360px, 420px);
 		}
 	}
 
 	.list-column,
 	.edit-column {
+		min-width: 0;
 		display: flex;
 		flex-direction: column;
 		gap: var(--banto-space-4);
@@ -749,6 +846,10 @@
 		color: var(--banto-text-muted);
 	}
 
+	.card-close {
+		margin-left: auto;
+	}
+
 	.role-row {
 		margin-bottom: var(--banto-space-3);
 	}
@@ -759,8 +860,16 @@
 		font-size: var(--banto-font-size-sm);
 	}
 
+	/* The list is the page's main content: it takes the height left below the header. */
 	.grid-wrap {
-		height: 320px;
+		height: max(320px, calc(100vh - var(--banto-shell-header-height) - 15rem));
+	}
+
+	/* Stacked (narrow): shorten the list while editing, so the panel comes into view. */
+	@media (max-width: 1099.98px) {
+		.workspace.editing .grid-wrap {
+			height: 320px;
+		}
 	}
 
 	.edit-field {

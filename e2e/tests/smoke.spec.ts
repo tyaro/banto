@@ -222,6 +222,14 @@ async function clearColumnFilter(page: Page, columnHeader: string): Promise<void
 }
 
 /** A grid data row (role="row") whose rendered text contains `text` - matches both the header row and data rows structurally, so callers should pass text unique to a data row. */
+/** /users: open the create panel (#1347) and return the form's own scope. */
+async function openUserCreate(page: Page): Promise<Locator> {
+	await page.getByRole('button', { name: '新規作成', exact: true }).click();
+	const form = page.getByRole('dialog').locator('section.create');
+	await expect(form).toBeVisible();
+	return form;
+}
+
 function rowWithText(page: Page, text: string): Locator {
 	return page.getByRole('row').filter({ hasText: text });
 }
@@ -2356,12 +2364,15 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		test.setTimeout(60_000);
 		await page.goto('/users');
 
+		// No row selected yet: there is no edit panel and the list has the width.
+		await expect(rowWithText(page, ADMIN_USERNAME)).toBeVisible();
+		await expect(page.locator('.edit-column')).toHaveCount(0);
+
 		// Scoped to the create form (not just page.getByLabel(...)): the
-		// grid's ユーザー名/表示名 column headers below (aria-label
-		// "<列名>") also match those label texts by substring,
-		// which makes an unscoped getByLabel ambiguous once the grid is on
-		// the same page (users/+page.svelte's "section.create").
-		const createForm = page.locator('section.create');
+		// grid's ユーザー名/表示名 column headers (aria-label "<列名>") also
+		// match those label texts by substring (users/+page.svelte's
+		// "section.create", inside the create drawer).
+		const createForm = await openUserCreate(page);
 		// The password box's underline sits on its `.banto-affix` wrapper (PasswordInput, #944).
 		await expect(createForm.getByLabel('パスワード（8文字以上）').locator('xpath=..')).toHaveCSS(
 			'border-bottom-width',
@@ -2376,7 +2387,26 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await createForm.getByLabel('ロール').selectOption('viewer');
 		await createForm.getByRole('button', { name: '作成' }).click();
 
+		// Created: the drawer closes, focus returns to the button, the row is listed.
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(page.getByRole('button', { name: '新規作成', exact: true })).toBeFocused();
 		await expect(rowWithText(page, VIEWER_USERNAME)).toBeVisible();
+
+		// A duplicate name is refused: the drawer stays, the input is kept and
+		// the error is on the field. Closing then asks before dropping it.
+		const duplicateForm = await openUserCreate(page);
+		await expect(duplicateForm.getByLabel('パスワード（8文字以上）')).toHaveValue('');
+		await duplicateForm.getByLabel('ユーザー名').fill(VIEWER_USERNAME);
+		await duplicateForm.getByLabel('パスワード（8文字以上）').fill(VIEWER_PASSWORD);
+		await duplicateForm.getByLabel('表示名').fill('E2E duplicate');
+		await duplicateForm.getByRole('button', { name: '作成' }).click();
+		await expect(duplicateForm.getByLabel('ユーザー名')).toHaveAttribute('aria-invalid', 'true');
+		await expect(duplicateForm.getByLabel('表示名')).toHaveValue('E2E duplicate');
+		await confirmInDialog(page, duplicateForm.getByRole('button', { name: '閉じる' }), {
+			title: '未保存の変更',
+			confirm: '変更を取り消す'
+		});
+		await expect(page.getByRole('dialog')).toHaveCount(0);
 
 		// #206: a reply for an earlier selection must not replace the panel
 		// while leaving another user's draft attached to the wrong identity.
@@ -2557,6 +2587,9 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	}
 
 	test('5a. users: a row click right after opening the page opens its edit panel (#236)', async () => {
+		// Short enough for the list to run past the bottom (the precondition below).
+		const viewport = page.viewportSize()!;
+		await page.setViewportSize({ width: viewport.width, height: 400 });
 		await page.goto('/users');
 		// No wait for the page to settle between the load and the click: the
 		// click must work as soon as the row is there.
@@ -2564,8 +2597,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		const cell = rowWithText(page, ADMIN_USERNAME).locator('[data-cell-field="username"]');
 		await expect(cell).toBeVisible();
 		await scrollUserCellIntoView(cell);
-		// Precondition that makes this scenario meaningful: the grid sits below
-		// the create form and runs past the bottom of the viewport. Focusing it
+		// Precondition that makes this scenario meaningful: the grid runs past
+		// the bottom of the viewport. Focusing it
 		// on pointerdown without `preventScroll` scrolled the page between press
 		// and release, so the click landed on the grid instead of the cell and
 		// onRowClick never ran (the cell was still selected). If the layout ever
@@ -2590,6 +2623,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			ADMIN_USERNAME
 		);
 		expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+		await page.setViewportSize(viewport);
+
+		// The panel's close button gives the list the width back and keeps focus on it.
+		await page.locator('.edit-column').getByRole('button', { name: '閉じる' }).click();
+		await expect(page.locator('.edit-column')).toHaveCount(0);
+		await expect(grid).toBeFocused();
 	});
 
 	test('5a-2. users: the row context menu opens at the pointer, Esc returns focus, Edit selects (#889)', async () => {
@@ -2630,7 +2669,6 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	test('5b. delayed deletion preserves another user but closes a reselected deleted user', async () => {
 		test.setTimeout(60_000);
 		await page.goto('/users');
-		const createForm = page.locator('section.create');
 		const panel = page.locator('.edit-column');
 		const displayName = panel.getByLabel('表示名', { exact: true });
 		async function selectUserRow(username: string): Promise<void> {
@@ -2642,6 +2680,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		for (const reselect of [false, true]) {
 			// Real disposable accounts: the existing viewer is needed by scenario 6.
 			const username = `e2e-delete-${reselect ? 'reselect' : 'other'}`;
+			const createForm = await openUserCreate(page);
 			await createForm.getByLabel('ユーザー名').fill(username);
 			await createForm.getByLabel('パスワード（8文字以上）').fill(VIEWER_PASSWORD);
 			await createForm.getByLabel('表示名').fill('E2E削除対象');
@@ -2694,10 +2733,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				// refresh completed before inspecting the selected edit panel.
 				await expect(deletedRow).toHaveCount(0);
 				if (reselect) {
-					await expect(
-						panel.getByText('ユーザーを選択してください', { exact: true })
-					).toBeVisible();
-					await expect(panel.locator('input, select, button')).toHaveCount(0);
+					await expect(panel).toHaveCount(0);
 				} else {
 					await expect(panel.getByRole('heading', { level: 2 })).toContainText(ADMIN_USERNAME);
 					await expect(displayName).toHaveValue(draft);

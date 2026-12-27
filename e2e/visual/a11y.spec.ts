@@ -290,11 +290,14 @@ for (const combo of DIAGONAL_MATRIX) {
 	});
 }
 
-// Issue #1343: the items list's drawer, create form and delete confirmation. One combo each (the
+// Issue #1343: the items list's drawer, create form and delete confirmation, and the users
+// screen's create drawer (#1347). One combo each (the
 // panels' surfaces and colours are tokens the screens above already scan in both).
 const OVERLAYS: {
 	name: string;
 	combo: (typeof DIAGONAL_MATRIX)[number];
+	/** The list the overlay is opened from. Default `/items`. */
+	path?: string;
 	open: (page: Page) => Promise<void>;
 }[] = [
 	{
@@ -313,6 +316,18 @@ const OVERLAYS: {
 				await expect(page).toHaveURL(/\/items\/new$/, { timeout: 2_000 });
 			}).toPass({ timeout: 30_000 });
 			await expect(page.getByRole('textbox', { name: '商品名' })).toBeVisible();
+		}
+	},
+	{
+		name: 'user create drawer',
+		combo: DIAGONAL_MATRIX[0],
+		path: '/users',
+		open: async (page) => {
+			await expect(async () => {
+				await page.getByRole('button', { name: '新規作成', exact: true }).click();
+				await expect(page.getByRole('dialog')).toBeVisible({ timeout: 2_000 });
+			}).toPass({ timeout: 30_000 });
+			await expect(page.getByRole('dialog').getByRole('textbox', { name: '表示名' })).toBeVisible();
 		}
 	},
 	{
@@ -341,7 +356,7 @@ for (const overlay of OVERLAYS) {
 		page
 	}) => {
 		await primeThemeAndAuth(page, overlay.combo);
-		await page.goto('/items');
+		await page.goto(overlay.path ?? '/items');
 		await expect(page.getByRole('gridcell').first()).toBeVisible();
 		await overlay.open(page);
 

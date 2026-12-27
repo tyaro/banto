@@ -36,7 +36,11 @@ for (const locale of ['ja', 'en']) {
 		test('the demo refuses to create a user', async ({ page }) => {
 			await page.goto('/users');
 			const create = page.locator('section.create');
-			await expect(create).toBeVisible({ timeout: 60_000 });
+			// A hydration-late first click is retried.
+			await expect(async () => {
+				await page.getByRole('button', { name: copy['resource.create'], exact: true }).click();
+				await expect(create).toBeVisible({ timeout: 2_000 });
+			}).toPass({ timeout: 60_000 });
 			await create.getByLabel(copy['common.username']).fill('newuser');
 			await create.locator('input[type="password"]').first().fill('password123');
 			await create.getByLabel(copy['common.displayName']).fill('New User');

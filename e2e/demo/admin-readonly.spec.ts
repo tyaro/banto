@@ -21,12 +21,15 @@ test('users: sample users are listed and creating one is refused', async ({ page
 	});
 	await expect(page.getByText('sato', { exact: true }).first()).toBeVisible();
 
+	await page.getByRole('button', { name: '新規作成', exact: true }).click();
 	const create = page.locator('section.create');
 	await create.getByLabel('ユーザー名').fill('newuser');
 	await create.getByLabel('パスワード（8文字以上）').fill('password123');
 	await create.getByLabel('表示名').fill('New User');
 	await create.getByRole('button', { name: '作成' }).click();
 	await expect(page.getByText('デモモードでは利用できません')).toBeVisible();
+	// Refused: the drawer stays open with the input.
+	await expect(create.getByLabel('表示名')).toHaveValue('New User');
 });
 
 test('audit-log: sample rows are listed read-only', async ({ page }) => {

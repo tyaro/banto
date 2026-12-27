@@ -18,6 +18,11 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		await page.addInitScript((locale) => localStorage.setItem('banto.locale', locale), locale);
 		await page.goto('/users');
 		const form = page.locator('section.create');
+		// A hydration-late first click is retried (#810).
+		await expect(async () => {
+			await page.getByRole('button', { name: copy['resource.create'], exact: true }).click();
+			await expect(form).toBeVisible({ timeout: 2_000 });
+		}).toPass({ timeout: 30_000 });
 		await form.getByRole('button', { name: copy['common.create'], exact: true }).click();
 		await expect(form.getByText(copy['validation.required'], { exact: true })).toHaveCount(3);
 		await form.getByLabel(copy['common.passwordMinLabel']).fill('short');
