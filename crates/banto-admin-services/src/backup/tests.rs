@@ -1450,9 +1450,7 @@ async fn delete_refuses_another_file_under_the_same_name() {
 }
 
 /// A file put there by hand that keeps the name, the size and the mtime of the
-/// one in the list is still another file. Unix only: Windows gives a name that
-/// is used again within seconds the creation time of the file before it.
-#[cfg(unix)]
+/// one in the list is still another file.
 #[tokio::test]
 async fn delete_refuses_another_file_with_the_same_mtime_and_size() {
     let (svc, _dir) = service().await;

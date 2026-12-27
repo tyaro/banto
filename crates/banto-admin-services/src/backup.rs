@@ -136,32 +136,83 @@ async fn listed_metadata(entry: &tokio::fs::DirEntry) -> Option<std::fs::Metadat
 /// besides the name. For equality only.
 ///
 /// The full-resolution mtime and the size, and what a copy that keeps the mtime
-/// does not carry over: the inode and its change time on Unix, the creation
-/// time on Windows. A change that is not another file (a `chmod`) also makes a
-/// new version; the only cost is to read the list again. Empty when the mtime
-/// cannot be read: such a file cannot be told from another one, and `delete`
-/// refuses it.
-fn file_version(metadata: &std::fs::Metadata) -> String {
-    let nanos = |time: SystemTime| match time.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(since) => since.as_nanos().to_string(),
-        Err(before) => format!("-{}", before.duration().as_nanos()),
-    };
+/// does not carry over ([`file_identity`]). A change that is not another file
+/// (a `chmod`) can also make a new version; the only cost is to read the list
+/// again. Empty when any part cannot be read: such a file cannot be told from
+/// another one, and `delete` refuses it.
+async fn file_version(path: &Path, metadata: &std::fs::Metadata) -> String {
     let Ok(modified) = metadata.modified() else {
         return String::new();
     };
-    #[cfg(unix)]
-    let identity = {
-        use std::os::unix::fs::MetadataExt;
-        format!(
-            "{}.{}.{}",
-            metadata.ino(),
-            metadata.ctime(),
-            metadata.ctime_nsec()
-        )
+    let modified = match modified.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(since) => since.as_nanos().to_string(),
+        Err(before) => format!("-{}", before.duration().as_nanos()),
     };
-    #[cfg(not(unix))]
-    let identity = metadata.created().map(nanos).unwrap_or_default();
-    format!("{}_{}_{identity}", nanos(modified), metadata.len())
+    match file_identity(path, metadata).await {
+        Some(identity) => format!("{modified}_{}_{identity}", metadata.len()),
+        None => String::new(),
+    }
+}
+
+/// The inode and its change time.
+#[cfg(unix)]
+async fn file_identity(_: &Path, metadata: &std::fs::Metadata) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    Some(format!(
+        "{}.{}.{}",
+        metadata.ino(),
+        metadata.ctime(),
+        metadata.ctime_nsec()
+    ))
+}
+
+/// The volume serial number and the file index. The creation time alone would
+/// not do: Windows gives a name that is used again within seconds the creation
+/// time of the file before it.
+#[cfg(windows)]
+async fn file_identity(path: &Path, _: &std::fs::Metadata) -> Option<String> {
+    use std::{
+        ffi::c_void,
+        os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    };
+    // MetadataExt::file_index is still unstable (windows_by_handle).
+    // https://learn.microsoft.com/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information
+    // BY_HANDLE_FILE_INFORMATION is 13 DWORDs; the ones used here:
+    const VOLUME_SERIAL: usize = 7;
+    const INDEX_HIGH: usize = 11;
+    const INDEX_LOW: usize = 12;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileInformationByHandle(handle: *mut c_void, info: *mut [u32; 13]) -> i32;
+    }
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        // No access asked for: only the attributes are read, and a file another
+        // program holds open does not refuse it.
+        let file = std::fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .ok()?;
+        let mut info = [0u32; 13];
+        // SAFETY: the borrowed handle remains open; info is writable for the
+        // exact size of the struct. The API retains neither pointer.
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        let index = (u64::from(info[INDEX_HIGH]) << 32) | u64::from(info[INDEX_LOW]);
+        // 0 and all ones: the file system has no such number to give.
+        (ok != 0 && index != 0 && index != u64::MAX)
+            .then(|| format!("{}.{index}", info[VOLUME_SERIAL]))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[cfg(not(any(unix, windows)))]
+async fn file_identity(_: &Path, _: &std::fs::Metadata) -> Option<String> {
+    None
 }
 
 /// The largest backup file taken in as one in-memory body: LAN's
@@ -1593,7 +1644,7 @@ impl BackupService {
                 metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             ),
             attachment_count,
-            version: file_version(&metadata),
+            version: file_version(&path, &metadata).await,
         })
     }
 
@@ -1721,7 +1772,7 @@ impl BackupService {
                 metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             ),
             attachment_count,
-            version: file_version(&metadata),
+            version: file_version(out, &metadata).await,
         })
     }
 
@@ -1769,7 +1820,7 @@ impl BackupService {
                 size_bytes: metadata.len(),
                 created_at,
                 attachment_count: embedded::embedded_attachment_count(&path).await,
-                version: file_version(&metadata),
+                version: file_version(&path, &metadata).await,
             });
         }
 
@@ -1837,10 +1888,10 @@ impl BackupService {
             }
         };
 
-        let current = file_version(&metadata);
+        let current = file_version(&path, &metadata).await;
         if current.is_empty() {
             return Err(BantoError::Other(
-                "ファイルの更新時刻を読み取れず、一覧で見たものと同じか確かめられないため、削除しませんでした"
+                "ファイルを見分ける情報を保存先から読み取れず、一覧で見たものと同じか確かめられないため、削除しませんでした"
                     .to_string(),
             ));
         }
@@ -2010,7 +2061,7 @@ impl BackupService {
                 metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             ),
             attachment_count: embedded::embedded_attachment_count(&path).await,
-            version: file_version(&metadata),
+            version: file_version(&path, &metadata).await,
         })
     }
 
