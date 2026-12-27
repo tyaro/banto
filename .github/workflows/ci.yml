@@ -392,8 +392,11 @@ jobs:
 
       # ローカルプラグインから compile が成功し、ガードが非空カタログを
       # 通すことを確認する（CDN 遮断下でも緑になるのが正しい状態）。
+      # アプリ名（package.json の name）は rename で変わるので、`--filter` ではなく場所で指定する。
+      # 対象の無い `--filter` は終了コード 0 で通り、compile しないまま緑になる。
       - name: Compile i18n from local plugins (offline)
-        run: pnpm --filter admin-template paraglide:compile
+        working-directory: apps/admin-template
+        run: pnpm paraglide:compile
 
   rust:
     name: Rust (fmt / clippy / check / test)

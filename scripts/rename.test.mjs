@@ -371,6 +371,57 @@ test('jsonField はトップレベルのキーだけを書き換える（入れ�
 	}
 });
 
+// 対象の無い `pnpm --filter <名前>` は終了コード 0 で通るので、rename で名前が変わると、CI の
+// step が何もせず緑になる。派生アプリで動くものに、実在しない名前が残らないことを見る。
+test('rename.mjs の後、--filter の名前は workspace に実在する', () => {
+	const dir = copyRepo();
+	try {
+		renameIn(dir);
+		const names = new Set(
+			['apps', 'packages'].flatMap((group) =>
+				fs
+					.readdirSync(path.join(dir, group))
+					.map((d) => `${group}/${d}/package.json`)
+					.filter((rel) => fs.existsSync(path.join(dir, rel)))
+					.map((rel) => JSON.parse(readText(dir, rel)).name)
+			)
+		);
+		// 本体専用（ジョブの `if` でコピー先では走らない）なので、旧アプリ名のままでよい。
+		const bantoOnly = ['deploy-demo.yml', 'template-acceptance.yml'];
+		for (const f of bantoOnly) {
+			assert.match(
+				readText(dir, `.github/workflows/${f}`),
+				/github\.repository == 'tyaro\/banto'/,
+				`${f} が本体専用でなくなった`
+			);
+		}
+		const files = [
+			'package.json',
+			'e2e/playwright.config.ts',
+			...fs
+				.readdirSync(path.join(dir, '.github/workflows'))
+				.filter((f) => !bantoOnly.includes(f))
+				.map((f) => `.github/workflows/${f}`)
+		];
+		const unknown = files.flatMap((rel) =>
+			[
+				...readText(dir, rel)
+					.replace(/^\s*#.*$/gm, '')
+					.matchAll(/(?:--filter[= ]|\bpnpm -F )['"]?([\w@./*-]+)/g)
+			]
+				.filter((m) => !names.has(m[1]))
+				.map((m) => `${rel}: ${m[1]}`)
+		);
+		assert.deepEqual(
+			unknown,
+			[],
+			'rename 後に対象の無い --filter。ワークフローは working-directory で指定する'
+		);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('rename.mjs --dry-run は何も書き換えない', () => {
 	const dir = copyRepo();
 	try {

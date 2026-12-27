@@ -64,8 +64,10 @@ on:
 permissions:
   contents: read
 
+# きっかけごとに分ける。同じ ref の push や手動の実行が週次を止めると、起票は schedule の
+# 失敗のときだけなので、その週の失敗の知らせが失われる。
 concurrency:
-  group: tauri-check-${{ github.workflow }}-${{ github.ref }}
+  group: tauri-check-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 # Debug info = line tables only (CI only; the root Cargo.toml is untouched, so
