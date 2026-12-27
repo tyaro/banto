@@ -23,7 +23,7 @@
 	// Issue #1326: the field and the save button exist only once it is read.
 	const read = new ValueRead(getBackupConfig);
 	// 0 = unlimited, as on the audit-log retention fields.
-	let draft = $state(0);
+	let draft = $state<number | null>(0);
 	let reminderDraft = $state<number | null>(7);
 	let saving = $state(false);
 
@@ -41,11 +41,18 @@
 	async function save(): Promise<void> {
 		saving = true;
 		try {
-			const saved = await setBackupConfig({
-				keepCount: draft > 0 ? draft : null,
-				// An emptied field goes back to the default, never to "never".
-				reminderDays: reminderDraft ?? 7
-			});
+			const shown = read.value;
+			// An emptied field goes back to the default, never to "never".
+			const [keepCount, reminderDays] = [draft ?? 0, reminderDraft ?? 7];
+			// Only what was changed here: another administrator may have saved the
+			// other one since, and an old number to keep would delete backups.
+			const change = {
+				...(keepCount !== (shown?.keepCount ?? 0) && { keepCount }),
+				...(reminderDays !== shown?.reminderDays && { reminderDays })
+			};
+			const saved = Object.keys(change).length
+				? await setBackupConfig(change)
+				: await getBackupConfig();
 			read.value = saved;
 			copyToDrafts(saved);
 			notify('success', m['backup.settingsSaved']());

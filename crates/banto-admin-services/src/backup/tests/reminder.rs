@@ -109,10 +109,13 @@ async fn only_the_backups_the_app_created_count_and_the_newest_wins() {
 async fn the_status_uses_the_configured_days() {
     let (svc, _dir) = service().await;
     assert_eq!(svc.reminder_status().await.unwrap().reminder_days, 7);
-    svc.save_backup_config(&crate::settings::BackupSettings {
-        keep_count: None,
-        reminder_days: 0,
-    })
+    svc.save_backup_config(
+        &crate::settings::BackupSettings {
+            keep_count: None,
+            reminder_days: 0,
+        }
+        .into(),
+    )
     .await
     .unwrap();
     assert_eq!(svc.reminder_status().await.unwrap().reminder_days, 0);

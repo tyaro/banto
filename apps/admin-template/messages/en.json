@@ -935,7 +935,7 @@
   "backup.settingsSaved": "Backup settings saved",
   "backup.reminderDays": "Days before a reminder (0 = never)",
   "backup.reminderNote": "Once the last backup is this many days old, administrators are told on the dashboard.",
-  "backup.lastToday": "Last backup: today ({date})",
+  "backup.lastWithinDay": "Last backup: within the last 24 hours ({date})",
   "backup.lastOneDay": "Last backup: 1 day ago ({date})",
   "backup.lastDays": "Last backup: {days} days ago ({date})",
   "backup.lastNone": "Last backup: none yet",

@@ -3774,7 +3774,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(page.getByText('最後のバックアップ: まだありません')).toBeVisible();
 		await page.getByRole('button', { name: '今すぐバックアップ' }).click();
 		await expect(backupRows).toHaveCount(1);
-		await expect(page.getByText('最後のバックアップ: 今日', { exact: false })).toBeVisible();
+		await expect(page.getByText('最後のバックアップ: 24 時間以内', { exact: false })).toBeVisible();
 
 		// #1331: deleting asks first, and the file is gone from the server too.
 		const fileName = await backupRows.locator('.file-name').innerText();

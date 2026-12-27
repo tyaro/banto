@@ -4,7 +4,7 @@
 //! again, and deletes one. Whatever cannot be told for sure is kept.
 
 use super::{file_version, listed_metadata, BackupService};
-use crate::settings::{BackupSettings, SettingsService};
+use crate::settings::{BackupSettings, BackupSettingsUpdate, SettingsService};
 use banto_core::BantoError;
 use std::time::SystemTime;
 
@@ -90,14 +90,14 @@ impl BackupService {
         })
     }
 
-    /// Save the backup settings and answer what is stored. Once this returns,
+    /// Save what `update` names and answer what is stored. Once this returns,
     /// no clean-up deletes by the number before it.
     pub async fn save_backup_config(
         &self,
-        config: &BackupSettings,
+        update: &BackupSettingsUpdate,
     ) -> Result<BackupSettings, BantoError> {
         let _guard = self.delete_guard().await?;
-        self.settings().set_backup_config(config).await?;
+        self.settings().set_backup_config(update).await?;
         self.settings().backup_config().await
     }
 

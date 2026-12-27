@@ -17,6 +17,7 @@ async function openData(page: Page, role = 'admin') {
 		reads: 0,
 		sqlite: 0,
 		keep: { keepCount: null as number | null, reminderDays: 7 },
+		saves: [] as unknown[],
 		offline: false,
 		conflict: false,
 		lostReceipt: false
@@ -66,7 +67,11 @@ async function openData(page: Page, role = 'admin') {
 				});
 			}
 			case '/api/backups/config': {
-				if (route.request().method() === 'PUT') state.keep = route.request().postDataJSON();
+				if (route.request().method() === 'PUT') {
+					const change = route.request().postDataJSON();
+					state.saves.push(change);
+					Object.assign(state.keep, change);
+				}
 				return route.fulfill({ json: state.keep });
 			}
 			case '/api/backups/status': {
@@ -229,6 +234,16 @@ test('the number of PostgreSQL backups to keep is saved', async ({ page }) => {
 	expect(state.keep).toEqual({ keepCount: 3, reminderDays: 7 });
 	// Issue #1356: the card says how old the newest set is.
 	await expect(page.getByText('最後のバックアップ: 3 日前', { exact: false })).toBeVisible();
+	expect(state.saves).toEqual([{ keepCount: 3 }]);
+
+	// Another administrator keeps more now; this screen still shows 3. Saving
+	// the days alone must not bring the 3 back.
+	state.keep.keepCount = 100;
+	await page.getByLabel('知らせるまでの日数（0=知らせない）').fill('14');
+	await page.getByRole('button', { name: 'バックアップの設定を保存' }).click();
+	await expect(field).toHaveValue('100');
+	expect(state.saves[1]).toEqual({ reminderDays: 14 });
+	expect(state.keep).toEqual({ keepCount: 100, reminderDays: 14 });
 });
 
 test('a viewer cannot open the PostgreSQL backup controls', async ({ page }) => {

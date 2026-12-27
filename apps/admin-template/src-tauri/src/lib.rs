@@ -65,8 +65,8 @@ use admin_template_core::rest::{
     api_router, message_overrides_api_router, resources_router, user_auth_state, Services,
 };
 use admin_template_core::settings::{
-    auth_server_combination_allowed, AuditSettings, AuthSettings, BackupSettings, ServerSettings,
-    SettingsService,
+    auth_server_combination_allowed, AuditSettings, AuthSettings, BackupSettings,
+    BackupSettingsUpdate, ServerSettings, SettingsService,
 };
 use admin_template_core::system_info::SystemInfoService;
 #[cfg(feature = "system-metrics")]
@@ -5545,7 +5545,7 @@ async fn backups_create_body(state: &AppState) -> Result<BackupInfo, BantoError>
 /// and its audit row are REST's own ([`apply_backup_config`]).
 async fn backups_config_set_body(
     state: &AppState,
-    config: BackupSettings,
+    config: BackupSettingsUpdate,
 ) -> Result<BackupSettings, BantoError> {
     let actor = require_role(state, Role::Admin, "settings").await?;
     apply_backup_config(
@@ -5574,7 +5574,7 @@ async fn backups_config_get(state: State<'_, AppState>) -> Result<BackupSettings
 #[tauri::command]
 async fn backups_config_set(
     state: State<'_, AppState>,
-    config: BackupSettings,
+    config: BackupSettingsUpdate,
 ) -> Result<BackupSettings, BantoError> {
     backups_config_set_body(&state, config).await
 }

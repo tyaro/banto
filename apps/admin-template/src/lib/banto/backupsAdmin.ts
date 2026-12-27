@@ -165,7 +165,7 @@ async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 	return (await response.json()) as T;
 }
 
-/** The backup settings; a save must name both. */
+/** The backup settings. */
 export interface BackupSettings {
 	/** How many backups to keep (Issue #1331); `null` = unlimited. */
 	keepCount: number | null;
@@ -180,8 +180,15 @@ export async function getBackupConfig(): Promise<BackupSettings> {
 	return httpRequest<BackupSettings>('/api/backups/config', { method: 'GET' });
 }
 
-/** `admin`-only. Saving deletes nothing; the next backup created does. */
-export async function setBackupConfig(config: BackupSettings): Promise<BackupSettings> {
+/**
+ * `admin`-only. Changes the values it names (`keepCount` `0` = unlimited) and
+ * leaves the others as they are stored; answers all of them. Name only what
+ * the user changed: another value may be out of date on this screen. Saving
+ * deletes nothing; the next backup created does.
+ */
+export async function setBackupConfig(
+	config: Partial<Record<keyof BackupSettings, number>>
+): Promise<BackupSettings> {
 	if (!isBackupsAvailable()) throw demoModeError();
 	if (getBantoMode() === 'tauri') {
 		return invokeCommand<BackupSettings>('backups_config_set', { config });

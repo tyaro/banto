@@ -823,8 +823,8 @@ async fn postgres_backups_guard_precedes_availability() {
         .all(|r| r.action == "denied" && r.origin == "tauri"));
 }
 
-fn keeping(keep_count: Option<i64>) -> BackupSettings {
-    BackupSettings {
+fn keeping(keep_count: Option<i64>) -> BackupSettingsUpdate {
+    BackupSettingsUpdate {
         keep_count,
         ..Default::default()
     }

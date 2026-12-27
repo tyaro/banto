@@ -65,7 +65,7 @@
 //! | GET    | `/api/backups`        | -              | `BackupInfo[]` (admin)  |
 //! | GET    | `/api/backups/status` | -      | `BackupReminderStatus` (admin, Issue #1356) |
 //! | GET    | `/api/backups/config` | -      | `BackupSettings` (admin, Issue #1331) |
-//! | PUT    | `/api/backups/config` | `BackupSettings` | `BackupSettings` (admin, Issue #1331) |
+//! | PUT    | `/api/backups/config` | `BackupSettingsUpdate` | `BackupSettings` (admin, Issue #1331) |
 //! | GET    | `/api/backups/{fileName}` | -          | raw bytes, `Content-Disposition: attachment` (admin) |
 //! | POST   | `/api/backups/restore?fileName=` | raw bytes (`application/octet-stream`) | 204 (admin) |
 //! | POST   | `/api/backups/{fileName}/restore` | -   | 204 (admin)             |

@@ -935,7 +935,7 @@
   "backup.settingsSaved": "バックアップの設定を保存しました",
   "backup.reminderDays": "知らせるまでの日数（0=知らせない）",
   "backup.reminderNote": "最後のバックアップからこの日数がたつと、管理者のダッシュボードに知らせます。",
-  "backup.lastToday": "最後のバックアップ: 今日（{date}）",
+  "backup.lastWithinDay": "最後のバックアップ: 24 時間以内（{date}）",
   "backup.lastOneDay": "最後のバックアップ: 1 日前（{date}）",
   "backup.lastDays": "最後のバックアップ: {days} 日前（{date}）",
   "backup.lastNone": "最後のバックアップ: まだありません",

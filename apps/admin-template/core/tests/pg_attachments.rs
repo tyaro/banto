@@ -1599,7 +1599,22 @@ async fn check_backup_jobs(
         .await
         .unwrap();
     let actor = AuditActor::account("manager", 1, None, "admin");
-    let config = banto_admin_services::settings::BackupSettings {
+    // Issue #1356: changing the days alone leaves the number to keep.
+    type Update = banto_admin_services::settings::BackupSettingsUpdate;
+    let (keep, days) = (
+        Update {
+            keep_count: Some(100),
+            reminder_days: None,
+        },
+        Update {
+            keep_count: None,
+            reminder_days: Some(14),
+        },
+    );
+    backup.save_backup_config(&keep).await.unwrap();
+    let saved = backup.save_backup_config(&days).await.unwrap();
+    assert_eq!((saved.keep_count, saved.reminder_days), (Some(100), 14));
+    let config = Update {
         keep_count: Some(1),
         ..Default::default()
     };

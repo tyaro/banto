@@ -45,7 +45,9 @@ use banto_admin_services::backup::{
     BackupInfo, BackupReminderStatus, BackupService, ExpiredBackup, PendingRestoreInfo,
 };
 use banto_admin_services::permissions::{PermissionEntry, PermissionKey};
-use banto_admin_services::settings::{AuditSettings, BackupSettings, SettingsService};
+use banto_admin_services::settings::{
+    AuditSettings, BackupSettings, BackupSettingsUpdate, SettingsService,
+};
 use banto_admin_services::users::{
     Role, UserIdentity, UserIdentityView, UserSummary, UsersService,
 };

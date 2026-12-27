@@ -314,16 +314,13 @@ impl Default for AuditSettings {
     }
 }
 
-/// The backup settings. Both fields must be present when one is received, so
-/// that a save which names only one cannot reset the other.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The backup settings. They are saved with [`BackupSettingsUpdate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupSettings {
     /// How many backups to keep (Issue #1331): after a backup is created,
     /// older ones beyond this number are deleted. `None` = unlimited (the
     /// default: nothing is deleted).
-    // Without this, serde reads a missing `Option` field as `None`.
-    #[serde(deserialize_with = "Option::deserialize")]
     pub keep_count: Option<i64>,
     /// Tell the administrators once the last backup is this many days old
     /// (Issue #1356). `0` = never.
@@ -335,6 +332,36 @@ impl Default for BackupSettings {
         Self {
             keep_count: None,
             reminder_days: DEFAULT_BACKUP_REMINDER_DAYS,
+        }
+    }
+}
+
+/// What to change in the [`BackupSettings`]; `None` leaves the stored value.
+/// A screen names only what its user changed: the rest may be out of date
+/// there, and an old number to keep would delete backups. In JSON a field is
+/// left out for that; `null` is refused, since `BackupSettings` writes it for
+/// "unlimited".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BackupSettingsUpdate {
+    /// `0` = unlimited.
+    #[serde(default, deserialize_with = "present")]
+    pub keep_count: Option<i64>,
+    /// `0` = never.
+    #[serde(default, deserialize_with = "present")]
+    pub reminder_days: Option<i64>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(value).map(Some)
+}
+
+/// Every value, whatever is stored.
+impl From<BackupSettings> for BackupSettingsUpdate {
+    fn from(all: BackupSettings) -> Self {
+        Self {
+            keep_count: Some(all.keep_count.unwrap_or(0)),
+            reminder_days: Some(all.reminder_days),
         }
     }
 }
@@ -996,14 +1023,36 @@ impl SettingsService {
     /// [`DEFAULT_BACKUP_REMINDER_DAYS`], so a broken value still reminds
     /// (Issue #1356).
     pub async fn backup_config(&self) -> Result<BackupSettings, BantoError> {
-        let keep_count = self
-            .get(KEY_BACKUP_KEEP_COUNT)
-            .await?
+        // One statement, so that both are of the same moment.
+        // AssertSqlSafe: only the dialect's placeholders are interpolated.
+        let sql = format!(
+            "SELECT key, value FROM settings WHERE key IN ({}, {})",
+            self.db.dialect().placeholder(1),
+            self.db.dialect().placeholder(2)
+        );
+        let rows: Vec<(String, String)> = match &self.db {
+            Db::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(KEY_BACKUP_KEEP_COUNT)
+                    .bind(KEY_BACKUP_REMINDER_DAYS)
+                    .fetch_all(pool)
+                    .await
+            }
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(KEY_BACKUP_KEEP_COUNT)
+                    .bind(KEY_BACKUP_REMINDER_DAYS)
+                    .fetch_all(pool)
+                    .await
+            }
+        }
+        .map_err(banto_storage::storage_error)?;
+        let stored = |name: &str| rows.iter().find(|(key, _)| key == name).map(|(_, v)| v);
+        let keep_count = stored(KEY_BACKUP_KEEP_COUNT)
             .and_then(|value| value.parse::<i64>().ok())
             .filter(|keep| (1..=MAX_BACKUP_KEEP_COUNT).contains(keep));
-        let reminder_days = self
-            .get(KEY_BACKUP_REMINDER_DAYS)
-            .await?
+        let reminder_days = stored(KEY_BACKUP_REMINDER_DAYS)
             .and_then(|value| value.parse::<i64>().ok())
             .filter(|days| (0..=MAX_BACKUP_REMINDER_DAYS).contains(days))
             .unwrap_or(DEFAULT_BACKUP_REMINDER_DAYS);
@@ -1013,13 +1062,13 @@ impl SettingsService {
         })
     }
 
-    /// Save the backup settings, both or neither. `keep_count` `None` and `0`
-    /// are unlimited, `reminder_days` `0` is no reminder; a negative number or
-    /// one above the maximum is a `Validation` error. Saving deletes nothing.
-    pub async fn set_backup_config(&self, config: &BackupSettings) -> Result<(), BantoError> {
-        let keep = config.keep_count.unwrap_or(0);
+    /// Save the values `update` names, all or none. A negative number, one
+    /// above the maximum, or an update that names nothing is a `Validation`
+    /// error. Saving deletes nothing.
+    pub async fn set_backup_config(&self, update: &BackupSettingsUpdate) -> Result<(), BantoError> {
+        let (keep, days) = (update.keep_count, update.reminder_days);
         let mut field_errors = Vec::new();
-        if !(0..=MAX_BACKUP_KEEP_COUNT).contains(&keep) {
+        if keep.is_some_and(|keep| !(0..=MAX_BACKUP_KEEP_COUNT).contains(&keep)) {
             field_errors.push(banto_core::FieldError {
                 field: "keepCount".to_string(),
                 message: format!(
@@ -1027,7 +1076,7 @@ impl SettingsService {
                 ),
             });
         }
-        if !(0..=MAX_BACKUP_REMINDER_DAYS).contains(&config.reminder_days) {
+        if days.is_some_and(|days| !(0..=MAX_BACKUP_REMINDER_DAYS).contains(&days)) {
             field_errors.push(banto_core::FieldError {
                 field: "reminderDays".to_string(),
                 message: format!(
@@ -1035,14 +1084,24 @@ impl SettingsService {
                 ),
             });
         }
+        if keep.is_none() && days.is_none() {
+            field_errors.push(banto_core::FieldError {
+                field: "keepCount".to_string(),
+                message: "変更する項目を指定してください".to_string(),
+            });
+        }
         if !field_errors.is_empty() {
             return Err(BantoError::Validation { field_errors });
         }
-        self.set_many(&[
-            (KEY_BACKUP_KEEP_COUNT, &keep.to_string()),
-            (KEY_BACKUP_REMINDER_DAYS, &config.reminder_days.to_string()),
-        ])
-        .await
+        let named: Vec<(&str, String)> = [
+            (KEY_BACKUP_KEEP_COUNT, keep),
+            (KEY_BACKUP_REMINDER_DAYS, days),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value?.to_string())))
+        .collect();
+        let pairs: Vec<(&str, &str)> = named.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        self.set_many(&pairs).await
     }
 
     /// Read the audit-log retention settings (spec M14), falling back to
@@ -1910,20 +1969,26 @@ mod tests {
         let svc = service().await;
         assert_eq!(svc.backup_config().await.unwrap().keep_count, None);
         for keep_count in [Some(1), Some(1000)] {
-            svc.set_backup_config(&BackupSettings {
-                keep_count,
-                ..Default::default()
-            })
+            svc.set_backup_config(
+                &BackupSettings {
+                    keep_count,
+                    ..Default::default()
+                }
+                .into(),
+            )
             .await
             .unwrap();
             assert_eq!(svc.backup_config().await.unwrap().keep_count, keep_count);
         }
         for keep_count in [Some(-1), Some(1001)] {
             assert!(matches!(
-                svc.set_backup_config(&BackupSettings {
-                    keep_count,
-                    ..Default::default()
-                })
+                svc.set_backup_config(
+                    &BackupSettings {
+                        keep_count,
+                        ..Default::default()
+                    }
+                    .into()
+                )
                 .await,
                 Err(BantoError::Validation { .. })
             ));
@@ -1931,10 +1996,13 @@ mod tests {
         // A refused save leaves the stored value.
         assert_eq!(svc.backup_config().await.unwrap().keep_count, Some(1000));
         for keep_count in [Some(0), None] {
-            svc.set_backup_config(&BackupSettings {
-                keep_count,
-                ..Default::default()
-            })
+            svc.set_backup_config(
+                &BackupSettings {
+                    keep_count,
+                    ..Default::default()
+                }
+                .into(),
+            )
             .await
             .unwrap();
             assert_eq!(svc.backup_config().await.unwrap().keep_count, None);
@@ -1954,10 +2022,13 @@ mod tests {
         let svc = service().await;
         let days = async || svc.backup_config().await.unwrap().reminder_days;
         let save = async |reminder_days| {
-            svc.set_backup_config(&BackupSettings {
-                keep_count: Some(3),
-                reminder_days,
-            })
+            svc.set_backup_config(
+                &BackupSettings {
+                    keep_count: Some(3),
+                    reminder_days,
+                }
+                .into(),
+            )
             .await
         };
         assert_eq!(days().await, DEFAULT_BACKUP_REMINDER_DAYS);
@@ -1973,10 +2044,13 @@ mod tests {
         }
         // A refused save writes neither value.
         assert!(svc
-            .set_backup_config(&BackupSettings {
-                keep_count: Some(9),
-                reminder_days: 366,
-            })
+            .set_backup_config(
+                &BackupSettings {
+                    keep_count: Some(9),
+                    reminder_days: 366,
+                }
+                .into()
+            )
             .await
             .is_err());
         assert_eq!(svc.backup_config().await.unwrap().keep_count, Some(3));
@@ -1987,12 +2061,34 @@ mod tests {
         }
     }
 
-    #[test]
-    fn backup_settings_are_received_whole() {
-        let parse = serde_json::from_str::<BackupSettings>;
-        assert!(parse(r#"{"keepCount":null,"reminderDays":0}"#).is_ok());
-        assert!(parse(r#"{"keepCount":2}"#).is_err());
-        assert!(parse(r#"{"reminderDays":2}"#).is_err());
+    /// A change of one value leaves the other as another administrator has
+    /// stored it meanwhile.
+    #[tokio::test]
+    async fn a_backup_save_changes_only_what_it_names() {
+        let svc = service().await;
+        let save = async |json: &str| {
+            let update: BackupSettingsUpdate = serde_json::from_str(json).unwrap();
+            svc.set_backup_config(&update).await
+        };
+        let stored = async || {
+            let config = svc.backup_config().await.unwrap();
+            (config.keep_count, config.reminder_days)
+        };
+        save(r#"{"keepCount":1}"#).await.unwrap();
+        assert_eq!(stored().await, (Some(1), 7));
+        save(r#"{"keepCount":100}"#).await.unwrap();
+        save(r#"{"reminderDays":14}"#).await.unwrap();
+        assert_eq!(stored().await, (Some(100), 14));
+        save(r#"{"keepCount":0}"#).await.unwrap();
+        assert_eq!(stored().await, (None, 14));
+        assert!(matches!(
+            save("{}").await,
+            Err(BantoError::Validation { .. })
+        ));
+        // `null` could mean "unlimited" or "as it is"; a misspelt name nothing.
+        for refused in [r#"{"keepCount":null}"#, r#"{"keepcount":3}"#] {
+            assert!(serde_json::from_str::<BackupSettingsUpdate>(refused).is_err());
+        }
     }
 
     #[tokio::test]

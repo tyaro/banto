@@ -23,7 +23,7 @@
 		if (status.lastBackupAt === null) return m['backup.lastNone']();
 		const date = formatStoredDateTime(status.lastBackupAt);
 		const days = status.elapsedDays ?? 0;
-		if (days === 0) return m['backup.lastToday']({ date });
+		if (days === 0) return m['backup.lastWithinDay']({ date });
 		if (days === 1) return m['backup.lastOneDay']({ date });
 		return m['backup.lastDays']({ days, date });
 	}

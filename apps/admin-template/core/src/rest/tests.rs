@@ -7031,18 +7031,15 @@ async fn a_saved_keep_count_deletes_older_backups_after_a_creation() {
         let status = config(&admin, body).await.0;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
-    // Issue #1356: a save that names only one of the two is refused, so that
-    // the other is not reset.
-    for body in [json!({ "keepCount": 1 }), json!({ "reminderDays": 1 })] {
-        let request = HttpRequest::put("/api/backups/config")
-            .header(CLIENT_HEADER.0, CLIENT_HEADER.1)
-            .header("Authorization", format!("Bearer {admin}"))
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_string()))
-            .unwrap();
-        let response = router.clone().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    }
+    // Issue #1356: `null` could mean "unlimited" or "as it is": refused.
+    let request = HttpRequest::put("/api/backups/config")
+        .header(CLIENT_HEADER.0, CLIENT_HEADER.1)
+        .header("Authorization", format!("Bearer {admin}"))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({ "keepCount": null }).to_string()))
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let both = json!({ "keepCount": 2, "reminderDays": 30 });
     let saved = config(&admin, Some(both.clone())).await;
     assert_eq!(saved, (StatusCode::OK, both));

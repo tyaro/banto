@@ -161,9 +161,9 @@ pub async fn apply_backup_config(
     audit: &AuditLogService,
     actor: &AuditActor,
     origin: &str,
-    config: BackupSettings,
+    update: BackupSettingsUpdate,
 ) -> Result<BackupSettings, banto_core::BantoError> {
-    let saved = backup.save_backup_config(&config).await?;
+    let saved = backup.save_backup_config(&update).await?;
     record_write_as(
         audit,
         Some(actor),
@@ -368,10 +368,10 @@ async fn backups_config_get(
 async fn backups_config_set(
     State(state): State<BackupsState>,
     axum::Extension(actor): axum::Extension<AuditActor>,
-    Json(config): Json<BackupSettings>,
+    Json(update): Json<BackupSettingsUpdate>,
 ) -> Result<Json<BackupSettings>, ApiError> {
     Ok(Json(
-        apply_backup_config(&state.backup, &state.audit, &actor, "rest", config).await?,
+        apply_backup_config(&state.backup, &state.audit, &actor, "rest", update).await?,
     ))
 }
 
