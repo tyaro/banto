@@ -1,0 +1,2 @@
+- chore(audit): RUSTSEC-2026-0724（`zbus` 5 系、Linux のビルドだけ）を理由つきで一時的に除外した（#1417 の CI で検出）。直った版は 6.9.0 以降だけで、`tauri-plugin-opener` の最新版が 5 系を求めるため、lock の更新では直せない。`zbus` を使うのは `reveal_item_in_dir` だけで、テンプレートは呼ばず、capability でも許していない。
+  - **B（コピーしたテンプレート）**: `cargo audit` を流しているアプリは `.cargo/audit.toml` の項目を取り込む。`opener:default` や `reveal-item-in-dir` を許して Linux で配っているアプリは、影響を自分で判断すること。
