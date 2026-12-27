@@ -323,6 +323,11 @@ jobs:
           node --test scripts/changelog-collect.test.mjs
           pnpm changelog:check
 
+      # 配布ビルドの中身の検査（desktop-bundle.yml、#1345）の判定の試験。ビルドはしない。
+      - name: Desktop bundle check tests
+        if: needs.changes.outputs.docs != 'true'
+        run: node --test scripts/verify-desktop-bundle.test.mjs
+
       # Markdown の相対リンクの実在（docs だけの PR でも走る）。
       - name: Check doc links
         run: |

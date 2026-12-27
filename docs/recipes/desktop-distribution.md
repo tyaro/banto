@@ -39,6 +39,7 @@ target\release\bundle\nsis\banto-admin_<版>_x64-setup.exe
 ### 素の `tauri build` との違い
 
 このコマンドは `tauri build --features embed-ui --config src-tauri/tauri.fw-elev.conf.json` を実行する。
+できたインストーラの中身は `node scripts/verify-desktop-bundle.mjs` で検査できる（PATH に 7-Zip が要る。週次の CI も同じ）。
 
 |                                           | `tauri:build:windows`                           | 素の `pnpm --filter admin-template tauri build`                   |
 | ----------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------- |

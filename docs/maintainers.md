@@ -45,10 +45,14 @@
 ジョブの一覧と増減は `.github/workflows/ci.yml` が一次情報（AGENTS.md「ビルドと検証」）。
 ここには運用で効く点だけを書く。
 
-週次の `tauri-check.yml`・`dock-exhaustive.yml`・`template-acceptance.yml`・`dependency-audit.yml` は、
+週次の `tauri-check.yml`・`dock-exhaustive.yml`・`template-acceptance.yml`・`dependency-audit.yml`・`desktop-bundle.yml` は、
 失敗すると追跡用の Issue を起票する（`external-consumer.yml` はタグのときだけ）。
 `dependency-audit.yml`（#1342）は ci.yml の `audit` と同じ監査に開発依存の `pnpm audit --dev` を足したもの。
 監査の内容を変えるときは両方を揃える。
+
+**配布ビルド**（`desktop-bundle.yml`、#1345）: `tauri:build:windows` を通しで回し、`scripts/verify-desktop-bundle.mjs` で
+インストーラの中身（名前、本体と昇格ヘルパー、LAN 向けの Web UI）を検査する。週次と手動のほか、バンドルの設定や
+検査を触る PR でだけ走る（必須ではない）。インストーラもアプリも起動しないので、起動の確認は §2.6 の手順のまま。
 
 **CodeQL**（`codeql.yml`、#1342）: 必須ではないが、結果は Security タブの Code scanning で見る。指摘は、直すか、
 理由を付けて閉じる（Rust は試験コードへの誤検知が多い）。**指摘の中身を公開の Issue・PR・コミットに書かない**。
