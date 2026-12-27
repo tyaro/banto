@@ -76,3 +76,19 @@ async function readOnce<Row extends { id?: unknown }>(
 		offset = end - 1; // one row of overlap
 	}
 }
+
+/**
+ * The selected rows out of what an export just read (#1354), in the list's order.
+ *
+ * `missing` counts the selected ids that are not among them: deleted since the
+ * selection, or no longer matching the list's conditions. Ids are compared as
+ * text: a row's `id` and the grid's `RowId` may be a number or a string.
+ */
+export function pickSelectedRows<Row extends { id?: unknown }>(
+	rows: readonly Row[],
+	selectedIds: readonly (string | number)[]
+): { rows: Row[]; missing: number } {
+	const wanted = new Set(selectedIds.map(String));
+	const picked = rows.filter((row) => wanted.has(String(row.id)));
+	return { rows: picked, missing: wanted.size - picked.length };
+}

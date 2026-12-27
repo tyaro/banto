@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ListParams, ListResult } from '@banto/admin-core';
-import { readAllRows } from './exportRows';
+import { pickSelectedRows, readAllRows } from './exportRows';
 import { ROW_READ_LIMIT, rowsTruncated } from './rowLimit';
 
 type Row = { id: number; group?: number };
@@ -139,5 +139,33 @@ describe('readAllRows (#1325)', () => {
 		});
 		expect(result).toEqual({ kind: 'stopped' });
 		expect(getList).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('pickSelectedRows (#1354)', () => {
+	const rows = [{ id: 3 }, { id: 1 }, { id: 2 }, { id: 10 }];
+
+	it('keeps the order of the list, not the order of the selection', () => {
+		expect(pickSelectedRows(rows, [10, 2, 3])).toEqual({
+			rows: [{ id: 3 }, { id: 2 }, { id: 10 }],
+			missing: 0
+		});
+	});
+
+	it('counts the selected rows that are no longer there', () => {
+		expect(pickSelectedRows(rows, [1, 99, 100])).toEqual({ rows: [{ id: 1 }], missing: 2 });
+	});
+
+	it('returns no rows when every selected row is gone', () => {
+		expect(pickSelectedRows(rows, [98, 99])).toEqual({ rows: [], missing: 2 });
+		expect(pickSelectedRows([], [1])).toEqual({ rows: [], missing: 1 });
+	});
+
+	it('matches a number id and a string id', () => {
+		expect(pickSelectedRows(rows, ['1'])).toEqual({ rows: [{ id: 1 }], missing: 0 });
+		expect(pickSelectedRows([{ id: 'A-1' }, { id: '2' }], [2, 'A-1'])).toEqual({
+			rows: [{ id: 'A-1' }, { id: '2' }],
+			missing: 0
+		});
 	});
 });

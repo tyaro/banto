@@ -161,7 +161,7 @@
 		initialLoadMode,
 		listLoadModes
 	} from './listState';
-	import { readAllRows } from './exportRows';
+	import { pickSelectedRows, readAllRows } from './exportRows';
 	import {
 		SAVED_VIEW_LIMIT,
 		VIEW_LABEL_MAX,
@@ -259,12 +259,15 @@
 		saveActiveListMode(scope, name, mode);
 	});
 
-	// #713: row selection and the bulk delete. Not part of GridState (saved
-	// views): a selection is a moment's work.
+	// #713: row selection, the bulk delete and the export of the selected rows
+	// (#1354). Not part of GridState (saved views): a selection is a moment's
+	// work.
 	//
-	// Offered only when the resource opts in (`bulkDelete: true`), the provider
-	// has `deleteMany` and the user may delete (`bulkDeleteOffered`); otherwise
-	// neither the checkboxes nor the bar exist on this page.
+	// The bulk delete is offered only when the resource opts in
+	// (`bulkDelete: true`), the provider has `deleteMany` and the user may delete
+	// (`bulkDeleteOffered`). Rows can be selected when that or the CSV export
+	// (`canExport`) is offered; otherwise neither the checkboxes nor the bar
+	// exist on this page.
 	const canBulkDelete = $derived(
 		bulkDeleteOffered({
 			resourceOptIn: def.bulkDelete,
@@ -272,6 +275,11 @@
 			canDelete: perms.delete
 		})
 	);
+	// M15 Phase C: CSV export.
+	const exportOption = def.csv?.export;
+	const toFolder = typeof exportOption === 'object' ? exportOption.toFolder : undefined;
+	const canExport = $derived(perms.export && exportOption !== undefined && exportOption !== false);
+	const canSelect = $derived(canBulkDelete || canExport);
 	let selectedIds: RowId[] = $state([]);
 	let bulkDeleting = $state(false);
 	// Each selected row's `version` as it was when the row was selected
@@ -1402,10 +1410,6 @@
 
 	// --- M15 Phase C: CSV export -------------------------------------------
 
-	const exportOption = def.csv?.export;
-	const toFolder = typeof exportOption === 'object' ? exportOption.toFolder : undefined;
-	const canExport = $derived(perms.export && exportOption !== undefined && exportOption !== false);
-
 	/** CSV columns: every real column except the synthetic "open" link column (its accessor is `() => ''` - a blank, useless CSV cell/header). The same set a re-import maps against, so a round-tripped export re-imports cleanly. */
 	const csvColumns = $derived(columns.filter((column) => column.id !== 'open'));
 
@@ -1440,7 +1444,11 @@
 	// implementations in lockstep). Entries on a column that is not a real
 	// resource column (a client-only derived field) are dropped
 	// (`exportListParams`).
-	async function handleExport(): Promise<void> {
+	//
+	// #1354: with `selected` (the ids as they were at the press), the same read
+	// is narrowed to those rows, so the list's order and the values of now are
+	// kept. The selection itself is left as it is.
+	async function handleExport(selected?: readonly RowId[]): Promise<void> {
 		if (exporting || !canExport || !isExportActive()) return;
 		exporting = true;
 		try {
@@ -1464,7 +1472,15 @@
 				notify('error', m['resource.exportChanged']());
 				return;
 			}
-			const csv = csvForExcel(toCsv(csvColumns, result.rows, { formulaSafe: true }));
+			const { rows, missing } = selected
+				? pickSelectedRows(result.rows, selected)
+				: { rows: result.rows, missing: 0 };
+			// None of the selected rows is left: no file.
+			if (selected && rows.length === 0) {
+				notify('info', m['resource.exportSelectedNone']({ count: formatCount(missing) }));
+				return;
+			}
+			const csv = csvForExcel(toCsv(csvColumns, rows, { formulaSafe: true }));
 			const filename = csvFilename(name);
 			if (getBantoMode() === 'tauri' && toFolder) {
 				// Desktop (finding⑤ Option A): WebView2 has no visible save
@@ -1479,18 +1495,28 @@
 				// Always show the saved path (the folder opens on success, but
 				// the toast makes the location explicit so the file is never
 				// "missing"). `opened: false` = non-Windows, where no folder opens.
+				const done = { count: rows.length, path: folderResult.path };
 				notify(
 					'success',
-					folderResult.opened
-						? m['resource.exportedToPath']({ count: result.rows.length, path: folderResult.path })
-						: m['resource.exportedToPathClosed']({
-								count: result.rows.length,
-								path: folderResult.path
-							})
+					selected
+						? folderResult.opened
+							? m['resource.exportedSelectedToPath'](done)
+							: m['resource.exportedSelectedToPathClosed'](done)
+						: folderResult.opened
+							? m['resource.exportedToPath'](done)
+							: m['resource.exportedToPathClosed'](done)
 				);
 			} else {
 				downloadTextFile(csv, filename, 'text/csv;charset=utf-8');
-				notify('success', m['resource.exported']({ count: result.rows.length }));
+				notify(
+					'success',
+					selected
+						? m['resource.exportedSelected']({ count: rows.length })
+						: m['resource.exported']({ count: rows.length })
+				);
+			}
+			if (missing > 0) {
+				notify('info', m['resource.exportSelectedMissing']({ count: formatCount(missing) }));
 			}
 		} catch (err) {
 			if (isExportActive()) notify('error', isProviderError(err) ? err.message : String(err));
@@ -1932,8 +1958,17 @@
 							label={m['resource.exportCsv']()}
 							icon={Download}
 							disabled={exporting}
-							onSelect={handleExport}
+							onSelect={() => void handleExport()}
 						/>
+						<!-- #1354: "all matching" is what the item above writes. -->
+						{#if selectedIds.length > 0 && !allMatchingSelected}
+							<MenuItem
+								label={m['resource.exportSelectedCsv']({ count: formatCount(selectedIds.length) })}
+								icon={Download}
+								disabled={exporting}
+								onSelect={() => void handleExport([...selectedIds])}
+							/>
+						{/if}
 					{/if}
 					{#if canImport && importOption}
 						<MenuItem
@@ -2106,7 +2141,7 @@
 			{registerCurrentRow}
 			onLoadSettled={handleListLoadSettled}
 			{registerAdjacentRow}
-			selectable={canBulkDelete}
+			selectable={canSelect}
 			bind:selectedRowIds={selectedIds}
 			onSelectionChange={handleSelectionChange}
 			bulkActions={canBulkDelete ? bulkDeleteActions : undefined}
@@ -2128,7 +2163,7 @@
 			{registerCurrentRow}
 			onLoadSettled={handleListLoadSettled}
 			{registerAdjacentRow}
-			selectable={canBulkDelete}
+			selectable={canSelect}
 			selectAllMatching={canBulkDelete}
 			bind:allMatchingSelected
 			bind:selectedRowIds={selectedIds}
@@ -2175,7 +2210,7 @@
 	</div>
 {/snippet}
 
-<!-- #713: the bulk bar's action. Only rendered when `canBulkDelete`. In "all
+<!-- #713: the bulk bar's action. Only passed when `canBulkDelete`. In "all
      matching" mode the count is the list's total (`matchingCount`); the
      confirmation shows the count actually read. -->
 {#snippet bulkDeleteActions(context: GridBulkActionsContext)}

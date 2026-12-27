@@ -190,8 +190,8 @@ export interface AppResourceDefinition extends ResourceDefinition {
 	list?: ResourceListOptions;
 	csv?: ResourceCsvOptions;
 	/**
-	 * Offer the list's bulk delete (#713): row checkboxes and "delete N" in the
-	 * bulk bar. Set it ONLY when the resource's backend implements the bulk
+	 * Offer the list's bulk delete (#713): "delete N" in the bulk bar (the row
+	 * checkboxes are also shown for the CSV export, #1354). Set it ONLY when the resource's backend implements the bulk
 	 * delete (`POST /api/<resource>/bulk-delete` and `<resource>_bulk_delete`,
 	 * add-resource recipe). The HTTP and Tauri providers have `deleteMany` for
 	 * every resource name, so the method being there says nothing about this

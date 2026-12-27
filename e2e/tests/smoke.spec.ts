@@ -36,7 +36,8 @@ import {
 	type Page,
 	type Request,
 	type Response,
-	type Route
+	type Route,
+	type Download
 } from '@playwright/test';
 import fs from 'node:fs';
 import { E2E_ADMIN, loginAsFirstAdmin } from '../first-admin';
@@ -1894,6 +1895,95 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		expect(Buffer.from(firstBytes)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
 	});
 
+	// #1354: only the selected rows, in the list's order. The answers of the read
+	// are narrowed to show the "not included" notices without touching the data.
+	test('4a. items: export only the selected rows; rows that are gone are reported', async () => {
+		await page.goto('/items');
+		const exportedIds = async (download: Download) => {
+			const lines = fs
+				.readFileSync((await download.path())!, 'utf-8')
+				.trim()
+				.split(/\r?\n/);
+			return lines.slice(1).map((line) => line.split(',')[0]);
+		};
+		// Client mode (every row loaded): the same item, the same file.
+		await chooseItemsMode(page, CLIENT_MODE);
+		const clientRow = page
+			.getByRole('row')
+			.filter({ has: page.locator('[data-resource-open]') })
+			.nth(1);
+		const clientId = await rowItemId(clientRow);
+		await expect(async () => {
+			await clientRow.getByRole('checkbox').check({ timeout: 1000 });
+			await expect(page.getByRole('group', { name: '一括操作' })).toContainText('1件を選択中', {
+				timeout: 1000
+			});
+		}).toPass();
+		const clientDownload = page.waitForEvent('download');
+		await chooseItemsMoreAction(page, 'その他の操作', '選択した1件をCSVエクスポート');
+		expect(await exportedIds(await clientDownload)).toEqual([clientId]);
+		// A change of mode drops the selection.
+		await chooseItemsMode(page, SERVER_MODE);
+		const rows = page.getByRole('row').filter({ has: page.locator('[data-resource-open]') });
+		const bar = page.getByRole('group', { name: '一括操作' });
+		const more = page.getByRole('button', { name: 'その他の操作', exact: true });
+		const selectedItem = page.getByRole('menuitem', { name: /選択した.*CSVエクスポート/ });
+
+		// Nothing selected: only the export of the whole list.
+		await expect(rows.nth(2)).toBeVisible();
+		await more.click();
+		await expect(
+			page.getByRole('menuitem', { name: 'CSVエクスポート', exact: true })
+		).toBeVisible();
+		await expect(selectedItem).toHaveCount(0);
+		await page.keyboard.press('Escape');
+
+		const first = await rowItemId(rows.nth(0));
+		const third = await rowItemId(rows.nth(2));
+		// Picked from the bottom up: the file still follows the list.
+		await expect(async () => {
+			await rows.nth(2).getByRole('checkbox').check({ timeout: 1000 });
+			await rows.nth(0).getByRole('checkbox').check({ timeout: 1000 });
+			await expect(bar).toContainText('2件を選択中', { timeout: 1000 });
+		}).toPass();
+
+		let downloadPromise = page.waitForEvent('download');
+		await chooseItemsMoreAction(page, 'その他の操作', '選択した2件をCSVエクスポート');
+		expect(await exportedIds(await downloadPromise)).toEqual([first, third]);
+		await expect(page.getByText('選択した2件をエクスポートしました')).toBeVisible();
+		// The selection stays.
+		await expect(bar).toContainText('2件を選択中');
+
+		// One of the two is no longer in what the list's conditions match.
+		let keep = 1;
+		await page.route('**/api/items/list', async (route) => {
+			const response = await route.fetch();
+			const body = (await response.json()) as { rows: { id: number }[] };
+			const left = body.rows.filter((row) => String(row.id) === first).slice(0, keep);
+			await route.fulfill({ response, json: { rows: left, totalCount: left.length } });
+		});
+		downloadPromise = page.waitForEvent('download');
+		await chooseItemsMoreAction(page, 'その他の操作', '選択した2件をCSVエクスポート');
+		expect(await exportedIds(await downloadPromise)).toEqual([first]);
+		await expect(page.getByText('選択した行のうち1件は')).toBeVisible();
+
+		// Neither is: a notice, and no file.
+		keep = 0;
+		let downloads = 0;
+		const countDownload = () => {
+			downloads += 1;
+		};
+		page.on('download', countDownload);
+		await chooseItemsMoreAction(page, 'その他の操作', '選択した2件をCSVエクスポート');
+		await expect(page.getByText('CSV を出力しませんでした')).toBeVisible();
+		expect(downloads).toBe(0);
+		page.off('download', countDownload);
+		await page.unroute('**/api/items/list');
+
+		await bar.getByRole('button', { name: '選択を解除' }).click();
+		await expect(bar).toHaveCount(0);
+	});
+
 	test('4b. CSV import: the preview shows the first 10 rows, new/update labels, and cancel imports nothing', async () => {
 		await page.goto('/items');
 
@@ -2816,6 +2906,18 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(viewerDrawer.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
 		await page.keyboard.press('Escape');
 		await expect(viewerDrawer).toBeHidden();
+
+		// #1354: a viewer can select rows and export them, and is offered no delete.
+		const bar = page.getByRole('group', { name: '一括操作' });
+		await expect(async () => {
+			await anyRow.getByRole('checkbox').check({ timeout: 1000 });
+			await expect(bar).toContainText('1件を選択中', { timeout: 1000 });
+		}).toPass();
+		await expect(bar.getByRole('button')).toHaveText(['選択を解除']);
+		const downloadPromise = page.waitForEvent('download');
+		await chooseItemsMoreAction(page, 'その他の操作', '選択した1件をCSVエクスポート');
+		await downloadPromise;
+		await expect(page.getByText('選択した1件をエクスポートしました')).toBeVisible();
 	});
 
 	// Issue #215/#255 4th review (P2 1): two tabs of ONE browser share the
