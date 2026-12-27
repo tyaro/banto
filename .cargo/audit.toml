@@ -43,8 +43,11 @@ ignore = [
 	# Unreachable here: the plugin connects to D-Bus only in
 	# reveal_item_in_dir, which this app neither calls nor allows
 	# (capabilities/default.json grants opener:allow-open-url only; pinned by
-	# openExternal.test.ts, ADR-0039). An app that allows reveal_item_in_dir
-	# on Linux must judge this again. Revisit when tauri-plugin-opener takes
+	# openExternal.test.ts, ADR-0039). This reasoning covers that one path
+	# only: an app where zbus also comes in through another crate, or that
+	# allows reveal_item_in_dir, must judge every path of
+	# `cargo tree --target all -i zbus` itself before keeping this entry.
+	# Revisit by 2027-01-31, or as soon as tauri-plugin-opener takes
 	# zbus >=6.9 - then REMOVE this entry.
 	"RUSTSEC-2026-0724",
 ]
