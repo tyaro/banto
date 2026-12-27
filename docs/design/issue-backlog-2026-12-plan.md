@@ -258,7 +258,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | B | [#1329](https://github.com/tyaro/banto/issues/1329) | マージ済み | [#1399](https://github.com/tyaro/banto/pull/1399) | |
 | B | [#1330](https://github.com/tyaro/banto/issues/1330) | マージ済み | [#1400](https://github.com/tyaro/banto/pull/1400) | |
 | B | [#1333](https://github.com/tyaro/banto/issues/1333) | マージ済み | [#1401](https://github.com/tyaro/banto/pull/1401)、[#1402](https://github.com/tyaro/banto/pull/1402)、[#1403](https://github.com/tyaro/banto/pull/1403)、[#1404](https://github.com/tyaro/banto/pull/1404) | 添付の総量と HTTP の上限は文書だけ（12/27 決定） |
-| B | [#1331](https://github.com/tyaro/banto/issues/1331) | レビュー待ち | [#1405](https://github.com/tyaro/banto/pull/1405)（マージ済み）、この PR | 第 1 段は 1 件の削除、第 2 段は残す数と自動の掃除 |
+| B | [#1331](https://github.com/tyaro/banto/issues/1331) | レビュー待ち | [#1405](https://github.com/tyaro/banto/pull/1405)（マージ済み）、[#1406](https://github.com/tyaro/banto/pull/1406) | 第 1 段は 1 件の削除、第 2 段は残す数と自動の掃除 |
 | B | [#1356](https://github.com/tyaro/banto/issues/1356) | 未着手 | | |
 | B | [#1332](https://github.com/tyaro/banto/issues/1332) | マージ済み | [#1375](https://github.com/tyaro/banto/pull/1375) | |
 | B | [#1338](https://github.com/tyaro/banto/issues/1338) | 未着手 | | — |
