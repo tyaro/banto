@@ -198,6 +198,82 @@ for (const locale of ['ja', 'en']) {
 		expect(await underChevron(page)).toEqual([]);
 	});
 }
+// #1348: the stacked stock chart lies on its side, so that every category can be named.
+for (const width of [1440, 1211, 375]) {
+	test(`the stacked stock chart names all five categories at ${width}px`, async ({ page }) => {
+		await openDashboard(page, width);
+		const chart = page.getByLabel('カテゴリ別・価格帯別の在庫を積み上げた棒グラフ');
+		const labels = chart.locator('text.tick-label[dominant-baseline="middle"]');
+		await expect(labels).toHaveCount(5);
+		// Polled: the chart is drawn again once its width is measured.
+		await expect(async () => {
+			const names = await labels.evaluateAll((texts) =>
+				texts.map((text) => {
+					const title = text.querySelector('title')?.textContent?.trim();
+					const shown = [...text.childNodes]
+						.filter((node) => node.nodeType === Node.TEXT_NODE)
+						.map((node) => node.textContent)
+						.join('')
+						.trim();
+					const box = text.getBoundingClientRect();
+					const visible = getComputedStyle(text).visibility === 'visible';
+					return { shown, full: title ?? shown, visible, top: box.top, bottom: box.bottom };
+				})
+			);
+			expect(names.filter((name) => !name.visible || name.shown === '')).toEqual([]);
+			// A cut name keeps the whole one in its <title>, and no two cut names read alike.
+			expect(new Set(names.map((name) => name.full)).size).toBe(5);
+			expect(new Set(names.map((name) => name.shown)).size).toBe(5);
+			for (const name of names) {
+				if (name.shown === name.full) continue;
+				expect(name.shown.endsWith('…'), name.shown).toBe(true);
+				expect(name.full.startsWith(name.shown.slice(0, -1)), name.shown).toBe(true);
+			}
+			if (width === 1440) expect(names.filter((name) => name.shown !== name.full)).toEqual([]);
+			const rows = [...names].sort((a, b) => a.top - b.top);
+			for (let i = 1; i < rows.length; i++) {
+				expect(rows[i].top, rows[i].shown).toBeGreaterThanOrEqual(rows[i - 1].bottom);
+			}
+		}).toPass();
+	});
+}
+
+// No standard KPI has a `sparkline` (an author's tile may), so the markup the strip draws for one
+// is built in the page: what is checked here is the strip's own CSS for it (#1348).
+test('a KPI sparkline is drawn only where its 72px are left beside the number', async ({
+	page
+}) => {
+	await openDashboard(page, 1440);
+	// The numbers are in (the value's width is measured below).
+	await expect(page.locator('[data-partial-note]')).toBeVisible();
+	const tile = page.locator('.stat-tile').first();
+	await tile.locator('.stat-value').evaluate((value) => {
+		// Svelte's scoping class, without which the component's rules do not match.
+		const scope = [...value.classList].filter((name) => name.startsWith('svelte-'));
+		const row = document.createElement('div');
+		row.classList.add('stat-value-row', ...scope);
+		value.replaceWith(row);
+		const spark = document.createElement('span');
+		spark.className = 'stat-spark';
+		spark.innerHTML = '<svg class="banto-sparkline" width="72" height="24"></svg>';
+		row.append(value, spark);
+	});
+	const row = tile.locator('.stat-value-row');
+	const line = row.locator('.banto-sparkline');
+	/** Makes the row just wide enough to leave `room` px beside the number. */
+	const leave = (room: number) =>
+		row.evaluate((element, px) => {
+			const number = element.querySelector('.stat-value')!.getBoundingClientRect().width;
+			const gap = parseFloat(getComputedStyle(element).columnGap);
+			(element as HTMLElement).style.width = `${number + gap + px}px`;
+		}, room);
+	await leave(80);
+	await expect(line).toBeVisible();
+	await leave(64);
+	await expect(line).toBeHidden();
+	await leave(80);
+	await expect(line).toBeVisible();
+});
 // [scaffold:charts] end
 
 // [scaffold:commandPalette] begin
