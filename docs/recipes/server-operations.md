@@ -234,22 +234,36 @@ Get-Process banto-serve -ErrorAction SilentlyContinue   # 何も出なければ�
 画面も開けないので、更新前のバックアップを「リストアの予約」の名前で置いて、古い版を起動する。
 **更新のあとに入った変更は、戻すと無くなる。**
 
-1. サーバーを止め、古い実行ファイルに戻す。
-2. 更新前のバックアップを、`<DB のフォルダー>/backups/<DB のファイル名>/restore-pending.sqlite3` に
-   **コピーする**（移動しない。予約が不正と判断されると、そのファイルは消される）。
+1. サーバーと、同じ DB を使うほかのものを止め、プロセスが残っていないことを確かめる。
+2. 今の状態も取っておく。止めたまま、**新しい実行ファイル**で `backup --out` を実行する（更新の手順 3 と同じ。
+   名前は `before-rollback` などに変える）。取れないときは、データのフォルダー（DB・`attachments`・`backups`）を
+   丸ごと別の場所へコピーする。
+3. 予約を置くフォルダー `<DB のフォルダー>/backups/<DB のファイル名>/` を見る。
+   **`restore-pending.sqlite3`（前の予約）か `restore-in-progress`（途中で止まったリストアの印）があれば、
+   ここで止める。** 上書きしたり消したりせず、それが何かを確かめてから決める。
+4. 更新前のバックアップを、その名前で**コピーする**（移動しない。予約が不正と判断されると、そのファイルは
+   消される）。次の例は、同じ名前のファイルがあると上書きせずに失敗する。
 
    ```powershell
    New-Item -ItemType Directory -Force C:\banto\data\backups\app.sqlite3 | Out-Null
-   Copy-Item C:\banto\backups\before-update.sqlite3 C:\banto\data\backups\app.sqlite3\restore-pending.sqlite3
+   [IO.File]::Copy('C:\banto\backups\before-update.sqlite3', 'C:\banto\data\backups\app.sqlite3\restore-pending.sqlite3', $false)
    ```
 
    ```sh
    sudo -u banto mkdir -p /var/lib/banto/backups/app.sqlite3
-   sudo -u banto cp /var/lib/banto/export/before-update.sqlite3 /var/lib/banto/backups/app.sqlite3/restore-pending.sqlite3
+   sudo -u banto sh -c 'set -C; cat /var/lib/banto/export/before-update.sqlite3 > /var/lib/banto/backups/app.sqlite3/restore-pending.sqlite3'
    ```
 
-3. 起動する。ログに `起動時にリストアを適用しました（適用前の自動バックアップ: pre-restore-….sqlite3）` と出る。
-   戻す直前の DB は、この控えに残る。
+   **失敗したら起動しない。** 途中まで書かれたファイルが残っていないかも確かめる。
+
+5. 古い実行ファイルに戻して起動する。ログに
+   `起動時にリストアを適用しました（適用前の自動バックアップ: pre-restore-….sqlite3）` と出ることを確かめる。
+   出なければ戻っていないので、利用を再開しない。
+6. `/api/health/ready`・ログイン・データを見て、`banto-serve check-attachments` で添付も確かめてから、
+   利用を再開する。
+
+この手順は、移行の記録だけを変えた DB（添付なし）で、Windows で試した。実際の新旧 2 つの版と、添付がある DB では
+試していないので、更新の前に別のフォルダーで一度通しておく。
 
 **バックアップのファイルを `BANTO_DB` の場所へ直接置かない。** 中に入っている添付ファイルが取り出されない。
 PostgreSQL は[試験復元と切替の手順](database-backup.md#postgresql-バックアップ一式を試験復元する)に従う。
