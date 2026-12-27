@@ -73,7 +73,8 @@ track your task belongs to.**
   database-backup / windows-setup / no-login-app / scan-wedge / notifications /
   tree-svelte / image-assets / add-role / dashboard-widgets / touch-keys /
   panel-windows / open-external-url / open-local-pdf / add-attachment-target / pdf-viewer /
-  join-shared-identity / server-operations;
+  join-shared-identity / server-operations /
+  desktop-distribution;
   mostly Japanese).
 
 ## Entry points by task

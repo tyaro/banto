@@ -213,6 +213,7 @@ Windows ファイアウォールにあるかを、**昇格せず読み取りだ�
   だけで、MSI には対応しない（ルールを外すアンインストールのフックが NSIS にしか無い）。テンプレートの既定の
   `installMode` は `perMachine`。portable・per-user・移動したコピー・`tauri dev` では
   「前提が無い」になり、上の段階 1 の情報（コピーするコマンド）を使う。
+- インストーラの配り方・更新のしかたは [desktop-distribution.md](desktop-distribution.md)。
 - インストール時にはルールを作らない。アンインストール時は、このアプリが作ったルールだけを
   helper が外す。外せないとき（管理者が変えたルールなど）はアンインストールを止めず、
   アンインストールの詳細にルール名（`<identifier>.lan.tcp.program`）と手で外す方法を出す。
