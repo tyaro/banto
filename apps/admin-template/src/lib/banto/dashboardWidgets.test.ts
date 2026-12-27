@@ -34,7 +34,8 @@ function dataOf(rows: Item[]): DashboardData {
 		truncated: false,
 		error: null,
 		loaded: true,
-		stats: computeStatTiles(rows)
+		stats: computeStatTiles(rows),
+		range: { latestDay: null, after: null }
 	};
 }
 

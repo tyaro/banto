@@ -14,6 +14,7 @@ import * as m from '#lib/paraglide/messages.js';
 import { formatCount } from '#lib/banto/i18n.js';
 // [scaffold:charts] begin
 import { updatesByMonth } from './dashboard';
+import { completeMonths } from './dashboardPeriod';
 // [scaffold:charts] end
 import type { DashboardData } from './dashboardData.svelte';
 import type { DashboardDrill } from './dashboardDrill';
@@ -57,7 +58,9 @@ export const DASHBOARD_KPIS: DashboardKpiDef[] = [
 		},
 		icon: Warehouse,
 		// [scaffold:charts] begin
-		sparkline: (data) => updatesByMonth(data.rows).map((mc) => mc.count),
+		// The unfinished months are left out, as in the monthly chart (#1348).
+		sparkline: (data) =>
+			completeMonths(updatesByMonth(data.rows), data.range).months.map((mc) => mc.count),
 		// [scaffold:charts] end
 		value: (data) => formatCount(data.stats.stockTotal)
 	},

@@ -129,6 +129,43 @@ export function latestDay(rows: readonly Item[]): string | null {
 	return latest;
 }
 
+/** The days the narrowed rows cover, taken from the read NOT narrowed by the selection. */
+export interface DataRange {
+	/** The newest `updatedAt` day of the read (`latestDay`); `null` when there is no row. */
+	latestDay: string | null;
+	/** The period's lower bound, that day NOT included (`periodStart`); `null` = none. */
+	after: string | null;
+}
+
+/** The last day (`YYYY-MM-DD`) of a `YYYY-MM` month. */
+function lastDayOfMonth(month: string): string {
+	const [year, m] = month.split('-').map(Number);
+	return `${month}-${new Date(Date.UTC(year!, m!, 0)).getUTCDate()}`;
+}
+
+/**
+ * Leave the unfinished months out of a month-by-month trend (#1348): a month the data only partly
+ * covers reads as a sudden drop. `months` are ascending. The LAST one is partial when the newest
+ * day of the data is before the month's end; the FIRST one when the period starts inside it (its
+ * 1st day is not after `range.after`). Today's date is not used.
+ *
+ * When fewer than 2 months would be left, nothing is taken out (`excluded: false`) and `partial`
+ * still names the unfinished months, so the screen can say so.
+ */
+export function completeMonths<T extends { month: string }>(
+	months: T[],
+	range: DataRange
+): { months: T[]; partial: string[]; excluded: boolean } {
+	const { latestDay: newest, after } = range;
+	const isPartial = ({ month }: T, i: number) =>
+		(i === 0 && after !== null && `${month}-01` <= after) ||
+		(i === months.length - 1 && newest !== null && newest < lastDayOfMonth(month));
+	const flags = months.map(isPartial);
+	const partial = months.filter((_, i) => flags[i]).map((row) => row.month);
+	const excluded = partial.length > 0 && months.length - partial.length >= 2;
+	return { months: excluded ? months.filter((_, i) => !flags[i]) : months, partial, excluded };
+}
+
 /**
  * The rows the filter leaves: the period, then the selection of every dimension except `except`
  * (the dimension the asking widget shows itself). With nothing to narrow by it returns `rows`

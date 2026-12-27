@@ -484,6 +484,12 @@ function removeCharts() {
 	// KPI の帯の Sparkline（在庫の合計の横の小さな線）。値の欄ごと消すので、帯は数字だけを描く。
 	cutEveryMarked(DASH_KPIS, 'KPI: Sparkline の値の欄と集計 import 除去', 'charts', 2);
 	cutEveryMarked(DASH_KPI_STRIP, 'KPI の帯: Sparkline の import と描画 除去', 'charts', 2);
+	cutEveryMarked(
+		'e2e/visual/reflow-200.spec.ts',
+		'reflow-200.spec: 途中の月の注記の試験を除去',
+		'charts',
+		1
+	);
 	// /chart-gallery（チャート見本。デモ専用ルート）: ルート・ナビ行・union の語・
 	// アイコン・文言キーを外す。`@banto/charts` と dashboard.ts の M24 集計に依存するので
 	// charts と運命を共にする（display は charts も外すので /chart-gallery は常に先に消える）。

@@ -6,7 +6,7 @@
  * connection banner, the conflict dialog) are checked in smoke.spec.ts.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { DIAGONAL_MATRIX, primeThemeAndAuth } from './theme';
+import { DIAGONAL_MATRIX, primeKiosk, primeThemeAndAuth } from './theme';
 
 async function open(page: Page, path: string, width: number): Promise<void> {
 	await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
@@ -43,6 +43,91 @@ for (const path of ['/items', '/dashboard']) {
 		expect(widths.scroll, (await stray(page)).join('\n')).toBeLessThanOrEqual(widths.client);
 	});
 }
+// #1348: the dashboard's KPI strip stands four in a row or two by two, and the month the data
+// only partly covers is said, not drawn. Numbers only, like the rest of this file.
+async function openDashboard(page: Page, width: number): Promise<void> {
+	await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
+	await page.setViewportSize({ width, height: 900 });
+	await page.goto('/dashboard');
+	await expect(page.locator('.stat-tile')).toHaveCount(4);
+}
+
+/** How many tiles each row of the strip holds, top to bottom. */
+async function tilesPerRow(page: Page): Promise<number[]> {
+	return page.locator('.stat-tile').evaluateAll((tiles) => {
+		const rows = new Map<number, number>();
+		for (const tile of tiles) {
+			const top = Math.round(tile.getBoundingClientRect().top);
+			rows.set(top, (rows.get(top) ?? 0) + 1);
+		}
+		return [...rows.values()];
+	});
+}
+
+for (const [width, expected] of [
+	[1440, [4]],
+	[1211, [4]],
+	[1000, [2, 2]],
+	[375, [2, 2]]
+] as const) {
+	test(`the KPI tiles stand ${expected.join(' + ')} at ${width}px`, async ({ page }) => {
+		await openDashboard(page, width);
+		await expect.poll(() => tilesPerRow(page)).toEqual(expected);
+		// The sparkline is drawn whole (72px) or not at all, never squeezed.
+		const drawn = await page
+			.locator('.stat-tile .banto-sparkline')
+			.evaluateAll((lines) => lines.map((line) => line.getBoundingClientRect().width));
+		for (const lineWidth of drawn) expect([0, 72]).toContain(Math.round(lineWidth));
+	});
+}
+
+test('the kiosk KPI tiles are two by two where four do not fit', async ({ page }) => {
+	await primeKiosk(page);
+	await openDashboard(page, 1000);
+	await expect.poll(() => tilesPerRow(page)).toEqual([2, 2]);
+});
+
+test('at 375px no KPI text is cut or broken and the page does not scroll sideways', async ({
+	page
+}) => {
+	await openDashboard(page, 375);
+	await expect(page.locator('.stat-value').nth(1)).toHaveText('2,499,963');
+	const bad = await page.locator('.stat-value, .stat-label').evaluateAll((texts) =>
+		texts
+			.filter((el) => {
+				const tile = el.closest('.stat-tile')!.getBoundingClientRect();
+				const box = el.getBoundingClientRect();
+				const oneLine = box.height < parseFloat(getComputedStyle(el).fontSize) * 2;
+				return (
+					el.scrollWidth > el.clientWidth ||
+					box.right > tile.right ||
+					(el.classList.contains('stat-value') && !oneLine)
+				);
+			})
+			.map((el) => el.textContent)
+	);
+	expect(bad).toEqual([]);
+	const widths = await page.evaluate(() => ({
+		scroll: document.documentElement.scrollWidth,
+		client: document.documentElement.clientWidth
+	}));
+	expect(widths.scroll, (await stray(page)).join('\n')).toBeLessThanOrEqual(widths.client);
+});
+
+// [scaffold:charts] begin
+test('the monthly chart says which months are unfinished', async ({ page }) => {
+	await openDashboard(page, 1440);
+	const note = page.locator('[data-partial-note]');
+	// The sample data ends on 2026-07-02 (sampleData.ts).
+	await expect(note).toHaveText('2026-07 は途中のため除いています');
+	await page.getByText('直近12か月', { exact: true }).click();
+	await expect(note).toHaveText('2025-07、2026-07 は途中のため除いています');
+	// Two months, both unfinished: nothing to leave out.
+	await page.getByText('直近30日', { exact: true }).click();
+	await expect(note).toHaveText('2026-06、2026-07 は途中の集計です');
+});
+// [scaffold:charts] end
+
 // [scaffold:commandPalette] begin
 test('the header search pill keeps its shortcut inside the frame at 200% text', async ({
 	page

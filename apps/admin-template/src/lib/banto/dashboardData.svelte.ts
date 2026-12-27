@@ -32,9 +32,14 @@ import { computeStatTiles, type StatTiles } from './dashboard';
 import {
 	DASHBOARD_DIMENSIONS,
 	DEFAULT_DASHBOARD_FILTER,
+	DEFAULT_DASHBOARD_PERIOD,
+	latestDay,
 	narrowRows,
+	periodStart,
 	type DashboardDimension,
-	type DashboardFilter
+	type DashboardFilter,
+	type DashboardPeriod,
+	type DataRange
 } from './dashboardPeriod';
 import { createReadState } from '#lib/resource/readState.svelte.js';
 import { ROW_READ_LIMIT, rowsTruncated } from '#lib/resource/rowLimit.js';
@@ -69,6 +74,11 @@ export interface DashboardData {
 	readonly truncated: boolean;
 	/** The KPI numbers, computed once per `rows` (not once per tile). */
 	readonly stats: StatTiles;
+	/**
+	 * The days `rows` cover: the newest day of the read and the period's start. The selection does
+	 * not move them (#1348: which months are partial must not change with a chosen mark).
+	 */
+	readonly range: DataRange;
 }
 
 /**
@@ -141,7 +151,18 @@ export function createDashboardData(options: DashboardDataOptions = {}): Dashboa
 	// Also while a read is in flight: the rows and the count shown stay the previous ones until the
 	// answer is in, so the warning for them stays too.
 	const truncated = $derived(rowsTruncated(list.totalCount, list.rows.length));
-	const view = (source: { rows: Item[]; stats: StatTiles }): DashboardData => ({
+	const newestDay = $derived(latestDay(list.rows));
+	const rangeOf = (period: DashboardPeriod): DataRange => ({
+		latestDay: newestDay,
+		after: newestDay === null ? null : periodStart(period, newestDay)
+	});
+	const view = (
+		source: { rows: Item[]; stats: StatTiles },
+		period: () => DashboardPeriod = () => filterNow().period
+	): DashboardData => ({
+		get range() {
+			return rangeOf(period());
+		},
 		get rows() {
 			return source.rows;
 		},
@@ -164,14 +185,17 @@ export function createDashboardData(options: DashboardDataOptions = {}): Dashboa
 			return source.stats;
 		}
 	});
-	const all = view({
-		get rows() {
-			return list.rows;
+	const all = view(
+		{
+			get rows() {
+				return list.rows;
+			},
+			get stats() {
+				return allStats;
+			}
 		},
-		get stats() {
-			return allStats;
-		}
-	});
+		() => DEFAULT_DASHBOARD_PERIOD
+	);
 	const periodView = view(byPeriod);
 	const withoutViews = Object.fromEntries(
 		DASHBOARD_DIMENSIONS.map((dimension) => [dimension, view(without[dimension])])
@@ -198,6 +222,9 @@ export function createDashboardData(options: DashboardDataOptions = {}): Dashboa
 		},
 		get stats() {
 			return pageView.stats;
+		},
+		get range() {
+			return pageView.range;
 		},
 		all,
 		byPeriod: periodView,

@@ -11,6 +11,7 @@ import {
 	DEFAULT_DASHBOARD_PERIOD,
 	DASHBOARD_DIMENSIONS,
 	hasSelection,
+	completeMonths,
 	latestDay,
 	narrowRows,
 	periodStart,
@@ -193,5 +194,64 @@ describe('choosing with a mark (#882 C2)', () => {
 		expect(selectionValueLabel('priceBucket', '100-149')).toBe('¥100〜149');
 		expect(selectionValueLabel('priceBucket', 'nope')).toBe('nope');
 		expect(selectionValueLabel('category', '緑茶')).toBe('緑茶');
+	});
+});
+
+describe('completeMonths (#1348)', () => {
+	const months = (...names: string[]) => names.map((month) => ({ month }));
+	const run = (names: string[], latest: string | null, after: string | null = null) => {
+		const result = completeMonths(months(...names), { latestDay: latest, after });
+		return { ...result, months: result.months.map((row) => row.month) };
+	};
+
+	it('leaves the unfinished last month off the line', () => {
+		expect(run(['2026-05', '2026-06', '2026-07'], '2026-07-02')).toEqual({
+			months: ['2026-05', '2026-06'],
+			partial: ['2026-07'],
+			excluded: true
+		});
+	});
+
+	it('keeps a last month that reaches its end (a leap February too)', () => {
+		for (const [month, last] of [
+			['2026-07', '2026-07-31'],
+			['2024-02', '2024-02-29'],
+			['2026-02', '2026-02-28']
+		]) {
+			expect(run(['2023-01', month!], last!).partial).toEqual([]);
+		}
+		expect(run(['2023-01', '2024-02'], '2024-02-28').partial).toEqual(['2024-02']);
+	});
+
+	it('keeps a month before the newest day, though nothing is in the newest month', () => {
+		expect(run(['2026-04', '2026-05'], '2026-07-02').partial).toEqual([]);
+	});
+
+	it('leaves the first month off too when the period starts inside it', () => {
+		const names = ['2026-04', '2026-05', '2026-06', '2026-07'];
+		expect(run(names, '2026-07-02', '2026-04-03')).toEqual({
+			months: ['2026-05', '2026-06'],
+			partial: ['2026-04', '2026-07'],
+			excluded: true
+		});
+		// The period starts on the last day of the month before: the whole first month is inside.
+		expect(run(names, '2026-07-31', '2026-03-31').partial).toEqual([]);
+		// `after` is not included, so starting after the 1st leaves the 1st out.
+		expect(run(names, '2026-07-31', '2026-04-01').partial).toEqual(['2026-04']);
+	});
+
+	it('takes nothing out when fewer than 2 months would be left', () => {
+		expect(run(['2026-06', '2026-07'], '2026-07-02')).toEqual({
+			months: ['2026-06', '2026-07'],
+			partial: ['2026-07'],
+			excluded: false
+		});
+		expect(run(['2026-06', '2026-07'], '2026-07-02', '2026-06-02')).toEqual({
+			months: ['2026-06', '2026-07'],
+			partial: ['2026-06', '2026-07'],
+			excluded: false
+		});
+		expect(run(['2026-07'], '2026-07-02').excluded).toBe(false);
+		expect(run([], null)).toEqual({ months: [], partial: [], excluded: false });
 	});
 });
