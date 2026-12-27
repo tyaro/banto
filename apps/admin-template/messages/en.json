@@ -932,7 +932,7 @@
   "backup.keepSave": "Save number to keep",
   "backup.keepSaved": "Number to keep saved",
   "backup.keepNote": "Older backups are deleted automatically the next time one is created successfully. This cannot be undone.",
-  "backup.keepNoteSqlite": "Pre-restore copies and imported files are not counted or deleted.",
+  "backup.keepNoteSqlite": "Pre-restore copies and imported files are not counted or deleted. Files named \"banto-date-time\" that an earlier version imported are, so rename the ones to keep.",
   "backup.created": "Created a backup",
   "backup.restoreStaged": "Staged the restore (applied after restart)",
   "backup.restoreCancelled": "Cancelled the scheduled restore",

@@ -96,10 +96,6 @@ impl Jobs {
             false
         }
     }
-    #[cfg(feature = "postgres")]
-    pub(super) fn destination(&self) -> Option<std::path::PathBuf> {
-        self.backend.as_ref().map(|b| b.destination.clone())
-    }
     /// The completed sets, newest first; `None` when they cannot be read.
     #[cfg(feature = "postgres")]
     pub(super) async fn history(&self) -> Option<Vec<HistoryEntry>> {
@@ -186,6 +182,16 @@ impl BackupService {
     /// #1331), and answer its payload size. A backup that is running does not
     /// stand in the way: it writes a set of its own.
     pub async fn delete_postgres_backup(&self, id: &str) -> Result<u64, BantoError> {
+        if !self.pg_jobs.configured() {
+            return Err(unavailable());
+        }
+        let _guard = self.delete_guard().await?;
+        self.delete_postgres_set(id).await
+    }
+
+    /// [`delete_postgres_backup`](Self::delete_postgres_backup), for a caller
+    /// that holds the `DeleteGuard`.
+    pub(super) async fn delete_postgres_set(&self, id: &str) -> Result<u64, BantoError> {
         #[cfg(feature = "postgres")]
         if let Some(backend) = &self.pg_jobs.backend {
             // The canonical spelling only: it goes into the audit row.
@@ -343,7 +349,8 @@ mod tests {
         dir
     }
 
-    /// Deleting reads and renames folders only: the pool never connects.
+    /// Deleting reads and renames folders only: without the lock taken around
+    /// it, the pool never connects.
     #[cfg(feature = "postgres")]
     #[tokio::test]
     async fn postgres_delete_takes_only_what_the_history_shows() {
@@ -391,7 +398,7 @@ mod tests {
         for id in [foreign, pending, unknown, Uuid::from_u128(7)] {
             assert!(
                 matches!(
-                    service.delete_postgres_backup(&id.to_string()).await,
+                    service.delete_postgres_set(&id.to_string()).await,
                     Err(BantoError::NotFound { .. })
                 ),
                 "{id}"
@@ -405,7 +412,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    service.delete_postgres_backup(&id).await,
+                    service.delete_postgres_set(&id).await,
                     Err(BantoError::Validation { .. })
                 ),
                 "{id}"
@@ -422,7 +429,7 @@ mod tests {
         // A running backup does not stand in the way.
         assert_eq!(
             service
-                .delete_postgres_backup(&target.to_string())
+                .delete_postgres_set(&target.to_string())
                 .await
                 .unwrap(),
             5
@@ -456,8 +463,6 @@ mod tests {
                 .username("banto")
                 .ssl_mode(PgSslMode::Disable),
         );
-        // The settings live in the database: the plan is asked for with a
-        // number, so this test needs no connection.
         let database_id = Uuid::from_u128(1);
         let service =
             BackupService::new("unused".into(), banto_storage::Db::Postgres(pool.clone()))
@@ -495,32 +500,25 @@ mod tests {
         )
         .unwrap();
 
-        let names = |plan: super::super::RetentionPlan| {
-            plan.targets
-                .into_iter()
-                .map(|target| target.name)
-                .collect::<Vec<_>>()
+        let expired = async |created: Uuid, keep: u32| {
+            service
+                .expired_postgres_sets(&created.to_string(), keep)
+                .await
         };
-        let plan = service
-            .postgres_retention_targets(&created.to_string(), 2)
-            .await
-            .unwrap();
-        assert_eq!(names(plan), [second.to_string(), first.to_string()]);
-        let plan = service
-            .postgres_retention_targets(&created.to_string(), 1)
-            .await
-            .unwrap();
-        assert_eq!(
-            names(plan),
-            [second.to_string(), first.to_string(), newer.to_string()]
-        );
+        // `newer` takes a place but is not deleted: another process may just
+        // have made it.
+        let older = vec![second.to_string(), first.to_string()];
+        assert_eq!(expired(created, 1).await.unwrap(), older);
+        assert_eq!(expired(created, 2).await.unwrap(), older);
+        assert_eq!(expired(created, 3).await.unwrap(), older[..1]);
+        assert!(expired(created, 4).await.unwrap().is_empty());
         // A set that is not in the history: nothing is taken.
         for missing in [pending, foreign, Uuid::from_u128(8)] {
-            assert!(service
-                .postgres_retention_targets(&missing.to_string(), 1)
-                .await
-                .is_none());
+            assert!(expired(missing, 1).await.is_none());
         }
+        // Stopping: no further one is taken.
+        service.stop_postgres_backups();
+        assert!(expired(created, 1).await.is_none());
     }
 
     #[tokio::test]

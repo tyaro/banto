@@ -1556,6 +1556,19 @@ async fn check_backup_jobs(
     assert_eq!(status.history.len(), before + 1);
     assert!(status.history.iter().all(|s| s.id != id));
     assert_eq!(status.partial_count, partial_count);
+    assert!(!root.join(id).exists());
+    let log = audit
+        .list(banto_core::ListParams::default())
+        .await
+        .unwrap()
+        .rows;
+    let deleted: Vec<_> = log
+        .iter()
+        .filter(|r| r.resource == "backups" && r.action == "delete")
+        .collect();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].result, "ok");
+    assert_eq!(deleted[0].entity_id, Some(format!("{id}.dump")));
 
     // Issue #1331: with a saved number, a finished run deletes the older sets
     // and records each. `service` was stopped above, so another one runs it.
@@ -1587,19 +1600,24 @@ async fn check_backup_jobs(
         .filter(|r| r.action == "delete" && r.origin == "tauri" && r.result == "ok")
         .count();
     assert_eq!(swept, older);
-    assert!(!root.join(id).exists());
-    let log = audit
-        .list(banto_core::ListParams::default())
+
+    // Another process holds the lock: the clean-up and a delete by hand wait
+    // for it, and the set that was not there to protect stops the clean-up.
+    let mut other = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(1650552436,2)")
+        .execute(&mut *other)
         .await
-        .unwrap()
-        .rows;
-    let deleted: Vec<_> = log
-        .iter()
-        .filter(|r| r.resource == "backups" && r.action == "delete")
-        .collect();
-    assert_eq!(deleted.len(), 1);
-    assert_eq!(deleted[0].result, "ok");
-    assert_eq!(deleted[0].entity_id, Some(format!("{id}.dump")));
+        .unwrap();
+    let mut delete = tokio::spawn({
+        let (backup, id) = (backup.clone(), created.id.clone());
+        async move { backup.delete_postgres_backup(&id).await }
+    });
+    let wait = std::time::Duration::from_millis(500);
+    assert!(tokio::time::timeout(wait, &mut delete).await.is_err());
+    assert_eq!(backup.postgres_status().await.unwrap().history.len(), 1);
+    other.rollback().await.unwrap();
+    delete.await.unwrap().unwrap();
+    assert!(backup.delete_next_expired(&created.id, &[]).await.is_none());
 }
 
 /// `banto-serve check-attachments` on PostgreSQL (Issue #1333): a database

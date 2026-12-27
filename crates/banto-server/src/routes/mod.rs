@@ -41,7 +41,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 pub use banto_admin_services::audit::AuditActor;
 use banto_admin_services::audit::{AuditEntry, AuditLogService};
-use banto_admin_services::backup::{BackupInfo, BackupService, PendingRestoreInfo, RetentionPlan};
+use banto_admin_services::backup::{BackupInfo, BackupService, ExpiredBackup, PendingRestoreInfo};
 use banto_admin_services::permissions::{PermissionEntry, PermissionKey};
 use banto_admin_services::settings::{AuditSettings, BackupSettings, SettingsService};
 use banto_admin_services::users::{

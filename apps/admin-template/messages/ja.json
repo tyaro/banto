@@ -932,7 +932,7 @@
   "backup.keepSave": "残す数を保存",
   "backup.keepSaved": "残す数を保存しました",
   "backup.keepNote": "次に作成が成功したときに、古いものから自動で消えます。元に戻せません。",
-  "backup.keepNoteSqlite": "適用前の控えと取り込んだファイルは数えず、消しません。",
+  "backup.keepNoteSqlite": "適用前の控えと取り込んだファイルは数えず、消しません。ただし、以前の版で取り込んだ「banto-日付-時刻」の名前のファイルは対象になるので、残したいものは名前を変えてください。",
   "backup.created": "バックアップを作成しました",
   "backup.restoreStaged": "リストアをステージしました（再起動後に適用されます）",
   "backup.restoreCancelled": "リストアの予約を取り消しました",

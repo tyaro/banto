@@ -49,9 +49,7 @@ pub fn start_postgres_backup(
         };
         if confirmed {
             job.finish_with(result.is_ok(), async {
-                if let Some(plan) = backup.postgres_retention_plan(&id).await {
-                    apply_retention(&backup, &audit, &actor, origin, &id, plan).await;
-                }
+                apply_retention(&backup, &audit, &actor, origin, &id, ".dump").await;
             })
             .await;
         } else {
@@ -101,41 +99,29 @@ pub async fn create_backup(
         Some(json!({ "sizeBytes": info.size_bytes })),
     )
     .await;
-    if let Some(plan) = backup.retention_plan(&info.file_name).await {
-        apply_retention(backup, audit, actor, origin, &info.file_name, plan).await;
-    }
+    apply_retention(backup, audit, actor, origin, &info.file_name, "").await;
     Ok(info)
 }
 
-/// Delete what `plan` names, one at a time, and record each as a delete by the
-/// one who created `created`. A target that is gone or became another file is
-/// left alone; one that cannot be deleted is recorded and the rest go on.
+/// Delete the backups the configured number does not keep, oldest first, and
+/// record each as a delete by the one who created `created`. Every step decides
+/// anew ([`BackupService::delete_next_expired`]). One that cannot be deleted is
+/// recorded and the rest go on. `suffix` makes the audited name of a set.
 async fn apply_retention(
     backup: &BackupService,
     audit: &AuditLogService,
     actor: &AuditActor,
     origin: &str,
     created: &str,
-    plan: RetentionPlan,
+    suffix: &str,
 ) {
     use banto_core::BantoError;
-    let keep = plan.keep;
-    for target in plan.targets {
-        // Gone meanwhile (deleted by hand or by another process): the count
-        // the plan was made with no longer holds.
-        if !backup.is_backup_there(created).await || backup.postgres_backups_stopping() {
-            return;
-        }
-        let (result, entity_id) = match &target.version {
-            Some(version) => (
-                backup.delete(&target.name, version).await,
-                target.name.clone(),
-            ),
-            None => (
-                backup.delete_postgres_backup(&target.name).await,
-                format!("{}.dump", target.name),
-            ),
-        };
+    let mut tried = Vec::new();
+    while let Some(ExpiredBackup { name, keep, result }) =
+        backup.delete_next_expired(created, &tried).await
+    {
+        let entity_id = format!("{name}{suffix}");
+        tried.push(name);
         match result {
             Ok(size) => {
                 record_write_as(
@@ -149,6 +135,7 @@ async fn apply_retention(
                 )
                 .await;
             }
+            // Taken away by hand, outside the app, at this very moment.
             Err(BantoError::NotFound { .. } | BantoError::Conflict { .. }) => {}
             Err(err) => {
                 record_failed_as(
@@ -176,8 +163,7 @@ pub async fn apply_backup_config(
     origin: &str,
     config: BackupSettings,
 ) -> Result<BackupSettings, banto_core::BantoError> {
-    backup.settings().set_backup_config(&config).await?;
-    let saved = backup.settings().backup_config().await?;
+    let saved = backup.save_keep_count(&config).await?;
     record_write_as(
         audit,
         Some(actor),

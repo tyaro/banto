@@ -86,7 +86,7 @@ use sqlx::{Connection, SqliteConnection, SqlitePool};
 mod embedded;
 pub mod pg_jobs;
 mod retention;
-pub use retention::{RetentionPlan, RetentionTarget};
+pub use retention::ExpiredBackup;
 #[cfg(feature = "postgres")]
 pub mod postgres;
 
@@ -1872,6 +1872,12 @@ impl BackupService {
     /// source, so deleting the source leaves the reservation as it is.
     pub async fn delete(&self, file_name: &str, version: &str) -> Result<u64, BantoError> {
         self.sqlite_pool()?; // SQLite-only feature; Postgres handle -> explicit error.
+        let _guard = self.delete_guard().await?;
+        self.delete_file(file_name, version).await
+    }
+
+    /// [`delete`](Self::delete), for a caller that holds the `DeleteGuard`.
+    async fn delete_file(&self, file_name: &str, version: &str) -> Result<u64, BantoError> {
         let path = self.safe_backup_path(file_name)?;
         let not_found = || BantoError::NotFound {
             resource: "backups".to_string(),
@@ -1879,7 +1885,6 @@ impl BackupService {
         };
         let failed = |err| io_err("バックアップの削除に失敗しました", err);
 
-        let _one_at_a_time = self.delete_lock.lock().await;
         let mut entries = match tokio::fs::read_dir(self.scope_dir()?).await {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(not_found()),

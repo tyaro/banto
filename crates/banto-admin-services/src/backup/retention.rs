@@ -1,25 +1,31 @@
-//! Which backups the configured number does not keep (Issue #1331). Deciding
-//! only: the caller deletes them one by one through the same checks as a
-//! delete by hand, and records each. Whatever cannot be told for sure is kept.
+//! Deleting the backups the configured number does not keep (Issue #1331), one
+//! at a time. Nothing is decided ahead: each step holds the lock every delete
+//! and every change of the number takes, looks at the setting and the backups
+//! again, and deletes one. Whatever cannot be told for sure is kept.
 
 use super::{file_version, listed_metadata, BackupService};
-use crate::settings::SettingsService;
+use crate::settings::{BackupSettings, SettingsService};
+use banto_core::BantoError;
 use std::time::SystemTime;
 
-/// What to delete after one backup was created, oldest first.
+/// One step of the clean-up.
 #[derive(Debug)]
-pub struct RetentionPlan {
-    /// The configured number, the new backup included.
-    pub keep: u32,
-    pub targets: Vec<RetentionTarget>,
-}
-
-#[derive(Debug)]
-pub struct RetentionTarget {
+pub struct ExpiredBackup {
     /// The file name (SQLite) or the set's id (PostgreSQL).
     pub name: String,
-    /// SQLite only: [`super::BackupInfo::version`], for [`BackupService::delete`].
-    pub version: Option<String>,
+    /// The configured number it was deleted for, the new backup included.
+    pub keep: u32,
+    /// Its size, or why it is still there.
+    pub result: Result<u64, BantoError>,
+}
+
+/// Held while a backup is deleted or the number to keep is saved.
+pub(super) struct DeleteGuard<'a> {
+    _here: tokio::sync::MutexGuard<'a, ()>,
+    /// The same for every process on this PostgreSQL database: the advisory
+    /// lock goes with this transaction.
+    #[cfg(feature = "postgres")]
+    _everywhere: Option<sqlx::Transaction<'static, sqlx::Postgres>>,
 }
 
 /// Is `file_name` one that [`BackupService::create`] gives:
@@ -46,51 +52,103 @@ impl BackupService {
     }
 
     /// Hold this from before [`create`](Self::create) until its clean-up is
-    /// over. Two runs that overlapped could each delete the other's new
-    /// backup and, keeping one, leave none.
+    /// over, so that the clean-up of one run cannot take the backup another
+    /// has just made.
     pub async fn lock_retention(&self) -> tokio::sync::OwnedMutexGuard<()> {
         self.retention_lock.clone().lock_owned().await
     }
 
-    /// The configured number; `None` (unlimited) also when it cannot be read.
-    async fn keep_count(&self) -> Option<u32> {
-        let config = self.settings().backup_config().await.ok()?;
-        config.keep_count.and_then(|keep| u32::try_from(keep).ok())
-    }
-
-    /// Is the backup `name` (a SQLite file name or a PostgreSQL set id) there?
-    pub async fn is_backup_there(&self, name: &str) -> bool {
-        let path = match &self.db {
-            banto_storage::Db::Sqlite(_) => self.safe_backup_path(name).ok(),
-            #[cfg(feature = "postgres")]
-            banto_storage::Db::Postgres(_) => self.pg_jobs.destination().map(|d| d.join(name)),
+    pub(super) async fn delete_guard(&self) -> Result<DeleteGuard<'_>, BantoError> {
+        let here = self.delete_lock.lock().await;
+        #[cfg(feature = "postgres")]
+        let everywhere = match &self.db {
+            banto_storage::Db::Sqlite(_) => None,
+            banto_storage::Db::Postgres(pool) => {
+                // A connection of its own, like a running dump: the lock must
+                // not take a slot the work under it needs.
+                let own = sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(1)
+                    .acquire_timeout(std::time::Duration::from_secs(10))
+                    .connect_lazy_with((*pool.connect_options()).clone());
+                let mut tx = own.begin().await.map_err(banto_storage::storage_error)?;
+                sqlx::query("SET LOCAL lock_timeout = '10s'")
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(banto_storage::storage_error)?;
+                // Key 1 is the dump's own, held for its whole run.
+                sqlx::query("SELECT pg_advisory_xact_lock(1650552436, 2)")
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(banto_storage::storage_error)?;
+                Some(tx)
+            }
         };
-        match path {
-            Some(path) => matches!(tokio::fs::try_exists(path).await, Ok(true)),
-            None => false,
-        }
+        Ok(DeleteGuard {
+            _here: here,
+            #[cfg(feature = "postgres")]
+            _everywhere: everywhere,
+        })
     }
 
-    /// What to delete now that `created` (a file name) exists. `None` when
-    /// nothing is to be deleted.
-    pub async fn retention_plan(&self, created: &str) -> Option<RetentionPlan> {
-        let keep = self.keep_count().await?;
-        self.retention_targets(created, keep).await
+    /// Save how many backups to keep and answer what is stored. Once this
+    /// returns, no clean-up deletes by the number before it.
+    pub async fn save_keep_count(
+        &self,
+        config: &BackupSettings,
+    ) -> Result<BackupSettings, BantoError> {
+        let _guard = self.delete_guard().await?;
+        self.settings().set_backup_config(config).await?;
+        self.settings().backup_config().await
     }
 
-    /// The names are the ones [`create`](Self::create) gives, and the files
-    /// those [`list`](Self::list) shows; newest by the full-resolution mtime.
-    /// `created` is kept whatever its mtime says, and counts as one of `keep`.
-    /// Without opening any file (`list` opens each to count its attachments).
-    async fn retention_targets(&self, created: &str, keep: u32) -> Option<RetentionPlan> {
+    /// Delete the oldest backup the configured number does not keep, now that
+    /// `created` (a file name or a set id) exists. `None` when there is none
+    /// left, and whenever it cannot be told: `created` is gone, the number
+    /// became unlimited or cannot be read, a restore is unfinished. `skip`
+    /// names what an earlier step already tried.
+    pub async fn delete_next_expired(
+        &self,
+        created: &str,
+        skip: &[String],
+    ) -> Option<ExpiredBackup> {
+        let _guard = self.delete_guard().await.ok()?;
+        // `None` (unlimited) also when the number cannot be read.
+        let keep = self.settings().backup_config().await.ok()?.keep_count?;
+        let keep = u32::try_from(keep).ok()?;
+        let expired = match &self.db {
+            banto_storage::Db::Sqlite(_) => self.expired_files(created, keep).await?,
+            #[cfg(feature = "postgres")]
+            banto_storage::Db::Postgres(_) => self.expired_postgres_sets(created, keep).await?,
+        };
+        let name = expired.into_iter().find(|name| !skip.contains(name))?;
+        let result = match &self.db {
+            banto_storage::Db::Sqlite(_) => {
+                let path = self.safe_backup_path(&name).ok()?;
+                let metadata = tokio::fs::symlink_metadata(&path).await.ok()?;
+                let version = file_version(&path, &metadata).await;
+                self.delete_file(&name, &version).await
+            }
+            #[cfg(feature = "postgres")]
+            banto_storage::Db::Postgres(_) => self.delete_postgres_set(&name).await,
+        };
+        Some(ExpiredBackup { name, keep, result })
+    }
+
+    /// The backup files `keep` does not keep, oldest first. The names are the
+    /// ones [`create`](Self::create) gives, and the files those
+    /// [`list`](Self::list) shows; newest by the full-resolution mtime.
+    /// `created` is kept whatever its mtime says and counts as one of `keep`.
+    /// One dated after `created` is kept too: another process may just have
+    /// made it. Opens no file (`list` opens each to count its attachments).
+    pub(super) async fn expired_files(&self, created: &str, keep: u32) -> Option<Vec<String>> {
         // The unfinished restore may still need its copies.
         if self.unfinished_restore_marker().await.ok()?.is_some() {
             return None;
         }
         let dir = self.scope_dir().ok()?;
         let mut entries = tokio::fs::read_dir(&dir).await.ok()?;
-        let mut found_created = false;
-        let mut others: Vec<(SystemTime, String, String)> = Vec::new();
+        let mut created_at = None;
+        let mut others: Vec<(SystemTime, String)> = Vec::new();
         // A listing that fails part way would count wrong: delete nothing.
         while let Some(entry) = entries.next_entry().await.ok()? {
             let Ok(name) = entry.file_name().into_string() else {
@@ -102,67 +160,54 @@ impl BackupService {
             let Some(metadata) = listed_metadata(&entry).await else {
                 continue;
             };
-            if name == created {
-                found_created = true;
-                continue;
-            }
             let Ok(modified) = metadata.modified() else {
                 continue;
             };
-            let version = file_version(&entry.path(), &metadata).await;
-            others.push((modified, name, version));
+            if name == created {
+                created_at = Some(modified);
+            } else {
+                others.push((modified, name));
+            }
         }
-        if !found_created {
-            return None;
-        }
-        others.sort_by(|a, b| (b.0, &b.1).cmp(&(a.0, &a.1)));
-        let targets = others
-            .into_iter()
-            .skip(keep.saturating_sub(1) as usize)
-            .rev()
-            .map(|(_, name, version)| RetentionTarget {
-                name,
-                version: Some(version),
-            })
-            .collect::<Vec<_>>();
-        (!targets.is_empty()).then_some(RetentionPlan { keep, targets })
+        let created_at = created_at?;
+        others.sort_by(|a, b| b.cmp(a));
+        Some(
+            others
+                .into_iter()
+                .skip(keep.saturating_sub(1) as usize)
+                .filter(|(modified, _)| *modified <= created_at)
+                .rev()
+                .map(|(_, name)| name)
+                .collect(),
+        )
     }
 
-    /// [`retention_plan`](Self::retention_plan) for the PostgreSQL set
-    /// `created` (its id), over the sets the history shows.
-    pub async fn postgres_retention_plan(&self, created: &str) -> Option<RetentionPlan> {
-        let keep = self.keep_count().await?;
-        self.postgres_retention_targets(created, keep).await
-    }
-
-    pub(super) async fn postgres_retention_targets(
+    /// [`expired_files`](Self::expired_files) for the PostgreSQL set `created`
+    /// (its id), over the sets the history shows.
+    #[cfg(feature = "postgres")]
+    pub(super) async fn expired_postgres_sets(
         &self,
         created: &str,
         keep: u32,
-    ) -> Option<RetentionPlan> {
-        #[cfg(feature = "postgres")]
-        {
-            // Newest first.
-            let history = self.pg_jobs.history().await?;
-            if !history.iter().any(|entry| entry.id == created) {
-                return None;
-            }
-            let mut targets = history
-                .into_iter()
-                .filter(|entry| entry.id != created)
-                .skip(keep.saturating_sub(1) as usize)
-                .map(|entry| RetentionTarget {
-                    name: entry.id,
-                    version: None,
-                })
-                .collect::<Vec<_>>();
-            targets.reverse();
-            (!targets.is_empty()).then_some(RetentionPlan { keep, targets })
+    ) -> Option<Vec<String>> {
+        if self.postgres_backups_stopping() {
+            return None;
         }
-        #[cfg(not(feature = "postgres"))]
-        {
-            let _ = (created, keep);
-            None
-        }
+        // Newest first.
+        let history = self.pg_jobs.history().await?;
+        let created_at = history
+            .iter()
+            .find(|entry| entry.id == created)?
+            .finished_utc
+            .clone();
+        let mut expired: Vec<String> = history
+            .into_iter()
+            .filter(|entry| entry.id != created)
+            .skip(keep.saturating_sub(1) as usize)
+            .filter(|entry| entry.finished_utc <= created_at)
+            .map(|entry| entry.id)
+            .collect();
+        expired.reverse();
+        Some(expired)
     }
 }
