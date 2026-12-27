@@ -12,6 +12,7 @@ pub fn start_postgres_backup(
     let job = backup.reserve_postgres_backup()?;
     let id = job.id();
     let audit = audit.clone();
+    let backup = backup.clone();
     let operation = Operation {
         id: id.clone(),
         phase: Phase::Preparing,
@@ -47,12 +48,133 @@ pub fn start_postgres_backup(
             }
         };
         if confirmed {
-            job.finish(result.is_ok()).await;
+            job.finish_with(result.is_ok(), async {
+                apply_retention(&backup, &audit, &actor, origin, &id, ".dump").await;
+            })
+            .await;
         } else {
             job.audit_unconfirmed();
         }
     });
     Ok(operation)
+}
+
+/// Create a SQLite backup, record it, then delete the older ones the
+/// configured number does not keep (Issue #1331). Called only after the admin
+/// guard, by the REST route and the desktop command alike. Only a backup that
+/// could not be created is an error.
+pub async fn create_backup(
+    backup: &BackupService,
+    audit: &AuditLogService,
+    actor: &AuditActor,
+    origin: &str,
+) -> Result<BackupInfo, banto_core::BantoError> {
+    let _one_at_a_time = backup.lock_retention().await;
+    let info = match backup.create().await {
+        Ok(info) => info,
+        Err(err) => {
+            // Issue #1162: a run that failed (an attachment file missing or
+            // not matching its row, among others) leaves no backup behind;
+            // the audit log is where it is kept.
+            record_failed_as(
+                audit,
+                actor,
+                origin,
+                "backup",
+                "backups",
+                None,
+                Some(json!({ "error": err.to_string() })),
+            )
+            .await;
+            return Err(err);
+        }
+    };
+    record_write_as(
+        audit,
+        Some(actor),
+        origin,
+        "backup",
+        "backups",
+        Some(&info.file_name),
+        Some(json!({ "sizeBytes": info.size_bytes })),
+    )
+    .await;
+    apply_retention(backup, audit, actor, origin, &info.file_name, "").await;
+    Ok(info)
+}
+
+/// Delete the backups the configured number does not keep, oldest first, and
+/// record each as a delete by the one who created `created`. Every step decides
+/// anew ([`BackupService::delete_next_expired`]). One that cannot be deleted is
+/// recorded and the rest go on. `suffix` makes the audited name of a set.
+async fn apply_retention(
+    backup: &BackupService,
+    audit: &AuditLogService,
+    actor: &AuditActor,
+    origin: &str,
+    created: &str,
+    suffix: &str,
+) {
+    use banto_core::BantoError;
+    let mut tried = Vec::new();
+    while let Some(ExpiredBackup { name, keep, result }) =
+        backup.delete_next_expired(created, &tried).await
+    {
+        let entity_id = format!("{name}{suffix}");
+        tried.push(name);
+        match result {
+            Ok(size) => {
+                record_write_as(
+                    audit,
+                    Some(actor),
+                    origin,
+                    "delete",
+                    "backups",
+                    Some(&entity_id),
+                    Some(json!({ "sizeBytes": size, "reason": "retention", "keep": keep })),
+                )
+                .await;
+            }
+            // Taken away by hand, outside the app, at this very moment.
+            Err(BantoError::NotFound { .. } | BantoError::Conflict { .. }) => {}
+            Err(err) => {
+                record_failed_as(
+                    audit,
+                    actor,
+                    origin,
+                    "delete",
+                    "backups",
+                    Some(&entity_id),
+                    Some(json!({ "error": err.to_string(), "reason": "retention", "keep": keep })),
+                )
+                .await;
+            }
+        }
+    }
+}
+
+/// Save how many backups to keep and record it (Issue #1331), returning what
+/// is stored. Called only after the admin guard, by the REST route and the
+/// desktop command alike. Deletes nothing.
+pub async fn apply_backup_config(
+    backup: &BackupService,
+    audit: &AuditLogService,
+    actor: &AuditActor,
+    origin: &str,
+    config: BackupSettings,
+) -> Result<BackupSettings, banto_core::BantoError> {
+    let saved = backup.save_keep_count(&config).await?;
+    record_write_as(
+        audit,
+        Some(actor),
+        origin,
+        "settings_change",
+        "settings",
+        None,
+        Some(json!({ "backupKeepCount": saved.keep_count })),
+    )
+    .await;
+    Ok(saved)
 }
 
 /// The one backup a delete names (Issue #1331).
@@ -227,35 +349,27 @@ async fn backups_create_handler(
     State(state): State<BackupsState>,
     axum::Extension(actor): axum::Extension<AuditActor>,
 ) -> Result<Json<BackupInfo>, ApiError> {
-    let info = match state.backup.create().await {
-        Ok(info) => info,
-        Err(err) => {
-            // Issue #1162: a run that failed (an attachment file missing or
-            // not matching its row, among others) leaves no backup behind;
-            // the audit log is where it is kept.
-            record_failed_as(
-                &state.audit,
-                &actor,
-                "rest",
-                "backup",
-                "backups",
-                None,
-                Some(json!({ "error": err.to_string() })),
-            )
-            .await;
-            return Err(err.into());
-        }
-    };
-    record_write(
-        &state.audit,
-        &actor,
-        "backup",
-        "backups",
-        Some(&info.file_name),
-        Some(json!({ "sizeBytes": info.size_bytes })),
-    )
-    .await;
-    Ok(Json(info))
+    Ok(Json(
+        create_backup(&state.backup, &state.audit, &actor, "rest").await?,
+    ))
+}
+
+/// `GET /api/backups/config` (Issue #1331): not audited (a read).
+async fn backups_config_get(
+    State(state): State<BackupsState>,
+) -> Result<Json<BackupSettings>, ApiError> {
+    Ok(Json(state.backup.settings().backup_config().await?))
+}
+
+/// `PUT /api/backups/config` (Issue #1331).
+async fn backups_config_set(
+    State(state): State<BackupsState>,
+    axum::Extension(actor): axum::Extension<AuditActor>,
+    Json(config): Json<BackupSettings>,
+) -> Result<Json<BackupSettings>, ApiError> {
+    Ok(Json(
+        apply_backup_config(&state.backup, &state.audit, &actor, "rest", config).await?,
+    ))
 }
 
 async fn backups_list_handler(
@@ -390,7 +504,24 @@ pub fn backups_router(backup: BackupService, audit: AuditLogService, auth: AuthS
         audit: audit.clone(),
         auth: auth.clone(),
     };
-    Router::new()
+    // The setting is a setting, not a backup: its refusals are recorded under
+    // `settings`, like its saves (conventions section 1).
+    let config = Router::new()
+        .route(
+            "/api/backups/config",
+            get(backups_config_get).put(backups_config_set),
+        )
+        .with_state(state.clone())
+        .layer(middleware::from_fn_with_state(
+            RoleGuard {
+                auth: auth.clone(),
+                min: Role::Admin,
+                resource: "settings",
+                audit: audit.clone(),
+            },
+            require_role_at_least,
+        ));
+    let backups = Router::new()
         .route(
             "/api/postgres-backups",
             post(postgres_backups_create).get(postgres_backups_list),
@@ -430,6 +561,8 @@ pub fn backups_router(backup: BackupService, audit: AuditLogService, auth: AuthS
                 audit,
             },
             require_role_at_least,
-        ))
+        ));
+    backups
+        .merge(config)
         .layer(middleware::from_fn_with_state(auth, require_auth))
 }

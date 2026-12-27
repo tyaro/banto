@@ -5163,6 +5163,36 @@ async fn upload_route_refuses_a_parent_the_rule_refuses() {
     assert_eq!(by_default.status(), StatusCode::OK);
 }
 
+/// Issue #1331: a creation that fails deletes nothing. (Here a row whose
+/// file is missing fails it, so it lives with the attachment tests.)
+#[tokio::test]
+async fn a_failed_backup_deletes_no_older_backup() {
+    let (router, dir, admin, _editor, _viewer) = router_with_role_tokens_and_backup().await;
+    let create = || post_bytes_auth("/api/backups", &admin, Vec::new());
+    for _ in 0..2 {
+        let response = router.clone().oneshot(create()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    let pool = banto_storage::connect_sqlite(&dir.path().join("admin-template.sqlite3"))
+        .await
+        .unwrap();
+    for sql in [
+        "INSERT INTO settings (key, value) VALUES ('backup.keep_count', '1')",
+        "INSERT INTO attachments (resource, resource_id, file_name, mime, size_bytes, sha256, \
+         created_at) VALUES ('items', '1', 'a', 'image/png', 1, 'missing', '')",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let response = router.clone().oneshot(create()).await.unwrap();
+    assert_ne!(response.status(), StatusCode::OK);
+    let list = router
+        .clone()
+        .oneshot(get_auth("/api/backups", &admin))
+        .await
+        .unwrap();
+    assert_eq!(body_json(list).await.as_array().unwrap().len(), 2);
+}
+
 // --- end M20 attachments -----------------------------------------------------
 //
 // `scripts/scaffold.mjs`'s attachments remover cuts the block above BETWEEN
@@ -6874,6 +6904,112 @@ async fn in_no_login_mode_an_app_grant_acts_as_its_spec_says() {
 }
 
 /// Issue #1331: `DELETE /api/backups/{fileName}` removes the file and writes
+/// Issue #1331: nothing is deleted until a number is saved; then a creation
+/// deletes the older ones, one audit row each, after its own.
+#[tokio::test]
+async fn a_saved_keep_count_deletes_older_backups_after_a_creation() {
+    let (router, _dir, admin, editor, viewer) = router_with_role_tokens_and_backup().await;
+    let create = || async {
+        let response = router
+            .clone()
+            .oneshot(post_bytes_auth("/api/backups", &admin, Vec::new()))
+            .await
+            .unwrap();
+        let status = response.status();
+        (status, body_json(response).await)
+    };
+    let list = || async {
+        let response = router
+            .clone()
+            .oneshot(get_auth("/api/backups", &admin))
+            .await
+            .unwrap();
+        let listed = body_json(response).await;
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["fileName"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let config = |token: &str, body: Option<serde_json::Value>| {
+        let request = match body {
+            Some(body) => HttpRequest::put("/api/backups/config")
+                .header(CLIENT_HEADER.0, CLIENT_HEADER.1)
+                .header("Authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+            None => get_auth("/api/backups/config", token),
+        };
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            (status, body_json(response).await)
+        }
+    };
+
+    assert_eq!(config(&admin, None).await.1, json!({ "keepCount": null }));
+    let first = create().await.1;
+    create().await;
+    assert_eq!(list().await.len(), 2);
+
+    for token in [&editor, &viewer] {
+        assert_eq!(config(token, None).await.0, StatusCode::FORBIDDEN);
+        let body = Some(json!({ "keepCount": 1 }));
+        assert_eq!(config(token, body).await.0, StatusCode::FORBIDDEN);
+    }
+    for keep in [-1, 1001] {
+        let body = Some(json!({ "keepCount": keep }));
+        let status = config(&admin, body).await.0;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let saved = config(&admin, Some(json!({ "keepCount": 2 }))).await;
+    assert_eq!(saved, (StatusCode::OK, json!({ "keepCount": 2 })));
+    // Saving deletes nothing.
+    assert_eq!(list().await.len(), 2);
+
+    let third = create().await.1;
+    let kept = list().await;
+    assert_eq!(kept.len(), 2);
+    let gone = first["fileName"].as_str().unwrap();
+    assert!(!kept.iter().any(|name| name == gone), "{kept:?}");
+
+    let rows = audit_rows_as(&router, &admin).await;
+    let mut rows: Vec<_> = rows
+        .iter()
+        .filter(|r| r["resource"] == "backups" || r["resource"] == "settings")
+        .collect();
+    rows.sort_by_key(|r| r["id"].as_i64());
+    let denied = rows.iter().filter(|r| r["action"] == "denied");
+    assert_eq!(
+        denied.filter(|r| r["resource"] == "settings").count(),
+        4,
+        "{rows:?}"
+    );
+    let saves: Vec<_> = rows
+        .iter()
+        .filter(|r| r["action"] == "settings_change")
+        .collect();
+    assert_eq!(saves.len(), 1, "{rows:?}");
+    assert_eq!(saves[0]["origin"], "rest");
+    assert_eq!(saves[0]["detail"], r#"{"backupKeepCount":2}"#);
+    let at = rows.iter().position(|r| r["action"] == "delete").unwrap();
+    assert_eq!(rows[at - 1]["action"], "backup");
+    assert_eq!(rows[at - 1]["entityId"], third["fileName"]);
+    let delete = rows[at];
+    assert_eq!(delete["result"], "ok");
+    assert_eq!(delete["origin"], "rest");
+    assert_eq!(delete["actorUsername"], "manager");
+    assert_eq!(delete["entityId"], gone);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(delete["detail"].as_str().unwrap()).unwrap(),
+        json!({ "sizeBytes": first["sizeBytes"], "reason": "retention", "keep": 2 })
+    );
+    assert_eq!(rows.iter().filter(|r| r["action"] == "delete").count(), 1);
+}
+
 /// one `delete` row; a name that is not there is 404 and writes none.
 #[tokio::test]
 async fn admin_can_delete_a_backup_and_it_is_audited() {

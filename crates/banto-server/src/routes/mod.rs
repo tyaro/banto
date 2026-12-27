@@ -41,9 +41,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 pub use banto_admin_services::audit::AuditActor;
 use banto_admin_services::audit::{AuditEntry, AuditLogService};
-use banto_admin_services::backup::{BackupInfo, BackupService, PendingRestoreInfo};
+use banto_admin_services::backup::{BackupInfo, BackupService, ExpiredBackup, PendingRestoreInfo};
 use banto_admin_services::permissions::{PermissionEntry, PermissionKey};
-use banto_admin_services::settings::{AuditSettings, SettingsService};
+use banto_admin_services::settings::{AuditSettings, BackupSettings, SettingsService};
 use banto_admin_services::users::{
     Role, UserIdentity, UserIdentityView, UserSummary, UsersService,
 };
@@ -74,7 +74,10 @@ pub use audit::{
 #[cfg(feature = "identity")]
 pub(crate) use auth::auth_status_router;
 pub use auth::{extra_auth_router, AuthStatusExtras};
-pub use backups::{backups_router, delete_backup, start_postgres_backup, BackupToDelete};
+pub use backups::{
+    apply_backup_config, backups_router, create_backup, delete_backup, start_postgres_backup,
+    BackupToDelete,
+};
 pub use config_drafts::{
     config_changed_event, config_draft_changed_event, config_drafts_router, ConfigDraftsAccess,
     ConfigDraftsGate, DEFAULT_CONFIG_HISTORY_PAGE,

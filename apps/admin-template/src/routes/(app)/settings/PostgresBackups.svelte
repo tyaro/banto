@@ -15,6 +15,7 @@
 	} from '#lib/banto/backupsAdmin.js';
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
 	import { errorMessage, formatBytes } from './shared';
+	import BackupRetention from './BackupRetention.svelte';
 
 	const notify = createUserNotify();
 	let status = $state<PostgresBackupStatus>();
@@ -189,6 +190,9 @@
 			{m['backup.pgRefresh']()}
 		</Button>
 	</div>
+	{#if status?.available}
+		<BackupRetention />
+	{/if}
 
 	<div role="status" aria-atomic="true">
 		{#if readError}

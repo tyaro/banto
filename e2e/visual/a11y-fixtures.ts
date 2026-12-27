@@ -49,6 +49,7 @@ export async function serveStubbedServer(page: Page): Promise<void> {
 			}
 		],
 		'/api/backups/pending-restore': null,
+		'/api/backups/config': { keepCount: null },
 		'/api/message-overrides': {
 			fingerprint: catalogFingerprint(en),
 			overrides: { ja: { 'nav.settings': '環境設定' } },

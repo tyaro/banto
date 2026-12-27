@@ -165,6 +165,30 @@ async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 	return (await response.json()) as T;
 }
 
+/** How many backups to keep (Issue #1331); `null` = unlimited. */
+export interface BackupSettings {
+	keepCount: number | null;
+}
+
+/** `admin`-only. */
+export async function getBackupConfig(): Promise<BackupSettings> {
+	if (!isBackupsAvailable()) throw demoModeError();
+	if (getBantoMode() === 'tauri') return invokeCommand<BackupSettings>('backups_config_get');
+	return httpRequest<BackupSettings>('/api/backups/config', { method: 'GET' });
+}
+
+/** `admin`-only. Saving deletes nothing; the next backup created does. */
+export async function setBackupConfig({ keepCount }: BackupSettings): Promise<BackupSettings> {
+	if (!isBackupsAvailable()) throw demoModeError();
+	if (getBantoMode() === 'tauri') {
+		return invokeCommand<BackupSettings>('backups_config_set', { keepCount });
+	}
+	return httpRequest<BackupSettings>('/api/backups/config', {
+		method: 'PUT',
+		body: { keepCount }
+	});
+}
+
 export interface PostgresOperation {
 	id: string;
 	phase:

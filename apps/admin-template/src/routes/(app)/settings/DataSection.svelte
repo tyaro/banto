@@ -40,6 +40,7 @@
 	import { isAdmin } from '#lib/permissions.js';
 	import { errorMessage, formatBytes, tauri } from './shared';
 	import PostgresBackups from './PostgresBackups.svelte';
+	import BackupRetention from './BackupRetention.svelte';
 	import DocumentsDirCard from './DocumentsDirCard.svelte';
 	import { systemInfoStore } from './systemInfoStore.svelte';
 	import ResourceLoadError from '#lib/resource/ResourceLoadError.svelte';
@@ -445,6 +446,7 @@
 						{#if tauri}
 							<p class="note">{m['backup.copyHint']()}</p>
 						{/if}
+						<BackupRetention sqlite />
 					{/if}
 
 					{#if pendingRead.error}

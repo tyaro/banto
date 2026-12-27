@@ -85,6 +85,8 @@ use sqlx::{Connection, SqliteConnection, SqlitePool};
 
 mod embedded;
 pub mod pg_jobs;
+mod retention;
+pub use retention::ExpiredBackup;
 #[cfg(feature = "postgres")]
 pub mod postgres;
 
@@ -1421,6 +1423,9 @@ pub struct BackupService {
     /// delete could free it in between. Not `create_lock`: a delete must not
     /// wait for a long backup.
     delete_lock: Arc<tokio::sync::Mutex<()>>,
+    /// One create-then-clean-up at a time - see
+    /// [`BackupService::lock_retention`].
+    retention_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl BackupService {
@@ -1433,6 +1438,7 @@ impl BackupService {
             attachments_dir: None,
             create_lock: Arc::new(tokio::sync::Mutex::new(())),
             delete_lock: Arc::new(tokio::sync::Mutex::new(())),
+            retention_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -1866,6 +1872,12 @@ impl BackupService {
     /// source, so deleting the source leaves the reservation as it is.
     pub async fn delete(&self, file_name: &str, version: &str) -> Result<u64, BantoError> {
         self.sqlite_pool()?; // SQLite-only feature; Postgres handle -> explicit error.
+        let _guard = self.delete_guard().await?;
+        self.delete_file(file_name, version).await
+    }
+
+    /// [`delete`](Self::delete), for a caller that holds the `DeleteGuard`.
+    async fn delete_file(&self, file_name: &str, version: &str) -> Result<u64, BantoError> {
         let path = self.safe_backup_path(file_name)?;
         let not_found = || BantoError::NotFound {
             resource: "backups".to_string(),
@@ -1873,7 +1885,6 @@ impl BackupService {
         };
         let failed = |err| io_err("バックアップの削除に失敗しました", err);
 
-        let _one_at_a_time = self.delete_lock.lock().await;
         let mut entries = match tokio::fs::read_dir(self.scope_dir()?).await {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(not_found()),
@@ -1963,7 +1974,9 @@ impl BackupService {
     /// or NUL is refused. A name that is plain (same rule as
     /// [`safe_backup_path`](Self::safe_backup_path), not hidden, not a Windows
     /// device name, not the reserved `restore-pending.sqlite3` in any case) is
-    /// kept; any other becomes `imported-YYYYMMDD-HHMMSS.sqlite3` (UTC). It
+    /// kept, except one [`create`](Self::create) gives its own backups, which
+    /// gets `imported-` in front so the retention never deletes it
+    /// (Issue #1331); any other becomes `imported-YYYYMMDD-HHMMSS.sqlite3` (UTC). It
     /// never overwrites, a file another program put there included: a taken
     /// name gets `-2`, `-3`, ... before `.sqlite3`
     /// ([`publish_without_replacing`]).
@@ -2026,6 +2039,9 @@ impl BackupService {
         // its inner ".sqlite3"; stripping repeatedly would turn
         // "restore-pending.sqlite3.sqlite3" into the reserved name).
         let stem = match file_name.strip_suffix(".sqlite3") {
+            // A name this app gives its own backups would put the imported
+            // file among those the retention deletes (Issue #1331).
+            Some(stem) if retention::is_created_name(file_name) => format!("imported-{stem}"),
             Some(stem) if is_keepable_import_name(file_name) => stem.to_string(),
             _ => format!("imported-{}", compact_stamp(now_iso)),
         };

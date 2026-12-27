@@ -823,6 +823,88 @@ async fn postgres_backups_guard_precedes_availability() {
         .all(|r| r.action == "denied" && r.origin == "tauri"));
 }
 
+/// Issue #1331: the desktop setting and the clean-up write REST's rows with
+/// `origin: "tauri"`; below `admin` the setting is neither read nor written.
+#[tokio::test]
+async fn a_saved_keep_count_deletes_older_backups_after_a_creation() {
+    let (state, _dir) = app_state_with_tempdir().await;
+    let admin = state
+        .users
+        .create_user("manager", "password123", "管理者", Role::Admin)
+        .await
+        .expect("create_user");
+    for (name, role) in [("editor", Role::Editor), ("viewer", Role::Viewer)] {
+        let user = state
+            .users
+            .create_user(name, "password123", name, role)
+            .await
+            .expect("create_user");
+        state.set_session_for_test(Some(DesktopSession::Account(user)));
+        assert!(matches!(
+            backups_config_get_body(&state).await,
+            Err(BantoError::Forbidden)
+        ));
+        assert!(matches!(
+            backups_config_set_body(&state, Some(1)).await,
+            Err(BantoError::Forbidden)
+        ));
+    }
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    assert_eq!(
+        backups_config_get_body(&state).await.unwrap().keep_count,
+        None
+    );
+    let first = backups_create_body(&state).await.expect("create");
+    assert!(matches!(
+        backups_config_set_body(&state, Some(1001)).await,
+        Err(BantoError::Validation { .. })
+    ));
+    let saved = backups_config_set_body(&state, Some(1)).await.unwrap();
+    assert_eq!(saved.keep_count, Some(1));
+    let second = backups_create_body(&state).await.expect("create");
+    let listed = state.backup.list().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].file_name, second.file_name);
+
+    let mut rows = state
+        .audit
+        .list(ListParams::default())
+        .await
+        .expect("audit list")
+        .rows;
+    rows.sort_by_key(|r| r.id);
+    let denied = rows
+        .iter()
+        .filter(|r| r.action == "denied" && r.resource == "settings")
+        .count();
+    assert_eq!(denied, 4);
+    let save = rows
+        .iter()
+        .find(|r| r.action == "settings_change")
+        .expect("settings_change");
+    assert_eq!(save.origin, "tauri");
+    assert_eq!(save.detail.as_deref(), Some(r#"{"backupKeepCount":1}"#));
+    let at = rows.iter().position(|r| r.action == "delete").unwrap();
+    assert_eq!(rows[at - 1].action, "backup");
+    assert_eq!(
+        rows[at - 1].entity_id.as_deref(),
+        Some(second.file_name.as_str())
+    );
+    assert_eq!(rows[at].resource, "backups");
+    assert_eq!(rows[at].origin, "tauri");
+    assert_eq!(rows[at].result, "ok");
+    assert_eq!(
+        rows[at].entity_id.as_deref(),
+        Some(first.file_name.as_str())
+    );
+    let detail: serde_json::Value =
+        serde_json::from_str(rows[at].detail.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        detail,
+        serde_json::json!({ "sizeBytes": first.size_bytes, "reason": "retention", "keep": 1 })
+    );
+}
+
 /// Issue #1331: the desktop delete writes REST's row with `origin: "tauri"`,
 /// and is refused (and recorded as denied) below `admin`.
 #[tokio::test]
