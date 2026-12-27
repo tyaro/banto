@@ -4,7 +4,7 @@
 
 デフォルトは無効（`invoke()`専用、攻撃面ゼロ）。設定画面から有効化すると、
 同一LAN内の他端末のブラウザから同じ管理画面をREST API + SSEで利用できる
-（仕様 §11）。本書は有効化・閲覧公開・開発用バイナリ・セキュリティ注意・
+（仕様 §11）。本書は有効化・閲覧公開・`banto-serve`・セキュリティ注意・
 TLS 終端・PWA の運用手順をまとめる。構成図は
 [architecture-overview.md §2](../architecture-overview.md)、起動・ログイン・閲覧公開の
 フローは [architecture-flows.md](../architecture-flows.md)。
@@ -288,7 +288,11 @@ Windows ファイアウォールにあるかを、**昇格せず読み取りだ�
 - **LAN 上の誰でも閲覧できる**設定なので、下記「セキュリティ注意」の信頼できる
   LAN 限定の前提はそのまま。
 
-## `banto-serve`（Tauri不要の開発用バイナリ）
+## `banto-serve`（Tauri 不要のサーバー）
+
+`banto-serve` はテンプレートが持つ Tauri 不要のサーバーで、開発や e2e のほか、コピーしたアプリが
+自分のものとして社内の PC やサーバーで動かすのにも使う。常駐させる手順は
+[server-operations.md](server-operations.md)。
 
 ```sh
 pnpm --filter admin-template build   # apps/admin-template/build を生成
