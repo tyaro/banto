@@ -1,0 +1,148 @@
+# 出荷形態の試験（#1345）。Windows の配布ビルド（`tauri:build:windows`。手順は
+# docs/recipes/desktop-distribution.md）を通しで回し、インストーラの中身を検査する
+# （scripts/verify-desktop-bundle.mjs: 名前、本体と昇格ヘルパー、LAN 向けの Web UI）。
+# tauri-check.yml は `cargo check`・試験までで `tauri build` をしないので、インストーラが
+# 作れない・中身が欠ける（#478）はここで見つける。インストーラもアプリも起動しない。
+#
+# - `schedule`（週次）が本体。失敗したら追跡 Issue を立てる（tauri-check.yml と同じ流儀）。
+# - `workflow_dispatch` は手動の実行（起票しない）。
+# - `pull_request` は、このワークフロー・検査・バンドルの設定を触ったときだけ。必須チェックに
+#   しない（paths で絞るので、必須にすると他の PR が待ち続ける）。
+#
+# tauri-check.yml のジョブにしないのは、paths がワークフローごとで、あちらは Rust の変更の
+# たびに走るため（リリースビルドは重い）。
+#
+# 成果物は upload しない（署名していない配布物を公開の置き場に残さない。調べるときは手元で
+# 同じコマンドを流す）。サードパーティのアクションは commit SHA で固定する（ci.yml の冒頭の方針）。
+name: Desktop bundle
+
+on:
+  schedule:
+    # 毎週日曜 23:00 UTC = 月曜 08:00 JST（tauri-check 18:00・template-acceptance 19:00・
+    # dock-exhaustive 20:00・dependency-audit 21:00・codeql 22:00 と重ねない）。
+    - cron: '0 23 * * 0'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-bundle.yml'
+      - 'scripts/verify-desktop-bundle.mjs'
+      - 'scripts/verify-desktop-bundle.test.mjs'
+      - 'scripts/build-fw-elev.mjs'
+      - 'apps/admin-template/package.json'
+      # LAN 向けの Web UI の埋め込み（`embed-ui`、#478）の定義。
+      - 'apps/admin-template/core/Cargo.toml'
+      - 'apps/admin-template/core/src/assets.rs'
+      - 'apps/admin-template/src-tauri/Cargo.toml'
+      - 'apps/admin-template/src-tauri/tauri.conf.json'
+      - 'apps/admin-template/src-tauri/tauri.fw-elev.conf.json'
+      - 'apps/admin-template/src-tauri/windows/**'
+      - 'apps/admin-template/src-tauri/icons/**'
+
+permissions:
+  contents: read
+
+# きっかけごとに分け、古い run を止めるのは PR の更新だけにする。main での手動の実行が週次を
+# 止めると、手動は起票しないので、その週の失敗の知らせが失われる。
+concurrency:
+  group: desktop-bundle-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bundle:
+    name: tauri build and verify the Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # PR のキャッシュは保存しない（リリースビルドは大きく、他のジョブのキャッシュを押し出す）。
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # アプリ名（package.json の name）は rename で変わるので、`--filter` ではなく場所で指定する。
+      # 古いインストーラがキャッシュから残っていると「ちょうど 1 つ」の検査が狂うので、先に消す。
+      - name: Build the installer
+        working-directory: apps/admin-template
+        shell: bash
+        run: |
+          rm -rf ../../target/release/bundle
+          pnpm tauri:build:windows
+
+      # 7-Zip は windows ランナーに入っている。
+      - name: Verify the installer contents
+        run: node scripts/verify-desktop-bundle.mjs
+
+  report-failure:
+    name: File tracking issue on scheduled failure
+    needs: bundle
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Create or refresh tracking issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const label = 'desktop-bundle-failure';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            // 重複の検知はラベルで行うので、無ければ先に作る（コピー先の初回も同じ）。
+            try {
+              await github.rest.issues.createLabel({
+                ...context.repo,
+                name: label,
+                color: 'd93f0b',
+                description: '週次の配布ビルドの失敗（desktop-bundle.yml）'
+              });
+            } catch (error) {
+              // 422 = 既にある。ほかの失敗は隠さない。
+              if (error.status !== 422) throw error;
+            }
+            const { data: open } = await github.rest.issues.listForRepo({
+              ...context.repo,
+              state: 'open',
+              labels: label
+            });
+            const body =
+              `週次の配布ビルド（\`tauri:build:windows\` とインストーラの中身の検査）が失敗しました。\n\n` +
+              `- 失敗した run: ${runUrl}\n` +
+              `- ワークフロー: \`.github/workflows/desktop-bundle.yml\`（#1345）\n\n` +
+              `対処の入口: run で落ちた step を確かめる。中身の検査なら \`verify-desktop-bundle:\` の行が` +
+              `欠けている物を示す。手順は \`docs/recipes/desktop-distribution.md\`。` +
+              `リポジトリ側の変更なしで赤になった場合は環境ドリフト` +
+              `（Rust stable・ランナーイメージ・tauri のバンドラーの更新）が疑わしい。`;
+            if (open.length > 0) {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: open[0].number,
+                body: `再発: ${runUrl}`
+              });
+            } else {
+              await github.rest.issues.create({
+                ...context.repo,
+                title: '週次の配布ビルドが失敗しています',
+                labels: [label],
+                body
+              });
+            }
