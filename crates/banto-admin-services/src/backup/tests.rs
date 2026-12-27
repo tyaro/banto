@@ -4,6 +4,7 @@ use tempfile::tempdir;
 /// Issue #1162: backups that carry attachment files.
 mod attachments;
 mod migration_sets;
+mod reminder;
 /// Issue #1331: which backups the configured number does not keep.
 mod retention;
 

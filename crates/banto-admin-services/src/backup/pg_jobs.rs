@@ -96,6 +96,27 @@ impl Jobs {
             false
         }
     }
+    /// The history as a screen reads it, within a time limit: `None` when
+    /// PostgreSQL backup is not configured, `Some(None)` when it cannot be read.
+    #[cfg(feature = "postgres")]
+    async fn read_history(&self) -> Option<Option<(Vec<HistoryEntry>, usize)>> {
+        let backend = self.backend.as_ref()?;
+        Some(
+            tokio::time::timeout(std::time::Duration::from_secs(5), backend.history())
+                .await
+                .ok()
+                .and_then(Result::ok),
+        )
+    }
+    /// `None` when PostgreSQL backups cannot be taken here; otherwise the
+    /// completed sets, newest first, or `Some(None)` when they cannot be read.
+    #[cfg(feature = "postgres")]
+    pub(super) async fn sets_for_reminder(&self) -> Option<Option<Vec<HistoryEntry>>> {
+        if self.state.borrow().stopping {
+            return None;
+        }
+        Some(self.read_history().await?.map(|(history, _)| history))
+    }
     /// The completed sets, newest first; `None` when they cannot be read.
     #[cfg(feature = "postgres")]
     pub(super) async fn history(&self) -> Option<Vec<HistoryEntry>> {
@@ -155,15 +176,10 @@ impl BackupService {
         // have published its index before the directory scan starts.
         let operation = self.pg_jobs.state.borrow().latest.clone();
         #[cfg(feature = "postgres")]
-        let (history, partial_count, history_unavailable) = match &self.pg_jobs.backend {
-            Some(backend) => {
-                match tokio::time::timeout(std::time::Duration::from_secs(5), backend.history())
-                    .await
-                {
-                    Ok(Ok((history, count))) => (history, count, false),
-                    _ => (vec![], 0, true),
-                }
-            }
+        let (history, partial_count, history_unavailable) = match self.pg_jobs.read_history().await
+        {
+            Some(Some((history, count))) => (history, count, false),
+            Some(None) => (vec![], 0, true),
             None => (vec![], 0, false),
         };
         #[cfg(not(feature = "postgres"))]
@@ -519,6 +535,78 @@ mod tests {
         // Stopping: no further one is taken.
         service.stop_postgres_backups();
         assert!(expired(created, 1).await.is_none());
+    }
+
+    /// Issue #1356. Hand-made sets: the pool never connects, so the days come
+    /// from the history alone.
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn postgres_reminder_takes_the_newest_set_and_tells_unreadable_from_none() {
+        use banto_core::datetime::system_time_from_iso_datetime;
+        use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("sets");
+        std::fs::create_dir(&root).unwrap();
+        let passfile = dir.path().join("pgpass");
+        std::fs::write(&passfile, b"").unwrap();
+        let pool = PgPoolOptions::new().connect_lazy_with(
+            PgConnectOptions::new()
+                .host("127.0.0.1")
+                .database("banto")
+                .username("banto")
+                .ssl_mode(PgSslMode::Disable),
+        );
+        let database_id = Uuid::from_u128(1);
+        let bare = BackupService::new("unused".into(), banto_storage::Db::Postgres(pool.clone()));
+        let now = system_time_from_iso_datetime("2026-12-20 01:02:03").unwrap();
+
+        // Not configured: nothing is told.
+        let status = bare.reminder_status_at(now, 1).await.unwrap();
+        assert!(!status.available && !status.history_unavailable && !status.due);
+        assert!(status.last_backup_at.is_none());
+
+        let service = bare
+            .with_postgres_backup(super::super::postgres::PostgresBackup {
+                pool,
+                bin_dir: dir.path().to_path_buf(),
+                passfile,
+                destination: root.clone(),
+                attachments: None,
+                app_id: "test".into(),
+                app_version: "1".into(),
+                database_id,
+                max_bytes: 100,
+                timeout: std::time::Duration::from_secs(5),
+            })
+            .await
+            .unwrap();
+        set(&root, Uuid::from_u128(2), database_id);
+        let newer = set(&root, Uuid::from_u128(3), database_id).join("history.json");
+        let index = std::fs::read_to_string(&newer)
+            .unwrap()
+            .replace("2026-12-13", "2026-12-15");
+        std::fs::write(&newer, index).unwrap();
+        // Another database's set does not count.
+        let foreign = set(&root, Uuid::from_u128(4), Uuid::from_u128(9)).join("history.json");
+        let index = std::fs::read_to_string(&foreign)
+            .unwrap()
+            .replace("2026-12-13", "2026-12-19");
+        std::fs::write(&foreign, index).unwrap();
+
+        let status = service.reminder_status_at(now, 5).await.unwrap();
+        assert_eq!(
+            status.last_backup_at.as_deref(),
+            Some("2026-12-15 01:02:03")
+        );
+        assert_eq!(status.elapsed_days, Some(5));
+        assert!(status.available && status.due);
+        assert!(!service.reminder_status_at(now, 6).await.unwrap().due);
+
+        // A history that cannot be read is not "no backup".
+        std::fs::remove_dir_all(&root).unwrap();
+        let status = service.reminder_status_at(now, 1).await.unwrap();
+        assert!(status.available && status.history_unavailable && !status.due);
+        assert!(status.last_backup_at.is_none() && status.elapsed_days.is_none());
     }
 
     #[tokio::test]

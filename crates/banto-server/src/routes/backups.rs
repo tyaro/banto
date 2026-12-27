@@ -153,17 +153,17 @@ async fn apply_retention(
     }
 }
 
-/// Save how many backups to keep and record it (Issue #1331), returning what
-/// is stored. Called only after the admin guard, by the REST route and the
+/// Save the backup settings and record it (Issue #1331), returning what is
+/// stored. Called only after the admin guard, by the REST route and the
 /// desktop command alike. Deletes nothing.
 pub async fn apply_backup_config(
     backup: &BackupService,
     audit: &AuditLogService,
     actor: &AuditActor,
     origin: &str,
-    config: BackupSettings,
+    update: BackupSettingsUpdate,
 ) -> Result<BackupSettings, banto_core::BantoError> {
-    let saved = backup.save_keep_count(&config).await?;
+    let saved = backup.save_backup_config(&update).await?;
     record_write_as(
         audit,
         Some(actor),
@@ -171,7 +171,10 @@ pub async fn apply_backup_config(
         "settings_change",
         "settings",
         None,
-        Some(json!({ "backupKeepCount": saved.keep_count })),
+        Some(json!({
+            "backupKeepCount": saved.keep_count,
+            "backupReminderDays": saved.reminder_days,
+        })),
     )
     .await;
     Ok(saved)
@@ -365,11 +368,18 @@ async fn backups_config_get(
 async fn backups_config_set(
     State(state): State<BackupsState>,
     axum::Extension(actor): axum::Extension<AuditActor>,
-    Json(config): Json<BackupSettings>,
+    Json(update): Json<BackupSettingsUpdate>,
 ) -> Result<Json<BackupSettings>, ApiError> {
     Ok(Json(
-        apply_backup_config(&state.backup, &state.audit, &actor, "rest", config).await?,
+        apply_backup_config(&state.backup, &state.audit, &actor, "rest", update).await?,
     ))
+}
+
+/// `GET /api/backups/status` (Issue #1356): not audited (a read).
+async fn backups_status_get(
+    State(state): State<BackupsState>,
+) -> Result<Json<BackupReminderStatus>, ApiError> {
+    Ok(Json(state.backup.reminder_status().await?))
 }
 
 async fn backups_list_handler(
@@ -540,6 +550,7 @@ pub fn backups_router(backup: BackupService, audit: AuditLogService, auth: AuthS
             "/api/backups/pending-restore",
             get(backups_pending_status).delete(backups_cancel_pending),
         )
+        .route("/api/backups/status", get(backups_status_get))
         .route(
             "/api/postgres-backups/{id}",
             axum::routing::delete(postgres_backups_delete_handler),

@@ -823,6 +823,60 @@ async fn postgres_backups_guard_precedes_availability() {
         .all(|r| r.action == "denied" && r.origin == "tauri"));
 }
 
+fn keeping(keep_count: Option<i64>) -> BackupSettingsUpdate {
+    BackupSettingsUpdate {
+        keep_count,
+        ..Default::default()
+    }
+}
+
+/// Issue #1356: the desktop answers the age of the last backup to an admin
+/// only, and records the refusals like REST.
+#[tokio::test]
+async fn backup_status_is_for_admins_and_not_audited() {
+    let (state, _dir) = app_state_with_tempdir().await;
+    assert!(matches!(
+        backups_status_body(&state).await,
+        Err(BantoError::Unauthorized)
+    ));
+    let admin = state
+        .users
+        .create_user("manager", "password123", "管理者", Role::Admin)
+        .await
+        .expect("create_user");
+    for (name, role) in [("editor", Role::Editor), ("viewer", Role::Viewer)] {
+        let user = state
+            .users
+            .create_user(name, "password123", name, role)
+            .await
+            .expect("create_user");
+        state.set_session_for_test(Some(DesktopSession::Account(user)));
+        assert!(matches!(
+            backups_status_body(&state).await,
+            Err(BantoError::Forbidden)
+        ));
+    }
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    let status = backups_status_body(&state).await.expect("status");
+    assert!(status.last_backup_at.is_none() && !status.due);
+    let created = backups_create_body(&state).await.expect("create");
+    let status = backups_status_body(&state).await.expect("status");
+    assert_eq!(status.last_backup_at, Some(created.created_at));
+    assert_eq!(status.elapsed_days, Some(0));
+
+    let rows = state
+        .audit
+        .list(ListParams::default())
+        .await
+        .expect("audit list")
+        .rows;
+    let denied = rows
+        .iter()
+        .filter(|r| r.action == "denied" && r.resource == "backups")
+        .count();
+    assert_eq!(denied, 2);
+}
+
 /// Issue #1331: the desktop setting and the clean-up write REST's rows with
 /// `origin: "tauri"`; below `admin` the setting is neither read nor written.
 #[tokio::test]
@@ -845,7 +899,7 @@ async fn a_saved_keep_count_deletes_older_backups_after_a_creation() {
             Err(BantoError::Forbidden)
         ));
         assert!(matches!(
-            backups_config_set_body(&state, Some(1)).await,
+            backups_config_set_body(&state, keeping(Some(1))).await,
             Err(BantoError::Forbidden)
         ));
     }
@@ -856,10 +910,12 @@ async fn a_saved_keep_count_deletes_older_backups_after_a_creation() {
     );
     let first = backups_create_body(&state).await.expect("create");
     assert!(matches!(
-        backups_config_set_body(&state, Some(1001)).await,
+        backups_config_set_body(&state, keeping(Some(1001))).await,
         Err(BantoError::Validation { .. })
     ));
-    let saved = backups_config_set_body(&state, Some(1)).await.unwrap();
+    let saved = backups_config_set_body(&state, keeping(Some(1)))
+        .await
+        .unwrap();
     assert_eq!(saved.keep_count, Some(1));
     let second = backups_create_body(&state).await.expect("create");
     let listed = state.backup.list().await.unwrap();
@@ -883,7 +939,10 @@ async fn a_saved_keep_count_deletes_older_backups_after_a_creation() {
         .find(|r| r.action == "settings_change")
         .expect("settings_change");
     assert_eq!(save.origin, "tauri");
-    assert_eq!(save.detail.as_deref(), Some(r#"{"backupKeepCount":1}"#));
+    assert_eq!(
+        save.detail.as_deref(),
+        Some(r#"{"backupKeepCount":1,"backupReminderDays":7}"#)
+    );
     let at = rows.iter().position(|r| r.action == "delete").unwrap();
     assert_eq!(rows[at - 1].action, "backup");
     assert_eq!(

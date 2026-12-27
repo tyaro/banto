@@ -2924,6 +2924,10 @@ function removeDashboard() {
 	])
 		removeFile(`${APP}/src/lib/banto/${name}`, `${name} 削除`);
 	removeFile(DASH_KPI_STRIP, 'DashboardKpiStrip.svelte 削除');
+	removeFile(
+		`${APP}/src/lib/components/BackupReminder.svelte`,
+		'BackupReminder.svelte（ダッシュボードのお知らせ）削除'
+	);
 	removeDir(DASH_WIDGET_DIR, 'ダッシュボードのウィジェットの部品 削除');
 	swapText(
 		ROOT_PAGE_TS,

@@ -3769,8 +3769,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		const backupRows = page.locator('.backup-list li');
 		await expect(backupRows).toHaveCount(0);
 
+		// #1356: the card says how old the last backup is, and reads it again
+		// after a creation and a delete.
+		await expect(page.getByText('最後のバックアップ: まだありません')).toBeVisible();
 		await page.getByRole('button', { name: '今すぐバックアップ' }).click();
 		await expect(backupRows).toHaveCount(1);
+		await expect(page.getByText('最後のバックアップ: 24 時間以内', { exact: false })).toBeVisible();
 
 		// #1331: deleting asks first, and the file is gone from the server too.
 		const fileName = await backupRows.locator('.file-name').innerText();
@@ -3779,6 +3783,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			confirm: '削除'
 		});
 		await expect(backupRows).toHaveCount(0);
+		await expect(page.getByText('最後のバックアップ: まだありません')).toBeVisible();
 		const status = await page.evaluate(async (name) => {
 			const token = sessionStorage.getItem('banto.auth.token');
 			const response = await fetch(`/api/backups/${name}`, {
@@ -3791,11 +3796,11 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		// #1331: the number to keep is saved and read back. Set back to
 		// unlimited so that the later scenarios keep their backups.
 		const keep = page.getByLabel('残す数（0=無制限）');
-		const save = page.getByRole('button', { name: '残す数を保存' });
+		const save = page.getByRole('button', { name: 'バックアップの設定を保存' });
 		await expect(keep).toHaveValue('0');
 		await keep.fill('1');
 		await save.click();
-		await expect(page.getByText('残す数を保存しました').first()).toBeVisible();
+		await expect(page.getByText('バックアップの設定を保存しました').first()).toBeVisible();
 		await page.getByRole('button', { name: '今すぐバックアップ' }).click();
 		await expect(backupRows).toHaveCount(1);
 		const first = await backupRows.locator('.file-name').innerText();
@@ -3806,7 +3811,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(keep).toHaveValue('1');
 		await keep.fill('0');
 		await save.click();
-		await expect(page.getByText('残す数を保存しました').first()).toBeVisible();
+		await expect(page.getByText('バックアップの設定を保存しました').first()).toBeVisible();
 		await page.reload();
 		await expect(keep).toHaveValue('0');
 		const last = await backupRows.locator('.file-name').innerText();

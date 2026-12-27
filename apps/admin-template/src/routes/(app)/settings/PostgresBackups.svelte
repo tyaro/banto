@@ -16,6 +16,7 @@
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
 	import { errorMessage, formatBytes } from './shared';
 	import BackupRetention from './BackupRetention.svelte';
+	import LastBackup from './LastBackup.svelte';
 
 	const notify = createUserNotify();
 	let status = $state<PostgresBackupStatus>();
@@ -23,6 +24,7 @@
 	let readError = $state<ProviderError | null>(null);
 	let submitting = $state(false);
 	let deleting = $state(false);
+	let settingsSaves = $state(0);
 	// A read that was in flight when a delete finished may still list the set.
 	let outdated = false;
 	let awaitingReceipt = $state(false);
@@ -36,6 +38,10 @@
 
 	const operation = $derived(status?.operation);
 	const latest = $derived(status?.history[0]);
+	// Changes when a set appears or goes: a run that completed, or a delete.
+	const sets = $derived(
+		`${status?.historyUnavailable} ${status?.history.map((row) => row.id).join()}`
+	);
 	const running = $derived(
 		operation && ['preparing', 'dumping', 'attachments', 'checking'].includes(operation.phase)
 	);
@@ -176,6 +182,9 @@
 	<p class="note warning">{m['backup.pgDisabled']()}</p>
 {/if}
 {#if status || !readError}
+	{#if status?.available}
+		<LastBackup revision="{sets} {settingsSaves}" />
+	{/if}
 	<div class="backup-toolbar">
 		{#if status?.available}
 			<Button
@@ -191,7 +200,7 @@
 		</Button>
 	</div>
 	{#if status?.available}
-		<BackupRetention />
+		<BackupRetention onSaved={() => settingsSaves++} />
 	{/if}
 
 	<div role="status" aria-atomic="true">

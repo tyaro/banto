@@ -34,7 +34,9 @@ use admin_template_core::audit::{
     ActorSession, AuditActor, AuditLogList, AuditLogService, ACTOR_KIND_ACCOUNT, ACTOR_KIND_LOCAL,
 };
 use admin_template_core::backup::pg_jobs::{Operation as PgOperation, Status as PgBackupStatus};
-use admin_template_core::backup::{BackupInfo, BackupService, PendingRestoreInfo};
+use admin_template_core::backup::{
+    BackupInfo, BackupReminderStatus, BackupService, PendingRestoreInfo,
+};
 // [scaffold:config-drafts] begin
 use admin_template_core::config_drafts::{
     discard_audit_detail, publish_audit_detail, unlock_audit_detail, ConfigDiff,
@@ -63,8 +65,8 @@ use admin_template_core::rest::{
     api_router, message_overrides_api_router, resources_router, user_auth_state, Services,
 };
 use admin_template_core::settings::{
-    auth_server_combination_allowed, AuditSettings, AuthSettings, BackupSettings, ServerSettings,
-    SettingsService,
+    auth_server_combination_allowed, AuditSettings, AuthSettings, BackupSettings,
+    BackupSettingsUpdate, ServerSettings, SettingsService,
 };
 use admin_template_core::system_info::SystemInfoService;
 #[cfg(feature = "system-metrics")]
@@ -5543,7 +5545,7 @@ async fn backups_create_body(state: &AppState) -> Result<BackupInfo, BantoError>
 /// and its audit row are REST's own ([`apply_backup_config`]).
 async fn backups_config_set_body(
     state: &AppState,
-    keep_count: Option<i64>,
+    config: BackupSettingsUpdate,
 ) -> Result<BackupSettings, BantoError> {
     let actor = require_role(state, Role::Admin, "settings").await?;
     apply_backup_config(
@@ -5551,7 +5553,7 @@ async fn backups_config_set_body(
         &state.audit,
         AsRef::<AuditActor>::as_ref(&actor),
         "tauri",
-        BackupSettings { keep_count },
+        config,
     )
     .await
 }
@@ -5561,20 +5563,32 @@ async fn backups_config_get_body(state: &AppState) -> Result<BackupSettings, Ban
     state.backup.settings().backup_config().await
 }
 
-/// `admin`-only (Issue #1331): how many backups to keep. The REST twin is
+/// `admin`-only (Issue #1331): the backup settings. The REST twin is
 /// `GET /api/backups/config`.
 #[tauri::command]
 async fn backups_config_get(state: State<'_, AppState>) -> Result<BackupSettings, BantoError> {
     backups_config_get_body(&state).await
 }
 
-/// `admin`-only (Issue #1331): save how many backups to keep.
+/// `admin`-only (Issue #1331): save the backup settings.
 #[tauri::command]
 async fn backups_config_set(
     state: State<'_, AppState>,
-    keep_count: Option<i64>,
+    config: BackupSettingsUpdate,
 ) -> Result<BackupSettings, BantoError> {
-    backups_config_set_body(&state, keep_count).await
+    backups_config_set_body(&state, config).await
+}
+
+async fn backups_status_body(state: &AppState) -> Result<BackupReminderStatus, BantoError> {
+    require_role(state, Role::Admin, "backups").await?;
+    state.backup.reminder_status().await
+}
+
+/// `admin`-only (Issue #1356): the age of the last backup. The REST twin is
+/// `GET /api/backups/status`.
+#[tauri::command]
+async fn backups_status(state: State<'_, AppState>) -> Result<BackupReminderStatus, BantoError> {
+    backups_status_body(&state).await
 }
 
 async fn postgres_backups_create_body(state: &AppState) -> Result<PgOperation, BantoError> {
@@ -7016,6 +7030,7 @@ pub fn run() {
             postgres_backups_delete,
             backups_config_get,
             backups_config_set,
+            backups_status,
             backups_list,
             backups_delete,
             backups_open_folder,

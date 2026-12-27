@@ -1361,6 +1361,28 @@ async fn check_backup_jobs(
         .destination
         .join(".e5812812-104f-4b02-ba12-7bd828d959ce.partial");
     std::fs::create_dir(&partial).unwrap();
+    // Issue #1356: with no set yet, the answer comes from `installed_on`. A
+    // database that was just set up is not due; a date that cannot be read is.
+    let empty = partial.parent().unwrap().with_file_name("empty-sets");
+    std::fs::create_dir(&empty).unwrap();
+    let fresh = BackupService::new("unused".into(), db.clone())
+        .with_postgres_backup(banto_admin_services::backup::postgres::PostgresBackup {
+            pool: worker.pool.clone(),
+            bin_dir: worker.bin_dir.clone(),
+            passfile: worker.passfile.clone(),
+            destination: empty,
+            attachments: worker.attachments.clone(),
+            app_id: worker.app_id.clone(),
+            app_version: worker.app_version.clone(),
+            database_id: worker.database_id,
+            max_bytes: worker.max_bytes,
+            timeout: worker.timeout,
+        })
+        .await
+        .unwrap();
+    let age = fresh.reminder_status().await.unwrap();
+    assert!(age.available && !age.history_unavailable);
+    assert!(age.last_backup_at.is_none() && !age.due);
     // For the run after the stop, which closes `service` for good.
     let spare = banto_admin_services::backup::postgres::PostgresBackup {
         pool: worker.pool.clone(),
@@ -1577,8 +1599,24 @@ async fn check_backup_jobs(
         .await
         .unwrap();
     let actor = AuditActor::account("manager", 1, None, "admin");
-    let config = banto_admin_services::settings::BackupSettings {
+    // Issue #1356: changing the days alone leaves the number to keep.
+    type Update = banto_admin_services::settings::BackupSettingsUpdate;
+    let (keep, days) = (
+        Update {
+            keep_count: Some(100),
+            reminder_days: None,
+        },
+        Update {
+            keep_count: None,
+            reminder_days: Some(14),
+        },
+    );
+    backup.save_backup_config(&keep).await.unwrap();
+    let saved = backup.save_backup_config(&days).await.unwrap();
+    assert_eq!((saved.keep_count, saved.reminder_days), (Some(100), 14));
+    let config = Update {
         keep_count: Some(1),
+        ..Default::default()
     };
     banto_server::routes::apply_backup_config(&backup, &audit, &actor, "tauri", config)
         .await

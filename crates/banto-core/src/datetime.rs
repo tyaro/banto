@@ -21,7 +21,7 @@
 //! An empty value is the caller's to handle (`null` in the frontend, D6): an
 //! empty string is not a valid date / time here.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 
@@ -240,6 +240,21 @@ pub fn iso_datetime_from_system_time(time: SystemTime) -> String {
     format!("{} {}", format_date(t.date()), format_time(t.time()))
 }
 
+/// The time a `YYYY-MM-DD HH:MM:SS` UTC text names (what
+/// [`iso_datetime_from_system_time`] writes); `None` for any other text.
+pub fn system_time_from_iso_datetime(value: &str) -> Option<SystemTime> {
+    let seconds = NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
+        .ok()?
+        .and_utc()
+        .timestamp();
+    let since = Duration::from_secs(seconds.unsigned_abs());
+    if seconds < 0 {
+        UNIX_EPOCH.checked_sub(since)
+    } else {
+        UNIX_EPOCH.checked_add(since)
+    }
+}
+
 /// `SystemTime` -> `"YYYY-MM-DDTHH:MM:SSZ"` (UTC, ISO 8601). Same range rules
 /// as [`iso_datetime_from_system_time`].
 pub fn iso8601_utc_from_system_time(time: SystemTime) -> String {
@@ -250,10 +265,19 @@ pub fn iso8601_utc_from_system_time(time: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     fn at(secs: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn iso_datetime_reads_back_what_is_written() {
+        let time = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let text = iso_datetime_from_system_time(time);
+        assert_eq!(system_time_from_iso_datetime(&text), Some(time));
+        for other in ["", "2026-12-01", "2026-13-01 00:00:00"] {
+            assert_eq!(system_time_from_iso_datetime(other), None, "{other:?}");
+        }
     }
 
     #[test]
