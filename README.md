@@ -171,6 +171,8 @@ PC1台で使う間は何も設定しない（組み込み Web サーバは既定
 同じ画面を使いたくなったら、設定画面から LAN アクセスを有効化する。手順と注意は後述の
 [LANアクセス（組み込みWebサーバ）](#lanアクセス組み込みwebサーバ)、表示専用アプリ向けの
 ログイン無し閲覧公開は [docs/recipes/lan-access.md](docs/recipes/lan-access.md)。
+Windows のデスクトップ版をビルドして利用者に配る・更新する手順は
+[docs/recipes/desktop-distribution.md](docs/recipes/desktop-distribution.md)。
 
 > **注: §2 で `display` プリセットを選んだ場合**は、初回起動から LAN 待ち受け（`0.0.0.0`）と
 > ログイン無しの閲覧公開が有効になる（`FIRST_BOOT_SETTINGS` のシード。

@@ -48,6 +48,9 @@ Banto の対応 DB は **SQLite（既定）と PostgreSQL**。V2 でアプリ全
 
 ## SQLite バックアップ/リストア（設定画面、M17）
 
+デスクトップ版を更新する前のバックアップと、元の版への戻し方は
+[desktop-distribution.md](desktop-distribution.md#更新版を配る)。
+
 `VACUUM INTO` と起動時のファイル差し替えは **SQLite 専用**。PostgreSQL では設定画面が
 [PostgreSQL 用の操作](#postgresql-利用時のバックアップ運用)に切り替わる。
 

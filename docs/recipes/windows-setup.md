@@ -72,6 +72,7 @@ pnpm --filter admin-template tauri dev
 
 ## 補足
 
+- 利用者に配るインストーラの作り方は [desktop-distribution.md](desktop-distribution.md)。
 - Windowsでは`tauri dev`/`tauri build`に`icons/icon.ico`が必須（同梱済み）。
   独自アイコンに差し替える場合は`pnpm --filter admin-template tauri icon
 <画像>`で全形式を再生成できる（[rename.md](rename.md) の「やらないこと」）。
