@@ -30,7 +30,7 @@ Banto の対応 DB は **SQLite（既定）と PostgreSQL**。V2 でアプリ全
   未指定なら起動しない。#208）。SQLite では使わず、添付は DB ファイルの隣の
   `attachments` に置く。
 - 環境変数の一覧（`PORT` / `BANTO_BIND` / `BANTO_VIEWER_PUBLIC` 等）は
-  [lan-access.md「`banto-serve`」](lan-access.md#banto-servetauri不要の開発用バイナリ)。
+  [lan-access.md「`banto-serve`」](lan-access.md#banto-servetauri-不要のサーバー)。
 
 ### 接続プールの大きさ（`BANTO_PG_MAX_CONNECTIONS`）
 
@@ -230,6 +230,7 @@ BANTO_DB=./data/app.sqlite3 banto-serve backup --out ./demo.sqlite3
 - DB は今の状態のまま開く（migration も、予約済みのリストアも適用しない）。`BANTO_DB` のファイルが無ければ
   エラーにする（新しい DB を作らない）。前回のリストアの後片付けが残っている間（`restore-in-progress`）は断るので、
   アプリを一度起動してから実行する。
+- 毎日の実行と古いものの消し方の例は[常駐運用の手引き](server-operations.md#バックアップを毎日とる)。
 - 監査ログに `backup`（`origin`・`actor_kind` は `cli`、失敗は結果 `failed`）を 1 行残す。`backups/<DBファイル名>/`
   には何も足さない。
 - 終了コードは、0 = 作った、1 = 作れなかった、2 = 引数の誤り。PostgreSQL では明示エラー（下記）。
@@ -347,7 +348,7 @@ TLS 必須の場合は既存の運用を継続する。添付本体・サムネ�
 ダンプと添付の合計上限は 8 GiB、ファイル一覧を含む `manifest.json` は 32 MiB まで。
 準備処理の制限時間は 30 分。バックアップ設定の検査に失敗した場合は
 警告を出してバックアップだけを無効にする。設定を直したら再起動する。停止の合図（Ctrl-C・SIGTERM など。
-[lan-access.md の「停止」](lan-access.md#banto-servetauri不要の開発用バイナリ)）では新規受付を止め、
+[lan-access.md の「停止」](lan-access.md#banto-servetauri-不要のサーバー)）では新規受付を止め、
 実行中の PostgreSQL ツールを停止・回収する。通常の書き込みと並行して処理と監査を最大 10 秒待つ。
 間に合わない場合は警告し、終了コード 1 で停止する。
 
