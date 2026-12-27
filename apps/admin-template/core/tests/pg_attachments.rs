@@ -1448,7 +1448,10 @@ async fn check_backup_jobs(
         .execute(&mut *lock)
         .await
         .unwrap();
-    assert_eq!(router.oneshot(request()).await.unwrap().status(), 202);
+    assert_eq!(
+        router.clone().oneshot(request()).await.unwrap().status(),
+        202
+    );
     service.drain_postgres_backups().await;
     start_postgres_backup(&service, &audit, actor.clone(), "tauri").unwrap();
     service.drain_postgres_backups().await;
@@ -1522,6 +1525,37 @@ async fn check_backup_jobs(
     let status = service.postgres_status().await.unwrap();
     assert_eq!(status.operation.unwrap().phase, Phase::Failed);
     assert_eq!(status.history.len(), before + 2);
+
+    // Issue #1331: a set the real pg_dump wrote, attachments included, goes
+    // as a whole, and only that one. The second delete finds nothing.
+    let id = op["id"].as_str().unwrap();
+    let partial_count = status.partial_count;
+    for expected in [204, 404] {
+        let delete = Request::delete(format!("/api/postgres-backups/{id}"))
+            .header("Authorization", format!("Bearer {token}"))
+            .header("X-Banto-Client", "banto")
+            .body(Body::empty())
+            .unwrap();
+        let response = router.clone().oneshot(delete).await.unwrap();
+        assert_eq!(response.status(), expected);
+    }
+    let status = service.postgres_status().await.unwrap();
+    assert_eq!(status.history.len(), before + 1);
+    assert!(status.history.iter().all(|s| s.id != id));
+    assert_eq!(status.partial_count, partial_count);
+    assert!(!root.join(id).exists());
+    let log = audit
+        .list(banto_core::ListParams::default())
+        .await
+        .unwrap()
+        .rows;
+    let deleted: Vec<_> = log
+        .iter()
+        .filter(|r| r.resource == "backups" && r.action == "delete")
+        .collect();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].result, "ok");
+    assert_eq!(deleted[0].entity_id, Some(format!("{id}.dump")));
 }
 
 /// `banto-serve check-attachments` on PostgreSQL (Issue #1333): a database
