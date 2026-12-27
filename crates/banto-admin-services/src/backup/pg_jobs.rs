@@ -172,6 +172,49 @@ impl BackupService {
         })
     }
 
+    /// Delete one completed set, named by the id the history shows (Issue
+    /// #1331), and answer its payload size. A backup that is running does not
+    /// stand in the way: it writes a set of its own.
+    pub async fn delete_postgres_backup(&self, id: &str) -> Result<u64, BantoError> {
+        #[cfg(feature = "postgres")]
+        if let Some(backend) = &self.pg_jobs.backend {
+            // The canonical spelling only: it goes into the audit row.
+            let Some(parsed) = Uuid::try_parse(id)
+                .ok()
+                .filter(|parsed| parsed.to_string() == id)
+            else {
+                return Err(BantoError::Validation {
+                    field_errors: vec![banto_core::FieldError {
+                        field: "id".into(),
+                        message: "不正な保管 ID です".into(),
+                    }],
+                });
+            };
+            let result = backend.delete(parsed).await;
+            // Once the set is gone, the last job must not go on naming it:
+            // the screen would report its completion as unconfirmed.
+            if matches!(
+                tokio::fs::try_exists(backend.destination.join(id)).await,
+                Ok(false)
+            ) {
+                self.pg_jobs.state.send_if_modified(|state| {
+                    let deleted = state
+                        .latest
+                        .as_ref()
+                        .is_some_and(|op| op.id == id && !op.phase.active());
+                    if deleted {
+                        state.latest = None;
+                    }
+                    deleted
+                });
+            }
+            return result;
+        }
+        #[cfg(not(feature = "postgres"))]
+        let _ = id;
+        Err(unavailable())
+    }
+
     pub fn reserve_postgres_backup(&self) -> Result<Job, BantoError> {
         if !self.pg_jobs.configured() {
             return Err(unavailable());
@@ -254,6 +297,117 @@ impl Drop for Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One hand-made set, as far as the history reads it.
+    #[cfg(feature = "postgres")]
+    fn set(root: &std::path::Path, id: Uuid, database_id: Uuid) -> std::path::PathBuf {
+        let dir = root.join(id.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(format!("{id}.dump")), b"PGDMP").unwrap();
+        std::fs::write(dir.join("manifest.json"), b"{}").unwrap();
+        let index = serde_json::json!({"id":id.to_string(),"app_id":"test",
+            "database_id":database_id.to_string(),"finished_utc":"2026-12-13 01:02:03",
+            "attachment_count":null,"payload_bytes":5});
+        std::fs::write(dir.join("history.json"), index.to_string()).unwrap();
+        dir
+    }
+
+    /// Deleting reads and renames folders only: the pool never connects.
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn postgres_delete_takes_only_what_the_history_shows() {
+        use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("sets");
+        std::fs::create_dir(&root).unwrap();
+        let passfile = dir.path().join("pgpass");
+        std::fs::write(&passfile, b"").unwrap();
+        let pool = PgPoolOptions::new().connect_lazy_with(
+            PgConnectOptions::new()
+                .host("127.0.0.1")
+                .database("banto")
+                .username("banto")
+                .ssl_mode(PgSslMode::Disable),
+        );
+        let database_id = Uuid::from_u128(1);
+        let service =
+            BackupService::new("unused".into(), banto_storage::Db::Postgres(pool.clone()))
+                .with_postgres_backup(super::super::postgres::PostgresBackup {
+                    pool,
+                    bin_dir: dir.path().to_path_buf(),
+                    passfile,
+                    destination: root.clone(),
+                    attachments: None,
+                    app_id: "test".into(),
+                    app_version: "1".into(),
+                    database_id,
+                    max_bytes: 100,
+                    timeout: std::time::Duration::from_secs(5),
+                })
+                .await
+                .unwrap();
+
+        let [target, kept, foreign, pending, unknown] = [2, 3, 4, 5, 6].map(Uuid::from_u128);
+        set(&root, target, database_id);
+        let kept_dir = set(&root, kept, database_id);
+        let foreign_dir = set(&root, foreign, Uuid::from_u128(9));
+        let pending_dir = set(&root, pending, database_id);
+        std::fs::write(pending_dir.join("history.pending"), b"").unwrap();
+        let unknown_dir = root.join(unknown.to_string());
+        std::fs::create_dir(&unknown_dir).unwrap();
+        std::fs::write(unknown_dir.join("notes.txt"), b"mine").unwrap();
+
+        for id in [foreign, pending, unknown, Uuid::from_u128(7)] {
+            assert!(
+                matches!(
+                    service.delete_postgres_backup(&id.to_string()).await,
+                    Err(BantoError::NotFound { .. })
+                ),
+                "{id}"
+            );
+        }
+        for id in [
+            "..".to_string(),
+            format!("../sets/{target}"),
+            target.simple().to_string(),
+            "00000000-0000-0000-0000-00000000000A".to_string(),
+        ] {
+            assert!(
+                matches!(
+                    service.delete_postgres_backup(&id).await,
+                    Err(BantoError::Validation { .. })
+                ),
+                "{id}"
+            );
+        }
+
+        // The last job named the set; once it is gone, nothing names it.
+        service.pg_jobs.state.send_modify(|state| {
+            state.latest = Some(Operation {
+                id: target.to_string(),
+                phase: Phase::Completed,
+            })
+        });
+        // A running backup does not stand in the way.
+        assert_eq!(
+            service
+                .delete_postgres_backup(&target.to_string())
+                .await
+                .unwrap(),
+            5
+        );
+        let status = service.postgres_status().await.unwrap();
+        assert!(status.operation.is_none());
+        assert_eq!(status.history.len(), 1);
+        assert_eq!(status.history[0].id, kept.to_string());
+        // Only the pending set counts as incomplete: nothing of the target is left.
+        assert_eq!(status.partial_count, 1);
+        assert!(!root.join(target.to_string()).exists());
+        assert!(!root.join(format!(".{target}.partial")).exists());
+        for dir in [kept_dir, foreign_dir, pending_dir, unknown_dir] {
+            assert!(dir.exists(), "{dir:?}");
+        }
+    }
     #[tokio::test]
     async fn clones_share_conflict_and_interrupted_worker_releases_slot() {
         let jobs = Jobs::default();

@@ -3760,7 +3760,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		}
 	});
 
-	test('11. backups: create a backup and see it in the list', async () => {
+	test('11. backups: create a backup, see it in the list and delete it', async () => {
 		// settings-routes step 2 (choiapp-feedback-2026-09 §3.2): backups live
 		// on the データ管理 category's own route now, not on `/settings`
 		// (which redirects to 外観・言語).
@@ -3771,6 +3771,22 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 
 		await page.getByRole('button', { name: '今すぐバックアップ' }).click();
 		await expect(backupRows).toHaveCount(1);
+
+		// #1331: deleting asks first, and the file is gone from the server too.
+		const fileName = await backupRows.locator('.file-name').innerText();
+		await confirmInDialog(page, page.getByRole('button', { name: `削除: ${fileName}` }), {
+			title: 'バックアップの削除',
+			confirm: '削除'
+		});
+		await expect(backupRows).toHaveCount(0);
+		const status = await page.evaluate(async (name) => {
+			const token = sessionStorage.getItem('banto.auth.token');
+			const response = await fetch(`/api/backups/${name}`, {
+				headers: { Authorization: `Bearer ${token}`, 'X-Banto-Client': 'banto' }
+			});
+			return response.status;
+		}, fileName);
+		expect(status).toBe(404);
 	});
 
 	// Copilot review on PR #198 (settings-routes step 2): authSettingsStore/

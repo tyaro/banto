@@ -79,9 +79,10 @@ use banto_server::routes::machine_tokens::{
     IssuedMachineToken, MachineTokenInput, MachineTokenList, MachineTokens,
 };
 use banto_server::routes::{
-    list_users_with_permissions, permission_catalog_entries, record_as, record_denied_as,
-    record_failed_as, record_login_failed_as, record_write_as, MetricsProbe, SystemInfo,
-    UserWithPermissions, MESSAGE_LANGUAGES_RESOURCE, MESSAGE_OVERRIDES_RESOURCE,
+    delete_backup, list_users_with_permissions, permission_catalog_entries, record_as,
+    record_denied_as, record_failed_as, record_login_failed_as, record_write_as, BackupToDelete,
+    MetricsProbe, SystemInfo, UserWithPermissions, MESSAGE_LANGUAGES_RESOURCE,
+    MESSAGE_OVERRIDES_RESOURCE,
 };
 use banto_server::{
     bind as bind_listener, bind_with_port_fallback, bind_without_fallback, lan_addrs_for_bind,
@@ -5585,6 +5586,45 @@ async fn postgres_backups_list(state: State<'_, AppState>) -> Result<PgBackupSta
     postgres_backups_list_body(&state).await
 }
 
+/// Body of [`backups_delete`] (spec M14 split-function pattern). The delete
+/// and its audit row are REST's own ([`delete_backup`], conventions section 1).
+async fn backups_delete_body(state: &AppState, file_name: &str) -> Result<(), BantoError> {
+    let actor = require_role(state, Role::Admin, "backups").await?;
+    delete_backup(
+        &state.backup,
+        &state.audit,
+        AsRef::<AuditActor>::as_ref(&actor),
+        "tauri",
+        BackupToDelete::Sqlite(file_name),
+    )
+    .await
+}
+
+/// `admin`-only (Issue #1331): delete one SQLite backup.
+#[tauri::command]
+async fn backups_delete(state: State<'_, AppState>, file_name: String) -> Result<(), BantoError> {
+    backups_delete_body(&state, &file_name).await
+}
+
+/// Body of [`postgres_backups_delete`], like [`backups_delete_body`].
+async fn postgres_backups_delete_body(state: &AppState, id: &str) -> Result<(), BantoError> {
+    let actor = require_role(state, Role::Admin, "backups").await?;
+    delete_backup(
+        &state.backup,
+        &state.audit,
+        AsRef::<AuditActor>::as_ref(&actor),
+        "tauri",
+        BackupToDelete::Postgres(id),
+    )
+    .await
+}
+
+/// `admin`-only (Issue #1331): delete one PostgreSQL backup set.
+#[tauri::command]
+async fn postgres_backups_delete(state: State<'_, AppState>, id: String) -> Result<(), BantoError> {
+    postgres_backups_delete_body(&state, &id).await
+}
+
 /// `admin`-only (spec M17): create a new backup (`VACUUM INTO`).
 #[tauri::command]
 async fn backups_create(state: State<'_, AppState>) -> Result<BackupInfo, BantoError> {
@@ -6949,7 +6989,9 @@ pub fn run() {
             backups_create,
             postgres_backups_create,
             postgres_backups_list,
+            postgres_backups_delete,
             backups_list,
+            backups_delete,
             backups_open_folder,
             backups_import,
             backups_stage_restore,

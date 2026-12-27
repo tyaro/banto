@@ -204,6 +204,32 @@ export async function createPostgresBackup(): Promise<PostgresOperation> {
 	return httpRequest<PostgresOperation>('/api/postgres-backups', { method: 'POST' });
 }
 
+/** `admin`-only: delete one PostgreSQL backup set, by the id in the history. Cannot be undone. */
+export async function deletePostgresBackup(id: string): Promise<void> {
+	if (!isBackupsAvailable()) throw demoModeError();
+	if (getBantoMode() === 'tauri') {
+		await invokeCommand<void>('postgres_backups_delete', { id });
+		return;
+	}
+	await httpRequest<void>(`/api/postgres-backups/${encodeURIComponent(id)}`, {
+		method: 'DELETE',
+		expectNoContent: true
+	});
+}
+
+/** `admin`-only: delete one backup listed by `listBackups()`. Cannot be undone. */
+export async function deleteBackup(fileName: string): Promise<void> {
+	if (!isBackupsAvailable()) throw demoModeError();
+	if (getBantoMode() === 'tauri') {
+		await invokeCommand<void>('backups_delete', { fileName });
+		return;
+	}
+	await httpRequest<void>(`/api/backups/${encodeURIComponent(fileName)}`, {
+		method: 'DELETE',
+		expectNoContent: true
+	});
+}
+
 /** `admin`-only: create a new backup (`VACUUM INTO`). */
 export async function createBackup(): Promise<BackupInfo> {
 	if (!isBackupsAvailable()) throw demoModeError();

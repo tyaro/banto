@@ -448,6 +448,47 @@ impl PostgresBackup {
         out.sort_by(|a, b| b.finished_utc.cmp(&a.finished_utc).then(a.id.cmp(&b.id)));
         Ok((out, partial_count))
     }
+    /// Delete one set that [`history`](Self::history) shows and answer its
+    /// payload size (Issue #1331). A set of another database, one still waiting
+    /// for its audit (`history.pending`) and a folder this module did not
+    /// write are `NotFound` and stay untouched.
+    ///
+    /// The set is first renamed to `.<id>.partial`, so it leaves the history at
+    /// once and whatever a crash or a failed removal leaves behind is counted
+    /// as incomplete, never shown as a good backup.
+    pub(super) async fn delete(&self, id: uuid::Uuid) -> Result<u64> {
+        let name = id.to_string();
+        let not_found = || BantoError::NotFound {
+            resource: "backups".to_string(),
+            id: name.clone(),
+        };
+        let (history, _) = self.history().await?;
+        let size = history
+            .iter()
+            .find(|entry| entry.id == name)
+            .ok_or_else(not_found)?
+            .payload_bytes;
+        let root = fs::canonicalize(&self.destination).await.map_err(io)?;
+        let removing = root.join(format!(".{name}.partial"));
+        if let Err(err) = fs::rename(root.join(&name), &removing).await {
+            return Err(if err.kind() == std::io::ErrorKind::NotFound {
+                not_found()
+            } else {
+                fail("バックアップを削除できませんでした（何も変わっていません）")
+            });
+        }
+        // Only after the new name is durable: a set that came back under its
+        // own name must not be missing files.
+        let removed = match sync_directory(&root).await {
+            Ok(()) => fs::remove_dir_all(&removing).await.map_err(io),
+            Err(err) => Err(err),
+        };
+        removed.map_err(|_| {
+            fail("バックアップは一覧から外しましたが、ファイルの一部が残りました。サーバー管理者に保存先の確認を依頼してください")
+        })?;
+        Ok(size)
+    }
+
     /// Run to completion in the owning job. Interrupted .partial directories
     /// are never valid backups. No caller-provided name is used for output.
     pub async fn create(&self) -> Result<CompletedBackup> {

@@ -572,6 +572,8 @@ const isAllowedPackageImport = (spec) =>
 		{ tauri: 'backups_stage_restore', rest: 'POST /api/backups/restore', role: 'Admin' },
 		{ tauri: 'backups_stage_restore', rest: 'POST /api/backups/{fileName}/restore', role: 'Admin' },
 		{ tauri: 'backups_cancel_restore', rest: 'DELETE /api/backups/pending-restore', role: 'Admin' },
+		{ tauri: 'backups_delete', rest: 'DELETE /api/backups/{fileName}', role: 'Admin' },
+		{ tauri: 'postgres_backups_delete', rest: 'DELETE /api/postgres-backups/{id}', role: 'Admin' },
 		// [scaffold:config-drafts] begin
 		// 設定の下書き → 反映 → 元に戻す（Issue #938）の書き込み 9 つ。`role` は、アプリの配線の
 		// `ConfigDraftsAccess { .. }`（rest/mod.rs の `config_drafts_access`）から読んだ床と照合する

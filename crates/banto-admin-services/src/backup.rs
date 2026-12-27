@@ -109,6 +109,27 @@ fn is_pending_restore_name(file_name: &str) -> bool {
     file_name.eq_ignore_ascii_case(PENDING_RESTORE_FILE_NAME)
 }
 
+/// What makes a directory entry of the scope directory a backup, shared by
+/// [`BackupService::list`] and [`BackupService::delete`]: a regular file (no
+/// symlink or directory) named `*.sqlite3` that is not the staged restore.
+/// `None` also for a file that vanished mid-scan.
+async fn listed_metadata(entry: &tokio::fs::DirEntry) -> Option<std::fs::Metadata> {
+    let path = entry.path();
+    if path.extension().and_then(|ext| ext.to_str()) != Some("sqlite3")
+        || path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_pending_restore_name)
+    {
+        return None;
+    }
+    entry
+        .metadata()
+        .await
+        .ok()
+        .filter(|metadata| metadata.is_file())
+}
+
 /// The largest backup file taken in as one in-memory body: LAN's
 /// `POST /api/backups/restore` upload (`banto-server`'s `backups_router`
 /// body limit, spec M17: "サイズ上限（例256MB）を設ける") and the desktop's
@@ -1415,15 +1436,24 @@ impl BackupService {
     /// (with nothing else in play). A marker that cannot be looked at counts
     /// as there.
     async fn refuse_while_a_restore_is_unfinished(&self) -> Result<(), BantoError> {
-        let marker_path = self.scope_dir()?.join(RESTORE_IN_PROGRESS_FILE_NAME);
-        match tokio::fs::try_exists(&marker_path).await {
-            Ok(false) => Ok(()),
-            _ => Err(BantoError::Other(format!(
+        match self.unfinished_restore_marker().await? {
+            None => Ok(()),
+            Some(marker_path) => Err(BantoError::Other(format!(
                 "前回のリストアの後片付けがまだ終わっていないため、新しいリストアを予約できません（進行の記録 {} が残っています）。\
                  アプリを再起動すると後片付けの続きを行います。再起動しても残る場合は、起動時のログに出る原因\
                  （ファイルやフォルダを開いているほかのプログラム・権限・空き容量）を取り除いてください",
                 marker_path.display()
             ))),
+        }
+    }
+
+    /// The `restore-in-progress` marker, when it is still there (or cannot be
+    /// looked at, which counts as there).
+    async fn unfinished_restore_marker(&self) -> Result<Option<PathBuf>, BantoError> {
+        let marker_path = self.scope_dir()?.join(RESTORE_IN_PROGRESS_FILE_NAME);
+        match tokio::fs::try_exists(&marker_path).await {
+            Ok(false) => Ok(None),
+            _ => Ok(Some(marker_path)),
         }
     }
 
@@ -1682,17 +1712,8 @@ impl BackupService {
             .map_err(|err| io_err("バックアップ一覧の読み取りに失敗しました", err))?
         {
             let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("sqlite3")
-                || path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(is_pending_restore_name)
-            {
+            let Some(metadata) = listed_metadata(&entry).await else {
                 continue;
-            }
-            let metadata = match entry.metadata().await {
-                Ok(metadata) if metadata.is_file() => metadata,
-                _ => continue, // skip subdirectories / files that vanished mid-scan
             };
             let file_name = entry.file_name().to_string_lossy().to_string();
             let created_at = iso_datetime_from_system_time(
@@ -1730,6 +1751,53 @@ impl BackupService {
                 io_err("バックアップファイルの読み取りに失敗しました", err)
             }
         })
+    }
+
+    /// Delete one backup and answer its size in bytes (Issue #1331). It cannot
+    /// be undone, so only what [`list`](Self::list) shows can be deleted: a
+    /// regular file whose name is exactly `file_name`, case included (Windows
+    /// would open `A.sqlite3` for `a.sqlite3`, and the audit row must carry
+    /// the file's real name). Anything else is `NotFound`, as is a file that
+    /// is already gone.
+    ///
+    /// Refused while `restore-in-progress` is there: the unfinished restore may
+    /// still need its `pre-restore-*` copy. A staged restore is a copy of its
+    /// source, so deleting the source leaves the reservation as it is.
+    pub async fn delete(&self, file_name: &str) -> Result<u64, BantoError> {
+        self.sqlite_pool()?; // SQLite-only feature; Postgres handle -> explicit error.
+        let path = self.safe_backup_path(file_name)?;
+        let not_found = || BantoError::NotFound {
+            resource: "backups".to_string(),
+            id: file_name.to_string(),
+        };
+        let failed = |err| io_err("バックアップの削除に失敗しました", err);
+
+        let mut entries = match tokio::fs::read_dir(self.scope_dir()?).await {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(not_found()),
+            Err(err) => return Err(failed(err)),
+        };
+        let size = loop {
+            let Some(entry) = entries.next_entry().await.map_err(failed)? else {
+                return Err(not_found());
+            };
+            if entry.file_name() == std::ffi::OsStr::new(file_name) {
+                break listed_metadata(&entry).await.ok_or_else(not_found)?.len();
+            }
+        };
+
+        if self.unfinished_restore_marker().await?.is_some() {
+            return Err(BantoError::Other(
+                "前回のリストアの後片付けがまだ終わっていないため、バックアップを削除できません（進行の記録 restore-in-progress が残っています）。\
+                 アプリを再起動して後片付けを終えてから、もう一度削除してください"
+                    .to_string(),
+            ));
+        }
+        match tokio::fs::remove_file(&path).await {
+            Ok(()) => Ok(size),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(not_found()),
+            Err(err) => Err(failed(err)),
+        }
     }
 
     /// Stage a restore from an EXISTING backup in `backups/` (spec M17:
