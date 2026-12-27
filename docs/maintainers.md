@@ -50,6 +50,11 @@
 `dependency-audit.yml`（#1342）は ci.yml の `audit` と同じ監査に開発依存の `pnpm audit --dev` を足したもの。
 監査の内容を変えるときは両方を揃える。
 
+週次を持つワークフローで `concurrency` を置くときは、group に `github.event_name` を入れる。
+push や手動の実行が週次を止めると、起票されず、その週の知らせが失われる。
+派生アプリで動くワークフローは、アプリを `--filter <名前>` で指さず `working-directory` で指定する
+（対象の無い `--filter` は終了コード 0 で通る。`scripts/rename.test.mjs` が検査する）。
+
 **配布ビルド**（`desktop-bundle.yml`、#1345）: `tauri:build:windows` を通しで回し、`scripts/verify-desktop-bundle.mjs` で
 インストーラの中身（名前、本体と昇格ヘルパー、LAN 向けの Web UI）を検査する。週次と手動のほか、バンドルの設定や
 検査を触る PR でだけ走る（必須ではない）。インストーラもアプリも起動しないので、起動の確認は §2.6 の手順のまま。

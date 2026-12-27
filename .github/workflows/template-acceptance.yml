@@ -95,7 +95,8 @@ on:
       # display プリセットのアンカー対象（e2e / CI 定義も書き換える）
       - 'e2e/**'
       - 'package.json'
-      - '.github/workflows/ci.yml'
+      # rename.test.mjs がワークフローの `--filter` を検査する
+      - '.github/workflows/**'
   pull_request:
     paths:
       - 'scripts/rename.mjs'
@@ -158,15 +159,18 @@ on:
       # display プリセットのアンカー対象（e2e / CI 定義も書き換える）
       - 'e2e/**'
       - 'package.json'
-      - '.github/workflows/ci.yml'
+      # rename.test.mjs がワークフローの `--filter` を検査する
+      - '.github/workflows/**'
   workflow_dispatch:
 
 # 既定の権限は読み取りだけ。書き込みの要るジョブは、そのジョブに permissions を書く（#1342）。
 permissions:
   contents: read
 
+# きっかけごとに分ける。同じ ref の push や手動の実行が週次を止めると、起票は schedule の
+# 失敗のときだけなので、その週の失敗の知らせが失われる。
 concurrency:
-  group: template-acceptance-${{ github.ref }}
+  group: template-acceptance-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

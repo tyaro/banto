@@ -1,0 +1,2 @@
+- ci(repo): 週次の `tauri-check.yml`・`template-acceptance.yml` が、同じ ref の push や手動の実行に取り消されないようにした（起票は週次の失敗だけなので、取り消されると知らせが失われた）。`ci.yml` の i18n の検査は、rename した派生アプリで何も compile せず緑になっていたので、名前に依存しない指定に直した（#1415）。
+  - **B（コピーしたテンプレート）**: `.github/workflows/ci.yml`・`.github/workflows/tauri-check.yml` を取り込む。rename 済みのアプリは、自分で足したワークフローの `--filter admin-template` も確かめる。
