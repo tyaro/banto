@@ -74,7 +74,7 @@ pub use audit::{
 #[cfg(feature = "identity")]
 pub(crate) use auth::auth_status_router;
 pub use auth::{extra_auth_router, AuthStatusExtras};
-pub use backups::{backups_router, start_postgres_backup};
+pub use backups::{backups_router, delete_backup, start_postgres_backup, BackupToDelete};
 pub use config_drafts::{
     config_changed_event, config_draft_changed_event, config_drafts_router, ConfigDraftsAccess,
     ConfigDraftsGate, DEFAULT_CONFIG_HISTORY_PAGE,

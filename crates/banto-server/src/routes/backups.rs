@@ -55,6 +55,127 @@ pub fn start_postgres_backup(
     Ok(operation)
 }
 
+/// The one backup a delete names (Issue #1331).
+pub enum BackupToDelete<'a> {
+    /// A SQLite backup, by file name and the `version` the list gave for it.
+    Sqlite {
+        file_name: &'a str,
+        version: &'a str,
+    },
+    /// A PostgreSQL set, by the id the history shows.
+    Postgres(&'a str),
+}
+
+/// Delete one backup and record it. Called only after the admin guard, by the
+/// REST routes and the desktop commands alike, so that the two paths write the
+/// same row but for `origin` (conventions section 1). A refused target
+/// (`Validation`, `NotFound`, `Conflict`, no PostgreSQL backup configured) leaves none.
+pub async fn delete_backup(
+    backup: &BackupService,
+    audit: &AuditLogService,
+    actor: &AuditActor,
+    origin: &str,
+    target: BackupToDelete<'_>,
+) -> Result<(), banto_core::BantoError> {
+    use banto_core::BantoError;
+    let (result, entity_id) = match target {
+        BackupToDelete::Sqlite { file_name, version } => (
+            backup.delete(file_name, version).await,
+            file_name.to_string(),
+        ),
+        // The name the creation of the same set was recorded under.
+        BackupToDelete::Postgres(id) => (
+            backup.delete_postgres_backup(id).await,
+            format!("{id}.dump"),
+        ),
+    };
+    match result {
+        Ok(size) => {
+            record_write_as(
+                audit,
+                Some(actor),
+                origin,
+                "delete",
+                "backups",
+                Some(&entity_id),
+                Some(json!({ "sizeBytes": size })),
+            )
+            .await;
+            Ok(())
+        }
+        Err(
+            err @ (BantoError::Validation { .. }
+            | BantoError::NotFound { .. }
+            | BantoError::Conflict { .. }
+            | BantoError::BadRequest(_)),
+        ) => Err(err),
+        Err(err) => {
+            record_failed_as(
+                audit,
+                actor,
+                origin,
+                "delete",
+                "backups",
+                Some(&entity_id),
+                Some(json!({ "error": err.to_string() })),
+            )
+            .await;
+            Err(err)
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct DeleteBackupQuery {
+    version: Option<String>,
+}
+
+/// `DELETE /api/backups/{fileName}?version=`: `version` is the list's, so a
+/// list that is out of date cannot delete another file of the same name.
+async fn backups_delete_handler(
+    State(state): State<BackupsState>,
+    axum::Extension(actor): axum::Extension<AuditActor>,
+    Path(file_name): Path<String>,
+    Query(query): Query<DeleteBackupQuery>,
+) -> Result<StatusCode, ApiError> {
+    let Some(version) = query.version else {
+        return Err(ApiError(BantoError::Validation {
+            field_errors: vec![banto_core::FieldError {
+                field: "version".to_string(),
+                message: "一覧で得た version を指定してください".to_string(),
+            }],
+        }));
+    };
+    delete_backup(
+        &state.backup,
+        &state.audit,
+        &actor,
+        "rest",
+        BackupToDelete::Sqlite {
+            file_name: &file_name,
+            version: &version,
+        },
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn postgres_backups_delete_handler(
+    State(state): State<BackupsState>,
+    axum::Extension(actor): axum::Extension<AuditActor>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    delete_backup(
+        &state.backup,
+        &state.audit,
+        &actor,
+        "rest",
+        BackupToDelete::Postgres(&id),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn postgres_backups_create(
     State(state): State<BackupsState>,
     axum::Extension(actor): axum::Extension<AuditActor>,
@@ -288,7 +409,14 @@ pub fn backups_router(backup: BackupService, audit: AuditLogService, auth: AuthS
             "/api/backups/pending-restore",
             get(backups_pending_status).delete(backups_cancel_pending),
         )
-        .route("/api/backups/{fileName}", get(backups_download_handler))
+        .route(
+            "/api/postgres-backups/{id}",
+            axum::routing::delete(postgres_backups_delete_handler),
+        )
+        .route(
+            "/api/backups/{fileName}",
+            get(backups_download_handler).delete(backups_delete_handler),
+        )
         .route(
             "/api/backups/{fileName}/restore",
             post(backups_restore_from_existing),

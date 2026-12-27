@@ -8,16 +8,22 @@
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		createPostgresBackup,
+		deletePostgresBackup,
 		getPostgresBackups,
 		type PostgresBackupStatus,
 		type PostgresOperation
 	} from '#lib/banto/backupsAdmin.js';
-	import { formatBytes } from './shared';
+	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+	import { errorMessage, formatBytes } from './shared';
 
+	const notify = createUserNotify();
 	let status = $state<PostgresBackupStatus>();
 	let reading = $state(false);
 	let readError = $state<ProviderError | null>(null);
 	let submitting = $state(false);
+	let deleting = $state(false);
+	// A read that was in flight when a delete finished may still list the set.
+	let outdated = false;
 	let awaitingReceipt = $state(false);
 	let notice = $state<'conflict' | 'unknown' | null>(null);
 	// Only the POST receipt identifies our request. GET reports the latest job
@@ -98,7 +104,33 @@
 			}
 		} finally {
 			reading = false;
+			if (outdated) {
+				outdated = false;
+				void refresh();
+			}
 		}
+	}
+
+	async function remove(row: PostgresBackupStatus['history'][number]) {
+		const confirmed = await confirmAction({
+			title: m['backup.deleteConfirmTitle'](),
+			message: m['backup.deleteConfirm']({ target: `${row.finishedUtc} UTC\n${row.id}` }),
+			confirmLabel: m['common.delete'](),
+			danger: true
+		});
+		if (!confirmed || disposed || deleting) return;
+		deleting = true;
+		try {
+			await deletePostgresBackup(row.id);
+			if (accepted?.id === row.id) accepted = undefined;
+			notify('success', m['backup.deleted']());
+		} catch (err) {
+			notify('error', errorMessage(err));
+		}
+		// Also after a failure: the set may already be out of the history.
+		if (reading) outdated = true;
+		else await refresh();
+		deleting = false;
 	}
 
 	async function create() {
@@ -206,6 +238,19 @@
 									: m['backup.attachmentCount']({ count: row.attachmentCount })}
 							</span>
 							<span class="file-name">{row.id}</span>
+						</div>
+						<div class="backup-actions">
+							<button
+								type="button"
+								class="banto-btn banto-btn--danger"
+								onclick={() => remove(row)}
+								disabled={deleting}
+								aria-label={m['backup.deleteLabel']({
+									target: `${row.finishedUtc} UTC (${row.id})`
+								})}
+							>
+								{m['common.delete']()}
+							</button>
 						</div>
 					</li>
 				{/each}

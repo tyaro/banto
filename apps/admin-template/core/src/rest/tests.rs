@@ -6872,3 +6872,95 @@ async fn in_no_login_mode_an_app_grant_acts_as_its_spec_says() {
         .unwrap()
         .is_some());
 }
+
+/// Issue #1331: `DELETE /api/backups/{fileName}` removes the file and writes
+/// one `delete` row; a name that is not there is 404 and writes none.
+#[tokio::test]
+async fn admin_can_delete_a_backup_and_it_is_audited() {
+    let (router, _dir, admin, editor, viewer) = router_with_role_tokens_and_backup().await;
+    let created = router
+        .clone()
+        .oneshot(post_bytes_auth("/api/backups", &admin, Vec::new()))
+        .await
+        .unwrap();
+    let info = body_json(created).await;
+    let file_name = info["fileName"].as_str().unwrap().to_string();
+    let bare = format!("/api/backups/{file_name}");
+    let path = format!("{bare}?version={}", info["version"].as_str().unwrap());
+
+    // Without the list's version, or with another one, nothing is deleted.
+    for (path, status) in [
+        (bare.clone(), StatusCode::UNPROCESSABLE_ENTITY),
+        (format!("{bare}?version=0-0"), StatusCode::CONFLICT),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(delete_auth(&path, &admin))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
+    for (token, status) in [
+        (&editor[..], StatusCode::FORBIDDEN),
+        (&viewer[..], StatusCode::FORBIDDEN),
+        ("invalid", StatusCode::UNAUTHORIZED),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(delete_auth(&path, token))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
+    let list = router
+        .clone()
+        .oneshot(get_auth("/api/backups", &admin))
+        .await
+        .unwrap();
+    assert_eq!(body_json(list).await.as_array().unwrap().len(), 1);
+
+    let deleted = router
+        .clone()
+        .oneshot(delete_auth(&path, &admin))
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    let again = router
+        .clone()
+        .oneshot(delete_auth(&path, &admin))
+        .await
+        .unwrap();
+    assert_eq!(again.status(), StatusCode::NOT_FOUND);
+    // PostgreSQL backup is not configured here.
+    let postgres = router
+        .clone()
+        .oneshot(delete_auth(
+            "/api/postgres-backups/00000000-0000-0000-0000-000000000001",
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(postgres.status(), StatusCode::BAD_REQUEST);
+    let list = router
+        .clone()
+        .oneshot(get_auth("/api/backups", &admin))
+        .await
+        .unwrap();
+    assert_eq!(body_json(list).await, json!([]));
+
+    let rows = audit_rows_as(&router, &admin).await;
+    let rows: Vec<_> = rows.iter().filter(|r| r["resource"] == "backups").collect();
+    let denied = rows.iter().filter(|r| r["action"] == "denied").count();
+    assert_eq!(denied, 2, "{rows:?}");
+    let deletes: Vec<_> = rows.iter().filter(|r| r["action"] == "delete").collect();
+    assert_eq!(deletes.len(), 1, "{rows:?}");
+    assert_eq!(deletes[0]["result"], "ok");
+    assert_eq!(deletes[0]["origin"], "rest");
+    assert_eq!(deletes[0]["actorUsername"], "manager");
+    assert_eq!(deletes[0]["entityId"], file_name.as_str());
+    let detail = deletes[0]["detail"].as_str().unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(detail).unwrap(),
+        json!({ "sizeBytes": info["sizeBytes"] })
+    );
+}

@@ -22,6 +22,8 @@ vi.mock('@banto/admin-core', async (importOriginal) => ({
 
 import {
 	createPostgresBackup,
+	deleteBackup,
+	deletePostgresBackup,
 	getPostgresBackups,
 	importBackupFile,
 	isTooLargeToImport,
@@ -32,7 +34,8 @@ const info = {
 	fileName: 'a.sqlite3',
 	sizeBytes: 5,
 	createdAt: '2026-01-01 00:00:00',
-	attachmentCount: 0
+	attachmentCount: 0,
+	version: '1-2'
 };
 
 beforeEach(() => {
@@ -161,6 +164,46 @@ describe('importBackupFile', () => {
 		await expect(importBackupFile(new File(['x'], 'a.sqlite3'))).rejects.toBeInstanceOf(
 			ProviderError
 		);
+		expect(invokeMock).not.toHaveBeenCalled();
+	});
+});
+
+describe('deleting a backup', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('sends DELETE to the REST endpoints', async () => {
+		setupMock.mode = 'server';
+		const fetchMock = vi
+			.fn()
+			.mockImplementation(() => Promise.resolve(new Response(null, { status: 204 })));
+		vi.stubGlobal('fetch', fetchMock);
+		await deleteBackup({ fileName: 'a b.sqlite3', version: '1-2' });
+		await deletePostgresBackup('run');
+		const headers = { Authorization: 'Bearer session', 'X-Banto-Client': 'banto' };
+		expect(fetchMock.mock.calls).toEqual(
+			['/api/backups/a%20b.sqlite3?version=1-2', '/api/postgres-backups/run'].map((path) => [
+				path,
+				{ method: 'DELETE', headers, body: undefined }
+			])
+		);
+	});
+
+	it('uses the corresponding desktop commands', async () => {
+		invokeMock.mockResolvedValue(undefined);
+		await deleteBackup({ fileName: 'a.sqlite3', version: '1-2' });
+		await deletePostgresBackup('run');
+		expect(invokeMock.mock.calls).toEqual([
+			['backups_delete', { fileName: 'a.sqlite3', version: '1-2' }],
+			['postgres_backups_delete', { id: 'run' }]
+		]);
+	});
+
+	it('is unavailable in demo mode', async () => {
+		setupMock.mode = 'demo';
+		await expect(deleteBackup({ fileName: 'a.sqlite3', version: '1-2' })).rejects.toBeInstanceOf(
+			ProviderError
+		);
+		await expect(deletePostgresBackup('run')).rejects.toBeInstanceOf(ProviderError);
 		expect(invokeMock).not.toHaveBeenCalled();
 	});
 });

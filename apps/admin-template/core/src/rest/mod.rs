@@ -68,6 +68,8 @@
 //! | POST   | `/api/backups/{fileName}/restore` | -   | 204 (admin)             |
 //! | GET    | `/api/backups/pending-restore` | -      | `PendingRestoreInfo \| null` (admin) |
 //! | DELETE | `/api/backups/pending-restore` | -      | 204 (admin)             |
+//! | DELETE | `/api/backups/{fileName}?version=` | - | 204, 409 when the name is another file now (admin, Issue #1331) |
+//! | DELETE | `/api/postgres-backups/{id}` | -        | 204 (admin, Issue #1331) |
 //! | POST   | `/api/attachments/list` | `{resource,resourceId}` | `AttachmentMeta[]` (any role, spec M20) |
 //! | GET    | `/api/attachments/{id}/download` | -    | raw bytes, `Content-Disposition: attachment` (any role) |
 //! | GET    | `/api/attachments/{id}/thumbnail` | -   | `image/jpeg`, 404 if none (any role) |
@@ -232,7 +234,8 @@
 //! `/api/users/*`/`/api/audit-log/*` are. `POST /api/backups` records
 //! `action: "backup"`; either restore-staging route records
 //! `action: "restore_staged"`; `DELETE /api/backups/pending-restore` records
-//! `action: "restore_cancelled"` - all `resource: "backups"`. Reads (`GET
+//! `action: "restore_cancelled"`; deleting a backup records
+//! `action: "delete"` - all `resource: "backups"`. Reads (`GET
 //! /api/backups`, the per-file download, `GET .../pending-restore`) are
 //! never audited, same "read routes are never audited" convention as
 //! everywhere else in this module. `action: "restore_applied"` is

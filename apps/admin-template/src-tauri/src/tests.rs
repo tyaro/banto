@@ -823,6 +823,59 @@ async fn postgres_backups_guard_precedes_availability() {
         .all(|r| r.action == "denied" && r.origin == "tauri"));
 }
 
+/// Issue #1331: the desktop delete writes REST's row with `origin: "tauri"`,
+/// and is refused (and recorded as denied) below `admin`.
+#[tokio::test]
+async fn backups_delete_is_for_admins_and_is_recorded() {
+    let (state, _dir) = app_state_with_tempdir().await;
+    let admin = state
+        .users
+        .create_user("manager", "password123", "管理者", Role::Admin)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(admin.clone())));
+    let info = backups_create_body(&state).await.expect("create");
+
+    let viewer = state
+        .users
+        .create_user("viewer", "password123", "閲覧者", Role::Viewer)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(viewer)));
+    let err = backups_delete_body(&state, &info.file_name, &info.version)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Forbidden));
+    let err = postgres_backups_delete_body(&state, "00000000-0000-0000-0000-000000000001")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Forbidden));
+    assert_eq!(state.backup.list().await.unwrap().len(), 1);
+
+    state.set_session_for_test(Some(DesktopSession::Account(admin)));
+    backups_delete_body(&state, &info.file_name, &info.version)
+        .await
+        .expect("delete");
+    assert!(state.backup.list().await.unwrap().is_empty());
+
+    let audit = state
+        .audit
+        .list(ListParams::default())
+        .await
+        .expect("audit list");
+    let denied = audit.rows.iter().filter(|r| r.action == "denied").count();
+    assert_eq!(denied, 2);
+    let deletes: Vec<_> = audit.rows.iter().filter(|r| r.action == "delete").collect();
+    assert_eq!(deletes.len(), 1, "{:?}", audit.rows);
+    assert_eq!(deletes[0].resource, "backups");
+    assert_eq!(
+        deletes[0].entity_id.as_deref(),
+        Some(info.file_name.as_str())
+    );
+    assert_eq!(deletes[0].origin, "tauri");
+    assert_eq!(deletes[0].result, "ok");
+}
+
 /// A `viewer` cannot create a backup (spec M17: "admin以外は全API 403"
 /// on the Tauri side too).
 #[tokio::test]

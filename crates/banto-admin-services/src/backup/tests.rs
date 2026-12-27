@@ -1319,3 +1319,161 @@ async fn the_read_checks_tell_a_failed_read_from_a_bad_candidate() {
         );
     }
 }
+
+#[tokio::test]
+async fn delete_removes_only_the_named_backup() {
+    let (svc, _dir) = service().await;
+    let first = svc.create_at("2026-01-01 00:00:00").await.unwrap();
+    let second = svc.create_at("2026-01-02 00:00:00").await.unwrap();
+
+    assert_eq!(
+        svc.delete(&first.file_name, &first.version).await.unwrap(),
+        first.size_bytes
+    );
+    assert_eq!(
+        names_in_backups_dir(&svc).await,
+        vec![second.file_name.clone()]
+    );
+    // Already gone.
+    assert!(matches!(
+        svc.delete(&first.file_name, &first.version).await,
+        Err(BantoError::NotFound { .. })
+    ));
+}
+
+#[tokio::test]
+async fn delete_refuses_everything_the_list_does_not_show() {
+    let (svc, _dir) = service().await;
+    let kept = svc.create().await.unwrap();
+    let dir = svc.scope_dir().unwrap();
+    std::fs::write(dir.join(PENDING_RESTORE_FILE_NAME), b"pending").unwrap();
+    std::fs::write(dir.join(".backup-1.tmp"), b"temp").unwrap();
+    std::fs::create_dir(dir.join("folder.sqlite3")).unwrap();
+    let before = names_in_backups_dir(&svc).await;
+
+    for name in [
+        "../admin-template.sqlite3",
+        "..\\x.sqlite3",
+        "sub/x.sqlite3",
+        "..",
+        PENDING_RESTORE_FILE_NAME,
+        "RESTORE-PENDING.sqlite3",
+        ".backup-1.tmp",
+        "",
+    ] {
+        assert!(
+            matches!(
+                svc.delete(name, &kept.version).await,
+                Err(BantoError::Validation { .. })
+            ),
+            "{name:?}"
+        );
+    }
+    let other_case = kept.file_name.replacen("banto-", "BANTO-", 1);
+    for name in ["missing.sqlite3", "folder.sqlite3", other_case.as_str()] {
+        assert!(
+            matches!(
+                svc.delete(name, &kept.version).await,
+                Err(BantoError::NotFound { .. })
+            ),
+            "{name:?}"
+        );
+    }
+    assert_eq!(names_in_backups_dir(&svc).await, before);
+}
+
+#[tokio::test]
+async fn deleting_the_source_leaves_the_staged_restore_applicable() {
+    let (svc, _dir) = service().await;
+    let source = svc.create().await.unwrap();
+    svc.stage_restore_from_file(&source.file_name)
+        .await
+        .unwrap();
+
+    svc.delete(&source.file_name, &source.version)
+        .await
+        .unwrap();
+
+    assert!(svc.pending_restore().await.is_some());
+    let db_path = svc.db_path.clone();
+    svc.db.as_sqlite().unwrap().close().await;
+    let applied = BackupService::apply_pending_restore_at_startup(&db_path, &test_manifest()).await;
+    assert!(matches!(applied, Ok(Some(_))), "{applied:?}");
+}
+
+#[tokio::test]
+async fn delete_is_refused_while_a_restore_is_unfinished() {
+    let (svc, _dir) = service().await;
+    let kept = svc.create().await.unwrap();
+    let marker = svc.scope_dir().unwrap().join(RESTORE_IN_PROGRESS_FILE_NAME);
+    std::fs::write(&marker, b"committed").unwrap();
+
+    let err = svc
+        .delete(&kept.file_name, &kept.version)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Other(_)), "{err:?}");
+    assert!(err.to_string().contains("削除できません"), "{err}");
+    assert_eq!(svc.list().await.unwrap().len(), 1);
+}
+
+/// The list one administrator still has open must not delete the file another
+/// one has since put under the same name.
+#[tokio::test]
+async fn delete_refuses_another_file_under_the_same_name() {
+    let (svc, _dir) = service().await;
+    let seen = svc.create().await.unwrap();
+    // `create` and `list` agree on the version.
+    assert_eq!(svc.list().await.unwrap()[0].version, seen.version);
+    let bytes = svc.read(&seen.file_name).await.unwrap();
+    svc.delete(&seen.file_name, &seen.version).await.unwrap();
+    // Same name, same content, same size: only the file is another one.
+    let imported = svc
+        .import_from_bytes(&seen.file_name, &bytes)
+        .await
+        .unwrap();
+    assert_eq!(imported.file_name, seen.file_name);
+    assert_eq!(imported.size_bytes, seen.size_bytes);
+
+    for stale in [seen.version.as_str(), ""] {
+        assert!(matches!(
+            svc.delete(&seen.file_name, stale).await,
+            Err(BantoError::Conflict { .. })
+        ));
+    }
+    let listed = svc.list().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].version, imported.version);
+    svc.delete(&seen.file_name, &listed[0].version)
+        .await
+        .unwrap();
+}
+
+/// A file put there by hand that keeps the name, the size and the mtime of the
+/// one in the list is still another file.
+#[tokio::test]
+async fn delete_refuses_another_file_with_the_same_mtime_and_size() {
+    let (svc, _dir) = service().await;
+    let seen = svc.create().await.unwrap();
+    let path = svc.scope_dir().unwrap().join(&seen.file_name);
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let metadata = std::fs::metadata(&path).unwrap();
+    assert_eq!(metadata.modified().unwrap(), modified);
+    assert_eq!(metadata.len(), seen.size_bytes);
+
+    assert!(matches!(
+        svc.delete(&seen.file_name, &seen.version).await,
+        Err(BantoError::Conflict { .. })
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}

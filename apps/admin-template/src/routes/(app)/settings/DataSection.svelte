@@ -23,6 +23,7 @@
 	import {
 		cancelPendingRestore,
 		createBackup,
+		deleteBackup,
 		downloadBackup,
 		importBackupFile,
 		isTooLargeToImport,
@@ -130,6 +131,7 @@
 	let creatingBackup = $state(false);
 	let stagingRestore = $state(false);
 	let importingBackup = $state(false);
+	let deletingBackup = $state(false);
 	let cancellingRestore = $state(false);
 	let restoreFileInput: HTMLInputElement | undefined = $state();
 	let importFileInput: HTMLInputElement | undefined = $state();
@@ -152,6 +154,26 @@
 		} finally {
 			creatingBackup = false;
 		}
+	}
+
+	async function handleDeleteBackup(backup: BackupInfo): Promise<void> {
+		const confirmed = await confirmAction({
+			title: m['backup.deleteConfirmTitle'](),
+			message: m['backup.deleteConfirm']({ target: backup.fileName }),
+			confirmLabel: m['common.delete'](),
+			danger: true
+		});
+		if (!confirmed || deletingBackup) return;
+		deletingBackup = true;
+		try {
+			await deleteBackup(backup);
+			notify('success', m['backup.deleted']());
+		} catch (err) {
+			notify('error', errorMessage(err));
+		}
+		// Also after a failure: the list may be what was out of date.
+		await backupsRead.load();
+		deletingBackup = false;
 	}
 
 	async function handleDownloadBackup(fileName: string): Promise<void> {
@@ -480,6 +502,15 @@
 												disabled={stagingRestore}
 											>
 												{m['backup.restoreFromThis']()}
+											</button>
+											<button
+												type="button"
+												class="banto-btn banto-btn--danger"
+												onclick={() => handleDeleteBackup(backup)}
+												disabled={deletingBackup}
+												aria-label={m['backup.deleteLabel']({ target: backup.fileName })}
+											>
+												{m['common.delete']()}
 											</button>
 										</div>
 									</li>

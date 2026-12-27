@@ -109,6 +109,112 @@ fn is_pending_restore_name(file_name: &str) -> bool {
     file_name.eq_ignore_ascii_case(PENDING_RESTORE_FILE_NAME)
 }
 
+/// What makes a directory entry of the scope directory a backup, shared by
+/// [`BackupService::list`] and [`BackupService::delete`]: a regular file (no
+/// symlink or directory) named `*.sqlite3` that is not the staged restore.
+/// `None` also for a file that vanished mid-scan.
+async fn listed_metadata(entry: &tokio::fs::DirEntry) -> Option<std::fs::Metadata> {
+    let path = entry.path();
+    if path.extension().and_then(|ext| ext.to_str()) != Some("sqlite3")
+        || path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_pending_restore_name)
+    {
+        return None;
+    }
+    // Asked of the file, not of the directory entry: on Windows the entry can
+    // lag behind the file, and `file_version` must come out the same every time.
+    tokio::fs::symlink_metadata(&path)
+        .await
+        .ok()
+        .filter(|metadata| metadata.is_file())
+}
+
+/// Which file a name in the list stood for. A name can be used again (delete,
+/// then import a file of that name), so [`BackupService::delete`] asks for this
+/// besides the name. For equality only.
+///
+/// The full-resolution mtime and the size, and what a copy that keeps the mtime
+/// does not carry over ([`file_identity`]). A change that is not another file
+/// (a `chmod`) can also make a new version; the only cost is to read the list
+/// again. Empty when any part cannot be read: such a file cannot be told from
+/// another one, and `delete` refuses it.
+async fn file_version(path: &Path, metadata: &std::fs::Metadata) -> String {
+    let Ok(modified) = metadata.modified() else {
+        return String::new();
+    };
+    let modified = match modified.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(since) => since.as_nanos().to_string(),
+        Err(before) => format!("-{}", before.duration().as_nanos()),
+    };
+    match file_identity(path, metadata).await {
+        Some(identity) => format!("{modified}_{}_{identity}", metadata.len()),
+        None => String::new(),
+    }
+}
+
+/// The inode and its change time.
+#[cfg(unix)]
+async fn file_identity(_: &Path, metadata: &std::fs::Metadata) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    Some(format!(
+        "{}.{}.{}",
+        metadata.ino(),
+        metadata.ctime(),
+        metadata.ctime_nsec()
+    ))
+}
+
+/// The volume serial number and the file index. The creation time alone would
+/// not do: Windows gives a name that is used again within seconds the creation
+/// time of the file before it.
+#[cfg(windows)]
+async fn file_identity(path: &Path, _: &std::fs::Metadata) -> Option<String> {
+    use std::{
+        ffi::c_void,
+        os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    };
+    // MetadataExt::file_index is still unstable (windows_by_handle).
+    // https://learn.microsoft.com/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information
+    // BY_HANDLE_FILE_INFORMATION is 13 DWORDs; the ones used here:
+    const VOLUME_SERIAL: usize = 7;
+    const INDEX_HIGH: usize = 11;
+    const INDEX_LOW: usize = 12;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileInformationByHandle(handle: *mut c_void, info: *mut [u32; 13]) -> i32;
+    }
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        // No access asked for: only the attributes are read, and a file another
+        // program holds open does not refuse it.
+        let file = std::fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .ok()?;
+        let mut info = [0u32; 13];
+        // SAFETY: the borrowed handle remains open; info is writable for the
+        // exact size of the struct. The API retains neither pointer.
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        let index = (u64::from(info[INDEX_HIGH]) << 32) | u64::from(info[INDEX_LOW]);
+        // 0 and all ones: the file system has no such number to give.
+        (ok != 0 && index != 0 && index != u64::MAX)
+            .then(|| format!("{}.{index}", info[VOLUME_SERIAL]))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[cfg(not(any(unix, windows)))]
+async fn file_identity(_: &Path, _: &std::fs::Metadata) -> Option<String> {
+    None
+}
+
 /// The largest backup file taken in as one in-memory body: LAN's
 /// `POST /api/backups/restore` upload (`banto-server`'s `backups_router`
 /// body limit, spec M17: "サイズ上限（例256MB）を設ける") and the desktop's
@@ -476,6 +582,9 @@ pub struct BackupInfo {
     /// it leaves the attachments directory as it is. `Some(0)`: a complete
     /// backup of a database that has no attachments.
     pub attachment_count: Option<u64>,
+    /// Which file this is, for [`BackupService::delete`]: the name can stand
+    /// for another file later. Opaque; compare for equality only.
+    pub version: String,
 }
 
 /// The currently-staged restore, if any (spec M17). `staged_at` is the
@@ -1307,6 +1416,11 @@ pub struct BackupService {
     /// name, and a rename replaces an existing file on Windows, so two runs
     /// must not pick the same free name.
     create_lock: Arc<tokio::sync::Mutex<()>>,
+    /// One delete at a time, so the file that was checked is the file that is
+    /// removed: nothing here replaces a name that is taken, so only another
+    /// delete could free it in between. Not `create_lock`: a delete must not
+    /// wait for a long backup.
+    delete_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl BackupService {
@@ -1318,6 +1432,7 @@ impl BackupService {
             migrations: None,
             attachments_dir: None,
             create_lock: Arc::new(tokio::sync::Mutex::new(())),
+            delete_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -1415,15 +1530,24 @@ impl BackupService {
     /// (with nothing else in play). A marker that cannot be looked at counts
     /// as there.
     async fn refuse_while_a_restore_is_unfinished(&self) -> Result<(), BantoError> {
-        let marker_path = self.scope_dir()?.join(RESTORE_IN_PROGRESS_FILE_NAME);
-        match tokio::fs::try_exists(&marker_path).await {
-            Ok(false) => Ok(()),
-            _ => Err(BantoError::Other(format!(
+        match self.unfinished_restore_marker().await? {
+            None => Ok(()),
+            Some(marker_path) => Err(BantoError::Other(format!(
                 "前回のリストアの後片付けがまだ終わっていないため、新しいリストアを予約できません（進行の記録 {} が残っています）。\
                  アプリを再起動すると後片付けの続きを行います。再起動しても残る場合は、起動時のログに出る原因\
                  （ファイルやフォルダを開いているほかのプログラム・権限・空き容量）を取り除いてください",
                 marker_path.display()
             ))),
+        }
+    }
+
+    /// The `restore-in-progress` marker, when it is still there (or cannot be
+    /// looked at, which counts as there).
+    async fn unfinished_restore_marker(&self) -> Result<Option<PathBuf>, BantoError> {
+        let marker_path = self.scope_dir()?.join(RESTORE_IN_PROGRESS_FILE_NAME);
+        match tokio::fs::try_exists(&marker_path).await {
+            Ok(false) => Ok(None),
+            _ => Ok(Some(marker_path)),
         }
     }
 
@@ -1520,6 +1644,7 @@ impl BackupService {
                 metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             ),
             attachment_count,
+            version: file_version(&path, &metadata).await,
         })
     }
 
@@ -1647,6 +1772,7 @@ impl BackupService {
                 metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             ),
             attachment_count,
+            version: file_version(out, &metadata).await,
         })
     }
 
@@ -1682,17 +1808,8 @@ impl BackupService {
             .map_err(|err| io_err("バックアップ一覧の読み取りに失敗しました", err))?
         {
             let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("sqlite3")
-                || path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(is_pending_restore_name)
-            {
+            let Some(metadata) = listed_metadata(&entry).await else {
                 continue;
-            }
-            let metadata = match entry.metadata().await {
-                Ok(metadata) if metadata.is_file() => metadata,
-                _ => continue, // skip subdirectories / files that vanished mid-scan
             };
             let file_name = entry.file_name().to_string_lossy().to_string();
             let created_at = iso_datetime_from_system_time(
@@ -1703,6 +1820,7 @@ impl BackupService {
                 size_bytes: metadata.len(),
                 created_at,
                 attachment_count: embedded::embedded_attachment_count(&path).await,
+                version: file_version(&path, &metadata).await,
             });
         }
 
@@ -1730,6 +1848,73 @@ impl BackupService {
                 io_err("バックアップファイルの読み取りに失敗しました", err)
             }
         })
+    }
+
+    /// Delete one backup and answer its size in bytes (Issue #1331). It cannot
+    /// be undone, so only what [`list`](Self::list) shows can be deleted: a
+    /// regular file whose name is exactly `file_name`, case included (Windows
+    /// would open `A.sqlite3` for `a.sqlite3`, and the audit row must carry
+    /// the file's real name). Anything else is `NotFound`, as is a file that
+    /// is already gone.
+    ///
+    /// `version` is [`BackupInfo::version`] of the entry the caller saw. When
+    /// the name now stands for another file, this is a `Conflict` and nothing
+    /// is deleted.
+    ///
+    /// Refused while `restore-in-progress` is there: the unfinished restore may
+    /// still need its `pre-restore-*` copy. A staged restore is a copy of its
+    /// source, so deleting the source leaves the reservation as it is.
+    pub async fn delete(&self, file_name: &str, version: &str) -> Result<u64, BantoError> {
+        self.sqlite_pool()?; // SQLite-only feature; Postgres handle -> explicit error.
+        let path = self.safe_backup_path(file_name)?;
+        let not_found = || BantoError::NotFound {
+            resource: "backups".to_string(),
+            id: file_name.to_string(),
+        };
+        let failed = |err| io_err("バックアップの削除に失敗しました", err);
+
+        let _one_at_a_time = self.delete_lock.lock().await;
+        let mut entries = match tokio::fs::read_dir(self.scope_dir()?).await {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(not_found()),
+            Err(err) => return Err(failed(err)),
+        };
+        let metadata = loop {
+            let Some(entry) = entries.next_entry().await.map_err(failed)? else {
+                return Err(not_found());
+            };
+            if entry.file_name() == std::ffi::OsStr::new(file_name) {
+                break listed_metadata(&entry).await.ok_or_else(not_found)?;
+            }
+        };
+
+        let current = file_version(&path, &metadata).await;
+        if current.is_empty() {
+            return Err(BantoError::Other(
+                "ファイルを見分ける情報を保存先から読み取れず、一覧で見たものと同じか確かめられないため、削除しませんでした"
+                    .to_string(),
+            ));
+        }
+        if current != version {
+            return Err(BantoError::Conflict {
+                message: "同じ名前の別のバックアップに替わっているため、削除しませんでした。一覧を確かめてから、もう一度削除してください"
+                    .to_string(),
+                current: None,
+            });
+        }
+
+        if self.unfinished_restore_marker().await?.is_some() {
+            return Err(BantoError::Other(
+                "前回のリストアの後片付けがまだ終わっていないため、バックアップを削除できません（進行の記録 restore-in-progress が残っています）。\
+                 アプリを再起動して後片付けを終えてから、もう一度削除してください"
+                    .to_string(),
+            ));
+        }
+        match tokio::fs::remove_file(&path).await {
+            Ok(()) => Ok(metadata.len()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(not_found()),
+            Err(err) => Err(failed(err)),
+        }
     }
 
     /// Stage a restore from an EXISTING backup in `backups/` (spec M17:
@@ -1876,6 +2061,7 @@ impl BackupService {
                 metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             ),
             attachment_count: embedded::embedded_attachment_count(&path).await,
+            version: file_version(&path, &metadata).await,
         })
     }
 

@@ -51,6 +51,8 @@ export interface BackupInfo {
 	 * database without attachments.
 	 */
 	attachmentCount: number | null;
+	/** Which file the name stands for; {@link deleteBackup} sends it back. Opaque. */
+	version: string;
 }
 
 /** Mirrors `admin_template_core::backup::PendingRestoreInfo` (camelCase on the wire). */
@@ -202,6 +204,39 @@ export async function createPostgresBackup(): Promise<PostgresOperation> {
 	if (getBantoMode() === 'tauri')
 		return invokeCommand<PostgresOperation>('postgres_backups_create');
 	return httpRequest<PostgresOperation>('/api/postgres-backups', { method: 'POST' });
+}
+
+/** `admin`-only: delete one PostgreSQL backup set, by the id in the history. Cannot be undone. */
+export async function deletePostgresBackup(id: string): Promise<void> {
+	if (!isBackupsAvailable()) throw demoModeError();
+	if (getBantoMode() === 'tauri') {
+		await invokeCommand<void>('postgres_backups_delete', { id });
+		return;
+	}
+	await httpRequest<void>(`/api/postgres-backups/${encodeURIComponent(id)}`, {
+		method: 'DELETE',
+		expectNoContent: true
+	});
+}
+
+/**
+ * `admin`-only: delete one backup listed by `listBackups()`. Cannot be undone.
+ * Rejects with `conflict` when the name stands for another file by now.
+ */
+export async function deleteBackup({
+	fileName,
+	version
+}: Pick<BackupInfo, 'fileName' | 'version'>): Promise<void> {
+	if (!isBackupsAvailable()) throw demoModeError();
+	if (getBantoMode() === 'tauri') {
+		await invokeCommand<void>('backups_delete', { fileName, version });
+		return;
+	}
+	const query = new URLSearchParams({ version });
+	await httpRequest<void>(`/api/backups/${encodeURIComponent(fileName)}?${query.toString()}`, {
+		method: 'DELETE',
+		expectNoContent: true
+	});
 }
 
 /** `admin`-only: create a new backup (`VACUUM INTO`). */

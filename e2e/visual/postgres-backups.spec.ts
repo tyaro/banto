@@ -175,6 +175,26 @@ test('a lost receipt never replays creation or attributes a previous success to 
 	expect(state.posts).toBe(1);
 });
 
+test('a PostgreSQL backup is deleted only after confirmation', async ({ page }) => {
+	const state = await openData(page);
+	const deleted: string[] = [];
+	await page.route('**/api/postgres-backups/*', async (route) => {
+		deleted.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
+		state.history = [];
+		await route.fulfill({ status: 204 });
+	});
+	const remove = page.getByRole('button', { name: '削除: 2026-12-10 08:00:00 UTC (previous)' });
+	const dialog = page.getByRole('alertdialog', { name: 'バックアップの削除' });
+	await remove.click();
+	await expect(dialog).toContainText('previous');
+	await dialog.getByRole('button', { name: 'キャンセル' }).click();
+	expect(deleted).toEqual([]);
+	await remove.click();
+	await dialog.getByRole('button', { name: '削除', exact: true }).click();
+	await expect(page.getByText(/保存済みのバックアップはありません/)).toBeVisible();
+	expect(deleted).toEqual(['DELETE /api/postgres-backups/previous']);
+});
+
 test('a viewer cannot open the PostgreSQL backup controls', async ({ page }) => {
 	const state = await openData(page, 'viewer');
 	await expect(page).not.toHaveURL(/\/settings\/data$/);
