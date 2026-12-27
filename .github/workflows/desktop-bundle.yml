@@ -29,6 +29,9 @@ on:
       - 'scripts/verify-desktop-bundle.test.mjs'
       - 'scripts/build-fw-elev.mjs'
       - 'apps/admin-template/package.json'
+      # LAN 向けの Web UI の埋め込み（`embed-ui`、#478）の定義。
+      - 'apps/admin-template/core/Cargo.toml'
+      - 'apps/admin-template/core/src/assets.rs'
       - 'apps/admin-template/src-tauri/Cargo.toml'
       - 'apps/admin-template/src-tauri/tauri.conf.json'
       - 'apps/admin-template/src-tauri/tauri.fw-elev.conf.json'
@@ -38,9 +41,11 @@ on:
 permissions:
   contents: read
 
+# きっかけごとに分け、古い run を止めるのは PR の更新だけにする。main での手動の実行が週次を
+# 止めると、手動は起票しないので、その週の失敗の知らせが失われる。
 concurrency:
-  group: desktop-bundle-${{ github.ref }}
-  cancel-in-progress: true
+  group: desktop-bundle-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   bundle:
