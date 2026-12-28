@@ -3,7 +3,8 @@
   同じ規則で `-webkit-backdrop-filter` が無印より後ろにあると無印を捨てる。`-webkit-` を先に書く順にそろえ、
   `pnpm verify:architecture` の rule `backdrop-filter-order` で守る。ぼかした要素は中の `position: fixed` の基準に
   なるので、`SurfaceCard`・`Modal`・`Drawer`・ドックの面と窓は、中にモーダルが出ている間は自分のぼかしを外す
-  （中から開いた `Modal` が器の幅に閉じ込められない）。
+  （中から開いた `Modal` が器の幅に閉じ込められない）。閉じた `Menu` は配置に残さない（カードの中でページの高さを
+  伸ばしていた）。
   - **消費側への注意**: glass の見た目が変わる（standard・control-room は変わらない）。自分の CSS で両方を併記して
     いる所は `-webkit-` を先にする。glass のカードやドックの面の中に `position: fixed` の要素を自分で置いている所は、
     その器が基準になるので位置を確かめる（座標に出すメニューは `Menu` の `openAt()`）。

@@ -455,7 +455,7 @@ test.describe('three-pane workspace on a dock: kiosk', () => {
 		).toBeVisible();
 	});
 });
-
+// [scaffold:glass] begin
 // Glass: a pane has a `backdrop-filter`, so it is the containing block of the
 // `position: fixed` elements in it - unless a modal is open in it (DockedTree).
 test('glass: the row menu opens at the pointer, and a modal in a pane covers the window', async ({
@@ -464,6 +464,8 @@ test('glass: the row menu opens at the pointer, and a modal in a pane covers the
 	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await open(page);
+	const treePane = page.locator('.dock-pane').filter({ has: tree(page) });
+	await expect(treePane).toHaveCSS('backdrop-filter', /blur\(14px\)/);
 	const target = await row(page, 'プレス機').boundingBox();
 	if (!target) throw new Error('the row is not laid out');
 	const point = { x: Math.round(target.x + 40), y: Math.round(target.y + target.height / 2) };
@@ -476,14 +478,22 @@ test('glass: the row menu opens at the pointer, and a modal in a pane covers the
 	await page.keyboard.press('Escape');
 	await expect(menu).toBeHidden();
 
-	const inPane = await tree(page).evaluate((el) => {
+	const inPane = await treePane.evaluate((el) => {
+		const blur = () => getComputedStyle(el).backdropFilter;
+		const before = blur();
 		const probe = document.createElement('div');
 		probe.setAttribute('aria-modal', 'true');
 		probe.style.cssText = 'position: fixed; inset: 0';
 		el.append(probe);
 		const { x, y, width, height } = probe.getBoundingClientRect();
+		const during = blur();
 		probe.remove();
-		return { x, y, width, height };
+		return { during, restored: blur() === before, box: { x, y, width, height } };
 	});
-	expect(inPane).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+	expect(inPane).toEqual({
+		during: 'none',
+		restored: true,
+		box: { x: 0, y: 0, width: 1440, height: 900 }
+	});
 });
+// [scaffold:glass] end

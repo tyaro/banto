@@ -312,14 +312,13 @@ test('glass blurs the cards, the sidebar, the Modal, the Drawer and the Menu in 
 	await page.getByTestId('ui-demo-context-area').click({ button: 'right' });
 	await expect(page.getByRole('menu')).toHaveCSS('backdrop-filter', /blur\(14px\)/);
 });
-// [scaffold:glass] end
 
 // An element with a `backdrop-filter` is the containing block of its fixed
 // descendants, so the containers drop the blur while a modal is open in them.
 test('glass: a modal opened from inside a Drawer or a card still covers the window', async ({
 	page
 }) => {
-	await primeThemeAndAuth(page, DIAGONAL_MATRIX[1]);
+	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
 	await gotoDemo(page);
 	const windowBox = { x: 0, y: 0, width: 1440, height: 900 };
 
@@ -329,22 +328,44 @@ test('glass: a modal opened from inside a Drawer or a card still covers the wind
 		.locator('.surface-card')
 		.first()
 		.evaluate((card) => {
+			const blur = () => getComputedStyle(card).backdropFilter;
+			const before = blur();
 			const probe = document.createElement('div');
 			probe.setAttribute('aria-modal', 'true');
 			probe.style.cssText = 'position: fixed; inset: 0';
 			card.append(probe);
 			const { x, y, width, height } = probe.getBoundingClientRect();
+			const during = blur();
 			probe.remove();
-			return { x, y, width, height };
+			return { before, during, after: blur(), box: { x, y, width, height } };
 		});
-	expect(inCard).toEqual(windowBox);
+	expect(inCard.before).toContain('blur(14px)');
+	expect(inCard.during).toBe('none');
+	expect(inCard.after).toBe(inCard.before);
+	expect(inCard.box).toEqual(windowBox);
 
 	await page.getByTestId('ui-demo-open-drawer').click();
+	const drawer = page.getByRole('dialog', { name: '見本のドロワー' });
+	await expect(drawer).toHaveCSS('backdrop-filter', /blur\(14px\)/);
 	await page.getByTestId('ui-demo-open-nested').click();
 	const nested = page.getByRole('dialog', { name: '重ねたモーダル' });
 	await expect(nested).toBeVisible();
+	await expect(drawer).toHaveCSS('backdrop-filter', 'none');
 	expect(await nested.locator('xpath=..').boundingBox()).toEqual(windowBox);
+	await page.keyboard.press('Escape');
+	await expect(nested).toHaveCount(0);
+	await expect(drawer).toHaveCSS('backdrop-filter', /blur\(14px\)/);
 });
+
+// A closed Menu left in the layout of a blurred card made the page scroll.
+test('glass: the closed row menu in a card does not lengthen the users page', async ({ page }) => {
+	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
+	await page.goto('/users');
+	const card = page.locator('.surface-card').filter({ has: page.locator('.banto-grid') });
+	await expect(card).toHaveCSS('backdrop-filter', /blur\(14px\)/);
+	expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
+});
+// [scaffold:glass] end
 
 // Glass, with the Drawer panel forced to be a containing block (`will-change:
 // transform` - what an app's transform / filter does): the stacked Modal's backdrop then covers

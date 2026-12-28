@@ -414,6 +414,13 @@
 		flex-shrink: 0;
 	}
 
+	/* The `display: flex` above also wins over the UA's rule for a closed popover.
+	   Left in the layout, the closed menu is a fixed descendant of a glass card
+	   (its `backdrop-filter` is the containing block) and lengthens the page. */
+	.menu-popover:not(:popover-open) {
+		display: none;
+	}
+
 	.menu-popover:popover-open {
 		opacity: 1;
 		transform: translateY(0);
