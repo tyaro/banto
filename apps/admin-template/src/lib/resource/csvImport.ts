@@ -5,21 +5,27 @@
  * has `csv.import` and the role has the `import` permission (create AND edit).
  *
  * The preview and the request are built from **the same validated rows**
- * (issue #218): `buildImportPreview` parses the file once, the panel renders
- * `previewRows(rows)` and the request is `toImportPayload(rows)` - no second
- * parse for the preview.
+ * (issue #218): the file is parsed once (`parseImportSource`),
+ * `buildImportPreview` converts those rows with the current column assignment,
+ * the panel renders `previewRows(rows)` and the request is
+ * `toImportPayload(rows)` - no second parse for the preview.
  *
- * Columns: the header is mapped against the list's columns (`resourceColumns`,
- * minus the synthetic "open" link), so a round-tripped CSV export re-imports
- * cleanly. `id` is parsed by hand (blank = create, otherwise update), read-only
- * columns (`updatedAt`) are recognized but never written back, and only the
- * editable columns go through `convertCsvRow`.
+ * Columns: `csvMapping.ts` decides which column each CSV column fills (#1352).
+ * `id` is parsed by hand (blank = create, otherwise update), read-only columns
+ * (`updatedAt`) are recognized but never written back, and only the editable
+ * columns go through `convertCsvRow`.
  */
-import { convertCsvRow, mapCsvHeader, parseCsv, type GridColumn } from '@banto/grid-svelte';
+import { convertCsvRow, type GridColumn } from '@banto/grid-svelte';
 import type { FormSchema } from '@banto/forms';
 import type { StatusBadgeVariant } from '@banto/ui';
 import * as m from '#lib/paraglide/messages.js';
 import type { CsvEncoding } from './csvDecode';
+import {
+	toCsvMappings,
+	unmatchedIndexes,
+	type ImportSource,
+	type ImportTarget
+} from './csvMapping';
 import type {
 	AppResourceDefinition,
 	ResourceCsvImport,
@@ -45,11 +51,11 @@ export interface ImportPreviewState {
 	fileName: string;
 	/** How the file's bytes were read (`decodeCsvBytes`); the panel says so for Shift_JIS. */
 	encoding: CsvEncoding;
-	/** Header cells that matched no known column - shown as "無視される列". */
+	/** CSV columns that are not imported - shown as "無視される列". */
 	ignoredHeaders: string[];
-	/** Required fields missing from the header entirely - fatal, `rows` is left empty. */
+	/** Required fields no CSV column fills - fatal, `rows` is left empty. */
 	missingRequired: string[];
-	/** Fields this import writes (editable columns the header names), in header order. */
+	/** Fields this import writes (editable columns assigned a CSV column), in CSV order. */
 	writtenFields: string[];
 	rows: ImportRowPreview[];
 	/**
@@ -106,34 +112,35 @@ export function parseIdCell(
 	return { id: num };
 }
 
+/** How a CSV column without a header is named on screen. */
+export function csvColumnName(header: string[], index: number): string {
+	const name = header[index] ?? '';
+	return name.trim() === '' ? m['resource.importMappingNoHeader']({ number: index + 1 }) : name;
+}
+
 /**
- * Parse `text` (a selected CSV file's contents) into the preview the user
- * confirms before anything is sent. `null` when the file has no rows at all.
- * `columns` is the list's base column set (`resourceColumns`, without
- * permission narrowing): `editable` there marks a writable schema field.
+ * The preview the user confirms before anything is sent, from the parsed file
+ * and the current column assignment. `columns` is the list's base column set
+ * (`resourceColumns`, without permission narrowing): `editable` there marks a
+ * writable schema field.
  */
 export function buildImportPreview(
 	definition: Pick<AppResourceDefinition, 'schema'>,
 	options: Pick<ResourceCsvImport, 'required' | 'idType'>,
 	columns: GridColumn<ResourceRow>[],
+	source: ImportSource,
+	assignment: ImportTarget[],
 	fileName: string,
-	text: string,
 	encoding: CsvEncoding = 'utf-8'
-): ImportPreviewState | null {
-	const parsed = parseCsv(text);
-	if (parsed.length === 0) return null;
-	const [header, ...dataRows] = parsed;
-	const csvColumns = columns.filter((column) => column.id !== 'open');
-	// mapCsvHeader sees the FULL set, so a header naming `id` or a read-only
-	// column is recognized, never misreported as an ignored column.
-	const { mapped, unknown } = mapCsvHeader<ResourceRow>(header, csvColumns);
-
+): ImportPreviewState {
+	const mapped = toCsvMappings(assignment, columns);
+	// A read-only column the file names counts as present, though never written.
 	const missingRequired = requiredImportFields(definition, options).filter(
-		(field) => !mapped.some((entry) => entry.column.id === field)
+		(field) => !assignment.includes(field) && !source.readonly.includes(field)
 	);
 
 	const idMapping = mapped.find((entry) => entry.column.id === 'id');
-	const valueMapping = mapped.filter((entry) => entry.column.id !== 'id' && entry.column.editable);
+	const valueMapping = mapped.filter((entry) => entry.column.id !== 'id');
 	const convertMessages = {
 		convertError: (column: string, value: string) =>
 			m['resource.importConvertError']({ column, value })
@@ -142,7 +149,7 @@ export function buildImportPreview(
 	const rows: ImportRowPreview[] =
 		missingRequired.length > 0
 			? []
-			: dataRows.map((cells, index) => {
+			: source.rows.map((cells, index) => {
 					const { values, errors } = convertCsvRow<ResourceRow>(
 						cells,
 						valueMapping,
@@ -161,7 +168,9 @@ export function buildImportPreview(
 	return {
 		fileName,
 		encoding,
-		ignoredHeaders: unknown,
+		ignoredHeaders: unmatchedIndexes(source, assignment).map((index) =>
+			csvColumnName(source.header, index)
+		),
 		missingRequired,
 		writtenFields: valueMapping.map((entry) => entry.column.id),
 		rows,

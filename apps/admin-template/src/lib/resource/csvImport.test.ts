@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { FormSchema } from '@banto/forms';
+import * as m from '#lib/paraglide/messages.js';
 import { resourceColumns } from './columns';
 import {
 	IMPORT_PREVIEW_ROW_LIMIT,
@@ -21,6 +22,7 @@ import {
 	withImportResult,
 	type ImportRowPreview
 } from './csvImport';
+import { assignTarget, autoMapping, parseImportSource } from './csvMapping';
 import { defineResource } from './types';
 
 const schema: FormSchema = {
@@ -50,6 +52,14 @@ function makeRows(count: number): ImportRowPreview[] {
 		values: { name: `商品${i}`, price: 10 * i },
 		errors: []
 	}));
+}
+
+/** Parse and map as the page does when a file is selected. */
+function previewOf(text: string, options: Parameters<typeof buildImportPreview>[1] = {}) {
+	const source = parseImportSource(text, columns());
+	if (!source) return null;
+	const assignment = autoMapping(source.header, columns());
+	return buildImportPreview(resource, options, columns(), source, assignment, 'a.csv');
 }
 
 describe('requiredImportFields / previewImportFields', () => {
@@ -88,11 +98,11 @@ describe('parseIdCell', () => {
 
 describe('buildImportPreview', () => {
 	it('空のファイルは null', () => {
-		expect(buildImportPreview(resource, {}, columns(), 'a.csv', '')).toBeNull();
+		expect(previewOf('')).toBeNull();
 	});
 
 	it('必須の列が欠けたら行を作らない', () => {
-		const preview = buildImportPreview(resource, {}, columns(), 'a.csv', 'name\nfoo')!;
+		const preview = previewOf('name\nfoo')!;
 		expect(preview.missingRequired).toEqual(['price']);
 		expect(preview.rows).toEqual([]);
 		expect(canRunImport(preview)).toBe(false);
@@ -101,7 +111,7 @@ describe('buildImportPreview', () => {
 
 	it('id は手で読み、読み取り専用の列は書かず、知らない列は無視として出す', () => {
 		const text = 'id,name,price,updatedAt,extra\n,foo,10,2026-01-01,x\n3,bar,20,,y';
-		const preview = buildImportPreview(resource, {}, columns(), 'a.csv', text)!;
+		const preview = previewOf(text)!;
 		expect(preview.ignoredHeaders).toEqual(['extra']);
 		expect(preview.writtenFields).toEqual(['name', 'price']);
 		expect(preview.rows.map((row) => [row.csvLine, row.id, row.values])).toEqual([
@@ -114,7 +124,7 @@ describe('buildImportPreview', () => {
 
 	it('変換できない値と整数でない id は行のエラー', () => {
 		const text = 'id,name,price\nx,foo,abc';
-		const preview = buildImportPreview(resource, {}, columns(), 'a.csv', text)!;
+		const preview = previewOf(text)!;
 		const columnIds = preview.rows[0].errors.map((e) => e.columnId).sort();
 		expect(columnIds).toEqual(['id', 'price']);
 		expect(canRunImport(preview)).toBe(false);
@@ -123,8 +133,44 @@ describe('buildImportPreview', () => {
 
 	it("idType 'string' の id はそのまま送る", () => {
 		const text = 'id,name,price\nA-01,foo,1';
-		const preview = buildImportPreview(resource, { idType: 'string' }, columns(), 'a.csv', text)!;
+		const preview = previewOf(text, { idType: 'string' })!;
 		expect(toImportPayload(preview.rows)).toEqual([{ id: 'A-01', name: 'foo', price: 1 }]);
+	});
+});
+
+describe('対応を変えたプレビュー', () => {
+	it('同じ解析結果から作り直し、件数・行の誤り・送る行が変わる', () => {
+		const source = parseImportSource('品名,値段,番号\nfoo,abc,7', columns())!;
+		const build = (assignment: (string | null)[]) =>
+			buildImportPreview(resource, {}, columns(), source, assignment, 'a.csv');
+		let assignment = autoMapping(source.header, columns());
+		const first = build(assignment);
+		expect(first.missingRequired).toEqual(['name', 'price']);
+		expect(first.ignoredHeaders).toEqual(['品名', '値段', '番号']);
+		expect(canRunImport(first)).toBe(false);
+
+		assignment = assignTarget(assignment, 0, 'name');
+		assignment = assignTarget(assignment, 1, 'price');
+		const second = build(assignment);
+		expect(second.missingRequired).toEqual([]);
+		expect(second.rows[0].errors.map((e) => e.columnId)).toEqual(['price']);
+
+		assignment = assignTarget(assignment, 1, null);
+		assignment = assignTarget(assignment, 2, 'price');
+		assignment = assignTarget(assignment, 1, 'id');
+		const third = build(assignment);
+		expect(third.rows[0].errors.map((e) => e.columnId)).toEqual(['id']);
+
+		assignment = assignTarget(assignment, 1, null);
+		const fourth = build(assignment);
+		expect(toImportPayload(fourth.rows)).toEqual([{ id: undefined, name: 'foo', price: 7 }]);
+		expect(fourth.ignoredHeaders).toEqual(['値段']);
+		expect(canRunImport(fourth)).toBe(true);
+	});
+
+	it('見出しが空の列は列番号で示し、値も空なら数えない', () => {
+		const preview = previewOf('name,price,,\nfoo,1,x,')!;
+		expect(preview.ignoredHeaders).toEqual([m['resource.importMappingNoHeader']({ number: 3 })]);
 	});
 });
 
@@ -174,8 +220,7 @@ describe('toImportPayload (プレビューと同じ行)', () => {
 });
 
 describe('withImportResult', () => {
-	const preview = () =>
-		buildImportPreview(resource, {}, columns(), 'a.csv', 'name,price\nfoo,1\nbar,2')!;
+	const preview = () => previewOf('name,price\nfoo,1\nbar,2')!;
 
 	it('全件取り消し: エラーを残し、直して再実行できる状態は変えない', () => {
 		const next = withImportResult(preview(), {

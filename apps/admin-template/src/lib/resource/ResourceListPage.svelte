@@ -154,6 +154,15 @@
 		withImportResult,
 		type ImportPreviewState
 	} from './csvImport';
+	import {
+		assignTarget,
+		autoMapping,
+		parseImportSource,
+		unmatchedIndexes,
+		type ImportSource,
+		type ImportTarget
+	} from './csvMapping';
+	import { loadCsvMapping, saveCsvMapping } from './csvMappingStore';
 	import { decodeCsvBytes } from './csvDecode';
 	import {
 		composeEditableValues,
@@ -1545,7 +1554,13 @@
 	const importPreviewFields = importOption ? previewImportFields(def, importOption) : [];
 	const importNumericFields = numericFields(def);
 
-	let importPreview: ImportPreviewState | null = $state(null);
+	// Raw state: the parsed rows can be large, and each is replaced as a whole.
+	let importPreview: ImportPreviewState | null = $state.raw(null);
+	/** The selected file behind `importPreview`, parsed once. */
+	let importSource: ImportSource | null = $state.raw(null);
+	let importAssignment: ImportTarget[] = $state.raw([]);
+	let importMappingOpen = $state(false);
+	let importRemembered = $state(false);
 	let importSubmitting = $state(false);
 	let importFileInput: HTMLInputElement | undefined = $state();
 
@@ -1637,16 +1652,44 @@
 		}
 		// Base columns, not the permission-narrowed ones: `editable` there marks
 		// a writable schema field (the `import` permission implies `edit` anyway).
-		const preview = buildImportPreview(
+		const source = parseImportSource(decoded.text, baseColumns);
+		if (!source) {
+			notify('error', m['resource.csvEmpty']());
+			return;
+		}
+		const remembered = loadCsvMapping(scope, name, source.header, baseColumns);
+		const assignment = remembered ?? autoMapping(source.header, baseColumns);
+		importSource = source;
+		importAssignment = assignment;
+		importRemembered = remembered !== null;
+		importMappingOpen = unmatchedIndexes(source, assignment).length > 0;
+		importPreview = buildImportPreview(
 			def,
 			importOption,
 			baseColumns,
+			source,
+			assignment,
 			file.name,
-			decoded.text,
 			decoded.encoding
 		);
-		if (!preview) notify('error', m['resource.csvEmpty']());
-		importPreview = preview;
+	}
+
+	/** Change one column's target: the preview is rebuilt from the parsed rows. */
+	function handleImportAssign(index: number, target: ImportTarget): void {
+		const preview = importPreview;
+		if (!preview || !importSource || !importOption) return;
+		if (importSubmitting || preview.applied) return;
+		importAssignment = assignTarget(importAssignment, index, target);
+		// Rebuilt, so an earlier server error goes away with the old mapping.
+		importPreview = buildImportPreview(
+			def,
+			importOption,
+			baseColumns,
+			importSource,
+			importAssignment,
+			preview.fileName,
+			preview.encoding
+		);
 	}
 
 	// Guarded a second time here (not just via the button's `disabled`, spec
@@ -1661,9 +1704,11 @@
 		// the layout rebuilds it) never sends.
 		if (destroyed || !isCurrentSessionScope(scope)) return;
 		// The result goes to the panel only if this preview is still the one shown.
-		// Compared by number: `$state` proxies the object. The notification and
-		// the list reload happen either way.
+		// The notification and the list reload happen either way.
 		const selection = importSelection;
+		// What is being sent, to remember if the whole of it succeeds.
+		const header = importSource?.header;
+		const assignment = importAssignment;
 
 		importSubmitting = true;
 		try {
@@ -1691,6 +1736,7 @@
 					notify('error', m['resource.importFailedCount']({ count: result.errors.length }));
 				}
 			} else {
+				if (header) saveCsvMapping(scope, name, header, assignment, baseColumns);
 				notify(
 					'success',
 					m['resource.importSucceeded']({ created: result.created, updated: result.updated })
@@ -2115,9 +2161,15 @@
 		</div>
 	{/if}
 
-	{#if importPreview && importOption && canImport}
+	{#if importPreview && importSource && importOption && canImport}
 		<ResourceImportPanel
 			preview={importPreview}
+			source={importSource}
+			assignment={importAssignment}
+			mappingOpen={importMappingOpen}
+			remembered={importRemembered}
+			onToggleMapping={() => (importMappingOpen = !importMappingOpen)}
+			onAssign={handleImportAssign}
 			columns={baseColumns}
 			rules={importOption.rules()}
 			previewFields={importPreviewFields}

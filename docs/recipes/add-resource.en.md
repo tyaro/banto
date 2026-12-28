@@ -308,6 +308,22 @@ let audit = AuditLogService::new(db).with_max_rows(1_000);
 - A service of your own adds `.max_rows(n)` to its `column_map()` (`apply_list_params` then refuses).
   If it runs `COUNT(*)` before the rows, call `ColumnMap::check_row_limit` first.
 
+## Column mapping of CSV import
+
+A header is matched first against the column's internal name (`price`), then against its on-screen
+label (`価格`), both exact after trimming. The ID is the exception: it is chosen automatically only
+when the header is exactly `id` (an ID overwrites an existing record). Read-only columns such as
+`updatedAt` are recognized and never imported.
+
+"Change column mapping" on the confirmation panel picks the field for each CSV column (it starts open
+when a column matches nothing). The import cannot run until every required field has a column.
+
+After an import with no errors, the mapping is remembered on that device, per user and resource, and
+used for the next CSV with the same header row (`lib/resource/csvMappingStore.ts`). Only header names
+and field names are stored, never data, for up to 10 header rows. An ID picked by hand for a header
+other than `id` is not remembered. As with recently opened records, when another user of the same
+device saves a mapping, it replaces the previous user's mappings for that resource.
+
 ## Character encodings of CSV import
 
 CSV import reads **UTF-8 (with or without a BOM) and Shift_JIS (CP932)**: UTF-8 first, then

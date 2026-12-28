@@ -1,7 +1,8 @@
 <!--
 	@component
 	The CSV import confirmation panel of `ResourceListPage` (spec M15 Phase C,
-	ADR-0030 stage 5). Shows what the selected file would do - the header check,
+	ADR-0030 stage 5). Shows what the selected file would do - the column mapping
+	(#1352), the required check,
 	the rules (`csv.import.rules`; production builds too, #565), the create /
 	update / error counts, the first rows (#218) and every row error - and runs
 	or cancels it. The page owns the state (`csvImport.ts` builds it); this only
@@ -13,15 +14,30 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import {
 		canRunImport,
+		csvColumnName,
 		importRowKind,
 		importStatusVariant,
 		previewRows,
 		type ImportPreviewState
 	} from './csvImport';
+	import {
+		handPickedIdIndexes,
+		isTargetTaken,
+		targetColumns,
+		type ImportSource,
+		type ImportTarget
+	} from './csvMapping';
 	import type { ResourceRow } from './types';
 
 	interface Props {
 		preview: ImportPreviewState;
+		/** The parsed file (samples and headers of the mapping table). */
+		source: ImportSource;
+		/** The column each CSV column fills. */
+		assignment: ImportTarget[];
+		mappingOpen: boolean;
+		/** The assignment came from an earlier import of the same header. */
+		remembered: boolean;
 		/** The list's base columns: header labels for field names. */
 		columns: GridColumn<ResourceRow>[];
 		/** `csv.import.rules`. */
@@ -31,12 +47,56 @@
 		/** Right-aligned preview fields (schema `number`). */
 		numeric: Set<string>;
 		submitting: boolean;
+		onToggleMapping: () => void;
+		onAssign: (index: number, target: ImportTarget) => void;
 		onRun: () => void;
 		onCancel: () => void;
 	}
 
-	let { preview, columns, rules, previewFields, numeric, submitting, onRun, onCancel }: Props =
-		$props();
+	let {
+		preview,
+		source,
+		assignment,
+		mappingOpen,
+		remembered,
+		columns,
+		rules,
+		previewFields,
+		numeric,
+		submitting,
+		onToggleMapping,
+		onAssign,
+		onRun,
+		onCancel
+	}: Props = $props();
+
+	const SAMPLE_ROWS = 3;
+	const mappingId = $props.id();
+	const targets = $derived(targetColumns(columns));
+	const mappingRows = $derived(
+		source.header.flatMap((_, index) =>
+			source.blank[index]
+				? []
+				: [
+						{
+							index,
+							name: csvColumnName(source.header, index),
+							samples: source.rows.slice(0, SAMPLE_ROWS).map((row) => row[index] ?? '')
+						}
+					]
+		)
+	);
+	const handPickedIds = $derived(handPickedIdIndexes(source.header, assignment));
+	// Fixed while an import runs and after a partial apply.
+	const locked = $derived(submitting || preview.applied !== null);
+
+	/** The "do not import" choice; a read-only match says why it is not a target. */
+	function ignoreLabel(index: number): string {
+		const readOnly = source.readonly[index];
+		return readOnly === null
+			? m['resource.importMappingIgnore']()
+			: m['resource.importMappingReadonly']({ label: columnLabel(readOnly) });
+	}
 
 	const ERROR_LIST_LIMIT = 20;
 
@@ -77,13 +137,88 @@
 	{#if preview.encoding === 'shift_jis'}
 		<p class="panel-text muted">{m['resource.importShiftJis']()}</p>
 	{/if}
+	{#if remembered}
+		<p class="panel-text muted">{m['resource.importMappingRemembered']()}</p>
+	{/if}
 	{#if preview.missingRequired.length > 0}
 		<p class="panel-text">
 			{m['resource.importMissingRequiredDetail']({
 				columns: joinLabels(preview.missingRequired.map(columnLabel))
 			})}
 		</p>
-	{:else}
+	{/if}
+	<div class="mapping">
+		<button
+			type="button"
+			class="banto-btn banto-btn--ghost"
+			aria-expanded={mappingOpen}
+			aria-controls={mappingId}
+			onclick={onToggleMapping}
+		>
+			{m['resource.importMappingToggle']()}
+		</button>
+		<div id={mappingId}>
+			{#if mappingOpen}
+				<div class="mapping-table-wrap">
+					<table class="mapping-table">
+						<caption class="sr-only">{m['resource.importMappingCaption']()}</caption>
+						<thead>
+							<tr>
+								<th scope="col">{m['resource.importMappingColumn']()}</th>
+								<th scope="col">{m['resource.importMappingSample']()}</th>
+								<th scope="col">{m['resource.importMappingTarget']()}</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each mappingRows as row (row.index)}
+								<tr>
+									<th scope="row">{row.name}</th>
+									<td>
+										<span class="cell-label" aria-hidden="true">
+											{m['resource.importMappingSample']()}
+										</span>
+										{#each row.samples as sample, i (i)}
+											<span class="sample">{sample === '' ? '—' : sample}</span>
+										{/each}
+									</td>
+									<td>
+										<span class="cell-label" aria-hidden="true">
+											{m['resource.importMappingTarget']()}
+										</span>
+										<select
+											class="banto-input"
+											aria-label={m['resource.importMappingSelectLabel']({ column: row.name })}
+											value={assignment[row.index] ?? ''}
+											disabled={locked}
+											onchange={(event) => onAssign(row.index, event.currentTarget.value || null)}
+										>
+											<option value="">{ignoreLabel(row.index)}</option>
+											{#each targets as target (target.id)}
+												<option
+													value={target.id}
+													disabled={isTargetTaken(assignment, row.index, target.id)}
+												>
+													{columnLabel(target.id)}
+												</option>
+											{/each}
+										</select>
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+		</div>
+		{#if handPickedIds.length > 0}
+			<p class="panel-text" role="status">
+				{m['resource.importMappingIdWarning']({
+					column: joinLabels(handPickedIds.map((index) => csvColumnName(source.header, index)))
+				})}
+			</p>
+		{/if}
+	</div>
+	{#if preview.missingRequired.length === 0}
 		{@const errorRows = preview.rows.filter((row) => row.errors.length > 0)}
 		<p class="panel-text muted" data-testid="import-rules">{rules}</p>
 		{@const createCount = preview.rows.filter((row) => row.id === undefined).length}
@@ -243,12 +378,19 @@
 	.import-panel-header {
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: var(--banto-space-2);
 		margin: 0 0 var(--banto-space-2);
 	}
 
+	/* "必須列が不足しています" at 200% text is wider than a phone: let it wrap. */
+	.import-panel-header :global(.status-badge) {
+		white-space: normal;
+	}
+
 	.import-panel-header h3 {
 		margin: 0;
+		overflow-wrap: anywhere;
 		font-size: var(--banto-font-size-md);
 		color: var(--banto-text-muted);
 	}
@@ -289,6 +431,87 @@
 
 	.error-list li {
 		margin-bottom: var(--banto-space-1);
+	}
+
+	.mapping {
+		margin: 0 0 var(--banto-space-2);
+		container-type: inline-size;
+	}
+
+	/* Scrolls inside its own box, so a file with many columns does not push the
+	   list away. */
+	.mapping-table-wrap {
+		margin: var(--banto-space-2) 0;
+		max-height: 40vh;
+		overflow: auto;
+	}
+
+	.mapping-table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: var(--banto-font-size-sm);
+		color: var(--banto-text);
+		background: var(--banto-surface);
+	}
+
+	.mapping-table th,
+	.mapping-table td {
+		padding: var(--banto-space-1) var(--banto-space-2);
+		border-bottom: var(--banto-border-width) solid var(--banto-border);
+		text-align: left;
+		vertical-align: top;
+		overflow-wrap: anywhere;
+	}
+
+	.mapping-table select {
+		width: 100%;
+		min-width: 0;
+	}
+
+	.sample {
+		display: block;
+		max-width: 24ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.cell-label {
+		display: none;
+		color: var(--banto-text-muted);
+	}
+
+	/* Narrow panel or large text (rem): one CSV column per block, so the select
+	   is never off to the side. */
+	@container (max-width: 36rem) {
+		.mapping-table,
+		.mapping-table tbody,
+		.mapping-table tr,
+		.mapping-table th,
+		.mapping-table td {
+			display: block;
+		}
+
+		.mapping-table thead {
+			display: none;
+		}
+
+		.mapping-table th,
+		.mapping-table td {
+			border-bottom: 0;
+		}
+
+		.mapping-table tr {
+			border-bottom: var(--banto-border-width) solid var(--banto-border);
+		}
+
+		.sample {
+			max-width: 100%;
+		}
+
+		.cell-label {
+			display: block;
+		}
 	}
 
 	.preview-table-wrap {
@@ -346,6 +569,7 @@
 
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		gap: var(--banto-space-3);
 	}
 </style>
