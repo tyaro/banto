@@ -133,6 +133,9 @@ const RESERVED_TYPE_NAMES = new Set([
 	'Vec'
 ]);
 
+// `machineTokens: true` のときだけ、生成した REST の口が import する型。
+const MACHINE_TYPE_NAMES = new Set(['MachineAccess', 'MachineTokens']);
+
 // 生成した Rust の関数が局所変数に使う名前と、その関数が呼ぶ関数の名前（リソース名・単数形も
 // 局所変数になるので、`get`・`record_write` などを隠すと呼び出しが解決できなくなる）。
 const RESERVED_LOCALS = new Set(
@@ -459,7 +462,10 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 		[serviceType, 'サービスの型']
 	];
 	for (const [type, role] of types)
-		if (RESERVED_TYPE_NAMES.has(type))
+		if (
+			RESERVED_TYPE_NAMES.has(type) ||
+			(rawSpec.machineTokens === true && MACHINE_TYPE_NAMES.has(type))
+		)
 			throw new AddResourceError(
 				`${role}の名前 "${type}" は生成したコードが使う型と重なります。` +
 					(type === serviceType

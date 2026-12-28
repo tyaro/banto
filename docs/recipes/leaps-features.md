@@ -58,7 +58,7 @@ LAN ブラウザーでもダウンロード先を保護できる端末でのみ�
 HTTPS を使用し、値は連携先の秘密管理機能で保管する。URL やログに含めない。
 対象の REST API では `Authorization: Bearer` と既存の `X-Banto-Client: banto` ヘッダーを使用する。
 対象は items と、定義に `"machineTokens": true` を書いて[生成器](add-resource.md#機械トークンを受けるmachinetokens)で足したリソース。
-どちらも参照（GET /api/<name>/{id}・POST /api/<name>/list）、作成（POST /api/<name>）、更新・削除（PUT・DELETE /api/<name>/{id}）の 5 つ。一括取り込みや一括削除は対象外。管理 API や画面へのログインには使えない。
+どちらも参照（`GET /api/<name>/{id}`・`POST /api/<name>/list`）、作成（`POST /api/<name>`）、更新・削除（`PUT`・`DELETE /api/<name>/{id}`）の 5 つ。一括取り込みや一括削除は対象外。管理 API や画面へのログインには使えない。
 トークンはリソースごとに限定できない。新しいリソースで有効にすると、発行済みのトークンもそのロールのまま使える。
 不要になったら管理画面で失効させる。機能を一時停止するだけでは登録は削除されない。
 組み込みの SQLite 復元では機械トークンを一律失効させる。PostgreSQL の外部復元や手動の DB 差し替えでは、

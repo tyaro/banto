@@ -612,6 +612,12 @@ test('machineTokens は真偽値だけで、既定は無効', () => {
 			/"machineTokens" は true か false で書いてください。/,
 			JSON.stringify(bad)
 		);
+	// 有効のときだけ import する型と、行の型の名前が重なる。
+	assert.equal(normalizeSpec('machine_accesses', { fields }).rowType, 'MachineAccess');
+	assert.throws(
+		() => normalizeSpec('machine_accesses', { fields, machineTokens: true }),
+		/"MachineAccess" は生成したコードが使う型と重なります/
+	);
 });
 
 test('machineTokens は REST の生成物と router の差し込みだけを変え、無効なら何も変えない', () => {
