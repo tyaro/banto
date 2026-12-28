@@ -188,6 +188,10 @@ export function fileFieldMessages(): FileFieldMessages {
 		uploadFailed: (error) => fileErrorText(error) ?? m['fileField.uploadFailed'](),
 		removeFailed: (error) => fileErrorText(error) ?? m['fileField.removeFailed'](),
 		rejected: (fileName, reason) => m['fileField.rejected']({ fileName, reason }),
+		folderRefused: () => m['fileField.folderRefused'](),
+		dropHint: () => m['fileField.dropHint'](),
+		addHint: () => m['fileField.addHint'](),
+		pastedName: () => m['fileField.pastedName'](),
 		listLabel: (def) => m['fileField.listLabel']({ label: def.label })
 	};
 }

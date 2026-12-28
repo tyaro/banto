@@ -16,6 +16,16 @@ export interface AttachmentsMessages {
 	deleteConfirm?: (fileName: string) => string;
 	/** Upload button label while an upload is in flight. */
 	uploading?: () => string;
+	/** A file that was not uploaded: its name and why. */
+	uploadFailed?: (fileName: string, reason: string) => string;
+	/** Why a dropped folder was not uploaded. */
+	folderRefused?: () => string;
+	/** Shown over the panel while files are dragged over it. */
+	dropHint?: () => string;
+	/** Note under the upload button: the other ways to add a file. */
+	addHint?: () => string;
+	/** Start of the file name given to a pasted screenshot. */
+	pastedName?: () => string;
 	/** Upload button label while idle. */
 	upload?: () => string;
 	/** Hidden file `<input>`'s aria-label, given the panel's `title`. */
@@ -39,6 +49,11 @@ export const defaultAttachmentsMessages: Required<AttachmentsMessages> = {
 	uploading: () => 'アップロード中…',
 	upload: () => 'アップロード',
 	uploadAriaLabel: (title) => `${title}をアップロード`,
+	uploadFailed: (fileName, reason) => `${fileName}: ${reason}`,
+	folderRefused: () => 'フォルダは追加できません',
+	dropHint: () => 'ここにドロップして追加',
+	addHint: () => 'ドラッグ&ドロップ、または画像の貼り付けでも追加できます',
+	pastedName: () => '貼り付け',
 	loading: () => '読み込み中…',
 	retry: () => '再試行',
 	empty: () => '添付ファイルはありません',

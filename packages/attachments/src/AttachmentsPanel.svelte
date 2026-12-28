@@ -2,7 +2,8 @@
 	/**
 	 * Attachment panel for one resource record (spec `docs/design/attachments-plan.md`
 	 * §3.7): thumbnail grid for images, a file-row list for everything else,
-	 * upload (`canWrite` only), and delete (`canWrite` only, confirmed).
+	 * upload (`canWrite` only: the picker, a drop on the panel or a pasted image;
+	 * several files are sent one after another), and delete (`canWrite` only, confirmed).
 	 * Loading/empty/error states are owned entirely inside this component
 	 * (existing ownership-boundary rule already followed by
 	 * `@banto/grid-svelte`'s internal empty/error states) - the host page
@@ -19,12 +20,13 @@
 	 * (conventions §4, verify:architecture `package-bare-imports`). Omitted =
 	 * `window.confirm`, today's behaviour.
 	 */
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import type { AttachmentMeta, AttachmentsClient } from './types';
 	import { formatFileSize } from './core/format';
 	import { fileTypeLabel } from './core/fileType';
 	import { errorMessage } from './core/errors';
 	import { fetchAttachmentList, partitionByThumbnail } from './core/list';
+	import { droppedFiles, hasFiles, pastedImages } from './core/intake';
 	import { defaultAttachmentsMessages, type AttachmentsMessages } from './messages';
 
 	interface Props {
@@ -70,14 +72,22 @@
 	/** Object URLs for `hasThumbnail` items that resolved successfully - keyed by attachment id. Caller (this component) owns revoking every entry (attachments-plan §3.7). */
 	let thumbnails = $state<Map<number, string>>(new Map());
 
-	let uploading = $state(false);
-	let uploadError = $state<string | null>(null);
+	/** The batch being sent (`null`: none). */
+	let progress = $state<{ current: number; total: number } | null>(null);
+	/** The files of the last batch that were not uploaded. */
+	let failures = $state<{ name: string; reason: string }[]>([]);
+	let dragging = $state(false);
 	let deletingId = $state<number | null>(null);
 	let downloadingId = $state<number | null>(null);
 	/** Surfaced separately from `error` so a failed delete/download doesn't blank out the currently-rendered list. */
 	let actionError = $state<string | null>(null);
 
 	let fileInput: HTMLInputElement | undefined = $state();
+
+	const uploading = $derived(progress !== null);
+	// Drop and paste send at once, so they wait for a list that is known.
+	const accepting = $derived(canWrite && !uploading && !loading && error === null);
+	const hintId = $props.id();
 
 	const grouped = $derived(partitionByThumbnail(items, !!client.svgPreviewUrl));
 
@@ -165,26 +175,106 @@
 		};
 	});
 
+	// Where the files go (conventions §8). Deriveds, so that a parent which
+	// passes the same values again does not count as a change of destination.
+	const currentClient = $derived(client);
+	const destination = $derived(JSON.stringify([resource, resourceId, canWrite]));
+	let batchToken = 0;
+	let destroyed = false;
+	onDestroy(() => {
+		destroyed = true;
+	});
+
+	// Another destination (or no right to write): the rest of the batch is not
+	// sent, and the screen forgets about it.
+	$effect(() => {
+		void currentClient;
+		void destination;
+		return () => {
+			batchToken++;
+			progress = null;
+			failures = [];
+			dragging = false;
+		};
+	});
+
+	async function addFiles(files: File[], folders: string[] = []): Promise<void> {
+		if (!canWrite || progress !== null || files.length + folders.length === 0) return;
+		failures = folders.map((name) => ({ name, reason: t.folderRefused() }));
+		if (files.length === 0) return;
+
+		const owner = { client: currentClient, resource, resourceId };
+		const token = ++batchToken;
+		// The props are compared too: the effect above runs only after they changed.
+		const sameRecord = () =>
+			!destroyed &&
+			currentClient === owner.client &&
+			resource === owner.resource &&
+			resourceId === owner.resourceId;
+		const mine = () => token === batchToken && sameRecord();
+		let sent = 0;
+		try {
+			for (const [index, file] of files.entries()) {
+				if (!mine() || !canWrite) break;
+				progress = { current: index + 1, total: files.length };
+				try {
+					await owner.client.upload(owner.resource, owner.resourceId, file);
+					sent++;
+				} catch (err) {
+					if (!mine()) continue;
+					const reason = errorMessage(err, { unknown: t.unknownError });
+					failures = [...failures, { name: file.name, reason }];
+				}
+			}
+			// What arrived belongs to the record, also when the batch was cut short.
+			if (sent > 0 && sameRecord()) await reload(owner.resource, owner.resourceId);
+		} finally {
+			if (token === batchToken) progress = null;
+		}
+	}
+
+	function handleDragOver(event: DragEvent): void {
+		const data = event.dataTransfer;
+		if (!hasFiles(data)) return;
+		// Also when nothing is accepted: the browser must not open the file.
+		event.preventDefault();
+		data.dropEffect = accepting ? 'copy' : 'none';
+		dragging = true;
+	}
+
+	function handleDragLeave(event: DragEvent & { currentTarget: HTMLElement }): void {
+		// Moving between the panel's own children is not leaving.
+		if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dragging = false;
+	}
+
+	function handleDrop(event: DragEvent): void {
+		const data = event.dataTransfer;
+		if (!hasFiles(data)) return;
+		event.preventDefault();
+		dragging = false;
+		if (!accepting) return;
+		const { files, folders } = droppedFiles(data);
+		void addFiles(files, folders);
+	}
+
+	// Only a paste while the focus is in the panel: a paste is sent at once.
+	function handlePaste(event: ClipboardEvent): void {
+		if (!accepting) return;
+		const images = pastedImages(event.clipboardData, t.pastedName());
+		if (images.length === 0) return;
+		event.preventDefault();
+		void addFiles(images);
+	}
+
 	function triggerUpload(): void {
 		fileInput?.click();
 	}
 
-	async function handleFileChange(event: Event): Promise<void> {
+	function handleFileChange(event: Event): void {
 		const input = event.currentTarget as HTMLInputElement;
-		const file = input.files?.[0];
+		const files = Array.from(input.files ?? []);
 		input.value = ''; // allow re-selecting the same file later
-		if (!file) return;
-
-		uploading = true;
-		uploadError = null;
-		try {
-			await client.upload(resource, resourceId, file);
-			await reload(resource, resourceId);
-		} catch (err) {
-			uploadError = errorMessage(err, { unknown: t.unknownError });
-		} finally {
-			uploading = false;
-		}
+		void addFiles(files);
 	}
 
 	async function handleDelete(item: AttachmentMeta): Promise<void> {
@@ -225,28 +315,60 @@
 	}
 </script>
 
-<section class="panel">
+<!-- The drop and paste handlers add to the button, which does everything alone. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<section
+	class="panel"
+	ondragenter={handleDragOver}
+	ondragover={handleDragOver}
+	ondragleave={handleDragLeave}
+	ondrop={handleDrop}
+	onpaste={handlePaste}
+>
 	<header class="header">
 		<h2>{title}</h2>
 		{#if canWrite}
 			<div class="upload">
-				<button type="button" onclick={triggerUpload} disabled={uploading}>
-					{uploading ? t.uploading() : t.upload()}
+				<button
+					type="button"
+					onclick={triggerUpload}
+					disabled={uploading}
+					aria-describedby={hintId}
+				>
+					{#if progress === null}
+						{t.upload()}
+					{:else if progress.total === 1}
+						{t.uploading()}
+					{:else}
+						{t.uploading()} ({progress.current}/{progress.total})
+					{/if}
 				</button>
 				<input
 					class="file-input"
 					type="file"
+					multiple
 					bind:this={fileInput}
 					onchange={handleFileChange}
 					disabled={uploading}
 					aria-label={t.uploadAriaLabel(title)}
+					aria-describedby={hintId}
 				/>
 			</div>
 		{/if}
 	</header>
 
-	{#if uploadError}
-		<p class="message message--error" role="alert">{uploadError}</p>
+	{#if canWrite}
+		<p class="hint" id={hintId}>{t.addHint()}</p>
+	{/if}
+
+	{#if failures.length > 0}
+		<ul class="failures">
+			{#each failures as failure, index (index)}
+				<li class="message message--error" role="alert">
+					{t.uploadFailed(failure.name, failure.reason)}
+				</li>
+			{/each}
+		</ul>
 	{/if}
 	{#if actionError}
 		<p class="message message--error" role="alert">{actionError}</p>
@@ -325,10 +447,16 @@
 			</ul>
 		{/if}
 	{/if}
+
+	{#if dragging && accepting}
+		<!-- Laid over the panel: nothing moves, and it takes no pointer events. -->
+		<div class="drop-overlay">{t.dropHint()}</div>
+	{/if}
 </section>
 
 <style>
 	.panel {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: var(--banto-space-3);
@@ -359,6 +487,34 @@
 
 	.upload {
 		position: relative;
+	}
+
+	.hint {
+		margin: 0;
+		font-size: var(--banto-font-size-xs);
+		color: var(--banto-text-muted);
+	}
+
+	.failures {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.drop-overlay {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border: var(--banto-border-width-strong) dashed var(--banto-primary);
+		border-radius: var(--banto-radius-lg);
+		background: var(--banto-surface);
+		opacity: 0.9;
+		color: var(--banto-text);
+		font-size: var(--banto-font-size-md);
+		font-weight: 600;
+		pointer-events: none;
 	}
 
 	.file-input {

@@ -5,7 +5,15 @@
  * submitted, one field per form, the upload after a create and how BantoForm
  * renders and wires the field in the new and the edit state.
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import {
+	cleanup,
+	createEvent,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within
+} from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import BantoForm from '../src/BantoForm.svelte';
 import { createFormStore } from '../src/store.svelte';
@@ -1043,5 +1051,92 @@ describe('uploadPendingFiles and a mounted field (PR #844 review)', () => {
 		await Promise.resolve();
 		expect(client.list.mock.calls.length).toBe(reads);
 		expect(fileValueOf(store.values.files)).toEqual({ existing: [], pending: [] });
+	});
+});
+
+describe('BantoForm: drop and paste (#1355)', () => {
+	function transfer(files: File[], folders: string[] = []) {
+		const items = [
+			...folders.map((name) => ({
+				kind: 'file',
+				webkitGetAsEntry: () => ({ name, isDirectory: true }),
+				getAsFile: () => file(name)
+			})),
+			...files.map((f) => ({ kind: 'file', getAsFile: () => f }))
+		];
+		return { types: ['Files'], files, items, dropEffect: 'copy' };
+	}
+
+	async function fire(
+		type: 'dragOver' | 'drop' | 'paste',
+		target: Element,
+		init: Record<string, unknown>
+	) {
+		const event = createEvent[type](target, init);
+		await fireEvent(target, event);
+		return event.defaultPrevented;
+	}
+
+	function setup(extra: Partial<FieldDef> = {}, parentId: number | null = null) {
+		const client = fakeClient();
+		const schema: FormSchema = { fields: [fileDef(client, extra)] };
+		const store = createFormStore(schema);
+		render(BantoForm, { schema, store, onSubmit: vi.fn(), fileParentId: parentId });
+		const group = screen.getByRole('group', { name: /資料/ });
+		const pending = () => fileValueOf(store.values.files).pending.map((entry) => entry.file.name);
+		return { client, store, group, pending };
+	}
+
+	it('a drop goes through the same checks as a pick; a folder is named, not sent', async () => {
+		const { group, pending } = setup({
+			file: { client: fakeClient(), resource: 'items', maxFiles: 1 }
+		});
+		const data = transfer([file('a.txt'), file('b.txt')], ['photos']);
+		expect(await fire('dragOver', group, { dataTransfer: data })).toBe(true);
+		expect(data.dropEffect).toBe('copy');
+		expect(within(group).getByText('ここにドロップして追加')).toBeTruthy();
+		await fire('drop', group, { dataTransfer: data });
+		expect(pending()).toEqual(['a.txt']);
+		expect(
+			within(group)
+				.getAllByRole('alert')
+				.map((el) => el.textContent)
+		).toEqual(['photos: フォルダは追加できません', 'b.txt: ファイルは1件までです']);
+
+		// Full now: nothing more is taken, the browser still does not open it.
+		const more = transfer([file('c.txt')]);
+		expect(await fire('dragOver', group, { dataTransfer: more })).toBe(true);
+		expect(more.dropEffect).toBe('none');
+		expect(await fire('drop', group, { dataTransfer: more })).toBe(true);
+		expect(pending()).toEqual(['a.txt']);
+	});
+
+	it('a dropped file is uploaded at once when the record exists', async () => {
+		const { client, group } = setup({}, 5);
+		await screen.findByText('ファイルはありません');
+		await fire('drop', group, { dataTransfer: transfer([file('a.txt')]) });
+		await waitFor(() => expect(client.upload).toHaveBeenCalledTimes(1));
+	});
+
+	it('a disabled (readonly) field takes neither a drop nor a paste', async () => {
+		const { group, pending } = setup({ readonly: true });
+		const data = transfer([file('a.txt')]);
+		expect(await fire('dragOver', group, { dataTransfer: data })).toBe(true);
+		expect(data.dropEffect).toBe('none');
+		await fire('drop', group, { dataTransfer: data });
+		await fire('paste', group, {
+			clipboardData: { files: [file('image.png', 10, 'image/png')] }
+		});
+		expect(pending()).toEqual([]);
+		expect(within(group).queryByText(/貼り付けでも追加できます/)).toBeNull();
+	});
+
+	it('a pasted image gets a name of its own; a text paste is left alone', async () => {
+		const { group, pending } = setup();
+		const button = within(group).getByRole('button', { name: 'ファイルを選択' });
+		expect(await fire('paste', button, { clipboardData: { files: [] } })).toBe(false);
+		const image = file('image.png', 10, 'image/png');
+		expect(await fire('paste', button, { clipboardData: { files: [image] } })).toBe(true);
+		expect(pending()).toEqual([expect.stringMatching(/^貼り付け-\d{8}-\d{6}\.png$/)]);
 	});
 });

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import '../app.css';
+	import { refuseStrayFileDrop } from '#lib/banto/fileDropGuard.js';
 	import { tick, untrack } from 'svelte';
 	import { refreshAll, snapshot } from '$app/navigation';
 	import { page } from '$app/state';
@@ -143,6 +144,9 @@
 		return onMessageTrialChange(hideForLeaving);
 	});
 </script>
+
+<!-- A file dropped outside a drop target must not replace the page. -->
+<svelte:window ondragover={refuseStrayFileDrop} ondrop={refuseStrayFileDrop} />
 
 {#if startupIndependent}
 	{@render children()}

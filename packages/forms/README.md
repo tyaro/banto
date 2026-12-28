@@ -540,6 +540,13 @@ const schema: FormSchema = {
   （demo モードの拒否、サーバーの上限など）。
 - `columnsFromSchema`（`@banto/grid-svelte`）は `file` 欄を列にしない。
 
+### ドロップと貼り付け
+
+欄へのドロップと、欄の中にフォーカスがあるときの画像の貼り付けでもファイルを追加できる（ボタンで選ぶのと同じ検査を通る。
+`fileParentId` があればすぐ送る）。`disabled`・`readonly`・送信中・一覧の読み込み中・`maxFiles` に達した欄は受け付けない。
+フォルダは追加せず、理由を出す。欄の外に落としたファイルをブラウザが開かないようにすることと、Tauri の窓の
+`dragDropEnabled: false` はアプリの側（`@banto/attachments` の README と同じ）。
+
 ### 画面の検証は「入力の手助け」で、保証ではない
 
 添付の API は `resource`・`resourceId` の単位で、どの欄のファイルかを知らない。そこで分かれる:

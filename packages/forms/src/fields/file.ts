@@ -54,6 +54,14 @@ export interface FileFieldMessages {
 	removeFailed: (error: unknown) => string;
 	/** One file the picker refused: its name and why (a validation message). */
 	rejected: (fileName: string, reason: string) => string;
+	/** Why a dropped folder was not taken. */
+	folderRefused: () => string;
+	/** Shown over the field while files are dragged over it. */
+	dropHint: () => string;
+	/** Note under the button: the other ways to add a file. */
+	addHint: () => string;
+	/** Start of the file name given to a pasted screenshot. */
+	pastedName: () => string;
 	/** Accessible name of the list of files. */
 	listLabel: (def: FieldDef) => string;
 }
@@ -86,6 +94,10 @@ export const defaultFileFieldMessages: FileFieldMessages = {
 	uploadFailed: (error) => fileErrorText(error) ?? 'アップロードできませんでした',
 	removeFailed: (error) => fileErrorText(error) ?? '削除できませんでした',
 	rejected: (fileName, reason) => `${fileName}: ${reason}`,
+	folderRefused: () => 'フォルダは追加できません',
+	dropHint: () => 'ここにドロップして追加',
+	addHint: () => 'ドラッグ&ドロップ、または画像の貼り付けでも追加できます',
+	pastedName: () => '貼り付け',
 	listLabel: (def) => `${def.label}のファイル`
 };
 

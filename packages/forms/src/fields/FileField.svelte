@@ -17,6 +17,9 @@
 	 * only (see `FileFieldConfig`). A rejection of the client - also one stricter
 	 * than those - is shown as it is.
 	 *
+	 * Files also come in by a drop on the field and by pasting an image while the
+	 * focus is in it; all three go through the same checks (`addFiles`).
+	 *
 	 * Like `RadioField`: a `fieldset` + `legend`, `id` on the button that opens
 	 * the picker, `aria-describedby` on the fieldset, no label drawn by `BantoForm`.
 	 */
@@ -38,6 +41,7 @@
 		uploadPending,
 		type FileFieldMessages
 	} from './file';
+	import { droppedFiles, hasFiles, pastedImages } from './intake';
 
 	interface Props {
 		def: FieldDef;
@@ -95,6 +99,12 @@
 	const full = $derived(config?.maxFiles !== undefined && count >= config.maxFiles);
 	// With a record, nothing is sent or deleted until its list is known.
 	const ready = $derived(!hasParent || (!loading && loadError === null));
+
+	// A drop or a paste waits for a known list and for the files being sent.
+	const sending = $derived(current.pending.some((entry) => uploadingKeys.includes(entry.key)));
+	const accepting = $derived(!isDisabled && ready && !full && !sending);
+	const hintId = $props.id();
+	let dragging = $state(false);
 
 	/** The value as it is NOW (an await may have passed since the last render). */
 	function latest(): FileFieldValue {
@@ -268,14 +278,55 @@
 		const files = Array.from(input.files ?? []);
 		// So picking the same file again fires `change` again.
 		input.value = '';
-		if (isDisabled || !ready || files.length === 0) return;
+		addFiles(files);
+	}
+
+	/** The one way in, for the picker, a drop and a paste. */
+	function addFiles(files: File[], folders: string[] = []): void {
+		if (isDisabled || !ready || files.length + folders.length === 0) return;
 		const picked = pickFiles(def, value, files, validationMessages);
-		refused = picked.refused.map(({ file, message }) => t.rejected(file.name, message));
+		refused = [
+			...folders.map((name) => t.rejected(name, t.folderRefused())),
+			...picked.refused.map(({ file, message }) => t.rejected(file.name, message))
+		];
 		if (picked.accepted.length === 0) return;
 		const now = latest();
 		onInput({ existing: now.existing, pending: [...now.pending, ...picked.accepted] });
 		// The record exists: send right away. Otherwise they wait for the create.
 		if (hasParent) upload(picked.accepted.map((entry) => entry.key));
+	}
+
+	function handleDragOver(event: DragEvent): void {
+		const data = event.dataTransfer;
+		if (!hasFiles(data)) return;
+		// Also when nothing is accepted: the browser must not open the file.
+		event.preventDefault();
+		data.dropEffect = accepting ? 'copy' : 'none';
+		dragging = true;
+	}
+
+	function handleDragLeave(event: DragEvent & { currentTarget: HTMLElement }): void {
+		// Moving between the field's own children is not leaving.
+		if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dragging = false;
+	}
+
+	function handleDrop(event: DragEvent): void {
+		const data = event.dataTransfer;
+		if (!hasFiles(data)) return;
+		event.preventDefault();
+		dragging = false;
+		if (!accepting) return;
+		const { files, folders } = droppedFiles(data);
+		addFiles(files, folders);
+	}
+
+	// Only a paste while the focus is in the field: with a record, it is sent at once.
+	function handlePaste(event: ClipboardEvent): void {
+		if (!accepting) return;
+		const images = pastedImages(event.clipboardData, t.pastedName());
+		if (images.length === 0) return;
+		event.preventDefault();
+		addFiles(images);
 	}
 
 	/** The row with the pressed button is gone: keep the focus in the field. */
@@ -334,6 +385,7 @@
 	}
 </script>
 
+<!-- The drop and paste handlers add to the button, which does everything alone. -->
 <fieldset
 	class={['group', className]}
 	class:muted={def.readonly}
@@ -341,6 +393,11 @@
 	disabled={isDisabled}
 	data-invalid={error ? '' : undefined}
 	onfocusout={handleFocusOut}
+	ondragenter={handleDragOver}
+	ondragover={handleDragOver}
+	ondragleave={handleDragLeave}
+	ondrop={handleDrop}
+	onpaste={handlePaste}
 >
 	<legend class="legend">
 		{def.label}
@@ -365,10 +422,15 @@
 			{id}
 			disabled={!ready || full}
 			onclick={() => inputEl?.click()}
+			aria-describedby={isDisabled || full || error ? undefined : hintId}
 		>
 			{t.choose()}
 		</button>
 	</div>
+
+	{#if !isDisabled && !full}
+		<p class="note" id={hintId}>{t.addHint()}</p>
+	{/if}
 
 	{#if hasParent && loading}
 		<p class="note" role="status">{t.loading()}</p>
@@ -442,10 +504,16 @@
 	{#if actionError}
 		<p class="problem" role="alert">{actionError}</p>
 	{/if}
+
+	{#if dragging && accepting}
+		<!-- Laid over the field: nothing moves, and it takes no pointer events. -->
+		<div class="drop-overlay">{t.dropHint()}</div>
+	{/if}
 </fieldset>
 
 <style>
 	.group {
+		position: relative;
 		min-width: 0;
 		margin: 0;
 		padding: 0;
@@ -472,6 +540,20 @@
 
 	.pick {
 		display: flex;
+	}
+
+	.drop-overlay {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border: var(--banto-border-width-strong) dashed var(--banto-primary);
+		border-radius: var(--banto-radius-md);
+		background: var(--banto-surface);
+		opacity: 0.9;
+		color: var(--banto-text);
+		pointer-events: none;
 	}
 
 	button {

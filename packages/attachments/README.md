@@ -23,6 +23,14 @@ Banto の添付ファイル/画像管理 UI パッケージ（M20、オプショ
 
 - `canSave?: () => boolean` — ダウンロードの保存を始める直前（`client.downloadUrl` が解決した後）に呼ぶ。`false` を返すと保存せず、object URL を解放する。既定は常に保存。取得の間にセッションが終わった場合などに、保存だけを止めたいときに使う。
 
+## 複数選択・ドラッグ&ドロップ・貼り付け
+
+- `canWrite` のとき、ファイルは複数を選べる。パネルへのドロップ、パネルの中にフォーカスがあるときの画像の貼り付けでも追加できる（どれもすぐ送る。ボタンだけでも同じことができる）。ページ全体の貼り付けは拾わない。
+- 1 件ずつ順に `client.upload` する。失敗はファイル名と理由を並べ、残りは送る。フォルダは送らない。
+- 送っている間は次を受け付けない。`client`・`resource`・`resourceId` が替わる、`canWrite` が `false` になる、パネルが消える、のどれかで残りは送らない。
+- 受け口の外に落としたファイルをブラウザが開かないようにするのはアプリの側（テンプレートは `lib/banto/fileDropGuard.ts`）。
+- Tauri のアプリは、窓の `dragDropEnabled` を `false` にする（既定の `true` では、Windows の WebView2 にドロップが届かない）。
+
 ## 依存
 
 `dependencies`/`peerDependencies` は空。`@banto/*` 間の import もゼロ
