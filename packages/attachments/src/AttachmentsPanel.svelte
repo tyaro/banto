@@ -50,6 +50,14 @@
 		 * Default: always saves.
 		 */
 		canSave?: () => boolean;
+		/**
+		 * With `onOpen`: a row in the file list for which this returns `true` gets
+		 * an "open" button. What "open" does is the app's. Items shown as
+		 * thumbnails are not asked.
+		 */
+		canOpen?: (item: AttachmentMeta) => boolean;
+		/** The "open" button of `canOpen`'s rows was pressed. */
+		onOpen?: (item: AttachmentMeta) => void;
 	}
 
 	let {
@@ -60,7 +68,9 @@
 		title = '添付ファイル',
 		messages = {},
 		confirmDelete = (message: string) => window.confirm(message),
-		canSave = () => true
+		canSave = () => true,
+		canOpen,
+		onOpen
 	}: Props = $props();
 
 	// i18n layer 1: `messages` is an override bundle, but a parent may swap it
@@ -472,6 +482,11 @@
 						<span class="badge">{fileTypeLabel(item.fileName)}</span>
 						<span class="file-name">{item.fileName}</span>
 						<span class="file-size">{formatFileSize(item.sizeBytes)}</span>
+						{#if onOpen && canOpen?.(item)}
+							<button type="button" class="open-btn" onclick={() => onOpen(item)}>
+								{t.open()}
+							</button>
+						{/if}
 						<button
 							type="button"
 							onclick={() => void handleDownload(item)}
@@ -719,6 +734,20 @@
 
 	.file-row .file-name {
 		flex: 1;
+	}
+
+	/* One button more: on a narrow screen the buttons go to the next line. */
+	.file-row:has(.open-btn) {
+		flex-wrap: wrap;
+	}
+
+	.file-row:has(.open-btn) .file-name {
+		flex-basis: 8rem;
+		min-width: 0;
+	}
+
+	.file-row:has(.open-btn) button {
+		white-space: nowrap;
 	}
 
 	.file-size {

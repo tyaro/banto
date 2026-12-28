@@ -9,12 +9,17 @@
 	complete form, an inert placeholder reads as more broken than simply absent.
 
 	The scaffold's attachments remover deletes this file and the marked places
-	that use it.
+	that use it; its `pdf-viewer` remover cuts the regions marked with that name.
 -->
 <script lang="ts">
+	import type { ComponentProps } from 'svelte';
 	import { AttachmentsPanel, type AttachmentsClient } from '@banto/attachments';
 	import { currentSessionScope, isCurrentSessionScope } from '@banto/admin-core';
 	import * as m from '#lib/paraglide/messages.js';
+	// [scaffold:pdf-viewer] begin
+	import type { AttachmentMeta } from '#lib/banto/attachmentsAdmin.js';
+	import AttachmentPdfDialog from '#lib/components/AttachmentPdfDialog.svelte';
+	// [scaffold:pdf-viewer] end
 	import { isAttachmentsAvailable } from '#lib/banto/attachmentsAdmin.js';
 	import { attachmentsMessages } from '#lib/banto/attachmentsMessages.js';
 	import { attachmentsClient } from '#lib/banto/attachmentsClient.js';
@@ -56,6 +61,22 @@
 			return url;
 		}
 	};
+
+	// What can be opened inside the page. Nothing without the PDF viewer.
+	const opening: Pick<ComponentProps<typeof AttachmentsPanel>, 'canOpen' | 'onOpen'> = {};
+	// [scaffold:pdf-viewer] begin
+	// A PDF also has "open": it is shown in a dialog inside the page (ADR-0041).
+	let pdfItem = $state.raw<AttachmentMeta | null>(null);
+	Object.assign(opening, {
+		canOpen: (item: AttachmentMeta) => item.mime === 'application/pdf',
+		onOpen: (item: AttachmentMeta) => (pdfItem = item)
+	});
+	// Another record: what was opened for the one before is closed.
+	$effect(() => {
+		void id;
+		pdfItem = null;
+	});
+	// [scaffold:pdf-viewer] end
 </script>
 
 {#if isAttachmentsAvailable()}
@@ -67,6 +88,7 @@
 		messages={attachmentsMessages()}
 		{canWrite}
 		canSave={live}
+		{...opening}
 		confirmDelete={(message) =>
 			confirmAction({
 				title: m['common.deleteConfirmTitle'](),
@@ -75,4 +97,7 @@
 				danger: true
 			})}
 	/>
+	<!-- [scaffold:pdf-viewer] begin -->
+	<AttachmentPdfDialog item={pdfItem} {live} onclose={() => (pdfItem = null)} />
+	<!-- [scaffold:pdf-viewer] end -->
 {/if}

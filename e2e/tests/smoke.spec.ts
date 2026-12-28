@@ -182,6 +182,7 @@ const HAS_CHARTS = '@banto/charts' in APP_DEPENDENCIES;
 const HAS_DOCK = '@banto/dock-svelte' in APP_DEPENDENCIES;
 const HAS_ATTACHMENTS = '@banto/attachments' in APP_DEPENDENCIES;
 const HAS_REPORT = '@banto/report' in APP_DEPENDENCIES;
+const HAS_PDF = '@banto/pdf-viewer-svelte' in APP_DEPENDENCIES;
 // The command palette is app code, not a package: its component file says whether it is there.
 const HAS_PALETTE = fs.existsSync(
 	new URL('../../apps/admin-template/src/lib/components/CommandPalette.svelte', import.meta.url)
@@ -3977,6 +3978,101 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			page.locator('.form-panel').getByRole('button', { name: '削除', exact: true }),
 			{ title: '削除の確認', confirm: '削除' }
 		);
+		await expect(page).toHaveURL(/\/items$/);
+	});
+
+	test('8d. items: a PDF attachment opens inside the page, on the detail page and over the drawer (#1355)', async () => {
+		test.skip(!HAS_ATTACHMENTS || !HAS_PDF, 'needs @banto/attachments and the PDF viewer');
+		const name = `E2E PDF添付商品-${Date.now()}`;
+		await page.goto('/items/new');
+		await page.getByLabel('商品名').fill(name);
+		await page.getByLabel('価格').fill(String(ITEM_PRICE));
+		await page.getByLabel('在庫').fill(String(ITEM_STOCK));
+		await page.getByRole('button', { name: '保存' }).click();
+		await expect(page).toHaveURL(/\/items$/);
+		await applyColumnFilter(page, '商品名', name);
+		const itemId = await rowItemId(rowWithText(page, name));
+		const href = `/items/${itemId}`;
+		await page.goto(href);
+
+		const uploadInput = page.getByLabel('添付ファイルをアップロード');
+		await uploadInput.setInputFiles({
+			name: 'manual.pdf',
+			mimeType: 'application/pdf',
+			buffer: fs.readFileSync(
+				new URL('../../apps/admin-template/static/ui-demo/pdf/sample.pdf', import.meta.url)
+			)
+		});
+		// The next pick is refused while the first one is on its way.
+		await expect(page.locator('.file-row').filter({ hasText: 'manual.pdf' })).toBeVisible();
+		// Only the head says PDF: the server takes it as one, the viewer cannot open it.
+		await uploadInput.setInputFiles({
+			name: 'broken.pdf',
+			mimeType: 'application/pdf',
+			buffer: Buffer.from('%PDF-1.7\nnot a document\n', 'utf-8')
+		});
+		const row = (file: string) => page.locator('.file-row').filter({ hasText: file });
+		const open = row('manual.pdf').getByRole('button', { name: '開く', exact: true });
+		const dialog = page.getByRole('dialog', { name: 'manual.pdf' });
+		const canvas = dialog.getByTestId('page-canvas');
+		// The reload after the second upload draws the list anew: wait for it, or
+		// the button that opens the dialog is gone when the focus comes back.
+		await expect(row('broken.pdf')).toBeVisible();
+
+		await open.click();
+		await expect(canvas).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+		await expect(open).toBeFocused();
+
+		await row('broken.pdf').getByRole('button', { name: '開く', exact: true }).click();
+		const broken = page.getByRole('dialog', { name: 'broken.pdf' });
+		await expect(broken.getByRole('alert')).toBeVisible();
+		const download = page.waitForEvent('download');
+		await broken.getByRole('button', { name: 'ダウンロード', exact: true }).click();
+		expect((await download).suggestedFilename()).toBe('broken.pdf');
+		await page.keyboard.press('Escape');
+		await expect(broken).toHaveCount(0);
+
+		// The row with three buttons stays inside a narrow screen.
+		await page.setViewportSize({ width: 375, height: 800 });
+		const buttons = row('manual.pdf').getByRole('button');
+		await expect(buttons).toHaveCount(3);
+		for (const button of await buttons.all()) {
+			const box = (await button.boundingBox())!;
+			expect(box.x + box.width).toBeLessThanOrEqual(375);
+		}
+		await page.setViewportSize(SUITE_VIEWPORT);
+
+		// Over the list's drawer, with a `backdrop-filter` on its panel (what the
+		// glass preset asks for): a dialog drawn inside would be confined to it.
+		await page.goto('/items');
+		await applyColumnFilter(page, '商品名', name);
+		const drawer = await openInDrawer(page, rowWithText(page, name), itemId);
+		await drawer.evaluate((panel: HTMLElement) => (panel.style.backdropFilter = 'blur(14px)'));
+		const openInPanel = drawer
+			.locator('.file-row')
+			.filter({ hasText: 'manual.pdf' })
+			.getByRole('button', { name: '開く', exact: true });
+		await openInPanel.click();
+		await expect(canvas).toBeVisible();
+		await expect
+			.poll(async () => {
+				const box = (await dialog.boundingBox())!;
+				return Math.abs(box.x + box.width / 2 - SUITE_VIEWPORT.width / 2);
+			})
+			.toBeLessThan(2);
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+		await expect(drawer).toBeVisible();
+		await expect(openInPanel).toBeFocused();
+
+		// Cleanup (the reload also drops the style set above).
+		await page.goto(href);
+		await confirmInDialog(page, page.locator('.form-panel').getByRole('button', { name: '削除' }), {
+			title: '削除の確認',
+			confirm: '削除'
+		});
 		await expect(page).toHaveURL(/\/items$/);
 	});
 

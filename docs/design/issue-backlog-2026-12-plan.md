@@ -270,7 +270,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | F | [#1354](https://github.com/tyaro/banto/issues/1354) | マージ済み | [#1422](https://github.com/tyaro/banto/pull/1422) | チェックボックスは CSV 出力ができる一覧・人すべてに出す（閲覧者も） |
 | F | [#1359](https://github.com/tyaro/banto/issues/1359) | マージ済み | [#1423](https://github.com/tyaro/banto/pull/1423) | 詳細のボタンと行の右クリックメニュー。定義の `duplicate` で有効にする |
 | F | [#1352](https://github.com/tyaro/banto/issues/1352) | マージ済み | [#1424](https://github.com/tyaro/banto/pull/1424) | 対応は成功したときだけ端末に覚える（ユーザー・一覧ごと）。ID は `id` の見出し以外では自動で選ばず、覚えない |
-| F | [#1355](https://github.com/tyaro/banto/issues/1355) | 一部マージ済み | [#1425](https://github.com/tyaro/banto/pull/1425)・[#1426](https://github.com/tyaro/banto/pull/1426) | 1 つ目（マージ済み）: 複数選択・ドロップ・画像の貼り付け。2 つ目（#1426、PR 作成済み）: 進捗の表示。残りは PDF の画面内表示 |
+| F | [#1355](https://github.com/tyaro/banto/issues/1355) | 一部マージ済み | [#1425](https://github.com/tyaro/banto/pull/1425)・[#1426](https://github.com/tyaro/banto/pull/1426) | 1 つ目（マージ済み）: 複数選択・ドロップ・画像の貼り付け。2 つ目（#1426、マージ済み）: 進捗の表示。残りは PDF の画面内表示 |
 | F | [#1353](https://github.com/tyaro/banto/issues/1353) | 未着手 | | |
 | F | [#1364](https://github.com/tyaro/banto/issues/1364) | 未着手 | | |
 | U | [#1351](https://github.com/tyaro/banto/issues/1351) | 未着手 | | |

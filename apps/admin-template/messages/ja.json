@@ -1859,6 +1859,7 @@
   "attachments.retry": "再試行",
   "attachments.remove": "削除",
   "attachments.download": "ダウンロード",
+  "attachments.open": "開く",
   "attachments.deleteConfirm": "「{fileName}」を削除しますか？",
   "attachments.uploadRefused": "セッションが切り替わったため、送信しませんでした",
   "attachments.emptyFile": "空のファイルは追加できません",

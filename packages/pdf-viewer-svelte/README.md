@@ -1,6 +1,6 @@
 # @banto/pdf-viewer-svelte
 
-PDF を画面の中で表示する部品。**オプション**。テンプレートの配線は `/ui-demo` の見本のカード 1 枚だけ。
+PDF を画面の中で表示する部品。**オプション**。テンプレートの配線は `/ui-demo` の見本のカードと、添付の PDF の「開く」。
 使い方・配り方・CSP の手順は [レシピ](../../docs/recipes/pdf-viewer.md)。
 判断（依存を足す例外・代替案・バンドルの増加量）は [ADR-0041](../../docs/adr/0041-pdf-viewer-package.md)。
 
@@ -126,6 +126,6 @@ IO も DOM も無い。部品を使わずに自分の画面を組むときにも
 
 ## 外す
 
-テンプレートの配線（`/ui-demo` のカードと `vite.config.ts` の `pdfjsAssets()`）は、`pnpm scaffold --preset minimal|standard|display`
+テンプレートの配線（`/ui-demo` のカード、添付の PDF の「開く」、`vite.config.ts` の `pdfjsAssets()`）は、`pnpm scaffold --preset minimal|standard|display`
 が外す。手で外す手順と、パッケージごと消す手順（依存・検査の許可リストを含む）は
 [remove-optional-assets](../../docs/recipes/remove-optional-assets.md)。

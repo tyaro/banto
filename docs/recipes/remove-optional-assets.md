@@ -34,7 +34,7 @@ pnpm install                       # 外れた依存の反映（lockfile も更�
   （下記「`@banto/image-assets`」、[ADR-0020](../adr/0020-image-assets-package.md)）。
 - `@banto/touch-keys-svelte` の配線は `/ui-demo` のカード 1 枚だけで、`full` 以外のプリセットが外す
   （下記「`@banto/touch-keys-svelte`」、[ADR-0036](../adr/0036-touch-keys-package.md)）。パッケージ本体は残る。
-- `@banto/pdf-viewer-svelte` の配線も `/ui-demo` のカード 1 枚だけで、`full` 以外のプリセットが外す
+- `@banto/pdf-viewer-svelte` の配線（`/ui-demo` のカードと添付の PDF の「開く」）は、`full` 以外のプリセットが外す
   （下記「`@banto/pdf-viewer-svelte`」、[ADR-0041](../adr/0041-pdf-viewer-package.md)）。パッケージ本体は残る。
 - 設計は [design/scaffold-presets-plan.md](../design/scaffold-presets-plan.md)、
   受け入れ検査は `.github/workflows/template-acceptance.yml`（4 プリセットの
@@ -270,6 +270,8 @@ dock（背景レイヤーの見本）を残すなら、`e2e/demo/workspace-backg
    どれも `[scaffold:attachments]` の印で囲んである。`[id]` の snippet を消したら
    `<ResourceDetail … />` の自己終了タグにする。そのうえで
    `items/ItemAttachments.svelte`（`AttachmentsPanel` を置く部品）を削除。
+   PDF の「開く」の `src/lib/components/AttachmentPdfDialog.svelte`・`src/lib/banto/attachmentPdf.ts`
+   （と試験の `attachmentPdf.test.ts`）も削除する（あれば）。
    あわせて `src/lib/banto/resources/items.ts` の `file` 欄（`files`）と、その欄だけが使う
    import（`attachmentsAdmin`・`attachmentsClient`・`confirm`）を削除する（これも
    `[scaffold:attachments]` の印で囲んである。欄の前のカンマも消す）。新規作成の保存のあとに
@@ -382,14 +384,17 @@ DB/バックエンド配線を持たない最小デモ。`pnpm scaffold` の min
 ### `@banto/pdf-viewer-svelte`（画面の中の PDF の表示、Issue #1189）
 
 `pnpm scaffold --preset minimal|standard|display` は自動で外す（`full` は残す。`--interactive` の
-custom では `pdfViewer`）。テンプレートの配線は `/ui-demo` のカード 1 枚だけで（#1189 PR2）、ナビは変わらない。
-手で外すなら以下（scaffold の `removePdfViewer` と 1 対 1）。
+custom では `pdfViewer`）。テンプレートの配線は `/ui-demo` のカード（#1189 PR2）と、添付の PDF の「開く」（#1355）で、ナビは変わらない。
+添付の機能と添付のパネルはそのまま残り、「開く」だけが無くなる。手で外すなら以下（scaffold の `removePdfViewer` と 1 対 1）。
 
 1. `apps/admin-template/src/routes/(app)/ui-demo/+page.svelte` の `[scaffold:pdf-viewer]` の印で囲んだ
    3 つの領域（script の import と状態、markup のカード、カードの外の `<Modal>`）を消す。
 2. `apps/admin-template/vite.config.ts` の `[scaffold:pdf-viewer]` の 2 つの領域（`pdfjsAssets` の import と、
    `plugins` の `pdfjsAssets()`）を消す。ビルドの出力から `pdfjs/`（worker・CMap・標準フォント、約 3.5 MB）が無くなる。
-3. `apps/admin-template/src/lib/banto/pdfViewerMessages.ts`（Paraglide の束）を消す。
+3. `apps/admin-template/src/lib/banto/pdfViewerMessages.ts`（Paraglide の束）を消す。添付を残しているなら、
+   `items/ItemAttachments.svelte` の `[scaffold:pdf-viewer]` の 3 つの領域（import 2 件、状態と `opening` への代入、
+   `<AttachmentPdfDialog>`）を消し、`src/lib/components/AttachmentPdfDialog.svelte`・
+   `src/lib/banto/attachmentPdf.ts`・`attachmentPdf.test.ts` を削除する。
 4. `apps/admin-template/messages/{ja,en}.json` の `pdfViewer.*` と `uiDemo.pdfViewer.*` のキーを消す。
 5. `apps/admin-template/package.json` の `@banto/pdf-viewer-svelte` の依存を消し、`pnpm install` で
    lockfile を更新する（`.svelte.ts` を持たないパッケージなので、`optimizeDeps.exclude` には元から載っていない）。

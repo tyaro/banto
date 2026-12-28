@@ -1,6 +1,6 @@
 /**
  * `@banto/pdf-viewer-svelte` — draws PDF bytes inside the page (ADR-0041).
- * Optional and not wired into the template app (template-scope §3).
+ * Optional: the template app wires it in a removable way (template-scope §3).
  *
  * `PdfViewer` takes an `ArrayBuffer` and draws one page at a time on a canvas
  * with pdf.js: page turning, zoom steps relative to fit-to-width, sharp on

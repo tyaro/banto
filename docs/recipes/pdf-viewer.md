@@ -7,9 +7,9 @@
 できる。パッケージ単体の API は [packages/pdf-viewer-svelte/README.md](../../packages/pdf-viewer-svelte/README.md)、
 判断は [ADR-0041](../adr/0041-pdf-viewer-package.md)。
 
-> **テンプレートの配線は `/ui-demo` の見本のカード 1 枚だけ**（`apps/admin-template/src/routes/(app)/ui-demo/+page.svelte`
-> の `[scaffold:pdf-viewer]` の領域と、`vite.config.ts` の `pdfjsAssets()`。`pnpm scaffold --preset minimal|standard|display`
-> は外す）。自分の画面で使うには、下の手順を**自分のアプリで**行う。
+> **テンプレートの配線は 2 つ**: `/ui-demo` の見本のカード（`apps/admin-template/src/routes/(app)/ui-demo/+page.svelte`）と、
+> 添付の PDF の「開く」（§4 の最後）。どちらも `[scaffold:pdf-viewer]` の領域と `vite.config.ts` の `pdfjsAssets()` を使う
+> （`pnpm scaffold --preset minimal|standard|display` は外す）。自分の画面で使うには、下の手順を**自分のアプリで**行う。
 > **WebView2（デスクトップの配布版）とタッチの実機での確かめは、banto ではしていない**（§7）。出す前に自分の端末で確かめる。
 
 手元（PC や共有フォルダ）の PDF を別の窓で開くのは別の仕組み（[open-local-pdf.md](open-local-pdf.md)、デスクトップ版だけ）。
@@ -232,6 +232,12 @@ for (const [name, file] of pdfjsAssetFiles()) {
 
 `/ui-demo` のカードは同じ作りで、同梱の見本（`static/ui-demo/pdf/`）を `fetch` で読んでいる。
 
+**添付とつないだ実例**（#1355）: `AttachmentsPanel` の `canOpen`（`item.mime === 'application/pdf'`。サーバーは先頭の
+`%PDF-` で決める）と `onOpen` で「開く」を出し（`items/ItemAttachments.svelte`）、`lib/components/AttachmentPdfDialog.svelte`
+が表示する。世代とセッションの照合・再試行は `lib/banto/attachmentPdf.ts`。PDF として開けないときは、読んだバイト列を
+そのまま保存するボタンを出す。このダイアログは一覧の引き出しやカードの中の部品から開くので、`<body>` に移して描く
+（`backdrop-filter`（glass プリセット）の付いた箱の中では、`position: fixed` がその箱に閉じ込められる）。
+
 ## 5. CSP
 
 **テンプレートの CSP（`banto_server::security_headers` と `tauri.conf.json` の `app.security.csp`）は変えなくてよい。**
@@ -278,5 +284,5 @@ CSP の `script-src` に `'wasm-unsafe-eval'` が要る。banto の CSP は許�
 
 ## 8. 外す
 
-`pnpm scaffold --preset minimal|standard|display` は見本の配線を外す。手で外す手順は
+`pnpm scaffold --preset minimal|standard|display` はこの配線（見本と、添付の「開く」）を外す。手で外す手順は
 [remove-optional-assets.md](remove-optional-assets.md) の「`@banto/pdf-viewer-svelte`」。

@@ -442,6 +442,11 @@ const UI_DEMO = `${APP}/src/routes/(app)/ui-demo/+page.svelte`;
 const CHART_MESSAGES = `${APP}/src/lib/banto/chartMessages.ts`;
 const TOUCH_KEYS_MESSAGES = `${APP}/src/lib/banto/touchKeysMessages.ts`;
 const PDF_VIEWER_MESSAGES = `${APP}/src/lib/banto/pdfViewerMessages.ts`;
+const ATTACHMENT_PDF_FILES = [
+	`${APP}/src/lib/components/AttachmentPdfDialog.svelte`,
+	`${APP}/src/lib/banto/attachmentPdf.ts`,
+	`${APP}/src/lib/banto/attachmentPdf.test.ts`
+];
 const ROOT_PKG = 'package.json';
 const PLAYWRIGHT_CONFIG = 'e2e/playwright.config.ts';
 const E2E_SMOKE = 'e2e/tests/smoke.spec.ts';
@@ -1411,6 +1416,16 @@ function removeAttachmentsRestModImports() {
 }
 
 /**
+ * 添付の PDF を画面の中で開く部品（#1355）。添付と PDF の表示の両方が要るので、どちらの remover も消す。
+ * 両方を同じ実行で外すときの 2 回目と、片方を先に外したコピーでは、既に無いので何もしない
+ * （`--strict` でも失敗させない。`removeControlRoomZoomSpec` と同じ扱い）。
+ */
+function removeAttachmentPdfFiles() {
+	for (const rel of ATTACHMENT_PDF_FILES)
+		if (fs.existsSync(path.join(repoRoot, rel))) removeFile(rel, `${path.basename(rel)} 削除`);
+}
+
+/**
  * 添付ファイル（`@banto/attachments` + items 添付デモ、M20）。remove-optional-assets.md「添付ファイル機能」。
  * remove-optional-assets.md の 6 ステップ順（依存の少ない順）で外す。src-tauri（lib.rs / Cargo）は
  * 非コンパイル・コードレビュー担保。rest/tests.rs（`cargo test` 対象）も併せて
@@ -1452,6 +1467,7 @@ function removeAttachments() {
 		'// [scaffold:attachments] end'
 	);
 	removeFile(`${APP}/src/routes/(app)/items/ItemAttachments.svelte`, 'ItemAttachments.svelte 削除');
+	removeAttachmentPdfFiles();
 
 	// (2) フロント: アプリ側クライアント/アダプタ
 	removeFile(`${APP}/src/lib/banto/attachmentsClient.ts`, 'attachmentsClient.ts 削除');
@@ -2268,8 +2284,10 @@ function removeTouchKeys() {
 // --- PDF の表示（Issue #1189 PR2）----------------------------------------------
 //
 // ADR-0041 と docs/recipes/remove-optional-assets.md の「`@banto/pdf-viewer-svelte`」を
-// 1 対 1 で自動化する。テンプレートの配線は `/ui-demo` のカード 1 枚だけ（ナビは変わらない）:
-// `+page.svelte` の 3 つの領域（script の import と状態、markup のカード、カードの外に置いた
+// 1 対 1 で自動化する。テンプレートの配線は `/ui-demo` のカード 1 枚と、添付の PDF の「開く」
+// （#1355。`ItemAttachments.svelte` の `[scaffold:pdf-viewer]` の 3 領域と
+// `removeAttachmentPdfFiles()` の 3 ファイル、`e2e/tests/smoke.spec.ts` の場面 8d）の 2 つ
+// （ナビは変わらない）。`/ui-demo` の側は `+page.svelte` の 3 つの領域（script の import と状態、markup のカード、カードの外に置いた
 // ダイアログ）、`vite.config.ts` の 2 つの領域（pdf.js の worker・CMap・標準フォントを配る
 // プラグイン `pdfjsAssets()` の import と登録）。どれも `[scaffold:pdf-viewer]` の印で囲む。
 // ほかに、Paraglide の束（`pdfViewerMessages.ts`）、文言キー（`pdfViewer.*` と
@@ -2283,6 +2301,12 @@ function removePdfViewer() {
 	// (1) /ui-demo のカード（script・カード・ダイアログの 3 領域）と Paraglide の束
 	cutEveryMarked(UI_DEMO, 'ui-demo: PdfViewer のカードと import・状態を除去', 'pdf-viewer', 3);
 	removeFile(PDF_VIEWER_MESSAGES, 'pdfViewerMessages.ts 削除');
+	// 添付の「開く」（#1355）。添付を外していれば ItemAttachments.svelte ごと無い。
+	// 添付の部品（パネル）の「開く」の受け口は残る（渡さなければ出ない）。
+	const itemAttachments = `${APP}/src/routes/(app)/items/ItemAttachments.svelte`;
+	if (fs.existsSync(path.join(repoRoot, itemAttachments)))
+		cutEveryMarked(itemAttachments, '添付の PDF を開く配線の除去', 'pdf-viewer', 3);
+	removeAttachmentPdfFiles();
 
 	// (2) pdf.js のファイルを配るプラグイン（import と登録の 2 領域）
 	cutEveryMarked(VITE, 'vite.config: pdfjsAssets() の import と登録を除去', 'pdf-viewer', 2);
