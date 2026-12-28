@@ -531,9 +531,16 @@
 		/* Glass preset (spec M12): blur what's behind the window when the
 		   theme sets --banto-backdrop; `none` (the standard default) keeps
 		   this a complete no-op. */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
 		transition: border-color var(--banto-duration-fast) var(--banto-ease-out);
+	}
+
+	/* Same as DockedTree's `.dock-pane`: a modal shown in the window must not be
+	   confined to it by the `backdrop-filter`. */
+	.dock-window:has(:global([aria-modal='true']:not([popover]))) {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
 	}
 
 	.dock-window[hidden] {

@@ -158,8 +158,8 @@
 
 .settings-page .preset-preview[data-preset='glass']::after {
 	background: color-mix(in srgb, var(--banto-surface) 55%, transparent);
-	backdrop-filter: blur(3px);
 	-webkit-backdrop-filter: blur(3px);
+	backdrop-filter: blur(3px);
 }
 
 /* Navigation layout previews (nav-launcher-plan.md §3): live tokens only,

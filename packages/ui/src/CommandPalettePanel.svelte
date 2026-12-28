@@ -301,8 +301,8 @@
 		box-shadow: var(--banto-shadow-lg);
 		overflow: hidden;
 		/* Glass preset: no-op under standard (--banto-backdrop: none). */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
 		/* Appearance motion: fade + scale(0.98 -> 1). @starting-style also
 		   fires on the first paint of a freshly inserted element (this panel
 		   is mounted per open); browsers without it just skip the motion. */

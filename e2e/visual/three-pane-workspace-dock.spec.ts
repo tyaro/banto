@@ -455,3 +455,35 @@ test.describe('three-pane workspace on a dock: kiosk', () => {
 		).toBeVisible();
 	});
 });
+
+// Glass: a pane has a `backdrop-filter`, so it is the containing block of the
+// `position: fixed` elements in it - unless a modal is open in it (DockedTree).
+test('glass: the row menu opens at the pointer, and a modal in a pane covers the window', async ({
+	page
+}) => {
+	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await open(page);
+	const target = await row(page, 'プレス機').boundingBox();
+	if (!target) throw new Error('the row is not laid out');
+	const point = { x: Math.round(target.x + 40), y: Math.round(target.y + target.height / 2) };
+	await page.mouse.click(point.x, point.y, { button: 'right' });
+	const menu = page.getByRole('menu', { name: 'プレス機 のメニュー', exact: true });
+	await expect(menu).toBeVisible();
+	const box = await menu.boundingBox();
+	expect(Math.abs((box?.x ?? 0) - point.x)).toBeLessThanOrEqual(8);
+	expect(Math.abs((box?.y ?? 0) - point.y)).toBeLessThanOrEqual(8);
+	await page.keyboard.press('Escape');
+	await expect(menu).toBeHidden();
+
+	const inPane = await tree(page).evaluate((el) => {
+		const probe = document.createElement('div');
+		probe.setAttribute('aria-modal', 'true');
+		probe.style.cssText = 'position: fixed; inset: 0';
+		el.append(probe);
+		const { x, y, width, height } = probe.getBoundingClientRect();
+		probe.remove();
+		return { x, y, width, height };
+	});
+	expect(inPane).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+});

@@ -164,8 +164,8 @@ blur・Enter で正規の形に直す。表示は全ロケールで `HH:mm`（�
   手前に見えている層（`role="dialog"`・`role="menu"`・`data-esc-layer` で z-index が大きいもの、
   開いている popover、z-index が同じなら文書順で後ろのもの）があるときは譲る。
 - **置き場所**: オーバーレイは `position: fixed`。`transform`・`filter`・`backdrop-filter` を持つ
-  要素（glass のカードなど）の中に置くと、その要素が基準になって画面全体を覆わなくなるので、
-  レイアウトの直下など外側に置く。
+  要素の中に置くと、その要素が基準になって画面全体を覆わなくなるので、レイアウトの直下など外側に置く
+  （`SurfaceCard`・`Modal`・`Drawer` は、中にモーダルが出ている間は glass のぼかしを外すので閉じ込めない）。
 
 `StatusBadgeVariant`（`'neutral' | 'success' | 'warning' | 'danger' | 'info'`）と
 `UiIconComponent`（`icon` に渡せる部品の型）、`UiMessages` / `defaultUiMessages`、
@@ -257,9 +257,10 @@ props は 2 つで同じ（型 `OverlayProps`）:
   （`inert` にするので Tab・クリックも届かない）。止まっているパネルは `transform: none` なので、本文に置いた
   `Modal` は画面全体を覆って中央に出る。
 - **置き場所**: `CommandPalette` と同じく `position: fixed`。`transform`・`filter`・`backdrop-filter` を
-  持つ要素の中に置かない（glass のカードの中など）。`Drawer` の本文に `Modal` を置く場合、パネルが固定の子孫の
-  基準になる環境（パネルに `transform`・`filter` を足したアプリの CSS や、`backdrop-filter` をそう扱う
-  ブラウザ）では `Modal` の背景が `Drawer` の範囲になり、その外側のクリックは `Drawer` 自身の背景に当たる。
+  持つ要素の中に置かない。glass の `SurfaceCard`・`Modal`・`Drawer` とドックの面・窓は、中にモーダル
+  （`aria-modal="true"`）が出ている間は自分のぼかしを外すので、中に置いた `Modal` も画面全体を覆う。
+  `Drawer` の本文に `Modal` を置く場合、パネルに `transform`・`filter` を足したアプリの CSS があると、
+  `Modal` の背景が `Drawer` の範囲になり、その外側のクリックは `Drawer` 自身の背景に当たる。
   それでも**手前に層がある間は背景のクリックでは閉じない**（Esc と同じく
   譲る）ので、中の `Modal` の `dirty`・`onRequestClose` を飛ばして一緒に閉じることはない。
 - **非モーダルの右ペインは持たない**: banto-hub のタグ編集の右ペイン（広い画面）はページ側の分割表示で、

@@ -911,6 +911,12 @@ function removeGlass() {
 	);
 	// ガラス調そのものを確かめる試験。
 	cutEveryMarked('e2e/visual/launcher.spec.ts', 'launcher.spec: glass の試験除去', 'glass', 2);
+	cutEveryMarked(
+		'e2e/visual/ui-overlays.spec.ts',
+		'ui-overlays.spec: glass の試験除去',
+		'glass',
+		1
+	);
 
 	// --- テーマパッケージ ---
 	dropPresetToken('glass');

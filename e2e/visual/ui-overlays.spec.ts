@@ -288,10 +288,66 @@ test('non-zero exit: a leaving layer is unreachable by keyboard; reopening mid-e
 	await page.waitForTimeout(1200);
 	await expect(drawer).toBeVisible();
 });
+// [scaffold:glass] begin
+// The production CSS (this suite runs the built app) must keep the standard
+// `backdrop-filter`: the minifier drops it when `-webkit-` is written after it
+// (conventions §9), and Chromium does not read the prefixed one.
+test('glass blurs the cards, the sidebar, the Modal, the Drawer and the Menu in the built CSS', async ({
+	page
+}) => {
+	await primeThemeAndAuth(page, { theme: 'dark', preset: 'glass' });
+	await gotoDemo(page);
+	await expect(page.locator('.surface-card').first()).toHaveCSS('backdrop-filter', /blur\(14px\)/);
+	await expect(page.locator('aside').first()).toHaveCSS('backdrop-filter', /blur\(14px\)/);
+	for (const [opener, name] of [
+		['ui-demo-open-modal', '見本のモーダル'],
+		['ui-demo-open-drawer', '見本のドロワー']
+	]) {
+		await page.getByTestId(opener).click();
+		const panel = page.getByRole('dialog', { name });
+		await expect(panel).toHaveCSS('backdrop-filter', /blur\(14px\)/);
+		await page.keyboard.press('Escape');
+		await expect(panel).toBeHidden();
+	}
+	await page.getByTestId('ui-demo-context-area').click({ button: 'right' });
+	await expect(page.getByRole('menu')).toHaveCSS('backdrop-filter', /blur\(14px\)/);
+});
+// [scaffold:glass] end
+
+// An element with a `backdrop-filter` is the containing block of its fixed
+// descendants, so the containers drop the blur while a modal is open in them.
+test('glass: a modal opened from inside a Drawer or a card still covers the window', async ({
+	page
+}) => {
+	await primeThemeAndAuth(page, DIAGONAL_MATRIX[1]);
+	await gotoDemo(page);
+	const windowBox = { x: 0, y: 0, width: 1440, height: 900 };
+
+	// The app has no page-level sample of a Modal written inside a card: put a
+	// stand-in there (the rule only looks at `aria-modal`).
+	const inCard = await page
+		.locator('.surface-card')
+		.first()
+		.evaluate((card) => {
+			const probe = document.createElement('div');
+			probe.setAttribute('aria-modal', 'true');
+			probe.style.cssText = 'position: fixed; inset: 0';
+			card.append(probe);
+			const { x, y, width, height } = probe.getBoundingClientRect();
+			probe.remove();
+			return { x, y, width, height };
+		});
+	expect(inCard).toEqual(windowBox);
+
+	await page.getByTestId('ui-demo-open-drawer').click();
+	await page.getByTestId('ui-demo-open-nested').click();
+	const nested = page.getByRole('dialog', { name: '重ねたモーダル' });
+	await expect(nested).toBeVisible();
+	expect(await nested.locator('xpath=..').boundingBox()).toEqual(windowBox);
+});
 
 // Glass, with the Drawer panel forced to be a containing block (`will-change:
-// transform` - what an app's transform / filter, or an engine treating
-// backdrop-filter that way, does): the stacked Modal's backdrop then covers
+// transform` - what an app's transform / filter does): the stacked Modal's backdrop then covers
 // only the Drawer, and a click left of the Drawer lands on the Drawer's own
 // backdrop. That click must not close the Drawer (and the Modal with it).
 test('confined backdrop: a click on the Drawer backdrop beside a stacked Modal closes nothing', async ({

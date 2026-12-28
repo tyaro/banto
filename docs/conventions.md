@@ -773,7 +773,16 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
 UI CSS は `var(--banto-*)` トークンのみを使い、色・寸法の**生値をコンポーネントに
 書かない**。生値の集約先は `packages/theme/src/css/banto.css`。glass プリセットは
 `backdrop-filter: var(--banto-backdrop, none)` のようにオプトインで効かせる
-（visual-refresh-design.md）。適用範囲の注記: 機械検査（rule 5 raw-colors）が
+（visual-refresh-design.md）。
+
+**`backdrop-filter` は `-webkit-` を先、無印を後ろに書く**（rule `backdrop-filter-order`。判定は
+`scripts/lib/backdrop-filter-order.mjs`、例は `scripts/backdrop-filter-order.test.mjs`）。逆の順だと、本番ビルドの圧縮
+（lightningcss）が無印を捨て、Chromium・Firefox でぼかしが消える（dev では出ない）。無印だけでもよい（圧縮が
+`-webkit-` を足す）。ぼかした要素は中の `position: fixed` の基準になるので、中でモーダルを開ける器
+（`SurfaceCard`・`OverlayPanel`・ドックの面と窓）は `:has([aria-modal='true']:not([popover]))` の間だけ
+`backdrop-filter: none` にする。画面の座標に置くメニューは `Menu` の `openAt()`（最上位の層）を使う。
+
+適用範囲の注記: 機械検査（rule 5 raw-colors）が
 走査するのは `packages/` のみ。app 層（`apps/admin-template/src`）の生値は
 **正当化コメント付きの意図的例外としてのみ**許容する（login のブランド面・
 設定の QR コードの白地（暗い配色でも読み取れるよう固定）等が既存例。理由コメント無しの生値は書かない）。

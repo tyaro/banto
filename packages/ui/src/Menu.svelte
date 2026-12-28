@@ -389,8 +389,8 @@
 		box-shadow: var(--banto-shadow-lg);
 		color: var(--banto-text);
 		/* Glass preset (spec M12): no-op under standard (--banto-backdrop: none). */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
 		display: flex;
 		flex-direction: column;
 		gap: 1px;
