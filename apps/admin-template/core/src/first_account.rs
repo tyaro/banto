@@ -252,6 +252,70 @@ mod tests {
             .unwrap()
     }
 
+    /// Issue #1351: a database whose only administrator is disabled is, to a
+    /// start, to the switch to "login required" and to the recovery, the same
+    /// as one whose administrator cannot log in - they all ask `has_admin`.
+    #[tokio::test]
+    async fn a_database_whose_only_admin_is_disabled_is_one_without_an_admin() {
+        let db = crate::db::migrate_memory().await.unwrap();
+        let headless = Wiring::Headless {
+            seed_viewer_public: false,
+        };
+        create_admin_and_require_login_on(&db, &[], OWNER)
+            .await
+            .unwrap();
+        startup::check(&db, headless).await.expect("starts");
+        // Disabled behind the service's back (the service refuses to disable
+        // the last one): what a restore or a direct edit can leave.
+        sqlx::query("UPDATE users SET disabled_at = datetime('now') WHERE username = 'owner'")
+            .execute(db.as_sqlite().unwrap())
+            .await
+            .unwrap();
+        let users = UsersService::new(db.clone());
+        assert!(!users.has_admin().await.unwrap());
+
+        // No start, headless or desktop (the restore check runs the same
+        // `startup::check` on its candidate).
+        for wiring in [headless, Wiring::Desktop] {
+            let err = startup::check(&db, wiring).await.unwrap_err();
+            assert!(
+                err.to_string().contains("ログインできる管理者"),
+                "{wiring:?}: {err}"
+            );
+        }
+        // "Login required" cannot be switched on over it.
+        let settings = SettingsService::new(db.clone());
+        sqlx::query("UPDATE settings SET value = 'true' WHERE key = 'auth.disabled'")
+            .execute(db.as_sqlite().unwrap())
+            .await
+            .unwrap();
+        assert!(settings.auth_config().await.unwrap().disabled);
+        settings
+            .set_auth_config_and_disabled_permissions(&Default::default(), None)
+            .await
+            .expect_err("requiring login needs an administrator that can log in");
+        assert!(settings.auth_config().await.unwrap().disabled);
+
+        // The recovery: `create-admin` adds one that can log in.
+        create_admin_and_require_login_on(
+            &db,
+            &[],
+            NewAdmin {
+                username: "second",
+                ..OWNER
+            },
+        )
+        .await
+        .unwrap();
+        assert!(users.has_admin().await.unwrap());
+        startup::check(&db, headless).await.expect("starts again");
+        assert!(users
+            .verify("owner", "password123")
+            .await
+            .unwrap()
+            .is_none());
+    }
+
     /// ADR-0034 §10 "ヘッドレスの道筋": a new database does not start headless,
     /// the CLI creates the account, the lock-down and the audit rows at once,
     /// and then it starts and the account logs in.

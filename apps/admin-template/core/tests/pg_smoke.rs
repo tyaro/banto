@@ -1831,7 +1831,24 @@ async fn concurrent_admin_removals_on_postgres(url: &str) {
     let first = UsersService::new(Db::Postgres(first_pool.clone()));
     let second = UsersService::new(Db::Postgres(second_pool.clone()));
 
-    for (delete_first, delete_second) in [(false, false), (true, true), (false, true)] {
+    /// One way an administrator stops being one that can log in (`Disable`:
+    /// Issue #1351).
+    #[derive(Clone, Copy)]
+    enum Removal {
+        Demote,
+        Delete,
+        Disable,
+    }
+    use Removal::{Delete, Demote, Disable};
+
+    for (first_op, second_op) in [
+        (Demote, Demote),
+        (Delete, Delete),
+        (Demote, Delete),
+        (Disable, Disable),
+        (Disable, Demote),
+        (Delete, Disable),
+    ] {
         sqlx::query("DELETE FROM users WHERE kind = 'account'")
             .execute(&control)
             .await
@@ -1861,19 +1878,23 @@ async fn concurrent_admin_removals_on_postgres(url: &str) {
             .await
             .unwrap();
 
-        let launch = |svc: UsersService, id, actor_id, delete| {
+        let launch = |svc: UsersService, id, actor_id, op: Removal| {
             tokio::spawn(async move {
-                if delete {
-                    svc.delete_user(id, Some(actor_id)).await
-                } else {
-                    svc.update_user(id, "Changed", Role::Viewer)
+                match op {
+                    Delete => svc.delete_user(id, Some(actor_id)).await,
+                    Demote => svc
+                        .update_user(id, "Changed", Role::Viewer)
                         .await
-                        .map(|_| ())
+                        .map(|_| ()),
+                    Disable => svc
+                        .set_disabled(id, true, Some(actor_id), None)
+                        .await
+                        .map(|_| ()),
                 }
             })
         };
-        let a = launch(first.clone(), first_id, second_id, delete_first);
-        let b = launch(second.clone(), second_id, first_id, delete_second);
+        let a = launch(first.clone(), first_id, second_id, first_op);
+        let b = launch(second.clone(), second_id, first_id, second_op);
         // The gate allows SELECTs but blocks mutations. In the old code both
         // calls pass the count check before waiting at their writes; with the
         // fix both wait before their protected reads. Observe real lock waits,
@@ -1907,25 +1928,30 @@ async fn concurrent_admin_removals_on_postgres(url: &str) {
         .await
         .expect("both operations must complete once the gate opens");
         assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
-        let (refused_id, error) = if let Err(error) = a {
-            (first_id, error)
+        let (refused_id, refused_op, error) = if let Err(error) = a {
+            (first_id, first_op, error)
         } else {
-            (second_id, b.unwrap_err())
+            (second_id, second_op, b.unwrap_err())
+        };
+        let expected = match refused_op {
+            Demote | Delete => "最後の管理者を降格・削除することはできません",
+            Disable => "最後の管理者を無効にすることはできません",
         };
         match error {
-            BantoError::Other(message) => {
-                assert_eq!(message, "最後の管理者を降格・削除することはできません");
-            }
+            BantoError::Other(message) => assert_eq!(message, expected),
             other => panic!("expected last-admin refusal, got {other:?}"),
         }
         let after = first.list_users().await.unwrap();
         assert_eq!(
             after
                 .iter()
-                .filter(|user| user.role.is_admin() && user.kind == UserKind::Account)
+                .filter(|user| user.role.is_admin()
+                    && user.kind == UserKind::Account
+                    && user.disabled_at.is_none())
                 .count(),
             1
         );
+        assert!(first.has_admin().await.unwrap());
         assert_eq!(
             after.iter().find(|user| user.id == refused_id),
             before.iter().find(|user| user.id == refused_id),
@@ -1939,6 +1965,74 @@ async fn concurrent_admin_removals_on_postgres(url: &str) {
         .expect("refusal must release its transaction lock")
         .unwrap();
     }
+
+    // Issue #1351 on PostgreSQL: the stamp in `created_at`'s format, the
+    // epoch and version of the same UPDATE, the login and the session
+    // re-check of a disabled account, and enabling.
+    let survivor = first
+        .list_users()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|user| user.kind == UserKind::Account && user.role.is_admin())
+        .expect("one administrator is left");
+    let target = first
+        .create_user("disable-me", "password123", "対象", Role::Editor)
+        .await
+        .unwrap();
+    let (before, after) = first
+        .set_disabled(target.id, true, Some(survivor.id), Some(1))
+        .await
+        .unwrap();
+    assert_eq!(before.disabled_at, None);
+    let stamp = after.disabled_at.clone().expect("disabled_at");
+    // `NOW()` stored as text, like `created_at`: `YYYY-MM-DD hh:mm:ss...`.
+    assert!(
+        stamp.len() >= 19 && stamp.as_bytes()[4] == b'-' && stamp.as_bytes()[10] == b' ',
+        "{stamp} / {}",
+        after.created_at
+    );
+    assert_eq!(after.version, 2);
+    let epoch: i64 = sqlx::query_scalar("SELECT auth_epoch FROM users WHERE id = $1")
+        .bind(target.id)
+        .fetch_one(&control)
+        .await
+        .unwrap();
+    assert_eq!(epoch, target.auth_epoch + 1);
+    assert!(first.get_by_username("disable-me").await.unwrap().is_none());
+    assert!(first
+        .verify("disable-me", "password123")
+        .await
+        .unwrap()
+        .is_none());
+    first
+        .change_password("disable-me", "password123", "newpassword1")
+        .await
+        .expect_err("a disabled account cannot change its password");
+    // Already disabled: nothing moves.
+    let (same_before, same_after) = second
+        .set_disabled(target.id, true, None, None)
+        .await
+        .unwrap();
+    assert_eq!((&same_before, &same_after), (&after, &after));
+    let stale = second
+        .set_disabled(target.id, false, None, Some(1))
+        .await
+        .unwrap_err();
+    assert!(matches!(stale, BantoError::Conflict { .. }), "{stale:?}");
+    let (_, enabled) = second
+        .set_disabled(target.id, false, None, Some(2))
+        .await
+        .unwrap();
+    assert_eq!((enabled.disabled_at, enabled.version), (None, 3));
+    let back = first
+        .verify("disable-me", "password123")
+        .await
+        .unwrap()
+        .expect("enabled again");
+    assert_eq!(back.auth_epoch, target.auth_epoch + 1);
+    first.delete_user(target.id, None).await.unwrap();
+
     first_pool.close().await;
     second_pool.close().await;
     control.close().await;

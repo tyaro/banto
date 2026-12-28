@@ -35,6 +35,16 @@ struct UsersDeleteQuery {
     version: Option<i64>,
 }
 
+/// Body of `PUT /api/users/{id}/disabled` (Issue #1351).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetDisabledRequest {
+    disabled: bool,
+    /// Optimistic-lock check, as in [`UpdateUserRequest`].
+    #[serde(default)]
+    version: Option<i64>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ResetPasswordRequest {
@@ -265,6 +275,94 @@ async fn users_delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What [`set_user_disabled`] did: the audit action and detail of the change
+/// (`None` when the account already was in the asked state, so nothing was
+/// written and nothing is to be recorded) and the row as it is now.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct SetUserDisabled {
+    pub audit: Option<(&'static str, serde_json::Value)>,
+    pub user: UserSummary,
+}
+
+impl SetUserDisabled {
+    /// The response: the row with its stored permissions (which this write
+    /// does not touch). Call it AFTER recording `audit`, so a failed read
+    /// here cannot leave the committed change unrecorded.
+    pub async fn into_response(
+        self,
+        users: &UsersService,
+    ) -> Result<UserWithPermissions, BantoError> {
+        let permissions = users.permissions_of(self.user.id).await?;
+        Ok(UserWithPermissions::new(self.user, permissions))
+    }
+}
+
+/// Disable or enable account `id` (Issue #1351): the body shared by
+/// `PUT /api/users/{id}/disabled` and the Tauri `users_set_disabled`, so both
+/// answer the same row and record the same audit row (conventions §1) -
+/// action `disable` / `enable` on `users`, detail
+/// [`banto_admin_services::users::user_set_disabled_detail`]. The caller
+/// authorizes (admin) first, records `audit` after and answers
+/// [`SetUserDisabled::into_response`].
+///
+/// `acting_user_id` is the caller's own row id, `None` only for a validated
+/// grant session - see [`UsersService::set_disabled`].
+pub async fn set_user_disabled(
+    users: &UsersService,
+    id: i64,
+    disabled: bool,
+    acting_user_id: Option<i64>,
+    expected_version: Option<i64>,
+) -> Result<SetUserDisabled, BantoError> {
+    let (previous, updated) = users
+        .set_disabled(id, disabled, acting_user_id, expected_version)
+        .await?;
+    let audit = (previous != updated).then(|| {
+        (
+            if disabled { "disable" } else { "enable" },
+            banto_admin_services::users::user_set_disabled_detail(&previous, &updated),
+        )
+    });
+    Ok(SetUserDisabled {
+        audit,
+        user: updated,
+    })
+}
+
+/// `PUT /api/users/{id}/disabled` (Issue #1351): body
+/// `{ "disabled": bool, "version"?: number }`, response the row with its
+/// permissions like `PUT /api/users/{id}` (a stale `version` is the same
+/// `409`). Disabling ends every session of the account. The acting id is
+/// resolved as in [`users_delete`]: none for a grant session, and only for it.
+async fn users_set_disabled(
+    State(state): State<UsersAdminState>,
+    axum::Extension(session): axum::Extension<AuthenticatedSession>,
+    axum::Extension(actor): axum::Extension<AuditActor>,
+    Path(id): Path<i64>,
+    Json(body): Json<SetDisabledRequest>,
+) -> Result<Json<UserWithPermissions>, ApiError> {
+    let acting_id = if session.grant.is_some() {
+        None
+    } else {
+        Some(acting_user(&session, &state.users).await?.id)
+    };
+    let outcome =
+        set_user_disabled(&state.users, id, body.disabled, acting_id, body.version).await?;
+    if let Some((action, detail)) = outcome.audit.clone() {
+        record_write(
+            &state.audit,
+            &actor,
+            action,
+            "users",
+            Some(&id.to_string()),
+            Some(detail),
+        )
+        .await;
+    }
+    Ok(Json(outcome.into_response(&state.users).await?))
+}
+
 /// `GET /api/permissions` (Issue #697, user-permissions-plan §6): the
 /// permissions the app registered (`UsersService::permission_catalog`), in
 /// registration order, for the admin screen's checkboxes. Empty for the
@@ -290,6 +388,10 @@ pub fn users_router(users: UsersService, audit: AuditLogService, auth: AuthState
             axum::routing::put(users_update).delete(users_delete),
         )
         .route("/api/users/{id}/reset-password", post(users_reset_password))
+        .route(
+            "/api/users/{id}/disabled",
+            axum::routing::put(users_set_disabled),
+        )
         .route("/api/permissions", get(permissions_list))
         .with_state(state)
         .layer(middleware::from_fn_with_state(

@@ -34,6 +34,7 @@ const SQLITE_BASE: &[&str] = &[
         version INTEGER NOT NULL DEFAULT 1,
         kind TEXT NOT NULL DEFAULT 'account' CHECK (kind IN ('account', 'builtin')),
         account_uid TEXT UNIQUE,
+        disabled_at TEXT,
         CHECK ((kind = 'builtin') = (password_hash IS NULL)),
         CHECK ((kind = 'builtin') = (account_uid IS NULL))
     )",
@@ -74,7 +75,8 @@ const POSTGRES_BASE: &[&str] = &[
         account_uid TEXT UNIQUE,
         role TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin','editor','viewer')),
         auth_epoch BIGINT NOT NULL DEFAULT 0,
-        version BIGINT NOT NULL DEFAULT 1
+        version BIGINT NOT NULL DEFAULT 1,
+        disabled_at TEXT
     )",
     "CREATE TABLE user_permissions (
         user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1681,6 +1683,79 @@ async fn revoked_and_rotated_credentials_are_refused(b: &Bench) {
     }
 }
 
+/// 無効なアカウント（Issue #1351）: ログインは、パスワード違いと同じ答え・同じ数え方で、監査にだけ理由が
+/// 残る。見直しは `Revoked::Account`（新しい理由の値は増やさない）。有効に戻しても、前の証明は戻らない。
+async fn a_disabled_account_gets_no_assertion_and_its_review_is_revoked(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    let alice = b.user("alice", Role::Editor).await;
+    let (assertion, _) = b.login(&alarm, "alice").await;
+
+    // 世代を進めずに無効にした行（二重の守りの方だけを確かめる）: 見直しはアカウントの失効。
+    let direct = "UPDATE users SET disabled_at = '2026-01-01 00:00:00' WHERE username = 'alice'";
+    match &b.db {
+        Db::Sqlite(pool) => sqlx::query(direct).execute(pool).await.map(|_| ()),
+        #[cfg(feature = "postgres")]
+        Db::Postgres(pool) => sqlx::query(direct).execute(pool).await.map(|_| ()),
+    }
+    .unwrap();
+    let (reason, audit) = revoked(b.review(&alarm, &assertion).await);
+    assert_eq!(reason, Revoked::Account);
+    assert_eq!(audit.detail["reason"], "account");
+
+    // ログイン: 正しいパスワードでも、違うパスワードと同じ答え。理由は監査だけ。
+    let outcome = b
+        .login_as(&alarm, "alice", PASSWORD, IP, false)
+        .await
+        .unwrap();
+    let LoginOutcome::InvalidCredentials { audit } = outcome else {
+        panic!("expected a refusal, got {outcome:?}");
+    };
+    assert_eq!((audit.action, audit.result), ("issue_failed", "failed"));
+    assert_eq!(audit.actor, None);
+    assert_eq!(audit.tried_username.as_deref(), Some("alice"));
+    assert_eq!(audit.detail["reason"], "account_disabled");
+    assert_eq!(audit.detail["clientIp"], IP);
+    let outcome = b
+        .login_as(&alarm, "alice", "wrong password", IP, false)
+        .await
+        .unwrap();
+    let LoginOutcome::InvalidCredentials { audit } = outcome else {
+        panic!("expected a refusal, got {outcome:?}");
+    };
+    assert_eq!(audit.detail.get("reason"), None, "{}", audit.detail);
+
+    // 失敗の数え方もパスワード違いと同じ: 3 回目（上の 2 回と合わせて）で上限に掛かる。
+    let outcome = b.login_as(&alarm, "alice", PASSWORD, IP, false).await;
+    assert!(matches!(
+        outcome,
+        Ok(LoginOutcome::InvalidCredentials { .. })
+    ));
+    let outcome = b.login_as(&alarm, "alice", PASSWORD, IP, false).await;
+    assert!(matches!(outcome, Ok(LoginOutcome::Throttled { .. })));
+    b.advance(61);
+
+    // 有効に戻してから、サービスの口で無効にする: 世代が進むので、前の証明は有効に戻しても使えない。
+    b.users
+        .set_disabled(alice.id, false, None, None)
+        .await
+        .unwrap();
+    let (assertion, _) = b.login(&alarm, "alice").await;
+    b.users
+        .set_disabled(alice.id, true, None, None)
+        .await
+        .unwrap();
+    let (reason, _) = revoked(b.review(&alarm, &assertion).await);
+    assert_eq!(reason, Revoked::Account);
+    b.users
+        .set_disabled(alice.id, false, None, None)
+        .await
+        .unwrap();
+    let (reason, _) = revoked(b.review(&alarm, &assertion).await);
+    assert_eq!(reason, Revoked::Generation);
+    // 新しいログインは通る。
+    b.login(&alarm, "alice").await;
+}
+
 /// 失敗の上限: 「aud＋IP＋利用者名」の枠は、別の aud・別の IP の同じ利用者名を巻き込まない。
 /// 上限の間は、正しいパスワードも断る（パスワードを確かめていない）。
 async fn throttle_is_keyed_by_aud_and_ip(b: &Bench) {
@@ -2089,6 +2164,7 @@ on_both_backends!(
     concurrent_deliveries_replace_and_do_not_merge,
     review_refuses_another_apps_assertion,
     revoked_and_rotated_credentials_are_refused,
+    a_disabled_account_gets_no_assertion_and_its_review_is_revoked,
     throttle_is_keyed_by_aud_and_ip,
     throttle_bounds_rotation_per_ip_and_per_app,
     permission_delivery_is_bound_to_the_apps_kind,

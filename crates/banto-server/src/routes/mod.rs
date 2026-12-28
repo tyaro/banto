@@ -49,7 +49,7 @@ use banto_admin_services::settings::{
     AuditSettings, BackupSettings, BackupSettingsUpdate, SettingsService,
 };
 use banto_admin_services::users::{
-    Role, UserIdentity, UserIdentityView, UserSummary, UsersService,
+    LoginCheck, Role, UserIdentity, UserIdentityView, UserSummary, UsersService,
 };
 use banto_core::{BantoError, ErrorBody, ListParams};
 use serde::{Deserialize, Serialize};
@@ -96,7 +96,8 @@ pub use system_info::{system_info_router, MetricsProbe, SystemInfo, SystemMetric
 pub(crate) use ui_settings::owner_of as ui_settings_owner_of;
 pub use ui_settings::ui_settings_router;
 pub use users::{
-    list_users_with_permissions, permission_catalog_entries, users_router, UserWithPermissions,
+    list_users_with_permissions, permission_catalog_entries, set_user_disabled, users_router,
+    SetUserDisabled, UserWithPermissions,
 };
 
 /// Extract the raw bearer token from an `Authorization: Bearer …` header.

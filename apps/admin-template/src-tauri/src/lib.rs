@@ -73,8 +73,8 @@ use admin_template_core::system_info::SystemInfoService;
 use admin_template_core::system_metrics::SystemMetricsSampler;
 use admin_template_core::ui_settings::{UiSetting, UiSettingRevision, UiSettingsOwner};
 use admin_template_core::users::{
-    PermissionDiff, PermissionEntry, PermissionKey, Role, SessionPermissions, UserIdentity,
-    UserIdentityView, UsersService,
+    LoginCheck, PermissionDiff, PermissionEntry, PermissionKey, Role, SessionPermissions,
+    UserIdentity, UserIdentityView, UsersService, LOGIN_FAILED_ACCOUNT_DISABLED,
 };
 use banto_attachments::{AttachmentMeta, AttachmentsService, NewAttachment};
 use banto_core::{BantoError, FieldError, ListParams, ListResult};
@@ -84,8 +84,8 @@ use banto_server::routes::machine_tokens::{
 use banto_server::routes::{
     apply_backup_config, create_backup, delete_backup, list_users_with_permissions,
     permission_catalog_entries, record_as, record_denied_as, record_login_failed_as,
-    record_write_as, BackupToDelete, MetricsProbe, SystemInfo, UserWithPermissions,
-    MESSAGE_LANGUAGES_RESOURCE, MESSAGE_OVERRIDES_RESOURCE,
+    record_write_as, set_user_disabled, BackupToDelete, MetricsProbe, SystemInfo,
+    UserWithPermissions, MESSAGE_LANGUAGES_RESOURCE, MESSAGE_OVERRIDES_RESOURCE,
 };
 use banto_server::{
     bind as bind_listener, bind_with_port_fallback, bind_without_fallback, lan_addrs_for_bind,
@@ -355,8 +355,9 @@ impl AuthSlot {
 
 type AuthFuture<T> = futures_util::future::BoxFuture<'static, Result<T, BantoError>>;
 /// `auth_login`'s credential check (design §8.3 `CredentialVerifier`).
-type CredentialVerifier =
-    Arc<dyn Fn(String, String) -> AuthFuture<Option<UserIdentity>> + Send + Sync>;
+/// [`LoginCheck`] rather than an `Option`, so a refused login of a disabled
+/// account can say so in its audit row (Issue #1351).
+type CredentialVerifier = Arc<dyn Fn(String, String) -> AuthFuture<LoginCheck> + Send + Sync>;
 /// `auth_logout`'s auth-mode read (design §8.3 `AuthModeSource`).
 type AuthModeSource = Arc<dyn Fn() -> AuthFuture<AuthSettings> + Send + Sync>;
 /// `auth_config_apply`'s settings save. Not in design §8.3's sketch: injected
@@ -397,7 +398,7 @@ impl AuthIo {
             }),
             verify: Arc::new(move |username, password| {
                 let users = verify_users.clone();
-                Box::pin(async move { users.verify(&username, &password).await })
+                Box::pin(async move { users.verify_login(&username, &password).await })
             }),
             auth_mode: Arc::new(move || {
                 let settings = settings.clone();
@@ -1413,6 +1414,17 @@ async fn auth_login(
     login_body(&state, username, password).await
 }
 
+/// Audit `detail` of a refused autologin: `{ "via": "autologin" }`, plus
+/// `"reason": "account_disabled"` when the stored password was right and the
+/// account disabled (Issue #1351).
+fn autologin_failed_detail(refused: &LoginCheck) -> serde_json::Value {
+    let mut detail = serde_json::json!({ "via": "autologin" });
+    if *refused == LoginCheck::AccountDisabled {
+        detail["reason"] = serde_json::json!(LOGIN_FAILED_ACCOUNT_DISABLED);
+    }
+    detail
+}
+
 /// Body of [`auth_login`] (testable with a plain `&AppState`, design §8.3).
 /// Slot-clearing errors: none - every `Err` is returned before the slot is
 /// written (the TS provider's revision relies on this, design I-19).
@@ -1430,7 +1442,7 @@ async fn login_body(
         return Ok(auth_disabled_login_result(state));
     }
     match (state.auth_io.verify)(username.clone(), password).await? {
-        Some(identity) => {
+        LoginCheck::Accepted(identity) => {
             // Recorded at verification success, before the install decides
             // (design §1.7, decision 7) - as for a superseded login.
             record_ok(
@@ -1444,10 +1456,13 @@ async fn login_body(
             .await;
             install_account_unless_auth_disabled(state, seq_at_entry, identity).await
         }
-        None => {
+        refused => {
             // The same builder as the REST path: no actor, the tried name
-            // bounded (Issue #278).
-            record_login_failed_as(&state.audit, "tauri", &username, None).await;
+            // bounded (Issue #278). A disabled account (Issue #1351) gets
+            // the answer of a wrong password; only the audit row says why.
+            let detail = (refused == LoginCheck::AccountDisabled)
+                .then(admin_template_core::users::login_failed_account_disabled_detail);
+            record_login_failed_as(&state.audit, "tauri", &username, detail).await;
             Ok(LoginResult {
                 success: false,
                 error: Some("ユーザー名またはパスワードが違います".to_string()),
@@ -5311,6 +5326,48 @@ async fn users_delete_body(
     Ok(())
 }
 
+/// `admin`-only (Issue #1351): disable (`disabled = true`) or enable an
+/// account, the twin of REST's `PUT /api/users/{id}/disabled`. Disabling ends
+/// every session of the account (LAN and desktop) and refuses its logins;
+/// the built-in row, the caller's own account and the last administrator
+/// that can log in are refused (`UsersService::set_disabled`). `version` is
+/// the optimistic-lock check of [`users_update`]. Returns the row with its
+/// permissions, like REST.
+#[tauri::command]
+async fn users_set_disabled(
+    state: State<'_, AppState>,
+    id: i64,
+    disabled: bool,
+    version: Option<i64>,
+) -> Result<UserWithPermissions, BantoError> {
+    users_set_disabled_body(&state, id, disabled, version).await
+}
+
+/// Body of [`users_set_disabled`] (spec M14 pattern, see
+/// [`users_create_body`]). The acting id comes from the session
+/// `require_role` just verified, as in [`users_delete_body`].
+async fn users_set_disabled_body(
+    state: &AppState,
+    id: i64,
+    disabled: bool,
+    version: Option<i64>,
+) -> Result<UserWithPermissions, BantoError> {
+    let acting = require_role(state, Role::Admin, "users").await?;
+    let outcome = set_user_disabled(&state.users, id, disabled, Some(acting.id), version).await?;
+    if let Some((action, detail)) = outcome.audit.clone() {
+        record_ok(
+            &state.audit,
+            &acting,
+            action,
+            "users",
+            Some(&id.to_string()),
+            Some(detail),
+        )
+        .await;
+    }
+    outcome.into_response(&state.users).await
+}
+
 /// `admin`-only (spec M14): the audit-log viewer's filtered/sorted/
 /// paginated read, mirroring REST's `POST /api/audit-log/list?asOfId=`
 /// (`banto_server::routes::audit_log_router`). `as_of_id` (the `asOfId`
@@ -6737,9 +6794,10 @@ pub fn run() {
                 match &auth_config.autologin_username {
                     Some(username) => match keyring_store::get_password(username) {
                         Ok(password) => {
-                            match tauri::async_runtime::block_on(users.verify(username, &password))
-                            {
-                                Ok(Some(identity)) => {
+                            match tauri::async_runtime::block_on(
+                                users.verify_login(username, &password),
+                            ) {
+                                Ok(LoginCheck::Accepted(identity)) => {
                                     tauri::async_runtime::block_on(record_ok(
                                         &audit,
                                         &account_actor(&identity),
@@ -6750,12 +6808,14 @@ pub fn run() {
                                     ));
                                     Some(DesktopSession::Account(identity))
                                 }
-                                Ok(None) => {
+                                Ok(refused) => {
                                     // Credentials no longer valid (e.g. the
                                     // password was changed since autologin
                                     // was set up) - spec M11: do NOT
                                     // auto-disable the setting, just fall
-                                    // through to the login screen.
+                                    // through to the login screen. A
+                                    // disabled account (Issue #1351) is the
+                                    // same, with the reason in the audit row.
                                     eprintln!(
                                         "banto: 自動ログインの資格情報が無効です（パスワード変更等）。ログイン画面を表示します。"
                                     );
@@ -6763,7 +6823,7 @@ pub fn run() {
                                         &audit,
                                         "tauri",
                                         username,
-                                        Some(serde_json::json!({ "via": "autologin" })),
+                                        Some(autologin_failed_detail(&refused)),
                                     ));
                                     None
                                 }
@@ -7016,6 +7076,7 @@ pub fn run() {
             users_reset_password,
             permissions_catalog,
             users_delete,
+            users_set_disabled,
             audit_log_list,
             audit_log_export,
             audit_log_save_csv,

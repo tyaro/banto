@@ -82,8 +82,8 @@ use sha2::{Digest, Sha256};
 use crate::audit::{AuditActor, AuditEntry};
 use crate::permissions::{PermissionCatalog, PermissionDiff, PermissionEntry, PermissionKey};
 use crate::users::{
-    bound_username_for_audit, AccountName, PermissionWriteReads, PermissionWriteRows, UserIdentity,
-    UsersService,
+    bound_username_for_audit, AccountName, LoginCheck, PermissionWriteReads, PermissionWriteRows,
+    UserIdentity, UsersService, LOGIN_FAILED_ACCOUNT_DISABLED,
 };
 
 pub use keys::{IssuerKeyStore, IssuerSecrets, MemoryIssuerKeyStore};
@@ -1678,18 +1678,27 @@ impl IssuerService {
                 Err(retry_after) => return Ok(LoginOutcome::Throttled { retry_after }),
             };
         // エラー（保存先が答えない）は失敗に数えない。予約は落とせば戻る。
-        let Some(user) = self
+        // 無効なアカウント（Issue #1351）は、パスワード違いと同じ答え・同じ数え方。理由は監査だけに残す。
+        let user = match self
             .users
-            .verify(request.username, request.password)
+            .verify_login(request.username, request.password)
             .await?
-        else {
-            reservation.fail((self.monotonic)());
-            let mut audit =
-                IssuerAuditEvent::new("issue_failed", AUDIT_RESOURCE_IDENTITY, aud.clone())
-                    .detail(json!({ "aud": aud, "clientIp": client_ip }));
-            audit.tried_username = Some(bound_username_for_audit(request.username).into_owned());
-            audit.result = "failed";
-            return Ok(LoginOutcome::InvalidCredentials { audit });
+        {
+            LoginCheck::Accepted(user) => user,
+            refused => {
+                reservation.fail((self.monotonic)());
+                let mut detail = json!({ "aud": aud, "clientIp": client_ip });
+                if refused == LoginCheck::AccountDisabled {
+                    detail["reason"] = json!(LOGIN_FAILED_ACCOUNT_DISABLED);
+                }
+                let mut audit =
+                    IssuerAuditEvent::new("issue_failed", AUDIT_RESOURCE_IDENTITY, aud.clone())
+                        .detail(detail);
+                audit.tried_username =
+                    Some(bound_username_for_audit(request.username).into_owned());
+                audit.result = "failed";
+                return Ok(LoginOutcome::InvalidCredentials { audit });
+            }
         };
         reservation.succeed();
 
@@ -1746,11 +1755,13 @@ impl IssuerService {
         Ok(LoginOutcome::Issued { assertion, audit })
     }
 
-    /// `sub`（`users.account_uid`）の今のアカウント。いなければ `None`。
+    /// `sub`（`users.account_uid`）の今のアカウント。いなければ `None`。無効なアカウント（Issue #1351）も
+    /// 「いない」と答える: 見直しは `Revoked::Account` で失効になる（新しい理由の値は増やさない。古い参加の
+    /// アプリは、知らない値を「確かめられない」と扱う）。
     async fn account_by_uid(&self, sub: &str) -> Result<Option<UserIdentity>, BantoError> {
         let sql = format!(
             "SELECT id, username, display_name, role, auth_epoch FROM users \
-             WHERE account_uid = {} AND kind = 'account'",
+             WHERE account_uid = {} AND kind = 'account' AND disabled_at IS NULL",
             self.db.dialect().placeholder(1)
         );
         let row: Option<(i64, String, String, String, i64)> = on_pool!(&self.db, |pool| {
