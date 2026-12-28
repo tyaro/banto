@@ -678,8 +678,16 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
   一致すれば**今の**ロールで認可する
   （[ADR-0014](adr/0014-account-bound-session-revocation.md)）。レビューで担保する規約:
   - **セッションを終わらせるべき書き込みは、同じ `UPDATE` で `auth_epoch` を
-    増やす**（ロール変更・パスワード変更・パスワードリセット）。同種の操作
-    （アカウントの無効化など）を足すときも同じにする。
+    増やす**（ロール変更・パスワード変更・パスワードリセット・アカウントの無効化）。
+    同種の操作を足すときも同じにする。
+  - **無効なアカウント（`users.disabled_at` に値がある。#1351）は、ログインできず、照合では
+    「いない」と扱う。** `UsersService::verify` は断り（argon2 の計算はパスワード違いと同じだけ
+    行う）、`get_by_username`（REST の `user_session_lookup` と Tauri の `current_session` が
+    使う）と共通認証の見直しは見つけない。応答はパスワード違いと同じにし、理由
+    （`reason: account_disabled`）は `login_failed`・`issue_failed` の監査の detail にだけ残す。
+    「ログインできる管理者」（`has_admin` と、降格・削除・無効化の最後の管理者のガード）にも
+    数えない。`users` を自前の SQL で読んで認可・管理者の数を決める所を足すときは、
+    `disabled_at IS NULL` を条件に入れる。
   - **アクセスの判断に同期の `verify`/`identity_for` を使わない。**
     `authenticate`（`require_auth`）を通す。`require_auth` の外にあるルート
     （`check`/`identity`/`change-password`）は自分で呼ぶ。

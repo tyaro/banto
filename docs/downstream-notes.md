@@ -11,6 +11,19 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## 未リリース
+
+アカウントの無効化と再有効化（#1351）。`users` に列が増えるので、`UsersService` を使う下流は先に migration を入れる。
+
+- **migration をコピーする**。標準の組の `0022_users_disabled_at.sql`（SQLite・PostgreSQL。`users.disabled_at`、NULL 可）。入れずにクレートだけ上げると、`list_users`・`verify`・`get_by_username`・`has_admin` などの SELECT が「列が無い」で失敗する。`0022` を自分の業務の表で使っているなら、自分の番号は変えず、取り込む側の番号を変える。参加用の組（`migrations-joiner-*`）には `users` が無いので足すものは無い。
+- **デスクトップ側の照合（`current_session` 相当）**。`UsersService::get_by_username` でアカウントを読み直している実装は、直さなくても無効なアカウントを「いない」と扱う（`get_by_username` が無効な行を返さなくなった）。`users` を自前の SQL で読み直しているなら、`disabled_at IS NULL` を条件に足す。
+- **デスクトップのログイン**。`UsersService::verify` を呼んでいる所は、そのままで無効なアカウントを断る（応答はパスワード違いと同じ）。監査に理由を残すなら `verify_login` に替え、`LoginCheck::AccountDisabled` のときに `login_failed` の detail へ `login_failed_account_disabled_detail()`（`{ "reason": "account_disabled" }`）を渡す。自動ログインの経路も同じ。LAN 側は `audited_credential_verifier` を使っていれば対応済み。
+- **Tauri コマンド `users_set_disabled`**。REST の `PUT /api/users/{id}/disabled` は `users_router` に入っているので、タグを上げれば使える。デスクトップ側はアプリのコードなので、テンプレートの `users_set_disabled`・`users_set_disabled_body`（`src-tauri/src/lib.rs`）を写し、`generate_handler!` に足す。中身は `banto_server::routes::set_user_disabled` を呼び、返った `audit` を記録するだけ。`scripts/verify-architecture.mjs` を写しているなら、対の表に `users_set_disabled` の行が要る。
+- **管理者を数える自前の SQL**。「管理者が 1 人以上いるか」「最後の管理者か」を `users` への自前の SQL で決めている所は、`UsersService::has_admin` に替えるか、`disabled_at IS NULL` を条件に足す。無効な管理者を数えたままだと、ログインできる管理者がいなくなる操作を通してしまう。
+- **`UserSummary` を Rust で組み立てている・`..` なしで分解している下流**。項目 `disabled_at` が増えたので、コンパイルが落ちる。`disabled_at: None` を足す。
+- **切れないもの**。無効にした人が発行した機械トークンは、発行者に結び付いていないので残る。要らなければ別に失効させる。パスワードなしで入る端末・公開の閲覧も、アカウントを使っていないので影響しない。無効にする前のバックアップへ復元すると、無効化は戻る（復元の後にやり直す）。
+- **確かめ方**: 管理者で `PUT /api/users/{id}/disabled`（`{"disabled": true}`）を呼び、その人の LAN とデスクトップのセッションが次の操作で切れること、ログインがパスワード違いと同じ応答で断られること、監査に `disable` と、理由つきの `login_failed` が残ること。`{"disabled": false}` で戻し、前のセッションは戻らず、新しいログインは通ること。
+
 ## v15.1.0
 
 CHANGELOG [15.1.0] を正とする。DB の変更は無く、依存のタグを上げるだけなら直すコードは無い。手順は [upgrading.md 例 30](upgrading.md#例-30-v1500--v1510一覧の共有ビューと盤の日付の確定)。
