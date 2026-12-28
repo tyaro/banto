@@ -187,7 +187,7 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
   つきの制約を作らない（主キーと identity の名前は PostgreSQL が付ける）。
 - Rust・SQL（SQLite の全キーワードと PostgreSQL の予約語）の予約語、テンプレートが既に
   使っている名前、生成するコードの変数・関数・クレートと重なる名前（`get`・`values`・
-  `sqlx` など）。
+  `sqlx` など）。`"machineTokens": true` のときは `tokens` なども使えない。
 - **DB が内部で使う列名**（PostgreSQL のシステム列 `tableoid`・`xmin`・`cmin`・`xmax`・
   `cmax`・`ctid`・`oid`、SQLite の行 id の別名 `rowid`・`_rowid_`・`oid`）。引用符では
   避けられないので、予約語とは別に断る。

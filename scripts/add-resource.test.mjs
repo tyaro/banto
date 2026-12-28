@@ -618,6 +618,15 @@ test('machineTokens は真偽値だけで、既定は無効', () => {
 		() => normalizeSpec('machine_accesses', { fields, machineTokens: true }),
 		/"MachineAccess" は生成したコードが使う型と重なります/
 	);
+	// 有効のときだけ使う引数・関数の名前と、リソース名が重なる（無効なら今までどおり使える）。
+	for (const name of ['tokens', 'require_auth_or_machine']) {
+		assert.equal(normalizeSpec(name, { fields }).name, name);
+		assert.throws(
+			() => normalizeSpec(name, { fields, machineTokens: true }),
+			/"machineTokens": true で生成するコードの変数名と重なります/,
+			name
+		);
+	}
 });
 
 test('machineTokens は REST の生成物と router の差し込みだけを変え、無効なら何も変えない', () => {

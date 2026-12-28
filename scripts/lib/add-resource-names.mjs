@@ -147,6 +147,11 @@ const RESERVED_LOCALS = new Set(
 	).split(' ')
 );
 
+// `machineTokens: true` のときだけ、router を作る関数が使う引数と関数の名前。リソース名も同じ関数の
+// 引数になるので、`tokens` は引数の二重定義に、もう一方は認証の関数を隠すことになる（単数形は
+// これらの関数に出てこない）。
+const MACHINE_LOCALS = new Set(['tokens', 'require_auth_or_machine']);
+
 // 生成した Rust がパスの先頭に書くクレートの名前（同じ名前のモジュールを作ると、クレートの
 // ルートでそのパスがモジュールを指すようになる）。
 const RESERVED_CRATES = new Set(
@@ -441,6 +446,11 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 			throw new AddResourceError(
 				`フィールド定義の "${key}" は使えません。使えるキー: ${[...SPEC_KEYS].join(', ')}。`
 			);
+
+	if (rawSpec.machineTokens === true && MACHINE_LOCALS.has(name))
+		throw new AddResourceError(
+			`リソース名 "${name}" は、"machineTokens": true で生成するコードの変数名と重なります。別の名前にしてください。`
+		);
 
 	const singular = rawSpec.singular ?? singularOf(name);
 	if (typeof singular !== 'string' || !/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(singular))

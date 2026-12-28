@@ -374,6 +374,31 @@ mod tests {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
+    /// Two resources of one app: the token of the opted-in one is refused by
+    /// the one that keeps plain `require_auth`.
+    #[tokio::test]
+    async fn a_machine_token_is_refused_by_a_router_that_did_not_opt_in() {
+        let setup = setup().await;
+        let plain = Router::new().route("/api/plain/{id}", get(whoami)).layer(
+            middleware::from_fn_with_state(setup.auth.clone(), require_auth),
+        );
+        let opted_in = Router::new().route("/api/things/{id}", get(actor)).layer(
+            middleware::from_fn_with_state(
+                MachineAccess {
+                    auth: setup.auth.clone(),
+                    tokens: MachineTokens::new(&setup.settings, true),
+                    routes: ROUTES,
+                },
+                require_auth_or_machine,
+            ),
+        );
+        let app = opted_in.merge(plain);
+        let (status, _) = call(app.clone(), "GET", "/api/things/1", &setup.token).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = call(app, "GET", "/api/plain/1", &setup.token).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
     #[tokio::test]
     async fn disabled_or_a_store_failure_lets_no_machine_token_through() {
         let setup = setup().await;
