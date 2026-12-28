@@ -39,9 +39,12 @@
 		listAfterChanges,
 		onRecordFilesChanged,
 		uploadPending,
-		type FileFieldMessages
+		watchTransfers,
+		type FileFieldMessages,
+		type FileTransfer
 	} from './file';
 	import { droppedFiles, hasFiles, pastedImages } from './intake';
+	import UploadProgress from './UploadProgress.svelte';
 
 	interface Props {
 		def: FieldDef;
@@ -84,7 +87,8 @@
 
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
-	let uploadingKeys = $state<string[]>([]);
+	/** Every upload on its way, by entry key (see `watchTransfers`). */
+	let transfers = $state.raw<ReadonlyMap<string, FileTransfer>>(new Map());
 	let removingIds = $state<number[]>([]);
 	/** Deletes whose confirmation is open (not reactive: only stops a second start). */
 	const confirmingIds = new Set<number>();
@@ -101,7 +105,7 @@
 	const ready = $derived(!hasParent || (!loading && loadError === null));
 
 	// A drop or a paste waits for a known list and for the files being sent.
-	const sending = $derived(current.pending.some((entry) => uploadingKeys.includes(entry.key)));
+	const sending = $derived(current.pending.some((entry) => transfers.has(entry.key)));
 	const accepting = $derived(!isDisabled && ready && !full && !sending);
 	const hintId = $props.id();
 	let dragging = $state(false);
@@ -258,6 +262,8 @@
 		})
 	);
 
+	$effect(() => watchTransfers((now) => (transfers = now)));
+
 	function upload(keys: string[]): void {
 		const owner = takeOwner();
 		if (!config || !owner) return;
@@ -274,9 +280,7 @@
 				if (owner.shown()) void load();
 			},
 			keys,
-			messages,
-			onStart: (key) => (uploadingKeys = [...uploadingKeys, key]),
-			onEnd: (key) => (uploadingKeys = uploadingKeys.filter((item) => item !== key))
+			messages
 		});
 	}
 
@@ -466,7 +470,8 @@
 				</li>
 			{/each}
 			{#each current.pending as entry (entry.key)}
-				{@const busy = uploadingKeys.includes(entry.key)}
+				{@const transfer = transfers.get(entry.key)}
+				{@const busy = transfer !== undefined}
 				{@const again = entry.error ? t.retry() : t.upload()}
 				<li class="file" data-file-state={busy ? 'uploading' : entry.error ? 'failed' : 'pending'}>
 					<span class="name">{entry.file.name}</span>
@@ -492,6 +497,14 @@
 					>
 						{t.cancel()}
 					</button>
+					{#if transfer?.shown}
+						<UploadProgress
+							name={entry.file.name}
+							bytes={transfer.bytes}
+							amount={(sent, total) => t.uploadAmount(formatFileSize(sent), formatFileSize(total))}
+							processing={t.uploadProcessing()}
+						/>
+					{/if}
 					{#if entry.error && !busy}
 						<span class="file-error" role="alert">{entry.error}</span>
 					{/if}

@@ -34,7 +34,17 @@ export interface AttachmentMeta {
  */
 export interface AttachmentsClient {
 	list(resource: string, resourceId: string): Promise<AttachmentMeta[]>;
-	upload(resource: string, resourceId: string, file: File): Promise<AttachmentMeta>;
+	/**
+	 * `onProgress` (optional to call): how many bytes of the file have been sent.
+	 * Never called: the amount is unknown, and the panel shows a moving bar.
+	 * `sentBytes >= totalBytes`: waiting for the answer.
+	 */
+	upload(
+		resource: string,
+		resourceId: string,
+		file: File,
+		onProgress?: (sentBytes: number, totalBytes: number) => void
+	): Promise<AttachmentMeta>;
 	remove(id: number): Promise<void>;
 	/** Optional raster preview. Never return an object URL of the original SVG. */
 	svgPreviewUrl?(meta: AttachmentMeta): Promise<string>;

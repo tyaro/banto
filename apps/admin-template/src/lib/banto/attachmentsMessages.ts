@@ -14,6 +14,8 @@ export function attachmentsMessages(): Required<AttachmentsMessages> {
 		deleteConfirm: (fileName) => m['attachments.deleteConfirm']({ fileName }),
 		uploading: () => m['attachments.uploading'](),
 		upload: () => m['attachments.upload'](),
+		uploadAmount: (sent, total) => m['attachments.uploadAmount']({ sent, total }),
+		uploadProcessing: () => m['attachments.uploadProcessing'](),
 		uploadAriaLabel: (title) => m['attachments.uploadAria']({ title }),
 		uploadFailed: (fileName, reason) => m['attachments.uploadFailed']({ fileName, reason }),
 		folderRefused: () => m['attachments.folderRefused'](),

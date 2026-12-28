@@ -3,7 +3,8 @@
  * `docs/design/attachments-plan.md` §3.5-§3.6, M20 unit B). Same Tauri/REST split
  * as `backupsAdmin.ts`: the Tauri webview calls `invoke()` directly (the
  * `attachments_*` commands, `apps/admin-template/src-tauri/src/lib.rs`), a
- * LAN browser client served by the embedded server calls `fetch()` against
+ * LAN browser client served by the embedded server calls `fetch()` (the upload:
+ * `XMLHttpRequest`, see below) against
  * `/api/attachments/*` (`apps/admin-template/core/src/rest.rs`), and plain
  * `vite dev`/`vite preview` demo mode rejects every export with a
  * `ProviderError` carrying `demoModeMessage()` (attachments-plan §2.2: "ブラウザデモ
@@ -20,11 +21,13 @@
  * §7: 25MB/file cap, enforced server-side either way):
  * - REST mode: `POST /api/attachments?resource=&resourceId=&fileName=`,
  *   raw bytes body - same shape as `backupsAdmin.ts`'s
- *   `uploadAndStageRestore`.
+ *   `uploadAndStageRestore`. Sent with `XMLHttpRequest`, the only way to learn
+ *   how much of the body has left (`onProgress`, #1355).
  * - Tauri mode: `invoke('attachments_upload', uint8ArrayBody, { headers })`
  *   - Tauri v2's raw-body IPC path (`tauri::ipc::Request`, see
  *   `src-tauri/src/lib.rs`'s `attachments_upload` doc comment for why the
  *   metadata rides headers, percent-encoded, instead of ordinary args).
+ *   `invoke` reports nothing on the way, so `onProgress` is never called.
  *
  * ## Thumbnail/download display
  *
@@ -193,11 +196,16 @@ export interface UploadAttachmentOptions {
 	 * Whether the upload may still be sent - typically "the session that chose
 	 * the file is still the live one" (`isCurrentSessionScope(scope)`). Asked
 	 * AFTER the file's bytes were read and in the same synchronous stretch as
-	 * the request (the credentials are read and `fetch` / `invoke` is called
+	 * the request (the credentials are read and `send` / `invoke` is called
 	 * with no `await` in between), so no logout / login can slip in between
 	 * the check and the send. `false`: nothing is sent, the call rejects.
 	 */
 	canSend?: () => boolean;
+	/**
+	 * How much of the body has been sent (REST only; the desktop build never
+	 * calls it). `sentBytes >= totalBytes`: waiting for the server's answer.
+	 */
+	onProgress?: (sentBytes: number, totalBytes: number) => void;
 }
 
 export function uploadRefusedMessage(): string {
@@ -227,13 +235,58 @@ function refuseIfNotSendable(options: UploadAttachmentOptions | undefined): void
 }
 
 /**
+ * `fetch`-like POST of raw bytes that reports how much was sent. `send` is
+ * called before this returns (no `await`): the caller's `canSend` check and the
+ * credentials in `headers` stay in the same synchronous stretch as the send.
+ * Rejects when no answer arrived (network error, abort, timeout).
+ */
+function postBytes(
+	url: string,
+	headers: Record<string, string>,
+	body: ArrayBuffer,
+	onProgress: UploadAttachmentOptions['onProgress']
+): Promise<Response> {
+	return new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		xhr.open('POST', url);
+		for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+		if (onProgress) {
+			const report = (sent: number): void => {
+				try {
+					onProgress(sent, body.byteLength);
+				} catch {
+					// Showing the progress must not break the upload.
+				}
+			};
+			xhr.upload.onprogress = (event) => report(event.loaded);
+			xhr.upload.onload = () => report(body.byteLength);
+		}
+		xhr.onload = () => {
+			try {
+				// An empty body is passed as `null`: 204 and the like refuse any other.
+				resolve(
+					new Response(xhr.responseText || null, {
+						status: xhr.status,
+						statusText: xhr.statusText
+					})
+				);
+			} catch (err) {
+				reject(err);
+			}
+		};
+		xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject(new Error());
+		xhr.send(body);
+	});
+}
+
+/**
  * `editor`+: upload a new attachment (attachments-plan §3.5). Metadata
  * (`resource`/`resourceId`/`fileName`) always rides alongside the raw
  * bytes, never inside them - see this module's doc comment for why each
  * mode carries it differently (query string vs. percent-encoded headers).
  *
  * `options.canSend` (#714 F2) is checked right before the request leaves -
- * see `UploadAttachmentOptions`. Keep that check and the `invoke` / `fetch`
+ * see `UploadAttachmentOptions`. Keep that check and the `invoke` / `send`
  * call free of any `await` between them.
  */
 export async function uploadAttachment(
@@ -269,11 +322,12 @@ export async function uploadAttachment(
 	let response: Response;
 	refuseIfNotSendable(options);
 	try {
-		response = await fetch(`/api/attachments?${query.toString()}`, {
-			method: 'POST',
-			headers: authHeaders({ 'Content-Type': 'application/octet-stream' }),
-			body: bytes
-		});
+		response = await postBytes(
+			`/api/attachments?${query.toString()}`,
+			authHeaders({ 'Content-Type': 'application/octet-stream' }),
+			bytes,
+			options?.onProgress
+		);
 	} catch {
 		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
 	}

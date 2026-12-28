@@ -62,6 +62,23 @@ describe('sendingWhile (#714 F2)', () => {
 		expect(upload).not.toHaveBeenCalled();
 	});
 
+	it('passes `onProgress` through to `uploadWhile`', async () => {
+		const uploadWhile = vi.fn<UploadWhile>(async (_resource, _resourceId, _file, guard) => {
+			guard.onProgress?.(1, 2);
+			return meta;
+		});
+		const { client } = guardedClient(uploadWhile);
+		const onProgress = vi.fn();
+		await clientOf(
+			sendingWhile(
+				schemaWith(client),
+				() => true,
+				() => 'refused'
+			)
+		).upload('items', '7', aFile(), onProgress);
+		expect(onProgress).toHaveBeenCalledWith(1, 2);
+	});
+
 	it('refuses a client without `uploadWhile`: its 3-argument upload is not run as protected', async () => {
 		const upload = vi.fn(async () => meta);
 		const plain: FileFieldClient = { list: async () => [], upload, remove: async () => {} };

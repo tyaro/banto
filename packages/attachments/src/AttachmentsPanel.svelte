@@ -27,6 +27,7 @@
 	import { errorMessage } from './core/errors';
 	import { fetchAttachmentList, partitionByThumbnail } from './core/list';
 	import { droppedFiles, hasFiles, pastedImages } from './core/intake';
+	import UploadProgress from './UploadProgress.svelte';
 	import { defaultAttachmentsMessages, type AttachmentsMessages } from './messages';
 
 	interface Props {
@@ -74,6 +75,15 @@
 
 	/** The batch being sent (`null`: none). */
 	let progress = $state<{ current: number; total: number } | null>(null);
+	/** The file on its way. `shown`: it has taken long enough to show its progress. */
+	let sending = $state<{
+		name: string;
+		bytes: { sent: number; total: number } | null;
+		shown: boolean;
+	} | null>(null);
+	/** Shows the progress of the file on its way once `PROGRESS_DELAY_MS` passed. */
+	let revealTimer: ReturnType<typeof setTimeout> | undefined;
+	const PROGRESS_DELAY_MS = 500;
 	/** The files of the last batch that were not uploaded. */
 	let failures = $state<{ name: string; reason: string }[]>([]);
 	let dragging = $state(false);
@@ -193,6 +203,8 @@
 		return () => {
 			batchToken++;
 			progress = null;
+			clearTimeout(revealTimer);
+			sending = null;
 			failures = [];
 			dragging = false;
 		};
@@ -217,19 +229,42 @@
 			for (const [index, file] of files.entries()) {
 				if (!mine() || !canWrite) break;
 				progress = { current: index + 1, total: files.length };
+				// The next file shows its progress at once if the one before it did.
+				const shown = sending?.shown ?? false;
+				sending = { name: file.name, bytes: null, shown };
+				const timer = shown
+					? undefined
+					: setTimeout(() => {
+							if (mine() && sending) sending.shown = true;
+						}, PROGRESS_DELAY_MS);
+				revealTimer = timer;
+				// A client may report after its upload settled, or after the
+				// destination changed: ignored.
+				let open = true;
 				try {
-					await owner.client.upload(owner.resource, owner.resourceId, file);
+					await owner.client.upload(owner.resource, owner.resourceId, file, (done, size) => {
+						if (open && mine() && sending && size > 0) {
+							sending.bytes = { sent: done, total: size };
+						}
+					});
 					sent++;
 				} catch (err) {
 					if (!mine()) continue;
 					const reason = errorMessage(err, { unknown: t.unknownError });
 					failures = [...failures, { name: file.name, reason }];
+				} finally {
+					open = false;
+					clearTimeout(timer);
 				}
 			}
+			if (token === batchToken) sending = null;
 			// What arrived belongs to the record, also when the batch was cut short.
 			if (sent > 0 && sameRecord()) await reload(owner.resource, owner.resourceId);
 		} finally {
-			if (token === batchToken) progress = null;
+			if (token === batchToken) {
+				progress = null;
+				sending = null;
+			}
 		}
 	}
 
@@ -359,6 +394,18 @@
 
 	{#if canWrite}
 		<p class="hint" id={hintId}>{t.addHint()}</p>
+	{/if}
+
+	{#if sending?.shown}
+		<div class="transfer">
+			<span class="file-name">{sending.name}</span>
+			<UploadProgress
+				name={sending.name}
+				bytes={sending.bytes}
+				amount={(done, size) => t.uploadAmount(formatFileSize(done), formatFileSize(size))}
+				processing={t.uploadProcessing()}
+			/>
+		</div>
 	{/if}
 
 	{#if failures.length > 0}
@@ -493,6 +540,13 @@
 		margin: 0;
 		font-size: var(--banto-font-size-xs);
 		color: var(--banto-text-muted);
+	}
+
+	.transfer {
+		display: flex;
+		flex-direction: column;
+		gap: var(--banto-space-1);
+		min-width: 0;
 	}
 
 	.failures {

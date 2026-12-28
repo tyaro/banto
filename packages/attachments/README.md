@@ -28,6 +28,7 @@ Banto の添付ファイル/画像管理 UI パッケージ（M20、オプショ
 - `canWrite` のとき、ファイルは複数を選べる。パネルへのドロップ、パネルの中にフォーカスがあるときの画像の貼り付けでも追加できる（どれもすぐ送る。ボタンだけでも同じことができる）。ページ全体の貼り付けは拾わない。
 - 1 件ずつ順に `client.upload` する。失敗はファイル名と理由を並べ、残りは送る。フォルダは送らない。
 - 送っている間は次を受け付けない。`client`・`resource`・`resourceId` が替わる、`canWrite` が `false` になる、パネルが消える、のどれかで残りは送らない。すでに `client.upload` を呼んだ 1 件は止めず、元の宛先に届くことがある。
+- 1 件の送信が 500ms を超えると進捗を出す（続けて送るときは、一度出たら次のファイルからは待たずに出す）。量は `client.upload` の第 4 引数 `onProgress(sentBytes, totalBytes)` で渡す（任意。呼ばないと量の無い動く棒になる。`sentBytes >= totalBytes` は「処理中…」）。
 - 受け口の外に落としたファイルをブラウザが開かないようにするのはアプリの側（テンプレートは `lib/banto/fileDropGuard.ts`）。
 - Tauri のアプリは、窓の `dragDropEnabled` を `false` にする（既定の `true` では、Windows の WebView2 にドロップが届かない）。
 

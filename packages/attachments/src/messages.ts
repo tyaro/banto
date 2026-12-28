@@ -16,6 +16,10 @@ export interface AttachmentsMessages {
 	deleteConfirm?: (fileName: string) => string;
 	/** Upload button label while an upload is in flight. */
 	uploading?: () => string;
+	/** Amount under the progress bar; both sizes are already formatted. */
+	uploadAmount?: (sent: string, total: string) => string;
+	/** All bytes sent, waiting for the server's answer. */
+	uploadProcessing?: () => string;
 	/** A file that was not uploaded: its name and why. */
 	uploadFailed?: (fileName: string, reason: string) => string;
 	/** Why a dropped folder was not uploaded. */
@@ -50,6 +54,8 @@ export const defaultAttachmentsMessages: Required<AttachmentsMessages> = {
 	upload: () => 'アップロード',
 	uploadAriaLabel: (title) => `${title}をアップロード`,
 	uploadFailed: (fileName, reason) => `${fileName}: ${reason}`,
+	uploadAmount: (sent, total) => `${sent} / ${total}`,
+	uploadProcessing: () => '処理中…',
 	folderRefused: () => 'フォルダは追加できません',
 	dropHint: () => 'ここにドロップして追加',
 	addHint: () => 'ドラッグ&ドロップ、または画像の貼り付けでも追加できます',

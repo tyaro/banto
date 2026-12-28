@@ -3960,6 +3960,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await page.getByRole('button', { name: '保存' }).click();
 		// The record exists, the upload is held: Enter in a field must not save again.
 		await uploadStarted;
+		// #1355: an upload that takes long shows its progress on the file's row.
+		await expect(page.getByRole('progressbar', { name: PNG_FILE_NAME })).toBeVisible();
 		await page.getByLabel('商品名').press('Enter');
 		await page.getByLabel('商品名').press('Enter');
 		release();

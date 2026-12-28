@@ -175,6 +175,8 @@ export function fileFieldMessages(): FileFieldMessages {
 		pendingNote: () => m['fileField.pendingNote'](),
 		pending: () => m['fileField.pending'](),
 		uploading: () => m['fileField.uploading'](),
+		uploadAmount: (sent, total) => m['fileField.uploadAmount']({ sent, total }),
+		uploadProcessing: () => m['fileField.uploadProcessing'](),
 		upload: () => m['fileField.upload'](),
 		retry: () => m['fileField.retry'](),
 		cancel: () => m['fileField.cancel'](),

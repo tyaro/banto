@@ -31,6 +31,8 @@ import type { FileFieldClient, FileFieldMeta, FormSchema } from '@banto/forms';
 export interface UploadGuard {
 	/** `false`: do not send (the session that chose the file has ended). */
 	canSend: () => boolean;
+	/** `AttachmentsClient.upload`'s 4th argument, passed through. */
+	onProgress?: (sentBytes: number, totalBytes: number) => void;
 }
 
 /** The part of a file client that makes it usable on a resource form - see the module comment. */
@@ -58,8 +60,13 @@ export function guardUpload<M>(
 	},
 	canSend: () => boolean,
 	refusedMessage: () => string
-): (resource: string, resourceId: string, file: File) => Promise<M> {
-	return async (resource, resourceId, chosen) => {
+): (
+	resource: string,
+	resourceId: string,
+	file: File,
+	onProgress?: UploadGuard['onProgress']
+) => Promise<M> {
+	return async (resource, resourceId, chosen, onProgress) => {
 		const target = client as unknown as Partial<SessionGuardedUpload>;
 		if (typeof target.uploadWhile !== 'function') throw new Error(UNGUARDED_CLIENT_MESSAGE);
 		// Early out only (no bytes read for nothing): the client's own check,
@@ -67,7 +74,8 @@ export function guardUpload<M>(
 		if (!canSend()) throw new Error(refusedMessage());
 		try {
 			return (await target.uploadWhile.call(client, resource, resourceId, chosen, {
-				canSend
+				canSend,
+				onProgress
 			})) as M;
 		} catch (err) {
 			// The client's refusal, in the app's own words.

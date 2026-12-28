@@ -25,7 +25,8 @@ import {
 
 export const attachmentsClient: AttachmentsClient & SessionGuardedUpload = {
 	list: listAttachments,
-	upload: uploadAttachment,
+	upload: (resource, resourceId, file, onProgress) =>
+		uploadAttachment(resource, resourceId, file, { onProgress }),
 	// #714 F2: what a resource form's `file` field sends through
 	// (`lib/resource/sessionUpload.ts`) - the adapter asks `guard.canSend()`
 	// right before the request leaves.

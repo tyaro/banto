@@ -28,6 +28,10 @@ export interface FileFieldMessages {
 	pending: () => string;
 	/** State of a file being uploaded. */
 	uploading: () => string;
+	/** Amount under the progress bar; both sizes are already formatted. */
+	uploadAmount: (sent: string, total: string) => string;
+	/** All bytes sent, waiting for the server's answer. */
+	uploadProcessing: () => string;
 	/** Button: upload a chosen file now (the record exists). */
 	upload: () => string;
 	/** Button: try a failed upload again. */
@@ -81,6 +85,8 @@ export const defaultFileFieldMessages: FileFieldMessages = {
 	pendingNote: () => '選んだファイルは、保存のあとでアップロードされます',
 	pending: () => '未アップロード',
 	uploading: () => 'アップロード中…',
+	uploadAmount: (sent, total) => `${sent} / ${total}`,
+	uploadProcessing: () => '処理中…',
 	upload: () => 'アップロード',
 	retry: () => '再試行',
 	cancel: () => '取り消す',
@@ -230,6 +236,66 @@ export interface FileUploadOutcome {
 	failed: PendingFile[];
 }
 
+/** An upload is shown with its progress only once it has taken this long. */
+const PROGRESS_DELAY_MS = 500;
+
+/** A chosen file on its way. */
+export interface FileTransfer {
+	/** `null`: the client has not said (yet, or at all). */
+	bytes: { sent: number; total: number } | null;
+	/** Whether the progress is to be shown. */
+	shown: boolean;
+}
+
+// By entry key (unique in the page), so that a field knows about every upload
+// of its files: its own AND those of `uploadPendingFiles`, also one that
+// started before the field was mounted. Package-internal.
+const transfers = new Map<string, FileTransfer>();
+const transferListeners = new Set<() => void>();
+
+function announceTransfers(): void {
+	for (const listener of [...transferListeners]) listener();
+}
+
+/** Package-internal: the uploads on their way, now and at every change. Returns the unsubscribe. */
+export function watchTransfers(
+	listener: (current: ReadonlyMap<string, FileTransfer>) => void
+): () => void {
+	const notify = () => listener(new Map(transfers));
+	transferListeners.add(notify);
+	notify();
+	return () => {
+		transferListeners.delete(notify);
+	};
+}
+
+function startTransfer(key: string, shown: boolean) {
+	let state: FileTransfer = { bytes: null, shown };
+	let open = true;
+	const update = (change: Partial<FileTransfer>) => {
+		// A client may still report after its upload settled: ignored.
+		if (!open) return;
+		state = { ...state, ...change };
+		transfers.set(key, state);
+		announceTransfers();
+	};
+	const timer = shown ? undefined : setTimeout(() => update({ shown: true }), PROGRESS_DELAY_MS);
+	update({});
+	return {
+		onProgress: (sent: number, total: number) => {
+			if (total > 0) update({ bytes: { sent, total } });
+		},
+		/** Returns whether the progress was on screen. */
+		end(): boolean {
+			open = false;
+			clearTimeout(timer);
+			transfers.delete(key);
+			announceTransfers();
+			return state.shown;
+		}
+	};
+}
+
 // One upload per chosen file at a time, whoever asks (the field's retry button
 // and the app's `uploadPendingFiles` may meet).
 const inFlight = new WeakSet<File>();
@@ -263,8 +329,6 @@ export interface UploadPendingOptions {
 	 */
 	onDetached?: (meta: FileFieldMeta) => void;
 	messages?: Partial<FileFieldMessages>;
-	onStart?: (key: string) => void;
-	onEnd?: (key: string) => void;
 }
 
 /**
@@ -284,15 +348,22 @@ export async function uploadPending(options: UploadPendingOptions): Promise<File
 	const t = { ...defaultFileFieldMessages, ...options.messages };
 	const outcome: FileUploadOutcome = { uploaded: [], failed: [] };
 	const keys = options.keys ?? fileValueOf(read()).pending.map((entry) => entry.key);
+	// The next file shows its progress at once if the one before it did.
+	let shown = false;
 	for (const key of keys) {
 		if (!isCurrent() || options.canSend?.() === false) break;
 		const entry = fileValueOf(read()).pending.find((item) => item.key === key);
 		if (!entry || inFlight.has(entry.file)) continue;
 		const file = entry.file;
 		inFlight.add(file);
-		options.onStart?.(key);
+		const transfer = startTransfer(key, shown);
 		try {
-			const meta = await config.client.upload(config.resource, String(parentId), file);
+			const meta = await config.client.upload(
+				config.resource,
+				String(parentId),
+				file,
+				transfer.onProgress
+			);
 			outcome.uploaded.push(meta);
 			if (isCurrent()) {
 				const now = fileValueOf(read());
@@ -321,7 +392,7 @@ export async function uploadPending(options: UploadPendingOptions): Promise<File
 			}
 		} finally {
 			inFlight.delete(file);
-			options.onEnd?.(key);
+			shown = transfer.end();
 		}
 	}
 	return outcome;

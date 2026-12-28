@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * #714 F2: `uploadAttachment`'s `canSend` is asked AFTER the file's bytes were
- * read and right before the request leaves (`fetch` on the REST path, `invoke`
+ * read and right before the request leaves (`XMLHttpRequest.send` on the REST path, `invoke`
  * on the Tauri path). A session that changes while the bytes are being read
  * therefore sends nothing - the file never goes out with the next session's
  * credentials.
@@ -22,6 +22,7 @@ vi.mock('./setup', () => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
 import * as m from '#lib/paraglide/messages.js';
+import { networkErrorMessage } from './clientText';
 import {
 	getAttachmentBlob,
 	MAX_ATTACHMENT_BYTES,
@@ -47,7 +48,47 @@ function slowFile(): { file: File; release: () => void; reading: Promise<void> }
 	return { file, release, reading };
 }
 
-let fetchMock: ReturnType<typeof vi.fn>;
+/** What the REST upload sends through. `answer` settles it; `sendMock` counts the requests. */
+class FakeXhr {
+	static last: FakeXhr;
+	upload: {
+		onprogress?: (event: { loaded: number }) => void;
+		onload?: () => void;
+	} = {};
+	method = '';
+	url = '';
+	headers: Record<string, string> = {};
+	status = 0;
+	statusText = '';
+	responseText = '';
+	onload?: () => void;
+	onerror?: () => void;
+	onabort?: () => void;
+	ontimeout?: () => void;
+	open(method: string, url: string): void {
+		this.method = method;
+		this.url = url;
+	}
+	setRequestHeader(name: string, value: string): void {
+		this.headers[name] = value;
+	}
+	send(body: ArrayBuffer): void {
+		FakeXhr.last = this;
+		sendMock(this, body);
+	}
+	answer(status: number, text: string): void {
+		this.status = status;
+		this.responseText = text;
+		this.onload?.();
+	}
+}
+
+let sendMock: ReturnType<typeof vi.fn<(xhr: FakeXhr, body: ArrayBuffer) => void>>;
+
+/** The server answers every upload with this. */
+function serverAnswers(status: number, text: string): void {
+	sendMock.mockImplementation((xhr) => queueMicrotask(() => xhr.answer(status, text)));
+}
 
 beforeEach(() => {
 	initBanto({
@@ -65,8 +106,9 @@ beforeEach(() => {
 		},
 		resources: []
 	});
-	fetchMock = vi.fn(async () => new Response(JSON.stringify(meta), { status: 200 }));
-	vi.stubGlobal('fetch', fetchMock);
+	sendMock = vi.fn();
+	serverAnswers(200, JSON.stringify(meta));
+	vi.stubGlobal('XMLHttpRequest', FakeXhr);
 	invokeMock.mockReset();
 	invokeMock.mockResolvedValue(meta);
 });
@@ -78,7 +120,7 @@ afterEach(() => {
 
 describe.each(['server', 'tauri'] as const)('uploadAttachment canSend (%s)', (mode) => {
 	const sent = (): number =>
-		mode === 'tauri' ? invokeMock.mock.calls.length : fetchMock.mock.calls.length;
+		mode === 'tauri' ? invokeMock.mock.calls.length : sendMock.mock.calls.length;
 
 	beforeEach(() => {
 		setupMock.mode = mode;
@@ -110,6 +152,27 @@ describe.each(['server', 'tauri'] as const)('uploadAttachment canSend (%s)', (mo
 		expect(sent()).toBe(0);
 	});
 
+	it('sends in the same synchronous stretch as the check', async () => {
+		let later = false;
+		let lateAtSend: boolean | undefined;
+		const record = () => (lateAtSend = later);
+		sendMock.mockImplementation((xhr) => {
+			record();
+			queueMicrotask(() => xhr.answer(200, JSON.stringify(meta)));
+		});
+		invokeMock.mockImplementation(async () => {
+			record();
+			return meta;
+		});
+		await uploadAttachment('items', '7', new File(['x'], 'a.txt'), {
+			canSend: () => {
+				queueMicrotask(() => (later = true));
+				return true;
+			}
+		});
+		expect(lateAtSend).toBe(false);
+	});
+
 	it('asks only after the bytes were read (not before)', async () => {
 		const canSend = vi.fn(() => true);
 		const { file, release, reading } = slowFile();
@@ -138,16 +201,95 @@ describe('uploadAttachment: why a file was refused (#1355)', () => {
 		await expect(uploadAttachment('items', '1', file(MAX_ATTACHMENT_BYTES + 1))).rejects.toThrow(
 			'25 MB'
 		);
-		expect(fetchMock).not.toHaveBeenCalled();
+		expect(sendMock).not.toHaveBeenCalled();
 		await uploadAttachment('items', '1', file(MAX_ATTACHMENT_BYTES));
-		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(sendMock).toHaveBeenCalledTimes(1);
 	});
 
 	it.each(['server', 'tauri'] as const)('shows the reason of the server (%s)', async (mode) => {
 		setupMock.mode = mode;
-		fetchMock.mockResolvedValue(new Response(JSON.stringify(refusal), { status: 422 }));
+		serverAnswers(422, JSON.stringify(refusal));
 		invokeMock.mockRejectedValue(refusal);
 		await expect(uploadAttachment('items', '1', file(1))).rejects.toThrow('理由');
+	});
+});
+
+describe('uploadAttachment: the REST request (#1355)', () => {
+	const send = (onProgress?: (sent: number, total: number) => void) =>
+		uploadAttachment('items', '7', new File(['hello'], 'a b.txt'), { onProgress });
+
+	it('posts the bytes with the headers and the query', async () => {
+		await expect(send()).resolves.toEqual(meta);
+		const [xhr, body] = sendMock.mock.calls[0];
+		expect([xhr.method, xhr.url]).toEqual([
+			'POST',
+			'/api/attachments?resource=items&resourceId=7&fileName=a+b.txt'
+		]);
+		expect(xhr.headers).toEqual({
+			'X-Banto-Client': 'banto',
+			'Content-Type': 'application/octet-stream'
+		});
+		expect(body.byteLength).toBe(5);
+	});
+
+	it('reports how much was sent, up to all of it', async () => {
+		sendMock.mockImplementation((xhr) =>
+			queueMicrotask(() => {
+				xhr.upload.onprogress?.({ loaded: 2 });
+				xhr.upload.onload?.();
+				xhr.answer(200, JSON.stringify(meta));
+			})
+		);
+		const seen: [number, number][] = [];
+		await send((sent, total) => seen.push([sent, total]));
+		expect(seen).toEqual([
+			[2, 5],
+			[5, 5]
+		]);
+	});
+
+	it('is not broken by a progress callback that throws', async () => {
+		sendMock.mockImplementation((xhr) =>
+			queueMicrotask(() => {
+				expect(() => xhr.upload.onprogress?.({ loaded: 2 })).not.toThrow();
+				xhr.answer(200, JSON.stringify(meta));
+			})
+		);
+		await expect(
+			send(() => {
+				throw new Error('boom');
+			})
+		).resolves.toEqual(meta);
+	});
+
+	it.each(['onerror', 'onabort', 'ontimeout'] as const)(
+		'says the server was not reached (%s)',
+		async (event) => {
+			sendMock.mockImplementation((xhr) => queueMicrotask(() => xhr[event]?.()));
+			await expect(send()).rejects.toMatchObject({
+				body: { message: networkErrorMessage() }
+			});
+		}
+	);
+
+	it.each([
+		[500, ''],
+		[502, '<html>']
+	])('names the status of an answer without an error body (%i)', async (status, text) => {
+		serverAnswers(status, text);
+		await expect(send()).rejects.toThrow(String(status));
+	});
+
+	it('rejects, not waits for ever, on a 200 with broken JSON', async () => {
+		serverAnswers(200, '{"id":');
+		await expect(send()).rejects.toThrow(SyntaxError);
+	});
+
+	it('never reports from the desktop build', async () => {
+		setupMock.mode = 'tauri';
+		const onProgress = vi.fn();
+		await send(onProgress);
+		expect(onProgress).not.toHaveBeenCalled();
 	});
 });
 
