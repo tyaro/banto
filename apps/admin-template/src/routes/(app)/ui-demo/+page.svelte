@@ -936,6 +936,60 @@
 		formValidationMessages()
 	);
 	let dependentDemoValues = $state<Record<string, unknown> | null>(null);
+	// BantoForm computed fields (#1353): the amount is computed (`readonly`),
+	// the shipping fee is a suggestion from it that stays editable.
+	const computedDemoSchema: FormSchema = {
+		columns: 2,
+		fields: [
+			{
+				name: 'quantity',
+				get label() {
+					return m['uiDemo.computed.fieldQuantity']();
+				},
+				type: 'number'
+			},
+			{
+				name: 'unitPrice',
+				get label() {
+					return m['uiDemo.computed.fieldUnitPrice']();
+				},
+				type: 'number'
+			},
+			{
+				name: 'amount',
+				get label() {
+					return m['uiDemo.computed.fieldAmount']();
+				},
+				type: 'number',
+				readonly: true,
+				dependsOn: ['quantity', 'unitPrice'],
+				// An empty number is '': no amount until both are entered.
+				compute: ({ quantity, unitPrice }) =>
+					typeof quantity === 'number' && typeof unitPrice === 'number'
+						? Math.round(quantity * unitPrice)
+						: undefined
+			},
+			{
+				name: 'shippingFee',
+				get label() {
+					return m['uiDemo.computed.fieldShippingFee']();
+				},
+				get help() {
+					return m['uiDemo.computed.fieldShippingFeeHelp']();
+				},
+				type: 'number',
+				dependsOn: ['amount'],
+				compute: ({ amount }) =>
+					typeof amount === 'number' ? (amount >= 10000 ? 0 : 500) : undefined
+			}
+		]
+	};
+	const computedDemoStore = createFormStore(
+		computedDemoSchema,
+		undefined,
+		formValidationMessages()
+	);
+	let computedDemoValues = $state<Record<string, unknown> | null>(null);
 	// BantoForm file type (#714, plan §4.12). The "store" is a local array, so
 	// the card needs no backend in any mode (an app passes its attachments
 	// client, `attachmentsAdmin.ts`, as `file.client`). It takes 64 KB at most
@@ -1596,6 +1650,26 @@
 			{m['uiDemo.choices.submitted']()}:
 			<code data-testid="ui-demo-dependent-values">
 				{dependentDemoValues ? JSON.stringify(dependentDemoValues) : m['uiDemo.form.none']()}
+			</code>
+		</span>
+	</SurfaceCard>
+
+	<SurfaceCard title="BantoForm" description={m['uiDemo.computed.desc']()}>
+		<div data-testid="ui-demo-computed">
+			<BantoForm
+				formMessages={formMessages()}
+				schema={computedDemoSchema}
+				store={computedDemoStore}
+				submitLabel={m['uiDemo.form.submit']()}
+				onSubmit={(values) => {
+					computedDemoValues = values;
+				}}
+			/>
+		</div>
+		<span class="caption">
+			{m['uiDemo.choices.submitted']()}:
+			<code data-testid="ui-demo-computed-values">
+				{computedDemoValues ? JSON.stringify(computedDemoValues) : m['uiDemo.form.none']()}
 			</code>
 		</span>
 	</SurfaceCard>

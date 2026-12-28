@@ -42,6 +42,7 @@
 		BantoForm,
 		UnsavedChangesNotice,
 		createFormStore,
+		recalculated,
 		emptyFileValue,
 		uploadPendingFiles
 	} from '@banto/forms';
@@ -76,6 +77,7 @@
 	import {
 		conflictFields,
 		keptEditsOverTheirs,
+		recalculatedToSend,
 		inputTypedDuringSave,
 		LOCK_VERSION_FIELD,
 		lockVersionOf,
@@ -414,11 +416,14 @@
 			// the saved form is compared against the stale one afterwards.
 			const version = lockVersionOf(current);
 			if (version !== undefined) store.values = { ...store.values, [LOCK_VERSION_FIELD]: version };
+			// #1353: computed fields follow their record unless an input differs.
+			store.values = recalculated(schema, store.values, current);
 			if (retried) {
 				notify('error', m['resource.conflictNotSaved']());
 				return;
 			}
-			await handleSubmit(resolvedValues(draft, current, [], {}), true);
+			const resent = resolvedValues(draft, current, [], {});
+			await handleSubmit(recalculatedToSend(schema, store.values, resent, current), true);
 			return;
 		}
 		// The dialog gives focus back to whatever had it when it opened: make
@@ -437,7 +442,9 @@
 		const kept = keptEditsOverTheirs(conflictFieldNames, base, current, draft);
 		base = current;
 		resetRecord(current);
-		if (Object.keys(kept).length > 0) store.values = { ...store.values, ...kept };
+		if (Object.keys(kept).length > 0) {
+			store.values = recalculated(schema, { ...store.values, ...kept }, current);
+		}
 		conflict = null;
 		notify('info', m['resource.conflictTookTheirs']());
 	}
@@ -446,12 +453,13 @@
 	async function resend(choices: Record<string, ConflictChoice>): Promise<void> {
 		if (!conflict) return;
 		const { current, draft, fields } = conflict;
-		const values = resolvedValues(draft, current, fields, choices);
+		const chosen = resolvedValues(draft, current, fields, choices);
+		const values = recalculatedToSend(schema, store.values, chosen, current);
 		base = current;
 		conflict = null;
 		// The form shows what is being sent, so a re-send that conflicts once
 		// more compares the values the user just chose.
-		store.values = { ...store.values, ...values };
+		store.values = recalculated(schema, { ...store.values, ...values }, current);
 		await handleSubmit(values);
 	}
 
@@ -528,11 +536,14 @@
 				const current = store.values;
 				// The submitted values under the response: a DataProvider may
 				// answer an update with only some fields (or without `id`).
-				resetRecord({ ...values, ...((result.row ?? {}) as Record<string, unknown>) });
+				const saved = { ...values, ...((result.row ?? {}) as Record<string, unknown>) };
+				resetRecord(saved);
 				// Only the fields edited during the save go back on top - the
 				// others keep what the server stored.
 				const typed = inputTypedDuringSave(current, values);
-				if (Object.keys(typed).length > 0) store.values = { ...store.values, ...typed };
+				if (Object.keys(typed).length > 0) {
+					store.values = recalculated(schema, { ...store.values, ...typed }, saved);
+				}
 			} else {
 				store.markClean();
 			}

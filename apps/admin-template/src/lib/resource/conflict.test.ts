@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { conflictOf, createInMemoryDataProvider } from '@banto/admin-core';
+import { createFormStore, recalculated, type FormSchema } from '@banto/forms';
+import { duplicateValues } from './duplicate';
+import { editableFieldNames } from './listState';
 import {
 	conflictFields,
 	defaultConflictChoices,
 	inputTypedDuringSave,
 	keptEditsOverTheirs,
 	lockVersionOf,
+	recalculatedToSend,
 	resolvedValues,
 	sameValue
 } from './conflict';
@@ -137,5 +141,63 @@ describe('inputTypedDuringSave', () => {
 		expect(inputTypedDuringSave({ name: 'b', version: 1 }, { name: 'a', version: 2 })).toEqual({
 			name: 'b'
 		});
+	});
+});
+
+describe('computed fields in a conflict (#1353)', () => {
+	const schema: FormSchema = {
+		fields: [
+			{ name: 'quantity', label: 'quantity', type: 'number' },
+			{ name: 'price', label: 'price', type: 'number' },
+			{
+				name: 'amount',
+				label: 'amount',
+				type: 'number',
+				readonly: true,
+				dependsOn: ['quantity', 'price'],
+				compute: (v) => Number(v.quantity) * Number(v.price)
+			}
+		]
+	};
+	const names = editableFieldNames(schema);
+	const loaded = { quantity: 2, price: 100, amount: 200, version: 1 };
+
+	it('sends the amount of their price and my quantity, and does not list it', () => {
+		const store = createFormStore(schema, loaded);
+		store.setValue('quantity', 3);
+		const draft = store.submitValues;
+		const current = { ...loaded, price: 150, amount: 300, version: 2 };
+		const conflicts = conflictFields(names, loaded, current, draft);
+		expect(conflicts.map((c) => c.field)).toEqual(['price']);
+		const chosen = resolvedValues(draft, current, conflicts, { price: 'theirs' });
+		expect(recalculatedToSend(schema, store.values, chosen, current)).toEqual({
+			quantity: 3,
+			price: 150,
+			amount: 450,
+			version: 2
+		});
+		// "Take theirs" keeps my quantity on their record.
+		const kept = keptEditsOverTheirs(names, loaded, current, draft);
+		expect(recalculated(schema, { ...current, ...kept }, current).amount).toBe(450);
+	});
+
+	it('keeps an amount only the other person changed', () => {
+		const current = { ...loaded, amount: 180, version: 2 };
+		expect(conflictFields(names, loaded, current, loaded)).toEqual([]);
+		const chosen = resolvedValues(loaded, current, [], {});
+		expect(recalculatedToSend(schema, loaded, chosen, current).amount).toBe(180);
+	});
+
+	it('reads an input the sent values leave out (hidden) from the form', () => {
+		const sent = { quantity: 2, amount: 0 };
+		expect(recalculatedToSend(schema, loaded, sent, loaded)).toEqual({ quantity: 2, amount: 200 });
+	});
+
+	it('computes the amount of a duplicate and leaves the record untouched on edit', () => {
+		const source = { ...loaded, amount: 999 };
+		const copy = createFormStore(schema, duplicateValues(schema, source, true));
+		expect(copy.values.amount).toBe(200);
+		expect(copy.isDirty).toBe(false);
+		expect(createFormStore(schema, source).values.amount).toBe(999);
 	});
 });

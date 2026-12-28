@@ -10,6 +10,8 @@
  * - `draft`: what this form would send now.
  */
 
+import { recalculated, type FormSchema } from '@banto/forms';
+
 /** The optimistic-lock version key a versioned record carries (Issue #638 PR-1). */
 export const LOCK_VERSION_FIELD = 'version';
 
@@ -111,6 +113,21 @@ export function keptEditsOverTheirs(
 		if (mineChanged && !theirsChanged) kept[field] = draft[field];
 	}
 	return kept;
+}
+
+/**
+ * The values to re-send (`sent`) with the computed fields worked out against
+ * the other person's record (#1353). `form` supplies the inputs `sent` does not
+ * carry (hidden fields); the result has the keys of `sent` only.
+ */
+export function recalculatedToSend(
+	schema: FormSchema,
+	form: Readonly<Record<string, unknown>>,
+	sent: Readonly<Record<string, unknown>>,
+	current: Record<string, unknown>
+): Record<string, unknown> {
+	const all = recalculated(schema, { ...form, ...sent }, current);
+	return Object.fromEntries(Object.keys(sent).map((key) => [key, all[key]]));
 }
 
 /**

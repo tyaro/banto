@@ -517,6 +517,58 @@ const schema: FormSchema = {
 - **CSV 取り込みでは働かない**: 列の値はそのまま送られる。
 - **組み合わせの正しさはサーバーで検証する**。画面の選択肢は入力の手助けで、保証ではない。
 
+## 自動計算（Issue #1353）
+
+ほかの欄の値から値を作る（数量 × 単価 → 金額）。
+
+```ts
+const schema: FormSchema = {
+	fields: [
+		{ name: 'quantity', label: '数量', type: 'number' },
+		{ name: 'unitPrice', label: '単価', type: 'number' },
+		{
+			// 計算項目: readonly あり
+			name: 'amount',
+			label: '金額',
+			type: 'number',
+			readonly: true,
+			dependsOn: ['quantity', 'unitPrice'],
+			compute: ({ quantity, unitPrice }) =>
+				typeof quantity === 'number' && typeof unitPrice === 'number'
+					? Math.round(quantity * unitPrice)
+					: undefined
+		},
+		{
+			// 提案: readonly なし。手で直せる
+			name: 'shippingFee',
+			label: '送料',
+			type: 'number',
+			dependsOn: ['amount'],
+			compute: ({ amount }) =>
+				typeof amount === 'number' ? (amount >= 10000 ? 0 : 500) : undefined
+		}
+	]
+};
+```
+
+- **計算項目と提案**: `compute` のある欄が `readonly: true` なら計算項目、無ければ提案。提案は手で直せるが、
+  親が変わると、直した後でも計算値で上書きする。
+- **いつ計算するか**: `FormStore.setValue` で親（`dependsOn`）の値が実際に変わったとき。計算の結果を親にする欄や、
+  連動する子にも順に効く。隠れている欄も計算する（送信には含めない）。変わった欄のエラーは消える。
+- **開いたとき**: コンストラクタと `reset` では、渡した値にキーが無い欄だけ計算する（`default` より優先）。
+  キーがある欄はそのまま。新しい入力欄を開いただけでは、未保存にならない。
+- **計算しないとき**: `store.values = …` の直接代入と `markClean`。
+- **`compute` の書き方**: 同期で、副作用を持たず、例外を投げない。丸めは `compute` の中で行う。
+  `dependsOn` が無いと、定義した時点で例外。`file` 欄には付けられない。
+- **空の扱い**: `undefined`・`NaN`・無限大を返すと、その型の空になる（number は `''`）。select・radio・multiselect では、
+  選択肢に無い値も空になる。空の number 欄の値は `''` なので、上の例のように型を確かめてから計算する。
+- **保存の競合**: `recalculated(schema, values, saved)` は、計算項目だけを見て、親の値が `saved` と同じなら
+  `saved` の値を使い、違えば計算し直した新しいオブジェクトを返す。提案は変えない。テンプレートの詳細画面は
+  これを使い、計算項目は競合のダイアログに出さない。
+- **対象外**: `FormDraft` は `compute` を持つスキーマで例外になる。CSV 取り込みでは計算しない
+  （計算項目は `readonly` なので取り込み対象外、提案は CSV の値のまま）。
+- **正しい値はサーバーで計算・検証する**。画面の計算は入力の手助けで、保証ではない。
+
 ## ファイル型（Issue #714、計画 §4.12）
 
 `type: 'file'` は、レコードに付くファイルの欄。**ファイルはレコードの列ではなく、添付の既存の仕組み**
