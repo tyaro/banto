@@ -267,7 +267,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | E | [#1347](https://github.com/tyaro/banto/issues/1347) | マージ済み | [#1417](https://github.com/tyaro/banto/pull/1417)、[#1419](https://github.com/tyaro/banto/pull/1419) | 商品一覧は横スクロールが再現せず変更なし |
 | E | [#1348](https://github.com/tyaro/banto/issues/1348) | マージ済み | [#1420](https://github.com/tyaro/banto/pull/1420)、[#1421](https://github.com/tyaro/banto/pull/1421) | KPI と途中の月 → 積み上げ棒を横向きに（名前を縮める案は読めず見送り）の 2 PR |
 | E | [#1350](https://github.com/tyaro/banto/issues/1350) | 未着手 | | |
-| F | [#1354](https://github.com/tyaro/banto/issues/1354) | 未着手 | | |
+| F | [#1354](https://github.com/tyaro/banto/issues/1354) | PR 作成済み | [#1422](https://github.com/tyaro/banto/pull/1422) | チェックボックスは CSV 出力ができる一覧・人すべてに出す（閲覧者も） |
 | F | [#1359](https://github.com/tyaro/banto/issues/1359) | 未着手 | | |
 | F | [#1352](https://github.com/tyaro/banto/issues/1352) | 未着手 | | |
 | F | [#1355](https://github.com/tyaro/banto/issues/1355) | 未着手 | | |
