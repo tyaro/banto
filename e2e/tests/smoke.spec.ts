@@ -4068,6 +4068,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(page).toHaveURL(/\/items\?id=\d+$/);
 		const id = new URL(page.url()).searchParams.get('id') ?? '';
 		await expect(itemDrawer(page, id)).toBeVisible();
+		// Only a loaded record counts as opened: closed earlier, it is not listed.
+		await expect(itemDrawer(page, id).getByLabel('商品名')).toHaveValue(name);
 
 		// Empty query: the record just opened is the first thing offered.
 		await page.keyboard.press('Escape');

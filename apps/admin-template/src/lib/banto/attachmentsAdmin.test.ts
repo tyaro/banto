@@ -21,7 +21,13 @@ vi.mock('./setup', () => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
-import { getAttachmentBlob, uploadAttachment, uploadRefusedMessage } from './attachmentsAdmin';
+import * as m from '#lib/paraglide/messages.js';
+import {
+	getAttachmentBlob,
+	MAX_ATTACHMENT_BYTES,
+	uploadAttachment,
+	uploadRefusedMessage
+} from './attachmentsAdmin';
 
 const meta = { id: 1, fileName: 'a.txt' };
 
@@ -114,6 +120,34 @@ describe.each(['server', 'tauri'] as const)('uploadAttachment canSend (%s)', (mo
 		await upload;
 		expect(canSend).toHaveBeenCalledTimes(1);
 		expect(sent()).toBe(1);
+	});
+});
+
+describe('uploadAttachment: why a file was refused (#1355)', () => {
+	const file = (size: number) => {
+		const made = new File(['x'], 'a.txt');
+		Object.defineProperty(made, 'size', { value: size });
+		return made;
+	};
+	const refusal = { kind: 'validation', field_errors: [{ field: 'file', message: '理由' }] };
+
+	it('sends nothing for an empty or a too large file, and says so', async () => {
+		await expect(uploadAttachment('items', '1', file(0))).rejects.toThrow(
+			m['attachments.emptyFile']()
+		);
+		await expect(uploadAttachment('items', '1', file(MAX_ATTACHMENT_BYTES + 1))).rejects.toThrow(
+			'25 MB'
+		);
+		expect(fetchMock).not.toHaveBeenCalled();
+		await uploadAttachment('items', '1', file(MAX_ATTACHMENT_BYTES));
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(['server', 'tauri'] as const)('shows the reason of the server (%s)', async (mode) => {
+		setupMock.mode = mode;
+		fetchMock.mockResolvedValue(new Response(JSON.stringify(refusal), { status: 422 }));
+		invokeMock.mockRejectedValue(refusal);
+		await expect(uploadAttachment('items', '1', file(1))).rejects.toThrow('理由');
 	});
 });
 

@@ -1857,6 +1857,8 @@
   "attachments.download": "ダウンロード",
   "attachments.deleteConfirm": "「{fileName}」を削除しますか？",
   "attachments.uploadRefused": "セッションが切り替わったため、送信しませんでした",
+  "attachments.emptyFile": "空のファイルは追加できません",
+  "attachments.fileTooLarge": "ファイルが大きすぎます（{maxMb} MB まで）",
   "attachments.unknownError": "不明なエラーが発生しました",
   "report.dataChanged": "読み込みの間にデータが変わったため、日報を作りませんでした。再読み込みしてください。",
   "report.print": "印刷",
