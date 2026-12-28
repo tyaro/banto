@@ -1131,6 +1131,36 @@ describe('BantoForm: drop and paste (#1355)', () => {
 		expect(within(group).queryByText(/貼り付けでも追加できます/)).toBeNull();
 	});
 
+	it.each(['disabled', 'readonly'] as const)(
+		'a field that gets %s while a file is on its way sends no further file',
+		async (how) => {
+			const sent = deferred<FileFieldMeta>();
+			const client = fakeClient();
+			client.upload.mockImplementationOnce(() => sent.promise);
+			const schema: FormSchema = { fields: [fileDef(client)] };
+			const store = createFormStore(schema);
+			const props = { schema, store, onSubmit: vi.fn(), fileParentId: 5 };
+			const { rerender } = render(BantoForm, props);
+			const group = await screen.findByRole('group', { name: /資料/ });
+			await screen.findByText('ファイルはありません');
+			await fire('drop', group, { dataTransfer: transfer([file('a.txt'), file('b.txt')]) });
+			await waitFor(() => expect(client.upload).toHaveBeenCalledTimes(1));
+
+			await rerender(
+				how === 'disabled'
+					? { submitting: true }
+					: { schema: { fields: [{ ...schema.fields[0], readonly: true }] } }
+			);
+			sent.resolve(meta(7, 'a.txt'));
+			const names = () => {
+				const value = fileValueOf(store.values.files);
+				return [value.existing?.map((m) => m.fileName), value.pending.map((e) => e.file.name)];
+			};
+			await waitFor(() => expect(names()).toEqual([['a.txt'], ['b.txt']]));
+			expect(client.upload).toHaveBeenCalledTimes(1);
+		}
+	);
+
 	it('a pasted image gets a name of its own; a text paste is left alone', async () => {
 		const { group, pending } = setup();
 		const button = within(group).getByRole('button', { name: 'ファイルを選択' });

@@ -189,11 +189,17 @@
 		}
 	}
 
+	// Deriveds, so that a parent which passes the same values again does not
+	// count as a change of owner.
+	const ownerId = $derived(parentId);
+	const ownerClient = $derived(config?.client);
+	const ownerResource = $derived(config?.resource);
+
 	$effect(() => {
 		// Tracked: the record and where its files are. Everything else is untracked.
-		const target = parentId;
-		void config?.client;
-		void config?.resource;
+		const target = ownerId;
+		void ownerClient;
+		void ownerResource;
 		untrack(() => {
 			ownerToken += 1;
 			removedIds = new Set();
@@ -261,7 +267,8 @@
 			read: () => value,
 			write: onInput,
 			isCurrent: owner.same,
-			canSend: owner.shown,
+			// A field that got disabled or readonly keeps the rest: they stay chosen.
+			canSend: () => owner.shown() && !isDisabled,
 			// The value was reset while the file was on its way: it is the record's, so read the list again.
 			onDetached: () => {
 				if (owner.shown()) void load();
