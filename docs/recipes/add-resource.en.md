@@ -160,8 +160,18 @@ The model is items (`ItemsService::bulk_delete`, `items_bulk_delete` in
   resource definition (`lib/banto/resources/<name>.ts`) with
   **`bulkDelete: true`** - only for a resource whose backend has the steps
   above (items is the only one).
-- **List page** (`ResourceListPage`): the row checkboxes and "Delete N" in the
-  bulk bar are shown only when all three hold - `bulkDelete: true`,
+- **Row selection** (`ResourceListPage`, #1354): the row checkboxes and the bulk
+  bar are shown when the list offers either the bulk delete (below) or the CSV
+  export (`csv.export` in the definition, and the read permission).
+- **Export of the selected rows** (#1354): with one row or more selected, the
+  "…" menu also has "Export N selected as CSV" (no delete permission needed). It
+  reads like "Export CSV" (every matching row) and keeps the selected ids, so the
+  order is the list's and the values are those at the time of the export. Rows
+  deleted since, or no longer matching the conditions, are left out and counted
+  in a notice; with none left no file is written. The item is not shown while
+  "all matching" is selected ("Export CSV" writes the same).
+- **Bulk delete** (`ResourceListPage`): "Delete N" in the
+  bulk bar is shown only when all three hold - `bulkDelete: true`,
   `provider.deleteMany`, and the delete permission (`bulkDeleteOffered`). After
   the confirmation it calls `deleteMany` once.
   - The `version` sent is the one the row had **when it was selected**: in
