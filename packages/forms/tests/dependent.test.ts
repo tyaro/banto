@@ -80,11 +80,13 @@ describe('FormStore with dependsOn', () => {
 		expect(store.isDirty).toBe(true);
 	});
 
-	it('compares the type too', () => {
-		const store = createFormStore(schema, { ...start, sub: '1' });
-		store.setValue('group', 'b');
-		store.setValue('group', 'a');
-		expect(store.values.sub).toBe('');
+	it('compares the type too: the string of a number both parents offer is emptied', () => {
+		const kept = createFormStore(schema, { ...start, sub: 2 });
+		kept.setValue('group', 'b');
+		expect(kept.values.sub).toBe(2);
+		const emptied = createFormStore(schema, { ...start, sub: '2' });
+		emptied.setValue('group', 'b');
+		expect(emptied.values.sub).toBe('');
 	});
 
 	it('works down a chain, whatever the field order, and empties each type', () => {
