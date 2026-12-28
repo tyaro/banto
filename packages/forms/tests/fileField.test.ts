@@ -436,7 +436,12 @@ describe('BantoForm: a new record (no parent yet)', () => {
 		strict = false;
 		await fireEvent.click(await screen.findByRole('button', { name: 'b.txt: 再試行' }));
 		await waitFor(() => expect(fileValueOf(store.values.files).pending).toEqual([]));
-		expect(client.upload).toHaveBeenLastCalledWith('items', '9', expect.any(File));
+		expect(client.upload).toHaveBeenLastCalledWith(
+			'items',
+			'9',
+			expect.any(File),
+			expect.any(Function)
+		);
 		expect(store.isDirty).toBe(false);
 	});
 });
@@ -471,7 +476,12 @@ describe('BantoForm: an existing record (fileParentId)', () => {
 				'a.txt'
 			])
 		);
-		expect(client.upload).toHaveBeenCalledWith('items', '5', expect.any(File));
+		expect(client.upload).toHaveBeenCalledWith(
+			'items',
+			'5',
+			expect.any(File),
+			expect.any(Function)
+		);
 		expect(fileValueOf(store.values.files).pending).toEqual([]);
 		expect(store.isDirty).toBe(false);
 	});
@@ -1168,5 +1178,114 @@ describe('BantoForm: drop and paste (#1355)', () => {
 		const image = file('image.png', 10, 'image/png');
 		expect(await fire('paste', button, { clipboardData: { files: [image] } })).toBe(true);
 		expect(pending()).toEqual([expect.stringMatching(/^貼り付け-\d{8}-\d{6}\.png$/)]);
+	});
+});
+
+describe('the progress of an upload (#1355)', () => {
+	afterEach(() => vi.useRealTimers());
+
+	type Report = (sent: number, total: number) => void;
+
+	/** Every upload waits until the test settles it. */
+	function slowClient() {
+		const calls: { report: Report; resolve: () => void }[] = [];
+		const client = {
+			list: vi.fn(async () => [] as FileFieldMeta[]),
+			upload: vi.fn((_resource: string, _resourceId: string, f: File, onProgress?: Report) => {
+				const sent = deferred<FileFieldMeta>();
+				calls.push({
+					report: onProgress!,
+					resolve: () => sent.resolve(meta(calls.length + 100, f.name))
+				});
+				return sent.promise;
+			}),
+			remove: vi.fn(async () => {})
+		} satisfies FileFieldClient;
+		return { client, calls };
+	}
+
+	const bars = () => screen.queryAllByRole('progressbar');
+	const bar = () => screen.getByRole('progressbar');
+	const cancel = (name: string) =>
+		screen.getByRole<HTMLButtonElement>('button', { name: `${name}: 取り消す` });
+	const later = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+	it("the field's own upload: after 500ms, the amount, then processing", async () => {
+		const { client, calls } = slowClient();
+		const schema: FormSchema = { fields: [fileDef(client)] };
+		const store = createFormStore(schema);
+		const view = render(BantoForm, { schema, store, onSubmit: vi.fn(), fileParentId: 9 });
+		await waitFor(() => expect(fileValueOf(store.values.files).existing).toEqual([]));
+		vi.useFakeTimers();
+		await pick(view.container, [file('a.txt')]);
+
+		await later(499);
+		expect(bars()).toEqual([]);
+		await later(1);
+		expect(bar().getAttribute('aria-label')).toBe('a.txt');
+		expect(bar().hasAttribute('value')).toBe(false);
+
+		calls[0].report(1536, 3072);
+		await later(0);
+		expect(bar().getAttribute('value')).toBe('1536');
+		expect(screen.getByText('1.5 KB / 3 KB')).toBeTruthy();
+
+		calls[0].report(3072, 3072);
+		await later(0);
+		expect(screen.getByText('処理中…')).toBeTruthy();
+		expect(bar().hasAttribute('value')).toBe(false);
+
+		calls[0].resolve();
+		await later(0);
+		expect(bars()).toEqual([]);
+	});
+
+	it('uploadPendingFiles: shown on the row, which cannot be cancelled meanwhile', async () => {
+		const { client, calls } = slowClient();
+		const schema: FormSchema = { fields: [fileDef(client)] };
+		const store = createFormStore(schema);
+		const view = render(BantoForm, { schema, store, onSubmit: vi.fn() });
+		await pick(view.container, [file('a.txt'), file('b.txt')]);
+		vi.useFakeTimers();
+		const run = uploadPendingFiles(schema, store, 9);
+
+		await later(0);
+		expect(cancel('a.txt').disabled).toBe(true);
+		expect(cancel('b.txt').disabled).toBe(false);
+		expect(bars()).toEqual([]);
+		await later(500);
+		calls[0].report(5, 10);
+		await later(0);
+		expect(bar().getAttribute('value')).toBe('5');
+
+		// The next file of a run that was showing is shown at once.
+		calls[0].resolve();
+		await later(0);
+		expect(bar().getAttribute('aria-label')).toBe('b.txt');
+		calls[0].report(10, 10);
+		await later(0);
+		expect(bar().hasAttribute('value')).toBe(false);
+		expect(screen.queryByText('処理中…')).toBeNull();
+
+		calls[1].resolve();
+		await run;
+		await later(0);
+		expect(bars()).toEqual([]);
+	});
+
+	it('a field mounted while the file is on its way shows it', async () => {
+		const { client, calls } = slowClient();
+		const schema: FormSchema = { fields: [fileDef(client)] };
+		const store = createFormStore(schema);
+		store.setValue('files', known([file('a.txt')]));
+		vi.useFakeTimers();
+		const run = uploadPendingFiles(schema, store, 9);
+		await later(600);
+		render(BantoForm, { schema, store, onSubmit: vi.fn() });
+		await later(0);
+		expect(bar().getAttribute('aria-label')).toBe('a.txt');
+		expect(cancel('a.txt').disabled).toBe(true);
+		calls[0].resolve();
+		await run;
 	});
 });

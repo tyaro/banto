@@ -109,7 +109,17 @@ export interface FileFieldValue {
  */
 export interface FileFieldClient {
 	list(resource: string, resourceId: string): Promise<FileFieldMeta[]>;
-	upload(resource: string, resourceId: string, file: File): Promise<FileFieldMeta>;
+	/**
+	 * `onProgress` (optional to call): how many bytes of the file have been sent.
+	 * Never called: the amount is unknown, and the field shows a moving bar.
+	 * `sentBytes >= totalBytes`: waiting for the answer.
+	 */
+	upload(
+		resource: string,
+		resourceId: string,
+		file: File,
+		onProgress?: (sentBytes: number, totalBytes: number) => void
+	): Promise<FileFieldMeta>;
 	remove(id: number): Promise<void>;
 }
 
