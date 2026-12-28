@@ -44,6 +44,8 @@ export interface AttachmentsMessages {
 	remove?: () => string;
 	/** Download button label (file-row list). */
 	download?: () => string;
+	/** "Open" button label (file-row list, rows the app can open: `canOpen`). */
+	open?: () => string;
 	/** Fallback error message (core/errors.ts's `errorMessage`) when the thrown value has no usable message. */
 	unknownError?: () => string;
 }
@@ -65,5 +67,6 @@ export const defaultAttachmentsMessages: Required<AttachmentsMessages> = {
 	empty: () => '添付ファイルはありません',
 	remove: () => '削除',
 	download: () => 'ダウンロード',
+	open: () => '開く',
 	unknownError: () => '不明なエラーが発生しました'
 };

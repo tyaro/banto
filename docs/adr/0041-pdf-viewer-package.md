@@ -142,6 +142,12 @@ import に足した。外から入れたときに `pdfjs-dist` が付いてく�
 - フォントを埋め込んでいない日本語の PDF（Type0、`UniJIS-UTF16-H`）の文字が出る。CMap を止めると出ない。
 - `'wasm-unsafe-eval'` は足さない（§2 のとおり、`wasmUrl` を渡さなければ WebAssembly を使わない）。
 
+### 7. 添付の PDF を開く（#1355、2026-12-28 追記）
+
+§6 の「配線はカード 1 枚だけ」に、items の添付の PDF の「開く」が加わった。パッケージどうしはつながない:
+`@banto/attachments` は受け口（`canOpen`・`onOpen`）だけを持ち、アプリが `PdfViewer` のダイアログへ渡す。
+scaffold は添付と PDF の表示を別々に外せ、この配線は両方があるときだけ残る。
+
 ## ADR-0040 と判断が分かれる理由
 
 [ADR-0040](0040-local-pdf-document-window.md) は「PDF.js を同梱して自前で描く案」を採らなかった

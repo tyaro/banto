@@ -1859,6 +1859,7 @@
   "attachments.retry": "Retry",
   "attachments.remove": "Delete",
   "attachments.download": "Download",
+  "attachments.open": "Open",
   "attachments.deleteConfirm": "Delete \"{fileName}\"?",
   "attachments.uploadRefused": "The session changed, so nothing was sent",
   "attachments.emptyFile": "Empty files cannot be added",

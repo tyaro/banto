@@ -27,6 +27,7 @@ export function attachmentsMessages(): Required<AttachmentsMessages> {
 		empty: () => m['attachments.empty'](),
 		remove: () => m['attachments.remove'](),
 		download: () => m['attachments.download'](),
+		open: () => m['attachments.open'](),
 		unknownError: () => m['attachments.unknownError']()
 	};
 }

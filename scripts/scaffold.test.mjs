@@ -1219,6 +1219,58 @@ test('pdfViewer を外しても、static/ui-demo に置いたほかのファイ�
 	}
 });
 
+// 添付の PDF の「開く」（#1355）は、添付と PDF の表示の両方が要る。片方だけ外しても壊れず、
+// 何度走らせても落ちない。
+const ATTACHMENT_PDF_FILES = [
+	'apps/admin-template/src/lib/components/AttachmentPdfDialog.svelte',
+	'apps/admin-template/src/lib/banto/attachmentPdf.ts',
+	'apps/admin-template/src/lib/banto/attachmentPdf.test.ts'
+];
+
+/** `--interactive` の custom で、`removed` の番目（0 始まり）の資産だけを外す回答。 */
+function onlyRemove(removed) {
+	const keep = Array.from({ length: 11 }, (_, i) => (i === removed ? 'n' : 'Y'));
+	return ['5', ...keep, 'y'].join('\n') + '\n';
+}
+
+for (const [asset, index, other] of [
+	['pdfViewer', 10, 'attachments'],
+	['attachments', 5, 'pdfViewer']
+]) {
+	test(`${asset} だけを外すと、添付の PDF を開く部品が消え、${other} は残る（#1355）`, async () => {
+		const dir = copyRepo();
+		try {
+			const res = runIn(dir, ['--interactive'], onlyRemove(index));
+			assert.equal(res.status, 0, `${asset} だけの削除が失敗:\n${res.stdout}\n${res.stderr}`);
+			assert.match(res.stdout, new RegExp(`削除する資産: ${asset}\n`));
+			for (const rel of ATTACHMENT_PDF_FILES)
+				assert.ok(!fs.existsSync(path.join(dir, rel)), `${rel} が残っている`);
+			const app = path.join(dir, 'apps/admin-template/src/routes/(app)');
+			const panel = path.join(app, 'items/ItemAttachments.svelte');
+			const demo = fs.readFileSync(path.join(app, 'ui-demo/+page.svelte'), 'utf8');
+			if (asset === 'pdfViewer') {
+				const source = fs.readFileSync(panel, 'utf8');
+				for (const gone of ['AttachmentPdfDialog', 'pdfItem', '[scaffold:pdf-viewer] begin'])
+					assert.ok(!source.includes(gone), `ItemAttachments に ${gone} が残っている`);
+				assert.ok(source.includes('<AttachmentsPanel'), '添付のパネルが消えた');
+			} else {
+				assert.ok(!fs.existsSync(panel), 'ItemAttachments.svelte が残っている');
+				assert.ok(demo.includes('<PdfViewer'), '/ui-demo の PDF の見本が消えた');
+			}
+			assert.deepEqual(await prettierViolations(dir), [], '生成先が整形とずれている');
+
+			// もう一度走らせても、もう一方を後から外しても落ちない。
+			const again = runIn(dir, ['--interactive'], onlyRemove(index));
+			assert.equal(again.status, 0, `2 回目が失敗:\n${again.stdout}\n${again.stderr}`);
+			const later = runIn(dir, ['--interactive'], onlyRemove(asset === 'pdfViewer' ? 5 : 10));
+			assert.equal(later.status, 0, `後からの ${other} の削除が失敗:\n${later.stdout}`);
+			assert.ok(!fs.existsSync(panel), 'ItemAttachments.svelte が残っている');
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+}
+
 test('tidyForPrettier: 縫い目の空行・末尾カンマ・1 行に収まる配列/ユニオンを整える', () => {
 	// 整形済みの入力には触れない。
 	assert.equal(tidyForPrettier('a.ts', 'a\n\nb\n'), 'a\n\nb\n');

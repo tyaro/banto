@@ -158,6 +158,13 @@ own requests). The recipe is written the same way.
   blocked.
 - `'wasm-unsafe-eval'` is not added (as in §2, WebAssembly is not used unless `wasmUrl` is passed).
 
+### 7. Opening a PDF attachment (#1355, added 2026-12-28)
+
+The "one card only" wiring of §6 now also has "open" on the PDF attachments of items. The two packages are not
+connected to each other: `@banto/attachments` only has the slots (`canOpen`, `onOpen`), and the app hands the item to
+a dialog with `PdfViewer`. scaffold removes attachments and the PDF viewer independently; this wiring stays only when
+both are there.
+
 ## Why this decision differs from ADR-0040
 
 [ADR-0040](0040-local-pdf-document-window.en.md) rejected "bundle PDF.js and draw it ourselves" (a large dependency;
