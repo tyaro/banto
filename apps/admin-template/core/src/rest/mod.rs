@@ -46,6 +46,7 @@
 //! | POST   | `/api/users`         | `{username,password,displayName,role}` | `UserIdentityView` (admin) |
 //! | PUT    | `/api/users/{id}`    | `{displayName,role,version?,permissions?}` | `UserSummary` (admin; stale `version` -> 409, #651; unknown permission -> 422, #697) |
 //! | POST   | `/api/users/{id}/reset-password` | `{newPassword}` | `{success}` (admin) |
+//! | PUT    | `/api/users/{id}/disabled` | `{disabled,version?}` | `UserSummary` (admin; disabling ends the account's sessions and refuses its logins, #1351; stale `version` -> 409) |
 //! | DELETE | `/api/users/{id}?version=` | -        | 204 (admin; stale `version` -> 409, #651) |
 //! | GET    | `/api/permissions`   | -              | `PermissionEntry[]` (admin; the app's catalog, #697) |
 //! | GET    | `/api/ui-settings/{key}` | -          | `{value: string \| null, revision}` (any role; `revision` is `"0"` when nothing is stored, #786) |

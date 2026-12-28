@@ -721,8 +721,18 @@ without a runtime guard are **upheld by reviewing every call site**.
   ([ADR-0014](adr/0014-account-bound-session-revocation.en.md)). Reviewed by
   hand:
   - **Every write that must end sessions advances `auth_epoch` in the same
-    `UPDATE`** (role change, password change, password reset). A new such
-    operation (e.g. disabling an account) must do the same.
+    `UPDATE`** (role change, password change, password reset, disabling an
+    account). A new such operation must do the same.
+  - **A disabled account (`users.disabled_at` set, #1351) cannot log in and is
+    nobody to the re-check.** `UsersService::verify` refuses it (after the same
+    argon2 work as a wrong password); `get_by_username` (used by REST's
+    `user_session_lookup` and Tauri's `current_session`) and the shared-identity
+    review do not find it. The answer is the one of a wrong password; the reason
+    (`reason: account_disabled`) goes only into the audit detail of
+    `login_failed` / `issue_failed`. It is not "an administrator that can log
+    in" either (`has_admin`, and the last-administrator guard of a demotion,
+    deletion or disabling). Any new SQL of your own that reads `users` to
+    authorize or to count administrators must carry `disabled_at IS NULL`.
   - **Access decisions never use the synchronous `verify`/`identity_for`**;
     they go through `authenticate` (`require_auth`). Routes not behind
     `require_auth` (`check`/`identity`/`change-password`) call it themselves.

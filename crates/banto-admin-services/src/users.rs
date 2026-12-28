@@ -105,12 +105,18 @@ fn verify_password(password: &str, hash: &str) -> bool {
 /// `verify_password` needs before it computes and compares. Nothing is verified here; this only tells a
 /// usable credential from a damaged one.
 ///
+/// A disabled account (`users.disabled_at` set, Issue #1351) cannot log in
+/// whatever its credential, so it never counts.
+///
 /// The ONE definition of "an administrator that can log in": startup, the
 /// restore check and the lock-down ask it through
 /// [`UsersService::has_admin`], and the last-administrator guard of a
 /// demotion or a deletion asks it inside its write transaction
 /// ([`another_admin_can_log_in`]).
-fn can_log_in(username: &str, hash: Option<&str>) -> bool {
+fn can_log_in(username: &str, hash: Option<&str>, disabled_at: Option<&str>) -> bool {
+    if disabled_at.is_some() {
+        return false;
+    }
     let len = username.chars().count();
     if len == 0 || len > MAX_USERNAME_LEN {
         return false;
@@ -136,21 +142,21 @@ fn can_log_in(username: &str, hash: Option<&str>) -> bool {
 }
 
 // Is there an administrator account OTHER than `$id` that can log in
-// ([`can_log_in`])? Read on the write transaction of a demotion / deletion,
-// under its lock, so the answer holds until the write commits. Expanded for
+// ([`can_log_in`])? Read on the write transaction of a demotion / deletion /
+// disabling, under its lock, so the answer holds until the write commits. Expanded for
 // each backend (the statement binds nothing, so it is the same text).
 macro_rules! another_admin_can_log_in {
     ($tx:expr, $id:expr) => {{
-        let admins: Vec<(i64, String, Option<String>)> = sqlx::query_as(
-            "SELECT id, username, password_hash FROM users \
+        let admins: Vec<(i64, String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT id, username, password_hash, disabled_at FROM users \
              WHERE role = 'admin' AND kind = 'account'",
         )
         .fetch_all($tx)
         .await
         .map_err(banto_storage::storage_error)?;
-        admins
-            .iter()
-            .any(|(id, username, hash)| *id != $id && can_log_in(username, hash.as_deref()))
+        admins.iter().any(|(id, username, hash, disabled_at)| {
+            *id != $id && can_log_in(username, hash.as_deref(), disabled_at.as_deref())
+        })
     }};
 }
 
@@ -404,6 +410,37 @@ pub struct UserSummary {
     /// client sends back the version it read; a mismatch is
     /// `BantoError::Conflict`.
     pub version: i64,
+    /// When the account was disabled (Issue #1351, migration 0022), in the
+    /// format of `created_at`; `None` (`null` on the wire) while it is
+    /// enabled. A disabled account cannot log in and has no live session.
+    pub disabled_at: Option<String>,
+}
+
+/// What [`UsersService::verify_login`] found (Issue #1351).
+/// `#[non_exhaustive]`: match with a wildcard arm that treats anything else
+/// as a refusal.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum LoginCheck {
+    /// The password is the account's and the account may log in.
+    Accepted(UserIdentity),
+    /// The password is the account's, but the account is disabled. Answer
+    /// the caller exactly like [`LoginCheck::Rejected`]; only the audit row
+    /// may say why ([`LOGIN_FAILED_ACCOUNT_DISABLED`]).
+    AccountDisabled,
+    /// Unknown name or wrong password.
+    Rejected,
+}
+
+/// The `reason` an audit row of a refused login carries when the password
+/// was right and the account disabled (Issue #1351).
+pub const LOGIN_FAILED_ACCOUNT_DISABLED: &str = "account_disabled";
+
+/// Audit `detail` of a login refused because the account is disabled:
+/// `{ "reason": "account_disabled" }`. The LAN, desktop and issuer wiring
+/// all use this value (the latter two merge their own keys in).
+pub fn login_failed_account_disabled_detail() -> serde_json::Value {
+    serde_json::json!({ "reason": LOGIN_FAILED_ACCOUNT_DISABLED })
 }
 
 /// What [`UsersService::update_user_with_permissions`] did (Issue #697): the
@@ -457,7 +494,7 @@ impl From<UserIdentity> for UserIdentityView {
 ///
 /// Sessions (REST bearer tokens and the Tauri webview's session alike) are
 /// bound to `(id, auth_epoch)` and re-checked against this table on every
-/// request/command, so the account's CURRENT row is what authorizes. Three
+/// request/command, so the account's CURRENT row is what authorizes. Four
 /// writes end every existing session of an account, each by incrementing
 /// `auth_epoch` in the same `UPDATE` that makes the change (never a separate
 /// read-then-write, so a concurrent change cannot be overwritten with a stale
@@ -467,7 +504,10 @@ impl From<UserIdentity> for UserIdentityView {
 ///   display-name-only edit keeps sessions);
 /// - [`UsersService::change_password`] (returns the new epoch, so the caller
 ///   can keep only the session that made the change);
-/// - [`UsersService::reset_password`].
+/// - [`UsersService::reset_password`];
+/// - [`UsersService::set_disabled`] when it disables (Issue #1351). The
+///   re-check also does not find a disabled account at all
+///   ([`UsersService::get_by_username`]).
 ///
 /// [`UsersService::delete_user`] needs no epoch: the row is gone, and ids are
 /// never reused (`AUTOINCREMENT` / identity column), so a later account with
@@ -624,16 +664,47 @@ const VERSION_BUMP: &str = "CASE WHEN version < 9223372036854775807 THEN version
 /// the fallback `ProviderError.message`.
 const CONFLICT_MESSAGE: &str = "他の人が先にこのアカウントを変更しました";
 
-/// Guard row of an update/delete: `(role, admin count, id, username,
+/// Guard row of an update/delete/disable: `(role, disabled_at, id, username,
 /// display_name, created_at, version, kind)`, read inside the write
-/// transaction. The admin count is of accounts only: the built-in row is not
-/// a way in, so it must not let the last human admin be removed.
-type GuardRow = (String, i64, i64, String, String, String, i64, String);
+/// transaction. (Whether another administrator can log in is NOT a count
+/// read here: see [`another_admin_can_log_in`].)
+type GuardRow = (
+    String,
+    Option<String>,
+    i64,
+    String,
+    String,
+    String,
+    i64,
+    String,
+);
 
-/// Columns of [`GuardRow`], with the account-admin count.
+/// Columns of [`GuardRow`].
 const GUARD_COLUMNS: &str =
-    "role, (SELECT COUNT(*) FROM users WHERE role = 'admin' AND kind = 'account'), \
-     id, username, display_name, created_at, version, kind";
+    "role, disabled_at, id, username, display_name, created_at, version, kind";
+
+/// Row a write returns: `(id, username, display_name, role, created_at,
+/// version, disabled_at)` - [`WRITTEN_COLUMNS`].
+type WrittenRow = (i64, String, String, String, String, i64, Option<String>);
+
+/// Columns of [`WrittenRow`], for a `RETURNING`.
+const WRITTEN_COLUMNS: &str = "id, username, display_name, role, created_at, version, disabled_at";
+
+/// [`WrittenRow`] as the public row (always an account: every write carries
+/// `kind = 'account'`).
+fn written_summary(row: WrittenRow) -> Result<UserSummary, BantoError> {
+    let (id, username, display_name, role, created_at, version, disabled_at) = row;
+    Ok(UserSummary {
+        id,
+        username,
+        display_name,
+        role: Role::from_str(&role)?,
+        kind: UserKind::Account,
+        created_at,
+        version,
+        disabled_at,
+    })
+}
 
 /// Refuse a write whose target is the built-in row (ADR-0034 §2). The SQL of
 /// each write also carries `kind = 'account'`; this is the explicit answer.
@@ -654,6 +725,7 @@ fn guard_summary(g: &GuardRow) -> Result<UserSummary, BantoError> {
         kind: UserKind::from_str(&g.7)?,
         created_at: g.5.clone(),
         version: g.6,
+        disabled_at: g.1.clone(),
     })
 }
 
@@ -797,6 +869,14 @@ pub fn user_update_detail_with_permissions(
         push_permissions_change(changes, permissions);
     }
     detail
+}
+
+/// Audit `detail` of disabling / enabling an account (Issue #1351), in the
+/// shape of [`user_update_detail`]: `{ username, role, changes }` with the one
+/// entry `{ "field": "disabledAt", "before", "after" }` (`null` = enabled).
+/// The REST and Tauri wiring both call this.
+pub fn user_set_disabled_detail(before: &UserSummary, after: &UserSummary) -> serde_json::Value {
+    user_update_detail(before, after)
 }
 
 /// The public fields of a new user; credentials and auth state never enter
@@ -1138,12 +1218,8 @@ impl UsersService {
         let dialect = self.db.dialect();
         // AssertSqlSafe (all statements below): only `dialect` output and the
         // `VERSION_BUMP` constant are interpolated; values are bound.
-        // The admin-count column of `GuardRow` is not needed here; `CAST(.. AS
-        // BIGINT)` because a bare `0` is INT4 on PostgreSQL and the row decodes
-        // it as `i64` (the other guards put a `COUNT(*)`, already BIGINT).
         let guard_sql = format!(
-            "SELECT role, CAST(0 AS BIGINT), id, username, display_name, created_at, version, kind \
-             FROM users WHERE id = {}",
+            "SELECT {GUARD_COLUMNS} FROM users WHERE id = {}",
             dialect.placeholder(1),
         );
         let perms_sql = self.permissions_sql();
@@ -1261,20 +1337,21 @@ impl UsersService {
     /// ([`can_log_in`]). A row whose hash was damaged or edited by hand is an
     /// administrator nobody can become, so it does not count - at startup, in
     /// the restore check and at the lock-down alike (they all ask here). The
-    /// password itself is not checked.
+    /// password itself is not checked. A disabled account (Issue #1351) does
+    /// not count either.
     pub async fn has_admin(&self) -> Result<bool, BantoError> {
         // Accounts only: the built-in `admin` row cannot log in.
-        const SQL: &str =
-            "SELECT username, password_hash FROM users WHERE role = 'admin' AND kind = 'account'";
-        let rows: Vec<(String, Option<String>)> = match &self.db {
+        const SQL: &str = "SELECT username, password_hash, disabled_at FROM users \
+             WHERE role = 'admin' AND kind = 'account'";
+        let rows: Vec<(String, Option<String>, Option<String>)> = match &self.db {
             Db::Sqlite(pool) => sqlx::query_as(SQL).fetch_all(pool).await,
             #[cfg(feature = "postgres")]
             Db::Postgres(pool) => sqlx::query_as(SQL).fetch_all(pool).await,
         }
         .map_err(banto_storage::storage_error)?;
-        Ok(rows
-            .iter()
-            .any(|(username, hash)| can_log_in(username, hash.as_deref())))
+        Ok(rows.iter().any(|(username, hash, disabled_at)| {
+            can_log_in(username, hash.as_deref(), disabled_at.as_deref())
+        }))
     }
 
     /// Verify a username/password pair. `Ok(None)` (rather than an error)
@@ -1287,18 +1364,38 @@ impl UsersService {
     /// user" and "wrong password" take roughly the same amount of time -
     /// a best-effort mitigation (argon2's cost dominates either way), not a
     /// constant-time guarantee.
+    ///
+    /// A disabled account (Issue #1351) is `Ok(None)` too, after the same
+    /// argon2 verification against its own hash. A caller that audits the
+    /// attempt uses [`UsersService::verify_login`] to learn the reason.
     pub async fn verify(
         &self,
         username: &str,
         password: &str,
     ) -> Result<Option<UserIdentity>, BantoError> {
+        Ok(match self.verify_login(username, password).await? {
+            LoginCheck::Accepted(user) => Some(user),
+            LoginCheck::AccountDisabled | LoginCheck::Rejected => None,
+        })
+    }
+
+    /// [`UsersService::verify`] that also tells "right password, disabled
+    /// account" ([`LoginCheck::AccountDisabled`]) from a wrong one (Issue
+    /// #1351), for the audit row only: the answer to the client, the
+    /// throttling and the work done (one argon2 verification, always) must be
+    /// those of a wrong password.
+    pub async fn verify_login(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<LoginCheck, BantoError> {
         // Issue #278: no account can have a username longer than
         // MAX_USERNAME_LEN, so skip the lookup (and never bind an attacker-
         // sized string) but still pay the dummy argon2 cost, keeping this
         // indistinguishable from an unknown username.
         if username.chars().count() > MAX_USERNAME_LEN {
             let _ = verify_password_blocking(password, dummy_hash()).await;
-            return Ok(None);
+            return Ok(LoginCheck::Rejected);
         }
         // Accounts only (ADR-0034 §2): the built-in `admin` has no password
         // and is not a row to verify against. It falls into the `None` arm
@@ -1306,11 +1403,20 @@ impl UsersService {
         // the response time does not tell the two apart.
         // AssertSqlSafe: see the note at the top of this file.
         let sql = format!(
-            "SELECT id, password_hash, display_name, role, auth_epoch, account_uid FROM users \
-             WHERE username = {} AND kind = 'account'",
+            "SELECT id, password_hash, display_name, role, auth_epoch, account_uid, disabled_at \
+             FROM users WHERE username = {} AND kind = 'account'",
             self.db.dialect().placeholder(1)
         );
-        let row: Option<(i64, String, String, String, i64, Option<String>)> = match &self.db {
+        type Row = (
+            i64,
+            String,
+            String,
+            String,
+            i64,
+            Option<String>,
+            Option<String>,
+        );
+        let row: Option<Row> = match &self.db {
             Db::Sqlite(pool) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(username)
@@ -1328,9 +1434,15 @@ impl UsersService {
         .map_err(banto_storage::storage_error)?;
 
         match row {
-            Some((id, hash, display_name, role, auth_epoch, account_uid)) => {
-                if verify_password_blocking(password, &hash).await {
-                    Ok(Some(UserIdentity {
+            Some((id, hash, display_name, role, auth_epoch, account_uid, disabled_at)) => {
+                // The hash is verified BEFORE the disabled check, so a
+                // disabled account costs what an enabled one does.
+                if !verify_password_blocking(password, &hash).await {
+                    Ok(LoginCheck::Rejected)
+                } else if disabled_at.is_some() {
+                    Ok(LoginCheck::AccountDisabled)
+                } else {
+                    Ok(LoginCheck::Accepted(UserIdentity {
                         id,
                         username: username.to_string(),
                         display_name,
@@ -1338,13 +1450,11 @@ impl UsersService {
                         auth_epoch,
                         account_uid,
                     }))
-                } else {
-                    Ok(None)
                 }
             }
             None => {
                 let _ = verify_password_blocking(password, dummy_hash()).await;
-                Ok(None)
+                Ok(LoginCheck::Rejected)
             }
         }
     }
@@ -1361,6 +1471,9 @@ impl UsersService {
     /// also requires the hash it verified against to still be current, so
     /// a password changed or reset in between is not silently overwritten
     /// (reported as a wrong current password, which it now is).
+    ///
+    /// A disabled account (Issue #1351) cannot change its password: it is
+    /// answered like a wrong current password, after the same verification.
     pub async fn change_password(
         &self,
         username: &str,
@@ -1371,10 +1484,11 @@ impl UsersService {
         // Accounts only (ADR-0034 §2): the built-in row has no password to
         // change, and answers like an unknown username.
         let select_sql = format!(
-            "SELECT id, password_hash FROM users WHERE username = {} AND kind = 'account'",
+            "SELECT id, password_hash, disabled_at FROM users \
+             WHERE username = {} AND kind = 'account'",
             self.db.dialect().placeholder(1)
         );
-        let row: Option<(i64, String)> = match &self.db {
+        let row: Option<(i64, String, Option<String>)> = match &self.db {
             Db::Sqlite(pool) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(select_sql))
                     .bind(username)
@@ -1398,13 +1512,14 @@ impl UsersService {
             }],
         };
 
-        let Some((id, hash)) = row else {
+        let Some((id, hash, disabled_at)) = row else {
             // Same dummy-verify timing note as `verify()` above.
             let _ = verify_password(current, dummy_hash());
             return Err(wrong_current());
         };
 
-        if !verify_password(current, &hash) {
+        // Verified first, so a disabled account answers in the same time.
+        if !verify_password(current, &hash) || disabled_at.is_some() {
             return Err(wrong_current());
         }
 
@@ -1415,7 +1530,8 @@ impl UsersService {
         // AssertSqlSafe: see the note at the top of this file.
         let update_sql = format!(
             "UPDATE users SET password_hash = {}, auth_epoch = auth_epoch + 1, updated_at = {} \
-             WHERE id = {} AND password_hash = {} AND kind = 'account' RETURNING auth_epoch",
+             WHERE id = {} AND password_hash = {} AND kind = 'account' \
+             AND disabled_at IS NULL RETURNING auth_epoch",
             dialect.placeholder(1),
             dialect.now_expr(),
             dialect.placeholder(2),
@@ -1442,8 +1558,8 @@ impl UsersService {
         }
         .map_err(banto_storage::storage_error)?;
 
-        // No row: the account was deleted, or its password changed after the
-        // verification above. Either way the supplied current password is no
+        // No row: the account was deleted or disabled, or its password changed
+        // after the verification above. Either way the supplied current password is no
         // longer the account's password.
         new_epoch.ok_or_else(wrong_current)
     }
@@ -1480,9 +1596,20 @@ impl UsersService {
     }
 
     pub async fn list_users(&self) -> Result<Vec<UserSummary>, BantoError> {
-        const SQL: &str = "SELECT id, username, display_name, role, created_at, version, kind \
+        const SQL: &str =
+            "SELECT id, username, display_name, role, created_at, version, kind, disabled_at \
              FROM users ORDER BY id";
-        let rows: Vec<(i64, String, String, String, String, i64, String)> = match &self.db {
+        type Row = (
+            i64,
+            String,
+            String,
+            String,
+            String,
+            i64,
+            String,
+            Option<String>,
+        );
+        let rows: Vec<Row> = match &self.db {
             Db::Sqlite(pool) => sqlx::query_as(SQL).fetch_all(pool).await,
             #[cfg(feature = "postgres")]
             Db::Postgres(pool) => sqlx::query_as(SQL).fetch_all(pool).await,
@@ -1491,7 +1618,7 @@ impl UsersService {
 
         rows.into_iter()
             .map(
-                |(id, username, display_name, role, created_at, version, kind)| {
+                |(id, username, display_name, role, created_at, version, kind, disabled_at)| {
                     Ok(UserSummary {
                         id,
                         username,
@@ -1500,6 +1627,7 @@ impl UsersService {
                         kind: UserKind::from_str(&kind)?,
                         created_at,
                         version,
+                        disabled_at,
                     })
                 },
             )
@@ -1518,6 +1646,11 @@ impl UsersService {
     /// `require_role` compare the returned `id`/`auth_epoch` with the ones
     /// the session was established under and authorize with the returned
     /// (current) `role`. One indexed lookup on the `UNIQUE` `username`.
+    ///
+    /// A disabled account (Issue #1351) is `None`, like a deleted one: every
+    /// caller asks "who is this session now", and a disabled account is
+    /// nobody. Disabling already advances `auth_epoch`; this is the second
+    /// guard, and it holds for a row disabled by any other means.
     pub async fn get_by_username(
         &self,
         username: &str,
@@ -1525,7 +1658,7 @@ impl UsersService {
         // AssertSqlSafe: see the note at the top of this file.
         let sql = format!(
             "SELECT id, display_name, role, auth_epoch, account_uid FROM users \
-             WHERE username = {} AND kind = 'account'",
+             WHERE username = {} AND kind = 'account' AND disabled_at IS NULL",
             self.db.dialect().placeholder(1)
         );
         let row: Option<(i64, String, String, i64, Option<String>)> = match &self.db {
@@ -1742,7 +1875,7 @@ impl UsersService {
              auth_epoch = auth_epoch + CASE WHEN role = {} THEN 0 ELSE 1 END, \
              role = {}, updated_at = {}, version = {VERSION_BUMP} \
              WHERE id = {} AND kind = 'account' \
-             RETURNING id, username, display_name, role, created_at, version",
+             RETURNING {WRITTEN_COLUMNS}",
             dialect.placeholder(1),
             dialect.placeholder(2),
             dialect.placeholder(3),
@@ -1754,7 +1887,7 @@ impl UsersService {
             dialect.placeholder(1),
         );
         type Guard = GuardRow;
-        type Updated = (i64, String, String, String, String, i64);
+        type Updated = WrittenRow;
         type Rows = (
             Option<Guard>,
             Option<Updated>,
@@ -1829,13 +1962,7 @@ impl UsersService {
             (guard, updated, before, after)
         });
 
-        let (
-            Some(guard),
-            Some((row_id, username, display_name, role_str, created_at, version)),
-            before,
-            after,
-        ) = rows
-        else {
+        let (Some(guard), Some(written), before, after) = rows else {
             return Err(BantoError::NotFound {
                 resource: "users".to_string(),
                 id: id.to_string(),
@@ -1843,15 +1970,7 @@ impl UsersService {
         };
 
         let previous = guard_summary(&guard)?;
-        let updated = UserSummary {
-            id: row_id,
-            username,
-            display_name,
-            role: Role::from_str(&role_str)?,
-            kind: UserKind::Account,
-            created_at,
-            version,
-        };
+        let updated = written_summary(written)?;
         let permission_diff = PermissionDiff::between(
             &before.iter().cloned().collect(),
             &after.iter().cloned().collect(),
@@ -1916,6 +2035,115 @@ impl UsersService {
         Ok(())
     }
 
+    /// Disable (`disabled = true`) or enable account `id` (Issue #1351) and
+    /// return the row before and after, from one guarded write.
+    ///
+    /// Disabling sets `disabled_at`, and the SAME `UPDATE` advances
+    /// `auth_epoch` - every session of the account ends at its next request -
+    /// and the row version. From then on the account cannot log in
+    /// ([`UsersService::verify`]), is nobody to a session re-check
+    /// ([`UsersService::get_by_username`]) and is not "an administrator that
+    /// can log in". Enabling clears `disabled_at` and bumps the version; the
+    /// epoch stays where disabling put it, so no earlier session comes back.
+    /// An account already in the asked state is left untouched (no epoch, no
+    /// version, no timestamp moves) and returned twice.
+    ///
+    /// Refused: the built-in row (`Forbidden`), the caller's own account
+    /// when disabling (`acting_user_id`, with the meaning it has for
+    /// [`UsersService::delete_user`]: `None` only for a validated grant
+    /// session), the last administrator that can log in, a stale
+    /// `expected_version` (`Conflict` carrying the current row) and an
+    /// unknown id (`NotFound`).
+    ///
+    /// The display name, role and permissions of a disabled account can still
+    /// be changed, its password reset and the account deleted; none of these
+    /// enables it.
+    pub async fn set_disabled(
+        &self,
+        id: i64,
+        disabled: bool,
+        acting_user_id: Option<i64>,
+        expected_version: Option<i64>,
+    ) -> Result<(UserSummary, UserSummary), BantoError> {
+        if disabled && acting_user_id == Some(id) {
+            return Err(BantoError::Other(
+                "自分自身を無効にすることはできません".to_string(),
+            ));
+        }
+
+        let dialect = self.db.dialect();
+        // AssertSqlSafe: see the note at the top of this file.
+        // The state the row must be in is part of the WHERE, so the write
+        // changes a row only when it changes its state.
+        let sql = if disabled {
+            format!(
+                "UPDATE users SET disabled_at = {now}, auth_epoch = auth_epoch + 1, \
+                 updated_at = {now}, version = {VERSION_BUMP} \
+                 WHERE id = {} AND kind = 'account' AND disabled_at IS NULL \
+                 RETURNING {WRITTEN_COLUMNS}",
+                dialect.placeholder(1),
+                now = dialect.now_expr(),
+            )
+        } else {
+            format!(
+                "UPDATE users SET disabled_at = NULL, updated_at = {}, version = {VERSION_BUMP} \
+                 WHERE id = {} AND kind = 'account' AND disabled_at IS NOT NULL \
+                 RETURNING {WRITTEN_COLUMNS}",
+                dialect.now_expr(),
+                dialect.placeholder(1),
+            )
+        };
+        let guard_sql = format!(
+            "SELECT {GUARD_COLUMNS} FROM users WHERE id = {}",
+            dialect.placeholder(1),
+        );
+        let rows: Option<(UserSummary, UserSummary)> =
+            with_users_write_transaction!(&self.db, |tx| {
+                let guard: Option<GuardRow> = sqlx::query_as(sqlx::AssertSqlSafe(guard_sql))
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(banto_storage::storage_error)?;
+                match guard {
+                    None => None,
+                    Some(g) => {
+                        ensure_account_row(&g)?;
+                        let previous = guard_summary(&g)?;
+                        check_version(expected_version, &previous)?;
+                        if previous.disabled_at.is_some() == disabled {
+                            Some((previous.clone(), previous))
+                        } else {
+                            // Disabling an administrator removes one that can
+                            // log in, like a demotion: another must remain.
+                            if disabled
+                                && previous.role.is_admin()
+                                && !another_admin_can_log_in!(&mut *tx, id)
+                            {
+                                return Err(BantoError::Other(
+                                    "最後の管理者を無効にすることはできません".to_string(),
+                                ));
+                            }
+                            let written: Option<WrittenRow> =
+                                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                                    .bind(id)
+                                    .fetch_optional(&mut *tx)
+                                    .await
+                                    .map_err(banto_storage::storage_error)?;
+                            // Converted before the commit, like the delete.
+                            match written {
+                                Some(row) => Some((previous, written_summary(row)?)),
+                                None => None,
+                            }
+                        }
+                    }
+                }
+            });
+        rows.ok_or_else(|| BantoError::NotFound {
+            resource: "users".to_string(),
+            id: id.to_string(),
+        })
+    }
+
     /// Delete account `id` (spec M10). Refuses two cases with a
     /// `BantoError`, both guards the M10 completion criteria call out
     /// explicitly: deleting the last `admin`, and an account deleting
@@ -1971,14 +2199,14 @@ impl UsersService {
         // AssertSqlSafe: see the note at the top of this file.
         let sql = format!(
             "DELETE FROM users WHERE id = {} AND kind = 'account' \
-             RETURNING id, username, display_name, role, created_at, version",
+             RETURNING {WRITTEN_COLUMNS}",
             self.db.dialect().placeholder(1)
         );
         let guard_sql = format!(
             "SELECT {GUARD_COLUMNS} FROM users WHERE id = {}",
             self.db.dialect().placeholder(1),
         );
-        type Deleted = (i64, String, String, String, String, i64);
+        type Deleted = WrittenRow;
         let deleted: Option<UserSummary> = with_users_write_transaction!(&self.db, |tx| {
             let guard: Option<GuardRow> = sqlx::query_as(sqlx::AssertSqlSafe(guard_sql))
                 .bind(id)
@@ -1999,18 +2227,7 @@ impl UsersService {
                 .map_err(banto_storage::storage_error)?;
             // Convert before commit: an unexpected role must roll the delete back,
             // never leave a deleted user with a failed, unaudited response.
-            row.map(|(id, username, display_name, role, created_at, version)| {
-                Ok(UserSummary {
-                    id,
-                    username,
-                    display_name,
-                    role: Role::from_str(&role)?,
-                    kind: UserKind::Account,
-                    created_at,
-                    version,
-                })
-            })
-            .transpose()?
+            row.map(written_summary).transpose()?
         });
         deleted.ok_or_else(|| BantoError::NotFound {
             resource: "users".to_string(),
@@ -2048,6 +2265,7 @@ mod tests {
                 version INTEGER NOT NULL DEFAULT 1,
                 kind TEXT NOT NULL DEFAULT 'account' CHECK (kind IN ('account', 'builtin')),
                 account_uid TEXT UNIQUE,
+                disabled_at TEXT,
                 CHECK ((kind = 'builtin') = (password_hash IS NULL)),
                 CHECK ((kind = 'builtin') = (account_uid IS NULL))
             )",
@@ -3016,7 +3234,25 @@ mod tests {
 
     // Issue #207 / roadmap M10: two independent service pools must serialize
     // the last-admin check with the write, including mixed update/delete calls.
-    async fn concurrent_admin_removals(delete_first: bool, delete_second: bool) {
+    /// One way an administrator stops being one that can log in.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Removal {
+        Demote,
+        Delete,
+        /// Issue #1351.
+        Disable,
+    }
+
+    impl Removal {
+        fn refusal(self) -> &'static str {
+            match self {
+                Removal::Demote | Removal::Delete => "最後の管理者を降格・削除することはできません",
+                Removal::Disable => "最後の管理者を無効にすることはできません",
+            }
+        }
+    }
+
+    async fn concurrent_admin_removals(first_op: Removal, second_op: Removal) {
         use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
         use std::time::Duration;
 
@@ -3051,6 +3287,7 @@ mod tests {
                 version INTEGER NOT NULL DEFAULT 1,
                 kind TEXT NOT NULL DEFAULT 'account' CHECK (kind IN ('account', 'builtin')),
                 account_uid TEXT UNIQUE,
+                disabled_at TEXT,
                 CHECK ((kind = 'builtin') = (password_hash IS NULL)),
                 CHECK ((kind = 'builtin') = (account_uid IS NULL))
             )",
@@ -3084,39 +3321,48 @@ mod tests {
                 svc: &UsersService,
                 barrier: &tokio::sync::Barrier,
                 id: i64,
-                delete: bool,
+                op: Removal,
             ) -> Result<(), BantoError> {
                 barrier.wait().await;
-                if delete {
-                    svc.delete_user(id, Some(3 - id)).await
-                } else {
-                    svc.update_user(id, "Changed", Role::Viewer)
+                match op {
+                    Removal::Delete => svc.delete_user(id, Some(3 - id)).await,
+                    Removal::Demote => svc
+                        .update_user(id, "Changed", Role::Viewer)
                         .await
-                        .map(|_| ())
+                        .map(|_| ()),
+                    Removal::Disable => svc
+                        .set_disabled(id, true, Some(3 - id), None)
+                        .await
+                        .map(|_| ()),
                 }
             }
             let (a, b) = tokio::time::timeout(Duration::from_secs(15), async {
                 tokio::join!(
-                    mutate(&first, &barrier, 1, delete_first),
-                    mutate(&second, &barrier, 2, delete_second)
+                    mutate(&first, &barrier, 1, first_op),
+                    mutate(&second, &barrier, 2, second_op)
                 )
             })
             .await
             .expect("concurrent operations must finish without leaked locks");
             assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
-            let (refused_id, error) = if let Err(error) = a {
-                (1, error)
+            let (refused_id, refused_op, error) = if let Err(error) = a {
+                (1, first_op, error)
             } else {
-                (2, b.unwrap_err())
+                (2, second_op, b.unwrap_err())
             };
             match error {
-                BantoError::Other(message) => {
-                    assert_eq!(message, "最後の管理者を降格・削除することはできません");
-                }
+                BantoError::Other(message) => assert_eq!(message, refused_op.refusal()),
                 other => panic!("expected last-admin refusal, got {other:?}"),
             }
             let after = first.list_users().await.unwrap();
-            assert_eq!(after.iter().filter(|user| user.role.is_admin()).count(), 1);
+            assert_eq!(
+                after
+                    .iter()
+                    .filter(|user| user.role.is_admin() && user.disabled_at.is_none())
+                    .count(),
+                1
+            );
+            assert!(first.has_admin().await.unwrap());
             assert_eq!(
                 after.iter().find(|user| user.id == refused_id),
                 before.iter().find(|user| user.id == refused_id),
@@ -3138,17 +3384,28 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_demotions_preserve_one_sqlite_admin() {
-        concurrent_admin_removals(false, false).await;
+        concurrent_admin_removals(Removal::Demote, Removal::Demote).await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_disablings_preserve_one_sqlite_admin() {
+        concurrent_admin_removals(Removal::Disable, Removal::Disable).await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_disabling_and_demotion_or_deletion_preserve_one_sqlite_admin() {
+        concurrent_admin_removals(Removal::Disable, Removal::Demote).await;
+        concurrent_admin_removals(Removal::Delete, Removal::Disable).await;
     }
 
     #[tokio::test]
     async fn concurrent_deletions_preserve_one_sqlite_admin() {
-        concurrent_admin_removals(true, true).await;
+        concurrent_admin_removals(Removal::Delete, Removal::Delete).await;
     }
 
     #[tokio::test]
     async fn concurrent_demotion_and_deletion_preserve_one_sqlite_admin() {
-        concurrent_admin_removals(false, true).await;
+        concurrent_admin_removals(Removal::Demote, Removal::Delete).await;
     }
 
     // --- Issue #697: per-user permissions -----------------------------------
@@ -3893,5 +4150,397 @@ mod tests {
             .update_user(carol.id, "Carol", Role::Editor)
             .await
             .expect("fixed");
+    }
+
+    // --- Issue #1351: disabling and enabling an account ---------------------
+
+    /// `(auth_epoch, version, updated_at)` of row `id`, read directly (a
+    /// disabled account is not found by `get_by_username`).
+    async fn stamps_of(svc: &UsersService, id: i64) -> (i64, i64, String) {
+        sqlx::query_as("SELECT auth_epoch, version, updated_at FROM users WHERE id = ?")
+            .bind(id)
+            .fetch_one(svc.db.as_sqlite().unwrap())
+            .await
+            .unwrap()
+    }
+
+    /// An administrator `owner` and an editor `editor1`, password
+    /// `password123` both.
+    async fn owner_and_editor() -> (UsersService, UserIdentity, UserIdentity) {
+        let svc = service().await;
+        let owner = svc
+            .create_user("owner", "password123", "オーナー", Role::Admin)
+            .await
+            .unwrap();
+        let editor = svc
+            .create_user("editor1", "password123", "編集者1", Role::Editor)
+            .await
+            .unwrap();
+        (svc, owner, editor)
+    }
+
+    #[tokio::test]
+    async fn disabling_stamps_the_row_ends_its_sessions_and_enabling_does_not_bring_them_back() {
+        let (svc, owner, editor) = owner_and_editor().await;
+        let (epoch0, version0, _) = stamps_of(&svc, editor.id).await;
+        assert_eq!(summary_of(&svc, editor.id).await.disabled_at, None);
+
+        let (before, after) = svc
+            .set_disabled(editor.id, true, Some(owner.id), Some(version0))
+            .await
+            .unwrap();
+        assert_eq!(before.disabled_at, None);
+        assert!(after.disabled_at.is_some());
+        assert_eq!(after.version, version0 + 1);
+        assert_eq!(after, summary_of(&svc, editor.id).await);
+        // The same UPDATE advanced the epoch: every session is stale.
+        let (epoch1, version1, _) = stamps_of(&svc, editor.id).await;
+        assert_eq!((epoch1, version1), (epoch0 + 1, version0 + 1));
+        // The second guard: the session re-check does not find the account.
+        assert!(svc.get_by_username("editor1").await.unwrap().is_none());
+        // Other accounts are untouched.
+        assert_eq!(epoch_of(&svc, "owner").await, 0);
+
+        let (before, after) = svc
+            .set_disabled(editor.id, false, Some(owner.id), Some(version1))
+            .await
+            .unwrap();
+        assert!(before.disabled_at.is_some());
+        assert_eq!(after.disabled_at, None);
+        assert_eq!(after.version, version1 + 1);
+        // Enabled again, but under the epoch disabling left: a session bound
+        // to the epoch before the disabling stays ended.
+        let back = svc.get_by_username("editor1").await.unwrap().unwrap();
+        assert_eq!(back.auth_epoch, epoch0 + 1);
+        assert_ne!(back.auth_epoch, editor.auth_epoch);
+        assert!(svc
+            .verify("editor1", "password123")
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn setting_the_state_an_account_already_has_changes_nothing() {
+        let (svc, owner, editor) = owner_and_editor().await;
+        // Enabling an enabled account.
+        let stamps = stamps_of(&svc, editor.id).await;
+        let (before, after) = svc
+            .set_disabled(editor.id, false, Some(owner.id), None)
+            .await
+            .unwrap();
+        assert_eq!(before, after);
+        assert_eq!(stamps_of(&svc, editor.id).await, stamps);
+
+        // Disabling a disabled one: no epoch, version or timestamp moves.
+        let (_, disabled) = svc
+            .set_disabled(editor.id, true, Some(owner.id), None)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE users SET updated_at = 'sentinel' WHERE id = ?")
+            .bind(editor.id)
+            .execute(svc.db.as_sqlite().unwrap())
+            .await
+            .unwrap();
+        let stamps = stamps_of(&svc, editor.id).await;
+        let (before, after) = svc
+            .set_disabled(editor.id, true, Some(owner.id), Some(disabled.version))
+            .await
+            .unwrap();
+        assert_eq!(before, disabled);
+        assert_eq!(after, disabled);
+        assert_eq!(stamps_of(&svc, editor.id).await, stamps);
+        // Enabling oneself is this case too (an enabled caller): not refused.
+        svc.set_disabled(owner.id, false, Some(owner.id), None)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn disabling_refuses_self_the_builtin_row_a_stale_version_and_a_missing_id() {
+        let (svc, owner, editor) = owner_and_editor().await;
+        let second = svc
+            .create_user("second", "password123", "x", Role::Admin)
+            .await
+            .unwrap();
+
+        // Oneself - even with another administrator around.
+        let err = svc
+            .set_disabled(owner.id, true, Some(owner.id), None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, BantoError::Other(m) if m == "自分自身を無効にすることはできません"),
+            "{err:?}"
+        );
+        // A grant session (no acting id) skips only that check.
+        svc.set_disabled(second.id, true, None, None).await.unwrap();
+        let err = svc
+            .set_disabled(owner.id, true, None, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, BantoError::Other(m) if m == "最後の管理者を無効にすることはできません"),
+            "{err:?}"
+        );
+
+        // The built-in row, both ways.
+        let builtin = builtin_row(&svc).await;
+        for disabled in [true, false] {
+            let err = svc
+                .set_disabled(builtin.id, disabled, Some(owner.id), None)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, BantoError::Forbidden), "{err:?}");
+        }
+        assert_eq!(builtin_row(&svc).await, builtin);
+
+        // A stale version: Conflict with the current row, nothing written.
+        let current = summary_of(&svc, editor.id).await;
+        let stamps = stamps_of(&svc, editor.id).await;
+        for stale in [0, current.version + 1] {
+            let err = svc
+                .set_disabled(editor.id, true, Some(owner.id), Some(stale))
+                .await
+                .unwrap_err();
+            match err {
+                BantoError::Conflict { current: body, .. } => {
+                    assert_eq!(body, serde_json::to_value(&current).ok())
+                }
+                other => panic!("expected a conflict, got {other:?}"),
+            }
+        }
+        assert_eq!(stamps_of(&svc, editor.id).await, stamps);
+        assert_eq!(summary_of(&svc, editor.id).await, current);
+
+        // A missing id, with or without a version.
+        for version in [None, Some(1)] {
+            let err = svc
+                .set_disabled(9999, true, Some(owner.id), version)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, BantoError::NotFound { .. }), "{err:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_disabled_administrator_is_not_one_that_can_log_in() {
+        let svc = service().await;
+        let a = svc
+            .create_user("a", "password123", "x", Role::Admin)
+            .await
+            .unwrap();
+        let b = svc
+            .create_user("b", "password123", "x", Role::Admin)
+            .await
+            .unwrap();
+        svc.set_disabled(b.id, true, Some(a.id), None)
+            .await
+            .unwrap();
+        assert!(svc.has_admin().await.unwrap());
+
+        // `a` is now the last one: it cannot be disabled, demoted or deleted
+        // (by a grant session - `a` itself would hit the self checks first).
+        let stamps = stamps_of(&svc, a.id).await;
+        svc.set_disabled(a.id, true, None, None)
+            .await
+            .expect_err("disabling the last administrator that can log in");
+        svc.update_user(a.id, "x", Role::Editor)
+            .await
+            .expect_err("demoting it");
+        svc.delete_user(a.id, None).await.expect_err("deleting it");
+        assert_eq!(stamps_of(&svc, a.id).await, stamps);
+        assert!(svc.has_admin().await.unwrap());
+
+        // The disabled administrator is not what keeps the install
+        // administrable: it can be demoted (and stays disabled), promoted
+        // back, and deleted.
+        let demoted = svc.update_user(b.id, "x", Role::Editor).await.unwrap();
+        assert!(demoted.disabled_at.is_some());
+        let promoted = svc.update_user(b.id, "x", Role::Admin).await.unwrap();
+        assert!(promoted.disabled_at.is_some());
+        svc.set_disabled(a.id, true, None, None)
+            .await
+            .expect_err("a disabled administrator still does not count");
+        let removed = svc
+            .delete_user_returning_previous(b.id, Some(a.id))
+            .await
+            .unwrap();
+        assert!(removed.disabled_at.is_some());
+
+        // A database whose only administrator is disabled (a restore, a
+        // direct edit) has no administrator, for every asker of `has_admin`.
+        sqlx::query("UPDATE users SET disabled_at = datetime('now') WHERE id = ?")
+            .bind(a.id)
+            .execute(svc.db.as_sqlite().unwrap())
+            .await
+            .unwrap();
+        assert!(!svc.has_admin().await.unwrap());
+        // Enabling is never refused by the last-administrator guard.
+        svc.set_disabled(a.id, false, None, None).await.unwrap();
+        assert!(svc.has_admin().await.unwrap());
+        // With a second administrator that can log in, the first may go.
+        let c = svc
+            .create_user("c", "password123", "x", Role::Admin)
+            .await
+            .unwrap();
+        svc.set_disabled(a.id, true, Some(c.id), None)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_disabled_account_cannot_log_in_and_looks_like_a_wrong_password() {
+        let (svc, owner, editor) = owner_and_editor().await;
+        svc.set_disabled(editor.id, true, Some(owner.id), None)
+            .await
+            .unwrap();
+
+        // `verify` cannot tell it from a wrong password or an unknown name.
+        let disabled = svc.verify("editor1", "password123").await.unwrap();
+        let wrong = svc.verify("owner", "wrong-password").await.unwrap();
+        let unknown = svc.verify("nobody", "password123").await.unwrap();
+        assert_eq!((disabled, wrong, unknown), (None, None, None));
+
+        // `verify_login` tells the caller that audits: only the right
+        // password of a disabled account is `AccountDisabled`.
+        assert_eq!(
+            svc.verify_login("editor1", "password123").await.unwrap(),
+            LoginCheck::AccountDisabled
+        );
+        assert_eq!(
+            svc.verify_login("editor1", "wrong-password").await.unwrap(),
+            LoginCheck::Rejected
+        );
+        assert_eq!(
+            svc.verify_login("nobody", "password123").await.unwrap(),
+            LoginCheck::Rejected
+        );
+        assert!(matches!(
+            svc.verify_login("owner", "password123").await.unwrap(),
+            LoginCheck::Accepted(user) if user.id == owner.id
+        ));
+
+        svc.set_disabled(editor.id, false, Some(owner.id), None)
+            .await
+            .unwrap();
+        assert!(matches!(
+            svc.verify_login("editor1", "password123").await.unwrap(),
+            LoginCheck::Accepted(user) if user.id == editor.id
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_disabled_account_cannot_change_its_password_but_stays_manageable() {
+        let (svc, owner, editor) = owner_and_editor().await;
+        svc.set_disabled(editor.id, true, Some(owner.id), None)
+            .await
+            .unwrap();
+        let disabled = summary_of(&svc, editor.id).await;
+        let (epoch, _, _) = stamps_of(&svc, editor.id).await;
+
+        // Its own password change: the answer of a wrong current password,
+        // whether the current password is right or not; nothing is written.
+        let field_message = |err: BantoError| match err {
+            BantoError::Validation { field_errors } => (
+                field_errors[0].field.clone(),
+                field_errors[0].message.clone(),
+            ),
+            other => panic!("expected a validation error, got {other:?}"),
+        };
+        let right = svc
+            .change_password("editor1", "password123", "newpassword1")
+            .await
+            .unwrap_err();
+        let wrong = svc
+            .change_password("editor1", "wrong-password", "newpassword1")
+            .await
+            .unwrap_err();
+        let unknown = svc
+            .change_password("nobody", "password123", "newpassword1")
+            .await
+            .unwrap_err();
+        let expected = (
+            "currentPassword".to_string(),
+            "現在のパスワードが違います".to_string(),
+        );
+        assert_eq!(field_message(right), expected);
+        assert_eq!(field_message(wrong), expected);
+        assert_eq!(field_message(unknown), expected);
+        assert_eq!(stamps_of(&svc, editor.id).await.0, epoch);
+
+        // An administrator can still reset the password, rename, change the
+        // role and the permissions - and none of it enables the account.
+        svc.reset_password(editor.id, "resetpassword1")
+            .await
+            .unwrap();
+        assert_eq!(
+            svc.verify_login("editor1", "resetpassword1").await.unwrap(),
+            LoginCheck::AccountDisabled
+        );
+        assert_eq!(
+            svc.verify_login("editor1", "password123").await.unwrap(),
+            LoginCheck::Rejected
+        );
+        let (before, after) = svc
+            .update_user_checked_returning_previous(
+                editor.id,
+                "改名",
+                Role::Viewer,
+                Some(disabled.version),
+            )
+            .await
+            .unwrap();
+        assert_eq!(before.disabled_at, disabled.disabled_at);
+        assert_eq!(after.disabled_at, disabled.disabled_at);
+        assert_eq!(after.display_name, "改名");
+        assert!(svc.get_by_username("editor1").await.unwrap().is_none());
+        // An update's audit detail does not mention the unchanged state.
+        let detail = user_update_detail(&before, &after);
+        assert!(!detail.to_string().contains("disabledAt"), "{detail}");
+
+        // And it can be deleted while disabled.
+        svc.delete_user(editor.id, Some(owner.id)).await.unwrap();
+        assert_eq!(list_accounts(&svc).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn disabled_at_is_on_the_wire_as_null_or_a_timestamp_and_in_the_audit_detail() {
+        let (svc, owner, editor) = owner_and_editor().await;
+        let enabled = serde_json::to_value(summary_of(&svc, editor.id).await).unwrap();
+        assert_eq!(enabled["disabledAt"], serde_json::Value::Null);
+        assert!(enabled.as_object().unwrap().contains_key("disabledAt"));
+
+        let (before, after) = svc
+            .set_disabled(editor.id, true, Some(owner.id), None)
+            .await
+            .unwrap();
+        // The format of `created_at` (`datetime('now')` on SQLite).
+        let stamp = after.disabled_at.clone().unwrap();
+        assert_eq!(stamp.len(), after.created_at.len(), "{stamp}");
+        assert_eq!(
+            serde_json::to_value(&after).unwrap()["disabledAt"],
+            serde_json::json!(stamp)
+        );
+        assert_eq!(
+            user_set_disabled_detail(&before, &after),
+            serde_json::json!({
+                "username": "editor1",
+                "role": "editor",
+                "changes": [{ "field": "disabledAt", "before": null, "after": stamp }],
+            })
+        );
+        let (before, after) = svc
+            .set_disabled(editor.id, false, Some(owner.id), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            user_set_disabled_detail(&before, &after)["changes"],
+            serde_json::json!([{ "field": "disabledAt", "before": stamp, "after": null }])
+        );
+        assert_eq!(
+            login_failed_account_disabled_detail(),
+            serde_json::json!({ "reason": "account_disabled" })
+        );
     }
 }

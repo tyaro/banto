@@ -179,3 +179,10 @@ role from the database.
   verdicts are identical to this section's re-check; its doc points callers
   at this crate's own `/api/events` implementation (`events.rs`) for how to
   call it (period, timeout, when to re-arm the next deadline).
+- **Disabling an account (#1351) rides on the same mechanism.** The `UPDATE`
+  that disables advances `auth_epoch` in the same statement, so the account's
+  LAN, desktop and "Remember me" sessions end at their next request. In
+  addition the re-read (`UsersService::get_by_username`) answers "no such
+  account" for a disabled one - a second guard for a row disabled without its
+  epoch moving (a restore, a direct edit). Enabling does not move the epoch
+  back, so no earlier session returns. No new revocation mechanism was added.

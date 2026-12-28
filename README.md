@@ -281,7 +281,7 @@ Windows のデスクトップ版をビルドして利用者に配る・更新す
   他端末のブラウザから REST + SSE で同じ画面を利用可能。ログイン無しの**閲覧公開**・
   TLS 終端・PWA インストールは [docs/recipes/lan-access.md](docs/recipes/lan-access.md)。
 - **認証・RBAC・ユーザー管理**（M10）: argon2id 資格情報、
-  admin/editor/viewer の3ロール、ユーザー管理画面。REST/Tauri 両経路で同一の権限判定。
+  admin/editor/viewer の3ロール、ユーザー管理画面（アカウントの無効化と再有効化を含む）。REST/Tauri 両経路で同一の権限判定。
   ロールとは別に、ユーザーへ個別に付ける**権限**（`equipment.operate` 型）も持てる。語彙は
   アプリが登録し、テンプレートは何も登録しない（管理画面に欄は出ない）。足し方は
   [docs/recipes/add-permission.md](docs/recipes/add-permission.md)。

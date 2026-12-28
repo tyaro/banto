@@ -182,6 +182,59 @@ describe('permissions client (Issue #697)', () => {
 	});
 });
 
+describe('setUserDisabled (Issue #1351)', () => {
+	it('REST: PUT /api/users/{id}/disabled, with version only when given', async () => {
+		setupMock.mode = 'server';
+		initForServer();
+		const reply = { ...summary, disabledAt: '2026-12-29 00:00:00' };
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify(reply), { status: 200 }));
+		vi.stubGlobal('fetch', fetchMock);
+		const { setUserDisabled } = await import('./usersAdmin');
+
+		expect(await setUserDisabled(7, true, 2)).toEqual(reply);
+		await setUserDisabled(7, false);
+
+		const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+		expect(calls.map(([url, init]) => [url, init.method])).toEqual([
+			['/api/users/7/disabled', 'PUT'],
+			['/api/users/7/disabled', 'PUT']
+		]);
+		expect(calls.map(([, init]) => JSON.parse(init.body as string) as unknown)).toEqual([
+			{ disabled: true, version: 2 },
+			{ disabled: false }
+		]);
+	});
+
+	it('Tauri: users_set_disabled, with a null version when absent', async () => {
+		setupMock.mode = 'tauri';
+		invokeMock.mockResolvedValue(summary);
+		const { setUserDisabled } = await import('./usersAdmin');
+
+		await setUserDisabled(7, true, 2);
+		await setUserDisabled(7, false);
+
+		expect(invokeMock.mock.calls).toEqual([
+			['users_set_disabled', { id: 7, disabled: true, version: 2 }],
+			['users_set_disabled', { id: 7, disabled: false, version: null }]
+		]);
+	});
+});
+
+describe('disableBlockedReason (Issue #1351)', () => {
+	it('blocks the built-in row and the own account, nothing else', async () => {
+		const { disableBlockedReason } = await import('./usersAdmin');
+		const own = { id: 'sato', accountId: 'uid-1' };
+		expect(disableBlockedReason({ kind: 'builtin', username: 'admin' }, own)).toBe('builtin');
+		expect(disableBlockedReason({ kind: 'account', username: 'sato' }, own)).toBe('self');
+		expect(disableBlockedReason({ kind: 'account', username: 'ito' }, own)).toBeNull();
+		// A grant has no account row: a name that matches its fixed id is someone else.
+		expect(
+			disableBlockedReason({ kind: 'account', username: 'local' }, { id: 'local' })
+		).toBeNull();
+		expect(disableBlockedReason({ kind: 'account', username: 'sato' }, null)).toBeNull();
+	});
+});
+
 describe('demo mode: read-only sample users (Issue #712)', () => {
 	it('lists the fixed sample users, without calling the network', async () => {
 		setupMock.mode = 'demo';
@@ -191,6 +244,7 @@ describe('demo mode: read-only sample users (Issue #712)', () => {
 		const users = await listUsers();
 		expect(users.length).toBeGreaterThanOrEqual(3);
 		expect(users.filter((u) => u.kind === 'builtin')).toHaveLength(1);
+		expect(users.filter((u) => u.disabledAt !== null)).toHaveLength(1);
 		expect(await listUsers()).toEqual(users);
 		expect(isUsersAdminWritable()).toBe(false);
 		expect(fetchMock).not.toHaveBeenCalled();
@@ -199,7 +253,8 @@ describe('demo mode: read-only sample users (Issue #712)', () => {
 
 	it('refuses every write with the demo message', async () => {
 		setupMock.mode = 'demo';
-		const { createUser, updateUser, deleteUser, resetUserPassword } = await import('./usersAdmin');
+		const { createUser, updateUser, deleteUser, resetUserPassword, setUserDisabled } =
+			await import('./usersAdmin');
 		const { demoModeMessage } = await import('./clientText');
 		const expected = { message: demoModeMessage() };
 		await expect(
@@ -210,6 +265,7 @@ describe('demo mode: read-only sample users (Issue #712)', () => {
 		);
 		await expect(deleteUser(2)).rejects.toMatchObject(expected);
 		await expect(resetUserPassword(2, 'password2')).rejects.toMatchObject(expected);
+		await expect(setUserDisabled(2, true)).rejects.toMatchObject(expected);
 	});
 });
 

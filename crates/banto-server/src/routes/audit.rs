@@ -23,8 +23,8 @@ pub fn audited_credential_verifier(
         let users = users.clone();
         let audit = audit.clone();
         Box::pin(async move {
-            match users.verify(&username, &password).await {
-                Ok(Some(identity)) => {
+            match users.verify_login(&username, &password).await {
+                Ok(LoginCheck::Accepted(identity)) => {
                     let actor = AuditActor::account(
                         &identity.username,
                         identity.id,
@@ -39,10 +39,14 @@ pub fn audited_credential_verifier(
                         account_id: identity.account_uid,
                     })
                 }
-                _ => {
+                refused => {
                     // Issue #278: the username is attacker-supplied and need
                     // not be a real account, so it is stored bounded.
-                    record_login_failed_as(&audit, "rest", &username, None).await;
+                    // Issue #1351: a disabled account is answered like a
+                    // wrong password; only this row says why.
+                    let detail = matches!(refused, Ok(LoginCheck::AccountDisabled))
+                        .then(banto_admin_services::users::login_failed_account_disabled_detail);
+                    record_login_failed_as(&audit, "rest", &username, detail).await;
                     None
                 }
             }
@@ -54,8 +58,9 @@ pub fn audited_credential_verifier(
 /// re-reads the account by username and reports its current identity and
 /// `(id, auth_epoch)` stamp, so [`AuthState::authenticate`] ends the sessions
 /// of deleted accounts and of accounts whose epoch `UsersService` advanced
-/// (role change, password change/reset), and authorizes with the current
-/// role. One indexed `SELECT` per authenticated request.
+/// (role change, password change/reset, disabling), and authorizes with the
+/// current role. A disabled account is not found at all (Issue #1351:
+/// `get_by_username` answers `None` for it). One indexed `SELECT` per authenticated request.
 pub fn user_session_lookup(
     users: UsersService,
 ) -> impl Fn(

@@ -18,7 +18,7 @@
 	 * にしたもの）。
 	 *
 	 * 行の右クリック（キーボードは Shift+F10・Menu キー）で、その行の「編集」「削除」
-	 * の文脈メニューを開く（#889 の見本。BantoGrid の onRowContextMenu の座標を
+	 * の文脈メニューを開く（「無効にする」／「有効に戻す」も。#1351。#889 の見本。BantoGrid の onRowContextMenu の座標を
 	 * `@banto/ui` の Menu.openAt に渡す。閉じるとフォーカスは表へ戻る）。
 	 */
 	import { onDestroy, tick, untrack, type Component } from 'svelte';
@@ -40,6 +40,8 @@
 		ShieldAlert,
 		ShieldCheck,
 		Trash2,
+		UserCheck,
+		UserX,
 		Users,
 		X
 	} from '@lucide/svelte';
@@ -61,6 +63,7 @@
 	import {
 		createUser,
 		deleteUser,
+		disableBlockedReason,
 		isUsersAdminWritable,
 		listPermissionCatalog,
 		listUsers,
@@ -69,6 +72,7 @@
 		rebasePermissions,
 		resetUserPassword,
 		samePermissions,
+		setUserDisabled,
 		shouldAdvanceEditVersion,
 		updateUser,
 		withPermission,
@@ -81,6 +85,7 @@
 	import { roleLabel } from '#lib/banto/roleLabel.js';
 	import PermissionsField from './PermissionsField.svelte';
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+	import { sessionStore } from '#lib/session.svelte.js';
 	import { settings } from '#lib/settings.svelte.js';
 	import { guardUnsavedChanges } from '#lib/unsavedChanges.js';
 
@@ -314,6 +319,18 @@
 			accessor: 'role',
 			width: 110,
 			format: (value) => roleLabel(value as Role)
+		},
+		{
+			// Said in words, not by colour (#1351). The built-in row is no login account.
+			id: 'status',
+			header: m['common.accountStatus'](),
+			accessor: (row) =>
+				row.kind === 'builtin'
+					? '-'
+					: row.disabledAt
+						? m['common.accountDisabled']()
+						: m['common.accountEnabled'](),
+			width: 90
 		},
 		{
 			id: 'createdAt',
@@ -570,6 +587,90 @@
 		void handleDelete();
 	}
 
+	// #1351: disable / re-enable.
+	let togglingDisabled = $state(false);
+	let toggleEl: HTMLDivElement | undefined = $state();
+	const selectedBlock = $derived(
+		selected ? disableBlockedReason(selected, sessionStore.identity) : null
+	);
+	const menuBlock = $derived(
+		menuUser ? disableBlockedReason(menuUser, sessionStore.identity) : null
+	);
+
+	/** From the row menu: acts on that row without reselecting, so typed input stays. */
+	function toggleFromMenu(): void {
+		if (menuUser) void handleSetDisabled(menuUser, !menuUser.disabledAt);
+	}
+
+	async function handleSetDisabled(user: UserSummary, disabled: boolean): Promise<void> {
+		const { id: targetId, username } = user;
+		const busy = () => togglingDisabled || deleting || (saving && selected?.id === targetId);
+		if (busy()) return;
+		const epoch = selectionEpoch;
+		// The open form's base version if it is this account, else the row's.
+		const version = selected?.id === targetId ? editVersion : user.version;
+		const confirmed = await confirmAction(
+			disabled
+				? {
+						title: m['users.disableConfirmTitle'](),
+						message: m['users.disableConfirm']({ username }),
+						confirmLabel: m['users.disable'](),
+						danger: true
+					}
+				: {
+						title: m['users.enableConfirmTitle'](),
+						message: m['users.enableConfirm']({ username }),
+						confirmLabel: m['users.enable']()
+					}
+		);
+		if (!confirmed || busy()) return;
+		togglingDisabled = true;
+		try {
+			const updated = await setUserDisabled(targetId, disabled, version);
+			notify(
+				'success',
+				disabled ? m['users.disabled']({ username }) : m['users.enabled']({ username })
+			);
+			if (selected?.id === targetId) {
+				// Only the state changes: the typed input stays. The base version
+				// follows our own write, so the next save does not conflict with it.
+				if (
+					shouldAdvanceEditVersion({
+						selectedId: selected.id,
+						targetId,
+						editVersion,
+						sentVersion: version,
+						savedVersion: updated.version
+					})
+				) {
+					editVersion = updated.version;
+				}
+				selected = { ...selected, disabledAt: updated.disabledAt };
+			}
+			await reload();
+		} catch (err) {
+			if (isProviderError(err) && err.body.kind === 'conflict') {
+				showLatest(conflictCurrent(err), targetId, epoch);
+				const snapshot = conflictSnapshot();
+				notify(
+					'error',
+					disabled ? m['users.conflictNotDisabled']() : m['users.conflictNotEnabled']()
+				);
+				await reload();
+				syncPermissions(targetId, epoch, snapshot);
+			} else {
+				notify('error', errorMessage(err));
+			}
+		} finally {
+			togglingDisabled = false;
+			// The button was disabled while the request ran, which drops focus.
+			await tick();
+			if (!document.activeElement || document.activeElement === document.body) {
+				toggleEl?.querySelector('button')?.focus();
+			}
+		}
+	}
+
 	async function handleDelete(): Promise<void> {
 		if (!selected || deleting) return;
 		// Cannot be undone: the user types the user name to confirm (Issue #556).
@@ -658,6 +759,18 @@
 								disabled={menuUser?.kind === 'builtin'}
 								onSelect={editFromMenu}
 							/>
+							{#if menuUser?.disabledAt}
+								<MenuItem label={m['users.enable']()} icon={UserCheck} onSelect={toggleFromMenu} />
+							{:else}
+								<MenuItem
+									label={menuBlock === 'self'
+										? m['users.rowMenuDisableSelf']()
+										: m['users.disable']()}
+									icon={UserX}
+									disabled={menuBlock !== null}
+									onSelect={toggleFromMenu}
+								/>
+							{/if}
 							<MenuItem
 								label={m['common.delete']()}
 								icon={Trash2}
@@ -684,6 +797,15 @@
 							<IconButton label={m['common.close']()} icon={X} size="sm" onclick={closeEdit} />
 						</span>
 					</div>
+
+					{#if selected.disabledAt}
+						<p class="disabled-notice">
+							<UserX size={16} aria-hidden="true" />
+							<span>
+								{m['users.disabledNotice']({ at: formatStoredDateTime(selected.disabledAt) })}
+							</span>
+						</p>
+					{/if}
 
 					<div class="role-row">
 						<StatusBadge
@@ -715,15 +837,17 @@
 							}}
 						/>
 					{/if}
-					<Button variant="primary" onclick={saveEdit} loading={saving}>
+					<Button variant="primary" onclick={saveEdit} loading={saving} disabled={togglingDisabled}>
 						{m['common.save']()}
 					</Button>
 
-					<!-- Danger zone (plan Phase 5): delete + password reset are
-						     visually separated from the normal save action above.
-						     Confirmation is still required before deletion. -->
+					<!-- Danger zone (plan Phase 5): password reset, disable/enable and
+						     delete are visually separated from the normal save action above.
+						     Confirmation is still required before disabling or deleting. -->
 					<div class="danger-zone">
-						<h3><ShieldAlert size={16} aria-hidden="true" />Danger zone</h3>
+						<h3>
+							<ShieldAlert size={16} aria-hidden="true" />{m['users.dangerZone']()}
+						</h3>
 
 						<div class="danger-section">
 							<p class="note">{m['users.resetDesc']()}</p>
@@ -746,9 +870,36 @@
 							</Button>
 						</div>
 
+						<div class="danger-section" bind:this={toggleEl}>
+							<p class="note">
+								{selected.disabledAt ? m['users.enableDesc']() : m['users.disableDesc']()}
+							</p>
+							{#if selectedBlock === 'self' && !selected.disabledAt}
+								<p class="note" id="{uid}-disable-self">{m['users.disableSelf']()}</p>
+							{/if}
+							<Button
+								variant={selected.disabledAt ? 'secondary' : 'danger'}
+								icon={selected.disabledAt ? UserCheck : UserX}
+								onclick={() => selected && handleSetDisabled(selected, !selected.disabledAt)}
+								loading={togglingDisabled}
+								disabled={saving || deleting || (!selected.disabledAt && selectedBlock !== null)}
+								aria-describedby={selectedBlock === 'self' && !selected.disabledAt
+									? `${uid}-disable-self`
+									: undefined}
+							>
+								{selected.disabledAt ? m['users.enable']() : m['users.disable']()}
+							</Button>
+						</div>
+
 						<div class="danger-section">
 							<p class="note">{m['users.deleteDesc']()}</p>
-							<Button variant="danger" icon={Trash2} onclick={handleDelete} loading={deleting}>
+							<Button
+								variant="danger"
+								icon={Trash2}
+								onclick={handleDelete}
+								loading={deleting}
+								disabled={togglingDisabled}
+							>
 								{m['common.delete']()}
 							</Button>
 						</div>
@@ -848,6 +999,23 @@
 
 	.card-close {
 		margin-left: auto;
+	}
+
+	.disabled-notice {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--banto-space-2);
+		margin: 0 0 var(--banto-space-3);
+		padding: var(--banto-space-2) var(--banto-space-3);
+		border: var(--banto-border-width) solid var(--banto-danger);
+		border-radius: var(--banto-radius-md);
+		font-size: var(--banto-font-size-sm);
+		overflow-wrap: anywhere;
+	}
+
+	.disabled-notice :global(svg) {
+		flex-shrink: 0;
+		color: var(--banto-danger);
 	}
 
 	.role-row {

@@ -2787,13 +2787,16 @@ const REVOCATION_PASSWORD: &str = "password123";
 enum AccountChange {
     Delete,
     Demote,
+    /// Issue #1351.
+    Disable,
     PasswordChange,
     PasswordReset,
 }
 
-const ALL_CHANGES: [AccountChange; 4] = [
+const ALL_CHANGES: [AccountChange; 5] = [
     AccountChange::Delete,
     AccountChange::Demote,
+    AccountChange::Disable,
     AccountChange::PasswordChange,
     AccountChange::PasswordReset,
 ];
@@ -3025,6 +3028,12 @@ async fn desktop_changes_end_the_accounts_other_desktop_and_lan_sessions() {
                 .unwrap();
                 None
             }
+            AccountChange::Disable => {
+                users_set_disabled_body(&operator_desktop, target_id, true, None)
+                    .await
+                    .unwrap();
+                None
+            }
             AccountChange::PasswordReset => {
                 users_reset_password_body(&operator_desktop, target_id, "resetpassword1")
                     .await
@@ -3094,6 +3103,13 @@ async fn lan_changes_end_the_accounts_desktop_and_other_lan_sessions() {
                 assert_eq!(status, 200);
                 None
             }
+            AccountChange::Disable => {
+                let path = format!("/api/users/{target_id}/disabled");
+                let body = serde_json::json!({ "disabled": true });
+                let (status, _) = http(&server, "PUT", &path, Some(&operator), Some(body)).await;
+                assert_eq!(status, 200);
+                None
+            }
             AccountChange::PasswordReset => {
                 let path = format!("/api/users/{target_id}/reset-password");
                 let body = serde_json::json!({ "newPassword": "resetpassword1" });
@@ -3138,6 +3154,282 @@ async fn lan_changes_end_the_accounts_desktop_and_other_lan_sessions() {
         }
         server.stop().await;
     }
+}
+
+/// The `users` / `auth` audit rows of `state` with `action`, oldest first.
+async fn account_audit_rows(state: &AppState, action: &str) -> Vec<serde_json::Value> {
+    let mut rows: Vec<serde_json::Value> = state
+        .audit
+        .list(ListParams::default())
+        .await
+        .expect("audit list")
+        .rows
+        .iter()
+        .filter(|r| r.action == action && (r.resource == "users" || r.resource == "auth"))
+        .map(|r| serde_json::to_value(r).expect("audit row"))
+        .collect();
+    rows.sort_by_key(|row| row["id"].as_i64());
+    rows
+}
+
+/// The parsed `detail` of an audit row (a JSON string on the wire).
+fn detail_of(row: &serde_json::Value) -> serde_json::Value {
+    match row["detail"].as_str() {
+        Some(raw) => serde_json::from_str(raw).expect("detail is JSON"),
+        None => serde_json::Value::Null,
+    }
+}
+
+/// Issue #1351: `users_set_disabled` - the admin floor (`Forbidden` + one
+/// `denied` row), the refusals, the same row and audit rows as REST's
+/// `PUT /api/users/{id}/disabled`, and enabling.
+#[tokio::test]
+async fn users_set_disabled_guards_answers_and_audits_like_rest() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let operator_desktop = app_state_in(&dir).await;
+    let bystander_desktop = app_state_in(&dir).await;
+    let target_id = seed_revocation_accounts(&operator_desktop).await;
+    desktop_login(&operator_desktop, "operator").await;
+    desktop_login(&bystander_desktop, "bystander").await;
+    let operator_id = operator_desktop
+        .users
+        .get_by_username("operator")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+
+    // An editor: Forbidden, one `denied` row, nothing changed.
+    let err = users_set_disabled_body(&bystander_desktop, target_id, true, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Forbidden), "{err:?}");
+    let denied = account_audit_rows(&operator_desktop, "denied").await;
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    assert_eq!(denied[0]["actorUsername"], "bystander");
+    assert_eq!(denied[0]["resource"], "users");
+    assert_eq!(denied[0]["origin"], "tauri");
+    assert_eq!(denied[0]["result"], "denied");
+    // Nobody logged in: Unauthorized.
+    let nobody = app_state_in(&dir).await;
+    assert_unauthorized(
+        users_set_disabled_body(&nobody, target_id, true, None).await,
+        "no session",
+    );
+    // Oneself (the acting id is the session's, not an argument), a stale
+    // version and a missing id.
+    let err = users_set_disabled_body(&operator_desktop, operator_id, true, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, BantoError::Other(m) if m == "自分自身を無効にすることはできません"),
+        "{err:?}"
+    );
+    let err = users_set_disabled_body(&operator_desktop, target_id, true, Some(99))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Conflict { .. }), "{err:?}");
+    let err = users_set_disabled_body(&operator_desktop, 9999, true, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::NotFound { .. }), "{err:?}");
+    assert!(account_audit_rows(&operator_desktop, "disable")
+        .await
+        .is_empty());
+
+    // Disable, then the same request over REST's twin shape.
+    let disabled = users_set_disabled_body(&operator_desktop, target_id, true, Some(1))
+        .await
+        .unwrap();
+    let wire = serde_json::to_value(&disabled).unwrap();
+    let stamp = wire["disabledAt"].as_str().expect("disabledAt").to_string();
+    assert_eq!(wire["id"], target_id);
+    assert_eq!(wire["version"], 2);
+    assert_eq!(wire["permissions"], serde_json::json!([]));
+    // Again: nothing changes, nothing more is recorded.
+    let again = users_set_disabled_body(&operator_desktop, target_id, true, None)
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(&again).unwrap(), wire);
+    let listed = users_list_body(&operator_desktop).await.unwrap();
+    let row = listed.iter().find(|u| u.user.id == target_id).unwrap();
+    assert_eq!(row.user.disabled_at.as_deref(), Some(stamp.as_str()));
+
+    let enabled = users_set_disabled_body(&operator_desktop, target_id, false, Some(2))
+        .await
+        .unwrap();
+    assert_eq!(enabled.user.disabled_at, None);
+    assert_eq!(enabled.user.version, 3);
+
+    let disable = account_audit_rows(&operator_desktop, "disable").await;
+    let enable = account_audit_rows(&operator_desktop, "enable").await;
+    assert_eq!((disable.len(), enable.len()), (1, 1));
+    for (row, before, after) in [
+        (
+            &disable[0],
+            serde_json::Value::Null,
+            serde_json::json!(stamp),
+        ),
+        (
+            &enable[0],
+            serde_json::json!(stamp),
+            serde_json::Value::Null,
+        ),
+    ] {
+        assert_eq!(row["actorUsername"], "operator");
+        assert_eq!(row["resource"], "users");
+        assert_eq!(row["entityId"], target_id.to_string());
+        assert_eq!(row["origin"], "tauri");
+        assert_eq!(row["result"], "ok");
+        assert_eq!(
+            detail_of(row),
+            serde_json::json!({
+                "username": "target",
+                "role": "admin",
+                "changes": [{ "field": "disabledAt", "before": before, "after": after }],
+            })
+        );
+    }
+
+    // The last administrator that can log in cannot be disabled.
+    users_set_disabled_body(&operator_desktop, target_id, true, None)
+        .await
+        .unwrap();
+    let target_desktop = app_state_in(&dir).await;
+    assert!(login_body(
+        &target_desktop,
+        "target".to_string(),
+        REVOCATION_PASSWORD.to_string()
+    )
+    .await
+    .is_ok_and(|result| !result.success));
+    users_update_body(
+        &operator_desktop,
+        operator_id,
+        "操作者",
+        Role::Editor,
+        None,
+        None,
+    )
+    .await
+    .expect_err("the disabled administrator does not count");
+}
+
+/// Issue #1351: a disabled account cannot log in - desktop login, LAN login
+/// and the stored autologin credential - and each answer is the one of a
+/// wrong password; only the audit row carries `reason: account_disabled`.
+#[tokio::test]
+async fn a_disabled_account_is_refused_like_a_wrong_password_and_audited_with_the_reason() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let operator_desktop = app_state_in(&dir).await;
+    let target_desktop = app_state_in(&dir).await;
+    let target_id = seed_revocation_accounts(&operator_desktop).await;
+    desktop_login(&operator_desktop, "operator").await;
+    let server = serve_account_routes(&operator_desktop).await;
+    users_set_disabled_body(&operator_desktop, target_id, true, None)
+        .await
+        .unwrap();
+
+    // Desktop: the same `LoginResult` for the right and for a wrong password.
+    let attempt = |password: &'static str| {
+        let state = &target_desktop;
+        async move {
+            let result = login_body(state, "target".to_string(), password.to_string())
+                .await
+                .expect("login_body");
+            serde_json::to_value(&result).expect("LoginResult")
+        }
+    };
+    let right_password = attempt(REVOCATION_PASSWORD).await;
+    let wrong_password = attempt("wrong-password").await;
+    assert_eq!(right_password, wrong_password);
+    assert_eq!(right_password["success"], false);
+    assert_unauthorized(
+        require_role(&target_desktop, Role::Viewer, "items").await,
+        "no session was installed",
+    );
+
+    // LAN: the same status and body.
+    let lan = |password: &'static str| {
+        let server = &server;
+        async move {
+            let body = serde_json::json!({ "username": "target", "password": password });
+            http(server, "POST", "/api/auth/login", None, Some(body)).await
+        }
+    };
+    let right_password = lan(REVOCATION_PASSWORD).await;
+    let wrong_password = lan("wrong-password").await;
+    assert_eq!(right_password, wrong_password);
+    assert!(
+        right_password.1.contains("\"success\":false"),
+        "{right_password:?}"
+    );
+
+    // Autologin cannot be registered for it, and a stored credential's
+    // refusal says why in its audit detail.
+    autologin_enable_body(&operator_desktop, "target", REVOCATION_PASSWORD)
+        .await
+        .expect_err("a disabled account cannot be registered for autologin");
+    assert_eq!(
+        autologin_failed_detail(&LoginCheck::AccountDisabled),
+        serde_json::json!({ "via": "autologin", "reason": "account_disabled" })
+    );
+    assert_eq!(
+        autologin_failed_detail(&LoginCheck::Rejected),
+        serde_json::json!({ "via": "autologin" })
+    );
+
+    // The audit rows: per origin, one with the reason (the right password)
+    // and one without (the wrong one). No `login` row for the target.
+    let failed = account_audit_rows(&operator_desktop, "login_failed").await;
+    for origin in ["tauri", "rest"] {
+        let details: Vec<serde_json::Value> = failed
+            .iter()
+            .filter(|row| row["origin"] == origin && row["actorUsername"] == "target")
+            .map(detail_of)
+            .collect();
+        assert_eq!(
+            details,
+            vec![
+                serde_json::json!({ "reason": "account_disabled" }),
+                serde_json::Value::Null
+            ],
+            "{origin}: {failed:?}"
+        );
+    }
+    assert!(account_audit_rows(&operator_desktop, "login")
+        .await
+        .iter()
+        .all(|row| row["actorUsername"] != "target"));
+    server.stop().await;
+}
+
+/// Issue #1351, the second guard: an account disabled WITHOUT its epoch
+/// advancing (a restore, a direct edit) still loses its desktop and LAN
+/// sessions - the re-read of the account does not find it.
+#[tokio::test]
+async fn an_account_disabled_without_an_epoch_change_loses_its_sessions() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let host = app_state_in(&dir).await;
+    let target_desktop = app_state_in(&dir).await;
+    seed_revocation_accounts(&host).await;
+    desktop_login(&target_desktop, "target").await;
+    let server = serve_account_routes(&host).await;
+    let regular = rest_token(&host, "target", false).await;
+    let remembered = rest_token(&host, "target", true).await;
+    assert!(rest_session_is_live(&server, &remembered).await);
+
+    let direct = admin_template_core::db::init_db(&dir.path().join("admin-template.sqlite3"))
+        .await
+        .expect("open the same database");
+    sqlx::query("UPDATE users SET disabled_at = datetime('now') WHERE username = 'target'")
+        .execute(direct.as_sqlite().expect("sqlite"))
+        .await
+        .expect("disable directly");
+
+    assert_desktop_session_ended(&target_desktop, AccountChange::Disable).await;
+    assert_lan_sessions_ended(&server, [&regular, &remembered], AccountChange::Disable).await;
+    server.stop().await;
 }
 
 /// A display-name edit is not a revocation, and the desktop session
@@ -3367,7 +3659,7 @@ fn hold_verify(state: &mut AppState) -> Hold {
         let users = users.clone();
         Box::pin(async move {
             pass_gate(&slot).await;
-            users.verify(&username, &password).await
+            users.verify_login(&username, &password).await
         })
     });
     hold
@@ -4741,7 +5033,7 @@ async fn concurrent_login_and_logout_end_in_one_of_two_consistent_states() {
             let (barrier, users) = (verify_barrier.clone(), users.clone());
             Box::pin(async move {
                 barrier.wait().await;
-                users.verify(&username, &password).await
+                users.verify_login(&username, &password).await
             })
         });
         let (mode_barrier, settings) = (barrier.clone(), state.settings.clone());

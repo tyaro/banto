@@ -6233,6 +6233,8 @@ async fn rest_check(router: &Router, token: &str) -> bool {
 enum AccountChange {
     Delete,
     Demote,
+    /// Issue #1351.
+    Disable,
     PasswordChange,
     PasswordReset,
 }
@@ -6273,6 +6275,15 @@ async fn rest_change_ends_the_other_sessions(change: AccountChange) {
         AccountChange::Demote => {
             let path = format!("/api/users/{target_id}");
             let body = json!({ "displayName": "対象", "role": "viewer" });
+            assert_eq!(
+                status_of(&router, put_json(&path, &operator, body)).await,
+                StatusCode::OK
+            );
+            None
+        }
+        AccountChange::Disable => {
+            let path = format!("/api/users/{target_id}/disabled");
+            let body = json!({ "disabled": true });
             assert_eq!(
                 status_of(&router, put_json(&path, &operator, body)).await,
                 StatusCode::OK
@@ -6372,6 +6383,247 @@ async fn rest_change_ends_the_other_sessions(change: AccountChange) {
 #[tokio::test]
 async fn rest_delete_ends_the_accounts_regular_and_remembered_sessions() {
     rest_change_ends_the_other_sessions(AccountChange::Delete).await;
+}
+
+#[tokio::test]
+async fn rest_disabling_ends_the_accounts_regular_and_remembered_sessions() {
+    rest_change_ends_the_other_sessions(AccountChange::Disable).await;
+}
+
+/// Issue #1351, the second guard: an account disabled WITHOUT its epoch
+/// advancing (a restore, a direct edit) is still nobody to the per-request
+/// session re-check.
+#[tokio::test]
+async fn a_session_of_an_account_disabled_without_an_epoch_change_is_refused() {
+    let pool = migrate_memory().await.expect("migrate_memory");
+    let users = reserved_users(&pool);
+    let audit = AuditLogService::new(pool.clone());
+    users
+        .create_user("target", REVOCATION_PASSWORD, "対象", Role::Admin)
+        .await
+        .unwrap();
+    let auth = user_auth_state(users.clone(), audit);
+    let token = auth
+        .login("target", REVOCATION_PASSWORD)
+        .await
+        .expect("login");
+    assert!(auth.authenticate(&token).await.unwrap().is_some());
+    sqlx::query("UPDATE users SET disabled_at = datetime('now') WHERE username = 'target'")
+        .execute(pool.as_sqlite().unwrap())
+        .await
+        .unwrap();
+    assert!(auth.authenticate(&token).await.unwrap().is_none());
+    assert!(auth.login("target", REVOCATION_PASSWORD).await.is_none());
+}
+
+/// Issue #1351: `PUT /api/users/{id}/disabled` over REST - the admin floor
+/// (403 + `denied`), the refusals, the response and the 409 of
+/// `PUT /api/users/{id}`, the login answer of a disabled account (the one of
+/// a wrong password) and the audit rows.
+#[tokio::test]
+async fn users_can_be_disabled_and_enabled_over_rest() {
+    let (router, users) = router_with_user_sessions().await;
+    let operator = rest_login(&router, "operator", REVOCATION_PASSWORD, false).await;
+    let bystander = rest_login(&router, "bystander", REVOCATION_PASSWORD, false).await;
+    let old_session = rest_login(&router, "target", REVOCATION_PASSWORD, true).await;
+    let operator_id = users.get_by_username("operator").await.unwrap().unwrap().id;
+    let target_id = users.get_by_username("target").await.unwrap().unwrap().id;
+    let path = format!("/api/users/{target_id}/disabled");
+    let call = |token: &str, path: &str, body: serde_json::Value| {
+        let request = put_json(path, token, body);
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            (response.status(), body_json(response).await)
+        }
+    };
+
+    // The admin floor: an editor is 403 `forbidden`, nothing changes.
+    let (status, body) = call(&bystander, &path, json!({ "disabled": true })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["kind"], "forbidden");
+    // Oneself, and a missing id.
+    let (status, _) = call(
+        &operator,
+        &format!("/api/users/{operator_id}/disabled"),
+        json!({ "disabled": true }),
+    )
+    .await;
+    assert!(!status.is_success(), "{status}");
+    let (status, body) = call(
+        &operator,
+        "/api/users/9999/disabled",
+        json!({ "disabled": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    // A stale version: the 409 of `PUT /api/users/{id}`, with the current row.
+    let (status, body) = call(&operator, &path, json!({ "disabled": true, "version": 99 })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["kind"], "conflict");
+    assert_eq!(body["current"]["id"], target_id);
+    assert_eq!(body["current"]["disabledAt"], serde_json::Value::Null);
+    assert!(
+        rest_check(&router, &old_session).await,
+        "nothing changed yet"
+    );
+
+    // Disable: the row of `PUT /api/users/{id}` (permissions included).
+    let (status, body) = call(&operator, &path, json!({ "disabled": true, "version": 1 })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let disabled_at = body["disabledAt"].as_str().expect("disabledAt").to_string();
+    assert_eq!(body["id"], target_id);
+    assert_eq!(body["username"], "target");
+    assert_eq!(body["version"], 2);
+    assert_eq!(body["permissions"], json!([]));
+    assert!(!rest_check(&router, &old_session).await);
+    // The list shows it; enabled rows carry `null`.
+    let list = body_json(
+        router
+            .clone()
+            .oneshot(get_auth("/api/users", &operator))
+            .await
+            .unwrap(),
+    )
+    .await;
+    for row in list.as_array().unwrap() {
+        let expected = if row["id"] == target_id {
+            json!(disabled_at)
+        } else {
+            serde_json::Value::Null
+        };
+        assert_eq!(row["disabledAt"], expected, "{row}");
+    }
+
+    // Logging in: the same status and body as a wrong password.
+    let login = |password: &'static str| {
+        let router = router.clone();
+        async move {
+            let response = router
+                .oneshot(post_json(
+                    "/api/auth/login",
+                    json!({ "username": "target", "password": password }),
+                ))
+                .await
+                .unwrap();
+            (response.status(), body_json(response).await)
+        }
+    };
+    let right_password = login(REVOCATION_PASSWORD).await;
+    let wrong_password = login("wrong-password").await;
+    assert_eq!(right_password, wrong_password);
+    assert_eq!(right_password.1["success"], false);
+
+    // Disabling again changes nothing and records nothing.
+    let (status, body) = call(&operator, &path, json!({ "disabled": true })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["version"], 2);
+    assert_eq!(body["disabledAt"], json!(disabled_at));
+
+    // Enable: a new login works, the old session stays ended.
+    let (status, body) = call(&operator, &path, json!({ "disabled": false, "version": 2 })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["disabledAt"], serde_json::Value::Null);
+    assert_eq!(body["version"], 3);
+    assert!(!rest_check(&router, &old_session).await);
+    let fresh = rest_login(&router, "target", REVOCATION_PASSWORD, false).await;
+    assert!(rest_check(&router, &fresh).await);
+
+    // The audit rows.
+    let rows = audit_rows_as(&router, &operator).await;
+    let of = |action: &str| -> Vec<&serde_json::Value> {
+        rows.iter().filter(|r| r["action"] == action).collect()
+    };
+    let denied = of("denied");
+    assert_eq!(denied.len(), 1, "{rows:?}");
+    assert_eq!(
+        (
+            &denied[0]["actorUsername"],
+            &denied[0]["resource"],
+            &denied[0]["result"]
+        ),
+        (&json!("bystander"), &json!("users"), &json!("denied"))
+    );
+    let (disable, enable) = (of("disable"), of("enable"));
+    assert_eq!((disable.len(), enable.len()), (1, 1), "{rows:?}");
+    for (row, before, after) in [
+        (disable[0], serde_json::Value::Null, json!(disabled_at)),
+        (enable[0], json!(disabled_at), serde_json::Value::Null),
+    ] {
+        assert_eq!(row["resource"], "users");
+        assert_eq!(row["actorUsername"], "operator");
+        assert_eq!(row["entityId"], target_id.to_string());
+        assert_eq!(row["result"], "ok");
+        // `detail` is a JSON string on the wire.
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(row["detail"].as_str().unwrap()).unwrap(),
+            json!({
+                "username": "target",
+                "role": "admin",
+                "changes": [{ "field": "disabledAt", "before": before, "after": after }],
+            })
+        );
+    }
+    // Only the refused login with the RIGHT password says why.
+    let failed: Vec<_> = of("login_failed")
+        .into_iter()
+        .map(|r| (r["actorUsername"].clone(), r["detail"].clone()))
+        .collect();
+    assert_eq!(failed.len(), 2, "{rows:?}");
+    assert!(failed.contains(&(
+        json!("target"),
+        json!(json!({ "reason": "account_disabled" }).to_string())
+    )));
+    assert!(failed.contains(&(json!("target"), serde_json::Value::Null)));
+}
+
+/// Issue #1351: a grant session has no row of its own, so no self check -
+/// the last administrator that can log in still cannot be disabled.
+#[tokio::test]
+async fn a_grant_session_can_disable_users_but_never_the_last_admin() {
+    let (router, _open, users, audit, _auth) = router_with_app_grant().await;
+    let owner = users
+        .create_user("owner", "password123", "Owner", Role::Admin)
+        .await
+        .unwrap();
+    let editor = users
+        .create_user("editor1", "password123", "Editor", Role::Editor)
+        .await
+        .unwrap();
+    let issued = router
+        .clone()
+        .oneshot(post_empty_from(
+            "/api/auth/grant/commissioning",
+            LOOPBACK_PEER,
+        ))
+        .await
+        .unwrap();
+    let grant = body_json(issued).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let disable = |id: i64| {
+        put_json(
+            &format!("/api/users/{id}/disabled"),
+            &grant,
+            json!({ "disabled": true }),
+        )
+    };
+
+    let refused = router.clone().oneshot(disable(owner.id)).await.unwrap();
+    assert!(!refused.status().is_success());
+    assert!(users.has_admin().await.unwrap());
+    assert!(users.get_by_username("owner").await.unwrap().is_some());
+
+    let done = router.clone().oneshot(disable(editor.id)).await.unwrap();
+    assert_eq!(done.status(), StatusCode::OK);
+    assert!(users.get_by_username("editor1").await.unwrap().is_none());
+    let rows = audit.list(ListParams::default()).await.unwrap().rows;
+    let entry = rows
+        .iter()
+        .find(|row| row.action == "disable" && row.resource == "users")
+        .expect("disable audit");
+    assert_eq!(entry.actor_username.as_deref(), Some("commissioning"));
 }
 
 #[tokio::test]

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { formatStoredDateTime } from '#lib/banto/dateTime.js';
 import * as m from '#lib/paraglide/messages.js';
 import {
 	auditDetailRest,
 	auditFieldLabel,
+	auditRefusalReason,
 	formatAuditValue,
 	parseAuditChanges
 } from './auditChanges';
@@ -148,5 +150,32 @@ describe('auditFieldLabel / formatAuditValue', () => {
 		expect(formatAuditValue(12)).toBe('12');
 		expect(formatAuditValue('x')).toBe('x');
 		expect(formatAuditValue('')).toBe('""');
+	});
+});
+
+describe('disable / enable and the refusal reason (Issue #1351)', () => {
+	it('reads the disabledAt change of disable and enable', () => {
+		const at = '2026-12-29 01:02:03';
+		const detail = JSON.stringify({ changes: [{ field: 'disabledAt', before: null, after: at }] });
+		for (const action of ['disable', 'enable']) {
+			expect(parseAuditChanges(action, detail)).toEqual([
+				{ field: 'disabledAt', masked: false, before: null, after: at }
+			]);
+		}
+		expect(auditFieldLabel('users', 'disabledAt')).toBe(m['common.accountStatus']());
+		expect(formatAuditValue(null, 'users', 'disabledAt')).toBe(m['common.accountEnabled']());
+		expect(formatAuditValue(at, 'users', 'disabledAt')).toBe(
+			m['common.accountDisabledSince']({ at: formatStoredDateTime(at) })
+		);
+	});
+
+	it('names only the known reason of a refused login or issue', () => {
+		const detail = JSON.stringify({ reason: 'account_disabled', via: 'autologin' });
+		expect(auditRefusalReason('login_failed', detail)).toBe('account_disabled');
+		expect(auditRefusalReason('issue_failed', detail)).toBe('account_disabled');
+		expect(auditRefusalReason('denied', detail)).toBeNull();
+		expect(auditRefusalReason('login_failed', '{"reason":"other"}')).toBeNull();
+		expect(auditRefusalReason('login_failed', 'not json')).toBeNull();
+		expect(auditRefusalReason('login_failed', null)).toBeNull();
 	});
 });
