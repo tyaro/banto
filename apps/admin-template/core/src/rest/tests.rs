@@ -6530,7 +6530,7 @@ async fn users_can_be_disabled_and_enabled_over_rest() {
     assert!(rest_check(&router, &fresh).await);
 
     // The audit rows.
-    let rows = audit_rows_via_rest(&router, &operator).await;
+    let rows = audit_rows_as(&router, &operator).await;
     let of = |action: &str| -> Vec<&serde_json::Value> {
         rows.iter().filter(|r| r["action"] == action).collect()
     };
