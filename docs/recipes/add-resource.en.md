@@ -321,8 +321,8 @@ when a column matches nothing). The import cannot run until every required field
 After an import with no errors, the mapping is remembered on that device, per user and resource, and
 used for the next CSV with the same header row (`lib/resource/csvMappingStore.ts`). Only header names
 and field names are stored, never data, for up to 10 header rows. An ID picked by hand for a header
-other than `id` is not remembered. As with recently opened records, when another user of the same
-device saves a mapping, it replaces the previous user's mappings for that resource.
+other than `id` is not remembered. On a shared device
+users do not see or replace each other's mappings.
 
 ## Character encodings of CSV import
 

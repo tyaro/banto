@@ -9,6 +9,7 @@
 	renders it.
 -->
 <script lang="ts">
+	import { ChevronDown, ChevronRight, TriangleAlert } from '@lucide/svelte';
 	import { Button, StatusBadge } from '@banto/ui';
 	import type { GridColumn } from '@banto/grid-svelte';
 	import * as m from '#lib/paraglide/messages.js';
@@ -87,6 +88,9 @@
 		)
 	);
 	const handPickedIds = $derived(handPickedIdIndexes(source.header, assignment));
+	// An ID picked by hand is never remembered (`csvMappingStore.ts`): say so while
+	// a column is left out and none is the ID.
+	const idForgotten = $derived(preview.ignoredHeaders.length > 0 && !assignment.includes('id'));
 	// Fixed while an import runs and after a partial apply.
 	const locked = $derived(submitting || preview.applied !== null);
 
@@ -138,7 +142,10 @@
 		<p class="panel-text muted">{m['resource.importShiftJis']()}</p>
 	{/if}
 	{#if remembered}
-		<p class="panel-text muted">{m['resource.importMappingRemembered']()}</p>
+		<p class="panel-text muted">
+			{m['resource.importMappingRemembered']()}
+			{#if idForgotten}{m['resource.importMappingIdForgotten']()}{/if}
+		</p>
 	{/if}
 	{#if preview.missingRequired.length > 0}
 		<p class="panel-text">
@@ -155,6 +162,11 @@
 			aria-controls={mappingId}
 			onclick={onToggleMapping}
 		>
+			{#if mappingOpen}
+				<ChevronDown size={16} aria-hidden="true" />
+			{:else}
+				<ChevronRight size={16} aria-hidden="true" />
+			{/if}
 			{m['resource.importMappingToggle']()}
 		</button>
 		<div id={mappingId}>
@@ -210,13 +222,19 @@
 				</div>
 			{/if}
 		</div>
-		{#if handPickedIds.length > 0}
-			<p class="panel-text" role="status">
-				{m['resource.importMappingIdWarning']({
-					column: joinLabels(handPickedIds.map((index) => csvColumnName(source.header, index)))
-				})}
-			</p>
-		{/if}
+		<!-- Always there: a live region added together with its text may not be announced. -->
+		<div role="status">
+			{#if handPickedIds.length > 0}
+				<p class="id-warning">
+					<TriangleAlert size={16} aria-hidden="true" />
+					<span>
+						{m['resource.importMappingIdWarning']({
+							column: joinLabels(handPickedIds.map((index) => csvColumnName(source.header, index)))
+						})}
+					</span>
+				</p>
+			{/if}
+		</div>
 	</div>
 	{#if preview.missingRequired.length === 0}
 		{@const errorRows = preview.rows.filter((row) => row.errors.length > 0)}
@@ -444,6 +462,25 @@
 		margin: var(--banto-space-2) 0;
 		max-height: 40vh;
 		overflow: auto;
+	}
+
+	/* Its own tint: the panel around it may be the green "ready" one. */
+	.id-warning {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--banto-space-2);
+		margin: 0;
+		padding: var(--banto-space-2) var(--banto-space-3);
+		border: var(--banto-border-width) solid currentColor;
+		border-radius: var(--banto-radius-md);
+		background: var(--banto-warning-tint);
+		color: var(--banto-warning-tint-text);
+		font-size: var(--banto-font-size-md);
+		font-weight: 600;
+	}
+
+	.id-warning :global(svg) {
+		flex: none;
 	}
 
 	.mapping-table {

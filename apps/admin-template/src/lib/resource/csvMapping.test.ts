@@ -176,7 +176,7 @@ describe('覚えた対応', () => {
 		expect(load(['列1'])).toEqual(['name']);
 		const saved = JSON.parse(storage.getItem(KEY)!);
 		expect(saved.entries).toHaveLength(CSV_MAPPING_LIMIT);
-		expect(saved.entries[0]).toEqual({ header: ['列10'], targets: ['name'] });
+		expect(saved.entries[0]).toEqual({ owner: 'a', header: ['列10'], targets: ['name'] });
 	});
 
 	it('ほかのユーザー・持ち主の無いセッション・古いセッションには出さず書かせない', () => {
@@ -193,9 +193,19 @@ describe('覚えた対応', () => {
 		expect(load(['品名'])).toEqual(['name']);
 	});
 
+	it('同じ端末の別のユーザーが覚えても、前のユーザーの分は残る', () => {
+		const { save, load } = store();
+		const b = scopeOf('b');
+		save(['品名'], ['name']);
+		for (let i = 0; i <= CSV_MAPPING_LIMIT; i++) save([`列${i}`], ['name'], b);
+		save(['品名'], ['price'], b);
+		expect(load(['品名'])).toEqual(['name']);
+		expect(load(['品名'], b)).toEqual(['price']);
+	});
+
 	it('壊れた値や使えない保存領域でも失敗しない', () => {
 		const { storage, save, load } = store();
-		for (const broken of ['{', 'null', '[]', '{"owner":"a","entries":[{"header":1},null]}']) {
+		for (const broken of ['{', 'null', '[]', '{"entries":[{"owner":"a","header":1},null]}']) {
 			storage.setItem(KEY, broken);
 			expect(load(['品名'])).toBeNull();
 		}

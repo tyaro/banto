@@ -1,12 +1,12 @@
 /**
  * Remembered CSV column mappings (#1352), per resource and signed-in user on
- * this device - the same rules as `recentRecords.ts`:
+ * this device:
  *
  * - a READ returns only what was saved for the scope's owner (another user's
  *   entry, or a corrupt one, is invisible);
  * - a WRITE happens only while the scope is still the live session, and never
- *   for a scope without a confirmed owner. Another owner's entry is replaced
- *   by the first write.
+ *   for a scope without a confirmed owner. Other users' entries are kept (a
+ *   shared device), unlike `recentRecords.ts`.
  *
  * Only header names and column ids are stored, never data. An `id` assignment
  * is kept only for a header that is exactly `id`. Everything is best-effort: a
@@ -18,10 +18,11 @@ import { applyRemembered, autoMapping, type ImportTarget } from './csvMapping';
 import type { ResourceRow } from './types';
 
 export const CSV_MAPPING_KEY_PREFIX = 'banto.csvMapping.';
-/** Kept header layouts per resource; the oldest goes first. */
+/** Kept header layouts per resource and user; the oldest goes first. */
 export const CSV_MAPPING_LIMIT = 10;
 
 interface Saved {
+	owner: string;
 	header: string[];
 	targets: ImportTarget[];
 }
@@ -46,6 +47,7 @@ function isSaved(value: unknown): value is Saved {
 	if (!value || typeof value !== 'object') return false;
 	const entry = value as Record<string, unknown>;
 	return (
+		typeof entry.owner === 'string' &&
 		Array.isArray(entry.header) &&
 		entry.header.every((cell) => typeof cell === 'string') &&
 		Array.isArray(entry.targets) &&
@@ -54,15 +56,15 @@ function isSaved(value: unknown): value is Saved {
 	);
 }
 
-function readEntries(store: Storage, resource: string, owner: string): Saved[] {
+/** Every user's entries, newest first. */
+function readEntries(store: Storage, resource: string): Saved[] {
 	try {
 		const raw = store.getItem(CSV_MAPPING_KEY_PREFIX + resource);
 		if (!raw) return [];
 		const parsed: unknown = JSON.parse(raw);
 		if (!parsed || typeof parsed !== 'object') return [];
 		const candidate = parsed as Record<string, unknown>;
-		if (candidate.owner !== owner || !Array.isArray(candidate.entries)) return [];
-		return candidate.entries.filter(isSaved);
+		return Array.isArray(candidate.entries) ? candidate.entries.filter(isSaved) : [];
 	} catch {
 		return [];
 	}
@@ -89,7 +91,9 @@ export function loadCsvMapping(
 	const store = resolveStorage(options.storage);
 	if (!store || scope.owner === null) return null;
 	const names = trimmed(header);
-	const saved = readEntries(store, resource, scope.owner).find((e) => sameList(e.header, names));
+	const saved = readEntries(store, resource).find(
+		(e) => e.owner === scope.owner && sameList(e.header, names)
+	);
 	if (!saved) return null;
 	const assignment = applyRemembered(header, columns, saved.targets);
 	return sameList(assignment, autoMapping(header, columns)) ? null : assignment;
@@ -115,20 +119,22 @@ export function saveCsvMapping(
 	const targets = names.map((name, i) =>
 		assignment[i] === 'id' && name !== 'id' ? null : (assignment[i] ?? null)
 	);
-	const before = readEntries(store, resource, scope.owner);
+	const { owner } = scope;
+	const all = readEntries(store, resource);
+	const before = all.filter((e) => e.owner === owner);
 	const others = before.filter((e) => !sameList(e.header, names));
 	const isAuto = sameList(targets, autoMapping(header, columns));
 	// Nothing to add and nothing to forget: leave the stored value alone.
 	if (isAuto && others.length === before.length) return;
-	const entries = (isAuto ? others : [{ header: names, targets }, ...others]).slice(
-		0,
-		CSV_MAPPING_LIMIT
-	);
+	const entries = [
+		...(isAuto ? others : [{ owner, header: names, targets }, ...others]).slice(
+			0,
+			CSV_MAPPING_LIMIT
+		),
+		...all.filter((e) => e.owner !== owner)
+	];
 	try {
-		store.setItem(
-			CSV_MAPPING_KEY_PREFIX + resource,
-			JSON.stringify({ owner: scope.owner, entries })
-		);
+		store.setItem(CSV_MAPPING_KEY_PREFIX + resource, JSON.stringify({ entries }));
 	} catch {
 		// Best-effort convenience feature.
 	}
