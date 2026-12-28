@@ -234,8 +234,8 @@
 		box-shadow: var(--banto-shadow-md);
 		overflow: hidden;
 		/* Glass preset (spec M12): no-op under standard (--banto-backdrop: none). */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
 	}
 
 	.brand-pane {

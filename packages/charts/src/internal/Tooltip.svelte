@@ -75,8 +75,8 @@
 		box-shadow: var(--banto-shadow-md);
 		/* Glass preset: the overlay surface goes translucent there - blur what's
 		   behind so the text stays readable. No-op under standard. */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
 	}
 
 	.tt-title {

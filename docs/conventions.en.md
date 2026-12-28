@@ -829,6 +829,18 @@ UI CSS uses only `var(--banto-*)` tokens and **does not write raw values of
 color or dimension into components**. Raw values are consolidated in
 `packages/theme/src/css/banto.css`. The glass preset is applied opt-in, as in
 `backdrop-filter: var(--banto-backdrop, none)` (visual-refresh-design.md).
+
+**Write `-webkit-backdrop-filter` first and the standard `backdrop-filter` after it**
+(rule `backdrop-filter-order`; the matcher is `scripts/lib/backdrop-filter-order.mjs`,
+with examples in `scripts/backdrop-filter-order.test.mjs`). In the other order the
+production minifier (lightningcss) drops the standard declaration, and Chromium and
+Firefox lose the blur (not visible in dev). The standard one alone is fine too: the
+minifier adds the prefix. A blurred element is the containing block of the
+`position: fixed` elements in it, so a container that can open a modal inside
+(`SurfaceCard`, `OverlayPanel`, the dock's panes and windows) sets
+`backdrop-filter: none` while `:has([aria-modal='true']:not([popover]))` holds. For a
+menu at screen coordinates use `Menu`'s `openAt()` (top layer).
+
 Scope note: the machine check (rule 5, raw-colors) walks `packages/` only. Raw
 values in the app layer (`apps/admin-template/src`) are tolerated **only as
 deliberate exceptions with a justification comment** (existing examples: the

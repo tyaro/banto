@@ -186,8 +186,8 @@
 		color: var(--banto-text);
 		/* Glass preset (spec M12): no-op under standard (--banto-backdrop:
 		   none), same opt-in as CommandPalette's overlay. */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
 		/* Slide-in from the right (design.md §11.2). Finite animation driven
 		   entirely by the duration token, so prefers-reduced-motion (which
 		   zeroes --banto-duration-base in banto.css) collapses it to an

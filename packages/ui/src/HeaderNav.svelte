@@ -917,8 +917,8 @@
 		box-shadow: var(--banto-shadow-lg);
 		color: var(--banto-text);
 		/* Glass preset (spec M12): no-op under standard. */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		opacity: 0;

@@ -192,8 +192,8 @@
 		border-right: var(--banto-border-width) solid var(--banto-border);
 		transition: width var(--banto-duration-base) var(--banto-ease-out);
 		/* Glass preset (spec M12): no-op under standard (--banto-backdrop: none). */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
 	}
 
 	aside.collapsed {

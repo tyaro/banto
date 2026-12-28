@@ -132,8 +132,7 @@
 	// the panel needs no stopPropagation click handler. It also yields to a
 	// layer above (promise 2), like Esc: a fixed overlay nested in the panel is
 	// confined to it when the panel is a containing block (an app's transform /
-	// filter on it, or an engine treating backdrop-filter that way), so a click
-	// beside it lands on OUR scrim - closing here
+	// filter on it), so a click beside it lands on OUR scrim - closing here
 	// would take the child down too, past its own `dirty` / `onRequestClose`.
 	function handleOverlayClick(event: MouseEvent): void {
 		if (!closeOnOverlayClick || event.target !== event.currentTarget) return;
@@ -322,9 +321,17 @@
 		color: var(--banto-text);
 		box-shadow: var(--banto-shadow-lg);
 		/* Glass preset: no-op under standard (--banto-backdrop: none). */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
 		transition: transform var(--banto-duration-base) var(--banto-ease-out);
+	}
+
+	/* A Modal stacked in the body is a fixed descendant, and a `backdrop-filter` here
+	   would confine it to this panel (same reason as `transform: none` below).
+	   No blur while one is open; the surface is opaque and under its scrim. */
+	.panel:has(:global([aria-modal='true']:not([popover]))) {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
 	}
 
 	/* Motion distances are local, like Menu (-4px) / ToastHost (24px) /

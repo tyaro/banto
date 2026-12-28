@@ -781,8 +781,15 @@
 		min-height: 0;
 		background: var(--banto-surface);
 		/* Glass preset (spec M12): no-op under standard (--banto-backdrop: none). */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
+	}
+
+	/* A pane that shows a modal (see `.docked-layer` in DockHost): a `backdrop-filter`
+	   would confine the modal and its scrim to the pane. */
+	.dock-pane:has(:global([aria-modal='true']:not([popover]))) {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
 	}
 
 	.titlebar {

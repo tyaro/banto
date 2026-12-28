@@ -350,17 +350,9 @@
 		z-index: -1;
 		border-radius: inherit;
 		background: var(--banto-shell-launcher-bg);
+		-webkit-backdrop-filter: var(--banto-shell-launcher-backdrop);
 		backdrop-filter: var(--banto-shell-launcher-backdrop);
 		pointer-events: none;
-	}
-
-	/* Source consumers may not run CSS prefixing. Keep the legacy WebKit
-	   declaration separate so the production minifier retains the standard one. */
-	@supports not (backdrop-filter: blur(1px)) {
-		.launcher__bar::before {
-			backdrop-filter: var(--banto-shell-launcher-backdrop);
-			-webkit-backdrop-filter: var(--banto-shell-launcher-backdrop);
-		}
 	}
 
 	.launcher__group {
@@ -530,8 +522,8 @@
 		translate: -50% 0;
 		padding: var(--banto-space-1) var(--banto-space-2);
 		background: var(--banto-shell-launcher-tooltip-bg);
-		backdrop-filter: var(--banto-shell-launcher-tooltip-backdrop);
 		-webkit-backdrop-filter: var(--banto-shell-launcher-tooltip-backdrop);
+		backdrop-filter: var(--banto-shell-launcher-tooltip-backdrop);
 		color: var(--banto-text);
 		border: var(--banto-border-width) solid var(--banto-border);
 		border-radius: var(--banto-radius-md);
