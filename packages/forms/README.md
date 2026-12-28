@@ -466,6 +466,56 @@ import { referenceFrom } from '#lib/banto/reference.js';
   名前を出すときは、行やアプリがすでに持っている名前を `overrides[name].format` で渡す。
 - **消費側の注意**: `FieldType` の union に `'reference'` が増えるので、網羅 switch をしている利用側は型エラーになる。
 
+## 連動する選択肢（Issue #1353）
+
+ほかの欄の値で選択肢を変える（大分類 → 小分類）。
+
+```ts
+const subcategories = [
+	{ category: 'tool', value: 11, label: 'レンチ' },
+	{ category: 'part', value: 21, label: 'ねじ' }
+];
+const schema: FormSchema = {
+	fields: [
+		{ name: 'category', label: '大分類', type: 'select', options: categories },
+		{
+			name: 'subcategory',
+			label: '小分類',
+			type: 'select',
+			dependsOn: ['category'],
+			options: subcategories, // 全件。一覧で名前を出すのに使う
+			optionsFor: (values) => subcategories.filter((s) => s.category === values.category)
+		},
+		{
+			name: 'contactId',
+			label: '担当者',
+			type: 'reference',
+			dependsOn: ['category'],
+			// 3 つ目の引数は、フォームの今の値。
+			search: (query, signal, values) => searchContacts(query, values?.category, signal),
+			resolve: resolveContact
+		}
+	]
+};
+```
+
+- **`optionsFor`**（select / radio / multiselect）: 画面の選択肢は、あればこれになる。`options` は全件として残す。
+- **`dependsOn`**: この欄が連動する欄の名前。無い名前と循環（自分自身を含む）は、定義した時点で例外。`file` 欄には付けられない。
+- **親が変わったとき**（`FormStore.setValue` で値が実際に変わったとき）: 子の値が新しい選択肢（`optionsFor`、無ければ `options`）に
+  あれば残し、無ければ空にする（select・radio は `''`、multiselect は合うものだけ残す、reference は `null`、ほかの型は初期状態の空）。
+  孫にも順に効く。隠れている欄と `readonly` の欄も同じ。空にした欄のエラーは消える（`touched` は付けず、検証もしない）。
+- **開いただけでは変えない**: 初期値、`reset`、`markClean` では子の値を変えない。保存された値が今の選択肢に無くても、消さずエラーにもしない。
+- **`store.values = …` の直接代入では動かない**（競合の解消などで、そのまま入れるため）。
+- **参照の候補**: 親が変わると、前の親で出した候補は消え、今の値で検索し直す。テンプレートの `referenceFrom` は、
+  `filters` に `(values) => FilterState[]` を渡せる。
+- **単体の欄の部品**: `SelectField` などは `options` だけを読む。`def={{ ...def, options: optionsOf(def, values) }}` を渡し、
+  `ReferenceField` には `values` を渡す（値の消し直しは `FormStore` の役目）。
+- **`FormDraft` は対象外**: `dependsOn` か `optionsFor` を持つスキーマは例外になる。
+- **一覧**: `columnsFromSchema` は、`dependsOn` を持つ欄とその親を、セル編集できなくする（`overrides` の `editable: true` で戻せる）。
+  名前の表示は `options` を使う。
+- **CSV 取り込みでは働かない**: 列の値はそのまま送られる。
+- **組み合わせの正しさはサーバーで検証する**。画面の選択肢は入力の手助けで、保証ではない。
+
 ## ファイル型（Issue #714、計画 §4.12）
 
 `type: 'file'` は、レコードに付くファイルの欄。**ファイルはレコードの列ではなく、添付の既存の仕組み**

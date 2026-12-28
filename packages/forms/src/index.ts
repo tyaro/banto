@@ -23,6 +23,7 @@ export {
 	hiddenFieldNames,
 	submitValuesOf,
 	assertFormSchema,
+	optionsOf,
 	resolveColumns,
 	layoutOf,
 	focusCandidateNames,

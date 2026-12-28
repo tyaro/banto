@@ -834,6 +834,108 @@
 		formValidationMessages()
 	);
 	let referenceDemoValues = $state<Record<string, unknown> | null>(null);
+	// BantoForm dependent choices (#1353): the category narrows both the
+	// subcategory (`optionsFor`) and the person in charge (`search`). `options`
+	// keeps every choice, for the list to name a stored value.
+	const dependentDemoSubcategories = [
+		{
+			category: 'tool',
+			value: 11,
+			get label() {
+				return m['uiDemo.dependent.subDriver']();
+			}
+		},
+		{
+			category: 'tool',
+			value: 12,
+			get label() {
+				return m['uiDemo.dependent.subWrench']();
+			}
+		},
+		{
+			category: 'part',
+			value: 21,
+			get label() {
+				return m['uiDemo.dependent.subScrew']();
+			}
+		},
+		{
+			category: 'part',
+			value: 22,
+			get label() {
+				return m['uiDemo.dependent.subBearing']();
+			}
+		}
+	];
+	const dependentDemoStaffCategory: Record<number, string> = {
+		101: 'tool',
+		102: 'tool',
+		103: 'tool',
+		104: 'part',
+		105: 'part',
+		106: 'part'
+	};
+	const dependentDemoSchema: FormSchema = {
+		columns: 2,
+		fields: [
+			{
+				name: 'category',
+				get label() {
+					return m['uiDemo.dependent.fieldCategory']();
+				},
+				type: 'select',
+				options: [
+					{
+						value: 'tool',
+						get label() {
+							return m['uiDemo.dependent.categoryTool']();
+						}
+					},
+					{
+						value: 'part',
+						get label() {
+							return m['uiDemo.dependent.categoryPart']();
+						}
+					}
+				]
+			},
+			{
+				name: 'subcategory',
+				get label() {
+					return m['uiDemo.dependent.fieldSubcategory']();
+				},
+				type: 'select',
+				dependsOn: ['category'],
+				options: dependentDemoSubcategories,
+				optionsFor: (values) =>
+					dependentDemoSubcategories.filter((sub) => sub.category === values.category)
+			},
+			{
+				name: 'staff',
+				get label() {
+					return m['uiDemo.dependent.fieldStaff']();
+				},
+				get help() {
+					return m['uiDemo.dependent.fieldStaffHelp']();
+				},
+				type: 'reference',
+				dependsOn: ['category'],
+				search: async (query, _signal, values) => {
+					const found = await referenceDemoSource.search(query);
+					return found.filter(
+						(person) => dependentDemoStaffCategory[Number(person.value)] === values?.category
+					);
+				},
+				resolve: referenceDemoSource.resolve
+			}
+		]
+	};
+	const dependentDemoStore = createFormStore(
+		dependentDemoSchema,
+		undefined,
+		formValidationMessages()
+	);
+	let dependentDemoValues = $state<Record<string, unknown> | null>(null);
 	// BantoForm file type (#714, plan §4.12). The "store" is a local array, so
 	// the card needs no backend in any mode (an app passes its attachments
 	// client, `attachmentsAdmin.ts`, as `file.client`). It takes 64 KB at most
@@ -1473,6 +1575,27 @@
 			{m['uiDemo.choices.submitted']()}:
 			<code data-testid="ui-demo-reference-values">
 				{referenceDemoValues ? JSON.stringify(referenceDemoValues) : m['uiDemo.form.none']()}
+			</code>
+		</span>
+	</SurfaceCard>
+
+	<SurfaceCard title="BantoForm" description={m['uiDemo.dependent.desc']()}>
+		<div data-testid="ui-demo-dependent">
+			<BantoForm
+				formMessages={formMessages()}
+				schema={dependentDemoSchema}
+				store={dependentDemoStore}
+				submitLabel={m['uiDemo.form.submit']()}
+				referenceMessages={referenceFieldMessages()}
+				onSubmit={(values) => {
+					dependentDemoValues = values;
+				}}
+			/>
+		</div>
+		<span class="caption">
+			{m['uiDemo.choices.submitted']()}:
+			<code data-testid="ui-demo-dependent-values">
+				{dependentDemoValues ? JSON.stringify(dependentDemoValues) : m['uiDemo.form.none']()}
 			</code>
 		</span>
 	</SurfaceCard>

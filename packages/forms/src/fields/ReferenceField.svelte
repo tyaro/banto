@@ -37,6 +37,7 @@
 	 */
 	import { onDestroy, untrack } from 'svelte';
 	import { createRequestOwner } from '../requestOwner.svelte';
+	import { isSameValue } from '../store.svelte';
 	import type { FieldDef, ReferenceOption } from '../types';
 	import {
 		REFERENCE_SEARCH_DEBOUNCE_MS,
@@ -62,6 +63,11 @@
 		messages?: Partial<ReferenceFieldMessages>;
 		/** Wait after the last keystroke before searching (tests pass 0 or use fake timers). */
 		debounceMs?: number;
+		/**
+		 * The form's current values, handed to `def.search`. A change in a
+		 * `def.dependsOn` field drops the candidates on show and searches again.
+		 */
+		values?: Record<string, unknown>;
 	}
 
 	let {
@@ -75,7 +81,8 @@
 		onInput,
 		onBlur,
 		messages = {},
-		debounceMs = REFERENCE_SEARCH_DEBOUNCE_MS
+		debounceMs = REFERENCE_SEARCH_DEBOUNCE_MS,
+		values
 	}: Props = $props();
 
 	const uid = $props.id();
@@ -152,7 +159,7 @@
 		const request = owner.begin(SEARCH);
 		phase = 'loading';
 		try {
-			const found = (await def.search?.(query, request.signal)) ?? [];
+			const found = (await def.search?.(query, request.signal, values ?? {})) ?? [];
 			if (!request.isCurrent()) return;
 			options = found;
 			active = -1;
@@ -193,6 +200,19 @@
 		if (!editable) return;
 		open = true;
 	}
+
+	// Candidates found for an old parent value must not be picked (the value can
+	// be set from code while the list is open).
+	let parents: unknown[] | undefined;
+	$effect(() => {
+		const next = (def.dependsOn ?? []).map((name) => values?.[name]);
+		untrack(() => {
+			const before = parents;
+			parents = next;
+			if (!open || !before || next.every((value, i) => isSameValue(value, before[i]))) return;
+			scheduleSearch(editing ? text.trim() : '', true);
+		});
+	});
 
 	function closeList(): void {
 		clearTimeout(timer);

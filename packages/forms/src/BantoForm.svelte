@@ -15,7 +15,7 @@
 	import { tick, untrack, type Snippet } from 'svelte';
 	import { isTemporalType, type FieldDef, type FormSchema, type FormAppearance } from './types';
 	import type { FormStore } from './store.svelte';
-	import { focusCandidateNames, layoutOf } from './layout';
+	import { focusCandidateNames, layoutOf, optionsOf } from './layout';
 	import { getFieldInputs, type FieldInputs } from './fieldInputs';
 	import { focusFirstInvalid } from './focusInvalid';
 	import { defaultBantoFormMessages, type BantoFormMessages } from './formMessages';
@@ -197,6 +197,14 @@
 		return def.type === 'radio' || def.type === 'multiselect' || def.type === 'file';
 	}
 
+	/**
+	 * The def a choice field draws: `optionsFor` solved for the current values.
+	 * The controls only read `options`.
+	 */
+	function solved(def: FieldDef): FieldDef {
+		return def.optionsFor ? { ...def, options: optionsOf(def, store.values) } : def;
+	}
+
 	function fieldComponent(def: FieldDef) {
 		switch (def.type) {
 			case 'password':
@@ -273,6 +281,7 @@
 								error={store.errors[def.name]}
 								disabled={submitting}
 								messages={referenceMessages}
+								values={store.values}
 								onInput={(value: unknown) => store.setValue(def.name, value)}
 								onBlur={() => store.touch(def.name)}
 							/>
@@ -305,7 +314,7 @@
 							/>
 						{:else}
 							<Field
-								{def}
+								def={solved(def)}
 								class={underline ? 'banto-field-control' : undefined}
 								id={inputId}
 								aria-describedby={describedBy}

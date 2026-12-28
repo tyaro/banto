@@ -298,7 +298,8 @@ describe('ReferenceField: asynchronous search', () => {
 		expect(status()).toBe('検索中…');
 		await vi.advanceTimersByTimeAsync(1);
 		flushSync();
-		expect(search).toHaveBeenCalledExactlyOnceWith('青山', expect.any(AbortSignal));
+		// The third argument is the form's values (`{}` without a form).
+		expect(search).toHaveBeenCalledExactlyOnceWith('青山', expect.any(AbortSignal), {});
 		expect(optionTexts()).toEqual(['青山']);
 		expect(status()).toBe('1 件の候補');
 	});

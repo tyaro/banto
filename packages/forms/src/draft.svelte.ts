@@ -469,6 +469,13 @@ export function createFormDraft(options: FormDraftOptions): FormDraft {
 			`@banto/forms: a FormDraft does not take a 'file' field ('${file.name}'). Use FormStore / BantoForm.`
 		);
 	}
+	// A draft has its own `setValue` and does not check dependent values again.
+	const linked = options.schema.fields.find((def) => def.dependsOn || def.optionsFor);
+	if (linked) {
+		throw new Error(
+			`@banto/forms: a FormDraft does not take \`dependsOn\` / \`optionsFor\` ('${linked.name}'). Use FormStore / BantoForm.`
+		);
+	}
 	return new Draft(options);
 }
 

@@ -4,11 +4,49 @@
  * into sections and columns. No Svelte imports - `BantoForm` only renders the
  * result.
  */
-import type { FieldDef, FormColumns, FormSchema, FormSection } from './types';
+import type { FieldDef, FieldOption, FormColumns, FormSchema, FormSection } from './types';
 
 /** True unless the field has a `visibleWhen` that says no for these values. */
 export function isFieldVisible(def: FieldDef, values: Record<string, unknown>): boolean {
 	return def.visibleWhen ? def.visibleWhen(values) : true;
+}
+
+/** The choices of a select / radio / multiselect field for these values. */
+export function optionsOf(def: FieldDef, values: Record<string, unknown>): FieldOption[] {
+	return def.optionsFor ? def.optionsFor(values) : (def.options ?? []);
+}
+
+/**
+ * The fields with every parent (`dependsOn`) before the fields that depend on
+ * it. Throws for a name no field has and for a cycle (itself included).
+ */
+export function dependencyOrder(schema: FormSchema): FieldDef[] {
+	const byName = new Map(schema.fields.map((def) => [def.name, def]));
+	const order: FieldDef[] = [];
+	const done = new Set<string>();
+	const path: string[] = [];
+	const visit = (def: FieldDef) => {
+		if (done.has(def.name)) return;
+		if (path.includes(def.name)) {
+			const cycle = [...path.slice(path.indexOf(def.name)), def.name].join(' -> ');
+			throw new Error(`@banto/forms: \`dependsOn\` makes a cycle (${cycle}).`);
+		}
+		path.push(def.name);
+		for (const name of def.dependsOn ?? []) {
+			const parent = byName.get(name);
+			if (!parent) {
+				throw new Error(
+					`@banto/forms: the field '${def.name}' depends on '${name}', which no field has.`
+				);
+			}
+			visit(parent);
+		}
+		path.pop();
+		done.add(def.name);
+		order.push(def);
+	};
+	schema.fields.forEach(visit);
+	return order;
 }
 
 /** The names of the fields hidden for these values. */
@@ -40,7 +78,8 @@ export function submitValuesOf(
  * Throws for a schema forms cannot run, at the time the form is defined
  * (`createFormStore`): more than one `file` field - attachments belong to the
  * record, not to a field, so two fields would show the same list (§4.12) - or
- * a `file` field without its client.
+ * a `file` field without its client or with `dependsOn` (emptying it would
+ * drop chosen files), and a `dependsOn` that names no field or makes a cycle.
  */
 export function assertFormSchema(schema: FormSchema): void {
 	const files = schema.fields.filter((def) => def.type === 'file');
@@ -57,7 +96,11 @@ export function assertFormSchema(schema: FormSchema): void {
 				`@banto/forms: the 'file' field '${def.name}' needs \`file.client\` and \`file.resource\`.`
 			);
 		}
+		if (def.dependsOn?.length) {
+			throw new Error(`@banto/forms: the 'file' field '${def.name}' takes no \`dependsOn\`.`);
+		}
 	}
+	dependencyOrder(schema);
 }
 
 /** Columns of a group: its own, else the form's, else 1; anything but 1-3 counts as 1. */

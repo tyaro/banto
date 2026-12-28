@@ -117,3 +117,18 @@ describe('referenceFrom (#714)', () => {
 		expect(await source.resolve(1, live())).toEqual({ value: 1, label: 'Aoki' });
 	});
 });
+
+describe('referenceFrom with filters from the form values (#1353)', () => {
+	it('builds the filters from the values of each search; resolve ignores them', async () => {
+		const source = referenceFrom<Staff>(provider(), 'staff', {
+			labelOf: (row) => row.name,
+			filters: (values) => [{ field: 'site', op: 'eq', value: values.site ?? '' }]
+		});
+		const names = async (values?: Record<string, unknown>) =>
+			(await source.search('', live(), values)).map((option) => option.label);
+		expect(await names({ site: 'Tokyo' })).toEqual(['Aoki', 'Inoue']);
+		expect(await names({ site: 'Osaka' })).toEqual(['Aoyama']);
+		expect(await names()).toEqual([]);
+		expect((await source.resolve(2, live()))?.label).toBe('Aoyama');
+	});
+});

@@ -16,6 +16,7 @@
  */
 import type { CellEditorType, FilterType, GridColumn } from '../types';
 import { formatDateTimeText, isIsoDate, isIsoDateTime, isIsoTime, isOnTimeStep } from './date';
+import { notEditedInCell } from './edit';
 import { compareTemporal } from './sort';
 
 /** Structural mirror of @banto/forms' `FieldType`. */
@@ -42,6 +43,8 @@ export interface SchemaField {
 	required?: boolean;
 	readonly?: boolean;
 	options?: { value: string | number; label: string }[];
+	/** Mirrors forms' `FieldDef.dependsOn`: such a column and its parents are not edited in a cell. */
+	dependsOn?: readonly string[];
 	/**
 	 * number: value bounds. text/textarea/password: length bounds. date /
 	 * time / datetime: canonical `YYYY-MM-DD` / `HH:mm` / `YYYY-MM-DDTHH:mm`
@@ -303,6 +306,13 @@ export function columnsFromSchema<TRow>(
 ): GridColumn<TRow>[] {
 	const allowEdit = options.editable !== false;
 	const columns: GridColumn<TRow>[] = [];
+	// A cell edit changes one value: the fields tied by `dependsOn` would no
+	// longer match, so they are edited in the form (`overrides` can turn it on).
+	const linked = new Set(
+		schema.fields.flatMap((field) =>
+			field.dependsOn?.length ? [field.name, ...field.dependsOn] : []
+		)
+	);
 
 	for (const field of schema.fields) {
 		if (field.type === 'password' || field.type === 'file') continue;
@@ -351,7 +361,7 @@ export function columnsFromSchema<TRow>(
 
 		const editor = EDITOR_BY_TYPE[field.type];
 		if (allowEdit && !field.readonly && editor) {
-			column.editable = true;
+			column.editable = linked.has(field.name) ? notEditedInCell : true;
 			column.editor = editor;
 			if (editor === 'select' && field.options) column.editorOptions = field.options;
 			if (editor === 'date' || editor === 'time' || editor === 'datetime') {
