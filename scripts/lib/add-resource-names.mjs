@@ -201,7 +201,7 @@ const BUILT_IN_FIELDS = new Set(['id', 'updatedAt', 'version']);
 export const FIELD_TYPES = ['text', 'textarea', 'number', 'checkbox', 'date'];
 
 const FIELD_KEYS = new Set(['name', 'type', 'required', 'min', 'max', 'label', 'audit', 'title']);
-const SPEC_KEYS = new Set(['singular', 'label', 'description', 'fields']);
+const SPEC_KEYS = new Set(['singular', 'label', 'description', 'fields', 'machineTokens']);
 
 /**
  * フィールド定義を渡さないときの既定: 必須の `name`（80 文字まで）だけ。生成器が自分で決めた
@@ -513,6 +513,9 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 		'生成する Rust の定数の名前',
 		'欄の名前を変えてください。'
 	);
+	if (rawSpec.machineTokens !== undefined && typeof rawSpec.machineTokens !== 'boolean')
+		throw new AddResourceError('"machineTokens" は true か false で書いてください。');
+
 	const titles = fields.filter((field) => field.title);
 	if (titles.length > 1)
 		throw new AddResourceError(
@@ -534,6 +537,8 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 		label,
 		description,
 		fields,
+		/** 生成する REST の口で機械トークンも受ける（`"machineTokens": true`、Issue #1364）。 */
+		machineTokens: rawSpec.machineTokens === true,
 		/** 監査の `detail.name` に入れる欄（`title: true` を付けた text。無ければ name を入れない）。 */
 		titleField: titles[0] ?? null,
 		/** 生成したテストが更新で書き換える欄（最初の text / textarea）。監査とは関係しない。 */

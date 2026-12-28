@@ -71,13 +71,66 @@ pnpm banto add resource orders --dry-run             # print what it would write
   (the resource and each field, ja and en) may not contain `{` or `}`: inlang reads them
   as variables, and the generated calls pass no arguments.
 
+- **Machine tokens are off by default.** With `"machineTokens": true` (a boolean at the top level
+  of the definition) the REST routes also accept machine tokens; see the next section.
+
 The field definition format (a JSON file close to `FormSchema`'s `fields`), the list of
 generated files and the anchor table are in the Japanese
 [add-resource.md](add-resource.md#生成器で足すpnpm-banto-add-resourceissue-715).
 
+### Accepting machine tokens (`machineTokens`)
+
+With `"machineTokens": true` these routes of the resource also accept a machine token (#1295; the
+server needs `BANTO_MACHINE_TOKENS=1`, see [leaps-features.md](leaps-features.md), in Japanese):
+
+| Operation                                             | Required role    |
+| ----------------------------------------------------- | ---------------- |
+| `GET /api/<name>/{id}`, `POST /api/<name>/list`       | viewer and above |
+| `POST /api/<name>`, `PUT` / `DELETE /api/<name>/{id}` | editor and above |
+
+> **Warning**: a token cannot be limited to one resource. Once enabled, **every token already
+> issued also works on this new resource, with the same role**. Check the issued tokens and their
+> roles first, and revoke the ones that should not reach it.
+
+- Only the five routes in the `MACHINE_ROUTES` list of the generated `rest/<name>.rs` accept a
+  token. A route you add later answers `401` to a machine token until you list it.
+- Role checks and audit entries are the same as for a person. The audit actor has the kind
+  `machine` and the token name.
+- Only REST changes. Screens, the database, the Tauri commands and token issuing do not.
+- Without the key, or with `false`, the output is the same as before.
+
+There is no regeneration, so to **add this to a resource you already generated**, edit it by hand.
+Use a `rest/<name>.rs` generated with `machineTokens: true` as the model (generate into a copy of
+the repository and compare). `rest/items.rs` uses the same shared middleware.
+
+1. Make sure your `banto-server` has `routes::machine_tokens::require_auth_or_machine` (if not,
+   raise the dependency tag first).
+2. In `core/src/rest/<name>.rs`, import `require_auth_or_machine`, `MachineAccess` and
+   `MachineTokens`, and add the `MACHINE_ROUTES` list (pairs of method and path, the path written
+   exactly as in `.route`).
+3. In both the read and the write router, replace `from_fn_with_state(auth, require_auth)` with
+   `from_fn_with_state(MachineAccess { auth, tokens, routes: MACHINE_ROUTES }, require_auth_or_machine)`.
+   Keep the `RoleGuard` layer and `record_write` as they are.
+4. Add a `tokens: MachineTokens` parameter to `<name>_router` and the two routers, and remove the
+   unused `require_auth` import.
+5. In `resources_router` (`core/src/rest/mod.rs`), pass this to `<name>_router`:
+
+   ```rust
+   banto_server::routes::machine_tokens::MachineTokens::from_env(
+       &crate::settings::SettingsService::new(resources.db().clone()),
+   ),
+   ```
+
+6. Copy the generated test `machine_tokens_follow_their_role_and_stop_when_revoked` and run
+   `cargo test`.
+
+Do not list a route guarded by a per-user permission (`require_permission`): a machine token has no
+permissions, so it cannot pass.
+
 CI checks generate-then-build (`Generate resource → check` in `template-acceptance.yml`): it
 generates `orders` from `scripts/fixtures/add-resource/orders.json` (all five types, required and
-optional, `audit`, `title`, min/max) into a clean copy, then runs `pnpm verify:architecture`,
+optional, `audit`, `title`, min/max) and `sensors` from `sensors.json` (`machineTokens: true`) into a
+clean copy, then runs `pnpm verify:architecture`,
 `pnpm --filter admin-template check`, `cargo test` (core and src-tauri). Finally it runs `pnpm build`,
 builds `banto-serve`, and runs `pnpm e2e:add-resource` (`e2e/tests-add-resource/`): first-run
 setup, open the `orders` list from the nav, create one record through the form, see the row in the

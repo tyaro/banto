@@ -1,34 +1,15 @@
 use super::*;
-use banto_server::routes::machine_tokens::{MachineTokens, MACHINE_TOKEN_PREFIX};
+use banto_server::routes::machine_tokens::{require_auth_or_machine, MachineAccess, MachineTokens};
 
-/// Machine credentials work only on the listed item routes. In particular
-/// they cannot import a streamed body, bulk delete, or manage other tokens.
-async fn require_item_auth(
-    State((auth, tokens)): State<(AuthState, MachineTokens)>,
-    mut req: axum::extract::Request,
-    next: middleware::Next,
-) -> Result<axum::response::Response, ApiError> {
-    let Some(token) = banto_server::routes::bearer_token(req.headers())
-        .filter(|token| token.starts_with(MACHINE_TOKEN_PREFIX))
-    else {
-        return Ok(require_auth(State(auth), req, next).await);
-    };
-    let path = req
-        .extensions()
-        .get::<axum::extract::MatchedPath>()
-        .map(|p| p.as_str());
-    if !matches!(
-        (req.method().as_str(), path),
-        ("GET" | "PUT" | "DELETE", Some("/api/items/{id}"))
-            | ("POST", Some("/api/items" | "/api/items/list"))
-    ) {
-        return Err(banto_core::BantoError::Unauthorized.into());
-    }
-    let (session, actor) = tokens.authenticate(token).await?;
-    req.extensions_mut().insert(actor);
-    req.extensions_mut().insert(session);
-    Ok(next.run(req).await)
-}
+/// Machine credentials work only on these item routes. In particular they
+/// cannot import a streamed body, bulk delete, or manage other tokens.
+const MACHINE_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/items/{id}"),
+    ("PUT", "/api/items/{id}"),
+    ("DELETE", "/api/items/{id}"),
+    ("POST", "/api/items"),
+    ("POST", "/api/items/list"),
+];
 
 /// Per-row byte budget backing the import route's `DefaultBodyLimit` (set on
 /// `/api/items/import` alone in `items_write_router`) (spec M15 / M-review 2026-08 M-14). Same two-tier
@@ -250,8 +231,12 @@ fn items_read_router(items: ItemsService, auth: AuthState, tokens: MachineTokens
         .route("/api/items/{id}", get(items_get))
         .with_state(items)
         .layer(middleware::from_fn_with_state(
-            (auth, tokens),
-            require_item_auth,
+            MachineAccess {
+                auth,
+                tokens,
+                routes: MACHINE_ROUTES,
+            },
+            require_auth_or_machine,
         ))
 }
 
@@ -312,8 +297,12 @@ fn items_write_router(
             require_role_at_least,
         ))
         .layer(middleware::from_fn_with_state(
-            (auth, tokens),
-            require_item_auth,
+            MachineAccess {
+                auth,
+                tokens,
+                routes: MACHINE_ROUTES,
+            },
+            require_auth_or_machine,
         ))
 }
 

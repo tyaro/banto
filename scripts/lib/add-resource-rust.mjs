@@ -1067,16 +1067,164 @@ ${hidden.map((text) => `                "\\"${text}\\"",`).join('\n')}
 `;
 }
 
+/** 生成する REST の試験に足す、機械トークンの 1 本（`machineTokens` のときだけ）。 */
+function machineTokenTest(spec) {
+	const { name, serviceType } = spec;
+	return `
+
+    #[tokio::test]
+    async fn machine_tokens_follow_their_role_and_stop_when_revoked() {
+        use crate::settings::SettingsService;
+
+        let db = crate::db::init_db_memory().await.expect("init_db_memory");
+        let settings = SettingsService::new(db.clone());
+        let audit = AuditLogService::new(db.clone());
+        let auth = AuthState::new(
+            |_, _| Box::pin(async { None }),
+            SessionValidation::DisabledNoRevocation,
+        );
+        let router_with = |enabled| {
+            ${name}_router(
+                ${serviceType}::new(db.clone()),
+                MachineTokens::new(&settings, enabled),
+                audit.clone(),
+                auth.clone(),
+            )
+        };
+        let router = router_with(true);
+        let mut issued = Vec::new();
+        for (token_name, role) in [("reader", "viewer"), ("writer", "editor")] {
+            let input = serde_json::from_value(json!({ "name": token_name, "role": role }))
+                .expect("token input");
+            issued.push(settings.issue_machine_token(input).await.expect("issue"));
+        }
+        let (reader, writer) = (&issued[0].token, &issued[1].token);
+
+        let created = create(&router, writer).await;
+        let id = created["id"].as_i64().expect("id");
+        let item = format!("/api/${name}/{id}");
+        let reads = [
+            ("POST", "/api/${name}/list".to_string(), Some(json!({}))),
+            ("GET", item.clone(), None),
+        ];
+        for (method, path, body) in reads.clone() {
+            let response = router
+                .clone()
+                .oneshot(request(method, &path, Some(reader), body))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{method} {path}");
+        }
+        for (method, path, body) in [
+            ("POST", "/api/${name}".to_string(), Some(sample_body())),
+            ("PUT", item.clone(), Some(sample_body())),
+            ("DELETE", item.clone(), None),
+        ] {
+            let response = router
+                .clone()
+                .oneshot(request(method, &path, Some(reader), body))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
+        }
+        let response = router
+            .clone()
+            .oneshot(request("PUT", &item, Some(writer), Some(sample_body())))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        // Disabled: a valid token is refused.
+        let disabled = router_with(false);
+        for (method, path, body) in reads.clone() {
+            let response = disabled
+                .clone()
+                .oneshot(request(method, &path, Some(reader), body))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
+        }
+
+        settings
+            .revoke_machine_token(&issued[0].info.id)
+            .await
+            .expect("revoke");
+        for (method, path, body) in reads {
+            let response = router
+                .clone()
+                .oneshot(request(method, &path, Some(reader), body))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
+        }
+        let response = router
+            .clone()
+            .oneshot(request("DELETE", &item, Some(writer), None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+        let mut rows = audit
+            .list(ListParams::default())
+            .await
+            .expect("audit list")
+            .rows;
+        rows.sort_by_key(|row| row.id);
+        let entries: Vec<(&str, &str, &str, &str)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.action.as_str(),
+                    row.result.as_str(),
+                    row.actor_kind.as_deref().unwrap_or_default(),
+                    row.actor_username.as_deref().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                ("create", "ok", "machine", "writer"),
+                ("denied", "denied", "machine", "reader"),
+                ("denied", "denied", "machine", "reader"),
+                ("denied", "denied", "machine", "reader"),
+                ("update", "ok", "machine", "writer"),
+                ("delete", "ok", "machine", "writer"),
+            ]
+        );
+    }`;
+}
+
 export function restRs(spec) {
 	const { name, singular, rowType, inputType, serviceType } = spec;
 	const changed = spec.editField
 		? { [spec.editField.name]: `"${sampleText(spec.editField, 'Changed')}"` }
 		: {};
+	// `machineTokens`（#1364）。無効のときの出力は、この指定が無いころと 1 バイトも変えない。
+	const machine = spec.machineTokens;
+	const pick = (enabled, disabled = '') => (machine ? enabled : disabled);
+	const tokensParam = pick('tokens: MachineTokens, ');
+	const tokensArg = pick('tokens.clone(), ');
+	const readLayer = pick(
+		`.layer(middleware::from_fn_with_state(
+            MachineAccess {
+                auth,
+                tokens,
+                routes: MACHINE_ROUTES,
+            },
+            require_auth_or_machine,
+        ))`,
+		'.layer(middleware::from_fn_with_state(auth, require_auth))'
+	);
 	return `//! REST routes of the \`${name}\` resource (\`/api/${name}/*\`): the LAN-browser
 //! twin of \`src-tauri\`'s \`${name}_*\` commands. Reads need a session (any
 //! role); writes need \`editor\` and record one audit entry each, the same as
 //! the commands (conventions section 1). \`rest::resources_router\` mounts
-//! [\`${name}_router\`].
+//! [\`${name}_router\`].${pick(`
+//!
+//! Machine tokens (\`bmt_\`, with \`BANTO_MACHINE_TOKENS=1\`) are accepted on the
+//! routes of [\`MACHINE_ROUTES\`], with the token's role. A token is not limited
+//! to one resource: every issued token works here too.`)}
 //!
 //! ${GENERATED_NOTE}
 
@@ -1086,8 +1234,9 @@ use axum::middleware;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use banto_core::{ListParams, ListResult};
-use banto_server::routes::{record_write, require_role_at_least, AuditActor, RoleGuard};
-use banto_server::{require_auth, ApiError, AuthState};
+${pick(`use banto_server::routes::machine_tokens::{require_auth_or_machine, MachineAccess, MachineTokens};
+`)}use banto_server::routes::{record_write, require_role_at_least, AuditActor, RoleGuard};
+use banto_server::{${pick('', 'require_auth, ')}ApiError, AuthState};
 
 use crate::audit::AuditLogService;
 use crate::${name}::{
@@ -1095,7 +1244,17 @@ use crate::${name}::{
     ${inputType}, ${serviceType},
 };
 use crate::users::Role;
-
+${pick(`
+/// The only routes a machine token may call. A route added to the routers
+/// below refuses machine tokens until it is listed here.
+const MACHINE_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/${name}/{id}"),
+    ("PUT", "/api/${name}/{id}"),
+    ("DELETE", "/api/${name}/{id}"),
+    ("POST", "/api/${name}"),
+    ("POST", "/api/${name}/list"),
+];
+`)}
 async fn ${name}_list(
     State(${name}): State<${serviceType}>,
     Json(params): Json<ListParams>,
@@ -1112,7 +1271,7 @@ async fn ${name}_get(
 
 /// State of the write handlers: the service, plus the audit log
 /// \`record_write\` writes to once the change has succeeded. The actor of the
-/// entry is the snapshot \`require_auth\` made when it authorized the request
+/// entry is the snapshot \`${pick('require_auth_or_machine', 'require_auth')}\` made when it authorized the request
 /// (\`Extension<AuditActor>\`), never a second look at the token. Reads are not
 /// audited.
 #[derive(Clone)]
@@ -1192,19 +1351,19 @@ async fn ${name}_delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Read-only routes: any authenticated role (\`require_auth\` alone).
-fn ${name}_read_router(${name}: ${serviceType}, auth: AuthState) -> Router {
+/// Read-only routes: any authenticated role (\`${pick('require_auth_or_machine', 'require_auth')}\` alone).
+fn ${name}_read_router(${name}: ${serviceType}, ${tokensParam}auth: AuthState) -> Router {
     Router::new()
         .route("/api/${name}/list", post(${name}_list))
         .route("/api/${name}/{id}", get(${name}_get))
         .with_state(${name})
-        .layer(middleware::from_fn_with_state(auth, require_auth))
+        ${readLayer}
 }
 
-/// Mutating routes: \`editor\` and up. \`require_auth\` is layered last so it
+/// Mutating routes: \`editor\` and up. \`${pick('require_auth_or_machine', 'require_auth')}\` is layered last so it
 /// runs first: a request needs a valid session before its role is looked at.
 /// A role too low is a \`403\` plus a \`denied\` audit entry (\`RoleGuard\`).
-fn ${name}_write_router(${name}: ${serviceType}, audit: AuditLogService, auth: AuthState) -> Router {
+fn ${name}_write_router(${name}: ${serviceType}, ${tokensParam}audit: AuditLogService, auth: AuthState) -> Router {
     let state = WriteState {
         ${name},
         audit: audit.clone(),
@@ -1225,12 +1384,12 @@ fn ${name}_write_router(${name}: ${serviceType}, audit: AuditLogService, auth: A
             },
             require_role_at_least,
         ))
-        .layer(middleware::from_fn_with_state(auth, require_auth))
+        ${readLayer}
 }
 
 /// \`/api/${name}/*\`: the read (any role) and write (\`editor\`+) routers merged.
-pub(super) fn ${name}_router(${name}: ${serviceType}, audit: AuditLogService, auth: AuthState) -> Router {
-    ${name}_read_router(${name}.clone(), auth.clone()).merge(${name}_write_router(${name}, audit, auth))
+pub(super) fn ${name}_router(${name}: ${serviceType}, ${tokensParam}audit: AuditLogService, auth: AuthState) -> Router {
+    ${name}_read_router(${name}.clone(), ${tokensArg}auth.clone()).merge(${name}_write_router(${name}, ${pick('tokens, ')}audit, auth))
 }
 
 #[cfg(test)]
@@ -1489,7 +1648,7 @@ mod tests {
             .map(|entry| entry.0)
             .collect();
         assert_eq!(actions, vec!["create".to_string()]);
-    }
+    }${pick(machineTokenTest(spec))}
 }
 `;
 }
