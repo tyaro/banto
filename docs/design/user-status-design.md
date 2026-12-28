@@ -35,6 +35,9 @@
 | `last_login_at` | 日時 | NULL | 最後にパスワードでログインした時刻 |
 | `must_change_password` | 真偽 | false | 次に入ったとき、変えるまでほかの操作を断る |
 
+- 古い版のアプリは、この migration を適用した DB を開かずに起動を止める（`MigrateError::VersionMissing`。
+  [desktop-distribution](../recipes/desktop-distribution.md) に書いてある今の動き）。無効化を知らない古い版で、
+  無効な人が入れることは無い。
 - 列の追加だけなので minor の扱い（計画 §8 の 5 で決定済み）。
 - `Identity` と `UserIdentity` にはフィールドを足さない（[user-permissions-plan](user-permissions-plan.md) §8-7）。
   一覧の `UserSummary` には 3 つを足し、「消費側への注意」に書く。
@@ -108,5 +111,4 @@
 
 ## 10. 確かめていないこと
 
-- 新しい列のある DB を古い版のアプリで開いたときの動き（古い版は無効化を知らない）。実装の前に確かめ、手引きに書く。
 - PostgreSQL の実 DB と、発行元・参加のアプリを実際に並べた動作。
