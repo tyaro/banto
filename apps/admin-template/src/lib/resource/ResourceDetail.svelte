@@ -78,6 +78,7 @@
 		conflictFields,
 		keptEditsOverTheirs,
 		resendAgainst,
+		updateToSend,
 		inputTypedDuringSave,
 		LOCK_VERSION_FIELD,
 		lockVersionOf,
@@ -489,7 +490,10 @@
 		if (isNew && creating) return;
 		if (isNew && fileField) creating = true;
 		try {
-			await submitValues(formResource, values, retried);
+			const toSend = isNew
+				? values
+				: updateToSend(schema, { form: store.values, sent: values, base });
+			await submitValues(formResource, toSend, retried);
 		} finally {
 			creating = false;
 		}

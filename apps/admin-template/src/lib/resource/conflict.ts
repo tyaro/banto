@@ -151,6 +151,32 @@ export function resendAgainst(
 }
 
 /**
+ * The values of an update (`sent`) with the computed fields matching what the
+ * server keeps (#1353): a field edited and then hidden is not sent, so its
+ * edit must not count in a computed value that is. Without such an edit `sent`
+ * is returned as it is; the edit itself stays in the form, unsaved.
+ */
+export function updateToSend(
+	schema: FormSchema,
+	args: {
+		form: Readonly<Record<string, unknown>>;
+		sent: Record<string, unknown>;
+		base: Record<string, unknown>;
+	}
+): Record<string, unknown> {
+	const { form, sent, base } = args;
+	const unsentEdit = schema.fields.some(
+		({ name, type, compute, readonly }) =>
+			type !== 'file' &&
+			!(compute && readonly) &&
+			!Object.hasOwn(sent, name) &&
+			Object.hasOwn(base, name) &&
+			!sameValue(form[name], base[name])
+	);
+	return unsentEdit ? resendAgainst(schema, { ...args, current: base }).sent : sent;
+}
+
+/**
  * The input typed while a save was in flight: the fields where the form's
  * current values differ from what was sent. A field that was not sent (hidden)
  * is compared with `base`, the record before the save: an untouched one must

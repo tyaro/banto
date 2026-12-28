@@ -10,6 +10,7 @@ import {
 	keptEditsOverTheirs,
 	lockVersionOf,
 	resendAgainst,
+	updateToSend,
 	resolvedValues,
 	sameValue
 } from './conflict';
@@ -254,6 +255,38 @@ describe('computed fields in a conflict (#1353)', () => {
 		expect(result.sent.amount).toBe(450);
 		// The typed price stays in the form as unsaved input.
 		expect(result.form).toMatchObject({ price: 120, amount: 360 });
+	});
+
+	it('does the same on a plain update, and keeps the typed price unsaved after it', () => {
+		const s: FormSchema = {
+			fields: [
+				{ name: 'free', label: 'free', type: 'checkbox' },
+				...withPrice({ visibleWhen: (v) => !v.free }).fields
+			]
+		};
+		const base = { free: false, ...loaded };
+		const store = createFormStore(s, base);
+		store.setValue('price', 120);
+		store.setValue('quantity', 3);
+		const shown = store.submitValues;
+		expect(updateToSend(s, { form: store.values, sent: shown, base })).toBe(shown);
+		store.setValue('free', true);
+		const sent = updateToSend(s, { form: store.values, sent: store.submitValues, base });
+		expect(sent).toStrictEqual({ free: true, quantity: 3, amount: 300, version: 1 });
+		const saved = { ...base, ...sent, version: 2 };
+		const typed = inputTypedDuringSave(store.values, sent, base);
+		const after = recalculated(s, { ...saved, ...typed }, saved);
+		expect(after).toMatchObject({ price: 120, amount: 360 });
+	});
+
+	it('sends a plain update as it is when only a client-only input is hidden', () => {
+		const s = withPrice(hidden);
+		const { price: _price, ...base } = loaded;
+		const store = createFormStore(s, { ...base, price: 120 });
+		store.setValue('quantity', 3);
+		const sent = store.submitValues;
+		expect(updateToSend(s, { form: store.values, sent, base })).toBe(sent);
+		expect(sent.amount).toBe(360);
 	});
 
 	it('reads an input the record does not have from the form', () => {
