@@ -93,6 +93,7 @@
 		Bookmark,
 		ChevronDown,
 		ChevronUp,
+		Copy,
 		Download,
 		Ellipsis,
 		Maximize2,
@@ -129,7 +130,7 @@
 	import { resolveAppPath, type AppPath } from '#lib/appPath.js';
 	import AnnotationButton from '#lib/components/AnnotationButton.svelte';
 	import AnnotationDrawer from '#lib/components/AnnotationDrawer.svelte';
-	import { detailHref, resourceColumns } from './columns';
+	import { detailHref, duplicateHref, resourceColumns } from './columns';
 	import { createSharedViews, type SharedWriteResult } from './sharedViews.svelte';
 	import {
 		BULK_DELETE_MAX_ROWS,
@@ -184,6 +185,7 @@
 		type ListViewContent,
 		type SavedListView
 	} from './listViews';
+	import { duplicateOffered } from './duplicate';
 	import { resourcePermissions } from './permissions';
 	import { createRowSaveQueue } from './rowSaveQueue';
 	import ResourceClientGrid from './ResourceClientGrid.svelte';
@@ -1208,6 +1210,17 @@
 		void openRecord(row.id);
 	}
 
+	// #1359: the row context menu ("open" / "duplicate"), only where duplicate is
+	// offered. It acts on the row it was opened on, whatever the selection.
+	const offersDuplicate = $derived(duplicateOffered(def, perms));
+	let rowMenu: ReturnType<typeof Menu> | undefined = $state();
+	let menuRow: ResourceRow | null = $state(null);
+
+	function openRowMenu(row: ResourceRow, position: { x: number; y: number }): void {
+		menuRow = row;
+		rowMenu?.openAt(position);
+	}
+
 	/** Issue #215: highlight whichever row was last opened (any mode, any navigation path - see `lastOpenedId` above) - same `rowClass` mechanism audit-log's `+page.svelte` already uses for its selected-row accent. */
 	function rowClass(row: ResourceRow): string | undefined {
 		return lastOpenedId !== null && row.id === lastOpenedId
@@ -2135,6 +2148,7 @@
 			{search}
 			toRow={toClientRow}
 			onRowClick={handleRowClick}
+			onRowContextMenu={offersDuplicate ? openRowMenu : undefined}
 			onCellEdit={handleCellEdit}
 			onRangePaste={handleRangePaste}
 			{rowClass}
@@ -2157,6 +2171,7 @@
 			state={serverGridState}
 			{search}
 			onRowClick={handleRowClick}
+			onRowContextMenu={offersDuplicate ? openRowMenu : undefined}
 			onCellEdit={handleCellEdit}
 			onRangePaste={handleRangePaste}
 			{rowClass}
@@ -2171,6 +2186,25 @@
 			bulkActions={canBulkDelete ? bulkDeleteActions : undefined}
 			empty={emptyList}
 		/>
+	{/if}
+
+	{#if offersDuplicate}
+		<Menu bind:this={rowMenu} label={m['resource.rowMenu']({ id: String(menuRow?.id ?? '') })}>
+			<MenuItem
+				label={m['resource.rowMenuOpen']()}
+				icon={PanelRightOpen}
+				onSelect={() => {
+					if (menuRow) void openRecord(menuRow.id);
+				}}
+			/>
+			<MenuItem
+				label={m['resource.duplicate']()}
+				icon={Copy}
+				onSelect={() => {
+					if (menuRow) void goto(duplicateHref(def, menuRow.id));
+				}}
+			/>
+		</Menu>
 	{/if}
 </div>
 

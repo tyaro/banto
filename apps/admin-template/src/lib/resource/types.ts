@@ -200,6 +200,18 @@ export interface AppResourceDefinition extends ResourceDefinition {
 	 */
 	bulkDelete?: boolean;
 	/**
+	 * Offer "duplicate" (#1359): a button on the detail form and a row context
+	 * menu ("open" / "duplicate") in the list, for roles that may create. It
+	 * opens `<path>/new?from=<id>` with the saved values of that record;
+	 * nothing is created until the user saves. `id`, `version`, `readonly`,
+	 * `password` and `file` fields are never copied. List the fields that must
+	 * not be repeated (unique ones) in `exclude`. The resource's
+	 * `new/+page.svelte` must pass `copyFrom` to `ResourceDetail`
+	 * (add-resource recipe). Default: not offered. A list row then no longer
+	 * shows the browser's own context menu.
+	 */
+	duplicate?: boolean | { exclude: readonly string[] };
+	/**
 	 * Paragraphs of the demo build's annotation drawer on the list page
 	 * (ADR-0030 §7). Omit for no annotation; production builds never show it.
 	 */

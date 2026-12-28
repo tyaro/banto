@@ -485,6 +485,37 @@ DB の `datetime('now')` / `now()::text` の値は **UTC** で、SQLite の形�
    条件と件数だけで消す方式は、確認の後に行が入れ替わっても件数が同じなら通って
    しまうので、持たない。
 
+## レコードの複製（任意、Issue #1359）
+
+リソース定義に `duplicate` を書くと、詳細フォーム（ページと一覧の引き出し）に「複製」ボタンが、
+一覧の行に文脈メニュー「開く」「複製」（右クリック・長押し・Shift+F10）が出る。どちらも
+新規登録の権限がある人だけ。「複製」は `<path>/new?from=<id>` を開き、元のレコードの保存済みの
+値を入れた新規フォームになる。保存するまで登録されず、保存は普通の create（サーバーの変更は
+要らない）。items と生成器で足したリソースは `duplicate: true`。
+
+- 引き継がないもの: `id`・`version`・`readonly` の項目・スキーマに無い列・`password` と
+  `file`（添付）の項目。これらはスキーマの既定値（`default` など）で開く。
+- **重複できない（一意の）項目は `exclude` に書く**:
+  `duplicate: { exclude: ['code'] }`。書き忘れると、そのまま保存したときに一意の制約で失敗する。
+- 一覧の行では、ブラウザ標準の右クリックメニューが出なくなる。
+
+すでにある派生アプリで有効にするとき（どちらも要る）:
+
+1. リソース定義に `duplicate: true`（または `{ exclude: [...] }`）を足す。
+2. `routes/(app)/<resource>/new/+page.svelte` で `?from=` を `copyFrom` に渡す。(app) レイアウトは
+   クエリでは画面を作り直さないので、`{#key}` で囲む。
+
+```svelte
+<script lang="ts">
+	import { page } from '$app/state';
+	const from = $derived(page.url.searchParams.get('from'));
+</script>
+
+{#key from}
+	<ResourceDetail resource={ordersResource} id={null} copyFrom={from} />
+{/key}
+```
+
 ## 一覧の共有ビュー（Issue #1312）
 
 一覧の「ビュー」メニューには、定義のビュー（`list.views`）、**共有のビュー**、自分のビューの順に並ぶ。コードは要らない。

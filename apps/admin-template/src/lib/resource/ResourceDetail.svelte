@@ -23,8 +23,12 @@
 
 	`id` is read ONCE, when the component is created. A host that can switch
 	records under the same instance must key it (`{#key id}`); the (app) layout
-	already keys every page on its route params (Issue #290), so the routes
-	need nothing.
+	already keys every page on its route params (Issue #290), so the `[id]`
+	route needs nothing.
+
+	`copyFrom` (#1359, with `id === null`): the create form starts with the
+	saved values of that record (`duplicate.ts`). It is read once too, and the
+	(app) layout does not key on the query, so `new/+page.svelte` keys on it.
 
 	Like everything under `lib/resource/`, this must not import an optional
 	asset (attachments, reports, ...; conventions §4, `verify:architecture`
@@ -79,6 +83,8 @@
 		type ConflictChoice,
 		type ConflictField
 	} from './conflict';
+	import { duplicateHref } from './columns';
+	import { duplicateOffered, duplicateValues } from './duplicate';
 	import { editableFieldNames } from './listState';
 	import { resetKeepingFile, valuesOnLoad } from './carryFileField';
 	import { hasPendingUploads, stashPendingUploads, takePendingUploads } from './pendingUploads';
@@ -99,6 +105,13 @@
 		 * integer is shown as not-found without a request.
 		 */
 		id: string | number | null;
+		/**
+		 * #1359, only with `id === null`: the record the new one is copied from
+		 * (the `?from=` of the create page). Ignored unless the definition has
+		 * `duplicate` and the role may create; a value that is not an integer is
+		 * shown as not-found.
+		 */
+		copyFrom?: string | number | null;
 		/**
 		 * Below the form panel (the attachments panel goes here). Rendered only
 		 * for an existing record that has loaded, so it never runs for a
@@ -126,7 +139,7 @@
 		onDeleted?: () => void;
 	}
 
-	let { resource, id, after, actions, onClose, onSaved, onDeleted }: Props = $props();
+	let { resource, id, copyFrom, after, actions, onClose, onSaved, onDeleted }: Props = $props();
 
 	// Read once (see the component doc above); `untrack` says so explicitly.
 	const def = untrack(() => resource);
@@ -153,6 +166,13 @@
 	// it is treated as not-found immediately - load is never called for it.
 	const parsedId = typeof rawId === 'number' ? rawId : Number(rawId ?? '');
 	const idValid = !isNew && rawId !== '' && Number.isInteger(parsedId);
+
+	// #1359: the source of a duplicate. Its id is only ever used to read it -
+	// this form is still a create form, so none of the marks below use it.
+	const rawCopyFrom = untrack(() => copyFrom ?? null);
+	const copying = isNew && rawCopyFrom !== null && untrack(() => duplicateOffered(def, perms));
+	const sourceId = Number(rawCopyFrom);
+	const sourceValid = copying && rawCopyFrom !== '' && Number.isInteger(sourceId);
 
 	// Files that did not upload when this record was created (#714 F2): the edit
 	// form shows them with their reasons so they can be retried. Only peeked at
@@ -206,11 +226,19 @@
 		: idValid
 			? createFormResource(def.name, parsedId, formOptions)
 			: null;
+	// Reads the record this form shows: its own, or the duplicate's source.
+	const recordReader = !copying
+		? isNew
+			? null
+			: formResource
+		: sourceValid
+			? createFormResource(def.name, sourceId, formOptions)
+			: null;
 	// i18n layer ② (ADR-0005): inject Paraglide-backed validation messages.
 	let store = $state(createFormStore(schema, undefined, formValidationMessages()));
-	// A new record's form is ready from the start; an existing record's form
-	// is (re-)built from the loaded values in `loadForm()`.
-	let storeReady = $state(isNew);
+	// A new record's form is ready from the start; an existing record's form (and
+	// a duplicate's) is (re-)built from the loaded values in `loadForm()`.
+	let storeReady = $state(isNew && !copying);
 
 	// Issue #214: ask before leaving with unsaved edits (or mid-save). `store`
 	// is re-created by `loadForm()`, so read it at call time. Panels in
@@ -258,6 +286,7 @@
 	// ProviderError shows the not-found copy; anything else gets its own
 	// message plus a way to retry without a full page navigation.
 	async function loadForm() {
+		if (copying) return loadSource();
 		if (!formResource) return;
 		await formResource.load();
 		if (!isNew && formResource.initialValues) {
@@ -299,14 +328,30 @@
 		}
 	}
 
+	/**
+	 * #1359: fill the create form from the source record. The copied values are
+	 * the store's baseline, so leaving an untouched duplicate asks nothing.
+	 */
+	async function loadSource() {
+		if (!recordReader) return;
+		await recordReader.load();
+		if (destroyed || !isCurrentSessionScope(scope) || !recordReader.initialValues) return;
+		store = createFormStore(
+			schema,
+			duplicateValues(schema, recordReader.initialValues, def.duplicate),
+			formValidationMessages()
+		);
+		storeReady = true;
+	}
+
 	$effect(() => {
 		void loadForm();
 	});
 
 	const isNotFoundError = $derived.by(() => {
-		if (isNew) return false;
-		if (!idValid) return true;
-		const err = formResource?.error;
+		if (isNew && !copying) return false;
+		if (!(copying ? sourceValid : idValid)) return true;
+		const err = recordReader?.error;
 		return isProviderError(err) && err.body.kind === 'not_found';
 	});
 
@@ -581,14 +626,14 @@
 				{@render backToList('secondary')}
 			{/snippet}
 		</EmptyState>
-	{:else if formResource?.loading}
+	{:else if recordReader?.loading}
 		<LoadingState label={m['common.loading']()} />
-	{:else if !isNew && formResource?.error}
+	{:else if recordReader?.error}
 		<ErrorState
 			title={m['resource.loadError']()}
-			description={isInternalFailure(formResource.error)
-				? (loadFailureDetail(formResource.error) ?? undefined)
-				: loadFailureDescription(formResource.error, m['resource.loadErrorDesc']())}
+			description={isInternalFailure(recordReader.error)
+				? (loadFailureDetail(recordReader.error) ?? undefined)
+				: loadFailureDescription(recordReader.error, m['resource.loadErrorDesc']())}
 		>
 			{#snippet action()}
 				<div class="error-actions">
@@ -624,6 +669,16 @@
 				</button>
 			{/if}
 			{@render actions?.()}
+			{#if !isNew && duplicateOffered(def, perms)}
+				<button
+					type="button"
+					class="banto-btn banto-btn--secondary"
+					disabled={(formResource?.saving ?? false) || resolving}
+					onclick={() => void goto(duplicateHref(def, parsedId))}
+				>
+					{m['resource.duplicate']()}
+				</button>
+			{/if}
 			<!-- Cancel = back to the list (or close the drawer); the guard asks first if anything is unsaved. -->
 			{@render backToList('ghost')}
 		</BantoForm>

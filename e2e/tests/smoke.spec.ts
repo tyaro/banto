@@ -1877,6 +1877,158 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(dialog).toHaveCount(0);
 	});
 
+	test('3h. items: duplicate from the row menu and the detail opens a filled create form (#1359)', async () => {
+		const dialogs = trackDialogs(page);
+		const sourceName = `E2E複製元-${Date.now()}`;
+		const copyName = `${sourceName}-写し`;
+		const createdIds: number[] = [];
+		const api = (path: string, method: string, body?: unknown) =>
+			page.evaluate(
+				async ([path, method, body]) => {
+					const token =
+						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+					const response = await fetch(path!, {
+						method,
+						headers: {
+							'X-Banto-Client': 'banto',
+							'Content-Type': 'application/json',
+							Authorization: `Bearer ${token}`
+						},
+						body
+					});
+					if (!response.ok) throw new Error(`${method} ${path}: ${response.status}`);
+					const text = await response.text();
+					return text ? (JSON.parse(text) as Record<string, unknown>) : null;
+				},
+				[path, method, body === undefined ? undefined : JSON.stringify(body)] as const
+			);
+		const saved = () =>
+			page.waitForResponse(
+				(response) =>
+					new URL(response.url()).pathname === '/api/items' &&
+					response.request().method() === 'POST'
+			);
+		// A client-side navigation to the empty create form, as a link does.
+		const goToEmptyForm = () =>
+			page.evaluate(() => {
+				const link = document.createElement('a');
+				link.href = '/items/new';
+				document.body.append(link);
+				link.click();
+				link.remove();
+			});
+		const name = page.getByLabel('商品名');
+		const price = page.getByRole('spinbutton', { name: /^価格/ });
+		const unsaved = page.getByText('未保存の変更があります');
+
+		try {
+			await page.goto('/items');
+			const source = (await api('/api/items', 'POST', {
+				name: sourceName,
+				price: 123,
+				stock: 45
+			}))!;
+			const sourceId = String(source.id);
+			createdIds.push(Number(source.id));
+			const fromUrl = new RegExp(`/items/new[?]from=${sourceId}$`);
+
+			await page.goto('/items');
+			await chooseItemsMode(page, SERVER_MODE);
+			await applyColumnFilter(page, '商品名', sourceName);
+			const row = rowWithText(page, sourceName);
+			await expect(row).toBeVisible();
+
+			// The row menu: right-click, and Shift+F10 on the active cell.
+			const menu = page.getByRole('menu', { name: `ID ${sourceId} の操作`, exact: true });
+			await row.locator('[data-cell-field="id"]').click({ button: 'right' });
+			await expect(menu.getByRole('menuitem')).toHaveText(['開く', '複製']);
+			await page.keyboard.press('Escape');
+			await expect(menu).toBeHidden();
+			await page.keyboard.press('Shift+F10');
+			await expect(menu).toBeVisible();
+			await menu.getByRole('menuitem', { name: '複製', exact: true }).click();
+
+			await expect(page).toHaveURL(fromUrl);
+			await expect(name).toHaveValue(sourceName);
+			await expect(price).toHaveValue('123');
+			await expect(page.getByLabel('在庫')).toHaveValue('45');
+			await expect(unsaved).toHaveCount(0);
+
+			// An untouched copy is left without a question, and the empty form is empty.
+			await goToEmptyForm();
+			await expect(page).toHaveURL(/\/items\/new$/);
+			await expect(name).toHaveValue('');
+			expect(dialogs.messages).toEqual([]);
+
+			// Edited: the same move asks once.
+			await page.goto(`/items/new?from=${sourceId}`);
+			await expect(name).toHaveValue(sourceName);
+			await name.fill(copyName);
+			dialogs.answer(true);
+			await goToEmptyForm();
+			await expect(page).toHaveURL(/\/items\/new$/);
+			await expect(name).toHaveValue('');
+			expect(dialogs.messages).toEqual([LEAVE_PROMPT]);
+
+			// Save a changed copy: a new record, the source as it was.
+			await page.goto(`/items/new?from=${sourceId}`);
+			await expect(name).toHaveValue(sourceName);
+			await name.fill(copyName);
+			const created = saved();
+			await page.getByRole('button', { name: '保存', exact: true }).click();
+			const copy = (await (await created).json()) as { id: number; name: string };
+			createdIds.push(copy.id);
+			expect(copy.id).not.toBe(source.id);
+			expect(copy.name).toBe(copyName);
+			await expect(page).toHaveURL(/\/items$/);
+			expect(await api(`/api/items/${sourceId}`, 'GET')).toMatchObject({
+				name: sourceName,
+				price: 123,
+				stock: 45,
+				version: source.version
+			});
+
+			// The drawer's button; with unsaved edits it asks first.
+			await applyColumnFilter(page, '商品名', sourceName);
+			const sourceRow = rowWithText(page, sourceName).filter({ hasNotText: copyName });
+			const drawer = await openInDrawer(page, sourceRow, sourceId);
+			await drawer.getByRole('spinbutton', { name: /^価格/ }).fill('999');
+			dialogs.answer(false);
+			await drawer.getByRole('button', { name: '複製', exact: true }).click();
+			await expect.poll(() => dialogs.messages.length).toBe(2);
+			await expect(drawer).toBeVisible();
+			dialogs.answer(true);
+			await drawer.getByRole('button', { name: '複製', exact: true }).click();
+			await expect(page).toHaveURL(fromUrl);
+			// The saved values, not the discarded edit; saving unchanged works.
+			await expect(price).toHaveValue('123');
+			const unchanged = saved();
+			await page.getByRole('button', { name: '保存', exact: true }).click();
+			createdIds.push(((await (await unchanged).json()) as { id: number }).id);
+			await expect(page).toHaveURL(/\/items$/);
+
+			// The full page's button.
+			await page.goto(`/items/${sourceId}`);
+			await page.getByRole('button', { name: '複製', exact: true }).click();
+			await expect(page).toHaveURL(fromUrl);
+			await expect(name).toHaveValue(sourceName);
+			expect(dialogs.messages).toHaveLength(3);
+
+			// No such source: not-found, never an empty form.
+			for (const from of ['999999999', 'abc']) {
+				await page.goto(`/items/new?from=${from}`);
+				await expect(page.getByText('商品が見つかりません')).toBeVisible();
+				await expect(name).toHaveCount(0);
+			}
+			await page.goto('/items');
+			await clearColumnFilter(page, '商品名');
+		} finally {
+			dialogs.stop();
+			// Keep the item count at its seed baseline for later scenarios.
+			for (const id of createdIds) await api(`/api/items/${id}`, 'DELETE');
+		}
+	});
+
 	test('4. CSV export downloads a UTF-8-BOM CSV file', async () => {
 		await page.goto('/items');
 
@@ -2904,8 +3056,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(viewerDrawer.getByRole('button', { name: 'アップロード' })).toHaveCount(0);
 		}
 		await expect(viewerDrawer.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+		// #1359: no "duplicate" without the create permission, and no row menu.
+		await expect(viewerDrawer.getByRole('button', { name: '複製', exact: true })).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(viewerDrawer).toBeHidden();
+		await anyRow.locator('[data-cell-field="id"]').click({ button: 'right' });
+		await expect(page.getByRole('menu')).toHaveCount(0);
 
 		// #1354: a viewer can select rows and export them, and is offered no delete.
 		const bar = page.getByRole('group', { name: '一括操作' });

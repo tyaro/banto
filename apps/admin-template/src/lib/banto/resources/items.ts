@@ -211,6 +211,9 @@ export const itemsResource = defineResource({
 	// #713: items has the bulk delete on both transports (`rest/items.rs`,
 	// `items_bulk_delete`), so the list offers it.
 	bulkDelete: true,
+	// #1359: no field of an item has to be unique, so nothing is excluded.
+	// `routes/(app)/items/new/+page.svelte` passes `copyFrom`.
+	duplicate: true,
 	list: {
 		// Both, as the demo of the "View" menu's switch (a new resource gets
 		// `server` only by default, ADR-0030 decision 3).

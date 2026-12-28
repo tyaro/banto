@@ -29,6 +29,15 @@ export function detailHref(definition: Pick<AppResourceDefinition, 'path'>, id: 
 	return resolveAppPath(`${definition.path}/${encodeURIComponent(String(id))}` as AppPath);
 }
 
+/** The create form, filled from record `id` (#1359). */
+export function duplicateHref(
+	definition: Pick<AppResourceDefinition, 'path'>,
+	id: string | number
+) {
+	const create = resolveAppPath(`${definition.path}/new` as AppPath);
+	return `${create}?from=${encodeURIComponent(String(id))}`;
+}
+
 export function resourceColumns(
 	definition: AppResourceDefinition,
 	openCell?: Snippet<[ResourceRow]>
