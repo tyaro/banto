@@ -21,6 +21,7 @@
 - **Tauri コマンド `users_set_disabled`**。REST の `PUT /api/users/{id}/disabled` は `users_router` に入っているので、タグを上げれば使える。デスクトップ側はアプリのコードなので、テンプレートの `users_set_disabled`・`users_set_disabled_body`（`src-tauri/src/lib.rs`）を写し、`generate_handler!` に足す。中身は `banto_server::routes::set_user_disabled` を呼び、返った `audit` を記録するだけ。`scripts/verify-architecture.mjs` を写しているなら、対の表に `users_set_disabled` の行が要る。
 - **管理者を数える自前の SQL**。「管理者が 1 人以上いるか」「最後の管理者か」を `users` への自前の SQL で決めている所は、`UsersService::has_admin` に替えるか、`disabled_at IS NULL` を条件に足す。無効な管理者を数えたままだと、ログインできる管理者がいなくなる操作を通してしまう。
 - **`UserSummary` を Rust で組み立てている・`..` なしで分解している下流**。項目 `disabled_at` が増えたので、コンパイルが落ちる。`disabled_at: None` を足す。
+- **画面**。ユーザー管理の「状態」の列と無効化の操作、監査ログの表示はコピーしたテンプレートのコードなので、要るアプリは changelog の「B」の画面のファイルと文言の鍵を取り込む。`UserSummary` を TypeScript で組み立てている所には `disabledAt: null` を足す。
 - **切れないもの**。無効にした人が発行した機械トークンは、発行者に結び付いていないので残る。要らなければ別に失効させる。パスワードなしで入る端末・公開の閲覧も、アカウントを使っていないので影響しない。無効にする前のバックアップへ復元すると、無効化は戻る（復元の後にやり直す）。
 - **確かめ方**: 管理者で `PUT /api/users/{id}/disabled`（`{"disabled": true}`）を呼び、その人の LAN とデスクトップのセッションが次の操作で切れること、ログインがパスワード違いと同じ応答で断られること、監査に `disable` と、理由つきの `login_failed` が残ること。`{"disabled": false}` で戻し、前のセッションは戻らず、新しいログインは通ること。
 
