@@ -13,6 +13,7 @@
  * entries shaped as `{ field, before, after }` or `{ field, masked: true }`.
  */
 import { resources } from '#lib/banto/resources/index.js';
+import { formatStoredDateTime } from '#lib/banto/dateTime.js';
 import * as m from '#lib/paraglide/messages.js';
 
 export interface AuditChange {
@@ -30,15 +31,36 @@ function stringList(value: unknown): string[] | undefined {
 	return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : undefined;
 }
 
+/** The actions whose `detail.changes` is read as the field table. */
+const CHANGE_ACTIONS: readonly string[] = ['create', 'update', 'delete', 'disable', 'enable'];
+
 /**
- * `null` unless a create/update/delete record has a `changes` array. Older
+ * The refusal reason of a failed login / proof issue that the screen can say in
+ * words (Issue #1351); `null` for anything else, which stays as raw `detail`.
+ */
+export function auditRefusalReason(
+	action: string | null | undefined,
+	detail: string | null | undefined
+): 'account_disabled' | null {
+	if ((action !== 'login_failed' && action !== 'issue_failed') || !detail) return null;
+	try {
+		const parsed: unknown = JSON.parse(detail);
+		const reason = (parsed as { reason?: unknown } | null)?.reason;
+		return reason === 'account_disabled' ? reason : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * `null` unless a create/update/delete/disable/enable record has a `changes` array. Older
  * records and unrelated operations keep their existing detail display.
  */
 export function parseAuditChanges(
 	action: string | null | undefined,
 	detail: string | null | undefined
 ): AuditChange[] | null {
-	if (action !== 'create' && action !== 'update' && action !== 'delete') return null;
+	if (!action || !CHANGE_ACTIONS.includes(action)) return null;
 	if (!detail) return null;
 	let parsed: unknown;
 	try {
@@ -111,6 +133,7 @@ export function auditFieldLabel(resource: string, field: string): string {
 		if (field === 'displayName') return m['common.displayName']();
 		if (field === 'role') return m['common.role']();
 		if (field === 'permissions') return m['common.permissions']();
+		if (field === 'disabledAt') return m['common.accountStatus']();
 	}
 	const def = resources.find((r) => r.name === resource);
 	// `ResourceDefinition.schema` is `unknown` (admin-core does not know the form library).
@@ -130,6 +153,13 @@ export function formatAuditValue(value: unknown, resource?: string, field?: stri
 		if (value === 'admin') return m['role.admin']();
 		if (value === 'editor') return m['role.editor']();
 		if (value === 'viewer') return m['role.viewer']();
+	}
+	// `disabledAt`: `null` is an enabled account, a timestamp a disabled one.
+	if (resource === 'users' && field === 'disabledAt') {
+		if (value === null) return m['common.accountEnabled']();
+		if (typeof value === 'string') {
+			return m['common.accountDisabledSince']({ at: formatStoredDateTime(value) });
+		}
 	}
 	if (value === null || value === undefined) return '-';
 	if (typeof value === 'string') return value === '' ? '""' : value;

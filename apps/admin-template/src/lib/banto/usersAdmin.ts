@@ -56,6 +56,8 @@ export interface UserSummary {
 	 */
 	kind: UserKind;
 	createdAt: string;
+	/** When the account was disabled (Issue #1351; same format as `createdAt`), `null` while enabled. */
+	disabledAt: string | null;
 	/** Optimistic-lock version (Issue #651); send back the one read when the form opened. */
 	version: number;
 	/**
@@ -259,6 +261,45 @@ export async function deleteUser(id: number, version?: number): Promise<void> {
 		method: 'DELETE',
 		expectNoContent: true
 	});
+}
+
+/**
+ * Disable (`disabled = true`) or re-enable an account (Issue #1351) and return
+ * the row afterwards. `version` as for `updateUser`: a stale one is a
+ * `conflict` ProviderError. Asking for the state the row is already in
+ * succeeds and changes nothing.
+ */
+export async function setUserDisabled(
+	id: number,
+	disabled: boolean,
+	version?: number
+): Promise<UserSummary> {
+	if (!isUsersAdminWritable()) throw demoModeError();
+	if (getBantoMode() === 'tauri') {
+		return invokeCommand<UserSummary>('users_set_disabled', {
+			id,
+			disabled,
+			version: version ?? null
+		});
+	}
+	return httpRequest<UserSummary>(`/api/users/${id}/disabled`, {
+		method: 'PUT',
+		body: { disabled, version }
+	});
+}
+
+/**
+ * Why the signed-in user may not disable `user`, or `null` when they may try
+ * (the server still decides, e.g. for the last administrator). "Self" is only
+ * judged for an account session (`accountId`): a grant has no row of its own.
+ */
+export function disableBlockedReason(
+	user: Pick<UserSummary, 'kind' | 'username'>,
+	identity: { id: string; accountId?: string } | null
+): 'builtin' | 'self' | null {
+	if (user.kind === 'builtin') return 'builtin';
+	if (identity?.accountId && identity.id === user.username) return 'self';
+	return null;
 }
 
 /**

@@ -16,6 +16,7 @@ export const DEMO_USERS: readonly UserSummary[] = [
 		role: 'admin',
 		kind: 'builtin',
 		createdAt: '2026-01-05T09:00:00Z',
+		disabledAt: null,
 		version: 1,
 		permissions: []
 	},
@@ -26,6 +27,7 @@ export const DEMO_USERS: readonly UserSummary[] = [
 		role: 'admin',
 		kind: 'account',
 		createdAt: '2026-01-06T09:30:00Z',
+		disabledAt: null,
 		version: 1,
 		permissions: []
 	},
@@ -36,6 +38,7 @@ export const DEMO_USERS: readonly UserSummary[] = [
 		role: 'editor',
 		kind: 'account',
 		createdAt: '2026-02-12T10:15:00Z',
+		disabledAt: null,
 		version: 2,
 		permissions: []
 	},
@@ -46,6 +49,7 @@ export const DEMO_USERS: readonly UserSummary[] = [
 		role: 'editor',
 		kind: 'account',
 		createdAt: '2026-03-03T13:40:00Z',
+		disabledAt: null,
 		version: 1,
 		permissions: []
 	},
@@ -56,6 +60,7 @@ export const DEMO_USERS: readonly UserSummary[] = [
 		role: 'viewer',
 		kind: 'account',
 		createdAt: '2026-04-20T08:05:00Z',
+		disabledAt: '2026-05-11T17:30:00Z',
 		version: 1,
 		permissions: []
 	}

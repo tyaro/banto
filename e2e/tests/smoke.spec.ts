@@ -3097,6 +3097,130 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		}
 	});
 
+	test('5c. users: a disabled account loses its session and cannot log in until it is enabled again (#1351)', async ({
+		browser
+	}) => {
+		test.setTimeout(60_000);
+		// Its own account: the viewer of scenario 6 is left alone.
+		const username = 'e2e-disable';
+		await page.goto('/users');
+		await expect(rowWithText(page, ADMIN_USERNAME)).toBeVisible();
+		const panel = page.locator('.edit-column');
+		const row = rowWithText(page, username);
+		const status = row.locator('[data-cell-field="status"]');
+		const disable = panel.getByRole('button', { name: '無効にする', exact: true });
+		const enable = panel.getByRole('button', { name: '有効に戻す', exact: true });
+		async function selectUserRow(name: string): Promise<void> {
+			await rowWithText(page, name).locator('[data-cell-field="username"]').click();
+			await page.keyboard.press('Enter');
+			await expect(panel.getByRole('heading', { level: 2 })).toContainText(name);
+		}
+
+		if ((await row.count()) === 0) {
+			const createForm = await openUserCreate(page);
+			await createForm.getByLabel('ユーザー名').fill(username);
+			await createForm.getByLabel('パスワード（8文字以上）').fill(VIEWER_PASSWORD);
+			await createForm.getByLabel('表示名').fill('E2E無効化対象');
+			await createForm.getByLabel('ロール').selectOption('viewer');
+			await createForm.getByRole('button', { name: '作成' }).click();
+		}
+		await expect(row).toBeVisible();
+		await selectUserRow(username);
+		// Left disabled by an earlier attempt of this run.
+		if ((await status.innerText()).trim() === '無効') {
+			await confirmInDialog(page, enable, {
+				title: 'ユーザーを有効に戻す',
+				confirm: '有効に戻す'
+			});
+		}
+		await expect(status).toHaveText('有効');
+
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		try {
+			const other = await context.newPage();
+			async function logIn(password: string): Promise<void> {
+				await other.goto('/login');
+				await other.getByLabel('ユーザー名').fill(username);
+				await other.getByLabel('パスワード', { exact: true }).fill(password);
+				await other.getByRole('button', { name: 'ログイン' }).click();
+			}
+			const loginError = other.locator('p.error[role="alert"]');
+			await logIn(`${VIEWER_PASSWORD}x`);
+			await expect(loginError).toBeVisible();
+			const wrongPassword = await loginError.innerText();
+			await logIn(VIEWER_PASSWORD);
+			await expect(other).toHaveURL(/\/dashboard$/);
+
+			// A typed, unsaved name survives the disabling, and saving it
+			// afterwards is not a conflict with our own write.
+			const displayName = panel.getByLabel('表示名', { exact: true });
+			await displayName.fill('E2E無効化対象（入力中）');
+			await confirmInDialog(page, disable, { title: 'ユーザーの無効化', confirm: '無効にする' });
+			await expect(status).toHaveText('無効');
+			await expect(page.getByText(`${username} を無効にしました`, { exact: true })).toBeVisible();
+			await expect(panel.getByText('このアカウントは無効です', { exact: false })).toBeVisible();
+			await expect(enable).toBeFocused();
+			await expect(displayName).toHaveValue('E2E無効化対象（入力中）');
+			await panel.getByRole('button', { name: '保存', exact: true }).click();
+			await expect(row.locator('[data-cell-field="displayName"]')).toHaveText(
+				'E2E無効化対象（入力中）'
+			);
+			await expect(status).toHaveText('無効');
+
+			// The open session ends at its next request.
+			await other.goto('/items');
+			await expect(other).toHaveURL(/\/login$/);
+			await logIn(VIEWER_PASSWORD);
+			await expect(loginError).toHaveText(wrongPassword);
+			await expect(other).toHaveURL(/\/login$/);
+
+			// Not the own account.
+			await selectUserRow(ADMIN_USERNAME);
+			await expect(disable).toBeDisabled();
+			await expect(disable).toHaveAccessibleDescription('自分自身は無効にできません。');
+
+			// Back again, from the row menu this time.
+			await row.locator('[data-cell-field="username"]').click({ button: 'right' });
+			await confirmInDialog(page, page.getByRole('menuitem', { name: '有効に戻す' }), {
+				title: 'ユーザーを有効に戻す',
+				confirm: '有効に戻す'
+			});
+			await expect(status).toHaveText('有効');
+			// The menu acts on its row without moving the selection.
+			await expect(panel.getByRole('heading', { level: 2 })).toContainText(ADMIN_USERNAME);
+			await logIn(VIEWER_PASSWORD);
+			await expect(other).toHaveURL(/\/dashboard$/);
+		} finally {
+			await context.close();
+		}
+
+		await page.goto('/audit-log');
+		for (const [action, before, after] of [
+			['無効化', '有効', '無効（'],
+			['有効化', '無効（', '有効']
+		]) {
+			await page
+				.getByRole('row')
+				.filter({ has: page.getByRole('gridcell', { name: action, exact: true }) })
+				.first()
+				.locator('[data-cell-field="action"]')
+				.click();
+			const changes = page.getByTestId('audit-changes');
+			await expect(changes.getByRole('rowheader', { name: '状態' })).toBeVisible();
+			const cells = changes.getByRole('row').filter({ hasText: '状態' }).getByRole('cell');
+			await expect(cells.nth(0)).toContainText(before);
+			await expect(cells.nth(1)).toContainText(after);
+		}
+		await page
+			.getByRole('row')
+			.filter({ has: page.getByRole('gridcell', { name: 'ログイン失敗', exact: true }) })
+			.filter({ hasText: username })
+			.first()
+			.locator('[data-cell-field="action"]')
+			.click();
+		await expect(page.locator('section.detail')).toContainText('アカウントが無効です');
+	});
+
 	test('6. viewer role: no admin nav entries, no items create button; #215 list state does not leak to a different user logging in', async () => {
 		// #215/#255 review (P2): the admin sets a filter/sort and opens a row
 		// right before logging out - none of it may resurrect for the VIEWER

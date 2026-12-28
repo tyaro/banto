@@ -56,7 +56,11 @@
 	import { saveAuditCsvFile } from '#lib/banto/csvFile.js';
 	import { gridMessages } from '#lib/banto/i18n.js';
 	import AuditChanges from '#lib/resource/AuditChanges.svelte';
-	import { auditDetailRest, parseAuditChanges } from '#lib/resource/auditChanges.js';
+	import {
+		auditDetailRest,
+		auditRefusalReason,
+		parseAuditChanges
+	} from '#lib/resource/auditChanges.js';
 	import { auditTargetHref } from '#lib/resource/auditTarget.js';
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
 
@@ -70,6 +74,8 @@
 		create: m['audit.actionCreate'](),
 		update: m['audit.actionUpdate'](),
 		delete: m['audit.actionDelete'](),
+		disable: m['audit.actionDisable'](),
+		enable: m['audit.actionEnable'](),
 		login: m['audit.actionLogin'](),
 		login_failed: m['audit.actionLoginFailed'](),
 		logout: m['audit.actionLogout'](),
@@ -361,6 +367,7 @@
 	// #597: an `update` record with `changes` shows the field table instead of
 	// the raw JSON (the rest of detail stays below); older records and other operations keep the JSON.
 	const selectedChanges = $derived.by(() => parseAuditChanges(selected?.action, selected?.detail));
+	const selectedReason = $derived.by(() => auditRefusalReason(selected?.action, selected?.detail));
 	// #597 stage 2: the link to the record the audit record is about (none for
 	// delete, an unregistered resource, or no entity id). Sample rows (demo) have
 	// no link either: their entity ids do not match any record shown elsewhere (#712).
@@ -535,6 +542,10 @@
 						label={resultLabel(selected.result)}
 					/>
 				</dd>
+				{#if selectedReason === 'account_disabled'}
+					<dt>{m['audit.colReason']()}</dt>
+					<dd>{m['audit.reasonAccountDisabled']()}</dd>
+				{/if}
 			</dl>
 			{#if selectedChanges}
 				<h4>{m['resource.changesCaption']()}</h4>
