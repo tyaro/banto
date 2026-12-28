@@ -9,7 +9,7 @@ import {
 	inputTypedDuringSave,
 	keptEditsOverTheirs,
 	lockVersionOf,
-	recalculatedToSend,
+	resendAgainst,
 	resolvedValues,
 	sameValue
 } from './conflict';
@@ -129,7 +129,7 @@ describe('lockVersionOf', () => {
 
 describe('inputTypedDuringSave', () => {
 	it('returns only the fields typed during the save', () => {
-		expect(inputTypedDuringSave({ name: 'a', price: 5 }, { name: 'a', price: 4 })).toEqual({
+		expect(inputTypedDuringSave({ name: 'a', price: 5 }, { name: 'a', price: 4 }, {})).toEqual({
 			price: 5
 		});
 	});
@@ -137,10 +137,19 @@ describe('inputTypedDuringSave', () => {
 	it('never returns the lock version (a stale one must not undo the saved version)', () => {
 		// version-only conflict -> auto re-send: the store still held version 1
 		// while 2 was sent and 3 came back.
-		expect(inputTypedDuringSave({ name: 'a', version: 1 }, { name: 'a', version: 2 })).toEqual({});
-		expect(inputTypedDuringSave({ name: 'b', version: 1 }, { name: 'a', version: 2 })).toEqual({
+		expect(inputTypedDuringSave({ name: 'a', version: 1 }, { name: 'a', version: 2 }, {})).toEqual(
+			{}
+		);
+		expect(inputTypedDuringSave({ name: 'b', version: 1 }, { name: 'a', version: 2 }, {})).toEqual({
 			name: 'b'
 		});
+	});
+
+	it('compares a field that was not sent (hidden) with the record before the save', () => {
+		const sent = { quantity: 3 };
+		const before = { quantity: 2, price: 100 };
+		expect(inputTypedDuringSave({ quantity: 3, price: 100 }, sent, before)).toEqual({});
+		expect(inputTypedDuringSave({ quantity: 3, price: 120 }, sent, before)).toEqual({ price: 120 });
 	});
 });
 
@@ -170,7 +179,8 @@ describe('computed fields in a conflict (#1353)', () => {
 		const conflicts = conflictFields(names, loaded, current, draft);
 		expect(conflicts.map((c) => c.field)).toEqual(['price']);
 		const chosen = resolvedValues(draft, current, conflicts, { price: 'theirs' });
-		expect(recalculatedToSend(schema, store.values, chosen, current)).toEqual({
+		const form = { ...store.values, ...chosen };
+		expect(resendAgainst(schema, { form, sent: chosen, base: loaded, current }).sent).toEqual({
 			quantity: 3,
 			price: 150,
 			amount: 450,
@@ -185,12 +195,86 @@ describe('computed fields in a conflict (#1353)', () => {
 		const current = { ...loaded, amount: 180, version: 2 };
 		expect(conflictFields(names, loaded, current, loaded)).toEqual([]);
 		const chosen = resolvedValues(loaded, current, [], {});
-		expect(recalculatedToSend(schema, loaded, chosen, current).amount).toBe(180);
+		const args = { form: loaded, sent: chosen, base: loaded, current };
+		expect(resendAgainst(schema, args).sent.amount).toBe(180);
 	});
 
-	it('reads an input the sent values leave out (hidden) from the form', () => {
-		const sent = { quantity: 2, amount: 0 };
-		expect(recalculatedToSend(schema, loaded, sent, loaded)).toEqual({ quantity: 2, amount: 200 });
+	/** The price as a field the user does not edit: hidden, `readonly`, or both. */
+	const withPrice = (extra: Partial<FormSchema['fields'][number]>): FormSchema => ({
+		fields: schema.fields.map((f) => (f.name === 'price' ? { ...f, ...extra } : f))
+	});
+	const hidden = { visibleWhen: () => false };
+
+	it.each([
+		['hidden and readonly', { ...hidden, readonly: true }],
+		['readonly', { readonly: true }]
+	])('re-sends without a dialog on their price when it is %s', (_, extra) => {
+		const s = withPrice(extra);
+		const store = createFormStore(s, loaded);
+		store.setValue('quantity', 3);
+		const draft = store.submitValues;
+		const current = { ...loaded, price: 150, amount: 300, version: 2 };
+		expect(conflictFields(editableFieldNames(s), loaded, current, draft)).toEqual([]);
+		const sent = resolvedValues(draft, current, [], {});
+		const result = resendAgainst(s, { form: store.values, sent, base: loaded, current });
+		expect(result.sent).toMatchObject({ quantity: 3, amount: 450 });
+		expect('price' in result.sent).toBe(!('visibleWhen' in extra));
+		expect(result.form).toMatchObject({ quantity: 3, price: 150, amount: 450 });
+	});
+
+	it('uses their hidden price for the chosen values, and when mine is kept', () => {
+		const s = withPrice(hidden);
+		const store = createFormStore(s, loaded);
+		store.setValue('quantity', 3);
+		const draft = store.submitValues;
+		const current = { quantity: 5, price: 150, amount: 750, version: 2 };
+		const conflicts = conflictFields(editableFieldNames(s), loaded, current, draft);
+		for (const [choice, quantity] of [
+			['mine', 3],
+			['theirs', 5]
+		] as const) {
+			const sent = resolvedValues(draft, current, conflicts, { quantity: choice, price: 'mine' });
+			const form = { ...store.values, ...sent };
+			const result = resendAgainst(s, { form, sent, base: loaded, current });
+			const amount = quantity * 150;
+			expect(result.sent).toEqual({ quantity, amount, version: 2 });
+			expect(result.form).toMatchObject({ quantity, price: 150, amount });
+		}
+		// "Take theirs" must not blank the hidden price.
+		const kept = keptEditsOverTheirs(['price'], loaded, { ...loaded, quantity: 5 }, draft);
+		expect(kept).toStrictEqual({});
+	});
+
+	it('sends the amount of the price the server keeps, not of one typed and then hidden', () => {
+		const s = withPrice(hidden);
+		const form = { ...loaded, quantity: 3, price: 120, amount: 360 };
+		const current = { ...loaded, price: 150, amount: 300, version: 2 };
+		const sent = { quantity: 3, amount: 360, version: 2 };
+		const result = resendAgainst(s, { form, sent, base: loaded, current });
+		expect(result.sent.amount).toBe(450);
+		// The typed price stays in the form as unsaved input.
+		expect(result.form).toMatchObject({ price: 120, amount: 360 });
+	});
+
+	it('reads an input the record does not have from the form', () => {
+		const { price: _price, ...record } = loaded;
+		const form = { ...loaded, quantity: 3, amount: 300 };
+		const sent = { quantity: 3, amount: 300, version: 1 };
+		const result = resendAgainst(schema, { form, sent, base: record, current: record });
+		expect(result.sent.amount).toBe(300);
+	});
+
+	it('keeps typing during a save on top of a hidden price the server changed', () => {
+		const s = withPrice(hidden);
+		const sent = { quantity: 2, amount: 200 };
+		for (const row of [{ price: 150, amount: 300 }, {}]) {
+			const saved: Record<string, unknown> = { ...loaded, ...sent, ...row };
+			const form = { ...loaded, quantity: 7, amount: 700 };
+			const typed = inputTypedDuringSave(form, sent, loaded);
+			expect(typed).toEqual({ quantity: 7, amount: 700 });
+			const shown = recalculated(s, { ...saved, ...typed }, saved);
+			expect(shown.amount).toBe(7 * Number(saved.price));
+		}
 	});
 
 	it('computes the amount of a duplicate and leaves the record untouched on edit', () => {
