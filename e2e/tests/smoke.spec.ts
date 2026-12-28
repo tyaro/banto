@@ -2602,6 +2602,112 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(grid).toHaveAttribute('aria-rowcount', String(rowCountBefore - E2E_IMPORT_ROWS));
 	});
 
+	// #1352: the column mapping of CSV import. Own prefix; the rows are deleted at the end.
+	test('4e. CSV import: headers are matched by label, other headers are mapped on screen and remembered', async () => {
+		test.setTimeout(120_000);
+		await page.goto('/items');
+		const fileInput = page.locator('input[type="file"][accept=".csv,.txt"]');
+		const panel = page.locator('section.import-panel');
+		const runButton = panel.getByRole('button', { name: 'インポート実行' });
+		const toggle = panel.getByRole('button', { name: '列の対応を変更' });
+		const target = (column: string) =>
+			panel.getByRole('combobox', { name: `「${column}」の取り込み先` });
+		const prefix = `E2E対応-${Date.now()}`;
+		const file = (header: string, suffix: string) => ({
+			name: 'mapping.csv',
+			mimeType: 'text/csv',
+			buffer: Buffer.from(`${header}\n${prefix}-${suffix},100,1`, 'utf-8')
+		});
+		const cancel = () => panel.getByRole('button', { name: 'キャンセル' }).click();
+
+		try {
+			// On-screen labels as headers: ready as it is, the table closed.
+			await fileInput.setInputFiles(file('商品名,価格,在庫', 'label'));
+			await expect(panel.getByText('インポート準備完了')).toBeVisible();
+			await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+			await expect(panel.getByRole('combobox')).toHaveCount(0);
+			await expect(runButton).toBeEnabled();
+			await cancel();
+
+			// Unknown headers: the table is open and nothing runs until the
+			// required fields are chosen.
+			await fileInput.setInputFiles(file('品名,単価,数量', 'mapped'));
+			await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+			await expect(panel.getByText('必須列が不足しています')).toBeVisible();
+			await expect(runButton).toBeDisabled();
+			await target('品名').selectOption({ label: '商品名' });
+			await target('単価').selectOption({ label: '価格' });
+			await expect(target('数量').locator('option', { hasText: '価格' })).toBeDisabled();
+			await expect(runButton).toBeDisabled();
+			await target('数量').focus();
+			await target('数量').selectOption({ label: '在庫' });
+			await expect(target('数量')).toBeFocused();
+			await expect(runButton).toBeEnabled();
+			await runButton.click();
+			await expect(page.getByText('インポートしました（新規1件・更新0件）')).toBeVisible();
+			await expect(panel).toHaveCount(0);
+
+			// The same header again: last time's mapping.
+			await fileInput.setInputFiles(file('品名,単価,数量', 'again'));
+			await expect(panel.getByText('前回の対応を使いました')).toBeVisible();
+			await expect(runButton).toBeEnabled();
+			await toggle.click();
+			await expect(target('単価')).toHaveValue('price');
+
+			// Forgotten: back to the automatic mapping, now and for the next file.
+			await panel.getByRole('button', { name: '覚えた対応を消して、自動の対応に戻す' }).click();
+			await expect(target('単価')).toHaveValue('');
+			await expect(toggle).toBeFocused();
+			await cancel();
+
+			// Not to be remembered: used for this import only.
+			await fileInput.setInputFiles(file('品名,単価,数量', 'once'));
+			await expect(panel.getByText('必須列が不足しています')).toBeVisible();
+			await target('品名').selectOption({ label: '商品名' });
+			await target('単価').selectOption({ label: '価格' });
+			await target('数量').selectOption({ label: '在庫' });
+			await panel.getByRole('checkbox', { name: /この端末に覚える/ }).uncheck();
+			await runButton.click();
+			await expect(panel).toHaveCount(0);
+			await fileInput.setInputFiles(file('品名,単価,数量', 'after'));
+			await expect(panel.getByText('必須列が不足しています')).toBeVisible();
+			await expect(panel.getByText('前回の対応を使いました')).toHaveCount(0);
+			await cancel();
+
+			// An ID picked by hand is warned about.
+			await fileInput.setInputFiles(file('商品名,価格,番号', 'id'));
+			await expect(panel.getByText('このアプリの ID として扱います', { exact: false })).toHaveCount(
+				0
+			);
+			await target('番号').selectOption({ label: 'ID' });
+			await expect(
+				panel.getByText('このアプリの ID として扱います', { exact: false })
+			).toBeVisible();
+			await cancel();
+		} finally {
+			await page.evaluate(async (prefix) => {
+				const token =
+					localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+				const headers = {
+					'X-Banto-Client': 'banto',
+					Authorization: `Bearer ${token}`,
+					'Content-Type': 'application/json'
+				};
+				const listed = await fetch('/api/items/list', {
+					method: 'POST',
+					headers,
+					body: JSON.stringify({ sort: [], filters: [], search: prefix })
+				});
+				if (!listed.ok) throw new Error(`list failed: ${listed.status}`);
+				const { rows } = (await listed.json()) as { rows: { id: number; name: string }[] };
+				for (const row of rows.filter((r) => r.name.startsWith(prefix))) {
+					const res = await fetch(`/api/items/${row.id}`, { method: 'DELETE', headers });
+					if (!res.ok) throw new Error(`delete failed: ${res.status}`);
+				}
+			}, prefix);
+		}
+	});
+
 	test('5. user management: create a viewer account and preserve selection across replies', async () => {
 		test.setTimeout(60_000);
 		await page.goto('/users');
