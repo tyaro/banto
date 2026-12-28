@@ -602,6 +602,91 @@ test('テンプレートのコピーに生成し、2 つ目のリソースも続
 	});
 });
 
+test('machineTokens は真偽値だけで、既定は無効', () => {
+	const fields = ORDERS.fields;
+	assert.equal(normalizeSpec('orders', ORDERS).machineTokens, false);
+	assert.equal(normalizeSpec('orders', { fields, machineTokens: true }).machineTokens, true);
+	for (const bad of ['true', 1, null, {}])
+		assert.throws(
+			() => normalizeSpec('orders', { fields, machineTokens: bad }),
+			/"machineTokens" は true か false で書いてください。/,
+			JSON.stringify(bad)
+		);
+	// 有効のときだけ import する型と、行の型の名前が重なる。
+	assert.equal(normalizeSpec('machine_accesses', { fields }).rowType, 'MachineAccess');
+	assert.throws(
+		() => normalizeSpec('machine_accesses', { fields, machineTokens: true }),
+		/"MachineAccess" は生成したコードが使う型と重なります/
+	);
+	// 有効のときだけ使う引数・関数の名前と、リソース名が重なる（無効なら今までどおり使える）。
+	for (const name of ['tokens', 'require_auth_or_machine']) {
+		assert.equal(normalizeSpec(name, { fields }).name, name);
+		assert.throws(
+			() => normalizeSpec(name, { fields, machineTokens: true }),
+			/"machineTokens": true で生成するコードの変数名と重なります/,
+			name
+		);
+	}
+});
+
+test('machineTokens は REST の生成物と router の差し込みだけを変え、無効なら何も変えない', () => {
+	withCopy((dir) => {
+		const contents = (plan) =>
+			new Map([...plan.created, ...plan.edited].map(({ file, content }) => [file, content]));
+		const plain = contents(planAddResource(dir, 'orders', ORDERS));
+		const off = contents(planAddResource(dir, 'orders', { ...ORDERS, machineTokens: false }));
+		assert.deepEqual(off, plain);
+		const rest = `${APP}/core/src/rest/orders.rs`;
+		const restMod = `${APP}/core/src/rest/mod.rs`;
+		assert.doesNotMatch(plain.get(rest), /machine|MACHINE|bmt_/i);
+		assert.match(plain.get(rest), /use banto_server::\{require_auth, ApiError, AuthState\};/);
+
+		const on = contents(planAddResource(dir, 'orders', { ...ORDERS, machineTokens: true }));
+		assert.deepEqual(
+			[...on.keys()].filter((file) => on.get(file) !== plain.get(file)).sort(),
+			[restMod, rest].sort()
+		);
+		assert.match(
+			on.get(rest),
+			new RegExp(
+				[
+					'const MACHINE_ROUTES: &\\[\\(&str, &str\\)\\] = &\\[',
+					'    \\("GET", "/api/orders/\\{id\\}"\\),',
+					'    \\("PUT", "/api/orders/\\{id\\}"\\),',
+					'    \\("DELETE", "/api/orders/\\{id\\}"\\),',
+					'    \\("POST", "/api/orders"\\),',
+					'    \\("POST", "/api/orders/list"\\),',
+					'\\];'
+				].join('\n')
+			)
+		);
+		// read と write の両方の router が、許可表つきの認証を使う。
+		assert.equal(on.get(rest).match(/routes: MACHINE_ROUTES,/g).length, 2);
+		assert.doesNotMatch(on.get(rest), /from_fn_with_state\(auth, require_auth\)/);
+		// items のファイルには依存しない（display プリセットで消える）。
+		assert.doesNotMatch(on.get(rest), /items/);
+		assert.match(
+			on.get(restMod),
+			/MachineTokens::from_env\(\n\s*&crate::settings::SettingsService::new\(resources\.db\(\)\.clone\(\)\),/
+		);
+	});
+});
+
+test('machineTokens が有効なリソースと無効なリソースは同居できる', () => {
+	withCopy((dir) => {
+		applyPlan(dir, planAddResource(dir, 'orders', ORDERS));
+		applyPlan(dir, planAddResource(dir, 'sensors', { ...ORDERS, machineTokens: true }));
+		const restMod = read(dir, `${APP}/core/src/rest/mod.rs`);
+		assert.match(restMod, /orders::orders_router\(\s*resources\.orders\.clone\(\),\s*audit\.clone/);
+		assert.match(
+			restMod,
+			/sensors::sensors_router\(\s*resources\.sensors\.clone\(\),\s*banto_server::routes::machine_tokens::MachineTokens::from_env/
+		);
+		assert.doesNotMatch(read(dir, `${APP}/core/src/rest/orders.rs`), /MACHINE_ROUTES/);
+		assert.match(read(dir, `${APP}/core/src/rest/sensors.rs`), /MACHINE_ROUTES/);
+	});
+});
+
 test('アンカーが 1 つでも欠けていれば、全部の理由を出して何も書かない', () => {
 	withCopy((dir) => {
 		// 2 つのファイルからアンカーを消す（1 つ目で止まらず、両方を報告すること）。

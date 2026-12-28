@@ -88,6 +88,12 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
 | `label`         | 文字列か `{ "ja", "en" }`。省くと名前から作る（`customerName` → `Customer Name`）。生成した後に `messages/ja.json`・`en.json` で直す             |
 | `singular`      | 行の型の名前のもと（省くと複数形から導く: `orders` → `Order`）。導いた名前が予約語や既存の型と重なるときに書く                                   |
 
+欄の外（定義の一番上）には、次のキーも書ける。
+
+| キー            | 意味                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------- |
+| `machineTokens` | `true` で、生成する REST の口が機械トークンも受ける。**既定は `false`**。下の「機械トークンを受ける」を読む。 |
+
 `select`・`radio`・`reference` などの型は生成しない。生成した後で、手本（items）と
 `@banto/forms` を見て足す。
 
@@ -108,6 +114,52 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
   欄の値が 3 つの detail のどれにも出ないことを確かめる。
 - フィールド定義を渡さないときの既定（必須の `name` だけ）は、`name` に `audit`・`title`
   の両方が付く。
+
+#### 機械トークンを受ける（`machineTokens`）
+
+定義の一番上に `"machineTokens": true` を書くと、そのリソースの次の口が機械トークン
+（[利用方法](leaps-features.md)の #1295。サーバーに `BANTO_MACHINE_TOKENS=1` が要る）も受ける。
+
+| 操作                                                 | 必要なロール |
+| ---------------------------------------------------- | ------------ |
+| `GET /api/<name>/{id}`、`POST /api/<name>/list`      | viewer 以上  |
+| `POST /api/<name>`、`PUT`・`DELETE /api/<name>/{id}` | editor 以上  |
+
+> **注意**: トークンはリソースごとに限定できない。有効にすると、**発行済みのトークンがそのロールの
+> まま、この新しいリソースにも使える**。有効にする前に、発行済みのトークンの一覧とロールを確かめ、
+> 渡したくない相手のトークンは失効させる。
+
+- 受けるのは生成した `rest/<name>.rs` の許可表 `MACHINE_ROUTES` にある 5 つの口だけ。後から足した口は、
+  表に書くまで機械トークンを `401` で断る。
+- ロールの判定と監査は、人の操作と同じ。監査の主体は種類 `machine` とトークン名になる。
+- 変わるのは REST だけ。画面、DB、Tauri コマンド、トークンの発行は変わらない。
+- 省くか `false` なら、生成物はこのキーが無いときと同じ。
+
+生成し直しはできないので、**生成済みのリソースに後から付ける**ときは手で直す。手本は
+`machineTokens: true` で生成した `rest/<name>.rs`（リポジトリのコピーに生成して見比べる）。
+`rest/items.rs` も同じ共通部品を使っている。
+
+1. 使っている `banto-server` に `routes::machine_tokens::require_auth_or_machine` があることを確かめる
+   （無ければ先に依存のタグを上げる）。
+2. `core/src/rest/<name>.rs` に `require_auth_or_machine`・`MachineAccess`・`MachineTokens` を import し、
+   許可表 `MACHINE_ROUTES`（メソッドと、`.route` に書いた形のままのパスの組）を足す。
+3. 読み取りと書き込みの両方の router で、`from_fn_with_state(auth, require_auth)` を
+   `from_fn_with_state(MachineAccess { auth, tokens, routes: MACHINE_ROUTES }, require_auth_or_machine)`
+   に置き換える。`RoleGuard` の層と `record_write` はそのまま。
+4. `<name>_router` と 2 つの router の引数に `tokens: MachineTokens` を足し、要らなくなった
+   `require_auth` の import を消す。
+5. `core/src/rest/mod.rs` の `resources_router` で、`<name>_router` に次を渡す。
+
+   ```rust
+   banto_server::routes::machine_tokens::MachineTokens::from_env(
+       &crate::settings::SettingsService::new(resources.db().clone()),
+   ),
+   ```
+
+6. 生成物の試験 `machine_tokens_follow_their_role_and_stop_when_revoked` を写して足し、`cargo test` を通す。
+
+利用者ごとの権限（`require_permission`）で守る口は、許可表に入れない（機械トークンには権限の一覧が
+無く、通らない）。
 
 #### フォームとサービスの検証
 
@@ -135,7 +187,7 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
   つきの制約を作らない（主キーと identity の名前は PostgreSQL が付ける）。
 - Rust・SQL（SQLite の全キーワードと PostgreSQL の予約語）の予約語、テンプレートが既に
   使っている名前、生成するコードの変数・関数・クレートと重なる名前（`get`・`values`・
-  `sqlx` など）。
+  `sqlx` など）。`"machineTokens": true` のときは `tokens` なども使えない。
 - **DB が内部で使う列名**（PostgreSQL のシステム列 `tableoid`・`xmin`・`cmin`・`xmax`・
   `cmax`・`ctid`・`oid`、SQLite の行 id の別名 `rowid`・`_rowid_`・`oid`）。引用符では
   避けられないので、予約語とは別に断る。
@@ -190,7 +242,7 @@ items と同じ形（`Services`・`AppState` に欄を足す）でも、`AppReso
 
 生成→ビルドは CI の `Generate resource → check`（`template-acceptance.yml`）が検査する。
 `scripts/fixtures/add-resource/orders.json`（5 つの型すべて・必須と任意・`audit`・`title`・
-min/max を含む）で素のコピーに `orders` を生成し、`pnpm verify:architecture`・
+min/max を含む）と `sensors.json`（`machineTokens: true`）で素のコピーに `orders` と `sensors` を生成し、`pnpm verify:architecture`・
 `pnpm --filter admin-template check`・`cargo test`（core と src-tauri）を通し、最後に
 `pnpm build` → `banto-serve` のビルド → `pnpm e2e:add-resource`（`e2e/tests-add-resource/`）で、
 最初の管理者でログイン → ナビから `orders` の一覧 → フォームで 1 件作成 → 一覧にその行、までを

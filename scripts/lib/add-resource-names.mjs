@@ -133,6 +133,9 @@ const RESERVED_TYPE_NAMES = new Set([
 	'Vec'
 ]);
 
+// `machineTokens: true` のときだけ、生成した REST の口が import する型。
+const MACHINE_TYPE_NAMES = new Set(['MachineAccess', 'MachineTokens']);
+
 // 生成した Rust の関数が局所変数に使う名前と、その関数が呼ぶ関数の名前（リソース名・単数形も
 // 局所変数になるので、`get`・`record_write` などを隠すと呼び出しが解決できなくなる）。
 const RESERVED_LOCALS = new Set(
@@ -143,6 +146,11 @@ const RESERVED_LOCALS = new Set(
 		'value values version'
 	).split(' ')
 );
+
+// `machineTokens: true` のときだけ、router を作る関数が使う引数と関数の名前。リソース名も同じ関数の
+// 引数になるので、`tokens` は引数の二重定義に、もう一方は認証の関数を隠すことになる（単数形は
+// これらの関数に出てこない）。
+const MACHINE_LOCALS = new Set(['tokens', 'require_auth_or_machine']);
 
 // 生成した Rust がパスの先頭に書くクレートの名前（同じ名前のモジュールを作ると、クレートの
 // ルートでそのパスがモジュールを指すようになる）。
@@ -201,7 +209,7 @@ const BUILT_IN_FIELDS = new Set(['id', 'updatedAt', 'version']);
 export const FIELD_TYPES = ['text', 'textarea', 'number', 'checkbox', 'date'];
 
 const FIELD_KEYS = new Set(['name', 'type', 'required', 'min', 'max', 'label', 'audit', 'title']);
-const SPEC_KEYS = new Set(['singular', 'label', 'description', 'fields']);
+const SPEC_KEYS = new Set(['singular', 'label', 'description', 'fields', 'machineTokens']);
 
 /**
  * フィールド定義を渡さないときの既定: 必須の `name`（80 文字まで）だけ。生成器が自分で決めた
@@ -439,6 +447,11 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 				`フィールド定義の "${key}" は使えません。使えるキー: ${[...SPEC_KEYS].join(', ')}。`
 			);
 
+	if (rawSpec.machineTokens === true && MACHINE_LOCALS.has(name))
+		throw new AddResourceError(
+			`リソース名 "${name}" は、"machineTokens": true で生成するコードの変数名と重なります。別の名前にしてください。`
+		);
+
 	const singular = rawSpec.singular ?? singularOf(name);
 	if (typeof singular !== 'string' || !/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(singular))
 		throw new AddResourceError('"singular" は snake_case の英小文字・数字で書いてください。');
@@ -459,7 +472,10 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 		[serviceType, 'サービスの型']
 	];
 	for (const [type, role] of types)
-		if (RESERVED_TYPE_NAMES.has(type))
+		if (
+			RESERVED_TYPE_NAMES.has(type) ||
+			(rawSpec.machineTokens === true && MACHINE_TYPE_NAMES.has(type))
+		)
 			throw new AddResourceError(
 				`${role}の名前 "${type}" は生成したコードが使う型と重なります。` +
 					(type === serviceType
@@ -513,6 +529,9 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 		'生成する Rust の定数の名前',
 		'欄の名前を変えてください。'
 	);
+	if (rawSpec.machineTokens !== undefined && typeof rawSpec.machineTokens !== 'boolean')
+		throw new AddResourceError('"machineTokens" は true か false で書いてください。');
+
 	const titles = fields.filter((field) => field.title);
 	if (titles.length > 1)
 		throw new AddResourceError(
@@ -534,6 +553,8 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 		label,
 		description,
 		fields,
+		/** 生成する REST の口で機械トークンも受ける（`"machineTokens": true`、Issue #1364）。 */
+		machineTokens: rawSpec.machineTokens === true,
 		/** 監査の `detail.name` に入れる欄（`title: true` を付けた text。無ければ name を入れない）。 */
 		titleField: titles[0] ?? null,
 		/** 生成したテストが更新で書き換える欄（最初の text / textarea）。監査とは関係しない。 */

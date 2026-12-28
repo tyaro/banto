@@ -7973,11 +7973,13 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await putSavedLocale(a, 'ja');
 			// A reload to adopt the earlier saved language may still be on its way
 			// and abort this navigation, or leave it waiting for good: retry it, and
-			// bound each try, since `toPass` cannot interrupt a pending one.
+			// bound each try, since `toPass` cannot interrupt a pending one. The
+			// reload can also win just after `goto` succeeded and bring the
+			// dashboard back, so a try counts only once the page is on screen.
 			await expect(async () => {
 				await a.goto('/settings/appearance', { timeout: 4_000 });
-			}).toPass({ timeout: 15_000 });
-			await expect(a.getByLabel('表示言語')).toHaveValue('ja');
+				await expect(a.getByLabel('表示言語')).toHaveValue('ja', { timeout: 4_000 });
+			}).toPass({ timeout: 25_000 });
 			expect(await savedLocale(a)).toBe('ja');
 
 			await loginAsFirstAdmin(b);
@@ -8235,8 +8237,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await putSavedLocale(tab, 'ja');
 			await expect(async () => {
 				await tab.goto('/settings/appearance', { timeout: 4_000 });
-			}).toPass({ timeout: 15_000 });
-			await expect(tab.getByLabel('表示言語')).toHaveValue('ja');
+				await expect(tab.getByLabel('表示言語')).toHaveValue('ja', { timeout: 4_000 });
+			}).toPass({ timeout: 25_000 });
 
 			// The administrator adds French (fallback: English), translates one
 			// text and publishes it. A leftover of an earlier try goes first.

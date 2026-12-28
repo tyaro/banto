@@ -513,7 +513,8 @@ jobs:
   # 変わって生成物が合わなくなった、を PR の段階で止めるための検査。
   # 最後に Playwright で、生成した orders の一覧表示と 1 件の新規作成まで通す（e2e/tests-add-resource/）。
   # フィクスチャ（scripts/fixtures/add-resource/orders.json）は 5 つの型・必須/任意・
-  # audit/title・min/max・記号入りのラベルを一通り含む。
+  # audit/title・min/max・記号入りのラベルを一通り含む。2 つ目の sensors.json は
+  # `machineTokens: true`（#1364）の生成物を、無効の orders と同居させて同じ検査に通す。
   # clippy / fmt は回さない: 生成物は「この後は手で直す」足場で、lint の規則は ci.yml が
   # テンプレート本体に対して見ている。ここは「通る」ことに絞って時間を抑える。
   # scaffold の display プリセットの後に生成する組み合わせは未検査（今後の課題）。
@@ -550,6 +551,7 @@ jobs:
           # 先に --dry-run: フィクスチャを生成器が受け付けることを確かめる（何も書かない）。
           node scripts/banto.mjs add resource orders --fields scripts/fixtures/add-resource/orders.json --dry-run
           node scripts/banto.mjs add resource orders --fields scripts/fixtures/add-resource/orders.json
+          node scripts/banto.mjs add resource sensors --fields scripts/fixtures/add-resource/sensors.json
           echo "DEST=${DEST}" >> "${GITHUB_ENV}"
 
       - name: Install deps in the generated copy

@@ -114,6 +114,16 @@ function nextMigrationNumber(root, problems) {
 	return String(max + 1).padStart(4, '0');
 }
 
+/** `machineTokens` のときに resources_router の差し込みへ足す引数（無効なら何も足さない）。 */
+function machineTokensArgument(spec) {
+	if (!spec.machineTokens) return '';
+	return (
+		`            banto_server::routes::machine_tokens::MachineTokens::from_env(\n` +
+		`                &crate::settings::SettingsService::new(resources.db().clone()),\n` +
+		`            ),\n`
+	);
+}
+
 /**
  * 何を書くかを決める（まだ何も書かない）。問題が 1 つでもあれば、全部を並べた
  * AddResourceError を投げる。
@@ -178,6 +188,7 @@ export function planAddResource(root, name, rawSpec = DEFAULT_SPEC) {
 			text:
 				`        .merge(${spec.name}::${spec.name}_router(\n` +
 				`            resources.${spec.name}.clone(),\n` +
+				machineTokensArgument(spec) +
 				`            audit.clone(),\n` +
 				`            auth.clone(),\n` +
 				`        ))`

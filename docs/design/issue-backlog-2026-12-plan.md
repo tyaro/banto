@@ -271,8 +271,8 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | F | [#1359](https://github.com/tyaro/banto/issues/1359) | マージ済み | [#1423](https://github.com/tyaro/banto/pull/1423) | 詳細のボタンと行の右クリックメニュー。定義の `duplicate` で有効にする |
 | F | [#1352](https://github.com/tyaro/banto/issues/1352) | マージ済み | [#1424](https://github.com/tyaro/banto/pull/1424) | 対応は成功したときだけ端末に覚える（ユーザー・一覧ごと）。ID は `id` の見出し以外では自動で選ばず、覚えない |
 | F | [#1355](https://github.com/tyaro/banto/issues/1355) | 実装はマージ済み（実機の確認が残る） | [#1425](https://github.com/tyaro/banto/pull/1425)・[#1426](https://github.com/tyaro/banto/pull/1426)・[#1427](https://github.com/tyaro/banto/pull/1427) | 1 つ目（マージ済み）: 複数選択・ドロップ・画像の貼り付け。2 つ目（#1426、マージ済み）: 進捗の表示。3 つ目（#1427、マージ済み）: PDF の画面内表示。残りは実機の確認だけ |
-| F | [#1353](https://github.com/tyaro/banto/issues/1353) | PR 作成済み | [#1429](https://github.com/tyaro/banto/pull/1429)・[#1430](https://github.com/tyaro/banto/pull/1430) | 1 つ目（#1429、マージ済み）: 連動する選択肢。2 つ目（#1430）: 自動計算 |
-| F | [#1364](https://github.com/tyaro/banto/issues/1364) | 未着手 | | |
+| F | [#1353](https://github.com/tyaro/banto/issues/1353) | マージ済み | [#1429](https://github.com/tyaro/banto/pull/1429)・[#1430](https://github.com/tyaro/banto/pull/1430) | 1 つ目（#1429、マージ済み）: 連動する選択肢。2 つ目（#1430、マージ済み）: 自動計算 |
+| F | [#1364](https://github.com/tyaro/banto/issues/1364) | PR 作成済み | [#1431](https://github.com/tyaro/banto/pull/1431) | 定義の `"machineTokens": true` で、生成する REST の口が機械トークンを受ける。既定は無効 |
 | U | [#1351](https://github.com/tyaro/banto/issues/1351) | 未着手 | | |
 | U | [#1363](https://github.com/tyaro/banto/issues/1363) | 未着手 | | |
 | G | [#1360](https://github.com/tyaro/banto/issues/1360) | 未着手 | | |

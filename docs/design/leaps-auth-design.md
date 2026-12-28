@@ -38,12 +38,12 @@
 
 環境変数 `BANTO_MACHINE_TOKENS=1` のときだけ、ログインした管理者が設定画面で発行・失効できる。名前は前後の空白を除いて 1〜64 文字で、失効後も同名では発行できない。発行時に一度だけ表示する秘密は OS の乱数 32 バイトから作る。標準の migration `0020` と参加用の `0009` が追加する `machine_tokens` 表には、ID、名前、ロール、照合用の SHA-256、期限、最終利用時刻、失効状態を持つ。期限と最終利用時刻の単位は UTC の Unix 秒。認証に成功した時点で最終利用時刻を更新する。後段のロール判定で拒否した場合も含む。
 
-items の配線（`apps/admin-template/core/src/rest/items.rs`）でのみ機械の Bearer を受理する。既存のクライアントヘッダー `X-Banto-Client: banto` も送る。HTTPS を使い、トークンを URL、ログや監査に残さない。
+機械の Bearer は、配線が許可表に書いた口でのみ受理する。共通部品は `banto-server` の [`routes/machine_tokens.rs`](../../crates/banto-server/src/routes/machine_tokens.rs) にある `require_auth_or_machine` で、`MachineAccess` にメソッドと `MatchedPath` の組の許可表を渡す。表に無い口と、`MatchedPath` が取れない要求は `401`。`bmt_` 以外の Bearer は `require_auth` と同じに扱う。対象は items（`apps/admin-template/core/src/rest/items.rs`）と、定義に `"machineTokens": true` を書いて生成器で足したリソース（Issue #1364、[レシピ](../recipes/add-resource.md#機械トークンを受けるmachinetokens)）。トークンはリソースに限定しないので、対象を増やすと発行済みのトークンがそのロールのまま使える。既存のクライアントヘッダー `X-Banto-Client: banto` も送る。HTTPS を使い、トークンを URL、ログや監査に残さない。
 
 | 操作 | 必要なロール |
 | --- | --- |
-| `GET /api/items/{id}`、`POST /api/items/list` | viewer 以上 |
-| `POST /api/items`、`PUT /api/items/{id}`、`DELETE /api/items/{id}` | editor 以上 |
+| `GET /api/<name>/{id}`、`POST /api/<name>/list` | viewer 以上 |
+| `POST /api/<name>`、`PUT /api/<name>/{id}`、`DELETE /api/<name>/{id}` | editor 以上 |
 
 admin を選んでも一括削除、インポート、設定、利用者管理、SSE、機械トークン管理には使えない。通常のセッションは発行しない。照合と最終利用の更新は [1 つの SQL](../../crates/banto-admin-services/src/machine_tokens.rs) で行い、各要求で失効・期限を判定する。書き込み成功と権限不足を監査する。
 
