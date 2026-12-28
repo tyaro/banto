@@ -76,6 +76,9 @@
  *  18. §3・§4 `crates/banto-identity`（ADR-0042）は純粋な部品 … 依存は名前を挙げた一覧だけ、
  *      src に unsafe・ファイル・通信・時計なし。`ed25519-dalek` を直接引くのはこの crate だけ。
  *      この crate に依存してよいのは banto-admin-services・banto-server の optional な依存だけ
+ *  19. §9 `backdrop-filter` は `-webkit-` を先、無印を後ろに書く … 逆だと本番ビルドの圧縮が無印を
+ *      捨て、Chromium・Firefox でぼかしが消える。対象は 15 と同じ。判定は
+ *      scripts/lib/backdrop-filter-order.mjs（テストあり）
  *
  * 許可リストへの追加は「設計判断としてコード内コメントで正当化されている」
  * ことを条件とし、理由をここに1行で書く（レビュー対象）。
@@ -87,6 +90,7 @@ import { fileURLToPath } from 'node:url';
 import { readI18nMode } from './lib/i18n-mode.mjs';
 import { collectScaffoldTouchedFiles } from './lib/scaffold-touched.mjs';
 import { findRawDimensions } from './lib/raw-dimensions.mjs';
+import { findBackdropFilterOrder } from './lib/backdrop-filter-order.mjs';
 import {
 	checkPermissionGuards,
 	collectRestPermissionGuards,
@@ -2023,6 +2027,41 @@ const isAllowedPackageImport = (spec) =>
 				`banto-identity の依存は ${IDENTITY_DEPS.length} 個の一覧どおり、src ${sources} ファイルに unsafe・IO・時計なし、ほかの ${manifests.length - 1} の Cargo.toml からの依存は規約どおり`
 			);
 	}
+}
+
+// --- 19. backdrop-filter は -webkit- を先に書く（conventions §9） ---------------------
+
+{
+	const rule = 'backdrop-filter-order';
+	let checked = 0;
+	const sources = [
+		...[...walk('packages', ['.svelte', '.css'])].filter((f) => f.includes('/src/')),
+		...walk('apps/admin-template/src', ['.svelte', '.css'])
+	];
+	for (const file of sources) {
+		const src = read(file);
+		const blocks = file.endsWith('.css')
+			? [{ css: src, offset: 0 }]
+			: [...src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => ({
+					css: m[1],
+					offset: src.slice(0, m.index + m[0].indexOf('>') + 1).split('\n').length - 1
+				}));
+		for (const { css, offset } of blocks) {
+			checked++;
+			for (const hit of findBackdropFilterOrder(css))
+				fail(
+					rule,
+					file,
+					`${hit.line + offset} 行目 \`-webkit-backdrop-filter\` ${
+						hit.kind === 'after-standard'
+							? 'が無印より後ろ — 本番ビルドの圧縮が無印を捨てる。`-webkit-` を先に書く（§9）'
+							: 'だけがある — 無印の `backdrop-filter` を後ろに足す（§9）'
+					}`
+				);
+		}
+	}
+	if (!results.some((r) => r.includes(`[${rule}]`)))
+		pass(rule, `packages・admin-template の ${checked} スタイルの backdrop-filter は無印が後ろ`);
 }
 
 // --- 結果 -------------------------------------------------------------------

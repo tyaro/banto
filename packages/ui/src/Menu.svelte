@@ -389,8 +389,8 @@
 		box-shadow: var(--banto-shadow-lg);
 		color: var(--banto-text);
 		/* Glass preset (spec M12): no-op under standard (--banto-backdrop: none). */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
 		display: flex;
 		flex-direction: column;
 		gap: 1px;
@@ -412,6 +412,13 @@
 	   separator would otherwise shrink to nothing instead of scrolling. */
 	.menu-popover > :global(*) {
 		flex-shrink: 0;
+	}
+
+	/* The `display: flex` above also wins over the UA's rule for a closed popover.
+	   Left in the layout, the closed menu is a fixed descendant of a glass card
+	   (its `backdrop-filter` is the containing block) and lengthens the page. */
+	.menu-popover:not(:popover-open) {
+		display: none;
 	}
 
 	.menu-popover:popover-open {

@@ -534,8 +534,8 @@
 		color: var(--banto-text);
 		font-size: var(--banto-font-size-md);
 		/* Glass preset: no-op under standard (--banto-backdrop: none). */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
 		overflow: auto;
 		overscroll-behavior: contain;
 	}

@@ -916,6 +916,16 @@ function removeGlass() {
 	);
 	// ガラス調そのものを確かめる試験。
 	cutEveryMarked('e2e/visual/launcher.spec.ts', 'launcher.spec: glass の試験除去', 'glass', 2);
+	cutEveryMarked(
+		'e2e/visual/ui-overlays.spec.ts',
+		'ui-overlays.spec: glass の試験除去',
+		'glass',
+		1
+	);
+	// tree か dock を先に外していればファイルごと無い（removeTreeDockE2e）。
+	const treeDockSpec = 'e2e/visual/three-pane-workspace-dock.spec.ts';
+	if (fs.existsSync(path.join(repoRoot, treeDockSpec)))
+		cutEveryMarked(treeDockSpec, 'three-pane-workspace-dock.spec: glass の試験除去', 'glass', 1);
 
 	// --- テーマパッケージ ---
 	dropPresetToken('glass');

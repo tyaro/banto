@@ -60,8 +60,17 @@
 		padding: var(--banto-space-5);
 		/* Glass preset (spec M12): cards are in the translucent scope
 		   (plan §3.3) - no-op under standard (--banto-backdrop: none). */
-		backdrop-filter: var(--banto-backdrop, none);
 		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
+	}
+
+	/* A Modal / Drawer opened from inside the card is `position: fixed` in place, and
+	   an element with a `backdrop-filter` is the containing block of its fixed
+	   descendants: the overlay would cover only the card. No blur while one is
+	   open. A top-layer dialog (`popover`, the date pickers) is not confined. */
+	.surface-card:has(:global([aria-modal='true']:not([popover]))) {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
 	}
 
 	.surface-card[data-tone='primary'] {
