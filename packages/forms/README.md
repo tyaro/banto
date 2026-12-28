@@ -524,7 +524,7 @@ const schema: FormSchema = {
   `ResourceDetail` に載せる `file` 欄のクライアントは `uploadWhile` を持つこと（送る直前にセッションを確かめる契約。
   `lib/resource/sessionUpload.ts`）。持たないクライアントの送信は拒否される。
 
-- **進捗**: 1 件の送信が 500ms を超えると、その行に出る（欄の送信も `uploadPendingFiles` も）。量は `client.upload` の第 4 引数 `onProgress(sentBytes, totalBytes)` で渡す（任意。呼ばないと量の無い動く棒になる。`sentBytes >= totalBytes` は「処理中…」）。
+- **進捗**: 1 件の送信が 500ms を超えると、その行に出る（欄の送信も `uploadPendingFiles` も。続けて送るときは、一度出たら次のファイルからは待たずに出す）。量は `client.upload` の第 4 引数 `onProgress(sentBytes, totalBytes)` で渡す（任意。呼ばないと量の無い動く棒になる。`sentBytes >= totalBytes` は「処理中…」）。
 - **値**: `FileFieldValue` = `{ existing: FileFieldMeta[] | null, pending: PendingFile[] }`。`existing` は口の `list` が返したもの
   （`null` は「まだ分からない」。一覧が届く前・取得の失敗）。
 - **送信値に入らない**: `store.submitValues`（`onSubmit` に渡る値）と `submitValuesOf` は `file` 型のキーを除く。

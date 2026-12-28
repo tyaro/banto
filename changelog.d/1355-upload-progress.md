@@ -1,5 +1,6 @@
 - feat(attachments): 大きいファイルを送るときに進捗を表示するようにした（#1355）。添付パネル（`@banto/attachments`）と `file` 欄（`@banto/forms`。
   保存のあとの `uploadPendingFiles` の間も）。1 件が 500ms を超えると、送った量と棒を出し、送り終えて応答を待つ間は「処理中…」にする。
+  続けて送るときは、一度出たら次のファイルからは待たずに出す。
   `AttachmentsClient.upload`・`FileFieldClient.upload` に任意の第 4 引数 `onProgress(sentBytes, totalBytes)` を足した。
   呼ばないクライアント（デスクトップ版を含む）は、量の無い動く棒になる。
   - **消費側への注意**: 3 引数のクライアントはそのまま使える。ただし `upload: uploadAttachment` のように、第 4 引数に別の型を持つ関数を
