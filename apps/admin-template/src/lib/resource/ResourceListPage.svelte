@@ -162,7 +162,12 @@
 		type ImportSource,
 		type ImportTarget
 	} from './csvMapping';
-	import { loadCsvMapping, saveCsvMapping } from './csvMappingStore';
+	import {
+		forgetCsvMapping,
+		isWorthRemembering,
+		loadCsvMapping,
+		saveCsvMapping
+	} from './csvMappingStore';
 	import { decodeCsvBytes } from './csvDecode';
 	import {
 		composeEditableValues,
@@ -1561,6 +1566,13 @@
 	let importAssignment: ImportTarget[] = $state.raw([]);
 	let importMappingOpen = $state(false);
 	let importRemembered = $state(false);
+	/** Remember the mapping if this import succeeds (the panel's checkbox, per file). */
+	let importRemember = $state(true);
+	const importRememberable = $derived.by(
+		() =>
+			importSource !== null &&
+			isWorthRemembering(importSource.header, importAssignment, baseColumns)
+	);
 	let importSubmitting = $state(false);
 	let importFileInput: HTMLInputElement | undefined = $state();
 
@@ -1662,6 +1674,7 @@
 		importSource = source;
 		importAssignment = assignment;
 		importRemembered = remembered !== null;
+		importRemember = true;
 		importMappingOpen = unmatchedIndexes(source, assignment).length > 0;
 		importPreview = buildImportPreview(
 			def,
@@ -1676,10 +1689,23 @@
 
 	/** Change one column's target: the preview is rebuilt from the parsed rows. */
 	function handleImportAssign(index: number, target: ImportTarget): void {
+		setImportAssignment(assignTarget(importAssignment, index, target));
+	}
+
+	/** Forget the mapping remembered for this header and go back to the automatic one. */
+	function handleImportForget(): void {
+		if (!importSource || importSubmitting || importPreview?.applied) return;
+		forgetCsvMapping(scope, name, importSource.header, baseColumns);
+		importRemembered = false;
+		importMappingOpen = true;
+		setImportAssignment(autoMapping(importSource.header, baseColumns));
+	}
+
+	function setImportAssignment(next: ImportTarget[]): void {
 		const preview = importPreview;
 		if (!preview || !importSource || !importOption) return;
 		if (importSubmitting || preview.applied) return;
-		importAssignment = assignTarget(importAssignment, index, target);
+		importAssignment = next;
 		// Rebuilt, so an earlier server error goes away with the old mapping.
 		importPreview = buildImportPreview(
 			def,
@@ -1709,6 +1735,7 @@
 		// What is being sent, to remember if the whole of it succeeds.
 		const header = importSource?.header;
 		const assignment = importAssignment;
+		const remember = importRemember;
 
 		importSubmitting = true;
 		try {
@@ -1736,7 +1763,7 @@
 					notify('error', m['resource.importFailedCount']({ count: result.errors.length }));
 				}
 			} else {
-				if (header) saveCsvMapping(scope, name, header, assignment, baseColumns);
+				if (header && remember) saveCsvMapping(scope, name, header, assignment, baseColumns);
 				notify(
 					'success',
 					m['resource.importSucceeded']({ created: result.created, updated: result.updated })
@@ -2170,6 +2197,9 @@
 			remembered={importRemembered}
 			onToggleMapping={() => (importMappingOpen = !importMappingOpen)}
 			onAssign={handleImportAssign}
+			rememberable={importRememberable}
+			bind:remember={importRemember}
+			onForget={handleImportForget}
 			columns={baseColumns}
 			rules={importOption.rules()}
 			previewFields={importPreviewFields}

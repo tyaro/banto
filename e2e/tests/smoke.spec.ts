@@ -2653,6 +2653,25 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(runButton).toBeEnabled();
 			await toggle.click();
 			await expect(target('単価')).toHaveValue('price');
+
+			// Forgotten: back to the automatic mapping, now and for the next file.
+			await panel.getByRole('button', { name: '覚えた対応を消して、自動の対応に戻す' }).click();
+			await expect(target('単価')).toHaveValue('');
+			await expect(toggle).toBeFocused();
+			await cancel();
+
+			// Not to be remembered: used for this import only.
+			await fileInput.setInputFiles(file('品名,単価,数量', 'once'));
+			await expect(panel.getByText('必須列が不足しています')).toBeVisible();
+			await target('品名').selectOption({ label: '商品名' });
+			await target('単価').selectOption({ label: '価格' });
+			await target('数量').selectOption({ label: '在庫' });
+			await panel.getByRole('checkbox', { name: /この端末に覚える/ }).uncheck();
+			await runButton.click();
+			await expect(panel).toHaveCount(0);
+			await fileInput.setInputFiles(file('品名,単価,数量', 'after'));
+			await expect(panel.getByText('必須列が不足しています')).toBeVisible();
+			await expect(panel.getByText('前回の対応を使いました')).toHaveCount(0);
 			await cancel();
 
 			// An ID picked by hand is warned about.

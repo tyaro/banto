@@ -9,6 +9,7 @@
 	renders it.
 -->
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { ChevronDown, ChevronRight, TriangleAlert } from '@lucide/svelte';
 	import { Button, StatusBadge } from '@banto/ui';
 	import type { GridColumn } from '@banto/grid-svelte';
@@ -23,6 +24,7 @@
 	} from './csvImport';
 	import {
 		handPickedIdIndexes,
+		isSharedLabel,
 		isTargetTaken,
 		targetColumns,
 		type ImportSource,
@@ -39,6 +41,12 @@
 		mappingOpen: boolean;
 		/** The assignment came from an earlier import of the same header. */
 		remembered: boolean;
+		/** The assignment differs from the automatic one, so it can be remembered. */
+		rememberable: boolean;
+		/** Remember it on this device if the import succeeds. */
+		remember: boolean;
+		/** Drop the remembered assignment, back to the automatic one. */
+		onForget: () => void;
 		/** The list's base columns: header labels for field names. */
 		columns: GridColumn<ResourceRow>[];
 		/** `csv.import.rules`. */
@@ -60,6 +68,9 @@
 		assignment,
 		mappingOpen,
 		remembered,
+		rememberable,
+		remember = $bindable(),
+		onForget,
 		columns,
 		rules,
 		previewFields,
@@ -87,6 +98,21 @@
 					]
 		)
 	);
+	let toggleButton: HTMLButtonElement | undefined = $state();
+
+	async function forget(): Promise<void> {
+		onForget();
+		// The button that was pressed is gone now.
+		await tick();
+		toggleButton?.focus();
+	}
+
+	/** Two fields with one label are told apart by their id. */
+	function targetLabel(id: string): string {
+		const label = columnLabel(id);
+		return isSharedLabel(columns, label) ? `${label} (${id})` : label;
+	}
+
 	const handPickedIds = $derived(handPickedIdIndexes(source.header, assignment));
 	// An ID picked by hand is never remembered (`csvMappingStore.ts`): say so while
 	// a column is left out and none is the ID.
@@ -146,6 +172,16 @@
 			{m['resource.importMappingRemembered']()}
 			{#if idForgotten}{m['resource.importMappingIdForgotten']()}{/if}
 		</p>
+		<p class="panel-text">
+			<button
+				type="button"
+				class="banto-btn banto-btn--ghost"
+				disabled={locked}
+				onclick={() => void forget()}
+			>
+				{m['resource.importMappingForget']()}
+			</button>
+		</p>
 	{/if}
 	{#if preview.missingRequired.length > 0}
 		<p class="panel-text">
@@ -158,6 +194,7 @@
 		<button
 			type="button"
 			class="banto-btn banto-btn--ghost"
+			bind:this={toggleButton}
 			aria-expanded={mappingOpen}
 			aria-controls={mappingId}
 			onclick={onToggleMapping}
@@ -210,7 +247,7 @@
 													value={target.id}
 													disabled={isTargetTaken(assignment, row.index, target.id)}
 												>
-													{columnLabel(target.id)}
+													{targetLabel(target.id)}
 												</option>
 											{/each}
 										</select>
@@ -222,6 +259,12 @@
 				</div>
 			{/if}
 		</div>
+		{#if rememberable}
+			<label class="remember">
+				<input type="checkbox" bind:checked={remember} disabled={locked} />
+				<span>{m['resource.importMappingRemember']()}</span>
+			</label>
+		{/if}
 		<!-- Always there: a live region added together with its text may not be announced. -->
 		<div role="status">
 			{#if handPickedIds.length > 0}
@@ -462,6 +505,15 @@
 		margin: var(--banto-space-2) 0;
 		max-height: 40vh;
 		overflow: auto;
+	}
+
+	.remember {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--banto-space-2);
+		margin: 0 0 var(--banto-space-2);
+		color: var(--banto-text);
+		font-size: var(--banto-font-size-md);
 	}
 
 	/* Its own tint: the panel around it may be the green "ready" one. */

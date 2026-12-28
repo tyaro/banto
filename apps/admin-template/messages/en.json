@@ -355,6 +355,8 @@
   "resource.importMappingReadonly": "{label} (read-only, not imported)",
   "resource.importMappingNoHeader": "(no header, column {number})",
   "resource.importMappingRemembered": "The mapping from last time was used.",
+  "resource.importMappingRemember": "Remember this mapping on this device (only the CSV headers are saved)",
+  "resource.importMappingForget": "Forget the remembered mapping and match automatically",
   "resource.importMappingIdForgotten": "A column you picked as the ID is not remembered: pick it again to update existing records.",
   "resource.importMappingIdWarning": "The values of the column \"{column}\" are treated as this app's IDs. IDs from another system may overwrite other records.",
   "resource.importShiftJis": "Read as Shift_JIS",

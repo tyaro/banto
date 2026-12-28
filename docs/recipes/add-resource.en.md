@@ -311,7 +311,8 @@ let audit = AuditLogService::new(db).with_max_rows(1_000);
 ## Column mapping of CSV import
 
 A header is matched first against the column's internal name (`price`), then against its on-screen
-label (`価格`), both exact after trimming. The ID is the exception: it is chosen automatically only
+label (`価格`), both exact after trimming. A label shared by several fields is never matched: the user
+picks one in the mapping table (the choices then show the internal names too). The ID is the exception: it is chosen automatically only
 when the header is exactly `id` (an ID overwrites an existing record). Read-only columns such as
 `updatedAt` are recognized and never imported.
 
@@ -320,9 +321,14 @@ when a column matches nothing). The import cannot run until every required field
 
 After an import with no errors, the mapping is remembered on that device, per user and resource, and
 used for the next CSV with the same header row (`lib/resource/csvMappingStore.ts`). Only header names
-and field names are stored, never data, for up to 10 header rows. An ID picked by hand for a header
-other than `id` is not remembered. On a shared device
-users do not see or replace each other's mappings.
+and field names are stored, for up to 10 header rows. An ID picked by hand for a header other than
+`id` is not remembered. On a shared device users are not shown each other's mappings and do not
+replace them. Unchecking "Remember this mapping" on the panel stores nothing for that import, and
+"Forget the remembered mapping and match automatically" deletes it.
+
+It is stored in the browser's localStorage, which is not a place for secrets (anyone who can use the
+device can read it). Data rows are never stored, but the first row of a CSV without headers is
+treated as the header, and stays if the mapping is remembered.
 
 ## Character encodings of CSV import
 

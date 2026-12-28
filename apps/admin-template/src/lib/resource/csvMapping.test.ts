@@ -8,6 +8,7 @@ import {
 	assignTarget,
 	autoMapping,
 	handPickedIdIndexes,
+	isSharedLabel,
 	isTargetTaken,
 	parseImportSource,
 	unmatchedIndexes
@@ -15,6 +16,8 @@ import {
 import {
 	CSV_MAPPING_KEY_PREFIX,
 	CSV_MAPPING_LIMIT,
+	forgetCsvMapping,
+	isWorthRemembering,
 	loadCsvMapping,
 	saveCsvMapping
 } from './csvMappingStore';
@@ -57,6 +60,30 @@ describe('autoMapping', () => {
 		expect(autoMapping(['price'], columns)).toEqual(['price']);
 		// The second `price` is a duplicate id, not the field labelled "price".
 		expect(autoMapping(['price', 'price'], columns)).toEqual(['price', null]);
+	});
+
+	it('表示名が同じ項目が複数あるときは、表示名では選ばない', () => {
+		const twins = resourceColumns(
+			defineResource({
+				name: 'twins',
+				label: 'Twin',
+				path: '/settings',
+				schema: {
+					fields: [
+						{ name: 'plannedQty', label: '数量', type: 'number' },
+						{ name: 'actualQty', label: '数量', type: 'number' }
+					]
+				} satisfies FormSchema,
+				capabilities: { list: true, create: true, edit: true }
+			})
+		);
+		const source = parseImportSource('数量,数量\n1,2', twins)!;
+		const assignment = autoMapping(source.header, twins);
+		expect(assignment).toEqual([null, null]);
+		expect(unmatchedIndexes(source, assignment)).toEqual([0, 1]);
+		expect(autoMapping(['数量', 'actualQty'], twins)).toEqual([null, 'actualQty']);
+		expect(isSharedLabel(twins, '数量')).toBe(true);
+		expect(isSharedLabel(columns, '商品名')).toBe(false);
 	});
 
 	it('id は見出しがちょうど id のときだけ選ぶ', () => {
@@ -201,6 +228,21 @@ describe('覚えた対応', () => {
 		save(['品名'], ['price'], b);
 		expect(load(['品名'])).toEqual(['name']);
 		expect(load(['品名'], b)).toEqual(['price']);
+	});
+
+	it('覚えた対応を消すと、その見出しの分だけが消える', () => {
+		const { storage, save, load } = store();
+		save(['品名'], ['name']);
+		save(['値段'], ['price']);
+		forgetCsvMapping(a, 'things', ['品名'], columns, { storage, isCurrent: () => true });
+		expect(load(['品名'])).toBeNull();
+		expect(load(['値段'])).toEqual(['price']);
+	});
+
+	it('自動と違う対応だけを覚える対象にし、手で選んだ ID は数えない', () => {
+		expect(isWorthRemembering(['name'], ['name'], columns)).toBe(false);
+		expect(isWorthRemembering(['番号'], ['id'], columns)).toBe(false);
+		expect(isWorthRemembering(['品名'], ['name'], columns)).toBe(true);
 	});
 
 	it('壊れた値や使えない保存領域でも失敗しない', () => {

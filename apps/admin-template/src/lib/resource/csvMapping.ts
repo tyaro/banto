@@ -6,6 +6,7 @@
  * Automatic matching: first the column id (`name`), then the column's on-screen
  * label (`商品名`), both exact after trimming. `id` is never matched by label:
  * only a header that is exactly `id` may overwrite existing records unasked.
+ * A label two columns share is never matched either: the user chooses.
  * Read-only columns are recognized (an exported CSV re-imports cleanly) but are
  * never a target.
  */
@@ -36,6 +37,11 @@ export function targetColumns(columns: Columns): Columns {
 
 function label(column: GridColumn<ResourceRow>): string {
 	return (column.header ?? '').trim();
+}
+
+/** Do two list columns have this on-screen label? */
+export function isSharedLabel(columns: Columns, name: string): boolean {
+	return columns.filter((c) => c.id !== 'open' && label(c) === name.trim()).length > 1;
 }
 
 /** For each header cell, the read-only column it names (id first, then label). */
@@ -72,10 +78,10 @@ export function autoMapping(header: string[], columns: Columns): ImportTarget[] 
 	);
 	names.forEach((name, index) => {
 		if (name === '' || readOnly[index] !== null) return;
-		if (columns.some((c) => c.id === name)) return;
+		if (columns.some((c) => c.id === name) || isSharedLabel(columns, name)) return;
 		assign(
 			index,
-			targets.find((c) => c.id !== 'id' && label(c) === name && !used.has(c.id))
+			targets.find((c) => c.id !== 'id' && label(c) === name)
 		);
 	});
 	return assignment;
