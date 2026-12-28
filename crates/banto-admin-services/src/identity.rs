@@ -695,7 +695,14 @@ pub struct IssuerService {
     wall: Arc<dyn Fn() -> u64 + Send + Sync>,
     /// 単調時計の経過時間。失敗の上限だけが使う。
     monotonic: Arc<dyn Fn() -> Duration + Send + Sync>,
+    /// 試験だけの仕掛け: 権限を読んだ後、アカウントを読み直す前に待つ。
+    #[cfg(test)]
+    before_recheck: Option<BeforeRecheck>,
 }
+
+#[cfg(test)]
+type BeforeRecheck =
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync>;
 
 impl IssuerService {
     /// 置き場から鍵・`iss`・`igen` を読んで組み立てる。
@@ -728,6 +735,8 @@ impl IssuerService {
                     .map_or(0, |elapsed| elapsed.as_secs())
             }),
             monotonic: Arc::new(move || started.elapsed()),
+            #[cfg(test)]
+            before_recheck: None,
         })
     }
 
@@ -1656,6 +1665,10 @@ impl IssuerService {
     /// （パスワード・権限）が全部済んでから取り直し、資格を照合したときの `igen` と違えば
     /// `Err(Unauthorized)`（資格の無い要求と同じ）。そこから署名までは待ちを挟まない。
     ///
+    /// **パスワードを確かめた後に無効・削除・世代の変更があった要求にも、証明を出さない**（Issue #1351）:
+    /// 権限を読んだ後にアカウントを読み直し、いない（無効を含む）か、確かめたときと `auth_epoch` が
+    /// 違えば、パスワード違いと同じ答えを返す（監査の理由は `account_changed`）。
+    ///
     /// アカウントの中身が証明に載せられないとき（証明の文法に合わない利用者名・表示名、載り切らない
     /// 権限）は `Validation`（欄 `username`・`displayName`・`permissions`）。
     pub async fn login(&self, request: LoginRequest<'_>) -> Result<LoginOutcome, BantoError> {
@@ -1706,6 +1719,16 @@ impl IssuerService {
             BantoError::Other("identity: アカウントに account_uid がありません".to_string())
         })?;
         let grants = self.grants_for(&user, &app.aud).await?;
+        // 最後の DB の照会: パスワードを確かめた後に無効にされた・世代が進んだ人には出さない。
+        if self.current_epoch(&sub).await? != Some(user.auth_epoch) {
+            let mut audit =
+                IssuerAuditEvent::new("issue_failed", AUDIT_RESOURCE_IDENTITY, aud.clone()).detail(
+                    json!({ "aud": aud, "clientIp": client_ip, "reason": "account_changed" }),
+                );
+            audit.tried_username = Some(bound_username_for_audit(request.username).into_owned());
+            audit.result = "failed";
+            return Ok(LoginOutcome::InvalidCredentials { audit });
+        }
         Self::ensure_issuable(&app.aud, &grants)?;
         // 鍵・`igen`・時刻は、DB の処理の後に取り直す。ここから署名までは待ちを挟まない。
         let secrets = self.secrets();
@@ -1783,6 +1806,15 @@ impl IssuerService {
         .transpose()
     }
 
+    /// 署名の前の読み直し: `sub` の今の `auth_epoch`。いない・無効なら `None`。
+    async fn current_epoch(&self, sub: &str) -> Result<Option<i64>, BantoError> {
+        #[cfg(test)]
+        if let Some(wait) = &self.before_recheck {
+            wait().await;
+        }
+        Ok(self.account_by_uid(sub).await?.map(|user| user.auth_epoch))
+    }
+
     fn revoked(aud: &Audience, sub: Option<&str>, reason: Revoked) -> ReviewOutcome {
         let aud = aud.to_string();
         let mut audit =
@@ -1836,14 +1868,16 @@ impl IssuerService {
         let sub = candidate.sub().to_owned();
         // DB の照会は、判定の前に全部済ませる。
         let account = self.account_by_uid(&sub).await?;
-        let auth_epoch = account
-            .as_ref()
-            .map(|user| unsigned(user.auth_epoch, "auth_epoch"))
-            .transpose()?;
         let grants = match &account {
             Some(user) => Some(self.grants_for(user, &app.aud).await?),
             None => None,
         };
+        // 判定に使う世代は、権限を読んだ後に読み直す（その間に無効・世代の変更があれば失効になる）。
+        let auth_epoch = self
+            .current_epoch(&sub)
+            .await?
+            .map(|epoch| unsigned(epoch, "auth_epoch"))
+            .transpose()?;
         // 判定と署名は、照会の後に取り直した鍵・`igen`・時刻で、間に待ちを挟まずに行う。
         let now = self.now();
         let secrets = self.secrets();

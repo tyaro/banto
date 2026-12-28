@@ -1683,6 +1683,74 @@ async fn revoked_and_rotated_credentials_are_refused(b: &Bench) {
     }
 }
 
+/// パスワード（前の証明）を確かめて権限を読んだ後、署名の前に無効にされた・世代が進んだ要求には、証明を
+/// 出さない（Issue #1351）。
+async fn an_account_change_during_a_request_stops_the_assertion(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    let alice = b.user("alice", Role::Editor).await;
+    let (assertion, _) = b.login(&alarm, "alice").await;
+    let racing = |change: fn(UsersService, i64) -> BeforeRecheckFuture| {
+        let (users, id) = (b.users.clone(), alice.id);
+        let mut issuer = b.issuer.clone();
+        issuer.before_recheck = Some(Arc::new(move || change(users.clone(), id)));
+        issuer
+    };
+    let disabling = racing(|users, id| {
+        Box::pin(async move {
+            users.set_disabled(id, true, None, None).await.unwrap();
+        })
+    });
+    let resetting = racing(|users, id| {
+        Box::pin(async move {
+            users.reset_password(id, PASSWORD).await.unwrap();
+        })
+    });
+    let request = || LoginRequest {
+        app_secret: alarm.secret.expose(),
+        username: "alice",
+        password: PASSWORD,
+        nonce: nonce(1),
+        client_ip: IP,
+        remember: false,
+    };
+
+    // 見直し。
+    let outcome = disabling
+        .review(alarm.secret.expose(), assertion.as_str(), nonce(2))
+        .await
+        .unwrap();
+    assert_eq!(revoked(outcome).0, Revoked::Account);
+    let enable = || async {
+        b.users
+            .set_disabled(alice.id, false, None, None)
+            .await
+            .unwrap();
+    };
+    enable().await;
+    let (assertion, _) = b.login(&alarm, "alice").await;
+    let outcome = resetting
+        .review(alarm.secret.expose(), assertion.as_str(), nonce(3))
+        .await
+        .unwrap();
+    assert_eq!(revoked(outcome).0, Revoked::Generation);
+
+    // ログイン。
+    for issuer in [&disabling, &resetting] {
+        let outcome = issuer.login(request()).await.unwrap();
+        let LoginOutcome::InvalidCredentials { audit } = outcome else {
+            panic!("expected a refusal, got {outcome:?}");
+        };
+        assert_eq!((audit.action, audit.result), ("issue_failed", "failed"));
+        assert_eq!(audit.tried_username.as_deref(), Some("alice"));
+        assert_eq!(audit.detail["reason"], "account_changed");
+        enable().await;
+    }
+    // 途中で何も変わらなければ通る。
+    b.login(&alarm, "alice").await;
+}
+
+type BeforeRecheckFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
 /// 無効なアカウント（Issue #1351）: ログインは、パスワード違いと同じ答え・同じ数え方で、監査にだけ理由が
 /// 残る。見直しは `Revoked::Account`（新しい理由の値は増やさない）。有効に戻しても、前の証明は戻らない。
 async fn a_disabled_account_gets_no_assertion_and_its_review_is_revoked(b: &Bench) {
@@ -2165,6 +2233,7 @@ on_both_backends!(
     review_refuses_another_apps_assertion,
     revoked_and_rotated_credentials_are_refused,
     a_disabled_account_gets_no_assertion_and_its_review_is_revoked,
+    an_account_change_during_a_request_stops_the_assertion,
     throttle_is_keyed_by_aud_and_ip,
     throttle_bounds_rotation_per_ip_and_per_app,
     permission_delivery_is_bound_to_the_apps_kind,
