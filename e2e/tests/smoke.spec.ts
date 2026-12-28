@@ -3984,14 +3984,19 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	test('8d. items: a PDF attachment opens inside the page, on the detail page and over the drawer (#1355)', async () => {
 		test.skip(!HAS_ATTACHMENTS || !HAS_PDF, 'needs @banto/attachments and the PDF viewer');
 		const name = `E2E PDF添付商品-${Date.now()}`;
-		await page.goto('/items/new');
-		await page.getByLabel('商品名').fill(name);
-		await page.getByLabel('価格').fill(String(ITEM_PRICE));
-		await page.getByLabel('在庫').fill(String(ITEM_STOCK));
-		await page.getByRole('button', { name: '保存' }).click();
-		await expect(page).toHaveURL(/\/items$/);
-		await applyColumnFilter(page, '商品名', name);
-		const itemId = await rowItemId(rowWithText(page, name));
+		const create = async (itemName: string): Promise<string> => {
+			await page.goto('/items/new');
+			await page.getByLabel('商品名').fill(itemName);
+			await page.getByLabel('価格').fill(String(ITEM_PRICE));
+			await page.getByLabel('在庫').fill(String(ITEM_STOCK));
+			await page.getByRole('button', { name: '保存' }).click();
+			await expect(page).toHaveURL(/\/items$/);
+			await applyColumnFilter(page, '商品名', itemName);
+			return rowItemId(rowWithText(page, itemName));
+		};
+		const itemId = await create(name);
+		// The row below it in the list, without attachments.
+		const nextId = await create(`${name}-次`);
 		const href = `/items/${itemId}`;
 		await page.goto(href);
 
@@ -4048,7 +4053,11 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		// glass preset asks for): a dialog drawn inside would be confined to it.
 		await page.goto('/items');
 		await applyColumnFilter(page, '商品名', name);
-		const drawer = await openInDrawer(page, rowWithText(page, name), itemId);
+		const drawer = await openInDrawer(
+			page,
+			rowWithText(page, name).filter({ hasNotText: `${name}-次` }),
+			itemId
+		);
 		await drawer.evaluate((panel: HTMLElement) => (panel.style.backdropFilter = 'blur(14px)'));
 		const openInPanel = drawer
 			.locator('.file-row')
@@ -4067,13 +4076,27 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(drawer).toBeVisible();
 		await expect(openInPanel).toBeFocused();
 
+		// The drawer's key for the next record does not reach it from the dialog.
+		// When the record does change underneath, the PDF of the one before goes.
+		await openInPanel.click();
+		await expect(canvas).toBeVisible();
+		await page.keyboard.press('Alt+ArrowDown');
+		await expect(drawer).toBeVisible();
+		await expect(canvas).toBeVisible();
+		await drawer.getByRole('button', { name: '次の行（Alt+↓）' }).dispatchEvent('click');
+		await expect(itemDrawer(page, nextId)).toBeVisible();
+		await expect(dialog).toHaveCount(0);
+
 		// Cleanup (the reload also drops the style set above).
-		await page.goto(href);
-		await confirmInDialog(page, page.locator('.form-panel').getByRole('button', { name: '削除' }), {
-			title: '削除の確認',
-			confirm: '削除'
-		});
-		await expect(page).toHaveURL(/\/items$/);
+		for (const id of [itemId, nextId]) {
+			await page.goto(`/items/${id}`);
+			await confirmInDialog(
+				page,
+				page.locator('.form-panel').getByRole('button', { name: '削除' }),
+				{ title: '削除の確認', confirm: '削除' }
+			);
+			await expect(page).toHaveURL(/\/items$/);
+		}
 	});
 
 	test('9. command palette: search and navigate to the audit log', async () => {
@@ -5885,6 +5908,96 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			expect(await tab.evaluate(() => localStorage.getItem('banto.auth.token'))).toBe(
 				await other.evaluate(() => localStorage.getItem('banto.auth.token'))
 			);
+		} finally {
+			await context.close();
+		}
+	});
+
+	// #1355: the PDF dialog is moved to `<body>`, outside the page that is
+	// rebuilt for the new user. It must go with that page, both while its bytes
+	// are on the way and once it is drawn, and a late answer must not bring it back.
+	test('13e-2. another tab’s login as a different user takes an open PDF attachment away (#1355)', async ({
+		browser
+	}) => {
+		test.skip(!HAS_ATTACHMENTS || !HAS_PDF, 'needs @banto/attachments and the PDF viewer');
+		test.setTimeout(90_000);
+		const context = await browser.newContext({
+			reducedMotion: 'reduce',
+			viewport: SUITE_VIEWPORT
+		});
+		const tab = await context.newPage();
+		const other = await context.newPage();
+		const row = tab.locator('.file-row').filter({ hasText: 'switch.pdf' });
+		const open = row.getByRole('button', { name: '開く', exact: true });
+		const dialog = tab.getByRole('dialog', { name: 'switch.pdf' });
+		const canvas = tab.getByTestId('page-canvas');
+		let saved = 0;
+		tab.on('download', () => (saved += 1));
+		try {
+			await loginRemembered(tab, ADMIN_USERNAME, ADMIN_PASSWORD);
+			const name = `E2E PDF切替商品-${Date.now()}`;
+			await tab.goto('/items/new');
+			await tab.getByLabel('商品名').fill(name);
+			await tab.getByLabel('価格').fill(String(ITEM_PRICE));
+			await tab.getByLabel('在庫').fill(String(ITEM_STOCK));
+			await tab.getByRole('button', { name: '保存' }).click();
+			await expect(tab).toHaveURL(/\/items$/);
+			await applyColumnFilter(tab, '商品名', name);
+			const href = `/items/${await rowItemId(rowWithText(tab, name))}`;
+			await tab.goto(href);
+			await tab.getByLabel('添付ファイルをアップロード').setInputFiles({
+				name: 'switch.pdf',
+				mimeType: 'application/pdf',
+				buffer: fs.readFileSync(
+					new URL('../../apps/admin-template/static/ui-demo/pdf/sample.pdf', import.meta.url)
+				)
+			});
+			await expect(row).toBeVisible();
+
+			// (a) The administrator's bytes are held back while the viewer logs in.
+			let reads = 0;
+			let release!: () => void;
+			const held = new Promise<void>((resolve) => (release = resolve));
+			let answered!: () => void;
+			const lateAnswer = new Promise<void>((resolve) => (answered = resolve));
+			await tab.route('**/api/attachments/*/download', async (route) => {
+				reads += 1;
+				const response = await route.fetch();
+				await held;
+				await route.fulfill({ response }).catch(() => {});
+				answered();
+			});
+			await open.click();
+			await expect(dialog.getByRole('status')).toBeVisible();
+			await expect.poll(() => reads).toBe(1);
+			await loginRemembered(other, VIEWER_USERNAME, VIEWER_PASSWORD);
+			const userMenu = tab.getByRole('button', { name: 'ユーザーメニューを開く' });
+			await expect(userMenu).toContainText(VIEWER_DISPLAY_NAME);
+			await expect(dialog).toHaveCount(0);
+			release();
+			await lateAnswer;
+			await expect(open).toBeVisible();
+			await tab.waitForTimeout(500);
+			await expect(dialog).toHaveCount(0);
+			await expect(canvas).toHaveCount(0);
+			expect(reads).toBe(1);
+			await tab.unroute('**/api/attachments/*/download');
+
+			// (b) The viewer's PDF is on the screen while the administrator logs in.
+			await open.click();
+			await expect(canvas).toBeVisible();
+			await loginRemembered(other, ADMIN_USERNAME, ADMIN_PASSWORD);
+			await expect(userMenu).toContainText(ADMIN_DISPLAY_NAME);
+			await expect(dialog).toHaveCount(0);
+			await expect(canvas).toHaveCount(0);
+			expect(saved).toBe(0);
+
+			await tab.goto(href);
+			await confirmInDialog(tab, tab.locator('.form-panel').getByRole('button', { name: '削除' }), {
+				title: '削除の確認',
+				confirm: '削除'
+			});
+			await expect(tab).toHaveURL(/\/items$/);
 		} finally {
 			await context.close();
 		}
