@@ -79,7 +79,8 @@ export function submitValuesOf(
  * (`createFormStore`): more than one `file` field - attachments belong to the
  * record, not to a field, so two fields would show the same list (§4.12) - or
  * a `file` field without its client or with `dependsOn` (emptying it would
- * drop chosen files), and a `dependsOn` that names no field or makes a cycle.
+ * drop chosen files), a `compute` without `dependsOn` (it would never run
+ * again), and a `dependsOn` that names no field or makes a cycle.
  */
 export function assertFormSchema(schema: FormSchema): void {
 	const files = schema.fields.filter((def) => def.type === 'file');
@@ -99,6 +100,10 @@ export function assertFormSchema(schema: FormSchema): void {
 		if (def.dependsOn?.length) {
 			throw new Error(`@banto/forms: the 'file' field '${def.name}' takes no \`dependsOn\`.`);
 		}
+	}
+	const idle = schema.fields.find((def) => def.compute && !def.dependsOn?.length);
+	if (idle) {
+		throw new Error(`@banto/forms: the field '${idle.name}' has \`compute\` but no \`dependsOn\`.`);
 	}
 	dependencyOrder(schema);
 }

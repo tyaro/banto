@@ -42,6 +42,7 @@
 		BantoForm,
 		UnsavedChangesNotice,
 		createFormStore,
+		recalculated,
 		emptyFileValue,
 		uploadPendingFiles
 	} from '@banto/forms';
@@ -76,6 +77,8 @@
 	import {
 		conflictFields,
 		keptEditsOverTheirs,
+		resendAgainst,
+		updateToSend,
 		inputTypedDuringSave,
 		LOCK_VERSION_FIELD,
 		lockVersionOf,
@@ -409,7 +412,15 @@
 			// the draft against their version - no value of theirs is lost.
 			// Once per save: if that conflicts again with nothing to show, the
 			// draft stays and the user saves again.
+			// #1353: computed fields follow the values the server ends up with.
+			const resent = resendAgainst(schema, {
+				form: store.values,
+				sent: resolvedValues(draft, current, [], {}),
+				base,
+				current
+			});
 			base = current;
+			store.values = resent.form;
 			// The re-send carries their version: the store's values must too, or
 			// the saved form is compared against the stale one afterwards.
 			const version = lockVersionOf(current);
@@ -418,7 +429,7 @@
 				notify('error', m['resource.conflictNotSaved']());
 				return;
 			}
-			await handleSubmit(resolvedValues(draft, current, [], {}), true);
+			await handleSubmit(resent.sent, true);
 			return;
 		}
 		// The dialog gives focus back to whatever had it when it opened: make
@@ -437,7 +448,9 @@
 		const kept = keptEditsOverTheirs(conflictFieldNames, base, current, draft);
 		base = current;
 		resetRecord(current);
-		if (Object.keys(kept).length > 0) store.values = { ...store.values, ...kept };
+		if (Object.keys(kept).length > 0) {
+			store.values = recalculated(schema, { ...store.values, ...kept }, current);
+		}
 		conflict = null;
 		notify('info', m['resource.conflictTookTheirs']());
 	}
@@ -446,13 +459,19 @@
 	async function resend(choices: Record<string, ConflictChoice>): Promise<void> {
 		if (!conflict) return;
 		const { current, draft, fields } = conflict;
-		const values = resolvedValues(draft, current, fields, choices);
+		const chosen = resolvedValues(draft, current, fields, choices);
+		const resent = resendAgainst(schema, {
+			form: { ...store.values, ...chosen },
+			sent: chosen,
+			base,
+			current
+		});
 		base = current;
 		conflict = null;
 		// The form shows what is being sent, so a re-send that conflicts once
 		// more compares the values the user just chose.
-		store.values = { ...store.values, ...values };
-		await handleSubmit(values);
+		store.values = resent.form;
+		await handleSubmit(resent.sent);
 	}
 
 	function overwriteWithMine(): void {
@@ -471,7 +490,10 @@
 		if (isNew && creating) return;
 		if (isNew && fileField) creating = true;
 		try {
-			await submitValues(formResource, values, retried);
+			const toSend = isNew
+				? values
+				: updateToSend(schema, { form: store.values, sent: values, base });
+			await submitValues(formResource, toSend, retried);
 		} finally {
 			creating = false;
 		}
@@ -499,7 +521,9 @@
 		if (result.ok) {
 			// Issue #638: the saved record (its new `version`) is what the next
 			// save and delete are checked against.
-			base = { ...values, ...(result.row as Record<string, unknown>) };
+			// Under both, what was not sent (hidden): the server keeps it.
+			const before = base;
+			base = { ...before, ...values, ...(result.row as Record<string, unknown>) };
 			// Issue #215/#255 review: only write the marker if this form hasn't
 			// been torn down since AND its session is still the live one
 			// (`noteLastEditedRecord` refuses a stale `scope` itself).
@@ -526,13 +550,16 @@
 			// still asks.
 			if (onSaved && !isNew) {
 				const current = store.values;
-				// The submitted values under the response: a DataProvider may
-				// answer an update with only some fields (or without `id`).
-				resetRecord({ ...values, ...((result.row ?? {}) as Record<string, unknown>) });
+				// `base` has the submitted values under the response: a DataProvider
+				// may answer an update with only some fields (or without `id`).
+				const saved = base;
+				resetRecord(saved);
 				// Only the fields edited during the save go back on top - the
 				// others keep what the server stored.
-				const typed = inputTypedDuringSave(current, values);
-				if (Object.keys(typed).length > 0) store.values = { ...store.values, ...typed };
+				const typed = inputTypedDuringSave(current, values, before);
+				if (Object.keys(typed).length > 0) {
+					store.values = recalculated(schema, { ...store.values, ...typed }, saved);
+				}
 			} else {
 				store.markClean();
 			}

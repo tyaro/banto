@@ -64,6 +64,59 @@ function revalidatedValue(field: FieldDef, values: Record<string, unknown>): unk
 	return emptyValueOf(field);
 }
 
+/**
+ * `def.compute` for these values. `undefined`, `NaN` and infinity become the
+ * type's empty value; a choice the field does not offer is emptied.
+ */
+function computedValue(def: FieldDef, values: Record<string, unknown>): unknown {
+	const result = def.compute?.(values);
+	if (result === undefined || (typeof result === 'number' && !Number.isFinite(result))) {
+		return emptyValueOf(def);
+	}
+	return def.type === 'select' || def.type === 'radio' || def.type === 'multiselect'
+		? revalidatedValue(def, { ...values, [def.name]: result })
+		: result;
+}
+
+/**
+ * The values a form opens with: the defaults under `loaded`, and each computed
+ * or suggested field (`FieldDef.compute`) whose key `loaded` does not have.
+ */
+function openingValues(
+	schema: FormSchema,
+	order: FieldDef[],
+	loaded: Record<string, unknown> | undefined
+): Record<string, unknown> {
+	const values: Record<string, unknown> = { ...defaultsFrom(schema), ...loaded };
+	for (const def of order) {
+		if (!def.compute || (loaded && Object.hasOwn(loaded, def.name))) continue;
+		values[def.name] = computedValue(def, values);
+	}
+	return values;
+}
+
+/**
+ * `values` with the computed fields (`compute` + `readonly`) settled against a
+ * saved record: a field whose `dependsOn` values all equal those of `saved`
+ * takes the value of `saved`, any other is computed again (as is one `saved`
+ * does not have). Suggestions (`compute` without `readonly`) are not touched.
+ * Returns a new object. Used to resolve a save conflict.
+ */
+export function recalculated(
+	schema: FormSchema,
+	values: Record<string, unknown>,
+	saved: Record<string, unknown>
+): Record<string, unknown> {
+	const next = { ...values };
+	for (const def of dependencyOrder(schema)) {
+		if (!def.compute || !def.readonly) continue;
+		const unchanged = (def.dependsOn ?? []).every((name) => isSameValue(next[name], saved[name]));
+		next[def.name] =
+			unchanged && Object.hasOwn(saved, def.name) ? saved[def.name] : computedValue(def, next);
+	}
+	return next;
+}
+
 export class FormStore {
 	values: Record<string, unknown> = $state({});
 	errors: Record<string, string> = $state({});
@@ -91,7 +144,7 @@ export class FormStore {
 		this.#schema = schema;
 		this.#order = dependencyOrder(schema);
 		this.#messages = messages;
-		this.values = { ...defaultsFrom(schema), ...initial };
+		this.values = openingValues(schema, this.#order, initial);
 		this.#initialSnapshot = this.#snapshot();
 	}
 
@@ -132,19 +185,20 @@ export class FormStore {
 
 	/**
 	 * Set one value from input. When it really changes, the fields that depend
-	 * on it (`FieldDef.dependsOn`, and theirs) are checked again and emptied
-	 * where the value no longer fits. Assigning `values` does not do this.
+	 * on it (`FieldDef.dependsOn`, and theirs) are computed again
+	 * (`FieldDef.compute`), or else checked again and emptied where the value no
+	 * longer fits. Assigning `values` does not do this.
 	 */
 	setValue(name: string, value: unknown): void {
 		const same = isSameValue(this.values[name], value);
 		const next: Record<string, unknown> = { ...this.values, [name]: value };
-		// The fields whose error goes: the one set, and the ones emptied for it.
+		// The fields whose error goes: the one set, and the ones changed for it.
 		const changed = new Set([name]);
 		if (!same) {
 			for (const def of this.#order) {
 				if (!def.dependsOn?.some((parent) => changed.has(parent))) continue;
-				const kept = revalidatedValue(def, next);
-				if (Object.is(kept, next[def.name])) continue;
+				const kept = def.compute ? computedValue(def, next) : revalidatedValue(def, next);
+				if (isSameValue(kept, next[def.name])) continue;
 				next[def.name] = kept;
 				changed.add(def.name);
 			}
@@ -205,9 +259,12 @@ export class FormStore {
 		this.#initialSnapshot = this.#snapshot();
 	}
 
-	/** Reset values to schema defaults merged with `newInitial`, and clear errors/touched. */
+	/**
+	 * Reset values to schema defaults merged with `newInitial` (computing the
+	 * `compute` fields it does not have), and clear errors/touched.
+	 */
 	reset(newInitial?: Record<string, unknown>): void {
-		this.values = { ...defaultsFrom(this.#schema), ...newInitial };
+		this.values = openingValues(this.#schema, this.#order, newInitial);
 		this.#initialSnapshot = this.#snapshot();
 		this.errors = {};
 		this.touched = {};

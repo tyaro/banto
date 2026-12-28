@@ -174,11 +174,24 @@ export interface FieldDef {
 	 * The fields this one depends on. When one of them really changes through
 	 * `FormStore.setValue`, this value is checked again: a choice still offered
 	 * is kept (`optionsFor`, else `options`), a multiselect keeps the offered
-	 * items, anything else is emptied. Values that are loaded (constructor,
+	 * items, anything else is emptied. A field with `compute` is computed
+	 * instead. Values that are loaded (constructor,
 	 * `reset`) or assigned to `store.values` are left as they are. An unknown
 	 * name or a cycle throws when the form is defined.
 	 */
 	dependsOn?: readonly string[];
+	/**
+	 * The value worked out from the fields in `dependsOn` (required). With
+	 * `readonly` it is a computed field; without, a suggestion the user may edit,
+	 * overwritten when a parent changes. Runs when a parent really changes through
+	 * `FormStore.setValue`, and in the constructor / `reset` only for a field
+	 * whose key the given values do not have (this wins over `default`).
+	 * `undefined`, `NaN` and infinity become the type's empty value, as does a
+	 * choice the field does not offer. Synchronous, no side effects, must not
+	 * throw; round here. A convenience for input: the server computes and checks
+	 * the real value.
+	 */
+	compute?: (values: Record<string, unknown>) => unknown;
 	/** select / radio / multiselect: the choices for the current values. */
 	optionsFor?: (values: Record<string, unknown>) => FieldOption[];
 	/**
