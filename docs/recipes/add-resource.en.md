@@ -185,6 +185,39 @@ The model is items (`ItemsService::bulk_delete`, `items_bulk_delete` in
   - A conflict deletes nothing and keeps the selection. The decisions are pure
     functions in `lib/resource/bulkDelete.ts`.
 
+## Duplicating a record (optional, Issue #1359)
+
+With `duplicate` in the resource definition, the detail form (the page and the list's drawer)
+gets a "Duplicate" button, and the list's rows get a context menu "Open" / "Duplicate"
+(right-click, long press, Shift+F10). Both only for roles that may create. "Duplicate" opens
+`<path>/new?from=<id>`: a create form filled with the saved values of that record. Nothing is
+created until the user saves, and saving is a normal create (no server change). `items` and
+generated resources have `duplicate: true`.
+
+- Not copied: `id`, `version`, `readonly` fields, columns outside the schema, and `password` and
+  `file` (attachment) fields. They open with the schema's default (`default` and so on).
+- **List the fields that must not be repeated (unique ones) in `exclude`**:
+  `duplicate: { exclude: ['code'] }`. Otherwise saving the copy as it is fails on the unique
+  constraint.
+- On those list rows the browser's own context menu no longer appears.
+
+To turn it on in an existing derived app (both are needed):
+
+1. Add `duplicate: true` (or `{ exclude: [...] }`) to the resource definition.
+2. In `routes/(app)/<resource>/new/+page.svelte`, pass `?from=` as `copyFrom`. The (app) layout
+   does not rebuild the page for a query change, so wrap it in `{#key}`.
+
+```svelte
+<script lang="ts">
+	import { page } from '$app/state';
+	const from = $derived(page.url.searchParams.get('from'));
+</script>
+
+{#key from}
+	<ResourceDetail resource={ordersResource} id={null} copyFrom={from} />
+{/key}
+```
+
 ## Verification
 
 ```bash

@@ -560,6 +560,11 @@ test('テンプレートのコピーに生成し、2 つ目のリソースも続
 		const definition = read(dir, `${APP}/src/lib/banto/resources/orders.ts`);
 		assert.match(definition, /name: 'orders',\n\tpath: '\/orders',/);
 		assert.match(definition, /label: \(\) => m\['nav\.orders'\]\(\)/);
+		// #1359: 複製は有効で生成し、`new` ページは `?from=` を渡して作り直す。
+		assert.match(definition, /\n\tduplicate: true,\n/);
+		const newPage = read(dir, `${APP}/src/routes/(app)/orders/new/+page.svelte`);
+		assert.match(newPage, /page\.url\.searchParams\.get\('from'\)/);
+		assert.match(newPage, /\{#key from\}[^]*copyFrom=\{from\}[^]*\{\/key\}/);
 		for (const locale of ['ja', 'en']) {
 			const messages = JSON.parse(read(dir, `${APP}/messages/${locale}.json`));
 			assert.equal(messages['nav.orders'], locale === 'ja' ? '注文' : 'Orders');

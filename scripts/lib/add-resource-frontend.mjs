@@ -76,7 +76,9 @@ ${spec.fields.map((field) => schemaField(spec, field)).join(',\n')},
 export const ${camel}Resource = defineResource({
 	name: '${name}',
 	path: '/${kebab}',
-${description}	nav: {
+${description}	// #1359: add fields that must not be repeated to \`duplicate: { exclude: [...] }\`.
+	duplicate: true,
+	nav: {
 		icon: Table2,
 		label: () => m['nav.${camel}']()
 	},
@@ -138,16 +140,23 @@ ${PAGE_STYLE}`;
 
 export function newPageSvelte(spec) {
 	return `<script lang="ts">
+	import { page } from '$app/state';
 	import { PageHeader } from '@banto/ui';
 	import * as m from '#lib/paraglide/messages.js';
 	import { ${spec.camel}Resource } from '#lib/banto/resources/${spec.camel}.js';
 	import ResourceDetail from '#lib/resource/ResourceDetail.svelte';
+
+	// "Duplicate" opens \`new?from=<id>\`.
+	const from = $derived(page.url.searchParams.get('from'));
 </script>
 
 <div class="page">
 	<PageHeader hideTitle title={m['resource.createTitle']({ resource: ${spec.camel}Resource.label })} />
 
-	<ResourceDetail resource={${spec.camel}Resource} id={null} />
+	<!-- The (app) layout does not key on the query: rebuild the form when \`from\` changes. -->
+	{#key from}
+		<ResourceDetail resource={${spec.camel}Resource} id={null} copyFrom={from} />
+	{/key}
 </div>
 
 ${PAGE_STYLE}`;

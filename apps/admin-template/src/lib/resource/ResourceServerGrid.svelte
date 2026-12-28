@@ -52,6 +52,8 @@
 		 */
 		search?: string;
 		onRowClick: (row: ResourceRow) => void;
+		/** #1359: the page's row menu. Omitted = the browser's own context menu. */
+		onRowContextMenu?: (row: ResourceRow, position: { x: number; y: number }) => void;
 		onCellEdit: (edit: CellEdit<ResourceRow>) => Promise<ResourceRow>;
 		onRangePaste: (
 			edits: CellEdit<ResourceRow>[],
@@ -106,6 +108,7 @@
 		state: gridState,
 		search,
 		onRowClick,
+		onRowContextMenu,
 		onCellEdit,
 		onRangePaste,
 		rowClass,
@@ -312,6 +315,7 @@
 		{columns}
 		getRowId={(row) => row.id}
 		{onRowClick}
+		{onRowContextMenu}
 		onCellEdit={handleCellEdit}
 		onRangePaste={handleRangePaste}
 		onParamsChange={handleParamsChange}

@@ -448,6 +448,8 @@ test('添付を外すプリセットでは rest/attachments.rs が消え、mod.r
 test('添付を外すと items/[id] は ResourceDetail だけの薄いルートになる（ADR-0030 段 3）', () => {
 	const dir = copyRepo();
 	try {
+		const newRoute = path.join(dir, 'apps/admin-template/src/routes/(app)/items/new/+page.svelte');
+		const newRouteBefore = fs.readFileSync(newRoute, 'utf8');
 		const res = runIn(dir, ['--preset', 'standard', '--strict']);
 		assert.equal(res.status, 0, `standard が失敗:\n${res.stdout}\n${res.stderr}`);
 		const edit = fs.readFileSync(
@@ -461,11 +463,7 @@ test('添付を外すと items/[id] は ResourceDetail だけの薄いルート�
 			`ResourceDetail が自己終了タグになっていない:\n${edit}`
 		);
 		// 新規作成のルートは添付と無関係なので変わらない。
-		const created = fs.readFileSync(
-			path.join(dir, 'apps/admin-template/src/routes/(app)/items/new/+page.svelte'),
-			'utf8'
-		);
-		assert.ok(created.includes('<ResourceDetail resource={itemsResource} id={null} />'));
+		assert.equal(fs.readFileSync(newRoute, 'utf8'), newRouteBefore);
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
