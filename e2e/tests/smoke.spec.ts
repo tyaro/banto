@@ -3836,6 +3836,29 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		});
 		await expect(page.getByRole('img', { name: PNG_FILE_NAME_2, exact: true })).toBeVisible();
 
+		// 6. #1355: several files from one pick, then one dropped on the panel.
+		// They stay: the cleanup below sweeps them with the item.
+		const attachedRow = (name: string) => page.locator('.file-row').filter({ hasText: name });
+		await uploadInput.setInputFiles(
+			['multi-a.txt', 'multi-b.txt'].map((name) => ({
+				name,
+				mimeType: 'text/plain',
+				buffer: Buffer.from(name, 'utf-8')
+			}))
+		);
+		await expect(attachedRow('multi-a.txt')).toBeVisible();
+		await expect(attachedRow('multi-b.txt')).toBeVisible();
+		const dataTransfer = await page.evaluateHandle(() => {
+			const data = new DataTransfer();
+			data.items.add(new File(['dropped'], 'dropped.txt', { type: 'text/plain' }));
+			return data;
+		});
+		const panel = page.locator('section.panel').filter({ has: uploadInput });
+		await panel.dispatchEvent('dragover', { dataTransfer });
+		await expect(panel.getByText('ここにドロップして追加')).toBeVisible();
+		await panel.dispatchEvent('drop', { dataTransfer });
+		await expect(attachedRow('dropped.txt')).toBeVisible();
+
 		// Cleanup: delete the scenario item (`.form-panel`-scoped - the
 		// attachment tile above has its own same-labelled "削除" button, so an
 		// unscoped getByRole would be ambiguous). Deleting an item that still
@@ -4045,6 +4068,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(page).toHaveURL(/\/items\?id=\d+$/);
 		const id = new URL(page.url()).searchParams.get('id') ?? '';
 		await expect(itemDrawer(page, id)).toBeVisible();
+		// Only a loaded record counts as opened: closed earlier, it is not listed.
+		await expect(itemDrawer(page, id).getByLabel('商品名')).toHaveValue(name);
 
 		// Empty query: the record just opened is the first thing offered.
 		await page.keyboard.press('Escape');

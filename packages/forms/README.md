@@ -531,6 +531,7 @@ const schema: FormSchema = {
 - **未保存**: 見えている欄に保留（`pending`）がある間は `store.isDirty` が真。`markClean()` では消えない
   （アップロードされるか、取り消されるまで）。`existing` の増減は dirty にしない。
 - **`visibleWhen`**: 隠れている欄は検証されず、dirty にも数えず、`uploadPendingFiles` も何も送らない（値は残る）。
+- **送信の途中で隠れた・`disabled`／`readonly` になったとき**: まだ送っていないファイルは送らず、選んだまま残す。すでに `client.upload` を呼んだ 1 件は止めず、元のレコードに届くことがある。
 - **1 つのフォームに 1 欄まで**: 添付は親のレコードに付き、欄を区別できない。2 欄目は `createFormStore` が例外を投げる
   （`file.client`・`file.resource` の無い `file` 欄も同じ）。確かめるだけなら `assertFormSchema(schema)`。
 - **`FormDraft` では使えない**: `createFormDraft` は `file` 欄のある schema で例外を投げる（draft は値を複製して pane より
@@ -539,6 +540,13 @@ const schema: FormSchema = {
   `fileTooLarge`・`fileTypeNotAccepted`・`fileTooMany`。口が reject したら、その `message` をそのまま出す
   （demo モードの拒否、サーバーの上限など）。
 - `columnsFromSchema`（`@banto/grid-svelte`）は `file` 欄を列にしない。
+
+### ドロップと貼り付け
+
+欄へのドロップと、欄の中にフォーカスがあるときの画像の貼り付けでもファイルを追加できる（ボタンで選ぶのと同じ検査を通る。
+`fileParentId` があればすぐ送る）。`disabled`・`readonly`・送信中・一覧の読み込み中・`maxFiles` に達した欄は受け付けない。
+フォルダは追加せず、理由を出す。欄の外に落としたファイルをブラウザが開かないようにすることと、Tauri の窓の
+`dragDropEnabled: false` はアプリの側（`@banto/attachments` の README と同じ）。
 
 ### 画面の検証は「入力の手助け」で、保証ではない
 

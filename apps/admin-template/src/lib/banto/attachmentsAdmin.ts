@@ -91,9 +91,21 @@ function isErrorBody(value: unknown): value is ErrorBody {
 	return typeof kind === 'string' && ERROR_KINDS.has(kind);
 }
 
+/**
+ * A `validation` error names its reason in `field_errors` only; `message` is a
+ * generic text. The panel and the `file` field show `message`, so put it there.
+ */
+function withReason(body: ErrorBody): ProviderError {
+	const error = new ProviderError(body);
+	if (body.kind === 'validation' && body.field_errors.length > 0) {
+		error.message = body.field_errors.map((fe) => fe.message).join(' / ');
+	}
+	return error;
+}
+
 function toProviderError(err: unknown): ProviderError {
 	if (isProviderError(err)) return err;
-	if (isErrorBody(err)) return new ProviderError(err);
+	if (isErrorBody(err)) return withReason(err);
 	const message = err instanceof Error ? err.message : String(err);
 	return new ProviderError({ kind: 'other', message });
 }
@@ -130,7 +142,7 @@ async function errorFromResponse(response: Response): Promise<ProviderError> {
 			message: `${response.status} ${response.statusText}`
 		});
 	}
-	if (isErrorBody(body)) return new ProviderError(body);
+	if (isErrorBody(body)) return withReason(body);
 	return new ProviderError({ kind: 'other', message: `${response.status} ${response.statusText}` });
 }
 
@@ -192,6 +204,22 @@ export function uploadRefusedMessage(): string {
 	return m['attachments.uploadRefused']();
 }
 
+/**
+ * Mirrors `banto_attachments::MAX_ATTACHMENT_BYTES`, which decides. Asked here
+ * too because the server cuts off a much larger body without saying why.
+ */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
+function refuseBadSize(file: File): void {
+	const message =
+		file.size === 0
+			? m['attachments.emptyFile']()
+			: file.size > MAX_ATTACHMENT_BYTES
+				? m['attachments.fileTooLarge']({ maxMb: MAX_ATTACHMENT_BYTES / (1024 * 1024) })
+				: null;
+	if (message !== null) throw new ProviderError({ kind: 'other', message });
+}
+
 function refuseIfNotSendable(options: UploadAttachmentOptions | undefined): void {
 	if (options?.canSend && !options.canSend()) {
 		throw new ProviderError({ kind: 'other', message: uploadRefusedMessage() });
@@ -215,6 +243,7 @@ export async function uploadAttachment(
 	options?: UploadAttachmentOptions
 ): Promise<AttachmentMeta> {
 	if (!isAttachmentsAvailable()) throw demoModeError();
+	refuseBadSize(file);
 	const bytes = await file.arrayBuffer();
 
 	if (getBantoMode() === 'tauri') {
