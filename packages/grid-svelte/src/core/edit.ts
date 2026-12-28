@@ -40,6 +40,14 @@ export function isColumnEditable<TRow>(column: GridColumn<TRow>, row: TRow): boo
 }
 
 /**
+ * `editable` of a column whose value is written, but not from a cell (a field
+ * tied to another by `dependsOn`). No row is editable, while code that asks
+ * "is this column ever written" (the template's CSV import) still sees a
+ * truthy `editable`.
+ */
+export const notEditedInCell = (): boolean => false;
+
+/**
  * `oldValue` is read from `row` via `column.accessor` (the row is not yet
  * mutated at commit time — the caller owns rows and applies the change,
  * typically after a round trip through the DataProvider).

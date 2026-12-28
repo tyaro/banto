@@ -165,16 +165,37 @@ export interface FieldDef {
 	placeholder?: string;
 	/** UI-only: native readonly for text-like fields; select/radio/multiselect/checkbox remain disabled. Values still validate and submit. */
 	readonly?: boolean;
-	/** select / radio / multiselect */
+	/**
+	 * select / radio / multiselect. With `optionsFor`, the screen uses that
+	 * instead; keep every choice here so a list can still name a stored value.
+	 */
 	options?: FieldOption[];
+	/**
+	 * The fields this one depends on. When one of them really changes through
+	 * `FormStore.setValue`, this value is checked again: a choice still offered
+	 * is kept (`optionsFor`, else `options`), a multiselect keeps the offered
+	 * items, anything else is emptied. Values that are loaded (constructor,
+	 * `reset`) or assigned to `store.values` are left as they are. An unknown
+	 * name or a cycle throws when the form is defined.
+	 */
+	dependsOn?: readonly string[];
+	/** select / radio / multiselect: the choices for the current values. */
+	optionsFor?: (values: Record<string, unknown>) => FieldOption[];
 	/**
 	 * reference: the candidates for the typed text (`''` when nothing is typed
 	 * yet: return the first few). `signal` is aborted when a newer search
 	 * replaces this one or the field goes away; a result that arrives after
 	 * that is dropped either way. A rejection shows the failure message.
 	 * forms holds no data contract: the app builds this from its own source.
+	 * `values`: the form's current values, to narrow the candidates by a parent
+	 * field (`dependsOn`). The form always passes them; optional so that code
+	 * calling `search` itself does not have to.
 	 */
-	search?: (query: string, signal: AbortSignal) => Promise<ReferenceOption[]>;
+	search?: (
+		query: string,
+		signal: AbortSignal,
+		values?: Record<string, unknown>
+	) => Promise<ReferenceOption[]>;
 	/**
 	 * reference: the option of a stored value, for the name shown when the form
 	 * opens on an existing value or the value is set from outside. `null` (no

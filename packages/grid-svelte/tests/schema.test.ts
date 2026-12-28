@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { columnsFromSchema, type ColumnsSchema } from '../src/core/schema';
+import { isColumnEditable } from '../src/core/edit';
 
 interface Row {
 	name: string;
@@ -160,5 +161,45 @@ describe('columnsFromSchema', () => {
 		expect(price.format?.(1200, row)).toBe('¥1200');
 		expect(price.editor).toBe('number'); // derivation preserved underneath
 		expect(overridden.some((c) => c.width === 999)).toBe(false);
+	});
+});
+
+describe('columns tied by dependsOn (#1353)', () => {
+	const schema: ColumnsSchema = {
+		fields: [
+			{ name: 'group', label: 'g', type: 'select', options: [{ value: 'a', label: 'A' }] },
+			{
+				name: 'sub',
+				label: 's',
+				type: 'select',
+				dependsOn: ['group'],
+				options: [{ value: 1, label: 'one' }]
+			},
+			{ name: 'fixed', label: 'f', type: 'text', readonly: true, dependsOn: ['group'] },
+			{ name: 'note', label: 'n', type: 'text' }
+		]
+	};
+	const editable = (columns: ReturnType<typeof columnsFromSchema>) =>
+		columns.map((column) => isColumnEditable(column, {}));
+
+	it('does not edit the parent or the dependent in a cell, but keeps them writable', () => {
+		const columns = columnsFromSchema(schema);
+		expect(editable(columns)).toEqual([false, false, false, true]);
+		// CSV import takes a column with a truthy `editable`; a readonly field has none.
+		expect(columns.map((column) => Boolean(column.editable))).toEqual([true, true, false, true]);
+		expect(columns[1].format?.(1, {})).toBe('one');
+	});
+
+	it('can be turned on again by an override', () => {
+		const columns = columnsFromSchema(schema, { overrides: { sub: { editable: true } } });
+		expect(editable(columns)).toEqual([false, true, false, true]);
+		expect(columns[1].editor).toBe('select');
+		expect(columns[1].editorOptions).toHaveLength(1);
+		expect(columns[1].validate).toBeTypeOf('function');
+	});
+
+	it('editable: false for the whole grid stays false', () => {
+		const columns = columnsFromSchema(schema, { editable: false });
+		expect(columns.every((column) => !column.editable)).toBe(true);
 	});
 });

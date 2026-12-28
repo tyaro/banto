@@ -39,7 +39,7 @@
 		scrollLeftToReveal
 	} from './core/pinning';
 	import { parseCellInput, parseTsv, rangeToTsv, resolveSelectValue } from './core/clipboard';
-	import { prepareCommit, isColumnEditable } from './core/edit';
+	import { prepareCommit, isColumnEditable, notEditedInCell } from './core/edit';
 	import { cellText, resolveCellPresentation, resolveTone } from './core/cellView';
 	import {
 		allMatchingVerdict,
@@ -1323,7 +1323,9 @@
 	 * should open the row again instead of being reserved for cell selection.
 	 */
 	const hasEditableColumns = $derived(
-		gridState.orderedColumns.some((column) => Boolean(column.editable))
+		gridState.orderedColumns.some(
+			(column) => Boolean(column.editable) && column.editable !== notEditedInCell
+		)
 	);
 
 	// Pre-merge review fix (deferred): delegates to the pure, unit-tested

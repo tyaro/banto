@@ -5,25 +5,63 @@
  */
 import { isTemporalType, type FieldDef, type FieldError, type FormSchema } from './types';
 import { emptyFileValue, hasPendingFiles, withoutFileFields } from './fields/file';
-import { assertFormSchema, isFieldVisible, submitValuesOf } from './layout';
+import {
+	assertFormSchema,
+	dependencyOrder,
+	isFieldVisible,
+	optionsOf,
+	submitValuesOf
+} from './layout';
 import { validateAll, validateField, type ValidationMessages } from './validate';
 
 function defaultsFrom(schema: FormSchema): Record<string, unknown> {
 	const values: Record<string, unknown> = {};
 	for (const field of schema.fields) {
 		if (field.default !== undefined) values[field.name] = field.default;
-		else if (field.type === 'checkbox') values[field.name] = false;
-		// An empty multiselect is an empty array, not `''`.
-		else if (field.type === 'multiselect') values[field.name] = [];
-		// An empty date / time / datetime is `null`, not `''` (date-time-pickers D6).
-		else if (isTemporalType(field.type)) values[field.name] = null;
-		// A reference with nothing chosen is `null` (the value is an id, never typed text).
-		else if (field.type === 'reference') values[field.name] = null;
-		// A file field: the record's files not known yet, nothing chosen.
-		else if (field.type === 'file') values[field.name] = emptyFileValue();
-		else values[field.name] = '';
+		else values[field.name] = emptyValueOf(field);
 	}
 	return values;
+}
+
+/** What a field with nothing entered holds. */
+function emptyValueOf(field: FieldDef): unknown {
+	if (field.type === 'checkbox') return false;
+	// An empty multiselect is an empty array, not `''`.
+	if (field.type === 'multiselect') return [];
+	// An empty date / time / datetime is `null`, not `''` (date-time-pickers D6).
+	if (isTemporalType(field.type)) return null;
+	// A reference with nothing chosen is `null` (the value is an id, never typed text).
+	if (field.type === 'reference') return null;
+	// A file field: the record's files not known yet, nothing chosen.
+	if (field.type === 'file') return emptyFileValue();
+	return '';
+}
+
+/** `Object.is`, and item by item for the arrays of a multiselect. */
+export function isSameValue(a: unknown, b: unknown): boolean {
+	if (Array.isArray(a) && Array.isArray(b)) {
+		return a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
+	}
+	return Object.is(a, b);
+}
+
+/**
+ * What a dependent field's value becomes after a parent changed: the same
+ * value when it may stay, else the empty value of its type.
+ */
+function revalidatedValue(field: FieldDef, values: Record<string, unknown>): unknown {
+	const current = values[field.name];
+	if (current === undefined || current === null || current === '') return current;
+	if (field.type === 'select' || field.type === 'radio') {
+		return optionsOf(field, values).some((o) => o.value === current) ? current : '';
+	}
+	if (field.type === 'multiselect') {
+		if (!Array.isArray(current)) return current;
+		const offered = new Set<unknown>(optionsOf(field, values).map((o) => o.value));
+		const kept = current.filter((item) => offered.has(item));
+		return kept.length === current.length ? current : kept;
+	}
+	return emptyValueOf(field);
 }
 
 export class FormStore {
@@ -35,6 +73,8 @@ export class FormStore {
 	serverErrorRevision = 0;
 
 	#schema: FormSchema;
+	// Parents before dependents, so one pass settles every `dependsOn` chain.
+	#order: FieldDef[];
 	#messages: ValidationMessages;
 	// `$state` (issue #214): `markClean()` moves the baseline without touching
 	// `values`, so `isDirty` must also track the snapshot itself - otherwise an
@@ -49,6 +89,7 @@ export class FormStore {
 		// A second `file` field (or one without a client) is an error here, when the form is defined (§4.12).
 		assertFormSchema(schema);
 		this.#schema = schema;
+		this.#order = dependencyOrder(schema);
 		this.#messages = messages;
 		this.values = { ...defaultsFrom(schema), ...initial };
 		this.#initialSnapshot = this.#snapshot();
@@ -89,12 +130,30 @@ export class FormStore {
 		return this.#schema.fields.find((field) => field.name === name);
 	}
 
+	/**
+	 * Set one value from input. When it really changes, the fields that depend
+	 * on it (`FieldDef.dependsOn`, and theirs) are checked again and emptied
+	 * where the value no longer fits. Assigning `values` does not do this.
+	 */
 	setValue(name: string, value: unknown): void {
-		this.values = { ...this.values, [name]: value };
-		if (this.errors[name]) {
-			const next = { ...this.errors };
-			delete next[name];
-			this.errors = next;
+		const same = isSameValue(this.values[name], value);
+		const next: Record<string, unknown> = { ...this.values, [name]: value };
+		// The fields whose error goes: the one set, and the ones emptied for it.
+		const changed = new Set([name]);
+		if (!same) {
+			for (const def of this.#order) {
+				if (!def.dependsOn?.some((parent) => changed.has(parent))) continue;
+				const kept = revalidatedValue(def, next);
+				if (Object.is(kept, next[def.name])) continue;
+				next[def.name] = kept;
+				changed.add(def.name);
+			}
+		}
+		this.values = next;
+		if ([...changed].some((field) => this.errors[field])) {
+			const errors = { ...this.errors };
+			for (const field of changed) delete errors[field];
+			this.errors = errors;
 		}
 		// A field this change hid has nothing on screen to show its error.
 		const stale = Object.keys(this.errors).filter((field) => {

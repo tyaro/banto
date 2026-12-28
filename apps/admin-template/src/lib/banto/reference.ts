@@ -44,14 +44,22 @@ export interface ReferenceFromOptions<TRow> {
 	limit?: number;
 	/** Order of the candidates (default: the backend's). */
 	sort?: SortState[];
-	/** Conditions every candidate must meet (only the active ones, say); ANDed with the search. */
-	filters?: FilterState[];
+	/**
+	 * Conditions every candidate must meet (only the active ones, say); ANDed
+	 * with the search. A function gets the form's current values, to narrow by a
+	 * parent field (name it in the field's `dependsOn`). `resolve` ignores them.
+	 */
+	filters?: FilterState[] | ((values: Record<string, unknown>) => FilterState[]);
 }
 
 /** What a `reference` field (or any record lookup) needs. Spread it into the field definition. */
 export interface ReferenceSource {
 	/** Candidates for `query` (`''`: the first `limit` rows). */
-	search: (query: string, signal: AbortSignal) => Promise<ReferenceOption[]>;
+	search: (
+		query: string,
+		signal: AbortSignal,
+		values?: Record<string, unknown>
+	) => Promise<ReferenceOption[]>;
 	/** The option of a stored value; `null` when there is no such record. */
 	resolve: (value: string | number, signal: AbortSignal) => Promise<ReferenceOption | null>;
 }
@@ -83,12 +91,14 @@ export function referenceFrom<TRow>(
 	};
 
 	return {
-		async search(query, signal) {
+		async search(query, signal, values) {
+			const filters =
+				typeof options.filters === 'function' ? options.filters(values ?? {}) : options.filters;
 			const term = query.trim();
 			const result = await source().getList<TRow>(resource, {
 				pagination: { offset: 0, limit: options.limit ?? REFERENCE_SEARCH_LIMIT },
 				sort: options.sort ?? [],
-				filters: options.filters ?? [],
+				filters: filters ?? [],
 				...(term ? { search: term } : {})
 			});
 			signal.throwIfAborted();
