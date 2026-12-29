@@ -688,6 +688,9 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
     「ログインできる管理者」（`has_admin` と、降格・削除・無効化の最後の管理者のガード）にも
     数えない。`users` を自前の SQL で読んで認可・管理者の数を決める所を足すときは、
     `disabled_at IS NULL` を条件に入れる。
+  - **最終ログイン（`users.last_login_at`。#1351）は、パスワードのログインが成功した所で
+    だけ書く。** `verify`・`verify_login` の中では書かず、`version`・`updated_at`・`auth_epoch`
+    を動かさず、書けなくてもログインを断らない。
   - **アクセスの判断に同期の `verify`/`identity_for` を使わない。**
     `authenticate`（`require_auth`）を通す。`require_auth` の外にあるルート
     （`check`/`identity`/`change-password`）は自分で呼ぶ。
