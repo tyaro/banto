@@ -12,7 +12,7 @@ import {
 	type InMemoryDataProviderOptions
 } from '@banto/admin-core';
 import * as m from '#lib/paraglide/messages.js';
-import { rowsOf, totalOf, type LineValue } from './quoteLines';
+import { rowsOf, totalOf, trimText, type LineValue } from './quoteLines';
 import { sampleQuotes } from './sampleQuotes';
 
 const RESOURCE = 'quotes';
@@ -66,7 +66,7 @@ export function addDemoQuotes(
 			}
 			return {
 				id: line.id ?? ++lastLineId,
-				description: line.description.trim(),
+				description: trimText(line.description),
 				quantity: line.quantity,
 				unitPrice: line.unitPrice
 			};
@@ -81,7 +81,7 @@ export function addDemoQuotes(
 		delete next.updatedAt;
 		if (next.issuedOn === '') next.issuedOn = null;
 		for (const key of ['title', 'customer']) {
-			if (typeof next[key] === 'string') next[key] = (next[key] as string).trim();
+			if (typeof next[key] === 'string') next[key] = trimText(next[key] as string);
 		}
 		if (next.lines !== undefined) {
 			next.lines = storedLines(next.lines, current);

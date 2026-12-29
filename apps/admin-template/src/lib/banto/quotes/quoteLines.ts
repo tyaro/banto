@@ -82,12 +82,12 @@ export function sameLines(a: unknown, b: unknown): boolean {
 }
 
 /** As Rust's `str::trim` (Unicode `White_Space`), which differs from JS `trim` at U+0085 / U+FEFF. */
-function trimmedLength(text: string): number {
-	return text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '').length;
+export function trimText(text: string): string {
+	return text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
 }
 
 function descriptionError(description: string): string | null {
-	const length = trimmedLength(description);
+	const length = trimText(description).length;
 	if (length === 0) return m['validation.required']();
 	// UTF-16 code units, as the server counts.
 	if (length > MAX_DESCRIPTION_LENGTH) {

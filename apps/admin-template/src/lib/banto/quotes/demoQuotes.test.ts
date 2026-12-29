@@ -29,6 +29,15 @@ describe('the demo quotes (#1360)', () => {
 		expect(await provider.getOne('other', 1)).toEqual({ id: 1 });
 	});
 
+	it('trims what the server trims (U+0085, not U+FEFF)', async () => {
+		const row = await demo().create<Row>('quotes', {
+			title: '\u0085t\u3000',
+			lines: [{ description: '\ufeffa\u0085', quantity: 1, unitPrice: 1 }]
+		});
+		expect(row.title).toBe('t');
+		expect(row.lines[0]!.description).toBe('\ufeffa');
+	});
+
 	it('gives new lines an id and computes the total, ignoring a sent one', async () => {
 		const provider = demo();
 		const created = await provider.create<Row>('quotes', {
