@@ -414,6 +414,13 @@ pub struct UserSummary {
     /// format of `created_at`; `None` (`null` on the wire) while it is
     /// enabled. A disabled account cannot log in and has no live session.
     pub disabled_at: Option<String>,
+    /// When the account last logged in with its password (Issue #1351,
+    /// migration 0023), in the format of `created_at`; `None` (`null` on the
+    /// wire) when no login was recorded - an account that never logged in, or
+    /// only before the column existed. Written by
+    /// [`UsersService::record_login`] only; a session that is kept alive
+    /// ("remember me") does not move it.
+    pub last_login_at: Option<String>,
 }
 
 /// What [`UsersService::verify_login`] found (Issue #1351).
@@ -660,12 +667,18 @@ fn ensure_admin_removal_allowed(
 /// but back to 1 at `i64::MAX` instead of overflowing (same as items, #638).
 const VERSION_BUMP: &str = "CASE WHEN version < 9223372036854775807 THEN version + 1 ELSE 1 END";
 
+/// The longest a login waits for [`UsersService::record_login`], including
+/// the wait for a pooled connection. Longer than the `statement_timeout` in
+/// there, so that on PostgreSQL the server normally gives up first and the
+/// connection is free again.
+const RECORD_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The conflict message (Issue #651). The client shows its own text; this is
 /// the fallback `ProviderError.message`.
 const CONFLICT_MESSAGE: &str = "他の人が先にこのアカウントを変更しました";
 
 /// Guard row of an update/delete/disable: `(role, disabled_at, id, username,
-/// display_name, created_at, version, kind)`, read inside the write
+/// display_name, created_at, version, kind, last_login_at)`, read inside the write
 /// transaction. (Whether another administrator can log in is NOT a count
 /// read here: see [`another_admin_can_log_in`].)
 type GuardRow = (
@@ -677,23 +690,34 @@ type GuardRow = (
     String,
     i64,
     String,
+    Option<String>,
 );
 
 /// Columns of [`GuardRow`].
 const GUARD_COLUMNS: &str =
-    "role, disabled_at, id, username, display_name, created_at, version, kind";
+    "role, disabled_at, id, username, display_name, created_at, version, kind, last_login_at";
 
 /// Row a write returns: `(id, username, display_name, role, created_at,
-/// version, disabled_at)` - [`WRITTEN_COLUMNS`].
-type WrittenRow = (i64, String, String, String, String, i64, Option<String>);
+/// version, disabled_at, last_login_at)` - [`WRITTEN_COLUMNS`].
+type WrittenRow = (
+    i64,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+);
 
 /// Columns of [`WrittenRow`], for a `RETURNING`.
-const WRITTEN_COLUMNS: &str = "id, username, display_name, role, created_at, version, disabled_at";
+const WRITTEN_COLUMNS: &str =
+    "id, username, display_name, role, created_at, version, disabled_at, last_login_at";
 
 /// [`WrittenRow`] as the public row (always an account: every write carries
 /// `kind = 'account'`).
 fn written_summary(row: WrittenRow) -> Result<UserSummary, BantoError> {
-    let (id, username, display_name, role, created_at, version, disabled_at) = row;
+    let (id, username, display_name, role, created_at, version, disabled_at, last_login_at) = row;
     Ok(UserSummary {
         id,
         username,
@@ -703,6 +727,7 @@ fn written_summary(row: WrittenRow) -> Result<UserSummary, BantoError> {
         created_at,
         version,
         disabled_at,
+        last_login_at,
     })
 }
 
@@ -726,6 +751,7 @@ fn guard_summary(g: &GuardRow) -> Result<UserSummary, BantoError> {
         created_at: g.5.clone(),
         version: g.6,
         disabled_at: g.1.clone(),
+        last_login_at: g.8.clone(),
     })
 }
 
@@ -1459,6 +1485,78 @@ impl UsersService {
         }
     }
 
+    /// Record that account `id` just logged in with its password (Issue
+    /// #1351): set `last_login_at` to now, and nothing else. `version`,
+    /// `updated_at` and `auth_epoch` stay, so an administrator editing the
+    /// account gets no conflict and no session ends.
+    ///
+    /// Call it where a password login SUCCEEDED (the LAN login, the desktop
+    /// login, the issuer after it signed). [`UsersService::verify`] and
+    /// [`UsersService::verify_login`] do not call it: they also confirm a
+    /// password for other purposes (registering the autologin).
+    ///
+    /// Only an account row is written; an id that is gone or the built-in
+    /// row is `Ok(())` with nothing changed. A caller must let the login
+    /// through when this fails or waits - see
+    /// [`UsersService::record_login_or_warn`].
+    ///
+    /// On PostgreSQL the server itself gives the statement up after one
+    /// second (`statement_timeout`, for this transaction only). A row lock
+    /// another transaction holds would otherwise be waited for without a
+    /// limit, and a client that merely stops waiting leaves its connection
+    /// busy until that lock is released. SQLite stops at the pool's
+    /// `busy_timeout`.
+    pub async fn record_login(&self, id: i64) -> Result<(), BantoError> {
+        let dialect = self.db.dialect();
+        // AssertSqlSafe: see the note at the top of this file.
+        let sql = format!(
+            "UPDATE users SET last_login_at = {} WHERE id = {} AND kind = 'account'",
+            dialect.now_expr(),
+            dialect.placeholder(1),
+        );
+        match &self.db {
+            Db::Sqlite(pool) => sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(id)
+                .execute(pool)
+                .await
+                .map(|_| ()),
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => {
+                async {
+                    let mut tx = pool.begin().await?;
+                    sqlx::query("SET LOCAL statement_timeout = '1s'")
+                        .execute(&mut *tx)
+                        .await?;
+                    sqlx::query(sqlx::AssertSqlSafe(sql))
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
+                    tx.commit().await
+                }
+                .await
+            }
+        }
+        .map_err(banto_storage::storage_error)
+    }
+
+    /// [`UsersService::record_login`] for a login path: a failure, or a write
+    /// that takes longer than [`RECORD_LOGIN_TIMEOUT`], is printed as one
+    /// warning line (`eprintln!`, ADR-0004) and swallowed, because a login
+    /// that was verified must neither fail nor hang on this bookkeeping
+    /// write. The line carries the row id and the storage error, never a
+    /// password.
+    pub async fn record_login_or_warn(&self, id: i64) {
+        match tokio::time::timeout(RECORD_LOGIN_TIMEOUT, self.record_login(id)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                eprintln!("banto: 最終ログインの記録に失敗しました（id {id}）: {err}");
+            }
+            Err(_) => {
+                eprintln!("banto: 最終ログインの記録が時間切れになりました（id {id}）");
+            }
+        }
+    }
+
     /// Verify `current`, then update the account's password to `new`
     /// (validated the same way as `create_user`'s password, but with
     /// field name `newPassword` so the Tauri/REST layers can map the error
@@ -1597,8 +1695,8 @@ impl UsersService {
 
     pub async fn list_users(&self) -> Result<Vec<UserSummary>, BantoError> {
         const SQL: &str =
-            "SELECT id, username, display_name, role, created_at, version, kind, disabled_at \
-             FROM users ORDER BY id";
+            "SELECT id, username, display_name, role, created_at, version, kind, disabled_at, \
+             last_login_at FROM users ORDER BY id";
         type Row = (
             i64,
             String,
@@ -1607,6 +1705,7 @@ impl UsersService {
             String,
             i64,
             String,
+            Option<String>,
             Option<String>,
         );
         let rows: Vec<Row> = match &self.db {
@@ -1618,7 +1717,17 @@ impl UsersService {
 
         rows.into_iter()
             .map(
-                |(id, username, display_name, role, created_at, version, kind, disabled_at)| {
+                |(
+                    id,
+                    username,
+                    display_name,
+                    role,
+                    created_at,
+                    version,
+                    kind,
+                    disabled_at,
+                    last_login_at,
+                )| {
                     Ok(UserSummary {
                         id,
                         username,
@@ -1628,6 +1737,7 @@ impl UsersService {
                         created_at,
                         version,
                         disabled_at,
+                        last_login_at,
                     })
                 },
             )
@@ -2266,6 +2376,7 @@ mod tests {
                 kind TEXT NOT NULL DEFAULT 'account' CHECK (kind IN ('account', 'builtin')),
                 account_uid TEXT UNIQUE,
                 disabled_at TEXT,
+                last_login_at TEXT,
                 CHECK ((kind = 'builtin') = (password_hash IS NULL)),
                 CHECK ((kind = 'builtin') = (account_uid IS NULL))
             )",
@@ -3288,6 +3399,7 @@ mod tests {
                 kind TEXT NOT NULL DEFAULT 'account' CHECK (kind IN ('account', 'builtin')),
                 account_uid TEXT UNIQUE,
                 disabled_at TEXT,
+                last_login_at TEXT,
                 CHECK ((kind = 'builtin') = (password_hash IS NULL)),
                 CHECK ((kind = 'builtin') = (account_uid IS NULL))
             )",
@@ -4542,5 +4654,165 @@ mod tests {
             login_failed_account_disabled_detail(),
             serde_json::json!({ "reason": "account_disabled" })
         );
+    }
+
+    // ---- Issue #1351: the last login -----------------------------------------
+
+    async fn last_login_of(svc: &UsersService, id: i64) -> Option<String> {
+        sqlx::query_scalar("SELECT last_login_at FROM users WHERE id = ?")
+            .bind(id)
+            .fetch_one(svc.db.as_sqlite().unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn recording_a_login_stamps_only_last_login_at() {
+        let (svc, owner, editor) = owner_and_editor().await;
+        sqlx::query("UPDATE users SET updated_at = 'sentinel' WHERE id = ?")
+            .bind(editor.id)
+            .execute(svc.db.as_sqlite().unwrap())
+            .await
+            .unwrap();
+        let stamps = stamps_of(&svc, editor.id).await;
+        let before = summary_of(&svc, editor.id).await;
+        assert_eq!(before.last_login_at, None);
+
+        svc.record_login(editor.id).await.unwrap();
+
+        let after = summary_of(&svc, editor.id).await;
+        // The format of `created_at` (`datetime('now')` on SQLite).
+        let stamp = after.last_login_at.clone().expect("last_login_at");
+        assert_eq!(stamp.len(), after.created_at.len(), "{stamp}");
+        // Nothing else moved: no version, no `updated_at`, no epoch.
+        assert_eq!(stamps_of(&svc, editor.id).await, stamps);
+        assert_eq!(
+            after,
+            UserSummary {
+                last_login_at: Some(stamp.clone()),
+                ..before
+            }
+        );
+        // The session bound before the login is still the account's.
+        let current = svc.get_by_username("editor1").await.unwrap().unwrap();
+        assert_eq!(current.auth_epoch, editor.auth_epoch);
+        // Other rows are untouched.
+        assert_eq!(last_login_of(&svc, owner.id).await, None);
+
+        // On the wire: `lastLoginAt`, `null` until a login is recorded.
+        let wire = serde_json::to_value(&after).unwrap();
+        assert_eq!(wire["lastLoginAt"], serde_json::json!(stamp));
+        let never = serde_json::to_value(summary_of(&svc, owner.id).await).unwrap();
+        assert!(never.as_object().unwrap().contains_key("lastLoginAt"));
+        assert_eq!(never["lastLoginAt"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn verifying_a_password_does_not_record_a_login() {
+        let (svc, _owner, editor) = owner_and_editor().await;
+        assert!(svc
+            .verify("editor1", "password123")
+            .await
+            .unwrap()
+            .is_some());
+        assert!(matches!(
+            svc.verify_login("editor1", "password123").await.unwrap(),
+            LoginCheck::Accepted(_)
+        ));
+        assert_eq!(
+            svc.verify_login("editor1", "wrong-password").await.unwrap(),
+            LoginCheck::Rejected
+        );
+        assert_eq!(last_login_of(&svc, editor.id).await, None);
+    }
+
+    #[tokio::test]
+    async fn an_edit_with_the_version_read_before_a_login_is_not_a_conflict() {
+        let (svc, _owner, editor) = owner_and_editor().await;
+        let read = summary_of(&svc, editor.id).await;
+
+        svc.record_login(editor.id).await.unwrap();
+
+        let (previous, updated) = svc
+            .update_user_checked_returning_previous(
+                editor.id,
+                "新しい名前",
+                Role::Editor,
+                Some(read.version),
+            )
+            .await
+            .expect("a login in between is not a conflict");
+        assert_eq!(updated.version, read.version + 1);
+        // The edit keeps the login, in the row it returns too.
+        let stamp = last_login_of(&svc, editor.id).await;
+        assert!(stamp.is_some());
+        assert_eq!(previous.last_login_at, stamp);
+        assert_eq!(updated.last_login_at, stamp);
+    }
+
+    #[tokio::test]
+    async fn recording_a_login_writes_account_rows_only_and_reports_a_storage_error() {
+        let (svc, _owner, editor) = owner_and_editor().await;
+        // The built-in row and an id that is gone: nothing written, no error.
+        let builtin = builtin_row(&svc).await;
+        svc.record_login(builtin.id).await.unwrap();
+        assert_eq!(last_login_of(&svc, builtin.id).await, None);
+        svc.record_login(i64::MAX).await.unwrap();
+
+        // A write that the store refuses is an `Err` from `record_login`, and
+        // swallowed by `record_login_or_warn` (the login paths call that).
+        sqlx::query(
+            "CREATE TRIGGER refuse_last_login BEFORE UPDATE OF last_login_at ON users \
+             BEGIN SELECT RAISE(ABORT, 'last_login_at is read-only here'); END",
+        )
+        .execute(svc.db.as_sqlite().unwrap())
+        .await
+        .unwrap();
+        svc.record_login(editor.id).await.unwrap_err();
+        svc.record_login_or_warn(editor.id).await;
+        assert_eq!(last_login_of(&svc, editor.id).await, None);
+    }
+
+    /// Another connection holds SQLite's write lock for longer than the login
+    /// may wait: the login goes on without the stamp, and a later one is
+    /// recorded. (PostgreSQL's row lock: `pg_smoke.rs`.)
+    #[tokio::test]
+    async fn a_login_does_not_wait_for_a_locked_database() {
+        use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(dir.path().join("users.sqlite3"))
+                    .create_if_missing(true)
+                    .journal_mode(SqliteJournalMode::Wal)
+                    .busy_timeout(Duration::from_secs(8)),
+            )
+            .await
+            .unwrap();
+        // Only the columns `record_login` names.
+        sqlx::query("CREATE TABLE users (id INTEGER PRIMARY KEY, kind TEXT, last_login_at TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO users (id, kind) VALUES (1, 'account')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let svc = UsersService::new(Db::Sqlite(pool.clone()));
+
+        let lock = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let started = Instant::now();
+        svc.record_login_or_warn(1).await;
+        let waited = started.elapsed();
+        // Below the 8 seconds the connection itself would have waited.
+        assert!(waited < Duration::from_secs(6), "{waited:?}");
+        lock.rollback().await.unwrap();
+
+        svc.record_login(1).await.unwrap();
+        assert!(last_login_of(&svc, 1).await.is_some());
     }
 }

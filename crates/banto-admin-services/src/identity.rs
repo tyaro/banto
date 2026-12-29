@@ -1669,6 +1669,9 @@ impl IssuerService {
     /// 権限を読んだ後にアカウントを読み直し、いない（無効を含む）か、確かめたときと `auth_epoch` が
     /// 違えば、パスワード違いと同じ答えを返す（監査の理由は `account_changed`）。
     ///
+    /// **証明を出したときだけ、最終ログイン（`users.last_login_at`）を書く**（Issue #1351）: 署名の後で書き、
+    /// 書けなくても証明は出す。
+    ///
     /// アカウントの中身が証明に載せられないとき（証明の文法に合わない利用者名・表示名、載り切らない
     /// 権限）は `Validation`（欄 `username`・`displayName`・`permissions`）。
     pub async fn login(&self, request: LoginRequest<'_>) -> Result<LoginOutcome, BantoError> {
@@ -1761,6 +1764,9 @@ impl IssuerService {
             remember: request.remember,
         };
         let assertion = issue(&key, &claims).map_err(issue_error)?;
+        // 最終ログイン（Issue #1351）は、署名が済んでから書く（読み直しから署名までは待ちを挟まない）。
+        // 書けなくても証明は出す（警告の行だけ残す）。断った要求・署名できなかった要求では書かない。
+        self.users.record_login_or_warn(user.id).await;
         let audit = IssuerAuditEvent::new("issue", AUDIT_RESOURCE_IDENTITY, aud.clone())
             .detail(json!({
                 "aud": aud,

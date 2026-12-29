@@ -3108,6 +3108,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		const panel = page.locator('.edit-column');
 		const row = rowWithText(page, username);
 		const status = row.locator('[data-cell-field="status"]');
+		const lastLogin = row.locator('[data-cell-field="lastLoginAt"]');
 		const disable = panel.getByRole('button', { name: '無効にする', exact: true });
 		const enable = panel.getByRole('button', { name: '有効に戻す', exact: true });
 		async function selectUserRow(name: string): Promise<void> {
@@ -3144,12 +3145,18 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				await other.getByLabel('パスワード', { exact: true }).fill(password);
 				await other.getByRole('button', { name: 'ログイン' }).click();
 			}
+			// Never logged in yet (a retried run already has).
+			if (test.info().retry === 0) await expect(lastLogin).toHaveText('記録なし');
 			const loginError = other.locator('p.error[role="alert"]');
 			await logIn(`${VIEWER_PASSWORD}x`);
 			await expect(loginError).toBeVisible();
 			const wrongPassword = await loginError.innerText();
 			await logIn(VIEWER_PASSWORD);
 			await expect(other).toHaveURL(/\/dashboard$/);
+			// #1351: the login shows up in the list.
+			await page.reload();
+			await expect(lastLogin).toHaveText(/\d{4}\D\d{1,2}\D\d{1,2}.*\d{1,2}:\d{2}/);
+			await selectUserRow(username);
 
 			// A typed, unsaved name survives the disabling, and saving it
 			// afterwards is not a conflict with our own write.

@@ -42,6 +42,7 @@ const BASE: &[&str] = &[
         kind TEXT NOT NULL DEFAULT 'account' CHECK (kind IN ('account', 'builtin')),
         account_uid TEXT UNIQUE,
         disabled_at TEXT,
+        last_login_at TEXT,
         CHECK ((kind = 'builtin') = (password_hash IS NULL)),
         CHECK ((kind = 'builtin') = (account_uid IS NULL))
     )",

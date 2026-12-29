@@ -733,6 +733,11 @@ without a runtime guard are **upheld by reviewing every call site**.
     in" either (`has_admin`, and the last-administrator guard of a demotion,
     deletion or disabling). Any new SQL of your own that reads `users` to
     authorize or to count administrators must carry `disabled_at IS NULL`.
+  - **The last login (`users.last_login_at`, #1351) is written only where a
+    password login succeeds.** Never inside `verify` / `verify_login`; it does
+    not move `version`, `updated_at` or `auth_epoch`, and a write that fails or
+    waits on a lock neither refuses nor holds up the login (`record_login_or_warn`
+    waits for a bounded time).
   - **Access decisions never use the synchronous `verify`/`identity_for`**;
     they go through `authenticate` (`require_auth`). Routes not behind
     `require_auth` (`check`/`identity`/`change-password`) call it themselves.

@@ -1051,6 +1051,8 @@
   "users.createDesc": "Create an account by specifying a username, password, and role.",
   "users.listHeading": "Account list",
   "users.listDesc": "Click a row to show the edit panel.",
+  "users.colLastLoginAt": "Last login",
+  "users.noLoginRecord": "No record",
   "users.colCreatedAt": "Created at",
   "users.editHeading": "Edit {username}",
   "users.editDesc": "Update the display name and role.",

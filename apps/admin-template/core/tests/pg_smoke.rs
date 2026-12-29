@@ -2031,6 +2031,106 @@ async fn concurrent_admin_removals_on_postgres(url: &str) {
         .unwrap()
         .expect("enabled again");
     assert_eq!(back.auth_epoch, target.auth_epoch + 1);
+
+    // Issue #1351 on PostgreSQL: a recorded login stamps `last_login_at` in
+    // `created_at`'s format and moves nothing else; verifying alone (above)
+    // recorded nothing; an edit with the version read before is no conflict.
+    type Stamps = (i64, i64, String, Option<String>);
+    const STAMPS_SQL: &str =
+        "SELECT auth_epoch, version, updated_at, last_login_at FROM users WHERE id = $1";
+    let stamps: Stamps = sqlx::query_as(STAMPS_SQL)
+        .bind(target.id)
+        .fetch_one(&control)
+        .await
+        .unwrap();
+    assert_eq!(stamps.3, None, "verify records no login");
+    assert_eq!(stamps.1, enabled.version);
+    first.record_login(target.id).await.unwrap();
+    let recorded: Stamps = sqlx::query_as(STAMPS_SQL)
+        .bind(target.id)
+        .fetch_one(&control)
+        .await
+        .unwrap();
+    assert_eq!(
+        (recorded.0, recorded.1, &recorded.2),
+        (stamps.0, stamps.1, &stamps.2)
+    );
+    let login_stamp = recorded.3.expect("last_login_at");
+    assert!(
+        login_stamp.len() >= 19
+            && login_stamp.as_bytes()[4] == b'-'
+            && login_stamp.as_bytes()[10] == b' ',
+        "{login_stamp}"
+    );
+    let listed = second
+        .list_users()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|user| user.id == target.id)
+        .unwrap();
+    assert_eq!(listed.last_login_at.as_deref(), Some(login_stamp.as_str()));
+    let (_, edited) = second
+        .update_user_checked_returning_previous(
+            target.id,
+            "対象（編集）",
+            Role::Editor,
+            Some(enabled.version),
+        )
+        .await
+        .expect("a login in between is not a conflict");
+    assert_eq!(edited.last_login_at.as_deref(), Some(login_stamp.as_str()));
+    // The built-in row is never written.
+    let builtin_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE kind = 'builtin'")
+        .fetch_one(&control)
+        .await
+        .unwrap();
+    first.record_login(builtin_id).await.unwrap();
+    let builtin_login: Option<String> =
+        sqlx::query_scalar("SELECT last_login_at FROM users WHERE kind = 'builtin'")
+            .fetch_one(&control)
+            .await
+            .unwrap();
+    assert_eq!(builtin_login, None);
+
+    // Another transaction holds the row: the password still verifies (MVCC),
+    // the login goes on without the stamp, and the server gave the statement
+    // up, so no backend is left waiting on the lock.
+    let mut holder = control.begin().await.unwrap();
+    sqlx::query("UPDATE users SET display_name = display_name WHERE id = $1")
+        .bind(target.id)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    assert!(first
+        .verify("disable-me", "password123")
+        .await
+        .unwrap()
+        .is_some());
+    let started = std::time::Instant::now();
+    first.record_login(target.id).await.unwrap_err();
+    first.record_login_or_warn(target.id).await;
+    let waited = started.elapsed();
+    assert!(waited < std::time::Duration::from_secs(10), "{waited:?}");
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() \
+         AND wait_event_type = 'Lock' AND query LIKE 'UPDATE users SET last_login_at%'",
+    )
+    .fetch_one(&mut *holder)
+    .await
+    .unwrap();
+    assert_eq!(waiting, 0);
+    holder.rollback().await.unwrap();
+    // The limit was for that transaction only, and the pool still works.
+    let limits: Vec<String> = {
+        let mut conn = first_pool.acquire().await.unwrap();
+        sqlx::query_scalar("SELECT current_setting('statement_timeout')")
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap()
+    };
+    assert_ne!(limits, ["1s"]);
+    first.record_login(target.id).await.unwrap();
     first.delete_user(target.id, None).await.unwrap();
 
     first_pool.close().await;
