@@ -46,7 +46,7 @@ source; if there is a discrepancy, the code wins.
 
 ## 1. Decision symmetry between REST and Tauri [machine-checked: existence of both paths for mutating operations]
 
-Every mutating operation (create/update/delete/import/login/logout)
+Every mutating operation (create/update/delete/restore/import/login/logout)
 **passes through the same authorization and the same audit on both the REST and
 Tauri paths**. Only the origin (`"rest"` / `"tauri"`) differs.
 

@@ -108,8 +108,8 @@ async fn app_layer_crud_round_trips_on_postgres() {
         "seed should insert exactly 1,000 rows"
     );
 
-    // A create must land AFTER the seeded ids (the identity sequence was
-    // advanced past the explicit 1..=1000 seed), proving id order == insertion
+    // A create must land AFTER the seeded ids (the seed took 1..=1000
+    // from the identity sequence), proving id order == insertion
     // order still holds.
     let created = items
         .create(ItemInput {
@@ -582,6 +582,8 @@ async fn app_layer_crud_round_trips_on_postgres() {
     message_overrides_on_postgres(&db).await;
     restoring_a_row_by_its_id_on_postgres(&db).await;
     trash_on_postgres(&db).await;
+    items_trash_on_postgres(&db).await;
+    seeding_again_uses_new_ids_on_postgres(&url, &db).await;
 
     // --- backup: SQLite-only, so every op must Err (never panic) on Postgres --
     // V2 owner decision D3 (PR4): backup/restore is a SQLite-only feature.
@@ -3348,4 +3350,286 @@ async fn health_ready_follows_the_postgres_connection() {
     pool.close().await;
     // A new router: no result to reuse.
     assert_eq!(ready(db).await, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// Issue #1361: `ItemsService` with the trash on PostgreSQL - the arms that
+/// SQLite's tests cannot stand for. The copy goes in with the delete
+/// (`READ COMMITTED`, `DELETE ... RETURNING`), a restore brings the same id,
+/// version and `updated_at` back into the `IDENTITY` table, and a refusal in
+/// the middle (PostgreSQL aborts the transaction at the failed statement)
+/// leaves both tables as they were. Leaves no row behind.
+async fn items_trash_on_postgres(db: &banto_storage::Db) {
+    use admin_template_core::items::Item;
+    use banto_core::BantoError;
+
+    let pool = db.as_postgres().expect("a PostgreSQL handle");
+    let items = ItemsService::new(db.clone())
+        .with_today(|| "2031-02-03".to_string())
+        .with_trash();
+    let input = |name: &str, version: Option<i64>| ItemInput {
+        name: name.to_string(),
+        price: 7,
+        stock: 3,
+        version,
+    };
+    let trash_count = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM trash WHERE resource = 'items'")
+            .fetch_one(pool)
+            .await
+            .expect("count the trash")
+    };
+    let not_in_trash = |result: Result<Vec<Item>, BantoError>| match result {
+        Err(BantoError::NotFound { resource, .. }) if resource == "trash" => {}
+        other => panic!("expected NotFound in the trash, got {other:?}"),
+    };
+    assert_eq!(trash_count().await, 0);
+    // The parts of the smoke test before this one leave rows of their own.
+    let rows_before = items
+        .list(ListParams::default())
+        .await
+        .expect("list")
+        .total_count;
+
+    // --- delete -> restore: the same row; the second restore is a 404 --------
+    let created = items.create(input("ごみ箱A", None)).await.expect("create");
+    let before = items
+        .update(created.id, input("ごみ箱A2", Some(1)))
+        .await
+        .expect("update");
+    let stale = items.delete_as(before.id, Some(1), Some("pg")).await;
+    assert!(
+        matches!(stale, Err(BantoError::Conflict { .. })),
+        "{stale:?}"
+    );
+    let missing = items.delete_as(i64::MAX, None, Some("pg")).await;
+    assert!(
+        matches!(missing, Err(BantoError::NotFound { .. })),
+        "{missing:?}"
+    );
+    assert_eq!(trash_count().await, 0, "a refused delete copies nothing");
+
+    let deleted = items
+        .delete_as(before.id, Some(2), Some("pg"))
+        .await
+        .expect("delete to the trash");
+    assert_eq!(deleted.item, before);
+    let first = deleted.trash_id.expect("a trash id");
+    assert!(items.get(before.id).await.is_err());
+    let (title, deleted_by): (String, Option<String>) =
+        sqlx::query_as("SELECT title, deleted_by FROM trash WHERE id = $1")
+            .bind(first)
+            .fetch_one(pool)
+            .await
+            .expect("the trash row");
+    assert_eq!(
+        (title.as_str(), deleted_by.as_deref()),
+        ("ごみ箱A2", Some("pg"))
+    );
+
+    assert_eq!(
+        items.restore(&[first]).await.expect("restore"),
+        vec![before.clone()]
+    );
+    assert_eq!(items.get(before.id).await.expect("restored"), before);
+    not_in_trash(items.restore(&[first]).await);
+
+    // --- delete -> restore -> delete: the first trash id stays gone ----------
+    let second = items
+        .delete_as(before.id, None, Some("pg"))
+        .await
+        .expect("delete again")
+        .trash_id
+        .expect("a trash id");
+    assert_ne!(first, second);
+    not_in_trash(items.restore(&[first]).await);
+    assert!(items.get(before.id).await.is_err());
+    assert_eq!(trash_count().await, 1);
+
+    // --- a copy that is refused rolls the delete back ------------------------
+    let blocked = items.create(input("ごみ箱B", None)).await.expect("create");
+    let other = items.create(input("ごみ箱C", None)).await.expect("create");
+    let in_the_way: i64 = sqlx::query_scalar(
+        "INSERT INTO trash (resource, resource_id, title, snapshot, deleted_at) \
+         VALUES ('items', $1, 'in the way', '{}', '2031-01-01T00:00:00Z') RETURNING id",
+    )
+    .bind(blocked.id.to_string())
+    .fetch_one(pool)
+    .await
+    .expect("occupy the record");
+    let refused = items.delete_as(blocked.id, None, Some("pg")).await;
+    assert!(
+        matches!(refused, Err(BantoError::Storage(_))),
+        "{refused:?}"
+    );
+    let bulk = |ids: &[i64]| BulkDeleteTarget::Ids {
+        items: ids
+            .iter()
+            .map(|&id| BulkDeleteItem { id, version: None })
+            .collect(),
+    };
+    let refused = items
+        .bulk_delete_as(&bulk(&[other.id, blocked.id]), Some("pg"))
+        .await;
+    assert!(
+        matches!(refused, Err(BantoError::Storage(_))),
+        "{refused:?}"
+    );
+    assert_eq!(items.get(blocked.id).await.expect("kept"), blocked);
+    assert_eq!(items.get(other.id).await.expect("kept"), other);
+    assert_eq!(trash_count().await, 2);
+    sqlx::query("DELETE FROM trash WHERE id = $1")
+        .bind(in_the_way)
+        .execute(pool)
+        .await
+        .expect("free the record");
+
+    // --- bulk: trash ids in request order; one row in the way restores none --
+    let deleted = items
+        .bulk_delete_as(&bulk(&[other.id, blocked.id]), Some("pg"))
+        .await
+        .expect("bulk delete to the trash");
+    assert_eq!(deleted.ids, vec![other.id, blocked.id]);
+    let trash_ids = deleted.trash_ids.expect("trash ids");
+    let record: String = sqlx::query_scalar("SELECT resource_id FROM trash WHERE id = $1")
+        .bind(trash_ids[0])
+        .fetch_one(pool)
+        .await
+        .expect("the first trash row");
+    assert_eq!(record, other.id.to_string());
+
+    sqlx::query(
+        "INSERT INTO items (id, name, price, stock, updated_at) \
+         VALUES ($1, 'squatter', 1, 1, '2031-01-01')",
+    )
+    .bind(blocked.id)
+    .execute(pool)
+    .await
+    .expect("take the id");
+    match items.restore(&trash_ids).await {
+        Err(BantoError::Conflict { message, current }) => {
+            assert_eq!(message, "同じ値の行があるので戻せません");
+            assert!(current.is_none());
+        }
+        other => panic!("expected Conflict, got {other:?}"),
+    }
+    assert!(items.get(other.id).await.is_err(), "all or nothing");
+    assert_eq!(trash_count().await, 3);
+    sqlx::query("DELETE FROM items WHERE id = $1")
+        .bind(blocked.id)
+        .execute(pool)
+        .await
+        .expect("free the id");
+
+    // --- a copy that no longer fits: 422, and it stays ----------------------
+    let original: String = sqlx::query_scalar("SELECT snapshot FROM trash WHERE id = $1")
+        .bind(trash_ids[1])
+        .fetch_one(pool)
+        .await
+        .expect("the copy");
+    sqlx::query("UPDATE trash SET snapshot = $1 WHERE id = $2")
+        .bind(format!("{{\"id\":{},\"name\":\"x\"}}", blocked.id))
+        .bind(trash_ids[1])
+        .execute(pool)
+        .await
+        .expect("break the copy");
+    let unfit = items.restore(&trash_ids).await;
+    assert!(
+        matches!(unfit, Err(BantoError::Validation { .. })),
+        "{unfit:?}"
+    );
+    assert!(items.get(other.id).await.is_err(), "all or nothing");
+    assert_eq!(trash_count().await, 3);
+    sqlx::query("UPDATE trash SET snapshot = $1 WHERE id = $2")
+        .bind(&original)
+        .bind(trash_ids[1])
+        .execute(pool)
+        .await
+        .expect("mend the copy");
+    assert_eq!(
+        items.restore(&trash_ids).await.expect("restore both"),
+        vec![other.clone(), blocked.clone()]
+    );
+
+    // --- a delete without a version that waits for an update ----------------
+    // The update holds the row's lock; the delete (no version, so no read
+    // before it) waits, then removes the row AS UPDATED. The copy must be
+    // that row, not the one from before the update.
+    let mut holder = pool.begin().await.expect("begin the update");
+    sqlx::query(
+        "UPDATE items SET name = 'updated while deleting', version = version + 1 WHERE id = $1",
+    )
+    .bind(other.id)
+    .execute(&mut *holder)
+    .await
+    .expect("update under a lock");
+    let racing = {
+        let items = items.clone();
+        let id = other.id;
+        tokio::spawn(async move { items.delete_as(id, None, Some("pg")).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!racing.is_finished(), "the delete waits for the row's lock");
+    holder.commit().await.expect("commit the update");
+    let raced = racing
+        .await
+        .expect("join")
+        .expect("the delete goes through after the update");
+    assert_eq!(raced.item.name, "updated while deleting");
+    assert_eq!(raced.item.version, other.version + 1);
+    let raced_id = raced.trash_id.expect("a trash id");
+    let copy: String = sqlx::query_scalar("SELECT snapshot FROM trash WHERE id = $1")
+        .bind(raced_id)
+        .fetch_one(pool)
+        .await
+        .expect("the copy");
+    assert_eq!(
+        serde_json::from_str::<Item>(&copy).expect("an item"),
+        raced.item,
+        "the copy is the row the DELETE removed"
+    );
+    assert_eq!(
+        items.restore(&[raced_id]).await.expect("restore"),
+        vec![raced.item]
+    );
+
+    // --- clean up: for good, through a service without the trash ------------
+    items
+        .restore(&[second])
+        .await
+        .expect("restore the first row");
+    let for_good = ItemsService::new(db.clone());
+    for id in [before.id, blocked.id, other.id] {
+        let gone = for_good.delete_as(id, None, None).await.expect("delete");
+        assert_eq!(gone.trash_id, None);
+    }
+    assert_eq!(trash_count().await, 0);
+    let left = items.list(ListParams::default()).await.expect("list");
+    assert_eq!(left.total_count, rows_before);
+}
+
+/// Issue #1361: with every item gone (and nothing in the trash) a start puts
+/// the sample rows in again, but as new rows - an id that was ever used does
+/// not come back. Two starts at once still seed one set.
+async fn seeding_again_uses_new_ids_on_postgres(url: &str, db: &banto_storage::Db) {
+    let pool = db.as_postgres().expect("a PostgreSQL handle");
+    sqlx::query("DELETE FROM items")
+        .execute(pool)
+        .await
+        .expect("empty the items");
+    let last_used: i64 = sqlx::query_scalar("SELECT last_value FROM items_id_seq")
+        .fetch_one(pool)
+        .await
+        .expect("the last id handed out");
+    assert!(last_used > 1_000, "got {last_used}");
+
+    let (first, second) = tokio::join!(init_db_from_target(url), init_db_from_target(url));
+    for started in [first, second] {
+        let started = started.expect("start on the emptied database");
+        started.as_postgres().expect("postgres").close().await;
+    }
+    let (count, lowest): (i64, i64) = sqlx::query_as("SELECT COUNT(*), MIN(id) FROM items")
+        .fetch_one(pool)
+        .await
+        .expect("the sample rows");
+    assert_eq!((count, lowest), (1_000, last_used + 1));
 }

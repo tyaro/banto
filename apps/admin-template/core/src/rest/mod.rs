@@ -37,9 +37,10 @@
 //! | GET    | `/api/items/{id}`    | -              | `Item` (any role)      |
 //! | POST   | `/api/items`         | `ItemInput`    | `Item` (editor+)        |
 //! | PUT    | `/api/items/{id}`    | `ItemInput`    | `Item` (editor+)        |
-//! | DELETE | `/api/items/{id}`    | -              | 204 (editor+)           |
+//! | DELETE | `/api/items/{id}?version=` | -        | 204 (editor+; header `X-Banto-Trash-Id` = the trash id when the row went to the trash, #1361) |
 //! | POST   | `/api/items/import`  | `ItemImportRow[]` | `ImportResult` (editor+, spec M15) |
-//! | POST   | `/api/items/bulk-delete` | `{ kind: "ids", items }` | `{ deleted }` (editor+, Issue #713) |
+//! | POST   | `/api/items/bulk-delete` | `{ kind: "ids", items }` | `{ deleted, trashIds? }` (editor+, Issue #713; `trashIds` in the order of `items` when the rows went to the trash, #1361) |
+//! | POST   | `/api/items/restore` | `{ trashIds }` | `{ restored }` (editor+, no machine token; all or nothing; not in the trash -> 404, id or unique value taken -> 409, a copy that no longer fits -> 422, #1361) |
 // [scaffold:items] end
 // [scaffold:line-items] begin (Route table doc rows)
 //! | POST   | `/api/quotes/list`   | `ListParams`   | `ListResult<QuoteSummary>` (any role; no lines) |

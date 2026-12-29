@@ -2,7 +2,8 @@ use super::*;
 use banto_server::routes::machine_tokens::{require_auth_or_machine, MachineAccess, MachineTokens};
 
 /// Machine credentials work only on these item routes. In particular they
-/// cannot import a streamed body, bulk delete, or manage other tokens.
+/// cannot import a streamed body, bulk delete, restore from the trash, or
+/// manage other tokens.
 const MACHINE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/items/{id}"),
     ("PUT", "/api/items/{id}"),
@@ -98,6 +99,13 @@ async fn items_update(
 /// clients/proxies drop a DELETE body. The Tauri `items_delete` command takes
 /// the same `version` argument.
 ///
+/// The answer stays `204` with no body (Issue #1361). When the row went to
+/// the trash (`ItemsService::with_trash`) the header `X-Banto-Trash-Id`
+/// ([`crate::items::TRASH_ID_HEADER`]) carries the trash id that
+/// `POST /api/items/restore` takes; a client that does not read it loses only
+/// the "undo". The name recorded as the one who deleted it is the actor's -
+/// for a machine token, the token's name.
+///
 /// Paths are spelled out (`serde::Deserialize`, `axum::extract::Query`,
 /// `banto_core::BantoError`): `pnpm scaffold` drops those imports from
 /// `rest/mod.rs` when it removes attachments, and this file must still build.
@@ -111,35 +119,48 @@ async fn items_delete(
     axum::Extension(actor): axum::Extension<AuditActor>,
     Path(id): Path<i64>,
     query: Result<axum::extract::Query<ItemsDeleteQuery>, axum::extract::rejection::QueryRejection>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     // A malformed `version` (`?version=abc`) answers the usual `ErrorBody`
     // (`bad_request`), not axum's plain-text rejection.
     let axum::extract::Query(query) =
         query.map_err(|err| banto_core::BantoError::BadRequest(err.body_text()))?;
-    let item = state
+    let deleted = state
         .items
-        .delete_returning_previous(id, query.version)
+        .delete_as(id, query.version, Some(&actor.username))
         .await?;
     // M20 unit C demo wiring (attachments-plan §3.8): sweep up any attachments left
-    // pointing at the now-deleted record (best-effort).
-    let sweep = crate::attachment_wiring::sweep_item_attachments(&state.attachments, id).await;
+    // pointing at the now-deleted record (best-effort). Not when the row went
+    // to the trash (Issue #1361): its attachments stay until it is purged.
+    let sweep = match deleted.trash_id {
+        Some(_) => None,
+        None => crate::attachment_wiring::sweep_item_attachments(&state.attachments, id).await,
+    };
     record_write(
         &state.audit,
         &actor,
         "delete",
         "items",
         Some(&id.to_string()),
-        Some(crate::items::item_delete_detail(&item, sweep)),
+        Some(crate::items::item_delete_detail(&deleted.item, sweep)),
     )
     .await;
-    Ok(StatusCode::NO_CONTENT)
+    let mut response = axum::response::IntoResponse::into_response(StatusCode::NO_CONTENT);
+    if let Some(trash_id) = deleted.trash_id {
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static(crate::items::TRASH_ID_HEADER),
+            axum::http::HeaderValue::from(trash_id),
+        );
+    }
+    Ok(response)
 }
 
 /// `POST /api/items/bulk-delete` (Issue #713): delete many items in one
 /// all-or-nothing transaction, `editor`+ (same `ItemsWriteState`/`RoleGuard`
 /// as the other write routes). The body is a
 /// [`crate::items::BulkDeleteTarget`] (`{ kind: "ids", items }`, each item an
-/// `{ id, version? }`), the answer `{ deleted }`. A stale version or a missing
+/// `{ id, version? }`), the answer `{ deleted }` - plus `trashIds` (one per
+/// row, in the order of the request; Issue #1361) when the rows went to the
+/// trash. A stale version or a missing
 /// id is a `409` `conflict` with nothing deleted and - like a single delete's conflict -
 /// nothing audited. A success writes ONE `action: "bulk_delete"` entry
 /// (no `entity_id`; detail: [`crate::items::item_bulk_delete_detail`]), not
@@ -149,12 +170,21 @@ async fn items_bulk_delete(
     axum::Extension(actor): axum::Extension<AuditActor>,
     Json(target): Json<crate::items::BulkDeleteTarget>,
 ) -> Result<Json<crate::items::BulkDeleteResult>, ApiError> {
-    let deleted = state.items.bulk_delete(&target).await?;
+    let deleted = state
+        .items
+        .bulk_delete_as(&target, Some(&actor.username))
+        .await?;
     // Bulk twin of the items_delete sweep (attachments-plan §3.8): remove the
-    // attachments left pointing at the now-deleted records (best-effort).
-    let sweep =
-        crate::attachment_wiring::sweep_items_attachments(&state.attachments, &deleted).await;
-    let detail = crate::items::item_bulk_delete_detail(&target, &deleted, sweep);
+    // attachments left pointing at the now-deleted records (best-effort), but
+    // not of rows that went to the trash.
+    let sweep = match deleted.trash_ids {
+        Some(_) => None,
+        None => {
+            crate::attachment_wiring::sweep_items_attachments(&state.attachments, &deleted.ids)
+                .await
+        }
+    };
+    let detail = crate::items::item_bulk_delete_detail(&target, &deleted.ids, sweep);
     record_write(
         &state.audit,
         &actor,
@@ -164,8 +194,43 @@ async fn items_bulk_delete(
         Some(detail),
     )
     .await;
-    Ok(Json(crate::items::BulkDeleteResult {
-        deleted: deleted.len(),
+    Ok(Json(crate::items::BulkDeleteResult::from(&deleted)))
+}
+
+/// `POST /api/items/restore` (Issue #1361): put deleted items back from the
+/// trash in one all-or-nothing transaction, `editor`+ (who may delete may
+/// restore; a machine token may not - the route is not in
+/// [`MACHINE_ROUTES`]). The body is `{ trashIds }` (1 to
+/// [`crate::items::MAX_RESTORE_ROWS`] trash ids, as the deletes answered
+/// them), the answer `{ restored }`.
+///
+/// - `404` (`resource: "trash"`): an id that is not in the trash (never was,
+///   another resource's, already restored, purged).
+/// - `409`: a row's id or a unique value is taken; the fixed sentence of
+///   `ItemsService::restore`, never the database's.
+/// - `422`: a copy that is not today's `Item`; it stays in the trash.
+///
+/// On each of those nothing is restored and - like a delete's conflict -
+/// nothing is audited. A success writes ONE `action: "restore"` entry
+/// (detail: [`crate::items::item_restore_detail`], row ids only - nothing of
+/// the copies). The Tauri `items_restore` command takes the same ids.
+async fn items_restore(
+    State(state): State<ItemsWriteState>,
+    axum::Extension(actor): axum::Extension<AuditActor>,
+    Json(request): Json<crate::items::RestoreRequest>,
+) -> Result<Json<crate::items::RestoreResult>, ApiError> {
+    let restored = state.items.restore(&request.trash_ids).await?;
+    record_write(
+        &state.audit,
+        &actor,
+        "restore",
+        "items",
+        crate::items::item_restore_entity_id(&restored).as_deref(),
+        Some(crate::items::item_restore_detail(&restored)),
+    )
+    .await;
+    Ok(Json(crate::items::RestoreResult {
+        restored: restored.len(),
     }))
 }
 
@@ -286,6 +351,7 @@ fn items_write_router(
             )),
         )
         .route("/api/items/bulk-delete", post(items_bulk_delete))
+        .route("/api/items/restore", post(items_restore))
         .with_state(state)
         .layer(middleware::from_fn_with_state(
             RoleGuard {

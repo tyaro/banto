@@ -520,18 +520,14 @@ async fn run_migrations_and_seed(db: &Db) -> Result<(), BantoError> {
 // future `display`/`items` remover can delete it with one `cutRegion`.
 
 async fn seed_if_empty(db: &Db) -> Result<(), BantoError> {
+    // Empty means: no item, and none waiting in the trash either (Issue
+    // #1361) - deleted items that can still be restored are not "no data".
+    const COUNT_SQL: &str = "SELECT (SELECT COUNT(*) FROM items) \
+         + (SELECT COUNT(*) FROM trash WHERE resource = 'items')";
     let count: i64 = match db {
-        Db::Sqlite(pool) => {
-            sqlx::query_scalar("SELECT COUNT(*) FROM items")
-                .fetch_one(pool)
-                .await
-        }
+        Db::Sqlite(pool) => sqlx::query_scalar(COUNT_SQL).fetch_one(pool).await,
         #[cfg(feature = "postgres")]
-        Db::Postgres(pool) => {
-            sqlx::query_scalar("SELECT COUNT(*) FROM items")
-                .fetch_one(pool)
-                .await
-        }
+        Db::Postgres(pool) => sqlx::query_scalar(COUNT_SQL).fetch_one(pool).await,
     }
     .map_err(banto_storage::storage_error)?;
     if count > 0 {
@@ -539,28 +535,45 @@ async fn seed_if_empty(db: &Db) -> Result<(), BantoError> {
     }
 
     let rows = generate_sample_items(SEED_ROW_COUNT);
+    // No `id` here: the database numbers the rows, 1..=N on a new database.
+    // On one whose items were all deleted (and purged from the trash) the
+    // numbers go on from the last one ever used. An id must never come back
+    // for another row (Issue #1361): attachments, the audit log and an open
+    // screen still name the old one.
+    //
     // Positional placeholders via the shared `Dialect` helper so the same
-    // INSERT text works on both backends (`?` on SQLite, `$1..$5` on Postgres).
+    // INSERT text works on both backends (`?` on SQLite, `$1..$4` on Postgres).
     let dialect = db.dialect();
     // AssertSqlSafe: only `dialect.placeholder(n)` is interpolated
     // (internal enum, never caller input); each row's fields are bound
     // below. `.as_str()` (not moving `insert_sql`) because this statement is
     // reused across every iteration of the loops below.
     let insert_sql = format!(
-        "INSERT INTO items (id, name, price, stock, updated_at) VALUES ({}, {}, {}, {}, {})",
+        "INSERT INTO items (name, price, stock, updated_at) VALUES ({}, {}, {}, {})",
         dialect.placeholder(1),
         dialect.placeholder(2),
         dialect.placeholder(3),
         dialect.placeholder(4),
-        dialect.placeholder(5),
     );
 
+    // Counted again under a lock that keeps other writers out: two starts on
+    // the same empty database must not both seed (no id clash stops the
+    // second one).
     match db {
         Db::Sqlite(pool) => {
-            let mut tx = pool.begin().await.map_err(banto_storage::storage_error)?;
+            let mut tx = pool
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(banto_storage::storage_error)?;
+            let count: i64 = sqlx::query_scalar(COUNT_SQL)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(banto_storage::storage_error)?;
+            if count > 0 {
+                return Ok(());
+            }
             for row in &rows {
                 sqlx::query(sqlx::AssertSqlSafe(insert_sql.as_str()))
-                    .bind(row.id)
                     .bind(&row.name)
                     .bind(row.price)
                     .bind(row.stock)
@@ -573,10 +586,25 @@ async fn seed_if_empty(db: &Db) -> Result<(), BantoError> {
         }
         #[cfg(feature = "postgres")]
         Db::Postgres(pool) => {
-            let mut tx = pool.begin().await.map_err(banto_storage::storage_error)?;
+            // READ COMMITTED: the count below must see what the holder of the
+            // lock committed while this start waited for it.
+            let mut tx = pool
+                .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+                .await
+                .map_err(banto_storage::storage_error)?;
+            sqlx::query("LOCK TABLE items IN SHARE ROW EXCLUSIVE MODE")
+                .execute(&mut *tx)
+                .await
+                .map_err(banto_storage::storage_error)?;
+            let count: i64 = sqlx::query_scalar(COUNT_SQL)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(banto_storage::storage_error)?;
+            if count > 0 {
+                return Ok(());
+            }
             for row in &rows {
                 sqlx::query(sqlx::AssertSqlSafe(insert_sql.as_str()))
-                    .bind(row.id)
                     .bind(&row.name)
                     .bind(row.price)
                     .bind(row.stock)
@@ -586,26 +614,12 @@ async fn seed_if_empty(db: &Db) -> Result<(), BantoError> {
                     .map_err(banto_storage::storage_error)?;
             }
             tx.commit().await.map_err(banto_storage::storage_error)?;
-            // The seed inserted explicit ids 1..=N into a `GENERATED BY DEFAULT
-            // AS IDENTITY` column, which does NOT advance the identity sequence.
-            // Without this, the next app INSERT (which omits `id`) would try to
-            // generate id=1 and collide. `setval(..., MAX(id))` moves the
-            // sequence past the seed so the first real insert gets N+1. SQLite's
-            // AUTOINCREMENT tracks this from the explicit inserts automatically,
-            // so this fix-up is Postgres-only.
-            sqlx::query(
-                "SELECT setval(pg_get_serial_sequence('items', 'id'), (SELECT MAX(id) FROM items))",
-            )
-            .execute(pool)
-            .await
-            .map_err(banto_storage::storage_error)?;
         }
     }
     Ok(())
 }
 
 struct SeedItem {
-    id: i64,
     name: String,
     price: i64,
     stock: i64,
@@ -685,8 +699,7 @@ fn generate_sample_items(count: usize) -> Vec<SeedItem> {
     let mut random = Mulberry32::new(SEED);
     let mut rows = Vec::with_capacity(count);
 
-    for i in 0..count {
-        let id = (i + 1) as i64;
+    for _ in 0..count {
         let base = PRODUCT_BASES[(random.next() * PRODUCT_BASES.len() as f64).floor() as usize];
         let size = PRODUCT_SIZES[(random.next() * PRODUCT_SIZES.len() as f64).floor() as usize];
         let lot = random.next();
@@ -707,7 +720,6 @@ fn generate_sample_items(count: usize) -> Vec<SeedItem> {
         let updated_at = banto_core::datetime::iso_date_from_days_since_epoch(updated_at_days);
 
         rows.push(SeedItem {
-            id,
             name,
             price,
             stock,
@@ -753,7 +765,6 @@ mod tests {
         let b = generate_sample_items(50);
         assert_eq!(a.len(), 50);
         for (x, y) in a.iter().zip(b.iter()) {
-            assert_eq!(x.id, y.id);
             assert_eq!(x.name, y.name);
             assert_eq!(x.price, y.price);
             assert_eq!(x.stock, y.stock);
@@ -793,6 +804,60 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, SEED_ROW_COUNT as i64);
+    }
+
+    /// Issue #1361: with every item deleted but some still in the trash, a
+    /// restart must not seed the sample rows over the ids the trash holds.
+    #[tokio::test]
+    async fn seeding_is_skipped_while_deleted_items_are_in_the_trash() {
+        let db = Db::connect_sqlite_memory().await.unwrap();
+        run_migrations_and_seed(&db).await.unwrap();
+        let pool = db.as_sqlite().expect("sqlite handle");
+        // An id past the sample rows, used and deleted.
+        let last_used: i64 = sqlx::query_scalar(
+            "INSERT INTO items (name, price, stock, updated_at) \
+             VALUES ('later', 1, 1, '2026-12-30') RETURNING id",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(last_used, SEED_ROW_COUNT as i64 + 1);
+        sqlx::query("DELETE FROM items")
+            .execute(pool)
+            .await
+            .unwrap();
+        // Another resource's row does not count.
+        for resource in ["quotes", "items"] {
+            sqlx::query(
+                "INSERT INTO trash (resource, resource_id, title, snapshot, deleted_at) \
+                 VALUES (?, '1', 't', '{}', '2026-12-30T00:00:00Z')",
+            )
+            .bind(resource)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        let count = || async {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM items")
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        };
+        run_migrations_and_seed(&db).await.unwrap();
+        assert_eq!(count().await, 0);
+
+        sqlx::query("DELETE FROM trash WHERE resource = 'items'")
+            .execute(pool)
+            .await
+            .unwrap();
+        run_migrations_and_seed(&db).await.unwrap();
+        assert_eq!(count().await, SEED_ROW_COUNT as i64);
+        // The sample rows are new rows: no id of a deleted one comes back.
+        let lowest: i64 = sqlx::query_scalar("SELECT MIN(id) FROM items")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(lowest, last_used + 1);
     }
 
     // [scaffold:items] end

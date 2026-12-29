@@ -40,7 +40,7 @@ CI の frontend ジョブで強制）が検査する。対象は各節に **[機
 
 ## 1. REST と Tauri の判定対称性 [機械検査済み: mutating 操作の両経路存在]
 
-すべての mutating 操作（create/update/delete/import/login/logout）は、
+すべての mutating 操作（create/update/delete/restore/import/login/logout）は、
 **REST 経路と Tauri 経路の両方で同一の認可と同一の監査を通す**。origin
 （`"rest"` / `"tauri"`）だけが異なる。
 

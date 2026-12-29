@@ -1582,28 +1582,28 @@ function removeAttachments() {
 		REST_ITEMS,
 		'rest/items: items_delete の delete_for_record 除去',
 		`    // M20 unit C demo wiring (attachments-plan §3.8): sweep up any attachments left`,
-		`    let sweep = crate::attachment_wiring::sweep_item_attachments(&state.attachments, id).await;`
+		`        None => crate::attachment_wiring::sweep_item_attachments(&state.attachments, id).await,\n    };`
 	);
 	// display の再実行では rest/items.rs 自体が削除済みなので editFile が
 	// 適用済みとして扱う。残る lib.rs ではコマンド区画だけが消えるため、下でガードする。
 	swapText(
 		REST_ITEMS,
 		'rest/items: items_delete の添付 sweep を None に',
-		`Some(crate::items::item_delete_detail(&item, sweep))`,
-		`Some(crate::items::item_delete_detail(&item, None))`
+		`Some(crate::items::item_delete_detail(&deleted.item, sweep))`,
+		`Some(crate::items::item_delete_detail(&deleted.item, None))`
 	);
 	//   一括削除（#713）の添付の掃除も同じく外す（detail の sweep は None に）。
 	cutRegion(
 		REST_ITEMS,
 		'rest/items: items_bulk_delete の添付 sweep 除去',
 		`    // Bulk twin of the items_delete sweep (attachments-plan §3.8): remove the`,
-		`        crate::attachment_wiring::sweep_items_attachments(&state.attachments, &deleted).await;`
+		`            crate::attachment_wiring::sweep_items_attachments(&state.attachments, &deleted.ids)\n                .await\n        }\n    };`
 	);
 	swapText(
 		REST_ITEMS,
 		'rest/items: items_bulk_delete の添付 sweep を None に',
-		`crate::items::item_bulk_delete_detail(&target, &deleted, sweep);`,
-		`crate::items::item_bulk_delete_detail(&target, &deleted, None);`
+		`crate::items::item_bulk_delete_detail(&target, &deleted.ids, sweep);`,
+		`crate::items::item_bulk_delete_detail(&target, &deleted.ids, None);`
 	);
 	//   core の共通部品（item 削除の掃除 + 監査 detail。REST/Tauri の両方から使う）
 	drop(CORE_LIB, 'core/lib.rs: pub mod attachment_wiring 除去', `pub mod attachment_wiring;\n`);
@@ -1944,7 +1944,7 @@ function removeAttachmentsFromLibRs() {
 		LIB_RS,
 		'lib.rs: items_delete の delete_for_record 除去',
 		`    // M20 unit C demo wiring (spec docs/design/attachments-plan.md §3.8): sweep up`,
-		`    let sweep = sweep_item_attachments(&state.attachments, id).await;`
+		`        None => sweep_item_attachments(&state.attachments, id).await,\n    };`
 	);
 	// 添付を外しても削除した item の値は監査 detail に残す。
 	editFile(LIB_RS, 'lib.rs: items_delete の添付 sweep を None に', (s) => {
@@ -1952,8 +1952,8 @@ function removeAttachmentsFromLibRs() {
 		if (!s.includes('async fn items_delete_body(')) return args.strict ? undefined : null;
 		return swap(
 			s,
-			`Some(admin_template_core::items::item_delete_detail(&item, sweep))`,
-			`Some(admin_template_core::items::item_delete_detail(&item, None))`
+			`admin_template_core::items::item_delete_detail(&deleted.item, sweep);`,
+			`admin_template_core::items::item_delete_detail(&deleted.item, None);`
 		);
 	});
 	//   一括削除（#713）の添付の掃除も同じく外す。
@@ -1961,15 +1961,15 @@ function removeAttachmentsFromLibRs() {
 		LIB_RS,
 		'lib.rs: items_bulk_delete の添付 sweep 除去',
 		`    // Bulk twin of the items_delete sweep (spec docs/design/attachments-plan.md §3.8):`,
-		`    let sweep = admin_template_core::attachment_wiring::sweep_items_attachments(\n        &state.attachments,\n        &deleted,\n    )\n    .await;`
+		`            admin_template_core::attachment_wiring::sweep_items_attachments(\n                &state.attachments,\n                &deleted.ids,\n            )\n            .await\n        }\n    };`
 	);
 	editFile(LIB_RS, 'lib.rs: items_bulk_delete の添付 sweep を None に', (s) => {
 		// display の再実行では items コマンド自体が既に消えている。
 		if (!s.includes('async fn items_bulk_delete_body(')) return args.strict ? undefined : null;
 		return swap(
 			s,
-			`admin_template_core::items::item_bulk_delete_detail(&target, &deleted, sweep);`,
-			`admin_template_core::items::item_bulk_delete_detail(&target, &deleted, None);`
+			`admin_template_core::items::item_bulk_delete_detail(&target, &deleted.ids, sweep);`,
+			`admin_template_core::items::item_bulk_delete_detail(&target, &deleted.ids, None);`
 		);
 	});
 	drop(
@@ -2556,7 +2556,7 @@ function removeItems() {
 	drop(
 		BANTO_SERVE,
 		'banto-serve: ItemsService 構築除去',
-		`    let items = ItemsService::new(db.clone()).with_events(events.clone());\n`
+		`    let items = ItemsService::new(db.clone())\n        .with_events(events.clone())\n        .with_trash();\n`
 	);
 	swapText(
 		BANTO_SERVE,
@@ -2717,11 +2717,13 @@ function removeItemsFromLibRs() {
 function removeItemsFromVerifyArch() {
 	drop(
 		VERIFY_ARCH,
-		'verify: DUAL_PATH の items 5対除去',
+		'verify: DUAL_PATH の items 6対除去',
 		`\t\t{ tauri: 'items_create', rest: 'POST /api/items', role: 'Editor' },\n` +
 			`\t\t{ tauri: 'items_update', rest: 'PUT /api/items/{id}', role: 'Editor' },\n` +
 			`\t\t{ tauri: 'items_delete', rest: 'DELETE /api/items/{id}', role: 'Editor' },\n` +
 			`\t\t{ tauri: 'items_bulk_delete', rest: 'POST /api/items/bulk-delete', role: 'Editor' },\n` +
+			`\t\t// Issue #1361: ごみ箱から戻す（消せる人は戻せる。機械トークンは不可）。\n` +
+			`\t\t{ tauri: 'items_restore', rest: 'POST /api/items/restore', role: 'Editor' },\n` +
 			`\t\t{ tauri: 'items_import', rest: 'POST /api/items/import', role: 'Editor' },\n`
 	);
 	// DESKTOP_ONLY の**末尾要素**（カンマ無し）なので、直前の行のカンマごと外して
