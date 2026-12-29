@@ -1,13 +1,14 @@
 # 明細行（ヘッダー + 明細の親子入力）の作例（#1360）
 
 作成日: 2026-12-29
-状態: **決定済み**（2026-12-29、§11 の L1〜L8 をオーナーが推奨どおり (a) で承認）。実装は §10 の順に進める。
+状態: **実装済み**（サーバー #1441・画面の口 #1442・作例の画面 #1443。文書は [recipes/line-items](../recipes/line-items.md)）。
+決定は 2026-12-29（§11 の L1〜L8 をオーナーが推奨どおり (a) で承認）。
 トラック: 保守者向け（トラックA）
 関連: [conventions](../conventions.md) §1・§2・§4・§6・§10・§11・§13 / [template-scope](../template-scope.md) §1・§3 /
 [publishing](../publishing.md)（版の規約）/ [recipes/add-resource](../recipes/add-resource.md) /
 [ADR-0030](../adr/0030-resource-page.md)（リソースの画面）
 
-コードの位置は main `a804e49d` 時点。**新しく足す名前（表・ファイル・props）は見込み**で、各 PR で決めて書き戻す。
+コードの位置と §2 の「今の仕組み」は、実装前の main `a804e49d` 時点。
 
 ## 1. 目的
 
@@ -101,7 +102,7 @@
   他の人の変更を消す。`get` は 1 つの SQL 文で読む（PostgreSQL の READ COMMITTED では、1 つのトランザクションの中でも
   SELECT を分けると別の時点を読みうる）。409 の `current` と保存の応答は、親をロックした同じトランザクションの中で読む。
 - **検証の誤りの名前**: 行の誤りは `lines.<送った配列の番号>.<欄>`（例 `lines.1.quantity`）、行数の超過は `lines`。
-- **サービス層**（`core/src/quotes.rs`、見込み）は `items` と同じ流儀: `tauri`・`axum`・RBAC を知らず（§2）、
+- **サービス層**（`core/src/quotes.rs`）は `items` と同じ流儀: `tauri`・`axum`・RBAC を知らず（§2）、
   更新と削除は「前の値」を返して、配線の層が監査を書く。
 
 ## 5. 監査
@@ -117,7 +118,7 @@
   変えた行は `/lines/12/quantity`、足した行・消した行は `/lines/15` に行の全体、並べ替えは `/lines/12/position` として出る。
 - 大きさは、ヘッダーと明細を**合わせた最後の `changes` 全体**で 100 件・32 KiB に収める（明細だけを切り詰めない）。あふれたら `detail.changesTruncated: true` を付ける。
 - **監査の画面**は今のままで表になる（`parseAuditChanges`）。欄の名前は path のまま出る（`auditFieldLabel` はスキーマに無い
-  名前をそのまま返す）。「明細 12 の数量」のように読み替えるのは、作例の画面の PR で足す小さな直し。
+  名前をそのまま返す）。「明細 #12 の数量」のように読み替えるために、リソース定義の任意の口 `auditFieldLabel` を足した（作例の画面の PR）。
 - 秘密の欄は無い。
 
 ## 6. REST と Tauri、許可
@@ -175,10 +176,10 @@
 ## 8. 出し入れ（scaffold・検査・生成器・画像・e2e）
 
 - **印**: 既存のファイルへ足す所は `[scaffold:line-items]` の印で囲む（`core/src/lib.rs`、`rest/mod.rs`、`src-tauri/src/lib.rs`、
-  `resources/index.ts` など）。`items` と同じ方式で、`scripts/scaffold.mjs` に `removeLineItems`（見込み）を足す。
+  `resources/index.ts` など）。`items` と同じ方式で、`scripts/scaffold.mjs` に `removeLineItems` を足す。
 - **消すもの**: `core/src/quotes.rs`、`core/src/rest/quotes.rs`、両方言の `0025_quotes.sql`、`routes/(app)/quotes/**`、
-  リソース定義、見本データ、`messages/{ja,en}.json` の `quotes.*` と `nav.quotes`、`verify-architecture.mjs` の表の 7 行、
-  e2e の spec、レシピへのリンク。`items` には依存させない（L2）ので、`removeItems` と順序の関係は無い。
+  リソース定義、見本データ、`messages/{ja,en}.json` の `quotes.*` と `nav.quotes`、`verify-architecture.mjs` の表の 7 行と
+  見本データの許可の 1 行、e2e の spec。`items` には依存させない（L2）ので、`removeItems` と順序の関係は無い。
 - **プリセット**: **`full` だけが残す**こととする（L6）。`minimal`・`standard`・`display` は外す。
 - **受け入れの検査**（`template-acceptance.yml` の `presets`）: 4 つのプリセットで、lint・型・build・`cargo test`・
   `verify:architecture`・e2e の対象の有無・リンクが通ること。`--strict` なので、印がずれると落ちる。
@@ -187,7 +188,7 @@
 - **消せるのは DB を作る前だけ**。一度 `0025` を当てた DB で migration のファイルを消すと、sqlx が起動を止める（[upgrading](../upgrading.md) §4）。
   下流は `0025` を取り込まなくてよい。番号が重なるときは取り込む側の番号を変える（今までと同じ）。
 - **基準画像**: ナビに 1 行増えるので、サイドバーが写る基準画像が全部ずれる（L7）。`visual-baselines.yml` を dispatch して作り直す。
-- **e2e**: demo の spec を 1 本（行の追加 → 並べ替え → 保存 → 開き直し、未保存の警告）。axe の走査の対象に詳細ページを足す。
+- **e2e**: 実サーバーの spec（`e2e/tests/quotes.spec.ts`）と demo の spec（行の追加 → 並べ替え → 保存 → 開き直し、未保存の警告）。axe の走査の対象に詳細ページを足す。
 - **ほかに手が入る所**: レコード検索とコマンドパレット・最近開いたレコードは定義の登録から導かれるので、追加の配線は無い見込み。
   ダッシュボードには出さない。バックアップは DB を丸ごと写すので変更なし。リストアの必須の表（`REQUIRED_TABLES`）には入れない。
   `template-scope` §3 の表と `recipes/remove-optional-assets.md` に 1 行ずつ足す。
@@ -216,7 +217,7 @@
 1. **サーバー**: migration、サービス層、REST、Tauri、`verify-architecture` の表、監査の `detail`。画面は無い。API は動く。
 2. **画面の口**: `BantoForm` の snippet、`ResourceDetail` などの「スキーマの外のキー」の口。見た目は何も変わらない。
 3. **作例の画面**: リソース定義、ルート、明細の表、文言（日英）、ナビ、見本データ、e2e、基準画像の作り直し。
-4. **文書**: レシピ（`docs/recipes/line-items.md`、見込み）、`template-scope`、`remove-optional-assets`、CHANGELOG、下流への案内。
+4. **文書**: レシピ（`docs/recipes/line-items.md`）、`template-scope`、`remove-optional-assets`、CHANGELOG、下流への案内。
 
 守りを確かめる試験:
 
@@ -251,14 +252,23 @@
 
 あわせて承認されたもの: 整数だけ・行数 200・版は親だけ（更新と削除で必須）・`lines` なしは明細に触らない・機械トークンは受けない。
 
-## 12. 確かめていないこと
+## 12. 確かめたことと、確かめていないこと
 
-- demo（ブラウザー単体）の扱い。InMemory の `DataProvider` は値をそのまま持つので、子の `id` の採番と `total` の計算が無い。
-  見本データと小さな包みで足りるか、demo では断るか（conventions §10）は、作例の画面の PR で確かめる。
-- `ConflictDialog` に「n 行・合計」の表示を入れる形（今は `formatAuditValue` を使う）。
-- グリッドが、保存後にサーバーが返した行の誤りを出し続けられるか（読んだのは型と props まで）。
-- `forms` の `NumberField`・`DraftNumberField` を表のセルで使えるか、画面内キー（`@banto/touch-keys-svelte`）との相性。
+実装の後の結果（2026-12-30）。
+
+- demo（ブラウザー単体）: InMemory の `DataProvider` の上に小さな包み（`lib/banto/quotes/demoQuotes.ts`）を
+  かぶせるだけで足りた（行の `id` の採番・`total` の計算・`version` の必須をまねる）。
+- `ConflictDialog` の表示: `extraKeys` の `summary`（1 行）と `detail`（開いて見比べる中身）で出す。
+- 基準画像: ナビの追加に合わせて 54 枚を撮り直した。
+- 実サーバーの画面の試験（`e2e/tests/quotes.spec.ts` の 10 件）が通っている。409 の 3 つの選択・二度目の競合・
+  行の誤り・閲覧者・監査の表示を含む。
+- レシピの手順は、手本の無い `standard` の写しで `orders` を作って確かめた（`cargo test`（core・REST・Tauri）・
+  `pnpm check`・`verify:architecture`・写した e2e の 10 件）。
+
+まだ確かめていないこと:
+
+- 実際の IME での入力、タッチ端末、NVDA での読み上げ、WebView2（デスクトップ版の画面）。
+- PostgreSQL を使った画面操作。
+- 画面内キー（`@banto/touch-keys-svelte`）との相性。
 - 参加の組（`MigrationSet::Joiner`）を選んだアプリでの `items`・作例の扱い（業務の表は参加の組に置けない）。
-- PostgreSQL での実際の動作（CI は smoke だけ）。`src-tauri` はこの環境でコンパイルできない（`tauri-check` で見る）。
 - 下流のうち、どのアプリが親子の入力を持つか（横断性の裏づけ）。
-- ナビの追加でずれる基準画像の枚数。

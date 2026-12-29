@@ -334,6 +334,9 @@ extraKeys: [
   named in a schema `dependsOn` (field names only): compute what follows from it (a total) inside
   the editor, and let the saved response replace it.
 
+To build a parent with line items end to end (migration, service, both transports, screen and
+tests), see [line-items.md](line-items.md) (Japanese only).
+
 ## Verification
 
 ```bash
