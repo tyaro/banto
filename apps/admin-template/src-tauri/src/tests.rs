@@ -7518,6 +7518,351 @@ async fn auth_disabled_permissions_view_hides_unregistered_leftovers() {
         serde_json::json!(["alarm.ack"])
     );
 }
+// [scaffold:line-items] begin
+// --- quotes: the line-items sample (Issue #1360) ---
+//
+// The Tauri half of the two-path symmetry (conventions section 1); the REST
+// half is in `core/src/rest/quotes/tests.rs`. The helpers are these tests'
+// own: `app_state_as` goes away with the items screens (scaffold).
+
+/// An `AppState` whose session is a fresh account of `role`.
+async fn quotes_state_as(role: Role) -> AppState {
+    let state = app_state().await;
+    let user = state
+        .users
+        .create_user("actor", "password123", "Actor", role)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(user)));
+    state
+}
+
+/// The payload as the frontend sends it (`values` of `quotes_create` /
+/// `quotes_update`), with `patch`'s keys on top.
+fn quotes_input(patch: serde_json::Value) -> admin_template_core::quotes::QuoteInput {
+    let mut body = serde_json::json!({
+        "title": "A 社 12 月分",
+        "customer": "A 社",
+        "issuedOn": "2031-02-03",
+        "lines": [
+            { "description": "部品 A", "quantity": 2, "unitPrice": 1500 },
+            { "description": "送料", "quantity": 1, "unitPrice": 800 },
+        ],
+    });
+    for (key, value) in patch.as_object().expect("patch") {
+        body[key] = value.clone();
+    }
+    serde_json::from_value(body).expect("QuoteInput")
+}
+
+/// `(action, result, origin)` of every `quotes` audit entry, oldest first.
+async fn quotes_audit_entries(state: &AppState) -> Vec<(String, String, String)> {
+    quotes_audit_rows(state)
+        .await
+        .into_iter()
+        .map(|row| (row.action, row.result, row.origin))
+        .collect()
+}
+
+async fn quotes_audit_rows(state: &AppState) -> Vec<admin_template_core::audit::AuditLogEntry> {
+    let mut rows = state
+        .audit
+        .list(banto_core::ListParams::default())
+        .await
+        .expect("audit list")
+        .rows;
+    rows.sort_by_key(|row| row.id);
+    rows.into_iter()
+        .filter(|row| row.resource == "quotes")
+        .collect()
+}
+
+/// The field a `Validation` names first.
+fn quotes_refused_field(result: Result<impl std::fmt::Debug, BantoError>) -> String {
+    match result {
+        Err(BantoError::Validation { field_errors }) => field_errors[0].field.clone(),
+        other => panic!("expected Validation, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn quotes_without_a_session_is_unauthorized_and_not_audited() {
+    let state = app_state().await;
+    let result = quotes_create_body(&state, quotes_input(serde_json::json!({}))).await;
+    assert!(
+        matches!(result, Err(BantoError::Unauthorized)),
+        "{result:?}"
+    );
+    assert!(quotes_audit_entries(&state).await.is_empty());
+}
+
+#[tokio::test]
+async fn quotes_viewer_writes_are_forbidden_and_recorded_as_denied() {
+    let state = quotes_state_as(Role::Viewer).await;
+    let seeded = state
+        .resources
+        .quotes
+        .create(quotes_input(serde_json::json!({})))
+        .await
+        .expect("seed");
+
+    let result = quotes_create_body(&state, quotes_input(serde_json::json!({}))).await;
+    assert!(matches!(result, Err(BantoError::Forbidden)), "{result:?}");
+    let result = quotes_update_body(
+        &state,
+        seeded.id,
+        quotes_input(serde_json::json!({ "version": 1, "lines": [] })),
+    )
+    .await;
+    assert!(matches!(result, Err(BantoError::Forbidden)), "{result:?}");
+    let result = quotes_delete_body(&state, seeded.id, Some(1)).await;
+    assert!(matches!(result, Err(BantoError::Forbidden)), "{result:?}");
+
+    assert_eq!(
+        state.resources.quotes.get(seeded.id).await.expect("get"),
+        seeded,
+        "the quote and its lines must remain"
+    );
+    let denied = (
+        "denied".to_string(),
+        "denied".to_string(),
+        "tauri".to_string(),
+    );
+    assert_eq!(
+        quotes_audit_entries(&state).await,
+        vec![denied.clone(), denied.clone(), denied]
+    );
+}
+
+/// An account that must change its password first is refused by every write
+/// (conventions section 6), whatever its role, and nothing is audited. The
+/// reads are checked from the source by
+/// `a_pending_password_change_is_refused_by_every_command_but_the_named_ones`,
+/// which looks for this test by its name.
+#[tokio::test]
+async fn a_pending_password_change_is_refused_by_the_quotes_commands() {
+    let state = app_state().await;
+    login_as_marked_admin(&state).await;
+    let result = quotes_create_body(&state, quotes_input(serde_json::json!({}))).await;
+    assert!(matches!(result, Err(BantoError::Forbidden)), "{result:?}");
+    let result =
+        quotes_update_body(&state, 1, quotes_input(serde_json::json!({ "version": 1 }))).await;
+    assert!(matches!(result, Err(BantoError::Forbidden)), "{result:?}");
+    let result = quotes_delete_body(&state, 1, Some(1)).await;
+    assert!(matches!(result, Err(BantoError::Forbidden)), "{result:?}");
+    assert!(quotes_audit_entries(&state).await.is_empty());
+}
+
+#[tokio::test]
+async fn quotes_editor_saves_are_recorded_once_each_with_the_line_changes() {
+    let state = quotes_state_as(Role::Editor).await;
+    let created = quotes_create_body(&state, quotes_input(serde_json::json!({ "total": 1 })))
+        .await
+        .expect("create");
+    assert_eq!((created.version, created.total), (1, 3800));
+    let (part, shipping) = (created.lines[0].id, created.lines[1].id);
+
+    // 送料 goes, 部品 A changes and moves down, one line is new.
+    let updated = quotes_update_body(
+        &state,
+        created.id,
+        quotes_input(serde_json::json!({
+            "version": 1,
+            "total": 1,
+            "lines": [
+                { "description": "値引き", "quantity": 1, "unitPrice": 0 },
+                { "id": part, "description": "部品 A", "quantity": 3, "unitPrice": 1500 },
+            ],
+        })),
+    )
+    .await
+    .expect("update");
+    assert_eq!((updated.version, updated.total), (2, 4500));
+    assert_eq!(updated.lines[1].id, part);
+    let added = updated.lines[0].id;
+    assert_eq!(
+        state.resources.quotes.get(created.id).await.expect("get"),
+        updated
+    );
+    quotes_delete_body(&state, created.id, Some(updated.version))
+        .await
+        .expect("delete");
+    assert!(state.resources.quotes.get(created.id).await.is_err());
+
+    let expected: Vec<(String, String, String)> = ["create", "update", "delete"]
+        .into_iter()
+        .map(|action| (action.to_string(), "ok".to_string(), "tauri".to_string()))
+        .collect();
+    assert_eq!(quotes_audit_entries(&state).await, expected);
+
+    // The same detail as REST's (`quote_*_detail`): header changes, then the
+    // lines by id.
+    let rows = quotes_audit_rows(&state).await;
+    let fields = |row: &admin_template_core::audit::AuditLogEntry| -> Vec<String> {
+        let detail: serde_json::Value =
+            serde_json::from_str(row.detail.as_deref().expect("detail")).expect("detail json");
+        detail["changes"]
+            .as_array()
+            .expect("changes")
+            .iter()
+            .map(|change| change["field"].as_str().expect("field").to_string())
+            .collect()
+    };
+    let mut update_fields = fields(&rows[1]);
+    update_fields.sort();
+    let mut expected_fields = vec![
+        "total".to_string(),
+        format!("/lines/{part}/position"),
+        format!("/lines/{part}/quantity"),
+        format!("/lines/{shipping}"),
+        format!("/lines/{added}"),
+    ];
+    expected_fields.sort();
+    assert_eq!(update_fields, expected_fields);
+    assert_eq!(fields(&rows[0]).len(), 4 + 2);
+    assert_eq!(fields(&rows[2]).len(), 4 + 2);
+}
+
+#[tokio::test]
+async fn quotes_stale_version_conflicts_with_the_lines_and_without_an_audit_entry() {
+    let state = quotes_state_as(Role::Editor).await;
+    let created = quotes_create_body(&state, quotes_input(serde_json::json!({})))
+        .await
+        .expect("create");
+    let as_stored = serde_json::to_value(&created).expect("quote");
+
+    let result = quotes_update_body(
+        &state,
+        created.id,
+        quotes_input(serde_json::json!({ "version": 2, "lines": [] })),
+    )
+    .await;
+    match result {
+        Err(BantoError::Conflict { current, .. }) => {
+            let current = current.expect("current");
+            assert_eq!(current, as_stored);
+            assert_eq!(current["lines"].as_array().expect("lines").len(), 2);
+        }
+        other => panic!("expected Conflict, got {other:?}"),
+    }
+    let result = quotes_delete_body(&state, created.id, Some(2)).await;
+    assert!(
+        matches!(result, Err(BantoError::Conflict { .. })),
+        "{result:?}"
+    );
+
+    assert_eq!(
+        state.resources.quotes.get(created.id).await.expect("get"),
+        created
+    );
+    let actions: Vec<String> = quotes_audit_entries(&state)
+        .await
+        .into_iter()
+        .map(|entry| entry.0)
+        .collect();
+    assert_eq!(actions, vec!["create".to_string()]);
+}
+
+/// No `version` (absent or `null`), `lines: null`, a line of another quote, a
+/// value out of range: each is refused with the error REST answers, and the
+/// parent, the lines, `total`, the version and the audit log stay as they were.
+#[tokio::test]
+async fn quotes_requests_without_a_version_or_with_bad_lines_change_nothing() {
+    let state = quotes_state_as(Role::Editor).await;
+    let created = quotes_create_body(&state, quotes_input(serde_json::json!({})))
+        .await
+        .expect("create");
+    let other = quotes_create_body(&state, quotes_input(serde_json::json!({})))
+        .await
+        .expect("create");
+    let changed = |patch: serde_json::Value| {
+        let mut input = quotes_input(patch);
+        input.title = "変えた題".to_string();
+        input
+    };
+
+    for (patch, field) in [
+        (serde_json::json!({}), "version"),
+        (serde_json::json!({ "version": null }), "version"),
+        (
+            serde_json::json!({ "version": null, "lines": [] }),
+            "version",
+        ),
+        (serde_json::json!({ "version": 1, "lines": null }), "lines"),
+        (
+            serde_json::json!({ "version": 1, "lines": [
+                { "id": other.lines[0].id, "description": "他の親の行", "quantity": 1, "unitPrice": 1 },
+            ] }),
+            "lines",
+        ),
+        (
+            serde_json::json!({ "version": 1, "lines": [
+                { "description": "ok", "quantity": 1, "unitPrice": 1 },
+                { "description": "多すぎ", "quantity": 10000, "unitPrice": 1 },
+            ] }),
+            "lines.1.quantity",
+        ),
+    ] {
+        let result = quotes_update_body(&state, created.id, changed(patch.clone())).await;
+        assert_eq!(quotes_refused_field(result), field, "{patch}");
+    }
+    let result = quotes_create_body(&state, changed(serde_json::json!({ "lines": null }))).await;
+    assert_eq!(quotes_refused_field(result), "lines");
+    let result = quotes_delete_body(&state, created.id, None).await;
+    assert_eq!(quotes_refused_field(result), "version");
+
+    assert_eq!(
+        state.resources.quotes.get(created.id).await.expect("get"),
+        created
+    );
+    let total = state
+        .resources
+        .quotes
+        .list(banto_core::ListParams::default())
+        .await
+        .expect("list")
+        .total_count;
+    assert_eq!(total, 2, "the refused create left no row");
+    let actions: Vec<String> = quotes_audit_entries(&state)
+        .await
+        .into_iter()
+        .map(|entry| entry.0)
+        .collect();
+    assert_eq!(actions, vec!["create".to_string(), "create".to_string()]);
+}
+
+/// A quote without lines: the save's answer and the conflict's `current`
+/// say `lines: []` and `total: 0`.
+#[tokio::test]
+async fn quotes_without_lines_answer_an_empty_list_and_total_zero() {
+    let state = quotes_state_as(Role::Editor).await;
+    let created = quotes_create_body(
+        &state,
+        serde_json::from_value(serde_json::json!({ "title": "空の見積" })).expect("QuoteInput"),
+    )
+    .await
+    .expect("create");
+    assert_eq!((created.lines.len(), created.total), (0, 0));
+    let updated = quotes_update_body(
+        &state,
+        created.id,
+        serde_json::from_value(serde_json::json!({ "title": "空の見積 2", "version": 1 }))
+            .expect("QuoteInput"),
+    )
+    .await
+    .expect("update");
+    assert_eq!((updated.lines.len(), updated.total), (0, 0));
+    let result = quotes_delete_body(&state, created.id, Some(1)).await;
+    match result {
+        Err(BantoError::Conflict { current, .. }) => {
+            let current = current.expect("current");
+            assert_eq!(current["lines"], serde_json::json!([]));
+            assert_eq!(current["total"], 0);
+        }
+        other => panic!("expected Conflict, got {other:?}"),
+    }
+}
+// [scaffold:line-items] end
 
 // `pnpm banto add resource` writes each new resource's command tests
 // above this line (denied + audited, the Tauri half of conventions
