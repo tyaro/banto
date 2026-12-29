@@ -421,6 +421,14 @@ pub struct UserSummary {
     /// [`UsersService::record_login`] only; a session that is kept alive
     /// ("remember me") does not move it.
     pub last_login_at: Option<String>,
+    /// Whether the account must change its password before it may do anything
+    /// else (Issue #1351, migration 0024; `mustChangePassword` on the wire).
+    /// Set by an administrator ([`UsersService::create_user_with_password_change`],
+    /// [`UsersService::reset_password_with_password_change`],
+    /// [`UsersService::set_must_change_password`]), cleared by the account's
+    /// own [`UsersService::change_password`]. Always `false` for the built-in
+    /// row.
+    pub must_change_password: bool,
 }
 
 /// What [`UsersService::verify_login`] found (Issue #1351).
@@ -514,7 +522,10 @@ impl From<UserIdentity> for UserIdentityView {
 /// - [`UsersService::reset_password`];
 /// - [`UsersService::set_disabled`] when it disables (Issue #1351). The
 ///   re-check also does not find a disabled account at all
-///   ([`UsersService::get_by_username`]).
+///   ([`UsersService::get_by_username`]);
+/// - [`UsersService::set_must_change_password`] when it sets the mark (Issue
+///   #1351): a session of a marked account always starts from a login made
+///   after the mark.
 ///
 /// [`UsersService::delete_user`] needs no epoch: the row is gone, and ids are
 /// never reused (`AUTOINCREMENT` / identity column), so a later account with
@@ -531,7 +542,16 @@ pub struct UsersService {
     /// An extra rule on the names an account is given. None unless the
     /// wiring calls [`UsersService::with_account_name_check`].
     name_check: Option<Arc<AccountNameCheckFn>>,
+    /// Test only: awaited by [`UsersService::change_password`] after it
+    /// verified the current password and before it writes, so a test can let
+    /// an administrator change the account in between.
+    #[cfg(test)]
+    before_password_write: Option<BeforePasswordWrite>,
 }
+
+#[cfg(test)]
+type BeforePasswordWrite =
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync>;
 
 /// A new account's validated name and trimmed display name.
 struct NewAccount {
@@ -543,7 +563,7 @@ struct NewAccount {
 // for each executor (a pool, or a connection inside the caller's
 // transaction) without a generic SQL layer. `$exec` is evaluated twice.
 macro_rules! insert_account {
-    ($exec:expr, $dialect:expr, $new:expr, $password:expr, $role:expr) => {{
+    ($exec:expr, $dialect:expr, $new:expr, $password:expr, $role:expr, $must_change:expr) => {{
         let dialect = $dialect;
         let exists_sql = format!(
             "SELECT id FROM users WHERE username = {}",
@@ -565,14 +585,15 @@ macro_rules! insert_account {
 
         let hash = hash_password($password)?;
         let insert_sql = format!(
-            "INSERT INTO users (username, password_hash, display_name, role, account_uid) \
-             VALUES ({}, {}, {}, {}, {}) \
+            "INSERT INTO users (username, password_hash, display_name, role, account_uid, \
+             must_change_password) VALUES ({}, {}, {}, {}, {}, {}) \
              RETURNING id, auth_epoch",
             dialect.placeholder(1),
             dialect.placeholder(2),
             dialect.placeholder(3),
             dialect.placeholder(4),
             dialect.placeholder(5),
+            bool_literal(dialect, $must_change),
         );
         let account_uid = new_account_uid();
         let (id, auth_epoch): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(insert_sql))
@@ -678,7 +699,8 @@ const RECORD_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 const CONFLICT_MESSAGE: &str = "他の人が先にこのアカウントを変更しました";
 
 /// Guard row of an update/delete/disable: `(role, disabled_at, id, username,
-/// display_name, created_at, version, kind, last_login_at)`, read inside the write
+/// display_name, created_at, version, kind, last_login_at,
+/// must_change_password)`, read inside the write
 /// transaction. (Whether another administrator can log in is NOT a count
 /// read here: see [`another_admin_can_log_in`].)
 type GuardRow = (
@@ -691,14 +713,16 @@ type GuardRow = (
     i64,
     String,
     Option<String>,
+    bool,
 );
 
 /// Columns of [`GuardRow`].
-const GUARD_COLUMNS: &str =
-    "role, disabled_at, id, username, display_name, created_at, version, kind, last_login_at";
+const GUARD_COLUMNS: &str = "role, disabled_at, id, username, display_name, created_at, version, \
+     kind, last_login_at, must_change_password";
 
 /// Row a write returns: `(id, username, display_name, role, created_at,
-/// version, disabled_at, last_login_at)` - [`WRITTEN_COLUMNS`].
+/// version, disabled_at, last_login_at, must_change_password)` -
+/// [`WRITTEN_COLUMNS`].
 type WrittenRow = (
     i64,
     String,
@@ -708,16 +732,52 @@ type WrittenRow = (
     i64,
     Option<String>,
     Option<String>,
+    bool,
 );
 
 /// Columns of [`WrittenRow`], for a `RETURNING`.
-const WRITTEN_COLUMNS: &str =
-    "id, username, display_name, role, created_at, version, disabled_at, last_login_at";
+const WRITTEN_COLUMNS: &str = "id, username, display_name, role, created_at, version, \
+     disabled_at, last_login_at, must_change_password";
+
+/// A boolean as SQL text for `users.must_change_password`: the column is an
+/// `INTEGER` 0/1 on SQLite and a real `BOOLEAN` on PostgreSQL (migration
+/// 0024), and an integer does not cast to `BOOLEAN` there.
+fn bool_literal(dialect: banto_storage::Dialect, value: bool) -> &'static str {
+    use banto_storage::Dialect;
+    match (dialect, value) {
+        (Dialect::Sqlite, false) => "0",
+        (Dialect::Sqlite, true) => "1",
+        (Dialect::Postgres, false) => "FALSE",
+        (Dialect::Postgres, true) => "TRUE",
+    }
+}
+
+/// `SET version = ...` of a write that moves `must_change_password` to
+/// `value` next to something else (a password reset, the account's own
+/// change): the version is bumped only when the mark really changes, so a
+/// screen holding the row from before the mark moved gets a `Conflict`, and a
+/// plain password change keeps leaving the version alone.
+fn version_bump_if_mark_moves(dialect: banto_storage::Dialect, value: bool) -> String {
+    format!(
+        "CASE WHEN must_change_password = {} THEN version ELSE {VERSION_BUMP} END",
+        bool_literal(dialect, value)
+    )
+}
 
 /// [`WrittenRow`] as the public row (always an account: every write carries
 /// `kind = 'account'`).
 fn written_summary(row: WrittenRow) -> Result<UserSummary, BantoError> {
-    let (id, username, display_name, role, created_at, version, disabled_at, last_login_at) = row;
+    let (
+        id,
+        username,
+        display_name,
+        role,
+        created_at,
+        version,
+        disabled_at,
+        last_login_at,
+        must_change_password,
+    ) = row;
     Ok(UserSummary {
         id,
         username,
@@ -728,6 +788,7 @@ fn written_summary(row: WrittenRow) -> Result<UserSummary, BantoError> {
         version,
         disabled_at,
         last_login_at,
+        must_change_password,
     })
 }
 
@@ -752,6 +813,7 @@ fn guard_summary(g: &GuardRow) -> Result<UserSummary, BantoError> {
         version: g.6,
         disabled_at: g.1.clone(),
         last_login_at: g.8.clone(),
+        must_change_password: g.9,
     })
 }
 
@@ -905,15 +967,55 @@ pub fn user_set_disabled_detail(before: &UserSummary, after: &UserSummary) -> se
     user_update_detail(before, after)
 }
 
+/// Audit `detail` of setting / clearing the "must change the password" mark
+/// (Issue #1351), in the shape of [`user_update_detail`]: `{ username, role,
+/// changes }` with the one entry `{ "field": "mustChangePassword", "before",
+/// "after" }` (booleans). The REST and Tauri wiring both call this.
+pub fn user_set_must_change_password_detail(
+    before: &UserSummary,
+    after: &UserSummary,
+) -> serde_json::Value {
+    user_update_detail(before, after)
+}
+
+/// Audit `detail` of an administrator's password reset (Issue #1351): `None`
+/// when the reset left the "must change the password" mark as it was (the row
+/// then says only that the password was reset, as before), otherwise
+/// [`user_set_must_change_password_detail`]'s shape with the mark's change.
+/// Never the password or its hash. The REST and Tauri wiring both call this
+/// with what [`UsersService::reset_password_with_password_change`] returned.
+pub fn user_password_reset_detail(
+    before: &UserSummary,
+    after: &UserSummary,
+) -> Option<serde_json::Value> {
+    (before.must_change_password != after.must_change_password)
+        .then(|| user_set_must_change_password_detail(before, after))
+}
+
 /// The public fields of a new user; credentials and auth state never enter
 /// the audit payload. Both transports use this function.
 pub fn user_create_detail(user: &UserIdentity) -> serde_json::Value {
+    user_create_detail_with_password_change(user, false)
+}
+
+/// [`user_create_detail`] for an account created with
+/// [`UsersService::create_user_with_password_change`] (Issue #1351): when the
+/// account was marked, `changes` also carries `mustChangePassword` (`true`).
+/// An unmarked account's detail is exactly [`user_create_detail`]'s.
+pub fn user_create_detail_with_password_change(
+    user: &UserIdentity,
+    must_change_password: bool,
+) -> serde_json::Value {
+    let mut created = serde_json::json!({
+        "displayName": user.display_name,
+        "role": user.role,
+    });
+    if must_change_password {
+        created["mustChangePassword"] = serde_json::json!(true);
+    }
     let changes = crate::audit::diff::diff_changes(
         &serde_json::json!({}),
-        &serde_json::json!({
-            "displayName": user.display_name,
-            "role": user.role,
-        }),
+        &created,
         &["password", "passwordHash", "authEpoch"],
         &[],
     );
@@ -940,6 +1042,8 @@ impl UsersService {
             catalog: PermissionCatalog::empty(),
             reserved: ReservedUsernames::default(),
             name_check: None,
+            #[cfg(test)]
+            before_password_write: None,
         }
     }
 
@@ -1572,6 +1676,16 @@ impl UsersService {
     ///
     /// A disabled account (Issue #1351) cannot change its password: it is
     /// answered like a wrong current password, after the same verification.
+    ///
+    /// Forcing a password change (Issue #1351): a successful change clears
+    /// `must_change_password` in the same `UPDATE` (and bumps the row version
+    /// when it does). While the mark is set, `new` must differ from
+    /// `current` (`Validation` on `newPassword`); without the mark the same
+    /// password is accepted as before. The `UPDATE` also requires the
+    /// `auth_epoch` read with the verified hash and an enabled account, so a
+    /// mark an administrator set - or a disabling - AFTER the verification is
+    /// never undone by a change that was already under way: nothing is
+    /// written and the answer is a wrong current password.
     pub async fn change_password(
         &self,
         username: &str,
@@ -1582,11 +1696,11 @@ impl UsersService {
         // Accounts only (ADR-0034 §2): the built-in row has no password to
         // change, and answers like an unknown username.
         let select_sql = format!(
-            "SELECT id, password_hash, disabled_at FROM users \
+            "SELECT id, password_hash, disabled_at, auth_epoch, must_change_password FROM users \
              WHERE username = {} AND kind = 'account'",
             self.db.dialect().placeholder(1)
         );
-        let row: Option<(i64, String, Option<String>)> = match &self.db {
+        let row: Option<(i64, String, Option<String>, i64, bool)> = match &self.db {
             Db::Sqlite(pool) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(select_sql))
                     .bind(username)
@@ -1610,7 +1724,7 @@ impl UsersService {
             }],
         };
 
-        let Some((id, hash, disabled_at)) = row else {
+        let Some((id, hash, disabled_at, verified_epoch, must_change)) = row else {
             // Same dummy-verify timing note as `verify()` above.
             let _ = verify_password(current, dummy_hash());
             return Err(wrong_current());
@@ -1622,18 +1736,41 @@ impl UsersService {
         }
 
         validate_password_len(new, "newPassword")?;
+        // Issue #1351: an account told to change its password must really
+        // change it. `current` was just verified, so comparing the two texts
+        // is comparing `new` with the stored password.
+        if must_change && new == current {
+            return Err(BantoError::Validation {
+                field_errors: vec![FieldError {
+                    field: "newPassword".to_string(),
+                    message: "今のパスワードとは別のパスワードにしてください".to_string(),
+                }],
+            });
+        }
         let new_hash = hash_password(new)?;
+
+        #[cfg(test)]
+        if let Some(wait) = &self.before_password_write {
+            wait().await;
+        }
 
         let dialect = self.db.dialect();
         // AssertSqlSafe: see the note at the top of this file.
+        // The WHERE repeats everything the verification read - the hash, the
+        // epoch, an enabled account - so the write happens only to the row
+        // that was verified. Clearing the mark belongs to the same statement.
         let update_sql = format!(
-            "UPDATE users SET password_hash = {}, auth_epoch = auth_epoch + 1, updated_at = {} \
-             WHERE id = {} AND password_hash = {} AND kind = 'account' \
+            "UPDATE users SET password_hash = {}, auth_epoch = auth_epoch + 1, updated_at = {}, \
+             version = {}, must_change_password = {} \
+             WHERE id = {} AND password_hash = {} AND auth_epoch = {} AND kind = 'account' \
              AND disabled_at IS NULL RETURNING auth_epoch",
             dialect.placeholder(1),
             dialect.now_expr(),
+            version_bump_if_mark_moves(dialect, false),
+            bool_literal(dialect, false),
             dialect.placeholder(2),
             dialect.placeholder(3),
+            dialect.placeholder(4),
         );
         let new_epoch: Option<i64> = match &self.db {
             Db::Sqlite(pool) => {
@@ -1641,6 +1778,7 @@ impl UsersService {
                     .bind(&new_hash)
                     .bind(id)
                     .bind(&hash)
+                    .bind(verified_epoch)
                     .fetch_optional(pool)
                     .await
             }
@@ -1650,16 +1788,57 @@ impl UsersService {
                     .bind(&new_hash)
                     .bind(id)
                     .bind(&hash)
+                    .bind(verified_epoch)
                     .fetch_optional(pool)
                     .await
             }
         }
         .map_err(banto_storage::storage_error)?;
 
-        // No row: the account was deleted or disabled, or its password changed
-        // after the verification above. Either way the supplied current password is no
-        // longer the account's password.
+        // No row: after the verification above the account was deleted or
+        // disabled, its password changed, or its sessions were ended (a role
+        // change, or an administrator asking for a password change). The
+        // request was verified against a state that is gone; it is answered
+        // like a wrong current password and may simply be sent again.
         new_epoch.ok_or_else(wrong_current)
+    }
+
+    /// Whether account `account_id` must change its password right now
+    /// (Issue #1351, `users.must_change_password`): one read by primary key,
+    /// for the per-request check of a session
+    /// (`banto_server::AuthState::with_password_change_reader`, and the
+    /// desktop's `require_role`). `false` when there is no such account - the
+    /// session re-check ([`UsersService::get_by_username`]) is what ends the
+    /// session of a deleted or disabled one. `Err` = the store could not
+    /// answer; the caller refuses the request.
+    ///
+    /// Read it BEFORE the session re-check, not after: every write that sets
+    /// the mark on an existing account advances `auth_epoch` in the same
+    /// statement, so a mark set after this read makes the re-check that
+    /// follows fail.
+    pub async fn password_change_required(&self, account_id: i64) -> Result<bool, BantoError> {
+        // AssertSqlSafe: see the note at the top of this file.
+        let sql = format!(
+            "SELECT must_change_password FROM users WHERE id = {} AND kind = 'account'",
+            self.db.dialect().placeholder(1)
+        );
+        let required: Option<bool> = match &self.db {
+            Db::Sqlite(pool) => {
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                    .bind(account_id)
+                    .fetch_optional(pool)
+                    .await
+            }
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => {
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                    .bind(account_id)
+                    .fetch_optional(pool)
+                    .await
+            }
+        }
+        .map_err(banto_storage::storage_error)?;
+        Ok(required.unwrap_or(false))
     }
 
     // --- M10: user management (admin-only CRUD + RBAC) -------------------
@@ -1696,7 +1875,7 @@ impl UsersService {
     pub async fn list_users(&self) -> Result<Vec<UserSummary>, BantoError> {
         const SQL: &str =
             "SELECT id, username, display_name, role, created_at, version, kind, disabled_at, \
-             last_login_at FROM users ORDER BY id";
+             last_login_at, must_change_password FROM users ORDER BY id";
         type Row = (
             i64,
             String,
@@ -1707,6 +1886,7 @@ impl UsersService {
             String,
             Option<String>,
             Option<String>,
+            bool,
         );
         let rows: Vec<Row> = match &self.db {
             Db::Sqlite(pool) => sqlx::query_as(SQL).fetch_all(pool).await,
@@ -1727,6 +1907,7 @@ impl UsersService {
                     kind,
                     disabled_at,
                     last_login_at,
+                    must_change_password,
                 )| {
                     Ok(UserSummary {
                         id,
@@ -1738,6 +1919,7 @@ impl UsersService {
                         version,
                         disabled_at,
                         last_login_at,
+                        must_change_password,
                     })
                 },
             )
@@ -1812,12 +1994,34 @@ impl UsersService {
         display_name: &str,
         role: Role,
     ) -> Result<UserIdentity, BantoError> {
+        self.create_user_with_password_change(username, password, display_name, role, false)
+            .await
+    }
+
+    /// [`Self::create_user`] that can also mark the new account as having to
+    /// change its password at its first login (Issue #1351,
+    /// `must_change_password`): the password the administrator typed is then
+    /// good for logging in and changing it, and for nothing else. The mark is
+    /// not on [`UserIdentity`]; record it with
+    /// [`user_create_detail_with_password_change`].
+    pub async fn create_user_with_password_change(
+        &self,
+        username: &str,
+        password: &str,
+        display_name: &str,
+        role: Role,
+        must_change_password: bool,
+    ) -> Result<UserIdentity, BantoError> {
         let new = self.validate_new_account(username, password, display_name)?;
         let dialect = self.db.dialect();
         match &self.db {
-            Db::Sqlite(pool) => insert_account!(pool, dialect, new, password, role),
+            Db::Sqlite(pool) => {
+                insert_account!(pool, dialect, new, password, role, must_change_password)
+            }
             #[cfg(feature = "postgres")]
-            Db::Postgres(pool) => insert_account!(pool, dialect, new, password, role),
+            Db::Postgres(pool) => {
+                insert_account!(pool, dialect, new, password, role, must_change_password)
+            }
         }
     }
 
@@ -1840,7 +2044,8 @@ impl UsersService {
             banto_storage::Dialect::Sqlite,
             new,
             password,
-            role
+            role,
+            false
         )
     }
 
@@ -1860,7 +2065,8 @@ impl UsersService {
             banto_storage::Dialect::Postgres,
             new,
             password,
-            role
+            role,
+            false
         )
     }
 
@@ -2101,7 +2307,29 @@ impl UsersService {
     /// Issue #204: also increments `auth_epoch`, ending every existing
     /// session of the account (including the caller's own, when an admin
     /// resets their own password through this administrative path).
+    ///
+    /// Issue #1351: this resets WITHOUT asking for a password change, so it
+    /// also clears a `must_change_password` that was set. To set it, use
+    /// [`UsersService::reset_password_with_password_change`].
     pub async fn reset_password(&self, id: i64, new_password: &str) -> Result<(), BantoError> {
+        self.reset_password_with_password_change(id, new_password, false)
+            .await
+            .map(|_| ())
+    }
+
+    /// [`UsersService::reset_password`] that also says whether the account
+    /// must change the new password at its next login (Issue #1351): the same
+    /// `UPDATE` writes the hash, advances `auth_epoch` and sets
+    /// `must_change_password` to exactly `must_change_password` (so `false`
+    /// clears a mark that was set). The row version is bumped only when the
+    /// mark changes. Returns the row before and after, for the audit detail
+    /// ([`user_password_reset_detail`]).
+    pub async fn reset_password_with_password_change(
+        &self,
+        id: i64,
+        new_password: &str,
+        must_change_password: bool,
+    ) -> Result<(UserSummary, UserSummary), BantoError> {
         validate_password_len(new_password, "newPassword")?;
         // The built-in row never gets a password (ADR-0034 §2): refused here
         // by name of its kind, and the UPDATE below cannot touch it either.
@@ -2113,36 +2341,148 @@ impl UsersService {
         let dialect = self.db.dialect();
         // AssertSqlSafe: see the note at the top of this file.
         let sql = format!(
-            "UPDATE users SET password_hash = {}, auth_epoch = auth_epoch + 1, updated_at = {} \
-             WHERE id = {} AND kind = 'account'",
+            "UPDATE users SET password_hash = {}, auth_epoch = auth_epoch + 1, updated_at = {}, \
+             version = {}, must_change_password = {} \
+             WHERE id = {} AND kind = 'account' RETURNING {WRITTEN_COLUMNS}",
             dialect.placeholder(1),
             dialect.now_expr(),
+            version_bump_if_mark_moves(dialect, must_change_password),
+            bool_literal(dialect, must_change_password),
             dialect.placeholder(2),
         );
-        let rows_affected = match &self.db {
-            Db::Sqlite(pool) => sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(&hash)
-                .bind(id)
-                .execute(pool)
-                .await
-                .map(|r| r.rows_affected()),
-            #[cfg(feature = "postgres")]
-            Db::Postgres(pool) => sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(&hash)
-                .bind(id)
-                .execute(pool)
-                .await
-                .map(|r| r.rows_affected()),
-        }
-        .map_err(banto_storage::storage_error)?;
-
-        if rows_affected == 0 {
-            return Err(BantoError::NotFound {
-                resource: "users".to_string(),
-                id: id.to_string(),
+        let guard_sql = format!(
+            "SELECT {GUARD_COLUMNS} FROM users WHERE id = {}",
+            dialect.placeholder(1),
+        );
+        let rows: Option<(UserSummary, UserSummary)> =
+            with_users_write_transaction!(&self.db, |tx| {
+                let guard: Option<GuardRow> = sqlx::query_as(sqlx::AssertSqlSafe(guard_sql))
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(banto_storage::storage_error)?;
+                match guard {
+                    None => None,
+                    Some(g) => {
+                        ensure_account_row(&g)?;
+                        let previous = guard_summary(&g)?;
+                        let written: Option<WrittenRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                            .bind(&hash)
+                            .bind(id)
+                            .fetch_optional(&mut *tx)
+                            .await
+                            .map_err(banto_storage::storage_error)?;
+                        match written {
+                            Some(row) => Some((previous, written_summary(row)?)),
+                            None => None,
+                        }
+                    }
+                }
             });
+        rows.ok_or_else(|| BantoError::NotFound {
+            resource: "users".to_string(),
+            id: id.to_string(),
+        })
+    }
+
+    /// Set (`required = true`) or clear the "must change the password" mark
+    /// of account `id` while its password stays what it is (Issue #1351), and
+    /// return the row before and after, from one guarded write.
+    ///
+    /// Setting the mark advances `auth_epoch` in the SAME `UPDATE`: every
+    /// session of the account ends, so a session of a marked account always
+    /// starts from a login made after the mark. (The per-request check relies
+    /// on this: see [`UsersService::password_change_required`].) Clearing it
+    /// leaves the epoch alone - the account's sessions simply work again.
+    /// Either way the row version is bumped. An account already in the asked
+    /// state is left untouched and returned twice.
+    ///
+    /// A marked administrator still counts as "an administrator that can log
+    /// in": it logs in, changes its password and administers.
+    ///
+    /// Refused: the built-in row (`Forbidden`; it has no password), the
+    /// caller's own account when setting (`acting_user_id`, with the meaning
+    /// it has for [`UsersService::delete_user`] - change your own password
+    /// instead), a stale `expected_version` (`Conflict` carrying the current
+    /// row) and an unknown id (`NotFound`).
+    pub async fn set_must_change_password(
+        &self,
+        id: i64,
+        required: bool,
+        acting_user_id: Option<i64>,
+        expected_version: Option<i64>,
+    ) -> Result<(UserSummary, UserSummary), BantoError> {
+        if required && acting_user_id == Some(id) {
+            return Err(BantoError::Other(
+                "自分自身にパスワードの変更を求めることはできません".to_string(),
+            ));
         }
-        Ok(())
+
+        let dialect = self.db.dialect();
+        // AssertSqlSafe: see the note at the top of this file.
+        // The state the row must be in is part of the WHERE, so the write
+        // changes a row only when it changes its state.
+        let sql = if required {
+            format!(
+                "UPDATE users SET must_change_password = {on}, auth_epoch = auth_epoch + 1, \
+                 updated_at = {}, version = {VERSION_BUMP} \
+                 WHERE id = {} AND kind = 'account' AND must_change_password = {off} \
+                 RETURNING {WRITTEN_COLUMNS}",
+                dialect.now_expr(),
+                dialect.placeholder(1),
+                on = bool_literal(dialect, true),
+                off = bool_literal(dialect, false),
+            )
+        } else {
+            format!(
+                "UPDATE users SET must_change_password = {off}, updated_at = {}, \
+                 version = {VERSION_BUMP} \
+                 WHERE id = {} AND kind = 'account' AND must_change_password = {on} \
+                 RETURNING {WRITTEN_COLUMNS}",
+                dialect.now_expr(),
+                dialect.placeholder(1),
+                on = bool_literal(dialect, true),
+                off = bool_literal(dialect, false),
+            )
+        };
+        let guard_sql = format!(
+            "SELECT {GUARD_COLUMNS} FROM users WHERE id = {}",
+            dialect.placeholder(1),
+        );
+        let rows: Option<(UserSummary, UserSummary)> =
+            with_users_write_transaction!(&self.db, |tx| {
+                let guard: Option<GuardRow> = sqlx::query_as(sqlx::AssertSqlSafe(guard_sql))
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(banto_storage::storage_error)?;
+                match guard {
+                    None => None,
+                    Some(g) => {
+                        ensure_account_row(&g)?;
+                        let previous = guard_summary(&g)?;
+                        check_version(expected_version, &previous)?;
+                        if previous.must_change_password == required {
+                            Some((previous.clone(), previous))
+                        } else {
+                            let written: Option<WrittenRow> =
+                                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                                    .bind(id)
+                                    .fetch_optional(&mut *tx)
+                                    .await
+                                    .map_err(banto_storage::storage_error)?;
+                            match written {
+                                Some(row) => Some((previous, written_summary(row)?)),
+                                None => None,
+                            }
+                        }
+                    }
+                }
+            });
+        rows.ok_or_else(|| BantoError::NotFound {
+            resource: "users".to_string(),
+            id: id.to_string(),
+        })
     }
 
     /// Disable (`disabled = true`) or enable account `id` (Issue #1351) and
@@ -2377,6 +2717,7 @@ mod tests {
                 account_uid TEXT UNIQUE,
                 disabled_at TEXT,
                 last_login_at TEXT,
+                must_change_password INTEGER NOT NULL DEFAULT 0,
                 CHECK ((kind = 'builtin') = (password_hash IS NULL)),
                 CHECK ((kind = 'builtin') = (account_uid IS NULL))
             )",
@@ -3400,6 +3741,7 @@ mod tests {
                 account_uid TEXT UNIQUE,
                 disabled_at TEXT,
                 last_login_at TEXT,
+                must_change_password INTEGER NOT NULL DEFAULT 0,
                 CHECK ((kind = 'builtin') = (password_hash IS NULL)),
                 CHECK ((kind = 'builtin') = (account_uid IS NULL))
             )",
@@ -4814,5 +5156,377 @@ mod tests {
 
         svc.record_login(1).await.unwrap();
         assert!(last_login_of(&svc, 1).await.is_some());
+    }
+
+    // --- Issue #1351: forcing a password change ------------------------------
+
+    fn field_error(err: &BantoError) -> Option<(&str, &str)> {
+        match err {
+            BantoError::Validation { field_errors } => field_errors
+                .first()
+                .map(|e| (e.field.as_str(), e.message.as_str())),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_mark_is_set_with_an_epoch_step_and_cleared_without_one() {
+        let (svc, owner, editor) = owner_and_editor().await;
+        let (epoch, version, _) = stamps_of(&svc, editor.id).await;
+        assert!(!summary_of(&svc, editor.id).await.must_change_password);
+        assert!(!svc.password_change_required(editor.id).await.unwrap());
+
+        let (before, after) = svc
+            .set_must_change_password(editor.id, true, Some(owner.id), Some(version))
+            .await
+            .unwrap();
+        assert!(!before.must_change_password);
+        assert!(after.must_change_password);
+        assert_eq!(after.version, version + 1);
+        // Setting ends the account's sessions in the same write.
+        assert_eq!(stamps_of(&svc, editor.id).await.0, epoch + 1);
+        assert!(svc.password_change_required(editor.id).await.unwrap());
+        assert_eq!(summary_of(&svc, editor.id).await, after);
+
+        // Asked again: nothing moves.
+        let stamps = stamps_of(&svc, editor.id).await;
+        let (before, same) = svc
+            .set_must_change_password(editor.id, true, Some(owner.id), None)
+            .await
+            .unwrap();
+        assert_eq!(before, same);
+        assert_eq!(stamps_of(&svc, editor.id).await, stamps);
+
+        // Clearing keeps the epoch (the sessions just work again).
+        let (before, after) = svc
+            .set_must_change_password(editor.id, false, Some(owner.id), None)
+            .await
+            .unwrap();
+        assert!(before.must_change_password);
+        assert!(!after.must_change_password);
+        assert_eq!(after.version, version + 2);
+        assert_eq!(stamps_of(&svc, editor.id).await.0, epoch + 1);
+        assert!(!svc.password_change_required(editor.id).await.unwrap());
+
+        // The password was never touched.
+        assert!(svc
+            .verify("editor1", "password123")
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn setting_the_mark_is_refused_for_oneself_the_builtin_row_a_stale_version_and_nobody() {
+        let (svc, owner, editor) = owner_and_editor().await;
+
+        let err = svc
+            .set_must_change_password(owner.id, true, Some(owner.id), None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, BantoError::Other(m) if m == "自分自身にパスワードの変更を求めることはできません"),
+            "{err:?}"
+        );
+        assert!(!summary_of(&svc, owner.id).await.must_change_password);
+
+        let builtin = builtin_row(&svc).await;
+        for required in [true, false] {
+            let err = svc
+                .set_must_change_password(builtin.id, required, Some(owner.id), None)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, BantoError::Forbidden), "{err:?}");
+        }
+        assert_eq!(builtin_row(&svc).await, builtin);
+        assert!(!builtin.must_change_password);
+        assert!(!svc.password_change_required(builtin.id).await.unwrap());
+
+        let current = summary_of(&svc, editor.id).await;
+        let stamps = stamps_of(&svc, editor.id).await;
+        for stale in [0, current.version + 1] {
+            let err = svc
+                .set_must_change_password(editor.id, true, Some(owner.id), Some(stale))
+                .await
+                .unwrap_err();
+            match err {
+                BantoError::Conflict { current: row, .. } => {
+                    assert_eq!(row, serde_json::to_value(&current).ok());
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(stamps_of(&svc, editor.id).await, stamps);
+
+        let err = svc
+            .set_must_change_password(9999, true, Some(owner.id), None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, BantoError::NotFound { .. }), "{err:?}");
+        assert!(!svc.password_change_required(9999).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn an_account_is_created_marked_only_when_asked() {
+        let svc = service().await;
+        let plain = svc
+            .create_user("plain", "password123", "Plain", Role::Editor)
+            .await
+            .unwrap();
+        let marked = svc
+            .create_user_with_password_change("marked", "password123", "Marked", Role::Editor, true)
+            .await
+            .unwrap();
+        let unmarked = svc
+            .create_user_with_password_change("unmarked", "password123", "U", Role::Editor, false)
+            .await
+            .unwrap();
+        assert!(!summary_of(&svc, plain.id).await.must_change_password);
+        assert!(summary_of(&svc, marked.id).await.must_change_password);
+        assert!(!summary_of(&svc, unmarked.id).await.must_change_password);
+        // A marked account logs in: that is how it gets to change the password.
+        assert!(svc.verify("marked", "password123").await.unwrap().is_some());
+        assert!(svc.get_by_username("marked").await.unwrap().is_some());
+
+        // The audit detail names the mark only when it was set.
+        assert_eq!(
+            user_create_detail_with_password_change(&plain, false),
+            user_create_detail(&plain)
+        );
+        let detail = user_create_detail_with_password_change(&marked, true);
+        let text = detail.to_string();
+        assert!(
+            detail["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["field"] == "mustChangePassword" && c["after"] == true),
+            "{text}"
+        );
+        assert!(!text.contains("password123"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_reset_sets_the_mark_when_asked_and_clears_it_otherwise() {
+        let (svc, _owner, editor) = owner_and_editor().await;
+        let (epoch, version, _) = stamps_of(&svc, editor.id).await;
+
+        let (before, after) = svc
+            .reset_password_with_password_change(editor.id, "temporary-pass-1", true)
+            .await
+            .unwrap();
+        assert!(!before.must_change_password);
+        assert!(after.must_change_password);
+        assert_eq!(stamps_of(&svc, editor.id).await.0, epoch + 1);
+        // The mark moved, so the version did.
+        assert_eq!(after.version, version + 1);
+        let detail = user_password_reset_detail(&before, &after).expect("the mark changed");
+        assert_eq!(
+            detail["changes"],
+            serde_json::json!([{ "field": "mustChangePassword", "before": false, "after": true }])
+        );
+        assert!(!detail.to_string().contains("temporary"), "{detail}");
+
+        // Reset again with the mark: it stays, the version stays, no detail.
+        let (before, after) = svc
+            .reset_password_with_password_change(editor.id, "temporary-pass-2", true)
+            .await
+            .unwrap();
+        assert!(before.must_change_password && after.must_change_password);
+        assert_eq!(after.version, version + 1);
+        assert_eq!(stamps_of(&svc, editor.id).await.0, epoch + 2);
+        assert_eq!(user_password_reset_detail(&before, &after), None);
+
+        // The plain reset is "without the mark": it clears it.
+        svc.reset_password(editor.id, "temporary-pass-3")
+            .await
+            .unwrap();
+        let now = summary_of(&svc, editor.id).await;
+        assert!(!now.must_change_password);
+        assert_eq!(now.version, version + 2);
+        assert_eq!(stamps_of(&svc, editor.id).await.0, epoch + 3);
+        assert!(svc
+            .verify("editor1", "temporary-pass-3")
+            .await
+            .unwrap()
+            .is_some());
+
+        // A plain reset of an unmarked account leaves the version alone, as before.
+        svc.reset_password(editor.id, "temporary-pass-4")
+            .await
+            .unwrap();
+        assert_eq!(summary_of(&svc, editor.id).await.version, version + 2);
+
+        // The built-in row and an unknown id.
+        let builtin = builtin_row(&svc).await;
+        let err = svc
+            .reset_password_with_password_change(builtin.id, "temporary-pass-5", true)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, BantoError::Forbidden), "{err:?}");
+        let err = svc
+            .reset_password_with_password_change(9999, "temporary-pass-5", true)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, BantoError::NotFound { .. }), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn the_accounts_own_change_clears_the_mark_and_must_be_a_new_password_while_marked() {
+        let (svc, owner, editor) = owner_and_editor().await;
+
+        // Without the mark the same password is accepted, as before.
+        svc.change_password("editor1", "password123", "password123")
+            .await
+            .unwrap();
+
+        svc.set_must_change_password(editor.id, true, Some(owner.id), None)
+            .await
+            .unwrap();
+        let (epoch, version, _) = stamps_of(&svc, editor.id).await;
+
+        let err = svc
+            .change_password("editor1", "password123", "password123")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            field_error(&err),
+            Some((
+                "newPassword",
+                "今のパスワードとは別のパスワードにしてください"
+            )),
+            "{err:?}"
+        );
+        // A wrong current password is still answered as such, mark or not.
+        let err = svc
+            .change_password("editor1", "wrong-password", "wrong-password")
+            .await
+            .unwrap_err();
+        assert_eq!(field_error(&err).map(|e| e.0), Some("currentPassword"));
+        assert_eq!(stamps_of(&svc, editor.id).await.0, epoch);
+        assert!(summary_of(&svc, editor.id).await.must_change_password);
+
+        let new_epoch = svc
+            .change_password("editor1", "password123", "a-new-password-1")
+            .await
+            .unwrap();
+        assert_eq!(new_epoch, epoch + 1);
+        let now = summary_of(&svc, editor.id).await;
+        assert!(!now.must_change_password);
+        assert_eq!(now.version, version + 1);
+        assert!(!svc.password_change_required(editor.id).await.unwrap());
+
+        // Unmarked again: a change leaves the version alone.
+        svc.change_password("editor1", "a-new-password-1", "a-new-password-2")
+            .await
+            .unwrap();
+        assert_eq!(summary_of(&svc, editor.id).await.version, version + 1);
+    }
+
+    /// The account's change is stopped after it verified the current
+    /// password; an administrator then sets the mark (or disables the
+    /// account); the change resumes. Nothing is written: the mark stays and
+    /// the password is the old one.
+    #[tokio::test]
+    async fn a_change_under_way_does_not_undo_a_mark_or_a_disabling_made_after_its_verification() {
+        for disable in [false, true] {
+            let (svc, owner, editor) = owner_and_editor().await;
+            let admin = svc.clone();
+            let (owner_id, editor_id) = (owner.id, editor.id);
+            let mut changing = svc.clone();
+            changing.before_password_write = Some(Arc::new(move || {
+                let admin = admin.clone();
+                Box::pin(async move {
+                    if disable {
+                        admin
+                            .set_disabled(editor_id, true, Some(owner_id), None)
+                            .await
+                            .unwrap();
+                    } else {
+                        admin
+                            .set_must_change_password(editor_id, true, Some(owner_id), None)
+                            .await
+                            .unwrap();
+                    }
+                })
+            }));
+
+            let err = changing
+                .change_password("editor1", "password123", "a-new-password-1")
+                .await
+                .unwrap_err();
+            assert_eq!(
+                field_error(&err),
+                Some(("currentPassword", "現在のパスワードが違います")),
+                "disable={disable}: {err:?}"
+            );
+
+            let now = summary_of(&svc, editor.id).await;
+            if disable {
+                assert!(now.disabled_at.is_some());
+                svc.set_disabled(editor.id, false, Some(owner.id), None)
+                    .await
+                    .unwrap();
+            } else {
+                assert!(now.must_change_password, "the mark stays");
+                assert!(svc.password_change_required(editor.id).await.unwrap());
+            }
+            // The password is still the old one.
+            assert!(svc
+                .verify("editor1", "password123")
+                .await
+                .unwrap()
+                .is_some());
+            assert!(svc
+                .verify("editor1", "a-new-password-1")
+                .await
+                .unwrap()
+                .is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_marked_administrator_still_counts_as_one_that_can_log_in() {
+        let (svc, owner, _editor) = owner_and_editor().await;
+        let second = svc
+            .create_user("second", "password123", "Second", Role::Admin)
+            .await
+            .unwrap();
+        svc.set_must_change_password(owner.id, true, Some(second.id), None)
+            .await
+            .unwrap();
+        assert!(svc.has_admin().await.unwrap());
+        // `owner` is marked and is the other administrator: `second` may go.
+        svc.set_disabled(second.id, true, Some(owner.id), None)
+            .await
+            .unwrap();
+        assert!(svc.has_admin().await.unwrap());
+        // ...and `owner`, marked, is now the last one: it cannot.
+        let err = svc
+            .update_user(owner.id, "オーナー", Role::Editor)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, BantoError::Other(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn the_mark_is_on_the_wire_and_in_the_audit_detail_as_booleans() {
+        let (svc, owner, editor) = owner_and_editor().await;
+        let (before, after) = svc
+            .set_must_change_password(editor.id, true, Some(owner.id), None)
+            .await
+            .unwrap();
+        let wire = serde_json::to_value(&after).unwrap();
+        assert_eq!(wire["mustChangePassword"], true);
+        assert_eq!(
+            serde_json::to_value(&before).unwrap()["mustChangePassword"],
+            false
+        );
+        let detail = user_set_must_change_password_detail(&before, &after);
+        assert_eq!(detail["username"], "editor1");
+        assert_eq!(
+            detail["changes"],
+            serde_json::json!([{ "field": "mustChangePassword", "before": false, "after": true }])
+        );
     }
 }

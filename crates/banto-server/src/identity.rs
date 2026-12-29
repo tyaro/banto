@@ -17,7 +17,7 @@
 //!
 //! | メソッド | パス                        | 資格 | 主な応答                                                                     |
 //! | -------- | --------------------------- | ---- | ---------------------------------------------------------------------------- |
-//! | POST     | `/api/identity/login`       | 要る | 200 `{result:"issued",assertion}`／200 `{result:"invalid_credentials"}`／429 |
+//! | POST     | `/api/identity/login`       | 要る | 200 `{result:"issued",assertion}`／200 `{result:"invalid_credentials"}`／200 `{result:"password_change_required"}`／429 |
 //! | POST     | `/api/identity/review`      | 要る | 200 `{result:"renewed",assertion}`／200 `{result:"revoked",reason}`          |
 //! | PUT      | `/api/identity/permissions` | 要る | 200 `{changed}`                                                              |
 //! | GET      | `/api/identity/keys`        | 不要 | 200 `{iss,keyList}`                                                          |
@@ -263,8 +263,13 @@ struct IssueRequest {
 #[derive(Serialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 enum IssueResponse {
-    Issued { assertion: String },
+    Issued {
+        assertion: String,
+    },
     InvalidCredentials,
+    /// パスワードは合っているが、変えるまで証明を出さないアカウント（Issue #1351、D6）。
+    /// 知らない参加のアプリ（古い版）は、この答えを「確かめられない」と扱う。
+    PasswordChangeRequired,
 }
 
 /// `POST /api/identity/login`: 証明を頼む（参加のアプリが、利用者のログインを中継する）。
@@ -302,6 +307,10 @@ async fn login_handler(
         issuer::LoginOutcome::InvalidCredentials { audit } => {
             state.record(&audit).await;
             no_store(Json(IssueResponse::InvalidCredentials))
+        }
+        issuer::LoginOutcome::PasswordChangeRequired { audit } => {
+            state.record(&audit).await;
+            no_store(Json(IssueResponse::PasswordChangeRequired))
         }
         // 今のログインの 429 と同じ形（`Retry-After` と `{kind,message}`）。監査はしない。
         issuer::LoginOutcome::Throttled { retry_after } => {

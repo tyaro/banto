@@ -401,7 +401,14 @@ pub enum LoginOutcome {
     InvalidCredentials { audit: IssuerAuditEvent },
     /// 失敗の上限。パスワードは確かめていない。監査はしない（今のログインと同じ）。
     Throttled { retry_after: Duration },
+    /// パスワードは合っているが、アカウントに「パスワードの変更が必要」の印がある（Issue #1351、D6）。
+    /// 証明は出さない。失敗には数えない。参加のアプリはログインを断り、発行元で変えるよう案内する。
+    PasswordChangeRequired { audit: IssuerAuditEvent },
 }
+
+/// [`LoginOutcome::PasswordChangeRequired`] の監査（`issue_failed`）の `reason`、
+/// および発行元の応答の `result`（Issue #1351）。
+pub const ISSUE_FAILED_PASSWORD_CHANGE_REQUIRED: &str = "password_change_required";
 
 /// [`IssuerService::review`] の結果。資格の無い要求は、これではなく `Err(Unauthorized)`。
 // 失効はセッションごとに 1 度で、すぐ監査に渡して捨てる値。`LoginOutcome` と同じ形にそろえ、
@@ -1672,6 +1679,13 @@ impl IssuerService {
     /// **証明を出したときだけ、最終ログイン（`users.last_login_at`）を書く**（Issue #1351）: 署名の後で書き、
     /// 書けなくても証明は出す。
     ///
+    /// **「パスワードの変更が必要」の印があるアカウントには、証明を出さない**（Issue #1351、D6）:
+    /// [`LoginOutcome::PasswordChangeRequired`] を返す（監査は `issue_failed`、理由は
+    /// `password_change_required`。失敗には数えず、最終ログインも書かない）。印は、上の読み直しと同じ 1 回の
+    /// 照会で読む。パスワードが違う・無効なアカウントは、それより前に「パスワード違い」と答えるので、印の
+    /// 有無は、正しいパスワードを知らない相手には伝わらない。パスワードを確かめた後に付いた印は、付ける
+    /// 操作が `auth_epoch` を進めるので、世代の違いとして断られる（`account_changed`）。
+    ///
     /// アカウントの中身が証明に載せられないとき（証明の文法に合わない利用者名・表示名、載り切らない
     /// 権限）は `Validation`（欄 `username`・`displayName`・`permissions`）。
     pub async fn login(&self, request: LoginRequest<'_>) -> Result<LoginOutcome, BantoError> {
@@ -1723,14 +1737,28 @@ impl IssuerService {
         })?;
         let grants = self.grants_for(&user, &app.aud).await?;
         // 最後の DB の照会: パスワードを確かめた後に無効にされた・世代が進んだ人には出さない。
-        if self.current_epoch(&sub).await? != Some(user.auth_epoch) {
+        // 同じ照会で、「パスワードの変更が必要」の印も読む（Issue #1351）。
+        let refused = |reason: &str| {
             let mut audit =
-                IssuerAuditEvent::new("issue_failed", AUDIT_RESOURCE_IDENTITY, aud.clone()).detail(
-                    json!({ "aud": aud, "clientIp": client_ip, "reason": "account_changed" }),
-                );
+                IssuerAuditEvent::new("issue_failed", AUDIT_RESOURCE_IDENTITY, aud.clone())
+                    .detail(json!({ "aud": aud, "clientIp": client_ip, "reason": reason }));
             audit.tried_username = Some(bound_username_for_audit(request.username).into_owned());
             audit.result = "failed";
-            return Ok(LoginOutcome::InvalidCredentials { audit });
+            audit
+        };
+        match self.recheck_account(&sub).await? {
+            Some((current, must_change)) if current.auth_epoch == user.auth_epoch => {
+                if must_change {
+                    return Ok(LoginOutcome::PasswordChangeRequired {
+                        audit: refused(ISSUE_FAILED_PASSWORD_CHANGE_REQUIRED),
+                    });
+                }
+            }
+            _ => {
+                return Ok(LoginOutcome::InvalidCredentials {
+                    audit: refused("account_changed"),
+                })
+            }
         }
         Self::ensure_issuable(&app.aud, &grants)?;
         // 鍵・`igen`・時刻は、DB の処理の後に取り直す。ここから署名までは待ちを挟まない。
@@ -1784,41 +1812,68 @@ impl IssuerService {
         Ok(LoginOutcome::Issued { assertion, audit })
     }
 
-    /// `sub`（`users.account_uid`）の今のアカウント。いなければ `None`。無効なアカウント（Issue #1351）も
-    /// 「いない」と答える: 見直しは `Revoked::Account` で失効になる（新しい理由の値は増やさない。古い参加の
-    /// アプリは、知らない値を「確かめられない」と扱う）。
-    async fn account_by_uid(&self, sub: &str) -> Result<Option<UserIdentity>, BantoError> {
+    /// `sub`（`users.account_uid`）の今のアカウントと、「パスワードの変更が必要」の印（Issue #1351）。
+    /// いなければ `None`。無効なアカウントも「いない」と答える。
+    async fn account_with_mark(
+        &self,
+        sub: &str,
+    ) -> Result<Option<(UserIdentity, bool)>, BantoError> {
         let sql = format!(
-            "SELECT id, username, display_name, role, auth_epoch FROM users \
+            "SELECT id, username, display_name, role, auth_epoch, must_change_password FROM users \
              WHERE account_uid = {} AND kind = 'account' AND disabled_at IS NULL",
             self.db.dialect().placeholder(1)
         );
-        let row: Option<(i64, String, String, String, i64)> = on_pool!(&self.db, |pool| {
+        let row: Option<(i64, String, String, String, i64, bool)> = on_pool!(&self.db, |pool| {
             sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(sub)
                 .fetch_optional(pool)
                 .await
         })?;
-        row.map(|(id, username, display_name, role, auth_epoch)| {
-            Ok(UserIdentity {
-                id,
-                username,
-                display_name,
-                role: crate::rbac::Role::from_str(&role)?,
-                auth_epoch,
-                account_uid: Some(sub.to_owned()),
-            })
-        })
+        row.map(
+            |(id, username, display_name, role, auth_epoch, must_change)| {
+                Ok((
+                    UserIdentity {
+                        id,
+                        username,
+                        display_name,
+                        role: crate::rbac::Role::from_str(&role)?,
+                        auth_epoch,
+                        account_uid: Some(sub.to_owned()),
+                    },
+                    must_change,
+                ))
+            },
+        )
         .transpose()
     }
 
-    /// 署名の前の読み直し: `sub` の今の `auth_epoch`。いない・無効なら `None`。
+    /// `sub` の、**見直しで証明を出してよい**今のアカウント。いなければ `None`。無効なアカウント
+    /// （Issue #1351）も、「パスワードの変更が必要」の印のあるアカウント（同）も「いない」と答える:
+    /// 見直しは `Revoked::Account` で失効になる（新しい理由の値は増やさない。古い参加のアプリは、
+    /// 知らない値を「確かめられない」と扱う）。
+    async fn account_by_uid(&self, sub: &str) -> Result<Option<UserIdentity>, BantoError> {
+        Ok(self
+            .account_with_mark(sub)
+            .await?
+            .and_then(|(user, must_change)| (!must_change).then_some(user)))
+    }
+
+    /// 見直しの、署名の前の読み直し: `sub` の今の `auth_epoch`。いない・無効・印つきなら `None`。
     async fn current_epoch(&self, sub: &str) -> Result<Option<i64>, BantoError> {
         #[cfg(test)]
         if let Some(wait) = &self.before_recheck {
             wait().await;
         }
         Ok(self.account_by_uid(sub).await?.map(|user| user.auth_epoch))
+    }
+
+    /// ログインの、署名の前の読み直し: `sub` の今のアカウントと印。いない・無効なら `None`。
+    async fn recheck_account(&self, sub: &str) -> Result<Option<(UserIdentity, bool)>, BantoError> {
+        #[cfg(test)]
+        if let Some(wait) = &self.before_recheck {
+            wait().await;
+        }
+        self.account_with_mark(sub).await
     }
 
     fn revoked(aud: &Audience, sub: Option<&str>, reason: Revoked) -> ReviewOutcome {

@@ -91,12 +91,24 @@ pub(crate) fn request_token<'a>(auth: &AuthState, req: &'a Request) -> Option<&'
 /// [`AuthState::switch_auth_mode`] completed gets `401`; a request that
 /// already passed this point is not interrupted and runs to the end as the
 /// actor of its snapshot (conventions section 1).
+///
+/// Issue #1351: a valid session whose account must change its password is
+/// answered `403` with [`PASSWORD_CHANGE_REQUIRED_KIND`]
+/// ([`AuthState::with_password_change_reader`]); the inner handler does not
+/// run and nothing is put into the extensions. Not audited (like a `401`):
+/// the session is not denied for what it is, and the row would repeat for
+/// every request of a screen that has not noticed yet.
 pub async fn require_auth(State(auth): State<AuthState>, mut req: Request, next: Next) -> Response {
     let Some(token) = request_token(&auth, &req).map(str::to_owned) else {
         return unauthorized_response();
     };
-    match auth.authenticate_with_permissions(&token).await {
-        Ok(Some((session, permissions))) => {
+    let authorized = match auth.authorize_gated(&token).await {
+        Ok(Some(authorized)) => authorized.enforce(),
+        Ok(None) => return unauthorized_response(),
+        Err(err) => return crate::ApiError(err).into_response(),
+    };
+    match authorized {
+        Ok((session, permissions)) => {
             // ADR-0034 section 3: the audit actor is decided HERE, once, from
             // the session that was just authorized. Handlers and guards hand
             // this snapshot to the audit log; nothing looks the token up
@@ -121,9 +133,49 @@ pub async fn require_auth(State(auth): State<AuthState>, mut req: Request, next:
             req.extensions_mut().insert(permissions);
             next.run(req).await
         }
-        Ok(None) => unauthorized_response(),
-        Err(err) => crate::ApiError(err).into_response(),
+        Err(PasswordChangePending) => password_change_required_response(),
     }
+}
+
+/// The `kind` of the `403` a session gets while its account must change its
+/// password (Issue #1351), and the `result` an issuer answers a joining
+/// app's login with for such an account (ADR-0042). Public so the desktop
+/// command path uses the very same word.
+pub const PASSWORD_CHANGE_REQUIRED_KIND: &str = "password_change_required";
+
+/// `message` of the `403` with [`PASSWORD_CHANGE_REQUIRED_KIND`].
+pub const PASSWORD_CHANGE_REQUIRED_MESSAGE: &str =
+    "パスワードの変更が必要です。パスワードを変更してから、もう一度操作してください。";
+
+/// `LoginResponse.error` of a joining app's login refused because the issuer
+/// answered that the account must change its password (Issue #1351, D6): a
+/// joining app has no route to change a password. Public so the desktop
+/// command path of a joining app answers with the very same text.
+pub const LOGIN_PASSWORD_CHANGE_REQUIRED_MESSAGE: &str =
+    "パスワードの変更が必要です。利用者を管理しているアプリでパスワードを変更してから、もう一度ログインしてください。";
+
+/// The body of the `403` above: the `{kind,message}` shape of banto-core's
+/// [`ErrorBody`] with a `kind` of its own, like `IdentityUnavailableBody`
+/// and for the same reason (a new `ErrorBody` variant would reach every
+/// consumer's exhaustive `switch (body.kind)`).
+#[derive(Debug, Serialize)]
+struct PasswordChangeRequiredBody {
+    kind: &'static str,
+    message: &'static str,
+}
+
+/// `403 { "kind": "password_change_required", "message": ... }`: the answer
+/// of [`require_auth`] and of this crate's guards to a session whose account
+/// must change its password first (Issue #1351).
+pub(crate) fn password_change_required_response() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(PasswordChangeRequiredBody {
+            kind: PASSWORD_CHANGE_REQUIRED_KIND,
+            message: PASSWORD_CHANGE_REQUIRED_MESSAGE,
+        }),
+    )
+        .into_response()
 }
 
 /// `LoginResponse.error` of a login refused because the state is in
@@ -244,6 +296,15 @@ async fn login_handler(
             token: None,
         })
         .into_response(),
+        // Issue #1351 (D6), a joining app only: the same `200
+        // {success:false, error}` shape, so the login screen shows the
+        // sentence as it shows a wrong password.
+        LoginOutcome::PasswordChangeRequired => Json(LoginResponse {
+            success: false,
+            error: Some(LOGIN_PASSWORD_CHANGE_REQUIRED_MESSAGE.to_string()),
+            token: None,
+        })
+        .into_response(),
         LoginOutcome::RateLimited { retry_after } => {
             let seconds = retry_after.as_secs().max(1);
             let message = format!(
@@ -293,6 +354,10 @@ async fn logout_handler(State(auth): State<AuthState>, req: Request) -> StatusCo
 /// that middleware, and must not report a revoked session as live.
 /// (Takes the token as an owned `String`: a `&Request` held across the
 /// `.await` would make the handler future `!Send`.)
+///
+/// Issue #1351: `check` answers `true` for a session whose account must
+/// change its password - it IS logged in, and the screen needs to know that
+/// to show the change form (`identity` tells it why nothing else works).
 async fn authenticated_session(
     auth: &AuthState,
     token: Option<String>,
@@ -300,7 +365,10 @@ async fn authenticated_session(
     let Some(token) = token else {
         return Ok(None);
     };
-    Ok(auth.authenticate(&token).await?)
+    Ok(auth
+        .authenticate_gated(&token)
+        .await?
+        .map(|authorized| authorized.allowing_password_change().0))
 }
 
 async fn check_handler(
@@ -328,6 +396,15 @@ struct IdentityResponse {
     #[cfg(feature = "identity")]
     #[serde(rename = "identityLink", skip_serializing_if = "Option::is_none")]
     identity_link: Option<super::identity_joiner::IdentityLink>,
+    /// Issue #1351: `true` while the session's account must change its
+    /// password (every route but `check`, `identity`, `change-password` and
+    /// `logout` answers `403` [`PASSWORD_CHANGE_REQUIRED_KIND`]). The key is
+    /// absent otherwise. `permissions` is empty while it is `true`.
+    #[serde(
+        rename = "passwordChangeRequired",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    password_change_required: bool,
 }
 
 /// `GET /api/auth/identity`: the [`AuthenticatedSession`] (serialized as
@@ -339,6 +416,12 @@ struct IdentityResponse {
 /// permissions were being read (ADR-0034 section 6): the same single
 /// authorization as [`require_auth`],
 /// [`AuthState::authenticate_with_permissions`].
+///
+/// Issue #1351: a session whose account must change its password is answered
+/// here (it has to learn why everything else is refused):
+/// `passwordChangeRequired: true`, and `permissions` empty - it can use none
+/// of them until the password is changed, and a client that reads "holds
+/// permission X" as "may do X" is not told so in the meantime.
 ///
 /// ADR-0042 stage B5a, a joining app (feature `identity`): the same one
 /// authorization, and
@@ -361,6 +444,7 @@ async fn identity_handler(State(auth): State<AuthState>, req: Request) -> Respon
                 session,
                 permissions,
                 identity_link,
+                password_change_required: false,
             }))
             .into_response(),
             Ok(None) => Json(None::<IdentityResponse>).into_response(),
@@ -371,14 +455,19 @@ async fn identity_handler(State(auth): State<AuthState>, req: Request) -> Respon
             Err(refusal @ ExternalRefusal::Busy) => crate::ApiError(refusal.into()).into_response(),
         };
     }
-    match auth.authenticate_with_permissions(&token).await {
-        Ok(Some((session, permissions))) => Json(Some(IdentityResponse {
-            session,
-            permissions,
-            #[cfg(feature = "identity")]
-            identity_link: None,
-        }))
-        .into_response(),
+    match auth.authorize_gated(&token).await {
+        Ok(Some(authorized)) => {
+            let ((session, permissions), password_change_required) =
+                authorized.allowing_password_change();
+            Json(Some(IdentityResponse {
+                session,
+                permissions,
+                #[cfg(feature = "identity")]
+                identity_link: None,
+                password_change_required,
+            }))
+            .into_response()
+        }
         Ok(None) => Json(None::<IdentityResponse>).into_response(),
         Err(err) => crate::ApiError(err).into_response(),
     }

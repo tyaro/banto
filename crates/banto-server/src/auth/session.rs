@@ -105,6 +105,27 @@ pub type SessionLookup = Arc<
 pub type PermissionReader =
     Arc<dyn Fn(i64) -> BoxFuture<'static, Result<SessionPermissions, BantoError>> + Send + Sync>;
 
+/// Reads whether account `account_id` (the [`SessionStamp::account_id`] of an
+/// account session) must change its password before it may do anything else
+/// (Issue #1351). Installed with
+/// [`crate::AuthState::with_password_change_reader`]; for
+/// `banto-admin-services`' `UsersService` use
+/// `crate::routes::user_password_change_reader`. Asked on every
+/// authorization of an account session, never cached. `Ok(false)` for an
+/// account that does not exist (the [`SessionLookup`] ends that session);
+/// `Err` means the store could not answer (the request fails, the session is
+/// kept).
+///
+/// The contract the check relies on: **whatever sets the mark on an existing
+/// account advances that account's authentication epoch in the same write**
+/// (`UsersService` does). The reader runs BEFORE the [`SessionLookup`], so a
+/// mark set after it was read makes the lookup that follows end the session.
+///
+/// Like the permissions, the answer travels next to the session:
+/// [`SessionAccount`] and [`AuthenticatedSession`] get no field.
+pub type PasswordChangeReader =
+    Arc<dyn Fn(i64) -> BoxFuture<'static, Result<bool, BantoError>> + Send + Sync>;
+
 /// How an [`AuthState`] decides that a session is still valid (Issue #204).
 /// A required argument of every constructor, so no application ends up
 /// without revocation by omission - see the module doc's "Account-bound

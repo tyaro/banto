@@ -100,6 +100,12 @@ struct ChangePasswordResponse {
 /// ([`AuthState::rotate_session_epoch`]): the caller just proved the current
 /// password, so it keeps working, while anything that might have been
 /// obtained with the old password does not.
+///
+/// Issue #1351: one of the three routes that take a session whose account
+/// must change its password (`AuthState::with_password_change_reader`). The
+/// change clears the mark in the same write, and the re-bound session then
+/// works everywhere. While the mark is set the new password must differ from
+/// the current one (`422` on `newPassword`).
 async fn auth_change_password_handler(
     State(state): State<UsersAuthState>,
     MaybePeerAddr(peer): MaybePeerAddr,
@@ -110,9 +116,12 @@ async fn auth_change_password_handler(
     else {
         return Err(ApiError(BantoError::Unauthorized));
     };
-    let Some(session) = state.auth.authenticate(token).await? else {
+    // Issue #1351: this is the route an account that must change its
+    // password comes to, so it takes such a session by name.
+    let Some(authorized) = state.auth.authenticate_gated(token).await? else {
         return Err(ApiError(BantoError::Unauthorized));
     };
+    let (session, _password_change_required) = authorized.allowing_password_change();
     // ADR-0034 section 3: the actor of the session validated just above,
     // for the denial row and the success row alike.
     let actor = state.auth.audit_actor(&session);
