@@ -459,6 +459,7 @@
 				notify('error', m['resource.conflictNotSaved']());
 				return;
 			}
+			if (!resendAllowed()) return;
 			await handleSubmit(resent.sent, true);
 			return;
 		}
@@ -502,6 +503,7 @@
 		// The form shows what is being sent, so a re-send that conflicts once
 		// more compares the values the user just chose.
 		store.values = resent.form;
+		if (!resendAllowed()) return;
 		await handleSubmit(resent.sent);
 	}
 
@@ -529,6 +531,41 @@
 		const checked = checkedExtraKeys(shownExtras, store.values, store.errors);
 		if (checked.errors !== store.errors) store.errors = { ...checked.errors };
 		return checked.valid;
+	}
+
+	/**
+	 * A re-send after a conflict does not come through `submitForm`, and
+	 * `rebase` may have changed the value: check what the form now shows (the
+	 * same extra-key values as the request). Not valid: nothing is sent, the
+	 * input and its errors stay.
+	 */
+	function resendAllowed(): boolean {
+		if (checkExtras()) return true;
+		void focusExtraError(false);
+		return false;
+	}
+
+	/**
+	 * The saved record as the form goes on with it. #1360: a drawer stays open
+	 * after a save, and a response without an extra key that was sent leaves
+	 * the form with the value it SENT - new lines without the `id` they got,
+	 * which the next save would add once more. Read the record then; `null` =
+	 * it could not be read.
+	 */
+	async function savedRow(
+		row: Record<string, unknown>,
+		sent: Record<string, unknown>
+	): Promise<Record<string, unknown> | null> {
+		if (isNew || !onSaved || missingExtraKeys(extraKeys, sent, row).length === 0) return row;
+		resolving = true;
+		try {
+			const read = await getDataProvider().getOne<Record<string, unknown>>(def.name, parsedId);
+			return missingExtraKeys(extraKeys, sent, read).length === 0 ? read : null;
+		} catch {
+			return null;
+		} finally {
+			resolving = false;
+		}
 	}
 
 	/**
@@ -610,7 +647,9 @@
 			// save and delete are checked against.
 			// Under both, what was not sent (hidden): the server keeps it.
 			const before = base;
-			base = { ...before, ...values, ...(result.row as Record<string, unknown>) };
+			const read = await savedRow((result.row ?? {}) as Record<string, unknown>, values);
+			const row = read ?? ((result.row ?? {}) as Record<string, unknown>);
+			base = { ...before, ...values, ...row };
 			// Issue #215/#255 review: only write the marker if this form hasn't
 			// been torn down since AND its session is still the live one
 			// (`noteLastEditedRecord` refuses a stale `scope` itself).
@@ -620,7 +659,7 @@
 				// #591: the host (the list's drawer) checks the filter itself.
 				// The submitted values under the response, as for the form below
 				// (a partial response must not read as "left the filter").
-				onSaved({ ...values, ...(result.row as Record<string, unknown>), id: parsedId });
+				onSaved({ ...values, ...row, id: parsedId });
 			} else if (!isNew && !destroyed) {
 				noteLastEditedRecord(scope, def.name, {
 					id: parsedId,
@@ -635,7 +674,12 @@
 			// values (`updatedAt` stamped, the name trimmed). Input typed during
 			// the save stays on screen and stays unsaved (dirty), so closing
 			// still asks.
-			if (onSaved && !isNew) {
+			if (read === null) {
+				// Saved, but not readable: load the form again (its error state has
+				// the retry) instead of going on with the value that was sent.
+				store.markClean();
+				if (!destroyed) await loadForm();
+			} else if (onSaved && !isNew) {
 				const current = store.values;
 				// `base` has the submitted values under the response: a DataProvider
 				// may answer an update with only some fields (or without `id`).

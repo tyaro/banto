@@ -90,8 +90,10 @@ export function withKeyErrors(
 
 /**
  * The check before a save: `errors` with every extra key's errors replaced by
- * what its `validate` finds now, and whether it found any. A key the values
- * do not have is not checked (it is not sent either).
+ * what its `validate` finds now, and whether it found any. Pass the SHOWN keys
+ * (`shownExtraKeys`): a key an edit form's record came without is not checked
+ * (it is not sent either), while a create form nobody touched yet is - its
+ * value is `undefined`, and the key may be required.
  */
 export function checkedExtraKeys(
 	extraKeys: readonly Pick<ResourceExtraKey, 'key' | 'validate'>[],
@@ -101,7 +103,7 @@ export function checkedExtraKeys(
 	let next = errors;
 	let valid = true;
 	for (const { key, validate } of extraKeys) {
-		const found = validate && values[key] !== undefined ? validate(values[key]) : {};
+		const found = validate ? validate(values[key]) : {};
 		if (Object.keys(found).length > 0) valid = false;
 		// A name that is not the key's still stops the save: show it under the key.
 		const named = Object.entries(found).map(([name, message]) => [

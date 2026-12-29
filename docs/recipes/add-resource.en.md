@@ -290,7 +290,8 @@ extraKeys: [
 		form: QuoteLines,
 		// Same content? (default: the same JSON)
 		equals: (a, b) => sameLines(a, b),
-		// Checked before a save. Names as the server's (`lines` or `lines.1.quantity`)
+		// Checked before a save, and before the re-send after a 409. On a create form nobody
+		// touched yet the value is undefined. Names as the server's (`lines` or `lines.1.quantity`)
 		validate: (value) => lineErrors(value),
 		// The conflict dialog: one line, and the contents to compare
 		summary: (value) =>
@@ -324,7 +325,9 @@ extraKeys: [
 - **A key that was not read is not an empty one**: an edit form whose record came without the key
   does not draw the editor and does not send the key (make the server leave the key alone when it
   is not sent). A conflict's `current` without the key is read again, and if it is still missing
-  nothing is re-sent: the input stays and a message says so. **`getOne` and a conflict's `current` must return the key.**
+  nothing is re-sent: the input stays and a message says so. **`getOne`, a conflict's `current` and the
+  response of a save must return the key.** Without it in the response, a drawer that stays open
+  does not know the `id`s the new rows got, so the record is read again (one more request).
 - **The list never sends it**: cell edits and the CSV import send the schema's editable fields
   only. List rows do not need the key.
 - **`key`** must not be a schema field name, `id` or `version` (an error at start). It cannot be

@@ -18,8 +18,11 @@ const schema: FormSchema = {
 
 /** The form's markup without what differs between two mounts (ids, scoped class hashes). */
 function shape(form: Element): string {
-	return form.innerHTML
-		.replace(/<!--.*?-->/g, '')
+	const copy = form.cloneNode(true) as Element;
+	const comments = document.createNodeIterator(copy, NodeFilter.SHOW_COMMENT);
+	for (let node = comments.nextNode(); node; node = comments.nextNode())
+		node.parentNode?.removeChild(node);
+	return copy.innerHTML
 		.replace(/\b(id|for|aria-describedby)="[^"]*"/g, '$1')
 		.replace(/svelte-[a-z0-9]+/g, 'svelte');
 }

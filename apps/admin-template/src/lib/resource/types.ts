@@ -220,9 +220,11 @@ export interface ResourceExtraKey {
 	/** Are two values the same content? Default: the same JSON. */
 	equals?: (a: unknown, b: unknown) => boolean;
 	/**
-	 * Checked before a save; nothing is sent while it returns an error. Names
-	 * as the server's: the key itself or `<key>.<index>.<field>`
-	 * (`lines.1.quantity`).
+	 * Checked before a save, and before the re-send after a conflict (what
+	 * `rebase` returned); nothing is sent while it returns an error. Names as
+	 * the server's: the key itself or `<key>.<index>.<field>`
+	 * (`lines.1.quantity`). `value` is `undefined` on a create form whose form
+	 * part has not set one.
 	 */
 	validate?: (value: unknown) => Record<string, string>;
 	/** The value in one line of the conflict dialog ("3 lines, total 4,500"). */

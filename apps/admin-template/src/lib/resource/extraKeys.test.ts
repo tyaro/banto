@@ -338,7 +338,10 @@ describe('the form store and a key outside the schema', () => {
 		store.setValue('title', 'B');
 		expect(Object.hasOwn(store.submitValues, 'lines')).toBe(false);
 		// Nothing to check for a key that is not there.
-		expect(checkedExtraKeys([lines], store.values, {})).toEqual({ errors: {}, valid: true });
+		const required = [{ key: 'lines', validate: () => ({ lines: 'required' }) }];
+		expect(
+			checkedExtraKeys(shownExtraKeys(required, store.values, false), store.values, {})
+		).toEqual({ errors: {}, valid: true });
 		// A create form draws it (nothing is stored yet), an edit form with the key too.
 		expect(shownExtraKeys(extraKeys, createFormStore(schema).values, true)).toEqual(extraKeys);
 		expect(shownExtraKeys(extraKeys, createFormStore(schema, loaded).values, false)).toEqual(
@@ -402,6 +405,49 @@ describe('errors of a key outside the schema', () => {
 		expect(firstKeyWithError([lines], checked.errors)).toBeUndefined();
 		// Nothing to change: the same object, so the store is not written.
 		expect(checkedExtraKeys([lines], loaded, checked.errors).errors).toBe(checked.errors);
+	});
+
+	it('a create form nobody touched is checked too (the key may be required)', () => {
+		const required = [
+			{
+				key: 'lines',
+				validate: (value: unknown): Record<string, string> =>
+					linesOf(value).length === 0 ? { lines: 'at least one' } : {}
+			}
+		];
+		const store = createFormStore(schema);
+		const shown = shownExtraKeys(required, store.values, true);
+		expect(checkedExtraKeys(shown, store.values, {})).toEqual({
+			errors: { lines: 'at least one' },
+			valid: false
+		});
+	});
+
+	it('what `rebase` made of the value is what the check before a re-send sees', () => {
+		// Valid as typed; fitting it to their record leaves no row.
+		const strict = {
+			key: 'lines',
+			rebase: () => [],
+			validate: (value: unknown): Record<string, string> =>
+				linesOf(value).length === 0 ? { lines: 'at least one' } : {}
+		};
+		const store = createFormStore(schema, loaded);
+		store.setValue('title', 'A2');
+		expect(checkedExtraKeys([strict], store.values, {}).valid).toBe(true);
+		const step = conflictStep(schema, {
+			fields: names,
+			extraKeys: [strict],
+			form: store.values,
+			draft: store.submitValues,
+			base: loaded,
+			current: { ...loaded, version: 2 }
+		});
+		if (step.kind !== 'resend') throw new Error(step.kind);
+		expect(step.form.lines).toEqual(step.sent.lines);
+		expect(checkedExtraKeys([strict], step.form, {})).toEqual({
+			errors: { lines: 'at least one' },
+			valid: false
+		});
 	});
 
 	it('an error under another name still stops the save and shows under the key', () => {
