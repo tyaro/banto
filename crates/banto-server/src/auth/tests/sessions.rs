@@ -89,10 +89,14 @@ async fn the_list_describes_each_session_and_carries_no_token() {
     assert_eq!(a.started_at.len(), 19);
 
     // Nothing of a token is in the answer: not the token, not a part of it.
+    // Only its 8 and 12 digit groups are looked for: a group of 4 is in the
+    // answer by chance now and then (an entry's own random id, the year).
     let wire = serde_json::to_string(&list).unwrap();
     for token in [&alice, &bob] {
         assert!(!wire.contains(token.as_str()));
-        for part in token.split('-') {
+        let parts: Vec<&str> = token.split('-').filter(|part| part.len() >= 8).collect();
+        assert_eq!(parts.len(), 2, "the shape of a token changed");
+        for part in parts {
             assert!(!wire.contains(part), "a part of a token is on the wire");
         }
     }
