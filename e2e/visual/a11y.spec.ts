@@ -63,6 +63,16 @@ const PAGES: ScannedPage[] = [
 	},
 	{ name: 'settings-account', path: '/settings/account', heading: '設定', authed: true },
 	{ name: 'settings-connectivity', path: '/settings/connectivity', heading: '設定', authed: true },
+	// [scaffold:line-items] begin
+	// #1360: the quote's detail - the form with the line table (inputs, row buttons).
+	{
+		name: 'quote-detail',
+		path: '/quotes/1',
+		heading: '見積を編集',
+		authed: true,
+		ready: (page) => expect(page.getByLabel('1 行目の品名', { exact: true })).toHaveValue(/.+/)
+	},
+	// [scaffold:line-items] end
 	{ name: 'login', path: '/login', heading: 'Banto', authed: false },
 	// Issue #1343
 	{

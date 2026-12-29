@@ -2343,6 +2343,11 @@ function removeLineItems() {
 		[MSG_EN, 'messages/en']
 	])
 		removeMessageKeys(file, `${label}: quotes.* / nav.quotes キー除去`, ['quotes', 'nav.quotes']);
+
+	// (7) e2e: 実サーバーと demo の spec、axe の走査の 1 件。
+	removeFile('e2e/tests/quotes.spec.ts', 'e2e/tests/quotes.spec.ts 削除');
+	removeFile('e2e/demo/quotes.spec.ts', 'e2e/demo/quotes.spec.ts 削除');
+	cutEveryMarked('e2e/visual/a11y.spec.ts', 'a11y.spec: 見積の走査を除去', 'line-items', 1);
 }
 
 // --- タッチ向けの画面内キー（Issue #937 T7）----------------------------------

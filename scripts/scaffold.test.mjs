@@ -1469,7 +1469,9 @@ test('lineItems だけを外すと、quotes の配線だけが消え、items と
 			`${app}/src/lib/banto/resources/quotes.ts`,
 			`${app}/src/lib/banto/resources/quotes.test.ts`,
 			`${app}/src/lib/banto/quotes`,
-			`${app}/src/routes/(app)/quotes`
+			`${app}/src/routes/(app)/quotes`,
+			'e2e/tests/quotes.spec.ts',
+			'e2e/demo/quotes.spec.ts'
 		])
 			assert.ok(!fs.existsSync(path.join(dir, gone)), `${gone} が残っている`);
 		for (const rel of [
