@@ -5,7 +5,7 @@
  */
 import { editableFieldNames } from './listState';
 import type { ResourcePermissions } from './permissions';
-import type { AppResourceDefinition } from './types';
+import type { AppResourceDefinition, ResourceExtraKey } from './types';
 
 /** "Duplicate" is shown when the definition turns it on AND the role may create. */
 export function duplicateOffered(
@@ -21,13 +21,18 @@ export function duplicateOffered(
  * the definition's `exclude`. What is left out is not in the result, so the
  * form store opens it with the schema's default. Arrays and objects are
  * copied, never shared with the source.
+ *
+ * A key outside the schema (`extraKeys`, #1360) is copied only through its own
+ * `duplicate` (which takes the `id`s off its rows), and only when the source
+ * record has it.
  */
 export function duplicateValues(
 	schema: {
 		fields: readonly { name: string; readonly?: boolean; type?: string }[];
 	},
 	record: Record<string, unknown>,
-	duplicate: AppResourceDefinition['duplicate']
+	duplicate: AppResourceDefinition['duplicate'],
+	extraKeys: readonly Pick<ResourceExtraKey, 'key' | 'duplicate'>[] = []
 ): Record<string, unknown> {
 	const excluded = new Set([
 		'id',
@@ -39,6 +44,10 @@ export function duplicateValues(
 	for (const name of editableFieldNames(schema)) {
 		if (excluded.has(name) || record[name] === undefined) continue;
 		values[name] = copyValue(record[name]);
+	}
+	for (const extra of extraKeys) {
+		if (!extra.duplicate || excluded.has(extra.key) || record[extra.key] === undefined) continue;
+		values[extra.key] = extra.duplicate(copyValue(record[extra.key]));
 	}
 	return values;
 }

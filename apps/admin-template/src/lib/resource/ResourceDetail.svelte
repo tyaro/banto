@@ -34,6 +34,13 @@
 	asset (attachments, reports, ...; conventions §4, `verify:architecture`
 	rule `resource-no-optional`): optional extras come in through `after` /
 	`actions`.
+
+	`resource.extraKeys` (#1360): keys of the record the schema has no field
+	for (a quote's lines). Their values live in the form store next to the
+	fields' (so the unsaved check sees them), their form parts are drawn
+	between the fields and the save button, and saving, the conflict dialog
+	and duplicate go through the definition's callbacks (`extraKeys.ts`,
+	`conflict.ts`, `duplicate.ts`). Without the option nothing here differs.
 -->
 <script lang="ts">
 	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
@@ -75,19 +82,28 @@
 	import { recordRecentRecord } from './recentRecords';
 	import { recordTitle } from './recordTitle';
 	import {
-		conflictFields,
+		conflictStep,
 		keptEditsOverTheirs,
 		resendAgainst,
 		updateToSend,
 		inputTypedDuringSave,
 		LOCK_VERSION_FIELD,
 		lockVersionOf,
+		missingExtraKeys,
 		resolvedValues,
 		type ConflictChoice,
 		type ConflictField
 	} from './conflict';
 	import { duplicateHref } from './columns';
 	import { duplicateOffered, duplicateValues } from './duplicate';
+	import {
+		checkedExtraKeys,
+		errorsOfKey,
+		extraKeysOf,
+		firstKeyWithError,
+		shownExtraKeys,
+		withKeyErrors
+	} from './extraKeys';
 	import { editableFieldNames } from './listState';
 	import { resetKeepingFile, valuesOnLoad } from './carryFileField';
 	import { hasPendingUploads, stashPendingUploads, takePendingUploads } from './pendingUploads';
@@ -152,6 +168,8 @@
 	// #714 F2: the `file` field (one at most) uploads to the record's attachments.
 	const fileField = fullSchema.fields.find((field) => field.type === 'file');
 	const listHref = resolveAppPath(def.path);
+	// #1360: the keys of the record outside the schema (none for most resources).
+	const extraKeys = extraKeysOf(def, fullSchema);
 
 	// ADR-0030 §5. Spec M10 RBAC: a `viewer` can still open an existing
 	// record to look at it, but may not save or delete. `BantoForm`'s
@@ -341,7 +359,7 @@
 		if (destroyed || !isCurrentSessionScope(scope) || !recordReader.initialValues) return;
 		store = createFormStore(
 			schema,
-			duplicateValues(schema, recordReader.initialValues, def.duplicate),
+			duplicateValues(schema, recordReader.initialValues, def.duplicate, extraKeys),
 			formValidationMessages()
 		);
 		storeReady = true;
@@ -402,23 +420,36 @@
 		retried: boolean
 	): Promise<void> {
 		resolving = true;
-		const current = await latestRecord(reported);
+		// #1360: a `current` without an extra key this form holds (a backend that
+		// answers with the list's row) says nothing about that key: read the record.
+		const complete = reported && missingExtraKeys(extraKeys, base, reported).length === 0;
+		const current = await latestRecord(complete ? reported : undefined);
 		resolving = false;
 		if (!current || destroyed) return;
-		const fields = conflictFields(conflictFieldNames, base, current, draft);
-		if (fields.length === 0) {
-			// None of the form's fields was changed by the other person (only
-			// the version moved, or a field the form does not edit): re-send
-			// the draft against their version - no value of theirs is lost.
+		const step = conflictStep(schema, {
+			fields: conflictFieldNames,
+			extraKeys,
+			form: store.values,
+			draft,
+			base,
+			current
+		});
+		if (step.kind === 'unreadable') {
+			// Still unknown: re-sending this form's value could wipe theirs, and
+			// there is nothing to show in the dialog. Nothing is sent; the form
+			// reads the record again.
+			notify('error', m['resource.conflictNotSaved']());
+			await loadForm();
+			return;
+		}
+		if (step.kind === 'resend') {
+			// None of the form's fields (or extra keys) was changed by the other
+			// person (only the version moved, or a field the form does not edit):
+			// re-send the draft against their version - no value of theirs is lost.
 			// Once per save: if that conflicts again with nothing to show, the
 			// draft stays and the user saves again.
 			// #1353: computed fields follow the values the server ends up with.
-			const resent = resendAgainst(schema, {
-				form: store.values,
-				sent: resolvedValues(draft, current, [], {}),
-				base,
-				current
-			});
+			const resent = step;
 			base = current;
 			store.values = resent.form;
 			// The re-send carries their version: the store's values must too, or
@@ -432,6 +463,7 @@
 			await handleSubmit(resent.sent, true);
 			return;
 		}
+		const { fields } = step;
 		// The dialog gives focus back to whatever had it when it opened: make
 		// that the save button (a save started by Enter in a field would
 		// otherwise return there).
@@ -445,7 +477,7 @@
 	function takeTheirs(): void {
 		if (!conflict) return;
 		const { current, draft } = conflict;
-		const kept = keptEditsOverTheirs(conflictFieldNames, base, current, draft);
+		const kept = keptEditsOverTheirs(conflictFieldNames, base, current, draft, extraKeys);
 		base = current;
 		resetRecord(current);
 		if (Object.keys(kept).length > 0) {
@@ -459,7 +491,7 @@
 	async function resend(choices: Record<string, ConflictChoice>): Promise<void> {
 		if (!conflict) return;
 		const { current, draft, fields } = conflict;
-		const chosen = resolvedValues(draft, current, fields, choices);
+		const chosen = resolvedValues(draft, current, fields, choices, extraKeys);
 		const resent = resendAgainst(schema, {
 			form: { ...store.values, ...chosen },
 			sent: chosen,
@@ -477,6 +509,62 @@
 	function overwriteWithMine(): void {
 		const fields = conflict?.fields ?? [];
 		void resend(Object.fromEntries(fields.map((field) => [field.field, 'mine' as const])));
+	}
+
+	// --- #1360: keys of the record outside the schema ------------------------
+
+	/** The extra keys this form draws (an edit form: only the ones its record came with). */
+	const shownExtras = $derived(storeReady ? shownExtraKeys(extraKeys, store.values, isNew) : []);
+	/** The drawn form parts by key, for `focusError()`. */
+	const extraParts: Record<string, { focusError?: () => void } | undefined> = {};
+
+	/** A form part changed its value: as a field's input does, the errors it names go. */
+	function setExtraValue(key: string, value: unknown, errors?: Record<string, string>): void {
+		store.setValue(key, value);
+		const next = withKeyErrors(store.errors, key, errors);
+		if (next !== store.errors) store.errors = { ...next };
+	}
+
+	/** Run the extra keys' own checks into `store.errors`; `false` = nothing may be sent. */
+	function checkExtras(): boolean {
+		const checked = checkedExtraKeys(shownExtras, store.values, store.errors);
+		if (checked.errors !== store.errors) store.errors = { ...checked.errors };
+		return checked.valid;
+	}
+
+	/**
+	 * `BantoForm` moves to the first invalid FIELD. When no field has an error
+	 * but an extra key does, its form part moves the focus itself. `answered`:
+	 * the errors came with the server's answer - focus that has left the form
+	 * meanwhile stays where it is (as `BantoForm` does).
+	 */
+	async function focusExtraError(answered: boolean): Promise<void> {
+		if (extraKeys.length === 0) return;
+		await tick();
+		if (destroyed || schema.fields.some((field) => Object.hasOwn(store.errors, field.name))) return;
+		const active = document.activeElement;
+		const panel = formPanel;
+		if (answered && active && panel && !panel.contains(active) && !active.contains(panel)) return;
+		const invalid = firstKeyWithError(shownExtras, store.errors);
+		if (invalid) extraParts[invalid.key]?.focusError?.();
+	}
+
+	/**
+	 * The form's own submit handler has run by the time the event gets here.
+	 * When it stopped on a field's error, `submitForm` was never called: add
+	 * the extra keys' errors now, so one save shows everything that is wrong.
+	 */
+	function handleFormSubmitEvent(): void {
+		if (Object.keys(store.errors).length > 0) checkExtras();
+	}
+
+	/** `BantoForm`'s `onSubmit`: the fields are valid; the extra keys are checked before anything is sent. */
+	async function submitForm(values: Record<string, unknown>): Promise<void> {
+		if (!checkExtras()) {
+			void focusExtraError(false);
+			return;
+		}
+		await handleSubmit(values);
 	}
 
 	/** `retried`: this is the automatic re-send of a conflict that showed no field (above). */
@@ -588,6 +676,8 @@
 			if (!onSaved && guard.canAutoNavigate) goto(listHref);
 		} else {
 			store.setServerErrors(result.fieldErrors);
+			// #1360: an error of an extra key (`lines.1.quantity`) has no field to go to.
+			void focusExtraError(true);
 		}
 	}
 
@@ -643,7 +733,24 @@
 	{/if}
 {/snippet}
 
-<div class="form-panel" class:embedded={onClose !== undefined} bind:this={formPanel}>
+{#snippet extraKeyParts({ disabled }: { disabled: boolean })}
+	{#each shownExtras as extra (extra.key)}
+		<extra.form
+			bind:this={extraParts[extra.key]}
+			value={store.values[extra.key]}
+			errors={errorsOfKey(store.errors, extra.key)}
+			{disabled}
+			onChange={(value, errors) => setExtraValue(extra.key, value, errors)}
+		/>
+	{/each}
+{/snippet}
+
+<div
+	class="form-panel"
+	class:embedded={onClose !== undefined}
+	bind:this={formPanel}
+	onsubmit={extraKeys.length > 0 ? handleFormSubmitEvent : undefined}
+>
 	{#if isNotFoundError}
 		<EmptyState
 			title={m['resource.notFoundTitle']({ resource: def.label })}
@@ -680,7 +787,8 @@
 			appearance="underline"
 			{schema}
 			{store}
-			onSubmit={handleSubmit}
+			onSubmit={extraKeys.length > 0 ? submitForm : handleSubmit}
+			beforeFooter={shownExtras.length > 0 ? extraKeyParts : undefined}
 			submitting={(formResource?.saving ?? false) || creating || resolving || !canSave}
 			submitLabel={m['common.save']()}
 			referenceMessages={referenceFieldMessages()}
@@ -716,6 +824,7 @@
 	<ConflictDialog
 		open={conflict !== null}
 		resource={def.name}
+		{extraKeys}
 		conflicts={conflict?.fields ?? []}
 		busy={formResource?.saving ?? false}
 		onTakeTheirs={takeTheirs}

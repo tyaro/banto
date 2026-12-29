@@ -325,6 +325,7 @@
   "resource.conflictChoose": "Choose per field",
   "resource.conflictSaveChoices": "Save the chosen values",
   "resource.conflictBack": "Back",
+  "resource.conflictCompare": "Compare the contents of \"{field}\"",
   "resource.conflictTookTheirs": "Their values are in the form. Your input in other fields is kept (not saved yet).",
   "resource.conflictDeleted": "Could not save because someone else deleted this record.",
   "resource.conflictNotSaved": "Not saved because someone else changed it. Showing the latest values.",

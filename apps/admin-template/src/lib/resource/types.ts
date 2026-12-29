@@ -174,6 +174,75 @@ export interface ResourceCsvOptions {
 	import?: ResourceCsvImport;
 }
 
+/** What the form part of an extra key is given (`ResourceExtraKey.form`). */
+export interface ExtraKeyFormProps {
+	/** The key's value in the form (`undefined` on a create form that has none yet). */
+	value: unknown;
+	/**
+	 * This key's errors by name (`lines`, `lines.1.quantity`): the ones
+	 * `validate` found and the ones the server answered a save with. Show
+	 * every one of them - no field of the form does.
+	 */
+	errors: Readonly<Record<string, string>>;
+	/** A save is under way, or the role may not save (a viewer): show, do not edit. */
+	disabled: boolean;
+	/**
+	 * Put a new value in the form (a new array / object, never the old one
+	 * changed in place). `errors`: this key's errors that still stand, under
+	 * their names for the NEW value (rows may have moved); omitted = none.
+	 */
+	onChange: (value: unknown, errors?: Record<string, string>) => void;
+}
+
+/**
+ * A key of the record that the schema has no field for (#1360), e.g. the
+ * `lines` of a quote: the detail form holds it next to the fields, draws it
+ * with `form` between the fields and the save button (the list's drawer too),
+ * and takes it into the unsaved-changes check, the conflict dialog, duplicate
+ * and the check before a save. Everything that knows what the value IS stays
+ * in these callbacks; `lib/resource/` only calls them.
+ *
+ * The list never sends the key (cell edits, the CSV import), and a record
+ * that was read without it is never taken for an empty one: the form part is
+ * then not drawn and the key is not sent.
+ */
+export interface ResourceExtraKey {
+	/** The key in the record and in the save request. Not a schema field, `id` or `version`. */
+	key: string;
+	/** Its name in the conflict dialog. */
+	label: () => string;
+	/**
+	 * The form part. It may export `focusError()`: called when a save stopped
+	 * on this key's errors and no field of the form has one, to move the focus
+	 * to the first of them.
+	 */
+	form: Component<ExtraKeyFormProps, { focusError?: () => void }>;
+	/** Are two values the same content? Default: the same JSON. */
+	equals?: (a: unknown, b: unknown) => boolean;
+	/**
+	 * Checked before a save; nothing is sent while it returns an error. Names
+	 * as the server's: the key itself or `<key>.<index>.<field>`
+	 * (`lines.1.quantity`).
+	 */
+	validate?: (value: unknown) => Record<string, string>;
+	/** The value in one line of the conflict dialog ("3 lines, total 4,500"). */
+	summary: (value: unknown) => string;
+	/** Draws the whole value in the conflict dialog, for both sides ("compare the contents"). */
+	detail?: Component<{ value: unknown }>;
+	/**
+	 * This form's value as it is re-sent against the other person's record
+	 * (`theirs`) after a conflict - e.g. without the `id` of the lines they
+	 * deleted. Default: sent as it is.
+	 */
+	rebase?: (mine: unknown, theirs: unknown) => unknown;
+	/**
+	 * The value a duplicate starts with, from the source record's (a copy:
+	 * change it freely) - e.g. the lines without their `id`. Omitted = the key
+	 * is not copied.
+	 */
+	duplicate?: (value: unknown) => unknown;
+}
+
 export interface AppResourceDefinition extends ResourceDefinition {
 	/** Route of the resource's list page, e.g. `'/items'`. */
 	path: AppPath;
@@ -211,6 +280,8 @@ export interface AppResourceDefinition extends ResourceDefinition {
 	 * shows the browser's own context menu.
 	 */
 	duplicate?: boolean | { exclude: readonly string[] };
+	/** Keys of the record outside the schema that the detail form edits (#1360). */
+	extraKeys?: readonly ResourceExtraKey[];
 	/**
 	 * Paragraphs of the demo build's annotation drawer on the list page
 	 * (ADR-0030 §7). Omit for no annotation; production builds never show it.

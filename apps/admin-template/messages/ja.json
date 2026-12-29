@@ -325,6 +325,7 @@
   "resource.conflictChoose": "項目ごとに選ぶ",
   "resource.conflictSaveChoices": "選んだ値で保存",
   "resource.conflictBack": "戻る",
+  "resource.conflictCompare": "「{field}」の中身を見比べる",
   "resource.conflictTookTheirs": "相手の値を反映しました。ほかの欄の入力は残しています（まだ保存していません）。",
   "resource.conflictDeleted": "他の人がこのレコードを削除したため、保存できませんでした。",
   "resource.conflictNotSaved": "他の人が変更したため保存しませんでした。最新の値を表示しています。",
