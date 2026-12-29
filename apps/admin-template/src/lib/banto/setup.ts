@@ -59,6 +59,9 @@ import { startConnectionMonitor } from './connection.svelte';
 import { CSRF_HEADER, isDemoBuild, isTauri, probeBackend } from './environment';
 import { startMessageOverrides } from './messageOverridesLoader';
 import { demoAuthProvider } from './providers/demo';
+// [scaffold:line-items] begin
+import { addDemoQuotes } from './quotes/demoQuotes';
+// [scaffold:line-items] end
 import { resources } from './resources';
 import { sampleItems } from './sampleData';
 import { resolveStartupTarget } from './startup';
@@ -187,12 +190,16 @@ export const bantoReady: Promise<void> = (async () => {
 	// `VITE_BANTO_DEMO=1` build): no Banto backend at all, no EventProvider.
 	// The demo has no stored message overrides either (conventions §10).
 	bantoMode = 'demo';
+	const demoDataProvider = createInMemoryDataProvider({
+		// `name` only, like the server's `ColumnMap::text_column` (Issue #555):
+		// `updatedAt` is a date stored as text, not free text.
+		items: { rows: sampleItems, searchFields: ['name'] }
+	});
+	// [scaffold:line-items] begin
+	addDemoQuotes(demoDataProvider);
+	// [scaffold:line-items] end
 	initBanto({
-		dataProvider: createInMemoryDataProvider({
-			// `name` only, like the server's `ColumnMap::text_column` (Issue #555):
-			// `updatedAt` is a date stored as text, not free text.
-			items: { rows: sampleItems, searchFields: ['name'] }
-		}),
+		dataProvider: demoDataProvider,
 		authProvider: demoAuthProvider,
 		notifier,
 		resources

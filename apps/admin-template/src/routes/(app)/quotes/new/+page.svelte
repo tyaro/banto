@@ -1,0 +1,29 @@
+<script lang="ts">
+	import { page } from '$app/state';
+	import { PageHeader } from '@banto/ui';
+	import * as m from '#lib/paraglide/messages.js';
+	import { quotesResource } from '#lib/banto/resources/quotes.js';
+	import ResourceDetail from '#lib/resource/ResourceDetail.svelte';
+
+	// #1359: "duplicate" opens `/quotes/new?from=<id>`.
+	const from = $derived(page.url.searchParams.get('from'));
+</script>
+
+<div class="page">
+	<PageHeader hideTitle title={m['resource.createTitle']({ resource: quotesResource.label })} />
+
+	<!-- The (app) layout does not key on the query: rebuild the form when `from` changes. -->
+	{#key from}
+		<ResourceDetail resource={quotesResource} id={null} copyFrom={from} />
+	{/key}
+</div>
+
+<style>
+	.page {
+		display: flex;
+		flex-direction: column;
+		gap: var(--banto-space-4);
+		/* Readable form width, as the items pages. */
+		max-width: 720px;
+	}
+</style>

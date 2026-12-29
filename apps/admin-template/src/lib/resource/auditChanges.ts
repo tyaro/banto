@@ -185,6 +185,8 @@ export function auditFieldLabel(resource: string, field: string): string {
 		if (field === 'mustChangePassword') return m['common.accountPasswordChange']();
 	}
 	const def = resources.find((r) => r.name === resource);
+	const own = def?.auditFieldLabel?.(field);
+	if (own) return own;
 	// `ResourceDefinition.schema` is `unknown` (admin-core does not know the form library).
 	const schema = def?.schema as { fields?: { name: string; label?: unknown }[] } | undefined;
 	const raw = schema?.fields?.find((f) => f.name === field)?.label;

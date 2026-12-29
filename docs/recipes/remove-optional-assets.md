@@ -478,7 +478,7 @@ custom では `touchKeys`）。テンプレートの配線は `/ui-demo` のカ�
 
 `pnpm scaffold --preset minimal|standard|display` は自動で外す（`full` だけが残す。
 スクリプトは `removeLineItems()`）。見積（`quotes`）と見積明細（`quote_lines`）を 1 回の保存で
-まとめて書く見本で、今あるのはサーバーとデスクトップの保存の口だけ（画面は無い）。足した所は全部
+まとめて書く見本（保存の口と画面）。既存のファイルへ足した所は全部
 `// [scaffold:line-items] begin` … `end` の印で囲んである。`items` には依存しないので、`items` を
 残すアプリでも外すアプリでも手順は同じ。**外せるのは DB を作る前だけ**（`0025` を当てた DB で
 migration のファイルを消すと、sqlx が起動を止める。作った後なら表とファイルは残し、2 以降だけ行う）。
@@ -487,8 +487,17 @@ migration のファイルを消すと、sqlx が起動を止める。作った�
 2. `core/src/quotes.rs`・`core/src/quotes/`・`core/src/rest/quotes.rs`・`core/src/rest/quotes/` を消し、
    `core/src/lib.rs`（1 つ）・`core/src/resources.rs`（2 つ）・`core/src/rest/mod.rs`（3 つ）の印の区画を消す。
 3. `src-tauri/src/lib.rs` の印の区画 2 つ（`quotes_*` コマンド・`invoke_handler` の行）を消す。
-4. `scripts/verify-architecture.mjs` の印の区画 3 つ（`DUAL_PATH`・`TAURI_READ`・`REST_READ`）を消す。
+4. `scripts/verify-architecture.mjs` の印の区画 4 つ（`DUAL_PATH`・`TAURI_READ`・`REST_READ`・
+   `RAW_JP_TS_ALLOWLIST` の見本データ）を消す。
 5. 試験: `src-tauri/src/tests.rs` の印の区画 1 つと、`core/tests/pg_smoke.rs` の区画 3 つを消す。
+6. 画面: `src/lib/banto/resources/quotes.ts`・`quotes.test.ts`・`src/lib/banto/quotes/`・
+   `src/routes/(app)/quotes/` を消し、`resources/index.ts`（2 つ）と `src/lib/banto/setup.ts`
+   （2 つ）の印の区画を消す。
+7. `messages/{ja,en}.json` の `quotes.*` と `nav.quotes` を消す。ナビの項目は定義の登録から導かれるので、
+   ほかに直す所は無い。
+8. e2e: `e2e/tests/quotes.spec.ts`・`e2e/demo/quotes.spec.ts` を消し、`e2e/visual/a11y.spec.ts` の
+   印の区画 1 つ（見積の詳細の走査）を消す。`e2e/visual/menubar.spec.ts` の `MAIN_LINKS`・`MAIN_PATHS`
+   から見積を抜く。
 
 ### システムメトリクス（`sysinfo`）を外す（ADR-0013、Issue #185）
 

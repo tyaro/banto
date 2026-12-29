@@ -15,8 +15,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DIAGONAL_MATRIX, primeMenubar, primeThemeAndAuth } from './theme';
 
 /** The production build's main nav, in order (demo-only entries are filtered out). */
-const MAIN_LINKS = ['ダッシュボード', '商品', 'ツリービュー', '設定'];
-const MAIN_PATHS = ['/dashboard', '/items', '/tree', '/settings'];
+const MAIN_LINKS = ['ダッシュボード', '商品', '見積', 'ツリービュー', '設定'];
+const MAIN_PATHS = ['/dashboard', '/items', '/quotes', '/tree', '/settings'];
 
 function mainNav(page: Page): Locator {
 	return page.getByRole('navigation', { name: '主要ナビゲーション' });

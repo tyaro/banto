@@ -285,6 +285,12 @@ export interface AppResourceDefinition extends ResourceDefinition {
 	/** Keys of the record outside the schema that the detail form edits (#1360). */
 	extraKeys?: readonly ResourceExtraKey[];
 	/**
+	 * The name the audit log's screens give a changed field that is not a
+	 * schema field, e.g. a path into a line (`/lines/12/quantity`). `null`:
+	 * the schema's label, else the name as recorded.
+	 */
+	auditFieldLabel?: (field: string) => string | null;
+	/**
 	 * Paragraphs of the demo build's annotation drawer on the list page
 	 * (ADR-0030 §7). Omit for no annotation; production builds never show it.
 	 */

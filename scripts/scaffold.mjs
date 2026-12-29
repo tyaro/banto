@@ -2270,11 +2270,13 @@ function removeConfigDrafts() {
 // --- 明細行（ヘッダー + 明細の親子入力）の作例（Issue #1360）-------------------
 //
 // docs/recipes/remove-optional-assets.md の「明細行の作例」を 1 対 1 で自動化する。見積（`quotes`）と
-// 見積明細（`quote_lines`）を 1 回の保存でまとめて書く見本で、今あるのはサーバー側だけ
-// （画面・文言・ナビ・e2e は後の PR が、自分の分の消し方と一緒に足す）:
+// 見積明細（`quote_lines`）を 1 回の保存でまとめて書く見本（画面つき）:
 // migration `0025`（両方言。標準の組だけ。業務の表なので参加の組には無い）、サービス層
 // （`core/src/quotes.rs` とその試験）、REST（`core/src/rest/quotes.rs` とその試験）、`AppResources` の欄、
-// Tauri のコマンド 5 つ、verify-architecture の分類、PostgreSQL の確認（`pg_smoke`）。
+// Tauri のコマンド 5 つ、verify-architecture の分類、PostgreSQL の確認（`pg_smoke`）。画面の側は
+// リソース定義（`resources/quotes.ts`）とその登録、`lib/banto/quotes/`（明細の表・純粋な関数・
+// デモの包み）、`routes/(app)/quotes/`、デモの包みを掛ける `setup.ts` の区画、文言（`quotes.*`・
+// `nav.quotes`）。ナビの項目は定義から導くので、navigation.ts には足していない。
 // 既存のファイルへ足した所は全部 `[scaffold:line-items]` の印で囲んであるので、ファイルごとに
 // 領域の数を突き合わせてまとめて消す（数が合わなければ「見つかりません」で落ちる）。
 //
@@ -2319,10 +2321,37 @@ function removeLineItems() {
 	// (5) アーキテクチャ検査（rule 8）: DUAL_PATH の 3 対・TAURI_READ の 2 つ・REST_READ の 2 つ。
 	cutEveryMarked(
 		VERIFY_ARCH,
-		'verify: 明細行の作例の分類（DUAL_PATH・TAURI_READ・REST_READ）除去',
+		'verify: 明細行の作例の分類（DUAL_PATH・TAURI_READ・REST_READ・見本データの許可）除去',
 		'line-items',
-		3
+		4
 	);
+
+	// (6) 画面: リソース定義と登録、作例の部品、ルート、デモの包み、文言。
+	cutEveryMarked(
+		RESOURCES_INDEX,
+		'resources: quotesResource の import と登録を除去',
+		'line-items',
+		2
+	);
+	cutEveryMarked(SETUP_TS, 'setup: デモの見積の包みを除去', 'line-items', 2);
+	removeFile(`${APP}/src/lib/banto/resources/quotes.ts`, 'resources/quotes.ts 削除');
+	removeFile(`${APP}/src/lib/banto/resources/quotes.test.ts`, 'resources/quotes.test.ts 削除');
+	removeDir(`${APP}/src/lib/banto/quotes`, 'lib/banto/quotes/（明細の表・デモの包み）削除');
+	removeDir(`${APP}/src/routes/(app)/quotes`, 'routes/(app)/quotes/ 削除');
+	for (const [file, label] of [
+		[MSG_JA, 'messages/ja'],
+		[MSG_EN, 'messages/en']
+	])
+		removeMessageKeys(file, `${label}: quotes.* / nav.quotes キー除去`, ['quotes', 'nav.quotes']);
+
+	// (7) e2e: 実サーバーと demo の spec、axe の走査の 1 件、メニューバーの試験の一覧。
+	removeFile('e2e/tests/quotes.spec.ts', 'e2e/tests/quotes.spec.ts 削除');
+	removeFile('e2e/demo/quotes.spec.ts', 'e2e/demo/quotes.spec.ts 削除');
+	cutEveryMarked('e2e/visual/a11y.spec.ts', 'a11y.spec: 見積の走査を除去', 'line-items', 1);
+	//     メニューバーの試験は主要ナビの全項目を数える。
+	const menubar = 'e2e/visual/menubar.spec.ts';
+	swapText(menubar, 'menubar.spec: MAIN_LINKS から見積除去', `'見積', `, ``);
+	swapText(menubar, 'menubar.spec: MAIN_PATHS から /quotes 除去', `'/quotes', `, ``);
 }
 
 // --- タッチ向けの画面内キー（Issue #937 T7）----------------------------------
@@ -2568,7 +2597,7 @@ function removeItems() {
 	swapText(
 		SETUP_TS,
 		'setup: デモ provider の items シード除去',
-		`createInMemoryDataProvider({\n\t\t\t// \`name\` only, like the server's \`ColumnMap::text_column\` (Issue #555):\n\t\t\t// \`updatedAt\` is a date stored as text, not free text.\n\t\t\titems: { rows: sampleItems, searchFields: ['name'] }\n\t\t})`,
+		`createInMemoryDataProvider({\n\t\t// \`name\` only, like the server's \`ColumnMap::text_column\` (Issue #555):\n\t\t// \`updatedAt\` is a date stored as text, not free text.\n\t\titems: { rows: sampleItems, searchFields: ['name'] }\n\t})`,
 		`createInMemoryDataProvider({})`
 	);
 	swapText(

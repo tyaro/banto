@@ -13,13 +13,26 @@
  * transitions take 0ms).
  */
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { filterButton } from '../grid-filter-button';
 import { DIAGONAL_MATRIX, comboLabel, primeThemeAndAuth } from './theme';
 
 async function gotoDemo(page: Page): Promise<void> {
 	await page.goto('/ui-demo');
 	await expect(page.getByRole('heading', { name: 'UI 部品の見本' })).toBeVisible();
+}
+
+/**
+ * Focus a field and let the page come to rest. Focusing a field below the fold
+ * scrolls the page, and the `scroll` event comes a frame later: a picker opened
+ * in between closes on it.
+ */
+async function focusSettled(field: Locator): Promise<void> {
+	await field.focus();
+	await field.evaluate(
+		() =>
+			new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+	);
 }
 
 test.describe('ui-demo Modal / Drawer behaviour', () => {
@@ -50,7 +63,7 @@ test.describe('ui-demo Modal / Drawer behaviour', () => {
 		await expect(modal).toBeVisible();
 		const input = modal.getByRole('textbox', { name: '期日' });
 		const calendar = page.getByRole('dialog', { name: '日付の選択' });
-		await input.focus();
+		await focusSettled(input);
 		await page.keyboard.press('Alt+ArrowDown');
 		await expect(calendar).toBeVisible();
 		await page.keyboard.press('Escape');
@@ -635,7 +648,7 @@ test.describe('ui-demo DateInput', () => {
 		const dialog = page.getByRole('dialog', { name: '日付の選択' });
 		// Same hydration race as the calendar scan below: retry the open.
 		await expect(async () => {
-			await input.focus();
+			await focusSettled(input);
 			await page.keyboard.press('Alt+ArrowDown');
 			await expect(dialog).toBeVisible({ timeout: 1000 });
 		}).toPass();
@@ -738,7 +751,7 @@ for (const combo of DIAGONAL_MATRIX) {
 		const field = page.getByRole('textbox', { name: '出荷日（2026年11月2日〜27日の平日のみ）' });
 		const dialog = page.getByRole('dialog', { name: '日付の選択' });
 		await expect(async () => {
-			await field.focus();
+			await focusSettled(field);
 			await page.keyboard.press('Alt+ArrowDown');
 			await expect(dialog).toBeVisible({ timeout: 1000 });
 		}).toPass();
@@ -774,7 +787,7 @@ test.describe('ui-demo TimeInput', () => {
 		// The heading is server-rendered, so a key pressed before hydration is
 		// lost: retry the open until the list shows (like the calendar tests).
 		await expect(async () => {
-			await input.focus();
+			await focusSettled(input);
 			await page.keyboard.press('ArrowDown');
 			await expect(list).toBeVisible({ timeout: 1000 });
 		}).toPass();
@@ -832,7 +845,7 @@ test.describe('ui-demo TimeInput', () => {
 		await input.scrollIntoViewIfNeeded();
 		// Same hydration race as above: retry the open until the list shows.
 		await expect(async () => {
-			await input.focus();
+			await focusSettled(input);
 			await page.keyboard.press('ArrowDown');
 			await expect(list).toBeVisible({ timeout: 1000 });
 		}).toPass();
@@ -853,7 +866,7 @@ for (const combo of DIAGONAL_MATRIX) {
 		const input = page.getByRole('combobox', { name: '会議の時刻（15 分刻み、9:00〜18:00）' });
 		const list = page.getByRole('listbox', { name: '時刻の一覧' });
 		await expect(async () => {
-			await input.focus();
+			await focusSettled(input);
 			await page.keyboard.press('ArrowDown');
 			await expect(list).toBeVisible({ timeout: 1000 });
 		}).toPass();
@@ -876,7 +889,7 @@ test.describe('ui-demo DateTimeInput', () => {
 		const list = dialog.getByRole('listbox', { name: '時刻の一覧' });
 		// A key pressed before hydration is lost: retry the open until it shows.
 		await expect(async () => {
-			await input.focus();
+			await focusSettled(input);
 			await page.keyboard.press('Alt+ArrowDown');
 			await expect(dialog).toBeVisible({ timeout: 1000 });
 		}).toPass();
@@ -937,7 +950,7 @@ for (const combo of DIAGONAL_MATRIX) {
 		const input = page.getByRole('textbox', { name: '開始日時' });
 		const dialog = page.getByRole('dialog', { name: '日時の選択' });
 		await expect(async () => {
-			await input.focus();
+			await focusSettled(input);
 			await page.keyboard.press('Alt+ArrowDown');
 			await expect(dialog).toBeVisible({ timeout: 1000 });
 		}).toPass();
@@ -985,7 +998,7 @@ test.describe('ui-demo Menu longer than the space beside its trigger', () => {
 	async function openByKey(page: Page, key: 'ArrowDown' | 'ArrowUp') {
 		await expect(async () => {
 			if (!(await menuOf(page).isVisible())) {
-				await triggerOf(page).focus();
+				await focusSettled(triggerOf(page));
 				await page.keyboard.press(key);
 			}
 			await expect(menuOf(page)).toBeVisible({ timeout: 2_000 });
@@ -1289,7 +1302,7 @@ for (const combo of DIAGONAL_MATRIX) {
 		const dateDialog = page.getByRole('dialog', { name: '日付の選択' });
 		// Same hydration race as the calendar scan above: retry the open.
 		await expect(async () => {
-			await booking.focus();
+			await focusSettled(booking);
 			await page.keyboard.press('Alt+ArrowDown');
 			await expect(dateDialog).toBeVisible({ timeout: 1000 });
 		}).toPass();
@@ -1302,7 +1315,7 @@ for (const combo of DIAGONAL_MATRIX) {
 			.getByRole('group', { name: '宿泊期間' })
 			.getByRole('textbox', { name: '開始日' });
 		const rangeDialog = page.getByRole('dialog', { name: '期間の選択' });
-		await start.focus();
+		await focusSettled(start);
 		await page.keyboard.press('Alt+ArrowDown');
 		await expect(rangeDialog).toBeVisible();
 		const range = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
