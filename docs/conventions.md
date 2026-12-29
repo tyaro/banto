@@ -726,6 +726,8 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
     `a_pending_password_change_is_refused_by_every_command_but_the_named_ones` が
     `generate_handler!` の一覧から拾って確かめ、通す口や呼び手を増やすと
     `only_the_named_functions_take_a_session_with_a_pending_password_change` が落ちる。
+  - **印のある人の画面の入口は `routes/(app)/+layout.ts` の load で専用の画面（`routes/password-change`）へ送る。**
+    設定などを読む前に送り、`(app)` の外でアカウントのセッションを使うルート（`panel/[id]`）は自分で中身を出さない。
   - **アクセスの判断に同期の `verify`/`identity_for` を使わない。**
     `authenticate`（`require_auth`）を通す。`require_auth` の外にあるルート
     （`check`/`identity`/`change-password`）は、クレートの中の `authenticate_gated`・

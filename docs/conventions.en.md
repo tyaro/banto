@@ -782,6 +782,10 @@ without a runtime guard are **upheld by reviewing every call site**.
     (`src-tauri/src/tests.rs`); another entry or caller that passes such a
     session fails
     `only_the_named_functions_take_a_session_with_a_pending_password_change`.
+  - **On screen, `routes/(app)/+layout.ts`'s load sends a marked session to the
+    form (`routes/password-change`)** before it reads any setting; a route
+    outside `(app)` that uses the account's session (`panel/[id]`) must hide its
+    own content.
   - **Access decisions never use the synchronous `verify`/`identity_for`**;
     they go through `authenticate` (`require_auth`). Routes not behind
     `require_auth` (`check`/`identity`/`change-password`) call the
