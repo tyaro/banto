@@ -2093,6 +2093,32 @@ async fn concurrent_admin_removals_on_postgres(url: &str) {
             .unwrap();
     assert_eq!(builtin_login, None);
 
+    // Issue #1363 on PostgreSQL: ending the sessions advances the epoch by
+    // one and moves neither `version` nor `updated_at`; the built-in row is
+    // refused.
+    let before_end: Stamps = sqlx::query_as(STAMPS_SQL)
+        .bind(target.id)
+        .fetch_one(&control)
+        .await
+        .unwrap();
+    let (ended, new_epoch) = second.end_sessions(target.id).await.unwrap();
+    assert_eq!(ended.id, target.id);
+    assert_eq!(new_epoch, before_end.0 + 1);
+    let after_end: Stamps = sqlx::query_as(STAMPS_SQL)
+        .bind(target.id)
+        .fetch_one(&control)
+        .await
+        .unwrap();
+    assert_eq!(
+        after_end,
+        (new_epoch, before_end.1, before_end.2, before_end.3)
+    );
+    let refused = first.end_sessions(builtin_id).await.unwrap_err();
+    assert!(matches!(refused, BantoError::Forbidden), "{refused:?}");
+
+    // Another transaction holds the row: the password still verifies (MVCC),
+    assert_eq!(builtin_login, None);
+
     // Another transaction holds the row: the password still verifies (MVCC),
     // the login goes on without the stamp, and the server gave the statement
     // up, so no backend is left waiting on the lock.
