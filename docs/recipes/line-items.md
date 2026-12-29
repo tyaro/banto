@@ -40,7 +40,8 @@ pnpm banto add resource orders --fields orders.json
 
 次をアプリの直下に `copy-quotes.mjs` として置き、`node copy-quotes.mjs ../banto-full` を 1 回実行する（終わったら消す）。
 **生成した `orders` のサービス・REST・リソース定義・Tauri の試験は、見本を写したもので置き換わる。** 生成した後に
-手で直していたら、先に控える。
+手で直していたら、先に控える。実行の前に、生成した状態を Git にコミットしておく（結果を差分で読め、やり直せる）。
+スクリプトは全部を読んで確かめてから、最後にまとめて書く。見本や区画が見つからなければ、何も書かずに止まる。
 
 ```js
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -61,10 +62,8 @@ const rename = (text) =>
 		['Issue date', 'Order date']
 	].reduce((s, [a, b]) => s.replaceAll(a, b), text);
 const read = (path) => readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
-function write(path, text) {
-	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, text);
-}
+const output = new Map(); // 書く内容。途中で止まったら何も書かない
+const write = (path, text) => output.set(path, text);
 const copy = (path) => write(rename(path), rename(read(join(from, path))));
 
 // 1. 見本のファイル
@@ -86,11 +85,13 @@ copy('e2e/tests/quotes.spec.ts');
 const tests = `${app}/src-tauri/src/tests.rs`;
 const sample = read(join(from, tests));
 const begin = sample.indexOf('// --- quotes: the line-items sample');
-const block = sample.slice(begin, sample.indexOf('// [scaffold:line-items] end', begin));
+const finish = sample.indexOf('// [scaffold:line-items] end', begin);
+const block = sample.slice(begin, finish);
 const mine = read(tests);
 const start = mine.indexOf('// --- orders: generated');
 const end = mine.indexOf('// [banto:add-resource:tauri-tests]');
-if (begin < 0 || start < 0 || end < start) throw new Error(`${tests} の区画が見つからない`);
+if (begin < 0 || finish < 0) throw new Error(`見本の ${tests} の区画が見つからない`);
+if (start < 0 || end < start) throw new Error(`${tests} の区画が見つからない`);
 write(tests, mine.slice(0, start) + rename(block) + mine.slice(end));
 
 // 3. 一覧のコマンドは、明細の無い型を返す
@@ -108,6 +109,12 @@ for (const locale of ['ja', 'en']) {
 			messages[rename(key)] = JSON.parse(rename(JSON.stringify(value)));
 	}
 	write(path, JSON.stringify(messages, null, '\t') + '\n');
+}
+
+// 5. ここまで来たら書く
+for (const [path, text] of output) {
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, text);
 }
 ```
 
