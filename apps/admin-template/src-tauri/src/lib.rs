@@ -84,8 +84,9 @@ use banto_server::routes::machine_tokens::{
 use banto_server::routes::{
     apply_backup_config, create_backup, delete_backup, list_users_with_permissions,
     permission_catalog_entries, record_as, record_denied_as, record_login_failed_as,
-    record_write_as, set_user_disabled, BackupToDelete, MetricsProbe, SystemInfo,
-    UserWithPermissions, MESSAGE_LANGUAGES_RESOURCE, MESSAGE_OVERRIDES_RESOURCE,
+    record_write_as, set_user_disabled, set_user_must_change_password, BackupToDelete,
+    MetricsProbe, SystemInfo, UserWithPermissions, MESSAGE_LANGUAGES_RESOURCE,
+    MESSAGE_OVERRIDES_RESOURCE,
 };
 use banto_server::{
     bind as bind_listener, bind_with_port_fallback, bind_without_fallback, lan_addrs_for_bind,
@@ -379,12 +380,20 @@ type PermissionsSource = Arc<
         + Sync,
 >;
 
+/// Whether an account must change its password before it may do anything
+/// else (Issue #1351, `UsersService::password_change_required`), by its row
+/// id. Injected so a test can change the account between this read and the
+/// read of its row ([`read_session_source`]). Handed the state's CURRENT
+/// service on every call.
+type PasswordChangeSource = Arc<dyn Fn(UsersService, i64) -> AuthFuture<bool> + Send + Sync>;
+
 /// See [`AppState::auth_io`].
 struct AuthIo {
     verify: CredentialVerifier,
     auth_mode: AuthModeSource,
     save_auth_config: AuthConfigSave,
     permissions: PermissionsSource,
+    password_change_required: PasswordChangeSource,
 }
 
 impl AuthIo {
@@ -395,6 +404,9 @@ impl AuthIo {
         Self {
             permissions: Arc::new(|users, settings, session| {
                 Box::pin(async move { read_session_permissions(&users, &settings, &session).await })
+            }),
+            password_change_required: Arc::new(|users, account_id| {
+                Box::pin(async move { users.password_change_required(account_id).await })
             }),
             verify: Arc::new(move |username, password| {
                 let users = verify_users.clone();
@@ -459,6 +471,15 @@ struct Identity {
     /// (its owner key is `local`).
     #[serde(rename = "accountId", skip_serializing_if = "Option::is_none")]
     account_id: Option<String>,
+    /// Issue #1351: `true` while the session's account must change its
+    /// password - the same field as REST's `GET /api/auth/identity`. The key
+    /// is absent otherwise. While it is `true`, `permissions` is empty and
+    /// every command but the few of [`password_change_gate`] is `Forbidden`.
+    #[serde(
+        rename = "passwordChangeRequired",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    password_change_required: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -488,12 +509,32 @@ fn identity_from(user: &UserIdentity, permissions: SessionPermissions) -> Identi
         role: user.role.to_string(),
         permissions,
         account_id: user.account_uid.clone(),
+        password_change_required: false,
+    }
+}
+
+/// The wire [`Identity`] of an account that must change its password first
+/// (Issue #1351): `passwordChangeRequired: true` and no permission - it can
+/// use none until it has, so they are not read either. The same answer as
+/// REST's `GET /api/auth/identity`.
+fn password_change_pending_identity(user: &UserIdentity) -> Identity {
+    Identity {
+        password_change_required: true,
+        ..identity_from(user, SessionPermissions::none())
     }
 }
 
 /// The wire [`Identity`] of `session` with its per-user permissions read
-/// now ([`permissions_of_session`]).
-async fn identity_of(state: &AppState, session: &DesktopSession) -> Result<Identity, BantoError> {
+/// now ([`permissions_of_session`]); of a session whose password change is
+/// pending, [`password_change_pending_identity`].
+async fn identity_of(
+    state: &AppState,
+    session: &DesktopSession,
+    password_change_required: bool,
+) -> Result<Identity, BantoError> {
+    if password_change_required {
+        return Ok(password_change_pending_identity(session.identity()));
+    }
     let permissions = permissions_of_session(state, session).await?;
     Ok(identity_from(session.identity(), permissions))
 }
@@ -536,6 +577,85 @@ async fn read_session_permissions(
         }
     }
 }
+
+/// "This account must change its password first" (Issue #1351) for the
+/// webview session - the Tauri twin of `banto_server::AuthState`'s
+/// `Authorized` (conventions section 6).
+///
+/// Refusing is the default, and letting such a session through is said by
+/// name. A module of its own so that the fields are private to it: outside,
+/// the session of a [`Gated`] comes out only through [`Gated::enforce`] or
+/// [`Gated::allowing_password_change`].
+///
+/// - Everything that validates the session - [`current_session`],
+///   [`current_session_at`], [`authorized_session`], and the guards on them
+///   ([`require_role`], [`require_role_with_permissions`],
+///   [`require_permission`], `require_config`, [`session_permissions`]) -
+///   refuses a marked account's session with `BantoError::Forbidden`. No
+///   variant is added to `BantoError` (derived apps match it exhaustively),
+///   and no `denied` audit row is written, as on REST.
+/// - The session is answered only by `auth_check`, `auth_identity` and
+///   `auth_resolve` (which say `passwordChangeRequired: true` and no
+///   permissions) and `auth_change_password`. `auth_logout` validates
+///   nothing. They go through [`session_allowing_password_change`],
+///   [`displayed_session`] and [`resolve_body`]; a test counts the callers.
+/// - The mark is read from the store on every command, before the account's
+///   row ([`read_session_source`]). The no-login session has no account and
+///   is never held to it.
+mod password_change_gate {
+    use banto_core::BantoError;
+
+    /// Whether the account of a session must change its password, as read
+    /// from the store just before the account's row.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) struct PasswordChangeMark(bool);
+
+    impl PasswordChangeMark {
+        /// A session with no account behind it (auth-disabled mode's
+        /// synthetic session): nothing to change.
+        pub(super) const NO_ACCOUNT: Self = Self(false);
+
+        /// What `UsersService::password_change_required` answered.
+        pub(super) fn read(required: bool) -> Self {
+            Self(required)
+        }
+    }
+
+    /// A session that IS valid, together with whether its account must
+    /// change its password before it may do anything else.
+    #[derive(Debug)]
+    pub(super) struct Gated<T> {
+        value: T,
+        mark: PasswordChangeMark,
+    }
+
+    impl<T> Gated<T> {
+        pub(super) fn new(value: T, mark: PasswordChangeMark) -> Self {
+            Self { value, mark }
+        }
+
+        /// The session, unless a password change is pending
+        /// (`BantoError::Forbidden`). What every command does that is not one
+        /// of the few below.
+        pub(super) fn enforce(self) -> Result<T, BantoError> {
+            if self.mark.0 {
+                Err(BantoError::Forbidden)
+            } else {
+                Ok(self.value)
+            }
+        }
+
+        /// The session EVEN IF a password change is pending, and whether one
+        /// is. Only for what a marked account needs to get out of that
+        /// state: `auth_check`, `auth_identity`, `auth_resolve` and
+        /// `auth_change_password`. A test counts the callers; do not add one
+        /// without changing conventions section 6.
+        pub(super) fn allowing_password_change(self) -> (T, bool) {
+            (self.value, self.mark.0)
+        }
+    }
+}
+use password_change_gate::{Gated, PasswordChangeMark};
 
 /// The current session AND the permissions it holds, as ONE authorization
 /// (ADR-0034 §6; the Tauri twin of
@@ -586,19 +706,43 @@ async fn authorized_session(
 /// the permissions read is simply read once more, so the screen is told
 /// about the session the slot holds now rather than about none. Nothing is
 /// authorized by this answer - never use it for a guard.
+///
+/// Issue #1351: one of the few places that answer a session whose account
+/// must change its password ([`password_change_gate`]) - the screen has to
+/// learn that it must. The third value says so; the permissions are then
+/// empty and were not read.
 async fn displayed_session(
     state: &AppState,
-) -> Result<Option<(DesktopSession, SessionPermissions)>, BantoError> {
+) -> Result<Option<(DesktopSession, SessionPermissions, bool)>, BantoError> {
     for _ in 0..2 {
-        let Some((session, settled_seq)) = current_session_at(state, OnStale::Adopt).await? else {
+        let Some((gated, settled_seq)) = gated_session_at(state, OnStale::Adopt).await? else {
             return Ok(None);
         };
+        let (session, password_change_required) = gated.allowing_password_change();
+        if password_change_required {
+            // Nothing awaited since the settle: the pair is the slot's.
+            return Ok(Some((session, SessionPermissions::none(), true)));
+        }
         let permissions = permissions_of_session(state, &session).await?;
         if read_slot(state).1 == settled_seq {
-            return Ok(Some((session, permissions)));
+            return Ok(Some((session, permissions, false)));
         }
     }
     Ok(None)
+}
+
+/// The current session EVEN IF its account must change its password first,
+/// and whether it must (Issue #1351, [`password_change_gate`]). Only for the
+/// commands a marked account needs to get out of that state: `auth_check`
+/// and `auth_change_password`. Everything else takes [`current_session`] or
+/// a guard built on it, which refuse such a session. A test counts the
+/// callers; do not add one without changing conventions section 6.
+async fn session_allowing_password_change(
+    state: &AppState,
+) -> Result<Option<(DesktopSession, bool)>, BantoError> {
+    Ok(gated_session_at(state, OnStale::Adopt)
+        .await?
+        .map(|(gated, _)| gated.allowing_password_change()))
 }
 
 /// The current session ([`current_session`], re-validated) and the
@@ -669,6 +813,11 @@ impl DesktopSession {
 /// CURRENT session's binding (valid iff `fresh` reports exactly it) - the
 /// same answer the pre-#260 `settle_session` gave in that case, so ordinary
 /// commands keep their behavior; only `auth_resolve` reports the staleness.
+///
+/// Issue #1351: a valid session whose account must change its password is
+/// `Err(BantoError::Forbidden)` here ([`password_change_gate`]) - the session
+/// is kept and this command is refused. So is every guard built on this
+/// function ([`require_role`]) or on [`authorized_session`].
 async fn current_session(state: &AppState) -> Result<Option<DesktopSession>, BantoError> {
     Ok(current_session_at(state, OnStale::Adopt)
         .await?
@@ -708,43 +857,113 @@ fn settled_pair(settled: Settled, on_stale: OnStale) -> Option<(DesktopSession, 
 /// snapshot of the slot (the session IS what the slot held at that `seq`).
 /// A caller that awaits afterwards compares this `seq` with the slot's to
 /// learn whether its session is still the slot's ([`authorized_session`]).
+///
+/// Issue #1351: refuses a session whose account must change its password
+/// (`Err(BantoError::Forbidden)`, after the settle - a session that ended is
+/// "no session" first). The form that leaves that decision to the caller is
+/// [`gated_session_at`].
 async fn current_session_at(
     state: &AppState,
     on_stale: OnStale,
 ) -> Result<Option<(DesktopSession, u64)>, BantoError> {
-    let (cached, seq_at_entry) = read_slot(state);
-    let Some(cached) = cached else {
-        return Ok(None);
-    };
-    let fresh = read_session_source(state, &cached).await?;
-    Ok(settled_pair(
-        settle_session(state, &cached, fresh, seq_at_entry),
-        on_stale,
-    ))
+    match gated_session_at(state, on_stale).await? {
+        Some((gated, seq)) => Ok(Some((gated.enforce()?, seq))),
+        None => Ok(None),
+    }
+}
+
+/// [`current_session_at`] that does not decide about a pending password
+/// change itself (Issue #1351, the Tauri twin of
+/// `banto_server::AuthState`'s crate-internal `authenticate_gated`): the
+/// caller gets a [`Gated`] and has to say what it does with it -
+/// [`Gated::enforce`] (refuse; what [`current_session_at`] does for every
+/// guard) or [`Gated::allowing_password_change`] (the few commands a marked
+/// account needs).
+///
+/// The mark is read BEFORE the account's row ([`read_session_source`]), and
+/// it is paired only with a session of the binding it was read for:
+///
+/// - the slot was not re-bound: the settled session is `cached`'s binding;
+/// - the slot was re-bound to the same binding (the same account signed in
+///   again at the same `auth_epoch`): the row read after the mark still has
+///   that epoch, so no mark was set in between;
+/// - the slot was re-bound to ANOTHER binding ([`OnStale::Adopt`]; e.g. this
+///   account's own password change, or another account's login): the mark
+///   read says nothing about it, so everything is read once more. A slot
+///   re-bound again during that second round is "no session" for this
+///   command (nothing is written; the client asks again), like
+///   [`displayed_session`].
+async fn gated_session_at(
+    state: &AppState,
+    on_stale: OnStale,
+) -> Result<Option<(Gated<DesktopSession>, u64)>, BantoError> {
+    for _ in 0..2 {
+        let (cached, seq_at_entry) = read_slot(state);
+        let Some(cached) = cached else {
+            return Ok(None);
+        };
+        let SourceRead { fresh, mark } = read_session_source(state, &cached).await?;
+        let rebound_to_same = match settle_session(state, &cached, fresh, seq_at_entry) {
+            Settled::Stale {
+                valid_now: Some(now),
+                ..
+            } if on_stale == OnStale::Adopt && !same_binding(&now, &cached) => continue,
+            settled => settled,
+        };
+        return Ok(settled_pair(rebound_to_same, on_stale)
+            .map(|(session, seq)| (Gated::new(session, mark), seq)));
+    }
+    Ok(None)
+}
+
+/// What [`read_session_source`] read: the session's source, and the account's
+/// password-change mark read just before it.
+struct SourceRead {
+    fresh: Option<DesktopSession>,
+    mark: PasswordChangeMark,
 }
 
 /// What the store says NOW about the session `cached` stands for: the
 /// `users` row for an account session, or - for the synthetic session - the
 /// synthetic identity with the mode's current role while auth-disabled mode
 /// is on (`None` once it is off).
+///
+/// Issue #1351: for an account session the password-change mark is read
+/// FIRST, then the row. Whatever sets the mark on an existing account
+/// advances its `auth_epoch` in the same `UPDATE` (conventions section 6),
+/// so a mark set after it was read here is caught by the row that follows:
+/// the epoch no longer matches and [`settle_session`] ends the session. Do
+/// not swap the two reads. A mark that cannot be read is `Err` like a row
+/// that cannot: the command fails and the session stays. The synthetic
+/// session has no account and is never asked about.
 async fn read_session_source(
     state: &AppState,
     cached: &DesktopSession,
-) -> Result<Option<DesktopSession>, BantoError> {
+) -> Result<SourceRead, BantoError> {
     Ok(match cached {
-        DesktopSession::Account(session) => state
-            .users
-            .get_by_username(&session.username)
-            .await?
-            .map(DesktopSession::Account),
+        DesktopSession::Account(session) => {
+            let mark = PasswordChangeMark::read(
+                (state.auth_io.password_change_required)(state.users.clone(), session.id).await?,
+            );
+            let fresh = state
+                .users
+                .get_by_username(&session.username)
+                .await?
+                .map(DesktopSession::Account);
+            SourceRead { fresh, mark }
+        }
         DesktopSession::AuthDisabledLocal(session) => {
             let config = state.settings.auth_config().await?;
-            config.disabled.then(|| {
+            let fresh = config.disabled.then(|| {
                 DesktopSession::AuthDisabledLocal(UserIdentity {
                     role: config.disabled_role,
                     ..session.clone()
                 })
-            })
+            });
+            SourceRead {
+                fresh,
+                mark: PasswordChangeMark::NO_ACCOUNT,
+            }
         }
     })
 }
@@ -1578,9 +1797,18 @@ async fn logout_body(state: &AppState) -> Result<LogoutResult, BantoError> {
 /// Issue #204: validated like every other command ([`current_session`]), so
 /// a session ended by a change to its account reports "logged out" here
 /// too, not just on the next guarded command.
+///
+/// Issue #1351: a session whose account must change its password IS logged
+/// in (`true`), like REST's `GET /api/auth/check`; `auth_identity` says that
+/// it must.
 #[tauri::command]
 async fn auth_check(state: State<'_, AppState>) -> Result<bool, BantoError> {
-    Ok(current_session(&state).await?.is_some())
+    auth_check_body(&state).await
+}
+
+/// Body of [`auth_check`] (testable with a plain `&AppState`).
+async fn auth_check_body(state: &AppState) -> Result<bool, BantoError> {
+    Ok(session_allowing_password_change(state).await?.is_some())
 }
 
 /// Issue #204: the CURRENT identity (role/display name as stored now).
@@ -1595,7 +1823,12 @@ async fn auth_identity_body(state: &AppState) -> Result<Option<Identity>, BantoE
     // One snapshot to the end of the permissions read (ADR-0034 §6).
     Ok(displayed_session(state)
         .await?
-        .map(|(session, permissions)| identity_from(session.identity(), permissions)))
+        .map(
+            |(session, permissions, password_change_required)| Identity {
+                password_change_required,
+                ..identity_from(session.identity(), permissions)
+            },
+        ))
 }
 
 /// Issue #260 (design §5.3): the frontend provider's `resolve()` - the
@@ -1631,7 +1864,10 @@ async fn resolve_body(state: &AppState) -> Result<AuthResolveResult, BantoError>
             stale: false,
         });
     };
-    let fresh = read_session_source(state, &cached).await?;
+    // Issue #1351: the mark is the one read before the row; it is paired
+    // below with the session settled from that row (a re-bound slot is
+    // `stale` here, so there is no other session to pair it with).
+    let SourceRead { fresh, mark } = read_session_source(state, &cached).await?;
     Ok(match settle_session(state, &cached, fresh, seq_at_entry) {
         Settled::Stale { .. } => AuthResolveResult {
             identity: None,
@@ -1647,8 +1883,15 @@ async fn resolve_body(state: &AppState) -> Result<AuthResolveResult, BantoError>
         } => {
             // Issue #697: the permissions are read after the settle (they
             // are not part of the binding, so they do not move `seq`).
+            // Issue #1351: the screen is told about a session whose password
+            // change is pending too (`passwordChangeRequired`, no
+            // permissions) - nothing is authorized by this answer.
             let identity = match session.as_ref() {
-                Some(session) => Some(identity_of(state, session).await?),
+                Some(session) => {
+                    let (session, password_change_required) =
+                        Gated::new(session, mark).allowing_password_change();
+                    Some(identity_of(state, session, password_change_required).await?)
+                }
                 None => None,
             };
             // ADR-0034 §6 (cross-review of PR #862): that read awaited, and
@@ -1706,11 +1949,16 @@ async fn change_own_password(
     current_password: &str,
     new_password: &str,
 ) -> Result<ChangePasswordResult, BantoError> {
-    let identity = match current_session(state).await? {
-        Some(DesktopSession::Account(identity)) => identity,
+    // Issue #1351: this is how an account that must change its password
+    // gets out of that state, so such a session is taken here
+    // ([`session_allowing_password_change`]). A successful change clears the
+    // mark in the same `UPDATE` (`UsersService::change_password`), and the
+    // re-bound session below is then an ordinary one.
+    let identity = match session_allowing_password_change(state).await? {
+        Some((DesktopSession::Account(identity), _)) => identity,
         // The synthetic auth-disabled session owns no credentials: never let
         // it change a real account that happens to be named "local".
-        Some(DesktopSession::AuthDisabledLocal(_)) => return Err(BantoError::Forbidden),
+        Some((DesktopSession::AuthDisabledLocal(_), _)) => return Err(BantoError::Forbidden),
         None => return Err(BantoError::Unauthorized),
     };
     let new_epoch = state
@@ -5138,6 +5386,10 @@ async fn permissions_catalog_body(state: &AppState) -> Result<Vec<PermissionEntr
 }
 
 /// `admin`-only (spec M10): create an additional account.
+///
+/// `must_change_password` (Issue #1351; `mustChangePassword` on the wire,
+/// the same optional field as REST's `POST /api/users` body, `false` when
+/// left out): the new account has to change its password at its first login.
 #[tauri::command]
 async fn users_create(
     state: State<'_, AppState>,
@@ -5145,23 +5397,41 @@ async fn users_create(
     password: String,
     display_name: String,
     role: Role,
+    must_change_password: Option<bool>,
 ) -> Result<UserIdentityView, BantoError> {
-    users_create_body(&state, &username, &password, &display_name, role).await
+    users_create_body(
+        &state,
+        &username,
+        &password,
+        &display_name,
+        role,
+        must_change_password.unwrap_or(false),
+    )
+    .await
 }
 
 /// Body of [`users_create`] (spec M14 pattern) so its authz + audit behavior
-/// is testable with a plain `&AppState` (Issue #204's session tests).
+/// is testable with a plain `&AppState` (Issue #204's session tests). The
+/// audit detail is REST's: `mustChangePassword` is in it only when the
+/// account was marked.
 async fn users_create_body(
     state: &AppState,
     username: &str,
     password: &str,
     display_name: &str,
     role: Role,
+    must_change_password: bool,
 ) -> Result<UserIdentityView, BantoError> {
     let actor = require_role(state, Role::Admin, "users").await?;
     let identity = state
         .users
-        .create_user(username, password, display_name, role)
+        .create_user_with_password_change(
+            username,
+            password,
+            display_name,
+            role,
+            must_change_password,
+        )
         .await?;
     record_ok(
         &state.audit,
@@ -5169,7 +5439,12 @@ async fn users_create_body(
         "create",
         "users",
         Some(&identity.id.to_string()),
-        Some(admin_template_core::users::user_create_detail(&identity)),
+        Some(
+            admin_template_core::users::user_create_detail_with_password_change(
+                &identity,
+                must_change_password,
+            ),
+        ),
     )
     .await;
     Ok(identity.into())
@@ -5263,26 +5538,44 @@ async fn users_reset_password(
     state: State<'_, AppState>,
     id: i64,
     new_password: String,
+    must_change_password: Option<bool>,
 ) -> Result<(), BantoError> {
-    users_reset_password_body(&state, id, &new_password).await
+    users_reset_password_body(
+        &state,
+        id,
+        &new_password,
+        must_change_password.unwrap_or(false),
+    )
+    .await
 }
 
 /// Body of [`users_reset_password`] (spec M14 pattern, see
 /// [`users_create_body`]).
+///
+/// `must_change_password` (Issue #1351; `mustChangePassword` on the wire,
+/// the same optional field as REST's `POST /api/users/{id}/reset-password`
+/// body, `false` when left out): the account has to change the new password
+/// at its next login. `false` clears a mark that was set. The audit detail
+/// is REST's: it says only whether the reset moved the mark (`None` when it
+/// did not), never the password.
 async fn users_reset_password_body(
     state: &AppState,
     id: i64,
     new_password: &str,
+    must_change_password: bool,
 ) -> Result<(), BantoError> {
     let actor = require_role(state, Role::Admin, "users").await?;
-    state.users.reset_password(id, new_password).await?;
+    let (previous, updated) = state
+        .users
+        .reset_password_with_password_change(id, new_password, must_change_password)
+        .await?;
     record_ok(
         &state.audit,
         &actor,
         "password_reset",
         "users",
         Some(&id.to_string()),
-        None,
+        admin_template_core::users::user_password_reset_detail(&previous, &updated),
     )
     .await;
     Ok(())
@@ -5357,6 +5650,59 @@ async fn users_set_disabled_body(
 ) -> Result<UserWithPermissions, BantoError> {
     let acting = require_role(state, Role::Admin, "users").await?;
     let outcome = set_user_disabled(&state.users, id, disabled, Some(acting.id), version).await?;
+    if let Some((action, detail)) = outcome.audit.clone() {
+        record_ok(
+            &state.audit,
+            &acting,
+            action,
+            "users",
+            Some(&id.to_string()),
+            Some(detail),
+        )
+        .await;
+    }
+    outcome.into_response(&state.users).await
+}
+
+/// `admin`-only (Issue #1351): ask an account to change its password at its
+/// next login (`must_change_password = true`; `mustChangePassword` on the
+/// wire) or take that back, while its password stays what it is - the twin
+/// of REST's `PUT /api/users/{id}/must-change-password`. Asking ends every
+/// session of the account (LAN and desktop); the built-in row and the
+/// caller's own account are refused
+/// (`UsersService::set_must_change_password`). `version` is the
+/// optimistic-lock check of [`users_update`]. Returns the row with its
+/// permissions, like REST.
+#[tauri::command]
+async fn users_set_must_change_password(
+    state: State<'_, AppState>,
+    id: i64,
+    must_change_password: bool,
+    version: Option<i64>,
+) -> Result<UserWithPermissions, BantoError> {
+    users_set_must_change_password_body(&state, id, must_change_password, version).await
+}
+
+/// Body of [`users_set_must_change_password`] (spec M14 pattern, see
+/// [`users_create_body`]). The acting id comes from the session
+/// `require_role` just verified, as in [`users_set_disabled_body`]; the
+/// audit row (`require_password_change` / `clear_password_change`) is the
+/// one REST records, and none is written when nothing changed.
+async fn users_set_must_change_password_body(
+    state: &AppState,
+    id: i64,
+    must_change_password: bool,
+    version: Option<i64>,
+) -> Result<UserWithPermissions, BantoError> {
+    let acting = require_role(state, Role::Admin, "users").await?;
+    let outcome = set_user_must_change_password(
+        &state.users,
+        id,
+        must_change_password,
+        Some(acting.id),
+        version,
+    )
+    .await?;
     if let Some((action, detail)) = outcome.audit.clone() {
         record_ok(
             &state.audit,
@@ -7085,6 +7431,7 @@ pub fn run() {
             permissions_catalog,
             users_delete,
             users_set_disabled,
+            users_set_must_change_password,
             audit_log_list,
             audit_log_export,
             audit_log_save_csv,

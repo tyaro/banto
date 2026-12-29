@@ -703,3 +703,24 @@ async fn rest_and_tauri_share_the_lock_the_gates_and_the_audit_shape() {
     );
     server.stop().await;
 }
+
+/// Issue #1351: every config command, for a session whose account must
+/// change its password (the part of
+/// `a_pending_password_change_is_refused_by_every_command_but_the_named_ones`
+/// that goes away with the config drafts).
+#[tokio::test]
+async fn a_pending_password_change_is_refused_by_every_config_command() {
+    let state = config_state().await;
+    let mut events = state.events.subscribe();
+    login_as_marked_admin(&state).await;
+
+    let refused = assert_all_refused_for_the_pending_change(call_every_command(&state).await);
+    assert_eq!(refused, CONFIG_COMMANDS_CALLED);
+    assert!(matches!(
+        require_config(&state, ConfigDuty::Read).await,
+        Err(BantoError::Forbidden)
+    ));
+    assert!(config_audit(&state).await.is_empty());
+    assert!(announced(&mut events).is_empty());
+    assert_the_refusals_left_no_trace(&state, "newcomer").await;
+}
