@@ -266,7 +266,7 @@
 	// `after` (attachments) save immediately and have nothing to guard.
 	const guard = guardUnsavedChanges({
 		isDirty: () => storeReady && store.isDirty,
-		isSaving: () => formResource?.saving ?? false
+		isSaving
 	});
 
 	/**
@@ -276,7 +276,7 @@
 	 */
 	/** #591 review: a save is in flight - the host waits instead of offering to discard it. */
 	export function isSaving(): boolean {
-		return formResource?.saving ?? false;
+		return (formResource?.saving ?? false) || rereading;
 	}
 
 	export function hasPendingChanges(): boolean {
@@ -386,6 +386,8 @@
 	} | null = $state(null);
 	/** Fetching the latest record for a conflict that came without `current`. */
 	let resolving = $state(false);
+	/** `savedRow` is reading what was just saved: part of that save, so nothing to discard yet. */
+	let rereading = $state(false);
 	let formPanel: HTMLElement | undefined = $state();
 
 	function saveButton(): HTMLButtonElement | null {
@@ -558,6 +560,7 @@
 	): Promise<Record<string, unknown> | null> {
 		if (isNew || !onSaved || missingExtraKeys(extraKeys, sent, row).length === 0) return row;
 		resolving = true;
+		rereading = true;
 		try {
 			const read = await getDataProvider().getOne<Record<string, unknown>>(def.name, parsedId);
 			return missingExtraKeys(extraKeys, sent, read).length === 0 ? read : null;
@@ -565,6 +568,7 @@
 			return null;
 		} finally {
 			resolving = false;
+			rereading = false;
 		}
 	}
 

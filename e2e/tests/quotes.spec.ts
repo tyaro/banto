@@ -266,6 +266,51 @@ test('a save answered without the lines reads the quote again; a failed read wri
 	}
 });
 
+test('closing the drawer while the saved quote is read again waits, and offers no discard', async () => {
+	const quote = await createQuote('読み直し中', [line('緑茶', 1, 100)]);
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	let saving = false;
+	let reading = false;
+	const holdRead = async (route: Route) => {
+		const method = route.request().method();
+		if (method === 'PUT') {
+			saving = true;
+			const response = await route.fetch();
+			const body = (await response.json()) as Partial<Quote>;
+			delete body.lines;
+			await route.fulfill({ response, json: body });
+			return;
+		}
+		if (method === 'GET' && saving) {
+			reading = true;
+			await held;
+		}
+		await route.continue();
+	};
+	const drawer = await openDrawer(quote.id);
+	const discard = page.getByRole('button', { name: '変更を取り消す' });
+	await page.route(/\/api\/quotes\/\d+$/, holdRead);
+	try {
+		await button('行を追加').click();
+		await fillLine(2, line('水', 1, 50));
+		await save();
+		await expect.poll(() => reading).toBe(true);
+		// The quote IS saved: "discard your changes?" would be a lie.
+		await page.keyboard.press('Escape');
+		await expect(discard).toHaveCount(0);
+		await expect(drawer).toBeVisible();
+		release();
+		await expect(button('保存')).toBeEnabled();
+		await page.keyboard.press('Escape');
+		await expect(drawer).toBeHidden();
+		await expect(discard).toHaveCount(0);
+	} finally {
+		release();
+		await page.unroute(/\/api\/quotes\/\d+$/, holdRead);
+	}
+});
+
 test("a conflict in the lines alone asks, and taking theirs keeps this form's other input", async () => {
 	const quote = await createQuote('競合1', [line('緑茶', 2, 100), line('水', 1, 50)]);
 	await openPage(quote.id);
