@@ -14,6 +14,8 @@
  */
 import { resources } from '#lib/banto/resources/index.js';
 import { formatStoredDateTime } from '#lib/banto/dateTime.js';
+import { roleLabel } from '#lib/banto/roleLabel.js';
+import { sessionKindLabel } from '#lib/banto/sessionKind.js';
 import * as m from '#lib/paraglide/messages.js';
 
 export interface AuditChange {
@@ -60,6 +62,42 @@ export function auditRefusalReason(
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * The detail of a forced logout (Issue #1363) as labelled values: `revoke` on
+ * `sessions` (`{ username, kind, startedAt }`) and `end_sessions` on `users`
+ * (`{ username, role }`). `null` for anything else, or a detail that is not of
+ * that shape (the screen then keeps the JSON).
+ */
+export function auditSessionFields(
+	action: string | null | undefined,
+	resource: string | null | undefined,
+	detail: string | null | undefined
+): { label: string; value: string }[] | null {
+	const revoke = action === 'revoke' && resource === 'sessions';
+	if (!(revoke || (action === 'end_sessions' && resource === 'users')) || !detail) return null;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(detail);
+	} catch {
+		return null;
+	}
+	const { username, kind, startedAt, role } = (parsed ?? {}) as Record<string, unknown>;
+	if (typeof username !== 'string') return null;
+	const out = [{ label: m['common.username'](), value: username }];
+	if (revoke) {
+		if (typeof kind !== 'string' || typeof startedAt !== 'string') return null;
+		out.push({ label: m['settings.sessionsColKind'](), value: sessionKindLabel(kind) });
+		out.push({
+			label: m['settings.sessionsColStarted'](),
+			value: formatStoredDateTime(startedAt)
+		});
+	} else {
+		if (typeof role !== 'string') return null;
+		out.push({ label: m['common.role'](), value: roleLabel(role) });
+	}
+	return out;
 }
 
 /**

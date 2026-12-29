@@ -166,6 +166,7 @@ export {
 export {
 	createTauriDataProvider,
 	createTauriAuthProvider,
+	type TauriAuthProvider,
 	type TauriInvokeOptions,
 	type TauriAuthProviderOptions
 } from './providers/tauri';

@@ -4,6 +4,7 @@ import { isAuditLogAvailable } from '#lib/banto/auditLogAdmin.js';
 import { isBackupsAvailable } from '#lib/banto/backupsAdmin.js';
 import { tauri } from './shared';
 import { SETTINGS_CATEGORIES, type SettingsCategoryId } from './categories';
+import { securityCards } from './securityCards';
 
 /**
  * Visible-category subset for the whole `settings/` route group
@@ -22,20 +23,23 @@ export async function load({ parent }) {
 	const auditAvailable = isAuditLogAvailable();
 	const backupsAvailable = isBackupsAvailable();
 
-	// ESCAPE HATCH (spec M11, mirrors step-1's comment / `auth_config_apply`'s
-	// Rust doc comment): while login-not-required mode is CURRENTLY on, any
-	// role may still reach the security category - otherwise a synthetic
-	// session below `admin` (e.g. a kiosk set to `viewer`) could never turn
-	// auth back on.
-	const canManageAuthMode = isAdmin(sessionStore.role) || sessionStore.authDisabled;
+	const security = securityCards({
+		tauri,
+		role: sessionStore.role,
+		authDisabled: sessionStore.authDisabled,
+		publicViewer: sessionStore.publicViewer
+	});
 
 	const visible: Record<SettingsCategoryId, boolean> = {
 		appearance: true,
 		account: !sessionStore.device,
 		connectivity: isAdmin(sessionStore.role),
 		data: isAdmin(sessionStore.role) && (auditAvailable || backupsAvailable),
-		security: tauri && canManageAuthMode
+		security: security.authMode || security.sessions
 	};
 
-	return { categories: SETTINGS_CATEGORIES.filter((category) => visible[category.id]) };
+	return {
+		categories: SETTINGS_CATEGORIES.filter((category) => visible[category.id]),
+		securityCards: security
+	};
 }

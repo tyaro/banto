@@ -166,6 +166,18 @@ function seqOf(value: unknown): number | undefined {
 	return typeof seq === 'number' ? seq : undefined;
 }
 
+/** What {@link createTauriAuthProvider} returns. */
+export interface TauriAuthProvider extends AuthProvider {
+	/**
+	 * Invoke an app command that may re-bind this window's session slot and
+	 * answers `{ seq }` (Issue #1363: `users_end_sessions` on one's own
+	 * account). The `seq` is taken in the same way as `changePassword`'s: the
+	 * credential revision follows, and listeners hear the change. A rejection
+	 * is a `ProviderError`, as for the other state-changing commands.
+	 */
+	runSessionCommand<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
+}
+
 /**
  * Standard `AuthProvider` for the Tauri webview (spec §3.3), backed by the
  * `auth_login` / `auth_logout` / `auth_resolve` / `auth_status` /
@@ -195,7 +207,7 @@ function seqOf(value: unknown): number | undefined {
  * reported that way is notified once - from the command's end, not from
  * `resolve()`.
  */
-export function createTauriAuthProvider(options: TauriAuthProviderOptions): AuthProvider {
+export function createTauriAuthProvider(options: TauriAuthProviderOptions): TauriAuthProvider {
 	const call = makeCaller(options.invoke);
 	const opPendingTimeoutMs = options.opPendingTimeoutMs ?? DEFAULT_OP_PENDING_TIMEOUT_MS;
 
@@ -292,6 +304,10 @@ export function createTauriAuthProvider(options: TauriAuthProviderOptions): Auth
 
 		async logout(): Promise<void> {
 			await runOp<unknown>('auth_logout', undefined, seqOf);
+		},
+
+		async runSessionCommand<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+			return runOp<T>(cmd, args, seqOf);
 		},
 
 		/**

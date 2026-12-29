@@ -59,6 +59,7 @@
 	import {
 		auditDetailRest,
 		auditRefusalReason,
+		auditSessionFields,
 		parseAuditChanges
 	} from '#lib/resource/auditChanges.js';
 	import { auditTargetHref } from '#lib/resource/auditTarget.js';
@@ -78,6 +79,8 @@
 		enable: m['audit.actionEnable'](),
 		require_password_change: m['audit.actionRequirePasswordChange'](),
 		clear_password_change: m['audit.actionClearPasswordChange'](),
+		revoke: m['audit.actionRevoke'](),
+		end_sessions: m['audit.actionEndSessions'](),
 		login: m['audit.actionLogin'](),
 		login_failed: m['audit.actionLoginFailed'](),
 		logout: m['audit.actionLogout'](),
@@ -97,6 +100,11 @@
 		tauri: m['audit.originTauri'](),
 		rest: m['audit.originRest']()
 	};
+
+	// Resources are shown by their names; only the session list's has a word.
+	function resourceLabel(resource: string): string {
+		return resource === 'sessions' ? m['audit.resourceSessions']() : resource;
+	}
 
 	function actionLabel(action: string): string {
 		return actionLabels[action] ?? action;
@@ -150,7 +158,8 @@
 			accessor: 'resource',
 			width: 110,
 			filterable: true,
-			filterType: 'text'
+			filterType: 'text',
+			format: (value) => resourceLabel(String(value))
 		},
 		{
 			id: 'entityId',
@@ -369,6 +378,9 @@
 	// #597: an `update` record with `changes` shows the field table instead of
 	// the raw JSON (the rest of detail stays below); older records and other operations keep the JSON.
 	const selectedChanges = $derived.by(() => parseAuditChanges(selected?.action, selected?.detail));
+	const selectedSessionFields = $derived.by(() =>
+		auditSessionFields(selected?.action, selected?.resource, selected?.detail)
+	);
 	const selectedReason = $derived.by(() => auditRefusalReason(selected?.action, selected?.detail));
 	// #597 stage 2: the link to the record the audit record is about (none for
 	// delete, an unregistered resource, or no entity id). Sample rows (demo) have
@@ -525,7 +537,7 @@
 				<dt>{m['audit.colAction']()}</dt>
 				<dd>{actionLabel(selected.action)}</dd>
 				<dt>{m['audit.colResource']()}</dt>
-				<dd>{selected.resource}</dd>
+				<dd>{resourceLabel(selected.resource)}</dd>
 				<dt>{m['audit.colEntityId']()}</dt>
 				<dd>
 					{selected.entityId ?? '-'}
@@ -544,6 +556,10 @@
 						label={resultLabel(selected.result)}
 					/>
 				</dd>
+				{#each selectedSessionFields ?? [] as field (field.label)}
+					<dt>{field.label}</dt>
+					<dd>{field.value}</dd>
+				{/each}
 				{#if selectedReason}
 					<dt>{m['audit.colReason']()}</dt>
 					<dd>
@@ -560,7 +576,7 @@
 					<h4>{m['audit.detailJson']()}</h4>
 					<pre>{selectedRest}</pre>
 				{/if}
-			{:else if selectedDetail}
+			{:else if selectedDetail && !selectedSessionFields}
 				<h4>{m['audit.detailJson']()}</h4>
 				<pre>{selectedDetail}</pre>
 			{/if}
