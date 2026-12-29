@@ -64,7 +64,7 @@ pub use check::{AttachmentRef, FileCheck, SizeMismatch};
 pub use location::{base_dir_for_target, legacy_base_dir, postgres_storage_key, sqlite_base_dir};
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use banto_core::datetime::iso8601_utc_from_system_time;
 use banto_core::{BantoError, FieldError};
@@ -1244,6 +1244,147 @@ impl AttachmentsService {
         }
         Ok(deleted)
     }
+
+    /// Remove the attachments of one record for good, **files first**: for
+    /// each attachment the thumbnail and the body are removed, and only then
+    /// its row. For a caller that repeats it until nothing is left - purging
+    /// a record from the trash (Issue #1361, docs/design/trash-design.md
+    /// section 7) - where [`AttachmentsService::delete_for_record`] (row
+    /// first, a file that cannot be removed is logged and left behind) would
+    /// lose track of a file. `now` is the caller's clock (pass
+    /// `SystemTime::now()`).
+    ///
+    /// Two kinds of attachment keep their row, and are counted in the answer
+    /// instead of failing the call:
+    ///
+    /// - one created less than [`PURGE_RECENT_HOURS`] before `now`: its files
+    ///   are removed, the row stays. An upload writes the row first and the
+    ///   file after it, so a row this young may belong to an upload that is
+    ///   still writing; with the row gone, the file written afterwards would
+    ///   belong to nothing. A later run removes the file again, and the row
+    ///   once it is old enough;
+    /// - one whose file cannot be removed (logged to stderr, like
+    ///   [`AttachmentsService::delete`] does).
+    ///
+    /// A file that is already gone counts as removed, so a run after a
+    /// partial one, or two runs at once, finish the job. The record is clean
+    /// when [`RecordPurge::remaining`] is 0. An `Err` is a database failure.
+    pub async fn purge_for_record(
+        &self,
+        resource: &str,
+        resource_id: &str,
+        now: SystemTime,
+    ) -> Result<RecordPurge, BantoError> {
+        let dialect = self.db.dialect();
+        // AssertSqlSafe (both statements): only `dialect.placeholder(n)`
+        // (internal enum, never caller input) is interpolated; every value is
+        // bound.
+        let select = format!(
+            "SELECT id, created_at FROM attachments WHERE resource = {} AND resource_id = {} \
+             ORDER BY id",
+            dialect.placeholder(1),
+            dialect.placeholder(2),
+        );
+        let rows: Vec<(i64, String)> = match &self.db {
+            Db::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(select))
+                    .bind(resource)
+                    .bind(resource_id)
+                    .fetch_all(pool)
+                    .await
+            }
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(select))
+                    .bind(resource)
+                    .bind(resource_id)
+                    .fetch_all(pool)
+                    .await
+            }
+        }
+        .map_err(storage_error)?;
+
+        // `created_at` is this crate's own fixed-width ISO 8601 UTC text, so
+        // comparing the text compares the time. A row created exactly
+        // `PURGE_RECENT_HOURS` ago is old enough.
+        let recent_after = iso8601_utc_from_system_time(
+            now.checked_sub(Duration::from_secs(PURGE_RECENT_HOURS * 60 * 60))
+                .unwrap_or(SystemTime::UNIX_EPOCH),
+        );
+        let mut outcome = RecordPurge::default();
+        for (id, created_at) in rows {
+            // The thumbnail whatever `has_thumbnail` says: the flag is
+            // written after the file, and that update may have failed.
+            let mut files_gone = true;
+            for path in [self.thumbnail_path(id), self.body_path(id)] {
+                match tokio::fs::remove_file(&path).await {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => {
+                        eprintln!(
+                            "banto-attachments: purge could not remove a file of id {id}, the row is kept: {err}"
+                        );
+                        files_gone = false;
+                        break;
+                    }
+                }
+            }
+            if !files_gone {
+                outcome.kept_failed += 1;
+                continue;
+            }
+            if created_at > recent_after {
+                outcome.kept_recent += 1;
+                continue;
+            }
+            let delete = format!(
+                "DELETE FROM attachments WHERE id = {}",
+                dialect.placeholder(1)
+            );
+            outcome.removed += match &self.db {
+                Db::Sqlite(pool) => sqlx::query(sqlx::AssertSqlSafe(delete))
+                    .bind(id)
+                    .execute(pool)
+                    .await
+                    .map(|r| r.rows_affected()),
+                #[cfg(feature = "postgres")]
+                Db::Postgres(pool) => sqlx::query(sqlx::AssertSqlSafe(delete))
+                    .bind(id)
+                    .execute(pool)
+                    .await
+                    .map(|r| r.rows_affected()),
+            }
+            .map_err(storage_error)?;
+        }
+        Ok(outcome)
+    }
+}
+
+/// How long after its creation an attachment's row is kept by
+/// [`AttachmentsService::purge_for_record`] (its files are removed all the
+/// same): long enough for an upload that had written the row to finish or
+/// fail.
+pub const PURGE_RECENT_HOURS: u64 = 24;
+
+/// What one [`AttachmentsService::purge_for_record`] run did to a record's
+/// attachments.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RecordPurge {
+    /// Attachments removed, files and row.
+    pub removed: u64,
+    /// Rows kept because the attachment is younger than
+    /// [`PURGE_RECENT_HOURS`]; their files were removed.
+    pub kept_recent: u64,
+    /// Rows kept because a file could not be removed.
+    pub kept_failed: u64,
+}
+
+impl RecordPurge {
+    /// Attachment rows the record still has: the clean-up is not done while
+    /// this is not 0.
+    pub fn remaining(&self) -> u64 {
+        self.kept_recent + self.kept_failed
+    }
 }
 
 #[cfg(test)]
@@ -1646,6 +1787,206 @@ pub(crate) mod tests {
         let (svc, _dir) = service().await;
         let count = svc.delete_for_record("items", "999").await.unwrap();
         assert_eq!(count, 0);
+    }
+
+    /// A clock past every test attachment's first day.
+    fn a_day_later() -> SystemTime {
+        SystemTime::now() + Duration::from_secs((PURGE_RECENT_HOURS + 1) * 60 * 60)
+    }
+
+    async fn set_created_at(svc: &AttachmentsService, id: i64, created_at: &str) {
+        let pool = match &svc.db {
+            Db::Sqlite(pool) => pool,
+            #[cfg(feature = "postgres")]
+            Db::Postgres(_) => panic!("a SQLite fixture"),
+        };
+        sqlx::query("UPDATE attachments SET created_at = ? WHERE id = ?")
+            .bind(created_at)
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn purge_for_record_removes_files_then_rows_of_that_record_only() {
+        let (svc, _dir) = service().await;
+        let photo = svc
+            .upload(new_attachment("items", "1", "photo.png", png_bytes(64, 64)))
+            .await
+            .unwrap();
+        assert!(photo.has_thumbnail);
+        let note = svc
+            .upload(new_attachment("items", "1", "a.txt", b"a".to_vec()))
+            .await
+            .unwrap();
+        let other = svc
+            .upload(new_attachment("items", "2", "b.txt", b"b".to_vec()))
+            .await
+            .unwrap();
+        // A file that is already gone counts as removed.
+        std::fs::remove_file(svc.body_path(note.id)).unwrap();
+
+        let done = svc
+            .purge_for_record("items", "1", a_day_later())
+            .await
+            .unwrap();
+        assert_eq!(
+            done,
+            RecordPurge {
+                removed: 2,
+                kept_recent: 0,
+                kept_failed: 0
+            }
+        );
+        assert_eq!(done.remaining(), 0);
+        assert!(svc.list_for_record("items", "1").await.unwrap().is_empty());
+        assert!(!svc.body_path(photo.id).exists());
+        assert!(!svc.thumbnail_path(photo.id).exists());
+        // The other record is untouched; a second run has nothing to do.
+        assert_eq!(svc.read_body(other.id).await.unwrap().1, b"b");
+        for record in ["1", "999"] {
+            let again = svc
+                .purge_for_record("items", record, a_day_later())
+                .await
+                .unwrap();
+            assert_eq!(again, RecordPurge::default());
+        }
+    }
+
+    /// An attachment younger than `PURGE_RECENT_HOURS` loses its files and
+    /// keeps its row (an upload may still be writing the file); a later run
+    /// removes a file written since, and the row once it is old enough.
+    /// Exactly the period is old enough; one second less is not.
+    #[tokio::test]
+    async fn purge_for_record_keeps_the_row_of_a_recent_attachment() {
+        let (svc, _dir) = service().await;
+        let recent = svc
+            .upload(new_attachment("items", "1", "photo.png", png_bytes(64, 64)))
+            .await
+            .unwrap();
+        let old = svc
+            .upload(new_attachment("items", "1", "a.txt", b"a".to_vec()))
+            .await
+            .unwrap();
+        // 2026-01-01T00:00:00Z is 1_767_225_600.
+        set_created_at(&svc, recent.id, "2026-01-01T00:00:00Z").await;
+        set_created_at(&svc, old.id, "2025-12-31T00:00:00Z").await;
+        let created = 1_767_225_600_u64;
+        let period = PURGE_RECENT_HOURS * 60 * 60;
+        let at = |seconds: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+
+        let first = svc
+            .purge_for_record("items", "1", at(created + period - 1))
+            .await
+            .unwrap();
+        assert_eq!(
+            first,
+            RecordPurge {
+                removed: 1,
+                kept_recent: 1,
+                kept_failed: 0
+            }
+        );
+        assert_eq!(first.remaining(), 1);
+        let left = svc.list_for_record("items", "1").await.unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, recent.id);
+        assert!(!svc.body_path(recent.id).exists());
+        assert!(!svc.thumbnail_path(recent.id).exists());
+
+        // The upload that owned the row writes its file after the purge ran.
+        std::fs::write(svc.body_path(recent.id), b"late").unwrap();
+        let second = svc
+            .purge_for_record("items", "1", at(created + period - 1))
+            .await
+            .unwrap();
+        assert_eq!(second.kept_recent, 1);
+        assert!(!svc.body_path(recent.id).exists());
+
+        std::fs::write(svc.body_path(recent.id), b"late again").unwrap();
+        let last = svc
+            .purge_for_record("items", "1", at(created + period))
+            .await
+            .unwrap();
+        assert_eq!(
+            last,
+            RecordPurge {
+                removed: 1,
+                kept_recent: 0,
+                kept_failed: 0
+            }
+        );
+        assert!(svc.list_for_record("items", "1").await.unwrap().is_empty());
+        assert!(!svc.body_path(recent.id).exists());
+    }
+
+    /// A file that cannot be removed keeps its row (so the file is not lost
+    /// track of), the rest of the record still goes, and a later run
+    /// finishes. The body is replaced by a non-empty directory: removing it
+    /// as a file fails on Windows and on Linux alike.
+    #[tokio::test]
+    async fn purge_for_record_keeps_the_row_of_a_file_it_cannot_remove() {
+        let (svc, _dir) = service().await;
+        let stuck = svc
+            .upload(new_attachment("items", "1", "photo.png", png_bytes(64, 64)))
+            .await
+            .unwrap();
+        let fine = svc
+            .upload(new_attachment("items", "1", "a.txt", b"a".to_vec()))
+            .await
+            .unwrap();
+        let body = svc.body_path(stuck.id);
+        std::fs::remove_file(&body).unwrap();
+        std::fs::create_dir(&body).unwrap();
+        std::fs::write(body.join("keep"), b"x").unwrap();
+
+        // The same twice: the stuck one stays, the other went the first time.
+        for removed in [1, 0] {
+            let run = svc
+                .purge_for_record("items", "1", a_day_later())
+                .await
+                .unwrap();
+            assert_eq!(
+                run,
+                RecordPurge {
+                    removed,
+                    kept_recent: 0,
+                    kept_failed: 1
+                }
+            );
+            let left = svc.list_for_record("items", "1").await.unwrap();
+            assert_eq!(left.len(), 1, "{left:?}");
+            assert_eq!(left[0].id, stuck.id);
+        }
+        assert!(!svc.body_path(fine.id).exists());
+
+        // Once the obstacle is gone, the next run finishes.
+        std::fs::remove_dir_all(&body).unwrap();
+        let done = svc
+            .purge_for_record("items", "1", a_day_later())
+            .await
+            .unwrap();
+        assert_eq!((done.removed, done.remaining()), (1, 0));
+        assert!(svc.list_for_record("items", "1").await.unwrap().is_empty());
+        assert!(!svc.thumbnail_path(stuck.id).exists());
+    }
+
+    /// `delete_for_record` is unchanged: the row goes even when the file
+    /// cannot be removed.
+    #[tokio::test]
+    async fn delete_for_record_still_removes_the_row_when_a_file_cannot_be_removed() {
+        let (svc, _dir) = service().await;
+        let stuck = svc
+            .upload(new_attachment("items", "1", "a.txt", b"a".to_vec()))
+            .await
+            .unwrap();
+        let body = svc.body_path(stuck.id);
+        std::fs::remove_file(&body).unwrap();
+        std::fs::create_dir(&body).unwrap();
+        assert_eq!(svc.delete_for_record("items", "1").await.unwrap(), 1);
+        assert!(svc.list_for_record("items", "1").await.unwrap().is_empty());
+        assert!(body.exists());
     }
 
     #[tokio::test]
