@@ -310,7 +310,10 @@ impl<'de> Deserialize<'de> for LinesInput {
 /// One line of a save. `id`: the stored line to update; absent / `null`: a
 /// new line. `quantity` / `unit_price` are `None` for an emptied input (`null`
 /// or `""`), which is a `Validation` on that line's field rather than a
-/// request that cannot be read.
+/// request that cannot be read. Anything else that is not an integer (`1.5`,
+/// `"abc"`) IS a request that cannot be read, like a wrong type in `items`:
+/// it is refused while decoding (REST `422` with axum's text, Tauri an
+/// argument error) with no field error, so a form checks for integers itself.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuoteLineInput {

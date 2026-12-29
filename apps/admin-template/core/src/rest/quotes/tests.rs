@@ -536,16 +536,22 @@ async fn a_request_without_a_usable_version_or_with_bad_lines_changes_nothing() 
             assert_eq!(answer["kind"], "bad_request", "{answer}");
         }
     }
-    // A `version` that is not a number: axum refuses the body itself.
-    let (status, _) = send(
-        &fixture,
-        "PUT",
-        &path,
-        editor,
-        Some(with(json!({ "version": "abc" }))),
-    )
-    .await;
-    assert!(status.is_client_error(), "{status}");
+    // Not integers: axum refuses the body itself, before the service, so there
+    // is no field error (`Value::Null` = the answer is not our JSON).
+    let line = |quantity: Value, unit_price: Value| json!({ "lines": [{ "description": "d", "quantity": quantity, "unitPrice": unit_price }] });
+    for patch in [
+        json!({ "version": "abc" }),
+        line(json!(1.5), json!(1)),
+        line(json!(1), json!(1.5)),
+        line(json!("abc"), json!(1)),
+    ] {
+        for (method, path) in [("PUT", path.as_str()), ("POST", "/api/quotes")] {
+            let body = with(patch.clone());
+            let (status, answer) = send(&fixture, method, path, editor, Some(body)).await;
+            assert_eq!(status, unprocessable, "{method} {patch}: {answer}");
+            assert_eq!(answer, Value::Null, "{method} {patch}");
+        }
+    }
 
     assert_eq!(stored(&fixture, id).await, created);
     assert_eq!(

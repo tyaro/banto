@@ -614,6 +614,8 @@ fn the_wire_tells_absent_lines_from_null_and_takes_an_emptied_number() {
     // Not an integer, not an array: the request cannot be read at all.
     for bad in [
         json!({ "title": "t", "lines": [{ "description": "d", "quantity": 1.5, "unitPrice": 1 }] }),
+        json!({ "title": "t", "lines": [{ "description": "d", "quantity": 1, "unitPrice": 1.5 }] }),
+        json!({ "title": "t", "lines": [{ "description": "d", "quantity": "abc", "unitPrice": 1 }] }),
         json!({ "title": "t", "lines": {} }),
         json!({ "title": "t", "version": "1" }),
     ] {
