@@ -296,6 +296,18 @@ pub(super) struct TokenRecord {
     /// no stamp is rejected" under a lookup).
     #[cfg(feature = "identity")]
     pub(super) external: Option<super::identity_joiner::ExternalBinding>,
+    /// What the session list names this session by (Issue #1363): a random
+    /// id of its own, fresh for every issued token. NOT derived from the
+    /// token (not a part, not a hash), so showing it gives nothing to
+    /// authenticate with, and the id of a session that ended never names a
+    /// later one.
+    pub(super) list_id: String,
+    /// The peer address the session was established from, canonical (Issue
+    /// #1363, S1): the login's client address, or the registered device's
+    /// address. `None` when it is not known (a token minted by the app
+    /// itself, or a server without `ConnectInfo`). Memory only, shown only
+    /// in the administrator's session list: never audited, logged or stored.
+    pub(super) login_ip: Option<std::net::IpAddr>,
 }
 
 impl TokenRecord {

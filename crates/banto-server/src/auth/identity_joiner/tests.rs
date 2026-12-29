@@ -773,6 +773,50 @@ async fn account_token_without_an_assertion_is_rejected() {
     assert_eq!(rig.wire.calls.lock().unwrap().len(), 0);
 }
 
+/// Issue #1363: 参加のアプリのセッションも、一覧に出て、1 件ずつ切れる。出すのは最後の証明の中身で、
+/// 一覧を読んでも発行元へは問い合わせない。束ねの無いトークンは出さない。
+#[tokio::test]
+async fn joined_sessions_are_listed_and_revoked_one_by_one() {
+    let rig = Rig::start().await;
+    let kept = rig.login(false).await;
+    let cut = rig.login(true).await;
+    // 束ねの無いアカウントのトークン（次の要求で断られる）。
+    rig.auth.issue_token(Identity {
+        id: "mallory".to_string(),
+        name: "mallory".to_string(),
+        role: "admin".to_string(),
+        account_id: None,
+    });
+    let calls = rig.wire.calls.lock().unwrap().len();
+
+    let list = rig.auth.list_sessions(Some(&kept)).await.unwrap();
+    assert_eq!(rig.wire.calls.lock().unwrap().len(), calls);
+    assert_eq!(list.sessions.len(), 2);
+    for entry in &list.sessions {
+        assert_eq!(
+            (
+                entry.username.as_str(),
+                entry.kind.as_str(),
+                entry.role.as_str()
+            ),
+            ("alice", "account", "viewer")
+        );
+        assert_eq!(entry.ip.as_deref(), Some("192.0.2.10"));
+    }
+    let wire = serde_json::to_string(&list).unwrap();
+    assert!(!wire.contains(&kept) && !wire.contains(&cut));
+    // 証明も出さない（JWS の頭）。
+    assert!(!wire.contains("eyJ"), "{wire}");
+
+    let target = list.sessions.iter().find(|entry| !entry.current).unwrap();
+    assert!(target.remembered);
+    rig.auth.revoke_session(&target.id, Some(&kept)).unwrap();
+    assert!(rig.check(&cut).await.unwrap().is_none());
+    assert!(rig.check(&kept).await.unwrap().is_some());
+    let own = list.sessions.iter().find(|entry| entry.current).unwrap();
+    assert!(rig.auth.revoke_session(&own.id, Some(&kept)).is_err());
+}
+
 /// 発行元に届かない間の新しいログインは 503（`IdentityUnreachable`）。知らせは出さない（④ ではない）。
 #[tokio::test]
 async fn login_is_503_while_the_issuer_is_unreachable() {

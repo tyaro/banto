@@ -42,10 +42,11 @@ pub mod static_files;
 
 pub use auth::{
     auth_routes, rate_limit_key, require_auth, AuthMode, AuthState, AuthenticatedSession, Identity,
-    LoginOutcome, PasswordChangeReader, PermissionReader, RateLimitPolicy, SessionAccount,
-    SessionLookup, SessionPermissions, SessionStamp, SessionValidation, TokenPolicy,
-    LOGIN_DISABLED_MESSAGE, LOGIN_PASSWORD_CHANGE_REQUIRED_MESSAGE, PASSWORD_CHANGE_REQUIRED_KIND,
-    PASSWORD_CHANGE_REQUIRED_MESSAGE,
+    LoginOutcome, PasswordChangeReader, PermissionReader, RateLimitPolicy, RevokedSession,
+    SessionAccount, SessionEntry, SessionList, SessionLookup, SessionPermissions, SessionStamp,
+    SessionValidation, TokenPolicy, LOGIN_DISABLED_MESSAGE, LOGIN_PASSWORD_CHANGE_REQUIRED_MESSAGE,
+    PASSWORD_CHANGE_REQUIRED_KIND, PASSWORD_CHANGE_REQUIRED_MESSAGE,
+    REVOKE_CURRENT_SESSION_MESSAGE, REVOKE_GRANT_SESSION_MESSAGE,
 };
 pub use csrf::require_banto_client_header;
 pub use detach::{
