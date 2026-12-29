@@ -44,6 +44,13 @@
 		appearance?: FormAppearance;
 		/** Escape hatch for extra footer content (e.g. a delete button) next to the submit button. */
 		children?: Snippet;
+		/**
+		 * Drawn between the fields and the footer row (Issue #1360), for a part of
+		 * the record the schema has no field for (a table of line items). The app
+		 * owns its value, validation and errors; `disabled` is what the fields get
+		 * (`submitting`). Without it the form's DOM is the same as before.
+		 */
+		beforeFooter?: Snippet<[{ disabled: boolean }]>;
 		/** Field inputs for this form; each type given here overrides `provideFieldInputs`. */
 		fieldInputs?: FieldInputs;
 		/** Texts of the `reference` fields (loading, nothing found, the search failed); defaults are Japanese. */
@@ -71,6 +78,7 @@
 		submitLabel = '保存',
 		appearance = 'default',
 		children,
+		beforeFooter,
 		fieldInputs,
 		referenceMessages,
 		fileParentId = null,
@@ -387,6 +395,9 @@
 		{/if}
 	{/each}
 
+	{#if beforeFooter}
+		{@render beforeFooter({ disabled: submitting })}
+	{/if}
 	<div class="footer" class:footer--underline={appearance === 'underline'}>
 		{#if children}
 			{@render children()}

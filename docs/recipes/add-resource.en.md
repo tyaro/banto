@@ -271,6 +271,69 @@ To turn it on in an existing derived app (both are needed):
 {/key}
 ```
 
+## A key the schema has no field for, in the detail form (optional, Issue #1360)
+
+For a part of the record that cannot be a schema field and is saved with it (line items,
+`lines`), list it in the resource definition's `extraKeys`. The detail form (the page and the
+list's drawer) keeps its value next to the fields' values, draws it between the fields and the
+save button, and takes it into the unsaved-changes warning, the check before a save, the conflict
+(409) dialog and duplicate. Only the functions and components in the definition know what the
+value is (rows, `id`s, a total); `lib/resource/` just calls them. A resource without the option
+is unchanged.
+
+```ts
+extraKeys: [
+	{
+		key: 'lines',
+		label: () => m['quotes.lines'](),
+		// The editor. Props: ExtraKeyFormProps (value, errors, disabled, onChange)
+		form: QuoteLines,
+		// Same content? (default: the same JSON)
+		equals: (a, b) => sameLines(a, b),
+		// Checked before a save, and before the re-send after a 409. On a create form nobody
+		// touched yet the value is undefined. Names as the server's (`lines` or `lines.1.quantity`)
+		validate: (value) => lineErrors(value),
+		// The conflict dialog: one line, and the contents to compare
+		summary: (value) =>
+			m['quotes.linesSummary']({ count: rows(value).length, total: totalOf(value) }),
+		detail: QuoteLinesView,
+		// "Mine", re-sent against their record: drop the id of rows they deleted
+		rebase: (mine, theirs) => withoutGoneIds(mine, theirs),
+		// Duplicate: drop the ids (omitted = the key is not copied)
+		duplicate: (value) => rows(value).map(({ id: _id, ...rest }) => rest)
+	}
+];
+```
+
+- **The editor** (`form`) shows `value` and calls `onChange(newValue, remainingErrors)` on every
+  change (build a new array / object; do not change the old one in place). The second argument
+  is this key's errors that **still stand**, under their names for the new value (deleting a row
+  shifts the indexes after it); omitted, all of the key's errors are cleared. `errors` carries
+  the errors of `validate` and the server's (`lines.1.quantity`) by name: **show all of them**
+  (no field does). `disabled` is `true` during a save and for a role that may not save (a
+  viewer): show the value, do not let it be edited.
+- **Focus**: when a save stops on errors, no field has one and this key does, the component's
+  `export function focusError()` is called if it has one; move to the first invalid input. When a
+  field has an error too, the form moves to the field.
+- **Keep the value's shape stable**: the unsaved check compares JSON (not `equals`), so hold the
+  value with the key order and types it was read with. The value arrives as a `$state` proxy:
+  copy it with `$state.snapshot` or a spread, not `structuredClone`.
+- **409**: a change by the other person to this key alone opens the dialog too (nothing is
+  re-sent on its own). Rows are not merged: per key, "theirs" or "mine". The rules are the
+  fields' (not listed unless they changed it; where you did not change it, the per-field choice
+  starts on theirs).
+- **A key that was not read is not an empty one**: an edit form whose record came without the key
+  does not draw the editor and does not send the key (make the server leave the key alone when it
+  is not sent). A conflict's `current` without the key is read again, and if it is still missing
+  nothing is re-sent: the input stays and a message says so. **`getOne`, a conflict's `current` and the
+  response of a save must return the key.** Without it in the response, a drawer that stays open
+  does not know the `id`s the new rows got, so the record is read again (one more request).
+- **The list never sends it**: cell edits and the CSV import send the schema's editable fields
+  only. List rows do not need the key.
+- **`key`** must not be a schema field name, `id` or `version` (an error at start). It cannot be
+  named in a schema `dependsOn` (field names only): compute what follows from it (a total) inside
+  the editor, and let the saved response replace it.
+
 ## Verification
 
 ```bash

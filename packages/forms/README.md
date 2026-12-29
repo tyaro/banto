@@ -666,6 +666,32 @@ const schema: FormSchema = {
 
 - **消費側の注意**: `FieldType` の union に `'file'` が増えるので、網羅 switch をしている利用側は型エラーになる。
 
+## 欄と保存ボタンの間に差し込む（`beforeFooter`、Issue #1360）
+
+スキーマに欄の無い部分（明細行の表など）を、欄と保存ボタンの行の間に描く snippet です。`children` は保存ボタンの
+行の中（削除ボタンなど）、`beforeFooter` はその行の上です。
+
+```svelte
+<BantoForm {schema} {store} onSubmit={save}>
+	{#snippet beforeFooter({ disabled })}
+		<LinesTable
+			value={store.values.lines}
+			{disabled}
+			onChange={(lines) => store.setValue('lines', lines)}
+		/>
+	{/snippet}
+</BantoForm>
+```
+
+- 渡る引数は `disabled` だけ（欄に渡るものと同じ。`submitting` の間は `true`）。
+- **値・検証・エラーの表示は差し込む側が持つ**。フォームは中身を知らない。値を `store.values` のスキーマに無いキーに
+  置けば、`submitValues`（`onSubmit` に渡る値）に入り、`isDirty` は中身（JSON）で比べる。`store.setValue` は
+  スキーマに無い名前も受け付け、その名前のエラーを消す。
+- `store.validateAll()` と、送信が止まったときのフォーカスの移動・件数の読み上げは**欄だけ**を見る。差し込んだ部分の
+  検証は `onSubmit` の中で行い、誤りを `store.errors`（または自分の状態）に入れて自分で表示・フォーカスする。
+  `validateAll()` は `errors` を欄の誤りで置き換えるので、差し込んだ部分の誤りは送信のたびに入れ直す。
+- 渡さないときの DOM と見た目は、今までと同じ（包む要素を足さない）。
+
 ## アプリごとの権限（`AppPermissionsField`、Issue #1195 段 B5b、ADR-0042）
 
 複数のアプリで利用者を共有する**発行元**が、利用者の画面に置く部品。参加のアプリが届けた権限を、アプリの種類

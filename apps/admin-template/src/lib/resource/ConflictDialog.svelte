@@ -11,6 +11,11 @@
 	diff's field labels and value formatting (`auditChanges.ts`) and its look;
 	the radios are why it is not `AuditChanges` itself.
 
+	A key outside the schema (`extraKeys`, #1360) is one row like a field, taken
+	or kept as a whole: the definition names it (`label`), says its value in one
+	line (`summary`) and, with `detail`, draws both values under the row
+	("compare the contents" - two values can have the same summary).
+
 	Messages are `resource.conflict*` (the display preset keeps `resource.*`).
 -->
 <script lang="ts">
@@ -18,12 +23,15 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { auditFieldLabel, formatAuditValue } from './auditChanges';
 	import { defaultConflictChoices, type ConflictChoice, type ConflictField } from './conflict';
+	import type { ResourceExtraKey } from './types';
 
 	interface Props {
 		open: boolean;
 		/** The resource name, for the field labels. */
 		resource: string;
 		conflicts: ConflictField[];
+		/** #1360: the definition's keys outside the schema (how their rows are named and drawn). */
+		extraKeys?: readonly Pick<ResourceExtraKey, 'key' | 'label' | 'summary' | 'detail'>[];
 		/** A re-send is in flight: the actions wait. */
 		busy?: boolean;
 		onTakeTheirs: () => void;
@@ -36,6 +44,7 @@
 		open,
 		resource,
 		conflicts,
+		extraKeys = [],
 		busy = false,
 		onTakeTheirs,
 		onOverwrite,
@@ -58,6 +67,19 @@
 
 	function requestClose(): boolean {
 		return !busy;
+	}
+
+	function extraOf(field: string) {
+		return extraKeys.find((extra) => extra.key === field);
+	}
+
+	function labelOf(field: string): string {
+		return extraOf(field)?.label() ?? auditFieldLabel(resource, field);
+	}
+
+	function textOf(field: string, value: unknown): string {
+		const extra = extraOf(field);
+		return extra ? extra.summary(value) : formatAuditValue(value);
 	}
 </script>
 
@@ -88,7 +110,8 @@
 			<!-- svelte-ignore a11y_no_redundant_roles -->
 			<tbody role="rowgroup">
 				{#each conflicts as conflict (conflict.field)}
-					{@const label = auditFieldLabel(resource, conflict.field)}
+					{@const label = labelOf(conflict.field)}
+					{@const Detail = extraOf(conflict.field)?.detail}
 					<!-- svelte-ignore a11y_no_redundant_roles -->
 					<tr role="row">
 						<th scope="row" role="rowheader">{label}</th>
@@ -103,7 +126,7 @@
 										aria-label={m['resource.conflictPickTheirs']({ field: label })}
 										bind:group={choices[conflict.field]}
 									/>
-									<span>{formatAuditValue(conflict.theirs)}</span>
+									<span>{textOf(conflict.field, conflict.theirs)}</span>
 								</label>
 							</td>
 							<td role="cell">
@@ -116,23 +139,43 @@
 										aria-label={m['resource.conflictPickMine']({ field: label })}
 										bind:group={choices[conflict.field]}
 									/>
-									<span>{formatAuditValue(conflict.mine)}</span>
+									<span>{textOf(conflict.field, conflict.mine)}</span>
 								</label>
 							</td>
 						{:else}
 							<td role="cell">
 								<span class="cell-label">{m['resource.conflictColTheirs']()}</span>
-								{formatAuditValue(conflict.theirs)}
+								{textOf(conflict.field, conflict.theirs)}
 							</td>
 							<td role="cell">
 								<span class="cell-label">{m['resource.conflictColMine']()}</span>
-								{formatAuditValue(conflict.mine)}
+								{textOf(conflict.field, conflict.mine)}
 								{#if !conflict.mineChanged}
 									<span class="muted">{m['resource.conflictMineUnchanged']()}</span>
 								{/if}
 							</td>
 						{/if}
 					</tr>
+					{#if Detail}
+						<!-- svelte-ignore a11y_no_redundant_roles -->
+						<tr role="row">
+							<td role="cell" colspan="3">
+								<details>
+									<summary>{m['resource.conflictCompare']({ field: label })}</summary>
+									<div class="compare">
+										<div role="group" aria-label={m['resource.conflictColTheirs']()}>
+											<p class="compare-title">{m['resource.conflictColTheirs']()}</p>
+											<Detail value={conflict.theirs} />
+										</div>
+										<div role="group" aria-label={m['resource.conflictColMine']()}>
+											<p class="compare-title">{m['resource.conflictColMine']()}</p>
+											<Detail value={conflict.mine} />
+										</div>
+									</div>
+								</details>
+							</td>
+						</tr>
+					{/if}
 				{/each}
 			</tbody>
 		</table>
@@ -242,6 +285,22 @@
 
 	.muted {
 		color: var(--banto-text-muted);
+	}
+
+	summary {
+		cursor: pointer;
+	}
+
+	.compare {
+		display: grid;
+		gap: var(--banto-space-3);
+		margin-top: var(--banto-space-2);
+	}
+
+	.compare-title {
+		margin: 0 0 var(--banto-space-1);
+		color: var(--banto-text-muted);
+		font-weight: 600;
 	}
 
 	.pick {
