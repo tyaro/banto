@@ -108,8 +108,8 @@ async fn app_layer_crud_round_trips_on_postgres() {
         "seed should insert exactly 1,000 rows"
     );
 
-    // A create must land AFTER the seeded ids (the identity sequence was
-    // advanced past the explicit 1..=1000 seed), proving id order == insertion
+    // A create must land AFTER the seeded ids (the seed took 1..=1000
+    // from the identity sequence), proving id order == insertion
     // order still holds.
     let created = items
         .create(ItemInput {
@@ -583,6 +583,7 @@ async fn app_layer_crud_round_trips_on_postgres() {
     restoring_a_row_by_its_id_on_postgres(&db).await;
     trash_on_postgres(&db).await;
     items_trash_on_postgres(&db).await;
+    seeding_again_uses_new_ids_on_postgres(&url, &db).await;
 
     // --- backup: SQLite-only, so every op must Err (never panic) on Postgres --
     // V2 owner decision D3 (PR4): backup/restore is a SQLite-only feature.
@@ -3604,4 +3605,31 @@ async fn items_trash_on_postgres(db: &banto_storage::Db) {
     assert_eq!(trash_count().await, 0);
     let left = items.list(ListParams::default()).await.expect("list");
     assert_eq!(left.total_count, rows_before);
+}
+
+/// Issue #1361: with every item gone (and nothing in the trash) a start puts
+/// the sample rows in again, but as new rows - an id that was ever used does
+/// not come back. Two starts at once still seed one set.
+async fn seeding_again_uses_new_ids_on_postgres(url: &str, db: &banto_storage::Db) {
+    let pool = db.as_postgres().expect("a PostgreSQL handle");
+    sqlx::query("DELETE FROM items")
+        .execute(pool)
+        .await
+        .expect("empty the items");
+    let last_used: i64 = sqlx::query_scalar("SELECT last_value FROM items_id_seq")
+        .fetch_one(pool)
+        .await
+        .expect("the last id handed out");
+    assert!(last_used > 1_000, "got {last_used}");
+
+    let (first, second) = tokio::join!(init_db_from_target(url), init_db_from_target(url));
+    for started in [first, second] {
+        let started = started.expect("start on the emptied database");
+        started.as_postgres().expect("postgres").close().await;
+    }
+    let (count, lowest): (i64, i64) = sqlx::query_as("SELECT COUNT(*), MIN(id) FROM items")
+        .fetch_one(pool)
+        .await
+        .expect("the sample rows");
+    assert_eq!((count, lowest), (1_000, last_used + 1));
 }
