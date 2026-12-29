@@ -164,6 +164,10 @@
 - **増やす案（採用）**: (1) `@banto/forms` の `BantoForm` に、欄と保存ボタンの行の間へ描く snippet を 1 つ（追加だけ）。
   (2) アプリの層の `ResourceDetail`・`ResourceListPage`・`conflict.ts`・`duplicate.ts` に、「スキーマの外のキー」を 409 の比較・
   複製・保存前の検証に加える口。リソース定義に書く。部品の公開の口は (1) の 1 つだけで、明細の知識は持たせない。
+  実装（2 つ目の PR）での名前と形: snippet は `beforeFooter`、リソース定義の口は `extraKeys`（キーごとに `form`・`equals`・
+  `validate`・`summary`・`detail`・`rebase`・`duplicate`。add-resource レシピに使い方）。`ResourceListPage` は変えていない
+  （引き出しは `ResourceDetail` を使い、セルの編集と取り込みはスキーマの編集できる欄だけを送るため）。スキーマの
+  `dependsOn` は欄の名前しか受けないので、合計は #1353 の `compute` ではなく明細の部品の中で計算して見せる。
 - **増やさない案**: 作例が自前の詳細ページを持つ。`createFormResource` と `conflict.ts` の関数は使えるが、`ResourceDetail` の
   保存・409・複製・引き出しの配線（約 750 行のうちの大半）を写すことになり、Issue が避けたい「一から合わせる」に近づく。
   `BantoForm` を変えないなら、明細は保存ボタンの下に置くことになる。一覧の引き出しも別に止める必要がある。

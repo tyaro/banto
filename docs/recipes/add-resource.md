@@ -587,6 +587,63 @@ DB の `datetime('now')` / `now()::text` の値は **UTC** で、SQLite の形�
 {/key}
 ```
 
+## スキーマに欄の無いキーを詳細フォームで扱う（任意、Issue #1360）
+
+明細行（`lines`）のように、スキーマの欄にできない部分をレコードと一緒に保存するときは、リソース定義の
+`extraKeys` に書く。詳細フォーム（ページと一覧の引き出し）が、その値をフォームの値の隣に持ち、欄と保存ボタンの
+間に描き、未保存の警告・保存前の検証・409 のダイアログ・複製に加える。中身（行・`id`・合計）を知っているのは
+定義に書いた関数と部品だけで、`lib/resource/` は呼ぶだけ。書かないリソースは何も変わらない。
+
+```ts
+import QuoteLines from './QuoteLines.svelte';
+import QuoteLinesView from './QuoteLinesView.svelte';
+
+export const quotesResource = defineResource({
+	// ...
+	duplicate: true,
+	extraKeys: [
+		{
+			key: 'lines',
+			label: () => m['quotes.lines'](),
+			// 編集の部品。props は ExtraKeyFormProps（value・errors・disabled・onChange）
+			form: QuoteLines,
+			// 行の内容が同じか（省くと JSON の一致）
+			equals: (a, b) => sameLines(a, b),
+			// 保存前の検証。名前はサーバーと同じ形（`lines` か `lines.1.quantity`）
+			validate: (value) => lineErrors(value),
+			// 409 のダイアログ: 1 行の表示と、開いて見比べる中身
+			summary: (value) =>
+				m['quotes.linesSummary']({ count: rows(value).length, total: totalOf(value) }),
+			detail: QuoteLinesView,
+			// 「自分の値」を相手の版に対して送り直すとき: 相手の版にもう無い行の id を外す
+			rebase: (mine, theirs) => withoutGoneIds(mine, theirs),
+			// 複製: id を外す（省くと、このキーは写さない）
+			duplicate: (value) => rows(value).map(({ id: _id, ...rest }) => rest)
+		}
+	]
+});
+```
+
+- **編集の部品**（`form`）: `value` を表示し、変えるたびに `onChange(新しい値, 残る誤り)` を呼ぶ（配列や
+  オブジェクトは作り直す。その場で書き換えない）。2 つ目の引数は、このキーの誤りのうち**まだ残るもの**を、新しい値での
+  名前で渡す（行を消したら後ろの行の番号がずれる）。省くと、このキーの誤りを全部消す。`errors` には、`validate` の
+  誤りとサーバーの誤り（`lines.1.quantity`）が名前つきで渡る。**全部を表示する**（欄には出ない）。`disabled` は
+  保存中と、保存できない役割（閲覧者）で `true`。値は見せ、編集はさせない。
+- **フォーカス**: 保存が誤りで止まり、欄には誤りが無くこのキーにあるとき、部品が `export function focusError()` を
+  持っていれば呼ばれる。最初の誤りの入力へ移す。欄にも誤りがあれば、フォームが欄の方へ移す。
+- **値の形をそろえる**: 未保存の判定は JSON の一致で見る（`equals` は使わない）。読んだ値と同じキーの順・同じ型で
+  持つこと。値は `$state` の proxy で渡るので、写すときは `structuredClone` ではなく `$state.snapshot` か
+  スプレッドを使う。
+- **409**: 相手がこのキーだけを変えたときもダイアログが出る（自動では送り直さない）。行ごとの混ぜ合わせはせず、
+  キーごとに「相手の値／自分の値」を選ぶ。決まりは欄と同じ（相手が変えていなければ出さない。自分が変えていなければ、
+  項目ごとの選択は相手の値から始まる）。
+- **読めていないキーを空と読まない**: 編集フォームは、読んだレコードにこのキーが無ければ、部品を描かず、キーを
+  送らない（サーバーは「送られなければ触らない」にしておく）。409 の `current` にキーが無ければ読み直し、それでも
+  無ければ送り直さない。**`getOne` と 409 の `current` は、このキーつきで返す**こと。
+- **一覧は送らない**: セルの編集と CSV の取り込みは、スキーマの編集できる欄だけを送る。一覧の行にこのキーは要らない。
+- **`key`** は、スキーマの欄の名前・`id`・`version` と重ねない（起動時にエラーにする）。スキーマの `dependsOn` には
+  書けない（欄の名前だけ）。このキーから決まる値（合計）は、部品の中で計算して見せ、保存の応答の値で置き換える。
+
 ## 一覧の共有ビュー（Issue #1312）
 
 一覧の「ビュー」メニューには、定義のビュー（`list.views`）、**共有のビュー**、自分のビューの順に並ぶ。コードは要らない。
