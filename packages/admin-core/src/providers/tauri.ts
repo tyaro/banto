@@ -359,8 +359,15 @@ export function createTauriAuthProvider(options: TauriAuthProviderOptions): Auth
 
 		async changePassword(
 			current: string,
-			next: string
-		): Promise<{ success: boolean; error?: string }> {
+			next: string,
+			changeOptions?: { expectRevision?: CredentialRevision }
+		): Promise<{ success: boolean; error?: string; superseded?: boolean }> {
+			// Only this window logs in or out (panel windows cannot), so its own
+			// revision tells when the slot went to another session.
+			const expected = changeOptions?.expectRevision;
+			if (expected !== undefined && revision() !== expected) {
+				return { success: false, superseded: true };
+			}
 			try {
 				await runOp<unknown>(
 					'auth_change_password',

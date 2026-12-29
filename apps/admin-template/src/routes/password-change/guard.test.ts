@@ -28,7 +28,8 @@ const run = () =>
 
 const answer = (status: string, identity: object | null = null) => ({
 	outcome: 'confirmed',
-	snapshot: { status, identity, generation: 3 }
+	snapshot: { status, identity, generation: 3 },
+	ticket: { epoch: 1, revision: '4.0' }
 });
 
 describe('password-change guard', () => {
@@ -39,7 +40,10 @@ describe('password-change guard', () => {
 
 	it('stays for a marked account', async () => {
 		mocks.resolveSettled.mockResolvedValue(answer('active', { passwordChangeRequired: true }));
-		expect((await run()).value).toEqual({ sessionGeneration: 3 });
+		expect((await run()).value).toEqual({
+			sessionGeneration: 3,
+			credentialRevision: '4.0'
+		});
 	});
 
 	it.each([

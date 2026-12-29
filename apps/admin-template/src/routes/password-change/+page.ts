@@ -20,5 +20,6 @@ export async function load() {
 	if (snapshot.status !== 'active') redirect(307, resolve(`login`));
 	// The usual entrance: `/`, which `routes/+page.ts` sends on.
 	if (!passwordChangeRequired(snapshot.identity)) redirect(307, resolve(`/`));
-	return { sessionGeneration: snapshot.generation };
+	// The revision: the change is sent only with the credential confirmed here.
+	return { sessionGeneration: snapshot.generation, credentialRevision: result.ticket.revision };
 }

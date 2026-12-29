@@ -27,6 +27,16 @@
 	let changing = $state(false);
 	let loggingOut = $state(false);
 
+	// The form belongs to the session the guard confirmed. While another one is
+	// being confirmed (another tab logged in as somebody else) it is not on
+	// screen: what was typed must not reach that account, which can have the
+	// same temporary password.
+	const live = $derived(
+		controller.snapshot.status === 'active' &&
+			controller.snapshot.generation === data.sessionGeneration &&
+			passwordChangeRequired(controller.snapshot.identity)
+	);
+
 	// The session moved under this screen (it ended, another tab logged in, the
 	// password was changed elsewhere): re-run the guard, which decides where to
 	// go. Same conditions as wiring ① of `(app)/+layout.svelte`. Not during our
@@ -34,12 +44,9 @@
 	let requestedFor = '';
 	$effect(() => {
 		const snapshot = controller.snapshot;
-		if (changing || isLeavingForLogin() || !isNavigationSettled()) return;
-		if (snapshot.status === 'unknown') return;
-		const moved =
-			snapshot.generation !== data.sessionGeneration || !passwordChangeRequired(snapshot.identity);
+		if (live || changing || isLeavingForLogin() || !isNavigationSettled()) return;
 		const key = `${snapshot.generation}:${passwordChangeRequired(snapshot.identity)}`;
-		if (moved && requestedFor !== key) {
+		if (requestedFor !== key) {
 			requestedFor = key;
 			void refreshAll();
 		}
@@ -47,7 +54,7 @@
 
 	// Nothing typed here is kept for another session.
 	$effect(() => {
-		void data.sessionGeneration;
+		if (live) return;
 		currentPassword = '';
 		newPassword = '';
 		newPasswordConfirm = '';
@@ -61,6 +68,7 @@
 
 	async function submit(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
+		if (!live || changing) return;
 		error = checkNewPassword(newPassword, newPasswordConfirm);
 		if (error) return;
 		const provider = getAuthProvider();
@@ -70,9 +78,21 @@
 		}
 		changing = true;
 		try {
-			const result = await provider.changePassword(currentPassword, newPassword);
+			const result = await provider.changePassword(currentPassword, newPassword, {
+				expectRevision: data.credentialRevision
+			});
+			if (result.superseded) {
+				// Nothing was sent: the credential is no longer the one this form
+				// was shown for. Find out whose it is.
+				currentPassword = '';
+				newPassword = '';
+				newPasswordConfirm = '';
+				await resolveSettled(controller, { cause: 'signal' });
+				await refreshAll();
+				return;
+			}
 			if (!result.success) {
-				error = result.error ?? m['settings.passwordChangeFailed']();
+				if (live) error = result.error ?? m['settings.passwordChangeFailed']();
 				return;
 			}
 			notify('success', m['settings.passwordChanged']());
@@ -97,28 +117,36 @@
 </script>
 
 <AuthFrame>
-	<form bind:this={formEl} onsubmit={submit}>
-		<h1>{m['auth.changeRequiredTitle']()}</h1>
-		<p class="note">{m['auth.changeRequiredReason']()}</p>
+	{#if live}
+		<form bind:this={formEl} onsubmit={submit}>
+			<h1>{m['auth.changeRequiredTitle']()}</h1>
+			<p class="note">{m['auth.changeRequiredReason']()}</p>
 
-		<PasswordChangeFields bind:currentPassword bind:newPassword bind:newPasswordConfirm />
+			<p class="note">
+				{m['common.username']()}: <strong>{controller.snapshot.identity?.id}</strong>
+			</p>
 
-		{#if error}
-			<p class="error" role="alert">{error}</p>
-		{/if}
+			<PasswordChangeFields bind:currentPassword bind:newPassword bind:newPasswordConfirm />
 
-		<Button type="submit" variant="primary" loading={changing}>
-			{m['settings.changePassword']()}
-		</Button>
-		<button
-			type="button"
-			class="banto-btn banto-btn--ghost logout"
-			onclick={logout}
-			disabled={changing || loggingOut}
-		>
-			{m['shell.logout']()}
-		</button>
-	</form>
+			{#if error}
+				<p class="error" role="alert">{error}</p>
+			{/if}
+
+			<Button type="submit" variant="primary" loading={changing}>
+				{m['settings.changePassword']()}
+			</Button>
+			<button
+				type="button"
+				class="banto-btn banto-btn--ghost logout"
+				onclick={logout}
+				disabled={changing || loggingOut}
+			>
+				{m['shell.logout']()}
+			</button>
+		</form>
+	{:else}
+		<p class="note" role="status">{m['app.checkingSession']()}</p>
+	{/if}
 </AuthFrame>
 
 <style>
@@ -149,6 +177,11 @@
 		text-align: center;
 		color: var(--banto-danger);
 		font-size: var(--banto-font-size-sm);
+	}
+
+	.note strong {
+		color: var(--banto-text);
+		overflow-wrap: anywhere;
 	}
 
 	.logout {

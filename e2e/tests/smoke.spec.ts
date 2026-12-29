@@ -3356,6 +3356,98 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		}
 	});
 
+	// Cross-review of PR #1436: two accounts with the same temporary password.
+	// While another tab's login is being confirmed, what was typed for the
+	// first account must not be sent as the second one.
+	test('5e. forced password change: another tab logging in as somebody else hides the form and drops the input (#1351)', async ({
+		browser
+	}) => {
+		test.setTimeout(90_000);
+		const names = ['a', 'b'].map((name) => `e2e-swap-${name}${test.info().retry}`);
+		// Through the API, as the admin of the shared page (scenario 7b's way).
+		const api = (method: string, path: string, body?: object) =>
+			page.evaluate(
+				async ({ method, path, body }) => {
+					const token =
+						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+					const response = await fetch(path, {
+						method,
+						headers: {
+							'X-Banto-Client': 'banto',
+							Authorization: `Bearer ${token}`,
+							'Content-Type': 'application/json'
+						},
+						body: body && JSON.stringify(body)
+					});
+					if (!response.ok) throw new Error(`${method} ${path}: ${response.status}`);
+					return response.status === 204 ? null : ((await response.json()) as { id: number });
+				},
+				{ method, path, body }
+			);
+		const ids: number[] = [];
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		try {
+			for (const username of names) {
+				const created = await api('POST', '/api/users', {
+					username,
+					password: VIEWER_PASSWORD,
+					displayName: username,
+					role: 'viewer',
+					mustChangePassword: true
+				});
+				ids.push(created!.id);
+			}
+			const first = await context.newPage();
+			const second = await context.newPage();
+			const fields = [
+				'現在のパスワード',
+				'新しいパスワード（8文字以上）',
+				'新しいパスワード（確認）'
+			];
+			const change = first.getByRole('button', { name: 'パスワードを変更', exact: true });
+			async function logIn(tab: Page, username: string, remember: boolean): Promise<void> {
+				await tab.goto('/login');
+				await tab.getByLabel('ユーザー名').fill(username);
+				await tab.getByLabel('パスワード', { exact: true }).fill(VIEWER_PASSWORD);
+				if (remember) await tab.getByLabel('ログイン状態を保持する（30日間）').check();
+				await tab.getByRole('button', { name: 'ログイン' }).click();
+				await expect(tab).toHaveURL(/\/password-change$/);
+			}
+			await logIn(first, names[0], false);
+			await expect(first.getByText(names[0], { exact: true })).toBeVisible();
+			for (const [index, label] of fields.entries()) {
+				await first
+					.getByLabel(label, { exact: true })
+					.fill(index === 0 ? VIEWER_PASSWORD : 'E2eChangedPass1');
+			}
+
+			let sent = 0;
+			first.on('request', (request) => {
+				if (request.url().endsWith('/api/auth/change-password')) sent += 1;
+			});
+			// The first tab's confirmation of the new session is held back.
+			let release!: () => void;
+			const held = new Promise<void>((resolve) => (release = resolve));
+			await first.route('**/api/auth/identity', async (route) => {
+				await held;
+				await route.continue();
+			});
+			await logIn(second, names[1], true);
+			await expect(first.getByText('ログインの状態を確認しています…')).toBeVisible();
+			await expect(change).toHaveCount(0);
+
+			release();
+			await expect(first.getByText(names[1], { exact: true })).toBeVisible();
+			for (const label of fields) {
+				await expect(first.getByLabel(label, { exact: true })).toHaveValue('');
+			}
+			expect(sent).toBe(0);
+		} finally {
+			await context.close();
+			for (const id of ids) await api('DELETE', `/api/users/${id}`);
+		}
+	});
+
 	test('6. viewer role: no admin nav entries, no items create button; #215 list state does not leak to a different user logging in', async () => {
 		// #215/#255 review (P2): the admin sets a filter/sort and opens a row
 		// right before logging out - none of it may resurrect for the VIEWER

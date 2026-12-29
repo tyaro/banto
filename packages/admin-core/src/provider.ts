@@ -326,8 +326,22 @@ export interface AuthProvider {
 	 */
 	identityLink?(options?: { signal?: AbortSignal }): Promise<IdentityLinkReading>;
 
-	/** Change the current session's password. */
-	changePassword?(current: string, next: string): Promise<{ success: boolean; error?: string }>;
+	/**
+	 * Change the current session's password.
+	 *
+	 * `options.expectRevision` (Issue #1351): the credential the caller's
+	 * screen was confirmed with (`SessionTicket.revision`). When the provider
+	 * no longer holds that one - another user logged in from another tab,
+	 * even if this tab has not been told yet - nothing is sent and the answer
+	 * is `{ success: false, superseded: true }` without `error`: the typed
+	 * passwords were meant for another account. Confirm the session again. An
+	 * implementation without revisions may ignore it.
+	 */
+	changePassword?(
+		current: string,
+		next: string,
+		options?: { expectRevision?: CredentialRevision }
+	): Promise<{ success: boolean; error?: string; superseded?: boolean }>;
 
 	/**
 	 * Obtain a credential-less grant session of `kind` (ADR-0017; the
