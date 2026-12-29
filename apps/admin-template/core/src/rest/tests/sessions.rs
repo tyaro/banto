@@ -221,7 +221,7 @@ async fn one_session_is_ended_by_its_id_and_only_that_one() {
     );
     assert!(rest_check(router, &target_again).await);
     let again = sessions_of(router, &operator).await;
-    assert_ne!(other_ids(&again, "target"), [target_id.clone()]);
+    assert!(!other_ids(&again, "target").contains(&target_id));
     // A token is not an id.
     let by_token = format!("/api/sessions/{target_again}");
     let (status, body) = call(router, delete_auth(&by_token, &operator)).await;

@@ -9596,6 +9596,9 @@ fn only_the_named_functions_take_a_session_with_a_pending_password_change() {
                 "change_own_password",
                 "rebind_local_session",
                 "end_local_session",
+                // Issue #1363: re-binds the window after "end my sessions",
+                // for a caller `require_role` already authorized.
+                "users_end_sessions_as",
             ],
         ),
     ] {

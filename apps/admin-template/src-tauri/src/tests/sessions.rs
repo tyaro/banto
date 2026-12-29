@@ -118,6 +118,40 @@ async fn the_desktop_lists_the_lan_sessions_and_ends_one_like_rest() {
     server.stop().await;
 }
 
+/// A login over a real connection is listed with the address it came from
+/// (S1); the address is in no audit row.
+#[tokio::test]
+async fn a_lan_login_is_listed_with_its_client_address() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let operator_desktop = app_state_in(&dir).await;
+    seed_revocation_accounts(&operator_desktop).await;
+    desktop_login(&operator_desktop, "operator").await;
+    let server = serve_account_routes(&operator_desktop).await;
+    let login = serde_json::json!({ "username": "target", "password": REVOCATION_PASSWORD });
+    let (status, body) = http(&server, "POST", "/api/auth/login", None, Some(login)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"success\":true"), "{body}");
+
+    let list = sessions_list_body(&operator_desktop).await.unwrap();
+    assert_eq!(list.sessions.len(), 1);
+    assert_eq!(list.sessions[0].username, "target");
+    assert_eq!(list.sessions[0].ip.as_deref(), Some("127.0.0.1"));
+
+    sessions_revoke_body(&operator_desktop, &list.sessions[0].id)
+        .await
+        .unwrap();
+    let rows = operator_desktop
+        .audit
+        .list(ListParams::default())
+        .await
+        .unwrap()
+        .rows;
+    let text = serde_json::to_string(&rows).unwrap();
+    assert!(text.contains("revoke"), "{text}");
+    assert!(!text.contains("127.0.0.1"), "{text}");
+    server.stop().await;
+}
+
 /// A grant session of the embedded server is a row (or a count) and is
 /// refused by `sessions_revoke`.
 #[tokio::test]
