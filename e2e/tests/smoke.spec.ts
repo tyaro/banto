@@ -2734,6 +2734,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await createForm.getByLabel('パスワード（8文字以上）').fill(VIEWER_PASSWORD);
 		await createForm.getByLabel('表示名').fill(VIEWER_DISPLAY_NAME);
 		await createForm.getByLabel('ロール').selectOption('viewer');
+		// This account is used as is: no forced password change (#1351).
+		await createForm.getByLabel('次のログインでパスワードの変更を求める').uncheck();
 		await createForm.getByRole('button', { name: '作成' }).click();
 
 		// Created: the drawer closes, focus returns to the button, the row is listed.
@@ -2893,6 +2895,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			return pending.finally(() => pendingResets.delete(pending));
 		});
 		try {
+			// The viewer keeps signing in with this password later (#1351).
+			await panel.getByLabel('次のログインでパスワードの変更を求める').uncheck();
 			await panel.getByRole('button', { name: 'パスワードをリセット', exact: true }).click();
 			await resetStarted;
 			await selectUserRow(ADMIN_USERNAME);
@@ -3034,6 +3038,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await createForm.getByLabel('パスワード（8文字以上）').fill(VIEWER_PASSWORD);
 			await createForm.getByLabel('表示名').fill('E2E削除対象');
 			await createForm.getByLabel('ロール').selectOption('viewer');
+			// This account is used as is: no forced password change (#1351).
+			await createForm.getByLabel('次のログインでパスワードの変更を求める').uncheck();
 			await createForm.getByRole('button', { name: '作成' }).click();
 			const deletedRow = rowWithText(page, username);
 			await expect(deletedRow).toBeVisible();
@@ -3123,6 +3129,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await createForm.getByLabel('パスワード（8文字以上）').fill(VIEWER_PASSWORD);
 			await createForm.getByLabel('表示名').fill('E2E無効化対象');
 			await createForm.getByLabel('ロール').selectOption('viewer');
+			// This account is used as is: no forced password change (#1351).
+			await createForm.getByLabel('次のログインでパスワードの変更を求める').uncheck();
 			await createForm.getByRole('button', { name: '作成' }).click();
 		}
 		await expect(row).toBeVisible();
@@ -3226,6 +3234,218 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			.locator('[data-cell-field="action"]')
 			.click();
 		await expect(page.locator('section.detail')).toContainText('アカウントが無効です');
+	});
+
+	test('5d. users: an account that must change its password gets only that screen until it does (#1351)', async ({
+		browser
+	}) => {
+		test.setTimeout(90_000);
+		// A new account per attempt: it starts marked.
+		const username = `e2e-must${test.info().retry}`;
+		const newPassword = 'E2eChangedPass1';
+		await page.goto('/users');
+		await expect(rowWithText(page, ADMIN_USERNAME)).toBeVisible();
+		const panel = page.locator('.edit-column');
+		const row = rowWithText(page, username);
+		const status = row.locator('[data-cell-field="status"]');
+
+		const createForm = await openUserCreate(page);
+		await createForm.getByLabel('ユーザー名').fill(username);
+		await createForm.getByLabel('パスワード（8文字以上）').fill(VIEWER_PASSWORD);
+		await createForm.getByLabel('表示名').fill('E2E変更待ち');
+		await createForm.getByLabel('ロール').selectOption('viewer');
+		// On unless taken off.
+		await expect(createForm.getByLabel('次のログインでパスワードの変更を求める')).toBeChecked();
+		await createForm.getByRole('button', { name: '作成' }).click();
+		await expect(status).toHaveText('有効・変更待ち');
+
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		try {
+			const other = await context.newPage();
+			async function logIn(password: string): Promise<void> {
+				await other.goto('/login');
+				await other.getByLabel('ユーザー名').fill(username);
+				await other.getByLabel('パスワード', { exact: true }).fill(password);
+				await other.getByRole('button', { name: 'ログイン' }).click();
+			}
+			const current = other.getByLabel('現在のパスワード', { exact: true });
+			const next = other.getByLabel('新しいパスワード（8文字以上）', { exact: true });
+			const confirmation = other.getByLabel('新しいパスワード（確認）', { exact: true });
+			const change = other.getByRole('button', { name: 'パスワードを変更', exact: true });
+			async function expectOnlyTheForm(): Promise<void> {
+				await expect(other).toHaveURL(/\/password-change$/);
+				await expect(other.getByRole('heading', { level: 1 })).toHaveText('パスワードの変更');
+				await expect(current).toBeFocused();
+				await expect(other.getByRole('navigation')).toHaveCount(0);
+			}
+
+			await logIn(VIEWER_PASSWORD);
+			await expectOnlyTheForm();
+			await other.goto('/items');
+			await expectOnlyTheForm();
+
+			await current.fill(VIEWER_PASSWORD);
+			await next.fill(VIEWER_PASSWORD);
+			await confirmation.fill(VIEWER_PASSWORD);
+			await change.click();
+			await expect(other.locator('p.error[role="alert"]')).toHaveText(
+				'今のパスワードとは別のパスワードにしてください'
+			);
+			await expect(other).toHaveURL(/\/password-change$/);
+
+			await next.fill(newPassword);
+			await confirmation.fill(newPassword);
+			await change.click();
+			await expect(other).toHaveURL(/\/dashboard$/);
+			await expect(other.getByRole('navigation').first()).toBeVisible();
+			// The form's own address sends a session without the mark on.
+			await other.goto('/password-change');
+			await expect(other).toHaveURL(/\/dashboard$/);
+
+			await page.reload();
+			await expect(status).toHaveText('有効');
+
+			// Asked again with the current password: the session ends.
+			await row.locator('[data-cell-field="username"]').click();
+			await page.keyboard.press('Enter');
+			await expect(panel.getByRole('heading', { level: 2 })).toContainText(username);
+			const require = panel.getByRole('button', { name: 'パスワードの変更を求める', exact: true });
+			const clear = panel.getByRole('button', { name: '変更の要求を取り消す', exact: true });
+			await confirmInDialog(page, require, {
+				title: 'パスワードの変更を求める',
+				confirm: 'パスワードの変更を求める'
+			});
+			await expect(status).toHaveText('有効・変更待ち');
+			await expect(panel.getByText('次のログインで、パスワードの変更が必要です')).toBeVisible();
+			await expect(clear).toBeFocused();
+			await other.goto('/items');
+			await expect(other).toHaveURL(/\/login$/);
+
+			// Logging out from the form is possible without changing anything.
+			await logIn(newPassword);
+			await expectOnlyTheForm();
+			await other.getByRole('button', { name: 'ログアウト', exact: true }).click();
+			await expect(other).toHaveURL(/\/login$/);
+
+			await clear.click();
+			await expect(status).toHaveText('有効');
+			await logIn(newPassword);
+			await expect(other).toHaveURL(/\/dashboard$/);
+		} finally {
+			await context.close();
+		}
+
+		await page.goto('/audit-log');
+		for (const [action, before, after] of [
+			['パスワード変更の要求', '不要', '必要'],
+			['パスワード変更の要求の取り消し', '必要', '不要']
+		]) {
+			await page
+				.getByRole('row')
+				.filter({ has: page.getByRole('gridcell', { name: action, exact: true }) })
+				.first()
+				.locator('[data-cell-field="action"]')
+				.click();
+			const cells = page
+				.getByTestId('audit-changes')
+				.getByRole('row')
+				.filter({ hasText: 'パスワードの変更' })
+				.getByRole('cell');
+			await expect(cells.nth(0)).toHaveText(before);
+			await expect(cells.nth(1)).toHaveText(after);
+		}
+	});
+
+	// Cross-review of PR #1436: two accounts with the same temporary password.
+	// While another tab's login is being confirmed, what was typed for the
+	// first account must not be sent as the second one.
+	test('5e. forced password change: another tab logging in as somebody else hides the form and drops the input (#1351)', async ({
+		browser
+	}) => {
+		test.setTimeout(90_000);
+		const names = ['a', 'b'].map((name) => `e2e-swap-${name}${test.info().retry}`);
+		// Through the API, as the admin of the shared page (scenario 7b's way).
+		const api = (method: string, path: string, body?: object) =>
+			page.evaluate(
+				async ({ method, path, body }) => {
+					const token =
+						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+					const response = await fetch(path, {
+						method,
+						headers: {
+							'X-Banto-Client': 'banto',
+							Authorization: `Bearer ${token}`,
+							'Content-Type': 'application/json'
+						},
+						body: body && JSON.stringify(body)
+					});
+					if (!response.ok) throw new Error(`${method} ${path}: ${response.status}`);
+					return response.status === 204 ? null : ((await response.json()) as { id: number });
+				},
+				{ method, path, body }
+			);
+		const ids: number[] = [];
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		try {
+			for (const username of names) {
+				const created = await api('POST', '/api/users', {
+					username,
+					password: VIEWER_PASSWORD,
+					displayName: username,
+					role: 'viewer',
+					mustChangePassword: true
+				});
+				ids.push(created!.id);
+			}
+			const first = await context.newPage();
+			const second = await context.newPage();
+			const fields = [
+				'現在のパスワード',
+				'新しいパスワード（8文字以上）',
+				'新しいパスワード（確認）'
+			];
+			const change = first.getByRole('button', { name: 'パスワードを変更', exact: true });
+			async function logIn(tab: Page, username: string, remember: boolean): Promise<void> {
+				await tab.goto('/login');
+				await tab.getByLabel('ユーザー名').fill(username);
+				await tab.getByLabel('パスワード', { exact: true }).fill(VIEWER_PASSWORD);
+				if (remember) await tab.getByLabel('ログイン状態を保持する（30日間）').check();
+				await tab.getByRole('button', { name: 'ログイン' }).click();
+				await expect(tab).toHaveURL(/\/password-change$/);
+			}
+			await logIn(first, names[0], false);
+			await expect(first.getByText(names[0], { exact: true })).toBeVisible();
+			for (const [index, label] of fields.entries()) {
+				await first
+					.getByLabel(label, { exact: true })
+					.fill(index === 0 ? VIEWER_PASSWORD : 'E2eChangedPass1');
+			}
+
+			let sent = 0;
+			first.on('request', (request) => {
+				if (request.url().endsWith('/api/auth/change-password')) sent += 1;
+			});
+			// The first tab's confirmation of the new session is held back.
+			let release!: () => void;
+			const held = new Promise<void>((resolve) => (release = resolve));
+			await first.route('**/api/auth/identity', async (route) => {
+				await held;
+				await route.continue();
+			});
+			await logIn(second, names[1], true);
+			await expect(first.getByText('ログインの状態を確認しています…')).toBeVisible();
+			await expect(change).toHaveCount(0);
+
+			release();
+			await expect(first.getByText(names[1], { exact: true })).toBeVisible();
+			for (const label of fields) {
+				await expect(first.getByLabel(label, { exact: true })).toHaveValue('');
+			}
+			expect(sent).toBe(0);
+		} finally {
+			await context.close();
+			for (const id of ids) await api('DELETE', `/api/users/${id}`);
+		}
 	});
 
 	test('6. viewer role: no admin nav entries, no items create button; #215 list state does not leak to a different user logging in', async () => {

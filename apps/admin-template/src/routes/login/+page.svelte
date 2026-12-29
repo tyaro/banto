@@ -8,9 +8,8 @@
 	import { Button, SurfaceCard } from '@banto/ui';
 	import { PasswordInput } from '@banto/forms';
 	import { passwordInputMessages } from '#lib/banto/i18n.js';
-	import { version as appVersion } from '../../../package.json';
 	import { loginBrand } from '#lib/banto/loginBrand.js';
-	import { getLoginNotice, loginConnection } from '#lib/banto/loginNotice.js';
+	import AuthFrame from '#lib/components/AuthFrame.svelte';
 
 	// Ids for the password boxes' sibling labels (a wrapping <label> would take the eye button's name).
 	const uid = $props.id();
@@ -50,16 +49,10 @@
 	// this window") and the plain-browser demo has no backend to mint a
 	// token from. Set once `status()` resolves below.
 	let showContinueAsViewer = $state(false);
-	let notice = $state('');
-	let connection = $state<{ kind: 'local' | 'lan' | 'demo'; address?: string } | null>(null);
 
 	$effect(() => {
 		void (async () => {
 			await bantoReady; // provider selection (spec §11.1's three-way probe) must finish first
-			connection = loginConnection();
-			void getLoginNotice()
-				.then((value) => (notice = value))
-				.catch(() => {});
 			showRemember = getBantoMode() === 'server';
 			showDemoNote = getBantoMode() === 'demo';
 			// `status()` is optional on an `AuthProvider` (spec §3.3); without
@@ -108,193 +101,74 @@
 	}
 </script>
 
-<div class="login-page">
-	<div class="login-card">
-		<!-- B-7: author branding lives in loginBrand.ts; the notice comes from a
-		     dedicated public settings key. Text is escaped by Svelte. -->
-		<aside
-			class="brand-pane"
-			style:background={loginBrand.background}
-			style:color={loginBrand.foreground}
-		>
-			<span class="brand-mark" aria-hidden="true">
-				{#if loginBrand.markUrl}
-					<img src={loginBrand.markUrl} alt="" />
-				{:else}
-					<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-						<rect x="10" y="3" width="4" height="2" rx="1" />
-						<circle cx="12" cy="12" r="6" />
-						<rect x="10" y="19" width="4" height="2" rx="1" />
-					</svg>
-				{/if}
-			</span>
-			<p class="brand-name" aria-hidden="true">{loginBrand.name}</p>
-			<p class="tagline">{loginBrand.tagline()}</p>
-			<dl class="login-context">
-				{#if connection}<div>
-						<dt>{m['auth.connectionLabel']()}</dt>
-						<dd>
-							{connection.kind === 'lan'
-								? connection.address
-								: connection.kind === 'local'
-									? m['auth.connectionLocal']()
-									: m['auth.connectionDemo']()}
-						</dd>
-					</div>{/if}
-				{#if loginBrand.showVersion}<div>
-						<dt>{m['auth.versionLabel']()}</dt>
-						<dd class="login-version">{appVersion}</dd>
-					</div>{/if}
-			</dl>
-			{#if notice}<p class="login-notice"><span>{m['auth.noticeLabel']()}</span>{notice}</p>{/if}
-		</aside>
+<AuthFrame>
+	{#if ready}
+		<form onsubmit={submitLogin}>
+			<h1>{loginBrand.name}</h1>
+			<p class="note">
+				{m['auth.loginNote']()}
+			</p>
 
-		<div class="form-pane">
-			{#if ready}
-				<form onsubmit={submitLogin}>
-					<h1>{loginBrand.name}</h1>
-					<p class="note">
-						{m['auth.loginNote']()}
-					</p>
+			<label class="banto-field">
+				<input
+					class="banto-field-control"
+					type="text"
+					placeholder=" "
+					bind:value={username}
+					autocomplete="username"
+				/>
+				<span class="banto-field-label">{m['common.username']()}</span>
+			</label>
 
-					<label class="banto-field">
-						<input
-							class="banto-field-control"
-							type="text"
-							placeholder=" "
-							bind:value={username}
-							autocomplete="username"
-						/>
-						<span class="banto-field-label">{m['common.username']()}</span>
-					</label>
+			<div class="banto-field">
+				<PasswordInput
+					id="{uid}-pw-1"
+					class="banto-field-control"
+					placeholder=" "
+					bind:value={password}
+					autocomplete="current-password"
+					messages={passwordInputMessages()}
+				/>
+				<label class="banto-field-label" for="{uid}-pw-1">{m['common.password']()}</label>
+			</div>
 
-					<div class="banto-field">
-						<PasswordInput
-							id="{uid}-pw-1"
-							class="banto-field-control"
-							placeholder=" "
-							bind:value={password}
-							autocomplete="current-password"
-							messages={passwordInputMessages()}
-						/>
-						<label class="banto-field-label" for="{uid}-pw-1">{m['common.password']()}</label>
-					</div>
-
-					{#if showRemember}
-						<label class="remember">
-							<input type="checkbox" bind:checked={remember} />
-							{m['auth.remember']()}
-						</label>
-					{/if}
-
-					{#if error}
-						<p class="error" role="alert">{error}</p>
-					{/if}
-
-					<Button type="submit" variant="primary" loading={submitting}>
-						{m['auth.login']()}
-					</Button>
-
-					{#if showContinueAsViewer}
-						<button
-							type="button"
-							class="banto-btn banto-btn--ghost continue-as-viewer"
-							onclick={continueAsViewer}
-						>
-							{m['auth.continueAsViewer']()}
-						</button>
-					{/if}
-				</form>
-
-				{#if showDemoNote}
-					<SurfaceCard title={m['auth.demoTitle']()}>
-						<p class="demo-note">
-							{m['auth.demoNotePrefix']()}<strong>admin / admin</strong>{m['auth.demoNoteSuffix']()}
-						</p>
-					</SurfaceCard>
-				{/if}
+			{#if showRemember}
+				<label class="remember">
+					<input type="checkbox" bind:checked={remember} />
+					{m['auth.remember']()}
+				</label>
 			{/if}
-		</div>
-	</div>
-</div>
+
+			{#if error}
+				<p class="error" role="alert">{error}</p>
+			{/if}
+
+			<Button type="submit" variant="primary" loading={submitting}>
+				{m['auth.login']()}
+			</Button>
+
+			{#if showContinueAsViewer}
+				<button
+					type="button"
+					class="banto-btn banto-btn--ghost continue-as-viewer"
+					onclick={continueAsViewer}
+				>
+					{m['auth.continueAsViewer']()}
+				</button>
+			{/if}
+		</form>
+
+		{#if showDemoNote}
+			<SurfaceCard title={m['auth.demoTitle']()}>
+				<p class="demo-note">
+					{m['auth.demoNotePrefix']()}<strong>admin / admin</strong>{m['auth.demoNoteSuffix']()}
+				</p>
+			</SurfaceCard>
+		{/if}
+	{/if}
+</AuthFrame>
 
 <style>
-	.login-page {
-		min-height: 100vh;
-		display: grid;
-		place-items: center;
-		padding: var(--banto-space-6);
-	}
-
-	.login-card {
-		width: min(320px, 100%);
-		background: var(--banto-surface);
-		border: var(--banto-border-width) solid var(--banto-border);
-		border-radius: var(--banto-radius-lg);
-		box-shadow: var(--banto-shadow-md);
-		overflow: hidden;
-		/* Glass preset (spec M12): no-op under standard (--banto-backdrop: none). */
-		-webkit-backdrop-filter: var(--banto-backdrop, none);
-		backdrop-filter: var(--banto-backdrop, none);
-	}
-
-	.brand-pane {
-		display: flex;
-		position: relative;
-		flex-direction: column;
-		gap: var(--banto-space-2);
-		padding: var(--banto-space-4);
-		overflow: hidden;
-	}
-
-	.login-context,
-	.login-notice {
-		position: relative;
-		z-index: 1;
-	}
-
-	.login-context {
-		display: grid;
-		gap: var(--banto-space-2);
-		margin: var(--banto-space-4) 0 0;
-	}
-
-	.login-context div {
-		display: flex;
-		gap: var(--banto-space-2);
-		flex-wrap: wrap;
-	}
-
-	.login-context dt {
-		min-width: 5em;
-		opacity: 0.75;
-	}
-
-	.login-context dd {
-		margin: 0;
-		overflow-wrap: anywhere;
-	}
-
-	.login-notice {
-		margin: var(--banto-space-3) 0 0;
-		border-top: var(--banto-border-width) solid currentColor;
-		padding-top: var(--banto-space-3);
-		line-height: 1.5;
-		overflow-wrap: anywhere;
-	}
-
-	.login-notice span {
-		display: block;
-		opacity: 0.75;
-	}
-
-	.form-pane {
-		display: flex;
-		flex-direction: column;
-		gap: var(--banto-space-4);
-		padding: var(--banto-space-7);
-	}
-
 	form {
 		display: flex;
 		flex-direction: column;
@@ -346,127 +220,7 @@
 		font-size: var(--banto-font-size-sm);
 	}
 
-	.login-page :global(.banto-btn--primary) {
-		justify-content: center;
-		min-height: var(--banto-control-height-lg);
-		height: auto;
-		padding: var(--banto-space-2) var(--banto-space-3);
-	}
-
 	.continue-as-viewer {
 		justify-content: center;
-	}
-
-	/* Glass preset accent (spec M12): the submit button gets the accent
-	   gradient; hover brightens it instead of swapping to the flat hover
-	   color (a gradient has no single hover counterpart). Same pattern the
-	   pre-refresh login page used with its own `button` selector. */
-	:global([data-banto-preset='glass']) .login-page :global(.banto-btn--primary) {
-		background: var(--banto-accent-gradient);
-	}
-
-	:global([data-banto-preset='glass'])
-		.login-page
-		:global(.banto-btn--primary:hover:not(:disabled)) {
-		background: var(--banto-accent-gradient);
-		filter: brightness(1.08);
-	}
-
-	/* Keep room for values and translated labels inside the card at narrow
-	   widths and enlarged text; the shared field styles need no overrides. */
-	@media (max-width: 960px) {
-		.login-page {
-			padding: var(--banto-space-3);
-		}
-
-		.brand-mark {
-			display: none;
-		}
-
-		.brand-name {
-			margin: 0;
-			font-size: var(--banto-font-size-lg);
-			font-weight: 700;
-		}
-
-		.tagline {
-			margin: 0;
-		}
-
-		.form-pane {
-			padding: var(--banto-space-4);
-		}
-	}
-
-	@media (min-width: 961px) {
-		.login-card {
-			width: min(960px, 100%);
-			display: grid;
-			grid-template-columns: 5fr 4fr;
-		}
-
-		.brand-pane {
-			justify-content: center;
-			padding: var(--banto-space-8);
-		}
-
-		.brand-pane::after {
-			content: '';
-			position: absolute;
-			inset: 0;
-			opacity: 0.05;
-			mix-blend-mode: overlay;
-			pointer-events: none;
-			/* Inline SVG feTurbulence noise (design.md §9) - a data URI instead
-			   of a shipped image asset. */
-			background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-		}
-
-		.brand-mark {
-			position: relative;
-			z-index: 1;
-			display: inline-flex;
-			align-items: center;
-			justify-content: center;
-			width: 44px;
-			height: 44px;
-			border-radius: var(--banto-radius-lg);
-			background: var(--banto-accent-gradient);
-		}
-
-		.brand-mark svg {
-			fill: #fff;
-		}
-
-		.brand-mark img {
-			display: block;
-			width: 100%;
-			height: 100%;
-			object-fit: contain;
-		}
-
-		.brand-name {
-			position: relative;
-			z-index: 1;
-			margin: var(--banto-space-2) 0 0;
-			font-size: var(--banto-font-size-xl);
-			font-weight: 700;
-			font-feature-settings: 'palt';
-		}
-
-		.tagline {
-			position: relative;
-			z-index: 1;
-			margin: 0;
-			color: color-mix(in srgb, currentColor 75%, transparent);
-			font-size: var(--banto-font-size-md);
-			text-wrap: pretty;
-		}
-
-		.form-pane {
-			justify-content: center;
-			/* Reserve input space as text grows inside the two-column card. */
-			padding: min(var(--banto-space-8), 12%);
-		}
 	}
 </style>

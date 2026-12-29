@@ -295,6 +295,21 @@ describe('Tauri resolve(): auth_resolve once (§5.3)', () => {
 		expect(changed).not.toHaveBeenCalled();
 	});
 
+	it('#1351: changePassword with expectRevision invokes nothing once the slot has moved', async () => {
+		const { auth, last } = setup();
+		const expectRevision = auth.credentialRevision();
+		const first = auth.changePassword!('temp', 'newpassword', { expectRevision });
+		last('auth_change_password').reply.resolve({ seq: 1 });
+		await expect(first).resolves.toEqual({ success: true });
+		const sent = last('auth_change_password');
+
+		await expect(auth.changePassword!('temp', 'newpassword', { expectRevision })).resolves.toEqual({
+			success: false,
+			superseded: true
+		});
+		expect(last('auth_change_password')).toBe(sent);
+	});
+
 	// S-100 (re-review of #266 P1): an `auth_resolve` `current` seen while a
 	// state-changing command is pending is kept and collected when the last
 	// pending command ends - in the same continuation as that command's own

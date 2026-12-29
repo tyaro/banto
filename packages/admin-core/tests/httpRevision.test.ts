@@ -216,6 +216,39 @@ describe('HTTP resolve(): one GET /api/auth/identity (§2.1, decision 3)', () =>
 		expect(changed).toHaveBeenCalledTimes(1);
 	});
 
+	it('#1351: changePassword with expectRevision sends nothing once the credential is another one', async () => {
+		sessionStorage.setItem(KEY, 'tok-a');
+		const { requests, fetchFn } = scriptedServer();
+		const { auth } = provider(fetchFn);
+		const resolving = auth.resolve();
+		requests[0].reply.resolve(json(200, { id: 'a', name: 'A' }));
+		const expectRevision = (await resolving).current;
+
+		// Another tab logged in with "remember me"; its `storage` event is not
+		// here yet, so the revision alone still matches.
+		localStorage.setItem(KEY, 'tok-b');
+		expect(auth.credentialRevision()).toBe(expectRevision);
+		const refused = { success: false, superseded: true };
+		expect(await auth.changePassword!('temp', 'newpassword', { expectRevision })).toEqual(refused);
+		// The event arrived.
+		windowTarget.dispatchEvent(storageEvent(KEY));
+		expect(await auth.changePassword!('temp', 'newpassword', { expectRevision })).toEqual(refused);
+		// The same token again, but the revision has moved.
+		localStorage.removeItem(KEY);
+		expect(await auth.changePassword!('temp', 'newpassword', { expectRevision })).toEqual(refused);
+		expect(requests).toHaveLength(1);
+
+		// Confirmed again: sent, with the token that was confirmed.
+		const again = auth.resolve();
+		requests[1].reply.resolve(json(200, { id: 'a', name: 'A' }));
+		const changing = auth.changePassword!('temp', 'newpassword', {
+			expectRevision: (await again).current
+		});
+		expect(requests[2].token).toBe('tok-a');
+		requests[2].reply.resolve(json(200, {}));
+		await expect(changing).resolves.toEqual({ success: true });
+	});
+
 	it('S-9: a 500, an unreachable server, or a malformed body rejects and changes nothing', async () => {
 		for (const failure of [
 			(d: Deferred<Response>) => d.resolve(json(500, { kind: 'storage', message: 'db locked' })),

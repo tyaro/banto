@@ -76,6 +76,8 @@
 		delete: m['audit.actionDelete'](),
 		disable: m['audit.actionDisable'](),
 		enable: m['audit.actionEnable'](),
+		require_password_change: m['audit.actionRequirePasswordChange'](),
+		clear_password_change: m['audit.actionClearPasswordChange'](),
 		login: m['audit.actionLogin'](),
 		login_failed: m['audit.actionLoginFailed'](),
 		logout: m['audit.actionLogout'](),
@@ -542,9 +544,13 @@
 						label={resultLabel(selected.result)}
 					/>
 				</dd>
-				{#if selectedReason === 'account_disabled'}
+				{#if selectedReason}
 					<dt>{m['audit.colReason']()}</dt>
-					<dd>{m['audit.reasonAccountDisabled']()}</dd>
+					<dd>
+						{selectedReason === 'account_disabled'
+							? m['audit.reasonAccountDisabled']()
+							: m['audit.reasonPasswordChangeRequired']()}
+					</dd>
 				{/if}
 			</dl>
 			{#if selectedChanges}

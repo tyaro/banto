@@ -299,3 +299,14 @@ describe('createTauriAuthProvider', () => {
 		expect(result).toEqual({ success: false, error: '現在のパスワードが違います' });
 	});
 });
+
+describe('passwordChangeRequired (Issue #1351)', () => {
+	it('resolve() keeps the mark on the identity', async () => {
+		const identity = { id: 'u', name: 'U', permissions: [], passwordChangeRequired: true };
+		const invoke = vi
+			.fn()
+			.mockResolvedValue({ identity, kind: 'account', checked: 1, current: 1, stale: false });
+		const provider = createTauriAuthProvider({ invoke });
+		await expect(provider.resolve()).resolves.toMatchObject({ status: 'active', identity });
+	});
+});

@@ -13,6 +13,8 @@
 	import { KeyRound } from '@lucide/svelte';
 	import { getAuthProvider } from '@banto/admin-core';
 	import { PasswordInput, UnsavedChangesNotice } from '@banto/forms';
+	import { checkNewPassword } from '#lib/banto/passwordChange.js';
+	import PasswordChangeFields from '#lib/components/PasswordChangeFields.svelte';
 	import { passwordInputMessages } from '#lib/banto/i18n.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { Button, SurfaceCard } from '@banto/ui';
@@ -73,14 +75,8 @@
 		event.preventDefault();
 		passwordError = null;
 
-		if (newPassword.length < 8) {
-			passwordError = m['auth.passwordTooShort']();
-			return;
-		}
-		if (newPassword !== newPasswordConfirm) {
-			passwordError = m['auth.passwordMismatch']();
-			return;
-		}
+		passwordError = checkNewPassword(newPassword, newPasswordConfirm);
+		if (passwordError) return;
 		if (!changePassword) return;
 
 		changingPassword = true;
@@ -154,45 +150,7 @@
 			</p>
 		{:else if changePassword}
 			<form onsubmit={submitChangePassword}>
-				<div class="banto-field banto-field--stacked">
-					<PasswordInput
-						id="{uid}-pw-1"
-						class="banto-field-control"
-						placeholder=" "
-						bind:value={currentPassword}
-						autocomplete="current-password"
-						messages={passwordInputMessages()}
-					/>
-					<label class="banto-field-label" for="{uid}-pw-1">
-						{m['settings.currentPassword']()}
-					</label>
-				</div>
-				<div class="banto-field banto-field--stacked">
-					<PasswordInput
-						id="{uid}-pw-2"
-						class="banto-field-control"
-						placeholder=" "
-						bind:value={newPassword}
-						autocomplete="new-password"
-						messages={passwordInputMessages()}
-					/>
-					<label class="banto-field-label" for="{uid}-pw-2">
-						{m['common.newPasswordMinLabel']()}
-					</label>
-				</div>
-				<div class="banto-field banto-field--stacked">
-					<PasswordInput
-						id="{uid}-pw-3"
-						class="banto-field-control"
-						placeholder=" "
-						bind:value={newPasswordConfirm}
-						autocomplete="new-password"
-						messages={passwordInputMessages()}
-					/>
-					<label class="banto-field-label" for="{uid}-pw-3">
-						{m['settings.newPasswordConfirm']()}
-					</label>
-				</div>
+				<PasswordChangeFields bind:currentPassword bind:newPassword bind:newPasswordConfirm />
 
 				{#if passwordError}
 					<p class="error">{passwordError}</p>

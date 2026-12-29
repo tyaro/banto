@@ -63,7 +63,7 @@ describe('parseAuditChanges', () => {
 				{ field: 'price', masked: false, before: 1, after: 2 }
 			]);
 		}
-		expect(parseAuditChanges('password_reset', detail)).toBeNull();
+		expect(parseAuditChanges('settings_change', detail)).toBeNull();
 		expect(parseAuditChanges(null, detail)).toBeNull();
 	});
 
@@ -177,5 +177,38 @@ describe('disable / enable and the refusal reason (Issue #1351)', () => {
 		expect(auditRefusalReason('login_failed', '{"reason":"other"}')).toBeNull();
 		expect(auditRefusalReason('login_failed', 'not json')).toBeNull();
 		expect(auditRefusalReason('login_failed', null)).toBeNull();
+	});
+});
+
+describe('the "must change the password" mark (Issue #1351)', () => {
+	const detail = JSON.stringify({
+		changes: [{ field: 'mustChangePassword', before: false, after: true }]
+	});
+
+	it('reads the change of the two actions and of a reset that moved the mark', () => {
+		for (const action of ['require_password_change', 'clear_password_change', 'password_reset']) {
+			expect(parseAuditChanges(action, detail)).toEqual([
+				{ field: 'mustChangePassword', masked: false, before: false, after: true }
+			]);
+		}
+		expect(parseAuditChanges('password_reset', null)).toBeNull();
+	});
+
+	it('says the field and its values in words', () => {
+		expect(auditFieldLabel('users', 'mustChangePassword')).toBe(
+			m['common.accountPasswordChange']()
+		);
+		expect(formatAuditValue(true, 'users', 'mustChangePassword')).toBe(
+			m['common.accountPasswordChangeRequired']()
+		);
+		expect(formatAuditValue(false, 'users', 'mustChangePassword')).toBe(
+			m['common.accountPasswordChangeNotRequired']()
+		);
+	});
+
+	it('names the refusal reason of a marked account', () => {
+		const refused = JSON.stringify({ reason: 'password_change_required' });
+		expect(auditRefusalReason('login_failed', refused)).toBe('password_change_required');
+		expect(auditRefusalReason('issue_failed', refused)).toBe('password_change_required');
 	});
 });

@@ -254,6 +254,62 @@ describe('disableBlockedReason (Issue #1351)', () => {
 	});
 });
 
+describe('the "must change the password" mark (Issue #1351)', () => {
+	const input = { username: 'x', password: 'password1', displayName: 'X', role: 'viewer' as const };
+
+	it('REST sends mustChangePassword on create and reset, on and off', async () => {
+		setupMock.mode = 'server';
+		initForServer();
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify(summary), { status: 200 }));
+		vi.stubGlobal('fetch', fetchMock);
+		const { createUser, resetUserPassword, setUserMustChangePassword } =
+			await import('./usersAdmin');
+
+		await createUser({ ...input, mustChangePassword: true });
+		await createUser({ ...input, mustChangePassword: false });
+		await resetUserPassword(7, 'password2', true);
+		await resetUserPassword(7, 'password2', false);
+		await setUserMustChangePassword(7, true, 2);
+
+		const calls = fetchMock.mock.calls.map((call) => {
+			const [path, init] = call as unknown as [string, RequestInit];
+			return [init.method, path, JSON.parse(init.body as string)];
+		});
+		expect(calls).toEqual([
+			['POST', '/api/users', { ...input, mustChangePassword: true }],
+			['POST', '/api/users', { ...input, mustChangePassword: false }],
+			[
+				'POST',
+				'/api/users/7/reset-password',
+				{ newPassword: 'password2', mustChangePassword: true }
+			],
+			[
+				'POST',
+				'/api/users/7/reset-password',
+				{ newPassword: 'password2', mustChangePassword: false }
+			],
+			['PUT', '/api/users/7/must-change-password', { mustChangePassword: true, version: 2 }]
+		]);
+	});
+
+	it('Tauri passes the same arguments', async () => {
+		setupMock.mode = 'tauri';
+		invokeMock.mockResolvedValue(summary);
+		const { createUser, resetUserPassword, setUserMustChangePassword } =
+			await import('./usersAdmin');
+
+		await createUser({ ...input, mustChangePassword: false });
+		await resetUserPassword(7, 'password2', true);
+		await setUserMustChangePassword(7, false);
+
+		expect(invokeMock.mock.calls).toEqual([
+			['users_create', { ...input, mustChangePassword: false }],
+			['users_reset_password', { id: 7, newPassword: 'password2', mustChangePassword: true }],
+			['users_set_must_change_password', { id: 7, mustChangePassword: false, version: null }]
+		]);
+	});
+});
+
 describe('demo mode: read-only sample users (Issue #712)', () => {
 	it('lists the fixed sample users, without calling the network', async () => {
 		setupMock.mode = 'demo';
@@ -264,6 +320,7 @@ describe('demo mode: read-only sample users (Issue #712)', () => {
 		expect(users.length).toBeGreaterThanOrEqual(3);
 		expect(users.filter((u) => u.kind === 'builtin')).toHaveLength(1);
 		expect(users.filter((u) => u.disabledAt !== null)).toHaveLength(1);
+		expect(users.filter((u) => u.mustChangePassword)).toHaveLength(1);
 		// Both faces of the column: recorded and not. A disabled account's last
 		// login is before it was disabled.
 		expect(users.some((u) => u.kind === 'account' && u.lastLoginAt === null)).toBe(true);
@@ -279,19 +336,32 @@ describe('demo mode: read-only sample users (Issue #712)', () => {
 
 	it('refuses every write with the demo message', async () => {
 		setupMock.mode = 'demo';
-		const { createUser, updateUser, deleteUser, resetUserPassword, setUserDisabled } =
-			await import('./usersAdmin');
+		const {
+			createUser,
+			updateUser,
+			deleteUser,
+			resetUserPassword,
+			setUserDisabled,
+			setUserMustChangePassword
+		} = await import('./usersAdmin');
 		const { demoModeMessage } = await import('./clientText');
 		const expected = { message: demoModeMessage() };
 		await expect(
-			createUser({ username: 'x', password: 'password1', displayName: 'X', role: 'viewer' })
+			createUser({
+				username: 'x',
+				password: 'password1',
+				displayName: 'X',
+				role: 'viewer',
+				mustChangePassword: true
+			})
 		).rejects.toMatchObject(expected);
 		await expect(updateUser(2, { displayName: 'Y', role: 'viewer' })).rejects.toMatchObject(
 			expected
 		);
 		await expect(deleteUser(2)).rejects.toMatchObject(expected);
-		await expect(resetUserPassword(2, 'password2')).rejects.toMatchObject(expected);
+		await expect(resetUserPassword(2, 'password2', true)).rejects.toMatchObject(expected);
 		await expect(setUserDisabled(2, true)).rejects.toMatchObject(expected);
+		await expect(setUserMustChangePassword(2, true)).rejects.toMatchObject(expected);
 	});
 });
 

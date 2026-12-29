@@ -1,4 +1,4 @@
-import { error, redirect } from '@sveltejs/kit';
+import { redirect } from '@sveltejs/kit';
 import { resolve } from '$app/paths';
 import {
 	getAuthProvider,
@@ -11,6 +11,8 @@ import { deviceGrant } from '#lib/banto/deviceGrant.js';
 import { isBantoReady } from '#lib/banto/setup.js';
 import { deferUntilStarted } from '#lib/banto/startupGate.js';
 import { syncLocaleFromProvider } from '#lib/banto/locale.js';
+import { passwordChangeRequired } from '#lib/banto/passwordChange.js';
+import { sessionCheckFailed } from '#lib/banto/sessionCheckFailed.js';
 import { settings } from '#lib/settings.svelte.js';
 import { isPathActive, publicNavItems, resolveAppPath } from '#lib/navigation.js';
 
@@ -63,6 +65,12 @@ export async function load({ url }) {
 	}
 	const snapshot = result.snapshot;
 
+	// Issue #1351: while the account must change its password, nothing under
+	// (app) is shown or started (no settings / locale read below, no shell) -
+	// the server would refuse it all anyway. `routes/password-change` is
+	// outside this group, and comes back here once the mark is gone.
+	if (passwordChangeRequired(snapshot.identity)) redirect(307, resolve(`password-change`));
+
 	// viewer-public-plan §3.1-6: a public-viewer session may only browse the
 	// nav allowlist (`navigation.ts`'s `NavItem.publicViewer`) - RBAC's
 	// `viewer` role remains the real data-access boundary (ADR-0012 §帰結),
@@ -97,9 +105,4 @@ export async function load({ url }) {
 	// generation (the generation gate) and re-runs the loads when it is not
 	// (wiring ①).
 	return { sessionGeneration: snapshot.generation };
-}
-
-/** The retryable error page (Issue #204): the session could not be verified. */
-function sessionCheckFailed(): never {
-	error(503, `${m['app.sessionCheckFailed.title']()}: ${m['app.sessionCheckFailed.body']()}`);
 }

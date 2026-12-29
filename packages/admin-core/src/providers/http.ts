@@ -509,6 +509,13 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 	/** The revision counter (I-23): `${counter}.0` is the opaque value handed out. */
 	let counter = 0;
 	const listeners = new Set<() => void>();
+	/**
+	 * The token `resolve()` last confirmed a session for, and the revision it
+	 * answered with. Another tab can replace the shared token before its
+	 * `storage` event moves the revision here; comparing the token as well
+	 * tells (`changePassword`'s `expectRevision`).
+	 */
+	let confirmed: { revision: CredentialRevision; token: string } | null = null;
 
 	function revisionOf(value: number): CredentialRevision {
 		return `${value}.0` as CredentialRevision;
@@ -737,6 +744,7 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 							message: `${response.status} ${response.statusText}`
 						});
 					}
+					confirmed = { revision: checked, token };
 					return { status: 'active', checked, current: checked, identity: body };
 				}
 			);
@@ -856,9 +864,19 @@ export function buildHttpAuthProvider(options: HttpAuthProviderOptions = {}): {
 
 		async changePassword(
 			current: string,
-			next: string
-		): Promise<{ success: boolean; error?: string }> {
+			next: string,
+			changeOptions?: { expectRevision?: CredentialRevision }
+		): Promise<{ success: boolean; error?: string; superseded?: boolean }> {
 			const token = getToken();
+			const expected = changeOptions?.expectRevision;
+			if (
+				expected !== undefined &&
+				(revisionOf(counter) !== expected ||
+					confirmed?.revision !== expected ||
+					confirmed.token !== token)
+			) {
+				return { success: false, superseded: true };
+			}
 			let response: Response;
 			try {
 				response = await fetchFn(`${baseUrl}/api/auth/change-password`, {

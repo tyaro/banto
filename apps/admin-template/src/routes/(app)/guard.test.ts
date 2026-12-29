@@ -44,6 +44,8 @@ vi.mock('#lib/navigation.js', async (importOriginal) => ({
 	publicNavItems: () => mocks.publicNavItems
 }));
 
+import { syncLocaleFromProvider } from '#lib/banto/locale.js';
+import { settings } from '#lib/settings.svelte.js';
 import { load } from './+layout';
 
 type GuardEvent = Parameters<typeof load>[0];
@@ -158,4 +160,27 @@ it('prefers the single enabled device grant and retains the existing fallback ot
 	expect(selectKind({ grants: { device_panel: true, device_other: true } })).toBeUndefined();
 	expect(selectKind({ grants: { commissioning: true, device_: true } })).toBeUndefined();
 	expect(selectKind({})).toBeUndefined();
+});
+
+it('sends an account that must change its password to the form, before anything is read (#1351)', async () => {
+	mocks.ready = true;
+	vi.clearAllMocks();
+	mocks.getSessionController.mockReturnValue({});
+	mocks.resolveSettled.mockResolvedValue({
+		outcome: 'confirmed',
+		snapshot: {
+			status: 'active',
+			kind: 'account',
+			generation: 5,
+			identity: { id: 'u', name: 'U', passwordChangeRequired: true }
+		}
+	});
+	const err = await load(event).then(
+		() => null,
+		(e: unknown) => e
+	);
+	expect(isRedirect(err)).toBe(true);
+	expect((err as { location: string }).location).toBe('/password-change');
+	expect(settings.syncFromProvider).not.toHaveBeenCalled();
+	expect(syncLocaleFromProvider).not.toHaveBeenCalled();
 });
