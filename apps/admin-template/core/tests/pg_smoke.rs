@@ -3382,6 +3382,12 @@ async fn items_trash_on_postgres(db: &banto_storage::Db) {
         other => panic!("expected NotFound in the trash, got {other:?}"),
     };
     assert_eq!(trash_count().await, 0);
+    // The parts of the smoke test before this one leave rows of their own.
+    let rows_before = items
+        .list(ListParams::default())
+        .await
+        .expect("list")
+        .total_count;
 
     // --- delete -> restore: the same row; the second restore is a 404 --------
     let created = items.create(input("ごみ箱A", None)).await.expect("create");
@@ -3597,5 +3603,5 @@ async fn items_trash_on_postgres(db: &banto_storage::Db) {
     }
     assert_eq!(trash_count().await, 0);
     let left = items.list(ListParams::default()).await.expect("list");
-    assert_eq!(left.total_count, 1_000);
+    assert_eq!(left.total_count, rows_before);
 }
