@@ -274,8 +274,8 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | F | [#1353](https://github.com/tyaro/banto/issues/1353) | マージ済み | [#1429](https://github.com/tyaro/banto/pull/1429)・[#1430](https://github.com/tyaro/banto/pull/1430) | 1 つ目（#1429、マージ済み）: 連動する選択肢。2 つ目（#1430、マージ済み）: 自動計算 |
 | F | [#1364](https://github.com/tyaro/banto/issues/1364) | マージ済み | [#1431](https://github.com/tyaro/banto/pull/1431) | 定義の `"machineTokens": true` で、生成する REST の口が機械トークンを受ける。既定は無効 |
 | U | [#1351](https://github.com/tyaro/banto/issues/1351) | マージ済み（実機の確認が残る） | 設計: [#1432](https://github.com/tyaro/banto/pull/1432)、無効化: [#1433](https://github.com/tyaro/banto/pull/1433)、最終ログイン: [#1434](https://github.com/tyaro/banto/pull/1434)、変更の強制（サーバー）: [#1435](https://github.com/tyaro/banto/pull/1435)、変更の強制（画面）: [#1436](https://github.com/tyaro/banto/pull/1436) | [設計メモ](user-status-design.md)。D1〜D7 は 2026-12-28 に決定。無効化 → 最終ログイン → 変更の強制の 3 つの PR に分ける |
-| U | [#1363](https://github.com/tyaro/banto/issues/1363) | 設計・サーバーとデスクトップはマージ済み・画面は PR 作成済み | 設計: [#1437](https://github.com/tyaro/banto/pull/1437)、サーバーとデスクトップ: [#1438](https://github.com/tyaro/banto/pull/1438)、画面: [#1439](https://github.com/tyaro/banto/pull/1439) | [設計メモ](session-list-design.md)。S1〜S7 は 2026-12-29 に決定。サーバーとデスクトップ → 画面の 2 つの PR に分ける |
-| G | [#1360](https://github.com/tyaro/banto/issues/1360) | 未着手 | | |
+| U | [#1363](https://github.com/tyaro/banto/issues/1363) | マージ済み（実機の確認が残る） | 設計: [#1437](https://github.com/tyaro/banto/pull/1437)、サーバーとデスクトップ: [#1438](https://github.com/tyaro/banto/pull/1438)、画面: [#1439](https://github.com/tyaro/banto/pull/1439) | [設計メモ](session-list-design.md)。S1〜S7 は 2026-12-29 に決定。サーバーとデスクトップ → 画面の 2 つの PR に分ける |
+| G | [#1360](https://github.com/tyaro/banto/issues/1360) | 設計は PR 作成済み・サーバーは実装中 | 設計: [#1440](https://github.com/tyaro/banto/pull/1440) | [設計メモ](line-items-design.md)。L1〜L8 は 2026-12-29 に決定。サーバー → 画面の口 → 作例の画面 → 文書の 4 つの PR に分ける |
 | G | [#1361](https://github.com/tyaro/banto/issues/1361) | 未着手 | | |
 | G | [#1362](https://github.com/tyaro/banto/issues/1362) | 未着手 | | |
 | G | [#1357](https://github.com/tyaro/banto/issues/1357) | 未着手 | | |
