@@ -82,18 +82,18 @@ use banto_server::routes::machine_tokens::{
     IssuedMachineToken, MachineTokenInput, MachineTokenList, MachineTokens,
 };
 use banto_server::routes::{
-    apply_backup_config, create_backup, delete_backup, list_users_with_permissions,
-    permission_catalog_entries, record_as, record_denied_as, record_login_failed_as,
-    record_write_as, set_user_disabled, set_user_must_change_password, BackupToDelete,
-    MetricsProbe, SystemInfo, UserWithPermissions, MESSAGE_LANGUAGES_RESOURCE,
-    MESSAGE_OVERRIDES_RESOURCE,
+    apply_backup_config, create_backup, delete_backup, end_user_sessions,
+    list_users_with_permissions, permission_catalog_entries, record_as, record_denied_as,
+    record_login_failed_as, record_write_as, session_revoke_audit, set_user_disabled,
+    set_user_must_change_password, BackupToDelete, MetricsProbe, SystemInfo, UserWithPermissions,
+    MESSAGE_LANGUAGES_RESOURCE, MESSAGE_OVERRIDES_RESOURCE, SESSIONS_RESOURCE,
 };
 use banto_server::{
     bind as bind_listener, bind_with_port_fallback, bind_without_fallback, lan_addrs_for_bind,
     lan_urls_for_bind, reach_check_router, restoring_previous_stays_within, static_router,
     with_security_headers, AuthMode, AuthState, BoundServer, GrantKind, PortFallbackError,
     ReachCheckState, ReachCheckStatus, ReachIssue, ReachIssueError, ReachTarget, RunningServer,
-    ServerConfig, ServerEvent, ServerExposure, WriteBudget,
+    ServerConfig, ServerEvent, ServerExposure, SessionList, WriteBudget,
 };
 use leftover_writes::LeftoverWrites;
 use qrcode::render::svg;
@@ -309,6 +309,15 @@ struct LogoutResult {
 /// `auth_epoch`.
 #[derive(Debug, Clone, Serialize)]
 struct ChangePasswordResult {
+    seq: u64,
+}
+
+/// Result of `users_end_sessions` (Issue #1363): the slot's write sequence
+/// after the command - advanced when the caller ended its OWN sessions and
+/// this window's session was re-bound to the new `auth_epoch` (like
+/// [`ChangePasswordResult`]); unchanged otherwise.
+#[derive(Debug, Clone, Serialize)]
+struct EndSessionsResult {
     seq: u64,
 }
 
@@ -5744,6 +5753,124 @@ async fn users_set_must_change_password_body(
     outcome.into_response(&state.users).await
 }
 
+/// `admin`-only (Issue #1363): end every session of account `id` - on the
+/// LAN, on other servers of the same database and in a desktop window - the
+/// twin of REST's `POST /api/users/{id}/end-sessions`. Not a lock-out: the
+/// person can log in again (disabling is the lock-out). The built-in row is
+/// refused.
+#[tauri::command]
+async fn users_end_sessions(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<EndSessionsResult, BantoError> {
+    users_end_sessions_body(&state, id).await
+}
+
+/// Body of [`users_end_sessions`] (spec M14 pattern, see
+/// [`users_create_body`]); the audit row (`end_sessions` on `users`) is the
+/// one REST records.
+///
+/// When the caller ended its OWN account's sessions, this window's session
+/// is kept: re-bound to the new epoch with the compare-and-set of
+/// [`change_own_password`] (and the slot's `seq` advances). Only when the new
+/// epoch is exactly one past the epoch `require_role` validated the caller
+/// with - if another change of the account landed in between (a reset, a
+/// role change, a disabling), nothing is re-bound and this window's session
+/// ends like the others. The account is never read again to adopt a newer
+/// epoch. The no-login session has no account, so nothing is kept for it.
+async fn users_end_sessions_body(
+    state: &AppState,
+    id: i64,
+) -> Result<EndSessionsResult, BantoError> {
+    let acting = require_role(state, Role::Admin, "users").await?;
+    users_end_sessions_as(state, &acting, id).await
+}
+
+/// [`users_end_sessions_body`] after its authorization: `acting` is the
+/// caller as `require_role` validated it (its `auth_epoch` is the epoch of
+/// that validation). Split out so a test can put another administrator's
+/// change between the two.
+async fn users_end_sessions_as(
+    state: &AppState,
+    acting: &Caller,
+    id: i64,
+) -> Result<EndSessionsResult, BantoError> {
+    let outcome = end_user_sessions(&state.users, id).await?;
+    let validated = matches!(acting.ui_owner, UiSettingsOwner::Account(_)).then_some(
+        banto_server::SessionStamp {
+            account_id: acting.id,
+            auth_epoch: acting.auth_epoch,
+        },
+    );
+    let seq = {
+        let mut slot = state.auth.lock().expect("auth mutex poisoned");
+        if let Some(new_epoch) = validated.and_then(|stamp| outcome.rebind_for(stamp)) {
+            let mut rebound = false;
+            if let Some(DesktopSession::Account(session)) = slot.session.as_mut() {
+                if session.id == acting.id && session.auth_epoch == acting.auth_epoch {
+                    session.auth_epoch = new_epoch;
+                    rebound = true;
+                }
+            }
+            if rebound {
+                slot.seq += 1;
+            }
+        }
+        slot.seq
+    };
+    let (action, detail) = outcome.audit;
+    record_ok(
+        &state.audit,
+        acting,
+        action,
+        "users",
+        Some(&id.to_string()),
+        Some(detail),
+    )
+    .await;
+    Ok(EndSessionsResult { seq })
+}
+
+/// `admin`-only (Issue #1363): the sessions the embedded LAN server holds
+/// (`rest_auth`), the twin of REST's `GET /api/sessions`. This window's own
+/// session is not one of them (it lives in the slot, design S5), so no row
+/// is `current`. Not audited.
+#[tauri::command]
+async fn sessions_list(state: State<'_, AppState>) -> Result<SessionList, BantoError> {
+    sessions_list_body(&state).await
+}
+
+async fn sessions_list_body(state: &AppState) -> Result<SessionList, BantoError> {
+    require_role(state, Role::Admin, SESSIONS_RESOURCE).await?;
+    state.rest_auth.list_sessions(None).await
+}
+
+/// `admin`-only (Issue #1363): end the one LAN session the list named `id`,
+/// the twin of REST's `DELETE /api/sessions/{id}`. `NotFound` when it
+/// already ended; a grant session is refused.
+#[tauri::command]
+async fn sessions_revoke(state: State<'_, AppState>, id: String) -> Result<(), BantoError> {
+    sessions_revoke_body(&state, &id).await
+}
+
+/// Body of [`sessions_revoke`]; the audit row (`revoke` on `sessions`) is
+/// the one REST records, written after the session ended.
+async fn sessions_revoke_body(state: &AppState, id: &str) -> Result<(), BantoError> {
+    let acting = require_role(state, Role::Admin, SESSIONS_RESOURCE).await?;
+    let revoked = state.rest_auth.revoke_session(id, None)?;
+    let (action, detail) = session_revoke_audit(&revoked);
+    record_ok(
+        &state.audit,
+        &acting,
+        action,
+        SESSIONS_RESOURCE,
+        None,
+        Some(detail),
+    )
+    .await;
+    Ok(())
+}
+
 /// `admin`-only (spec M14): the audit-log viewer's filtered/sorted/
 /// paginated read, mirroring REST's `POST /api/audit-log/list?asOfId=`
 /// (`banto_server::routes::audit_log_router`). `as_of_id` (the `asOfId`
@@ -7457,6 +7584,9 @@ pub fn run() {
             users_delete,
             users_set_disabled,
             users_set_must_change_password,
+            users_end_sessions,
+            sessions_list,
+            sessions_revoke,
             audit_log_list,
             audit_log_export,
             audit_log_save_csv,

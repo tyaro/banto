@@ -722,7 +722,13 @@ without a runtime guard are **upheld by reviewing every call site**.
   hand:
   - **Every write that must end sessions advances `auth_epoch` in the same
     `UPDATE`** (role change, password change, password reset, disabling an
-    account). A new such operation must do the same.
+    account). A new such operation must do the same. Ending every session of
+    an account (#1363, `UsersService::end_sessions`) advances `auth_epoch` and
+    nothing else, and the caller's own session is kept only when the new epoch
+    is exactly one past the epoch its request was validated with (never by
+    reading the epoch again). The session list never shows a token or a part
+    of one, and the client address is never written to the audit log, a log
+    or the database.
   - **A disabled account (`users.disabled_at` set, #1351) cannot log in and is
     nobody to the re-check.** `UsersService::verify` refuses it (after the same
     argon2 work as a wrong password); `get_by_username` (used by REST's

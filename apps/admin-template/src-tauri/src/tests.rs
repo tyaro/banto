@@ -21,6 +21,9 @@ mod documents_setting;
 // Issue #1266 / ADR-0044: the `message_overrides_*` commands
 // (`src/tests/message_overrides.rs`).
 mod message_overrides;
+// Issue #1363: `sessions_list`, `sessions_revoke` and `users_end_sessions`
+// (`src/tests/sessions.rs`).
+mod sessions;
 
 /// [`auth_config_apply_with_permissions_body`] without permissions,
 /// returning just the settings (most tests do not care about them).
@@ -9310,6 +9313,15 @@ async fn call_the_commands_a_test_can_call(
             users_set_must_change_password_body(state, 1, false, None)
                 .await
                 .map(drop),
+        ),
+        (
+            "users_end_sessions",
+            users_end_sessions_body(state, 1).await.map(drop),
+        ),
+        ("sessions_list", sessions_list_body(state).await.map(drop)),
+        (
+            "sessions_revoke",
+            sessions_revoke_body(state, "no-such-id").await,
         ),
         (
             "audit_log_export",

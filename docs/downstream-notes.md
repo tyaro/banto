@@ -13,6 +13,13 @@
 
 ## 未リリース
 
+ログイン中のセッションの一覧と強制ログアウトの口（#1363）。DB の変更は無く、画面はまだ無い。
+
+- **REST**。`users_router` を載せていれば、タグを上げるだけで `POST /api/users/{id}/end-sessions` が付く。一覧（`GET /api/sessions`）と 1 件の失効（`DELETE /api/sessions/{id}`）は、`banto_server::routes::sessions_router(audit, auth)` を自分のルーターに merge する（テンプレートの `api_router` にならう）。共通認証の参加のアプリも `sessions_router` は載せられる。
+- **Tauri**。アプリのコードなので、テンプレートの `sessions_list`・`sessions_revoke`・`users_end_sessions`（と `_body`・`users_end_sessions_as`・`EndSessionsResult`）を写し、`generate_handler!` に足す。一覧と 1 件の失効は内蔵サーバーの `AuthState`（`rest_auth`）に対して呼ぶ。自分の分を全部切ったときに窓を残すのは、新しい世代が「コマンドを確かめたときの世代 + 1」のときだけにする（`EndUserSessions::rebind_for`。世代を読み直して合わせない）。`scripts/verify-architecture.mjs` を写しているなら、対の表に 3 つの行が要る。
+- **自前の経路でセッションを作っている下流**。`AuthState::issue_account_token`・`issue_token` で作ったセッションは、一覧の接続元（`ip`）が `null` になる。
+- **接続元の扱い**。`ip` はメモリにだけあり、管理者の一覧にだけ出る。監査・ログ・DB には書かない。自前のコードで一覧の中身を記録するときも、同じにする。
+
 アカウントの無効化と再有効化、最終ログインの記録、パスワード変更の強制（#1351）。`users` に列が増えるので、`UsersService` を使う下流は先に migration を入れる。
 
 - **migration をコピーする**。標準の組の `0022_users_disabled_at.sql`（SQLite・PostgreSQL。`users.disabled_at`、NULL 可）と `0023_users_last_login_at.sql`（同じく `users.last_login_at`、NULL 可）と `0024_users_must_change_password.sql`（同じく `users.must_change_password`、NOT NULL、既定は偽）。入れずにクレートだけ上げると、`list_users`・`verify`・`get_by_username`・`has_admin` などの SELECT が「列が無い」で失敗する。`0022`〜`0024` を自分の業務の表で使っているなら、自分の番号は変えず、取り込む側の番号を変える。参加用の組（`migrations-joiner-*`）には `users` が無いので足すものは無い。
