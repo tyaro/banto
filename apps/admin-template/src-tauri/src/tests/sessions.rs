@@ -5,6 +5,19 @@
 
 use super::*;
 
+/// An `AppState` whose session is a fresh account of `role`. Its own copy:
+/// the parent module's goes away with the items screens (scaffold).
+async fn state_as(role: Role) -> AppState {
+    let state = app_state().await;
+    let user = state
+        .users
+        .create_user("actor", "password123", "操作者", role)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(user)));
+    state
+}
+
 async fn rows_of(state: &AppState, resource: &str, action: &str) -> Vec<serde_json::Value> {
     let mut rows: Vec<serde_json::Value> = state
         .audit
@@ -156,7 +169,7 @@ async fn a_lan_login_is_listed_with_its_client_address() {
 /// refused by `sessions_revoke`.
 #[tokio::test]
 async fn the_desktop_refuses_to_end_a_grant_session() {
-    let state = app_state_as(Role::Admin).await;
+    let state = state_as(Role::Admin).await;
     let device = GrantSpec::new(
         GrantKind::new("device_panel").unwrap(),
         banto_server::Identity {
@@ -195,7 +208,7 @@ async fn the_desktop_refuses_to_end_a_grant_session() {
 #[tokio::test]
 async fn the_three_commands_are_admin_only_and_their_refusals_are_recorded() {
     for role in [Role::Viewer, Role::Editor] {
-        let state = app_state_as(role).await;
+        let state = state_as(role).await;
         let victim = state
             .users
             .create_user("victim", "password123", "対象", Role::Admin)
@@ -471,4 +484,46 @@ async fn an_account_change_in_between_ends_the_asking_window_too() {
         assert_unauthorized(users_list_body(&target_desktop).await, "the asking window");
         assert!(window_is_live(&operator_desktop).await, "{interleaved:?}");
     }
+}
+
+/// The window kept is the one session the command was authorized as. When it
+/// logged out and the same account logged in again before the write, the slot
+/// holds the same id and epoch but another session: it ends with the others
+/// (cross-review of PR #1438). REST tells them apart by the token.
+#[tokio::test]
+async fn a_new_login_in_between_is_not_kept_in_place_of_the_asking_session() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let desktop = app_state_in(&dir).await;
+    seed_revocation_accounts(&desktop).await;
+    desktop_login(&desktop, "operator").await;
+    let id = id_of(&desktop, "operator").await;
+
+    let acting = require_role(&desktop, Role::Admin, "users").await.unwrap();
+    logout_body(&desktop).await.unwrap();
+    desktop_login(&desktop, "operator").await;
+    let seq_before = desktop.auth.lock().unwrap().seq;
+
+    let result = users_end_sessions_as(&desktop, &acting, id).await.unwrap();
+    assert_eq!(result.seq, seq_before, "not re-bound");
+    assert!(!window_is_live(&desktop).await);
+}
+
+/// The same rule where the password change uses it (`change_own_password`):
+/// only the slot the command was authorized with, only one epoch on.
+#[tokio::test]
+async fn rebinding_needs_the_authorized_slot_and_the_next_epoch() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let desktop = app_state_in(&dir).await;
+    seed_revocation_accounts(&desktop).await;
+    desktop_login(&desktop, "operator").await;
+    let Some((DesktopSession::Account(me), _, seq)) =
+        session_allowing_password_change(&desktop).await.unwrap()
+    else {
+        panic!("no account session");
+    };
+    let next = me.auth_epoch + 1;
+
+    assert_eq!(rebind_own_session(&desktop, &me, seq, next + 1), seq);
+    assert_eq!(rebind_own_session(&desktop, &me, seq + 1, next), seq);
+    assert_eq!(rebind_own_session(&desktop, &me, seq, next), seq + 1);
 }

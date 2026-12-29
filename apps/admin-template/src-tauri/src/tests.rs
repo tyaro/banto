@@ -9592,12 +9592,13 @@ fn only_the_named_functions_take_a_session_with_a_pending_password_change() {
             vec![
                 "read_slot",
                 "cas_session",
+                // Keeps the window a command was authorized as, after its own
+                // password change or "end my sessions" (Issue #1363).
+                "rebind_own_session",
                 "settle_session",
-                "change_own_password",
                 "rebind_local_session",
                 "end_local_session",
-                // Issue #1363: re-binds the window after "end my sessions",
-                // for a caller `require_role` already authorized.
+                // Reads `seq` only.
                 "users_end_sessions_as",
             ],
         ),

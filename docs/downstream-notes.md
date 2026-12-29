@@ -16,7 +16,7 @@
 ログイン中のセッションの一覧と強制ログアウトの口（#1363）。DB の変更は無く、画面はまだ無い。
 
 - **REST**。`users_router` を載せていれば、タグを上げるだけで `POST /api/users/{id}/end-sessions` が付く。一覧（`GET /api/sessions`）と 1 件の失効（`DELETE /api/sessions/{id}`）は、`banto_server::routes::sessions_router(audit, auth)` を自分のルーターに merge する（テンプレートの `api_router` にならう）。共通認証の参加のアプリも `sessions_router` は載せられる。
-- **Tauri**。アプリのコードなので、テンプレートの `sessions_list`・`sessions_revoke`・`users_end_sessions`（と `_body`・`users_end_sessions_as`・`EndSessionsResult`）を写し、`generate_handler!` に足す。一覧と 1 件の失効は内蔵サーバーの `AuthState`（`rest_auth`）に対して呼ぶ。自分の分を全部切ったときに窓を残すのは、新しい世代が「コマンドを確かめたときの世代 + 1」のときだけにする（`EndUserSessions::rebind_for`。世代を読み直して合わせない）。`scripts/verify-architecture.mjs` を写しているなら、対の表に 3 つの行が要る。
+- **Tauri**。アプリのコードなので、テンプレートの `sessions_list`・`sessions_revoke`・`users_end_sessions`（と `_body`・`users_end_sessions_as`・`EndSessionsResult`）を写し、`generate_handler!` に足す。一覧と 1 件の失効は内蔵サーバーの `AuthState`（`rest_auth`）に対して呼ぶ。自分の分を全部切ったときに窓を残すのは、新しい世代が「コマンドを確かめたときの世代 + 1」のときだけにする（`EndUserSessions::rebind_for`。世代を読み直して合わせない）。加えて、認証したときの slot の `seq` が変わっていないことも条件にする（途中でログアウトして入り直した窓は、同じ人・同じ世代でも別のセッション）。テンプレートの `rebind_own_session` にまとめ、既存の `change_own_password` も使うように直したので、写しているならそちらも取り込む（`Caller` の `session_seq`、`session_allowing_password_change` の 3 つ目の値）。`scripts/verify-architecture.mjs` を写しているなら、対の表に 3 つの行が要る。
 - **自前の経路でセッションを作っている下流**。`AuthState::issue_account_token`・`issue_token` で作ったセッションは、一覧の接続元（`ip`）が `null` になる。
 - **接続元の扱い**。`ip` はメモリにだけあり、管理者の一覧にだけ出る。監査・ログ・DB には書かない。自前のコードで一覧の中身を記録するときも、同じにする。
 

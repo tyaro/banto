@@ -746,12 +746,57 @@ async fn displayed_session(
 /// and `auth_change_password`. Everything else takes [`current_session`] or
 /// a guard built on it, which refuse such a session. A test counts the
 /// callers; do not add one without changing conventions section 6.
+///
+/// The last value is the slot's `seq` the session was read at (one snapshot,
+/// [`current_session_at`]), for [`rebind_own_session`].
 async fn session_allowing_password_change(
     state: &AppState,
-) -> Result<Option<(DesktopSession, bool)>, BantoError> {
+) -> Result<Option<(DesktopSession, bool, u64)>, BantoError> {
     Ok(gated_session_at(state, OnStale::Adopt)
         .await?
-        .map(|(gated, _)| gated.allowing_password_change()))
+        .map(|(gated, seq)| {
+            let (session, required) = gated.allowing_password_change();
+            (session, required, seq)
+        }))
+}
+
+/// Keep the ONE window session a command was authorized as, after that
+/// command advanced its account's `auth_epoch` (`change_own_password`,
+/// `users_end_sessions`): re-bind it to `new_epoch` and advance `seq`.
+/// Returns the slot's `seq` afterwards.
+///
+/// Nothing is re-bound - the slot's session then ends at its next check,
+/// like every other session of the account - unless both hold:
+///
+/// - the slot is still the one the command was authorized with
+///   (`authorized_seq`). A logout followed by a new login of the same account
+///   leaves the same id and epoch in the slot, but it is another session,
+///   which the command was not made through (REST tells them apart by the
+///   token);
+/// - `new_epoch` is exactly one past the epoch the command was authorized
+///   with: no other change of the account (a reset, a role change, a
+///   disabling) landed in between. The account is never read again to adopt
+///   a newer epoch.
+fn rebind_own_session(
+    state: &AppState,
+    authorized: &UserIdentity,
+    authorized_seq: u64,
+    new_epoch: i64,
+) -> u64 {
+    let mut slot = state.auth.lock().expect("auth mutex poisoned");
+    if slot.seq == authorized_seq && new_epoch == authorized.auth_epoch + 1 {
+        let mut rebound = false;
+        if let Some(DesktopSession::Account(session)) = slot.session.as_mut() {
+            if session.id == authorized.id && session.auth_epoch == authorized.auth_epoch {
+                session.auth_epoch = new_epoch;
+                rebound = true;
+            }
+        }
+        if rebound {
+            slot.seq += 1;
+        }
+    }
+    slot.seq
 }
 
 /// Hand every broadcast event to the webview (`emit`) that its session may
@@ -1146,10 +1191,13 @@ fn settle_session(
 /// actor of the session that was authorized, made ONCE here. The command
 /// hands it to [`record_ok`]; a refusal is recorded with the same snapshot.
 async fn require_role(state: &AppState, min: Role, resource: &str) -> Result<Caller, BantoError> {
-    let Some(session) = current_session(state).await? else {
+    let Some((session, seq)) = current_session_at(state, OnStale::Adopt).await? else {
         return Err(BantoError::Unauthorized);
     };
-    let caller = Caller::of(state, &session);
+    let caller = Caller {
+        session_seq: Some(seq),
+        ..Caller::of(state, &session)
+    };
     if caller.identity.role.at_least(min) {
         return Ok(caller);
     }
@@ -1211,6 +1259,11 @@ struct Caller {
     /// session the issuer vouched for, as REST's `owner_of` does (段 B6d) -
     /// never `Account`, and nothing when the session has no `sub`.
     ui_owner: UiSettingsOwner,
+    /// The slot's `seq` the session was authorized at, in one snapshot with
+    /// it ([`current_session_at`]) - which window session this caller is, for
+    /// [`rebind_own_session`]. Set by [`require_role`]; `None` from the
+    /// guards that do not hand it on.
+    session_seq: Option<u64>,
 }
 
 impl Caller {
@@ -1224,6 +1277,7 @@ impl Caller {
             identity,
             actor: session_actor(state.builtin_admin_id, session),
             ui_owner,
+            session_seq: None,
         }
     }
 }
@@ -1990,33 +2044,18 @@ async fn change_own_password(
     // ([`session_allowing_password_change`]). A successful change clears the
     // mark in the same `UPDATE` (`UsersService::change_password`), and the
     // re-bound session below is then an ordinary one.
-    let identity = match session_allowing_password_change(state).await? {
-        Some((DesktopSession::Account(identity), _)) => identity,
+    let (identity, authorized_seq) = match session_allowing_password_change(state).await? {
+        Some((DesktopSession::Account(identity), _, seq)) => (identity, seq),
         // The synthetic auth-disabled session owns no credentials: never let
         // it change a real account that happens to be named "local".
-        Some((DesktopSession::AuthDisabledLocal(_), _)) => return Err(BantoError::Forbidden),
+        Some((DesktopSession::AuthDisabledLocal(_), _, _)) => return Err(BantoError::Forbidden),
         None => return Err(BantoError::Unauthorized),
     };
     let new_epoch = state
         .users
         .change_password(&identity.username, current_password, new_password)
         .await?;
-    let seq = {
-        let mut slot = state.auth.lock().expect("auth mutex poisoned");
-        if new_epoch == identity.auth_epoch + 1 {
-            let mut rebound = false;
-            if let Some(DesktopSession::Account(session)) = slot.session.as_mut() {
-                if session.id == identity.id && session.auth_epoch == identity.auth_epoch {
-                    session.auth_epoch = new_epoch;
-                    rebound = true;
-                }
-            }
-            if rebound {
-                slot.seq += 1;
-            }
-        }
-        slot.seq
-    };
+    let seq = rebind_own_session(state, &identity, authorized_seq, new_epoch);
     // Spec M14: a self-service password change is a security event (it is
     // also what naturally invalidates an M11 autologin credential), so it IS
     // audited - actor and entity are both the caller. `detail` stays `None`:
@@ -5770,14 +5809,11 @@ async fn users_end_sessions(
 /// [`users_create_body`]); the audit row (`end_sessions` on `users`) is the
 /// one REST records.
 ///
-/// When the caller ended its OWN account's sessions, this window's session
-/// is kept: re-bound to the new epoch with the compare-and-set of
-/// [`change_own_password`] (and the slot's `seq` advances). Only when the new
-/// epoch is exactly one past the epoch `require_role` validated the caller
-/// with - if another change of the account landed in between (a reset, a
-/// role change, a disabling), nothing is re-bound and this window's session
-/// ends like the others. The account is never read again to adopt a newer
-/// epoch. The no-login session has no account, so nothing is kept for it.
+/// When the caller ended its OWN account's sessions, the window session the
+/// command was authorized as is kept ([`rebind_own_session`], shared with
+/// [`change_own_password`]) - not one logged in meanwhile, and not when
+/// another change of the account landed in between. The no-login session has
+/// no account, so nothing is kept for it.
 async fn users_end_sessions_body(
     state: &AppState,
     id: i64,
@@ -5802,21 +5838,12 @@ async fn users_end_sessions_as(
             auth_epoch: acting.auth_epoch,
         },
     );
-    let seq = {
-        let mut slot = state.auth.lock().expect("auth mutex poisoned");
-        if let Some(new_epoch) = validated.and_then(|stamp| outcome.rebind_for(stamp)) {
-            let mut rebound = false;
-            if let Some(DesktopSession::Account(session)) = slot.session.as_mut() {
-                if session.id == acting.id && session.auth_epoch == acting.auth_epoch {
-                    session.auth_epoch = new_epoch;
-                    rebound = true;
-                }
-            }
-            if rebound {
-                slot.seq += 1;
-            }
+    let keep = validated.and_then(|stamp| outcome.rebind_for(stamp));
+    let seq = match (keep, acting.session_seq) {
+        (Some(new_epoch), Some(authorized_seq)) => {
+            rebind_own_session(state, acting, authorized_seq, new_epoch)
         }
-        slot.seq
+        _ => state.auth.lock().expect("auth mutex poisoned").seq,
     };
     let (action, detail) = outcome.audit;
     record_ok(
