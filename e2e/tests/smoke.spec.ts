@@ -3011,6 +3011,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		// From the keyboard (Shift+F10 on the active cell), then pick Edit.
 		await page.keyboard.press('Shift+F10');
 		await expect(menu).toBeVisible();
+		await expect(menu.getByRole('menuitem').first()).toBeFocused();
 		await page.keyboard.press('Enter');
 		await expect(menu).toBeHidden();
 		await expect(page.locator('.edit-column').getByRole('heading', { level: 2 })).toContainText(
