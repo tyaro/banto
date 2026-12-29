@@ -1450,7 +1450,7 @@ test('src-tauri の lib.rs・tests.rs で、items 専用の `ListResult` と `ex
 });
 
 // 明細行の作例（#1360）: custom で lineItems だけを外す。`quotes` の migration・サービス層・REST・
-// Tauri のコマンド・検査の表・PostgreSQL の確認が消え、`[scaffold:line-items]` の印も残らない。
+// Tauri のコマンド・検査の表・PostgreSQL の確認・画面（定義・部品・ルート・デモの包み・文言）が消え、`[scaffold:line-items]` の印も残らない。
 // `items`（別の作例）と、生成器の差し込み先（`[banto:add-resource:*]`）は残る。
 test('lineItems だけを外すと、quotes の配線だけが消え、items と生成器のアンカーは残る（#1360）', () => {
 	const dir = copyRepo();
@@ -1465,7 +1465,11 @@ test('lineItems だけを外すと、quotes の配線だけが消え、items と
 			`${app}/core/src/quotes.rs`,
 			`${app}/core/src/quotes`,
 			`${app}/core/src/rest/quotes.rs`,
-			`${app}/core/src/rest/quotes`
+			`${app}/core/src/rest/quotes`,
+			`${app}/src/lib/banto/resources/quotes.ts`,
+			`${app}/src/lib/banto/resources/quotes.test.ts`,
+			`${app}/src/lib/banto/quotes`,
+			`${app}/src/routes/(app)/quotes`
 		])
 			assert.ok(!fs.existsSync(path.join(dir, gone)), `${gone} が残っている`);
 		for (const rel of [
@@ -1481,6 +1485,18 @@ test('lineItems だけを外すと、quotes の配線だけが消え、items と
 			assert.doesNotMatch(body, /quote|line-items/i, `${rel} に作例の残り物がある`);
 			assert.match(body, /\[banto:add-resource:|pg_smoke/, `${rel} の生成器のアンカーが消えた`);
 		}
+		// 画面の側: 登録・デモの包み・文言。
+		for (const rel of [
+			`${app}/src/lib/banto/resources/index.ts`,
+			`${app}/src/lib/banto/setup.ts`,
+			`${app}/messages/ja.json`,
+			`${app}/messages/en.json`
+		])
+			assert.doesNotMatch(
+				fs.readFileSync(path.join(dir, rel), 'utf8'),
+				/quotes|line-items|nav\.quotes/i,
+				`${rel} に作例の残り物がある`
+			);
 		// 別の作例（items）はそのまま。
 		assert.ok(fs.existsSync(path.join(dir, `${app}/core/src/items.rs`)));
 		// 2 回目は何も変えない。

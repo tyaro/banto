@@ -189,6 +189,9 @@ const RAW_JP_ALLOWLIST = new Set([]);
  */
 const RAW_JP_TS_ALLOWLIST = new Map([
 	['apps/admin-template/src/lib/banto/sampleData.ts', '見本データ（items の行）'],
+	// [scaffold:line-items] begin
+	['apps/admin-template/src/lib/banto/quotes/sampleQuotes.ts', '見本データ（見積と明細）'],
+	// [scaffold:line-items] end
 	['apps/admin-template/src/lib/banto/treeSample.ts', '見本データ（ツリー）'],
 	['apps/admin-template/src/lib/banto/providers/demoUsers.ts', '見本データ（デモのユーザー）'],
 	['apps/admin-template/src/lib/banto/providers/demoAuditLog.ts', '見本データ（デモの監査ログ）'],
