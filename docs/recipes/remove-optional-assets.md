@@ -496,7 +496,8 @@ migration のファイルを消すと、sqlx が起動を止める。作った�
 7. `messages/{ja,en}.json` の `quotes.*` と `nav.quotes` を消す。ナビの項目は定義の登録から導かれるので、
    ほかに直す所は無い。
 8. e2e: `e2e/tests/quotes.spec.ts`・`e2e/demo/quotes.spec.ts` を消し、`e2e/visual/a11y.spec.ts` の
-   印の区画 1 つ（見積の詳細の走査）を消す。
+   印の区画 1 つ（見積の詳細の走査）を消す。`e2e/visual/menubar.spec.ts` の `MAIN_LINKS`・`MAIN_PATHS`
+   から見積を抜く。
 
 ### システムメトリクス（`sysinfo`）を外す（ADR-0013、Issue #185）
 

@@ -1499,6 +1499,13 @@ test('lineItems だけを外すと、quotes の配線だけが消え、items と
 				/quotes|line-items|nav\.quotes/i,
 				`${rel} に作例の残り物がある`
 			);
+		// e2e: 主要ナビの一覧と axe の走査。
+		for (const rel of ['e2e/visual/menubar.spec.ts', 'e2e/visual/a11y.spec.ts'])
+			assert.doesNotMatch(
+				fs.readFileSync(path.join(dir, rel), 'utf8'),
+				/quotes|見積/,
+				`${rel} に作例の残り物がある`
+			);
 		// 別の作例（items）はそのまま。
 		assert.ok(fs.existsSync(path.join(dir, `${app}/core/src/items.rs`)));
 		// 2 回目は何も変えない。

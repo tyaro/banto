@@ -2344,10 +2344,14 @@ function removeLineItems() {
 	])
 		removeMessageKeys(file, `${label}: quotes.* / nav.quotes キー除去`, ['quotes', 'nav.quotes']);
 
-	// (7) e2e: 実サーバーと demo の spec、axe の走査の 1 件。
+	// (7) e2e: 実サーバーと demo の spec、axe の走査の 1 件、メニューバーの試験の一覧。
 	removeFile('e2e/tests/quotes.spec.ts', 'e2e/tests/quotes.spec.ts 削除');
 	removeFile('e2e/demo/quotes.spec.ts', 'e2e/demo/quotes.spec.ts 削除');
 	cutEveryMarked('e2e/visual/a11y.spec.ts', 'a11y.spec: 見積の走査を除去', 'line-items', 1);
+	//     メニューバーの試験は主要ナビの全項目を数える。
+	const menubar = 'e2e/visual/menubar.spec.ts';
+	swapText(menubar, 'menubar.spec: MAIN_LINKS から見積除去', `'見積', `, ``);
+	swapText(menubar, 'menubar.spec: MAIN_PATHS から /quotes 除去', `'/quotes', `, ``);
 }
 
 // --- タッチ向けの画面内キー（Issue #937 T7）----------------------------------

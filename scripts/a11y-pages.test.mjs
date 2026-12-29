@@ -26,7 +26,7 @@ test('a11y.spec.ts の PAGES の path はすべてルートに実在する', { s
 	assert.ok(paths.length > 0, 'PAGES に path が 1 つも無い');
 	assert.equal(paths.length, entries.length, "path が `path: '...'` の形でない項目がある");
 	const missing = paths.filter((p) => {
-		// 数字の区間はレコードの番号（`/quotes/1` のルートは `quotes/[id]`）。語は合わせない。
+		// 数字の区間はレコードの番号（`/items/1` のルートは `items/[id]`）。語は合わせない。
 		const route = p.replace(/\/\d+(?=\/|$)/g, '/[id]');
 		// `+page.ts` だけのルート（/settings はカテゴリへ転送する）も画面の URL。
 		return !['(app)', ''].some((g) =>
