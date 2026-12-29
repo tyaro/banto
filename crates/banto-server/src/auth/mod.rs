@@ -158,6 +158,7 @@ pub(crate) mod identity_joiner;
 mod policy;
 mod routes;
 mod session;
+mod sessions;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -176,6 +177,10 @@ pub(crate) use routes::{password_change_required_response, request_token, MaybeP
 pub use session::{
     AuthenticatedSession, CredentialVerifier, Identity, PasswordChangeReader, PermissionReader,
     SessionAccount, SessionLookup, SessionPermissions, SessionStamp, SessionValidation,
+};
+pub use sessions::{
+    RevokedSession, SessionEntry, SessionList, REVOKE_CURRENT_SESSION_MESSAGE,
+    REVOKE_GRANT_SESSION_MESSAGE,
 };
 pub(crate) use state::PasswordChangePending;
 pub use state::{ip_rate_limit_key, rate_limit_key, AuthState};

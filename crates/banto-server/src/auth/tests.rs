@@ -16,6 +16,8 @@ use tower::ServiceExt;
 use super::*;
 use crate::grant::{GrantKind, GrantSpec};
 
+mod sessions;
+
 fn demo_auth() -> AuthState {
     AuthState::new(
         |u: String, p: String| {

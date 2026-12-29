@@ -967,6 +967,17 @@ pub fn user_set_disabled_detail(before: &UserSummary, after: &UserSummary) -> se
     user_update_detail(before, after)
 }
 
+/// Audit `detail` of ending every session of an account (Issue #1363):
+/// `{ username, role }` - who was logged out. Nothing about the sessions
+/// themselves (no address, no token) is recorded. The REST and Tauri wiring
+/// both call this.
+pub fn user_end_sessions_detail(user: &UserSummary) -> serde_json::Value {
+    serde_json::json!({
+        "username": user.username,
+        "role": user.role,
+    })
+}
+
 /// Audit `detail` of setting / clearing the "must change the password" mark
 /// (Issue #1351), in the shape of [`user_update_detail`]: `{ username, role,
 /// changes }` with the one entry `{ "field": "mustChangePassword", "before",
@@ -2589,6 +2600,63 @@ impl UsersService {
                 }
             });
         rows.ok_or_else(|| BantoError::NotFound {
+            resource: "users".to_string(),
+            id: id.to_string(),
+        })
+    }
+
+    /// End every session of account `id` (Issue #1363): advance `auth_epoch`
+    /// by one and nothing else, and return the row with the NEW epoch.
+    ///
+    /// The epoch is what every session of the account is bound to, so each
+    /// of them - on this server, on any other server of the same database
+    /// and in the desktop window - ends at its next request. A login that
+    /// read the epoch before this write (it is read before the password is
+    /// verified) does not get in either. The password, the role, `version`
+    /// and `updated_at` stay as they are: an administrator editing the
+    /// account gets no conflict, and the person simply logs in again. This
+    /// is not a lock-out - [`UsersService::set_disabled`] is.
+    ///
+    /// The caller that ended its OWN sessions may re-bind the one session
+    /// it is acting through to the returned epoch (the same compare-and-set
+    /// as after [`UsersService::change_password`]).
+    ///
+    /// Refused: the built-in row (`Forbidden` - it owns no session) and an
+    /// unknown id (`NotFound`). A disabled account is accepted (it has no
+    /// session to end; the epoch moves all the same).
+    pub async fn end_sessions(&self, id: i64) -> Result<(UserSummary, i64), BantoError> {
+        let dialect = self.db.dialect();
+        // AssertSqlSafe: see the note at the top of this file.
+        let sql = format!(
+            "UPDATE users SET auth_epoch = auth_epoch + 1 \
+             WHERE id = {} AND kind = 'account' RETURNING auth_epoch",
+            dialect.placeholder(1),
+        );
+        let guard_sql = format!(
+            "SELECT {GUARD_COLUMNS} FROM users WHERE id = {}",
+            dialect.placeholder(1),
+        );
+        let ended: Option<(UserSummary, i64)> = with_users_write_transaction!(&self.db, |tx| {
+            let guard: Option<GuardRow> = sqlx::query_as(sqlx::AssertSqlSafe(guard_sql))
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(banto_storage::storage_error)?;
+            match guard {
+                None => None,
+                Some(g) => {
+                    ensure_account_row(&g)?;
+                    let user = guard_summary(&g)?;
+                    let epoch: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                        .bind(id)
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(banto_storage::storage_error)?;
+                    epoch.map(|epoch| (user, epoch))
+                }
+            }
+        });
+        ended.ok_or_else(|| BantoError::NotFound {
             resource: "users".to_string(),
             id: id.to_string(),
         })
@@ -4775,6 +4843,56 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(err, BantoError::NotFound { .. }), "{err:?}");
         }
+    }
+
+    // Issue #1363.
+    #[tokio::test]
+    async fn ending_sessions_advances_only_the_epoch_of_that_account() {
+        let (svc, owner, editor) = owner_and_editor().await;
+        let (epoch, version, updated_at) = stamps_of(&svc, editor.id).await;
+        let owner_stamps = stamps_of(&svc, owner.id).await;
+        let before = summary_of(&svc, editor.id).await;
+
+        let (user, new_epoch) = svc.end_sessions(editor.id).await.unwrap();
+        assert_eq!(user, before);
+        assert_eq!(new_epoch, epoch + 1);
+        // The epoch a session re-check reads moved; nothing else did.
+        assert_eq!(epoch_of(&svc, "editor1").await, epoch + 1);
+        assert_eq!(
+            stamps_of(&svc, editor.id).await,
+            (epoch + 1, version, updated_at)
+        );
+        assert_eq!(summary_of(&svc, editor.id).await, before);
+        assert_eq!(stamps_of(&svc, owner.id).await, owner_stamps);
+        // The password still works: this is not a lock-out.
+        assert!(svc
+            .verify("editor1", "password123")
+            .await
+            .unwrap()
+            .is_some());
+
+        // Each call advances by exactly one (what the caller's re-binding of
+        // its own session relies on).
+        let (_, again) = svc.end_sessions(editor.id).await.unwrap();
+        assert_eq!(again, epoch + 2);
+
+        assert_eq!(
+            user_end_sessions_detail(&user),
+            serde_json::json!({ "username": "editor1", "role": "editor" })
+        );
+    }
+
+    #[tokio::test]
+    async fn ending_sessions_refuses_the_builtin_row_and_a_missing_id() {
+        let (svc, _owner, _editor) = owner_and_editor().await;
+        let builtin = builtin_row(&svc).await;
+        let stamps = stamps_of(&svc, builtin.id).await;
+        let err = svc.end_sessions(builtin.id).await.unwrap_err();
+        assert!(matches!(err, BantoError::Forbidden), "{err:?}");
+        assert_eq!(stamps_of(&svc, builtin.id).await, stamps);
+
+        let err = svc.end_sessions(9999).await.unwrap_err();
+        assert!(matches!(err, BantoError::NotFound { .. }), "{err:?}");
     }
 
     #[tokio::test]

@@ -1600,7 +1600,16 @@ impl AuthState {
             None,
         )
         .await;
-        match self.issue_external_token(shared, assertion, claims, remember, entered, received_at) {
+        let token = self.issue_external_token(
+            shared,
+            assertion,
+            claims,
+            remember,
+            entered,
+            received_at,
+            ip,
+        );
+        match token {
             Ok(token) => LoginOutcome::Success(token),
             Err(IssueRefusal::NoLogin) => LoginOutcome::LoginDisabled,
             Err(IssueRefusal::Switched) => LoginOutcome::Unavailable,
@@ -1608,7 +1617,8 @@ impl AuthState {
     }
 
     /// 確かめた証明の束ねを持つトークンを入れる（`issue_token_with` と同じ規則: 認証モードがログイン必須で、
-    /// 世代が入口と同じときだけ）。
+    /// 世代が入口と同じときだけ）。`login_ip` はログインの接続元（Issue #1363。一覧に出すだけ）。
+    #[allow(clippy::too_many_arguments)]
     fn issue_external_token(
         &self,
         shared: &Shared,
@@ -1617,6 +1627,7 @@ impl AuthState {
         remembered: bool,
         observed: u64,
         verified_at: Duration,
+        login_ip: Option<IpAddr>,
     ) -> Result<String, IssueRefusal> {
         let token = Uuid::new_v4().to_string();
         let now = self.inner.clock.now();
@@ -1659,6 +1670,8 @@ impl AuthState {
                     refresh,
                     reviewing: None,
                 }),
+                list_id: Uuid::new_v4().to_string(),
+                login_ip: login_ip.map(|ip| ip.to_canonical()),
             },
         );
         Ok(token)

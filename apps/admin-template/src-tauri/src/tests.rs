@@ -21,6 +21,9 @@ mod documents_setting;
 // Issue #1266 / ADR-0044: the `message_overrides_*` commands
 // (`src/tests/message_overrides.rs`).
 mod message_overrides;
+// Issue #1363: `sessions_list`, `sessions_revoke` and `users_end_sessions`
+// (`src/tests/sessions.rs`).
+mod sessions;
 
 /// [`auth_config_apply_with_permissions_body`] without permissions,
 /// returning just the settings (most tests do not care about them).
@@ -9312,6 +9315,15 @@ async fn call_the_commands_a_test_can_call(
                 .map(drop),
         ),
         (
+            "users_end_sessions",
+            users_end_sessions_body(state, 1).await.map(drop),
+        ),
+        ("sessions_list", sessions_list_body(state).await.map(drop)),
+        (
+            "sessions_revoke",
+            sessions_revoke_body(state, "no-such-id").await,
+        ),
+        (
             "audit_log_export",
             audit_log_export_body(state, ListParams::default())
                 .await
@@ -9580,10 +9592,14 @@ fn only_the_named_functions_take_a_session_with_a_pending_password_change() {
             vec![
                 "read_slot",
                 "cas_session",
+                // Keeps the window a command was authorized as, after its own
+                // password change or "end my sessions" (Issue #1363).
+                "rebind_own_session",
                 "settle_session",
-                "change_own_password",
                 "rebind_local_session",
                 "end_local_session",
+                // Reads `seq` only.
+                "users_end_sessions_as",
             ],
         ),
     ] {

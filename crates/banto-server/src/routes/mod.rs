@@ -67,6 +67,7 @@ mod backups;
 mod config_drafts;
 pub mod machine_tokens;
 mod message_overrides;
+mod sessions;
 mod system_info;
 mod ui_settings;
 mod users;
@@ -92,14 +93,15 @@ pub(crate) use config_drafts::{editor_of as config_editor_of, tests as config_dr
 pub use message_overrides::{
     message_overrides_router, MESSAGE_LANGUAGES_RESOURCE, MESSAGE_OVERRIDES_RESOURCE,
 };
+pub use sessions::{session_revoke_audit, sessions_router, SESSIONS_RESOURCE};
 pub use system_info::{system_info_router, MetricsProbe, SystemInfo, SystemMetrics};
 #[cfg(all(test, feature = "identity"))]
 pub(crate) use ui_settings::owner_of as ui_settings_owner_of;
 pub use ui_settings::ui_settings_router;
 pub use users::{
-    list_users_with_permissions, permission_catalog_entries, set_user_disabled,
-    set_user_must_change_password, users_router, SetUserDisabled, SetUserMustChangePassword,
-    UserWithPermissions,
+    end_user_sessions, list_users_with_permissions, permission_catalog_entries, set_user_disabled,
+    set_user_must_change_password, users_router, EndUserSessions, SetUserDisabled,
+    SetUserMustChangePassword, UserWithPermissions,
 };
 
 /// Extract the raw bearer token from an `Authorization: Bearer …` header.

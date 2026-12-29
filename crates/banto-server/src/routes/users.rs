@@ -85,6 +85,8 @@ struct ResetPasswordResponse {
 struct UsersAdminState {
     users: UsersService,
     audit: AuditLogService,
+    /// For `end-sessions` only: re-binding the caller's own session.
+    auth: AuthState,
 }
 
 /// Resolve the [`UserIdentity`] of the account `session` belongs to - the
@@ -493,6 +495,109 @@ async fn users_set_must_change_password(
     Ok(Json(outcome.into_response(&state.users).await?))
 }
 
+/// What [`end_user_sessions`] did: the audit action and detail to record,
+/// and the account's id and NEW epoch - what the caller needs to keep its
+/// own session when it ended its own account's sessions.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct EndUserSessions {
+    pub audit: (&'static str, serde_json::Value),
+    pub user_id: i64,
+    pub new_epoch: i64,
+}
+
+impl EndUserSessions {
+    /// The epoch to re-bind the caller's own session to, if it may stay
+    /// (Issue #1363, S3): only when the caller is the account whose sessions
+    /// were ended AND the new epoch is exactly one past the epoch the caller
+    /// was validated with for this request. Anything else - another account,
+    /// or another change of the caller's account in between (a role change, a
+    /// reset, a disabling) - is `None`: the caller's session ends like the
+    /// others. The caller compares-and-sets with the stamp it was validated
+    /// with; it never reads the account again to adopt a newer epoch.
+    pub fn rebind_for(&self, validated: SessionStamp) -> Option<i64> {
+        (validated.account_id == self.user_id && self.new_epoch == validated.auth_epoch + 1)
+            .then_some(self.new_epoch)
+    }
+
+    /// The REST side of "keep the caller's own session": re-bind `token` -
+    /// the bearer token of the request - when [`EndUserSessions::rebind_for`]
+    /// allows it for `validated`, the stamp `require_auth` validated the
+    /// request with (`None` for a grant session, which has no account).
+    /// Returns whether the session was kept.
+    pub fn keep_session(
+        &self,
+        auth: &AuthState,
+        token: &str,
+        validated: Option<SessionStamp>,
+    ) -> bool {
+        match validated.and_then(|stamp| Some((stamp, self.rebind_for(stamp)?))) {
+            Some((stamp, new_epoch)) => auth.rotate_session_epoch(token, stamp, new_epoch),
+            None => false,
+        }
+    }
+}
+
+/// End every session of account `id` (Issue #1363): the body shared by
+/// `POST /api/users/{id}/end-sessions` and the Tauri `users_end_sessions`, so
+/// both record the same audit row (conventions §1) - action `end_sessions` on
+/// `users`, detail [`banto_admin_services::users::user_end_sessions_detail`].
+/// The caller authorizes (admin) first and records `audit` after; a failed
+/// audit write does not undo the revocation.
+///
+/// The account's epoch advances ([`UsersService::end_sessions`]), so its
+/// sessions end everywhere: this server, other servers of the same database,
+/// the desktop window. Not a lock-out - the person can log in again.
+pub async fn end_user_sessions(
+    users: &UsersService,
+    id: i64,
+) -> Result<EndUserSessions, BantoError> {
+    let (user, new_epoch) = users.end_sessions(id).await?;
+    Ok(EndUserSessions {
+        audit: (
+            "end_sessions",
+            banto_admin_services::users::user_end_sessions_detail(&user),
+        ),
+        user_id: user.id,
+        new_epoch,
+    })
+}
+
+#[derive(Debug, Serialize)]
+struct EndSessionsResponse {
+    success: bool,
+}
+
+/// `POST /api/users/{id}/end-sessions` (Issue #1363): no body, response
+/// `{ "success": true }`. When the caller ended its OWN account's sessions,
+/// the session of this request is kept (re-bound to the new epoch, like after
+/// `change-password`) - "log out my other devices" - under the condition of
+/// [`EndUserSessions::rebind_for`]. A grant session has no account, so
+/// nothing is kept for it.
+async fn users_end_sessions(
+    State(state): State<UsersAdminState>,
+    axum::Extension(session): axum::Extension<AuthenticatedSession>,
+    axum::Extension(actor): axum::Extension<AuditActor>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Json<EndSessionsResponse>, ApiError> {
+    let outcome = end_user_sessions(&state.users, id).await?;
+    if let Some(token) = bearer_token(&headers) {
+        outcome.keep_session(&state.auth, token, session.stamp);
+    }
+    let (action, detail) = outcome.audit;
+    record_write(
+        &state.audit,
+        &actor,
+        action,
+        "users",
+        Some(&id.to_string()),
+        Some(detail),
+    )
+    .await;
+    Ok(Json(EndSessionsResponse { success: true }))
+}
+
 /// `GET /api/permissions` (Issue #697, user-permissions-plan §6): the
 /// permissions the app registered (`UsersService::permission_catalog`), in
 /// registration order, for the admin screen's checkboxes. Empty for the
@@ -517,6 +622,7 @@ pub fn users_router(users: UsersService, audit: AuditLogService, auth: AuthState
     let state = UsersAdminState {
         users,
         audit: audit.clone(),
+        auth: auth.clone(),
     };
     Router::new()
         .route("/api/users", get(users_list).post(users_create))
@@ -533,6 +639,7 @@ pub fn users_router(users: UsersService, audit: AuditLogService, auth: AuthState
             "/api/users/{id}/must-change-password",
             axum::routing::put(users_set_must_change_password),
         )
+        .route("/api/users/{id}/end-sessions", post(users_end_sessions))
         .route("/api/permissions", get(permissions_list))
         .with_state(state)
         .layer(middleware::from_fn_with_state(

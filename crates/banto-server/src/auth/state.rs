@@ -318,7 +318,7 @@ impl AuthState {
         }
     }
 
-    fn session_lookup(&self) -> Option<&SessionLookup> {
+    pub(super) fn session_lookup(&self) -> Option<&SessionLookup> {
         self.inner.session_lookup.as_ref()
     }
 
@@ -594,7 +594,7 @@ impl AuthState {
         }
         match self.verify_and_stamp(username, password).await {
             StampedLogin::Accepted(identity, stamp) => self
-                .issue_token_with(identity, false, stamp, Some(entered))
+                .issue_token_with(identity, false, stamp, Some(entered), None)
                 .ok(),
             StampedLogin::Rejected | StampedLogin::Unavailable => None,
         }
@@ -699,7 +699,7 @@ impl AuthState {
                 }
                 // The password was right either way, so the streak is cleared
                 // above even when the mode switch below refuses the token.
-                match self.issue_token_with(identity, remember, stamp, Some(entered)) {
+                match self.issue_token_with(identity, remember, stamp, Some(entered), ip) {
                     Ok(token) => LoginOutcome::Success(token),
                     Err(IssueRefusal::NoLogin) => LoginOutcome::LoginDisabled,
                     Err(IssueRefusal::Switched) => LoginOutcome::Unavailable,
@@ -772,7 +772,7 @@ impl AuthState {
         remembered: bool,
         stamp: Option<SessionStamp>,
     ) -> String {
-        self.issue_token_with(identity, remembered, stamp, None)
+        self.issue_token_with(identity, remembered, stamp, None, None)
             .unwrap_or_else(|_| Uuid::new_v4().to_string())
     }
 
@@ -1049,6 +1049,9 @@ impl AuthState {
                 mode_generation,
                 #[cfg(feature = "identity")]
                 external: None,
+                list_id: Uuid::new_v4().to_string(),
+                // A registered device is only ever used from this address.
+                login_ip: bound_peer.map(|ip| ip.to_canonical()),
             },
         );
         queue.tokens.push_back(token.clone());
@@ -1103,12 +1106,16 @@ impl AuthState {
     /// that one. Decided under the lock [`AuthState::switch_auth_mode`]
     /// switches under, so an issuance can never land after a switch it
     /// started before.
+    ///
+    /// `login_ip` (Issue #1363) is the client address of the login, for the
+    /// session list only; `None` for a token the app minted itself.
     fn issue_token_with(
         &self,
         identity: Identity,
         remembered: bool,
         stamp: Option<SessionStamp>,
         observed: Option<u64>,
+        login_ip: Option<IpAddr>,
     ) -> Result<String, IssueRefusal> {
         let token = Uuid::new_v4().to_string();
         let now = self.inner.clock.now();
@@ -1136,6 +1143,8 @@ impl AuthState {
                 mode_generation,
                 #[cfg(feature = "identity")]
                 external: None,
+                list_id: Uuid::new_v4().to_string(),
+                login_ip: login_ip.map(|ip| ip.to_canonical()),
             },
         );
         Ok(token)
