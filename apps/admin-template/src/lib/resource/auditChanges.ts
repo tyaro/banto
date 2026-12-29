@@ -144,7 +144,7 @@ export function auditFieldLabel(resource: string, field: string): string {
 		if (field === 'role') return m['common.role']();
 		if (field === 'permissions') return m['common.permissions']();
 		if (field === 'disabledAt') return m['common.accountStatus']();
-		if (field === 'mustChangePassword') return m['audit.fieldMustChangePassword']();
+		if (field === 'mustChangePassword') return m['common.accountPasswordChange']();
 	}
 	const def = resources.find((r) => r.name === resource);
 	// `ResourceDefinition.schema` is `unknown` (admin-core does not know the form library).
@@ -166,8 +166,8 @@ export function formatAuditValue(value: unknown, resource?: string, field?: stri
 		if (value === 'viewer') return m['role.viewer']();
 	}
 	if (resource === 'users' && field === 'mustChangePassword') {
-		if (value === true) return m['audit.valueRequired']();
-		if (value === false) return m['audit.valueNotRequired']();
+		if (value === true) return m['common.accountPasswordChangeRequired']();
+		if (value === false) return m['common.accountPasswordChangeNotRequired']();
 	}
 	// `disabledAt`: `null` is an enabled account, a timestamp a disabled one.
 	if (resource === 'users' && field === 'disabledAt') {

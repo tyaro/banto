@@ -196,11 +196,13 @@ describe('the "must change the password" mark (Issue #1351)', () => {
 
 	it('says the field and its values in words', () => {
 		expect(auditFieldLabel('users', 'mustChangePassword')).toBe(
-			m['audit.fieldMustChangePassword']()
+			m['common.accountPasswordChange']()
 		);
-		expect(formatAuditValue(true, 'users', 'mustChangePassword')).toBe(m['audit.valueRequired']());
+		expect(formatAuditValue(true, 'users', 'mustChangePassword')).toBe(
+			m['common.accountPasswordChangeRequired']()
+		);
 		expect(formatAuditValue(false, 'users', 'mustChangePassword')).toBe(
-			m['audit.valueNotRequired']()
+			m['common.accountPasswordChangeNotRequired']()
 		);
 	});
 
