@@ -253,35 +253,50 @@ async fn an_earlier_deletions_id_does_not_reach_a_later_deletion() {
     assert_eq!(rows[0].title, "Widget, edited");
 }
 
-/// A record has one row in the trash. Putting it again (its row was created
-/// again under the same id and deleted again) replaces the copy under a new
-/// id, and the old id stops working.
+/// A record that still has a row in the trash - waiting or being purged - is
+/// refused, and nothing changes: not its row (the purge mark is what a
+/// clean-up goes by), and none of the other rows of the same put, even when
+/// the caller commits.
 #[tokio::test]
-async fn putting_a_record_again_replaces_its_copy_under_a_new_id() {
+async fn a_record_already_in_the_trash_is_refused_and_its_row_stays() {
+    async fn rows(pool: &SqlitePool) -> Vec<(i64, String, String, Option<String>)> {
+        sqlx::query_as("SELECT id, title, snapshot, purging_at FROM trash ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
     let fx = fixture().await;
-    let old = put(
+    let ids = put(
         &fx.pool,
         "items",
-        &[entry(1, "old name"), entry(2, "other")],
+        &[entry("waiting", "kept"), entry("marked", "purged")],
     )
     .await;
-    let new = put(&fx.pool, "items", &[entry(1, "new name")]).await[0];
+    fx.service
+        .begin_purge(&[ids[1]], marked_at())
+        .await
+        .unwrap();
     // The same id of another resource is another record.
-    put(&fx.pool, "orders", &[entry(1, "an order")]).await;
-    assert!(new > old[1], "a new id, never an earlier one");
-    assert_eq!(stored(&fx.pool).await.len(), 3);
+    put(&fx.pool, "orders", &[entry("marked", "an order")]).await;
+    let before = rows(&fx.pool).await;
 
-    assert_eq!(
-        missing_id(take(fx.pool.clone(), "items", vec![old[0]]).await),
-        old[0]
-    );
-    let rows = take(fx.pool.clone(), "items", vec![new]).await.unwrap();
-    assert_eq!(rows[0].title, "new name");
-    assert_eq!(rows[0].snapshot["name"], "new name");
-    assert_eq!(
-        stored(&fx.pool).await,
-        [pair("items", "2"), pair("orders", "1")]
-    );
+    for taken in ["waiting", "marked"] {
+        // In the second chunk, so the first one had already gone in.
+        let mut entries: Vec<TrashEntry> = (0..PUT_CHUNK + 20).map(|n| entry(n, "row")).collect();
+        entries[PUT_CHUNK + 5] = entry(taken, "again");
+        let mut tx = fx.pool.begin().await.unwrap();
+        let err = put_on_sqlite(&mut tx, "items", None, &entries)
+            .await
+            .expect_err("the record is in the trash");
+        assert!(
+            matches!(&err, BantoError::Storage(text) if text.contains("already has a row")),
+            "{err:?}"
+        );
+        assert!(!err.to_string().contains(SECRET), "{err}");
+        tx.commit().await.unwrap();
+        assert_eq!(rows(&fx.pool).await, before, "{taken}");
+    }
+    assert_eq!(fx.service.pending_purges().await.unwrap()[0].id, ids[1]);
 }
 
 #[tokio::test]
@@ -515,26 +530,6 @@ async fn a_purge_marks_then_finishes_and_can_be_continued() {
         fx.service.finish_purge(&[], after_grace()).await.unwrap(),
         0
     );
-
-    // A record whose purge is not finished can be deleted again (its row was
-    // created again under the same id): the new copy takes the record's row.
-    let again = fx
-        .service
-        .begin_purge(&[gadget], marked_at())
-        .await
-        .unwrap();
-    assert_eq!(record_ids(&again), ["2"]);
-    let new = put(&fx.pool, "items", &[entry(2, "Gadget, again")]).await[0];
-    assert!(fx.service.pending_purges().await.unwrap().is_empty());
-    assert_eq!(
-        fx.service
-            .finish_purge(&[gadget], after_grace())
-            .await
-            .unwrap(),
-        0
-    );
-    let rows = take(fx.pool.clone(), "items", vec![new]).await.unwrap();
-    assert_eq!(rows[0].title, "Gadget, again");
 }
 
 /// A marked row is deleted only once it has been marked for the grace

@@ -80,7 +80,7 @@ pub const PURGE_GRACE_HOURS: u64 = 24;
 pub const RESOURCE: &str = "trash";
 
 /// Rows per `INSERT` in a put: six binds a row, under the 999-bind limit of
-/// an older SQLite (the `DELETE` before it binds one per row, plus one).
+/// an older SQLite.
 const PUT_CHUNK: usize = 100;
 const PUT_BINDS_PER_ROW: usize = 6;
 /// Ids per `IN (...)` list (plus one bind for `resource`), under the same
@@ -248,10 +248,9 @@ fn not_in_trash(id: impl Into<String>) -> BantoError {
 // trade-off as `audit`'s `insert_entry!`). Runs inside a savepoint so a
 // failure in a later chunk leaves no earlier chunk behind.
 //
-// A row already in the trash for the same record is removed first, so the
-// new row gets a new id: the row being deleted now is the record's latest
-// state, the older copy could not have been restored over it anyway, and the
-// older deletion's id must stop working.
+// A record that still has a row in the trash is refused by the unique index,
+// never replaced - above all not a row that is being purged: it is what lets
+// a clean-up find the record's leftover attachments.
 macro_rules! put_rows {
     ($conn:expr, $db:ty, $resource:expr, $deleted_by:expr, $entries:expr) => {{
         let texts = snapshot_texts($entries)?;
@@ -260,22 +259,6 @@ macro_rules! put_rows {
         let mut savepoint = $conn.begin().await.map_err(banto_storage::storage_error)?;
         let mut ids: HashMap<String, i64> = HashMap::with_capacity(rows.len());
         for chunk in rows.chunks(PUT_CHUNK) {
-            let mut replace: QueryBuilder<$db> =
-                QueryBuilder::new("DELETE FROM trash WHERE resource = ");
-            replace.push_bind($resource).push(" AND resource_id IN (");
-            {
-                let mut list = replace.separated(", ");
-                for (entry, _) in chunk {
-                    list.push_bind(entry.resource_id.as_str());
-                }
-            }
-            replace.push(")");
-            replace
-                .build()
-                .execute(&mut *savepoint)
-                .await
-                .map_err(banto_storage::storage_error)?;
-
             let mut insert: QueryBuilder<$db> = QueryBuilder::new(
                 "INSERT INTO trash (resource, resource_id, title, snapshot, deleted_at, deleted_by) ",
             );
@@ -292,7 +275,16 @@ macro_rules! put_rows {
                 .build_query_as::<(i64, String)>()
                 .fetch_all(&mut *savepoint)
                 .await
-                .map_err(banto_storage::storage_error)?;
+                .map_err(|err| {
+                    if banto_storage::is_unique_violation(&err) {
+                        BantoError::Storage(format!(
+                            "trash: a record of {} already has a row in the trash",
+                            $resource
+                        ))
+                    } else {
+                        banto_storage::storage_error(err)
+                    }
+                })?;
             ids.extend(inserted.into_iter().map(|(id, resource_id)| (resource_id, id)));
         }
         // By `resource_id`, not by position: the order of `RETURNING` rows is
@@ -376,9 +368,15 @@ macro_rules! take_rows {
 ///
 /// Returns the trash ids, one per entry in the order of `entries` - what a
 /// later restore points at. `deleted_by` is the username snapshot the wiring
-/// passes (display only). All rows go in or none does. A record that already
-/// has a row in the trash gets it replaced by a new row with a new id (the
-/// old id is then not in the trash). An empty `entries` does nothing.
+/// passes (display only). All rows go in or none does. An empty `entries` does
+/// nothing.
+///
+/// **A resource that uses the trash never reuses a record id** (`AUTOINCREMENT`
+/// / `IDENTITY`; the attachments of a purged record are found by that id). A
+/// record that still has a row in the trash, being purged or not, is therefore
+/// refused ([`BantoError::Storage`], the database's unique index) and its row
+/// stays as it was. Restoring takes the row out first, so delete - restore -
+/// delete again is not affected.
 pub async fn put_on_sqlite(
     conn: &mut sqlx::SqliteConnection,
     resource: &str,

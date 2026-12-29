@@ -2194,7 +2194,41 @@ async fn trash_on_postgres(db: &banto_storage::Db) {
     );
     assert_eq!(count(pool).await, 1);
 
-    // Putting the record again replaces the copy under a new id.
+    // A record that still has a row in the trash - waiting, then being purged
+    // - is refused, and neither its row nor the rest of the put changes, even
+    // if committed.
+    let marked = put(pool, ITEMS, &[entry("marked", "to purge")]).await[0];
+    service
+        .begin_purge(&[marked], marked_at)
+        .await
+        .expect("begin_purge");
+    for taken in ["1", "marked"] {
+        let mut tx = pool.begin().await.unwrap();
+        let err = put_on_postgres(
+            &mut tx,
+            ITEMS,
+            None,
+            &[entry("new", "new"), entry(taken, "again")],
+        )
+        .await
+        .expect_err("the record is in the trash");
+        assert!(!err.to_string().contains(SECRET), "{err}");
+        tx.commit().await.unwrap();
+        assert_eq!(count(pool).await, 2, "{taken}");
+    }
+    assert!(service
+        .pending_purges()
+        .await
+        .unwrap()
+        .iter()
+        .any(|row| row.id == marked));
+    assert_eq!(
+        service.finish_purge(&[marked], after_grace).await.unwrap(),
+        1
+    );
+    let kept = take(pool.clone(), ITEMS, vec![second]).await.expect("take");
+    assert_eq!(kept[0].title, "old name");
+
     let ids = put(
         pool,
         ITEMS,

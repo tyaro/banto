@@ -70,8 +70,13 @@ pub(crate) async fn round_trip_on(db: &Db) {
     .await
     .expect("put");
     let (gadget, gizmo) = (ids[1], ids[2]);
-    // One row per record (the unique index): the copy is replaced, under a
-    // new id.
+    // One row per record (the unique index of the app's own migration).
+    assert!(matches!(
+        put(db, &[entry("1", "Widget again")]).await,
+        Err(BantoError::Storage(_))
+    ));
+    // Deleted, restored, deleted again: a new id, and the first one is gone.
+    take(db, &[ids[0]]).await.expect("restore");
     let widget = put(db, &[entry("1", "Widget again")])
         .await
         .expect("put again")[0];
