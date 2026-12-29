@@ -212,6 +212,8 @@ pnpm banto add resource orders --dry-run             # list what would be writte
 For the field definition format, the manual steps (without the generator, using
 `items` as the model), what to adjust afterwards and how to remove `items`, see
 [docs/recipes/add-resource.en.md](docs/recipes/add-resource.en.md).
+For a parent saved together with its line items (an order and its lines), see
+[docs/recipes/line-items.md](docs/recipes/line-items.md) (Japanese only).
 
 ## Security note
 

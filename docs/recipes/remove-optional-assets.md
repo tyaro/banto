@@ -477,7 +477,7 @@ custom では `touchKeys`）。テンプレートの配線は `/ui-demo` のカ�
 ### 明細行の作例（`lineItems`、Issue #1360）
 
 `pnpm scaffold --preset minimal|standard|display` は自動で外す（`full` だけが残す。
-スクリプトは `removeLineItems()`）。見積（`quotes`）と見積明細（`quote_lines`）を 1 回の保存で
+スクリプトは `removeLineItems()`）。自分の親と明細を作る手順は [line-items.md](line-items.md)。見積（`quotes`）と見積明細（`quote_lines`）を 1 回の保存で
 まとめて書く見本（保存の口と画面）。既存のファイルへ足した所は全部
 `// [scaffold:line-items] begin` … `end` の印で囲んである。`items` には依存しないので、`items` を
 残すアプリでも外すアプリでも手順は同じ。**外せるのは DB を作る前だけ**（`0025` を当てた DB で
