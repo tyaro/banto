@@ -541,6 +541,9 @@ const isAllowedPackageImport = (spec) =>
 			rest: 'PUT /api/users/{id}/must-change-password',
 			role: 'Admin'
 		},
+		// Issue #1363: 利用者の分のセッションを全部切る・一覧の 1 件を切る。
+		{ tauri: 'users_end_sessions', rest: 'POST /api/users/{id}/end-sessions', role: 'Admin' },
+		{ tauri: 'sessions_revoke', rest: 'DELETE /api/sessions/{id}', role: 'Admin' },
 		{ tauri: 'ui_settings_set', rest: 'PUT /api/ui-settings/{key}', role: 'Viewer' },
 		{ tauri: 'ui_settings_delete', rest: 'DELETE /api/ui-settings/{key}', role: 'Viewer' },
 		{ tauri: 'login_notice_set', rest: 'PUT /api/login-notice', role: 'Admin' },
@@ -612,6 +615,8 @@ const isAllowedPackageImport = (spec) =>
 		{ tauri: 'backups_status', rest: 'GET /api/backups/status', role: 'Admin' },
 		{ tauri: 'backups_config_get', rest: 'GET /api/backups/config', role: 'Admin' },
 		{ tauri: 'machine_tokens_list', rest: 'GET /api/machine-tokens', role: 'Admin' },
+		// Issue #1363: ログイン中のセッションの一覧は管理者だけ。
+		{ tauri: 'sessions_list', rest: 'GET /api/sessions', role: 'Admin' },
 		{ tauri: 'audit_log_list', rest: 'POST /api/audit-log/list', role: 'Admin' },
 		{ tauri: 'system_info', rest: 'GET /api/system/info', role: 'Admin' },
 		// Issue #1266: 上書きの一覧（状態つき）は管理者だけ。配信用の読み取りは認証なしなので対象外。
@@ -744,6 +749,8 @@ const isAllowedPackageImport = (spec) =>
 		// server_status). Desktop-only by nature - no REST twin.
 		'reach_check_status',
 		'server_status',
+		// Issue #1363: the sessions of the embedded server (admin; REST twin in ROLE_READ).
+		'sessions_list',
 		'system_info',
 		'settings_get',
 		'ui_settings_get',
@@ -769,6 +776,7 @@ const isAllowedPackageImport = (spec) =>
 		// [banto:add-resource:rest-read]
 		'GET /api/auth/status',
 		'GET /api/machine-tokens',
+		'GET /api/sessions',
 		'GET /api/list-views/{resource}',
 		'GET /api/login-notice',
 		'GET /api/message-overrides',

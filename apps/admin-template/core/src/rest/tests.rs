@@ -25,6 +25,8 @@ mod health;
 mod list_views;
 // Issue #1266: `/api/message-overrides*` as this app mounts it.
 mod message_overrides;
+// Issue #1363: the session list, one revocation, ending an account's sessions.
+mod sessions;
 
 const CLIENT_HEADER: (&str, &str) = ("X-Banto-Client", "banto");
 

@@ -48,6 +48,7 @@
 //! | POST   | `/api/users/{id}/reset-password` | `{newPassword,mustChangePassword?}` | `{success}` (admin; sets the mark or clears it, #1351) |
 //! | PUT    | `/api/users/{id}/disabled` | `{disabled,version?}` | `UserSummary` (admin; disabling ends the account's sessions and refuses its logins, #1351; stale `version` -> 409) |
 //! | PUT    | `/api/users/{id}/must-change-password` | `{mustChangePassword,version?}` | `UserSummary` (admin; setting ends the account's sessions, and until the account changes its password every route but `check` / `identity` / `change-password` / `logout` answers `403` `password_change_required`, #1351; stale `version` -> 409) |
+//! | POST   | `/api/users/{id}/end-sessions` | - | `{success}` (admin; ends every session of the account everywhere - not a lock-out; done to oneself, the session of the request stays, #1363) |
 //! | DELETE | `/api/users/{id}?version=` | -        | 204 (admin; stale `version` -> 409, #651) |
 //! | GET    | `/api/permissions`   | -              | `PermissionEntry[]` (admin; the app's catalog, #697) |
 //! | GET    | `/api/ui-settings/{key}` | -          | `{value: string \| null, revision}` (any role; `revision` is `"0"` when nothing is stored, #786) |
@@ -56,6 +57,8 @@
 //! | GET    | `/api/machine-tokens` | - | `MachineTokenList` (admin) |
 //! | POST   | `/api/machine-tokens` | `MachineTokenInput` | `IssuedMachineToken` (admin) |
 //! | DELETE | `/api/machine-tokens/{id}` | - | 204 (admin) |
+//! | GET    | `/api/sessions`      | -              | `{sessions: SessionEntry[], publicViewers}` (admin; the sessions of THIS server process, never a token; `Cache-Control: no-store`, #1363) |
+//! | DELETE | `/api/sessions/{id}` | -              | 204 (admin; 404 when it already ended; the caller's own session and a grant session are refused, #1363) |
 //! | POST   | `/api/audit-log/export` | `ListParams` | `AuditLogExport` (admin, audited; #1298) |
 //! | POST   | `/api/audit-log/list?asOfId=` | `ListParams` | `AuditLogList` (`ListResult` + `asOfId`/`deletionEpoch`, admin; #248) |
 //! | GET    | `/api/audit-log/config` | -            | `AuditSettings` (admin) |
@@ -493,6 +496,10 @@ pub fn api_router(
         ))
         // [scaffold:items] end
         .merge(users_router(users, audit.clone(), auth.clone()))
+        .merge(banto_server::routes::sessions_router(
+            audit.clone(),
+            auth.clone(),
+        ))
         .merge(audit_log_router(
             audit.clone(),
             settings.clone(),

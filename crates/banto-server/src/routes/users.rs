@@ -519,6 +519,23 @@ impl EndUserSessions {
         (validated.account_id == self.user_id && self.new_epoch == validated.auth_epoch + 1)
             .then_some(self.new_epoch)
     }
+
+    /// The REST side of "keep the caller's own session": re-bind `token` -
+    /// the bearer token of the request - when [`EndUserSessions::rebind_for`]
+    /// allows it for `validated`, the stamp `require_auth` validated the
+    /// request with (`None` for a grant session, which has no account).
+    /// Returns whether the session was kept.
+    pub fn keep_session(
+        &self,
+        auth: &AuthState,
+        token: &str,
+        validated: Option<SessionStamp>,
+    ) -> bool {
+        match validated.and_then(|stamp| Some((stamp, self.rebind_for(stamp)?))) {
+            Some((stamp, new_epoch)) => auth.rotate_session_epoch(token, stamp, new_epoch),
+            None => false,
+        }
+    }
 }
 
 /// End every session of account `id` (Issue #1363): the body shared by
@@ -565,10 +582,8 @@ async fn users_end_sessions(
     Path(id): Path<i64>,
 ) -> Result<Json<EndSessionsResponse>, ApiError> {
     let outcome = end_user_sessions(&state.users, id).await?;
-    if let (Some(stamp), Some(token)) = (session.stamp, bearer_token(&headers)) {
-        if let Some(new_epoch) = outcome.rebind_for(stamp) {
-            state.auth.rotate_session_epoch(token, stamp, new_epoch);
-        }
+    if let Some(token) = bearer_token(&headers) {
+        outcome.keep_session(&state.auth, token, session.stamp);
     }
     let (action, detail) = outcome.audit;
     record_write(
