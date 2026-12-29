@@ -2092,6 +2092,45 @@ async fn concurrent_admin_removals_on_postgres(url: &str) {
             .await
             .unwrap();
     assert_eq!(builtin_login, None);
+
+    // Another transaction holds the row: the password still verifies (MVCC),
+    // the login goes on without the stamp, and the server gave the statement
+    // up, so no backend is left waiting on the lock.
+    let mut holder = control.begin().await.unwrap();
+    sqlx::query("UPDATE users SET display_name = display_name WHERE id = $1")
+        .bind(target.id)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    assert!(first
+        .verify("disable-me", "password123")
+        .await
+        .unwrap()
+        .is_some());
+    let started = std::time::Instant::now();
+    first.record_login(target.id).await.unwrap_err();
+    first.record_login_or_warn(target.id).await;
+    let waited = started.elapsed();
+    assert!(waited < std::time::Duration::from_secs(10), "{waited:?}");
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() \
+         AND wait_event_type = 'Lock' AND query LIKE 'UPDATE users SET last_login_at%'",
+    )
+    .fetch_one(&mut *holder)
+    .await
+    .unwrap();
+    assert_eq!(waiting, 0);
+    holder.rollback().await.unwrap();
+    // The limit was for that transaction only, and the pool still works.
+    let limits: Vec<String> = {
+        let mut conn = first_pool.acquire().await.unwrap();
+        sqlx::query_scalar("SELECT current_setting('statement_timeout')")
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap()
+    };
+    assert_ne!(limits, ["1s"]);
+    first.record_login(target.id).await.unwrap();
     first.delete_user(target.id, None).await.unwrap();
 
     first_pool.close().await;

@@ -667,6 +667,12 @@ fn ensure_admin_removal_allowed(
 /// but back to 1 at `i64::MAX` instead of overflowing (same as items, #638).
 const VERSION_BUMP: &str = "CASE WHEN version < 9223372036854775807 THEN version + 1 ELSE 1 END";
 
+/// The longest a login waits for [`UsersService::record_login`], including
+/// the wait for a pooled connection. Longer than the `statement_timeout` in
+/// there, so that on PostgreSQL the server normally gives up first and the
+/// connection is free again.
+const RECORD_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The conflict message (Issue #651). The client shows its own text; this is
 /// the fallback `ProviderError.message`.
 const CONFLICT_MESSAGE: &str = "他の人が先にこのアカウントを変更しました";
@@ -1491,8 +1497,15 @@ impl UsersService {
     ///
     /// Only an account row is written; an id that is gone or the built-in
     /// row is `Ok(())` with nothing changed. A caller must let the login
-    /// through when this fails - see
+    /// through when this fails or waits - see
     /// [`UsersService::record_login_or_warn`].
+    ///
+    /// On PostgreSQL the server itself gives the statement up after one
+    /// second (`statement_timeout`, for this transaction only). A row lock
+    /// another transaction holds would otherwise be waited for without a
+    /// limit, and a client that merely stops waiting leaves its connection
+    /// busy until that lock is released. SQLite stops at the pool's
+    /// `busy_timeout`.
     pub async fn record_login(&self, id: i64) -> Result<(), BantoError> {
         let dialect = self.db.dialect();
         // AssertSqlSafe: see the note at the top of this file.
@@ -1508,22 +1521,39 @@ impl UsersService {
                 .await
                 .map(|_| ()),
             #[cfg(feature = "postgres")]
-            Db::Postgres(pool) => sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(id)
-                .execute(pool)
+            Db::Postgres(pool) => {
+                async {
+                    let mut tx = pool.begin().await?;
+                    sqlx::query("SET LOCAL statement_timeout = '1s'")
+                        .execute(&mut *tx)
+                        .await?;
+                    sqlx::query(sqlx::AssertSqlSafe(sql))
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
+                    tx.commit().await
+                }
                 .await
-                .map(|_| ()),
+            }
         }
         .map_err(banto_storage::storage_error)
     }
 
-    /// [`UsersService::record_login`] for a login path: a failure is printed
-    /// as one warning line (`eprintln!`, ADR-0004) and swallowed, because a
-    /// login that was verified must not fail on this bookkeeping write. The
-    /// line carries the row id and the storage error, never a password.
+    /// [`UsersService::record_login`] for a login path: a failure, or a write
+    /// that takes longer than [`RECORD_LOGIN_TIMEOUT`], is printed as one
+    /// warning line (`eprintln!`, ADR-0004) and swallowed, because a login
+    /// that was verified must neither fail nor hang on this bookkeeping
+    /// write. The line carries the row id and the storage error, never a
+    /// password.
     pub async fn record_login_or_warn(&self, id: i64) {
-        if let Err(err) = self.record_login(id).await {
-            eprintln!("banto: 最終ログインの記録に失敗しました（id {id}）: {err}");
+        match tokio::time::timeout(RECORD_LOGIN_TIMEOUT, self.record_login(id)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                eprintln!("banto: 最終ログインの記録に失敗しました（id {id}）: {err}");
+            }
+            Err(_) => {
+                eprintln!("banto: 最終ログインの記録が時間切れになりました（id {id}）");
+            }
         }
     }
 
@@ -4741,5 +4771,48 @@ mod tests {
         svc.record_login(editor.id).await.unwrap_err();
         svc.record_login_or_warn(editor.id).await;
         assert_eq!(last_login_of(&svc, editor.id).await, None);
+    }
+
+    /// Another connection holds SQLite's write lock for longer than the login
+    /// may wait: the login goes on without the stamp, and a later one is
+    /// recorded. (PostgreSQL's row lock: `pg_smoke.rs`.)
+    #[tokio::test]
+    async fn a_login_does_not_wait_for_a_locked_database() {
+        use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(dir.path().join("users.sqlite3"))
+                    .create_if_missing(true)
+                    .journal_mode(SqliteJournalMode::Wal)
+                    .busy_timeout(Duration::from_secs(8)),
+            )
+            .await
+            .unwrap();
+        // Only the columns `record_login` names.
+        sqlx::query("CREATE TABLE users (id INTEGER PRIMARY KEY, kind TEXT, last_login_at TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO users (id, kind) VALUES (1, 'account')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let svc = UsersService::new(Db::Sqlite(pool.clone()));
+
+        let lock = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let started = Instant::now();
+        svc.record_login_or_warn(1).await;
+        let waited = started.elapsed();
+        // Below the 8 seconds the connection itself would have waited.
+        assert!(waited < Duration::from_secs(6), "{waited:?}");
+        lock.rollback().await.unwrap();
+
+        svc.record_login(1).await.unwrap();
+        assert!(last_login_of(&svc, 1).await.is_some());
     }
 }

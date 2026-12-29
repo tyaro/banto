@@ -690,7 +690,8 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
     `disabled_at IS NULL` を条件に入れる。
   - **最終ログイン（`users.last_login_at`。#1351）は、パスワードのログインが成功した所で
     だけ書く。** `verify`・`verify_login` の中では書かず、`version`・`updated_at`・`auth_epoch`
-    を動かさず、書けなくてもログインを断らない。
+    を動かさず、書けなくても、ロックで待たされても、ログインを断らない・止めない
+    （`record_login_or_warn` が上限つきで待つ）。
   - **アクセスの判断に同期の `verify`/`identity_for` を使わない。**
     `authenticate`（`require_auth`）を通す。`require_auth` の外にあるルート
     （`check`/`identity`/`change-password`）は自分で呼ぶ。
