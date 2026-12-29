@@ -436,10 +436,9 @@
 		});
 		if (step.kind === 'unreadable') {
 			// Still unknown: re-sending this form's value could wipe theirs, and
-			// there is nothing to show in the dialog. Nothing is sent; the form
-			// reads the record again.
-			notify('error', m['resource.conflictNotSaved']());
-			await loadForm();
+			// there is nothing to show in the dialog. Nothing is sent and the
+			// input stays, as when their record cannot be read (`latestRecord`).
+			notify('error', m['resource.conflictUnreadable']());
 			return;
 		}
 		if (step.kind === 'resend') {
