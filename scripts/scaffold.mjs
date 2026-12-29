@@ -9,8 +9,8 @@
  * 決定）。コア（auth/RBAC/audit/settings/backup/CSV/shell）には一切触れない。
  *
  * プリセット（✓＝残す / ✗＝削除。plan §3）:
- *   - minimal  … コアのみ（charts/dock/glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys/pdfViewer を全削除）
- *   - standard … ダッシュボード体験を残す（attachments/report/tree/touchKeys/pdfViewer を削除。configDrafts は残す）
+ *   - minimal  … コアのみ（charts/dock/glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys/pdfViewer/lineItems を全削除）
+ *   - standard … ダッシュボード体験を残す（attachments/report/tree/touchKeys/pdfViewer/lineItems を削除。configDrafts は残す）
  *   - full     … 何も削除しない（検証のみ）
  *   - display  … 表示専用アプリ（カンバン/常設ダッシュボード/展示デモ）。
  *                minimal が外すもの全部 + items デモリソース一式 + users /
@@ -169,13 +169,16 @@ const OPTIONAL_ASSETS = [
 	'touchKeys',
 	// PDF の表示（Issue #1189）。`/ui-demo` のカードとその配線だけ（パッケージは残す）。
 	// full だけが残す（ADR-0041）。
-	'pdfViewer'
+	'pdfViewer',
+	// 明細行（ヘッダー + 明細の親子入力）の作例（Issue #1360）。見積 `quotes` と明細 `quote_lines`。
+	// full だけが残す（standard は実アプリの出発点で、見本の表を DB に残さない）。
+	'lineItems'
 ];
 
 const PRESETS = {
 	// 値 = 削除する資産の集合（残すものは書かない）。
 	minimal: [...OPTIONAL_ASSETS],
-	standard: ['attachments', 'report', 'tree', 'touchKeys', 'pdfViewer'],
+	standard: ['attachments', 'report', 'tree', 'touchKeys', 'pdfViewer', 'lineItems'],
 	full: [],
 	// display だけ「デモ資産」（items / 管理画面 / ダッシュボード）にも及ぶ。
 	// 末尾の `displayDefaults` は唯一の「足す」工程（ファイル冒頭 doc 参照）。
@@ -427,6 +430,7 @@ const MSG_JA = `${APP}/messages/ja.json`;
 const MSG_EN = `${APP}/messages/en.json`;
 const CORE_LIB = `${APP}/core/src/lib.rs`;
 const PG_SMOKE = `${APP}/core/tests/pg_smoke.rs`;
+const LINE_ITEMS_SERVICE = `${APP}/core/src/quotes.rs`;
 const CORE_DB = `${APP}/core/src/db.rs`;
 const CORE_STARTUP = `${APP}/core/src/startup.rs`;
 const CORE_JOINER_TESTS = `${APP}/core/src/joiner_set_tests.rs`;
@@ -2263,6 +2267,64 @@ function removeConfigDrafts() {
 	);
 }
 
+// --- 明細行（ヘッダー + 明細の親子入力）の作例（Issue #1360）-------------------
+//
+// docs/recipes/remove-optional-assets.md の「明細行の作例」を 1 対 1 で自動化する。見積（`quotes`）と
+// 見積明細（`quote_lines`）を 1 回の保存でまとめて書く見本で、今あるのはサーバー側だけ
+// （画面・文言・ナビ・e2e は後の PR が、自分の分の消し方と一緒に足す）:
+// migration `0025`（両方言。標準の組だけ。業務の表なので参加の組には無い）、サービス層
+// （`core/src/quotes.rs` とその試験）、REST（`core/src/rest/quotes.rs` とその試験）、`AppResources` の欄、
+// Tauri のコマンド 5 つ、verify-architecture の分類、PostgreSQL の確認（`pg_smoke`）。
+// 既存のファイルへ足した所は全部 `[scaffold:line-items]` の印で囲んであるので、ファイルごとに
+// 領域の数を突き合わせてまとめて消す（数が合わなければ「見つかりません」で落ちる）。
+//
+// `items` には依存しない（明細は品名と単価を自分で持つ）。`AppResources`（`pnpm banto add resource` が
+// 足すリソースと同じ置き場）に載せてあり、`items` の区画と領域は重ならないので、`items` を
+// 外すプリセット（display）でも残すプリセットでも同じ手順で外れる。
+//
+// 消せるのは DB を作る前だけ（`0025` を当てた DB で migration のファイルを消すと、sqlx が起動を止める）。
+function removeLineItems() {
+	// (1) 表（両方言）。
+	removeFile(
+		`${APP}/core/migrations-sqlite/0025_quotes.sql`,
+		'migrations-sqlite/0025_quotes.sql 削除'
+	);
+	removeFile(
+		`${APP}/core/migrations-postgres/0025_quotes.sql`,
+		'migrations-postgres/0025_quotes.sql 削除'
+	);
+
+	// (2) コア: サービス層とその試験、モジュールの宣言、`AppResources` の欄と初期化。
+	removeFile(LINE_ITEMS_SERVICE, 'core/src/quotes.rs 削除');
+	removeDir(`${APP}/core/src/quotes`, 'core/src/quotes/（サービス層の試験）削除');
+	cutEveryMarked(CORE_LIB, 'core: mod quotes 除去', 'line-items', 1);
+	cutEveryMarked(
+		`${APP}/core/src/resources.rs`,
+		'core: AppResources の quotes の欄と初期化を除去',
+		'line-items',
+		2
+	);
+
+	// (3) REST: ルートとその試験、Route table の行・mod・`resources_router` への合流。
+	removeFile(`${APP}/core/src/rest/quotes.rs`, 'core/src/rest/quotes.rs 削除');
+	removeDir(`${APP}/core/src/rest/quotes`, 'core/src/rest/quotes/（REST の試験）削除');
+	cutEveryMarked(REST_MOD, 'rest: /api/quotes の Route table・mod・配線除去', 'line-items', 3);
+	//     PostgreSQL の確認（表の掃除・呼び出し・本体）。
+	cutEveryMarked(PG_SMOKE, 'pg_smoke: 明細行の作例の確認除去', 'line-items', 3);
+
+	// (4) Tauri: コマンド 5 つと invoke_handler の登録、その試験。
+	cutEveryMarked(LIB_RS, 'lib.rs: quotes_* コマンドと登録除去', 'line-items', 2);
+	cutEveryMarked(TAURI_TESTS, 'tests.rs: quotes_* コマンドの試験除去', 'line-items', 1);
+
+	// (5) アーキテクチャ検査（rule 8）: DUAL_PATH の 3 対・TAURI_READ の 2 つ・REST_READ の 2 つ。
+	cutEveryMarked(
+		VERIFY_ARCH,
+		'verify: 明細行の作例の分類（DUAL_PATH・TAURI_READ・REST_READ）除去',
+		'line-items',
+		3
+	);
+}
+
 // --- タッチ向けの画面内キー（Issue #937 T7）----------------------------------
 //
 // docs/design/touch-keypad-design.md §16 と docs/recipes/remove-optional-assets.md の
@@ -3183,6 +3245,7 @@ const REMOVERS = {
 	configDrafts: removeConfigDrafts,
 	touchKeys: removeTouchKeys,
 	pdfViewer: removePdfViewer,
+	lineItems: removeLineItems,
 	// display 専用（PRESETS.display からのみ選ばれる）。
 	items: removeItems,
 	adminPages: removeAdminPages,
@@ -3198,7 +3261,8 @@ const REMOVERS = {
 //     やマニフェスト行を先に触るアンカーを持つ）。configDrafts も items より前に置く
 //     （同じ Rust のファイルを触るが、印の領域は重ならない）。touchKeys も items より前
 //     （display の e2e の置き換えが `e2e/demo` を丸ごと消す前に、自分の spec を消す）。pdfViewer も同じ並び
-//     （touchKeys の後。`/ui-demo` の印の領域は重ならない）。
+//     （touchKeys の後。`/ui-demo` の印の領域は重ならない）。lineItems も items より前
+//     （同じ Rust のファイルを触るが、印の領域は重ならない。`items` には依存しない）。
 //   - `adminPages` / `dashboard` は `items` より後（navigation.ts の union を
 //     順番に縮めていくため）。
 //   - `displayDefaults` は最後（縮み切った union に /monitor を足す）。
@@ -3214,6 +3278,7 @@ const ORDER = [
 	'configDrafts',
 	'touchKeys',
 	'pdfViewer',
+	'lineItems',
 	'items',
 	'adminPages',
 	'dashboard',
@@ -3246,6 +3311,7 @@ const STEP_MARKERS = {
 	configDrafts: `${APP}/core/migrations-sqlite/0016_config_drafts.sql`,
 	touchKeys: TOUCH_KEYS_MESSAGES,
 	pdfViewer: PDF_VIEWER_MESSAGES,
+	lineItems: LINE_ITEMS_SERVICE,
 	items: `${APP}/core/src/items.rs`,
 	adminPages: `${APP}/src/lib/banto/usersAdmin.ts`,
 	dashboard: `${APP}/src/routes/(app)/dashboard`,
@@ -3279,9 +3345,9 @@ function describeSelection(toRemove) {
 
 const PRESET_DESCRIPTIONS = {
 	minimal:
-		'コアのみ（charts/dock/Glass/control-room/コマンドパレット/添付/帳票/ツリー/画面内キー・PDF の表示の見本を全削除）',
+		'コアのみ（charts/dock/Glass/control-room/コマンドパレット/添付/帳票/ツリー/画面内キー・PDF の表示の見本・明細行の作例を全削除）',
 	standard:
-		'dock+charts+パレット+Glass+control-room 同梱（添付・帳票・ツリー・画面内キー・PDF の表示の見本を削除）',
+		'dock+charts+パレット+Glass+control-room 同梱（添付・帳票・ツリー・画面内キー・PDF の表示の見本・明細行の作例を削除）',
 	full: '全オプション同梱（何も削除しない）',
 	display:
 		'表示専用（minimal + items デモ/users・audit-log 画面/ダッシュボードを削除、' +
