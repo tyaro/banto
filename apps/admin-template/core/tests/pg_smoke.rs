@@ -2275,13 +2275,15 @@ async fn concurrent_admin_removals_on_postgres(url: &str) {
                 .change_password(name, "password123", "my-own-password-1")
                 .await
         });
+        // Polled outside `admin`: a transaction keeps the `pg_stat_activity`
+        // it read first until it ends, so inside it the wait never shows.
         let mut waiting = 0i64;
         for _ in 0..200 {
             waiting = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() \
                  AND wait_event_type = 'Lock' AND query LIKE 'UPDATE users SET password_hash%'",
             )
-            .fetch_one(&mut *admin)
+            .fetch_one(&control)
             .await
             .unwrap();
             if waiting == 1 {

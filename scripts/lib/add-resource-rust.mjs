@@ -1880,6 +1880,24 @@ async fn ${name}_viewer_writes_are_forbidden_and_recorded_as_denied() {
     );
 }
 
+/// An account that must change its password first is refused by every write
+/// (conventions section 6), whatever its role, and nothing is audited. The
+/// reads are checked from the source by
+/// \`a_pending_password_change_is_refused_by_every_command_but_the_named_ones\`,
+/// which looks for this test by its name.
+#[tokio::test]
+async fn a_pending_password_change_is_refused_by_the_${name}_commands() {
+    let state = app_state().await;
+    login_as_marked_admin(&state).await;
+    let result = ${name}_create_body(&state, ${name}_sample_input()).await;
+    assert!(matches!(result, Err(BantoError::Forbidden)), "{result:?}");
+    let result = ${name}_update_body(&state, 1, ${name}_sample_input()).await;
+    assert!(matches!(result, Err(BantoError::Forbidden)), "{result:?}");
+    let result = ${name}_delete_body(&state, 1, None).await;
+    assert!(matches!(result, Err(BantoError::Forbidden)), "{result:?}");
+    assert!(${name}_audit_entries(&state).await.is_empty());
+}
+
 #[tokio::test]
 async fn ${name}_editor_writes_are_recorded_once_each_with_origin_tauri() {
     let state = ${name}_state_as(Role::Editor).await;
