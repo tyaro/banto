@@ -788,6 +788,8 @@ async fn the_foundation_services_work_without_users() {
     // Message overrides (Issue #1266): the joiner set's 0007 has the table,
     // and 0008 the added languages'.
     crate::message_overrides_tests::round_trip_on(&db).await;
+    // The trash (Issue #1361): the joiner set's 0011 has the table.
+    crate::trash_tests::round_trip_on(&db).await;
     close(db).await;
 }
 
@@ -1186,6 +1188,8 @@ async fn pg_joiner_set_checks(url: String) {
     // Message overrides (Issue #1266): the joiner set's 0007 and 0008
     // (the added languages), PostgreSQL.
     crate::message_overrides_tests::round_trip_on(&db).await;
+    // The trash (Issue #1361): the joiner set's 0011, PostgreSQL.
+    crate::trash_tests::round_trip_on(&db).await;
 
     pool.close().await;
 }

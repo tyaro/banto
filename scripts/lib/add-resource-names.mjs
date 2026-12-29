@@ -86,6 +86,7 @@ const RESERVED_RESOURCE_NAMES = new Set([
 	'system_info',
 	'system_metrics',
 	'tests',
+	'trash',
 	'ui_settings',
 	'users'
 ]);
