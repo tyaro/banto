@@ -1516,6 +1516,258 @@ async fn items_bulk_delete_over_the_limit_or_empty_is_bad_request() {
     assert!(audit_rows_for(&state, "bulk_delete").await.is_empty());
 }
 
+// --- Issue #1361: the trash ---
+
+/// An `AppState` whose session is a fresh account of `role` and whose `items`
+/// keep deleted rows in the trash, as `run()` wires them (the other tests
+/// here run without it: the old behavior). Over a DB file, so the tests can
+/// look at the `trash` table through `direct`, a second connection.
+struct TrashState {
+    state: AppState,
+    direct: sqlx::SqlitePool,
+    _dir: tempfile::TempDir,
+}
+
+async fn trash_app_state_as(role: Role) -> TrashState {
+    let (mut state, dir) = app_state_with_tempdir().await;
+    state.items = state.items.clone().with_trash();
+    let user = state
+        .users
+        .create_user("actor", "password123", "操作者", role)
+        .await
+        .expect("create_user");
+    state.set_session_for_test(Some(DesktopSession::Account(user)));
+    let direct = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.path().join("admin-template.sqlite3")),
+    )
+    .await
+    .expect("connect direct");
+    TrashState {
+        state,
+        direct,
+        _dir: dir,
+    }
+}
+
+async fn trash_count(direct: &sqlx::SqlitePool) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM trash WHERE resource = 'items'")
+        .fetch_one(direct)
+        .await
+        .expect("count")
+}
+
+/// `items_delete` answers `{ trashId }` (REST: the `X-Banto-Trash-Id`
+/// header) and `items_restore` puts the same row back as ONE `restore` entry
+/// with REST's detail shape - the row id, nothing of the row.
+#[tokio::test]
+async fn items_delete_answers_the_trash_id_and_items_restore_puts_the_row_back() {
+    let TrashState {
+        state,
+        direct,
+        _dir,
+    } = trash_app_state_as(Role::Editor).await;
+    let item = seed_item(&state, "Secret name").await;
+
+    let answer = items_delete_body(&state, item.id, Some(1))
+        .await
+        .expect("delete")
+        .expect("a trash id");
+    assert_eq!(
+        serde_json::to_value(&answer).unwrap(),
+        serde_json::json!({ "trashId": answer.trash_id })
+    );
+    assert!(state.items.get(item.id).await.is_err());
+    let deleted_by: Option<String> =
+        sqlx::query_scalar("SELECT deleted_by FROM trash WHERE id = ?")
+            .bind(answer.trash_id)
+            .fetch_one(&direct)
+            .await
+            .expect("trash row");
+    assert_eq!(deleted_by.as_deref(), Some("actor"));
+
+    let result = items_restore_body(&state, vec![answer.trash_id])
+        .await
+        .expect("restore");
+    assert_eq!(
+        serde_json::to_value(&result).unwrap(),
+        serde_json::json!({ "restored": 1 })
+    );
+    assert_eq!(state.items.get(item.id).await.expect("restored"), item);
+    assert_eq!(trash_count(&direct).await, 0);
+
+    let entries = audit_rows_for(&state, "restore").await;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let entry = &entries[0];
+    assert_eq!(entry["actorUsername"], "actor");
+    assert_eq!(entry["actorRole"], "editor");
+    assert_eq!(entry["origin"], "tauri");
+    assert_eq!(entry["result"], "ok");
+    assert_eq!(entry["entityId"], item.id.to_string().as_str());
+    let detail = entry["detail"].as_str().expect("detail");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(detail).unwrap(),
+        serde_json::json!({ "count": 1, "ids": [item.id] })
+    );
+    assert!(!detail.contains("Secret"));
+
+    // The same trash id again is gone: nothing changes, nothing is recorded.
+    let again = items_restore_body(&state, vec![answer.trash_id]).await;
+    assert!(
+        matches!(&again, Err(BantoError::NotFound { resource, .. }) if resource == "trash"),
+        "{again:?}"
+    );
+    assert_eq!(audit_rows_for(&state, "restore").await.len(), 1);
+}
+
+/// `items_bulk_delete` answers `trashIds` in the order of the request, and
+/// restoring several rows is one entry without an `entity_id`.
+#[tokio::test]
+async fn items_bulk_delete_answers_trash_ids_that_restore_together() {
+    let TrashState {
+        state,
+        direct,
+        _dir,
+    } = trash_app_state_as(Role::Editor).await;
+    let a = seed_item(&state, "A").await;
+    let b = seed_item(&state, "B").await;
+    let before = items_total(&state).await;
+
+    let result = items_bulk_delete_body(&state, bulk_ids(&[(b.id, Some(1)), (a.id, None)]))
+        .await
+        .expect("bulk delete");
+    let trash_ids = result.trash_ids.clone().expect("trash ids");
+    assert_eq!(
+        serde_json::to_value(&result).unwrap(),
+        serde_json::json!({ "deleted": 2, "trashIds": trash_ids })
+    );
+    assert_eq!(items_total(&state).await, before - 2);
+
+    // Only the first trash id: the row the request named first comes back.
+    items_restore_body(&state, vec![trash_ids[0]])
+        .await
+        .expect("restore b");
+    assert_eq!(state.items.get(b.id).await.expect("b"), b);
+    assert!(state.items.get(a.id).await.is_err());
+    let again = items_bulk_delete_body(&state, bulk_ids(&[(b.id, Some(1))]))
+        .await
+        .expect("delete b again");
+    let both = vec![again.trash_ids.expect("trash ids")[0], trash_ids[1]];
+    items_restore_body(&state, both)
+        .await
+        .expect("restore both");
+    assert_eq!(items_total(&state).await, before);
+    assert_eq!(trash_count(&direct).await, 0);
+
+    let entries = audit_rows_for(&state, "restore").await;
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    let several = entries
+        .iter()
+        .find(|entry| entry["entityId"].is_null())
+        .expect("the entry of the two rows");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(several["detail"].as_str().expect("detail"))
+            .unwrap(),
+        serde_json::json!({ "count": 2, "ids": [b.id, a.id] })
+    );
+}
+
+/// `viewer` cannot restore (editor+): `Forbidden`, the copy stays in the
+/// trash, and the refusal is one `denied` row - REST's `RoleGuard` twin.
+#[tokio::test]
+async fn viewer_cannot_restore_items() {
+    let TrashState {
+        state,
+        direct,
+        _dir,
+    } = trash_app_state_as(Role::Viewer).await;
+    let item = seed_item(&state, "Deleted").await;
+    let trash_id = state
+        .items
+        .delete_as(item.id, None, Some("someone"))
+        .await
+        .expect("delete")
+        .trash_id
+        .expect("a trash id");
+
+    let err = items_restore_body(&state, vec![trash_id])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Forbidden));
+    assert!(state.items.get(item.id).await.is_err());
+    assert_eq!(trash_count(&direct).await, 1);
+    let denied = audit_rows_for(&state, "denied").await;
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    assert_eq!(denied[0]["actorUsername"], "actor");
+    assert_eq!(denied[0]["origin"], "tauri");
+    assert_eq!(denied[0]["result"], "denied");
+    assert!(audit_rows_for(&state, "restore").await.is_empty());
+}
+
+/// A restore that cannot go through (one id not in the trash, a row in the
+/// way, nothing asked) restores nothing and records nothing.
+#[tokio::test]
+async fn a_refused_items_restore_changes_nothing_and_is_not_audited() {
+    let TrashState {
+        state,
+        direct,
+        _dir,
+    } = trash_app_state_as(Role::Editor).await;
+    let a = seed_item(&state, "A").await;
+    let b = seed_item(&state, "B").await;
+    let deleted = items_bulk_delete_body(&state, bulk_ids(&[(a.id, None), (b.id, None)]))
+        .await
+        .expect("bulk delete");
+    let trash_ids = deleted.trash_ids.expect("trash ids");
+    let total = items_total(&state).await;
+
+    let missing = items_restore_body(&state, vec![trash_ids[0], i64::MAX]).await;
+    assert!(
+        matches!(missing, Err(BantoError::NotFound { .. })),
+        "{missing:?}"
+    );
+    let empty = items_restore_body(&state, Vec::new()).await;
+    assert!(matches!(empty, Err(BantoError::BadRequest(_))), "{empty:?}");
+    sqlx::query(
+        "INSERT INTO items (id, name, price, stock, updated_at) VALUES (?, 'squatter', 1, 1, '2026-12-30')",
+    )
+    .bind(b.id)
+    .execute(&direct)
+    .await
+    .expect("take the id");
+    let taken = items_restore_body(&state, trash_ids.clone()).await;
+    assert!(
+        matches!(taken, Err(BantoError::Conflict { .. })),
+        "{taken:?}"
+    );
+
+    assert_eq!(items_total(&state).await, total + 1, "only the squatter");
+    assert_eq!(trash_count(&direct).await, 2);
+    assert!(audit_rows_for(&state, "restore").await.is_empty());
+}
+
+/// Without the trash (the `app_state` of the other tests) the answers are the
+/// old ones: nothing from a single delete, `{ deleted }` alone from a bulk.
+#[tokio::test]
+async fn items_delete_without_the_trash_answers_as_before() {
+    let state = app_state_as(Role::Editor).await;
+    let a = seed_item(&state, "A").await;
+    let b = seed_item(&state, "B").await;
+
+    let single = items_delete_body(&state, a.id, None).await.expect("delete");
+    assert_eq!(
+        serde_json::to_value(&single).unwrap(),
+        serde_json::Value::Null
+    );
+    let bulk = items_bulk_delete_body(&state, bulk_ids(&[(b.id, None)]))
+        .await
+        .expect("bulk delete");
+    assert_eq!(
+        serde_json::to_value(&bulk).unwrap(),
+        serde_json::json!({ "deleted": 1 })
+    );
+}
+
 /// Issue #1351: the items commands with a body, for a session whose account
 /// must change its password (the part of
 /// `a_pending_password_change_is_refused_by_every_command_but_the_named_ones`
@@ -1525,7 +1777,10 @@ async fn a_pending_password_change_is_refused_by_the_items_commands() {
     let state = app_state().await;
     login_as_marked_admin(&state).await;
     let answers = vec![
-        ("items_delete", items_delete_body(&state, 1, None).await),
+        (
+            "items_delete",
+            items_delete_body(&state, 1, None).await.map(drop),
+        ),
         (
             "items_bulk_delete",
             items_bulk_delete_body(&state, bulk_ids(&[(1, None)]))
@@ -1535,6 +1790,10 @@ async fn a_pending_password_change_is_refused_by_the_items_commands() {
         (
             "items_import",
             items_import_body(&state, Vec::new()).await.map(drop),
+        ),
+        (
+            "items_restore",
+            items_restore_body(&state, vec![1]).await.map(drop),
         ),
     ];
     assert_eq!(
@@ -9247,7 +9506,12 @@ const PRESET_COMMANDS_A_TEST_CANNOT_CALL: &[&str] = &[
     "vibrancy_apply",
     "vibrancy_status",
 ];
-const ITEMS_COMMANDS_CALLED: &[&str] = &["items_bulk_delete", "items_delete", "items_import"];
+const ITEMS_COMMANDS_CALLED: &[&str] = &[
+    "items_bulk_delete",
+    "items_delete",
+    "items_import",
+    "items_restore",
+];
 const CONFIG_COMMANDS_CALLED: &[&str] = &[
     "config_diff",
     "config_draft_discard",

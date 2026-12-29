@@ -6,6 +6,9 @@
 //! field, so `BantoError::Validation` field errors map back onto the right
 //! form inputs.
 
+#[cfg(feature = "postgres")]
+use banto_admin_services::trash::{put_on_postgres, take_on_postgres};
+use banto_admin_services::trash::{put_on_sqlite, take_on_sqlite, TrashEntry, TrashedRow};
 use banto_core::{BantoError, FieldError, ListParams, ListResult};
 use banto_server::ServerEvent;
 use banto_storage::{ColumnMap, Db};
@@ -259,9 +262,105 @@ pub enum BulkDeleteTarget {
 }
 
 /// Wire result of a bulk delete (`{ deleted }`), the same on REST and Tauri.
+///
+/// `trashIds` (Issue #1361) is there only when the service keeps deleted rows
+/// in the trash ([`ItemsService::with_trash`]): one trash id per deleted row,
+/// in the order the request named the rows - what [`ItemsService::restore`]
+/// takes. A client that does not know the field ignores it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BulkDeleteResult {
     pub deleted: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trash_ids: Option<Vec<i64>>,
+}
+
+impl From<&BulkDeleted> for BulkDeleteResult {
+    fn from(deleted: &BulkDeleted) -> Self {
+        Self {
+            deleted: deleted.ids.len(),
+            trash_ids: deleted.trash_ids.clone(),
+        }
+    }
+}
+
+/// What [`ItemsService::delete_as`] removed: the row as it was, and the id of
+/// its copy in the trash (`None` when the service does not use the trash).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeletedItem {
+    pub item: Item,
+    pub trash_id: Option<i64>,
+}
+
+/// What [`ItemsService::bulk_delete_as`] removed: the row ids, and the ids of
+/// their copies in the trash (`None` when the service does not use the
+/// trash). Both in the order the request named the rows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BulkDeleted {
+    pub ids: Vec<i64>,
+    pub trash_ids: Option<Vec<i64>>,
+}
+
+/// Wire result of a single delete on Tauri (`{ trashId }`, Issue #1361); REST
+/// answers `204` and carries the same number in the header
+/// [`TRASH_ID_HEADER`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteResult {
+    pub trash_id: i64,
+}
+
+/// Response header of `DELETE /api/items/{id}` when the row went to the trash:
+/// the trash id as decimal text.
+pub const TRASH_ID_HEADER: &str = "x-banto-trash-id";
+
+/// Upper bound on rows one [`ItemsService::restore`] call puts back (design
+/// §12): one transaction, like [`MAX_BULK_DELETE_ROWS`].
+pub const MAX_RESTORE_ROWS: usize = 1_000;
+
+/// Body of a restore request (`{ trashIds }`), the same on REST and Tauri.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreRequest {
+    pub trash_ids: Vec<i64>,
+}
+
+/// Wire result of a restore (`{ restored }`), the same on REST and Tauri.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RestoreResult {
+    pub restored: usize,
+}
+
+/// Audit `detail` of one restore (Issue #1361; one entry per request,
+/// `action: "restore"`). `restored` is what [`ItemsService::restore`]
+/// returned.
+///
+/// `count`, and `ids`: the **row** ids put back (not the trash ids - a trash
+/// id names one deletion and is gone after the restore, while the row id is
+/// what the rest of the audit log calls the record), at most
+/// [`BULK_DELETE_AUDIT_IDS`] of them; `idsTruncated: true` when there were
+/// more. Nothing of the rows' values: the copy never leaves the service.
+pub fn item_restore_detail(restored: &[Item]) -> serde_json::Value {
+    let listed: Vec<i64> = restored
+        .iter()
+        .take(BULK_DELETE_AUDIT_IDS)
+        .map(|item| item.id)
+        .collect();
+    let mut detail = serde_json::json!({ "count": restored.len(), "ids": listed });
+    if listed.len() < restored.len() {
+        detail["idsTruncated"] = serde_json::Value::Bool(true);
+    }
+    detail
+}
+
+/// `entity_id` of a restore's audit entry: the row id when the request put
+/// back exactly one row, so the entry shows up in that record's history like
+/// its `delete` does; none for several rows, like a `bulk_delete`.
+pub fn item_restore_entity_id(restored: &[Item]) -> Option<String> {
+    match restored {
+        [item] => Some(item.id.to_string()),
+        _ => None,
+    }
 }
 
 /// Audit `detail` of one bulk delete (Issue #713; one entry per request,
@@ -271,7 +370,8 @@ pub struct BulkDeleteResult {
 /// - `mode` (`"ids"`) and `count` are always there.
 /// - `ids`: the deleted ids, at most [`BULK_DELETE_AUDIT_IDS`] of them;
 ///   `idsTruncated: true` when there were more.
-/// - `attachmentsRemoved` as in [`item_delete_detail`].
+/// - `attachmentsRemoved` as in [`item_delete_detail`] (never there when the
+///   rows went to the trash: their attachments stay until the purge).
 ///
 /// The row values are not snapshotted (unlike a single delete's `changes`):
 /// up to [`MAX_BULK_DELETE_ROWS`] rows would not fit one audit row.
@@ -370,18 +470,58 @@ fn local_today() -> String {
 /// confirmed no longer exists. No `current` (there is no row to show).
 const BULK_MISSING_MESSAGE: &str = "削除対象の一部が既に削除されています";
 
+/// The conflict of a restore whose row cannot go back because its id or a
+/// unique value is taken (design §4.3). A fixed sentence: the database's own
+/// text would quote the value.
+const RESTORE_CONFLICT_MESSAGE: &str = "同じ値の行があるので戻せません";
+
+/// The copy of a deleted row as the trash keeps it: the wire shape of
+/// [`Item`], which [`item_from_trash`] reads back.
+fn trash_entry(item: &Item) -> Result<TrashEntry, BantoError> {
+    // The error is dropped: it is a library's text about the row.
+    let snapshot = serde_json::to_value(item)
+        .map_err(|_| BantoError::Storage(format!("items: row {} cannot be copied", item.id)))?;
+    Ok(TrashEntry {
+        resource_id: item.id.to_string(),
+        title: item.name.clone(),
+        snapshot,
+    })
+}
+
+/// The row a trash copy describes. A copy that is not today's [`Item`] (a
+/// field was added or renamed since the delete) is a `Validation` error (422)
+/// naming only the trash id, and the caller's rollback leaves the copy in the
+/// trash.
+fn item_from_trash(row: TrashedRow) -> Result<Item, BantoError> {
+    // The parse error is dropped: it quotes the copy.
+    match serde_json::from_value::<Item>(row.snapshot) {
+        Ok(item) if item.id.to_string() == row.resource_id => Ok(item),
+        _ => Err(BantoError::Validation {
+            field_errors: vec![FieldError {
+                field: "trashIds".to_string(),
+                message: format!(
+                    "ごみ箱の行 {} は今の項目の形に合わないので戻せません",
+                    row.id
+                ),
+            }],
+        }),
+    }
+}
+
 /// Transaction body of [`ItemsService::bulk_delete`], expanded once per
 /// backend (the `QueryBuilder`/`list_query` types are per-backend, like
 /// [`ItemsService::list`]). Every early `return Err(..)` drops the
 /// transaction, which rolls it back: nothing is deleted unless the commit at
 /// the end runs.
 macro_rules! bulk_delete_in_tx {
-    ($pool:expr, $begin:expr, $db:ty, $lock:expr, $target:expr) => {{
+    ($pool:expr, $begin:expr, $db:ty, $lock:expr, $target:expr, $trash:expr, $put:path, $deleted_by:expr) => {{
         let mut tx = $pool
             .begin_with($begin)
             .await
             .map_err(banto_storage::storage_error)?;
         let BulkDeleteTarget::Ids { items } = $target;
+        // The rows as read under the lock: what goes to the trash.
+        let mut locked: std::collections::HashMap<i64, Item> = std::collections::HashMap::new();
         let deleted: Vec<i64> = {
             // Read (and, on PostgreSQL, lock) every row first, so one
             // stale or missing row refuses the whole request.
@@ -409,6 +549,9 @@ macro_rules! bulk_delete_in_tx {
                         });
                     };
                     check_version(entry.version, row)?;
+                }
+                if $trash {
+                    locked.extend(current.into_iter().map(|row| (row.id, row)));
                 }
             }
             let mut removed: u64 = 0;
@@ -439,8 +582,65 @@ macro_rules! bulk_delete_in_tx {
             }
             items.iter().map(|entry| entry.id).collect()
         };
+        let trash_ids = if $trash {
+            let mut entries = Vec::with_capacity(deleted.len());
+            for id in &deleted {
+                let Some(row) = locked.get(id) else {
+                    return Err(BantoError::Storage(format!(
+                        "bulk delete: row {id} was not read"
+                    )));
+                };
+                entries.push(trash_entry(row)?);
+            }
+            Some($put(&mut *tx, RESOURCE, $deleted_by, &entries).await?)
+        } else {
+            None
+        };
         tx.commit().await.map_err(banto_storage::storage_error)?;
-        deleted
+        BulkDeleted {
+            ids: deleted,
+            trash_ids,
+        }
+    }};
+}
+
+/// Transaction body of [`ItemsService::restore`], expanded once per backend
+/// (the `take` function is per-backend). Every early `return Err(..)` / `?`
+/// drops the transaction, which rolls it back: the copies stay in the trash
+/// and no row is inserted unless the commit at the end runs.
+macro_rules! restore_in_tx {
+    ($pool:expr, $begin:expr, $take:path, $sql:expr, $trash_ids:expr) => {{
+        let mut tx = $pool
+            .begin_with($begin)
+            .await
+            .map_err(banto_storage::storage_error)?;
+        let rows = $take(&mut *tx, RESOURCE, $trash_ids).await?;
+        let mut restored = Vec::with_capacity(rows.len());
+        for row in rows {
+            let item = item_from_trash(row)?;
+            sqlx::query(sqlx::AssertSqlSafe($sql.as_str()))
+                .bind(item.id)
+                .bind(&item.name)
+                .bind(item.price)
+                .bind(item.stock)
+                .bind(&item.updated_at)
+                .bind(item.version)
+                .execute(&mut *tx)
+                .await
+                .map_err(|err| {
+                    if banto_storage::is_unique_violation(&err) {
+                        BantoError::Conflict {
+                            message: RESTORE_CONFLICT_MESSAGE.to_string(),
+                            current: None,
+                        }
+                    } else {
+                        banto_storage::storage_error(err)
+                    }
+                })?;
+            restored.push(item);
+        }
+        tx.commit().await.map_err(banto_storage::storage_error)?;
+        restored
     }};
 }
 
@@ -461,6 +661,8 @@ pub struct ItemsService {
     today: fn() -> String,
     /// See [`ItemsService::with_max_rows`]; `None` = no cap.
     max_rows: Option<u64>,
+    /// See [`ItemsService::with_trash`].
+    trash: bool,
 }
 
 impl ItemsService {
@@ -470,7 +672,26 @@ impl ItemsService {
             events: None,
             today: local_today,
             max_rows: None,
+            trash: false,
         }
+    }
+
+    /// Keep deleted rows in the trash (Issue #1361, `banto_admin_services::trash`;
+    /// off by default): a delete - single or bulk - puts the copy of each row
+    /// it removed into the `trash` table in the same transaction and returns
+    /// the trash ids, which [`ItemsService::restore`] takes. Without this a
+    /// delete removes the row for good, as it always did.
+    ///
+    /// The wiring reads [`ItemsService::uses_trash`] to leave the record's
+    /// attachments alone while the row can still come back.
+    pub fn with_trash(mut self) -> Self {
+        self.trash = true;
+        self
+    }
+
+    /// Whether deleted rows go to the trash ([`ItemsService::with_trash`]).
+    pub fn uses_trash(&self) -> bool {
+        self.trash
     }
 
     /// Replace the "today" source used to stamp `updated_at` (tests pin a
@@ -506,6 +727,18 @@ impl ItemsService {
         if let Some(tx) = &self.events {
             let _ = tx.send(ServerEvent::ResourceChanged {
                 resource: RESOURCE.to_string(),
+            });
+        }
+    }
+
+    /// [`ItemsService::notify_changed`], plus the same event for the trash
+    /// (`resource: "trash"`): a row went in or came out, so a trash list that
+    /// is open elsewhere reads again.
+    fn notify_changed_with_trash(&self) {
+        self.notify_changed();
+        if let Some(tx) = &self.events {
+            let _ = tx.send(ServerEvent::ResourceChanged {
+                resource: banto_admin_services::trash::RESOURCE.to_string(),
             });
         }
     }
@@ -776,11 +1009,34 @@ impl ItemsService {
     /// different stored version is `BantoError::Conflict` with nothing
     /// deleted; a missing id is `NotFound` before any comparison. `None` ->
     /// the old single-statement delete.
+    ///
+    /// The row goes to the trash when the service uses it; this form records
+    /// nobody as the one who deleted it and drops the trash id - the wiring
+    /// calls [`ItemsService::delete_as`].
     pub async fn delete_returning_previous(
         &self,
         id: i64,
         expected_version: Option<i64>,
     ) -> Result<Item, BantoError> {
+        self.delete_as(id, expected_version, None)
+            .await
+            .map(|deleted| deleted.item)
+    }
+
+    /// [`ItemsService::delete_returning_previous`] for the wiring (Issue
+    /// #1361). With [`ItemsService::with_trash`] the copy of the row **the
+    /// `DELETE` returned** - not of a row read earlier: a delete without a
+    /// version takes no lock before it, so an update may land in between -
+    /// goes to the trash in the same transaction, and `trash_id` names it; a
+    /// refused copy rolls the delete back. `deleted_by` is the username the
+    /// trash list shows (the wiring passes its actor's; the service knows no
+    /// roles). A stale version or a missing id puts nothing in the trash.
+    pub async fn delete_as(
+        &self,
+        id: i64,
+        expected_version: Option<i64>,
+        deleted_by: Option<&str>,
+    ) -> Result<DeletedItem, BantoError> {
         let dialect = self.db.dialect();
         // AssertSqlSafe: see the note in `get` above.
         let sql = format!(
@@ -800,7 +1056,11 @@ impl ItemsService {
             resource: RESOURCE.to_string(),
             id: id.to_string(),
         };
-        let item = match &self.db {
+        // Unreachable (a put answers one id per entry); never commit a delete
+        // whose copy has no id.
+        let no_trash_id =
+            || BantoError::Storage(format!("items: no trash id came back for row {id}"));
+        let (item, trash_id) = match &self.db {
             Db::Sqlite(pool) => {
                 let mut tx = pool
                     .begin_with("BEGIN IMMEDIATE")
@@ -820,8 +1080,16 @@ impl ItemsService {
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(banto_storage::storage_error)?;
+                let trash_id = match &item {
+                    Some(item) if self.trash => {
+                        let entries = [trash_entry(item)?];
+                        let ids = put_on_sqlite(&mut tx, RESOURCE, deleted_by, &entries).await?;
+                        Some(ids.first().copied().ok_or_else(no_trash_id)?)
+                    }
+                    _ => None,
+                };
                 tx.commit().await.map_err(banto_storage::storage_error)?;
-                item
+                (item, trash_id)
             }
             #[cfg(feature = "postgres")]
             Db::Postgres(pool) => {
@@ -843,13 +1111,25 @@ impl ItemsService {
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(banto_storage::storage_error)?;
+                let trash_id = match &item {
+                    Some(item) if self.trash => {
+                        let entries = [trash_entry(item)?];
+                        let ids = put_on_postgres(&mut tx, RESOURCE, deleted_by, &entries).await?;
+                        Some(ids.first().copied().ok_or_else(no_trash_id)?)
+                    }
+                    _ => None,
+                };
                 tx.commit().await.map_err(banto_storage::storage_error)?;
-                item
+                (item, trash_id)
             }
         };
         let item = item.ok_or_else(missing)?;
-        self.notify_changed();
-        Ok(item)
+        if trash_id.is_some() {
+            self.notify_changed_with_trash();
+        } else {
+            self.notify_changed();
+        }
+        Ok(DeletedItem { item, trash_id })
     }
 
     /// Delete many rows in ONE transaction, all or nothing (Issue #713).
@@ -868,7 +1148,27 @@ impl ItemsService {
     /// more than [`MAX_BULK_DELETE_ROWS`], or the same id twice.
     ///
     /// Emits one `resource_changed` event for the whole request.
+    ///
+    /// The rows go to the trash when the service uses it; this form records
+    /// nobody as the one who deleted them and drops the trash ids - the
+    /// wiring calls [`ItemsService::bulk_delete_as`].
     pub async fn bulk_delete(&self, target: &BulkDeleteTarget) -> Result<Vec<i64>, BantoError> {
+        self.bulk_delete_as(target, None)
+            .await
+            .map(|deleted| deleted.ids)
+    }
+
+    /// [`ItemsService::bulk_delete`] for the wiring (Issue #1361). With
+    /// [`ItemsService::with_trash`] the copies of the rows - as read under the
+    /// lock that the delete then holds - go to the trash in the same
+    /// transaction, all or none with the delete, and `trash_ids` names them in
+    /// the order of the request (plus one `resource_changed` event for
+    /// `trash`). `deleted_by` as in [`ItemsService::delete_as`].
+    pub async fn bulk_delete_as(
+        &self,
+        target: &BulkDeleteTarget,
+        deleted_by: Option<&str>,
+    ) -> Result<BulkDeleted, BantoError> {
         let BulkDeleteTarget::Ids { items } = target;
         let mut seen = std::collections::HashSet::with_capacity(items.len());
         if let Some(duplicate) = items.iter().find(|entry| !seen.insert(entry.id)) {
@@ -889,7 +1189,16 @@ impl ItemsService {
 
         let deleted = match &self.db {
             Db::Sqlite(pool) => {
-                bulk_delete_in_tx!(pool, "BEGIN IMMEDIATE", Sqlite, "", target)
+                bulk_delete_in_tx!(
+                    pool,
+                    "BEGIN IMMEDIATE",
+                    Sqlite,
+                    "",
+                    target,
+                    self.trash,
+                    put_on_sqlite,
+                    deleted_by
+                )
             }
             #[cfg(feature = "postgres")]
             Db::Postgres(pool) => bulk_delete_in_tx!(
@@ -897,11 +1206,81 @@ impl ItemsService {
                 "BEGIN ISOLATION LEVEL READ COMMITTED",
                 sqlx::Postgres,
                 " FOR UPDATE",
-                target
+                target,
+                self.trash,
+                put_on_postgres,
+                deleted_by
             ),
         };
-        self.notify_changed();
+        if deleted.trash_ids.is_some() {
+            self.notify_changed_with_trash();
+        } else {
+            self.notify_changed();
+        }
         Ok(deleted)
+    }
+
+    /// Put deleted rows back from the trash (Issue #1361, design §4.2-§4.3),
+    /// all or nothing in ONE transaction. `trash_ids` are **trash ids** (what
+    /// a delete returned), not row ids: an "undo" kept from an earlier
+    /// deletion of a row cannot undo a later one. Each row comes back with the
+    /// same id, version, `updated_at` and values, so a form still open on it
+    /// saves as if nothing happened. Returns the rows in the order asked.
+    ///
+    /// - `BadRequest` before any SQL: no ids, more than [`MAX_RESTORE_ROWS`],
+    ///   or the same id twice.
+    /// - `NotFound` (`resource: "trash"`, `id`: the first such trash id): an
+    ///   id that is not in the trash - never was, another resource's, already
+    ///   restored, being purged or purged.
+    /// - `Conflict` (no `current`): a row's id or a unique value is taken.
+    /// - `Validation` (`field: "trashIds"`): a copy is not today's [`Item`].
+    ///
+    /// On every error nothing is restored and every copy stays in the trash.
+    /// Works whether or not the service puts deletes in the trash (rows put
+    /// there earlier can still come back). Emits one `resource_changed` event
+    /// for `items` and one for `trash`.
+    pub async fn restore(&self, trash_ids: &[i64]) -> Result<Vec<Item>, BantoError> {
+        let mut seen = std::collections::HashSet::with_capacity(trash_ids.len());
+        if let Some(duplicate) = trash_ids.iter().find(|id| !seen.insert(**id)) {
+            return Err(BantoError::BadRequest(format!(
+                "同じ id が2回指定されています: {duplicate}"
+            )));
+        }
+        if trash_ids.is_empty() {
+            return Err(BantoError::BadRequest("戻す対象がありません".to_string()));
+        }
+        if trash_ids.len() > MAX_RESTORE_ROWS {
+            return Err(BantoError::BadRequest(format!(
+                "一度に戻せるのは{MAX_RESTORE_ROWS}件までです"
+            )));
+        }
+        let dialect = self.db.dialect();
+        // AssertSqlSafe: see the note in `get` above.
+        let sql = format!(
+            "INSERT INTO items (id, name, price, stock, updated_at, version) \
+             VALUES ({}, {}, {}, {}, {}, {})",
+            dialect.placeholder(1),
+            dialect.placeholder(2),
+            dialect.placeholder(3),
+            dialect.placeholder(4),
+            dialect.placeholder(5),
+            dialect.placeholder(6),
+        );
+        let restored = match &self.db {
+            Db::Sqlite(pool) => {
+                restore_in_tx!(pool, "BEGIN IMMEDIATE", take_on_sqlite, sql, trash_ids)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => restore_in_tx!(
+                pool,
+                "BEGIN ISOLATION LEVEL READ COMMITTED",
+                take_on_postgres,
+                sql,
+                trash_ids
+            ),
+        };
+        self.notify_changed_with_trash();
+        Ok(restored)
     }
 
     /// Bulk create/update (spec M15, `docs/roadmap.md`): each row carrying
@@ -2328,8 +2707,31 @@ mod tests {
             assert!(serde_json::from_value::<BulkDeleteTarget>(bad).is_err());
         }
         assert_eq!(
-            serde_json::to_value(BulkDeleteResult { deleted: 2 }).unwrap(),
+            serde_json::to_value(BulkDeleteResult {
+                deleted: 2,
+                trash_ids: None
+            })
+            .unwrap(),
             json!({ "deleted": 2 })
+        );
+        // Issue #1361: the trash ids ride along only when there are any.
+        assert_eq!(
+            serde_json::to_value(BulkDeleteResult {
+                deleted: 2,
+                trash_ids: Some(vec![7, 8])
+            })
+            .unwrap(),
+            json!({ "deleted": 2, "trashIds": [7, 8] })
+        );
+        assert_eq!(
+            serde_json::to_value(DeleteResult { trash_id: 7 }).unwrap(),
+            json!({ "trashId": 7 })
+        );
+        assert_eq!(
+            serde_json::from_value::<RestoreRequest>(json!({ "trashIds": [7, 8] })).unwrap(),
+            RestoreRequest {
+                trash_ids: vec![7, 8]
+            }
         );
     }
 
@@ -2355,5 +2757,461 @@ mod tests {
         assert!(truncated.get("changes").is_none(), "`changes` is reserved");
 
         assert!(truncated.get("filters").is_none());
+    }
+
+    // --- Issue #1361: the trash ---------------------------------------------
+
+    async fn trash_service() -> ItemsService {
+        service().await.with_trash()
+    }
+
+    /// The trash as stored: `(id, resource_id, title, snapshot, deleted_by)`.
+    async fn trash_rows(svc: &ItemsService) -> Vec<(i64, String, String, String, Option<String>)> {
+        sqlx::query_as(
+            "SELECT id, resource_id, title, snapshot, deleted_by FROM trash \
+             WHERE resource = 'items' ORDER BY id",
+        )
+        .fetch_all(svc.db.as_sqlite().expect("sqlite"))
+        .await
+        .unwrap()
+    }
+
+    fn not_in_trash(result: Result<Vec<Item>, BantoError>) -> String {
+        match result {
+            Err(BantoError::NotFound { resource, id }) if resource == "trash" => id,
+            other => panic!("expected NotFound in the trash, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_delete_moves_the_row_to_the_trash_and_restore_puts_the_same_row_back() {
+        let svc = trash_service().await.with_today(fixed_today);
+        let created = svc.create(input("Alpha", None)).await.unwrap();
+        let before = svc
+            .update(created.id, input("Alpha 2", Some(1)))
+            .await
+            .unwrap();
+        let other = svc.create(input("Other", None)).await.unwrap();
+
+        let deleted = svc
+            .delete_as(before.id, Some(2), Some("alice"))
+            .await
+            .unwrap();
+        assert_eq!(deleted.item, before);
+        let trash_id = deleted.trash_id.expect("a trash id");
+        assert!(matches!(
+            svc.get(before.id).await,
+            Err(BantoError::NotFound { .. })
+        ));
+        let rows = trash_rows(&svc).await;
+        assert_eq!(rows.len(), 1);
+        let (id, resource_id, title, snapshot, deleted_by) = &rows[0];
+        assert_eq!(*id, trash_id);
+        assert_eq!(resource_id, &before.id.to_string());
+        assert_eq!(title, "Alpha 2");
+        assert_eq!(deleted_by.as_deref(), Some("alice"));
+        assert_eq!(
+            serde_json::from_str::<Item>(snapshot).unwrap(),
+            before,
+            "the copy is the deleted row"
+        );
+
+        // Same id, version, `updated_at` and values - and the version is not
+        // bumped, so a form still open on the row saves with the version it read.
+        assert_eq!(
+            svc.restore(&[trash_id]).await.unwrap(),
+            vec![before.clone()]
+        );
+        assert_eq!(svc.get(before.id).await.unwrap(), before);
+        assert!(trash_rows(&svc).await.is_empty());
+        svc.update(before.id, input("Alpha 3", Some(2)))
+            .await
+            .expect("the version read before the delete still saves");
+
+        // A second restore of the same deletion: 404, and nothing changes.
+        assert_eq!(
+            not_in_trash(svc.restore(&[trash_id]).await),
+            trash_id.to_string()
+        );
+        assert_eq!(total(&svc).await, 2);
+        assert_eq!(svc.get(other.id).await.unwrap(), other);
+    }
+
+    /// Design §4.2: restore takes the trash id, so an "undo" left over from an
+    /// earlier deletion cannot undo a later deletion of the same row.
+    #[tokio::test]
+    async fn the_undo_of_an_earlier_deletion_cannot_undo_a_later_one() {
+        let svc = trash_service().await;
+        let item = svc.create(input("Alpha", None)).await.unwrap();
+        let first = svc.delete_as(item.id, None, Some("alice")).await.unwrap();
+        let first = first.trash_id.unwrap();
+        svc.restore(&[first]).await.unwrap();
+        let second = svc.delete_as(item.id, None, Some("bob")).await.unwrap();
+        let second = second.trash_id.unwrap();
+        assert_ne!(first, second, "a trash id is never handed out again");
+
+        assert_eq!(not_in_trash(svc.restore(&[first]).await), first.to_string());
+        assert!(matches!(
+            svc.get(item.id).await,
+            Err(BantoError::NotFound { .. })
+        ));
+        let rows = trash_rows(&svc).await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, second);
+        assert_eq!(rows[0].4.as_deref(), Some("bob"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_delete_puts_nothing_in_the_trash() {
+        let svc = trash_service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        let b = svc.create(input("B", None)).await.unwrap();
+
+        assert!(matches!(
+            svc.delete_as(a.id, Some(9), Some("alice")).await,
+            Err(BantoError::Conflict { .. })
+        ));
+        assert!(matches!(
+            svc.delete_as(9_999, None, Some("alice")).await,
+            Err(BantoError::NotFound { .. })
+        ));
+        assert!(matches!(
+            svc.delete_as(9_999, Some(1), Some("alice")).await,
+            Err(BantoError::NotFound { .. })
+        ));
+        for target in [
+            ids_target(&[(a.id, Some(1)), (b.id, Some(9))]),
+            ids_target(&[(a.id, Some(1)), (9_999, None)]),
+        ] {
+            assert!(matches!(
+                svc.bulk_delete_as(&target, Some("alice")).await,
+                Err(BantoError::Conflict { .. })
+            ));
+        }
+        assert!(trash_rows(&svc).await.is_empty());
+        assert_eq!(total(&svc).await, 2);
+    }
+
+    /// The delete and its copy are one transaction: when the copy is refused
+    /// (here by the trash's one-row-per-record index), the row is not deleted
+    /// and the trash is as it was.
+    #[tokio::test]
+    async fn a_delete_whose_copy_is_refused_deletes_nothing() {
+        let svc = trash_service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        let b = svc.create(input("B", None)).await.unwrap();
+        sqlx::query(
+            "INSERT INTO trash (resource, resource_id, title, snapshot, deleted_at) \
+             VALUES ('items', ?, 'in the way', '{}', '2026-12-30T00:00:00Z')",
+        )
+        .bind(b.id.to_string())
+        .execute(svc.db.as_sqlite().unwrap())
+        .await
+        .unwrap();
+        let (tx, mut rx) = broadcast::channel(8);
+        let svc = svc.with_events(tx);
+
+        assert!(matches!(
+            svc.delete_as(b.id, None, Some("alice")).await,
+            Err(BantoError::Storage(_))
+        ));
+        // `a` is deleted and copied before `b`'s copy is refused.
+        assert!(matches!(
+            svc.bulk_delete_as(&ids_target(&[(a.id, None), (b.id, None)]), Some("alice"))
+                .await,
+            Err(BantoError::Storage(_))
+        ));
+        assert_eq!(svc.get(a.id).await.unwrap(), a);
+        assert_eq!(svc.get(b.id).await.unwrap(), b);
+        let rows = trash_rows(&svc).await;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].2, "in the way");
+        assert!(rx.try_recv().is_err(), "a refused delete emits no event");
+    }
+
+    #[tokio::test]
+    async fn a_bulk_delete_answers_the_trash_ids_in_the_order_asked() {
+        let svc = trash_service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        let b = svc.create(input("B", None)).await.unwrap();
+        let c = svc.create(input("C", None)).await.unwrap();
+        let (tx, mut rx) = broadcast::channel(8);
+        let svc = svc.with_events(tx);
+
+        let deleted = svc
+            .bulk_delete_as(&ids_target(&[(c.id, Some(1)), (a.id, None)]), Some("alice"))
+            .await
+            .unwrap();
+        assert_eq!(deleted.ids, vec![c.id, a.id]);
+        let trash_ids = deleted.trash_ids.clone().expect("trash ids");
+        assert_eq!(trash_ids.len(), 2);
+        let rows = trash_rows(&svc).await;
+        for (trash_id, item) in trash_ids.iter().zip([&c, &a]) {
+            let row = rows.iter().find(|row| row.0 == *trash_id).expect("a row");
+            assert_eq!(row.1, item.id.to_string());
+            assert_eq!(&serde_json::from_str::<Item>(&row.3).unwrap(), item);
+            assert_eq!(row.4.as_deref(), Some("alice"));
+        }
+        assert_eq!(
+            serde_json::to_value(BulkDeleteResult::from(&deleted)).unwrap(),
+            json!({ "deleted": 2, "trashIds": trash_ids })
+        );
+        // One event for the resource and one for the trash list.
+        let mut resources = Vec::new();
+        while let Ok(ServerEvent::ResourceChanged { resource }) = rx.try_recv() {
+            resources.push(resource);
+        }
+        assert_eq!(resources, ["items", "trash"]);
+
+        // Restoring answers the rows in the order asked, too.
+        let restored = svc.restore(&[trash_ids[1], trash_ids[0]]).await.unwrap();
+        assert_eq!(restored, vec![a.clone(), c.clone()]);
+        assert_eq!(total(&svc).await, 3);
+        assert_eq!(svc.get(b.id).await.unwrap(), b);
+    }
+
+    /// Design §4.3: one row that cannot go back (its id is taken) refuses the
+    /// whole restore with the fixed sentence, and every copy stays.
+    #[tokio::test]
+    async fn a_restore_with_one_row_in_the_way_restores_nothing() {
+        let svc = trash_service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        let b = svc.create(input("B secret", None)).await.unwrap();
+        let deleted = svc
+            .bulk_delete_as(&ids_target(&[(a.id, None), (b.id, None)]), None)
+            .await
+            .unwrap();
+        let trash_ids = deleted.trash_ids.unwrap();
+        let pool = svc.db.as_sqlite().unwrap().clone();
+        sqlx::query(
+            "INSERT INTO items (id, name, price, stock, updated_at) VALUES (?, 'squatter', 1, 1, '2026-12-30')",
+        )
+        .bind(b.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (tx, mut rx) = broadcast::channel(8);
+        let svc = svc.with_events(tx);
+
+        let err = svc.restore(&trash_ids).await.unwrap_err();
+        match &err {
+            BantoError::Conflict { message, current } => {
+                assert_eq!(message, "同じ値の行があるので戻せません");
+                assert!(current.is_none());
+            }
+            other => panic!("expected Conflict, got {other:?}"),
+        }
+        assert!(!format!("{err:?}").contains("secret"), "{err:?}");
+        assert!(matches!(
+            svc.get(a.id).await,
+            Err(BantoError::NotFound { .. })
+        ));
+        assert_eq!(svc.get(b.id).await.unwrap().name, "squatter");
+        assert_eq!(trash_rows(&svc).await.len(), 2);
+        assert!(rx.try_recv().is_err(), "a refused restore emits no event");
+
+        // Once the id is free again, the same request goes through.
+        sqlx::query("DELETE FROM items WHERE id = ?")
+            .bind(b.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(svc.restore(&trash_ids).await.unwrap(), vec![a, b]);
+    }
+
+    /// A missing trash id among several: nothing is restored (404 names it).
+    #[tokio::test]
+    async fn a_restore_naming_a_row_that_is_not_in_the_trash_restores_nothing() {
+        let svc = trash_service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        let trash_id = svc
+            .delete_as(a.id, None, None)
+            .await
+            .unwrap()
+            .trash_id
+            .unwrap();
+        // Another resource's row is not this service's to restore.
+        let foreign: i64 = sqlx::query_scalar(
+            "INSERT INTO trash (resource, resource_id, title, snapshot, deleted_at) \
+             VALUES ('quotes', '1', 'q', '{}', '2026-12-30T00:00:00Z') RETURNING id",
+        )
+        .fetch_one(svc.db.as_sqlite().unwrap())
+        .await
+        .unwrap();
+
+        for missing in [9_999, foreign] {
+            assert_eq!(
+                not_in_trash(svc.restore(&[trash_id, missing]).await),
+                missing.to_string()
+            );
+        }
+        assert!(matches!(
+            svc.get(a.id).await,
+            Err(BantoError::NotFound { .. })
+        ));
+        assert_eq!(trash_rows(&svc).await.len(), 1);
+    }
+
+    /// Design §4.3: a copy that is not today's `Item` is a 422, stays in the
+    /// trash, and the error says nothing of the copy.
+    #[tokio::test]
+    async fn a_copy_that_no_longer_fits_is_a_validation_error_and_stays_in_the_trash() {
+        let svc = trash_service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        let b = svc.create(input("B", None)).await.unwrap();
+        let trash_ids = svc
+            .bulk_delete_as(&ids_target(&[(a.id, None), (b.id, None)]), None)
+            .await
+            .unwrap()
+            .trash_ids
+            .unwrap();
+        let pool = svc.db.as_sqlite().unwrap().clone();
+        let original: String = sqlx::query_scalar("SELECT snapshot FROM trash WHERE id = ?")
+            .bind(trash_ids[1])
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let other_id = json!({
+            "id": b.id + 100, "name": "secret", "price": 1, "stock": 1,
+            "updatedAt": "2026-12-30", "version": 1
+        });
+        for bad in [
+            // An older shape (a field the row needs today is missing).
+            json!({ "id": b.id, "name": "secret" }).to_string(),
+            // A copy that is not of the record the trash row names.
+            other_id.to_string(),
+        ] {
+            sqlx::query("UPDATE trash SET snapshot = ? WHERE id = ?")
+                .bind(&bad)
+                .bind(trash_ids[1])
+                .execute(&pool)
+                .await
+                .unwrap();
+            let err = svc.restore(&trash_ids).await.unwrap_err();
+            match &err {
+                BantoError::Validation { field_errors } => {
+                    assert_eq!(field_errors.len(), 1);
+                    assert_eq!(field_errors[0].field, "trashIds");
+                    assert!(field_errors[0].message.contains(&trash_ids[1].to_string()));
+                }
+                other => panic!("expected Validation, got {other:?}"),
+            }
+            assert!(!format!("{err:?}").contains("secret"), "{err:?}");
+            assert_eq!(total(&svc).await, 0, "the row before it is not restored");
+            assert_eq!(trash_rows(&svc).await.len(), 2);
+        }
+        sqlx::query("UPDATE trash SET snapshot = ? WHERE id = ?")
+            .bind(&original)
+            .bind(trash_ids[1])
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(svc.restore(&trash_ids).await.unwrap(), vec![a, b]);
+    }
+
+    #[tokio::test]
+    async fn restore_rejects_empty_oversized_and_duplicate_requests() {
+        let svc = trash_service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        let trash_id = svc
+            .delete_as(a.id, None, None)
+            .await
+            .unwrap()
+            .trash_id
+            .unwrap();
+        let oversized: Vec<i64> = (1..=MAX_RESTORE_ROWS as i64 + 1).collect();
+        for ids in [vec![], oversized, vec![trash_id, trash_id]] {
+            assert!(matches!(
+                svc.restore(&ids).await,
+                Err(BantoError::BadRequest(_))
+            ));
+        }
+        assert_eq!(trash_rows(&svc).await.len(), 1);
+    }
+
+    /// A delete without a version takes no lock before its `DELETE`: whatever
+    /// an update that ran just before left in the row is what the copy holds.
+    #[tokio::test]
+    async fn the_copy_is_the_row_the_delete_removed_not_one_read_earlier() {
+        let svc = trash_service().await;
+        let created = svc.create(input("Before", None)).await.unwrap();
+        let (updated, deleted) = tokio::join!(
+            svc.update(created.id, input("After", None)),
+            svc.delete_as(created.id, None, None),
+        );
+        let deleted = deleted.expect("the delete has no version to be stale");
+        if let Ok(updated) = &updated {
+            assert_eq!(&deleted.item, updated, "the update ran first");
+        }
+        let rows = trash_rows(&svc).await;
+        assert_eq!(
+            serde_json::from_str::<Item>(&rows[0].3).unwrap(),
+            deleted.item
+        );
+        let restored = svc.restore(&[deleted.trash_id.unwrap()]).await.unwrap();
+        assert_eq!(restored, vec![deleted.item]);
+    }
+
+    /// Without `with_trash` nothing changes: no trash id, no copy, the old
+    /// wire answer, one event.
+    #[tokio::test]
+    async fn a_service_without_the_trash_deletes_for_good_as_before() {
+        let svc = service().await;
+        assert!(!svc.uses_trash());
+        assert!(trash_service().await.uses_trash());
+        let a = svc.create(input("A", None)).await.unwrap();
+        let b = svc.create(input("B", None)).await.unwrap();
+        let (tx, mut rx) = broadcast::channel(8);
+        let svc = svc.with_events(tx);
+
+        let deleted = svc.delete_as(a.id, Some(1), Some("alice")).await.unwrap();
+        assert_eq!(deleted.item, a);
+        assert_eq!(deleted.trash_id, None);
+        let bulk = svc
+            .bulk_delete_as(&ids_target(&[(b.id, None)]), Some("alice"))
+            .await
+            .unwrap();
+        assert_eq!(bulk.trash_ids, None);
+        assert_eq!(
+            serde_json::to_value(BulkDeleteResult::from(&bulk)).unwrap(),
+            json!({ "deleted": 1 })
+        );
+        assert!(trash_rows(&svc).await.is_empty());
+        let mut resources = Vec::new();
+        while let Ok(ServerEvent::ResourceChanged { resource }) = rx.try_recv() {
+            resources.push(resource);
+        }
+        assert_eq!(resources, ["items", "items"]);
+    }
+
+    #[test]
+    fn restore_detail_lists_row_ids_and_nothing_of_the_rows() {
+        let item = |id: i64| Item {
+            id,
+            name: format!("secret {id}"),
+            price: 1,
+            stock: 1,
+            updated_at: "2026-12-30".into(),
+            version: 3,
+        };
+        let one = [item(7)];
+        assert_eq!(item_restore_detail(&one), json!({ "count": 1, "ids": [7] }));
+        assert_eq!(item_restore_entity_id(&one).as_deref(), Some("7"));
+        let two = [item(7), item(9)];
+        assert_eq!(
+            item_restore_detail(&two),
+            json!({ "count": 2, "ids": [7, 9] })
+        );
+        assert_eq!(item_restore_entity_id(&two), None);
+
+        let many: Vec<Item> = (1..=BULK_DELETE_AUDIT_IDS as i64 + 1).map(item).collect();
+        let truncated = item_restore_detail(&many);
+        assert_eq!(truncated["count"], many.len());
+        assert_eq!(
+            truncated["ids"].as_array().unwrap().len(),
+            BULK_DELETE_AUDIT_IDS
+        );
+        assert_eq!(truncated["idsTruncated"], true);
+        assert!(!truncated.to_string().contains("secret"));
     }
 }

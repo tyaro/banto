@@ -785,7 +785,9 @@ async fn main() {
     let events = event_channel();
     // The resources added by `pnpm banto add resource` (none in the template).
     let resources = AppResources::new(&db, &events);
-    let items = ItemsService::new(db.clone()).with_events(events.clone());
+    let items = ItemsService::new(db.clone())
+        .with_events(events.clone())
+        .with_trash();
     let settings = SettingsService::new(db.clone());
     // ADR-0034 §4: the grants' fixed ids are reserved as account names (the
     // built-in `admin` always is).

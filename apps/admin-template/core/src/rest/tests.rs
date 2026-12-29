@@ -1664,6 +1664,357 @@ async fn bulk_delete_over_the_limit_or_empty_is_bad_request() {
     assert!(bulk_delete_entries(&rows).is_empty(), "{rows:?}");
 }
 
+// --- Issue #1361: the trash (DELETE's X-Banto-Trash-Id, bulk trashIds, restore) ---
+
+/// The `items` routes over a service that keeps deleted rows in the trash
+/// (`with_trash: true`, as `banto-serve` wires it) or deletes them for good,
+/// with the machine-token routes beside them. `demo_auth` sessions: `admin`,
+/// an editor (`eve`) and a viewer (`vic`).
+struct ItemsTrashRouter {
+    router: Router,
+    db: banto_storage::Db,
+    audit: AuditLogService,
+    admin: String,
+    editor: String,
+    viewer: String,
+}
+
+async fn items_trash_router(with_trash: bool) -> ItemsTrashRouter {
+    use banto_server::routes::machine_tokens::{machine_tokens_router, MachineTokens};
+    let db = migrate_memory().await.unwrap();
+    let settings = SettingsService::new(db.clone());
+    let audit = AuditLogService::new(db.clone());
+    let auth = demo_auth();
+    let admin = auth.login("admin", "admin").await.unwrap();
+    let session = |id: &str, role: &str| Identity {
+        id: id.into(),
+        name: id.into(),
+        role: role.into(),
+        account_id: None,
+    };
+    let editor = auth.issue_token(session("eve", "editor"));
+    let viewer = auth.issue_token(session("vic", "viewer"));
+    let tokens = MachineTokens::new(&settings, true);
+    let items = ItemsService::new(db.clone());
+    let items = if with_trash {
+        items.with_trash()
+    } else {
+        items
+    };
+    let router =
+        machine_tokens_router(tokens.clone(), audit.clone(), auth.clone()).merge(items_router(
+            items,
+            tokens.clone(),
+            audit.clone(),
+            auth,
+            unused_attachments_service(db.clone()),
+        ));
+    ItemsTrashRouter {
+        router,
+        db,
+        audit,
+        admin,
+        editor,
+        viewer,
+    }
+}
+
+impl ItemsTrashRouter {
+    async fn call(&self, request: HttpRequest<Body>) -> (StatusCode, serde_json::Value) {
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+        (status, body)
+    }
+
+    /// `DELETE /api/items/{id}` as `token`: the trash id of the header.
+    async fn delete_to_trash(&self, id: i64, token: &str) -> i64 {
+        let response = self
+            .router
+            .clone()
+            .oneshot(delete_auth(&format!("/api/items/{id}"), token))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let trash_id = response.headers()["x-banto-trash-id"]
+            .to_str()
+            .unwrap()
+            .parse()
+            .expect("a number");
+        // The contract of the route is unchanged: still no body.
+        assert!(body_bytes(response).await.is_empty());
+        trash_id
+    }
+
+    async fn restore(&self, trash_ids: &[i64], token: &str) -> (StatusCode, serde_json::Value) {
+        self.call(post_json_auth(
+            "/api/items/restore",
+            token,
+            json!({ "trashIds": trash_ids }),
+        ))
+        .await
+    }
+
+    async fn audit_rows(&self, action: &str) -> Vec<banto_admin_services::audit::AuditLogEntry> {
+        let rows = self.audit.list(ListParams::default()).await.unwrap().rows;
+        rows.into_iter()
+            .filter(|row| row.action == action && row.resource == "items")
+            .collect()
+    }
+
+    async fn trash_count(&self) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM trash WHERE resource = 'items'")
+            .fetch_one(self.db.as_sqlite().unwrap())
+            .await
+            .unwrap()
+    }
+}
+
+/// A single delete still answers `204` with no body; the trash id rides in
+/// the header, and restoring it puts the same row back as ONE `restore` audit
+/// entry that names the row and holds nothing of it.
+#[tokio::test]
+async fn a_deleted_item_is_restored_by_the_trash_id_of_the_delete() {
+    let t = items_trash_router(true).await;
+    let id = create_item_via_rest(&t.router, &t.editor, "Secret name").await;
+    let path = format!("/api/items/{id}");
+    let (_, before) = t.call(get_auth(&path, &t.viewer)).await;
+
+    let trash_id = t.delete_to_trash(id, &t.editor).await;
+    assert_eq!(
+        t.call(get_auth(&path, &t.viewer)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let deleted_by: Option<String> =
+        sqlx::query_scalar("SELECT deleted_by FROM trash WHERE id = ?")
+            .bind(trash_id)
+            .fetch_one(t.db.as_sqlite().unwrap())
+            .await
+            .unwrap();
+    assert_eq!(deleted_by.as_deref(), Some("eve"));
+    // The row is in the trash, so its attachments were not swept.
+    let delete = &t.audit_rows("delete").await[0];
+    assert!(!delete
+        .detail
+        .as_deref()
+        .unwrap()
+        .contains("attachmentsRemoved"));
+
+    let (status, body) = t.restore(&[trash_id], &t.editor).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "restored": 1 }));
+    assert_eq!(t.call(get_auth(&path, &t.viewer)).await.1, before);
+    assert_eq!(t.trash_count().await, 0);
+
+    let entries = t.audit_rows("restore").await;
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.actor_username.as_deref(), Some("eve"));
+    assert_eq!(entry.actor_role.as_deref(), Some("editor"));
+    assert_eq!(entry.origin, "rest");
+    assert_eq!(entry.result, "ok");
+    assert_eq!(entry.entity_id, Some(id.to_string()));
+    let detail = entry.detail.as_deref().unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(detail).unwrap(),
+        json!({ "count": 1, "ids": [id] })
+    );
+    assert!(!detail.contains("Secret"));
+
+    // The same trash id again: 404 (`trash`), nothing changes, nothing audited.
+    let (status, body) = t.restore(&[trash_id], &t.editor).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["kind"], "not_found");
+    assert_eq!(t.audit_rows("restore").await.len(), 1);
+    assert_eq!(t.call(get_auth(&path, &t.viewer)).await.1, before);
+}
+
+/// A bulk delete answers the trash ids in the order of the request, and one
+/// restore of several rows is one audit entry without an `entity_id`.
+#[tokio::test]
+async fn a_bulk_delete_answers_trash_ids_in_request_order_and_they_restore_together() {
+    let t = items_trash_router(true).await;
+    let a = create_item_via_rest(&t.router, &t.editor, "A").await;
+    let b = create_item_via_rest(&t.router, &t.editor, "B").await;
+
+    let (status, body) = t
+        .call(post_json_auth(
+            "/api/items/bulk-delete",
+            &t.editor,
+            json!({ "kind": "ids", "items": [{ "id": b, "version": 1 }, { "id": a }] }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["deleted"], 2);
+    let trash_ids: Vec<i64> = serde_json::from_value(body["trashIds"].clone()).unwrap();
+    assert_eq!(trash_ids.len(), 2);
+    let record_of = |trash_id: i64| {
+        let db = t.db.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT resource_id FROM trash WHERE id = ?")
+                .bind(trash_id)
+                .fetch_one(db.as_sqlite().unwrap())
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(record_of(trash_ids[0]).await, b.to_string());
+    assert_eq!(record_of(trash_ids[1]).await, a.to_string());
+    let bulk = &t.audit_rows("bulk_delete").await[0];
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(bulk.detail.as_deref().unwrap()).unwrap(),
+        json!({ "mode": "ids", "count": 2, "ids": [b, a] })
+    );
+
+    let (status, body) = t.restore(&trash_ids, &t.editor).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "restored": 2 }));
+    assert_eq!(items_total_via_rest(&t.router, &t.editor).await, 2);
+    let entries = t.audit_rows("restore").await;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].entity_id, None);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(entries[0].detail.as_deref().unwrap()).unwrap(),
+        json!({ "count": 2, "ids": [b, a] })
+    );
+}
+
+/// Restore is `editor`+ and not for machine tokens: a viewer gets 403 and a
+/// `denied` row, a token 401 - and a token's single delete still works, with
+/// the token's name as the one who deleted.
+#[tokio::test]
+async fn a_viewer_and_a_machine_token_cannot_restore() {
+    let t = items_trash_router(true).await;
+    let (_, issued) = t
+        .call(post_json_auth(
+            "/api/machine-tokens",
+            &t.admin,
+            json!({ "name": "writer", "role": "editor" }),
+        ))
+        .await;
+    let machine = issued["token"].as_str().unwrap().to_string();
+    let id = create_item_via_rest(&t.router, &t.editor, "Kept in the trash").await;
+    let trash_id = t.delete_to_trash(id, &machine).await;
+    let deleted_by: Option<String> =
+        sqlx::query_scalar("SELECT deleted_by FROM trash WHERE id = ?")
+            .bind(trash_id)
+            .fetch_one(t.db.as_sqlite().unwrap())
+            .await
+            .unwrap();
+    assert_eq!(deleted_by.as_deref(), Some("writer"));
+
+    let (status, body) = t.restore(&[trash_id], &t.viewer).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["kind"], "forbidden");
+    let denied = t.audit_rows("denied").await;
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    assert_eq!(denied[0].actor_username.as_deref(), Some("vic"));
+    assert_eq!(denied[0].result, "denied");
+
+    assert_eq!(
+        t.restore(&[trash_id], &machine).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(t.trash_count().await, 1);
+    assert!(t.audit_rows("restore").await.is_empty());
+    assert_eq!(items_total_via_rest(&t.router, &t.editor).await, 0);
+}
+
+/// The refusals of design §4.3 over REST: 404 / 409 / 422 (and a bad request)
+/// restore nothing, keep the copies, say nothing of them and are not audited.
+#[tokio::test]
+async fn a_refused_restore_changes_nothing_and_is_not_audited() {
+    let t = items_trash_router(true).await;
+    let a = create_item_via_rest(&t.router, &t.editor, "Secret A").await;
+    let b = create_item_via_rest(&t.router, &t.editor, "Secret B").await;
+    let ta = t.delete_to_trash(a, &t.editor).await;
+    let tb = t.delete_to_trash(b, &t.editor).await;
+    let pool = t.db.as_sqlite().unwrap();
+
+    let refused =
+        |status: StatusCode, body: &serde_json::Value, expected: StatusCode, kind: &str| {
+            assert_eq!(status, expected, "{body}");
+            assert_eq!(body["kind"], kind);
+            assert!(!body.to_string().contains("Secret"), "{body}");
+        };
+
+    // 404: one of the ids is not in the trash.
+    let (status, body) = t.restore(&[ta, 9_999], &t.editor).await;
+    refused(status, &body, StatusCode::NOT_FOUND, "not_found");
+
+    // 409: the id of `b` is taken, so `a` is not restored either.
+    sqlx::query(
+        "INSERT INTO items (id, name, price, stock, updated_at) VALUES (?, 'squatter', 1, 1, '2026-12-30')",
+    )
+    .bind(b)
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, body) = t.restore(&[ta, tb], &t.editor).await;
+    refused(status, &body, StatusCode::CONFLICT, "conflict");
+    assert_eq!(body["message"], "同じ値の行があるので戻せません");
+    assert!(body["current"].is_null(), "{body}");
+    sqlx::query("DELETE FROM items WHERE id = ?")
+        .bind(b)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    // 422: a copy that is not today's `Item`.
+    sqlx::query("UPDATE trash SET snapshot = ? WHERE id = ?")
+        .bind(json!({ "id": b, "name": "Secret B" }).to_string())
+        .bind(tb)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, body) = t.restore(&[ta, tb], &t.editor).await;
+    refused(
+        status,
+        &body,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation",
+    );
+    assert_eq!(body["field_errors"][0]["field"], "trashIds");
+
+    // 400: nothing to restore.
+    let (status, body) = t.restore(&[], &t.editor).await;
+    refused(status, &body, StatusCode::BAD_REQUEST, "bad_request");
+
+    assert_eq!(items_total_via_rest(&t.router, &t.editor).await, 0);
+    assert_eq!(t.trash_count().await, 2);
+    assert!(t.audit_rows("restore").await.is_empty());
+}
+
+/// A service built without the trash answers exactly as before #1361: `204`
+/// without the header, `{ deleted }` alone, and nothing in the trash.
+#[tokio::test]
+async fn without_the_trash_a_delete_answers_as_before() {
+    let t = items_trash_router(false).await;
+    let a = create_item_via_rest(&t.router, &t.editor, "A").await;
+    let b = create_item_via_rest(&t.router, &t.editor, "B").await;
+
+    let response = t
+        .router
+        .clone()
+        .oneshot(delete_auth(&format!("/api/items/{a}"), &t.editor))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(response.headers().get("x-banto-trash-id").is_none());
+    let (status, body) = t
+        .call(post_json_auth(
+            "/api/items/bulk-delete",
+            &t.editor,
+            json!({ "kind": "ids", "items": [{ "id": b }] }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "deleted": 1 }));
+    assert_eq!(t.trash_count().await, 0);
+}
 // [scaffold:items] end
 
 #[tokio::test]
@@ -5256,6 +5607,67 @@ async fn a_failed_backup_deletes_no_older_backup() {
         .await
         .unwrap();
     assert_eq!(body_json(list).await.as_array().unwrap().len(), 2);
+}
+
+/// Issue #1361 (design T6): an item that goes to the trash keeps its
+/// attachments - single and bulk delete alike - so a restore brings it back
+/// with them; a service without the trash sweeps them as before.
+#[tokio::test]
+async fn attachments_stay_while_their_item_is_in_the_trash() {
+    for with_trash in [true, false] {
+        let t = items_trash_router(with_trash).await;
+        let pool = t.db.as_sqlite().unwrap();
+        let single = create_item_via_rest(&t.router, &t.editor, "Single").await;
+        let bulk = create_item_via_rest(&t.router, &t.editor, "Bulk").await;
+        for id in [single, bulk] {
+            sqlx::query(
+                "INSERT INTO attachments \
+                 (resource, resource_id, file_name, mime, size_bytes, sha256, created_at) \
+                 VALUES ('items', ?, 'a.txt', 'text/plain', 1, 'x', '2026-12-30T00:00:00Z')",
+            )
+            .bind(id.to_string())
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+
+        let response = t
+            .router
+            .clone()
+            .oneshot(delete_auth(&format!("/api/items/{single}"), &t.editor))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let (status, _) = t
+            .call(post_json_auth(
+                "/api/items/bulk-delete",
+                &t.editor,
+                json!({ "kind": "ids", "items": [{ "id": bulk }] }),
+            ))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM attachments")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            left,
+            if with_trash { 2 } else { 0 },
+            "with_trash: {with_trash}"
+        );
+        for action in ["delete", "bulk_delete"] {
+            let detail: serde_json::Value =
+                serde_json::from_str(t.audit_rows(action).await[0].detail.as_deref().unwrap())
+                    .unwrap();
+            let removed = detail.get("attachmentsRemoved");
+            if with_trash {
+                assert_eq!(removed, None, "{action}: {detail}");
+            } else {
+                assert_eq!(removed, Some(&json!(1)), "{action}: {detail}");
+            }
+        }
+    }
 }
 
 // --- end M20 attachments -----------------------------------------------------

@@ -520,18 +520,16 @@ async fn run_migrations_and_seed(db: &Db) -> Result<(), BantoError> {
 // future `display`/`items` remover can delete it with one `cutRegion`.
 
 async fn seed_if_empty(db: &Db) -> Result<(), BantoError> {
+    // Empty means: no item, and none in the trash either (Issue #1361). The
+    // sample rows take the ids 1..N, which deleted items waiting in the trash
+    // (being purged or not) still own - seeding over them would leave rows
+    // that can be neither restored nor deleted.
+    const COUNT_SQL: &str = "SELECT (SELECT COUNT(*) FROM items) \
+         + (SELECT COUNT(*) FROM trash WHERE resource = 'items')";
     let count: i64 = match db {
-        Db::Sqlite(pool) => {
-            sqlx::query_scalar("SELECT COUNT(*) FROM items")
-                .fetch_one(pool)
-                .await
-        }
+        Db::Sqlite(pool) => sqlx::query_scalar(COUNT_SQL).fetch_one(pool).await,
         #[cfg(feature = "postgres")]
-        Db::Postgres(pool) => {
-            sqlx::query_scalar("SELECT COUNT(*) FROM items")
-                .fetch_one(pool)
-                .await
-        }
+        Db::Postgres(pool) => sqlx::query_scalar(COUNT_SQL).fetch_one(pool).await,
     }
     .map_err(banto_storage::storage_error)?;
     if count > 0 {
@@ -793,6 +791,45 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, SEED_ROW_COUNT as i64);
+    }
+
+    /// Issue #1361: with every item deleted but some still in the trash, a
+    /// restart must not seed the sample rows over the ids the trash holds.
+    #[tokio::test]
+    async fn seeding_is_skipped_while_deleted_items_are_in_the_trash() {
+        let db = Db::connect_sqlite_memory().await.unwrap();
+        run_migrations_and_seed(&db).await.unwrap();
+        let pool = db.as_sqlite().expect("sqlite handle");
+        sqlx::query("DELETE FROM items")
+            .execute(pool)
+            .await
+            .unwrap();
+        // Another resource's row does not count.
+        for resource in ["quotes", "items"] {
+            sqlx::query(
+                "INSERT INTO trash (resource, resource_id, title, snapshot, deleted_at) \
+                 VALUES (?, '1', 't', '{}', '2026-12-30T00:00:00Z')",
+            )
+            .bind(resource)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        let count = || async {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM items")
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        };
+        run_migrations_and_seed(&db).await.unwrap();
+        assert_eq!(count().await, 0);
+
+        sqlx::query("DELETE FROM trash WHERE resource = 'items'")
+            .execute(pool)
+            .await
+            .unwrap();
+        run_migrations_and_seed(&db).await.unwrap();
+        assert_eq!(count().await, SEED_ROW_COUNT as i64);
     }
 
     // [scaffold:items] end

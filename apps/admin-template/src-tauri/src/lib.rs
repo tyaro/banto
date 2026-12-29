@@ -1487,26 +1487,42 @@ async fn items_update(
 /// `version` (Issue #638) is the optimistic-lock check, the same as REST's
 /// `DELETE /api/items/{id}?version=N`: a different stored version is a
 /// `conflict` and nothing is deleted or audited; `None` deletes as before.
+///
+/// The answer (Issue #1361) is `{ trashId }` when the row went to the trash
+/// (`ItemsService::with_trash`) - the number REST puts in its
+/// `X-Banto-Trash-Id` header, which `items_restore` takes - and `null`, as
+/// before, when it did not.
 async fn items_delete_body(
     state: &AppState,
     id: i64,
     version: Option<i64>,
-) -> Result<(), BantoError> {
+) -> Result<Option<admin_template_core::items::DeleteResult>, BantoError> {
     let actor = require_role(state, Role::Editor, "items").await?;
-    let item = state.items.delete_returning_previous(id, version).await?;
+    let deleted = state
+        .items
+        .delete_as(id, version, Some(&actor.actor.username))
+        .await?;
     // M20 unit C demo wiring (spec docs/design/attachments-plan.md §3.8): sweep up
     // any attachments left pointing at the now-deleted record (best-effort).
-    let sweep = sweep_item_attachments(&state.attachments, id).await;
+    // Not when the row went to the trash (Issue #1361): its attachments stay
+    // until it is purged.
+    let sweep = match deleted.trash_id {
+        Some(_) => None,
+        None => sweep_item_attachments(&state.attachments, id).await,
+    };
+    let detail = admin_template_core::items::item_delete_detail(&deleted.item, sweep);
     record_ok(
         &state.audit,
         &actor,
         "delete",
         "items",
         Some(&id.to_string()),
-        Some(admin_template_core::items::item_delete_detail(&item, sweep)),
+        Some(detail),
     )
     .await;
-    Ok(())
+    Ok(deleted
+        .trash_id
+        .map(|trash_id| admin_template_core::items::DeleteResult { trash_id }))
 }
 
 #[tauri::command]
@@ -1514,7 +1530,7 @@ async fn items_delete(
     state: State<'_, AppState>,
     id: i64,
     version: Option<i64>,
-) -> Result<(), BantoError> {
+) -> Result<Option<admin_template_core::items::DeleteResult>, BantoError> {
     items_delete_body(&state, id, version).await
 }
 
@@ -1533,15 +1549,24 @@ async fn items_bulk_delete_body(
     target: admin_template_core::items::BulkDeleteTarget,
 ) -> Result<admin_template_core::items::BulkDeleteResult, BantoError> {
     let actor = require_role(state, Role::Editor, "items").await?;
-    let deleted = state.items.bulk_delete(&target).await?;
+    let deleted = state
+        .items
+        .bulk_delete_as(&target, Some(&actor.actor.username))
+        .await?;
     // Bulk twin of the items_delete sweep (spec docs/design/attachments-plan.md §3.8):
-    // remove the attachments left pointing at the now-deleted records (best-effort).
-    let sweep = admin_template_core::attachment_wiring::sweep_items_attachments(
-        &state.attachments,
-        &deleted,
-    )
-    .await;
-    let detail = admin_template_core::items::item_bulk_delete_detail(&target, &deleted, sweep);
+    // remove the attachments left pointing at the now-deleted records
+    // (best-effort), but not of rows that went to the trash.
+    let sweep = match deleted.trash_ids {
+        Some(_) => None,
+        None => {
+            admin_template_core::attachment_wiring::sweep_items_attachments(
+                &state.attachments,
+                &deleted.ids,
+            )
+            .await
+        }
+    };
+    let detail = admin_template_core::items::item_bulk_delete_detail(&target, &deleted.ids, sweep);
     record_ok(
         &state.audit,
         &actor,
@@ -1551,9 +1576,7 @@ async fn items_bulk_delete_body(
         Some(detail),
     )
     .await;
-    Ok(admin_template_core::items::BulkDeleteResult {
-        deleted: deleted.len(),
-    })
+    Ok(admin_template_core::items::BulkDeleteResult::from(&deleted))
 }
 
 #[tauri::command]
@@ -1562,6 +1585,44 @@ async fn items_bulk_delete(
     target: admin_template_core::items::BulkDeleteTarget,
 ) -> Result<admin_template_core::items::BulkDeleteResult, BantoError> {
     items_bulk_delete_body(&state, target).await
+}
+
+/// Body of [`items_restore`], split out (spec M14 pattern, see
+/// [`items_import_body`]) so its authz + audit behavior is testable with a
+/// plain `&AppState`.
+///
+/// Issue #1361: the Tauri twin of REST's `POST /api/items/restore`
+/// (conventions section 1) - the same `editor` floor, the same
+/// all-or-nothing [`ItemsService::restore`], and ONE `action: "restore"`
+/// audit entry for the whole request (row ids only, nothing of the copies).
+/// A refusal (not in the trash, id or unique value taken, a copy that no
+/// longer fits) restores nothing and records nothing.
+async fn items_restore_body(
+    state: &AppState,
+    trash_ids: Vec<i64>,
+) -> Result<admin_template_core::items::RestoreResult, BantoError> {
+    let actor = require_role(state, Role::Editor, "items").await?;
+    let restored = state.items.restore(&trash_ids).await?;
+    record_ok(
+        &state.audit,
+        &actor,
+        "restore",
+        "items",
+        admin_template_core::items::item_restore_entity_id(&restored).as_deref(),
+        Some(admin_template_core::items::item_restore_detail(&restored)),
+    )
+    .await;
+    Ok(admin_template_core::items::RestoreResult {
+        restored: restored.len(),
+    })
+}
+
+#[tauri::command]
+async fn items_restore(
+    state: State<'_, AppState>,
+    trash_ids: Vec<i64>,
+) -> Result<admin_template_core::items::RestoreResult, BantoError> {
+    items_restore_body(&state, trash_ids).await
 }
 
 /// Body of [`items_import`], split out the same way [`change_own_password`]
@@ -7209,7 +7270,9 @@ pub fn run() {
 
             let events = event_channel();
             // [scaffold:items] begin
-            let items = ItemsService::new(db.clone()).with_events(events.clone());
+            let items = ItemsService::new(db.clone())
+                .with_events(events.clone())
+                .with_trash();
             // Desktop CSV export (finding⑤ Option A): same sibling-directory
             // convention as `attachments/`/`backups/` above.
             let exports_dir = data_dir.join("exports");
@@ -7673,6 +7736,7 @@ pub fn run() {
             items_update,
             items_delete,
             items_bulk_delete,
+            items_restore,
             items_import,
             items_export_csv_to_folder,
             // [scaffold:items] end

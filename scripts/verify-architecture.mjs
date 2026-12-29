@@ -540,6 +540,8 @@ const isAllowedPackageImport = (spec) =>
 		{ tauri: 'items_update', rest: 'PUT /api/items/{id}', role: 'Editor' },
 		{ tauri: 'items_delete', rest: 'DELETE /api/items/{id}', role: 'Editor' },
 		{ tauri: 'items_bulk_delete', rest: 'POST /api/items/bulk-delete', role: 'Editor' },
+		// Issue #1361: ごみ箱から戻す（消せる人は戻せる。機械トークンは不可）。
+		{ tauri: 'items_restore', rest: 'POST /api/items/restore', role: 'Editor' },
 		{ tauri: 'items_import', rest: 'POST /api/items/import', role: 'Editor' },
 		{ tauri: 'users_create', rest: 'POST /api/users', role: 'Admin' },
 		{ tauri: 'users_update', rest: 'PUT /api/users/{id}', role: 'Admin' },
