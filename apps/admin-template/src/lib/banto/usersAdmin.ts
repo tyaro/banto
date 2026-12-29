@@ -58,6 +58,8 @@ export interface UserSummary {
 	createdAt: string;
 	/** When the account was disabled (Issue #1351; same format as `createdAt`), `null` while enabled. */
 	disabledAt: string | null;
+	/** The last successful password login (Issue #1351; same format as `createdAt`), `null` if none is recorded. */
+	lastLoginAt: string | null;
 	/** Optimistic-lock version (Issue #651); send back the one read when the form opened. */
 	version: number;
 	/**

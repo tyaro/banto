@@ -220,6 +220,25 @@ describe('setUserDisabled (Issue #1351)', () => {
 	});
 });
 
+describe('lastLoginAt (Issue #1351)', () => {
+	it('REST list: passes null and a recorded time through as received', async () => {
+		setupMock.mode = 'server';
+		initForServer();
+		const rows = [
+			{ ...summary, lastLoginAt: null },
+			{ ...summary, id: 8, lastLoginAt: '2026-12-29 00:00:00' }
+		];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response(JSON.stringify(rows), { status: 200 }))
+		);
+		const { listUsers } = await import('./usersAdmin');
+
+		const users = await listUsers();
+		expect(users.map((u) => u.lastLoginAt)).toEqual([null, '2026-12-29 00:00:00']);
+	});
+});
+
 describe('disableBlockedReason (Issue #1351)', () => {
 	it('blocks the built-in row and the own account, nothing else', async () => {
 		const { disableBlockedReason } = await import('./usersAdmin');
@@ -245,6 +264,13 @@ describe('demo mode: read-only sample users (Issue #712)', () => {
 		expect(users.length).toBeGreaterThanOrEqual(3);
 		expect(users.filter((u) => u.kind === 'builtin')).toHaveLength(1);
 		expect(users.filter((u) => u.disabledAt !== null)).toHaveLength(1);
+		// Both faces of the column: recorded and not. A disabled account's last
+		// login is before it was disabled.
+		expect(users.some((u) => u.kind === 'account' && u.lastLoginAt === null)).toBe(true);
+		expect(users.some((u) => u.lastLoginAt !== null)).toBe(true);
+		for (const u of users) {
+			if (u.disabledAt && u.lastLoginAt) expect(u.lastLoginAt < u.disabledAt).toBe(true);
+		}
 		expect(await listUsers()).toEqual(users);
 		expect(isUsersAdminWritable()).toBe(false);
 		expect(fetchMock).not.toHaveBeenCalled();

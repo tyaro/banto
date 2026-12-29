@@ -1051,6 +1051,8 @@
   "users.createDesc": "ユーザー名・パスワード・ロールを指定してアカウントを作成します。",
   "users.listHeading": "アカウント一覧",
   "users.listDesc": "行をクリックすると編集パネルが表示されます。",
+  "users.colLastLoginAt": "最終ログイン",
+  "users.noLoginRecord": "記録なし",
   "users.colCreatedAt": "作成日時",
   "users.editHeading": "{username} を編集",
   "users.editDesc": "表示名とロールを更新します。",

@@ -333,6 +333,19 @@
 			width: 90
 		},
 		{
+			// Only a password login is recorded (#1351). The built-in row has no password.
+			id: 'lastLoginAt',
+			header: m['users.colLastLoginAt'](),
+			accessor: 'lastLoginAt',
+			width: 220,
+			format: (value, row) =>
+				row.kind === 'builtin'
+					? '-'
+					: value
+						? formatStoredDateTime(String(value))
+						: m['users.noLoginRecord']()
+		},
+		{
 			id: 'createdAt',
 			header: m['users.colCreatedAt'](),
 			accessor: 'createdAt',
