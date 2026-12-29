@@ -221,6 +221,11 @@ export async function installTauriStub(page: Page): Promise<void> {
 					if (answer?.status !== undefined) mock.firewallRuleStatus = answer.status;
 					return answer;
 				}
+				// #1363: the sessions card of セキュリティ.
+				case 'sessions_list':
+					return { sessions: [], publicViewers: 0 };
+				case 'users_list':
+					return [];
 				case 'vibrancy_status':
 					return { supported: false, applied: false };
 				case 'plugin:event|listen': {
