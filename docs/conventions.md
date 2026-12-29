@@ -685,6 +685,8 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
     1 件だけで、デスクトップの窓は、認証したときの slot の `seq` が変わっていれば（途中で
     ログインし直していれば）残さない（パスワードの変更も同じ。`rebind_own_session`）。セッションの一覧は、
     トークンとその一部を出さず、接続元の IP を監査・ログ・DB に書かない。
+    画面からデスクトップの slot を付け替えうるコマンドを呼ぶときは、素の `invoke` でなく
+    `TauriAuthProvider.runSessionCommand` を通し、返る `seq` を画面側の revision に反映する。
   - **無効なアカウント（`users.disabled_at` に値がある。#1351）は、ログインできず、照合では
     「いない」と扱う。** `UsersService::verify` は断り（argon2 の計算はパスワード違いと同じだけ
     行う）、`get_by_username`（REST の `user_session_lookup` と Tauri の `current_session` が

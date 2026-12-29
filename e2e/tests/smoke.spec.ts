@@ -3448,6 +3448,70 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		}
 	});
 
+	test('5f. settings: an administrator on the LAN sees the sessions and ends one (#1363)', async ({
+		browser
+	}) => {
+		test.setTimeout(60_000);
+		// Its own account: nobody else's session is ended.
+		const username = 'e2e-sessions';
+		await page.goto('/users');
+		await expect(rowWithText(page, ADMIN_USERNAME)).toBeVisible();
+		if ((await rowWithText(page, username).count()) === 0) {
+			const createForm = await openUserCreate(page);
+			await createForm.getByLabel('ユーザー名').fill(username);
+			await createForm.getByLabel('パスワード（8文字以上）').fill(VIEWER_PASSWORD);
+			await createForm.getByLabel('表示名').fill('E2Eセッション対象');
+			await createForm.getByLabel('ロール').selectOption('viewer');
+			await createForm.getByLabel('次のログインでパスワードの変更を求める').uncheck();
+			await createForm.getByRole('button', { name: '作成' }).click();
+		}
+		await expect(rowWithText(page, username)).toBeVisible();
+
+		const context = await browser.newContext({ reducedMotion: 'reduce' });
+		try {
+			const other = await context.newPage();
+			await other.goto('/login');
+			await other.getByLabel('ユーザー名').fill(username);
+			await other.getByLabel('パスワード', { exact: true }).fill(VIEWER_PASSWORD);
+			await other.getByRole('button', { name: 'ログイン' }).click();
+			await expect(other).toHaveURL(/\/dashboard$/);
+
+			// Not an administrator: the URL leads to the first category instead.
+			await other.goto('/settings/security');
+			await expect(other).toHaveURL(/\/settings\/appearance$/);
+			await expect(other.getByRole('heading', { name: 'ログイン中のセッション' })).toHaveCount(0);
+
+			await page.goto('/settings/security');
+			await expect(page.getByRole('heading', { name: 'ログイン中のセッション' })).toBeVisible();
+			// The login mode is the desktop app's, not the LAN's.
+			await expect(
+				page.getByRole('switch', { name: 'ログイン不要モードを有効にする' })
+			).toHaveCount(0);
+			const own = page.getByRole('row').filter({ hasText: 'このセッション' });
+			await expect(own).toContainText(ADMIN_USERNAME);
+			await expect(own.getByRole('button')).toHaveCount(0);
+
+			const row = page.getByRole('row').filter({ hasText: username });
+			await expect(row).toHaveCount(1);
+			await confirmInDialog(
+				page,
+				row.getByRole('button', { name: new RegExp(`^${username} のセッション`) }),
+				{ title: 'ログアウトさせる', confirm: 'ログアウトさせる' }
+			);
+			await expect(row).toHaveCount(0);
+			await expect(
+				page.getByText(`${username} のセッションを終了しました`, { exact: true })
+			).toBeVisible();
+			await expect(page.getByRole('button', { name: '更新', exact: true })).toBeFocused();
+
+			// Refused at its next request.
+			await other.goto('/items');
+			await expect(other).toHaveURL(/\/login$/);
+		} finally {
+			await context.close();
+		}
+	});
+
 	test('6. viewer role: no admin nav entries, no items create button; #215 list state does not leak to a different user logging in', async () => {
 		// #215/#255 review (P2): the admin sets a filter/sort and opens a row
 		// right before logging out - none of it may resurrect for the VIEWER

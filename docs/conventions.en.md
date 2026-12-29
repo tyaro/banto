@@ -730,7 +730,9 @@ without a runtime guard are **upheld by reviewing every call site**.
     whose slot `seq` moved since the authorization (a new login in between) is
     not (the same for a password change; `rebind_own_session`). The session list never shows a token or a part
     of one, and the client address is never written to the audit log, a log
-    or the database.
+    or the database. A screen that calls a command which may re-bind the desktop
+    slot goes through `TauriAuthProvider.runSessionCommand`, not a bare `invoke`,
+    so the answered `seq` reaches the screen's credential revision.
   - **A disabled account (`users.disabled_at` set, #1351) cannot log in and is
     nobody to the re-check.** `UsersService::verify` refuses it (after the same
     argon2 work as a wrong password); `get_by_username` (used by REST's

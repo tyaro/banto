@@ -169,37 +169,39 @@
 									<td data-label={m['settings.sessionsColLastActive']()}>
 										{formatStoredDateTime(row.lastActiveAt)}
 									</td>
-									<td class="actions">
-										{#if row.current}
-											<span>{m['settings.sessionsCurrent']()}</span>
-										{:else if isRevocable(row)}
-											<Button
-												variant="danger"
-												size="sm"
-												icon={LogOut}
-												aria-label={m['settings.sessionsRevokeLabel']({
-													username: row.username,
-													at: formatStoredDateTime(row.startedAt)
-												})}
-												disabled={sessions.busy}
-												onclick={() => revoke(row)}
-											>
-												{m['settings.sessionsRevoke']()}
-											</Button>
-											{#if userId !== undefined}
+									<td>
+										<div class="actions">
+											{#if row.current}
+												<span>{m['settings.sessionsCurrent']()}</span>
+											{:else if isRevocable(row)}
 												<Button
-													variant="ghost"
+													variant="danger"
 													size="sm"
-													aria-label={m['settings.sessionsEndAllLabel']({
-														username: row.username
+													icon={LogOut}
+													aria-label={m['settings.sessionsRevokeLabel']({
+														username: row.username,
+														at: formatStoredDateTime(row.startedAt)
 													})}
 													disabled={sessions.busy}
-													onclick={() => endAll(row, userId)}
+													onclick={() => revoke(row)}
 												>
-													{m['settings.sessionsEndAllShort']()}
+													{m['settings.sessionsRevoke']()}
 												</Button>
+												{#if userId !== undefined}
+													<Button
+														variant="ghost"
+														size="sm"
+														aria-label={m['settings.sessionsEndAllLabel']({
+															username: row.username
+														})}
+														disabled={sessions.busy}
+														onclick={() => endAll(row, userId)}
+													>
+														{m['settings.sessionsEndAllShort']()}
+													</Button>
+												{/if}
 											{/if}
-										{/if}
+										</div>
 									</td>
 								</tr>
 							{/each}
@@ -293,9 +295,6 @@
 		td[data-label]::before {
 			content: attr(data-label);
 			color: var(--banto-text-muted);
-		}
-		.actions {
-			display: flex;
 		}
 	}
 </style>

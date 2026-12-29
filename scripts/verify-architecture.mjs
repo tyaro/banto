@@ -192,6 +192,7 @@ const RAW_JP_TS_ALLOWLIST = new Map([
 	['apps/admin-template/src/lib/banto/treeSample.ts', '見本データ（ツリー）'],
 	['apps/admin-template/src/lib/banto/providers/demoUsers.ts', '見本データ（デモのユーザー）'],
 	['apps/admin-template/src/lib/banto/providers/demoAuditLog.ts', '見本データ（デモの監査ログ）'],
+	['apps/admin-template/src/lib/banto/providers/demoSessions.ts', '見本データ（デモのセッション）'],
 	['apps/admin-template/src/lib/banto/providers/demo.ts', 'デモのアカウント名（見本データ）'],
 	[
 		'apps/admin-template/src/lib/banto/dashboard.ts',

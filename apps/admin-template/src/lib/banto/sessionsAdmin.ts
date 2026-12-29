@@ -14,6 +14,7 @@ import type { TauriAuthProvider } from '@banto/admin-core';
 import * as m from '#lib/paraglide/messages.js';
 import { httpRequest, invokeCommand } from './adminTransport';
 import { demoModeMessage } from './clientText';
+import { DEMO_SESSIONS, DEMO_SESSION_USERS } from './providers/demoSessions';
 import { getBantoMode } from './setup';
 
 export interface SessionEntry {
@@ -43,37 +44,6 @@ export interface UserRef {
 	username: string;
 }
 
-/** Fixed rows for the demo: stable screens and visual baselines. */
-const DEMO_LIST: SessionList = {
-	sessions: [
-		{
-			id: 'demo-1',
-			username: 'sato',
-			displayName: '佐藤 花子',
-			role: 'admin',
-			kind: 'account',
-			startedAt: '2026-05-20 08:45:00',
-			lastActiveAt: '2026-05-20 09:10:00',
-			remembered: true,
-			ip: '192.168.1.20',
-			current: false
-		},
-		{
-			id: 'demo-2',
-			username: 'suzuki',
-			displayName: '鈴木 一郎',
-			role: 'editor',
-			kind: 'account',
-			startedAt: '2026-05-20 08:00:00',
-			lastActiveAt: '2026-05-20 08:30:00',
-			remembered: false,
-			ip: null,
-			current: false
-		}
-	],
-	publicViewers: 0
-};
-
 function demoRefusal(): ProviderError {
 	return new ProviderError({ kind: 'other', message: demoModeMessage() });
 }
@@ -85,7 +55,7 @@ export function isRevocable(entry: SessionEntry): boolean {
 
 export async function listSessions(): Promise<SessionList> {
 	const mode = getBantoMode();
-	if (mode === 'demo') return structuredClone(DEMO_LIST);
+	if (mode === 'demo') return structuredClone(DEMO_SESSIONS);
 	if (mode === 'tauri') return invokeCommand<SessionList>('sessions_list');
 	return httpRequest<SessionList>('/api/sessions', { method: 'GET' });
 }
@@ -103,12 +73,7 @@ export async function revokeSession(id: string): Promise<void> {
  */
 export async function listUserRefs(): Promise<UserRef[]> {
 	const mode = getBantoMode();
-	if (mode === 'demo') {
-		return [
-			{ id: 2, username: 'sato' },
-			{ id: 3, username: 'suzuki' }
-		];
-	}
+	if (mode === 'demo') return structuredClone(DEMO_SESSION_USERS);
 	if (mode === 'tauri') return invokeCommand<UserRef[]>('users_list');
 	return httpRequest<UserRef[]>('/api/users', { method: 'GET' });
 }
@@ -134,9 +99,10 @@ export async function endUserSessions(id: number, self: boolean): Promise<void> 
 
 /** The confirmation of the two operations; each says it is not a lock-out. */
 export function revokeConfirmText(username: string): string {
-	return [m['settings.sessionsRevokeConfirm']({ username }), m['settings.sessionsNotLockout']()].join(
-		'\n'
-	);
+	return [
+		m['settings.sessionsRevokeConfirm']({ username }),
+		m['settings.sessionsNotLockout']()
+	].join('\n');
 }
 
 export function endAllConfirmText(username: string, self: boolean): string {
