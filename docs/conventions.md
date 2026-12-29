@@ -712,6 +712,20 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
     ルートを足したときは、テンプレートの `rest/tests.rs` の
     `a_pending_password_change_is_refused_on_every_route_but_the_named_ones` がソースから
     拾って確かめる。
+  - **デスクトップ（Tauri）で印のあるセッションを通すのは、`auth_check`・`auth_identity`・
+    `auth_resolve`・`auth_change_password`・`auth_logout` だけ。** セッションを確かめる入口
+    （`current_session`・`current_session_at`・`authorized_session` と、その上の
+    `require_role`・`require_role_with_permissions`・`require_permission`・`require_config`・
+    `session_permissions`）は、印のあるセッションを `BantoError::Forbidden` で断る（監査の
+    `denied` は作らない）。通す口は `session_allowing_password_change`（`auth_check`・
+    `auth_change_password`）・`displayed_session`（`auth_identity`）・`resolve_body`
+    （`auth_resolve`）で、`Gated::allowing_password_change` を呼ぶのはこの 3 つだけ。
+    ログアウトはセッションを確かめない。印は `read_session_source` がアカウントの行より先に
+    読む（順を入れ替えない）。ログイン不要モードのセッションには印が無い。コマンドを足した
+    ときは、`src-tauri/src/tests.rs` の
+    `a_pending_password_change_is_refused_by_every_command_but_the_named_ones` が
+    `generate_handler!` の一覧から拾って確かめ、通す口や呼び手を増やすと
+    `only_the_named_functions_take_a_session_with_a_pending_password_change` が落ちる。
   - **アクセスの判断に同期の `verify`/`identity_for` を使わない。**
     `authenticate`（`require_auth`）を通す。`require_auth` の外にあるルート
     （`check`/`identity`/`change-password`）は、クレートの中の `authenticate_gated`・

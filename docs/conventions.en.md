@@ -764,6 +764,24 @@ without a runtime guard are **upheld by reviewing every call site**.
     A route added later is picked up from the sources by the template's
     `a_pending_password_change_is_refused_on_every_route_but_the_named_ones`
     (`rest/tests.rs`).
+  - **On the desktop (Tauri) such a session is let through by `auth_check`,
+    `auth_identity`, `auth_resolve`, `auth_change_password` and `auth_logout`
+    only.** The entries that validate the session (`current_session`,
+    `current_session_at`, `authorized_session`, and on top of them
+    `require_role`, `require_role_with_permissions`, `require_permission`,
+    `require_config`, `session_permissions`) refuse it with
+    `BantoError::Forbidden` (no `denied` audit row). The entries that pass it
+    are `session_allowing_password_change` (`auth_check`,
+    `auth_change_password`), `displayed_session` (`auth_identity`) and
+    `resolve_body` (`auth_resolve`); only these three call
+    `Gated::allowing_password_change`. Logout does not check the session.
+    `read_session_source` reads the mark before the account's row (do not swap
+    the two). The no-login session has no mark. A command added later is picked
+    up from `generate_handler!`'s list by
+    `a_pending_password_change_is_refused_by_every_command_but_the_named_ones`
+    (`src-tauri/src/tests.rs`); another entry or caller that passes such a
+    session fails
+    `only_the_named_functions_take_a_session_with_a_pending_password_change`.
   - **Access decisions never use the synchronous `verify`/`identity_for`**;
     they go through `authenticate` (`require_auth`). Routes not behind
     `require_auth` (`check`/`identity`/`change-password`) call the
