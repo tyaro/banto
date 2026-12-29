@@ -13,9 +13,9 @@
 
 ## 未リリース
 
-アカウントの無効化と再有効化、最終ログインの記録（#1351）。`users` に列が増えるので、`UsersService` を使う下流は先に migration を入れる。
+アカウントの無効化と再有効化、最終ログインの記録、パスワード変更の強制（#1351）。`users` に列が増えるので、`UsersService` を使う下流は先に migration を入れる。
 
-- **migration をコピーする**。標準の組の `0022_users_disabled_at.sql`（SQLite・PostgreSQL。`users.disabled_at`、NULL 可）と `0023_users_last_login_at.sql`（同じく `users.last_login_at`、NULL 可）。入れずにクレートだけ上げると、`list_users`・`verify`・`get_by_username`・`has_admin` などの SELECT が「列が無い」で失敗する。`0022`・`0023` を自分の業務の表で使っているなら、自分の番号は変えず、取り込む側の番号を変える。参加用の組（`migrations-joiner-*`）には `users` が無いので足すものは無い。
+- **migration をコピーする**。標準の組の `0022_users_disabled_at.sql`（SQLite・PostgreSQL。`users.disabled_at`、NULL 可）と `0023_users_last_login_at.sql`（同じく `users.last_login_at`、NULL 可）と `0024_users_must_change_password.sql`（同じく `users.must_change_password`、NOT NULL、既定は偽）。入れずにクレートだけ上げると、`list_users`・`verify`・`get_by_username`・`has_admin` などの SELECT が「列が無い」で失敗する。`0022`〜`0024` を自分の業務の表で使っているなら、自分の番号は変えず、取り込む側の番号を変える。参加用の組（`migrations-joiner-*`）には `users` が無いので足すものは無い。
 - **1 つの DB を複数のサーバーで使っているなら、先に全部止める**（PostgreSQL の共有など）。「古い版は新しい DB を開けない」の検査は起動のときだけ働く。動いたままの古い版は `disabled_at` を見ないので、無効にした人がそこからログインし直せてしまう。手順は次のとおり。
   1. その DB を使う古い版のプロセス（`banto-serve`・デスクトップ版の内蔵サーバー）を、全部止める。
   2. バックアップを取り、新しい版を 1 つ起動して migration を適用する。
@@ -26,10 +26,15 @@
 - **デスクトップのログイン**。`UsersService::verify` を呼んでいる所は、そのままで無効なアカウントを断る（応答はパスワード違いと同じ）。監査に理由を残すなら `verify_login` に替え、`LoginCheck::AccountDisabled` のときに `login_failed` の detail へ `login_failed_account_disabled_detail()`（`{ "reason": "account_disabled" }`）を渡す。自動ログインの経路も同じ。LAN 側は `audited_credential_verifier` を使っていれば対応済み。
 - **Tauri コマンド `users_set_disabled`**。REST の `PUT /api/users/{id}/disabled` は `users_router` に入っているので、タグを上げれば使える。デスクトップ側はアプリのコードなので、テンプレートの `users_set_disabled`・`users_set_disabled_body`（`src-tauri/src/lib.rs`）を写し、`generate_handler!` に足す。中身は `banto_server::routes::set_user_disabled` を呼び、返った `audit` を記録するだけ。`scripts/verify-architecture.mjs` を写しているなら、対の表に `users_set_disabled` の行が要る。
 - **管理者を数える自前の SQL**。「管理者が 1 人以上いるか」「最後の管理者か」を `users` への自前の SQL で決めている所は、`UsersService::has_admin` に替えるか、`disabled_at IS NULL` を条件に足す。無効な管理者を数えたままだと、ログインできる管理者がいなくなる操作を通してしまう。
-- **`UserSummary` を Rust で組み立てている・`..` なしで分解している下流**。項目 `disabled_at`・`last_login_at` が増えたので、コンパイルが落ちる。`disabled_at: None`・`last_login_at: None` を足す。
+- **`UserSummary` を Rust で組み立てている・`..` なしで分解している下流**。項目 `disabled_at`・`last_login_at`・`must_change_password` が増えたので、コンパイルが落ちる。`disabled_at: None`・`last_login_at: None`・`must_change_password: false` を足す。
 - **最終ログインの記録**。LAN（`audited_credential_verifier`）と共通認証の発行元（`IssuerService::login`）は、タグを上げれば記録する。デスクトップのログインはアプリのコードなので、テンプレートの `login_body` と起動時の自動ログインにならい、パスワードの確かめが通った所で `UsersService::record_login_or_warn(id)` を呼ぶ（書けなくてもログインは通り、標準エラーに警告を出す）。`verify`・`verify_login` は記録しない。記録は `version`・`updated_at`・`auth_epoch` を動かさない。一覧の `lastLoginAt` は、記録が無ければ `null`（列を足す前のログインは分からない）。
 - **画面**。ユーザー管理の「状態」の列と無効化の操作、監査ログの表示はコピーしたテンプレートのコードなので、要るアプリは changelog の「B」の画面のファイルと文言の鍵を取り込む。一覧の「最終ログイン」の列も同じ（記録が無い行は「記録なし」）。`UserSummary` を TypeScript で組み立てている所には `disabledAt: null`・`lastLoginAt: null` を足す。
+- **パスワード変更の強制（LAN 側）**。`user_auth_state` で `AuthState` を作っていれば、タグを上げるだけで効く。`AuthState::new` で自分で組み立てているなら `.with_password_change_reader(banto_server::routes::user_password_change_reader(users))` を足す（足さないと、印があっても判定されない）。印のあるセッションは、`check`・`identity`・`change-password`・ログアウトのほかで `403`（`kind: password_change_required`）を受ける。自前のルートで `AuthState::authenticate`・`authenticate_with_permissions` を呼んでいる所は、印のあるセッションに `Err(BantoError::Forbidden)` が返る（通さない）。`revalidate`・`revalidate_with_permissions` は `Ok(None)` を返し、開いているストリームは閉じる。
+- **`LoginOutcome` を `_` なしで `match` している下流**。`banto_server::LoginOutcome` と `banto_admin_services::identity::LoginOutcome` に `PasswordChangeRequired` が増えたので、コンパイルが落ちる。前者はログインを断る枝（文は `LOGIN_PASSWORD_CHANGE_REQUIRED_MESSAGE`）、後者は証明を出さない枝に足す。
+- **共通認証を使っている下流は、参加のアプリを先に上げる**。発行元は、印のあるアカウントのログインに `{ "result": "password_change_required" }` と答える。古い参加のアプリはこの答えを知らず、「応答を確かめられない」と断って運用への知らせを出す（ログインは通らない）。印を使い始めるのは、参加のアプリを全部上げた後にする。参加のアプリにはパスワードを変える口が無いので、本人は発行元のアプリで変える。
+- **デスクトップ側（`current_session`・`require_role` 相当と Tauri コマンド）**。次の PR で書く。
 - **切れないもの**。無効にした人が発行した機械トークンは、発行者に結び付いていないので残る。要らなければ別に失効させる。パスワードなしで入る端末・公開の閲覧も、アカウントを使っていないので影響しない。無効にする前のバックアップへ復元すると、無効化は戻る（復元の後にやり直す）。
+- **確かめ方（変更の強制）**: 管理者で `PUT /api/users/{id}/must-change-password`（`{"mustChangePassword": true}`）を呼び、その人のセッションが切れること、ログインし直すと `GET /api/auth/identity` に `passwordChangeRequired: true` が付き、ほかの口が `403`（`password_change_required`）になること、`POST /api/auth/change-password` の後は同じセッションで使えること、監査に `require_password_change` が残ること。
 - **確かめ方**: 管理者で `PUT /api/users/{id}/disabled`（`{"disabled": true}`）を呼び、その人の LAN とデスクトップのセッションが次の操作で切れること、ログインがパスワード違いと同じ応答で断られること、監査に `disable` と、理由つきの `login_failed` が残ること。`{"disabled": false}` で戻し、前のセッションは戻らず、新しいログインは通ること。
 
 ## v15.1.0
