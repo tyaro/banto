@@ -8151,6 +8151,67 @@ async fn mark_over_rest(
     (response.status(), body_json(response).await)
 }
 
+/// Issue #1351 (cross-review of PR #1435): an app that builds its
+/// `AuthState` by hand and forgets `with_password_change_reader`. The routes
+/// that set the mark bring the enforcement with them - to every clone of the
+/// state, the routes of other routers included - so the account cannot just
+/// log in again with the temporary password and go on.
+#[tokio::test]
+async fn a_hand_built_auth_state_enforces_the_mark_its_users_router_sets() {
+    let pool = migrate_memory().await.expect("migrate_memory");
+    let users = reserved_users(&pool);
+    let audit = AuditLogService::new(pool.clone());
+    for name in ["operator", "target"] {
+        users
+            .create_user(name, REVOCATION_PASSWORD, name, Role::Admin)
+            .await
+            .unwrap();
+    }
+    let target_id = users.get_by_username("target").await.unwrap().unwrap().id;
+    let auth = AuthState::new(
+        audited_credential_verifier(users.clone(), audit.clone()),
+        SessionValidation::lookup(banto_server::routes::user_session_lookup(users.clone())),
+    );
+    // An app's own route, guarded by a clone made before `users_router`.
+    let router = axum::Router::new()
+        .route("/api/own", axum::routing::get(|| async { "data" }))
+        .layer(axum::middleware::from_fn_with_state(
+            auth.clone(),
+            banto_server::require_auth,
+        ))
+        .merge(banto_server::routes::users_router(
+            users,
+            audit,
+            auth.clone(),
+        ));
+    let status_of = |token: String| {
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(get_auth("/api/own", &token)).await.unwrap();
+            response.status()
+        }
+    };
+
+    let operator = auth.login("operator", REVOCATION_PASSWORD).await.unwrap();
+    let old = auth.login("target", REVOCATION_PASSWORD).await.unwrap();
+    assert_eq!(status_of(old.clone()).await, StatusCode::OK);
+    let response = router
+        .clone()
+        .oneshot(put_json(
+            &format!("/api/users/{target_id}/must-change-password"),
+            &operator,
+            json!({ "mustChangePassword": true }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    assert_eq!(status_of(old).await, StatusCode::UNAUTHORIZED);
+    let fresh = auth.login("target", REVOCATION_PASSWORD).await.unwrap();
+    assert_eq!(status_of(fresh).await, StatusCode::FORBIDDEN);
+    assert_eq!(status_of(operator).await, StatusCode::OK);
+}
+
 /// Issue #1351: `PUT /api/users/{id}/must-change-password` and the
 /// `mustChangePassword` of a reset over REST - the admin floor, the refusals,
 /// the `409`, what happens to the account's sessions, and the audit rows.

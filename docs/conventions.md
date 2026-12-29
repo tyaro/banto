@@ -707,8 +707,9 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
     `permissions` は空にする。今あるアカウントに印を付ける書き込みは、同じ `UPDATE` で
     `auth_epoch` を増やす（印のあるセッションは必ず新しいログインから始まる。印を先に読んで
     から行を照合する順は、これを前提にしている）。本人の変更は、確かめたときの `auth_epoch` と
-    `disabled_at IS NULL` を `UPDATE` の条件に入れ、同じ `UPDATE` で印を外す。`AuthState` を
-    自分で組み立てるなら `with_password_change_reader` を足す（`user_auth_state` は入れる）。
+    `disabled_at IS NULL` を `UPDATE` の条件に入れ、同じ `UPDATE` で印を外す。`AuthState` の
+    判定の読み手は `user_auth_state` と、印を付ける口を持つ `users_router`（まだ無いときだけ）が
+    入れる。どちらも使わずに印を付けるなら `with_password_change_reader` を足す。
     ルートを足したときは、テンプレートの `rest/tests.rs` の
     `a_pending_password_change_is_refused_on_every_route_but_the_named_ones` がソースから
     拾って確かめる。
@@ -721,7 +722,9 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
     `auth_change_password`）・`displayed_session`（`auth_identity`）・`resolve_body`
     （`auth_resolve`）で、`Gated::allowing_password_change` を呼ぶのはこの 3 つだけ。
     ログアウトはセッションを確かめない。印は `read_session_source` がアカウントの行より先に
-    読む（順を入れ替えない）。ログイン不要モードのセッションには印が無い。コマンドを足した
+    読む（順を入れ替えない）。ログイン不要モードのセッションには印が無い。画面への
+    知らせ（`banto://event`。`forward_events`）も `current_session` を通し、セッションが無い間・
+    印のある間は届けない（後からも送らない）。コマンドを足した
     ときは、`src-tauri/src/tests.rs` の
     `a_pending_password_change_is_refused_by_every_command_but_the_named_ones` が
     `generate_handler!` の一覧から拾って確かめ、通す口や呼び手を増やすと

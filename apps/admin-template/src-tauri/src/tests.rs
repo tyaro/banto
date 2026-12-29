@@ -9095,6 +9095,24 @@ impl CrateFns {
     }
 }
 
+/// Whether `command` is one of a resource that `pnpm banto add resource`
+/// wrote: its writes are called by the test generated with them
+/// (`a_pending_password_change_is_refused_by_the_<resource>_commands`), and
+/// its two reads, which only a `tauri::State` can call, are checked from the
+/// source.
+fn called_by_its_resources_own_test(command: &str) -> bool {
+    ["_create", "_update", "_delete", "_get", "_list"]
+        .iter()
+        .filter_map(|verb| command.strip_suffix(verb))
+        .any(|resource| {
+            include_str!("tests.rs").lines().any(|line| {
+                line == format!(
+                    "async fn a_pending_password_change_is_refused_by_the_{resource}_commands() {{"
+                )
+            })
+        })
+}
+
 /// The commands `generate_handler!` registers, in this preset.
 fn registered_commands() -> Vec<&'static str> {
     let list = LIB_SOURCE
@@ -9440,9 +9458,10 @@ async fn a_pending_password_change_is_refused_by_every_command_but_the_named_one
     classified.extend(PRESET_COMMANDS_A_TEST_CANNOT_CALL);
     for command in &refused {
         assert!(
-            classified.contains(command),
+            classified.contains(command) || called_by_its_resources_own_test(command),
             "{command}: call its body in `call_the_commands_a_test_can_call`, or add it to \
-             COMMANDS_A_TEST_CANNOT_CALL"
+             COMMANDS_A_TEST_CANNOT_CALL (a resource of `pnpm banto add resource` has its own \
+             test instead: `a_pending_password_change_is_refused_by_the_<resource>_commands`)"
         );
     }
     let mut sorted = classified.clone();
@@ -9694,6 +9713,46 @@ async fn the_named_commands_answer_a_pending_change_and_changing_the_password_en
     assert!(account_audit_rows(&operator_desktop, "denied")
         .await
         .is_empty());
+}
+
+/// Issue #1351 (cross-review of PR #1435): the events of `banto://event` are
+/// held to the session like `GET /api/events`. A notice can carry business
+/// text, so neither the login screen nor an account that must change its
+/// password first receives any; the same session does after the change.
+#[tokio::test]
+async fn events_reach_the_webview_only_for_a_session_that_may_use_the_app() {
+    async fn received(state: &AppState) -> usize {
+        let (tx, rx) = broadcast::channel(8);
+        tx.send(ServerEvent::Notice {
+            level: "info".to_string(),
+            message: "3 号機が止まりました".to_string(),
+        })
+        .unwrap();
+        tx.send(ServerEvent::ResourceChanged {
+            resource: "users".to_string(),
+        })
+        .unwrap();
+        drop(tx);
+        let mut seen = 0;
+        forward_events(state, rx, |_| seen += 1).await;
+        seen
+    }
+
+    let mut state = app_state().await;
+    assert_eq!(received(&state).await, 0, "no session");
+    login_as_marked_admin(&state).await;
+    assert_eq!(received(&state).await, 0, "a pending password change");
+    change_own_password(&state, REVOCATION_PASSWORD, "a-new-password-1")
+        .await
+        .expect("change");
+    assert_eq!(received(&state).await, 2, "after the change");
+    state.auth_io.password_change_required = Arc::new(|_, _| {
+        Box::pin(async { Err(BantoError::Storage("the store is away".to_string())) })
+    });
+    assert_eq!(received(&state).await, 0, "the store cannot answer");
+
+    let local = new_database_state().await;
+    assert_eq!(received(&local).await, 2, "the no-login session");
 }
 
 /// Hold the first read of the password-change mark of `state` AFTER it read

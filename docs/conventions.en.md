@@ -759,8 +759,10 @@ without a runtime guard are **upheld by reviewing every call site**.
     marked session always starts from a new login; reading the mark before
     looking the row up relies on this). The account's own change carries the
     `auth_epoch` it verified against and `disabled_at IS NULL` in the `UPDATE`'s
-    condition, and clears the mark in that `UPDATE`. An `AuthState` built by
-    hand needs `with_password_change_reader` (`user_auth_state` installs it).
+    condition, and clears the mark in that `UPDATE`. The reader is
+    installed by `user_auth_state` and, on a state that has none, by
+    `users_router`, whose routes set the mark. An app that sets the mark
+    without either needs `with_password_change_reader`.
     A route added later is picked up from the sources by the template's
     `a_pending_password_change_is_refused_on_every_route_but_the_named_ones`
     (`rest/tests.rs`).
@@ -776,7 +778,10 @@ without a runtime guard are **upheld by reviewing every call site**.
     `resolve_body` (`auth_resolve`); only these three call
     `Gated::allowing_password_change`. Logout does not check the session.
     `read_session_source` reads the mark before the account's row (do not swap
-    the two). The no-login session has no mark. A command added later is picked
+    the two). The no-login session has no mark. The events for the screen
+    (`banto://event`, `forward_events`) go through `current_session` too: none
+    is delivered without a session or while the mark is set, nor sent later. A
+    command added later is picked
     up from `generate_handler!`'s list by
     `a_pending_password_change_is_refused_by_every_command_but_the_named_ones`
     (`src-tauri/src/tests.rs`); another entry or caller that passes such a

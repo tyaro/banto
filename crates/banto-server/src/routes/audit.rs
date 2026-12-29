@@ -104,9 +104,10 @@ pub fn user_permission_reader(
 /// A [`crate::PasswordChangeReader`] over a `UsersService` (Issue #1351):
 /// whether the account must change its password right now
 /// ([`UsersService::password_change_required`]), read per request. Installed
-/// by [`user_auth_state`]; pass it to
-/// [`AuthState::with_password_change_reader`] when building an `AuthState`
-/// by hand - without it the mark is not enforced on that state.
+/// by [`user_auth_state`], and by [`crate::routes::users_router`] on a state
+/// that has none; pass it to [`AuthState::with_password_change_reader`] when
+/// an app that builds its `AuthState` by hand uses neither - without it the
+/// mark is not enforced on that state.
 pub fn user_password_change_reader(
     users: UsersService,
 ) -> impl Fn(i64) -> futures_util::future::BoxFuture<'static, Result<bool, BantoError>>

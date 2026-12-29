@@ -394,8 +394,10 @@ impl AuthState {
     /// no account here and are not asked about.
     ///
     /// Without a reader nothing is held to the mark. `routes::user_auth_state`
-    /// installs `routes::user_password_change_reader`; an app that builds its
-    /// `AuthState` by hand over a `UsersService` adds
+    /// installs `routes::user_password_change_reader`, and so does
+    /// `routes::users_router` - the routes that set the mark - on a state
+    /// that has none. An app that builds its `AuthState` by hand and sets the
+    /// mark some other way adds
     /// `.with_password_change_reader(user_password_change_reader(users))`.
     /// Applies to every clone of this state; call it while building the
     /// state, before serving.
@@ -410,6 +412,21 @@ impl AuthState {
             .write()
             .expect("auth password change reader lock poisoned") = Some(reader);
         self
+    }
+
+    /// Install `reader` unless the app installed one
+    /// ([`AuthState::with_password_change_reader`]). For `routes::users_router`:
+    /// a state behind the routes that set the mark must enforce it, or an
+    /// account told to change its password could just log in again.
+    pub(crate) fn ensure_password_change_reader(
+        &self,
+        reader: impl Fn(i64) -> BoxFuture<'static, Result<bool, BantoError>> + Send + Sync + 'static,
+    ) {
+        self.inner
+            .password_change_reader
+            .write()
+            .expect("auth password change reader lock poisoned")
+            .get_or_insert_with(|| Arc::new(reader));
     }
 
     /// Whether account `account_id` must change its password right now
