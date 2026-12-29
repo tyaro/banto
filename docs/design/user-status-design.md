@@ -80,7 +80,7 @@
   `POST /api/auth/logout` の 4 つだけ。初めから断る作りにし、通す口を名前で挙げる（`/api/events` も断る。開いていた
   ストリームは次の見直しで閉じる）。
 - REST は `require_auth` の中で判定し、`user_auth_state` を使うアプリには自動で効く（`AuthState` を自分で組み立てる
-  アプリは `with_password_change_reader` を足す）。公開の `authenticate`・`authenticate_with_permissions` も印のある
+  アプリも、印を付ける口を持つ `users_router` を使えば、そこで判定が取り付く）。公開の `authenticate`・`authenticate_with_permissions` も印のある
   セッションを通さず、`revalidate` 系は `None` を返す。通す 3 つのルートは、クレートの中だけの入口を使う。
   デスクトップの `require_role` 系はアプリ側のコードなので、下流は自分で取り込む（`downstream-notes.md` に書く）。
 - デスクトップも初めから断る。セッションを確かめる入口（`current_session`・`current_session_at`・`authorized_session` と
@@ -89,7 +89,8 @@
   （`session_allowing_password_change`・`displayed_session`・`resolve_body`）を使う。`auth_identity`・`auth_resolve` は
   REST の `identity` と同じく `passwordChangeRequired: true` と空の `permissions` を返す。印を読んだ後にスロットが
   別の世代のセッションへ替わっていたら、読んだ印を新しいセッションに当てず、読み直す。ログイン不要モードの
-  セッションはアカウントが無いので対象外。自動ログインはセッションを作るが、使えるのは通す口だけ。
+  セッションはアカウントが無いので対象外。自動ログインはセッションを作るが、使えるのは通す口だけ。画面への知らせ（`banto://event`）も、
+  REST の `/api/events` に合わせ、有効で変更待ちでないセッションがあるときだけ届ける。
 - 印は要求のたびに DB から読む（`Identity`・`SessionAccount`・`AuthenticatedSession` には項目を足さない）。読めなければ
   要求を断り、セッションは残す。印を読んでから行を照合する。今あるアカウントに印を付ける書き込みは必ず `auth_epoch` を
   進めるので、読んだ後に付いた印は照合が失効として拾う。

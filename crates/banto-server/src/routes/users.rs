@@ -506,7 +506,14 @@ async fn permissions_list(State(state): State<UsersAdminState>) -> Json<Vec<Perm
 /// same way `items_write_router` is (`require_auth` then
 /// `require_role_at_least`), just with `Role::Admin` as the floor. Also
 /// serves `GET /api/permissions` (Issue #697) under the same floor.
+///
+/// These routes set "this account must change its password first" (Issue
+/// #1351), so building them also makes `auth` - every clone of it - enforce
+/// that: an `AuthState` with no
+/// [`AuthState::with_password_change_reader`] gets
+/// [`user_password_change_reader`] over `users`. One the app installed stays.
 pub fn users_router(users: UsersService, audit: AuditLogService, auth: AuthState) -> Router {
+    auth.ensure_password_change_reader(user_password_change_reader(users.clone()));
     let state = UsersAdminState {
         users,
         audit: audit.clone(),

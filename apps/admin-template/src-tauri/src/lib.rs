@@ -745,6 +745,33 @@ async fn session_allowing_password_change(
         .map(|(gated, _)| gated.allowing_password_change()))
 }
 
+/// Hand every broadcast event to the webview (`emit`) that its session may
+/// receive, until the channel closes: the Tauri twin of `GET /api/events`,
+/// which `require_auth` guards. A notice can carry business text, so an
+/// event goes out only while [`current_session`] answers a session - not on
+/// the login screen, not to a session whose account must change its password
+/// first (Issue #1351), not while the store cannot answer. What was withheld
+/// is not sent later: a screen reads its data when it opens.
+async fn forward_events(
+    state: &AppState,
+    mut events: broadcast::Receiver<ServerEvent>,
+    mut emit: impl FnMut(ServerEvent),
+) {
+    loop {
+        match events.recv().await {
+            Ok(event) => {
+                if matches!(current_session(state).await, Ok(Some(_))) {
+                    emit(event);
+                }
+            }
+            // A slow listener fell behind: skip the gap rather than ending
+            // the forwarding.
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => break,
+        }
+    }
+}
+
 /// The current session ([`current_session`], re-validated) and the
 /// per-user permissions it holds now (Issue #697, user-permissions-plan §5:
 /// the Tauri read function for decisions finer than a command, e.g. per
@@ -7098,21 +7125,9 @@ pub fn run() {
             // client uses - `banto://event` is the in-process equivalent,
             // fed by the SAME broadcast channel the REST server's SSE route
             // fans out to browsers while running).
-            let app_handle = app.handle().clone();
-            let mut events_rx = events.subscribe();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    match events_rx.recv().await {
-                        Ok(event) => {
-                            let _ = app_handle.emit("banto://event", event);
-                        }
-                        // A slow/absent listener fell behind: skip the gap
-                        // rather than tearing down the forwarding task.
-                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                        Err(broadcast::error::RecvError::Closed) => break,
-                    }
-                }
-            });
+            // Subscribed here; the task starts once the state is managed
+            // (below), because each event is checked against the session.
+            let events_rx = events.subscribe();
 
             // M11 bootstrap: decide the webview's starting session before
             // anything else, in priority order -
@@ -7350,6 +7365,16 @@ pub fn run() {
                 system_info,
                 metrics,
                 started_at,
+            });
+
+            // (See `events_rx` above.)
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let state = app_handle.state::<AppState>();
+                forward_events(&state, events_rx, |event| {
+                    let _ = app_handle.emit("banto://event", event);
+                })
+                .await;
             });
 
             Ok(())
