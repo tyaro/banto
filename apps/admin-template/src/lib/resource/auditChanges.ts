@@ -32,7 +32,17 @@ function stringList(value: unknown): string[] | undefined {
 }
 
 /** The actions whose `detail.changes` is read as the field table. */
-const CHANGE_ACTIONS: readonly string[] = ['create', 'update', 'delete', 'disable', 'enable'];
+const CHANGE_ACTIONS: readonly string[] = [
+	'create',
+	'update',
+	'delete',
+	'disable',
+	'enable',
+	'require_password_change',
+	'clear_password_change',
+	// Only when the reset moved the "must change the password" mark (#1351).
+	'password_reset'
+];
 
 /**
  * The refusal reason of a failed login / proof issue that the screen can say in
@@ -41,19 +51,19 @@ const CHANGE_ACTIONS: readonly string[] = ['create', 'update', 'delete', 'disabl
 export function auditRefusalReason(
 	action: string | null | undefined,
 	detail: string | null | undefined
-): 'account_disabled' | null {
+): 'account_disabled' | 'password_change_required' | null {
 	if ((action !== 'login_failed' && action !== 'issue_failed') || !detail) return null;
 	try {
 		const parsed: unknown = JSON.parse(detail);
 		const reason = (parsed as { reason?: unknown } | null)?.reason;
-		return reason === 'account_disabled' ? reason : null;
+		return reason === 'account_disabled' || reason === 'password_change_required' ? reason : null;
 	} catch {
 		return null;
 	}
 }
 
 /**
- * `null` unless a create/update/delete/disable/enable record has a `changes` array. Older
+ * `null` unless a record of `CHANGE_ACTIONS` has a `changes` array. Older
  * records and unrelated operations keep their existing detail display.
  */
 export function parseAuditChanges(
@@ -134,6 +144,7 @@ export function auditFieldLabel(resource: string, field: string): string {
 		if (field === 'role') return m['common.role']();
 		if (field === 'permissions') return m['common.permissions']();
 		if (field === 'disabledAt') return m['common.accountStatus']();
+		if (field === 'mustChangePassword') return m['audit.fieldMustChangePassword']();
 	}
 	const def = resources.find((r) => r.name === resource);
 	// `ResourceDefinition.schema` is `unknown` (admin-core does not know the form library).
@@ -153,6 +164,10 @@ export function formatAuditValue(value: unknown, resource?: string, field?: stri
 		if (value === 'admin') return m['role.admin']();
 		if (value === 'editor') return m['role.editor']();
 		if (value === 'viewer') return m['role.viewer']();
+	}
+	if (resource === 'users' && field === 'mustChangePassword') {
+		if (value === true) return m['audit.valueRequired']();
+		if (value === false) return m['audit.valueNotRequired']();
 	}
 	// `disabledAt`: `null` is an enabled account, a timestamp a disabled one.
 	if (resource === 'users' && field === 'disabledAt') {

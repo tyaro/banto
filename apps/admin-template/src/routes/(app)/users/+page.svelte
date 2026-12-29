@@ -73,6 +73,7 @@
 		resetUserPassword,
 		samePermissions,
 		setUserDisabled,
+		setUserMustChangePassword,
 		shouldAdvanceEditVersion,
 		updateUser,
 		withPermission,
@@ -154,6 +155,13 @@
 				default: 'viewer',
 				placeholder: m['common.selectPlaceholder'](),
 				options: roleOptions
+			},
+			{
+				// #1351: on by default, so a temporary password does not stay.
+				name: 'mustChangePassword',
+				label: m['users.requirePasswordChange'](),
+				type: 'checkbox',
+				default: true
 			}
 		]
 	};
@@ -279,7 +287,8 @@
 				username: String(values.username),
 				password: String(values.password),
 				displayName: String(values.displayName),
-				role: values.role as Role
+				role: values.role as Role,
+				mustChangePassword: values.mustChangePassword === true
 			});
 			notify('success', m['users.created']());
 			closeCreateNow();
@@ -329,8 +338,10 @@
 					? '-'
 					: row.disabledAt
 						? m['common.accountDisabled']()
-						: m['common.accountEnabled'](),
-			width: 90
+						: row.mustChangePassword
+							? m['common.accountPasswordPending']()
+							: m['common.accountEnabled'](),
+			width: 120
 		},
 		{
 			// Only a password login is recorded (#1351). The built-in row has no password.
@@ -389,6 +400,7 @@
 		editPermissions = [...(user.permissions ?? [])];
 		resetPassword = '';
 		resetBoxKey++;
+		resetMustChange = true;
 		if (catalogStatus === 'error') void loadCatalog();
 	}
 
@@ -554,6 +566,9 @@
 	// resets on a form submit or unmount; this box sits outside any form).
 	let resetBoxKey = $state(0);
 	let resetting = $state(false);
+	// #1351: "ask for a change at the next login", on by default. Not offered for
+	// one's own account (as the mark itself): that sends `false`.
+	let resetMustChange = $state(true);
 
 	async function saveReset(): Promise<void> {
 		if (!selected || resetting) return;
@@ -564,13 +579,34 @@
 		const targetId = selected.id;
 		const epoch = selectionEpoch;
 		const password = resetPassword;
+		const mustChange = selectedBlock !== 'self' && resetMustChange;
+		const before = { mark: selected.mustChangePassword, version: selected.version };
 		resetting = true;
 		try {
-			await resetUserPassword(targetId, password);
+			await resetUserPassword(targetId, password, mustChange);
 			notify('success', m['users.passwordReset']());
 			if (epoch === selectionEpoch && selected?.id === targetId && resetPassword === password) {
 				resetPassword = '';
 				resetBoxKey++;
+			}
+			await reload();
+			// The row's version moves only when the mark does (#1351): follow our
+			// own write, so the next save does not conflict with it.
+			const row = users.find((user) => user.id === targetId);
+			if (row && selected?.id === targetId) {
+				if (
+					before.mark !== mustChange &&
+					shouldAdvanceEditVersion({
+						selectedId: selected.id,
+						targetId,
+						editVersion,
+						sentVersion: before.version,
+						savedVersion: row.version
+					})
+				) {
+					editVersion = row.version;
+				}
+				selected = { ...selected, mustChangePassword: row.mustChangePassword };
 			}
 		} catch (err) {
 			notify('error', errorMessage(err));
@@ -617,7 +653,8 @@
 
 	async function handleSetDisabled(user: UserSummary, disabled: boolean): Promise<void> {
 		const { id: targetId, username } = user;
-		const busy = () => togglingDisabled || deleting || (saving && selected?.id === targetId);
+		const busy = () =>
+			togglingDisabled || togglingMustChange || deleting || (saving && selected?.id === targetId);
 		if (busy()) return;
 		const epoch = selectionEpoch;
 		// The open form's base version if it is this account, else the row's.
@@ -680,6 +717,73 @@
 			await tick();
 			if (!document.activeElement || document.activeElement === document.body) {
 				toggleEl?.querySelector('button')?.focus();
+			}
+		}
+	}
+
+	// #1351: set / clear the "must change the password" mark, keeping the password.
+	let togglingMustChange = $state(false);
+	let mustChangeEl: HTMLDivElement | undefined = $state();
+
+	async function handleMustChange(user: UserSummary, required: boolean): Promise<void> {
+		const { id: targetId, username } = user;
+		const busy = () => togglingMustChange || togglingDisabled || deleting || saving;
+		if (busy()) return;
+		const epoch = selectionEpoch;
+		const version = selected?.id === targetId ? editVersion : user.version;
+		// Setting it ends the account's sessions, so ask first; clearing does not.
+		if (
+			required &&
+			!(await confirmAction({
+				title: m['users.mustChangeConfirmTitle'](),
+				message: m['users.mustChangeConfirm']({ username }),
+				confirmLabel: m['users.mustChange'](),
+				danger: true
+			}))
+		) {
+			return;
+		}
+		if (busy()) return;
+		togglingMustChange = true;
+		try {
+			const updated = await setUserMustChangePassword(targetId, required, version);
+			notify(
+				'success',
+				required
+					? m['users.mustChangeRequired']({ username })
+					: m['users.mustChangeCleared']({ username })
+			);
+			if (selected?.id === targetId) {
+				// As in `handleSetDisabled`: the typed input stays.
+				if (
+					shouldAdvanceEditVersion({
+						selectedId: selected.id,
+						targetId,
+						editVersion,
+						sentVersion: version,
+						savedVersion: updated.version
+					})
+				) {
+					editVersion = updated.version;
+				}
+				selected = { ...selected, mustChangePassword: updated.mustChangePassword };
+			}
+			await reload();
+		} catch (err) {
+			if (isProviderError(err) && err.body.kind === 'conflict') {
+				showLatest(conflictCurrent(err), targetId, epoch);
+				const snapshot = conflictSnapshot();
+				notify('error', m['users.conflictMustChange']());
+				await reload();
+				syncPermissions(targetId, epoch, snapshot);
+			} else {
+				notify('error', errorMessage(err));
+			}
+		} finally {
+			togglingMustChange = false;
+			await tick();
+			if (!document.activeElement || document.activeElement === document.body) {
+				mustChangeEl?.querySelector('button')?.focus();
 			}
 		}
 	}
@@ -820,6 +924,13 @@
 						</p>
 					{/if}
 
+					{#if selected.mustChangePassword}
+						<p class="pending-notice">
+							<KeyRound size={16} aria-hidden="true" />
+							<span>{m['users.mustChangeNotice']()}</span>
+						</p>
+					{/if}
+
 					<div class="role-row">
 						<StatusBadge
 							variant={roleBadgeVariant[selected.role]}
@@ -850,7 +961,12 @@
 							}}
 						/>
 					{/if}
-					<Button variant="primary" onclick={saveEdit} loading={saving} disabled={togglingDisabled}>
+					<Button
+						variant="primary"
+						onclick={saveEdit}
+						loading={saving}
+						disabled={togglingDisabled || togglingMustChange}
+					>
 						{m['common.save']()}
 					</Button>
 
@@ -878,8 +994,42 @@
 									{m['common.newPasswordMinLabel']()}
 								</label>
 							</div>
+							{#if selectedBlock !== 'self'}
+								<label class="check">
+									<input type="checkbox" bind:checked={resetMustChange} />
+									{m['users.requirePasswordChange']()}
+								</label>
+							{/if}
 							<Button variant="danger" icon={KeyRound} onclick={saveReset} loading={resetting}>
 								{m['users.resetPassword']()}
+							</Button>
+						</div>
+
+						<div class="danger-section" bind:this={mustChangeEl}>
+							<p class="note">
+								{selected.mustChangePassword
+									? m['users.mustChangeClearDesc']()
+									: m['users.mustChangeDesc']()}
+							</p>
+							{#if selectedBlock === 'self' && !selected.mustChangePassword}
+								<p class="note" id="{uid}-must-self">{m['users.mustChangeSelf']()}</p>
+							{/if}
+							<Button
+								variant={selected.mustChangePassword ? 'secondary' : 'danger'}
+								icon={KeyRound}
+								onclick={() => selected && handleMustChange(selected, !selected.mustChangePassword)}
+								loading={togglingMustChange}
+								disabled={saving ||
+									deleting ||
+									togglingDisabled ||
+									(!selected.mustChangePassword && selectedBlock !== null)}
+								aria-describedby={selectedBlock === 'self' && !selected.mustChangePassword
+									? `${uid}-must-self`
+									: undefined}
+							>
+								{selected.mustChangePassword
+									? m['users.mustChangeClear']()
+									: m['users.mustChange']()}
 							</Button>
 						</div>
 
@@ -895,7 +1045,10 @@
 								icon={selected.disabledAt ? UserCheck : UserX}
 								onclick={() => selected && handleSetDisabled(selected, !selected.disabledAt)}
 								loading={togglingDisabled}
-								disabled={saving || deleting || (!selected.disabledAt && selectedBlock !== null)}
+								disabled={saving ||
+									deleting ||
+									togglingMustChange ||
+									(!selected.disabledAt && selectedBlock !== null)}
 								aria-describedby={selectedBlock === 'self' && !selected.disabledAt
 									? `${uid}-disable-self`
 									: undefined}
@@ -911,7 +1064,7 @@
 								icon={Trash2}
 								onclick={handleDelete}
 								loading={deleting}
-								disabled={togglingDisabled}
+								disabled={togglingDisabled || togglingMustChange}
 							>
 								{m['common.delete']()}
 							</Button>
@@ -1029,6 +1182,37 @@
 	.disabled-notice :global(svg) {
 		flex-shrink: 0;
 		color: var(--banto-danger);
+	}
+
+	/* Not an alarm (unlike the disabled notice): the account still works. */
+	.pending-notice {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--banto-space-2);
+		margin: 0 0 var(--banto-space-3);
+		padding: var(--banto-space-2) var(--banto-space-3);
+		border: var(--banto-border-width) solid var(--banto-border);
+		border-radius: var(--banto-radius-md);
+		font-size: var(--banto-font-size-sm);
+	}
+
+	.pending-notice :global(svg) {
+		flex-shrink: 0;
+	}
+
+	.check {
+		display: flex;
+		align-items: center;
+		gap: var(--banto-space-2);
+		margin-bottom: var(--banto-space-3);
+		font-size: var(--banto-font-size-sm);
+		cursor: pointer;
+	}
+
+	.check input {
+		width: auto;
+		margin: 0;
+		padding: 0;
 	}
 
 	.role-row {

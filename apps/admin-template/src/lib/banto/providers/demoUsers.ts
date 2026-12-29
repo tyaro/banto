@@ -18,6 +18,7 @@ export const DEMO_USERS: readonly UserSummary[] = [
 		createdAt: '2026-01-05T09:00:00Z',
 		disabledAt: null,
 		lastLoginAt: null,
+		mustChangePassword: false,
 		version: 1,
 		permissions: []
 	},
@@ -30,6 +31,7 @@ export const DEMO_USERS: readonly UserSummary[] = [
 		createdAt: '2026-01-06T09:30:00Z',
 		disabledAt: null,
 		lastLoginAt: '2026-05-20T08:45:00Z',
+		mustChangePassword: false,
 		version: 1,
 		permissions: []
 	},
@@ -42,6 +44,7 @@ export const DEMO_USERS: readonly UserSummary[] = [
 		createdAt: '2026-02-12T10:15:00Z',
 		disabledAt: null,
 		lastLoginAt: '2026-05-19T23:10:00Z',
+		mustChangePassword: false,
 		version: 2,
 		permissions: []
 	},
@@ -54,6 +57,7 @@ export const DEMO_USERS: readonly UserSummary[] = [
 		createdAt: '2026-03-03T13:40:00Z',
 		disabledAt: null,
 		lastLoginAt: null,
+		mustChangePassword: true,
 		version: 1,
 		permissions: []
 	},
@@ -66,6 +70,7 @@ export const DEMO_USERS: readonly UserSummary[] = [
 		createdAt: '2026-04-20T08:05:00Z',
 		disabledAt: '2026-05-11T17:30:00Z',
 		lastLoginAt: '2026-05-08T12:20:00Z',
+		mustChangePassword: false,
 		version: 1,
 		permissions: []
 	}

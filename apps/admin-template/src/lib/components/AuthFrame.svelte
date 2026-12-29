@@ -1,0 +1,273 @@
+<script lang="ts">
+	/**
+	 * The card of the screens without the app shell: the login screen and the
+	 * forced password change (Issue #1351). The brand pane on one side, the
+	 * screen's own form (`children`) on the other. Draw it after `bantoReady`.
+	 */
+	import type { Snippet } from 'svelte';
+	import * as m from '#lib/paraglide/messages.js';
+	import { bantoReady } from '#lib/banto/setup.js';
+	import { loginBrand } from '#lib/banto/loginBrand.js';
+	import { getLoginNotice, loginConnection } from '#lib/banto/loginNotice.js';
+	import { version as appVersion } from '../../../package.json';
+
+	let { children }: { children: Snippet } = $props();
+
+	let notice = $state('');
+	let connection = $state<{ kind: 'local' | 'lan' | 'demo'; address?: string } | null>(null);
+
+	$effect(() => {
+		void (async () => {
+			await bantoReady; // provider selection (spec §11.1's three-way probe) must finish first
+			connection = loginConnection();
+			void getLoginNotice()
+				.then((value) => (notice = value))
+				.catch(() => {});
+		})();
+	});
+</script>
+
+<div class="login-page">
+	<div class="login-card">
+		<!-- B-7: author branding lives in loginBrand.ts; the notice comes from a
+		     dedicated public settings key. Text is escaped by Svelte. -->
+		<aside
+			class="brand-pane"
+			style:background={loginBrand.background}
+			style:color={loginBrand.foreground}
+		>
+			<span class="brand-mark" aria-hidden="true">
+				{#if loginBrand.markUrl}
+					<img src={loginBrand.markUrl} alt="" />
+				{:else}
+					<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+						<rect x="10" y="3" width="4" height="2" rx="1" />
+						<circle cx="12" cy="12" r="6" />
+						<rect x="10" y="19" width="4" height="2" rx="1" />
+					</svg>
+				{/if}
+			</span>
+			<p class="brand-name" aria-hidden="true">{loginBrand.name}</p>
+			<p class="tagline">{loginBrand.tagline()}</p>
+			<dl class="login-context">
+				{#if connection}<div>
+						<dt>{m['auth.connectionLabel']()}</dt>
+						<dd>
+							{connection.kind === 'lan'
+								? connection.address
+								: connection.kind === 'local'
+									? m['auth.connectionLocal']()
+									: m['auth.connectionDemo']()}
+						</dd>
+					</div>{/if}
+				{#if loginBrand.showVersion}<div>
+						<dt>{m['auth.versionLabel']()}</dt>
+						<dd class="login-version">{appVersion}</dd>
+					</div>{/if}
+			</dl>
+			{#if notice}<p class="login-notice"><span>{m['auth.noticeLabel']()}</span>{notice}</p>{/if}
+		</aside>
+
+		<div class="form-pane">
+			{@render children()}
+		</div>
+	</div>
+</div>
+
+<style>
+	.login-page {
+		min-height: 100vh;
+		display: grid;
+		place-items: center;
+		padding: var(--banto-space-6);
+	}
+
+	.login-card {
+		width: min(320px, 100%);
+		background: var(--banto-surface);
+		border: var(--banto-border-width) solid var(--banto-border);
+		border-radius: var(--banto-radius-lg);
+		box-shadow: var(--banto-shadow-md);
+		overflow: hidden;
+		/* Glass preset (spec M12): no-op under standard (--banto-backdrop: none). */
+		-webkit-backdrop-filter: var(--banto-backdrop, none);
+		backdrop-filter: var(--banto-backdrop, none);
+	}
+
+	.brand-pane {
+		display: flex;
+		position: relative;
+		flex-direction: column;
+		gap: var(--banto-space-2);
+		padding: var(--banto-space-4);
+		overflow: hidden;
+	}
+
+	.login-context,
+	.login-notice {
+		position: relative;
+		z-index: 1;
+	}
+
+	.login-context {
+		display: grid;
+		gap: var(--banto-space-2);
+		margin: var(--banto-space-4) 0 0;
+	}
+
+	.login-context div {
+		display: flex;
+		gap: var(--banto-space-2);
+		flex-wrap: wrap;
+	}
+
+	.login-context dt {
+		min-width: 5em;
+		opacity: 0.75;
+	}
+
+	.login-context dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.login-notice {
+		margin: var(--banto-space-3) 0 0;
+		border-top: var(--banto-border-width) solid currentColor;
+		padding-top: var(--banto-space-3);
+		line-height: 1.5;
+		overflow-wrap: anywhere;
+	}
+
+	.login-notice span {
+		display: block;
+		opacity: 0.75;
+	}
+
+	.form-pane {
+		display: flex;
+		flex-direction: column;
+		gap: var(--banto-space-4);
+		padding: var(--banto-space-7);
+	}
+
+	.login-page :global(.banto-btn--primary) {
+		justify-content: center;
+		min-height: var(--banto-control-height-lg);
+		height: auto;
+		padding: var(--banto-space-2) var(--banto-space-3);
+	}
+
+	/* Glass preset accent (spec M12): the submit button gets the accent
+	   gradient; hover brightens it instead of swapping to the flat hover
+	   color (a gradient has no single hover counterpart). Same pattern the
+	   pre-refresh login page used with its own `button` selector. */
+	:global([data-banto-preset='glass']) .login-page :global(.banto-btn--primary) {
+		background: var(--banto-accent-gradient);
+	}
+
+	:global([data-banto-preset='glass'])
+		.login-page
+		:global(.banto-btn--primary:hover:not(:disabled)) {
+		background: var(--banto-accent-gradient);
+		filter: brightness(1.08);
+	}
+
+	/* Keep room for values and translated labels inside the card at narrow
+	   widths and enlarged text; the shared field styles need no overrides. */
+	@media (max-width: 960px) {
+		.login-page {
+			padding: var(--banto-space-3);
+		}
+
+		.brand-mark {
+			display: none;
+		}
+
+		.brand-name {
+			margin: 0;
+			font-size: var(--banto-font-size-lg);
+			font-weight: 700;
+		}
+
+		.tagline {
+			margin: 0;
+		}
+
+		.form-pane {
+			padding: var(--banto-space-4);
+		}
+	}
+
+	@media (min-width: 961px) {
+		.login-card {
+			width: min(960px, 100%);
+			display: grid;
+			grid-template-columns: 5fr 4fr;
+		}
+
+		.brand-pane {
+			justify-content: center;
+			padding: var(--banto-space-8);
+		}
+
+		.brand-pane::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+			opacity: 0.05;
+			mix-blend-mode: overlay;
+			pointer-events: none;
+			/* Inline SVG feTurbulence noise (design.md §9) - a data URI instead
+			   of a shipped image asset. */
+			background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+		}
+
+		.brand-mark {
+			position: relative;
+			z-index: 1;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			width: 44px;
+			height: 44px;
+			border-radius: var(--banto-radius-lg);
+			background: var(--banto-accent-gradient);
+		}
+
+		.brand-mark svg {
+			fill: #fff;
+		}
+
+		.brand-mark img {
+			display: block;
+			width: 100%;
+			height: 100%;
+			object-fit: contain;
+		}
+
+		.brand-name {
+			position: relative;
+			z-index: 1;
+			margin: var(--banto-space-2) 0 0;
+			font-size: var(--banto-font-size-xl);
+			font-weight: 700;
+			font-feature-settings: 'palt';
+		}
+
+		.tagline {
+			position: relative;
+			z-index: 1;
+			margin: 0;
+			color: color-mix(in srgb, currentColor 75%, transparent);
+			font-size: var(--banto-font-size-md);
+			text-wrap: pretty;
+		}
+
+		.form-pane {
+			justify-content: center;
+			/* Reserve input space as text grows inside the two-column card. */
+			padding: min(var(--banto-space-8), 12%);
+		}
+	}
+</style>

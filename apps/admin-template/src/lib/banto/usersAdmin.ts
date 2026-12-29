@@ -60,6 +60,8 @@ export interface UserSummary {
 	disabledAt: string | null;
 	/** The last successful password login (Issue #1351; same format as `createdAt`), `null` if none is recorded. */
 	lastLoginAt: string | null;
+	/** The account must change its password at its next login (Issue #1351). */
+	mustChangePassword: boolean;
 	/** Optimistic-lock version (Issue #651); send back the one read when the form opened. */
 	version: number;
 	/**
@@ -82,6 +84,8 @@ export interface CreateUserInput {
 	password: string;
 	displayName: string;
 	role: Role;
+	/** Ask for a password change at the first login (Issue #1351). Always sent. */
+	mustChangePassword: boolean;
 }
 
 export interface UpdateUserInput {
@@ -205,7 +209,8 @@ export async function createUser(input: CreateUserInput): Promise<CreatedUser> {
 			username: input.username,
 			password: input.password,
 			displayName: input.displayName,
-			role: input.role
+			role: input.role,
+			mustChangePassword: input.mustChangePassword
 		});
 	}
 	return httpRequest<CreatedUser>('/api/users', { method: 'POST', body: input });
@@ -236,10 +241,15 @@ export async function listPermissionCatalog(): Promise<PermissionEntry[]> {
 	return httpRequest<PermissionEntry[]>('/api/permissions', { method: 'GET' });
 }
 
-export async function resetUserPassword(id: number, newPassword: string): Promise<void> {
+/** `mustChangePassword` (Issue #1351) is the mark afterwards: `false` also removes one already set. */
+export async function resetUserPassword(
+	id: number,
+	newPassword: string,
+	mustChangePassword: boolean
+): Promise<void> {
 	if (!isUsersAdminWritable()) throw demoModeError();
 	if (getBantoMode() === 'tauri') {
-		await invokeCommand<void>('users_reset_password', { id, newPassword });
+		await invokeCommand<void>('users_reset_password', { id, newPassword, mustChangePassword });
 		return;
 	}
 	// REST responds `200 {success}` (rest.rs's ResetPasswordResponse), not
@@ -247,7 +257,7 @@ export async function resetUserPassword(id: number, newPassword: string): Promis
 	// "the request succeeded", which a non-2xx status already rules out.
 	await httpRequest<{ success: boolean }>(`/api/users/${id}/reset-password`, {
 		method: 'POST',
-		body: { newPassword }
+		body: { newPassword, mustChangePassword }
 	});
 }
 
@@ -291,7 +301,33 @@ export async function setUserDisabled(
 }
 
 /**
- * Why the signed-in user may not disable `user`, or `null` when they may try
+ * Set or clear the "must change the password" mark, keeping the password
+ * (Issue #1351), and return the row afterwards. Setting it ends the account's
+ * sessions; the server refuses it for one's own account and the built-in row.
+ * `version` as for `setUserDisabled`.
+ */
+export async function setUserMustChangePassword(
+	id: number,
+	mustChangePassword: boolean,
+	version?: number
+): Promise<UserSummary> {
+	if (!isUsersAdminWritable()) throw demoModeError();
+	if (getBantoMode() === 'tauri') {
+		return invokeCommand<UserSummary>('users_set_must_change_password', {
+			id,
+			mustChangePassword,
+			version: version ?? null
+		});
+	}
+	return httpRequest<UserSummary>(`/api/users/${id}/must-change-password`, {
+		method: 'PUT',
+		body: { mustChangePassword, version }
+	});
+}
+
+/**
+ * Why the signed-in user may not disable `user` (nor ask them for a password
+ * change: the same two rows), or `null` when they may try
  * (the server still decides, e.g. for the last administrator). "Self" is only
  * judged for an account session (`accountId`): a grant has no row of its own.
  */

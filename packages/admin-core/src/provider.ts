@@ -136,6 +136,15 @@ export interface Identity {
 	 * never has any.
 	 */
 	permissions?: string[];
+	/**
+	 * The account must change its password before it may do anything else
+	 * (Issue #1351): the server refuses every other request, and
+	 * `permissions` is empty meanwhile. Present (`true`) only while the mark is
+	 * set; a missing value means not required (an issuer that does not know
+	 * the mark leaves it out). The screen sends such a session to its password
+	 * change page - the server is what enforces it.
+	 */
+	passwordChangeRequired?: boolean;
 }
 
 /**

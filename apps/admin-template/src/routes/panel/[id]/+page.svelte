@@ -24,6 +24,7 @@
 	import { withUsualLanguage } from '#lib/banto/displayLanguage.js';
 	import { bantoReady } from '#lib/banto/setup.js';
 	import { notifyPanelReady } from '#lib/banto/popout.js';
+	import { passwordChangeRequired } from '#lib/banto/passwordChange.js';
 	import {
 		createDashboardData,
 		type DashboardDataSource
@@ -66,17 +67,22 @@
 		})();
 	});
 
-	const authState: 'checking' | 'ok' | 'unauthenticated' | 'unverified' = $derived.by(() => {
-		if (firstCheck === 'pending') return 'checking';
-		const snapshot = controller.snapshot;
-		if (snapshot.status === 'active') return 'ok';
-		if (snapshot.status === 'none') return 'unauthenticated';
-		// `unknown`: the check could not be made, or a change of the session is
-		// being confirmed (the controller does that by itself).
-		return firstCheck === 'unverified' || snapshot.verification.state === 'failed'
-			? 'unverified'
-			: 'checking';
-	});
+	// Issue #1351: an account that must change its password reads nothing here
+	// either (the main window has the form).
+	const authState: 'checking' | 'ok' | 'passwordChange' | 'unauthenticated' | 'unverified' =
+		$derived.by(() => {
+			if (firstCheck === 'pending') return 'checking';
+			const snapshot = controller.snapshot;
+			if (snapshot.status === 'active') {
+				return passwordChangeRequired(snapshot.identity) ? 'passwordChange' : 'ok';
+			}
+			if (snapshot.status === 'none') return 'unauthenticated';
+			// `unknown`: the check could not be made, or a change of the session is
+			// being confirmed (the controller does that by itself).
+			return firstCheck === 'unverified' || snapshot.verification.state === 'failed'
+				? 'unverified'
+				: 'checking';
+		});
 
 	// This window is its own document (its own JS heap, no cache shared with the main window), so
 	// it reads its own copy of the data - only once the session is confirmed (again after the
@@ -97,7 +103,7 @@
 	const sessionGeneration = $derived(controller.snapshot.generation);
 	$effect(() => {
 		const generation = sessionGeneration;
-		if (sessionStatus === 'none') {
+		if (sessionStatus === 'none' || authState === 'passwordChange') {
 			read = null;
 			untrack(() => sessionData.drop());
 		} else if (authState === 'ok') {
@@ -150,6 +156,8 @@
 	<p class="status">{m['dashboard.panelChecking']()}</p>
 {:else if authState === 'unauthenticated'}
 	<p class="status">{m['dashboard.panelLoginRequired']()}</p>
+{:else if authState === 'passwordChange'}
+	<p class="status">{m['auth.changeRequiredPanel']()}</p>
 {:else if authState === 'unverified'}
 	<p class="status">{m['app.sessionCheckFailed.title']()}</p>
 {:else}
