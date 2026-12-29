@@ -8,7 +8,6 @@ import { isRefusal, toLoadError } from '#lib/resource/loadFailure.js';
 import {
 	endUserSessions,
 	listSessions,
-	listUserRefs,
 	revokeSession,
 	type SessionEntry,
 	type SessionList
@@ -16,7 +15,6 @@ import {
 
 export interface SessionsCardApi {
 	listSessions: typeof listSessions;
-	listUserRefs: typeof listUserRefs;
 	revokeSession: typeof revokeSession;
 	endUserSessions: typeof endUserSessions;
 }
@@ -26,30 +24,23 @@ export type OperationOutcome = 'done' | 'gone' | { error: unknown };
 
 export class SessionsCardState {
 	list = $state<SessionList | null>(null);
-	/** Account ids by user name; empty while unknown, which hides "all devices". */
-	users = $state<ReadonlyMap<string, number>>(new Map());
 	error = $state<ProviderError | null>(null);
 	loading = $state(false);
 	busy = $state(false);
 	#token = 0;
 	#api: SessionsCardApi;
 
-	constructor(
-		api: SessionsCardApi = { listSessions, listUserRefs, revokeSession, endUserSessions }
-	) {
+	constructor(api: SessionsCardApi = { listSessions, revokeSession, endUserSessions }) {
 		this.#api = api;
 	}
 
 	async load(): Promise<void> {
 		const token = ++this.#token;
 		this.loading = true;
-		// The ids only add a button: a failure to read them is not a failed list.
-		const refs = this.#api.listUserRefs().catch(() => []);
 		try {
-			const [list, users] = await Promise.all([this.#api.listSessions(), refs]);
+			const list = await this.#api.listSessions();
 			if (token !== this.#token) return;
 			this.list = list;
-			this.users = new Map(users.map((user) => [user.username, user.id]));
 			this.error = null;
 		} catch (cause) {
 			if (token !== this.#token) return;

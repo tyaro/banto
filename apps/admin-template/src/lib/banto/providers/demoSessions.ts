@@ -4,12 +4,7 @@
  * mode. Its own accounts: the display preset keeps this and drops
  * `demoUsers.ts`.
  */
-import type { SessionList, UserRef } from '../sessionsAdmin';
-
-export const DEMO_SESSION_USERS: UserRef[] = [
-	{ id: 2, username: 'sato' },
-	{ id: 3, username: 'suzuki' }
-];
+import type { SessionList } from '../sessionsAdmin';
 
 /** Fixed values: the screen and its visual baselines stay stable. */
 export const DEMO_SESSIONS: SessionList = {
@@ -17,6 +12,7 @@ export const DEMO_SESSIONS: SessionList = {
 		{
 			id: 'demo-1',
 			username: 'sato',
+			accountId: 2,
 			displayName: '佐藤 花子',
 			role: 'admin',
 			kind: 'account',
@@ -29,6 +25,7 @@ export const DEMO_SESSIONS: SessionList = {
 		{
 			id: 'demo-2',
 			username: 'suzuki',
+			accountId: 3,
 			displayName: '鈴木 一郎',
 			role: 'editor',
 			kind: 'account',

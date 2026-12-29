@@ -790,6 +790,9 @@ async fn joined_sessions_are_listed_and_revoked_one_by_one() {
     let calls = rig.wire.calls.lock().unwrap().len();
 
     let list = rig.auth.list_sessions(Some(&kept)).await.unwrap();
+    // The accounts are the issuer's: no row names one of this app.
+    assert!(list.sessions.iter().all(|row| row.account_id.is_none()));
+    assert!(!list.sessions.is_empty());
     assert_eq!(rig.wire.calls.lock().unwrap().len(), calls);
     assert_eq!(list.sessions.len(), 2);
     for entry in &list.sessions {

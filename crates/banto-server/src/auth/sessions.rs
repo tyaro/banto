@@ -28,6 +28,12 @@ pub struct SessionEntry {
     pub id: String,
     /// The account's username ([`Identity::id`]), or a grant's fixed id.
     pub username: String,
+    /// The row id of the account the session belongs to (its
+    /// [`SessionStamp`]) - what `POST /api/users/{id}/end-sessions` takes, so
+    /// that "end all of this one's sessions" cannot reach another account
+    /// that was given the same username since. `None` for a grant session and
+    /// for a joining app's session: there is no account of this app.
+    pub account_id: Option<i64>,
     pub display_name: String,
     pub role: String,
     /// `account`, or the grant kind (the strings of `identity.kind`).
@@ -136,6 +142,7 @@ impl AuthState {
         SessionEntry {
             id: record.list_id.clone(),
             username: identity.id.clone(),
+            account_id: record.stamp.map(|stamp| stamp.account_id),
             display_name: identity.name.clone(),
             role: identity.role.clone(),
             kind: kind_text(record.grant.as_ref()),

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { endUserSessions } from './sessionsAdmin';
+import { endAllConfirmText, endUserSessions, revokeConfirmText } from './sessionsAdmin';
 
 const setup = vi.hoisted(() => ({ mode: 'server' as 'server' | 'tauri' | 'demo' }));
 const run = vi.hoisted(() => vi.fn(async () => ({ seq: 2 })));
@@ -50,5 +50,34 @@ describe('ending every session of an account (#1363)', () => {
 		setup.mode = 'demo';
 		await expect(endUserSessions(5, false)).rejects.toThrow();
 		expect(run).not.toHaveBeenCalled();
+	});
+});
+
+describe('the confirmations (#1363)', () => {
+	it('ending one session names which one: when it began and from where', () => {
+		const entry = {
+			id: 'a',
+			username: 'alice',
+			accountId: 7,
+			displayName: 'Alice',
+			role: 'editor',
+			kind: 'account',
+			startedAt: '2026-01-01 00:00:00',
+			lastActiveAt: '2026-01-01 00:00:00',
+			remembered: false,
+			ip: '192.168.1.20',
+			current: false
+		};
+		const text = revokeConfirmText(entry);
+		expect(text).toContain('alice');
+		expect(text).toContain('192.168.1.20');
+		expect(text).toContain('2026');
+		expect(revokeConfirmText({ ...entry, ip: null })).not.toContain('null');
+	});
+
+	it('says that the own session stays only for oneself', () => {
+		const self = endAllConfirmText('alice', true).split('\n');
+		const other = endAllConfirmText('alice', false).split('\n');
+		expect(self).toHaveLength(other.length + 1);
 	});
 });

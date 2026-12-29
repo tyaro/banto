@@ -6,6 +6,7 @@ import type { SessionEntry, SessionList } from './sessionsAdmin';
 const entry = (id: string): SessionEntry => ({
 	id,
 	username: 'alice',
+	accountId: 7,
 	displayName: 'Alice',
 	role: 'editor',
 	kind: 'account',
@@ -23,7 +24,6 @@ const listOf = (...ids: string[]): SessionList => ({
 function api(overrides: Partial<SessionsCardApi> = {}): SessionsCardApi {
 	return {
 		listSessions: vi.fn(async () => listOf('a')),
-		listUserRefs: vi.fn(async () => [{ id: 7, username: 'alice' }]),
 		revokeSession: vi.fn(async () => {}),
 		endUserSessions: vi.fn(async () => {}),
 		...overrides
@@ -79,21 +79,6 @@ describe('SessionsCardState', () => {
 
 		expect(await state.revoke(entry('a'))).toBe('gone');
 		expect(listSessions).toHaveBeenCalledTimes(1);
-	});
-
-	it('keeps the list without "all devices" when the accounts cannot be read', async () => {
-		const state = new SessionsCardState(
-			api({
-				listUserRefs: vi.fn(async () => {
-					throw new ProviderError({ kind: 'other', message: '404 Not Found' });
-				})
-			})
-		);
-		await state.load();
-
-		expect(state.list?.sessions).toHaveLength(1);
-		expect(state.users.size).toBe(0);
-		expect(state.error).toBeNull();
 	});
 
 	it('a failed read is an error, not an empty list; a refusal withdraws the rows', async () => {

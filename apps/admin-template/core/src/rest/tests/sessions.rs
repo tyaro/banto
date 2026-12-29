@@ -111,6 +111,9 @@ async fn the_session_list_is_admin_only_uncached_and_carries_no_token() {
         assert_eq!(row["lastActiveAt"].as_str().unwrap().len(), 19);
         // `oneshot` has no peer address: the origin is not known.
         assert_eq!(row["ip"], serde_json::Value::Null);
+        // The id `POST /api/users/{id}/end-sessions` takes.
+        let username = row["username"].as_str().unwrap();
+        assert_eq!(row["accountId"], id_of(&bench.users, username).await);
         let mut keys: Vec<&str> = row
             .as_object()
             .unwrap()
@@ -121,6 +124,7 @@ async fn the_session_list_is_admin_only_uncached_and_carries_no_token() {
         assert_eq!(
             keys,
             [
+                "accountId",
                 "current",
                 "displayName",
                 "id",

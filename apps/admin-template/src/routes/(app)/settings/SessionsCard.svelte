@@ -63,7 +63,7 @@
 		const { username } = entry;
 		const confirmed = await confirmAction({
 			title: m['settings.sessionsRevoke'](),
-			message: revokeConfirmText(username),
+			message: revokeConfirmText(entry),
 			confirmLabel: m['settings.sessionsRevoke'](),
 			danger: true
 		});
@@ -151,7 +151,7 @@
 						</thead>
 						<tbody>
 							{#each rows as row (row.id)}
-								{@const userId = sessions.users.get(row.username)}
+								{@const accountId = row.accountId}
 								<tr>
 									<th scope="row" data-label={m['settings.sessionsColUser']()}>
 										<span>
@@ -187,7 +187,7 @@
 												>
 													{m['settings.sessionsRevoke']()}
 												</Button>
-												{#if userId !== undefined}
+												{#if accountId !== null}
 													<Button
 														variant="ghost"
 														size="sm"
@@ -195,7 +195,7 @@
 															username: row.username
 														})}
 														disabled={sessions.busy}
-														onclick={() => endAll(row, userId)}
+														onclick={() => endAll(row, accountId)}
 													>
 														{m['settings.sessionsEndAllShort']()}
 													</Button>

@@ -14,12 +14,15 @@ import type { TauriAuthProvider } from '@banto/admin-core';
 import * as m from '#lib/paraglide/messages.js';
 import { httpRequest, invokeCommand } from './adminTransport';
 import { demoModeMessage } from './clientText';
-import { DEMO_SESSIONS, DEMO_SESSION_USERS } from './providers/demoSessions';
+import { formatStoredDateTime } from './dateTime';
+import { DEMO_SESSIONS } from './providers/demoSessions';
 import { getBantoMode } from './setup';
 
 export interface SessionEntry {
 	id: string;
 	username: string;
+	/** The account to end every session of; `null` when it is not one of this app's. */
+	accountId: number | null;
 	displayName: string;
 	role: string;
 	/** `account`, or a grant kind (`device_…`, …). */
@@ -36,12 +39,6 @@ export interface SessionEntry {
 export interface SessionList {
 	sessions: SessionEntry[];
 	publicViewers: number;
-}
-
-/** One account's id by user name: what the end-all route needs. */
-export interface UserRef {
-	id: number;
-	username: string;
 }
 
 function demoRefusal(): ProviderError {
@@ -68,17 +65,6 @@ export async function revokeSession(id: string): Promise<void> {
 }
 
 /**
- * The accounts of this app, to find a row's account id. Rejects in an app
- * without the users routes (one that joined an issuer): it has no end-all.
- */
-export async function listUserRefs(): Promise<UserRef[]> {
-	const mode = getBantoMode();
-	if (mode === 'demo') return structuredClone(DEMO_SESSION_USERS);
-	if (mode === 'tauri') return invokeCommand<UserRef[]>('users_list');
-	return httpRequest<UserRef[]>('/api/users', { method: 'GET' });
-}
-
-/**
  * End every session of the account `id`. With `self`, the current one is kept
  * by the server: the desktop answers the window slot's new `seq`, which the
  * auth provider takes as `changePassword` does. The session is then confirmed
@@ -97,17 +83,25 @@ export async function endUserSessions(id: number, self: boolean): Promise<void> 
 	if (self) await getSessionController().resolve({ cause: 'signal' });
 }
 
-/** The confirmation of the two operations; each says it is not a lock-out. */
-export function revokeConfirmText(username: string): string {
+/**
+ * The confirmation of ending one session: which one (the same user can have
+ * several), and that it is not a lock-out.
+ */
+export function revokeConfirmText(entry: SessionEntry): string {
 	return [
-		m['settings.sessionsRevokeConfirm']({ username }),
+		m['settings.sessionsRevokeConfirm']({ username: entry.username }),
+		m['settings.sessionsRevokeTarget']({
+			at: formatStoredDateTime(entry.startedAt),
+			ip: entry.ip ?? m['settings.sessionsUnknown']()
+		}),
 		m['settings.sessionsNotLockout']()
 	].join('\n');
 }
 
+/** The confirmation of ending every session of an account: also what it does not reach. */
 export function endAllConfirmText(username: string, self: boolean): string {
 	const lines = [m['settings.sessionsEndAllConfirm']({ username })];
 	if (self) lines.push(m['settings.sessionsEndAllSelf']());
-	lines.push(m['settings.sessionsNotLockout']());
+	lines.push(m['settings.sessionsEndAllScope'](), m['settings.sessionsNotLockout']());
 	return lines.join('\n');
 }
