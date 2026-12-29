@@ -46,6 +46,10 @@ async fn reset_schema(url: &str) {
         "DROP TABLE IF EXISTS message_overrides, message_languages CASCADE",
         // Issue #1295 (0020_machine_tokens.sql).
         "DROP TABLE IF EXISTS machine_tokens CASCADE",
+        // [scaffold:line-items] begin
+        // Issue #1360 (`0025_quotes.sql`, the line-items sample).
+        "DROP TABLE IF EXISTS quote_lines, quotes CASCADE",
+        // [scaffold:line-items] end
         "DROP FUNCTION IF EXISTS banto_audit_parent_detail(TEXT, TEXT)",
         "DROP TABLE IF EXISTS _sqlx_migrations",
     ] {
@@ -570,6 +574,9 @@ async fn app_layer_crud_round_trips_on_postgres() {
     // [scaffold:config-drafts] begin
     config_drafts_on_postgres(&db).await;
     // [scaffold:config-drafts] end
+    // [scaffold:line-items] begin
+    quotes_on_postgres(&db).await;
+    // [scaffold:line-items] end
     message_overrides_on_postgres(&db).await;
 
     // --- backup: SQLite-only, so every op must Err (never panic) on Postgres --
@@ -1648,6 +1655,332 @@ async fn config_drafts_on_postgres(db: &banto_storage::Db) {
     }
 }
 // [scaffold:config-drafts] end
+// [scaffold:line-items] begin
+
+/// Issue #1360 (the line-items sample) on the REAL PostgreSQL migration
+/// (`migrations-postgres/0025_quotes.sql`): a quote and its lines through the
+/// service's PostgreSQL arms - the multi-row inserts, the `FOR UPDATE` lock,
+/// the single-statement read, the cascade. The SQLite twins are in
+/// `src/quotes/tests.rs`. Leaves no row behind.
+async fn quotes_on_postgres(db: &banto_storage::Db) {
+    use admin_template_core::quotes::{
+        LinesInput, Quote, QuoteInput, QuoteLine, QuoteLineInput, QuotesService, MAX_LINES,
+    };
+    use banto_core::BantoError;
+
+    fn new_line(description: &str, quantity: i64, unit_price: i64) -> QuoteLineInput {
+        QuoteLineInput {
+            id: None,
+            description: description.to_string(),
+            quantity: Some(quantity),
+            unit_price: Some(unit_price),
+        }
+    }
+    fn kept(line: &QuoteLine) -> QuoteLineInput {
+        QuoteLineInput {
+            id: Some(line.id),
+            description: line.description.clone(),
+            quantity: Some(line.quantity),
+            unit_price: Some(line.unit_price),
+        }
+    }
+    fn input(title: &str, version: Option<i64>, lines: LinesInput) -> QuoteInput {
+        QuoteInput {
+            title: title.to_string(),
+            customer: String::new(),
+            issued_on: Some("2031-02-03".to_string()),
+            version,
+            lines,
+        }
+    }
+    fn refused_field(result: Result<Quote, BantoError>) -> String {
+        match result {
+            Err(BantoError::Validation { field_errors }) => field_errors[0].field.clone(),
+            other => panic!("expected Validation, got {other:?}"),
+        }
+    }
+    fn conflict_current(result: Result<Quote, BantoError>) -> serde_json::Value {
+        match result {
+            Err(BantoError::Conflict { current, .. }) => current.expect("current"),
+            other => panic!("expected Conflict, got {other:?}"),
+        }
+    }
+    let pool = db.as_postgres().expect("a PostgreSQL handle");
+    let line_count = |quote_id: i64| async move {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM quote_lines WHERE quote_id = $1")
+            .bind(quote_id)
+            .fetch_one(pool)
+            .await
+            .expect("count the lines")
+    };
+
+    let svc = QuotesService::new(db.clone());
+
+    // Create with lines: the order is the sent order, the total the server's.
+    let created = svc
+        .create(input(
+            "A 社 12 月分",
+            None,
+            LinesInput::Rows(vec![
+                new_line("部品 A", 2, 1500),
+                new_line("送料", 1, 800),
+                new_line("梱包", 3, 100),
+            ]),
+        ))
+        .await
+        .expect("create a quote on Postgres");
+    assert_eq!((created.version, created.total), (1, 4100));
+    let names: Vec<&str> = created
+        .lines
+        .iter()
+        .map(|line| line.description.as_str())
+        .collect();
+    assert_eq!(names, ["部品 A", "送料", "梱包"]);
+    assert_eq!(svc.get(created.id).await.expect("get"), created);
+    let other = svc
+        .create(input(
+            "別の見積",
+            None,
+            LinesInput::Rows(vec![new_line("別の行", 1, 1)]),
+        ))
+        .await
+        .expect("create another quote");
+
+    // Refused requests change nothing: no version, `lines: null`, a stale
+    // version (its `current` has the lines), another quote's line, 201 lines.
+    assert_eq!(
+        refused_field(
+            svc.update(created.id, input("変更", None, LinesInput::Rows(vec![])))
+                .await
+        ),
+        "version"
+    );
+    assert_eq!(
+        refused_field(
+            svc.update(created.id, input("変更", Some(1), LinesInput::Null))
+                .await
+        ),
+        "lines"
+    );
+    assert_eq!(
+        refused_field(svc.create(input("新規", None, LinesInput::Null)).await),
+        "lines"
+    );
+    let current = conflict_current(
+        svc.update(created.id, input("変更", Some(9), LinesInput::Rows(vec![])))
+            .await,
+    );
+    assert_eq!(current, serde_json::to_value(&created).expect("quote"));
+    assert_eq!(
+        refused_field(
+            svc.update(
+                created.id,
+                input(
+                    "変更",
+                    Some(1),
+                    LinesInput::Rows(vec![kept(&created.lines[0]), kept(&other.lines[0])]),
+                ),
+            )
+            .await
+        ),
+        "lines"
+    );
+    let too_many: Vec<QuoteLineInput> = (0..=MAX_LINES).map(|_| new_line("x", 1, 1)).collect();
+    assert_eq!(
+        refused_field(
+            svc.update(
+                created.id,
+                input("変更", Some(1), LinesInput::Rows(too_many))
+            )
+            .await
+        ),
+        "lines"
+    );
+    assert!(matches!(
+        svc.delete_returning_previous(created.id, None).await,
+        Err(BantoError::Validation { .. })
+    ));
+    assert!(matches!(
+        svc.delete_returning_previous(created.id, Some(9)).await,
+        Err(BantoError::Conflict { .. })
+    ));
+    assert_eq!(svc.get(created.id).await.expect("get"), created);
+    assert_eq!(svc.get(other.id).await.expect("get"), other);
+
+    // Update: 梱包 first, a new line, 部品 A changed; 送料 is gone. Ids stay.
+    let mut part = kept(&created.lines[0]);
+    part.quantity = Some(5);
+    let (previous, updated) = svc
+        .update_returning_previous(
+            created.id,
+            input(
+                "A 社 12 月分",
+                Some(1),
+                LinesInput::Rows(vec![
+                    kept(&created.lines[2]),
+                    new_line("値引き", 1, 0),
+                    part,
+                ]),
+            ),
+        )
+        .await
+        .expect("update a quote on Postgres");
+    assert_eq!(previous, created);
+    assert_eq!((updated.version, updated.total), (2, 300 + 7500));
+    assert_eq!(updated.lines[0].id, created.lines[2].id);
+    assert_eq!(updated.lines[2].id, created.lines[0].id);
+    assert_eq!(updated.lines[1].description, "値引き");
+    assert_eq!(svc.get(created.id).await.expect("get"), updated);
+    assert_eq!(line_count(created.id).await, 3);
+
+    // Without `lines` the lines and the total stay; `[]` deletes them all.
+    let renamed = svc
+        .update(created.id, input("題だけ", Some(2), LinesInput::Absent))
+        .await
+        .expect("update the header alone");
+    assert_eq!(renamed.lines, updated.lines);
+    assert_eq!((renamed.version, renamed.total), (3, 7800));
+    let emptied = svc
+        .update(
+            created.id,
+            input("題だけ", Some(3), LinesInput::Rows(vec![])),
+        )
+        .await
+        .expect("delete every line");
+    assert_eq!((emptied.lines.len(), emptied.total), (0, 0));
+    assert_eq!(line_count(created.id).await, 0);
+
+    // A quote without lines: the LEFT JOIN's row of NULLs is not a line - in
+    // the read, in the save's answer and in a conflict's `current`.
+    let read = svc.get(created.id).await.expect("get");
+    assert_eq!(read, emptied);
+    assert_eq!(
+        serde_json::to_value(&read).expect("quote")["lines"],
+        serde_json::json!([])
+    );
+    let current = conflict_current(
+        svc.update(created.id, input("古い", Some(1), LinesInput::Absent))
+            .await,
+    );
+    assert_eq!(current["lines"], serde_json::json!([]));
+    assert_eq!(current["total"], 0);
+    assert_eq!(current["version"], 4);
+
+    // The most lines one quote holds, at the bounds (more than one chunk).
+    let full: Vec<QuoteLineInput> = (0..MAX_LINES)
+        .map(|_| new_line(&"あ".repeat(80), 9_999, 9_999_999))
+        .collect();
+    let filled = svc
+        .update(created.id, input("満杯", Some(4), LinesInput::Rows(full)))
+        .await
+        .expect("200 lines");
+    assert_eq!(filled.lines.len(), MAX_LINES);
+    assert_eq!(filled.total, 200 * 9_999 * 9_999_999);
+    assert_eq!(line_count(created.id).await, MAX_LINES as i64);
+
+    // One point in time: while another task keeps saving (each save writes
+    // lines that name the version it produces), `get` never pairs a parent of
+    // one version with the lines of another.
+    let lines_for = |version: i64| -> LinesInput {
+        LinesInput::Rows(
+            (0..=(version % 5))
+                .map(|_| new_line(&format!("v{version}"), version, 3))
+                .collect(),
+        )
+    };
+    let start = svc
+        .update(created.id, input("同時", Some(5), lines_for(6)))
+        .await
+        .expect("the first save of the loop")
+        .version;
+    assert_eq!(start, 6);
+    const SAVES: i64 = 120;
+    let writer = {
+        let svc = svc.clone();
+        let id = created.id;
+        tokio::spawn(async move {
+            for version in start..start + SAVES {
+                svc.update(id, input("同時", Some(version), lines_for(version + 1)))
+                    .await
+                    .expect("save");
+            }
+        })
+    };
+    let mut versions_seen = std::collections::BTreeSet::new();
+    loop {
+        let finished = writer.is_finished();
+        let quote = svc.get(created.id).await.expect("get");
+        let name = format!("v{}", quote.version);
+        assert_eq!(quote.lines.len() as i64, quote.version % 5 + 1, "{quote:?}");
+        assert!(
+            quote.lines.iter().all(|line| line.description == name),
+            "{quote:?}"
+        );
+        let sum: i64 = quote
+            .lines
+            .iter()
+            .map(|line| line.quantity * line.unit_price)
+            .sum();
+        assert_eq!(quote.total, sum, "{quote:?}");
+        versions_seen.insert(quote.version);
+        if finished {
+            assert_eq!(quote.version, start + SAVES);
+            break;
+        }
+    }
+    writer.await.expect("writer");
+    assert!(versions_seen.len() > 1, "{versions_seen:?}");
+
+    // Two saves with the same version: exactly one wins, the other conflicts.
+    let version = start + SAVES;
+    let (first, second) = tokio::join!(
+        svc.update(
+            created.id,
+            input("一方", Some(version), lines_for(version + 1))
+        ),
+        svc.update(
+            created.id,
+            input("他方", Some(version), lines_for(version + 1))
+        ),
+    );
+    assert_eq!(
+        [&first, &second].iter().filter(|r| r.is_ok()).count(),
+        1,
+        "{first:?} / {second:?}"
+    );
+    assert!([&first, &second]
+        .iter()
+        .any(|r| matches!(r, Err(BantoError::Conflict { .. }))));
+
+    // The list has the parents only.
+    let listed = svc.list(ListParams::default()).await.expect("list");
+    assert_eq!(listed.total_count, 2);
+
+    // Deleting the parent deletes its lines (`ON DELETE CASCADE`), and only its.
+    let removed = svc
+        .delete_returning_previous(created.id, Some(version + 1))
+        .await
+        .expect("delete a quote on Postgres");
+    assert_eq!(removed.version, version + 1);
+    assert!(!removed.lines.is_empty());
+    assert_eq!(line_count(created.id).await, 0);
+    assert_eq!(line_count(other.id).await, 1);
+    assert!(matches!(
+        svc.get(created.id).await,
+        Err(BantoError::NotFound { .. })
+    ));
+    svc.delete_returning_previous(other.id, Some(1))
+        .await
+        .expect("delete the other quote");
+    assert_eq!(
+        svc.list(ListParams::default())
+            .await
+            .expect("list")
+            .total_count,
+        0
+    );
+}
+// [scaffold:line-items] end
 
 /// Issue #1312: the shared views' conditional statements (insert, update,
 /// delete by the old value) on PostgreSQL.

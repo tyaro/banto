@@ -1619,6 +1619,134 @@ async fn items_import(
     items_import_body(&state, rows).await
 }
 // [scaffold:items] end
+// [scaffold:line-items] begin
+// --- quotes: the line-items sample (Issue #1360) ---
+//
+// The Tauri twins of REST's `/api/quotes/*` (`core/src/rest/quotes.rs`): the
+// same role floor (`require_role` mirrors `RoleGuard`) and the same audit
+// entries - one per save, built by the same `quote_*_detail` - with
+// `origin: "tauri"` (conventions section 1). There is no command for a single
+// line: the lines travel in `values.lines`. Each write has a `_body` over a
+// plain `&AppState` so the tests can call it.
+
+/// Read-only: any authenticated role. The list carries no lines.
+#[tauri::command]
+async fn quotes_list(
+    state: State<'_, AppState>,
+    params: banto_core::ListParams,
+) -> Result<banto_core::ListResult<admin_template_core::quotes::QuoteSummary>, BantoError> {
+    require_role(&state, Role::Viewer, "quotes").await?;
+    state.resources.quotes.list(params).await
+}
+
+#[tauri::command]
+async fn quotes_get(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<admin_template_core::quotes::Quote, BantoError> {
+    require_role(&state, Role::Viewer, "quotes").await?;
+    state.resources.quotes.get(id).await
+}
+
+async fn quotes_create_body(
+    state: &AppState,
+    values: admin_template_core::quotes::QuoteInput,
+) -> Result<admin_template_core::quotes::Quote, BantoError> {
+    let actor = require_role(state, Role::Editor, "quotes").await?;
+    let quote = state.resources.quotes.create(values).await?;
+    record_ok(
+        &state.audit,
+        &actor,
+        "create",
+        "quotes",
+        Some(&quote.id.to_string()),
+        Some(admin_template_core::quotes::quote_create_detail(&quote)),
+    )
+    .await;
+    Ok(quote)
+}
+
+#[tauri::command]
+async fn quotes_create(
+    state: State<'_, AppState>,
+    values: admin_template_core::quotes::QuoteInput,
+) -> Result<admin_template_core::quotes::Quote, BantoError> {
+    quotes_create_body(&state, values).await
+}
+
+/// `values.version` is required (a `validation` error on `version` without
+/// it); a different stored version is a `conflict` whose `current` is the
+/// quote with its lines. Neither is audited: nothing changed.
+async fn quotes_update_body(
+    state: &AppState,
+    id: i64,
+    values: admin_template_core::quotes::QuoteInput,
+) -> Result<admin_template_core::quotes::Quote, BantoError> {
+    let actor = require_role(state, Role::Editor, "quotes").await?;
+    let (previous, quote) = state
+        .resources
+        .quotes
+        .update_returning_previous(id, values)
+        .await?;
+    record_ok(
+        &state.audit,
+        &actor,
+        "update",
+        "quotes",
+        Some(&quote.id.to_string()),
+        Some(admin_template_core::quotes::quote_update_detail(
+            &previous, &quote,
+        )),
+    )
+    .await;
+    Ok(quote)
+}
+
+#[tauri::command]
+async fn quotes_update(
+    state: State<'_, AppState>,
+    id: i64,
+    values: admin_template_core::quotes::QuoteInput,
+) -> Result<admin_template_core::quotes::Quote, BantoError> {
+    quotes_update_body(&state, id, values).await
+}
+
+/// `version` is the optimistic-lock check, the same as REST's
+/// `DELETE /api/quotes/{id}?version=N`, and required like there: without it
+/// the answer is the same `validation` error on `version`. A different stored
+/// version is a `conflict`. In both cases nothing is deleted or audited.
+async fn quotes_delete_body(
+    state: &AppState,
+    id: i64,
+    version: Option<i64>,
+) -> Result<(), BantoError> {
+    let actor = require_role(state, Role::Editor, "quotes").await?;
+    let quote = state
+        .resources
+        .quotes
+        .delete_returning_previous(id, version)
+        .await?;
+    record_ok(
+        &state.audit,
+        &actor,
+        "delete",
+        "quotes",
+        Some(&id.to_string()),
+        Some(admin_template_core::quotes::quote_delete_detail(&quote)),
+    )
+    .await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn quotes_delete(
+    state: State<'_, AppState>,
+    id: i64,
+    version: Option<i64>,
+) -> Result<(), BantoError> {
+    quotes_delete_body(&state, id, version).await
+}
+// [scaffold:line-items] end
 
 // `pnpm banto add resource` writes each new resource's commands above this
 // line (docs/recipes/add-resource.md): the Tauri twins of its REST routes,
@@ -7548,6 +7676,13 @@ pub fn run() {
             items_import,
             items_export_csv_to_folder,
             // [scaffold:items] end
+            // [scaffold:line-items] begin
+            quotes_list,
+            quotes_get,
+            quotes_create,
+            quotes_update,
+            quotes_delete,
+            // [scaffold:line-items] end
             // [banto:add-resource:tauri-handlers]
             auth_status,
             auth_login,

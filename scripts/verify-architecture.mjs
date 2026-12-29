@@ -524,6 +524,12 @@ const isAllowedPackageImport = (spec) =>
 		// `pnpm banto add resource` が新しいリソースの対をこの下に足す（下の TAURI_READ・
 		// REST_READ も同じ。docs/recipes/add-resource.md）。
 		// [banto:add-resource:dual-path]
+		// [scaffold:line-items] begin
+		// 明細行の作例（Issue #1360）。明細だけの口は無いので、親の 3 つの書き込みが全部。
+		{ tauri: 'quotes_create', rest: 'POST /api/quotes', role: 'Editor' },
+		{ tauri: 'quotes_update', rest: 'PUT /api/quotes/{id}', role: 'Editor' },
+		{ tauri: 'quotes_delete', rest: 'DELETE /api/quotes/{id}', role: 'Editor' },
+		// [scaffold:line-items] end
 		{ tauri: 'auth_login', rest: 'POST /api/auth/login' },
 		{ tauri: 'auth_logout', rest: 'POST /api/auth/logout' },
 		{ tauri: 'auth_change_password', rest: 'POST /api/auth/change-password' },
@@ -714,6 +720,10 @@ const isAllowedPackageImport = (spec) =>
 	// 読み取り系（list/get/status。§1 により両経路とも監査せず、対称強制の対象外）。
 	const TAURI_READ = new Set([
 		// [banto:add-resource:tauri-read]
+		// [scaffold:line-items] begin
+		'quotes_get',
+		'quotes_list',
+		// [scaffold:line-items] end
 		'attachments_list',
 		'attachments_read_body',
 		'attachments_read_thumbnail',
@@ -775,6 +785,10 @@ const isAllowedPackageImport = (spec) =>
 		'GET /api/health',
 		'GET /api/health/ready',
 		// [banto:add-resource:rest-read]
+		// [scaffold:line-items] begin
+		'GET /api/quotes/{id}',
+		'POST /api/quotes/list',
+		// [scaffold:line-items] end
 		'GET /api/auth/status',
 		'GET /api/machine-tokens',
 		'GET /api/sessions',

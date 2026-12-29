@@ -23,6 +23,10 @@ pub struct AppResources {
     /// The handle [`AppResources::new`] was given, for what only needs to
     /// reach the database (the readiness check, `rest::health`).
     db: Db,
+    // [scaffold:line-items] begin
+    /// The line-items sample (Issue #1360): a quote and its lines.
+    pub quotes: crate::quotes::QuotesService,
+    // [scaffold:line-items] end
     // [banto:add-resource:resource-fields]
 }
 
@@ -34,6 +38,9 @@ impl AppResources {
         let _ = events;
         Self {
             db: db.clone(),
+            // [scaffold:line-items] begin
+            quotes: crate::quotes::QuotesService::new(db.clone()).with_events(events.clone()),
+            // [scaffold:line-items] end
             // [banto:add-resource:resource-init]
         }
     }
