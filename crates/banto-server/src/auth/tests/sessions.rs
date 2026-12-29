@@ -107,12 +107,12 @@ async fn the_list_describes_each_session_and_carries_no_token() {
         .collect::<Vec<_>>()
         .into_iter()
         .map(|key| match key {
-            "id" | "username" | "displayName" | "role" | "kind" | "startedAt" | "lastActiveAt"
-            | "remembered" | "ip" | "current" => "known",
+            "id" | "username" | "accountId" | "displayName" | "role" | "kind" | "startedAt"
+            | "lastActiveAt" | "remembered" | "ip" | "current" => "known",
             other => panic!("unexpected key {other}"),
         })
         .collect();
-    assert_eq!(keys.len(), 10);
+    assert_eq!(keys.len(), 11);
 }
 
 #[tokio::test]
@@ -358,6 +358,9 @@ async fn grant_sessions_are_rows_and_public_viewers_are_only_counted() {
     assert_eq!(panel.ip.as_deref(), Some("192.168.1.23"));
     assert_eq!(panel.display_name, "操作盤 1");
     assert_eq!(entry_of(&list, "commissioning").ip, None);
+    // Only an account session names an account.
+    assert_eq!(entry_of(&list, "alice").account_id, Some(1));
+    assert_eq!(panel.account_id, None);
     // Only the account was read from the store.
     assert_eq!(store.lookups.load(Ordering::SeqCst), lookups + 1);
     let wire = serde_json::to_value(&list).unwrap();
@@ -506,4 +509,23 @@ async fn the_current_session_and_grant_sessions_are_refused() {
     // end any account session, this one included.
     auth.revoke_session(&own, None).unwrap();
     assert!(!is_live(&auth, &admin).await);
+}
+
+/// The row names the account its session was made for. An account deleted and
+/// made again under the same name has another id: the old session is not
+/// listed any more, and the new one carries the new id (review of PR #1439).
+#[tokio::test]
+async fn a_row_carries_the_id_of_its_own_account_not_of_a_namesake() {
+    let store = FakeStore::default();
+    store.put("alice", "editor", 7, 0);
+    let auth = store.auth();
+    let _old = login_token(&auth, "alice", false).await;
+    assert_eq!(listed(&auth, None).await.sessions[0].account_id, Some(7));
+
+    store.put("alice", "editor", 12, 0);
+    assert!(listed(&auth, None).await.sessions.is_empty());
+    let _new = login_token(&auth, "alice", false).await;
+    let list = listed(&auth, None).await;
+    assert_eq!(list.sessions.len(), 1);
+    assert_eq!(list.sessions[0].account_id, Some(12));
 }

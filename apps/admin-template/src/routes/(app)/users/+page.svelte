@@ -35,6 +35,7 @@
 	import {
 		Eye,
 		KeyRound,
+		LogOut,
 		Pencil,
 		Plus,
 		ShieldAlert,
@@ -85,6 +86,7 @@
 	import { formatStoredDateTime } from '#lib/banto/dateTime.js';
 	import { roleLabel } from '#lib/banto/roleLabel.js';
 	import PermissionsField from './PermissionsField.svelte';
+	import { endAllConfirmText, endUserSessions } from '#lib/banto/sessionsAdmin.js';
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
 	import { sessionStore } from '#lib/session.svelte.js';
 	import { settings } from '#lib/settings.svelte.js';
@@ -788,6 +790,37 @@
 		}
 	}
 
+	// #1363: end every session of the account. Not a lock-out: the confirmation
+	// says so. On one's own account the current session stays.
+	let endingSessions = $state(false);
+	let endSessionsEl: HTMLDivElement | undefined = $state();
+
+	async function handleEndSessions(user: UserSummary): Promise<void> {
+		const { id: targetId, username } = user;
+		if (endingSessions || deleting) return;
+		const self = sessionStore.identity?.id === username;
+		const confirmed = await confirmAction({
+			title: m['settings.sessionsEndAll'](),
+			message: endAllConfirmText(username, self),
+			confirmLabel: m['settings.sessionsEndAll'](),
+			danger: true
+		});
+		if (!confirmed || endingSessions || deleting) return;
+		endingSessions = true;
+		try {
+			await endUserSessions(targetId, self);
+			notify('success', m['settings.sessionsEndedAll']({ username }));
+		} catch (err) {
+			notify('error', errorMessage(err));
+		} finally {
+			endingSessions = false;
+			await tick();
+			if (!document.activeElement || document.activeElement === document.body) {
+				endSessionsEl?.querySelector('button')?.focus();
+			}
+		}
+	}
+
 	async function handleDelete(): Promise<void> {
 		if (!selected || deleting) return;
 		// Cannot be undone: the user types the user name to confirm (Issue #556).
@@ -1054,6 +1087,19 @@
 									: undefined}
 							>
 								{selected.disabledAt ? m['users.enable']() : m['users.disable']()}
+							</Button>
+						</div>
+
+						<div class="danger-section" bind:this={endSessionsEl}>
+							<p class="note">{m['users.endSessionsDesc']()}</p>
+							<Button
+								variant="danger"
+								icon={LogOut}
+								onclick={() => selected && handleEndSessions(selected)}
+								loading={endingSessions}
+								disabled={deleting}
+							>
+								{m['settings.sessionsEndAll']()}
 							</Button>
 						</div>
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { formatStoredDateTime } from '#lib/banto/dateTime.js';
 import * as m from '#lib/paraglide/messages.js';
 import {
+	auditSessionFields,
 	auditDetailRest,
 	auditFieldLabel,
 	auditRefusalReason,
@@ -210,5 +211,34 @@ describe('the "must change the password" mark (Issue #1351)', () => {
 		const refused = JSON.stringify({ reason: 'password_change_required' });
 		expect(auditRefusalReason('login_failed', refused)).toBe('password_change_required');
 		expect(auditRefusalReason('issue_failed', refused)).toBe('password_change_required');
+	});
+});
+
+describe('the forced logout records (Issue #1363)', () => {
+	it('reads one ended session: user, kind and the time it started', () => {
+		const detail = JSON.stringify({
+			username: 'alice',
+			kind: 'account',
+			startedAt: '2026-01-02 03:04:05'
+		});
+		expect(auditSessionFields('revoke', 'sessions', detail)).toEqual([
+			{ label: m['common.username'](), value: 'alice' },
+			{ label: m['settings.sessionsColKind'](), value: m['settings.sessionKindAccount']() },
+			{
+				label: m['settings.sessionsColStarted'](),
+				value: formatStoredDateTime('2026-01-02 03:04:05')
+			}
+		]);
+	});
+
+	it('reads ending all of an account, and leaves other records alone', () => {
+		const detail = JSON.stringify({ username: 'alice', role: 'editor' });
+		expect(auditSessionFields('end_sessions', 'users', detail)).toEqual([
+			{ label: m['common.username'](), value: 'alice' },
+			{ label: m['common.role'](), value: m['role.editor']() }
+		]);
+		expect(auditSessionFields('delete', 'users', detail)).toBeNull();
+		expect(auditSessionFields('revoke', 'sessions', 'broken')).toBeNull();
+		expect(auditSessionFields('revoke', 'sessions', detail)).toBeNull();
 	});
 });

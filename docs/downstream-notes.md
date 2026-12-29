@@ -13,7 +13,11 @@
 
 ## 未リリース
 
-ログイン中のセッションの一覧と強制ログアウトの口（#1363）。DB の変更は無く、画面はまだ無い。
+ログイン中のセッションの一覧と強制ログアウトの口と画面（#1363）。DB の変更は無い。
+
+- **画面**（コピーしたテンプレートを取り込むとき）。`lib/banto/sessionsAdmin.ts`・`sessionsCard.svelte.ts`・`sessionKind.ts`、`routes/(app)/settings/SessionsCard.svelte`・`securityCards.ts`、`settings/+layout.ts`・`security/`、`users/+page.svelte`、`lib/resource/auditChanges.ts`、`audit-log/+page.svelte`、`messages/`（`settings.sessions*`・`settings.sessionKind*`・`users.endSessionsDesc`・`audit.*` の 3 件）。`@banto/admin-core` も同じ版に上げる（`TauriAuthProvider.runSessionCommand` を使う）。
+  - 設定 > セキュリティは、LAN の管理者にも出るようになる。セキュリティに自前のカードを足しているなら、`securityCards.ts` で出し分ける（今までの条件はデスクトップ版の認証モードのカードだけに残る）。
+  - 「全端末をログアウト」の対象は、行の `accountId` で決める（利用者名で引かない）。共通認証の参加のアプリのセッションと登録端末は `accountId` が `null` で、カードはこのボタンを出さない（一覧と 1 件だけ）。
 
 - **REST**。`users_router` を載せていれば、タグを上げるだけで `POST /api/users/{id}/end-sessions` が付く。一覧（`GET /api/sessions`）と 1 件の失効（`DELETE /api/sessions/{id}`）は、`banto_server::routes::sessions_router(audit, auth)` を自分のルーターに merge する（テンプレートの `api_router` にならう）。共通認証の参加のアプリも `sessions_router` は載せられる。
 - **Tauri**。アプリのコードなので、テンプレートの `sessions_list`・`sessions_revoke`・`users_end_sessions`（と `_body`・`users_end_sessions_as`・`EndSessionsResult`）を写し、`generate_handler!` に足す。一覧と 1 件の失効は内蔵サーバーの `AuthState`（`rest_auth`）に対して呼ぶ。自分の分を全部切ったときに窓を残すのは、新しい世代が「コマンドを確かめたときの世代 + 1」のときだけにする（`EndUserSessions::rebind_for`。世代を読み直して合わせない）。加えて、認証したときの slot の `seq` が変わっていないことも条件にする（途中でログアウトして入り直した窓は、同じ人・同じ世代でも別のセッション）。テンプレートの `rebind_own_session` にまとめ、既存の `change_own_password` も使うように直したので、写しているならそちらも取り込む（`Caller` の `session_seq`、`session_allowing_password_change` の 3 つ目の値）。`scripts/verify-architecture.mjs` を写しているなら、対の表に 3 つの行が要る。
