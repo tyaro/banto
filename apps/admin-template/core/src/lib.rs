@@ -19,6 +19,9 @@ pub mod items;
 // [scaffold:items] end
 // `pnpm banto add resource` declares each new resource's module above this
 // line (docs/recipes/add-resource.md).
+// [scaffold:line-items] begin
+pub mod quotes;
+// [scaffold:line-items] end
 // [banto:add-resource:core-mod]
 pub mod resources;
 pub mod rest;

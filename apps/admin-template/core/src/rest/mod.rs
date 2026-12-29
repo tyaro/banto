@@ -41,6 +41,13 @@
 //! | POST   | `/api/items/import`  | `ItemImportRow[]` | `ImportResult` (editor+, spec M15) |
 //! | POST   | `/api/items/bulk-delete` | `{ kind: "ids", items }` | `{ deleted }` (editor+, Issue #713) |
 // [scaffold:items] end
+// [scaffold:line-items] begin (Route table doc rows)
+//! | POST   | `/api/quotes/list`   | `ListParams`   | `ListResult<QuoteSummary>` (any role; no lines) |
+//! | GET    | `/api/quotes/{id}`   | -              | `Quote` (any role; with its lines, in order) |
+//! | POST   | `/api/quotes`        | `QuoteInput`   | `Quote` (editor+; `lines` saved with it, a sent `total` ignored, #1360) |
+//! | PUT    | `/api/quotes/{id}`   | `QuoteInput`   | `Quote` (editor+; `version` required -> 422 without it, stale -> 409 with `current` = the quote and its lines; `lines` replaces the lines, absent leaves them, `null` -> 422) |
+//! | DELETE | `/api/quotes/{id}?version=` | -       | 204 (editor+; `version` required -> 422 without it, stale -> 409; the lines go with it) |
+// [scaffold:line-items] end
 // [banto:add-resource:route-table]
 //! | GET    | `/api/users`         | -              | `UserSummary[]` (admin) |
 //! | POST   | `/api/users`         | `{username,password,displayName,role,mustChangePassword?}` | `UserIdentityView` (admin) |
@@ -328,6 +335,9 @@ mod login_notice;
 // [scaffold:items] begin
 mod items;
 // [scaffold:items] end
+// [scaffold:line-items] begin
+mod quotes;
+// [scaffold:line-items] end
 // [banto:add-resource:rest-mod]
 #[cfg(test)]
 mod tests;
@@ -552,6 +562,13 @@ pub fn resources_router(
     // Nothing reads these until the first resource is added.
     let _ = (&resources, &audit, &auth);
     Router::new()
+        // [scaffold:line-items] begin
+        .merge(quotes::quotes_router(
+            resources.quotes.clone(),
+            audit.clone(),
+            auth.clone(),
+        ))
+        // [scaffold:line-items] end
         // [banto:add-resource:rest-routers]
         .layer(middleware::from_fn(require_banto_client_header))
 }
