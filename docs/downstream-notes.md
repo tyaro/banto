@@ -45,6 +45,7 @@
   2. `src/routes/(app)/+layout.ts` に、セッションを確かめた直後の `redirect` を足す。
   3. **`(app)` の外に自前のルートがあるなら**、そのルートにはこの切り替えが効かない。アカウントのセッションでデータを読むルートは、`identity.passwordChangeRequired` のときに読まず、変更画面へ送るか案内を出す（テンプレートの `routes/panel/[id]` にならう）。
   4. ユーザー管理・監査ログの画面と、`messages/{ja,en}.json` の文言の鍵（changelog の「B」）。作成と再設定のチェックは初めからオンなので、画面からユーザーを作る試験は、そのアカウントを続けて使うならチェックを外す。
+  5. **独自の `AuthProvider` を使っているなら**、`changePassword` の省略できる 3 つ目の引数 `{ expectRevision }` を照合する。今の資格が、画面が確かめたときの版（`resolve()` の `current`）と違えば、要求を出さずに `{ success: false, superseded: true }` を返す。無視しても型は通るが、別のタブで別の人がログインした直後に、前の人の入力がその人の資格で送られることがある。`createHttpAuthProvider` と Tauri の provider は照合する。
 - **切れないもの**。無効にした人が発行した機械トークンは、発行者に結び付いていないので残る。要らなければ別に失効させる。パスワードなしで入る端末・公開の閲覧も、アカウントを使っていないので影響しない。無効にする前のバックアップへ復元すると、無効化は戻る（復元の後にやり直す）。
 - **確かめ方（変更の強制）**: 管理者で `PUT /api/users/{id}/must-change-password`（`{"mustChangePassword": true}`）を呼び、その人のセッションが切れること、ログインし直すと `GET /api/auth/identity` に `passwordChangeRequired: true` が付き、ほかの口が `403`（`password_change_required`）になること、`POST /api/auth/change-password` の後は同じセッションで使えること、監査に `require_password_change` が残ること。
 - **確かめ方**: 管理者で `PUT /api/users/{id}/disabled`（`{"disabled": true}`）を呼び、その人の LAN とデスクトップのセッションが次の操作で切れること、ログインがパスワード違いと同じ応答で断られること、監査に `disable` と、理由つきの `login_failed` が残ること。`{"disabled": false}` で戻し、前のセッションは戻らず、新しいログインは通ること。
