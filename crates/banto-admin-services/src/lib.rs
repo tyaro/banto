@@ -35,6 +35,11 @@
 //! wiring hands over. It adds no dependency (`sha2` was already one), so it
 //! is not behind a feature.
 //!
+//! [`trash`] (Issue #1361, docs/design/trash-design.md) keeps a deleted row's
+//! copy until it is restored or purged. Putting and taking join the caller's
+//! transaction, like `audit::record_on_sqlite`. It adds no dependency, so it
+//! is not behind a feature.
+//!
 //! [`log_file`] (Issue #1332) is the one module here that is not a service
 //! over a `Db`: a size-bounded log file fed from a byte stream, for an app
 //! that has no stderr (the desktop release build on Windows). std only.
@@ -66,6 +71,7 @@ pub mod rbac;
 pub mod settings;
 pub mod system_info;
 pub mod system_metrics;
+pub mod trash;
 pub mod ui_settings;
 pub mod users;
 

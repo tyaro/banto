@@ -36,6 +36,8 @@ pub mod stop_signal;
 mod joiner_set_tests;
 #[cfg(test)]
 mod message_overrides_tests;
+#[cfg(test)]
+mod trash_tests;
 
 // Theme C (docs/template-scope.md §7): the domain-agnostic services moved to
 // the shared `banto-admin-services` crate to shrink the surface a template

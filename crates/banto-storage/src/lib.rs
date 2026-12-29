@@ -36,7 +36,7 @@ pub mod sqlite;
 #[cfg(feature = "postgres")]
 pub mod postgres;
 
-pub use error::{not_found, storage_error};
+pub use error::{is_unique_violation, not_found, storage_error};
 pub use list_query::ColumnMap;
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]

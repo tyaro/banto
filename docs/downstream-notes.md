@@ -13,6 +13,13 @@
 
 ## 未リリース
 
+ごみ箱の土台（#1361）。表 `trash` が増える。まだどこからも使っていないので、動きは変わらない。
+
+- **migration をコピーする**。標準の組は `0026_trash.sql`、参加の組（`migrations-joiner-*`）は `0011_trash.sql`（どちらも SQLite・PostgreSQL）。自分の migration が同じ番号を使っているなら、取り込む側の番号を自分の最大の次に変える。後の版で、起動時の掃除とごみ箱の一覧がこの表を読むので、ごみ箱を使わないアプリも入れておく。
+- **`scripts/lib/migration-sets.mjs` を取り込んでいる下流**。土台の表の一覧に `trash` が入ったので、migration を入れないと `verify:architecture` の `foundation-tables-two-sets` が「土台の表が無い」で落ちる。
+- **`trash` という名前の表・リソースを既に持っている下流**。migration が衝突する。先に相談する（表の名前を変える案を出す）。
+- **バックアップ**。必須の表には入れていないので、この migration より前のバックアップも今までどおり戻せる。
+
 ログイン中のセッションの一覧と強制ログアウトの口と画面（#1363）。DB の変更は無い。
 
 - **画面**（コピーしたテンプレートを取り込むとき）。`lib/banto/sessionsAdmin.ts`・`sessionsCard.svelte.ts`・`sessionKind.ts`、`routes/(app)/settings/SessionsCard.svelte`・`securityCards.ts`、`settings/+layout.ts`・`security/`、`users/+page.svelte`、`lib/resource/auditChanges.ts`、`audit-log/+page.svelte`、`messages/`（`settings.sessions*`・`settings.sessionKind*`・`users.endSessionsDesc`・`audit.*` の 3 件）。`@banto/admin-core` も同じ版に上げる（`TauriAuthProvider.runSessionCommand` を使う）。
