@@ -880,3 +880,16 @@ describe('createHttpAuthProvider', () => {
 		});
 	});
 });
+
+describe('passwordChangeRequired (Issue #1351)', () => {
+	it('resolve() keeps the mark on the identity', async () => {
+		const identity = { id: 'u', name: 'U', permissions: [], passwordChangeRequired: true };
+		const fetchFn = vi
+			.fn()
+			.mockResolvedValueOnce(jsonResponse(200, { success: true, token: 't' }))
+			.mockResolvedValueOnce(jsonResponse(200, identity));
+		const provider = createHttpAuthProvider({ fetchFn, storage: 'memory' });
+		await provider.login({ username: 'u', password: 'password1' });
+		await expect(provider.resolve()).resolves.toMatchObject({ status: 'active', identity });
+	});
+});
