@@ -703,10 +703,10 @@ impl TrashService {
     /// [`PURGE_GRACE_HOURS`] before `now` (exactly that long ago goes; one
     /// second less stays).
     ///
-    /// Returns how many rows it deleted. The rest - marked too recently, not
-    /// there any more (a retry is fine), or never marked (still in the trash)
-    /// - is left alone and comes back from [`TrashService::pending_purges`]
-    /// as long as it is marked.
+    /// Returns how many rows it deleted. The rest is left alone: a row marked
+    /// too recently, one that is not there any more (a retry is fine), one
+    /// that was never marked (still in the trash). A marked row keeps coming
+    /// back from [`TrashService::pending_purges`].
     pub async fn finish_purge(&self, ids: &[i64], now: SystemTime) -> Result<u64, BantoError> {
         let cutoff = iso8601_utc_from_system_time(
             now.checked_sub(Duration::from_secs(PURGE_GRACE_HOURS * 60 * 60))

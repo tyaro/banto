@@ -152,7 +152,7 @@ async fn the_trash_works_on_the_standard_set() {
         .await
         .expect("init_db");
     round_trip_on(&db).await;
-    if let Db::Sqlite(pool) = &db {
+    if let Some(pool) = db.as_sqlite() {
         pool.close().await;
     }
 }

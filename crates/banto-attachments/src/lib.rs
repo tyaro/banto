@@ -1795,11 +1795,7 @@ pub(crate) mod tests {
     }
 
     async fn set_created_at(svc: &AttachmentsService, id: i64, created_at: &str) {
-        let pool = match &svc.db {
-            Db::Sqlite(pool) => pool,
-            #[cfg(feature = "postgres")]
-            Db::Postgres(_) => panic!("a SQLite fixture"),
-        };
+        let pool = svc.db.as_sqlite().expect("a SQLite fixture");
         sqlx::query("UPDATE attachments SET created_at = ? WHERE id = ?")
             .bind(created_at)
             .bind(id)
