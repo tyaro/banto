@@ -3824,6 +3824,92 @@ async fn s16_an_uncontested_login_installs_and_advances_seq() {
     assert_eq!(failed.seq, 1, "a failed login does not touch the slot");
 }
 
+/// Issue #1351: a desktop login that succeeds records the account's last
+/// login (`last_login_at` of the users list), moving no version and no
+/// epoch; a wrong password records nothing; and a login whose write fails is
+/// still a login.
+#[tokio::test]
+async fn a_desktop_login_records_the_last_login_and_survives_a_failed_write() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = app_state_in(&dir).await;
+    for name in ["b", "c"] {
+        state
+            .users
+            .create_user(name, SLOT_PASSWORD, name, Role::Admin)
+            .await
+            .unwrap();
+    }
+    let last_login = |name: &'static str| {
+        let users = state.users.clone();
+        async move {
+            users
+                .list_users()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|user| user.username == name)
+                .unwrap()
+        }
+    };
+    let before = last_login("b").await;
+    assert_eq!(before.last_login_at, None);
+
+    let failed = login_body(&state, "b".to_string(), "wrong-password".to_string())
+        .await
+        .expect("login");
+    assert!(!failed.success);
+    assert_eq!(last_login("b").await.last_login_at, None);
+
+    let result = login_body(&state, "b".to_string(), SLOT_PASSWORD.to_string())
+        .await
+        .expect("login");
+    assert!(result.success);
+    let after = last_login("b").await;
+    assert!(after.last_login_at.is_some());
+    assert_eq!(after.version, before.version);
+    // The session the login installed is the account's (its epoch is the one
+    // the login verified), and the other account is untouched.
+    require_role(&state, Role::Admin, "users")
+        .await
+        .expect("the session is live");
+    assert_eq!(last_login("c").await.last_login_at, None);
+    // The list the screen reads carries it as `lastLoginAt`.
+    let listed = serde_json::to_value(users_list_body(&state).await.unwrap()).unwrap();
+    let row = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|user| user["username"] == "b")
+        .unwrap();
+    assert_eq!(
+        row["lastLoginAt"],
+        serde_json::json!(after.last_login_at.clone().unwrap())
+    );
+
+    // A write that fails: the login still succeeds and installs the session.
+    logout_body(&state).await.expect("logout");
+    // A second handle on the same DB file; the trigger lives in the file.
+    let direct = admin_template_core::db::init_db(&dir.path().join("admin-template.sqlite3"))
+        .await
+        .expect("open the same database");
+    sqlx::query(
+        "CREATE TRIGGER refuse_last_login BEFORE UPDATE OF last_login_at ON users \
+         BEGIN SELECT RAISE(ABORT, 'last_login_at is read-only here'); END",
+    )
+    .execute(direct.as_sqlite().expect("sqlite"))
+    .await
+    .expect("create trigger");
+    let c_id = last_login("c").await.id;
+    state.users.record_login(c_id).await.unwrap_err();
+    let result = login_body(&state, "c".to_string(), SLOT_PASSWORD.to_string())
+        .await
+        .expect("login");
+    assert!(result.success);
+    let (session, _) = read_slot(&state);
+    assert!(is_account(&session, "c"));
+    assert_eq!(last_login("c").await.last_login_at, None);
+}
+
 /// S-17: a logout whose settings read is overtaken by a completed login
 /// must not clear that login's session, and records no `logout`.
 #[tokio::test]

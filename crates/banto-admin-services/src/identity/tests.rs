@@ -35,6 +35,7 @@ const SQLITE_BASE: &[&str] = &[
         kind TEXT NOT NULL DEFAULT 'account' CHECK (kind IN ('account', 'builtin')),
         account_uid TEXT UNIQUE,
         disabled_at TEXT,
+        last_login_at TEXT,
         CHECK ((kind = 'builtin') = (password_hash IS NULL)),
         CHECK ((kind = 'builtin') = (account_uid IS NULL))
     )",
@@ -76,7 +77,8 @@ const POSTGRES_BASE: &[&str] = &[
         role TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin','editor','viewer')),
         auth_epoch BIGINT NOT NULL DEFAULT 0,
         version BIGINT NOT NULL DEFAULT 1,
-        disabled_at TEXT
+        disabled_at TEXT,
+        last_login_at TEXT
     )",
     "CREATE TABLE user_permissions (
         user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1751,6 +1753,118 @@ async fn an_account_change_during_a_request_stops_the_assertion(b: &Bench) {
 
 type BeforeRecheckFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
+/// `users.last_login_at` of `username`（Issue #1351）。
+async fn last_login_of(b: &Bench, username: &str) -> Option<String> {
+    let sql = format!("SELECT last_login_at FROM users WHERE username = '{username}'");
+    match &b.db {
+        Db::Sqlite(pool) => {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(pool)
+                .await
+        }
+        #[cfg(feature = "postgres")]
+        Db::Postgres(pool) => {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(pool)
+                .await
+        }
+    }
+    .unwrap()
+}
+
+/// 最終ログイン（Issue #1351）: 証明を出したときだけ書く。断った要求（パスワード違い・無効・途中で無効化）
+/// では書かない。世代・版は動かない。書けなくても証明は出る。
+async fn the_last_login_is_recorded_only_when_an_assertion_is_issued(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    let alice = b.user("alice", Role::Editor).await;
+    let bob = b.user("bob", Role::Editor).await;
+
+    // 断った要求: パスワード違い。
+    let outcome = b
+        .login_as(&alarm, "alice", "wrong password", IP, false)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, LoginOutcome::InvalidCredentials { .. }));
+    assert_eq!(last_login_of(b, "alice").await, None);
+
+    // 断った要求: パスワードを確かめた後、署名の前に無効にされた。
+    let mut disabling = b.issuer.clone();
+    let (users, id) = (b.users.clone(), alice.id);
+    disabling.before_recheck = Some(Arc::new(move || -> BeforeRecheckFuture {
+        let users = users.clone();
+        Box::pin(async move {
+            users.set_disabled(id, true, None, None).await.unwrap();
+        })
+    }));
+    let outcome = disabling
+        .login(LoginRequest {
+            app_secret: alarm.secret.expose(),
+            username: "alice",
+            password: PASSWORD,
+            nonce: nonce(1),
+            client_ip: IP,
+            remember: false,
+        })
+        .await
+        .unwrap();
+    let LoginOutcome::InvalidCredentials { audit } = outcome else {
+        panic!("expected a refusal, got {outcome:?}");
+    };
+    assert_eq!(audit.detail["reason"], "account_changed");
+    assert_eq!(last_login_of(b, "alice").await, None);
+
+    // 断った要求: 無効なアカウント。
+    let outcome = b
+        .login_as(&alarm, "alice", PASSWORD, IP, false)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, LoginOutcome::InvalidCredentials { .. }));
+    assert_eq!(last_login_of(b, "alice").await, None);
+    b.advance(61);
+
+    // 証明を出した: 書く。世代は動かない（出した証明は、そのまま見直しを通る）。
+    b.users
+        .set_disabled(alice.id, false, None, None)
+        .await
+        .unwrap();
+    let before = b.users.get_by_username("alice").await.unwrap().unwrap();
+    let (assertion, _) = b.login(&alarm, "alice").await;
+    let stamp = last_login_of(b, "alice").await.expect("last_login_at");
+    assert!(stamp.len() >= 19, "{stamp}");
+    let after = b.users.get_by_username("alice").await.unwrap().unwrap();
+    assert_eq!(after.auth_epoch, before.auth_epoch);
+    assert!(matches!(
+        b.review(&alarm, &assertion).await,
+        ReviewOutcome::Renewed { .. }
+    ));
+    // 見直しは、ログインではない。ほかの人の行も動かない。
+    assert_eq!(last_login_of(b, "alice").await, Some(stamp));
+    assert_eq!(last_login_of(b, "bob").await, None);
+
+    // 書けなくても、証明は出る。
+    let refuse = match &b.db {
+        Db::Sqlite(_) => {
+            "CREATE TRIGGER refuse_last_login BEFORE UPDATE OF last_login_at ON users \
+             BEGIN SELECT RAISE(ABORT, 'last_login_at is read-only here'); END"
+        }
+        #[cfg(feature = "postgres")]
+        Db::Postgres(_) => {
+            "ALTER TABLE users ADD CONSTRAINT refuse_last_login \
+             CHECK (last_login_at IS NULL) NOT VALID"
+        }
+    };
+    match &b.db {
+        Db::Sqlite(pool) => sqlx::query(refuse).execute(pool).await.map(|_| ()),
+        #[cfg(feature = "postgres")]
+        Db::Postgres(pool) => sqlx::query(refuse).execute(pool).await.map(|_| ()),
+    }
+    .unwrap();
+    b.users.record_login(bob.id).await.unwrap_err();
+    let (_, audit) = b.login(&alarm, "bob").await;
+    assert_eq!((audit.action, audit.result), ("issue", "ok"));
+    assert_eq!(last_login_of(b, "bob").await, None);
+}
+
 /// 無効なアカウント（Issue #1351）: ログインは、パスワード違いと同じ答え・同じ数え方で、監査にだけ理由が
 /// 残る。見直しは `Revoked::Account`（新しい理由の値は増やさない）。有効に戻しても、前の証明は戻らない。
 async fn a_disabled_account_gets_no_assertion_and_its_review_is_revoked(b: &Bench) {
@@ -2234,6 +2348,7 @@ on_both_backends!(
     revoked_and_rotated_credentials_are_refused,
     a_disabled_account_gets_no_assertion_and_its_review_is_revoked,
     an_account_change_during_a_request_stops_the_assertion,
+    the_last_login_is_recorded_only_when_an_assertion_is_issued,
     throttle_is_keyed_by_aud_and_ip,
     throttle_bounds_rotation_per_ip_and_per_app,
     permission_delivery_is_bound_to_the_apps_kind,

@@ -1454,6 +1454,9 @@ async fn login_body(
                 None,
             )
             .await;
+            // Issue #1351: the last login, where the `login` row is. A
+            // write that fails is a warning line, never a refused login.
+            state.users.record_login_or_warn(identity.id).await;
             install_account_unless_auth_disabled(state, seq_at_entry, identity).await
         }
         refused => {
@@ -6806,6 +6809,11 @@ pub fn run() {
                                         None,
                                         Some(serde_json::json!({ "via": "autologin" })),
                                     ));
+                                    // Issue #1351: the stored password was
+                                    // verified, so this is a password login.
+                                    tauri::async_runtime::block_on(
+                                        users.record_login_or_warn(identity.id),
+                                    );
                                     Some(DesktopSession::Account(identity))
                                 }
                                 Ok(refused) => {

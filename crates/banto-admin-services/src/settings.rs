@@ -1262,7 +1262,8 @@ mod tests {
             "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
             // The columns "require login" reads (ADR-0034 §6).
             "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL DEFAULT 'someone', \
-             password_hash TEXT, role TEXT NOT NULL, kind TEXT NOT NULL, disabled_at TEXT)",
+             password_hash TEXT, role TEXT NOT NULL, kind TEXT NOT NULL, disabled_at TEXT, \
+             last_login_at TEXT)",
         ] {
             sqlx::query(sql)
                 .execute(

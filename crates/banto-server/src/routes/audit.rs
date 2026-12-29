@@ -7,7 +7,8 @@ use banto_admin_services::audit::AuditLogList;
 /// Wraps `UsersService::verify` as the async credential verifier
 /// `banto_server::AuthState::new` expects (spec §8.2), additionally
 /// recording a `login`/`login_failed` audit entry for every attempt (spec
-/// M14). Shared by `banto-serve` (the standalone REST dev server) and
+/// M14) and, for an accepted one, the account's `last_login_at` (Issue
+/// #1351). Shared by `banto-serve` (the standalone REST dev server) and
 /// `src-tauri`'s embedded LAN server auth state - both are `origin: "rest"`
 /// sessions (the Tauri webview's OWN session goes through the `auth_login`
 /// command instead, which records its own login/login_failed entries with
@@ -32,6 +33,9 @@ pub fn audited_credential_verifier(
                         identity.role.as_str(),
                     );
                     record_write(&audit, &actor, "login", "auth", None, None).await;
+                    // Issue #1351: the last login. A write that fails is a
+                    // warning line, never a refused login.
+                    users.record_login_or_warn(identity.id).await;
                     Some(Identity {
                         id: identity.username,
                         name: identity.display_name,

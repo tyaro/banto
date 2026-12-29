@@ -6416,6 +6416,139 @@ async fn a_session_of_an_account_disabled_without_an_epoch_change_is_refused() {
     assert!(auth.login("target", REVOCATION_PASSWORD).await.is_none());
 }
 
+/// `last_login_at` of every account, by username, straight from the table.
+async fn last_logins(
+    pool: &banto_storage::Db,
+) -> std::collections::BTreeMap<String, Option<String>> {
+    sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT username, last_login_at FROM users WHERE kind = 'account'",
+    )
+    .fetch_all(pool.as_sqlite().unwrap())
+    .await
+    .unwrap()
+    .into_iter()
+    .collect()
+}
+
+/// Issue #1351: a LAN login that succeeds records the account's last login
+/// (`lastLoginAt` of `GET /api/users`), moving no version; a wrong password
+/// and a disabled account record nothing.
+#[tokio::test]
+async fn a_rest_login_records_the_last_login_and_a_refused_one_does_not() {
+    let pool = migrate_memory().await.expect("migrate_memory");
+    let users = reserved_users(&pool);
+    let audit = AuditLogService::new(pool.clone());
+    for (name, role) in [
+        ("operator", Role::Admin),
+        ("target", Role::Editor),
+        ("disabled", Role::Editor),
+    ] {
+        users
+            .create_user(name, REVOCATION_PASSWORD, name, role)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE users SET disabled_at = datetime('now') WHERE username = 'disabled'")
+        .execute(pool.as_sqlite().unwrap())
+        .await
+        .unwrap();
+    let auth = user_auth_state(users.clone(), audit.clone());
+
+    // Refused: a wrong password, a disabled account, an unknown name.
+    assert!(auth.login("target", "wrong-password").await.is_none());
+    assert!(auth.login("disabled", REVOCATION_PASSWORD).await.is_none());
+    assert!(auth.login("nobody", REVOCATION_PASSWORD).await.is_none());
+    assert!(last_logins(&pool).await.values().all(Option::is_none));
+
+    let stamps_sql = "SELECT auth_epoch, version, updated_at FROM users WHERE username = 'target'";
+    let stamps: (i64, i64, String) = sqlx::query_as(stamps_sql)
+        .fetch_one(pool.as_sqlite().unwrap())
+        .await
+        .unwrap();
+    let token = auth
+        .login("target", REVOCATION_PASSWORD)
+        .await
+        .expect("login");
+    let recorded = last_logins(&pool).await;
+    let stamp = recorded["target"].clone().expect("last_login_at");
+    assert_eq!(recorded["operator"], None);
+    assert_eq!(recorded["disabled"], None);
+    let after: (i64, i64, String) = sqlx::query_as(stamps_sql)
+        .fetch_one(pool.as_sqlite().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(after, stamps);
+    // The session the login made is live (its epoch did not move).
+    assert!(auth.authenticate(&token).await.unwrap().is_some());
+
+    // On the wire: `lastLoginAt`, `null` for an account with no login.
+    let operator = auth
+        .login("operator", REVOCATION_PASSWORD)
+        .await
+        .expect("login");
+    let router = banto_server::routes::users_router(users.clone(), audit, auth.clone());
+    let response = router
+        .oneshot(get_auth("/api/users", &operator))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed = body_json(response).await;
+    let row = |name: &str| {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|user| user["username"] == name)
+            .unwrap_or_else(|| panic!("{name} in {listed}"))
+            .clone()
+    };
+    assert_eq!(row("target")["lastLoginAt"], json!(stamp));
+    assert!(row("operator")["lastLoginAt"].is_string());
+    assert!(row("disabled")
+        .as_object()
+        .unwrap()
+        .contains_key("lastLoginAt"));
+    assert_eq!(row("disabled")["lastLoginAt"], serde_json::Value::Null);
+}
+
+/// Issue #1351: a login whose `last_login_at` write fails is still a login -
+/// the session is made and the `login` audit row is there.
+#[tokio::test]
+async fn a_rest_login_succeeds_when_the_last_login_cannot_be_written() {
+    let pool = migrate_memory().await.expect("migrate_memory");
+    let users = reserved_users(&pool);
+    let audit = AuditLogService::new(pool.clone());
+    users
+        .create_user("target", REVOCATION_PASSWORD, "対象", Role::Admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER refuse_last_login BEFORE UPDATE OF last_login_at ON users \
+         BEGIN SELECT RAISE(ABORT, 'last_login_at is read-only here'); END",
+    )
+    .execute(pool.as_sqlite().unwrap())
+    .await
+    .unwrap();
+    // The trigger does refuse the write.
+    let target_id = users.get_by_username("target").await.unwrap().unwrap().id;
+    users.record_login(target_id).await.unwrap_err();
+
+    let auth = user_auth_state(users.clone(), audit);
+    let token = auth
+        .login("target", REVOCATION_PASSWORD)
+        .await
+        .expect("the login goes through");
+    assert!(auth.authenticate(&token).await.unwrap().is_some());
+    assert_eq!(last_logins(&pool).await["target"], None);
+    let logins: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log WHERE action = 'login' AND result = 'ok'",
+    )
+    .fetch_one(pool.as_sqlite().unwrap())
+    .await
+    .unwrap();
+    assert_eq!(logins, 1);
+}
+
 /// Issue #1351: `PUT /api/users/{id}/disabled` over REST - the admin floor
 /// (403 + `denied`), the refusals, the response and the 409 of
 /// `PUT /api/users/{id}`, the login answer of a disabled account (the one of
