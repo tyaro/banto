@@ -1433,7 +1433,11 @@ test('src-tauri の lib.rs・tests.rs で、items 専用の `ListResult` と `ex
 	// これは早期警報にすぎない: lib.rs で区画の外に `ListResult` が出るのは import の 1 行だけで、
 	// scaffold.mjs の swapText の置換元の文字列がずれたら早く知らせる。置換が実際に効くことは、
 	// 「minimal と display は 2 回適用しても成功する」が生成物で見ている。
-	const lines = lib.split('\n').filter((l) => /\bListResult\b/.test(l));
+	// 完全な経路で書いた行（`banto_core::ListResult<…>`。明細行の作例や、生成器が足すリソースの
+	// `<name>_list`）は import に頼らないので、items を外しても未使用にも未解決にもならない。
+	const lines = lib
+		.split('\n')
+		.filter((l) => /\bListResult\b/.test(l) && !/\bbanto_core::ListResult\b/.test(l));
 	const script = fs.readFileSync(scaffold, 'utf8');
 	for (const line of lines) {
 		assert.ok(
