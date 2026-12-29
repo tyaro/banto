@@ -34,6 +34,7 @@
 //! | 200 `issued`／`renewed` で、証明を確かめられた       | ① セッションを作る               | ① ロール・権限を入れ替える         |
 //! | 200 `revoked` と、知っている `reason`                | （来ない。来たら ④）             | ② セッションを切る                 |
 //! | 200 `invalid_credentials`                            | 違う資格情報（失敗を数える）     | （来ない。来たら ④）               |
+//! | 200 `password_change_required`（Issue #1351）        | 断る（発行元で変えるよう案内。失敗に数えない） | （来ない。来たら ④）  |
 //! | 429                                                  | 上限（`Retry-After` を写す）     | ④                                  |
 //! | 届かない（[`IssuerReply::Unreachable`]・時間切れ）   | ③ 503（`IdentityUnreachable`）   | ③ 最後の証明のまま通す（上限まで） |
 //! | 401・そのほかの状態・読めない本文・確かめられない証明 | ④ 503（`IdentityUnverified`）＋知らせる | ④ その要求を断る＋知らせる  |
@@ -655,7 +656,10 @@ impl JoinerAdminLoginProbe {
             .await
         {
             LoginOutcome::Success(token) => token,
-            LoginOutcome::InvalidCredentials => return Err(BantoError::Unauthorized),
+            // Issue #1351: 変更が済むまで、発行元の管理者とは確かめられない。
+            LoginOutcome::InvalidCredentials | LoginOutcome::PasswordChangeRequired => {
+                return Err(BantoError::Unauthorized)
+            }
             LoginOutcome::IdentityUnreachable => {
                 return Err(BantoError::Other("発行元に接続できません".into()))
             }
@@ -704,8 +708,12 @@ impl JoinerAdminLoginProbe {
 #[derive(Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 enum LoginAnswer {
-    Issued { assertion: String },
+    Issued {
+        assertion: String,
+    },
     InvalidCredentials,
+    /// パスワードは合っているが、変えるまで使えないアカウント（Issue #1351、D6）。証明は来ない。
+    PasswordChangeRequired,
 }
 
 #[derive(Deserialize)]
@@ -1553,6 +1561,19 @@ impl AuthState {
                 )
                 .await;
                 return LoginOutcome::InvalidCredentials;
+            }
+            // Issue #1351（D6）: 参加のアプリにはパスワードを変える口が無い。セッションを作らずに
+            // 断り、発行元で変えるよう案内する。監査は、試した名前と理由だけ（主体は無い: 証明が
+            // 無いので、誰であるかを確かめられていない）。
+            LoginAnswer::PasswordChangeRequired => {
+                crate::routes::record_login_failed_as(
+                    &shared.audit,
+                    role.login_origin,
+                    username,
+                    Some(serde_json::json!({ "reason": PASSWORD_CHANGE_REQUIRED_KIND })),
+                )
+                .await;
+                return LoginOutcome::PasswordChangeRequired;
             }
             LoginAnswer::Issued { assertion } => assertion,
         };

@@ -273,7 +273,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | F | [#1355](https://github.com/tyaro/banto/issues/1355) | 実装はマージ済み（実機の確認が残る） | [#1425](https://github.com/tyaro/banto/pull/1425)・[#1426](https://github.com/tyaro/banto/pull/1426)・[#1427](https://github.com/tyaro/banto/pull/1427) | 1 つ目（マージ済み）: 複数選択・ドロップ・画像の貼り付け。2 つ目（#1426、マージ済み）: 進捗の表示。3 つ目（#1427、マージ済み）: PDF の画面内表示。残りは実機の確認だけ |
 | F | [#1353](https://github.com/tyaro/banto/issues/1353) | マージ済み | [#1429](https://github.com/tyaro/banto/pull/1429)・[#1430](https://github.com/tyaro/banto/pull/1430) | 1 つ目（#1429、マージ済み）: 連動する選択肢。2 つ目（#1430、マージ済み）: 自動計算 |
 | F | [#1364](https://github.com/tyaro/banto/issues/1364) | マージ済み | [#1431](https://github.com/tyaro/banto/pull/1431) | 定義の `"machineTokens": true` で、生成する REST の口が機械トークンを受ける。既定は無効 |
-| U | [#1351](https://github.com/tyaro/banto/issues/1351) | 1 つ目 マージ済み・2 つ目 PR 作成済み | 設計: [#1432](https://github.com/tyaro/banto/pull/1432)、無効化: [#1433](https://github.com/tyaro/banto/pull/1433)、最終ログイン: [#1434](https://github.com/tyaro/banto/pull/1434) | [設計メモ](user-status-design.md)。D1〜D7 は 2026-12-28 に決定。無効化 → 最終ログイン → 変更の強制の 3 つの PR に分ける |
+| U | [#1351](https://github.com/tyaro/banto/issues/1351) | 1 つ目・2 つ目 マージ済み・3 つ目 サーバーの PR 作成済み（画面は次の PR） | 設計: [#1432](https://github.com/tyaro/banto/pull/1432)、無効化: [#1433](https://github.com/tyaro/banto/pull/1433)、最終ログイン: [#1434](https://github.com/tyaro/banto/pull/1434)、変更の強制（サーバー）: [#1435](https://github.com/tyaro/banto/pull/1435) | [設計メモ](user-status-design.md)。D1〜D7 は 2026-12-28 に決定。無効化 → 最終ログイン → 変更の強制の 3 つの PR に分ける |
 | U | [#1363](https://github.com/tyaro/banto/issues/1363) | 未着手 | | |
 | G | [#1360](https://github.com/tyaro/banto/issues/1360) | 未着手 | | |
 | G | [#1361](https://github.com/tyaro/banto/issues/1361) | 未着手 | | |

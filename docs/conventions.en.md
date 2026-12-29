@@ -738,9 +738,59 @@ without a runtime guard are **upheld by reviewing every call site**.
     not move `version`, `updated_at` or `auth_epoch`, and a write that fails or
     waits on a lock neither refuses nor holds up the login (`record_login_or_warn`
     waits for a bounded time).
+  - **A session whose account must change its password
+    (`users.must_change_password`, #1351) is let through by
+    `GET /api/auth/check`, `GET /api/auth/identity`,
+    `POST /api/auth/change-password` and `POST /api/auth/logout` only.**
+    Everything else refuses it (`require_auth` answers `403` with the body
+    `{ kind: "password_change_required", message }`). The public
+    `AuthState::authenticate` / `authenticate_with_permissions` do not pass such
+    a session (`Err(BantoError::Forbidden)`), and `revalidate` /
+    `revalidate_with_permissions` return `Ok(None)` (an open stream ends; the
+    session is kept). The three routes that pass it use the crate-internal
+    entries (`authenticate_gated` / `authorize_gated` with
+    `Authorized::allowing_password_change`); logout does not check the session.
+    Do not add another one (`auth/tests.rs`'s
+    `only_the_named_routes_let_a_pending_password_change_through` fails). The
+    mark is read from the database on every request; if it cannot be read the
+    request is refused and the session is kept. While the mark is set the
+    permissions are not read and `identity` reports none. A write that sets the
+    mark on an existing account advances `auth_epoch` in the same `UPDATE` (a
+    marked session always starts from a new login; reading the mark before
+    looking the row up relies on this). The account's own change carries the
+    `auth_epoch` it verified against and `disabled_at IS NULL` in the `UPDATE`'s
+    condition, and clears the mark in that `UPDATE`. The reader is
+    installed by `user_auth_state` and, on a state that has none, by
+    `users_router`, whose routes set the mark. An app that sets the mark
+    without either needs `with_password_change_reader`.
+    A route added later is picked up from the sources by the template's
+    `a_pending_password_change_is_refused_on_every_route_but_the_named_ones`
+    (`rest/tests.rs`).
+  - **On the desktop (Tauri) such a session is let through by `auth_check`,
+    `auth_identity`, `auth_resolve`, `auth_change_password` and `auth_logout`
+    only.** The entries that validate the session (`current_session`,
+    `current_session_at`, `authorized_session`, and on top of them
+    `require_role`, `require_role_with_permissions`, `require_permission`,
+    `require_config`, `session_permissions`) refuse it with
+    `BantoError::Forbidden` (no `denied` audit row). The entries that pass it
+    are `session_allowing_password_change` (`auth_check`,
+    `auth_change_password`), `displayed_session` (`auth_identity`) and
+    `resolve_body` (`auth_resolve`); only these three call
+    `Gated::allowing_password_change`. Logout does not check the session.
+    `read_session_source` reads the mark before the account's row (do not swap
+    the two). The no-login session has no mark. The events for the screen
+    (`banto://event`, `forward_events`) go through `current_session` too: none
+    is delivered without a session or while the mark is set, nor sent later. A
+    command added later is picked
+    up from `generate_handler!`'s list by
+    `a_pending_password_change_is_refused_by_every_command_but_the_named_ones`
+    (`src-tauri/src/tests.rs`); another entry or caller that passes such a
+    session fails
+    `only_the_named_functions_take_a_session_with_a_pending_password_change`.
   - **Access decisions never use the synchronous `verify`/`identity_for`**;
     they go through `authenticate` (`require_auth`). Routes not behind
-    `require_auth` (`check`/`identity`/`change-password`) call it themselves.
+    `require_auth` (`check`/`identity`/`change-password`) call the
+    crate-internal `authenticate_gated` / `authorize_gated` themselves.
   - **REST `AuthState`s for real accounts are built with
     `SessionValidation::Lookup`** (`user_auth_state`). `SessionValidation` is a
     required constructor argument with no default; `DisabledNoRevocation` is only

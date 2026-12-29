@@ -6158,6 +6158,23 @@ const REVOCATION_PASSWORD: &str = "password123";
 /// (admin, performs the changes), `target` (admin, the account changed) and
 /// `bystander` (editor, must never be affected).
 async fn router_with_user_sessions() -> (Router, UsersService) {
+    let bench = user_sessions_bench().await;
+    (bench.router, bench.users)
+}
+
+/// What [`router_with_user_sessions`] is built from, for a test that mounts
+/// more routers on the same state (Issue #1351).
+struct UserSessionsBench {
+    /// `api_router`.
+    router: Router,
+    users: UsersService,
+    pool: banto_storage::Db,
+    auth: AuthState,
+    audit: AuditLogService,
+    events: broadcast::Sender<ServerEvent>,
+}
+
+async fn user_sessions_bench() -> UserSessionsBench {
     let pool = migrate_memory().await.expect("migrate_memory");
     let (tx, _rx) = broadcast::channel(16);
     let items = ItemsService::new(pool.clone()).with_events(tx.clone());
@@ -6167,7 +6184,7 @@ async fn router_with_user_sessions() -> (Router, UsersService) {
     let attachments = unused_attachments_service(pool.clone());
     let system_info = SystemInfoService::new(pool.clone());
     let resources = AppResources::new(&pool, &tx);
-    let audit = AuditLogService::new(pool);
+    let audit = AuditLogService::new(pool.clone());
 
     users
         .create_user("operator", REVOCATION_PASSWORD, "操作者", Role::Admin)
@@ -6187,14 +6204,21 @@ async fn router_with_user_sessions() -> (Router, UsersService) {
         items,
         users: users.clone(),
         settings,
-        audit,
+        audit: audit.clone(),
         backup,
         attachments,
         system_info,
         metrics: None,
         resources,
     };
-    (api_router(services, auth, tx), users)
+    UserSessionsBench {
+        router: api_router(services, auth.clone(), tx.clone()),
+        users,
+        pool,
+        auth,
+        audit,
+        events: tx,
+    }
 }
 
 /// `POST /api/auth/login` - one call per "device". `remember` selects the
@@ -7563,4 +7587,787 @@ async fn admin_can_delete_a_backup_and_it_is_audited() {
         serde_json::from_str::<serde_json::Value>(detail).unwrap(),
         json!({ "sizeBytes": info["sizeBytes"] })
     );
+}
+
+// --- Issue #1351: an account that must change its password -----------------
+
+/// One `.route("<path>", <methods>)` found in the sources.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct DeclaredRoute {
+    /// Source file, relative to the repository root, with `/`.
+    file: String,
+    method: String,
+    path: String,
+}
+
+/// Every route the REST sources declare: the app's own (`src/rest`, where
+/// `pnpm banto add resource` puts its routers too) and `banto-server`'s. Read
+/// from the source text, because an axum `Router` cannot list its routes -
+/// so a route added later is in this list without anybody remembering to add
+/// it. Test code is left out (`tests.rs`, `tests/`, an inline `mod tests`).
+///
+/// A declaration this cannot read (a path that is not a string literal, a
+/// method router built elsewhere) is returned in the second list; the caller
+/// fails on it rather than skipping it.
+fn declared_routes() -> (Vec<DeclaredRoute>, Vec<String>) {
+    fn walk(dir: &std::path::Path, files: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read the source directory") {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" {
+                    walk(&path, files);
+                }
+            } else if name.ends_with(".rs") && name != "tests.rs" {
+                files.push(path);
+            }
+        }
+    }
+    let core = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo = core
+        .join("../../..")
+        .canonicalize()
+        .expect("repository root");
+    let mut files = Vec::new();
+    walk(&core.join("src").join("rest"), &mut files);
+    walk(&repo.join("crates/banto-server/src"), &mut files);
+
+    let mut routes = Vec::new();
+    let mut unreadable = Vec::new();
+    for file in files {
+        let relative = file
+            .canonicalize()
+            .unwrap()
+            .strip_prefix(&repo)
+            .expect("inside the repository")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("\r\n", "\n");
+        // An inline test module is the last item of its file.
+        let text = text
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .unwrap()
+            .to_string();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(".route(") {
+            rest = &rest[at + ".route(".len()..];
+            // Doc comments mention `.route(...)` too; a real call is followed
+            // by its path literal.
+            let arguments = rest.trim_start();
+            let Some(after_quote) = arguments.strip_prefix('"') else {
+                let line = arguments.lines().next().unwrap_or_default();
+                // Prose in a comment, e.g. "`.route(...)`", is not a call.
+                if !line.starts_with("...") && !line.starts_with('`') {
+                    unreadable.push(format!("{relative}: .route({line}"));
+                }
+                continue;
+            };
+            let Some(end) = after_quote.find('"') else {
+                continue;
+            };
+            let path = &after_quote[..end];
+            // An example in a doc comment (`.route("...", ...)`).
+            if !path.starts_with('/') {
+                continue;
+            }
+            // The method router: up to the parenthesis that closes `.route(`.
+            let mut depth = 1usize;
+            let mut body = String::new();
+            for ch in after_quote[end + 1..].chars() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                if depth == 0 {
+                    break;
+                }
+                body.push(ch);
+            }
+            let mut methods = Vec::new();
+            for method in ["get", "post", "put", "delete", "patch"] {
+                let call = format!("{method}(");
+                let mut from = 0;
+                while let Some(found) = body[from..].find(&call) {
+                    let at = from + found;
+                    let standalone = body[..at]
+                        .chars()
+                        .next_back()
+                        .is_none_or(|ch| !(ch.is_alphanumeric() || ch == '_'));
+                    if standalone && !methods.contains(&method) {
+                        methods.push(method);
+                    }
+                    from = at + call.len();
+                }
+            }
+            if methods.is_empty() {
+                unreadable.push(format!(
+                    "{relative}: .route(\"{path}\", ...) names no method"
+                ));
+            }
+            for method in methods {
+                routes.push(DeclaredRoute {
+                    file: relative.clone(),
+                    method: method.to_uppercase(),
+                    path: path.to_string(),
+                });
+            }
+        }
+    }
+    routes.sort();
+    routes.dedup();
+    (routes, unreadable)
+}
+
+/// `path` with every `{parameter}` filled in.
+fn concrete_path(path: &str) -> String {
+    path.split('/')
+        .map(|segment| {
+            if segment.starts_with("{*") {
+                "x"
+            } else if segment.starts_with('{') {
+                "1"
+            } else {
+                segment
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn route_request(route: &DeclaredRoute, token: Option<&str>) -> HttpRequest<Body> {
+    let mut request = HttpRequest::builder()
+        .method(route.method.as_str())
+        .uri(concrete_path(&route.path))
+        .header(CLIENT_HEADER.0, CLIENT_HEADER.1);
+    if let Some(token) = token {
+        request = request.header("Authorization", format!("Bearer {token}"));
+    }
+    if route.method == "GET" {
+        request.body(Body::empty()).unwrap()
+    } else {
+        request
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap()
+    }
+}
+
+/// Status and JSON body (`Null` when the body is not JSON) of one call.
+async fn route_answer(
+    router: &Router,
+    route: &DeclaredRoute,
+    token: Option<&str>,
+) -> (StatusCode, serde_json::Value) {
+    let response = router
+        .clone()
+        .oneshot(route_request(route, token))
+        .await
+        .unwrap();
+    let status = response.status();
+    // An event stream never ends; its status is all that is needed.
+    let is_stream = response
+        .headers()
+        .get("content-type")
+        .is_some_and(|value| value.as_bytes().starts_with(b"text/event-stream"));
+    if is_stream {
+        return (status, serde_json::Value::Null);
+    }
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+/// Every router the two servers mount (`bin/banto-serve.rs`, `src-tauri`'s
+/// `start_embedded_server`): `api_router` and the ones merged next to it.
+fn every_mounted_router(bench: &UserSessionsBench) -> Router {
+    // (`mut` is unused in a preset without the config drafts.)
+    #[allow(unused_mut)]
+    let mut router = bench
+        .router
+        .clone()
+        .merge(resources_router(
+            AppResources::new(&bench.pool, &bench.events),
+            bench.audit.clone(),
+            bench.auth.clone(),
+        ))
+        .merge(message_overrides_api_router(
+            crate::open_message_overrides(&bench.pool).expect("open_message_overrides"),
+            bench.audit.clone(),
+            bench.auth.clone(),
+        ));
+    // [scaffold:config-drafts] begin
+    router = router.merge(config_router(
+        ConfigDraftsService::new(bench.pool.clone(), crate::config_targets()),
+        bench.audit.clone(),
+        bench.auth.clone(),
+        bench.events.clone(),
+    ));
+    // [scaffold:config-drafts] end
+    router
+}
+
+/// The routes that take a session whose account must change its password
+/// (conventions section 6). Nothing else may.
+const PASSWORD_CHANGE_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/auth/check"),
+    ("GET", "/api/auth/identity"),
+    ("POST", "/api/auth/change-password"),
+    ("POST", "/api/auth/logout"),
+];
+
+/// The routes that need no session at all (they answer something other than
+/// `401` without a token). A session with a pending password change gets
+/// from them exactly what a visitor without a session gets.
+const SESSIONLESS_ROUTES: &[(&str, &str)] = &[
+    ("POST", "/api/auth/login"),
+    ("GET", "/api/auth/status"),
+    ("POST", "/api/auth/grant/{kind}"),
+    ("GET", "/api/health"),
+    ("GET", "/api/health/ready"),
+    ("GET", "/api/login-notice"),
+    ("GET", "/api/message-overrides"),
+];
+
+/// Source files whose routes this app's servers do not mount: the issuer's
+/// routes (feature `identity`, which the template does not turn on), the
+/// config drafts in a preset without them, and routes that only appear in
+/// documentation examples. A route of any OTHER file that answers `404` is a
+/// failure - it would otherwise be skipped without anybody noticing.
+const FILES_NOT_MOUNTED_HERE: &[&str] = &[
+    "crates/banto-server/src/identity.rs",
+    "crates/banto-server/src/routes/config_drafts.rs",
+];
+
+/// Issue #1351, the gate itself: a session whose account must change its
+/// password is answered `403` `password_change_required` by EVERY route that
+/// needs a session, except the four that exist to get out of that state.
+/// The routes come from the sources ([`declared_routes`]), so one added
+/// later is checked without being listed here; a new route that needs no
+/// session has to be added to [`SESSIONLESS_ROUTES`] by hand.
+#[tokio::test]
+async fn a_pending_password_change_is_refused_on_every_route_but_the_named_ones() {
+    let bench = user_sessions_bench().await;
+    let router = every_mounted_router(&bench);
+    let operator = rest_login(&router, "operator", REVOCATION_PASSWORD, false).await;
+
+    // An account created over REST with the mark logs in...
+    let created = router
+        .clone()
+        .oneshot(post_json_auth(
+            "/api/users",
+            &operator,
+            json!({
+                "username": "newcomer",
+                "password": "temporary-pass-1",
+                "displayName": "新人",
+                "role": "admin",
+                "mustChangePassword": true,
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::OK);
+    let marked = rest_login(&router, "newcomer", "temporary-pass-1", false).await;
+    let other_device = rest_login(&router, "newcomer", "temporary-pass-1", true).await;
+
+    let (routes, unreadable) = declared_routes();
+    assert!(
+        unreadable.is_empty(),
+        "route declarations this test cannot read: {unreadable:#?}"
+    );
+    let is = |list: &[(&str, &str)], route: &DeclaredRoute| {
+        list.contains(&(route.method.as_str(), route.path.as_str()))
+    };
+    let pending = |status: StatusCode, body: &serde_json::Value| {
+        status == StatusCode::FORBIDDEN
+            && body["kind"] == banto_server::PASSWORD_CHANGE_REQUIRED_KIND
+    };
+
+    // ...and is refused everywhere a session is needed.
+    let mut refused = Vec::new();
+    let mut seen_named = Vec::new();
+    let mut seen_sessionless = Vec::new();
+    for route in &routes {
+        let (anonymous, _) = route_answer(&router, route, None).await;
+        if is(PASSWORD_CHANGE_ROUTES, route) {
+            seen_named.push((route.method.as_str(), route.path.as_str()));
+            continue;
+        }
+        // (A sessionless route may answer `404` itself: an unknown grant.)
+        if anonymous == StatusCode::NOT_FOUND && !is(SESSIONLESS_ROUTES, route) {
+            assert!(
+                FILES_NOT_MOUNTED_HERE.contains(&route.file.as_str()),
+                "{route:?} is declared but answers 404: mount it in `every_mounted_router`"
+            );
+            continue;
+        }
+        let (status, body) = route_answer(&router, route, Some(&marked)).await;
+        if anonymous != StatusCode::UNAUTHORIZED {
+            assert!(
+                is(SESSIONLESS_ROUTES, route),
+                "{route:?} answers {anonymous} without a session: if that is meant, add it to \
+                 SESSIONLESS_ROUTES"
+            );
+            assert!(!pending(status, &body), "{route:?}");
+            seen_sessionless.push((route.method.as_str(), route.path.as_str()));
+            continue;
+        }
+        assert!(
+            pending(status, &body),
+            "{route:?} answered {status} {body} to a session with a pending password change"
+        );
+        assert_eq!(
+            body["message"],
+            banto_server::PASSWORD_CHANGE_REQUIRED_MESSAGE
+        );
+        refused.push(route.clone());
+    }
+    // The lists above name real routes (a renamed route must not leave a
+    // stale exemption behind), and the scan did find the app's routes.
+    seen_named.sort();
+    let mut named = PASSWORD_CHANGE_ROUTES.to_vec();
+    named.sort();
+    assert_eq!(seen_named, named);
+    seen_sessionless.sort();
+    let mut sessionless = SESSIONLESS_ROUTES.to_vec();
+    sessionless.sort();
+    assert_eq!(seen_sessionless, sessionless);
+    assert!(
+        refused.len() >= 50,
+        "only {} routes: {refused:#?}",
+        refused.len()
+    );
+    for needed in [
+        ("GET", "/api/users"),
+        ("PUT", "/api/users/{id}/must-change-password"),
+        ("GET", "/api/events"),
+        ("GET", "/api/ui-settings/{key}"),
+        ("POST", "/api/backups/restore"),
+        ("GET", "/api/backups/{fileName}"),
+        ("GET", "/api/audit-log/config"),
+        ("GET", "/api/machine-tokens"),
+    ] {
+        assert!(
+            refused
+                .iter()
+                .any(|route| (route.method.as_str(), route.path.as_str()) == needed),
+            "{needed:?} was not among the refused routes: {refused:#?}"
+        );
+    }
+    // The refusals are not audited (like a `401`).
+    let rows = audit_rows_as(&router, &operator).await;
+    assert!(
+        rows.iter()
+            .all(|row| row["actorUsername"] != "newcomer" || row["action"] == "login"),
+        "{rows:#?}"
+    );
+
+    // The named routes answer it.
+    assert!(rest_check(&router, &marked).await);
+    let identity = body_json(
+        router
+            .clone()
+            .oneshot(get_auth("/api/auth/identity", &marked))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(identity["id"], "newcomer");
+    assert_eq!(identity["passwordChangeRequired"], true);
+    assert_eq!(identity["permissions"], json!([]));
+
+    // The change: the same password is refused while the mark is set...
+    let change = |token: &str, current: &str, new: &str| {
+        let request = post_json_auth(
+            "/api/auth/change-password",
+            token,
+            json!({ "currentPassword": current, "newPassword": new }),
+        );
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            (response.status(), body_json(response).await)
+        }
+    };
+    let (status, body) = change(&marked, "temporary-pass-1", "temporary-pass-1").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["field_errors"][0]["field"], "newPassword");
+    let (status, body) = change(&marked, "wrong-password", "my-own-password-1").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["field_errors"][0]["field"], "currentPassword");
+    assert_eq!(
+        identity_of(&router, &marked).await["passwordChangeRequired"],
+        true
+    );
+
+    // ...and a real one clears it: the SAME session now works everywhere,
+    let (status, body) = change(&marked, "temporary-pass-1", "my-own-password-1").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let identity = identity_of(&router, &marked).await;
+    assert!(
+        identity.get("passwordChangeRequired").is_none(),
+        "{identity}"
+    );
+    // (The reads only: this is not the place to delete accounts or to take
+    // backups. One guard decides for every method of a router.)
+    for route in refused.iter().filter(|route| route.method == "GET") {
+        let (status, body) = route_answer(&router, route, Some(&marked)).await;
+        assert!(!pending(status, &body), "{route:?} after the change");
+        assert_ne!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{route:?} after the change"
+        );
+    }
+    assert_eq!(
+        status_of(&router, get_auth("/api/users", &marked)).await,
+        StatusCode::OK
+    );
+    // the account's other session ended,
+    assert_eq!(
+        status_of(&router, get_auth("/api/users", &other_device)).await,
+        StatusCode::UNAUTHORIZED
+    );
+    // and the row says so.
+    let row = user_row(&router, &operator, "newcomer").await;
+    assert_eq!(row["mustChangePassword"], false);
+
+    // The audit rows: the creation names the mark, the change names nothing.
+    let rows = audit_rows_as(&router, &operator).await;
+    let create = rows
+        .iter()
+        .find(|row| row["action"] == "create" && row["resource"] == "users")
+        .expect("the create row");
+    let detail: serde_json::Value =
+        serde_json::from_str(create["detail"].as_str().unwrap()).unwrap();
+    assert!(
+        detail["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["field"] == "mustChangePassword" && change["after"] == true),
+        "{detail}"
+    );
+    let changed = rows
+        .iter()
+        .find(|row| row["action"] == "password_change")
+        .expect("the password_change row");
+    assert_eq!(changed["actorUsername"], "newcomer");
+    assert_eq!(changed["detail"], serde_json::Value::Null);
+    let text = serde_json::to_string(&rows).unwrap();
+    assert!(!text.contains("temporary-pass") && !text.contains("my-own-password"));
+
+    // Logout, the fourth named route, with a session that is marked again.
+    let newcomer_id = row["id"].as_i64().unwrap();
+    let marked_again = mark_over_rest(&router, &operator, newcomer_id, true).await;
+    assert_eq!(marked_again.0, StatusCode::OK, "{}", marked_again.1);
+    let session = rest_login(&router, "newcomer", "my-own-password-1", false).await;
+    assert_eq!(
+        route_answer(
+            &router,
+            &DeclaredRoute {
+                file: String::new(),
+                method: "GET".into(),
+                path: "/api/users".into(),
+            },
+            Some(&session),
+        )
+        .await
+        .1["kind"],
+        banto_server::PASSWORD_CHANGE_REQUIRED_KIND
+    );
+    let logout = router
+        .clone()
+        .oneshot(post_json_auth("/api/auth/logout", &session, json!({})))
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::OK);
+    assert!(!rest_check(&router, &session).await);
+    let rows = audit_rows_as(&router, &operator).await;
+    let logouts: Vec<_> = rows
+        .iter()
+        .filter(|row| row["action"] == "logout" && row["actorUsername"] == "newcomer")
+        .collect();
+    assert_eq!(
+        logouts.len(),
+        1,
+        "the logout of a marked session is audited"
+    );
+}
+
+async fn identity_of(router: &Router, token: &str) -> serde_json::Value {
+    body_json(
+        router
+            .clone()
+            .oneshot(get_auth("/api/auth/identity", token))
+            .await
+            .unwrap(),
+    )
+    .await
+}
+
+/// The `GET /api/users` row of `username`, read as `admin`.
+async fn user_row(router: &Router, admin: &str, username: &str) -> serde_json::Value {
+    let list = body_json(
+        router
+            .clone()
+            .oneshot(get_auth("/api/users", admin))
+            .await
+            .unwrap(),
+    )
+    .await;
+    list.as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == username)
+        .unwrap_or_else(|| panic!("no row of {username}: {list}"))
+        .clone()
+}
+
+/// `PUT /api/users/{id}/must-change-password`.
+async fn mark_over_rest(
+    router: &Router,
+    token: &str,
+    id: i64,
+    required: bool,
+) -> (StatusCode, serde_json::Value) {
+    let response = router
+        .clone()
+        .oneshot(put_json(
+            &format!("/api/users/{id}/must-change-password"),
+            token,
+            json!({ "mustChangePassword": required }),
+        ))
+        .await
+        .unwrap();
+    (response.status(), body_json(response).await)
+}
+
+/// Issue #1351 (cross-review of PR #1435): an app that builds its
+/// `AuthState` by hand and forgets `with_password_change_reader`. The routes
+/// that set the mark bring the enforcement with them - to every clone of the
+/// state, the routes of other routers included - so the account cannot just
+/// log in again with the temporary password and go on.
+#[tokio::test]
+async fn a_hand_built_auth_state_enforces_the_mark_its_users_router_sets() {
+    let pool = migrate_memory().await.expect("migrate_memory");
+    let users = reserved_users(&pool);
+    let audit = AuditLogService::new(pool.clone());
+    for name in ["operator", "target"] {
+        users
+            .create_user(name, REVOCATION_PASSWORD, name, Role::Admin)
+            .await
+            .unwrap();
+    }
+    let target_id = users.get_by_username("target").await.unwrap().unwrap().id;
+    let auth = AuthState::new(
+        audited_credential_verifier(users.clone(), audit.clone()),
+        SessionValidation::lookup(banto_server::routes::user_session_lookup(users.clone())),
+    );
+    // An app's own route, guarded by a clone made before `users_router`.
+    let router = axum::Router::new()
+        .route("/api/own", axum::routing::get(|| async { "data" }))
+        .layer(axum::middleware::from_fn_with_state(
+            auth.clone(),
+            banto_server::require_auth,
+        ))
+        .merge(banto_server::routes::users_router(
+            users,
+            audit,
+            auth.clone(),
+        ));
+    let status_of = |token: String| {
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(get_auth("/api/own", &token)).await.unwrap();
+            response.status()
+        }
+    };
+
+    let operator = auth.login("operator", REVOCATION_PASSWORD).await.unwrap();
+    let old = auth.login("target", REVOCATION_PASSWORD).await.unwrap();
+    assert_eq!(status_of(old.clone()).await, StatusCode::OK);
+    let response = router
+        .clone()
+        .oneshot(put_json(
+            &format!("/api/users/{target_id}/must-change-password"),
+            &operator,
+            json!({ "mustChangePassword": true }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    assert_eq!(status_of(old).await, StatusCode::UNAUTHORIZED);
+    let fresh = auth.login("target", REVOCATION_PASSWORD).await.unwrap();
+    assert_eq!(status_of(fresh).await, StatusCode::FORBIDDEN);
+    assert_eq!(status_of(operator).await, StatusCode::OK);
+}
+
+/// Issue #1351: `PUT /api/users/{id}/must-change-password` and the
+/// `mustChangePassword` of a reset over REST - the admin floor, the refusals,
+/// the `409`, what happens to the account's sessions, and the audit rows.
+#[tokio::test]
+async fn the_mark_is_set_and_cleared_over_rest() {
+    let (router, users) = router_with_user_sessions().await;
+    let operator = rest_login(&router, "operator", REVOCATION_PASSWORD, false).await;
+    let bystander = rest_login(&router, "bystander", REVOCATION_PASSWORD, false).await;
+    let old_session = rest_login(&router, "target", REVOCATION_PASSWORD, true).await;
+    let operator_id = users.get_by_username("operator").await.unwrap().unwrap().id;
+    let target_id = users.get_by_username("target").await.unwrap().unwrap().id;
+    let builtin_id = user_row(&router, &operator, "admin").await["id"]
+        .as_i64()
+        .unwrap();
+    let path = format!("/api/users/{target_id}/must-change-password");
+    let call = |token: &str, path: &str, body: serde_json::Value| {
+        let request = put_json(path, token, body);
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            (response.status(), body_json(response).await)
+        }
+    };
+
+    // The admin floor.
+    let (status, body) = call(&bystander, &path, json!({ "mustChangePassword": true })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["kind"], "forbidden");
+    // Oneself, the built-in row, nobody, a stale version: nothing changes.
+    let (status, _) = mark_over_rest(&router, &operator, operator_id, true).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let (status, body) = mark_over_rest(&router, &operator, builtin_id, true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, _) = mark_over_rest(&router, &operator, 9999, true).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = call(
+        &operator,
+        &path,
+        json!({ "mustChangePassword": true, "version": 99 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["current"]["mustChangePassword"], false);
+    assert_eq!(
+        status_of(&router, get_auth("/api/users", &old_session)).await,
+        StatusCode::OK
+    );
+
+    // Set: the row with its permissions, a bumped version...
+    let (status, body) = call(
+        &operator,
+        &path,
+        json!({ "mustChangePassword": true, "version": 1 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["mustChangePassword"], true);
+    assert_eq!(body["version"], 2);
+    assert_eq!(body["permissions"], json!([]));
+    // ...the session from before the mark has ended,
+    assert_eq!(
+        status_of(&router, get_auth("/api/users", &old_session)).await,
+        StatusCode::UNAUTHORIZED
+    );
+    // and one from a login after it is held to the mark.
+    let session = rest_login(&router, "target", REVOCATION_PASSWORD, false).await;
+    let refused = router
+        .clone()
+        .oneshot(get_auth("/api/users", &session))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        body_json(refused).await["kind"],
+        banto_server::PASSWORD_CHANGE_REQUIRED_KIND
+    );
+    // Asked again: the same row, and no second audit row (below).
+    let (status, body) = mark_over_rest(&router, &operator, target_id, true).await;
+    assert_eq!((status, &body["version"]), (StatusCode::OK, &json!(2)));
+
+    // Cleared: the SAME session works (the epoch did not move).
+    let (status, body) = mark_over_rest(&router, &operator, target_id, false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["mustChangePassword"], false);
+    assert_eq!(
+        status_of(&router, get_auth("/api/users", &session)).await,
+        StatusCode::OK
+    );
+
+    // A reset with the mark sets it; one without clears it.
+    let reset = |must_change: Option<bool>| {
+        let mut body = json!({ "newPassword": "temporary-pass-1" });
+        if let Some(must_change) = must_change {
+            body["mustChangePassword"] = json!(must_change);
+        }
+        let request = post_json_auth(
+            &format!("/api/users/{target_id}/reset-password"),
+            &operator,
+            body,
+        );
+        let router = router.clone();
+        async move { router.oneshot(request).await.unwrap().status() }
+    };
+    assert_eq!(reset(Some(true)).await, StatusCode::OK);
+    assert_eq!(
+        user_row(&router, &operator, "target").await["mustChangePassword"],
+        true
+    );
+    let session = rest_login(&router, "target", "temporary-pass-1", false).await;
+    assert_eq!(
+        status_of(&router, get_auth("/api/users", &session)).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(reset(None).await, StatusCode::OK);
+    assert_eq!(
+        user_row(&router, &operator, "target").await["mustChangePassword"],
+        false
+    );
+    assert_eq!(reset(None).await, StatusCode::OK);
+
+    // The audit rows of `target`, oldest first.
+    let rows = audit_rows_as(&router, &operator).await;
+    let target_entity = target_id.to_string();
+    let mut rows: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["resource"] == "users"
+                && row["entityId"] == target_entity.as_str()
+                && row["action"] != "denied"
+        })
+        .collect();
+    rows.sort_by_key(|row| row["id"].as_i64());
+    let summary: Vec<(String, serde_json::Value)> = rows
+        .iter()
+        .map(|row| {
+            let changes = row["detail"]
+                .as_str()
+                .map(|detail| serde_json::from_str::<serde_json::Value>(detail).unwrap())
+                .map(|detail| detail["changes"].clone())
+                .unwrap_or(serde_json::Value::Null);
+            (row["action"].as_str().unwrap().to_string(), changes)
+        })
+        .collect();
+    let mark = |before: bool, after: bool| json!([{ "field": "mustChangePassword", "before": before, "after": after }]);
+    assert_eq!(
+        summary,
+        vec![
+            ("require_password_change".to_string(), mark(false, true)),
+            ("clear_password_change".to_string(), mark(true, false)),
+            ("password_reset".to_string(), mark(false, true)),
+            ("password_reset".to_string(), mark(true, false)),
+            // A reset that leaves the mark alone says only that it happened.
+            ("password_reset".to_string(), serde_json::Value::Null),
+        ]
+    );
+    assert!(!serde_json::to_string(&rows)
+        .unwrap()
+        .contains("temporary-pass"));
 }

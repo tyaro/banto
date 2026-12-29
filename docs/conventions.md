@@ -692,9 +692,47 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
     だけ書く。** `verify`・`verify_login` の中では書かず、`version`・`updated_at`・`auth_epoch`
     を動かさず、書けなくても、ロックで待たされても、ログインを断らない・止めない
     （`record_login_or_warn` が上限つきで待つ）。
+  - **「パスワードの変更が必要」の印（`users.must_change_password`。#1351）のあるセッションを
+    通すのは、`GET /api/auth/check`・`GET /api/auth/identity`・
+    `POST /api/auth/change-password`・`POST /api/auth/logout` だけ。** ほかは全部断る
+    （`require_auth` は `403`、本文 `{ kind: "password_change_required", message }`）。
+    公開の `AuthState::authenticate`・`authenticate_with_permissions` は印のあるセッションを
+    通さず（`Err(BantoError::Forbidden)`）、`revalidate`・`revalidate_with_permissions` は
+    `Ok(None)` を返す（開いているストリームは閉じる。セッションは残す）。通す 3 つのルートは
+    クレートの中だけの入口（`authenticate_gated`・`authorize_gated` と
+    `Authorized::allowing_password_change`）を使い、ログアウトはセッションを確かめない。通す口を
+    増やさない（増やすと `auth/tests.rs` の
+    `only_the_named_routes_let_a_pending_password_change_through` が落ちる）。印は要求のたびに
+    DB から読み、読めなければ要求を断る（セッションは残す）。印の間は権限を読まず、`identity` の
+    `permissions` は空にする。今あるアカウントに印を付ける書き込みは、同じ `UPDATE` で
+    `auth_epoch` を増やす（印のあるセッションは必ず新しいログインから始まる。印を先に読んで
+    から行を照合する順は、これを前提にしている）。本人の変更は、確かめたときの `auth_epoch` と
+    `disabled_at IS NULL` を `UPDATE` の条件に入れ、同じ `UPDATE` で印を外す。`AuthState` の
+    判定の読み手は `user_auth_state` と、印を付ける口を持つ `users_router`（まだ無いときだけ）が
+    入れる。どちらも使わずに印を付けるなら `with_password_change_reader` を足す。
+    ルートを足したときは、テンプレートの `rest/tests.rs` の
+    `a_pending_password_change_is_refused_on_every_route_but_the_named_ones` がソースから
+    拾って確かめる。
+  - **デスクトップ（Tauri）で印のあるセッションを通すのは、`auth_check`・`auth_identity`・
+    `auth_resolve`・`auth_change_password`・`auth_logout` だけ。** セッションを確かめる入口
+    （`current_session`・`current_session_at`・`authorized_session` と、その上の
+    `require_role`・`require_role_with_permissions`・`require_permission`・`require_config`・
+    `session_permissions`）は、印のあるセッションを `BantoError::Forbidden` で断る（監査の
+    `denied` は作らない）。通す口は `session_allowing_password_change`（`auth_check`・
+    `auth_change_password`）・`displayed_session`（`auth_identity`）・`resolve_body`
+    （`auth_resolve`）で、`Gated::allowing_password_change` を呼ぶのはこの 3 つだけ。
+    ログアウトはセッションを確かめない。印は `read_session_source` がアカウントの行より先に
+    読む（順を入れ替えない）。ログイン不要モードのセッションには印が無い。画面への
+    知らせ（`banto://event`。`forward_events`）も `current_session` を通し、セッションが無い間・
+    印のある間は届けない（後からも送らない）。コマンドを足した
+    ときは、`src-tauri/src/tests.rs` の
+    `a_pending_password_change_is_refused_by_every_command_but_the_named_ones` が
+    `generate_handler!` の一覧から拾って確かめ、通す口や呼び手を増やすと
+    `only_the_named_functions_take_a_session_with_a_pending_password_change` が落ちる。
   - **アクセスの判断に同期の `verify`/`identity_for` を使わない。**
     `authenticate`（`require_auth`）を通す。`require_auth` の外にあるルート
-    （`check`/`identity`/`change-password`）は自分で呼ぶ。
+    （`check`/`identity`/`change-password`）は、クレートの中の `authenticate_gated`・
+    `authorize_gated` を自分で呼ぶ。
   - **実アカウントの REST `AuthState` は `SessionValidation::Lookup` で組み立てる**
     （`user_auth_state`）。`SessionValidation` はコンストラクタの必須引数で既定値は
     無い。`DisabledNoRevocation` はアカウントの保存先を持たないテスト・公開閲覧専用

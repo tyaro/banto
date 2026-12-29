@@ -2133,6 +2133,206 @@ async fn concurrent_admin_removals_on_postgres(url: &str) {
     first.record_login(target.id).await.unwrap();
     first.delete_user(target.id, None).await.unwrap();
 
+    // Issue #1351 on PostgreSQL: "must change the password". The BOOLEAN
+    // column, the epoch of the same UPDATE, the reset and the own change.
+    type Mark = (bool, i64, i64);
+    const MARK_SQL: &str =
+        "SELECT must_change_password, auth_epoch, version FROM users WHERE id = $1";
+    let mark_of = |id: i64| {
+        let control = control.clone();
+        async move {
+            sqlx::query_as::<_, Mark>(MARK_SQL)
+                .bind(id)
+                .fetch_one(&control)
+                .await
+                .unwrap()
+        }
+    };
+    let plain = first
+        .create_user("mark-me", "password123", "対象", Role::Editor)
+        .await
+        .unwrap();
+    let e = plain.auth_epoch;
+    assert_eq!(mark_of(plain.id).await, (false, e, 1));
+    assert!(!first.password_change_required(plain.id).await.unwrap());
+    // Set: the epoch and the version move with it.
+    let (before, after) = first
+        .set_must_change_password(plain.id, true, Some(survivor.id), Some(1))
+        .await
+        .unwrap();
+    assert!(!before.must_change_password && after.must_change_password);
+    assert_eq!(mark_of(plain.id).await, (true, e + 1, 2));
+    assert!(second.password_change_required(plain.id).await.unwrap());
+    assert!(
+        second
+            .list_users()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|user| user.id == plain.id)
+            .unwrap()
+            .must_change_password
+    );
+    // Asked again: nothing moves. A stale version: a conflict.
+    first
+        .set_must_change_password(plain.id, true, None, None)
+        .await
+        .unwrap();
+    assert_eq!(mark_of(plain.id).await, (true, e + 1, 2));
+    first
+        .set_must_change_password(plain.id, false, None, Some(1))
+        .await
+        .expect_err("stale version");
+    // Oneself and the built-in row are refused.
+    first
+        .set_must_change_password(plain.id, true, Some(plain.id), None)
+        .await
+        .expect_err("not oneself");
+    first
+        .set_must_change_password(builtin_id, true, None, None)
+        .await
+        .expect_err("not the built-in row");
+    // Cleared: the epoch stays (the session of the account goes on).
+    first
+        .set_must_change_password(plain.id, false, None, Some(2))
+        .await
+        .unwrap();
+    assert_eq!(mark_of(plain.id).await, (false, e + 1, 3));
+    // A reset sets it or clears it; the epoch moves either way.
+    first
+        .reset_password_with_password_change(plain.id, "temporary-pass-1", true)
+        .await
+        .unwrap();
+    assert_eq!(mark_of(plain.id).await, (true, e + 2, 4));
+    // The account still logs in, and the same password is no change.
+    assert!(first
+        .verify("mark-me", "temporary-pass-1")
+        .await
+        .unwrap()
+        .is_some());
+    first
+        .change_password("mark-me", "temporary-pass-1", "temporary-pass-1")
+        .await
+        .expect_err("the same password while the mark is set");
+    assert_eq!(mark_of(plain.id).await, (true, e + 2, 4));
+    // The own change clears it.
+    first
+        .change_password("mark-me", "temporary-pass-1", "my-own-password-1")
+        .await
+        .unwrap();
+    assert_eq!(mark_of(plain.id).await, (false, e + 3, 5));
+    // Without the mark the same password is accepted, as before.
+    first
+        .change_password("mark-me", "my-own-password-1", "my-own-password-1")
+        .await
+        .unwrap();
+    assert_eq!(mark_of(plain.id).await, (false, e + 4, 5));
+    first
+        .reset_password(plain.id, "temporary-pass-2")
+        .await
+        .unwrap();
+    assert_eq!(mark_of(plain.id).await, (false, e + 5, 5));
+    // An account created with the mark.
+    let marked = first
+        .create_user_with_password_change("born-marked", "password123", "新人", Role::Viewer, true)
+        .await
+        .unwrap();
+    assert_eq!(mark_of(marked.id).await, (true, marked.auth_epoch, 1));
+
+    // A change of one's own password that has verified the current one, and
+    // an administrator who then marks (or disables) the account before the
+    // write: the change writes nothing. The administrator's UPDATE is held
+    // open here until the change is waiting on the row, so the order is the
+    // one described and not a matter of timing.
+    for disable in [false, true] {
+        let name = if disable { "race-disable" } else { "race-mark" };
+        let racer = first
+            .create_user(name, "password123", "競合", Role::Editor)
+            .await
+            .unwrap();
+        let mut admin = control.begin().await.unwrap();
+        let sql = if disable {
+            "UPDATE users SET disabled_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), \
+             auth_epoch = auth_epoch + 1, version = version + 1 WHERE id = $1"
+        } else {
+            "UPDATE users SET must_change_password = TRUE, auth_epoch = auth_epoch + 1, \
+             version = version + 1 WHERE id = $1"
+        };
+        sqlx::query(sql)
+            .bind(racer.id)
+            .execute(&mut *admin)
+            .await
+            .unwrap();
+        // The change reads the committed row (not marked, epoch 1), verifies,
+        // and its UPDATE waits for the administrator's transaction.
+        // (Over `control`, whose sessions have the server's default READ
+        // COMMITTED like the app's: `first` and `second` are REPEATABLE READ
+        // here, where the waiting UPDATE fails with a serialization error
+        // instead - no write either, but not the path the app takes.)
+        let changer = UsersService::new(Db::Postgres(control.clone()));
+        let change = tokio::spawn(async move {
+            changer
+                .change_password(name, "password123", "my-own-password-1")
+                .await
+        });
+        // Polled outside `admin`: a transaction keeps the `pg_stat_activity`
+        // it read first until it ends, so inside it the wait never shows.
+        let mut waiting = 0i64;
+        for _ in 0..200 {
+            waiting = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() \
+                 AND wait_event_type = 'Lock' AND query LIKE 'UPDATE users SET password_hash%'",
+            )
+            .fetch_one(&control)
+            .await
+            .unwrap();
+            if waiting == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(waiting, 1, "{name}: the change never reached its write");
+        admin.commit().await.unwrap();
+        let refused = tokio::time::timeout(Duration::from_secs(10), change)
+            .await
+            .expect("the change returns")
+            .unwrap()
+            .expect_err("the change must not be written");
+        assert!(
+            matches!(
+                &refused,
+                banto_core::BantoError::Validation { field_errors }
+                    if field_errors.iter().any(|error| error.field == "currentPassword")
+            ),
+            "{name}: {refused:?}"
+        );
+        let (mark, epoch, version) = mark_of(racer.id).await;
+        assert_eq!(
+            (mark, epoch, version),
+            (!disable, racer.auth_epoch + 1, 2),
+            "{name}"
+        );
+        let disabled: Option<String> =
+            sqlx::query_scalar("SELECT disabled_at FROM users WHERE id = $1")
+                .bind(racer.id)
+                .fetch_one(&control)
+                .await
+                .unwrap();
+        assert_eq!(disabled.is_some(), disable, "{name}");
+        // The password is the old one.
+        if !disable {
+            assert!(first.verify(name, "password123").await.unwrap().is_some());
+            assert!(first
+                .verify(name, "my-own-password-1")
+                .await
+                .unwrap()
+                .is_none());
+        }
+        first.delete_user(racer.id, None).await.unwrap();
+    }
+    first.delete_user(plain.id, None).await.unwrap();
+    first.delete_user(marked.id, None).await.unwrap();
+
     first_pool.close().await;
     second_pool.close().await;
     control.close().await;

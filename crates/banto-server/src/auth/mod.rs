@@ -97,6 +97,28 @@
 //! cache would re-open exactly the window this closes. Grant sessions have
 //! no account and are not looked up.
 //!
+//! ## An account that must change its password (Issue #1351)
+//!
+//! An account can carry a mark, "must change the password first" (set by an
+//! administrator; `users.must_change_password`). A state that was told how to
+//! read it ([`AuthState::with_password_change_reader`]) refuses such an
+//! account's sessions FROM THE START and names the few routes that take one:
+//!
+//! - the authorization itself always ends in an `Authorized` (crate-internal),
+//!   and the session comes out of it only through `Authorized::enforce`
+//!   (refuse a pending change) or `Authorized::allowing_password_change`;
+//! - the public entries - [`AuthState::authenticate`],
+//!   [`AuthState::authenticate_with_permissions`], [`require_auth`], and so
+//!   every guard, re-check and stream built on them - enforce;
+//! - `GET /api/auth/check`, `GET /api/auth/identity` and
+//!   `POST /api/auth/change-password` allow it, and `POST /api/auth/logout`
+//!   validates nothing. Nothing else does.
+//!
+//! The mark is read from the store on every authorization, before the account
+//! lookup; setting it advances the account's epoch, so sessions that existed
+//! before the mark end, and a marked session always comes from a login made
+//! after it.
+//!
 //! Every constructor takes the [`SessionValidation`] explicitly, so an
 //! application cannot end up without revocation by omission (upgrading from
 //! the one-argument `AuthState::new` is a compile error, not a silent
@@ -147,13 +169,15 @@ pub use policy::{
 pub use routes::{
     auth_routes, require_auth, IDENTITY_UNREACHABLE_KIND, IDENTITY_UNVERIFIED_KIND,
     LOGIN_DISABLED_MESSAGE, LOGIN_IDENTITY_UNREACHABLE_MESSAGE, LOGIN_IDENTITY_UNVERIFIED_MESSAGE,
-    SESSION_IDENTITY_UNVERIFIED_MESSAGE,
+    LOGIN_PASSWORD_CHANGE_REQUIRED_MESSAGE, PASSWORD_CHANGE_REQUIRED_KIND,
+    PASSWORD_CHANGE_REQUIRED_MESSAGE, SESSION_IDENTITY_UNVERIFIED_MESSAGE,
 };
-pub(crate) use routes::{request_token, MaybePeerAddr};
+pub(crate) use routes::{password_change_required_response, request_token, MaybePeerAddr};
 pub use session::{
-    AuthenticatedSession, CredentialVerifier, Identity, PermissionReader, SessionAccount,
-    SessionLookup, SessionPermissions, SessionStamp, SessionValidation,
+    AuthenticatedSession, CredentialVerifier, Identity, PasswordChangeReader, PermissionReader,
+    SessionAccount, SessionLookup, SessionPermissions, SessionStamp, SessionValidation,
 };
+pub(crate) use state::PasswordChangePending;
 pub use state::{ip_rate_limit_key, rate_limit_key, AuthState};
 
 // Crate-internal names shared between the submodules (and `tests`) through

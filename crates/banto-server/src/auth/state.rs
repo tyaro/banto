@@ -61,6 +61,68 @@ impl Clock {
     }
 }
 
+/// A session that IS valid, together with whether its account must change
+/// its password before it may do anything else (Issue #1351,
+/// [`AuthState::with_password_change_reader`]). Crate-internal, with private
+/// fields: the value comes out only through one of the methods below, so
+/// every place that lets a marked account through says so by name
+/// ([`Authorized::allowing_password_change`]).
+pub(crate) struct Authorized<T> {
+    value: T,
+    password_change_required: bool,
+}
+
+/// [`Authorized::enforce`]'s refusal: the session is valid, but its account
+/// must change its password first. As a [`BantoError`] it is `Forbidden`
+/// (no variant is added: derived apps match `BantoError` exhaustively);
+/// [`require_auth`] and this crate's guards answer it with the body of its
+/// own instead (`password_change_required_response`).
+#[derive(Debug)]
+pub(crate) struct PasswordChangePending;
+
+impl From<PasswordChangePending> for BantoError {
+    fn from(_: PasswordChangePending) -> Self {
+        BantoError::Forbidden
+    }
+}
+
+impl<T> Authorized<T> {
+    /// A session nothing is pending for (a grant, a joining app's session, a
+    /// state without account lookup).
+    fn open(value: T) -> Self {
+        Self {
+            value,
+            password_change_required: false,
+        }
+    }
+
+    /// The session, unless a password change is pending. What everything
+    /// does that is not one of the few routes below.
+    pub(crate) fn enforce(self) -> Result<T, PasswordChangePending> {
+        if self.password_change_required {
+            Err(PasswordChangePending)
+        } else {
+            Ok(self.value)
+        }
+    }
+
+    /// The session EVEN IF a password change is pending, and whether one is.
+    /// Only for the routes a marked account needs to get out of that state:
+    /// `GET /api/auth/check`, `GET /api/auth/identity` and
+    /// `POST /api/auth/change-password`. (`POST /api/auth/logout` validates
+    /// nothing.) A test counts the callers; do not add one without changing
+    /// conventions section 6.
+    pub(crate) fn allowing_password_change(self) -> (T, bool) {
+        (self.value, self.password_change_required)
+    }
+
+    /// For the re-check of an open stream: `None` while a password change is
+    /// pending.
+    fn open_only(self) -> Option<T> {
+        (!self.password_change_required).then_some(self.value)
+    }
+}
+
 pub(super) struct Inner {
     /// The token table AND the auth mode with its generation (ADR-0034
     /// section 6): one lock, so a mode switch is serialized with every
@@ -89,6 +151,10 @@ pub(super) struct Inner {
     /// ([`AuthState::with_permission_reader`]). `None` = no session holds
     /// any. Set once while the state is built, read on every request.
     permission_reader: RwLock<Option<PermissionReader>>,
+    /// Issue #1351: how "this account must change its password" is read
+    /// ([`AuthState::with_password_change_reader`]). `None` = no account is
+    /// ever held to it. Set once while the state is built.
+    password_change_reader: RwLock<Option<PasswordChangeReader>>,
     /// The id of the built-in `admin` row ([`AuthState::with_builtin_admin_id`],
     /// ADR-0034 section 3). Set once while the state is built.
     builtin_admin_id: RwLock<Option<i64>>,
@@ -242,6 +308,7 @@ impl AuthState {
                 verify_credentials,
                 session_lookup,
                 permission_reader: RwLock::new(None),
+                password_change_reader: RwLock::new(None),
                 builtin_admin_id: RwLock::new(None),
                 token_policy,
                 remembered_policy,
@@ -299,6 +366,82 @@ impl AuthState {
             .write()
             .expect("auth permission reader lock poisoned") = Some(reader);
         self
+    }
+
+    /// Install how "this account must change its password first" is read
+    /// (Issue #1351, [`PasswordChangeReader`]). With a reader, an account
+    /// session whose account carries the mark is refused everywhere except
+    /// the routes that exist to get out of that state:
+    ///
+    /// - `GET /api/auth/check`, `GET /api/auth/identity` (which says
+    ///   `passwordChangeRequired: true`), `POST /api/auth/change-password`
+    ///   and `POST /api/auth/logout` answer it;
+    /// - [`require_auth`] answers `403` with the body
+    ///   `{ "kind": "password_change_required", "message": ... }`
+    ///   ([`PASSWORD_CHANGE_REQUIRED_KIND`]);
+    /// - the public [`AuthState::authenticate`] and
+    ///   [`AuthState::authenticate_with_permissions`] are
+    ///   `Err(BantoError::Forbidden)`, so a guard stacked without
+    ///   `require_auth`, a handler's re-check after a long upload and an
+    ///   app's own call are refused too;
+    /// - [`AuthState::revalidate`] and the re-check of an open stream are
+    ///   `Ok(None)`: the stream ends.
+    ///
+    /// The mark is read from the store on every authorization (one read by
+    /// primary key, before the account lookup); a read that fails fails the
+    /// request and keeps the session. Grant sessions, machine tokens and a
+    /// joining app's sessions (ADR-0042: the issuer refuses the login) have
+    /// no account here and are not asked about.
+    ///
+    /// Without a reader nothing is held to the mark. `routes::user_auth_state`
+    /// installs `routes::user_password_change_reader`, and so does
+    /// `routes::users_router` - the routes that set the mark - on a state
+    /// that has none. An app that builds its `AuthState` by hand and sets the
+    /// mark some other way adds
+    /// `.with_password_change_reader(user_password_change_reader(users))`.
+    /// Applies to every clone of this state; call it while building the
+    /// state, before serving.
+    pub fn with_password_change_reader(
+        self,
+        reader: impl Fn(i64) -> BoxFuture<'static, Result<bool, BantoError>> + Send + Sync + 'static,
+    ) -> Self {
+        let reader: PasswordChangeReader = Arc::new(reader);
+        *self
+            .inner
+            .password_change_reader
+            .write()
+            .expect("auth password change reader lock poisoned") = Some(reader);
+        self
+    }
+
+    /// Install `reader` unless the app installed one
+    /// ([`AuthState::with_password_change_reader`]). For `routes::users_router`:
+    /// a state behind the routes that set the mark must enforce it, or an
+    /// account told to change its password could just log in again.
+    pub(crate) fn ensure_password_change_reader(
+        &self,
+        reader: impl Fn(i64) -> BoxFuture<'static, Result<bool, BantoError>> + Send + Sync + 'static,
+    ) {
+        self.inner
+            .password_change_reader
+            .write()
+            .expect("auth password change reader lock poisoned")
+            .get_or_insert_with(|| Arc::new(reader));
+    }
+
+    /// Whether account `account_id` must change its password right now
+    /// (`false` without a reader). `Err` = the store could not answer.
+    async fn password_change_required(&self, account_id: i64) -> Result<bool, BantoError> {
+        let reader = self
+            .inner
+            .password_change_reader
+            .read()
+            .expect("auth password change reader lock poisoned")
+            .clone();
+        match reader {
+            Some(reader) => reader(account_id).await,
+            None => Ok(false),
+        }
     }
 
     /// Tell the state the id of the built-in `admin` row (ADR-0034 section
@@ -525,7 +668,10 @@ impl AuthState {
                 .external_login(&external, ip, username, password, remember, entered)
                 .await;
             match &outcome {
-                LoginOutcome::Success(_) => {
+                // Issue #1351: "must change the password first" means the
+                // issuer found the password right, so the streak is cleared
+                // like a success (no token is issued).
+                LoginOutcome::Success(_) | LoginOutcome::PasswordChangeRequired => {
                     self.reset_failures(&account_key);
                     if let Some(ip_key) = &ip_key {
                         self.reset_failures(ip_key);
@@ -678,10 +824,34 @@ impl AuthState {
     /// guard stacked without `require_auth` - so none of them can answer for
     /// a session of a generation that ended. Code that needs both must not
     /// pair `authenticate` and `session_permissions` by hand.
+    ///
+    /// Issue #1351: a session whose account must change its password is
+    /// `Err(BantoError::Forbidden)` here
+    /// ([`AuthState::with_password_change_reader`]).
     pub async fn authenticate_with_permissions(
         &self,
         token: &str,
     ) -> Result<Option<(AuthenticatedSession, SessionPermissions)>, BantoError> {
+        match self.authorize_gated(token).await? {
+            Some(authorized) => Ok(Some(authorized.enforce()?)),
+            None => Ok(None),
+        }
+    }
+
+    /// [`AuthState::authenticate_with_permissions`] that does not decide
+    /// about a pending password change itself (Issue #1351): the caller gets
+    /// an [`Authorized`] and has to say what it does with one -
+    /// [`Authorized::enforce`] (refuse, what every route does) or
+    /// [`Authorized::allowing_password_change`] (the few routes a marked
+    /// account needs). Crate-internal on purpose: nothing outside this crate
+    /// can let such a session through.
+    ///
+    /// The permissions of a session with a pending password change are not
+    /// read at all: it holds none until the password is changed.
+    pub(crate) async fn authorize_gated(
+        &self,
+        token: &str,
+    ) -> Result<Option<Authorized<(AuthenticatedSession, SessionPermissions)>>, BantoError> {
         self.authorize_with(token, IdleWindow::Slide).await
     }
 
@@ -693,11 +863,17 @@ impl AuthState {
     /// but, like
     /// [`AuthState::revalidate`], it does not slide the token's idle window.
     /// That is the only difference.
+    ///
+    /// Issue #1351: a session whose account must change its password is
+    /// `Ok(None)` - the stream ends (see [`AuthState::revalidate`]).
     pub(crate) async fn revalidate_with_permissions(
         &self,
         token: &str,
     ) -> Result<Option<(AuthenticatedSession, SessionPermissions)>, BantoError> {
-        self.authorize_with(token, IdleWindow::Keep).await
+        Ok(self
+            .authorize_with(token, IdleWindow::Keep)
+            .await?
+            .and_then(Authorized::open_only))
     }
 
     /// The one implementation behind
@@ -707,23 +883,35 @@ impl AuthState {
         &self,
         token: &str,
         idle: IdleWindow,
-    ) -> Result<Option<(AuthenticatedSession, SessionPermissions)>, BantoError> {
+    ) -> Result<Option<Authorized<(AuthenticatedSession, SessionPermissions)>>, BantoError> {
         // ADR-0042 section 7: a joining app's session carries its permissions
         // in its own binding, read under the same lock that settles the
         // session - after the last await, against the mode as it is then.
+        // (No account of its own, so no password to change here.)
         #[cfg(feature = "identity")]
         if let Some(external) = self.inner.external.clone() {
-            return Ok(self.authenticate_external(&external, token, idle).await?);
+            return Ok(self
+                .authenticate_external(&external, token, idle)
+                .await?
+                .map(Authorized::open));
         }
         let entered = self.mode_generation();
         // One extra round only for a token that was re-bound while its
         // permissions were being read; every other case is decided in the
         // first round (the same shape as `authenticate_with`).
         for _ in 0..2 {
-            let Some(session) = self.authenticate_with(token, idle).await? else {
+            let Some(authorized) = self.authenticate_with(token, idle).await? else {
                 return Ok(None);
             };
-            let permissions = self.session_permissions(&session).await?;
+            let pending = authorized.password_change_required;
+            let session = authorized.value;
+            // Issue #1351: an account that must change its password holds no
+            // permission until it has (and its permissions are not read).
+            let permissions = if pending {
+                SessionPermissions::none()
+            } else {
+                self.session_permissions(&session).await?
+            };
             if session.grant.is_none() && self.mode_generation() != entered {
                 return Ok(None);
             }
@@ -738,7 +926,10 @@ impl AuthState {
                 Some(current)
                     if current.stamp == session.stamp && current.grant == session.grant =>
                 {
-                    return Ok(Some((session, permissions)));
+                    return Ok(Some(Authorized {
+                        value: (session, permissions),
+                        password_change_required: pending,
+                    }));
                 }
                 Some(_) => {}
             }
@@ -1036,10 +1227,29 @@ impl AuthState {
     /// - `Err`: the store could not answer. The token is kept (a transient
     ///   store failure must not log everyone out) but the caller must fail
     ///   the request.
+    ///
+    /// Issue #1351: a valid session whose account must change its password
+    /// is `Err(BantoError::Forbidden)` ([`AuthState::with_password_change_reader`]):
+    /// the session is kept, and this request is refused. Only this crate's
+    /// `check`, `identity` and `change-password` routes (and `logout`, which
+    /// validates nothing) take such a session.
     pub async fn authenticate(
         &self,
         token: &str,
     ) -> Result<Option<AuthenticatedSession>, BantoError> {
+        match self.authenticate_gated(token).await? {
+            Some(authorized) => Ok(Some(authorized.enforce()?)),
+            None => Ok(None),
+        }
+    }
+
+    /// [`AuthState::authenticate`] that leaves the decision about a pending
+    /// password change to the caller (Issue #1351), like
+    /// [`AuthState::authorize_gated`]. Crate-internal.
+    pub(crate) async fn authenticate_gated(
+        &self,
+        token: &str,
+    ) -> Result<Option<Authorized<AuthenticatedSession>>, BantoError> {
         self.authenticate_with(token, IdleWindow::Slide).await
     }
 
@@ -1069,6 +1279,12 @@ impl AuthState {
     /// - `Err(BantoError)`: the backing account store could not be checked.
     ///   The token is kept, and the caller may simply try again later.
     ///
+    /// Issue #1351: a session whose account must change its password is
+    /// `Ok(None)` here - "not valid right now", so the stream ends - and its
+    /// token is kept (the account still has to change the password with it).
+    /// It is deliberately not the `Err` of [`AuthState::authenticate`]: a
+    /// stream keeps open on `Err`.
+    ///
     /// Policy for a long-lived stream (this crate's own use in `events.rs`;
     /// see [`crate::events`]'s module doc and `event_stream`) - a caller
     /// decision, not part of `revalidate`'s meaning:
@@ -1088,23 +1304,33 @@ impl AuthState {
         &self,
         token: &str,
     ) -> Result<Option<AuthenticatedSession>, BantoError> {
-        self.authenticate_with(token, IdleWindow::Keep).await
+        Ok(self
+            .authenticate_with(token, IdleWindow::Keep)
+            .await?
+            .and_then(Authorized::open_only))
     }
 
     /// The lookup awaits, so its result is settled against the token's state
     /// after it returns (`AuthState::settle_lookup`), never against the
     /// session read before it.
+    ///
+    /// Issue #1351: for an account session the password-change mark is read
+    /// first, then the account. Whatever sets the mark advances the account's
+    /// epoch in the same write ([`PasswordChangeReader`]), so a mark set
+    /// after it was read here is caught by the lookup that follows (the stamp
+    /// no longer matches). The verdict about the mark is only attached to a
+    /// session the lookup found valid; nothing is refused here.
     async fn authenticate_with(
         &self,
         token: &str,
         idle: IdleWindow,
-    ) -> Result<Option<AuthenticatedSession>, BantoError> {
+    ) -> Result<Option<Authorized<AuthenticatedSession>>, BantoError> {
         #[cfg(feature = "identity")]
         if let Some(external) = self.inner.external.clone() {
             return Ok(self
                 .authenticate_external(&external, token, idle)
                 .await?
-                .map(|(session, _)| session));
+                .map(|(session, _)| Authorized::open(session)));
         }
         // One extra round only for a token that was re-bound while its lookup
         // was in flight (see `settle_lookup`); every other case is decided in
@@ -1114,22 +1340,31 @@ impl AuthState {
                 return Ok(None);
             };
             let Some(lookup) = self.session_lookup() else {
-                return Ok(Some(session));
+                return Ok(Some(Authorized::open(session)));
             };
             if session.grant.is_some() {
                 // A grant session (ADR-0017): no account behind it, and its
                 // fixed identity cannot change, so there is nothing to
                 // re-check. It ends only through its token (expiry, `logout`,
                 // `revoke_grant_tokens`).
-                return Ok(Some(session));
+                return Ok(Some(Authorized::open(session)));
             }
             let Some(stamp) = session.stamp else {
                 self.revoke_if_stamp(token, None);
                 return Ok(None);
             };
+            // The mark BEFORE the account (see this function's doc). Read
+            // again in the second round: a token re-bound by its own password
+            // change is then judged on the mark as that change left it.
+            let password_change_required = self.password_change_required(stamp.account_id).await?;
             let account = lookup(session.identity.id.clone()).await?;
             match self.settle_lookup(token, stamp, account) {
-                Settled::Valid(session) => return Ok(Some(session)),
+                Settled::Valid(session) => {
+                    return Ok(Some(Authorized {
+                        value: session,
+                        password_change_required,
+                    }))
+                }
                 Settled::Invalid => return Ok(None),
                 Settled::Rebound => {}
             }

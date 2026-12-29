@@ -2504,3 +2504,407 @@ async fn a_token_rebound_during_its_permissions_read_is_authorized_on_its_new_bi
     );
     assert_eq!(reads.load(Ordering::SeqCst), 2, "read again for it");
 }
+
+// --- Issue #1351: an account that must change its password -----------------
+
+/// Which accounts (by `SessionStamp::account_id`) carry the mark, standing in
+/// for `users.must_change_password`.
+#[derive(Clone, Default)]
+struct Marks {
+    marked: Arc<std::sync::Mutex<std::collections::HashSet<i64>>>,
+    failing: Arc<std::sync::atomic::AtomicBool>,
+    reads: Arc<AtomicUsize>,
+    /// Run once right after the next read of the mark returned its answer,
+    /// i.e. between the read of the mark and the account lookup.
+    after_read: Arc<std::sync::Mutex<Option<VerifyHook>>>,
+}
+
+impl Marks {
+    fn set(&self, account_id: i64, marked: bool) {
+        let mut set = self.marked.lock().unwrap();
+        if marked {
+            set.insert(account_id);
+        } else {
+            set.remove(&account_id);
+        }
+    }
+
+    fn install(&self, auth: AuthState) -> AuthState {
+        let marks = self.clone();
+        auth.with_password_change_reader(move |account_id| {
+            let marks = marks.clone();
+            Box::pin(async move {
+                marks.reads.fetch_add(1, Ordering::SeqCst);
+                if marks.failing.load(Ordering::SeqCst) {
+                    return Err(BantoError::Other("store unavailable".to_string()));
+                }
+                let answer = marks.marked.lock().unwrap().contains(&account_id);
+                let hook = marks.after_read.lock().unwrap().take();
+                if let Some(hook) = hook {
+                    hook();
+                }
+                Ok(answer)
+            })
+        })
+    }
+}
+
+/// `alice` (account 1, epoch 0), logged in, on a state that reads `marks`.
+async fn marked_fixture() -> (FakeStore, Marks, AuthState, String) {
+    let store = FakeStore::default();
+    store.put("alice", "admin", 1, 0);
+    let marks = Marks::default();
+    let auth = marks.install(store.auth());
+    let token = login_token(&auth, "alice", false).await;
+    (store, marks, auth, token)
+}
+
+async fn get_with_token(router: &Router, path: &str, token: &str) -> Response {
+    router
+        .clone()
+        .oneshot(
+            HttpRequest::get(path)
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_public_entries_refuse_a_session_whose_account_must_change_its_password() {
+    let (_store, marks, auth, token) = marked_fixture().await;
+    assert!(auth.authenticate(&token).await.unwrap().is_some());
+
+    marks.set(1, true);
+    // The entries anything outside this crate can call.
+    assert!(matches!(
+        auth.authenticate(&token).await,
+        Err(BantoError::Forbidden)
+    ));
+    assert!(matches!(
+        auth.authenticate_with_permissions(&token).await,
+        Err(BantoError::Forbidden)
+    ));
+    // The re-check of an open stream: "not valid right now", so it ends.
+    assert!(auth.revalidate(&token).await.unwrap().is_none());
+    assert!(auth
+        .revalidate_with_permissions(&token)
+        .await
+        .unwrap()
+        .is_none());
+    // The session itself is kept: the account changes its password with it.
+    assert!(auth.verify(&token));
+
+    // Inside the crate, the refusal is a choice the caller spells out.
+    let gated = auth.authenticate_gated(&token).await.unwrap().unwrap();
+    assert!(gated.enforce().is_err());
+    let gated = auth.authenticate_gated(&token).await.unwrap().unwrap();
+    let (session, pending) = gated.allowing_password_change();
+    assert!(pending);
+    assert_eq!(session.identity.id, "alice");
+
+    // Read on every authorization: cleared, the same session works again.
+    marks.set(1, false);
+    assert!(auth.authenticate(&token).await.unwrap().is_some());
+    assert!(auth.revalidate(&token).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn require_auth_answers_403_with_its_own_kind_and_the_handler_does_not_run() {
+    let (_store, marks, auth, token) = marked_fixture().await;
+    let ran = Arc::new(AtomicUsize::new(0));
+    let router = Router::new()
+        .route(
+            "/protected",
+            get({
+                let ran = ran.clone();
+                move || {
+                    let ran = ran.clone();
+                    async move {
+                        ran.fetch_add(1, Ordering::SeqCst);
+                        "ok"
+                    }
+                }
+            }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            auth.clone(),
+            require_auth,
+        ));
+    assert_eq!(
+        get_with_token(&router, "/protected", &token).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+
+    marks.set(1, true);
+    let response = get_with_token(&router, "/protected", &token).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        body_json(response).await,
+        serde_json::json!({
+            "kind": PASSWORD_CHANGE_REQUIRED_KIND,
+            "message": PASSWORD_CHANGE_REQUIRED_MESSAGE,
+        })
+    );
+    assert_eq!(ran.load(Ordering::SeqCst), 1, "the handler did not run");
+    assert_eq!(PASSWORD_CHANGE_REQUIRED_KIND, "password_change_required");
+}
+
+#[tokio::test]
+async fn check_identity_and_logout_answer_a_session_with_a_pending_password_change() {
+    let (_store, marks, auth, token) = marked_fixture().await;
+    // A permission reader that would hand out a permission, and counts.
+    let permission_reads = Arc::new(AtomicUsize::new(0));
+    let auth =
+        auth.with_permission_reader({
+            let reads = permission_reads.clone();
+            move |_account_id| {
+                let reads = reads.clone();
+                Box::pin(async move {
+                    reads.fetch_add(1, Ordering::SeqCst);
+                    Ok(SessionPermissions::new(
+                        [banto_admin_services::permissions::PermissionKey::parse(
+                            "equipment.operate",
+                        )
+                        .unwrap()]
+                        .into(),
+                    ))
+                })
+            }
+        });
+    let router = auth_routes(auth.clone());
+
+    // Unmarked: no `passwordChangeRequired` key at all, and the permission.
+    let json = body_json(get_with_token(&router, "/api/auth/identity", &token).await).await;
+    assert!(json.get("passwordChangeRequired").is_none(), "{json}");
+    assert_eq!(
+        json["permissions"],
+        serde_json::json!(["equipment.operate"])
+    );
+    let reads = permission_reads.load(Ordering::SeqCst);
+
+    marks.set(1, true);
+    let response = get_with_token(&router, "/api/auth/check", &token).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await, serde_json::json!(true));
+
+    let response = get_with_token(&router, "/api/auth/identity", &token).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let json = body_json(response).await;
+    assert_eq!(json["passwordChangeRequired"], true, "{json}");
+    assert_eq!(json["id"], "alice");
+    assert_eq!(json["kind"], "account");
+    // No permission is reported - and none was even read - while it is pending.
+    assert_eq!(json["permissions"], serde_json::json!([]));
+    assert_eq!(permission_reads.load(Ordering::SeqCst), reads);
+
+    let response = router
+        .clone()
+        .oneshot(
+            HttpRequest::post("/api/auth/logout")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!auth.verify(&token), "logout ended the session");
+    let response = get_with_token(&router, "/api/auth/check", &token).await;
+    assert_eq!(body_json(response).await, serde_json::json!(false));
+}
+
+#[tokio::test]
+async fn a_mark_that_cannot_be_read_fails_the_request_and_keeps_the_session() {
+    let (store, marks, auth, token) = marked_fixture().await;
+    marks.failing.store(true, Ordering::SeqCst);
+    let lookups = store.lookups.load(Ordering::SeqCst);
+
+    assert!(matches!(
+        auth.authenticate(&token).await,
+        Err(BantoError::Other(_))
+    ));
+    assert!(matches!(
+        auth.revalidate(&token).await,
+        Err(BantoError::Other(_))
+    ));
+    let response = get_with_token(&protected_router(&auth), "/protected", &token).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    // `check` / `identity` do not pass it either.
+    let router = auth_routes(auth.clone());
+    for path in ["/api/auth/check", "/api/auth/identity"] {
+        let response = get_with_token(&router, path, &token).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}"
+        );
+    }
+    // Refused before the account was even looked up; the session is kept.
+    assert_eq!(store.lookups.load(Ordering::SeqCst), lookups);
+    assert!(auth.verify(&token));
+
+    marks.failing.store(false, Ordering::SeqCst);
+    assert!(auth.authenticate(&token).await.unwrap().is_some());
+}
+
+/// The order the check relies on: the mark is read BEFORE the account. A
+/// mark set after it was read comes with a new epoch (the store's rule), so
+/// the lookup that follows ends the session - the request does not pass on
+/// the "not marked" it read a moment earlier.
+#[tokio::test]
+async fn a_mark_set_right_after_it_was_read_is_caught_by_the_lookup_that_follows() {
+    let (store, marks, auth, token) = marked_fixture().await;
+    *marks.after_read.lock().unwrap() = Some(Box::new({
+        let (store, marks) = (store.clone(), marks.clone());
+        move || {
+            // What `UsersService::set_must_change_password(.., true, ..)`
+            // does in one statement.
+            marks.set(1, true);
+            store.put("alice", "admin", 1, 1);
+        }
+    }));
+    assert!(auth.authenticate(&token).await.unwrap().is_none());
+    assert!(
+        !auth.verify(&token),
+        "the session from before the mark ended"
+    );
+
+    // The login made after the mark is the one that is held to it.
+    let token = login_token(&auth, "alice", false).await;
+    assert!(matches!(
+        auth.authenticate(&token).await,
+        Err(BantoError::Forbidden)
+    ));
+}
+
+/// The account's own change: the session that made it is re-bound to the new
+/// epoch and works; another session of the account ends.
+#[tokio::test]
+async fn after_the_change_the_same_session_works_and_the_others_end() {
+    let (store, marks, auth, changer) = marked_fixture().await;
+    let other = login_token(&auth, "alice", true).await;
+    marks.set(1, true);
+    let stamp = auth
+        .authenticate_gated(&changer)
+        .await
+        .unwrap()
+        .unwrap()
+        .allowing_password_change()
+        .0
+        .stamp
+        .unwrap();
+
+    // What `UsersService::change_password` writes, then the handler's re-bind.
+    store.put("alice", "admin", 1, 1);
+    marks.set(1, false);
+    assert!(auth.rotate_session_epoch(&changer, stamp, 1));
+
+    let router = protected_router(&auth);
+    assert_eq!(
+        get_with_token(&router, "/protected", &changer)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        get_with_token(&router, "/protected", &other).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(!auth.verify(&other));
+}
+
+#[tokio::test]
+async fn sessions_without_an_account_and_dead_tokens_are_not_asked_about_the_mark() {
+    let (_store, marks, auth, token) = marked_fixture().await;
+    marks.set(1, true);
+    let reads = || marks.reads.load(Ordering::SeqCst);
+    let before = reads();
+
+    // A grant session has no account: it passes, and nothing is read.
+    let grant = issue(&auth, &public_viewer_spec());
+    assert!(auth.authenticate(&grant).await.unwrap().is_some());
+    assert!(auth
+        .authenticate_with_permissions(&grant)
+        .await
+        .unwrap()
+        .is_some());
+    // An unknown token is refused from memory.
+    assert!(auth.authenticate("no-such-token").await.unwrap().is_none());
+    assert_eq!(reads(), before);
+
+    // A logged-out one too.
+    auth.logout(&token);
+    assert!(auth.authenticate(&token).await.unwrap().is_none());
+    assert_eq!(reads(), before);
+}
+
+/// A state nobody gave a reader holds no account to the mark (an app that
+/// builds its `AuthState` by hand must add the reader: downstream-notes).
+#[tokio::test]
+async fn a_state_without_a_reader_does_not_enforce_the_mark() {
+    let store = FakeStore::default();
+    store.put("alice", "admin", 1, 0);
+    let auth = store.auth();
+    let token = login_token(&auth, "alice", false).await;
+    assert!(auth.authenticate(&token).await.unwrap().is_some());
+    let json =
+        body_json(get_with_token(&auth_routes(auth.clone()), "/api/auth/identity", &token).await)
+            .await;
+    assert!(json.get("passwordChangeRequired").is_none(), "{json}");
+}
+
+/// The routes that take a session with a pending password change are the
+/// ones that call `Authorized::allowing_password_change`. They are counted
+/// here, by file, so that adding one is a visible decision (conventions
+/// section 6 lists them).
+#[test]
+fn only_the_named_routes_let_a_pending_password_change_through() {
+    fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&src, &mut files);
+    // Split so this file does not match itself.
+    let call = [".allowing_password_", "change()"].concat();
+    let mut callers: Vec<(String, usize)> = files
+        .iter()
+        .filter_map(|path| {
+            let relative = path
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            // Test modules call it to look at the verdict.
+            if relative.ends_with("tests.rs") {
+                return None;
+            }
+            let count = std::fs::read_to_string(path)
+                .unwrap()
+                .matches(&call)
+                .count();
+            (count > 0).then_some((relative, count))
+        })
+        .collect();
+    callers.sort();
+    assert_eq!(
+        callers,
+        vec![
+            // `GET /api/auth/check` and `GET /api/auth/identity`.
+            ("auth/routes.rs".to_string(), 2),
+            // `POST /api/auth/change-password`.
+            ("routes/auth.rs".to_string(), 1),
+        ]
+    );
+}

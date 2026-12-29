@@ -73,7 +73,8 @@ mod users;
 
 pub use audit::{
     audit_log_router, audit_logout_middleware, audited_credential_verifier, export_audit_log,
-    user_auth_state, user_permission_reader, user_session_lookup, AuditLogExport, LogoutAuditState,
+    user_auth_state, user_password_change_reader, user_permission_reader, user_session_lookup,
+    AuditLogExport, LogoutAuditState,
 };
 #[cfg(feature = "identity")]
 pub(crate) use auth::auth_status_router;
@@ -96,8 +97,9 @@ pub use system_info::{system_info_router, MetricsProbe, SystemInfo, SystemMetric
 pub(crate) use ui_settings::owner_of as ui_settings_owner_of;
 pub use ui_settings::ui_settings_router;
 pub use users::{
-    list_users_with_permissions, permission_catalog_entries, set_user_disabled, users_router,
-    SetUserDisabled, UserWithPermissions,
+    list_users_with_permissions, permission_catalog_entries, set_user_disabled,
+    set_user_must_change_password, users_router, SetUserDisabled, SetUserMustChangePassword,
+    UserWithPermissions,
 };
 
 /// Extract the raw bearer token from an `Authorization: Bearer …` header.
@@ -315,7 +317,7 @@ pub async fn require_role_at_least(
 ) -> Response {
     let session = match guarded_session(&guard.auth, &req).await {
         Ok(session) => session,
-        Err(err) => return ApiError(err).into_response(),
+        Err(refusal) => return refusal.into_response(),
     };
     let Some(session) = session else {
         return forbidden_response();
@@ -360,7 +362,9 @@ pub async fn require_role_at_least(
 /// The verdicts are the guards' own: no valid session -> `Unauthorized`
 /// (401, not audited); a role below `min` -> the `denied` audit row for
 /// `resource` with `detail` (REST: `{ method, path }`) and `Forbidden` (403);
-/// the account store failing to answer -> that error (the session is kept).
+/// the account store failing to answer -> that error (the session is kept);
+/// an account that must change its password first (Issue #1351, e.g. marked
+/// during the wait) -> `Forbidden`, not audited, the session is kept.
 /// `Ok` is the session as of NOW - attribute the write's audit row to its
 /// actor ([`AuthState::audit_actor`], then [`record_write`]) rather than
 /// looking the token up once more.
@@ -443,11 +447,13 @@ async fn recheck_floor(
 /// validated for THIS request, or - when that is missing - the token
 /// validated here the same way, never the identity cached on the token at
 /// login. `Ok(None)` = no session (the guard refuses without auditing);
-/// `Err` = the account store could not answer.
+/// `Err` = the account store could not answer, or (Issue #1351) the session
+/// is valid but its account must change its password first - the guard
+/// answers with [`GuardRefusal`]'s response either way.
 fn guarded_session(
     auth: &AuthState,
     req: &axum::extract::Request,
-) -> impl std::future::Future<Output = Result<Option<AuthenticatedSession>, BantoError>> + Send + 'static
+) -> impl std::future::Future<Output = Result<Option<AuthenticatedSession>, GuardRefusal>> + Send + 'static
 {
     // Owned values only: a borrow of `req` held across the `.await` would
     // make the middleware's future `!Send`.
@@ -462,9 +468,42 @@ fn guarded_session(
         match validated {
             Some(session) => Ok(Some(session)),
             None => match token {
-                Some(token) => auth.authenticate(&token).await,
+                Some(token) => match auth.authenticate_gated(&token).await? {
+                    Some(authorized) => Ok(Some(authorized.enforce()?)),
+                    None => Ok(None),
+                },
                 None => Ok(None),
             },
+        }
+    }
+}
+
+/// Why a guard that validated the token itself (it was stacked without
+/// `require_auth`) could not decide: the store did not answer, or (Issue
+/// #1351) the session's account must change its password first. The second
+/// gets the same `403` body [`require_auth`] answers with.
+enum GuardRefusal {
+    Error(BantoError),
+    PasswordChange,
+}
+
+impl From<BantoError> for GuardRefusal {
+    fn from(err: BantoError) -> Self {
+        Self::Error(err)
+    }
+}
+
+impl From<crate::auth::PasswordChangePending> for GuardRefusal {
+    fn from(_: crate::auth::PasswordChangePending) -> Self {
+        Self::PasswordChange
+    }
+}
+
+impl IntoResponse for GuardRefusal {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Error(err) => ApiError(err).into_response(),
+            Self::PasswordChange => crate::auth::password_change_required_response(),
         }
     }
 }
@@ -498,7 +537,7 @@ fn guarded_permissions(
     auth: &AuthState,
     req: &axum::extract::Request,
 ) -> impl std::future::Future<
-    Output = Result<Option<(AuthenticatedSession, SessionPermissions)>, BantoError>,
+    Output = Result<Option<(AuthenticatedSession, SessionPermissions)>, GuardRefusal>,
 > + Send
        + 'static {
     // Both, or neither: `require_auth` inserts the two together, after its
@@ -517,7 +556,10 @@ fn guarded_permissions(
     async move {
         match (cached, token) {
             (Some(cached), _) => Ok(Some(cached)),
-            (None, Some(token)) => auth.authenticate_with_permissions(&token).await,
+            (None, Some(token)) => match auth.authorize_gated(&token).await? {
+                Some(authorized) => Ok(Some(authorized.enforce()?)),
+                None => Ok(None),
+            },
             (None, None) => Ok(None),
         }
     }
@@ -578,7 +620,7 @@ pub async fn require_permission(
 ) -> Response {
     let session = match guarded_permissions(&guard.auth, &req).await {
         Ok(session) => session,
-        Err(err) => return ApiError(err).into_response(),
+        Err(refusal) => return refusal.into_response(),
     };
     let Some((session, permissions)) = session else {
         return forbidden_response();
@@ -1394,6 +1436,119 @@ mod tests {
         assert!(matches!(err, BantoError::Other(_)), "{err:?}");
         assert!(auth.verify(&token), "the session is kept");
         assert!(rows(&audit).await.is_empty());
+    }
+
+    // --- Issue #1351: an account that must change its password --------------
+
+    /// Everything that validates the token WITHOUT `require_auth` refuses a
+    /// session whose account must change its password: a role guard and a
+    /// permission guard stacked on their own (with `require_auth`'s `403`
+    /// body), and a handler's re-check after its wait (`Forbidden`). None of
+    /// them audits it, and the session is kept.
+    #[tokio::test]
+    async fn guards_and_rechecks_without_require_auth_refuse_a_pending_password_change() {
+        let audit = service().await;
+        let answer: StoreAnswer = std::sync::Arc::new(std::sync::Mutex::new(Ok(Some("admin"))));
+        let marked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let auth = recheck_auth(answer)
+            .with_permission_reader(|_account_id| {
+                Box::pin(async {
+                    Ok(SessionPermissions::new(
+                        [PermissionKey::parse("equipment.operate").unwrap()].into(),
+                    ))
+                })
+            })
+            .with_password_change_reader({
+                let marked = marked.clone();
+                move |account_id| {
+                    let marked = marked.clone();
+                    Box::pin(async move {
+                        assert_eq!(account_id, 3);
+                        Ok(marked.load(std::sync::atomic::Ordering::SeqCst))
+                    })
+                }
+            });
+        let ran = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let handler = || {
+            let ran = ran.clone();
+            post(move || {
+                let ran = ran.clone();
+                async move {
+                    ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            })
+        };
+        let by_role = Router::new()
+            .route("/api/equipment/{id}/start", handler())
+            .layer(middleware::from_fn_with_state(
+                RoleGuard {
+                    auth: auth.clone(),
+                    min: Role::Editor,
+                    resource: "equipment",
+                    audit: audit.clone(),
+                },
+                require_role_at_least,
+            ));
+        let by_permission = Router::new()
+            .route("/api/equipment/{id}/start", handler())
+            .layer(middleware::from_fn_with_state(
+                PermissionGuard {
+                    auth: auth.clone(),
+                    permission: PermissionKey::parse("equipment.operate").unwrap(),
+                    resource: "equipment",
+                    audit: audit.clone(),
+                },
+                require_permission,
+            ));
+        let token = auth.issue_account_token(account(3, "admin"), false);
+
+        // Unmarked: all of them pass.
+        assert_eq!(call(&by_role, Some(&token)).await, StatusCode::OK);
+        assert_eq!(call(&by_permission, Some(&token)).await, StatusCode::OK);
+        recheck(&auth, &audit, &bearer(&token)).await.unwrap();
+        assert_eq!(ran.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        marked.store(true, std::sync::atomic::Ordering::SeqCst);
+        for router in [&by_role, &by_permission] {
+            use tower::ServiceExt;
+            let response = router
+                .clone()
+                .oneshot(
+                    axum::http::Request::post("/api/equipment/1/start")
+                        .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"))
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["kind"], crate::auth::PASSWORD_CHANGE_REQUIRED_KIND);
+        }
+        assert_eq!(
+            ran.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "no handler ran"
+        );
+        let err = recheck(&auth, &audit, &bearer(&token)).await.unwrap_err();
+        assert!(matches!(err, BantoError::Forbidden), "{err:?}");
+        let err = recheck_role_at_least_with_permissions(
+            &auth,
+            &audit,
+            &bearer(&token),
+            Role::Editor,
+            "attachments",
+            json!({}),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, BantoError::Forbidden), "{err:?}");
+
+        assert!(auth.verify(&token), "the session is kept");
+        assert!(rows(&audit).await.is_empty(), "nothing is audited");
     }
 
     /// Issue #1140: the recheck that also hands back the permissions answers

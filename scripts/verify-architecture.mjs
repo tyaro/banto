@@ -536,6 +536,11 @@ const isAllowedPackageImport = (spec) =>
 		{ tauri: 'users_delete', rest: 'DELETE /api/users/{id}', role: 'Admin' },
 		{ tauri: 'users_reset_password', rest: 'POST /api/users/{id}/reset-password', role: 'Admin' },
 		{ tauri: 'users_set_disabled', rest: 'PUT /api/users/{id}/disabled', role: 'Admin' },
+		{
+			tauri: 'users_set_must_change_password',
+			rest: 'PUT /api/users/{id}/must-change-password',
+			role: 'Admin'
+		},
 		{ tauri: 'ui_settings_set', rest: 'PUT /api/ui-settings/{key}', role: 'Viewer' },
 		{ tauri: 'ui_settings_delete', rest: 'DELETE /api/ui-settings/{key}', role: 'Viewer' },
 		{ tauri: 'login_notice_set', rest: 'PUT /api/login-notice', role: 'Admin' },

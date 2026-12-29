@@ -1512,14 +1512,49 @@ async fn items_bulk_delete_over_the_limit_or_empty_is_bad_request() {
     assert_eq!(items_total(&state).await, before);
     assert!(audit_rows_for(&state, "bulk_delete").await.is_empty());
 }
+
+/// Issue #1351: the items commands with a body, for a session whose account
+/// must change its password (the part of
+/// `a_pending_password_change_is_refused_by_every_command_but_the_named_ones`
+/// that goes away with the items).
+#[tokio::test]
+async fn a_pending_password_change_is_refused_by_the_items_commands() {
+    let state = app_state().await;
+    login_as_marked_admin(&state).await;
+    let answers = vec![
+        ("items_delete", items_delete_body(&state, 1, None).await),
+        (
+            "items_bulk_delete",
+            items_bulk_delete_body(&state, bulk_ids(&[(1, None)]))
+                .await
+                .map(drop),
+        ),
+        (
+            "items_import",
+            items_import_body(&state, Vec::new()).await.map(drop),
+        ),
+    ];
+    assert_eq!(
+        assert_all_refused_for_the_pending_change(answers),
+        ITEMS_COMMANDS_CALLED
+    );
+    assert_the_refusals_left_no_trace(&state, "newcomer").await;
+}
 // [scaffold:items] end
 
 #[tokio::test]
 async fn users_create_and_delete_record_values_via_tauri() {
     let state = admin_app_state().await;
-    let created = users_create_body(&state, "target", "password123", "Target", Role::Editor)
-        .await
-        .unwrap();
+    let created = users_create_body(
+        &state,
+        "target",
+        "password123",
+        "Target",
+        Role::Editor,
+        false,
+    )
+    .await
+    .unwrap();
     users_delete_body(&state, created.id, None).await.unwrap();
     let rows = state.audit.list(ListParams::default()).await.unwrap().rows;
     for (action, before, after) in [
@@ -1561,9 +1596,16 @@ async fn users_create_and_delete_record_values_via_tauri() {
 #[tokio::test]
 async fn users_update_and_delete_with_a_stale_version_conflict_without_audit() {
     let state = admin_app_state().await;
-    let created = users_create_body(&state, "target", "password123", "Target", Role::Editor)
-        .await
-        .unwrap();
+    let created = users_create_body(
+        &state,
+        "target",
+        "password123",
+        "Target",
+        Role::Editor,
+        false,
+    )
+    .await
+    .unwrap();
     let updated = users_update_body(&state, created.id, "改", Role::Editor, Some(1), None)
         .await
         .unwrap();
@@ -1679,7 +1721,7 @@ async fn a_new_database_needs_no_login_and_accounts_come_from_user_management() 
     assert_eq!(identity.role, "admin");
     assert!(!state.users.has_admin().await.unwrap(), "no account yet");
 
-    let created = users_create_body(&state, "owner", "password123", "Owner", Role::Admin)
+    let created = users_create_body(&state, "owner", "password123", "Owner", Role::Admin, false)
         .await
         .expect("the local session creates the first administrator");
     assert_eq!(created.username, "owner");
@@ -1762,13 +1804,20 @@ async fn requiring_login_needs_an_administrator_account() {
             .unwrap()
             .has_admin_account
     );
-    users_create_body(&state, "editor1", "password123", "Editor", Role::Editor)
-        .await
-        .expect("create editor");
+    users_create_body(
+        &state,
+        "editor1",
+        "password123",
+        "Editor",
+        Role::Editor,
+        false,
+    )
+    .await
+    .expect("create editor");
     refuse("an editor is not an administrator").await;
     assert_eq!(audit_action_count(&state, "settings_change").await, 0);
 
-    users_create_body(&state, "owner", "password123", "Owner", Role::Admin)
+    users_create_body(&state, "owner", "password123", "Owner", Role::Admin, false)
         .await
         .expect("create admin");
     let config = auth_config_apply_body(&state, false, "admin")
@@ -2769,6 +2818,50 @@ async fn attachment_caller_carries_the_permissions_of_the_authorized_session() {
     ));
 }
 
+/// Issue #1351: the attachment commands with a body, for a session whose
+/// account must change its password (the part of
+/// `a_pending_password_change_is_refused_by_every_command_but_the_named_ones`
+/// that goes away with the attachments).
+#[tokio::test]
+async fn a_pending_password_change_is_refused_by_the_attachment_commands() {
+    let state = &app_state().await;
+    login_as_marked_admin(state).await;
+    let answers = vec![
+        (
+            "attachments_list",
+            attachments_list_body(state, "items", "1").await.map(drop),
+        ),
+        (
+            "attachments_read_thumbnail",
+            attachments_read_thumbnail_body(state, 1).await.map(drop),
+        ),
+        (
+            "attachments_read_body",
+            attachments_read_body_body(state, 1).await.map(drop),
+        ),
+        (
+            "attachments_upload",
+            attachments_upload_body(
+                state,
+                "items".to_string(),
+                "1".to_string(),
+                "a.png".to_string(),
+                Vec::new(),
+            )
+            .await
+            .map(drop),
+        ),
+        (
+            "attachments_delete",
+            attachments_delete_body(state, 1).await,
+        ),
+    ];
+    assert_eq!(
+        assert_all_refused_for_the_pending_change(answers),
+        ATTACHMENTS_COMMANDS_CALLED
+    );
+    assert_the_refusals_left_no_trace(state, "newcomer").await;
+}
 // --- end M20 attachments command tests ---------------------------------
 
 // --- Issue #204: session revocation across transports and processes ----
@@ -2941,6 +3034,7 @@ async fn assert_desktop_session_ended(state: &AppState, change: AccountChange) {
             REVOCATION_PASSWORD,
             "侵入者",
             Role::Admin,
+            false,
         )
         .await,
         &format!("{change:?}: users_create from the old desktop session"),
@@ -3035,7 +3129,7 @@ async fn desktop_changes_end_the_accounts_other_desktop_and_lan_sessions() {
                 None
             }
             AccountChange::PasswordReset => {
-                users_reset_password_body(&operator_desktop, target_id, "resetpassword1")
+                users_reset_password_body(&operator_desktop, target_id, "resetpassword1", false)
                     .await
                     .unwrap();
                 None
@@ -3489,7 +3583,8 @@ async fn a_desktop_session_rebound_while_its_check_was_in_flight_stays_valid() {
     // `current_session` still takes the re-bound session as valid.
     let fresh = read_session_source(&changer, &changer_before)
         .await
-        .unwrap();
+        .unwrap()
+        .fresh;
     match settle_session(&changer, &changer_before, fresh, changer_seq) {
         Settled::Stale {
             valid_now: Some(DesktopSession::Account(user)),
@@ -3501,7 +3596,10 @@ async fn a_desktop_session_rebound_while_its_check_was_in_flight_stays_valid() {
 
     // The same interleaving for a session that was NOT re-bound: the
     // store's new epoch is not adopted on its behalf.
-    let fresh = read_session_source(&other, &other_before).await.unwrap();
+    let fresh = read_session_source(&other, &other_before)
+        .await
+        .unwrap()
+        .fresh;
     assert!(matches!(
         settle_session(&other, &other_before, fresh, other_seq),
         Settled::Settled { session: None, .. }
@@ -3534,6 +3632,7 @@ async fn a_recreated_account_does_not_inherit_the_old_desktop_session() {
         REVOCATION_PASSWORD,
         "別人",
         Role::Admin,
+        false,
     )
     .await
     .unwrap();
@@ -4078,7 +4177,7 @@ async fn s77_a_settle_overtaken_by_a_rebind_writes_nothing() {
     state.set_session_for_test(Some(DesktopSession::Account(a)));
     let (cached, seq_at_entry) = read_slot(&state);
     let cached = cached.unwrap();
-    let fresh = read_session_source(&state, &cached).await.unwrap();
+    let fresh = read_session_source(&state, &cached).await.unwrap().fresh;
     // Another command re-binds the slot while the read was "in flight".
     assert!(cas_session(&state, seq_at_entry, None).0);
 
@@ -4437,7 +4536,7 @@ async fn s96_a_resolve_that_read_the_old_local_role_does_not_write_it_back() {
     // The old resolve: slot and store read (admin), then held.
     let (cached, seq_at_entry) = read_slot(&state);
     let cached = cached.expect("Local(admin)");
-    let fresh = read_session_source(&state, &cached).await.unwrap();
+    let fresh = read_session_source(&state, &cached).await.unwrap().fresh;
     assert!(matches!(
         &fresh,
         Some(DesktopSession::AuthDisabledLocal(local)) if local.role == Role::Admin
@@ -4631,7 +4730,7 @@ async fn s102_a_stale_settle_reports_the_slot_value_not_the_older_read() {
     start_in_no_login_mode(&state, Role::Admin).await;
     let (cached, seq_at_entry) = read_slot(&state);
     let cached = cached.expect("Local(admin)");
-    let fresh = read_session_source(&state, &cached).await.unwrap();
+    let fresh = read_session_source(&state, &cached).await.unwrap().fresh;
 
     auth_config_apply_body(&state, true, "viewer")
         .await
@@ -4704,7 +4803,7 @@ async fn s98_a_role_change_advances_seq_even_if_a_settle_refreshed_the_slot_firs
     // Resolve A: slot and store read (admin), then held.
     let (cached_a, seq_n) = read_slot(&state);
     let cached_a = cached_a.expect("Local(admin)");
-    let fresh_a = read_session_source(&state, &cached_a).await.unwrap();
+    let fresh_a = read_session_source(&state, &cached_a).await.unwrap().fresh;
 
     // apply(true, viewer): held after its save, before its rebind.
     let apply = auth_config_apply_body(&state, true, "viewer");
@@ -4753,7 +4852,7 @@ async fn s99_config_apply_false_ends_local_at_once_and_an_old_resolve_is_stale()
         .unwrap();
     let (cached, seq_n) = read_slot(&state);
     let cached = cached.expect("Local(admin)");
-    let fresh = read_session_source(&state, &cached).await.unwrap();
+    let fresh = read_session_source(&state, &cached).await.unwrap().fresh;
     assert!(fresh.is_some(), "read while the mode was on");
 
     auth_config_apply_body(&state, false, "admin")
@@ -7646,14 +7745,14 @@ async fn the_builtin_row_and_reserved_names_are_protected_on_the_desktop() {
         users_update_body(&state, builtin, "renamed", Role::Viewer, None, None)
             .await
             .map(|_| ()),
-        users_reset_password_body(&state, builtin, "password123").await,
+        users_reset_password_body(&state, builtin, "password123", false).await,
         users_delete_body(&state, builtin, None).await,
     ];
     for refusal in refusals {
         assert!(matches!(refusal, Err(BantoError::Forbidden)), "{refusal:?}");
     }
     for name in ["admin", "Admin", "public", "PUBLIC"] {
-        let err = users_create_body(&state, name, "password123", "x", Role::Viewer)
+        let err = users_create_body(&state, name, "password123", "x", Role::Viewer, false)
             .await
             .unwrap_err();
         assert!(
@@ -8088,7 +8187,7 @@ async fn adr0034_the_session_and_its_seq_are_one_snapshot_of_the_slot() {
     // slot's seq, again as one pair.
     let (cached, seq_at_entry) = read_slot(&state);
     let cached = cached.expect("local");
-    let fresh = read_session_source(&state, &cached).await.unwrap();
+    let fresh = read_session_source(&state, &cached).await.unwrap().fresh;
     auth_config_apply_body(&state, true, "editor")
         .await
         .expect("role change");
@@ -8180,7 +8279,7 @@ async fn adr0034_a_stale_first_settle_does_not_hand_a_guard_another_subject() {
     let state = admin_app_state().await;
     let (cached, seq_at_entry) = read_slot(&state);
     let cached = cached.expect("the admin's account session");
-    let fresh = read_session_source(&state, &cached).await.unwrap();
+    let fresh = read_session_source(&state, &cached).await.unwrap().fresh;
     assert!(fresh.is_some(), "the account itself is unchanged");
 
     auth_config_apply_body(&state, true, "admin")
@@ -8222,7 +8321,7 @@ async fn adr0034_a_guard_refuses_a_session_established_during_its_first_read() {
         .expect("apply true");
     let (cached, seq_at_entry) = read_slot(&state);
     let cached = cached.expect("local");
-    let fresh = read_session_source(&state, &cached).await.unwrap();
+    let fresh = read_session_source(&state, &cached).await.unwrap().fresh;
     auth_config_apply_body(&state, false, "admin")
         .await
         .expect("apply false");
@@ -8249,7 +8348,7 @@ async fn adr0034_a_guard_refuses_a_session_established_during_its_first_read() {
     let state = admin_app_state().await;
     let (cached, seq_at_entry) = read_slot(&state);
     let cached = cached.expect("the admin's account session");
-    let fresh = read_session_source(&state, &cached).await.unwrap();
+    let fresh = read_session_source(&state, &cached).await.unwrap().fresh;
     state.set_session_for_test(None);
     desktop_login_as(&state, "manager").await;
     let settled = settle_session(&state, &cached, fresh.clone(), seq_at_entry);
@@ -8545,6 +8644,7 @@ async fn issue786_a_recreated_account_reads_nothing_of_the_old_one_on_tauri() {
         REVOCATION_PASSWORD,
         "new target",
         Role::Editor,
+        false,
     )
     .await
     .unwrap();
@@ -8668,4 +8768,1318 @@ fn a_storage_error_crosses_the_ipc_as_the_fixed_sentence() {
         "自分自身を削除することはできません".to_string(),
     ));
     assert_eq!(body["message"], "自分自身を削除することはできません");
+}
+
+// --- Issue #1351: "this account must change its password first" ------------
+//
+// The gate of the desktop commands (conventions section 6): a session whose
+// account carries the mark is refused by everything that validates the
+// session, except the few commands that exist to get out of that state.
+
+/// An administrator created with the mark, as the desktop session of
+/// `state`. An administrator on purpose: a `Forbidden` it gets is the gate's,
+/// never a role floor's.
+async fn login_as_marked_admin(state: &AppState) -> UserIdentity {
+    let user = state
+        .users
+        .create_user_with_password_change(
+            "newcomer",
+            REVOCATION_PASSWORD,
+            "新人",
+            Role::Admin,
+            true,
+        )
+        .await
+        .expect("create the marked account");
+    state.set_session_for_test(Some(DesktopSession::Account(user.clone())));
+    user
+}
+
+/// Every answer is the gate's `Forbidden`; returns the names, sorted.
+fn assert_all_refused_for_the_pending_change(
+    answers: Vec<(&'static str, Result<(), BantoError>)>,
+) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    for (name, answer) in answers {
+        assert!(
+            matches!(answer, Err(BantoError::Forbidden)),
+            "{name} answered {answer:?} to a session with a pending password change"
+        );
+        names.push(name);
+    }
+    names.sort_unstable();
+    names
+}
+
+/// The refusals of the gate leave nothing behind: no audit row of the
+/// account (a role floor's refusal would write `denied`), and the session
+/// stays.
+async fn assert_the_refusals_left_no_trace(state: &AppState, username: &str) {
+    let rows = state
+        .audit
+        .list(ListParams::default())
+        .await
+        .expect("audit list")
+        .rows;
+    let of_account: Vec<_> = rows
+        .iter()
+        .filter(|row| row.actor_username.as_deref() == Some(username))
+        .map(|row| (&row.action, &row.resource))
+        .collect();
+    assert!(of_account.is_empty(), "{of_account:?}");
+    assert!(
+        is_account(&read_slot(state).0, username),
+        "the session is kept"
+    );
+}
+
+/// The commands that take a session whose account must change its password
+/// (conventions section 6). Nothing else may. `auth_logout` validates
+/// nothing; the other four go through the named entries.
+const PASSWORD_CHANGE_COMMANDS: &[&str] = &[
+    "auth_change_password",
+    "auth_check",
+    "auth_identity",
+    "auth_logout",
+    "auth_resolve",
+];
+
+/// The commands that need no session at all. A session with a pending
+/// password change gets from them what a window without a session gets.
+const SESSIONLESS_COMMANDS: &[&str] = &[
+    "auth_login",
+    "auth_status",
+    "login_notice_get",
+    "message_overrides_get",
+    "ping",
+];
+
+/// Commands whose guard is in the `#[tauri::command]` function itself, which
+/// takes a `tauri::State` (or a window) that a test cannot make. For them
+/// the source check of the test below is the whole check; the guard they
+/// call is called there directly.
+const COMMANDS_A_TEST_CANNOT_CALL: &[&str] = &[
+    "audit_config_apply",
+    "audit_config_get",
+    "audit_log_list",
+    "auth_config_get",
+    "backups_list",
+    "backups_open_folder",
+    "backups_pending",
+    "local_document_open",
+    "machine_tokens_list",
+    "settings_get",
+    "settings_set",
+    "system_info",
+];
+
+/// The commands a scaffold preset removes (the items, the config drafts,
+/// the attachments, the vibrancy). They are not required to be registered.
+/// Where they are, the ones with a body are called by the tests that are
+/// removed with them
+/// (`a_pending_password_change_is_refused_by_the_items_commands`,
+/// `a_pending_password_change_is_refused_by_the_attachment_commands`,
+/// `tests::config_drafts::a_pending_password_change_is_refused_by_every_config_command`),
+/// and the others are, like [`COMMANDS_A_TEST_CANNOT_CALL`], checked from
+/// the source.
+const ATTACHMENTS_COMMANDS_CALLED: &[&str] = &[
+    "attachments_delete",
+    "attachments_list",
+    "attachments_read_body",
+    "attachments_read_thumbnail",
+    "attachments_upload",
+];
+const PRESET_COMMANDS_A_TEST_CANNOT_CALL: &[&str] = &[
+    "attachments_open_folder",
+    "items_create",
+    "items_export_csv_to_folder",
+    "items_get",
+    "items_list",
+    "items_update",
+    "vibrancy_apply",
+    "vibrancy_status",
+];
+const ITEMS_COMMANDS_CALLED: &[&str] = &["items_bulk_delete", "items_delete", "items_import"];
+const CONFIG_COMMANDS_CALLED: &[&str] = &[
+    "config_diff",
+    "config_draft_discard",
+    "config_draft_put",
+    "config_draft_rebase",
+    "config_get",
+    "config_history_get",
+    "config_history_list",
+    "config_list",
+    "config_lock_acquire",
+    "config_lock_extend",
+    "config_lock_release",
+    "config_publish",
+    "config_revert",
+    "config_unlock",
+];
+
+/// What every command goes through unless it is one of
+/// [`PASSWORD_CHANGE_COMMANDS`]: each of these refuses a session with a
+/// pending password change.
+const DEFAULT_SESSION_ENTRIES: &[&str] = &[
+    "authorized_session",
+    "current_session",
+    "current_session_at",
+    "require_config",
+    "require_permission",
+    "require_role",
+    "require_role_with_permissions",
+    "session_permissions",
+];
+
+/// What marks a function that takes a session EVEN IF its password change is
+/// pending, or reads the session below the gate.
+const LETS_A_PENDING_CHANGE_THROUGH: &[&str] = &[
+    "allowing_password_change(",
+    "displayed_session(",
+    "gated_session_at(",
+    "read_session_source(",
+];
+
+/// This crate's sources: `lib.rs` (every `#[tauri::command]` is declared
+/// there) and the modules its commands call into.
+const LIB_SOURCE: &str = include_str!("lib.rs");
+const MODULE_SOURCES: &[(&str, &str)] = &[
+    ("desktop_log", include_str!("desktop_log.rs")),
+    ("documents_setting", include_str!("documents_setting.rs")),
+    ("elevated_launch", include_str!("elevated_launch.rs")),
+    ("firewall_change", include_str!("firewall_change.rs")),
+    ("firewall_status", include_str!("firewall_status.rs")),
+    ("instance_guard", include_str!("instance_guard.rs")),
+    ("keyring_store", include_str!("keyring_store.rs")),
+    ("leftover_writes", include_str!("leftover_writes.rs")),
+    ("local_documents", include_str!("local_documents.rs")),
+    ("startup_dialog", include_str!("startup_dialog.rs")),
+];
+
+/// The name a top-level `fn` line declares (rustfmt's layout: column 0).
+fn declared_fn_name(line: &str) -> Option<&str> {
+    let at = if line.starts_with("fn ") {
+        0
+    } else {
+        line.find(" fn ")? + 1
+    };
+    let qualifiers = ["pub", "pub(crate)", "pub(super)", "async", "const"];
+    if line.starts_with(' ')
+        || !line[..at]
+            .split_whitespace()
+            .all(|word| qualifiers.contains(&word))
+    {
+        return None;
+    }
+    let rest = &line[at + 3..];
+    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))?;
+    Some(&rest[..end])
+}
+
+/// Every function declared at the top level of `source`, as (name, its text
+/// without comment lines). rustfmt's layout: the body ends at the next line
+/// that is exactly `}`.
+fn top_level_fns(source: &str) -> Vec<(String, String)> {
+    let mut fns = Vec::new();
+    let mut current: Option<(String, String)> = None;
+    for line in source.lines() {
+        if current.is_none() {
+            if let Some(name) = declared_fn_name(line) {
+                current = Some((name.to_string(), String::new()));
+            }
+        }
+        let Some((_, text)) = current.as_mut() else {
+            continue;
+        };
+        if !line.trim_start().starts_with("//") {
+            text.push_str(line);
+            text.push('\n');
+        }
+        if line == "}" || (line.ends_with("{}") && text.lines().count() == 1) {
+            fns.extend(current.take());
+        }
+    }
+    fns
+}
+
+/// The paths called in `text`: what stands right before each `(`, method
+/// calls left out.
+fn called_paths(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut paths = Vec::new();
+    for (open, _) in text.match_indices('(') {
+        let mut start = open;
+        while start > 0
+            && (bytes[start - 1].is_ascii_alphanumeric()
+                || bytes[start - 1] == b'_'
+                || bytes[start - 1] == b':')
+        {
+            start -= 1;
+        }
+        if start < open && (start == 0 || bytes[start - 1] != b'.') {
+            paths.push(&text[start..open]);
+        }
+    }
+    paths
+}
+
+/// The functions of this crate by (module, name); `lib` is `lib.rs`.
+struct CrateFns(std::collections::BTreeMap<(String, String), String>);
+
+impl CrateFns {
+    fn read() -> Self {
+        let mut fns = std::collections::BTreeMap::new();
+        let sources = std::iter::once(&("lib", LIB_SOURCE)).chain(MODULE_SOURCES);
+        for (module, source) in sources {
+            for (name, text) in top_level_fns(source) {
+                // (A function declared twice under `cfg`: both texts.)
+                fns.entry((module.to_string(), name))
+                    .or_insert_with(String::new)
+                    .push_str(&text);
+            }
+        }
+        Self(fns)
+    }
+
+    /// The function `path` names when called from `module`, if it is one of
+    /// this crate's that is handed the state.
+    fn callee_with_state(&self, module: &str, path: &str) -> Option<(String, String)> {
+        let mut segments = path.rsplit("::");
+        let name = segments.next()?;
+        let named_module = segments
+            .next()
+            .filter(|m| MODULE_SOURCES.iter().any(|(known, _)| known == m));
+        let candidates = match named_module {
+            Some(named) => vec![named],
+            None => vec![module, "lib"],
+        };
+        candidates.into_iter().find_map(|module| {
+            let key = (module.to_string(), name.to_string());
+            let text = self.0.get(&key)?;
+            let signature = text.split("{\n").next().unwrap_or(text);
+            (signature.contains("&AppState") || signature.contains("State<'_, AppState>"))
+                .then_some(key)
+        })
+    }
+
+    /// What command `command` reaches through the functions it hands the
+    /// state to: which of [`DEFAULT_SESSION_ENTRIES`] it calls (they are not
+    /// looked into - they refuse a pending change themselves), and whether
+    /// anything on the way is marked [`LETS_A_PENDING_CHANGE_THROUGH`].
+    fn reach(&self, command: &str) -> (Vec<&'static str>, bool) {
+        let mut entries = std::collections::BTreeSet::new();
+        let mut lets_through = false;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut todo = vec![("lib".to_string(), command.to_string())];
+        while let Some(key) = todo.pop() {
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let text = self
+                .0
+                .get(&key)
+                .unwrap_or_else(|| panic!("{key:?} is not a function this test can read"));
+            lets_through |= LETS_A_PENDING_CHANGE_THROUGH
+                .iter()
+                .any(|mark| text.contains(mark));
+            for path in called_paths(text) {
+                let name = path.rsplit("::").next().unwrap_or(path);
+                if let Some(entry) = DEFAULT_SESSION_ENTRIES.iter().find(|e| **e == name) {
+                    entries.insert(*entry);
+                } else if let Some(callee) = self.callee_with_state(&key.0, path) {
+                    todo.push(callee);
+                }
+            }
+        }
+        (entries.into_iter().collect(), lets_through)
+    }
+}
+
+/// Whether `command` is one of a resource that `pnpm banto add resource`
+/// wrote: its writes are called by the test generated with them
+/// (`a_pending_password_change_is_refused_by_the_<resource>_commands`), and
+/// its two reads, which only a `tauri::State` can call, are checked from the
+/// source.
+fn called_by_its_resources_own_test(command: &str) -> bool {
+    ["_create", "_update", "_delete", "_get", "_list"]
+        .iter()
+        .filter_map(|verb| command.strip_suffix(verb))
+        .any(|resource| {
+            include_str!("tests.rs").lines().any(|line| {
+                line == format!(
+                    "async fn a_pending_password_change_is_refused_by_the_{resource}_commands() {{"
+                )
+            })
+        })
+}
+
+/// The commands `generate_handler!` registers, in this preset.
+fn registered_commands() -> Vec<&'static str> {
+    let list = LIB_SOURCE
+        .split_once("tauri::generate_handler![")
+        .and_then(|(_, rest)| rest.split_once("])"))
+        .map(|(list, _)| list)
+        .expect("the generate_handler! list");
+    list.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .map(|line| line.trim_end_matches(','))
+        .collect()
+}
+
+/// The bodies a test can call, each as the command it is the body of, for
+/// the session of `state`. Their collaborators are the ones that panic when
+/// reached: the guard comes first.
+async fn call_the_commands_a_test_can_call(
+    state: &AppState,
+) -> Vec<(&'static str, Result<(), BantoError>)> {
+    let tokens = MachineTokens::new(&state.settings, true);
+    let token_input = MachineTokenInput {
+        name: "terminal".into(),
+        role: Role::Viewer,
+        expires_at: None,
+    };
+    let fw_target = fw_current_target(state).await;
+    let language = MessageLanguageSettings {
+        name: "Français".to_string(),
+        fallback_locale: "en".to_string(),
+        published: true,
+    };
+    let pw = REVOCATION_PASSWORD;
+    vec![
+        (
+            "documents_dir_get",
+            super::documents_setting::get(state).await.map(drop),
+        ),
+        (
+            "documents_dir_set",
+            super::documents_setting::set(state, "").await.map(drop),
+        ),
+        (
+            "auth_config_apply",
+            auth_config_apply_with_permissions_body(state, true, "admin", None)
+                .await
+                .map(drop),
+        ),
+        (
+            "autologin_enable",
+            autologin_enable_body(state, "newcomer", pw).await,
+        ),
+        ("autologin_disable", autologin_disable_body(state).await),
+        ("server_status", server_status_body(state).await.map(drop)),
+        (
+            "server_apply",
+            server_apply_body(state, false, "127.0.0.1".to_string(), 0, false)
+                .await
+                .map(drop),
+        ),
+        (
+            "firewall_rule_status",
+            firewall_rule_status_body(state, "com.example.banto", unreachable_probe)
+                .await
+                .map(drop),
+        ),
+        (
+            "firewall_rule_change",
+            fw_change(
+                state,
+                "com.example.banto",
+                firewall_change::FirewallChangeOperation::Allow,
+                &fw_target,
+                fw_placement_unreachable,
+                fw_launch_unreachable,
+            )
+            .await
+            .map(drop),
+        ),
+        (
+            "reach_check_issue",
+            reach_check_issue_body(
+                state,
+                REACH_LAN_HOST,
+                reach_lan_addrs,
+                unreachable_reach_issue,
+            )
+            .await
+            .map(drop),
+        ),
+        (
+            "reach_check_status",
+            reach_check_status_body(state).await.map(drop),
+        ),
+        (
+            "login_notice_set",
+            login_notice_set_body(state, "x").await.map(drop),
+        ),
+        (
+            "list_views_get",
+            list_views_get_body(state, "items").await.map(drop),
+        ),
+        (
+            "list_views_set",
+            list_views_set_body(state, "items", "[]", "")
+                .await
+                .map(drop),
+        ),
+        (
+            "message_overrides_list",
+            message_overrides_list_body(state).await.map(drop),
+        ),
+        (
+            "message_overrides_save",
+            message_overrides_save_body(state, &[], None, None)
+                .await
+                .map(drop),
+        ),
+        (
+            "message_overrides_reset",
+            message_overrides_reset_body(state, "ja", "x")
+                .await
+                .map(drop),
+        ),
+        (
+            "message_overrides_reset_locale",
+            message_overrides_reset_locale_body(state, "ja")
+                .await
+                .map(drop),
+        ),
+        (
+            "message_languages_list",
+            message_languages_list_body(state).await.map(drop),
+        ),
+        (
+            "message_languages_add",
+            message_languages_add_body(state, "fr", "Français", "en")
+                .await
+                .map(drop),
+        ),
+        (
+            "message_languages_update",
+            message_languages_update_body(state, "fr", "r", &language)
+                .await
+                .map(drop),
+        ),
+        (
+            "message_languages_remove",
+            message_languages_remove_body(state, "fr", None, None)
+                .await
+                .map(drop),
+        ),
+        (
+            "ui_settings_get",
+            ui_settings_get_body(state, "k").await.map(drop),
+        ),
+        (
+            "ui_settings_set",
+            ui_settings_set_body(state, "k", "{}", None).await.map(drop),
+        ),
+        (
+            "ui_settings_delete",
+            ui_settings_delete_body(state, "k", None).await.map(drop),
+        ),
+        ("users_list", users_list_body(state).await.map(drop)),
+        (
+            "users_create",
+            users_create_body(state, "intruder", pw, "x", Role::Admin, false)
+                .await
+                .map(drop),
+        ),
+        (
+            "users_update",
+            users_update_body(state, 1, "x", Role::Viewer, None, None)
+                .await
+                .map(drop),
+        ),
+        (
+            "users_reset_password",
+            users_reset_password_body(state, 1, pw, false).await,
+        ),
+        (
+            "permissions_catalog",
+            permissions_catalog_body(state).await.map(drop),
+        ),
+        ("users_delete", users_delete_body(state, 1, None).await),
+        (
+            "users_set_disabled",
+            users_set_disabled_body(state, 1, true, None)
+                .await
+                .map(drop),
+        ),
+        (
+            "users_set_must_change_password",
+            users_set_must_change_password_body(state, 1, false, None)
+                .await
+                .map(drop),
+        ),
+        (
+            "audit_log_export",
+            audit_log_export_body(state, ListParams::default())
+                .await
+                .map(drop),
+        ),
+        (
+            "audit_log_save_csv",
+            audit_log_save_csv_body(state, "x").await.map(drop),
+        ),
+        (
+            "machine_tokens_issue",
+            machine_tokens_issue_body(state, tokens.clone(), token_input)
+                .await
+                .map(drop),
+        ),
+        (
+            "machine_tokens_revoke",
+            machine_tokens_revoke_body(state, tokens, "x").await,
+        ),
+        ("backups_create", backups_create_body(state).await.map(drop)),
+        (
+            "postgres_backups_create",
+            postgres_backups_create_body(state).await.map(drop),
+        ),
+        (
+            "postgres_backups_list",
+            postgres_backups_list_body(state).await.map(drop),
+        ),
+        (
+            "postgres_backups_delete",
+            postgres_backups_delete_body(state, "x").await,
+        ),
+        (
+            "backups_config_get",
+            backups_config_get_body(state).await.map(drop),
+        ),
+        (
+            "backups_config_set",
+            backups_config_set_body(state, keeping(Some(1)))
+                .await
+                .map(drop),
+        ),
+        ("backups_status", backups_status_body(state).await.map(drop)),
+        ("backups_delete", backups_delete_body(state, "x", "v").await),
+        (
+            "backups_import",
+            backups_import_body(state, "x.sqlite3".to_string(), &[])
+                .await
+                .map(drop),
+        ),
+        (
+            "backups_stage_restore",
+            backups_stage_restore_body(state, "x").await,
+        ),
+        (
+            "backups_cancel_restore",
+            backups_cancel_restore_body(state).await,
+        ),
+    ]
+}
+
+/// Issue #1351, the gate itself: a session whose account must change its
+/// password is refused (`Forbidden`) by EVERY registered command that needs a
+/// session, except [`PASSWORD_CHANGE_COMMANDS`] - the twin of REST's
+/// `a_pending_password_change_is_refused_on_every_route_but_the_named_ones`.
+///
+/// The commands come from `generate_handler!`'s list in the source, and each
+/// is judged from what its function reaches ([`CrateFns::reach`]): a command
+/// added later is checked without being listed here, and one that needs no
+/// session - or that a test can or cannot call - has to be put into the
+/// lists above by hand, or this test fails. Every body a test can call is
+/// called.
+#[tokio::test]
+async fn a_pending_password_change_is_refused_by_every_command_but_the_named_ones() {
+    let fns = CrateFns::read();
+    let registered = registered_commands();
+    assert!(registered.len() >= 60, "only {registered:?}");
+
+    let mut refused = Vec::new();
+    for command in &registered {
+        let (entries, lets_through) = fns.reach(command);
+        if *command == "auth_logout" || SESSIONLESS_COMMANDS.contains(command) {
+            // Validates no session: nothing of the gate is reached.
+            assert!(
+                PASSWORD_CHANGE_COMMANDS.contains(command)
+                    != SESSIONLESS_COMMANDS.contains(command)
+            );
+            assert!(
+                entries.is_empty() && !lets_through,
+                "{command}: {entries:?}"
+            );
+        } else if PASSWORD_CHANGE_COMMANDS.contains(command) {
+            // Through a named entry, and through nothing else.
+            assert!(lets_through && entries.is_empty(), "{command}: {entries:?}");
+        } else {
+            assert!(
+                !entries.is_empty(),
+                "{command} reaches none of {DEFAULT_SESSION_ENTRIES:?}: if it needs no session, \
+                 add it to SESSIONLESS_COMMANDS"
+            );
+            assert!(
+                !lets_through,
+                "{command} takes a session with a pending password change: only \
+                 PASSWORD_CHANGE_COMMANDS may (conventions section 6)"
+            );
+            refused.push(*command);
+        }
+    }
+    // The lists name real commands (a renamed one must not leave a stale
+    // exemption behind).
+    for listed in PASSWORD_CHANGE_COMMANDS
+        .iter()
+        .chain(SESSIONLESS_COMMANDS)
+        .chain(COMMANDS_A_TEST_CANNOT_CALL)
+    {
+        assert!(registered.contains(listed), "{listed} is not registered");
+    }
+    for needed in [
+        "users_list",
+        "users_set_must_change_password",
+        "autologin_enable",
+        "autologin_disable",
+        "auth_config_apply",
+        "local_document_open",
+        "ui_settings_get",
+        "backups_stage_restore",
+    ] {
+        assert!(refused.contains(&needed), "{needed}: {refused:?}");
+    }
+
+    // The same, by calling them.
+    let state = app_state().await;
+    login_as_marked_admin(&state).await;
+    let called =
+        assert_all_refused_for_the_pending_change(call_the_commands_a_test_can_call(&state).await);
+    let mut classified: Vec<&str> = called.clone();
+    classified.extend(COMMANDS_A_TEST_CANNOT_CALL);
+    for name in &classified {
+        assert!(refused.contains(name), "{name} is not a refused command");
+    }
+    classified.extend(ITEMS_COMMANDS_CALLED);
+    classified.extend(ATTACHMENTS_COMMANDS_CALLED);
+    classified.extend(CONFIG_COMMANDS_CALLED);
+    classified.extend(PRESET_COMMANDS_A_TEST_CANNOT_CALL);
+    for command in &refused {
+        assert!(
+            classified.contains(command) || called_by_its_resources_own_test(command),
+            "{command}: call its body in `call_the_commands_a_test_can_call`, or add it to \
+             COMMANDS_A_TEST_CANNOT_CALL (a resource of `pnpm banto add resource` has its own \
+             test instead: `a_pending_password_change_is_refused_by_the_<resource>_commands`)"
+        );
+    }
+    let mut sorted = classified.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), classified.len(), "a command is listed twice");
+
+    // The entries themselves, and what the document window goes through
+    // (`local_document_open`'s check and the `banto-doc` scheme).
+    let entries: Vec<(&'static str, Result<(), BantoError>)> = vec![
+        ("current_session", current_session(&state).await.map(drop)),
+        (
+            "current_session_at",
+            current_session_at(&state, OnStale::Adopt).await.map(drop),
+        ),
+        (
+            "authorized_session",
+            authorized_session(&state).await.map(drop),
+        ),
+        (
+            "session_permissions",
+            session_permissions(&state).await.map(drop),
+        ),
+        (
+            "require_role",
+            require_role(&state, Role::Viewer, "x").await.map(drop),
+        ),
+        (
+            "require_role_with_permissions",
+            require_role_with_permissions(&state, Role::Viewer, "x")
+                .await
+                .map(drop),
+        ),
+        (
+            "require_permission",
+            require_permission(&state, &perm("x.y"), "x")
+                .await
+                .map(drop),
+        ),
+        (
+            "local_documents::check_open",
+            super::local_documents::check_open(&state, "a.pdf")
+                .await
+                .map(drop),
+        ),
+    ];
+    assert_eq!(assert_all_refused_for_the_pending_change(entries).len(), 8);
+    let scheme = super::local_documents::respond(&state, &tauri::http::Method::GET, None).await;
+    assert_eq!(scheme.status(), tauri::http::StatusCode::NOT_FOUND);
+    assert_the_refusals_left_no_trace(&state, "newcomer").await;
+}
+
+/// The functions of `lib.rs` whose text holds `token`.
+fn lib_fns_holding(token: &str) -> Vec<String> {
+    top_level_fns(LIB_SOURCE)
+        .into_iter()
+        .filter(|(name, text)| {
+            // (Not the declaration of the function `token` names.)
+            let body = text.split_once("{\n").map_or("", |(_, body)| body);
+            body.contains(token) && !token.starts_with(&format!("{name}("))
+        })
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Issue #1351: who may take a session below the gate is a short, fixed
+/// list. Adding a caller of one of these is a decision about conventions
+/// section 6, not a detail: this test has to be changed with it.
+#[test]
+fn only_the_named_functions_take_a_session_with_a_pending_password_change() {
+    for (token, holders) in [
+        // The session EVEN IF a change is pending...
+        (
+            ".allowing_password_change()",
+            vec![
+                "displayed_session",
+                "session_allowing_password_change",
+                "resolve_body",
+            ],
+        ),
+        // ...which only these commands' bodies ask for.
+        (
+            "session_allowing_password_change(",
+            vec!["auth_check_body", "change_own_password"],
+        ),
+        ("displayed_session(", vec!["auth_identity_body"]),
+        ("resolve_body(", vec!["auth_resolve"]),
+        // The session before the gate decided.
+        (
+            "gated_session_at(",
+            vec![
+                "displayed_session",
+                "session_allowing_password_change",
+                "current_session_at",
+            ],
+        ),
+        (
+            "read_session_source(",
+            vec!["gated_session_at", "resolve_body"],
+        ),
+        // The slot itself, unvalidated.
+        (
+            "read_slot(",
+            vec![
+                "authorized_session",
+                "displayed_session",
+                "gated_session_at",
+                "auth_disabled_login_result",
+                "login_body",
+                "logout_body",
+                "resolve_body",
+            ],
+        ),
+        (
+            ".auth.lock()",
+            vec![
+                "read_slot",
+                "cas_session",
+                "settle_session",
+                "change_own_password",
+                "rebind_local_session",
+                "end_local_session",
+            ],
+        ),
+    ] {
+        assert_eq!(lib_fns_holding(token), holders, "{token}");
+        for (module, source) in MODULE_SOURCES {
+            let code: Vec<&str> = source
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .filter(|line| line.contains(token))
+                .collect();
+            assert!(code.is_empty(), "{module}: {code:?}");
+        }
+    }
+    // The mark is read before the account's row, in one place.
+    let read = top_level_fns(LIB_SOURCE)
+        .into_iter()
+        .find(|(name, _)| name == "read_session_source")
+        .expect("read_session_source")
+        .1;
+    let mark = read.find("password_change_required)(").expect("the mark");
+    let row = read.find("get_by_username(").expect("the row");
+    assert!(mark < row, "the mark is read BEFORE the row");
+    assert_eq!(LIB_SOURCE.matches(".password_change_required)(").count(), 1);
+}
+
+/// The wire form of [`auth_identity_body`]'s answer.
+async fn identity_json(state: &AppState) -> serde_json::Value {
+    serde_json::to_value(auth_identity_body(state).await.expect("identity")).expect("json")
+}
+
+/// Issue #1351: the commands that answer a pending password change, and the
+/// way out. `auth_check` says "logged in"; `auth_identity` and `auth_resolve`
+/// say `passwordChangeRequired: true` with no permissions (not even read);
+/// `auth_change_password` refuses the same password, and after a real change
+/// the SAME desktop session is an ordinary one while the account's LAN
+/// sessions have ended.
+#[tokio::test]
+async fn the_named_commands_answer_a_pending_change_and_changing_the_password_ends_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let operator_desktop = app_state_in(&dir).await;
+    let mut target_desktop = app_state_in(&dir).await;
+    let target_id = seed_revocation_accounts(&operator_desktop).await;
+    desktop_login(&operator_desktop, "operator").await;
+    let server = serve_account_routes(&operator_desktop).await;
+
+    // Not marked: no key at all.
+    desktop_login(&target_desktop, "target").await;
+    let plain = identity_json(&target_desktop).await;
+    assert!(plain.get("passwordChangeRequired").is_none(), "{plain}");
+    assert_eq!(plain["role"], "admin");
+
+    // The operator asks for the change: the sessions of before end...
+    users_set_must_change_password_body(&operator_desktop, target_id, true, None)
+        .await
+        .expect("mark");
+    assert_unauthorized(users_list_body(&target_desktop).await, "the old session");
+    assert!(read_slot(&target_desktop).0.is_none());
+
+    // ...and the account logs in again - what `auth_login` and the stored
+    // autologin credential do: the session is made, pending.
+    assert!(matches!(
+        target_desktop
+            .users
+            .verify_login("target", REVOCATION_PASSWORD)
+            .await,
+        Ok(LoginCheck::Accepted(_))
+    ));
+    desktop_login(&target_desktop, "target").await;
+    let lan = rest_token(&operator_desktop, "target", false).await;
+    assert!(rest_session_is_live(&server, &lan).await);
+
+    // While it is pending the permissions are not read at all.
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = reads.clone();
+    target_desktop.auth_io.permissions = Arc::new(move |users, settings, session| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move { read_session_permissions(&users, &settings, &session).await })
+    });
+    assert!(auth_check_body(&target_desktop).await.expect("check"));
+    let pending = identity_json(&target_desktop).await;
+    assert_eq!(pending["id"], "target");
+    assert_eq!(pending["passwordChangeRequired"], true);
+    assert_eq!(pending["permissions"], serde_json::json!([]));
+    let resolved =
+        serde_json::to_value(resolve_body(&target_desktop).await.expect("resolve")).expect("json");
+    assert_eq!(resolved["kind"], "account");
+    assert_eq!(resolved["stale"], false);
+    assert_eq!(resolved["identity"], pending);
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let refused = users_list_body(&target_desktop).await;
+    assert!(matches!(refused, Err(BantoError::Forbidden)), "{refused:?}");
+
+    // The same password is no change; nothing moved.
+    let seq = read_slot(&target_desktop).1;
+    let same = change_own_password(&target_desktop, REVOCATION_PASSWORD, REVOCATION_PASSWORD)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&same, BantoError::Validation { field_errors }
+            if field_errors.iter().any(|e| e.field == "newPassword")),
+        "{same:?}"
+    );
+    assert_eq!(read_slot(&target_desktop).1, seq);
+    assert!(rest_session_is_live(&server, &lan).await);
+
+    // A real change: this session goes on as an ordinary one...
+    let changed = change_own_password(&target_desktop, REVOCATION_PASSWORD, "a-new-password-1")
+        .await
+        .expect("change");
+    assert_eq!(changed.seq, seq + 1);
+    assert!(users_list_body(&target_desktop).await.is_ok());
+    let after = identity_json(&target_desktop).await;
+    assert!(after.get("passwordChangeRequired").is_none(), "{after}");
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(!target_desktop
+        .users
+        .password_change_required(target_id)
+        .await
+        .unwrap());
+    // ...and the account's LAN session has ended.
+    assert!(!rest_session_is_live(&server, &lan).await);
+
+    // Audited: the change, and no refusal.
+    let rows = account_audit_rows(&operator_desktop, "password_change").await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["actorUsername"], "target");
+    assert!(account_audit_rows(&operator_desktop, "denied")
+        .await
+        .is_empty());
+}
+
+/// Issue #1351 (cross-review of PR #1435): the events of `banto://event` are
+/// held to the session like `GET /api/events`. A notice can carry business
+/// text, so neither the login screen nor an account that must change its
+/// password first receives any; the same session does after the change.
+#[tokio::test]
+async fn events_reach_the_webview_only_for_a_session_that_may_use_the_app() {
+    async fn received(state: &AppState) -> usize {
+        let (tx, rx) = broadcast::channel(8);
+        tx.send(ServerEvent::Notice {
+            level: "info".to_string(),
+            message: "3 号機が止まりました".to_string(),
+        })
+        .unwrap();
+        tx.send(ServerEvent::ResourceChanged {
+            resource: "users".to_string(),
+        })
+        .unwrap();
+        drop(tx);
+        let mut seen = 0;
+        forward_events(state, rx, |_| seen += 1).await;
+        seen
+    }
+
+    let mut state = app_state().await;
+    assert_eq!(received(&state).await, 0, "no session");
+    login_as_marked_admin(&state).await;
+    assert_eq!(received(&state).await, 0, "a pending password change");
+    change_own_password(&state, REVOCATION_PASSWORD, "a-new-password-1")
+        .await
+        .expect("change");
+    assert_eq!(received(&state).await, 2, "after the change");
+    state.auth_io.password_change_required = Arc::new(|_, _| {
+        Box::pin(async { Err(BantoError::Storage("the store is away".to_string())) })
+    });
+    assert_eq!(received(&state).await, 0, "the store cannot answer");
+
+    let local = new_database_state().await;
+    assert_eq!(received(&local).await, 2, "the no-login session");
+}
+
+/// Hold the first read of the password-change mark of `state` AFTER it read
+/// the store: the held check carries the mark as it was before whatever the
+/// test does meanwhile.
+fn hold_password_change_read(state: &mut AppState) -> Hold {
+    let (slot, hold) = gate();
+    state.auth_io.password_change_required = Arc::new(move |users, account_id| {
+        let slot = slot.clone();
+        Box::pin(async move {
+            let read = users.password_change_required(account_id).await;
+            pass_gate(&slot).await;
+            read
+        })
+    });
+    hold
+}
+
+/// Issue #1351: the mark is read before the account's row, and asking for a
+/// change advances the account's `auth_epoch`. So a mark set while a check
+/// was between the two reads is not missed: the row no longer matches and
+/// the session ends.
+#[tokio::test]
+async fn a_change_asked_for_during_a_check_ends_the_session() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let operator_desktop = app_state_in(&dir).await;
+    let mut target_desktop = app_state_in(&dir).await;
+    let target_id = seed_revocation_accounts(&operator_desktop).await;
+    desktop_login(&operator_desktop, "operator").await;
+    desktop_login(&target_desktop, "target").await;
+    let mut hold = hold_password_change_read(&mut target_desktop);
+
+    let command = users_create_body(
+        &target_desktop,
+        "intruder",
+        REVOCATION_PASSWORD,
+        "侵入者",
+        Role::Admin,
+        false,
+    );
+    tokio::pin!(command);
+    run_until_held!(command, hold);
+    users_set_must_change_password_body(&operator_desktop, target_id, true, None)
+        .await
+        .expect("mark");
+    hold.release.send(()).unwrap();
+
+    assert_unauthorized(command.await, "a check the mark overtook");
+    assert!(read_slot(&target_desktop).0.is_none());
+    assert!(operator_desktop
+        .users
+        .get_by_username("intruder")
+        .await
+        .unwrap()
+        .is_none());
+}
+
+/// Issue #1351: the mark a check read belongs to the session it read it for.
+/// When the slot is re-bound to another binding of the account meanwhile
+/// (here: the change is asked for and the account logs in again), the check
+/// does not pair its old "no mark" with the new session - it reads again.
+#[tokio::test]
+async fn a_session_rebound_during_a_check_is_judged_on_its_own_mark() {
+    for named in [false, true] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let operator_desktop = app_state_in(&dir).await;
+        let mut target_desktop = app_state_in(&dir).await;
+        let target_id = seed_revocation_accounts(&operator_desktop).await;
+        desktop_login(&operator_desktop, "operator").await;
+        desktop_login(&target_desktop, "target").await;
+        let mut hold = hold_password_change_read(&mut target_desktop);
+
+        let guarded = users_list_body(&target_desktop);
+        let shown = auth_identity_body(&target_desktop);
+        tokio::pin!(guarded);
+        tokio::pin!(shown);
+        if named {
+            run_until_held!(shown, hold);
+        } else {
+            run_until_held!(guarded, hold);
+        }
+        users_set_must_change_password_body(&operator_desktop, target_id, true, None)
+            .await
+            .expect("mark");
+        desktop_login(&target_desktop, "target").await;
+        hold.release.send(()).unwrap();
+
+        if named {
+            let identity = serde_json::to_value(shown.await.expect("identity")).unwrap();
+            assert_eq!(identity["passwordChangeRequired"], true, "{identity}");
+            assert_eq!(identity["permissions"], serde_json::json!([]));
+        } else {
+            let answer = guarded.await;
+            assert!(matches!(answer, Err(BantoError::Forbidden)), "{answer:?}");
+        }
+        assert!(is_account(&read_slot(&target_desktop).0, "target"));
+    }
+}
+
+/// Issue #1351: a mark that cannot be read fails the command and keeps the
+/// session (like an account row that cannot be read) - for the named
+/// commands too. The no-login session has no account: it is never asked
+/// about, and nothing is refused to it.
+#[tokio::test]
+async fn an_unreadable_mark_fails_the_command_and_the_local_session_is_never_asked() {
+    let mut state = admin_app_state().await;
+    state.auth_io.password_change_required = Arc::new(|_, _| {
+        Box::pin(async { Err(BantoError::Storage("the store is away".to_string())) })
+    });
+    let before = read_slot(&state);
+    assert!(matches!(
+        users_list_body(&state).await,
+        Err(BantoError::Storage(_))
+    ));
+    assert!(matches!(
+        auth_check_body(&state).await,
+        Err(BantoError::Storage(_))
+    ));
+    assert!(matches!(
+        auth_identity_body(&state).await,
+        Err(BantoError::Storage(_))
+    ));
+    assert!(matches!(
+        resolve_body(&state).await,
+        Err(BantoError::Storage(_))
+    ));
+    assert!(matches!(
+        change_own_password(&state, "password123", "a-new-password-1").await,
+        Err(BantoError::Storage(_))
+    ));
+    assert_eq!(read_slot(&state), before);
+
+    let mut local = new_database_state().await;
+    local.auth_io.password_change_required =
+        Arc::new(|_, _| panic!("the no-login session has no account to ask about"));
+    assert!(users_list_body(&local).await.is_ok());
+    assert!(auth_check_body(&local).await.unwrap());
+    let identity = identity_json(&local).await;
+    assert!(
+        identity.get("passwordChangeRequired").is_none(),
+        "{identity}"
+    );
+    let resolved = serde_json::to_value(resolve_body(&local).await.unwrap()).unwrap();
+    assert_eq!(resolved["kind"], "local");
+    assert!(resolved["identity"].get("passwordChangeRequired").is_none());
+}
+
+/// Issue #1351: `users_set_must_change_password`, and the mark of
+/// `users_create` / `users_reset_password` - the admin floor (`Forbidden` +
+/// one `denied` row), the refusals, and the same rows and audit rows as
+/// REST's `PUT /api/users/{id}/must-change-password`, `POST /api/users` and
+/// `POST /api/users/{id}/reset-password`.
+#[tokio::test]
+async fn the_password_change_mark_is_set_cleared_and_audited_like_rest() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let operator_desktop = app_state_in(&dir).await;
+    let bystander_desktop = app_state_in(&dir).await;
+    let target_desktop = app_state_in(&dir).await;
+    let target_id = seed_revocation_accounts(&operator_desktop).await;
+    desktop_login(&operator_desktop, "operator").await;
+    desktop_login(&bystander_desktop, "bystander").await;
+    desktop_login(&target_desktop, "target").await;
+    let server = serve_account_routes(&operator_desktop).await;
+    let lan = rest_token(&operator_desktop, "target", true).await;
+    let operator_id = operator_desktop
+        .users
+        .get_by_username("operator")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let mark = |state, id, required, version| {
+        users_set_must_change_password_body(state, id, required, version)
+    };
+
+    // An editor: Forbidden, one `denied` row, nothing changed.
+    let err = mark(&bystander_desktop, target_id, true, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Forbidden), "{err:?}");
+    let denied = account_audit_rows(&operator_desktop, "denied").await;
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    assert_eq!(denied[0]["actorUsername"], "bystander");
+    assert_eq!(denied[0]["resource"], "users");
+    assert_eq!(denied[0]["origin"], "tauri");
+    // Nobody logged in: Unauthorized.
+    let nobody = app_state_in(&dir).await;
+    assert_unauthorized(mark(&nobody, target_id, true, None).await, "no session");
+    // Oneself (the acting id is the session's, not an argument), the
+    // built-in row, a stale version and a missing id.
+    let err = mark(&operator_desktop, operator_id, true, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, BantoError::Other(m)
+            if m == "自分自身にパスワードの変更を求めることはできません"),
+        "{err:?}"
+    );
+    let builtin = operator_desktop.builtin_admin_id;
+    assert!(mark(&operator_desktop, builtin, true, None).await.is_err());
+    let err = mark(&operator_desktop, target_id, true, Some(99))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BantoError::Conflict { .. }), "{err:?}");
+    let err = mark(&operator_desktop, 9999, true, None).await.unwrap_err();
+    assert!(matches!(err, BantoError::NotFound { .. }), "{err:?}");
+    assert!(
+        account_audit_rows(&operator_desktop, "require_password_change")
+            .await
+            .is_empty()
+    );
+    assert!(users_list_body(&target_desktop).await.is_ok());
+
+    // Asked: the row with its permissions, and the account's desktop and LAN
+    // sessions end.
+    let marked = mark(&operator_desktop, target_id, true, Some(1))
+        .await
+        .unwrap();
+    let wire = serde_json::to_value(&marked).unwrap();
+    assert_eq!(wire["id"], target_id);
+    assert_eq!(wire["mustChangePassword"], true);
+    assert_eq!(wire["version"], 2);
+    assert_eq!(wire["permissions"], serde_json::json!([]));
+    assert_unauthorized(users_list_body(&target_desktop).await, "the marked account");
+    assert!(!rest_session_is_live(&server, &lan).await);
+    // Again: nothing changes, nothing more is recorded.
+    let again = mark(&operator_desktop, target_id, true, None)
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(&again).unwrap(), wire);
+    // Taken back.
+    let cleared = mark(&operator_desktop, target_id, false, Some(2))
+        .await
+        .unwrap();
+    assert!(!cleared.user.must_change_password);
+    assert_eq!(cleared.user.version, 3);
+
+    let asked = account_audit_rows(&operator_desktop, "require_password_change").await;
+    let taken_back = account_audit_rows(&operator_desktop, "clear_password_change").await;
+    assert_eq!((asked.len(), taken_back.len()), (1, 1));
+    let mark_change = |before: bool, after: bool| {
+        serde_json::json!({
+            "username": "target",
+            "role": "admin",
+            "changes": [{ "field": "mustChangePassword", "before": before, "after": after }],
+        })
+    };
+    for (row, before, after) in [(&asked[0], false, true), (&taken_back[0], true, false)] {
+        assert_eq!(row["actorUsername"], "operator");
+        assert_eq!(row["resource"], "users");
+        assert_eq!(row["entityId"], target_id.to_string());
+        assert_eq!(row["origin"], "tauri");
+        assert_eq!(row["result"], "ok");
+        assert_eq!(detail_of(row), mark_change(before, after));
+    }
+
+    // A reset: the detail says only whether it moved the mark.
+    users_reset_password_body(&operator_desktop, target_id, "resetpassword1", false)
+        .await
+        .unwrap();
+    users_reset_password_body(&operator_desktop, target_id, "resetpassword2", true)
+        .await
+        .unwrap();
+    users_reset_password_body(&operator_desktop, target_id, "resetpassword3", true)
+        .await
+        .unwrap();
+    users_reset_password_body(&operator_desktop, target_id, "resetpassword4", false)
+        .await
+        .unwrap();
+    let resets: Vec<serde_json::Value> = account_audit_rows(&operator_desktop, "password_reset")
+        .await
+        .iter()
+        .map(detail_of)
+        .collect();
+    assert_eq!(
+        resets,
+        vec![
+            serde_json::Value::Null,
+            mark_change(false, true),
+            serde_json::Value::Null,
+            mark_change(true, false),
+        ]
+    );
+
+    // A creation: `mustChangePassword` is in the detail only when asked.
+    let plain = users_create_body(
+        &operator_desktop,
+        "plain",
+        REVOCATION_PASSWORD,
+        "素",
+        Role::Viewer,
+        false,
+    )
+    .await
+    .unwrap();
+    let newcomer = users_create_body(
+        &operator_desktop,
+        "newcomer",
+        REVOCATION_PASSWORD,
+        "新人",
+        Role::Viewer,
+        true,
+    )
+    .await
+    .unwrap();
+    let users = &operator_desktop.users;
+    assert!(!users.password_change_required(plain.id).await.unwrap());
+    assert!(users.password_change_required(newcomer.id).await.unwrap());
+    let creates = account_audit_rows(&operator_desktop, "create").await;
+    let marked_in = |id: i64| {
+        let id = id.to_string();
+        let row = creates
+            .iter()
+            .find(|row| row["entityId"] == id.as_str())
+            .expect("create row");
+        detail_of(row)["changes"]
+            .as_array()
+            .expect("changes")
+            .iter()
+            .find(|change| change["field"] == "mustChangePassword")
+            .cloned()
+    };
+    assert_eq!(marked_in(plain.id), None);
+    assert_eq!(
+        marked_in(newcomer.id),
+        Some(serde_json::json!({
+            "field": "mustChangePassword", "before": null, "after": true
+        }))
+    );
 }

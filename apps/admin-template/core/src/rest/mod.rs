@@ -16,7 +16,7 @@
 //! | POST   | `/api/auth/login`    | `{username,password}` | `{success,error?,token?}` |
 //! | POST   | `/api/auth/logout`   | -              | 200                    |
 //! | GET    | `/api/auth/check`    | -              | `bool`                 |
-//! | GET    | `/api/auth/identity` | -              | `Identity \| null` (`permissions` included, #697) |
+//! | GET    | `/api/auth/identity` | -              | `Identity \| null` (`permissions` included, #697; `passwordChangeRequired: true` and no permissions while the account must change its password, #1351) |
 //! | POST   | `/api/auth/change-password` | `{currentPassword,newPassword}` | `{success}` (auth required) |
 //! | GET    | `/api/events`        | -              | SSE stream of `ServerEvent` |
 //! | GET    | `/api/login-notice`  | -              | `{notice}` (NO auth required) |
@@ -43,10 +43,11 @@
 // [scaffold:items] end
 // [banto:add-resource:route-table]
 //! | GET    | `/api/users`         | -              | `UserSummary[]` (admin) |
-//! | POST   | `/api/users`         | `{username,password,displayName,role}` | `UserIdentityView` (admin) |
+//! | POST   | `/api/users`         | `{username,password,displayName,role,mustChangePassword?}` | `UserIdentityView` (admin) |
 //! | PUT    | `/api/users/{id}`    | `{displayName,role,version?,permissions?}` | `UserSummary` (admin; stale `version` -> 409, #651; unknown permission -> 422, #697) |
-//! | POST   | `/api/users/{id}/reset-password` | `{newPassword}` | `{success}` (admin) |
+//! | POST   | `/api/users/{id}/reset-password` | `{newPassword,mustChangePassword?}` | `{success}` (admin; sets the mark or clears it, #1351) |
 //! | PUT    | `/api/users/{id}/disabled` | `{disabled,version?}` | `UserSummary` (admin; disabling ends the account's sessions and refuses its logins, #1351; stale `version` -> 409) |
+//! | PUT    | `/api/users/{id}/must-change-password` | `{mustChangePassword,version?}` | `UserSummary` (admin; setting ends the account's sessions, and until the account changes its password every route but `check` / `identity` / `change-password` / `logout` answers `403` `password_change_required`, #1351; stale `version` -> 409) |
 //! | DELETE | `/api/users/{id}?version=` | -        | 204 (admin; stale `version` -> 409, #651) |
 //! | GET    | `/api/permissions`   | -              | `PermissionEntry[]` (admin; the app's catalog, #697) |
 //! | GET    | `/api/ui-settings/{key}` | -          | `{value: string \| null, revision}` (any role; `revision` is `"0"` when nothing is stored, #786) |

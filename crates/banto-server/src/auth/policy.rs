@@ -203,6 +203,15 @@ pub enum LoginOutcome {
     /// Nothing was counted. Only produced by a state whose sessions are
     /// validated against an issuer (feature `identity`).
     IdentityUnverified,
+    /// Issue #1351 (D6): the issuer of a joining app found the password
+    /// right, and answered that the account must change it first. A joining
+    /// app has no route to change a password, so no token is issued and the
+    /// person is sent to the app that manages the users
+    /// ([`LOGIN_PASSWORD_CHANGE_REQUIRED_MESSAGE`]). Not counted as a failure
+    /// (the password was right). Only produced by a state whose sessions are
+    /// validated against an issuer (feature `identity`); an app with its own
+    /// accounts lets such an account log in, to change the password.
+    PasswordChangeRequired,
 }
 
 /// Result of [`AuthState::verify_and_stamp`] (Issue #204).

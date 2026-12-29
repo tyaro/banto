@@ -870,6 +870,93 @@ async fn login_answers_that_cannot_be_verified_are_refused_and_alerted() {
     rig.login(false).await;
 }
 
+/// 「パスワードの変更が必要」の印のあるアカウント（Issue #1351、D6）: 今のセッションは次の見直しで切れ、
+/// ログインは断って発行元で変えるよう案内する。セッションは作らない。運用への知らせは出さない（発行元の
+/// 正しい答えなので「確かめられない」ではない）。失敗の回数にも数えない。発行元で変えれば、また入れる。
+#[tokio::test]
+async fn an_account_that_must_change_its_password_is_refused_and_sent_to_the_issuer() {
+    let rig = Rig::start().await;
+    let users = rig.hub.role.users();
+    let id = rig.alice_id().await;
+    let before = rig.login(false).await;
+
+    users
+        .set_must_change_password(id, true, None, None)
+        .await
+        .unwrap();
+    rig.advance(61);
+    assert!(rig.check(&before).await.unwrap().is_none());
+    assert_eq!(rig.auth.session_count(), 0);
+
+    // 参加の側の失敗の上限（5 回）を超えて繰り返しても、同じ答え。
+    for _ in 0..7 {
+        assert!(matches!(
+            rig.login_with(PASSWORD, false).await,
+            LoginOutcome::PasswordChangeRequired
+        ));
+    }
+    assert_eq!(rig.auth.session_count(), 0);
+    assert!(rig.alerts().is_empty());
+    // 上限なしの `login` は、トークンを返さない。
+    assert!(rig.auth.login("alice", PASSWORD).await.is_none());
+
+    // ログインの口の答え: パスワード違いと同じ形（200 `{success:false,error}`）で、案内の文。
+    let response = rig
+        .auth_router()
+        .oneshot(
+            Request::post("/api/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "username": "alice", "password": PASSWORD }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        json!({ "success": false, "error": crate::auth::LOGIN_PASSWORD_CHANGE_REQUIRED_MESSAGE })
+    );
+
+    // 監査: 断ったログインは `login_failed`、理由つき、主体なし。
+    let refused: Vec<AuditRow> = rig
+        .audit_rows()
+        .await
+        .into_iter()
+        .filter(|row| row.action == "login_failed")
+        .collect();
+    assert_eq!(refused.len(), 9);
+    for row in &refused {
+        assert_eq!(
+            *row,
+            AuditRow {
+                detail: Some(r#"{"reason":"password_change_required"}"#.to_owned()),
+                ..AuditRow::anonymous("login_failed", "failed", "alice")
+            }
+        );
+    }
+
+    // 違うパスワードは、今までどおり。
+    assert!(matches!(
+        rig.login_with("wrong password", false).await,
+        LoginOutcome::InvalidCredentials
+    ));
+
+    // 発行元で本人が変えると、新しいパスワードで入れる。
+    users
+        .change_password("alice", PASSWORD, "a-brand-new-password")
+        .await
+        .unwrap();
+    assert!(matches!(
+        rig.auth
+            .login_rate_limited(Some(IP), "alice", "a-brand-new-password", false)
+            .await,
+        LoginOutcome::Success(_)
+    ));
+}
+
 /// 発行元の 429（発行元の側の失敗の上限）は、`Retry-After` を写して 429 にする。
 #[tokio::test]
 async fn the_issuers_lockout_is_relayed_as_rate_limited() {

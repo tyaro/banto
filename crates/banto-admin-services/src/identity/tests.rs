@@ -36,6 +36,7 @@ const SQLITE_BASE: &[&str] = &[
         account_uid TEXT UNIQUE,
         disabled_at TEXT,
         last_login_at TEXT,
+        must_change_password INTEGER NOT NULL DEFAULT 0,
         CHECK ((kind = 'builtin') = (password_hash IS NULL)),
         CHECK ((kind = 'builtin') = (account_uid IS NULL))
     )",
@@ -78,7 +79,8 @@ const POSTGRES_BASE: &[&str] = &[
         auth_epoch BIGINT NOT NULL DEFAULT 0,
         version BIGINT NOT NULL DEFAULT 1,
         disabled_at TEXT,
-        last_login_at TEXT
+        last_login_at TEXT,
+        must_change_password BOOLEAN NOT NULL DEFAULT FALSE
     )",
     "CREATE TABLE user_permissions (
         user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1753,6 +1755,169 @@ async fn an_account_change_during_a_request_stops_the_assertion(b: &Bench) {
 
 type BeforeRecheckFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
+/// 「パスワードの変更が必要」の印（Issue #1351、D6）: 印のあるアカウントには証明を出さず、専用の答えを返す。
+/// 失敗には数えない。パスワード違い・無効のときは、印があっても今までの答えのまま（印の有無を漏らさない）。
+/// 見直しは失効（`Revoked::Account`）。
+async fn a_pending_password_change_stops_the_assertion(b: &Bench) {
+    let alarm = b.alarm_app().await;
+    let alice = b.user("alice", Role::Editor).await;
+    let (assertion, _) = b.login(&alarm, "alice").await;
+    let last_login = last_login_of(b, "alice").await;
+    let mark = |required: bool| async move {
+        b.users
+            .set_must_change_password(alice.id, required, None, None)
+            .await
+            .unwrap();
+    };
+
+    mark(true).await;
+    // 印を付ける前の証明の見直しは、失効（印のあるアカウントは「いない」と答える）。
+    assert_eq!(
+        revoked(b.review(&alarm, &assertion).await).0,
+        Revoked::Account
+    );
+
+    // 正しいパスワード: 専用の答え。上限（3 回）を超えて繰り返しても、失敗には数えない。
+    for _ in 0..5 {
+        let outcome = b
+            .login_as(&alarm, "alice", PASSWORD, IP, false)
+            .await
+            .unwrap();
+        let LoginOutcome::PasswordChangeRequired { audit } = outcome else {
+            panic!("expected the password-change answer, got {outcome:?}");
+        };
+        assert_eq!((audit.action, audit.result), ("issue_failed", "failed"));
+        assert_eq!(audit.tried_username.as_deref(), Some("alice"));
+        assert_eq!(audit.detail["reason"], "password_change_required");
+        assert_eq!(
+            audit.detail["reason"],
+            ISSUE_FAILED_PASSWORD_CHANGE_REQUIRED
+        );
+        assert!(audit.actor.is_none(), "証明を出していないので、主体は無い");
+    }
+    // 最終ログインは書かない。
+    assert_eq!(last_login_of(b, "alice").await, last_login);
+
+    // 違うパスワード: 今までの答え。理由は付かない（印の有無は分からない）。
+    let outcome = b
+        .login_as(&alarm, "alice", "wrong password", IP, false)
+        .await
+        .unwrap();
+    let LoginOutcome::InvalidCredentials { audit } = outcome else {
+        panic!("expected a refusal, got {outcome:?}");
+    };
+    assert!(audit.detail.get("reason").is_none(), "{}", audit.detail);
+
+    // 無効で印もある: 無効の答え（パスワード違いと同じ）が先。
+    b.users
+        .set_disabled(alice.id, true, None, None)
+        .await
+        .unwrap();
+    let outcome = b
+        .login_as(&alarm, "alice", PASSWORD, IP, false)
+        .await
+        .unwrap();
+    let LoginOutcome::InvalidCredentials { audit } = outcome else {
+        panic!("expected a refusal, got {outcome:?}");
+    };
+    assert_eq!(audit.detail["reason"], "account_disabled");
+    b.users
+        .set_disabled(alice.id, false, None, None)
+        .await
+        .unwrap();
+    b.advance(61);
+
+    // 印を外せば（世代は動かない）、また出る。
+    mark(false).await;
+    let (assertion, _) = b.login(&alarm, "alice").await;
+
+    // 世代を動かさずに印だけが付いた（`UsersService` を通らない書き込み）としても、見直しは失効。
+    set_mark_only(b, "alice", true).await;
+    assert_eq!(
+        revoked(b.review(&alarm, &assertion).await).0,
+        Revoked::Account
+    );
+    set_mark_only(b, "alice", false).await;
+    renewed(b.review(&alarm, &assertion).await);
+
+    // パスワードを確かめた後、署名の前に印が付いた: 証明を出さない（世代が進んでいる）。
+    let mut marking = b.issuer.clone();
+    let (users, id) = (b.users.clone(), alice.id);
+    marking.before_recheck = Some(Arc::new(move || -> BeforeRecheckFuture {
+        let users = users.clone();
+        Box::pin(async move {
+            users
+                .set_must_change_password(id, true, None, None)
+                .await
+                .unwrap();
+        })
+    }));
+    let outcome = marking
+        .login(LoginRequest {
+            app_secret: alarm.secret.expose(),
+            username: "alice",
+            password: PASSWORD,
+            nonce: nonce(1),
+            client_ip: IP,
+            remember: false,
+        })
+        .await
+        .unwrap();
+    let LoginOutcome::InvalidCredentials { audit } = outcome else {
+        panic!("expected a refusal, got {outcome:?}");
+    };
+    assert_eq!(audit.detail["reason"], "account_changed");
+    // 見直しの途中で付いた印も、失効。
+    mark(false).await;
+    let (assertion, _) = b.login(&alarm, "alice").await;
+    let outcome = marking
+        .review(alarm.secret.expose(), assertion.as_str(), nonce(2))
+        .await
+        .unwrap();
+    assert_eq!(revoked(outcome).0, Revoked::Account);
+
+    // 本人が発行元でパスワードを変えると、新しいパスワードで証明が出る。
+    b.users
+        .change_password("alice", PASSWORD, "a-brand-new-password")
+        .await
+        .unwrap();
+    let outcome = b
+        .login_as(&alarm, "alice", "a-brand-new-password", IP, false)
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, LoginOutcome::Issued { .. }),
+        "{outcome:?}"
+    );
+}
+
+/// `users.must_change_password` だけを書く（世代を動かさない。`UsersService` はこうは書かない）。
+async fn set_mark_only(b: &Bench, username: &str, required: bool) {
+    match &b.db {
+        Db::Sqlite(pool) => {
+            let sql = format!(
+                "UPDATE users SET must_change_password = {} WHERE username = '{username}'",
+                i32::from(required)
+            );
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .execute(pool)
+                .await
+                .map(|_| ())
+        }
+        #[cfg(feature = "postgres")]
+        Db::Postgres(pool) => {
+            let sql = format!(
+                "UPDATE users SET must_change_password = {required} WHERE username = '{username}'"
+            );
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .execute(pool)
+                .await
+                .map(|_| ())
+        }
+    }
+    .unwrap();
+}
+
 /// `users.last_login_at` of `username`（Issue #1351）。
 async fn last_login_of(b: &Bench, username: &str) -> Option<String> {
     let sql = format!("SELECT last_login_at FROM users WHERE username = '{username}'");
@@ -2348,6 +2513,7 @@ on_both_backends!(
     revoked_and_rotated_credentials_are_refused,
     a_disabled_account_gets_no_assertion_and_its_review_is_revoked,
     an_account_change_during_a_request_stops_the_assertion,
+    a_pending_password_change_stops_the_assertion,
     the_last_login_is_recorded_only_when_an_assertion_is_issued,
     throttle_is_keyed_by_aud_and_ip,
     throttle_bounds_rotation_per_ip_and_per_app,

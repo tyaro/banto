@@ -2225,7 +2225,12 @@ function removeConfigDrafts() {
 
 	// (3) REST: Route table の行・説明・import・`config_drafts_access` と `config_router`。
 	cutEveryMarked(REST_MOD, 'rest: /api/config の Route table・説明・配線除去', 'config-drafts', 4);
-	cutEveryMarked(REST_TESTS, 'rest/tests: mod config_drafts 除去', 'config-drafts', 1);
+	cutEveryMarked(
+		REST_TESTS,
+		'rest/tests: mod config_drafts と全ルートの試験の /api/config 除去',
+		'config-drafts',
+		2
+	);
 	removeFile(`${APP}/core/src/rest/tests/config_drafts.rs`, 'rest/tests/config_drafts.rs 削除');
 	cutEveryMarked(
 		BANTO_SERVE,

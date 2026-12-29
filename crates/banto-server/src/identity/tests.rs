@@ -43,6 +43,7 @@ const BASE: &[&str] = &[
         account_uid TEXT UNIQUE,
         disabled_at TEXT,
         last_login_at TEXT,
+        must_change_password INTEGER NOT NULL DEFAULT 0,
         CHECK ((kind = 'builtin') = (password_hash IS NULL)),
         CHECK ((kind = 'builtin') = (account_uid IS NULL))
     )",
@@ -294,6 +295,55 @@ impl Bench {
             assert_eq!(reply.json(), unauthorized);
         }
     }
+}
+
+/// 「パスワードの変更が必要」の印のあるアカウント（Issue #1351、D6）: 200 `{result:"password_change_required"}`。
+/// 証明は載らない。監査は `issue_failed`（理由つき）。違うパスワードは今までの答え。
+#[tokio::test]
+async fn login_answers_password_change_required_for_a_marked_account() {
+    let bench = Bench::start().await;
+    let reply = bench
+        .post(
+            "/api/identity/apps",
+            Some(&bench.admin),
+            json!({ "aud": HUB, "label": "Hub" }),
+        )
+        .await;
+    let secret = reply.json()["secret"].as_str().unwrap().to_owned();
+    let users = bench.role.users();
+    let alice = users.get_by_username("alice").await.unwrap().unwrap();
+    users
+        .set_must_change_password(alice.id, true, None, None)
+        .await
+        .unwrap();
+
+    let marked = bench.login_as(&secret, "alice", PASSWORD, IP).await;
+    assert_eq!(marked.status, StatusCode::OK, "{}", marked.text);
+    assert_eq!(marked.headers["cache-control"], "no-store");
+    assert_eq!(
+        marked.json(),
+        json!({ "result": crate::auth::PASSWORD_CHANGE_REQUIRED_KIND })
+    );
+    assert_eq!(marked.json()["result"], "password_change_required");
+    let wrong = bench.login_as(&secret, "alice", "wrong password", IP).await;
+    assert_eq!(wrong.json(), json!({ "result": "invalid_credentials" }));
+
+    let rows = audit_rows(&bench.db).await;
+    let failed: Vec<_> = rows.iter().filter(|row| row.0 == "issue_failed").collect();
+    assert_eq!(failed.len(), 2, "{rows:?}");
+    assert!(
+        failed[0]
+            .6
+            .as_deref()
+            .is_some_and(|detail| detail.contains(r#""reason":"password_change_required""#)),
+        "{:?}",
+        failed[0]
+    );
+    assert!(
+        !failed[1].6.as_deref().unwrap_or("").contains("reason"),
+        "{:?}",
+        failed[1]
+    );
 }
 
 /// 登録（秘密は 1 度だけ）→ 証明を頼む。違うパスワードは、発行元の答えとして 200。資格が無い・

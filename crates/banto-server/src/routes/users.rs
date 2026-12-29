@@ -7,6 +7,11 @@ struct CreateUserRequest {
     password: String,
     display_name: String,
     role: Role,
+    /// Issue #1351: the new account must change this password at its first
+    /// login. Absent = `false` (a client that does not know the field keeps
+    /// creating accounts as before).
+    #[serde(default)]
+    must_change_password: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,6 +54,20 @@ struct SetDisabledRequest {
 #[serde(rename_all = "camelCase")]
 struct ResetPasswordRequest {
     new_password: String,
+    /// Issue #1351: the account must change the new password at its next
+    /// login. Absent = `false`, which also clears a mark that was set.
+    #[serde(default)]
+    must_change_password: bool,
+}
+
+/// Body of `PUT /api/users/{id}/must-change-password` (Issue #1351).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetMustChangePasswordRequest {
+    must_change_password: bool,
+    /// Optimistic-lock check, as in [`UpdateUserRequest`].
+    #[serde(default)]
+    version: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -145,11 +164,12 @@ async fn users_create(
 ) -> Result<Json<UserIdentityView>, ApiError> {
     let identity = state
         .users
-        .create_user(
+        .create_user_with_password_change(
             &body.username,
             &body.password,
             &body.display_name,
             body.role,
+            body.must_change_password,
         )
         .await?;
     record_write(
@@ -158,7 +178,12 @@ async fn users_create(
         "create",
         "users",
         Some(&identity.id.to_string()),
-        Some(banto_admin_services::users::user_create_detail(&identity)),
+        Some(
+            banto_admin_services::users::user_create_detail_with_password_change(
+                &identity,
+                body.must_change_password,
+            ),
+        ),
     )
     .await;
     Ok(Json(identity.into()))
@@ -221,14 +246,19 @@ async fn users_reset_password(
     Path(id): Path<i64>,
     Json(body): Json<ResetPasswordRequest>,
 ) -> Result<Json<ResetPasswordResponse>, ApiError> {
-    state.users.reset_password(id, &body.new_password).await?;
+    let (previous, updated) = state
+        .users
+        .reset_password_with_password_change(id, &body.new_password, body.must_change_password)
+        .await?;
+    // Issue #1351: `detail` says only whether the reset moved the "must
+    // change the password" mark; never the password.
     record_write(
         &state.audit,
         &actor,
         "password_reset",
         "users",
         Some(&id.to_string()),
-        None,
+        banto_admin_services::users::user_password_reset_detail(&previous, &updated),
     )
     .await;
     Ok(Json(ResetPasswordResponse { success: true }))
@@ -363,6 +393,106 @@ async fn users_set_disabled(
     Ok(Json(outcome.into_response(&state.users).await?))
 }
 
+/// What [`set_user_must_change_password`] did: the audit action and detail of
+/// the change (`None` when the account already was in the asked state, so
+/// nothing was written and nothing is to be recorded) and the row as it is
+/// now. The twin of [`SetUserDisabled`].
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct SetUserMustChangePassword {
+    pub audit: Option<(&'static str, serde_json::Value)>,
+    pub user: UserSummary,
+}
+
+impl SetUserMustChangePassword {
+    /// The response: the row with its stored permissions (which this write
+    /// does not touch). Call it AFTER recording `audit`.
+    pub async fn into_response(
+        self,
+        users: &UsersService,
+    ) -> Result<UserWithPermissions, BantoError> {
+        let permissions = users.permissions_of(self.user.id).await?;
+        Ok(UserWithPermissions::new(self.user, permissions))
+    }
+}
+
+/// Ask account `id` to change its password at its next login, or take that
+/// back, while its password stays what it is (Issue #1351): the body shared
+/// by `PUT /api/users/{id}/must-change-password` and the Tauri command, so
+/// both answer the same row and record the same audit row (conventions §1) -
+/// action `require_password_change` / `clear_password_change` on `users`,
+/// detail [`banto_admin_services::users::user_set_must_change_password_detail`].
+/// The caller authorizes (admin) first, records `audit` after and answers
+/// [`SetUserMustChangePassword::into_response`].
+///
+/// Setting ends every session of the account. `acting_user_id` is the
+/// caller's own row id, `None` only for a validated grant session - see
+/// [`UsersService::set_must_change_password`].
+pub async fn set_user_must_change_password(
+    users: &UsersService,
+    id: i64,
+    required: bool,
+    acting_user_id: Option<i64>,
+    expected_version: Option<i64>,
+) -> Result<SetUserMustChangePassword, BantoError> {
+    let (previous, updated) = users
+        .set_must_change_password(id, required, acting_user_id, expected_version)
+        .await?;
+    let audit = (previous != updated).then(|| {
+        (
+            if required {
+                "require_password_change"
+            } else {
+                "clear_password_change"
+            },
+            banto_admin_services::users::user_set_must_change_password_detail(&previous, &updated),
+        )
+    });
+    Ok(SetUserMustChangePassword {
+        audit,
+        user: updated,
+    })
+}
+
+/// `PUT /api/users/{id}/must-change-password` (Issue #1351): body
+/// `{ "mustChangePassword": bool, "version"?: number }`, response the row
+/// with its permissions like `PUT /api/users/{id}/disabled` (a stale
+/// `version` is the same `409`). The acting id is resolved as in
+/// [`users_delete`]: none for a grant session, and only for it.
+async fn users_set_must_change_password(
+    State(state): State<UsersAdminState>,
+    axum::Extension(session): axum::Extension<AuthenticatedSession>,
+    axum::Extension(actor): axum::Extension<AuditActor>,
+    Path(id): Path<i64>,
+    Json(body): Json<SetMustChangePasswordRequest>,
+) -> Result<Json<UserWithPermissions>, ApiError> {
+    let acting_id = if session.grant.is_some() {
+        None
+    } else {
+        Some(acting_user(&session, &state.users).await?.id)
+    };
+    let outcome = set_user_must_change_password(
+        &state.users,
+        id,
+        body.must_change_password,
+        acting_id,
+        body.version,
+    )
+    .await?;
+    if let Some((action, detail)) = outcome.audit.clone() {
+        record_write(
+            &state.audit,
+            &actor,
+            action,
+            "users",
+            Some(&id.to_string()),
+            Some(detail),
+        )
+        .await;
+    }
+    Ok(Json(outcome.into_response(&state.users).await?))
+}
+
 /// `GET /api/permissions` (Issue #697, user-permissions-plan §6): the
 /// permissions the app registered (`UsersService::permission_catalog`), in
 /// registration order, for the admin screen's checkboxes. Empty for the
@@ -376,7 +506,14 @@ async fn permissions_list(State(state): State<UsersAdminState>) -> Json<Vec<Perm
 /// same way `items_write_router` is (`require_auth` then
 /// `require_role_at_least`), just with `Role::Admin` as the floor. Also
 /// serves `GET /api/permissions` (Issue #697) under the same floor.
+///
+/// These routes set "this account must change its password first" (Issue
+/// #1351), so building them also makes `auth` - every clone of it - enforce
+/// that: an `AuthState` with no
+/// [`AuthState::with_password_change_reader`] gets
+/// [`user_password_change_reader`] over `users`. One the app installed stays.
 pub fn users_router(users: UsersService, audit: AuditLogService, auth: AuthState) -> Router {
+    auth.ensure_password_change_reader(user_password_change_reader(users.clone()));
     let state = UsersAdminState {
         users,
         audit: audit.clone(),
@@ -391,6 +528,10 @@ pub fn users_router(users: UsersService, audit: AuditLogService, auth: AuthState
         .route(
             "/api/users/{id}/disabled",
             axum::routing::put(users_set_disabled),
+        )
+        .route(
+            "/api/users/{id}/must-change-password",
+            axum::routing::put(users_set_must_change_password),
         )
         .route("/api/permissions", get(permissions_list))
         .with_state(state)

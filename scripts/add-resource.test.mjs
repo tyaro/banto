@@ -532,6 +532,10 @@ test('テンプレートのコピーに生成し、2 つ目のリソースも続
 		assert.match(tauri, /require_role\(state, Role::Editor, "orders"\)/);
 		const tauriTests = read(dir, `${APP}/src-tauri/src/tests.rs`);
 		assert.match(tauriTests, /async fn orders_viewer_writes_are_forbidden_and_recorded_as_denied/);
+		assert.match(
+			tauriTests,
+			/async fn a_pending_password_change_is_refused_by_the_orders_commands\(\) \{\n/
+		);
 		assert.match(tauri, /\n {12}orders_delete,\n {12}\/\/ \[banto:add-resource:tauri-handlers\]/);
 
 		const restMod = read(dir, `${APP}/core/src/rest/mod.rs`);

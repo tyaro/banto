@@ -101,6 +101,25 @@ pub fn user_permission_reader(
     }
 }
 
+/// A [`crate::PasswordChangeReader`] over a `UsersService` (Issue #1351):
+/// whether the account must change its password right now
+/// ([`UsersService::password_change_required`]), read per request. Installed
+/// by [`user_auth_state`], and by [`crate::routes::users_router`] on a state
+/// that has none; pass it to [`AuthState::with_password_change_reader`] when
+/// an app that builds its `AuthState` by hand uses neither - without it the
+/// mark is not enforced on that state.
+pub fn user_password_change_reader(
+    users: UsersService,
+) -> impl Fn(i64) -> futures_util::future::BoxFuture<'static, Result<bool, BantoError>>
+       + Send
+       + Sync
+       + 'static {
+    move |account_id: i64| {
+        let users = users.clone();
+        Box::pin(async move { users.password_change_required(account_id).await })
+    }
+}
+
 /// `UserIdentity` -> the wire [`Identity`] + [`SessionStamp`] a session is
 /// bound to (`Identity.id` is the username, see its doc comment).
 pub(crate) fn session_account(user: &UserIdentity) -> SessionAccount {
@@ -124,13 +143,16 @@ pub(crate) fn session_account(user: &UserIdentity) -> SessionAccount {
 /// `banto-serve` and the Tauri app's embedded server both build their state
 /// here, so neither can forget the lookup. Issue #697: also installs
 /// [`user_permission_reader`], so the per-user permissions come from the
-/// same `users` (and its catalog).
+/// same `users` (and its catalog). Issue #1351: and
+/// [`user_password_change_reader`], so an account that must change its
+/// password is refused everywhere but on the routes for doing so.
 pub fn user_auth_state(users: UsersService, audit: AuditLogService) -> AuthState {
     AuthState::new(
         audited_credential_verifier(users.clone(), audit),
         SessionValidation::lookup(user_session_lookup(users.clone())),
     )
-    .with_permission_reader(user_permission_reader(users))
+    .with_permission_reader(user_permission_reader(users.clone()))
+    .with_password_change_reader(user_password_change_reader(users))
 }
 
 /// State for [`audit_logout_middleware`]: needs `AuthState` to resolve the

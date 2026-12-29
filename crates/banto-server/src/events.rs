@@ -525,6 +525,52 @@ mod tests {
         recheck_closes(&mut body, &ticks, &tx).await;
     }
 
+    /// Issue #1351: an account that must change its password has no open
+    /// stream. Setting the mark advances the epoch (the first test above
+    /// covers that end); this is the case that rule does not cover - the mark
+    /// appears on an account whose epoch did not move - and the stream ends
+    /// all the same, because the re-check itself asks about the mark. The
+    /// session is kept: the account changes its password with it.
+    #[tokio::test]
+    async fn an_open_stream_ends_at_the_recheck_that_finds_a_password_change_pending() {
+        let store = Store::default();
+        store.put("alice", "admin", 1, 0);
+        let marked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let auth = store.auth().with_password_change_reader({
+            let marked = marked.clone();
+            move |_account_id| {
+                let marked = marked.clone();
+                Box::pin(async move { Ok(marked.load(Ordering::SeqCst)) })
+            }
+        });
+        let token = auth.login("alice", "pw").await.unwrap();
+        let (tx, _rx) = broadcast::channel(16);
+        let (mut body, ticks) = open(&auth, &tx, &token).await;
+        recheck_keeps_open(&mut body, &ticks, &tx, "before").await;
+
+        marked.store(true, Ordering::SeqCst);
+        recheck_closes(&mut body, &ticks, &tx).await;
+        assert!(auth.verify(&token), "the session is kept");
+
+        // And such a session cannot open one: `require_auth` refuses it.
+        let (source, _ticks) = manual_ticks();
+        let response = sse_route_with(auth.clone(), tx.clone(), source, REVALIDATE_TIMEOUT)
+            .oneshot(
+                HttpRequest::get("/api/events")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["kind"], crate::auth::PASSWORD_CHANGE_REQUIRED_KIND);
+    }
+
     // ---- Issue #558: counting the open streams ----
 
     /// Opens a stream through a router that counts its streams, as
