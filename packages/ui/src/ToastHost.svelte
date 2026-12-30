@@ -3,7 +3,11 @@
 	 * Toast stack (ADR-0018 §8, phase 2c): displays a `createToastStore()`
 	 * store, mounted once in the app's root layout. Fixed bottom-right by
 	 * default; move it with the CSS custom properties `--banto-toast-right` /
-	 * `--banto-toast-bottom` (default `1rem`) set on an ancestor.
+	 * `--banto-toast-bottom` (default `1rem`) set on an ancestor. Whatever
+	 * occupies the bottom of the screen for a while (the grid's bulk bar in
+	 * `@banto/grid-svelte`) sets `--banto-toast-avoid-bottom`, the height from the
+	 * viewport's bottom edge to its top: the stack stands above it, without
+	 * overwriting the offset above.
 	 *
 	 * Announcements: two persistent live regions, so assistive tech sees the
 	 * regions exist before a toast lands in them - `error` / `warning` go to
@@ -121,7 +125,11 @@
 		--toast-bleed: 32px;
 		position: fixed;
 		right: var(--banto-toast-right, var(--banto-space-4));
-		bottom: var(--banto-toast-bottom, var(--banto-space-4));
+		/* The fallback is negative: without anything to avoid, the offset wins. */
+		bottom: max(
+			var(--banto-toast-bottom, var(--banto-space-4)),
+			calc(var(--banto-toast-avoid-bottom, -100vh) + var(--banto-space-2))
+		);
 		display: flex;
 		flex-direction: column;
 		z-index: var(--banto-z-toast);
