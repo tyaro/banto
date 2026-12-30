@@ -613,6 +613,39 @@ impl TrashService {
         }
     }
 
+    /// Whether the record `resource` / `resource_id` has a row in the trash -
+    /// waiting to be restored, **or being purged** (a marked row is the
+    /// record of a deletion that is not finished). What hangs on a record
+    /// (its attachments) asks this to stay out of sight while the record is
+    /// in the trash (design section 7). Any resource name may be asked; one
+    /// that never used the trash is simply `false`. An `Err` is a database
+    /// failure - the caller must not read it as "not in the trash".
+    pub async fn holds(&self, resource: &str, resource_id: &str) -> Result<bool, BantoError> {
+        match &self.db {
+            Db::Sqlite(pool) => {
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT COUNT(*) FROM trash WHERE resource = ? AND resource_id = ?",
+                )
+                .bind(resource)
+                .bind(resource_id)
+                .fetch_one(pool)
+                .await
+            }
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => {
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT COUNT(*) FROM trash WHERE resource = $1 AND resource_id = $2",
+                )
+                .bind(resource)
+                .bind(resource_id)
+                .fetch_one(pool)
+                .await
+            }
+        }
+        .map(|count| count > 0)
+        .map_err(banto_storage::storage_error)
+    }
+
     /// Step 1 of removing the rows with these trash ids for good (see the
     /// module doc), as of `now` (pass `SystemTime::now()`): mark them, empty
     /// their copy, name and `deleted_by`, commit, and return which records

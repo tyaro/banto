@@ -89,6 +89,78 @@ async fn differences_exit_3_with_ids_and_nothing_is_changed() {
     );
 }
 
+/// Issue #1361: a parent in the trash - waiting to be restored, or being
+/// purged - is not a missing parent; its attachments wait there with it. A
+/// parent that is neither in its table nor in the trash still is one, and a
+/// trash row of another resource with the same id does not hide it.
+#[tokio::test]
+async fn a_parent_in_the_trash_is_not_a_missing_parent() {
+    use admin_template_core::items::ItemsService;
+    use banto_admin_services::trash::TrashService;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ids = database(
+        dir.path(),
+        &[("items", "1"), ("items", "2"), ("items", "999999")],
+    )
+    .await;
+    let db = banto_storage::Db::connect_sqlite(dir.path().join("app.db"))
+        .await
+        .unwrap();
+    let items = ItemsService::new(db.clone()).with_trash();
+    let waiting = items.delete_as(1, None, None).await.unwrap();
+    let purging = items.delete_as(2, None, None).await.unwrap();
+    TrashService::new(db.clone())
+        .begin_purge(&[purging.trash_id.unwrap()], std::time::SystemTime::now())
+        .await
+        .unwrap();
+    let pool = db.as_sqlite().unwrap();
+    // Another resource's deleted record with the id of the missing parent.
+    sqlx::query(
+        "INSERT INTO trash (resource, resource_id, title, snapshot, deleted_at) \
+         VALUES ('orders', '999999', 't', '{}', '2026-12-30T00:00:00Z')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let (code, stdout, stderr) = check(dir.path(), &[]);
+    assert_eq!(code, Some(3), "{stdout}{stderr}");
+    assert!(stdout.contains("4. 親の記録が無い: 1 件"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("id {}（親: items/999999）", ids[2])),
+        "{stdout}"
+    );
+    for in_trash in ["（親: items/1）", "（親: items/2）"] {
+        assert!(!stdout.contains(in_trash), "{in_trash}\n{stdout}");
+    }
+
+    // Restored, the parent is there as before; purged for good (the trash
+    // row gone, an attachment left behind), it is a missing parent.
+    let db = banto_storage::Db::connect_sqlite(dir.path().join("app.db"))
+        .await
+        .unwrap();
+    ItemsService::new(db.clone())
+        .restore(&[waiting.trash_id.unwrap()])
+        .await
+        .unwrap();
+    let pool = db.as_sqlite().unwrap();
+    sqlx::query("DELETE FROM trash WHERE resource = 'items' AND resource_id = '2'")
+        .execute(pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let (code, stdout, stderr) = check(dir.path(), &[]);
+    assert_eq!(code, Some(3), "{stdout}{stderr}");
+    assert!(stdout.contains("4. 親の記録が無い: 2 件"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("id {}（親: items/2）", ids[1])),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("（親: items/1）"), "{stdout}");
+}
+
 #[test]
 fn a_missing_database_exits_1_and_nothing_is_created() {
     let dir = tempfile::tempdir().unwrap();

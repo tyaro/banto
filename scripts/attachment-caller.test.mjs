@@ -13,6 +13,7 @@ import {
 	attachmentCallerLiteralsOutsideBuilder,
 	countAttachmentCallerBuilders,
 	directAttachmentDeleteCalls,
+	directAttachmentUploadCalls,
 	withoutTestModules
 } from './lib/attachment-caller.mjs';
 
@@ -165,6 +166,35 @@ async fn attachments_delete(state: State<AttachmentsWriteState>) -> Result<(), A
 	assert.equal(directAttachmentDeleteCalls(ok), 0);
 });
 
+test('経路が AttachmentsService::upload を直接呼ぶと数えられる（改行ありも）', () => {
+	const direct = `
+async fn attachments_upload(state: State<AttachmentsWriteState>) -> Result<(), ApiError> {
+    let meta = state.attachments.upload(input).await?;
+    let again = state
+        .attachments
+        .upload(NewAttachment { resource })
+        .await?;
+}
+`;
+	assert.equal(directAttachmentUploadCalls(direct), 2);
+});
+
+test('upload_attachment 経由・uploadable_attachment_parent は直接呼びではない', () => {
+	const ok = `
+async fn attachments_upload(state: State<AttachmentsWriteState>) -> Result<(), ApiError> {
+    if !uploadable_attachment_parent(&state.parents, &caller, &resource, &id).await? {}
+    let meta = upload_attachment(&state.attachments, &state.parents, input).await?;
+    let meta = admin_template_core::attachment_wiring::upload_attachment(
+        &state.attachments,
+        &parents,
+        input,
+    )
+    .await?;
+}
+`;
+	assert.equal(directAttachmentUploadCalls(ok), 0);
+});
+
 const WIRING = 'apps/admin-template/core/src/attachment_wiring.rs';
 const hasAttachments = fs.existsSync(new URL(`../${WIRING}`, import.meta.url));
 
@@ -194,6 +224,7 @@ test(
 			);
 			assert.equal(countAttachmentCallerBuilders(src), 1, rel);
 			assert.equal(directAttachmentDeleteCalls(src), 0, rel);
+			assert.equal(directAttachmentUploadCalls(src), 0, rel);
 		}
 	}
 );

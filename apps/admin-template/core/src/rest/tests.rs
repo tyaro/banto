@@ -5670,6 +5670,286 @@ async fn attachments_stay_while_their_item_is_in_the_trash() {
     }
 }
 
+/// Issue #1361 (design §7): the `items` routes over a service that uses the
+/// trash, next to the attachment routes on a real directory - what
+/// `api_router` wires, without the rest.
+struct TrashAttachments {
+    router: Router,
+    items: ItemsService,
+    db: banto_storage::Db,
+    audit: AuditLogService,
+    files: PathBuf,
+    _dir: tempfile::TempDir,
+    editor: String,
+    viewer: String,
+}
+
+async fn trash_attachments_router() -> TrashAttachments {
+    use banto_server::routes::machine_tokens::MachineTokens;
+    let db = migrate_memory().await.unwrap();
+    let settings = SettingsService::new(db.clone());
+    let audit = AuditLogService::new(db.clone());
+    let auth = demo_auth();
+    let session = |id: &str, role: &str| Identity {
+        id: id.into(),
+        name: id.into(),
+        role: role.into(),
+        account_id: None,
+    };
+    let editor = auth.issue_token(session("eve", "editor"));
+    let viewer = auth.issue_token(session("vic", "viewer"));
+    let (events, _rx) = broadcast::channel(16);
+    let items = ItemsService::new(db.clone()).with_trash();
+    let dir = tempdir().expect("tempdir");
+    let files = dir.path().join("attachments");
+    let attachments = AttachmentsService::new(db.clone(), files.clone());
+    let parents = crate::attachment_wiring::AttachmentParents::new(
+        items.clone(),
+        AppResources::new(&db, &events),
+    );
+    let router = items_router(
+        items.clone(),
+        MachineTokens::new(&settings, true),
+        audit.clone(),
+        auth.clone(),
+        attachments.clone(),
+    )
+    .merge(attachments_router(
+        attachments,
+        parents,
+        audit.clone(),
+        auth,
+        events,
+    ));
+    TrashAttachments {
+        router,
+        items,
+        db,
+        audit,
+        files,
+        _dir: dir,
+        editor,
+        viewer,
+    }
+}
+
+impl TrashAttachments {
+    async fn call(&self, request: HttpRequest<Body>) -> (StatusCode, serde_json::Value) {
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = body_bytes(response).await;
+        let body = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+        (status, body)
+    }
+
+    async fn list(&self, item: i64) -> (StatusCode, serde_json::Value) {
+        self.call(post_json_auth(
+            "/api/attachments/list",
+            &self.viewer,
+            json!({ "resource": "items", "resourceId": item.to_string() }),
+        ))
+        .await
+    }
+
+    /// `DELETE /api/items/{id}`: the trash id.
+    async fn trash(&self, item: i64) -> i64 {
+        let response = self
+            .router
+            .clone()
+            .oneshot(delete_auth(&format!("/api/items/{item}"), &self.editor))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        response.headers()["x-banto-trash-id"]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    /// The audit rows about attachments: `(action, result)`.
+    async fn attachment_audit(&self) -> Vec<(String, String)> {
+        let rows = self.audit.list(ListParams::default()).await.unwrap().rows;
+        rows.into_iter()
+            .filter(|row| row.resource == "attachments")
+            .map(|row| (row.action, row.result))
+            .collect()
+    }
+
+    /// The ids of every stored attachment row, ascending.
+    async fn stored(&self) -> Vec<i64> {
+        sqlx::query_scalar("SELECT id FROM attachments ORDER BY id")
+            .fetch_all(self.db.as_sqlite().unwrap())
+            .await
+            .unwrap()
+    }
+}
+
+/// Issue #1361 (design §7): while an item is in the trash, its attachments
+/// are not listed, not downloadable (body, thumbnail) and not deletable - each
+/// answered exactly like an attachment that does not exist, with nothing in
+/// the audit log - and they are kept: restoring the item brings them back.
+#[tokio::test]
+async fn rest_attachments_of_an_item_in_the_trash_answer_like_missing_ones_until_restored() {
+    let t = trash_attachments_router().await;
+    let gone = create_item_via_rest(&t.router, &t.editor, "Gone").await;
+    let stays = create_item_via_rest(&t.router, &t.editor, "Stays").await;
+    let picture = upload_png_for_item(&t.router, &t.editor, &gone.to_string()).await;
+    let other = upload_png_for_item(&t.router, &t.editor, &stays.to_string()).await;
+    let audit_before = t.attachment_audit().await;
+    assert_eq!(audit_before.len(), 2, "{audit_before:?}");
+
+    let trash_id = t.trash(gone).await;
+
+    let (status, listed) = t.list(gone).await;
+    assert_eq!((status, listed), (StatusCode::OK, json!([])));
+    // An id no attachment ever had: the answer to compare with.
+    let unused = 987_654_i64;
+    let as_missing = |mut body: serde_json::Value| {
+        assert_eq!(body["id"], unused.to_string());
+        body["id"] = json!(picture.to_string());
+        body
+    };
+    for (name, request) in [
+        ("download", get_auth as fn(&str, &str) -> HttpRequest<Body>),
+        ("thumbnail", get_auth),
+    ] {
+        let (status, body) = t
+            .call(request(
+                &format!("/api/attachments/{picture}/{name}"),
+                &t.viewer,
+            ))
+            .await;
+        let (missing_status, missing) = t
+            .call(request(
+                &format!("/api/attachments/{unused}/{name}"),
+                &t.viewer,
+            ))
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{name}");
+        assert_eq!(missing_status, StatusCode::NOT_FOUND, "{name}");
+        assert_eq!(body, as_missing(missing), "{name}");
+    }
+    let (status, body) = t
+        .call(delete_auth(
+            &format!("/api/attachments/{picture}"),
+            &t.editor,
+        ))
+        .await;
+    let (_, missing) = t
+        .call(delete_auth(
+            &format!("/api/attachments/{unused}"),
+            &t.editor,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body, as_missing(missing));
+    // Kept, and nothing recorded: neither a `delete` nor a `denied`.
+    assert_eq!(t.stored().await, [picture, other]);
+    assert!(t.files.join(picture.to_string()).exists());
+    assert_eq!(t.attachment_audit().await, audit_before);
+
+    // The other item's attachment is not affected.
+    let (_, listed) = t.list(stays).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    let (status, _) = t
+        .call(get_auth(
+            &format!("/api/attachments/{other}/download"),
+            &t.viewer,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Restored: listed, readable and deletable again.
+    let (status, _) = t
+        .call(post_json_auth(
+            "/api/items/restore",
+            &t.editor,
+            json!({ "trashIds": [trash_id] }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, listed) = t.list(gone).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["id"], picture);
+    for name in ["download", "thumbnail"] {
+        let (status, _) = t
+            .call(get_auth(
+                &format!("/api/attachments/{picture}/{name}"),
+                &t.viewer,
+            ))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{name}");
+    }
+
+    // Being purged counts as in the trash.
+    let trash_id = t.trash(gone).await;
+    banto_admin_services::trash::TrashService::new(t.db.clone())
+        .begin_purge(&[trash_id], std::time::SystemTime::now())
+        .await
+        .unwrap();
+    let (status, listed) = t.list(gone).await;
+    assert_eq!((status, listed), (StatusCode::OK, json!([])));
+    for request in [
+        get_auth(&format!("/api/attachments/{picture}/download"), &t.viewer),
+        get_auth(&format!("/api/attachments/{picture}/thumbnail"), &t.viewer),
+        delete_auth(&format!("/api/attachments/{picture}"), &t.editor),
+    ] {
+        let (status, _) = t.call(request).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(t.stored().await, [picture, other]);
+    assert_eq!(t.attachment_audit().await, audit_before);
+}
+
+/// Issue #1361 (design §7): an upload whose item goes to the trash after the
+/// first check and before the second look answers the `404` of a parent that
+/// does not exist, leaves no row and no file, and records neither a `create`
+/// nor a `denied`.
+#[tokio::test]
+async fn rest_an_upload_is_taken_back_when_its_item_goes_to_the_trash_meanwhile() {
+    use crate::attachment_wiring::{with_before_upload_recheck_for_tests, BeforeUploadRecheck};
+    let t = trash_attachments_router().await;
+    let item = create_item_via_rest(&t.router, &t.editor, "Racing").await;
+    let upload = |item: i64| {
+        post_bytes_auth(
+            &format!("/api/attachments?resource=items&resourceId={item}&fileName=a.txt"),
+            &t.editor,
+            b"racing".to_vec(),
+        )
+    };
+    let items = t.items.clone();
+    let interrupt: BeforeUploadRecheck = std::sync::Arc::new(move |meta| {
+        let items = items.clone();
+        Box::pin(async move {
+            items
+                .delete_as(meta.resource_id.parse().unwrap(), None, Some("someone"))
+                .await
+                .unwrap();
+        })
+    });
+    let (status, body) =
+        with_before_upload_recheck_for_tests(interrupt, t.call(upload(item))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(t.items.get(item).await.is_err(), "the interruption ran");
+
+    // The same answer as an upload to an item that never existed.
+    let unused = 987_654_i64;
+    let (missing_status, mut missing) = t.call(upload(unused)).await;
+    assert_eq!(missing_status, StatusCode::NOT_FOUND);
+    assert_eq!(missing["id"], unused.to_string());
+    missing["id"] = json!(item.to_string());
+    assert_eq!(body, missing);
+
+    assert!(t.stored().await.is_empty());
+    let left: Vec<_> = match std::fs::read_dir(&t.files) {
+        Ok(entries) => entries.map(|entry| entry.unwrap().file_name()).collect(),
+        Err(_) => Vec::new(),
+    };
+    assert!(left.is_empty(), "{left:?}");
+    assert_eq!(t.attachment_audit().await, []);
+}
+
 // --- end M20 attachments -----------------------------------------------------
 //
 // `scripts/scaffold.mjs`'s attachments remover cuts the block above BETWEEN

@@ -3,7 +3,7 @@ use crate::attachment_wiring::{
     attachment_audit_detail, attachment_delete_denied_detail, attachment_not_found,
     attachment_parent_not_found, attachment_upload_denied_detail, deletable_attachment,
     delete_attachment, list_attachments, read_attachment_body, read_attachment_thumbnail,
-    uploadable_attachment_parent, AttachmentCaller, AttachmentParents,
+    upload_attachment, uploadable_attachment_parent, AttachmentCaller, AttachmentParents,
 };
 use crate::users::SessionPermissions;
 use banto_server::AuthenticatedSession;
@@ -313,16 +313,21 @@ async fn attachments_upload(
         .await;
         return Err(attachment_parent_not_found(&query.resource, &query.resource_id).into());
     }
-    let meta = state
-        .attachments
-        .upload(NewAttachment {
+    // Store + the second look at the parent (Issue #1361), in one place
+    // shared with Tauri: a parent that went away while the file was stored
+    // answers like a parent that does not exist, and nothing is recorded.
+    let meta = upload_attachment(
+        &state.attachments,
+        &state.parents,
+        NewAttachment {
             resource: query.resource,
             resource_id: query.resource_id,
             file_name: query.file_name,
             created_by,
             bytes: body.to_vec(),
-        })
-        .await?;
+        },
+    )
+    .await?;
     banto_server::routes::record_write_as(
         &state.audit,
         Some(&actor),

@@ -190,7 +190,8 @@ pnpm check
 
 `pnpm verify:architecture` の `attachment-guard` は、REST と Tauri が
 `AttachmentsService` の `list_for_record`・`read_body`・`read_thumbnail`・`delete` を直接
-呼んでいないこと、`upload` の前に `uploadable_attachment_parent` を、
+呼んでいないこと、`upload` も直接呼ばず `upload_attachment` を通していること、
+`upload_attachment` の前に `uploadable_attachment_parent` を、
 `delete_attachment` の前に `deletable_attachment` を呼んでいること、`AttachmentCaller { … }` を各経路の
 `attachment_caller` だけが作っていることを見る。
 判定の中身（規則が正しいか）は見ないので、上の試験で確かめる。
@@ -202,6 +203,10 @@ pnpm check
 - 添付の口から `AttachmentsService` の読み取りを直接呼ぶ（親の判定を通らない）。
 - 添付の口から `AttachmentsService::delete` を直接呼ぶ（`after_attachment_delete` が走らない。
   `delete_attachment` を通す）。
+- 添付の口から `AttachmentsService::upload` を直接呼ぶ（保存の間に親が消されても、添付が残る。
+  `upload_attachment` を通す）。
+- `validate_attachment_parent` に書き込みや、呼ぶ人で答えが変わる判定を入れる（upload のあとの
+  再検査と `banto-serve check-attachments` からも呼ばれる）。
 - upload の口から `validate_attachment_parent` だけを呼ぶ（実在確認は呼んだ人を
   見ない。`uploadable_attachment_parent` を通す）。
 - 拒否を 403 にする、拒否の理由を応答に書く（id が使われていることが漏れる）。

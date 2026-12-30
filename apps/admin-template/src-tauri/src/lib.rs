@@ -6850,8 +6850,9 @@ async fn attachments_upload_body(
     // role floor. A refusal writes nothing, is recorded as `denied` and
     // answered like a parent that does not exist - the same as REST's
     // `attachments_upload`.
+    let parents = attachment_parents(state);
     if !admin_template_core::attachment_wiring::uploadable_attachment_parent(
-        &attachment_parents(state),
+        &parents,
         &attachment_caller(&actor, &permissions),
         &resource,
         &resource_id,
@@ -6878,16 +6879,21 @@ async fn attachments_upload_body(
             ),
         );
     }
-    let meta = state
-        .attachments
-        .upload(NewAttachment {
+    // Store + the second look at the parent (Issue #1361), in one place
+    // shared with REST: a parent that went away while the file was stored
+    // answers like a parent that does not exist, and nothing is recorded.
+    let meta = admin_template_core::attachment_wiring::upload_attachment(
+        &state.attachments,
+        &parents,
+        NewAttachment {
             resource,
             resource_id,
             file_name,
             created_by: Some(actor.username.clone()),
             bytes,
-        })
-        .await?;
+        },
+    )
+    .await?;
     record_ok(
         &state.audit,
         &actor,

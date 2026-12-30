@@ -3124,6 +3124,214 @@ async fn a_pending_password_change_is_refused_by_the_attachment_commands() {
     );
     assert_the_refusals_left_no_trace(state, "newcomer").await;
 }
+
+/// The audit rows about attachments: `(action, result)`.
+async fn attachment_audit(state: &AppState) -> Vec<(String, String)> {
+    let rows = state
+        .audit
+        .list(ListParams::default())
+        .await
+        .expect("audit list")
+        .rows;
+    rows.into_iter()
+        .filter(|row| row.resource == "attachments")
+        .map(|row| (row.action, row.result))
+        .collect()
+}
+
+fn same_error<T: std::fmt::Debug>(result: Result<T, BantoError>, expected: BantoError) {
+    let actual = result.expect_err("an error");
+    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+}
+
+/// Issue #1361 (design §7), the Tauri twin of REST's
+/// `rest_attachments_of_an_item_in_the_trash_answer_like_missing_ones_until_restored`:
+/// while an item is in the trash (also while it is being purged) its
+/// attachments are not listed, not readable (body, thumbnail) and not
+/// deletable - each answered like an attachment that does not exist, with
+/// nothing in the audit log - and restoring the item brings them back.
+#[tokio::test]
+async fn attachments_of_an_item_in_the_trash_answer_like_missing_ones_until_restored() {
+    use admin_template_core::attachment_wiring::attachment_not_found;
+    let TrashState {
+        state,
+        direct,
+        _dir,
+    } = trash_app_state_as(Role::Editor).await;
+    let gone = seed_item(&state, "Gone").await.id;
+    let stays = seed_item(&state, "Stays").await.id;
+    // A 1x1 PNG: an attachment with a thumbnail.
+    let png: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0x10,
+        0x50, 0x30, 0xF8, 0x0F, 0x00, 0x02, 0x04, 0x01, 0x60, 0x52, 0xE2, 0xA9, 0x61, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let mut ids = Vec::new();
+    for item in [gone, stays] {
+        let meta = attachments_upload_body(
+            &state,
+            "items".to_string(),
+            item.to_string(),
+            "p.png".to_string(),
+            png.clone(),
+        )
+        .await
+        .expect("upload");
+        assert!(meta.has_thumbnail);
+        ids.push(meta.id);
+    }
+    let (picture, other) = (ids[0], ids[1]);
+    let audit_before = attachment_audit(&state).await;
+    assert_eq!(audit_before.len(), 2, "{audit_before:?}");
+    let stored = || async {
+        sqlx::query_scalar::<_, i64>("SELECT id FROM attachments ORDER BY id")
+            .fetch_all(&direct)
+            .await
+            .expect("attachment rows")
+    };
+
+    let trash_id = items_delete_body(&state, gone, None)
+        .await
+        .expect("delete")
+        .expect("a trash id")
+        .trash_id;
+    for purging in [false, true] {
+        if purging {
+            // Restore, delete again and mark the row for the purge: being
+            // purged counts as in the trash.
+            let again = items_delete_body(&state, gone, None)
+                .await
+                .expect("delete again")
+                .expect("a trash id")
+                .trash_id;
+            // (What `TrashService::begin_purge` writes; this crate does not
+            // depend on `banto-admin-services` directly.)
+            sqlx::query(
+                "UPDATE trash SET purging_at = '2026-12-30T00:00:00Z', snapshot = '', \
+                 title = '', deleted_by = NULL WHERE id = ?",
+            )
+            .bind(again)
+            .execute(&direct)
+            .await
+            .expect("mark for the purge");
+        }
+        assert!(attachments_list_body(&state, "items", &gone.to_string())
+            .await
+            .expect("list")
+            .is_empty());
+        same_error(
+            attachments_read_body_body(&state, picture).await,
+            attachment_not_found(picture),
+        );
+        same_error(
+            attachments_read_thumbnail_body(&state, picture).await,
+            attachment_not_found(picture),
+        );
+        same_error(
+            attachments_delete_body(&state, picture).await,
+            attachment_not_found(picture),
+        );
+        // Kept, and nothing recorded: neither a `delete` nor a `denied`.
+        assert_eq!(stored().await, [picture, other], "purging: {purging}");
+        assert_eq!(attachment_audit(&state).await, audit_before);
+        // The other item's attachment is not affected.
+        assert_eq!(
+            attachments_list_body(&state, "items", &stays.to_string())
+                .await
+                .expect("list")
+                .len(),
+            1
+        );
+        attachments_read_body_body(&state, other)
+            .await
+            .expect("the other body");
+
+        if !purging {
+            // Restored: listed and readable again.
+            items_restore_body(&state, vec![trash_id])
+                .await
+                .expect("restore");
+            let listed = attachments_list_body(&state, "items", &gone.to_string())
+                .await
+                .expect("list");
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].id, picture);
+            assert_eq!(
+                attachments_read_body_body(&state, picture)
+                    .await
+                    .expect("body"),
+                png
+            );
+            attachments_read_thumbnail_body(&state, picture)
+                .await
+                .expect("thumbnail");
+        }
+    }
+}
+
+/// Issue #1361 (design §7), the Tauri twin of REST's
+/// `rest_an_upload_is_taken_back_when_its_item_goes_to_the_trash_meanwhile`:
+/// the parent is looked at again once the file is stored. Gone meanwhile, the
+/// answer is the one of a parent that does not exist, with no row, no file,
+/// no `create` and no `denied`.
+#[tokio::test]
+async fn an_upload_is_taken_back_when_its_item_goes_to_the_trash_meanwhile() {
+    use admin_template_core::attachment_wiring::{
+        attachment_parent_not_found, with_before_upload_recheck_for_tests, BeforeUploadRecheck,
+    };
+    let TrashState {
+        state,
+        direct,
+        _dir,
+    } = trash_app_state_as(Role::Editor).await;
+    let item = seed_item(&state, "Racing").await.id;
+    let items = state.items.clone();
+    let interrupt: BeforeUploadRecheck = std::sync::Arc::new(move |meta| {
+        let items = items.clone();
+        Box::pin(async move {
+            items
+                .delete_as(meta.resource_id.parse().unwrap(), None, Some("someone"))
+                .await
+                .expect("delete to the trash");
+        })
+    });
+    let answer = with_before_upload_recheck_for_tests(
+        interrupt,
+        attachments_upload_body(
+            &state,
+            "items".to_string(),
+            item.to_string(),
+            "a.txt".to_string(),
+            b"racing".to_vec(),
+        ),
+    )
+    .await;
+    assert_eq!(trash_count(&direct).await, 1, "the interruption ran");
+    same_error(
+        answer,
+        attachment_parent_not_found("items", &item.to_string()),
+    );
+    // The same answer as an upload to an item that never existed.
+    same_error(
+        attachments_upload_body(
+            &state,
+            "items".to_string(),
+            "987654".to_string(),
+            "a.txt".to_string(),
+            b"racing".to_vec(),
+        )
+        .await,
+        attachment_parent_not_found("items", "987654"),
+    );
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM attachments")
+        .fetch_one(&direct)
+        .await
+        .expect("count");
+    assert_eq!(rows, 0);
+    assert_eq!(attachment_audit(&state).await, []);
+}
 // --- end M20 attachments command tests ---------------------------------
 
 // --- Issue #204: session revocation across transports and processes ----
