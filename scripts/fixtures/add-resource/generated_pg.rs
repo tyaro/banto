@@ -1,0 +1,270 @@
+//! The generated resources on a real PostgreSQL server (Issue #1361).
+//!
+//! The tests `pnpm banto add resource` writes run on SQLite. CI
+//! (`template-acceptance.yml`, "Generate resource → check") copies this file to
+//! `core/tests/` of the generated copy, where `memos` and `gauges`
+//! (`memos.json` / `gauges.json` next to this file) exist, and runs it against
+//! an empty database. It does not compile in the template itself.
+//!
+//! No skip without `BANTO_TEST_PG_URL`: this file is only ever run where a
+//! server is meant to be there.
+#![cfg(feature = "postgres")]
+
+use admin_template_core::gauges::{GaugeInput, GaugesService};
+use admin_template_core::memos::{Memo, MemoInput, MemosService};
+use banto_core::{BantoError, ListParams};
+
+/// The optional field that is renamed in a copy.
+const RENAMED: &str = "dueOn";
+
+fn full(subject: &str) -> MemoInput {
+    MemoInput {
+        subject: subject.to_string(),
+        body: "1 行目\n2 行目 '\"%_".to_string(),
+        priority: 3,
+        pages: Some(9_007_199_254_740_991),
+        pinned: true,
+        written_on: Some("2031-02-03".to_string()),
+        due_on: Some("2031-12-31".to_string()),
+        version: None,
+    }
+}
+
+/// The optional fields left empty.
+fn sparse(subject: &str) -> MemoInput {
+    MemoInput {
+        body: String::new(),
+        pages: None,
+        pinned: false,
+        due_on: None,
+        ..full(subject)
+    }
+}
+
+/// `(id, resource_id, title, deleted_by, snapshot)` of every copy.
+type Copy = (i64, String, String, Option<String>, String);
+
+async fn copies(pool: &sqlx::PgPool, resource: &str) -> Vec<Copy> {
+    sqlx::query_as(
+        "SELECT id, resource_id, title, deleted_by, snapshot FROM trash \
+         WHERE resource = $1 ORDER BY id",
+    )
+    .bind(resource)
+    .fetch_all(pool)
+    .await
+    .expect("read the trash")
+}
+
+async fn ids(memos: &MemosService) -> Vec<i64> {
+    let mut ids: Vec<i64> = memos
+        .list(ListParams::default())
+        .await
+        .expect("list")
+        .rows
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+async fn to_trash(memos: &MemosService, row: &Memo) -> i64 {
+    let deleted = memos
+        .delete_as(row.id, Some(row.version), Some("pg"))
+        .await
+        .expect("delete to the trash");
+    assert_eq!(&deleted.row, row);
+    deleted.trash_id.expect("a trash id")
+}
+
+fn not_in_trash(result: Result<Vec<Memo>, BantoError>) {
+    match result {
+        Err(BantoError::NotFound { resource, .. }) if resource == "trash" => {}
+        other => panic!("expected NotFound in the trash, got {other:?}"),
+    }
+}
+
+/// One test: the parts share the database, and each leaves what the next one
+/// counts on.
+#[tokio::test]
+async fn generated_resources_round_trip_through_the_trash_on_postgres() {
+    let url = std::env::var("BANTO_TEST_PG_URL").expect("BANTO_TEST_PG_URL");
+    let db = admin_template_core::db::init_db_from_target(&url)
+        .await
+        .expect("migrate the empty database");
+    let pool = db.as_postgres().expect("a PostgreSQL handle");
+    let memos = MemosService::new(db.clone()).with_trash();
+
+    // --- create / update / a stale version ------------------------------------
+    let first = memos.create(full("全部の欄")).await.expect("create");
+    let first = memos
+        .update(
+            first.id,
+            MemoInput {
+                version: Some(first.version),
+                ..full("全部の欄 2")
+            },
+        )
+        .await
+        .expect("update");
+    assert_eq!(first.version, 2);
+    let second = memos.create(sparse("空の欄")).await.expect("create");
+    assert_eq!((second.pages, second.due_on.as_deref()), (None, None));
+    let stale = memos.delete_as(first.id, Some(1), Some("pg")).await;
+    assert!(
+        matches!(stale, Err(BantoError::Conflict { .. })),
+        "{stale:?}"
+    );
+    let missing = memos.delete_as(i64::MAX, None, Some("pg")).await;
+    assert!(
+        matches!(missing, Err(BantoError::NotFound { .. })),
+        "{missing:?}"
+    );
+    assert!(copies(pool, "memos").await.is_empty());
+
+    // --- delete -> restore, one row then both ---------------------------------
+    let trash_id = to_trash(&memos, &first).await;
+    assert!(memos.get(first.id).await.is_err());
+    let rows = copies(pool, "memos").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].0, rows[0].1.as_str(), rows[0].2.as_str()),
+        (trash_id, first.id.to_string().as_str(), "全部の欄 2")
+    );
+    assert_eq!(rows[0].3.as_deref(), Some("pg"));
+    assert_eq!(
+        memos.restore(&[trash_id]).await.expect("restore"),
+        [first.clone()]
+    );
+    // Read back from the table: id, version, dates and every value.
+    assert_eq!(memos.get(first.id).await.expect("restored"), first);
+    not_in_trash(memos.restore(&[trash_id]).await);
+
+    let trash_ids = [
+        to_trash(&memos, &second).await,
+        to_trash(&memos, &first).await,
+    ];
+    assert!(trash_ids[0] < trash_ids[1]);
+    // In the order asked, not in the order of the trash ids.
+    assert_eq!(
+        memos
+            .restore(&[trash_ids[1], trash_ids[0]])
+            .await
+            .expect("restore both"),
+        [first.clone(), second.clone()]
+    );
+    assert_eq!(memos.get(second.id).await.expect("restored"), second);
+    assert!(copies(pool, "memos").await.is_empty());
+
+    // The identity sequence is past the restored ids.
+    let third = memos.create(full("後から")).await.expect("create");
+    assert!(third.id > second.id, "{} {}", third.id, second.id);
+
+    // --- a failure part way restores nothing ----------------------------------
+    let trash_ids = [
+        to_trash(&memos, &first).await,
+        to_trash(&memos, &second).await,
+    ];
+    let before = copies(pool, "memos").await;
+    not_in_trash(memos.restore(&[trash_ids[0], i64::MAX]).await);
+    assert_eq!(ids(&memos).await, [third.id]);
+
+    // The second row's id is taken, after the first row went back.
+    sqlx::query("UPDATE memos SET id = $1 WHERE id = $2")
+        .bind(second.id)
+        .bind(third.id)
+        .execute(pool)
+        .await
+        .expect("take the id");
+    match memos.restore(&trash_ids).await {
+        Err(BantoError::Conflict { current: None, .. }) => {}
+        other => panic!("expected a conflict, got {other:?}"),
+    }
+    assert_eq!(ids(&memos).await, [second.id], "nothing came back");
+    assert_eq!(copies(pool, "memos").await, before);
+    sqlx::query("UPDATE memos SET id = $1 WHERE id = $2")
+        .bind(third.id)
+        .bind(second.id)
+        .execute(pool)
+        .await
+        .expect("free the id");
+
+    // The second copy has a field today's row does not (an optional one renamed).
+    let original = &before[1].4;
+    let mut copy: serde_json::Value = serde_json::from_str(original).expect("json");
+    let fields = copy.as_object_mut().expect("an object");
+    let value = fields.remove(RENAMED).expect("the field is in the copy");
+    fields.insert(format!("__{RENAMED}"), value);
+    let set_snapshot = |text: String| async move {
+        sqlx::query("UPDATE trash SET snapshot = $1 WHERE id = $2")
+            .bind(text)
+            .bind(trash_ids[1])
+            .execute(pool)
+            .await
+            .expect("write the copy");
+    };
+    set_snapshot(copy.to_string()).await;
+    let renamed = copies(pool, "memos").await;
+    assert_ne!(renamed, before);
+    match memos.restore(&trash_ids).await {
+        Err(BantoError::Validation { field_errors }) => {
+            assert_eq!(field_errors[0].field, "trashIds");
+        }
+        other => panic!("expected a validation error, got {other:?}"),
+    }
+    assert_eq!(ids(&memos).await, [third.id], "nothing came back");
+    assert_eq!(copies(pool, "memos").await, renamed);
+    set_snapshot(original.clone()).await;
+    assert_eq!(
+        memos.restore(&trash_ids).await.expect("restore both"),
+        [first.clone(), second.clone()]
+    );
+
+    // --- a copy the trash refuses rolls the delete back -----------------------
+    sqlx::query(
+        "INSERT INTO trash (resource, resource_id, title, snapshot, deleted_at) \
+         VALUES ('memos', $1, 'in the way', '{}', '2031-01-01T00:00:00Z')",
+    )
+    .bind(first.id.to_string())
+    .execute(pool)
+    .await
+    .expect("occupy the record");
+    let refused = memos.delete_as(first.id, None, Some("pg")).await;
+    assert!(
+        matches!(refused, Err(BantoError::Storage(_))),
+        "{refused:?}"
+    );
+    assert_eq!(memos.get(first.id).await.expect("kept"), first);
+    assert_eq!(copies(pool, "memos").await.len(), 1);
+
+    // --- `trash` with `machineTokens`, no `title` field -----------------------
+    let gauges = GaugesService::new(db.clone()).with_trash();
+    let gauge = gauges
+        .create(GaugeInput {
+            name: "計器".to_string(),
+            upper_limit: None,
+            upper_limit_before: Some(7),
+            checked_on: Some("2031-02-03".to_string()),
+            version: None,
+        })
+        .await
+        .expect("create");
+    let trash_id = gauges
+        .delete_as(gauge.id, None, None)
+        .await
+        .expect("delete")
+        .trash_id
+        .expect("a trash id");
+    let rows = copies(pool, "gauges").await;
+    assert_eq!(
+        (rows[0].2.clone(), rows[0].3.clone()),
+        (gauge.id.to_string(), None)
+    );
+    // Another resource's copy is not this one's to restore.
+    not_in_trash(memos.restore(&[trash_id]).await);
+    assert_eq!(
+        gauges.restore(&[trash_id]).await.expect("restore"),
+        [gauge.clone()]
+    );
+    assert_eq!(gauges.get(gauge.id).await.expect("restored"), gauge);
+}

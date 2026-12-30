@@ -527,6 +527,20 @@ jobs:
     if: github.repository == 'tyaro/banto'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # 生成したサービスの PostgreSQL の側（generated_pg.rs）だけが使う。ci.yml の app-postgres と同じ版。
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: banto_generated_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -604,6 +618,16 @@ jobs:
       - name: Cargo test the generated copy (core crates)
         working-directory: ${{ env.DEST }}
         run: cargo test -p banto-core -p banto-storage -p banto-server -p admin-template-core
+
+      # 生成物の試験は SQLite で走る。ごみ箱を使う生成物（memos・gauges）が実 PostgreSQL でも同じ
+      # id・版・値で戻り、途中で失敗したら何も戻らないことを、ここで確かめる（#1361）。
+      - name: Run the generated resources on PostgreSQL
+        working-directory: ${{ env.DEST }}
+        env:
+          BANTO_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/banto_generated_test
+        run: |
+          cp scripts/fixtures/add-resource/generated_pg.rs apps/admin-template/core/tests/
+          cargo test -p admin-template-core --features postgres --test generated_pg
 
       - name: Cargo test the generated copy (src-tauri)
         working-directory: ${{ env.DEST }}

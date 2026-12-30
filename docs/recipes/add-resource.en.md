@@ -171,7 +171,8 @@ CI checks generate-then-build (`Generate resource → check` in `template-accept
 generates `orders` from `scripts/fixtures/add-resource/orders.json` (all five types, required and
 optional, `audit`, `title`, min/max), `sensors` from `sensors.json` (`machineTokens: true`),
 `memos` from `memos.json` (`trash: true`) and `gauges` from `gauges.json` (both) into a clean copy, then runs `pnpm verify:architecture`,
-`pnpm --filter admin-template check`, `cargo test` (core and src-tauri). Finally it runs `pnpm build`,
+`pnpm --filter admin-template check`, `cargo test` (core and src-tauri), and the
+trash of `memos` and `gauges` on PostgreSQL (`generated_pg.rs` in the same folder). Finally it runs `pnpm build`,
 builds `banto-serve`, and runs `pnpm e2e:add-resource` (`e2e/tests-add-resource/`): first-run
 setup, open the `orders` list from the nav, create one record through the form, see the row in the
 list; then delete a `memos` record on screen, press "undo" and see it back in the list

@@ -686,3 +686,6 @@
   `AppResources::trash_users()` の分を足して比べる（ごみ箱を使うリソースを生成すると落ちていた）。
 - **生成しないもの**。一括削除（生成器が元から出さない）、子の表がある親の写し、添付の判定、デモのごみ箱。
   手で足す手順は [レシピ](../recipes/add-resource.md#ごみ箱を使うtrash)。
+- **PostgreSQL**。生成する試験は SQLite で走る。PostgreSQL の側は、受け入れの CI が生成後の写しで
+  `scripts/fixtures/add-resource/generated_pg.rs` を走らせて確かめる（同じ `id`・版・値の往復、途中で失敗したら
+  何も戻らないこと、断られた写しが削除ごと取り消されること）。
