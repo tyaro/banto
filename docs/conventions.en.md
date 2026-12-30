@@ -308,6 +308,8 @@ Current guarantees:
   generated copy in each package. The date/time string rules have `packages/ui/src/datetime-core.ts` as the
   original; the `datetime-core.ts` in forms and grid-svelte are copies written by `pnpm sync:datetime-core`
   (do not edit them by hand; CI's `pnpm check:datetime-core` fails if they differ from the original; Issue #811).
+  `packages/admin-core/src/search-fold.ts`, which folds spelling variants for search, works the same way: the
+  grid-svelte copy is written by `pnpm sync:search-fold` (`pnpm check:search-fold`; Issue #1357).
 - Notes like "charts/dock consume this token" in `theme/banto.css` are comments,
   not imports.
 - The app layer's **`apps/admin-template/src/lib/resource/`** (the shared parts of
