@@ -167,6 +167,20 @@ describe('createUndoDelete (#1361)', () => {
 		expect(toasts.shown.at(-1)!.message).toBe('restored 3');
 	});
 
+	it.each([[{ restored: 0 }], [{ restored: 2 }], [undefined], [{}]])(
+		'does not claim success for the answer %o to 3 ids',
+		async (answer) => {
+			const { undo, toasts, invalidated } = setup({
+				provider: () => ({ restoreMany: async () => answer })
+			});
+			undo.offer(many);
+			toasts.shown[0].action!.onAction();
+			await vi.runAllTimersAsync();
+			expect(toasts.shown.at(-1)).toMatchObject({ kind: 'error', message: 'unconfirmed' });
+			expect(invalidated).toEqual(['items']);
+		}
+	);
+
 	it('sends one request however often the button fires', async () => {
 		const { undo, toasts, provider } = setup();
 		undo.offer(one);

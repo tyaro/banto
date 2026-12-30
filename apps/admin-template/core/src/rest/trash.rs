@@ -28,8 +28,19 @@ use crate::users::Role;
 /// `GET /api/trash/resources`: which resources' deletes go to the trash, for
 /// any signed-in role (a screen decides from it whether to offer "undo").
 /// A read: not audited.
-async fn trash_resources(State(trash): State<TrashWiring>) -> Json<TrashResources> {
-    Json(trash.resources())
+///
+/// The answer also carries the header a single delete reports its trash id in,
+/// with `0` (never a real id). A client that cannot read it here - a
+/// cross-origin page it is not exposed to, a proxy that drops it - could not
+/// read a delete's either, so it knows BEFORE a delete that it cannot offer
+/// "undo", and keeps its confirmation.
+async fn trash_resources(State(trash): State<TrashWiring>) -> impl axum::response::IntoResponse {
+    let probe = (
+        axum::http::HeaderName::from_static(crate::trash_wiring::TRASH_ID_HEADER),
+        "0",
+    );
+    let body: Json<TrashResources> = Json(trash.resources());
+    ([probe], body)
 }
 
 #[derive(Clone)]

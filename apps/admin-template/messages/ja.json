@@ -427,6 +427,8 @@
   "resource.restoreConflict": "同じ値の行があるため、元に戻せませんでした",
   "resource.restoreForbidden": "元に戻す権限がありません",
   "resource.restoreUnknown": "サーバーに接続できず、元に戻せたか分かりません。一覧を確かめてください",
+  "resource.restoreUnconfirmed": "元に戻せたか確かめられませんでした。一覧を確かめてください",
+  "resource.deletedNoUndo": "削除しました。「元に戻す」は使えませんでした。元に戻したいときは、管理者に連絡してください",
   "resource.restoreFailed": "元に戻せませんでした: {message}",
   "items.reportBack": "← 商品一覧へ戻る",
   "resource.filterExcludedNotice": "{resource} #{id} は現在の絞り込み条件に当てはまりません",

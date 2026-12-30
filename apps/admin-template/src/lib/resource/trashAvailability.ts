@@ -33,8 +33,8 @@ export interface TrashAvailability {
 	uses(resource: string): boolean;
 	/**
 	 * A delete of `resource` succeeded but no trash id reached this screen (a
-	 * proxy or a cross-origin answer that hides the header): it cannot offer
-	 * "undo", so `uses` says "no" for the rest of this login and the
+	 * proxy that treats the two answers differently; one that hides the header
+	 * altogether is caught by the read). It cannot offer "undo", so `uses` says "no" for the rest of this login and the
 	 * confirmation is back.
 	 */
 	distrust(resource: string): void;
@@ -98,15 +98,27 @@ export function createTrashAvailability<Scope>(
  * - the resource definition opts in (`trash: true`);
  * - the provider can restore (`restoreMany`; it is optional);
  * - the form has nothing unsaved. Undo brings back the record as it was
- *   saved: unsaved input and files not yet sent would be lost without a word.
+ *   saved: unsaved input and files not yet sent would be lost without a word;
+ * - the button was pressed with a pointer. The "undo" toast is at the end of
+ *   the document and goes after a while: from the keyboard (or a screen
+ *   reader) it may be out of reach in time, so those presses are confirmed.
  */
 export function deleteConfirmSkipped(input: {
 	available: boolean;
 	resourceOptIn: boolean | undefined;
 	provider: { restoreMany?: unknown };
 	unsaved: boolean;
+	byPointer: boolean;
 }): boolean {
-	return deleteUndoable(input) && !input.unsaved;
+	return deleteUndoable(input) && !input.unsaved && input.byPointer;
+}
+
+/**
+ * Was the button pressed with a mouse, pen or finger? A `click` made by Enter,
+ * Space or assistive technology has `detail` 0 (no pointer press to count).
+ */
+export function pressedByPointer(event: { detail: number }): boolean {
+	return event.detail > 0;
 }
 
 /** The three conditions of `deleteConfirmSkipped` that are about the trash. */

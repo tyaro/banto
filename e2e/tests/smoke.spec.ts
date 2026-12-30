@@ -2205,24 +2205,52 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				await page.unroute('**/api/trash/resources');
 			}
 
-			// (e) The trash id never reaches the page (a proxy that drops the
-			// header): the first delete has neither a confirmation nor undo, and the
-			// confirmation is back for the next one.
+			// (e) From the keyboard the delete is confirmed: its toast may be out of
+			// reach before it goes.
+			await openDetail(page, idA, `${NAME}-A`);
+			await formDelete(page).focus();
+			await page.keyboard.press('Enter');
+			await expect(confirmDialog.getByText('削除しますか？', { exact: true })).toBeVisible();
+			await confirmDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+			await expect(confirmDialog).toBeHidden();
+
+			// (e2) The trash id header never reaches the page (a proxy that drops
+			// it): known from the first answer, so the first delete is confirmed.
+			const withoutTrashId = async (route: Route): Promise<string | undefined> => {
+				const response = await route.fetch();
+				const { 'x-banto-trash-id': hidden, ...headers } = response.headers();
+				await route.fulfill({ status: response.status(), headers, body: await response.body() });
+				return hidden;
+			};
+			await page.route(
+				'**/api/trash/resources',
+				async (route) => void (await withoutTrashId(route))
+			);
+			try {
+				await openDetail(page, idA, `${NAME}-A`);
+				await formDelete(page).click();
+				await expect(confirmDialog.getByText('削除しますか？', { exact: true })).toBeVisible();
+				await confirmDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+				await expect(confirmDialog).toBeHidden();
+			} finally {
+				await page.unroute('**/api/trash/resources');
+			}
+
+			// (e3) Only the delete's own answer loses it: the notice says that undo
+			// was not available, and the confirmation is back for the next one.
 			let hiddenId = 0;
 			await page.route(`**/api/items/${idA}?*`, async (route) => {
 				if (route.request().method() !== 'DELETE') return route.fallback();
-				const response = await route.fetch();
-				const headers = response.headers();
-				hiddenId = Number(headers['x-banto-trash-id']);
-				delete headers['x-banto-trash-id'];
-				await route.fulfill({ response, headers });
+				hiddenId = Number(await withoutTrashId(route));
 			});
 			try {
 				await openDetail(page, idA, `${NAME}-A`);
 				await formDelete(page).click();
 				await expect(page).toHaveURL(/\/items$/);
-				await expect(deletedToast(page)).toBeVisible();
-				await expect(undoOf(deletedToast(page))).toHaveCount(0);
+				await expect(
+					page.getByText('「元に戻す」は使えませんでした。', { exact: false })
+				).toBeVisible();
+				await expect(page.getByRole('button', { name: '元に戻す', exact: true })).toHaveCount(0);
 				expect(hiddenId).toBeGreaterThan(0);
 				expect((await api('POST', '/api/items/restore', { trashIds: [hiddenId] })).status).toBe(
 					200

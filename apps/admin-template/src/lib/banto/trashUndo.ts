@@ -45,6 +45,8 @@ function failureText(failure: RestoreFailure): string {
 			return m['resource.restoreForbidden']();
 		case 'unknown':
 			return m['resource.restoreUnknown']();
+		case 'unconfirmed':
+			return m['resource.restoreUnconfirmed']();
 		case 'error':
 			return m['resource.restoreFailed']({ message: failure.message });
 	}

@@ -101,7 +101,7 @@ async fn items_update(
 ///
 /// The answer stays `204` with no body (Issue #1361). When the row went to
 /// the trash (`ItemsService::with_trash`) the header `X-Banto-Trash-Id`
-/// ([`crate::items::TRASH_ID_HEADER`]) carries the trash id that
+/// ([`crate::trash_wiring::TRASH_ID_HEADER`]) carries the trash id that
 /// `POST /api/items/restore` takes; a client that does not read it loses only
 /// the "undo". The name recorded as the one who deleted it is the actor's -
 /// for a machine token, the token's name.
@@ -147,7 +147,7 @@ async fn items_delete(
     let mut response = axum::response::IntoResponse::into_response(StatusCode::NO_CONTENT);
     if let Some(trash_id) = deleted.trash_id {
         response.headers_mut().insert(
-            axum::http::HeaderName::from_static(crate::items::TRASH_ID_HEADER),
+            axum::http::HeaderName::from_static(crate::trash_wiring::TRASH_ID_HEADER),
             axum::http::HeaderValue::from(trash_id),
         );
     }

@@ -59,7 +59,18 @@ export type RestoreFailure =
 	| { kind: 'forbidden' }
 	/** The server could not be reached: the restore may or may not have run. */
 	| { kind: 'unknown' }
+	/** It answered, but not that every record came back. */
+	| { kind: 'unconfirmed' }
 	| { kind: 'error'; message: string };
+
+/** Does the answer say that all `count` records came back (it is all or nothing)? */
+export function restoredAll(answer: unknown, count: number): boolean {
+	return (
+		typeof answer === 'object' &&
+		answer !== null &&
+		(answer as { restored?: unknown }).restored === count
+	);
+}
 
 /** What a failed `restoreMany` means for the user. */
 export function restoreFailureOf(err: unknown): RestoreFailure {
@@ -156,8 +167,9 @@ export function createUndoDelete<Scope>(deps: UndoDeleteDeps<Scope>): UndoDelete
 		const restoreMany = provider.restoreMany;
 		if (typeof restoreMany !== 'function') return;
 		const count = input.trashIds.length;
+		let answer: unknown;
 		try {
-			await restoreMany.call(provider, input.resource, [...input.trashIds]);
+			answer = await restoreMany.call(provider, input.resource, [...input.trashIds]);
 		} catch (err) {
 			// Answered for someone who is gone: say nothing to the next one.
 			if (!deps.isCurrent(input.scope)) return;
@@ -170,6 +182,10 @@ export function createUndoDelete<Scope>(deps: UndoDeleteDeps<Scope>): UndoDelete
 		}
 		if (!deps.isCurrent(input.scope)) return;
 		deps.invalidate(input.resource);
+		if (!restoredAll(answer, count)) {
+			deps.toasts.push('error', deps.messages.failed({ kind: 'unconfirmed' }));
+			return;
+		}
 		deps.toasts.push('success', deps.messages.restored(input.kind, count));
 	}
 

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createTrashAvailability, deleteConfirmSkipped, deleteUndoable } from './trashAvailability';
+import {
+	createTrashAvailability,
+	deleteConfirmSkipped,
+	deleteUndoable,
+	pressedByPointer
+} from './trashAvailability';
 
 /** A read whose answer the test hands over when it chooses. */
 function deferred<T>() {
@@ -155,7 +160,8 @@ describe('deleteConfirmSkipped (#1361)', () => {
 		available: true,
 		resourceOptIn: true as boolean | undefined,
 		provider: { restoreMany: async () => ({ restored: 1 }) } as { restoreMany?: unknown },
-		unsaved: false
+		unsaved: false,
+		byPointer: true
 	};
 
 	it('is skipped only when every condition holds', () => {
@@ -168,9 +174,16 @@ describe('deleteConfirmSkipped (#1361)', () => {
 		['the definition says false', { ...all, resourceOptIn: false }],
 		['the provider cannot restore', { ...all, provider: {} }],
 		['restoreMany is not a function', { ...all, provider: { restoreMany: true } }],
-		['the form has unsaved input', { ...all, unsaved: true }]
+		['the form has unsaved input', { ...all, unsaved: true }],
+		['the press came from the keyboard', { ...all, byPointer: false }]
 	])('is kept when %s', (_name, input) => {
 		expect(deleteConfirmSkipped(input)).toBe(false);
+	});
+
+	it('a click without a pointer press (Enter, Space, assistive technology) has detail 0', () => {
+		expect(pressedByPointer({ detail: 1 })).toBe(true);
+		expect(pressedByPointer({ detail: 2 })).toBe(true);
+		expect(pressedByPointer({ detail: 0 })).toBe(false);
 	});
 
 	it('deleteUndoable does not look at the form', () => {

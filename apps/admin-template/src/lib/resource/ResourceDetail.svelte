@@ -113,7 +113,7 @@
 	import { isInternalFailure, loadFailureDescription, loadFailureDetail } from './loadFailure';
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
 	import { offerUndoDelete, trashAvailability } from '#lib/banto/trashUndo.js';
-	import { deleteConfirmSkipped, deleteUndoable } from './trashAvailability';
+	import { deleteConfirmSkipped, deleteUndoable, pressedByPointer } from './trashAvailability';
 
 	// Silent once the user this screen was built for is gone (#1326).
 	const notify = createUserNotify();
@@ -740,28 +740,30 @@
 	// delete is on its way.
 	let deleting = false;
 
-	async function handleDelete() {
+	async function handleDelete(event: MouseEvent) {
 		if (isNew || !formResource || !perms.delete || deleting) return;
 		deleting = true;
 		try {
-			await deleteRecord(formResource);
+			await deleteRecord(formResource, pressedByPointer(event));
 		} finally {
 			deleting = false;
 		}
 	}
 
-	async function deleteRecord(form: NonNullable<typeof formResource>) {
+	async function deleteRecord(form: NonNullable<typeof formResource>, byPointer: boolean) {
 		// #1361 (trash-design §6, §14.5): the confirmation is left out only when
 		// the delete is known - now, at the press - to be undoable AND the form
-		// has nothing unsaved. Undo brings back the saved record; what was typed
-		// or chosen and not saved would be gone without a word.
+		// has nothing unsaved (undo brings back the saved record; what was typed
+		// or chosen and not saved would be gone without a word) AND the press was
+		// a pointer's (the keyboard may not reach the toast in time).
 		const trash = {
 			available: trashAvailability.uses(def.name),
 			resourceOptIn: def.trash,
 			provider: getDataProvider()
 		};
 		const unsaved = guard.pending;
-		if (!deleteConfirmSkipped({ ...trash, unsaved })) {
+		const skipped = deleteConfirmSkipped({ ...trash, unsaved, byPointer });
+		if (!skipped) {
 			const confirmed = await confirmAction({
 				title: m['common.deleteConfirmTitle'](),
 				message:
@@ -810,7 +812,9 @@
 			trashed.id === null ||
 			!offerUndoDelete({ resource: def.name, trashIds: [trashed.id], scope: sentAs, kind: 'one' })
 		) {
-			notify('success', m['common.deleted']());
+			// Neither a confirmation nor "undo": say that, and who can bring it back.
+			if (skipped) notify('info', m['resource.deletedNoUndo']());
+			else notify('success', m['common.deleted']());
 		}
 		// The record is gone: unsaved edits to it are moot, don't prompt - and
 		// files still waiting to upload to it are dropped (they keep it dirty).

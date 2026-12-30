@@ -427,6 +427,8 @@
   "resource.restoreConflict": "Could not restore because a row with the same value exists",
   "resource.restoreForbidden": "You do not have permission to restore",
   "resource.restoreUnknown": "The server could not be reached, so it is not known whether the restore went through. Check the list",
+  "resource.restoreUnconfirmed": "Could not confirm that the restore went through. Check the list",
+  "resource.deletedNoUndo": "Deleted. Undo was not available. To restore the record, contact an administrator",
   "resource.restoreFailed": "Could not restore: {message}",
   "items.reportBack": "← Back to products",
   "resource.filterExcludedNotice": "{resource} #{id} does not match the current filter",

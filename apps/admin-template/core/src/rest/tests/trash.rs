@@ -198,6 +198,24 @@ impl Bench {
     }
 }
 
+/// The answer carries the header a delete reports its trash id in, so a client
+/// that cannot read it knows before the first delete.
+#[tokio::test]
+async fn the_resources_answer_carries_the_trash_id_header_as_a_probe() {
+    let b = bench().await;
+    let response = b
+        .router
+        .clone()
+        .oneshot(request("GET", RESOURCES, Some(&b.viewer), None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[crate::trash_wiring::TRASH_ID_HEADER],
+        "0"
+    );
+}
+
 /// Every signed-in role may ask which resources use the trash; nobody else,
 /// and not a machine token. Nothing is audited.
 #[tokio::test]

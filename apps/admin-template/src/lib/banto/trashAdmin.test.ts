@@ -32,7 +32,9 @@ describe('parseTrashResources (#1361)', () => {
 describe('readTrashResources (#1361)', () => {
 	it('over the LAN GETs /api/trash/resources with the token', async () => {
 		setup.mode = 'server';
-		const fetchMock = vi.fn(async () => Response.json({ resources: ['items'] }));
+		const fetchMock = vi.fn(async () =>
+			Response.json({ resources: ['items'] }, { headers: { 'X-Banto-Trash-Id': '0' } })
+		);
 		vi.stubGlobal('fetch', fetchMock);
 		await expect(readTrashResources()).resolves.toEqual(['items']);
 		expect(fetchMock).toHaveBeenCalledWith(
@@ -58,9 +60,20 @@ describe('readTrashResources (#1361)', () => {
 		await expect(readTrashResources()).rejects.toThrow();
 		vi.stubGlobal(
 			'fetch',
-			vi.fn(async () => Response.json({ items: true }))
+			vi.fn(async () => Response.json({ items: true }, { headers: { 'X-Banto-Trash-Id': '0' } }))
 		);
 		await expect(readTrashResources()).rejects.toThrow();
+	});
+
+	// A cross-origin page the header is not exposed to, and a proxy that drops
+	// it, look the same from here: the answer arrives without it.
+	it('rejects when the page cannot read the trash id header', async () => {
+		setup.mode = 'server';
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => Response.json({ resources: ['items'] }))
+		);
+		await expect(readTrashResources()).rejects.toThrow('header');
 	});
 
 	it('on the desktop calls trash_resources', async () => {
