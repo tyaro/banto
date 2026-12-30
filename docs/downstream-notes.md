@@ -11,6 +11,29 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
+## 未リリース
+
+### 自分のリソースに「まとめて編集」を足す（#1362）
+
+- **これから生成するリソース**: フィールド定義に `"bulkEdit": ["status"]` のように、まとめて変えてよい欄の名前を書く
+  （既定は無し。書かなければ生成物は今までと同じ）。一覧の「まとめて編集」・サーバーの口・監査まで出る。
+  決まりは[レシピ](recipes/add-resource.md#まとめて編集を出すbulkedit)にある。
+- **コピーしたテンプレートに生成する下流は、先に取り込む**: 画面と provider（`lib/resource/bulkEdit.ts`・
+  `BulkEditDialog.svelte`・`ResourceListPage.svelte`・`lib/resource/types.ts`、`@banto/admin-core` の `updateMany`）、
+  監査をまとめて書く口（`banto-server` の `routes::record_writes`・`record_writes_as`）、`core/Cargo.toml` の `uuid`。
+  どれかが無いと、生成したコードがコンパイルできないか、口はあっても画面にボタンが出ない。
+- **`src-tauri/src/tests.rs` を写した下流**: `called_by_its_resources_own_test` の末尾の一覧に `"_bulk_update"` を足す。
+  古いままだと、`bulkEdit` つきで生成したあとに
+  `a_pending_password_change_is_refused_by_every_command_but_the_named_ones` が「`<name>_bulk_update` を呼んでいない」と落ちる
+  （生成した試験は呼んでいる。見つけ方だけの問題）。
+- **一意の値の欄は指定しない**。全部の行に同じ値を入れるので、一意制約に当たって何も変わらない。
+- **監査が増える**: 書いた行ごとに `update` が 1 行入る。1,000 行の一括編集を 100 回で、保持の既定（100,000 行）に届く。
+  現場でよく使うなら、保持の日数と行数を見直す。記録ごとの履歴で `detail.bulk.id` が同じ行は、同じ操作で変わった行。
+- **機械用トークンでは呼べない**（`machineTokens` つきのリソースでも `401`）。装置から多くの行を変えるなら、
+  1 件の更新を使うか、許可表に自分で足す（足すなら、監査が行ごとに増えることを見込む）。
+- **生成済みのリソース・手で書いたリソース**: 生成し直しはできない。`items` と、`"bulkEdit"` つきで生成したファイルを
+  手本に手で足す。何もしなければ、今までどおり「まとめて編集」は出ない。
+
 ## v16.0.0
 
 CHANGELOG [16.0.0] を正とする。`UsersService` を使う下流は migration 0022〜0024 が必須で、依存のタグを上げるだけで、エラーのトーストと内部エラーの応答の文が変わる。手順は [upgrading.md 例 31](upgrading.md#例-31-v1510--v1600アカウントの無効化ごみ箱などと既定の動きの変更)。

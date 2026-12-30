@@ -1,4 +1,5 @@
-//! The generated resources on a real PostgreSQL server (Issue #1361).
+//! The generated resources on a real PostgreSQL server (Issue #1361; the bulk
+//! update of Issue #1362 at the end).
 //!
 //! The tests `pnpm banto add resource` writes run on SQLite. CI
 //! (`template-acceptance.yml`, "Generate resource → check") copies this file to
@@ -11,7 +12,9 @@
 #![cfg(feature = "postgres")]
 
 use admin_template_core::gauges::{GaugeInput, GaugesService};
-use admin_template_core::memos::{Memo, MemoInput, MemosService};
+use admin_template_core::memos::{
+    memo_bulk_update_audit_rows, BulkUpdateRequest, Memo, MemoInput, MemosService,
+};
 use banto_core::{BantoError, ListParams};
 
 /// The optional field that is renamed in a copy.
@@ -84,8 +87,19 @@ fn not_in_trash(result: Result<Vec<Memo>, BantoError>) {
     }
 }
 
+fn bulk_request(items: &[(i64, i64)], changes: serde_json::Value) -> BulkUpdateRequest {
+    let items: Vec<serde_json::Value> = items
+        .iter()
+        .map(|&(id, version)| serde_json::json!({ "id": id, "version": version }))
+        .collect();
+    BulkUpdateRequest::from_value(
+        serde_json::json!({ "kind": "ids", "items": items, "changes": changes }),
+    )
+    .expect("a well-formed request")
+}
+
 /// One test: the parts share the database, and each leaves what the next one
-/// counts on.
+/// counts on. The bulk update (`bulkEdit`) of `memos` is the last part.
 #[tokio::test]
 async fn generated_resources_round_trip_through_the_trash_on_postgres() {
     let url = std::env::var("BANTO_TEST_PG_URL").expect("BANTO_TEST_PG_URL");
@@ -267,4 +281,128 @@ async fn generated_resources_round_trip_through_the_trash_on_postgres() {
         [gauge.clone()]
     );
     assert_eq!(gauges.get(gauge.id).await.expect("restored"), gauge);
+
+    // --- the bulk update (`bulkEdit`, #1362) ----------------------------------
+    let a = memos.create(full("一括 A")).await.expect("create");
+    let b = memos.create(full("一括 B")).await.expect("create");
+    let c = memos.create(sparse("一括 C")).await.expect("create");
+    // Every kind of column at once: a value for the required ones, `null` to
+    // empty the optional number and date. The rows are named in the other
+    // order than their ids (the lock order is the ids').
+    let changes = serde_json::json!({
+        "body": "  まとめて '\"%_  ",
+        "priority": 5,
+        "pages": null,
+        "pinned": false,
+        "writtenOn": "2031-04-05",
+        "dueOn": null,
+    });
+    let updated = memos
+        .bulk_update(&bulk_request(
+            &[(c.id, 1), (b.id, 1), (a.id, 1)],
+            changes.clone(),
+        ))
+        .await
+        .expect("bulk update");
+    assert_eq!(updated.unchanged, 0);
+    let changed: Vec<i64> = updated.changed.iter().map(|(_, after)| after.id).collect();
+    assert_eq!(changed, [a.id, b.id, c.id]);
+    for (before, after) in &updated.changed {
+        // The subject is not in the request: it stays, like the id.
+        let expected = Memo {
+            body: "まとめて '\"%_".to_string(),
+            priority: 5,
+            pages: None,
+            pinned: false,
+            written_on: "2031-04-05".to_string(),
+            due_on: None,
+            version: before.version + 1,
+            updated_at: after.updated_at.clone(),
+            ..before.clone()
+        };
+        assert_eq!(after, &expected);
+        // Read back from the table.
+        assert_eq!(&memos.get(after.id).await.expect("get"), after);
+    }
+    assert_eq!(memo_bulk_update_audit_rows(&updated).len(), 3);
+
+    // The same values again: no row is written, no version moves.
+    let all = [(a.id, 2), (b.id, 2), (c.id, 2)];
+    let again = memos
+        .bulk_update(&bulk_request(&all, changes))
+        .await
+        .expect("bulk update");
+    assert_eq!((again.changed.len(), again.unchanged), (0, 3));
+    assert_eq!(memos.get(a.id).await.expect("get").version, 2);
+
+    // A stale version on the last row, a row that is gone, a row in the trash
+    // and a broken rule: nothing changes.
+    let priority = serde_json::json!({ "priority": 4 });
+    let trashed = memos.create(sparse("一括 ごみ箱")).await.expect("create");
+    to_trash(&memos, &trashed).await;
+    match memos
+        .bulk_update(&bulk_request(&[(a.id, 2), (c.id, 1)], priority.clone()))
+        .await
+    {
+        Err(BantoError::Conflict {
+            current: Some(current),
+            ..
+        }) => {
+            assert_eq!(current["id"], c.id);
+            assert_eq!(current["version"], 2);
+        }
+        other => panic!("expected a conflict with the current row, got {other:?}"),
+    }
+    for gone in [i64::MAX, trashed.id] {
+        let missing = memos
+            .bulk_update(&bulk_request(&[(a.id, 2), (gone, 1)], priority.clone()))
+            .await;
+        assert!(
+            matches!(missing, Err(BantoError::Conflict { current: None, .. })),
+            "{missing:?}"
+        );
+    }
+    match memos
+        .bulk_update(&bulk_request(&all, serde_json::json!({ "priority": 6 })))
+        .await
+    {
+        Err(BantoError::Validation { field_errors }) => {
+            assert_eq!(field_errors[0].field, "priority");
+        }
+        other => panic!("expected a validation error, got {other:?}"),
+    }
+    for (id, _) in all {
+        let row = memos.get(id).await.expect("get");
+        assert_eq!((row.priority, row.version), (5, 2));
+    }
+
+    // Only the rows that differ are written.
+    let pinned = memos
+        .update(
+            b.id,
+            MemoInput {
+                pinned: true,
+                pages: None,
+                due_on: None,
+                body: "まとめて '\"%_".to_string(),
+                priority: 5,
+                written_on: Some("2031-04-05".to_string()),
+                version: Some(2),
+                ..full("一括 B")
+            },
+        )
+        .await
+        .expect("update");
+    assert_eq!((pinned.pinned, pinned.version), (true, 3));
+    let updated = memos
+        .bulk_update(&bulk_request(
+            &[(a.id, 2), (b.id, 3), (c.id, 2)],
+            serde_json::json!({ "pinned": true }),
+        ))
+        .await
+        .expect("bulk update");
+    assert_eq!(updated.unchanged, 1);
+    let changed: Vec<i64> = updated.changed.iter().map(|(_, after)| after.id).collect();
+    assert_eq!(changed, [a.id, c.id]);
+    assert_eq!(memos.get(b.id).await.expect("get").version, 3);
 }

@@ -217,6 +217,9 @@ export function planAddResource(root, name, rawSpec = DEFAULT_SPEC) {
 				`\t\t{ tauri: '${spec.name}_delete', rest: 'DELETE /api/${spec.name}/{id}', role: 'Editor' }` +
 					(spec.trash
 						? `,\n\t\t{ tauri: '${spec.name}_restore', rest: 'POST /api/${spec.name}/restore', role: 'Editor' }`
+						: '') +
+					(spec.bulkEdit
+						? `,\n\t\t{ tauri: '${spec.name}_bulk_update', rest: 'POST /api/${spec.name}/bulk-update', role: 'Editor' }`
 						: '')
 			].join('\n')
 		},

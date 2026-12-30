@@ -1,6 +1,7 @@
 {
   "label": { "ja": "メモ", "en": "Memos" },
   "trash": true,
+  "bulkEdit": ["priority", "pinned", "body", "pages", "writtenOn", "dueOn"],
   "fields": [
     {
       "name": "subject",
