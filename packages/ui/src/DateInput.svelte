@@ -232,12 +232,21 @@
 	}
 </script>
 
-<div class="date-input" bind:this={rootEl} {@attach stopPointerdown} onfocusout={handleFocusOut}>
-	<div class="date-input-field" class:date-input-field--invalid={invalid} bind:this={fieldEl}>
+<div
+	class="date-input banto-picker"
+	bind:this={rootEl}
+	{@attach stopPointerdown}
+	onfocusout={handleFocusOut}
+>
+	<div
+		class="date-input-field banto-picker-box"
+		class:date-input-field--invalid={invalid}
+		bind:this={fieldEl}
+	>
 		<input
 			bind:this={inputEl}
 			{id}
-			class="date-input-text"
+			class="date-input-text banto-picker-text"
 			type="text"
 			autocomplete="off"
 			spellcheck="false"
@@ -254,7 +263,7 @@
 		<button
 			bind:this={buttonEl}
 			type="button"
-			class="date-input-button"
+			class="date-input-button banto-picker-button"
 			aria-label={buttonLabel}
 			title={buttonLabel}
 			aria-haspopup="dialog"

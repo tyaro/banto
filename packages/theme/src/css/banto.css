@@ -255,6 +255,10 @@
 
 	--banto-control-height-lg: 40px;
 
+	/* Height of a `.banto-field--stacked` underline control: tighter than the
+	   buttons so the value sits close to its line (ADR-0023). */
+	--banto-field-stacked-height: 34px;
+
 	--banto-checkbox-size: 1.1rem;
 
 	--banto-switch-width: 36px;
@@ -674,6 +678,8 @@
 	--banto-control-height-sm: 40px;
 	--banto-control-height: 48px;
 	--banto-control-height-lg: 52px;
+	/* Fingers keep the full control height. */
+	--banto-field-stacked-height: var(--banto-control-height-lg);
 	--banto-grid-row-height: 52px;
 	--banto-grid-header-height: 56px;
 	--banto-shell-header-height: 56px;
@@ -888,12 +894,12 @@ html[data-banto-preset='control-room'] {
 		font-size var(--banto-duration-fast) var(--banto-ease-out);
 }
 
-.banto-field > input.banto-field-control:focus + .banto-field-label,
-.banto-field > input.banto-field-control:not(:placeholder-shown) + .banto-field-label,
+.banto-field:where(:not(.banto-field--stacked)) > input.banto-field-control:focus + .banto-field-label,
+.banto-field:where(:not(.banto-field--stacked)) > input.banto-field-control:not(:placeholder-shown) + .banto-field-label,
 /* A password input wraps its box in `.banto-affix` (PasswordInput): same float, one level down. */
-.banto-field > .banto-affix:has(> input.banto-field-control:focus) + .banto-field-label,
-.banto-field > .banto-affix:has(> input.banto-field-control:not(:placeholder-shown)) + .banto-field-label,
-.banto-field > select.banto-field-control + .banto-field-label {
+.banto-field:where(:not(.banto-field--stacked)) > .banto-affix:has(> input.banto-field-control:focus) + .banto-field-label,
+.banto-field:where(:not(.banto-field--stacked)) > .banto-affix:has(> input.banto-field-control:not(:placeholder-shown)) + .banto-field-label,
+.banto-field:where(:not(.banto-field--stacked)) > select.banto-field-control + .banto-field-label {
 	inset-block-start: var(--banto-space-1);
 	transform: none;
 	/* xs (12px, the floor): at md (14px) a long label wraps to a second line at
@@ -911,14 +917,93 @@ html[data-banto-preset='control-room'] {
 
 .banto-field--stacked > .banto-field-control,
 .banto-field--stacked > .banto-affix > .banto-field-control {
-	min-height: var(--banto-control-height-lg);
-	padding: var(--banto-space-2) var(--banto-space-3);
+	min-height: var(--banto-field-stacked-height);
+	/* 6px above and about 2px below the value, so it sits on its underline. */
+	padding: calc(var(--banto-space-2) - var(--banto-border-width)) var(--banto-space-3)
+		calc(var(--banto-space-1) / 2);
+}
+
+/* The affix wrapper draws the underline, so its input gives that much back. */
+.banto-field--stacked > .banto-affix > .banto-field-control {
+	min-height: calc(var(--banto-field-stacked-height) - var(--banto-border-width-strong));
+}
+
+/* A unit beside the value shares its baseline, not the middle of the box. */
+.banto-field.banto-field--stacked > .banto-affix {
+	align-items: baseline;
+}
+
+/* The value reads larger than its label. The descendant form also reaches the
+   text box of an injected date / time input, which inherits its font. */
+.banto-field.banto-field--stacked input:not([type='checkbox'], [type='radio']),
+.banto-field.banto-field--stacked > :is(select, textarea).banto-field-control {
+	font-size: var(--banto-font-size-lg);
+}
+
+/* @banto/ui's date / time inputs (injected into a form field) drop their own
+   box here and share one underline with their button, like the `.banto-affix`
+   fields beside them. `.banto-picker*` are their styling hooks; outside a
+   stacked field they keep their bordered box. */
+.banto-field.banto-field--stacked .banto-picker {
+	inline-size: 100%;
+}
+
+.banto-field.banto-field--stacked .banto-picker-box {
+	box-sizing: border-box;
+	min-height: var(--banto-field-stacked-height);
+	border-bottom: var(--banto-border-width-strong) solid var(--banto-border-strong);
+	border-radius: var(--banto-radius-sm) var(--banto-radius-sm) 0 0;
+	transition: border-color var(--banto-duration-fast) var(--banto-ease-out);
+}
+
+.banto-field.banto-field--stacked .banto-picker-text {
+	block-size: auto;
+	min-height: calc(var(--banto-field-stacked-height) - var(--banto-border-width-strong));
+	padding: calc(var(--banto-space-2) - var(--banto-border-width)) var(--banto-space-3)
+		calc(var(--banto-space-1) / 2);
+	/* The button follows: leave the room to the value on narrow fields. */
+	padding-inline-end: 0;
+	border: none;
+	border-radius: var(--banto-radius-sm) var(--banto-radius-sm) 0 0;
+}
+
+.banto-field.banto-field--stacked .banto-picker-button {
+	block-size: auto;
+	border: none;
+	border-radius: var(--banto-radius-sm);
+}
+
+.banto-field.banto-field--stacked .banto-picker-box:hover:has(> .banto-picker-text:not(:disabled)),
+.banto-field.banto-field--stacked .banto-picker-box:has(> .banto-picker-text:focus-visible) {
+	border-bottom-color: var(--banto-primary-hover);
+}
+
+.banto-field.banto-field--stacked .banto-picker-text:focus-visible {
+	outline: var(--banto-border-width-strong) solid currentColor;
+	outline-offset: var(--banto-border-width);
+	box-shadow: none;
+}
+
+.banto-field.banto-field--stacked .banto-picker-box:has(> .banto-picker-text[aria-invalid='true']) {
+	border-bottom-color: var(--banto-danger);
+}
+
+/* Disabled: the whole box fades (line included), not each part again. */
+.banto-field.banto-field--stacked .banto-picker-box:has(> .banto-picker-text:disabled) {
+	border-bottom-style: dashed;
+	opacity: 0.5;
+}
+
+.banto-field.banto-field--stacked .banto-picker-text:disabled,
+.banto-field.banto-field--stacked .banto-picker-text:disabled + .banto-picker-button {
+	opacity: 1;
 }
 
 /* Multiline and native date controls use the stacked label contract. */
 .banto-field--stacked > input.banto-field-control[type='date'] {
-	/* Native date segments also need space for their own internal padding. */
-	padding-inline: var(--banto-space-1);
+	/* The value starts where a text field's does; the native segments and
+	   picker button need the room at the end. */
+	padding-inline: var(--banto-space-3) var(--banto-space-1);
 }
 
 .banto-field--stacked > textarea.banto-field-control {
@@ -930,7 +1015,7 @@ html[data-banto-preset='control-room'] {
 	order: -1;
 	max-width: 100%;
 	transform: none;
-	font-size: var(--banto-font-size-md);
+	font-size: var(--banto-font-size-sm);
 }
 
 /* Opt-in boolean switches (ADR-0026). State and labels stay native. */

@@ -1,7 +1,7 @@
 /** Exercise the actual schema renderer and its scoped CSS with theme styling. */
 import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { DIAGONAL_MATRIX, primeThemeAndAuth } from './theme';
 
 for (const [index, locale] of ['ja', 'en'].entries()) {
@@ -23,7 +23,7 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		await name.hover();
 		await expect(name).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 		// name / price / stock; the date is the injected DateInput (date-time-pickers
-		// PR-3), which keeps its own box and sits under a sibling stacked label.
+		// PR-3), which has no .banto-field-control and sits under a sibling stacked label.
 		await expect(form.locator('.banto-field-control')).toHaveCount(3);
 		await expect(price).toHaveCSS('border-bottom-width', '2px');
 		await expect(price).toHaveCSS('font-variant-numeric', 'tabular-nums');
@@ -48,7 +48,7 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		await expect(form.getByRole('button', { name: copy['datePicker.open'] })).toBeDisabled();
 		await date.focus();
 		await expect(date).toBeFocused();
-		await expect(date).not.toHaveCSS('box-shadow', 'none');
+		await expect(date).toHaveCSS('outline-style', 'solid');
 
 		await page.setViewportSize({ width: 320, height: 700 });
 		await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
@@ -83,3 +83,69 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		expect(results.violations).toEqual([]);
 	});
 }
+
+test('stacked fields keep a 13px label and a 16px value, empty or filled', async ({ page }) => {
+	const copy: Record<string, string> = JSON.parse(
+		readFileSync(new URL('../../apps/admin-template/messages/ja.json', import.meta.url), 'utf8')
+	);
+	await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
+	await page.addInitScript(() => localStorage.setItem('banto.locale', 'ja'));
+	await page.goto('/items/new');
+	const form = page.locator('form');
+	const fontSize = (element: Locator) =>
+		element.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+	// Text, number and the injected date input (read-only here, so not filled).
+	const fields = [
+		[form.getByLabel(copy['items.fieldName']), 'name', 'テスト商品'],
+		[form.getByRole('spinbutton', { name: copy['items.fieldPrice'] }), 'price', '210'],
+		[form.locator('.date-input-text'), 'updatedAt', null]
+	] as const;
+	for (const [input, field, value] of fields) {
+		const label = form.locator(`[data-field="${field}"] .banto-field-label`);
+		for (const next of value === null ? [null] : ['', value]) {
+			if (next !== null) await input.fill(next);
+			// The scale is rem (0.9286rem = 13.0004px), so compare rounded.
+			expect(await fontSize(label)).toBeCloseTo(13, 1);
+			expect(await fontSize(input)).toBeCloseTo(16, 1);
+		}
+	}
+});
+
+test('the stacked date field shares the underline of the text fields', async ({ page }) => {
+	const copy: Record<string, string> = JSON.parse(
+		readFileSync(new URL('../../apps/admin-template/messages/ja.json', import.meta.url), 'utf8')
+	);
+	await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
+	await page.addInitScript(() => localStorage.setItem('banto.locale', 'ja'));
+	await page.goto('/items/new');
+	const form = page.locator('form');
+	await expect(form.locator('.date-input-text')).toBeVisible();
+
+	// The underline: the input's own for a text field, the box's for the date.
+	const line = (element: Locator) =>
+		element.evaluate((node) => {
+			const cell = node.closest('[data-field]')!.getBoundingClientRect();
+			const rect = node.getBoundingClientRect();
+			const style = getComputedStyle(node);
+			return {
+				height: rect.height,
+				left: rect.x - cell.x,
+				widthGap: cell.width - rect.width,
+				borderBottom: `${style.borderBottomWidth} ${style.borderBottomStyle} ${style.borderBottomColor}`,
+				borderTop: style.borderTopWidth
+			};
+		});
+	const text = await line(form.getByLabel(copy['items.fieldName']));
+	const date = await line(form.locator('.date-input-field'));
+	expect(text.height).toBe(34);
+	expect(date).toEqual(text);
+
+	const indent = (element: Locator) =>
+		element.evaluate((node) => {
+			const style = getComputedStyle(node);
+			return [style.paddingLeft, style.paddingTop, style.paddingBottom, style.borderLeftWidth];
+		});
+	expect(await indent(form.locator('.date-input-text'))).toEqual(
+		await indent(form.getByLabel(copy['items.fieldName']))
+	);
+});

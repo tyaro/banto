@@ -25,6 +25,14 @@ SCADA は theme / ui を利用しているが forms は直接利用しておら�
   空 option の説明文とも重ねない。ネイティブの矢印とポップアップは維持する。
 - 長いラベルや狭い欄には `.banto-field--stacked` を使う。ラベルを通常フローに戻して全文を折り返し、
   control の上に高さを確保する。absolute の位置だけを固定して多行の高さを失う方式にはしない。
+- `--stacked` の見出しは値の有無・フォーカスに関係なく `--banto-font-size-sm`（13px）、入力の文字は
+  `--banto-font-size-lg`（16px）とする。下線つきの欄の最小の高さは `--banto-field-stacked-height`
+  （34px、touch は `--banto-control-height-lg`）で、値を下線の近くに置く。
+  浮動ラベルの形の寸法は変えない。
+- `--stacked` の中の日付・時刻・日時の入力欄（`@banto/ui` の `DateInput` / `DatePicker` / `TimeInput` / `DateTimeInput` を注入したもの）は、
+  枠と角丸を外し、文字とボタンをまとめて 1 本の下線にする。幅は欄いっぱい、高さ・字下げ・状態の見え方は文字欄と同じ。
+  theme は部品の内部クラスではなく、部品が付ける `banto-picker` / `banto-picker-box` / `banto-picker-text` / `banto-picker-button`
+  で当てる（`.banto-affix` と同じ、部品と theme の間の契約）。欄の外（grid のセル、期間の絞り込み、単独の利用）は枠つきのまま。
 - ページナビは `nav.banto-section-nav > a[href]` とし、選択状態は `aria-current="page"` を使う。
   折返し・フォーカス枠・forced-colors の選択表示を保つ。ARIA tabs の動作は提供しない。
 - 値、イベント、readonly / disabled、説明・エラーの描画と ARIA、文言、権限、href と経路判定は
