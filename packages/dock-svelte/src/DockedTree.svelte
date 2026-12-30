@@ -81,6 +81,7 @@
 	 * the button leaves with the region, so the focus then goes to the band tab of the region's
 	 * front pane - only when nothing else took it (`document.body`).
 	 */
+	import DockIcon from './DockIcon.svelte';
 	import { tick, untrack, type Snippet } from 'svelte';
 	import { activePanelOf, autoHideEdge, mainRegionId } from './core/autohide';
 	import { pixelDeltaToFraction } from './core/geometry';
@@ -502,10 +503,11 @@
 					class="pin-btn"
 					data-dock-autohide-for={node.id}
 					aria-label={t.autoHidePane(node.title)}
+					title={t.autoHidePane(node.title)}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={() => autoHide(panelFrameEl)}
 				>
-					📌
+					<DockIcon name="pin" />
 				</button>
 			{/if}
 			{#if canArrange(policy)}
@@ -514,13 +516,14 @@
 					class="collapse-btn"
 					bind:this={collapseBtnEl}
 					aria-label={collapsed ? t.expandPane(node.title) : t.collapsePane(node.title)}
+					title={collapsed ? t.expandPane(node.title) : t.collapsePane(node.title)}
 					aria-expanded={!collapsed}
 					aria-controls={bodyId}
 					disabled={!collapsed && !canCollapse}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={toggleCollapsed}
 				>
-					{collapsed ? '▸' : '▾'}
+					<DockIcon name={collapsed ? 'expand' : 'collapse'} />
 				</button>
 			{/if}
 			{#if !collapsed && onPopOut && capsOf(node.id).undock && capsOf(node.id).popOut}
@@ -528,10 +531,11 @@
 					type="button"
 					class="popout-btn"
 					aria-label={t.popOut(node.title)}
+					title={t.popOut(node.title)}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={() => onPopOut?.(node)}
 				>
-					⧉
+					<DockIcon name="popOut" />
 				</button>
 			{/if}
 			{#if !collapsed && capsOf(node.id).close}
@@ -539,10 +543,11 @@
 					type="button"
 					class="close-btn"
 					aria-label={t.close(node.title)}
+					title={t.close(node.title)}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={() => void lifecycle.closeButton(node.id)}
 				>
-					✕
+					<DockIcon name="close" />
 				</button>
 			{/if}
 		</div>
@@ -647,10 +652,11 @@
 										type="button"
 										class="popout-btn"
 										aria-label={t.popOut(child.title)}
+										title={t.popOut(child.title)}
 										onpointerdown={(event) => event.stopPropagation()}
 										onclick={() => onPopOut?.(child)}
 									>
-										⧉
+										<DockIcon name="popOut" />
 									</button>
 								{/if}
 								{#if capsOf(child.id).close}
@@ -658,10 +664,11 @@
 										type="button"
 										class="close-btn"
 										aria-label={t.close(child.title)}
+										title={t.close(child.title)}
 										onpointerdown={(event) => event.stopPropagation()}
 										onclick={() => void lifecycle.closeButton(child.id)}
 									>
-										✕
+										<DockIcon name="close" />
 									</button>
 								{/if}
 							{/if}
@@ -675,10 +682,11 @@
 					class="pin-btn"
 					data-dock-autohide-for={node.id}
 					aria-label={t.autoHidePane(regionTitle)}
+					title={t.autoHidePane(regionTitle)}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={() => autoHide(tabsFrameEl)}
 				>
-					📌
+					<DockIcon name="pin" />
 				</button>
 			{/if}
 			{#if canArrange(policy)}
@@ -687,13 +695,14 @@
 					class="collapse-btn"
 					bind:this={collapseBtnEl}
 					aria-label={collapsed ? t.expandPane(regionTitle) : t.collapsePane(regionTitle)}
+					title={collapsed ? t.expandPane(regionTitle) : t.collapsePane(regionTitle)}
 					aria-expanded={!collapsed}
 					aria-controls={bodyId}
 					disabled={!collapsed && !canCollapse}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={toggleCollapsed}
 				>
-					{collapsed ? '▸' : '▾'}
+					<DockIcon name={collapsed ? 'expand' : 'collapse'} />
 				</button>
 			{/if}
 		</div>

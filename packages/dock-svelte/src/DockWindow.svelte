@@ -52,6 +52,7 @@
 	 * pane, close (discard the content) otherwise, both asked through
 	 * `beforePanelChange`.
 	 */
+	import DockIcon from './DockIcon.svelte';
 	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { getDragController } from './core/drag.svelte';
 	import { displayWindowGeometry } from './core/geometry';
@@ -412,12 +413,13 @@
 					class="collapse-btn"
 					bind:this={collapseBtnEl}
 					aria-label={collapsed ? t.expandWindow(win.title) : t.collapseWindow(win.title)}
+					title={collapsed ? t.expandWindow(win.title) : t.collapseWindow(win.title)}
 					aria-expanded={!collapsed}
 					aria-controls={bodyId}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={() => dock.setCollapsed(win.id, !collapsed)}
 				>
-					{collapsed ? '▸' : '▾'}
+					<DockIcon name={collapsed ? 'expand' : 'collapse'} />
 				</button>
 			{/if}
 			{#if caps.move && !fixed}
@@ -427,13 +429,14 @@
 					bind:this={moveBtnEl}
 					class:active={keyMode === 'move'}
 					aria-label={t.moveWindow(win.title)}
+					title={t.moveWindow(win.title)}
 					aria-pressed={keyMode === 'move'}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={() => toggleKeyboardMode('move')}
 					onkeydown={(event) => handleModeKeydown(event, 'move')}
 					onblur={() => handleModeBlur('move')}
 				>
-					✥
+					<DockIcon name="move" />
 				</button>
 			{/if}
 			{#if !fixed && !collapsed}
@@ -443,13 +446,14 @@
 					bind:this={resizeBtnEl}
 					class:active={keyMode === 'resize'}
 					aria-label={t.resizeWindow(win.title)}
+					title={t.resizeWindow(win.title)}
 					aria-pressed={keyMode === 'resize'}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={() => toggleKeyboardMode('resize')}
 					onkeydown={(event) => handleModeKeydown(event, 'resize')}
 					onblur={() => handleModeBlur('resize')}
 				>
-					⤡
+					<DockIcon name="resize" />
 				</button>
 			{/if}
 			{#if canArrange(policy)}
@@ -459,11 +463,12 @@
 					bind:this={lockBtnEl}
 					class:active={locked}
 					aria-label={locked ? unlockLabel(win.title) : lockLabel(win.title)}
+					title={locked ? unlockLabel(win.title) : lockLabel(win.title)}
 					aria-pressed={locked}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={() => dock.setLocked(win.id, !locked)}
 				>
-					{locked ? '🔒' : '🔓'}
+					<DockIcon name={locked ? 'lock' : 'unlock'} />
 				</button>
 			{/if}
 			{#if onPopOut && caps.undock && caps.popOut}
@@ -471,10 +476,11 @@
 					type="button"
 					class="popout-btn"
 					aria-label={t.popOut(win.title)}
+					title={t.popOut(win.title)}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={() => onPopOut?.(win)}
 				>
-					⧉
+					<DockIcon name="popOut" />
 				</button>
 			{/if}
 			{#if caps.close}
@@ -482,10 +488,11 @@
 					type="button"
 					class="close-btn"
 					aria-label={t.close(win.title)}
+					title={t.close(win.title)}
 					onpointerdown={(event) => event.stopPropagation()}
 					onclick={() => void lifecycle.closeButton(win.id)}
 				>
-					✕
+					<DockIcon name="close" />
 				</button>
 			{/if}
 		</div>

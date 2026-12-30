@@ -27,6 +27,7 @@
 	 *   (`capabilities.close`). It is not a drag source, and the bands and the pane are
 	 *   not drop targets (`data-dock-no-drop`). No pop-out button.
 	 */
+	import DockIcon from './DockIcon.svelte';
 	import { tick, untrack, type Snippet } from 'svelte';
 	import { clampFlyoutSize } from './core/autohide';
 	import { getPanelLifecycle } from './core/lifecycle';
@@ -278,9 +279,10 @@
 								type="button"
 								class="pin-btn unpinned"
 								aria-label={t.pinPane(item.pane.title)}
+								title={t.pinPane(item.pane.title)}
 								onclick={() => pinBack(item)}
 							>
-								<span aria-hidden="true">📌</span>
+								<span aria-hidden="true"><DockIcon name="pin" /></span>
 							</button>
 						{/if}
 						{#if resolveCapabilities(policy, item.pane.id).close}
@@ -288,9 +290,10 @@
 								type="button"
 								class="close-btn"
 								aria-label={t.close(item.pane.title)}
+								title={t.close(item.pane.title)}
 								onclick={() => void lifecycle.closeButton(item.pane.id)}
 							>
-								✕
+								<DockIcon name="close" />
 							</button>
 						{/if}
 					</div>

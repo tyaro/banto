@@ -16,6 +16,7 @@
 	 * Keys and pointer presses inside it stop here: the tab strip's arrows and the title bar's drag
 	 * never see them.
 	 */
+	import DockIcon from './DockIcon.svelte';
 	import { tick, untrack } from 'svelte';
 	import { placeMenu } from './core/geometry';
 	import { getPanelMover, type DockMoveTarget } from './core/move.svelte';
@@ -304,6 +305,7 @@
 		bind:this={buttonEl}
 		data-dock-menu-for={panelId}
 		aria-label={t.panelMenu(title)}
+		title={t.panelMenu(title)}
 		aria-haspopup="menu"
 		aria-expanded={open}
 		aria-controls={open ? menuId : undefined}
@@ -312,7 +314,7 @@
 		onkeydown={handleButtonKeydown}
 		onfocusout={handleFocusOut}
 	>
-		⋯
+		<DockIcon name="menu" />
 	</button>
 	{#if open}
 		<div
@@ -340,7 +342,9 @@
 					aria-haspopup={'sub' in item ? 'menu' : undefined}
 					onclick={() => choose(item)}
 				>
-					{item.label}{#if 'sub' in item}<span class="sub" aria-hidden="true">▸</span>{/if}
+					{item.label}{#if 'sub' in item}<span class="sub" aria-hidden="true">
+							<DockIcon name="expand" />
+						</span>{/if}
 				</button>
 			{/each}
 		</div>
