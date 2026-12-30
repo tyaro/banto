@@ -2640,6 +2640,86 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(bar).toHaveCount(0);
 	});
 
+	test('4a2. items: bulk edit on the real server writes the values and a history row for each record (#1362)', async () => {
+		const NAME = `E2Eまとめて編集-${Date.now()}`;
+		await page.goto('/items');
+		// The same session as the page, for setting up, checking and cleaning up.
+		const api = (method: string, path: string, body?: unknown) =>
+			page.evaluate(
+				async ({ method, path, body }) => {
+					const token =
+						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+					const res = await fetch(path, {
+						method,
+						headers: {
+							'Content-Type': 'application/json',
+							'X-Banto-Client': 'banto',
+							Authorization: `Bearer ${token}`
+						},
+						body: body === undefined ? undefined : JSON.stringify(body)
+					});
+					const text = await res.text();
+					return {
+						status: res.status,
+						body: (text === '' ? {} : JSON.parse(text)) as Record<string, unknown>
+					};
+				},
+				{ method, path, body }
+			);
+		const ids: string[] = [];
+		try {
+			for (const suffix of ['A', 'B']) {
+				const created = await api('POST', '/api/items', {
+					name: `${NAME}-${suffix}`,
+					price: 100,
+					stock: 10
+				});
+				expect(created.status).toBe(200);
+				ids.push(String(created.body.id));
+			}
+			await page.goto('/items');
+			await applyColumnFilter(page, '商品名', NAME);
+			await expect(rowWithText(page, NAME)).toHaveCount(2);
+			const bar = page.getByRole('group', { name: '一括操作' });
+			const headerBox = page
+				.getByRole('grid')
+				.first()
+				.getByRole('checkbox', { name: /をすべて選択/ });
+			await expect(async () => {
+				if (!(await headerBox.isChecked())) await headerBox.click({ timeout: 1000 });
+				await expect(bar).toContainText('2件を選択中', { timeout: 1000 });
+			}).toPass({ timeout: 30_000 });
+
+			await bar.getByRole('button', { name: 'まとめて編集' }).click();
+			const dialog = page.getByRole('dialog', { name: 'まとめて編集' });
+			await dialog.getByRole('checkbox', { name: '在庫' }).check();
+			await dialog.getByRole('spinbutton', { name: '在庫' }).fill('77');
+			await dialog.getByRole('button', { name: '2件を更新' }).click();
+			await expect(page.getByText('2件を更新しました', { exact: true })).toBeVisible();
+			await expect(dialog).toBeHidden();
+			await clearColumnFilter(page, '商品名');
+
+			for (const id of ids) {
+				const after = (await api('GET', `/api/items/${id}`)).body;
+				expect(after).toMatchObject({ price: 100, stock: 77, version: 2 });
+			}
+			// One `update` row per record, with what changed (the record's history).
+			for (const id of ids) {
+				await page.goto(`/items?id=${id}`);
+				const drawer = page.getByRole('dialog');
+				await drawer.getByRole('tab', { name: '履歴', exact: true }).click();
+				const history = drawer.getByRole('table', { name: /履歴/ });
+				await expect(history.getByRole('cell', { name: '更新', exact: true })).toHaveCount(1);
+				await expect(history).toContainText('77');
+				await page.keyboard.press('Escape');
+				await expect(drawer).toBeHidden();
+			}
+		} finally {
+			// Keep the item count at its seed baseline for later scenarios.
+			for (const id of ids) await api('DELETE', `/api/items/${id}`);
+		}
+	});
+
 	test('4b. CSV import: the preview shows the first 10 rows, new/update labels, and cancel imports nothing', async () => {
 		await page.goto('/items');
 

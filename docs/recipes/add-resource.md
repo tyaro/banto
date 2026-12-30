@@ -643,7 +643,9 @@ DB の `datetime('now')` / `now()::text` の値は **UTC** で、SQLite の形�
 
 ## 一括編集の口（任意、Issue #1362）
 
-選んだレコードに同じ値を入れる口。**一覧の画面はまだ無い**（provider と定義まで）。
+選んだレコードに同じ値を入れる口。定義に `bulkEdit` を書き、provider に `updateMany` があり、更新の権限があると、
+一覧で行を選んだときの帯に「まとめて編集」が出る（画面は `lib/resource/BulkEditDialog.svelte` が共通で持つので、
+リソースごとに作る物は無い）。
 
 - サーバー: `POST /api/<resource>/bulk-update` と `<resource>_bulk_update`。`items` を手本に、変えてよい項目だけの型を作る。
 - provider: 省略可能な `DataProvider.updateMany?.(resource, { kind: 'ids', items: [{ id, version }], changes })`。

@@ -282,8 +282,10 @@ The model is items (`ItemsService::bulk_delete`, `items_bulk_delete` in
 
 ## Bulk edit endpoint (optional, Issue #1362)
 
-Sets the same values on the selected records. **There is no list screen for it
-yet** (the provider method and the definition only).
+Sets the same values on the selected records. With `bulkEdit` in the
+definition, `updateMany` on the provider and the edit permission, the bar of a
+selection shows "Edit selected" (the dialog, `lib/resource/BulkEditDialog.svelte`,
+is shared: nothing to write per resource).
 
 - **Backend**: `POST /api/<resource>/bulk-update` and `<resource>_bulk_update`.
   Follow `items`: a type that holds only the fields that may be changed.

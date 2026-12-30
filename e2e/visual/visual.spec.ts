@@ -385,6 +385,34 @@ test.describe('command palette', () => {
 });
 // [scaffold:commandPalette] end
 
+// #1362: the bulk edit dialog over the items list (two rows selected, the stock
+// field chosen and filled). Viewport shot: the dialog is a fixed layer.
+test.describe('items bulk edit dialog', () => {
+	for (const { combo, viewport } of [
+		{ combo: DIAGONAL_MATRIX[0], viewport: { width: 1440, height: 900 } },
+		{ combo: DIAGONAL_MATRIX[1], viewport: { width: 1440, height: 900 } },
+		{ combo: DIAGONAL_MATRIX[0], viewport: { width: 320, height: 640 } }
+	]) {
+		const size = `${viewport.width}x${viewport.height}`;
+		test(`items-bulk-edit-dialog ${comboLabel(combo)} ${size}`, async ({ page }) => {
+			await primeThemeAndAuth(page, combo);
+			await page.goto('/items');
+			const rows = page.getByRole('checkbox', { name: /を選択$/ });
+			await rows.nth(0).check();
+			await rows.nth(1).check();
+			await page.getByRole('button', { name: 'まとめて編集' }).click();
+			const dialog = page.getByRole('dialog', { name: 'まとめて編集' });
+			await dialog.getByRole('checkbox', { name: '在庫' }).check();
+			await dialog.getByRole('spinbutton', { name: '在庫' }).fill('5');
+			await page.setViewportSize(viewport);
+			await page.waitForTimeout(SETTLE_MS);
+			await expect(page).toHaveScreenshot(
+				`items-bulk-edit-dialog-${comboLabel(combo)}-${size}.png`
+			);
+		});
+	}
+});
+
 // @banto/ui DateInput with its calendar open (date-time-pickers §6, PR-1). The
 // clock is pinned so the "today" ring (aria-current) is the same on every
 // run; the selected day (the sample's fixed value) is a different day, so both

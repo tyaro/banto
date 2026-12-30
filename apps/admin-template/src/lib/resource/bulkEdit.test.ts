@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { ProviderError, type ErrorBody } from '@banto/admin-core';
+import { describe, expect, it, vi } from 'vitest';
+import { ProviderError, type ErrorBody, type ListParams } from '@banto/admin-core';
 import { createFormStore, type FieldDef, type FormSchema } from '@banto/forms';
 import {
+	afterBulkEdit,
 	assertBulkEdit,
 	BULK_EDIT_MAX_ROWS,
 	bulkEditChanges,
@@ -11,7 +12,12 @@ import {
 	bulkEditItemsFromCapture,
 	bulkEditOffered,
 	bulkEditSchema,
-	isBulkEditEmpty
+	isBulkEditEmpty,
+	prepareBulkEdit,
+	sendBulkEdit,
+	splitBulkEditErrors,
+	type BulkEditOutcome,
+	type BulkEditRequest
 } from './bulkEdit';
 import { defineResource } from './types';
 
@@ -244,5 +250,255 @@ describe('bulkEditFailureOf', () => {
 		['something thrown that is no error', 'boom']
 	])('%s is unknown', (_, err) => {
 		expect(bulkEditFailureOf(err).kind).toBe('unknown');
+	});
+});
+
+const conditions = { sort: [], filters: [] };
+
+function request(part: Partial<BulkEditRequest> = {}): BulkEditRequest {
+	return {
+		ids: [1, 2],
+		allMatching: false,
+		capture: new Map([
+			[1, 3],
+			[2, 4]
+		]),
+		conditions,
+		...part
+	};
+}
+
+/** `getList` over `rows`, in pages. */
+function listOf(rows: Record<string, unknown>[]) {
+	return vi.fn(async ({ pagination }: ListParams) => {
+		const { offset, limit } = pagination!;
+		return { rows: rows.slice(offset, offset + limit), totalCount: rows.length };
+	});
+}
+
+describe('prepareBulkEdit', () => {
+	const canSend = () => true;
+
+	it('takes the versions captured at selection, without reading', async () => {
+		const getList = listOf([]);
+		await expect(prepareBulkEdit(request(), { getList, canSend })).resolves.toEqual({
+			kind: 'ready',
+			items: [
+				{ id: 1, version: 3 },
+				{ id: 2, version: 4 }
+			]
+		});
+		expect(getList).not.toHaveBeenCalled();
+	});
+
+	it('refuses a row without a version, no rows and too many', async () => {
+		const getList = listOf([]);
+		for (const [part, kind] of [
+			[{ capture: new Map([[1, 3]]) }, 'versionMissing'],
+			[{ ids: [] }, 'noRows']
+		] as const) {
+			await expect(prepareBulkEdit(request(part), { getList, canSend })).resolves.toEqual({ kind });
+		}
+		await expect(prepareBulkEdit(request(), { getList, canSend, max: 1 })).resolves.toEqual({
+			kind: 'tooMany'
+		});
+	});
+
+	it('"all matching": reads the rows of the conditions', async () => {
+		const rows = [1, 2, 3].map((id) => ({ id, version: id }));
+		await expect(
+			prepareBulkEdit(request({ allMatching: true }), {
+				getList: listOf(rows),
+				canSend,
+				pageSize: 2
+			})
+		).resolves.toEqual({
+			kind: 'ready',
+			items: [1, 2, 3].map((id) => ({ id, version: id }))
+		});
+	});
+
+	it('"all matching": refuses what cannot be sent', async () => {
+		const run = (rows: Record<string, unknown>[], max?: number) =>
+			prepareBulkEdit(request({ allMatching: true }), { getList: listOf(rows), canSend, max });
+		await expect(run([])).resolves.toEqual({ kind: 'noRows' });
+		await expect(run([{ id: 1 }])).resolves.toEqual({ kind: 'versionMissing' });
+		await expect(run([{ id: 1, version: 1 }, { id: 2 }])).resolves.toEqual({
+			kind: 'versionMissing'
+		});
+		await expect(
+			run(
+				[
+					{ id: 1, version: 1 },
+					{ id: 2, version: 1 }
+				],
+				1
+			)
+		).resolves.toEqual({ kind: 'tooMany' });
+		await expect(
+			run([
+				{ id: 1, version: 1 },
+				{ id: 1, version: 1 }
+			])
+		).resolves.toEqual({ kind: 'changed' });
+	});
+
+	it('"all matching": a failed read, and a screen that changed during the read', async () => {
+		await expect(
+			prepareBulkEdit(request({ allMatching: true }), {
+				getList: () => Promise.reject(new Error('offline')),
+				canSend
+			})
+		).resolves.toEqual({ kind: 'error', message: 'offline' });
+		await expect(
+			prepareBulkEdit(request({ allMatching: true }), {
+				getList: listOf([{ id: 1, version: 1 }]),
+				canSend: () => false
+			})
+		).resolves.toEqual({ kind: 'stale' });
+	});
+});
+
+describe('sendBulkEdit', () => {
+	const items = [{ id: 1, version: 3 }];
+	const changes = { stock: 0 };
+
+	it('sends one request with the counted records', async () => {
+		const updateMany = vi.fn(async () => ({ updated: 1, unchanged: 0 }));
+		await expect(
+			sendBulkEdit(items, changes, { updateMany, canSend: () => true })
+		).resolves.toEqual({ kind: 'done', updated: 1, unchanged: 0 });
+		expect(updateMany).toHaveBeenCalledTimes(1);
+		expect(updateMany).toHaveBeenCalledWith({ kind: 'ids', items, changes });
+	});
+
+	it('sends nothing when the session or the list changed', async () => {
+		const updateMany = vi.fn();
+		await expect(
+			sendBulkEdit(items, changes, { updateMany, canSend: () => false })
+		).resolves.toEqual({ kind: 'stale' });
+		expect(updateMany).not.toHaveBeenCalled();
+	});
+
+	it('counts that do not add up to the records sent are not a success', async () => {
+		const three = [1, 2, 3].map((id) => ({ id, version: 1 }));
+		for (const [updated, unchanged] of [
+			[1, 0],
+			[4, 0],
+			[4, -1],
+			[1.5, 1.5],
+			[Number.NaN, 3]
+		]) {
+			const updateMany = vi.fn(async () => ({ updated, unchanged }));
+			await expect(
+				sendBulkEdit(three, changes, { updateMany, canSend: () => true })
+			).resolves.toEqual({ kind: 'unknown' });
+			expect(updateMany).toHaveBeenCalledTimes(1);
+		}
+	});
+
+	it('never sends again when the answer is lost', async () => {
+		const updateMany = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+		await expect(
+			sendBulkEdit(items, changes, { updateMany, canSend: () => true })
+		).resolves.toMatchObject({ kind: 'unknown' });
+		expect(updateMany).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('afterBulkEdit', () => {
+	const here = { sessionCurrent: true, sameView: true };
+	const moved = { sessionCurrent: true, sameView: false };
+	const done: BulkEditOutcome = { kind: 'done', updated: 1, unchanged: 0 };
+	const unknown: BulkEditOutcome = { kind: 'unknown' };
+	const refused = (reason: 'conflict' | 'validation'): BulkEditOutcome => ({
+		kind: 'refused',
+		reason,
+		message: 'x',
+		fieldErrors: []
+	});
+	const none = { clearSelection: false, reload: false, refreshVersions: false };
+
+	it('a result for an ended session reaches nothing', () => {
+		for (const outcome of [done, unknown, refused('conflict'), { kind: 'stale' } as const]) {
+			expect(afterBulkEdit(outcome, { sessionCurrent: false, sameView: true })).toEqual({
+				...none,
+				dialog: 'close',
+				say: null
+			});
+		}
+	});
+
+	it('done and unknown close and reload; only the same selection is dropped', () => {
+		for (const outcome of [done, unknown]) {
+			for (const [screen, clearSelection] of [
+				[here, true],
+				[moved, false]
+			] as const) {
+				expect(afterBulkEdit(outcome, screen)).toEqual({
+					...none,
+					dialog: 'close',
+					say: 'toast',
+					reload: true,
+					clearSelection
+				});
+			}
+		}
+	});
+
+	it('a conflict locks the dialog, keeps the selection and reloads', () => {
+		expect(afterBulkEdit(refused('conflict'), here)).toEqual({
+			...none,
+			dialog: 'locked',
+			say: 'dialog',
+			reload: true,
+			refreshVersions: true
+		});
+		expect(afterBulkEdit(refused('conflict'), moved)).toEqual({
+			...none,
+			dialog: 'close',
+			say: 'toast',
+			reload: true
+		});
+	});
+
+	it('another refusal keeps the dialog while the screen is the same', () => {
+		expect(afterBulkEdit(refused('validation'), here)).toEqual({
+			...none,
+			dialog: 'keep',
+			say: 'dialog'
+		});
+		expect(afterBulkEdit(refused('validation'), moved)).toEqual({
+			...none,
+			dialog: 'close',
+			say: 'toast'
+		});
+	});
+
+	it('nothing sent: the dialog stays with the reason; no rows also reloads', () => {
+		for (const kind of ['stale', 'tooMany', 'versionMissing', 'changed'] as const) {
+			expect(afterBulkEdit({ kind }, here)).toEqual({ ...none, dialog: 'locked', say: 'dialog' });
+		}
+		expect(afterBulkEdit({ kind: 'noRows' }, here)).toEqual({
+			...none,
+			dialog: 'locked',
+			say: 'dialog',
+			reload: true,
+			clearSelection: true
+		});
+	});
+});
+
+describe('splitBulkEditErrors', () => {
+	it('puts errors of shown inputs apart from the rest', () => {
+		expect(
+			splitBulkEditErrors(
+				[
+					{ field: 'stock', message: 'a' },
+					{ field: 'items', message: 'b' }
+				],
+				new Set(['stock'])
+			)
+		).toEqual({ fields: [{ field: 'stock', message: 'a' }], general: ['b'] });
 	});
 });
