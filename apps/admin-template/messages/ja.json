@@ -44,6 +44,7 @@
   "shell.adminHeading": "管理",
   "shell.expandSidebar": "サイドバーを開く",
   "shell.collapseSidebar": "サイドバーをたたむ",
+  "shell.collapseSidebarShort": "たたむ",
   "shell.closeSidebar": "サイドバーを閉じる",
   "shell.searchPlaceholder": "画面・操作を検索",
   "shell.openCommandPalette": "画面・操作を検索（コマンドパレットを開く）",
