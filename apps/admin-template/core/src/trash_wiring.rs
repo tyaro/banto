@@ -521,17 +521,22 @@ impl TrashWiring {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(now);
         let mut report = CleanupReport::default();
-        // A failure here may have marked rows before it: they come back from
-        // `pending_purges` below, at this run or a later one. They are then in
-        // no run's `ids` - the price of never listing a row twice.
-        let expired = match self.trash.begin_purge_expired(now).await {
-            Ok(rows) => rows,
-            Err(err) => {
-                eprintln!("banto: ごみ箱の掃除: 期限切れの行に印を付けられませんでした: {err}");
-                report.failed = true;
-                Vec::new()
+        // Batch by batch, each committed when it is returned. A batch that
+        // fails ends the marking for this run, but not the run: the batches
+        // before it can no longer be restored, so they are announced, swept
+        // and audited below like any others. The rest is the next run's.
+        let mut expired: Vec<PurgedRow> = Vec::new();
+        loop {
+            match self.trash.begin_purge_expired(now).await {
+                Ok(batch) if batch.is_empty() => break,
+                Ok(batch) => expired.extend(batch),
+                Err(err) => {
+                    eprintln!("banto: ごみ箱の掃除: 期限切れの行に印を付けられませんでした: {err}");
+                    report.failed = true;
+                    break;
+                }
             }
-        };
+        }
         report.expired = expired.len();
         if !expired.is_empty() {
             self.notify_purged(&expired);

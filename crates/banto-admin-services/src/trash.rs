@@ -87,7 +87,7 @@ const PUT_BINDS_PER_ROW: usize = 6;
 /// limit.
 const ID_CHUNK: usize = 900;
 /// Rows one statement of the retention purge marks.
-const PURGE_BATCH: i64 = 500;
+pub const PURGE_BATCH: i64 = 500;
 
 const SQLITE_BIND_LIMIT: usize = 999;
 const _: () = assert!(PUT_CHUNK * PUT_BINDS_PER_ROW <= SQLITE_BIND_LIMIT);
@@ -526,26 +526,19 @@ macro_rules! begin_purge_rows {
     }};
 }
 
-// Step 1 for every row deleted before `cutoff`, `PURGE_BATCH` rows a
-// statement (each its own transaction), until a statement finds none. The
-// outer `purging_at IS NULL` is what PostgreSQL checks again after waiting
+// Step 1 for up to `PURGE_BATCH` rows deleted before `cutoff`: one statement,
+// so one transaction - an error marked nothing. The outer `purging_at IS NULL` is what PostgreSQL checks again after waiting
 // for a row another purge marked meanwhile.
 macro_rules! begin_purge_expired_rows {
     ($pool:expr, $sql:expr, $now:expr, $cutoff:expr) => {{
-        let mut marked: Vec<PurgedRow> = Vec::new();
-        loop {
-            let batch: Vec<PurgedRow> = sqlx::query_as::<_, PurgedRow>($sql)
-                .bind($now)
-                .bind($cutoff)
-                .bind(PURGE_BATCH)
-                .fetch_all($pool)
-                .await
-                .map_err(banto_storage::storage_error)?;
-            if batch.is_empty() {
-                break;
-            }
-            marked.extend(batch);
-        }
+        let mut marked: Vec<PurgedRow> = sqlx::query_as::<_, PurgedRow>($sql)
+            .bind($now)
+            .bind($cutoff)
+            .bind(PURGE_BATCH)
+            .fetch_all($pool)
+            .await
+            .map_err(banto_storage::storage_error)?;
+        marked.sort_by_key(|row| row.id);
         Ok(marked)
     }};
 }
@@ -671,17 +664,18 @@ impl TrashService {
         }
     }
 
-    /// Step 1 for every row that has been in the trash for more than
-    /// [`RETENTION_DAYS`] as of `now` (pass `SystemTime::now()`): the same
+    /// Step 1 for the rows that have been in the trash for more than
+    /// [`RETENTION_DAYS`], at most [`PURGE_BATCH`] of them in one call, as of `now` (pass `SystemTime::now()`): the same
     /// marking as [`TrashService::begin_purge`], and the same follow-up by the
     /// wiring. A row deleted exactly [`RETENTION_DAYS`] ago stays; one second
     /// older goes. `now` is also the time the rows are marked with.
     ///
-    /// Many rows are marked in batches, each committed by itself. If a batch
-    /// fails, the rows marked before it are not in any answer of this call:
-    /// they come back from [`TrashService::pending_purges`]. Running it
-    /// again, or twice at once, is harmless: each row is returned by the one
-    /// call that marked it.
+    /// **Call it again until it returns no row.** One call is one
+    /// transaction, so an `Err` marked nothing and the rows of the calls
+    /// before it are already in the caller's hands - a marked row cannot be
+    /// restored any more, so the caller must be able to record it even when a
+    /// later call fails. Running it twice at once is harmless: each row is
+    /// returned by the one call that marked it.
     pub async fn begin_purge_expired(&self, now: SystemTime) -> Result<Vec<PurgedRow>, BantoError> {
         let cutoff = expiry_cutoff(now);
         let stamp = iso8601_utc_from_system_time(now);

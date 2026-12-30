@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use banto_admin_services::trash::{self, TrashEntry, TrashService};
+use banto_admin_services::trash::{self, TrashEntry, TrashService, PURGE_BATCH};
 use banto_attachments::{AttachmentsService, NewAttachment};
 use banto_core::{BantoError, FilterOp, FilterState, ListParams};
 use banto_server::ServerEvent;
@@ -1097,6 +1097,94 @@ async fn a_failing_cleanup_is_reported_and_stops_nothing() {
     let broken = b.trash.cleanup(after(now, 3 * DAY)).await;
     assert!(broken.failed);
     assert_eq!(b.purge_entries().await.len(), before);
+}
+
+/// The second batch of expired rows cannot be marked: the first is marked for
+/// good, so it is announced and audited - once, with its own count and ids -
+/// and the rest is the next run's, audited there.
+#[tokio::test]
+async fn a_batch_that_fails_does_not_hide_the_batches_before_it() {
+    let b = bench().await;
+    let pool = b.db.as_sqlite().unwrap();
+    let total = PURGE_BATCH + 3;
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) \
+         INSERT INTO trash (resource, resource_id, title, snapshot, deleted_at) \
+         SELECT 'widgets', CAST(i AS TEXT), 'w', '{}', '2020-01-01T00:00:00Z' FROM n",
+    )
+    .bind(total)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER second_batch BEFORE UPDATE OF purging_at ON trash \
+         WHEN (SELECT COUNT(*) FROM trash WHERE purging_at IS NOT NULL) >= {PURGE_BATCH} \
+         BEGIN SELECT RAISE(ABORT, 'second batch'); END"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    let mut events = b.events.subscribe();
+    let now = SystemTime::now();
+
+    let first = b.trash.cleanup(now).await;
+    assert!(first.failed);
+    assert_eq!(first.expired as i64, PURGE_BATCH);
+    assert_eq!(changed(&mut events), ["widgets", "trash"]);
+    let entries = b.purge_entries().await;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(detail(&entries[0])["count"], PURGE_BATCH);
+    assert_eq!(detail(&entries[0])["ids"][0], 1);
+
+    // Still failing: nothing new is marked, and nothing is audited again.
+    let stuck = b.trash.cleanup(after(now, 1)).await;
+    assert!(stuck.failed);
+    assert_eq!(stuck.expired, 0);
+    assert_eq!(b.purge_entries().await.len(), 1);
+
+    sqlx::query("DROP TRIGGER second_batch")
+        .execute(pool)
+        .await
+        .unwrap();
+    let rest = b.trash.cleanup(after(now, 2)).await;
+    assert!(!rest.failed);
+    assert_eq!(rest.expired, 3);
+    let entries = b.purge_entries().await;
+    assert_eq!(entries.len(), 2);
+    assert_eq!(
+        detail(&entries[1])["ids"],
+        serde_json::json!([PURGE_BATCH + 1, PURGE_BATCH + 2, PURGE_BATCH + 3])
+    );
+    b.trash.cleanup(after(now, 3)).await;
+    assert_eq!(b.purge_entries().await.len(), 2);
+}
+
+/// One attachment row cannot be deleted: the answer and the audit parts still
+/// count the attachment that did go, and the record is pending.
+#[tokio::test]
+async fn a_purge_that_fails_halfway_still_counts_what_it_removed() {
+    let b = bench().await;
+    let (_, trash_id, files) = b.trashed_with_files("Halfway", 2).await;
+    let pool = b.db.as_sqlite().unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER stuck BEFORE DELETE ON attachments WHEN OLD.id = {} \
+         BEGIN SELECT RAISE(ABORT, 'stuck'); END",
+        files[1]
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    let now = after(SystemTime::now(), 25 * HOUR);
+    let purged = b.trash.purge_at(&[trash_id], now).await.unwrap();
+    assert_eq!(
+        purged.result,
+        PurgeResult {
+            purged: 0,
+            attachments_pending: 1
+        }
+    );
+    assert_eq!(purged.audit_detail()["attachmentsRemoved"], 1);
+    assert_eq!(purged.audit_detail()["attachmentsPending"], 1);
 }
 
 /// Rows of two resources in one request: one entry under `trash`, each record

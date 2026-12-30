@@ -1263,12 +1263,15 @@ impl AttachmentsService {
     ///   still writing; with the row gone, the file written afterwards would
     ///   belong to nothing. A later run removes the file again, and the row
     ///   once it is old enough;
-    /// - one whose file cannot be removed (logged to stderr, like
-    ///   [`AttachmentsService::delete`] does).
+    /// - one whose file cannot be removed, or whose row cannot be deleted
+    ///   (a database failure, after its files are gone); logged to stderr,
+    ///   and the attachments after it are still tried.
     ///
     /// A file that is already gone counts as removed, so a run after a
     /// partial one, or two runs at once, finish the job. The record is clean
-    /// when [`RecordPurge::remaining`] is 0. An `Err` is a database failure.
+    /// when [`RecordPurge::remaining`] is 0. An `Err` means the record's
+    /// attachments could not be listed, and **nothing was removed**: what a
+    /// run did remove is always in its answer.
     pub async fn purge_for_record(
         &self,
         resource: &str,
@@ -1321,7 +1324,15 @@ impl AttachmentsService {
                 outcome.kept_recent += 1;
                 continue;
             }
-            outcome.removed += self.delete_row(id).await?;
+            match self.delete_row(id).await {
+                Ok(rows) => outcome.removed += rows,
+                Err(err) => {
+                    eprintln!(
+                        "banto-attachments: purge removed the files of id {id} but not its row, a later run does: {err}"
+                    );
+                    outcome.kept_failed += 1;
+                }
+            }
         }
         Ok(outcome)
     }
@@ -1406,7 +1417,8 @@ pub struct RecordPurge {
     /// Rows kept because the attachment is younger than
     /// [`PURGE_RECENT_HOURS`]; their files were removed.
     pub kept_recent: u64,
-    /// Rows kept because a file could not be removed.
+    /// Rows kept because a file could not be removed, or the row itself
+    /// could not be deleted.
     pub kept_failed: u64,
 }
 
@@ -1997,6 +2009,50 @@ pub(crate) mod tests {
         assert_eq!((done.removed, done.remaining()), (1, 0));
         assert!(svc.list_for_record("items", "1").await.unwrap().is_empty());
         assert!(!svc.thumbnail_path(stuck.id).exists());
+    }
+
+    /// One row that cannot be deleted (a database failure) hides neither what
+    /// was removed before it nor what is removed after it, and is counted as
+    /// left; the next run takes it.
+    #[tokio::test]
+    async fn purge_counts_what_it_removed_when_one_row_cannot_be_deleted() {
+        let (svc, _dir) = service().await;
+        let mut ids = Vec::new();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            ids.push(
+                svc.upload(new_attachment("items", "1", name, b"x".to_vec()))
+                    .await
+                    .unwrap()
+                    .id,
+            );
+        }
+        let pool = svc.db.as_sqlite().unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE TRIGGER stuck BEFORE DELETE ON attachments WHEN OLD.id = {} \
+             BEGIN SELECT RAISE(ABORT, 'stuck'); END",
+            ids[1]
+        )))
+        .execute(pool)
+        .await
+        .unwrap();
+        let later = SystemTime::now() + Duration::from_secs((PURGE_RECENT_HOURS + 1) * 60 * 60);
+        let first = svc.purge_for_record("items", "1", later).await.unwrap();
+        assert_eq!(
+            first,
+            RecordPurge {
+                removed: 2,
+                kept_recent: 0,
+                kept_failed: 1
+            }
+        );
+        assert_eq!(first.remaining(), 1);
+        assert!(!svc.body_path(ids[1]).exists());
+        sqlx::query("DROP TRIGGER stuck")
+            .execute(pool)
+            .await
+            .unwrap();
+        let second = svc.purge_for_record("items", "1", later).await.unwrap();
+        assert_eq!((second.removed, second.remaining()), (1, 0));
     }
 
     /// `discard` takes a stored attachment back, files first; when a file
