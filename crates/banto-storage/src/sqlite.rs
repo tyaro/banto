@@ -1,13 +1,19 @@
 //! SQLite connection helpers (spec §11.3, §12.1): WAL mode + foreign keys
 //! enabled for every connection, file created automatically if missing.
+//!
+//! Every connection of the pools opened here also gets banto's search
+//! functions (`banto_fold`, Issue #1357, ADR-0046). A pool built elsewhere
+//! registers them with [`register_search_functions`].
 
 use banto_core::BantoError;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::SqlitePool;
 use std::path::Path;
 use std::str::FromStr;
 
 use crate::error::storage_error;
+use crate::sqlite_search_fn::connect_pool;
+pub use crate::sqlite_search_fn::register_search_functions;
 
 /// Open (creating the file if missing) a SQLite database at the filesystem
 /// path `path`, with WAL journaling and foreign key enforcement turned on
@@ -17,6 +23,11 @@ use crate::error::storage_error;
 /// Takes a plain filesystem path, NOT a `sqlite://` URL: sqlx's URL parsing
 /// mangles Windows paths (drive letters, backslashes), and the app data
 /// directory this is used with is an OS-native path.
+///
+/// Every physical connection of the pool (the first one and any opened
+/// later) has banto's search functions registered
+/// ([`register_search_functions`]). If that fails, so does this, with the
+/// reason.
 pub async fn connect(path: impl AsRef<Path>) -> Result<SqlitePool, BantoError> {
     let options = SqliteConnectOptions::new()
         .filename(path)
@@ -24,24 +35,19 @@ pub async fn connect(path: impl AsRef<Path>) -> Result<SqlitePool, BantoError> {
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true);
 
-    SqlitePoolOptions::new()
-        .connect_with(options)
-        .await
-        .map_err(storage_error)
+    connect_pool(options).await.map_err(storage_error)
 }
 
 /// Open a private, ephemeral in-memory SQLite database. Intended for tests:
-/// each call yields an independent, empty database.
+/// each call yields an independent, empty database. The search functions are
+/// registered as in [`connect`].
 pub async fn connect_memory() -> Result<SqlitePool, BantoError> {
     let options = SqliteConnectOptions::from_str("sqlite::memory:")
         .map_err(storage_error)?
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true);
 
-    SqlitePoolOptions::new()
-        .connect_with(options)
-        .await
-        .map_err(storage_error)
+    connect_pool(options).await.map_err(storage_error)
 }
 
 #[cfg(test)]
