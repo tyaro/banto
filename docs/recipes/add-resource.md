@@ -93,6 +93,7 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
 | キー            | 意味                                                                                                          |
 | --------------- | ------------------------------------------------------------------------------------------------------------- |
 | `machineTokens` | `true` で、生成する REST の口が機械トークンも受ける。**既定は `false`**。下の「機械トークンを受ける」を読む。 |
+| `trash`         | `true` で、削除した行をごみ箱へ入れ、戻す口を生成する。**既定は `false`**。下の「ごみ箱を使う」を読む。       |
 
 `select`・`radio`・`reference` などの型は生成しない。生成した後で、手本（items）と
 `@banto/forms` を見て足す。
@@ -161,6 +162,82 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
 利用者ごとの権限（`require_permission`）で守る口は、許可表に入れない（機械トークンには権限の一覧が
 無く、通らない）。
 
+#### ごみ箱を使う（`trash`）
+
+定義の一番上に `"trash": true` を書くと、そのリソースの削除がごみ箱（#1361）へ入り、あとから戻せる。
+ごみ箱の表・保持期間（30 日）・完全に消す操作・管理者のごみ箱の画面はテンプレートに元からあり、
+生成したリソースはそれを使う。
+
+| 変わる所 | 内容                                                                                                                                                                         |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| サービス | `with_trash()`・`uses_trash()`、`delete_as(id, version, deleted_by)`（消した行と、ごみ箱の `id`）、`restore(trash_ids)`。今までの `delete_returning_previous` は同じ形で残る |
+| REST     | `DELETE /api/<name>/{id}` は `204` のままで、ヘッダー `X-Banto-Trash-Id` が付く。`POST /api/<name>/restore`（`{ trashIds }` → `{ restored }`、editor 以上）が増える          |
+| Tauri    | `<name>_delete` が `{ trashId }` を返す。`<name>_restore`（引数 `trashIds`）が増える                                                                                         |
+| 配線     | `AppResources::new` の `.with_trash()`、`AppResources::trash_users()` の 1 行、Route table の行、`verify-architecture` の `DUAL_PATH`                                        |
+| 画面     | 定義に `trash: true`。1 件の削除で確認が出なくなり、通知に「元に戻す」が出る。消した行は管理者のごみ箱の画面にも並ぶ                                                         |
+
+- ごみ箱へ入れる写しは、実際に消した行から作り、削除と同じトランザクションで入れる。版が古い削除（`409`）や
+  無い行の削除（`404`）では、何も入らない。
+- 戻した行は、`id`・`version`・`updated_at`・全部の欄が消す前と同じになる。1 回の要求は、全部戻るか、
+  何も戻らないかのどちらか。ごみ箱に無い番号は `404`、`id` か一意の値がもう使われていれば `409`、
+  写しが今の行の形に合わなければ `422`（`field` は `trashIds`）、空・1,000 件超・同じ番号の重複は `400`。
+- 監査は、戻した要求 1 回につき `restore` が 1 行（行の `id` だけ。写しの中身は出さない）。
+- ごみ箱の一覧に出る名前は、`title: true` を付けた欄の値。付けた欄が無ければ行の `id` になる
+  （ごみ箱の一覧を読めるのは管理者だけ）。
+- `machineTokens` と一緒に使える。機械トークンでの削除もごみ箱へ入り、消した人の名前はトークン名になる。
+  戻す口は許可表 `MACHINE_ROUTES` に入れていないので、機械トークンには `401` を返す。
+- デモ（InMemory）には何も足さない。デモでごみ箱を使うリソースの一覧（`providers/demoTrash.ts`）に名前が
+  無いので、デモでは今までどおり確認が出て、すぐに消える。
+- 一括削除は生成しない。足すときは、`items` の `bulk_delete_as` と同じく、消した行の写しを同じ
+  トランザクションで入れる。
+- 省くか `false` なら、生成物はこのキーが無いときと同じ。
+
+あとで行の型を変えると、それより前に消した行の写しは、次のように扱う。
+
+- **欄の名前を変えた・欄を無くした**: 写しにある値の行き先が無いので、任意の欄でも `422` で断り、写しはごみ箱に
+  残る（行の型の `#[serde(deny_unknown_fields)]` が決めている。外すと、値を黙って捨てて戻してしまう）。
+  前の写しも戻したいときは、新しい欄に `#[serde(alias = "前の名前")]` を付ける。
+- **必須の欄を足した**: `422`。`#[serde(default)]` を付ければ、前の写しはその型の既定値で戻る。
+- **任意の欄（`Option`）を足した**: 前の写しは空の値で戻る。
+- **意味や単位を変えた**（名前と型は同じ）: 見分けられず、前の値のまま戻る。ごみ箱の写しも直す migration を書くか、
+  名前も変える。
+
+生成し直しはできないので、**生成済みのリソースや手で書いたリソースをごみ箱に対応させる**ときは手で直す。
+手本は `items`（`core/src/items.rs`・`rest/items.rs`・`src-tauri/src/lib.rs` の `items_restore_body`）と、
+`"trash": true` で生成したファイル（リポジトリのコピーに生成して見比べる）。触る所は次のとおり。
+
+1. **サービス**（`core/src/<name>.rs`）: `trash: bool` の欄と `with_trash()`・`uses_trash()`。写しを作る
+   `trash_entry`（応答と同じ形の JSON、一覧に出す `title`）と、読み戻す `<singular>_from_trash`。行の型には
+   `#[serde(deny_unknown_fields)]` を付ける。削除の
+   トランザクションの中で、`DELETE ... RETURNING` が返した行を `banto_admin_services::trash` の
+   `put_on_sqlite`・`put_on_postgres` で入れる。`restore` は `take_on_sqlite`・`take_on_postgres` で取り出し、
+   `id` と `version` をそのままにして `INSERT` する（一意制約に当たれば `409`）。知らせ
+   （`ResourceChanged`）は、`<name>` と `trash` の 2 つを送る。
+2. **REST**（`core/src/rest/<name>.rs`）: 削除の応答にヘッダー（`trash_wiring::TRASH_ID_HEADER`）、
+   書き込みの router に `POST /api/<name>/restore`、成功したときの監査 `restore`。消した人の名前は
+   `AuditActor::username` を渡す。機械トークンの許可表には入れない。`rest/mod.rs` の Route table に行を足す。
+3. **Tauri**（`src-tauri/src/lib.rs`）: `<name>_delete` の戻り値を `{ trashId }` にし、`<name>_restore` を足して
+   `generate_handler!` に登録する。REST と同じロールと監査にする（conventions §1）。
+4. **組み立て**: サービスを作る所に `.with_trash()` を足す。`AppResources` に入れたリソースは
+   `AppResources::trash_users()` に 1 行、`rest::Services`・`AppState` に欄を持つリソースは
+   `trash_wiring.rs` の `TrashWiring::new`（`TrashParts` の欄と、`asked` の 1 行）に足す。ここに名前が
+   無いと、`GET /api/trash/resources` に出ず、画面は今までどおり確認を出す。
+5. **両経路の検査**: `scripts/verify-architecture.mjs` の `DUAL_PATH` に `<name>_restore` を足す。
+6. **フロント**: リソース定義に `trash: true` を足す。
+7. **試験**: 生成物の試験（サービス・REST・Tauri）を写して足し、`cargo test` を通す。
+
+生成器が扱わないものは、次のとおり。
+
+- **子の表がある親**（[line-items.md](line-items.md)）: 親の写しに子の行も入れ、戻すときに同じ `id` で
+  入れ直す必要がある。生成器は親の行だけを写すので、子の表を持つリソースには使えない（見本の `quotes` も
+  ごみ箱を使っていない）。
+- **添付を付けるリソース**: ごみ箱にある間は添付を残し（削除の配線で掃除しない）、その間の添付の読み取り・
+  アップロード・削除を断る判定が要る。`items` の配線（`attachment_wiring.rs`）を手本にする。
+- **完全に消したあとの点検**: 「完全に消す」と自動の掃除は、その時点で見えている添付を消す。消えたことを
+  確かめる必要がある業務（個人情報など）では、完全に消したあとに
+  [`banto-serve check-attachments`](database-backup.md#添付の食い違いを点検するbanto-serve-check-attachments1333)
+  を実行する。
+
 #### フォームとサービスの検証
 
 生成したフォームの定義と Rust の検証は、同じ入力を同じように通す・断る。
@@ -187,7 +264,8 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
   つきの制約を作らない（主キーと identity の名前は PostgreSQL が付ける）。
 - Rust・SQL（SQLite の全キーワードと PostgreSQL の予約語）の予約語、テンプレートが既に
   使っている名前、生成するコードの変数・関数・クレートと重なる名前（`get`・`values`・
-  `sqlx` など）。`"machineTokens": true` のときは `tokens` なども使えない。
+  `sqlx` など）。`"machineTokens": true` のときは `tokens` なども使えない。`"trash": true` の
+  ときは、行の型が `RestoreResult` などになる名前と、定数が `MAX_RESTORE_ROWS` などになる欄も使えない。
 - **DB が内部で使う列名**（PostgreSQL のシステム列 `tableoid`・`xmin`・`cmin`・`xmax`・
   `cmax`・`ctid`・`oid`、SQLite の行 id の別名 `rowid`・`_rowid_`・`oid`）。引用符では
   避けられないので、予約語とは別に断る。
@@ -215,6 +293,9 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
 | フロント         | `src/lib/banto/resources/<name>.ts`・`resources/index.ts`（追記）・`src/routes/(app)/<name>/` | ResourcePage の定義（ナビの項目は定義の `nav`）、登録、ルート 3 本                                       |
 | メッセージ       | `messages/ja.json`・`messages/en.json`（追記）                                                | `nav.<name>`・`<name>.resourceLabel`・`<name>.field*`                                                    |
 
+`"trash": true` のときは、上の「ごみ箱を使う」の表のとおり、サービス・REST・Tauri コマンド・配線・
+両経路の検査・フロントの定義に、ごみ箱へ入れる処理と戻す口が加わる（新しいファイルは増えない）。
+
 版（`version` 列）による楽観ロックは既定で付く（下の「楽観ロック」の手順 1〜4 に当たる。
 汎用の画面は行に `version` があれば配線される）。生成しないもの: CSV の取込・一括削除
 （どちらも下の節の手順で足す）、デモ（InMemory）のデータ、ダッシュボードのパネル、E2E。
@@ -228,12 +309,13 @@ items と同じ形（`Services`・`AppState` に欄を足す）でも、`AppReso
 
 既存のファイルへの追記は、`[banto:add-resource:<slot>]` のコメントの位置に行う。
 **1 つでも見つからなければ、理由を全部出して何も書かずに止まる。** 消してしまったら、
-下の表の場所にコメントを戻す。
+下の表の場所にコメントを戻す。`trash-users` だけは、`"trash": true` のときにしか探さない。
 
 | ファイル                           | slot                                      | 場所                                                                                           |
 | ---------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `core/src/lib.rs`                  | `core-mod`                                | `pub mod resources;` の前                                                                      |
 | `core/src/resources.rs`            | `resource-fields`・`resource-init`        | `AppResources` の欄の末尾・`new` の `Self { … }` の末尾                                        |
+| `core/src/resources.rs`            | `trash-users`                             | `trash_users` の `vec![…]` の末尾（`"trash": true` のときだけ使う）                            |
 | `core/src/rest/mod.rs`             | `route-table`・`rest-mod`・`rest-routers` | モジュール doc の Route table の末尾・`mod` の並び・`resources_router` の `Router::new()` の次 |
 | `src-tauri/src/lib.rs`             | `tauri-commands`・`tauri-handlers`        | コマンドの並び（トップレベル）・`generate_handler![…]` の中                                    |
 | `src-tauri/src/tests.rs`           | `tauri-tests`                             | ファイルの末尾（`lib.rs` の `mod tests;` が読むテスト）                                        |
@@ -242,10 +324,12 @@ items と同じ形（`Services`・`AppState` に欄を足す）でも、`AppReso
 
 生成→ビルドは CI の `Generate resource → check`（`template-acceptance.yml`）が検査する。
 `scripts/fixtures/add-resource/orders.json`（5 つの型すべて・必須と任意・`audit`・`title`・
-min/max を含む）と `sensors.json`（`machineTokens: true`）で素のコピーに `orders` と `sensors` を生成し、`pnpm verify:architecture`・
+min/max を含む）、`sensors.json`（`machineTokens: true`）、`memos.json`（`trash: true`）、`gauges.json`（両方）で素のコピーに
+`orders`・`sensors`・`memos`・`gauges` を生成し、`pnpm verify:architecture`・
 `pnpm --filter admin-template check`・`cargo test`（core と src-tauri）を通し、最後に
 `pnpm build` → `banto-serve` のビルド → `pnpm e2e:add-resource`（`e2e/tests-add-resource/`）で、
-最初の管理者でログイン → ナビから `orders` の一覧 → フォームで 1 件作成 → 一覧にその行、までを
+最初の管理者でログイン → ナビから `orders` の一覧 → フォームで 1 件作成 → 一覧にその行、までと、
+`memos` の 1 件を画面で消す →「元に戻す」→ 一覧に戻る、までを
 Playwright で確かめる（この spec は生成後のコピーでだけ動く。ふだんの `pnpm e2e` には入らない）。
 アンカーを動かしたら、この検査で崩れが見つかる。
 

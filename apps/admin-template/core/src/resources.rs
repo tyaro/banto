@@ -57,8 +57,10 @@ impl AppResources {
     /// trash is named here and nowhere else.
     pub fn trash_users(&self) -> Vec<(&'static str, bool)> {
         vec![
-            // One line per resource, e.g.
-            // `("widgets", self.widgets.uses_trash()),`
+            // One line per resource generated with `"trash": true`
+            // (docs/recipes/add-resource.md): the generator writes
+            // `("<name>", self.<name>.uses_trash()),` above the next line.
+            // [banto:add-resource:trash-users]
         ]
     }
 }

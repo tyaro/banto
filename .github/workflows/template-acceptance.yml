@@ -511,10 +511,14 @@ jobs:
   # であることを機械で保証する。生成器の単体テスト（ci.yml）は出力の文字列を見るだけで、
   # 「足した後に型検査・cargo test が通る」までは見ない。アンカーが動いた・テンプレートが
   # 変わって生成物が合わなくなった、を PR の段階で止めるための検査。
-  # 最後に Playwright で、生成した orders の一覧表示と 1 件の新規作成まで通す（e2e/tests-add-resource/）。
+  # 最後に Playwright で、生成した orders の一覧表示と 1 件の新規作成、生成した memos の
+  # 「消す → 元に戻す」まで通す（e2e/tests-add-resource/）。
   # フィクスチャ（scripts/fixtures/add-resource/orders.json）は 5 つの型・必須/任意・
   # audit/title・min/max・記号入りのラベルを一通り含む。2 つ目の sensors.json は
   # `machineTokens: true`（#1364）の生成物を、無効の orders と同居させて同じ検査に通す。
+  # 3 つ目の memos.json は `trash: true`（#1361）: 削除がごみ箱へ入り、戻す口を持つ生成物。
+  # 4 つ目の gauges.json は `machineTokens` と `trash` の両方（戻す口が機械トークンを断る試験が出る）。
+  # `upperLimit` と `upperLimitBefore` は、生成する試験が「今の行に無い欄」を作るときに別の欄と重ならないことの確認。
   # clippy / fmt は回さない: 生成物は「この後は手で直す」足場で、lint の規則は ci.yml が
   # テンプレート本体に対して見ている。ここは「通る」ことに絞って時間を抑える。
   # scaffold の display プリセットの後に生成する組み合わせは未検査（今後の課題）。
@@ -552,6 +556,8 @@ jobs:
           node scripts/banto.mjs add resource orders --fields scripts/fixtures/add-resource/orders.json --dry-run
           node scripts/banto.mjs add resource orders --fields scripts/fixtures/add-resource/orders.json
           node scripts/banto.mjs add resource sensors --fields scripts/fixtures/add-resource/sensors.json
+          node scripts/banto.mjs add resource memos --fields scripts/fixtures/add-resource/memos.json
+          node scripts/banto.mjs add resource gauges --fields scripts/fixtures/add-resource/gauges.json
           echo "DEST=${DEST}" >> "${GITHUB_ENV}"
 
       - name: Install deps in the generated copy
@@ -603,8 +609,8 @@ jobs:
         working-directory: ${{ env.DEST }}
         run: cargo test -p admin-template
 
-      # 生成直後に画面が実際に動くこと（#715 の終わりの条件）。orders の一覧・新規作成を
-      # e2e/tests-add-resource/ の spec で確かめる。ci.yml の E2E ジョブと同じ手順:
+      # 生成直後に画面が実際に動くこと（#715 の終わりの条件）。orders の一覧・新規作成と、
+      # memos の「消す → 元に戻す」（#1361）を e2e/tests-add-resource/ の spec で確かめる。ci.yml の E2E ジョブと同じ手順:
       # 静的ビルドを banto-serve（embed-ui）に埋めて、Playwright がそのバイナリを直接起動する。
       - name: Build frontend of the generated copy
         working-directory: ${{ env.DEST }}
