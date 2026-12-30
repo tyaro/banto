@@ -3,7 +3,11 @@
 	 * Toast stack (ADR-0018 §8, phase 2c): displays a `createToastStore()`
 	 * store, mounted once in the app's root layout. Fixed bottom-right by
 	 * default; move it with the CSS custom properties `--banto-toast-right` /
-	 * `--banto-toast-bottom` (default `1rem`) set on an ancestor.
+	 * `--banto-toast-bottom` (default `1rem`) set on an ancestor. Whatever
+	 * occupies the bottom of the screen for a while (the grid's bulk bar in
+	 * `@banto/grid-svelte`) sets `--banto-toast-avoid-bottom`, the height from the
+	 * viewport's bottom edge to its top: the stack stands above it, without
+	 * overwriting the offset above, and is no higher than the room left there.
 	 *
 	 * Announcements: two persistent live regions, so assistive tech sees the
 	 * regions exist before a toast lands in them - `error` / `warning` go to
@@ -14,7 +18,7 @@
 	 * kind, slide-in from the right, glass opt-in via `--banto-backdrop`).
 	 *
 	 * Toasts can stay (an `error` does by default, #1326), so the stack is at
-	 * most half the viewport high. The `alert` region is above the `status`
+	 * most half the viewport high (less when something at the bottom lifts it). The `alert` region is above the `status`
 	 * region and each scrolls on its own (newest at the bottom), so a new
 	 * success/info toast, which times out, is in view however many errors
 	 * wait and wherever the user has scrolled them. A close button that has
@@ -121,12 +125,19 @@
 		--toast-bleed: 32px;
 		position: fixed;
 		right: var(--banto-toast-right, var(--banto-space-4));
-		bottom: var(--banto-toast-bottom, var(--banto-space-4));
+		/* The fallback is negative: without anything to avoid, the offset wins. */
+		--toast-bottom: max(
+			var(--banto-toast-bottom, var(--banto-space-4)),
+			calc(var(--banto-toast-avoid-bottom, -100vh) + var(--banto-space-2))
+		);
+		/* Never past the top of the screen, however high the stack is lifted. */
+		--toast-room: min(50vh, calc(100vh - var(--toast-bottom) - var(--banto-space-2)));
+		bottom: var(--toast-bottom);
 		display: flex;
 		flex-direction: column;
 		z-index: var(--banto-z-toast);
 		max-width: 320px;
-		max-height: 50vh;
+		max-height: var(--toast-room);
 		pointer-events: none;
 	}
 
@@ -151,11 +162,11 @@
 
 	.toast-scroll:not(.urgent) {
 		flex: none;
-		max-height: calc(25vh + 2 * var(--toast-bleed));
+		max-height: calc(var(--toast-room) / 2 + 2 * var(--toast-bleed));
 	}
 
 	.toast-scroll.urgent.empty + .toast-scroll {
-		max-height: calc(50vh + 2 * var(--toast-bleed));
+		max-height: calc(var(--toast-room) + 2 * var(--toast-bleed));
 	}
 
 	/* The gap between the two live regions only exists while both show toasts. */

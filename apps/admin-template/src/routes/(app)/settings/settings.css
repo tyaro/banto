@@ -383,6 +383,7 @@
 	display: flex;
 	gap: var(--banto-space-2);
 	flex-wrap: wrap;
+	margin-block: var(--banto-space-3);
 }
 
 .settings-page .pending-restore {
@@ -436,10 +437,36 @@
 	color: var(--banto-text-muted);
 }
 
+/* A line of its own, so that delete sits at the right end, away from restore. */
 .settings-page .backup-actions {
 	display: flex;
-	gap: var(--banto-space-2);
+	flex: 1 1 100%;
+	gap: var(--banto-space-3) var(--banto-space-2);
 	flex-wrap: wrap;
+}
+
+.settings-page .backup-actions > :nth-last-child(2) {
+	margin-inline-end: var(--banto-space-6);
+}
+
+.settings-page .backup-actions > .backup-delete {
+	margin-inline-start: auto;
+}
+
+.settings-page .backup-details {
+	margin-top: var(--banto-space-1);
+}
+
+.settings-page .backup-details summary {
+	width: fit-content;
+	cursor: pointer;
+	color: var(--banto-text-muted);
+	font-size: var(--banto-font-size-sm);
+}
+
+.settings-page .backup-details summary:focus-visible {
+	outline: var(--banto-border-width-strong) solid var(--banto-primary);
+	outline-offset: var(--banto-border-width);
 }
 
 .settings-page .restore-upload {
