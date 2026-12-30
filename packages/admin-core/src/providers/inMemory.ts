@@ -4,13 +4,16 @@
  * semantics (spec §4.3) rather than importing @banto/grid-svelte, since
  * admin-core must stay UI-agnostic.
  */
-import { notFound, ProviderError } from '../errors';
+import { notFound, ProviderError, validation, type FieldError } from '../errors';
+import { invalidate } from '../invalidate';
 import type {
 	DataProvider,
 	DeleteManyResult,
 	DeleteManyTarget,
 	DeleteOneOptions,
-	RestoreManyResult
+	RestoreManyResult,
+	UpdateManyRequest,
+	UpdateManyResult
 } from '../provider';
 import type { FilterState, ListParams, ListResult, SortState } from '../types';
 
@@ -55,6 +58,21 @@ export interface InMemorySeed {
 	 * the row and answer exactly as before.
 	 */
 	trash?: boolean;
+	/**
+	 * Issue #1362: what `updateMany` checks, standing in for the rules a real
+	 * backend has (this provider knows no schema). Left out, any field but the
+	 * id and `version` can be set and no value is checked.
+	 */
+	bulkUpdate?: {
+		/** The only fields `changes` may name; another one is `bad_request`. */
+		fields?: readonly string[];
+		/**
+		 * The rules of a single update, run on each row as it would be after
+		 * the change. An error on a field of `changes` is reported on that
+		 * field; otherwise the errors of the row are reported on `items`.
+		 */
+		validate?: (row: Record<string, unknown>) => FieldError[];
+	};
 }
 
 export interface InMemoryDataProviderOptions {
@@ -301,6 +319,18 @@ function applySort(
 /** `deleteMany`'s row limit: the template server's `MAX_BULK_DELETE_ROWS`. */
 const IN_MEMORY_MAX_DELETE_MANY = 1000;
 
+/** `updateMany`'s row limit: the template server's `MAX_BULK_UPDATE_ROWS`. */
+const IN_MEMORY_MAX_UPDATE_MANY = 1000;
+
+/** The same value of a stored field: `null` and missing are one, arrays by item. */
+function sameStored(a: unknown, b: unknown): boolean {
+	if (isNullish(a) || isNullish(b)) return isNullish(a) && isNullish(b);
+	if (Array.isArray(a) && Array.isArray(b)) {
+		return a.length === b.length && a.every((item, i) => sameStored(item, b[i]));
+	}
+	return Object.is(a, b);
+}
+
 /** `restoreMany`'s row limit: the template server's `MAX_RESTORE_ROWS`. */
 const IN_MEMORY_MAX_RESTORE_MANY = 1000;
 
@@ -341,6 +371,8 @@ export function createInMemoryDataProvider(
 		versioned: boolean;
 		/** `InMemorySeed.trash` (Issue #1361). */
 		usesTrash: boolean;
+		/** `InMemorySeed.bulkUpdate` (Issue #1362). */
+		bulkUpdate?: InMemorySeed['bulkUpdate'];
 		/** Trash id -> the deleted row and where it was. Filled only with `usesTrash`. */
 		trash: Map<number, { row: Record<string, unknown>; index: number }>;
 	}
@@ -354,6 +386,7 @@ export function createInMemoryDataProvider(
 			searchFields: def.searchFields,
 			versioned: def.rows.some(isVersioned),
 			usesTrash: def.trash === true,
+			bulkUpdate: def.bulkUpdate,
 			trash: new Map()
 		});
 	}
@@ -515,6 +548,77 @@ export function createInMemoryDataProvider(
 			const gone = new Set(doomed);
 			entry.rows = entry.rows.filter((_, index) => !gone.has(index));
 			return { deleted: doomed.length };
+		},
+
+		// Issue #1362, the same contract as the server's `ItemsService::bulk_update`:
+		// all or nothing. Every row is checked (there and current first, then the
+		// values) before any is written; a row that has the values is left alone.
+		async updateMany(resource: string, request: UpdateManyRequest): Promise<UpdateManyResult> {
+			await delay();
+			const entry = table(resource);
+			const { items } = request;
+			// Like JSON on the wire: an `undefined` value is not sent.
+			const changes = Object.fromEntries(
+				Object.entries(request.changes).filter(([, value]) => value !== undefined)
+			);
+			const fields = Object.keys(changes);
+			if (fields.length === 0) throw badRequest('変更する項目がありません');
+			const allowed = entry.bulkUpdate?.fields;
+			const refused = fields.find(
+				(field) =>
+					field === entry.idField ||
+					field === 'version' ||
+					(allowed !== undefined && !allowed.includes(field))
+			);
+			if (refused !== undefined) throw badRequest(`一括で変更できない項目です: ${refused}`);
+			const seen: (string | number)[] = [];
+			for (const item of items) {
+				if (!Number.isSafeInteger(item.version)) throw badRequest('version がありません');
+				if (seen.some((id) => looseEquals(id, item.id))) {
+					throw badRequest(`同じ id が2回指定されています: ${item.id}`);
+				}
+				seen.push(item.id);
+			}
+			if (items.length === 0) throw badRequest('更新対象がありません');
+			if (items.length > IN_MEMORY_MAX_UPDATE_MANY) {
+				throw badRequest(`一度に更新できるのは${IN_MEMORY_MAX_UPDATE_MANY}件までです`);
+			}
+			// The server takes the rows in ascending id order, which decides the
+			// error reported when more than one row is at fault.
+			const sorted = [...items].sort((a, b) => compareNonNull(a.id, b.id));
+			const found = sorted.map((item) => {
+				const index = entry.rows.findIndex((candidate) =>
+					looseEquals(candidate[entry.idField], item.id)
+				);
+				const row = entry.rows[index];
+				if (!row) {
+					throw new ProviderError({
+						kind: 'conflict',
+						message: '更新対象の一部が既に削除されています'
+					});
+				}
+				checkVersion(row, item.version);
+				return { index, row, id: item.id };
+			});
+			const writes: { index: number; row: Record<string, unknown> }[] = [];
+			for (const { index, row, id } of found) {
+				const merged: Record<string, unknown> = { ...row, ...changes };
+				const errors = entry.bulkUpdate?.validate?.(merged) ?? [];
+				if (errors.length > 0) {
+					const own = errors.filter((error) => Object.hasOwn(changes, error.field));
+					if (own.length > 0) throw validation(own);
+					const detail = errors.map((error) => `${error.field}: ${error.message}`).join(', ');
+					throw validation([{ field: 'items', message: `行 ${id}: ${detail}` }]);
+				}
+				if (fields.every((field) => sameStored(row[field], changes[field]))) continue;
+				if ('updatedAt' in merged) merged.updatedAt = todayIso();
+				if (isVersioned(row)) merged.version = (row.version as number) + 1;
+				writes.push({ index, row: merged });
+			}
+			for (const { index, row } of writes) entry.rows[index] = row;
+			// The server's one change notice, only when something was written.
+			if (writes.length > 0) invalidate(resource);
+			return { updated: writes.length, unchanged: found.length - writes.length };
 		},
 
 		// Issue #1361, the contract of the server's `ItemsService::restore`: all

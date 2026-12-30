@@ -2,7 +2,7 @@
  * `TauriDataProvider`/`TauriAuthProvider` (spec §3.2, §3.3, §10): map
  * `DataProvider`/`AuthProvider` calls onto Tauri `invoke()` using the
  * command naming convention `${resource}_list` / `_get` / `_create` /
- * `_update` / `_delete` (plus `_bulk_delete` for `deleteMany` and `_restore`
+ * `_update` / `_delete` (plus `_bulk_delete` for `deleteMany`, `_bulk_update` for `updateMany` and `_restore`
  * for `restoreMany`), and `auth_login` / `auth_logout` / `auth_resolve`
  * for auth.
  *
@@ -22,6 +22,8 @@ import type {
 	DataProvider,
 	DeleteManyResult,
 	DeleteManyTarget,
+	UpdateManyRequest,
+	UpdateManyResult,
 	DeleteOneOptions,
 	Identity,
 	ResolvedAuth,
@@ -30,6 +32,7 @@ import type {
 } from '../provider';
 import type { ListParams, ListResult } from '../types';
 import { ProviderError, StaleAnswerError, type ErrorBody } from '../errors';
+import { updateManyAnswer } from './updateManyAnswer';
 
 export interface TauriInvokeOptions {
 	/** Injected so this module has no `@tauri-apps/api` dependency of its own. */
@@ -145,6 +148,13 @@ export function createTauriDataProvider(options: TauriInvokeOptions): DataProvid
 		// its one `target` argument (the same JSON as REST's request body).
 		deleteMany(resource: string, target: DeleteManyTarget): Promise<DeleteManyResult> {
 			return call<DeleteManyResult>(`${resource}_bulk_delete`, { target });
+		},
+
+		// Issue #1362: `${resource}_bulk_update` takes REST's request body as its
+		// one `request` argument.
+		async updateMany(resource: string, request: UpdateManyRequest): Promise<UpdateManyResult> {
+			const sent = request.items.length;
+			return updateManyAnswer(await call<unknown>(`${resource}_bulk_update`, { request }), sent);
 		},
 
 		// Issue #1361: `${resource}_restore` takes the trash ids as `trashIds`.

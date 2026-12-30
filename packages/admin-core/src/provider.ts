@@ -64,6 +64,40 @@ export interface DeleteManyResult {
 	trashIds?: number[];
 }
 
+/**
+ * One record of an id-based `DataProvider.updateMany` (Issue #1362). Unlike
+ * `DeleteManyItem` the `version` is required: there is no unchecked
+ * (last write wins) bulk update.
+ */
+export interface UpdateManyItem {
+	id: string | number;
+	/** The record's `version` as the caller last read it. */
+	version: number;
+}
+
+/**
+ * What `DataProvider.updateMany` changes (Issue #1362): `changes` is set on
+ * exactly the records named. Only the fields present in `changes` change;
+ * `null` empties an optional field. As with `DeleteManyTarget` there is no
+ * "everything the filter matches" kind: list the rows and send their ids and
+ * versions.
+ */
+export type UpdateManyRequest = {
+	kind: 'ids';
+	items: UpdateManyItem[];
+	changes: Record<string, unknown>;
+};
+
+/**
+ * Result of `DataProvider.updateMany`: how many records were written, and how
+ * many already had the values and were left alone. The two add up to the
+ * number of records asked for.
+ */
+export interface UpdateManyResult {
+	updated: number;
+	unchanged: number;
+}
+
 /** Result of `DataProvider.restoreMany` (Issue #1361): how many records came back. */
 export interface RestoreManyResult {
 	restored: number;
@@ -104,6 +138,25 @@ export interface DataProvider {
 		target: DeleteManyTarget,
 		options?: DeleteManyOptions
 	): Promise<DeleteManyResult>;
+	/**
+	 * Set the same values on many records in one all-or-nothing request (Issue
+	 * #1362). OPTIONAL, like `deleteMany`: check `provider.updateMany` first,
+	 * and the method being there does not say the resource's backend implements
+	 * it (the HTTP and Tauri providers build the route / command name from the
+	 * resource name) - an app names the resources and fields itself (the
+	 * template's resource definition has `bulkEdit`).
+	 *
+	 * Rejects and changes nothing: `conflict` when a record is stale
+	 * (`body.current`) or gone, `validation` when a record would not pass the
+	 * rules of a single update, `bad_request` for an empty, repeated or
+	 * over-limit target, empty `changes` or a field that cannot be set.
+	 *
+	 * Any other rejection (a `storage` / `other` `ProviderError`, a lost
+	 * connection, an answer that cannot be read) does NOT say that nothing
+	 * changed: the records may have been written. Read them again; do not send
+	 * the request again on its own.
+	 */
+	updateMany?(resource: string, request: UpdateManyRequest): Promise<UpdateManyResult>;
 	/**
 	 * Bring deleted records back from the trash in one all-or-nothing request
 	 * (Issue #1361, trash-design §5). `trashIds` are the ids a delete reported

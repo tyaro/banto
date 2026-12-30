@@ -6,7 +6,8 @@
  * `resources/index.ts`, and delete this one when done.
  */
 import { Package } from '@lucide/svelte';
-import type { FormSchema } from '@banto/forms';
+import type { InMemorySeed } from '@banto/admin-core';
+import { validateAll, type FormSchema } from '@banto/forms';
 import { nextDay, type FilterState } from '@banto/grid-svelte';
 import * as m from '#lib/paraglide/messages.js';
 import { formatCount } from '#lib/banto/i18n.js';
@@ -116,6 +117,19 @@ export const itemsSchema: FormSchema = {
 };
 
 /**
+ * #1362: what the demo build's `updateMany` checks, like the server's
+ * `items_bulk_update`: the fields it takes and the rules of a single update.
+ */
+export const itemsDemoBulkUpdate: InMemorySeed['bulkUpdate'] = {
+	fields: ['price', 'stock'],
+	validate: (row) =>
+		validateAll(
+			{ fields: itemsSchema.fields.filter((field) => !field.readonly && field.type !== 'file') },
+			row
+		)
+};
+
+/**
  * M5 Phase B (spec §4.3) grouping demo: the client grid's rows get a derived
  * `category` field (the item name's first whitespace token, e.g. "緑茶
  * 500ml" -> "緑茶"), so the group-by select has a column worth grouping by.
@@ -211,6 +225,9 @@ export const itemsResource = defineResource({
 	// #713: items has the bulk delete on both transports (`rest/items.rs`,
 	// `items_bulk_delete`), so the list offers it.
 	bulkDelete: true,
+	// #1362: price and stock can be set on many items at once (design B6, not
+	// the name); `items_bulk_update` takes exactly these.
+	bulkEdit: ['stock', 'price'],
 	// #1361: a deleted item goes to the trash (`ItemsService::with_trash()`) and
 	// both transports can restore it (`rest/items.rs`, `items_restore`).
 	trash: true,

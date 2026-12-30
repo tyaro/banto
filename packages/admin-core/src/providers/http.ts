@@ -17,6 +17,8 @@
  * - `deleteMany` -> `POST {base}/api/{resource}/bulk-delete` with the target
  *   body, answers `{ deleted }` (Issue #713; plus `trashIds` from a resource
  *   with the trash, Issue #1361)
+ * - `updateMany` -> `POST {base}/api/{resource}/bulk-update` with the request
+ *   body, answers `{ updated, unchanged }` (Issue #1362)
  * - `restoreMany` -> `POST {base}/api/{resource}/restore` with `{ trashIds }`,
  *   answers `{ restored }` (Issue #1361)
  *
@@ -37,6 +39,8 @@ import type {
 	Identity,
 	IdentityLinkReading,
 	RestoreManyResult,
+	UpdateManyRequest,
+	UpdateManyResult,
 	IdentityRefusalKind,
 	ResolvedAuth,
 	UserManagement
@@ -45,6 +49,7 @@ import { identityRefusalKind, parseUserManagement } from '../provider';
 import type { ListParams, ListResult } from '../types';
 import { ProviderError, StaleAnswerError, type ErrorBody, type NetworkFailure } from '../errors';
 import { adminCoreMessage } from '../messages';
+import { unreadableUpdateMany, updateManyAnswer } from './updateManyAnswer';
 
 const CLIENT_HEADER_NAME = 'X-Banto-Client';
 const CLIENT_HEADER_VALUE = 'banto';
@@ -400,6 +405,20 @@ export function createHttpDataProvider(options: HttpDataProviderOptions): DataPr
 				method: 'POST',
 				body: target
 			});
+		},
+
+		// Issue #1362. A resource whose server has no such route answers 404/405.
+		async updateMany(resource: string, body: UpdateManyRequest): Promise<UpdateManyResult> {
+			const sent = body.items.length;
+			let answer: unknown;
+			try {
+				answer = await request<unknown>(`/api/${resource}/bulk-update`, { method: 'POST', body });
+			} catch (error) {
+				// A 2xx whose body is not JSON rejects with the parser's own error.
+				if (error instanceof ProviderError) throw error;
+				throw unreadableUpdateMany();
+			}
+			return updateManyAnswer(answer, sent);
 		},
 
 		// Issue #1361. A resource whose server has no such route answers 404/405.
