@@ -13,14 +13,20 @@
 //!
 //! - `NULL` gives `NULL`.
 //! - Text is read by its byte length, so a NUL in the middle does not cut it,
-//!   and the result keeps it.
+//!   and the result keeps it. What `LIKE` then does with such a text is
+//!   another matter: SQLite leaves expressions on strings with embedded NULs
+//!   undefined, so a search over them is not promised to agree with the Rust
+//!   and TypeScript sides.
 //! - A number is first turned into text by SQLite (as `CAST(x AS TEXT)` does).
 //! - Bytes that are not UTF-8 (a BLOB, or text that was stored broken) are
 //!   read with each invalid sequence replaced by U+FFFD, then folded. The
-//!   result is always valid UTF-8 text. One broken row therefore does not
-//!   fail a whole list query, and never matches a word it should not.
-//! - Failing to read the argument (out of memory) is an SQLite error, not
-//!   `NULL`. So is a result SQLite cannot hold (`SQLITE_TOOBIG`) and a panic.
+//!   result is always valid UTF-8 text, so one broken row does not fail a
+//!   whole list query. Different broken values can become the same text, and a
+//!   search for U+FFFD itself finds them.
+//! - When SQLite cannot give the text of the argument (it ran out of memory),
+//!   the call is an SQLite error, not `NULL`. So is a result SQLite cannot hold
+//!   (`SQLITE_TOOBIG`) and a panic that unwinds. Rust failing to allocate its
+//!   own strings, or a build with `panic = "abort"`, stops the process instead.
 //!
 //! Do not use `banto_fold` in a table definition (index, generated column,
 //! trigger, view, `CHECK`): a connection without it - the `sqlite3` shell, the
@@ -201,7 +207,8 @@ unsafe extern "C" fn call<F: TextFunction>(
     argv: *mut *mut ffi::sqlite3_value,
 ) {
     // A panic must not unwind into C. Everything that can panic (reading the
-    // bytes into a `Cow`, `F::apply`, allocating) is inside the closure. The
+    // bytes into a `Cow`, `F::apply`) is inside the closure. (A failed Rust
+    // allocation aborts the process; it is not a panic to catch.) The
     // closure only borrows the raw pointers, so there is no state a panic
     // could leave half-changed.
     let outcome = catch_unwind(AssertUnwindSafe(|| {
