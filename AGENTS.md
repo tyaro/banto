@@ -79,7 +79,7 @@ Banto（番頭）は **PC1台から始めて、必要に応じて LAN 内へ共�
   scan-wedge はレシピのみ・未配線のため scaffold は触れない。
 - **表示専用アプリ（カンバン/常設ダッシュボード/展示デモ）の初期状態を作る** →
   `pnpm scaffold --preset display`。minimal の削除に加えて items デモ一式・
-  users/audit-log **画面**・`/dashboard` を外し、`/monitor` と初回起動シード
+  users/audit-log/ごみ箱の**画面**・`/dashboard` を外し、`/monitor` と初回起動シード
   （閲覧公開）・キオスク既定・i18n `raw` を入れる唯一の「足す」プリセット。
   設計は [docs/design/display-preset-plan.md](docs/design/display-preset-plan.md)、利用者向け説明は
   [docs/recipes/remove-optional-assets.md「`--preset display`」](docs/recipes/remove-optional-assets.md#--preset-display表示専用アプリ)。

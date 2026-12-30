@@ -96,7 +96,7 @@ minimal|standard|full|display` (`--interactive` / `--dry-run` available; the man
   scan-wedge is recipe-only / unwired, so scaffold never touches it.
 - **Bootstrap a display-only app (andon board / always-on dashboard / kiosk
   demo)** → `pnpm scaffold --preset display`. On top of what `minimal`
-  removes it drops the `items` demo resource, the users / audit-log **screens**
+  removes it drops the `items` demo resource, the users / audit-log / trash **screens**
   and `/dashboard`, then adds `/monitor` plus the first-boot seed (LAN public
   viewing), kiosk defaults and `banto.i18n = "raw"`. It is the only preset that
   adds anything. Design: [docs/design/display-preset-plan.md](docs/design/display-preset-plan.md)

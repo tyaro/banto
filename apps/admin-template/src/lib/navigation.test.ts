@@ -10,6 +10,12 @@ import type { RouteId } from '$app/types';
 import { resources } from './banto/resources';
 
 const state = vi.hoisted(() => ({ base: '', overridesEditable: false }));
+// [scaffold:trash-screen] begin
+const trash = vi.hoisted(() => ({ available: true }));
+vi.mock('./banto/trashAdmin', () => ({
+	isTrashScreenAvailable: () => trash.available
+}));
+// [scaffold:trash-screen] end
 vi.mock('$app/paths', () => ({
 	resolve: (path: string) => `${state.base}/${path}`
 }));
@@ -169,6 +175,23 @@ describe('navSections', () => {
 			navItems.splice(-2);
 		}
 	});
+	// [scaffold:trash-screen] begin
+	it('lists the trash screen for an admin only, and not where there is no trash (the demo)', () => {
+		const listed = (role: 'admin' | 'editor') => {
+			const { main, admin } = navSections({ publicViewer: false, role });
+			return [...main, ...admin].some((item) => item.path === '/trash');
+		};
+		expect(listed('admin')).toBe(true);
+		expect(listed('editor')).toBe(false);
+		expect(pageTitle('/trash')).toBe(m['trash.nav']());
+		trash.available = false;
+		try {
+			expect(listed('admin')).toBe(false);
+		} finally {
+			trash.available = true;
+		}
+	});
+	// [scaffold:trash-screen] end
 	// [scaffold:message-overrides] begin
 	it('lists the message-overrides screen for an admin only where texts can be edited', () => {
 		const listed = (role: 'admin' | 'editor') => {
@@ -351,10 +374,11 @@ describe('navigation derived from resource definitions', () => {
 		const paths = nav.navItems.map((item) => item.path);
 		expect(paths.length).toBeGreaterThan(0);
 		expect(paths).toContain('/settings');
-		// The message-overrides screen carries its own label, like a resource entry does.
+		// The message-overrides and trash screens carry their own label, like a resource entry does.
+		const ownLabel = ['/message-overrides', '/trash'];
 		expect(
 			nav.navItems.every(
-				(item) => item.labelKey !== undefined || (item.path as string) === '/message-overrides'
+				(item) => item.labelKey !== undefined || ownLabel.includes(item.path as string)
 			)
 		).toBe(true);
 		expect(nav.pageTitle('/nowhere')).toBe('Banto');

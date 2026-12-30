@@ -13,7 +13,17 @@
 
 ## 未リリース
 
-削除のトーストに「元に戻す」が付いた（#1361）。ごみ箱の画面（`/trash`）はまだ無い（後の PR）。
+### ごみ箱の画面の取り込み（#1361）
+
+- **写すもの**（コピーしたテンプレート）: `src/routes/(app)/trash/`（全部）、`src/lib/banto/trashAdmin.ts`・
+  `adminTransport.ts`、`src/lib/navigation.ts` の目印 `trash-screen`、`messages/ja.json`・`en.json` の `trash.*` と
+  監査の言葉、`src/routes/(app)/audit-log/+page.svelte`、`src/lib/resource/ResourceHistory.svelte`・`auditTarget.ts`。
+  サーバー側はごみ箱の口（下の項）があれば足りる。
+- **独自の `DataProvider` を使う下流は確かめる**: `GET /api/trash/resources` を聞くサーバーと、DELETE を送る
+  サーバーが同じで（`restoreMany` も同じごみ箱へ戻す）、`deleteOne` が `onTrashed` まで実装していること。
+  別のサーバーへ DELETE を送る provider や、番号を捨てる provider だと、確認を省いた削除に「元に戻す」が出ない。
+
+削除のトーストに「元に戻す」が付いた（#1361）。ごみ箱の画面（`/trash`）も入った（下の「ごみ箱の画面の取り込み」）。
 
 - **`@banto/admin-core` だけを使う下流（A）**。足しただけで、何もしなくても壊れない。`DeleteOneOptions.onTrashed?`・
   `DeleteManyResult.trashIds?`・`DataProvider.restoreMany?`・`FormResource.remove` の `silentSuccess?` はどれも省略可能。
@@ -55,7 +65,7 @@
   条件（`sqlx::Error` のコードや `banto_storage` の判定の関数）を先に読む形に直す。文の並びは今後も変わり得るので、
   文字列の位置に頼らない。
 
-ごみ箱の口（使えるリソース・一覧・完全に消す）と掃除が入った（#1361）。画面はまだ無い（後の PR）。
+ごみ箱の口（使えるリソース・一覧・完全に消す）と掃除が入った（#1361）。画面は上の「ごみ箱の画面の取り込み」。
 
 - **`banto-serve.rs`・`src-tauri/src/lib.rs` を書き換えている下流**。`TrashWiring::new(TrashParts { .. })` を 1 つ作り、
   `rest::trash_api_router(trash, audit, auth)` を `api_router` の隣に足し、`trash.clone().run(events.subscribe())` を

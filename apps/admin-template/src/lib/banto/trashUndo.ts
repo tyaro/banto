@@ -46,7 +46,9 @@ function failureText(failure: RestoreFailure): string {
 		case 'unknown':
 			return m['resource.restoreUnknown']();
 		case 'unconfirmed':
-			return m['resource.restoreUnconfirmed']();
+			return failure.detail
+				? `${m['resource.restoreUnconfirmed']()} (${failure.detail})`
+				: m['resource.restoreUnconfirmed']();
 		case 'error':
 			return m['resource.restoreFailed']({ message: failure.message });
 	}

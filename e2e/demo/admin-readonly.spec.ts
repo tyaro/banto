@@ -49,3 +49,14 @@ test('audit-log: a sample row detail has no link to the target record', async ({
 	await expect(page.locator('section.detail')).toBeVisible();
 	await expect(page.getByTestId('audit-open-target')).toHaveCount(0);
 });
+
+test('trash: no sample rows, only the notice, and no nav entry', async ({ page }) => {
+	await page.goto('/trash');
+	await expect(page.getByText('デモではごみ箱の画面は使えません。')).toBeVisible({
+		timeout: 60_000
+	});
+	await expect(page.getByRole('grid')).toHaveCount(0);
+	// The admin's other entries are there; the trash's is not.
+	await expect(page.getByRole('link', { name: '監査ログ', exact: true })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'ごみ箱', exact: true })).toHaveCount(0);
+});

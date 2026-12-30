@@ -134,11 +134,18 @@ describe('restoreFailureOf (#1361)', () => {
 			kind: 'forbidden'
 		});
 		expect(restoreFailureOf(networkError())).toEqual({ kind: 'unknown' });
+		// A gateway's timeout page has no error body: not a known failure.
+		expect(
+			restoreFailureOf(new ProviderError({ kind: 'other', message: '504 Gateway Timeout' }))
+		).toEqual({ kind: 'unconfirmed', detail: '504 Gateway Timeout' });
 		expect(restoreFailureOf(new ProviderError({ kind: 'storage', message: 'disk' }))).toEqual({
 			kind: 'error',
 			message: 'storage error: disk'
 		});
-		expect(restoreFailureOf('boom')).toEqual({ kind: 'error', message: 'boom' });
+		// A successful answer that could not be read: the restore may have run.
+		expect(restoreFailureOf(new SyntaxError('Unexpected end of JSON input'))).toEqual({
+			kind: 'unconfirmed'
+		});
 	});
 });
 
@@ -279,7 +286,13 @@ describe('createUndoDelete (#1361)', () => {
 		['forbidden', new ProviderError({ kind: 'forbidden' }), 'forbidden', []],
 		// Unknown outcome: no claim either way, and the list is read again.
 		['a lost connection', networkError(), 'unknown', ['items']],
-		['anything else', new Error('boom'), 'failed: boom', []]
+		['an unreadable answer', new SyntaxError('cut off'), 'unconfirmed', ['items']],
+		[
+			'a refusal of the server',
+			new ProviderError({ kind: 'bad_request', message: 'boom' }),
+			'failed: boom',
+			[]
+		]
 	])('a restore that fails with %s says so as an error', async (_name, err, text, reloaded) => {
 		const { undo, toasts, invalidated } = setup({
 			provider: () => ({

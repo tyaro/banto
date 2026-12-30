@@ -2314,6 +2314,203 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		}
 	});
 
+	test('3j. trash: an administrator restores and deletes forever from the trash screen, by keyboard and on a narrow screen; an editor cannot (#1361)', async ({
+		browser
+	}) => {
+		test.setTimeout(120_000);
+		const NAME = `E2Eごみ箱-${Date.now()}`;
+		const EDITOR = `e2e-trash-editor-${Date.now()}`;
+
+		/** REST call with the shared page's session; the status instead of a throw. */
+		async function api(
+			method: string,
+			path: string,
+			body?: unknown
+		): Promise<{ status: number; body: Record<string, unknown> }> {
+			return page.evaluate(
+				async ({ method, path, body }) => {
+					const token =
+						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+					const res = await fetch(path, {
+						method,
+						headers: {
+							'Content-Type': 'application/json',
+							'X-Banto-Client': 'banto',
+							Authorization: `Bearer ${token}`
+						},
+						body: body === undefined ? undefined : JSON.stringify(body)
+					});
+					const parsed = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+					return { status: res.status, body: parsed };
+				},
+				{ method, path, body }
+			);
+		}
+		const grid = page.getByRole('grid', { name: 'ごみ箱の一覧' });
+		const bar = page.getByRole('group', { name: '一括操作' });
+		const restoreButton = bar.getByRole('button', { name: '元に戻す', exact: true });
+		const purgeButton = bar.getByRole('button', { name: '完全に消す', exact: true });
+		const purgeDialog = page.getByRole('alertdialog', { name: '完全に消しますか？' });
+		const search = page.getByRole('searchbox', { name: '名前を検索' });
+		/** Selects the row with `text` by its checkbox. */
+		async function select(text: string): Promise<void> {
+			await rowWithText(page, text).getByRole('checkbox').click();
+			await expect(rowWithText(page, text).getByRole('checkbox')).toBeChecked();
+		}
+
+		await page.goto('/items');
+		const ids: Record<string, string> = {};
+		for (const suffix of ['A', 'B', 'C']) {
+			const created = await api('POST', '/api/items', {
+				name: `${NAME}-${suffix}`,
+				price: 100,
+				stock: 10
+			});
+			expect(created.status).toBe(200);
+			ids[suffix] = String(created.body.id);
+		}
+		for (const id of Object.values(ids)) {
+			expect((await api('DELETE', `/api/items/${id}`)).status).toBe(204);
+		}
+		const viewport = page.viewportSize();
+
+		try {
+			await page.getByRole('link', { name: 'ごみ箱', exact: true }).click();
+			await expect(page).toHaveURL(/\/trash$/);
+			await search.fill(NAME);
+			await expect(page.getByTestId('trash-count')).toHaveText('3件');
+			await expect(rowWithText(page, `${NAME}-A`)).toContainText('商品');
+			await expect(rowWithText(page, `${NAME}-A`)).toContainText(ADMIN_USERNAME);
+			// The resource filter.
+			await page.getByRole('combobox', { name: 'リソース' }).selectOption('items');
+			await expect(page.getByTestId('trash-count')).toHaveText('3件');
+
+			// (a) The keyboard alone: Space selects the active row, Tab reaches the
+			// button, Enter restores. The focus stays on the list.
+			await search.fill(`${NAME}-A`);
+			await expect(page.getByTestId('trash-count')).toHaveText('1件');
+			await grid.focus();
+			await page.keyboard.press('Space');
+			await expect(bar).toContainText('1件を選択中');
+			for (let step = 0; step < 20; step += 1) {
+				if (await restoreButton.evaluate((button) => button === document.activeElement)) break;
+				await page.keyboard.press('Tab');
+			}
+			await expect(restoreButton).toBeFocused();
+			await page.keyboard.press('Enter');
+			await expect(page.getByText('1件を元に戻しました', { exact: true })).toBeVisible();
+			await expect(page.getByTestId('trash-count')).toHaveText('0件');
+			await expect(bar).toHaveCount(0);
+			await expect(grid).toBeFocused();
+			expect((await api('GET', `/api/items/${ids.A}`)).status).toBe(200);
+
+			// (b) Someone else was first (404), and a connection that drops: said as
+			// they are, nothing claimed to have worked.
+			await search.fill(`${NAME}-B`);
+			await expect(page.getByTestId('trash-count')).toHaveText('1件');
+			await page.route('**/api/items/restore', (route) =>
+				route.fulfill({
+					status: 404,
+					json: { kind: 'not_found', resource: 'trash', id: '0' }
+				})
+			);
+			await select(`${NAME}-B`);
+			await restoreButton.click();
+			await expect(
+				page.getByText(
+					'「商品」の1件は元に戻せませんでした。もう戻されたか、完全に消されています。'
+				)
+			).toBeVisible();
+			await page.unroute('**/api/items/restore');
+			await page.route('**/api/trash/purge', (route) => route.abort());
+			await expect(restoreButton).not.toHaveAttribute('aria-disabled', 'true');
+			await purgeButton.click();
+			await purgeDialog.getByRole('button', { name: '完全に消す', exact: true }).click();
+			await expect(page.getByText('完全に消せたか分かりません。', { exact: false })).toBeVisible();
+			await page.unroute('**/api/trash/purge');
+
+			// (c) Delete forever asks first, with the count; cancelled, nothing goes.
+			await expect(purgeButton).not.toHaveAttribute('aria-disabled', 'true');
+			await purgeButton.click();
+			await expect(
+				purgeDialog.getByText('1件を完全に消します。元に戻せません。', { exact: true })
+			).toBeVisible();
+			await purgeDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+			await expect(purgeDialog).toBeHidden();
+			await expect(rowWithText(page, `${NAME}-B`)).toHaveCount(1);
+			await purgeButton.click();
+			await purgeDialog.getByRole('button', { name: '完全に消す', exact: true }).click();
+			await expect(page.getByText('1件を完全に消しました', { exact: true })).toBeVisible();
+			await expect(page.getByTestId('trash-count')).toHaveText('0件');
+			expect((await api('GET', `/api/items/${ids.B}`)).status).toBe(404);
+
+			// (d) The audit log names both in words.
+			await page.goto('/audit-log');
+			await applyColumnFilter(page, 'アクション', 'purge');
+			await expect(page.getByRole('gridcell', { name: '完全に削除' }).first()).toBeVisible();
+			await clearColumnFilter(page, 'アクション');
+			await applyColumnFilter(page, 'アクション', 'restore');
+			await expect(page.getByRole('gridcell', { name: '復元' }).first()).toBeVisible();
+
+			// (e) 390px: the screen itself does not scroll sideways, and the
+			// buttons are inside it.
+			await page.setViewportSize({ width: 390, height: 800 });
+			await page.goto('/trash');
+			await search.fill(`${NAME}-C`);
+			await expect(page.getByTestId('trash-count')).toHaveText('1件');
+			await grid.focus();
+			await page.keyboard.press('Space');
+			for (const button of [restoreButton, purgeButton]) {
+				const box = (await button.boundingBox())!;
+				expect(box.x).toBeGreaterThanOrEqual(0);
+				expect(box.x + box.width).toBeLessThanOrEqual(390);
+			}
+			expect(
+				await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+			).toBe(true);
+			if (viewport) await page.setViewportSize(viewport);
+
+			// (f) An editor: no nav entry, and the URL leads away.
+			expect(
+				(
+					await api('POST', '/api/users', {
+						username: EDITOR,
+						password: VIEWER_PASSWORD,
+						displayName: EDITOR,
+						role: 'editor'
+					})
+				).status
+			).toBe(200);
+			const context = await browser.newContext({ reducedMotion: 'reduce' });
+			const other = await context.newPage();
+			try {
+				await other.goto('/login');
+				await other.getByLabel('ユーザー名').fill(EDITOR);
+				await other.getByLabel('パスワード', { exact: true }).fill(VIEWER_PASSWORD);
+				await other.getByRole('button', { name: 'ログイン' }).click();
+				await expect(other).toHaveURL(/\/dashboard$/);
+				await expect(other.getByRole('link', { name: '商品', exact: true })).toBeVisible();
+				await expect(other.getByRole('link', { name: 'ごみ箱', exact: true })).toHaveCount(0);
+				await other.goto('/trash');
+				await expect(other).toHaveURL(/\/dashboard$/);
+			} finally {
+				await context.close();
+			}
+		} finally {
+			if (viewport) await page.setViewportSize(viewport);
+			await page.unroute('**/api/items/restore');
+			await page.unroute('**/api/trash/purge');
+			const users = (await api('GET', '/api/users')).body as unknown as
+				{ id: number; username: string }[] | { rows: { id: number; username: string }[] };
+			const editor = (Array.isArray(users) ? users : users.rows).find(
+				(user) => user.username === EDITOR
+			);
+			if (editor) await api('DELETE', `/api/users/${editor.id}`);
+			// Keep the item count at its seed baseline for later scenarios.
+			for (const id of Object.values(ids)) await api('DELETE', `/api/items/${id}`);
+		}
+	});
+
 	test('4. CSV export downloads a UTF-8-BOM CSV file', async () => {
 		await page.goto('/items');
 

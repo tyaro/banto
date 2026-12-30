@@ -179,7 +179,7 @@ pnpm scaffold --preset minimal   # minimal | standard | full | display
 
 `display` is the display-only preset (andon board / always-on dashboard /
 kiosk demo): on top of what `minimal` removes it drops the `items` demo
-resource, the users / audit-log **screens** and `/dashboard`, then adds a
+resource, the users / audit-log / trash **screens** and `/dashboard`, then adds a
 `/monitor` page plus LAN-public-viewing first-boot defaults, kiosk shell
 defaults and `banto.i18n = "raw"`. See docs/design/display-preset-plan.md.
 

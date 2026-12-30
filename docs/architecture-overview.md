@@ -179,7 +179,7 @@ flowchart TB
 
   subgraph display["display プリセットが追加で動かす"]
     D1["オプション資産を全部外す"]
-    D2["items 一式・users/audit-log 画面・/dashboard を外す"]
+    D2["items 一式・users/audit-log/ごみ箱の画面・/dashboard を外す"]
     D3["/monitor を足す"]
     D4["閲覧公開・キオスク・i18n raw の既定を ON"]
   end
@@ -202,7 +202,7 @@ flowchart TB
 
 ※ `scan-wedge`・`image-assets` は現状テンプレート未配線（アプリが依存しない）。`full` でも自動配線しない想定。パッケージ本体はどのプリセットでも同梱のまま（scaffold は触れない。[ADR-0020](adr/0020-image-assets-package.md) §6）。
 
-**display だけが「足す」プリセット**: `/monitor` 追加と、閲覧公開・キオスク・`banto.i18n = "raw"` の既定反転。users / audit-log は**画面だけ**外し、サービス層・REST・Tauri は残る。
+**display だけが「足す」プリセット**: `/monitor` 追加と、閲覧公開・キオスク・`banto.i18n = "raw"` の既定反転。users / audit-log / ごみ箱は**画面だけ**外し、サービス層・REST・Tauri は残る。
 
 ### 読み方
 

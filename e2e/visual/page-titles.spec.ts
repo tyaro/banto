@@ -21,6 +21,9 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		// [scaffold:tree] end
 		['/users', copy['nav.users']],
 		['/audit-log', copy['nav.auditLog']],
+		// [scaffold:trash-screen] begin
+		['/trash', copy['trash.nav']],
+		// [scaffold:trash-screen] end
 		['/ui-demo', copy['nav.uiDemo']],
 		// [scaffold:charts] begin
 		['/chart-gallery', copy['nav.chartGallery']],
