@@ -2307,6 +2307,7 @@
   "trash.reasonGone": "Already restored, or deleted forever.",
   "trash.purgeConfirmTitle": "Delete forever?",
   "trash.purgeConfirm": "Rows to delete forever: {count}. This cannot be undone.",
+  "trash.purgeListChanged": "The list changed, so nothing was deleted. Check the selected rows and try again.",
   "trash.purged": "Deleted forever: {count}",
   "trash.purgePending": "A later clean-up removes the remaining attachments. You do not need to do anything.",
   "trash.purgeGone": "Already restored, or deleted forever. Nothing was deleted.",
