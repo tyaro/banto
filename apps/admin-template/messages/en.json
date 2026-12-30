@@ -44,6 +44,7 @@
   "shell.adminHeading": "Admin",
   "shell.expandSidebar": "Open sidebar",
   "shell.collapseSidebar": "Collapse sidebar",
+  "shell.collapseSidebarShort": "Collapse",
   "shell.closeSidebar": "Close sidebar",
   "shell.searchPlaceholder": "Search pages & actions",
   "shell.openCommandPalette": "Search pages & actions (open command palette)",
