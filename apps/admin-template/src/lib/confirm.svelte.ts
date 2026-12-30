@@ -5,9 +5,10 @@
  *
  *     if (!(await confirmAction({ title, message, danger: true }))) return;
  *
- * in place of `window.confirm`. Two prompts stay on `window.confirm` because
- * they must answer synchronously: the unsaved-changes guard (`@banto/forms`
- * unsavedChanges.svelte.ts) and the window-close guard (banto/windowCloseGuard.ts).
+ * in place of `window.confirm`. The unsaved-changes guard (`unsavedChanges.ts`)
+ * uses it too, by holding the move while it asks. What stays on
+ * `window.confirm`: the window-close guard (banto/windowCloseGuard.ts), and a
+ * move that unloads the page.
  */
 import { createConfirmStore, type ConfirmOptions } from '@banto/ui';
 

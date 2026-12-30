@@ -176,6 +176,11 @@ URL のクエリに画面の状態を持つページ（`?target=&tab=` を `goto
 進むにも効く。再読み込み・タブを閉じるは判定に関わらずブラウザ標準の確認。
 自前の判定は `(from: URL, to: URL) => boolean` で渡せる。
 
+確認は既定で `window.confirm`。アプリのダイアログで聞くには、`confirm` で `false` を返して移動をいったん止め、
+ダイアログで聞き、同意されたら同じ移動をもう一度行って、そのときの `confirm` で `true` を返す（戻る・進むは
+`history.go(navigation.delta)`、ほかは `goto`）。同意は次の 1 回の移動にだけ効かせる。実装は admin-template の
+`src/lib/unsavedChanges.ts`。
+
 同じ画面に複数のガードがあっても確認は 1 回。`hasUnsavedChanges()` はどれか
 1 つでも未保存なら `true` を返すリアクティブな関数で、ルーターを通らない終了
 （Tauri のウィンドウを閉じる等）の判定に使う。

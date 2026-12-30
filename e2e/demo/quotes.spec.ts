@@ -107,13 +107,11 @@ test('typing a value back is no change, and leaving with a change asks', async (
 	await expect(unsaved(page)).toBeHidden();
 
 	await cell(page, 1, '品名').fill('ほうじ茶');
-	const asked: string[] = [];
-	page.once('dialog', (dialog) => {
-		asked.push(dialog.message());
-		void dialog.dismiss();
-	});
 	await page.getByRole('link', { name: '一覧へ戻る' }).click();
-	await expect.poll(() => asked).toEqual([expect.stringContaining('保存していない変更があります')]);
+	const question = page.getByRole('alertdialog', { name: '未保存の変更', exact: true });
+	await expect(question).toContainText('保存していない変更があります');
+	await question.getByRole('button', { name: '編集に戻る', exact: true }).click();
+	await expect(question).toBeHidden();
 	await expect(page).toHaveURL(/\/quotes\/1$/);
 	await expect(cell(page, 1, '品名')).toHaveValue('ほうじ茶');
 });

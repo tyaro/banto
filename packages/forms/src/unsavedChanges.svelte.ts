@@ -123,7 +123,9 @@ export interface LeaveCheckOptions {
 	/**
 	 * Host confirm dialog. Default: `window.confirm`. It stays synchronous on
 	 * purpose (not `@banto/ui`'s ConfirmDialog, Issue #556): `beforeNavigate`
-	 * must cancel or let the navigation go before it returns.
+	 * must cancel or let the navigation go before it returns. To ask with an
+	 * in-page dialog, return `false` (the move is held), ask, and make the same
+	 * move again with `confirm` answering `true` (packages/forms/README.md).
 	 */
 	confirm?: (message: string) => boolean;
 	/** Navigations that must never be held back (logout, session end). */

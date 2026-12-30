@@ -52,20 +52,22 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		// Either replacement field alone is valuable draft input. Clearing
 		// both makes the form clean even while current credentials remain.
 		for (const field of [next, confirmation]) {
-			const expectedDialogs = dialogs.length + 1;
 			await field.fill('draft-password');
 			await expect(notice).toBeVisible();
 			await categories.getByRole('link', { name: copy['settings.sectionAppearance'] }).click();
-			await expect.poll(() => dialogs.length).toBe(expectedDialogs);
+			const question = page.getByRole('alertdialog', { name: copy['unsaved.leaveTitle'] });
+			await expect(question).toContainText(copy['unsaved.confirmLeave']);
+			await question.getByRole('button', { name: copy['unsaved.leaveKeep'], exact: true }).click();
+			await expect(question).toBeHidden();
 			await expect(page).toHaveURL(/\/settings\/account$/);
 			await expect(field).toHaveValue('draft-password');
 			await field.fill('');
 			await expect(notice).toHaveCount(0);
 			await expect(current).toHaveValue('saved-credential');
 		}
-		expect(dialogs).toEqual([copy['unsaved.confirmLeave'], copy['unsaved.confirmLeave']]);
 		await categories.getByRole('link', { name: copy['settings.sectionAppearance'] }).click();
 		await expect(page).toHaveURL(/\/settings\/appearance$/);
-		expect(dialogs).toHaveLength(2);
+		// Never the browser's own prompt.
+		expect(dialogs).toEqual([]);
 	});
 }
