@@ -55,6 +55,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

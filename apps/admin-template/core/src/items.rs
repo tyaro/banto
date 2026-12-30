@@ -131,9 +131,24 @@ fn max_length_message(max: usize) -> String {
 /// `0..=99999`; `stock` >= 0. Returns every violation (not just the first),
 /// mirroring `validateAll` in `@banto/forms`.
 fn validate_item_input(input: &ItemInput) -> Result<(), BantoError> {
+    let errors = item_field_errors(&input.name, input.price, input.stock);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(BantoError::Validation {
+            field_errors: errors,
+        })
+    }
+}
+
+/// The rules of [`validate_item_input`] on the three values, as the list of
+/// violations (empty = valid). The one place the rules live: a single
+/// create/update checks its input with it, a bulk update
+/// ([`ItemsService::bulk_update`]) each row as it would be after the change.
+fn item_field_errors(name: &str, price: i64, stock: i64) -> Vec<FieldError> {
     let mut errors: Vec<FieldError> = Vec::new();
 
-    let trimmed_name = input.name.trim();
+    let trimmed_name = name.trim();
     if trimmed_name.is_empty() {
         errors.push(FieldError {
             field: "name".to_string(),
@@ -146,32 +161,26 @@ fn validate_item_input(input: &ItemInput) -> Result<(), BantoError> {
         });
     }
 
-    if input.price < MIN_PRICE {
+    if price < MIN_PRICE {
         errors.push(FieldError {
             field: "price".to_string(),
             message: min_message(MIN_PRICE),
         });
-    } else if input.price > MAX_PRICE {
+    } else if price > MAX_PRICE {
         errors.push(FieldError {
             field: "price".to_string(),
             message: max_message(MAX_PRICE),
         });
     }
 
-    if input.stock < MIN_STOCK {
+    if stock < MIN_STOCK {
         errors.push(FieldError {
             field: "stock".to_string(),
             message: min_message(MIN_STOCK),
         });
     }
 
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(BantoError::Validation {
-            field_errors: errors,
-        })
-    }
+    errors
 }
 
 /// One row of a CSV/UI bulk import (spec M15, `docs/roadmap.md`): shaped
@@ -308,6 +317,153 @@ pub struct BulkDeleted {
 #[serde(rename_all = "camelCase")]
 pub struct DeleteResult {
     pub trash_id: i64,
+}
+
+/// Upper bound on rows named by a single [`ItemsService::bulk_update`] call
+/// (Issue #1362, `docs/design/bulk-edit-design.md` B3): one transaction and
+/// one audit row a changed row. The same number as [`MAX_BULK_DELETE_ROWS`].
+pub const MAX_BULK_UPDATE_ROWS: usize = 1_000;
+
+/// One row of a bulk update (Issue #1362). Unlike [`BulkDeleteItem`] the
+/// `version` is **required**: a new route does not bring the last-write-wins
+/// overwrite along (design B4).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BulkUpdateItem {
+    pub id: i64,
+    pub version: i64,
+}
+
+/// A field of [`ItemBulkChanges`] that is in the request. `null` is not a
+/// value of `T`, so it is an error rather than "leave it alone" (which a
+/// plain `Option<T>` with `default` would make of it).
+///
+/// A field that may be emptied is `Option<Option<T>>` with this same
+/// function: absent = `None` (leave it), `null` = `Some(None)` (empty it).
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+/// The fields a bulk update may set (Issue #1362, design B6: price and
+/// stock, not the name), each to ONE value for every row. Only a field that
+/// is in the request changes; an unknown field - `name`, `id`, a typo - is
+/// refused (`deny_unknown_fields`), so what a screen sends cannot widen it.
+/// Both are required columns, so `null` is refused too (see [`present`]).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemBulkChanges {
+    #[serde(default, deserialize_with = "present")]
+    pub price: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
+    pub stock: Option<i64>,
+}
+
+impl ItemBulkChanges {
+    fn is_empty(&self) -> bool {
+        self.price.is_none() && self.stock.is_none()
+    }
+
+    /// Whether the request sets `field` (a name [`item_field_errors`] uses).
+    fn sets(&self, field: &str) -> bool {
+        match field {
+            "price" => self.price.is_some(),
+            "stock" => self.stock.is_some(),
+            _ => false,
+        }
+    }
+
+    /// `(price, stock)` of `row` after the change.
+    fn applied_to(&self, row: &Item) -> (i64, i64) {
+        (
+            self.price.unwrap_or(row.price),
+            self.stock.unwrap_or(row.stock),
+        )
+    }
+}
+
+/// Body of a bulk update (Issue #1362), the same on REST
+/// (`POST /api/items/bulk-update`) and Tauri (`items_bulk_update`):
+/// `{ "kind": "ids", "items": [{ "id", "version" }], "changes": { .. } }`.
+/// `kind` mirrors [`BulkDeleteTarget`]; there is no "everything the filters
+/// match" kind for the same reason.
+///
+/// Both wirings hand the raw JSON to [`BulkUpdateRequest::from_value`], so a
+/// body of the wrong shape is the same `BadRequest` on both.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum BulkUpdateRequest {
+    Ids {
+        items: Vec<BulkUpdateItem>,
+        changes: ItemBulkChanges,
+    },
+}
+
+impl BulkUpdateRequest {
+    /// Read a request body. Anything that is not the shape above - an
+    /// unknown field anywhere, a missing `version`, a `null` value, another
+    /// `kind` - is a `BadRequest` (400), not the transport's own rejection.
+    pub fn from_value(body: serde_json::Value) -> Result<Self, BantoError> {
+        serde_json::from_value(body)
+            .map_err(|err| BantoError::BadRequest(format!("一括更新の要求を読めません: {err}")))
+    }
+}
+
+/// Wire result of a bulk update (`{ updated, unchanged }`), the same on REST
+/// and Tauri: the rows that were written, and the rows that already had the
+/// values and were left alone.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BulkUpdateResult {
+    pub updated: usize,
+    pub unchanged: usize,
+}
+
+impl From<&BulkUpdated> for BulkUpdateResult {
+    fn from(updated: &BulkUpdated) -> Self {
+        Self {
+            updated: updated.changed.len(),
+            unchanged: updated.unchanged,
+        }
+    }
+}
+
+/// What [`ItemsService::bulk_update`] did: each written row as
+/// `(before, after)` in the order of the ids, and how many rows it left
+/// alone because they already had the values.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BulkUpdated {
+    pub changed: Vec<(Item, Item)>,
+    pub unchanged: usize,
+}
+
+/// The audit rows of one bulk update (Issue #1362, design §5), as
+/// `routes::record_writes` / `record_writes_as` take them: for each row that
+/// was **written** its id and the `detail` of a single update
+/// ([`item_update_detail`], so the values are handled by the same function)
+/// plus `bulk: { id, count }`. `bulk.id` is one random id shared by the rows
+/// of this request, `bulk.count` the number of rows the request wrote (= the
+/// number of rows carrying that id when none was lost). A row that was left
+/// alone gets no audit row. Both wirings call this, so REST and Tauri record
+/// the same shape (conventions section 1).
+pub fn item_bulk_update_audit_rows(
+    updated: &BulkUpdated,
+) -> Vec<(String, Option<serde_json::Value>)> {
+    let bulk = serde_json::json!({
+        "id": uuid::Uuid::new_v4().to_string(),
+        "count": updated.changed.len(),
+    });
+    updated
+        .changed
+        .iter()
+        .map(|(before, after)| {
+            let mut detail = item_update_detail(before, after);
+            detail["bulk"] = bulk.clone();
+            (after.id.to_string(), Some(detail))
+        })
+        .collect()
 }
 
 /// Upper bound on rows one [`ItemsService::restore`] call puts back (design
@@ -468,6 +624,56 @@ fn local_today() -> String {
 /// confirmed no longer exists. No `current` (there is no row to show).
 const BULK_MISSING_MESSAGE: &str = "削除対象の一部が既に削除されています";
 
+/// The conflict of a bulk update that names a row which is gone (Issue
+/// #1362): deleted for good or in the trash. Like [`BULK_MISSING_MESSAGE`]
+/// it is a `Conflict` without `current` - the selection the user confirmed
+/// no longer exists, which is what a stale version says too.
+const BULK_UPDATE_MISSING_MESSAGE: &str = "更新対象の一部が既に削除されています";
+
+/// The ids of a bulk request in the order their rows are locked: ascending.
+/// Every bulk operation on `items` locks in this one order, so two of them
+/// naming the same rows wait for each other in a line instead of each
+/// holding a row the other wants (a deadlock on PostgreSQL, which ends one
+/// of the two with an error).
+fn ids_in_lock_order(ids: impl Iterator<Item = i64>) -> Vec<i64> {
+    let mut ids: Vec<i64> = ids.collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// Read - and, on PostgreSQL, lock (`$lock` = `" FOR UPDATE"`) - the rows of
+/// `$ids` inside `$tx`, expanded once per backend like the transaction
+/// bodies below. `$ids` must come from [`ids_in_lock_order`]: the chunks
+/// follow it and `ORDER BY id` makes each statement take its locks in the
+/// same order (without it the order is whatever the plan reads first). An id
+/// with no row is simply not in the answer, which is sorted by id.
+macro_rules! lock_items_by_id {
+    ($tx:expr, $db:ty, $lock:expr, $ids:expr) => {{
+        let ids: &[i64] = $ids;
+        let mut rows: Vec<Item> = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(BULK_DELETE_CHUNK) {
+            let mut select: QueryBuilder<$db> = QueryBuilder::new(
+                "SELECT id, name, price, stock, updated_at, version FROM items WHERE id IN (",
+            );
+            {
+                let mut list = select.separated(", ");
+                for id in chunk {
+                    list.push_bind(*id);
+                }
+            }
+            select.push(") ORDER BY id").push($lock);
+            rows.extend(
+                select
+                    .build_query_as::<Item>()
+                    .fetch_all(&mut *$tx)
+                    .await
+                    .map_err(banto_storage::storage_error)?,
+            );
+        }
+        rows
+    }};
+}
+
 /// The conflict of a restore whose row cannot go back because its id or a
 /// unique value is taken (design §4.3). A fixed sentence: the database's own
 /// text would quote the value.
@@ -522,39 +728,24 @@ macro_rules! bulk_delete_in_tx {
             .await
             .map_err(banto_storage::storage_error)?;
         let BulkDeleteTarget::Ids { items } = $target;
-        // The rows as read under the lock: what goes to the trash.
-        let mut locked: std::collections::HashMap<i64, Item> = std::collections::HashMap::new();
+        // Read (and, on PostgreSQL, lock) every row first, in the order of
+        // the ids, so one stale or missing row refuses the whole request.
+        // The rows as read under the lock are what goes to the trash.
+        let order = ids_in_lock_order(items.iter().map(|entry| entry.id));
+        let locked: std::collections::HashMap<i64, Item> =
+            lock_items_by_id!(tx, $db, $lock, &order)
+                .into_iter()
+                .map(|row| (row.id, row))
+                .collect();
         let deleted: Vec<i64> = {
-            // Read (and, on PostgreSQL, lock) every row first, so one
-            // stale or missing row refuses the whole request.
-            for chunk in items.chunks(BULK_DELETE_CHUNK) {
-                let mut select: QueryBuilder<$db> = QueryBuilder::new(
-                    "SELECT id, name, price, stock, updated_at, version FROM items WHERE id IN (",
-                );
-                {
-                    let mut ids = select.separated(", ");
-                    for entry in chunk {
-                        ids.push_bind(entry.id);
-                    }
-                }
-                select.push(")").push($lock);
-                let current: Vec<Item> = select
-                    .build_query_as::<Item>()
-                    .fetch_all(&mut *tx)
-                    .await
-                    .map_err(banto_storage::storage_error)?;
-                for entry in chunk {
-                    let Some(row) = current.iter().find(|row| row.id == entry.id) else {
-                        return Err(BantoError::Conflict {
-                            message: BULK_MISSING_MESSAGE.to_string(),
-                            current: None,
-                        });
-                    };
-                    check_version(entry.version, row)?;
-                }
-                if $trash {
-                    locked.extend(current.into_iter().map(|row| (row.id, row)));
-                }
+            for entry in items {
+                let Some(row) = locked.get(&entry.id) else {
+                    return Err(BantoError::Conflict {
+                        message: BULK_MISSING_MESSAGE.to_string(),
+                        current: None,
+                    });
+                };
+                check_version(entry.version, row)?;
             }
             let mut removed: u64 = 0;
             for chunk in items.chunks(BULK_DELETE_CHUNK) {
@@ -604,6 +795,136 @@ macro_rules! bulk_delete_in_tx {
             trash_ids,
         }
     }};
+}
+
+/// Transaction body of [`ItemsService::bulk_update`], expanded once per
+/// backend like [`bulk_delete_in_tx`]. `$items` is the request's rows sorted
+/// by id. Every early `return Err(..)` / `?` drops the transaction, which
+/// rolls it back: no row is written unless the commit at the end runs.
+macro_rules! bulk_update_in_tx {
+    ($pool:expr, $begin:expr, $db:ty, $lock:expr, $items:expr, $changes:expr, $today:expr) => {{
+        let items: &[&BulkUpdateItem] = $items;
+        let changes: &ItemBulkChanges = $changes;
+        let mut tx = $pool
+            .begin_with($begin)
+            .await
+            .map_err(banto_storage::storage_error)?;
+        let order: Vec<i64> = items.iter().map(|entry| entry.id).collect();
+        let locked = lock_items_by_id!(tx, $db, $lock, &order);
+        // 1. Every row is there and at the version the client read.
+        let mut rows = locked.iter();
+        let mut current: Vec<&Item> = Vec::with_capacity(items.len());
+        for entry in items {
+            // Both are sorted by id, so the rows line up unless one is gone.
+            match rows.next() {
+                Some(row) if row.id == entry.id => {
+                    check_version(Some(entry.version), row)?;
+                    current.push(row);
+                }
+                _ => {
+                    return Err(BantoError::Conflict {
+                        message: BULK_UPDATE_MISSING_MESSAGE.to_string(),
+                        current: None,
+                    })
+                }
+            }
+        }
+        // 2. Every row passes the rules of a single update as it would be
+        //    after the change - also a row that is left alone.
+        let mut to_write: Vec<i64> = Vec::new();
+        for row in &current {
+            let (price, stock) = changes.applied_to(row);
+            let errors = item_field_errors(&row.name, price, stock);
+            if !errors.is_empty() {
+                return Err(bulk_update_validation_error(row.id, changes, errors));
+            }
+            if (price, stock) != (row.price, row.stock) {
+                to_write.push(row.id);
+            }
+        }
+        // 3. Write the rows that change - and only the fields of `changes`.
+        let mut written: std::collections::HashMap<i64, Item> =
+            std::collections::HashMap::with_capacity(to_write.len());
+        for chunk in to_write.chunks(BULK_DELETE_CHUNK) {
+            let mut update: QueryBuilder<$db> = QueryBuilder::new("UPDATE items SET ");
+            if let Some(price) = changes.price {
+                update.push("price = ").push_bind(price).push(", ");
+            }
+            if let Some(stock) = changes.stock {
+                update.push("stock = ").push_bind(stock).push(", ");
+            }
+            update
+                .push("updated_at = ")
+                .push_bind($today.clone())
+                .push(", version = ")
+                .push(VERSION_BUMP)
+                .push(" WHERE id IN (");
+            {
+                let mut list = update.separated(", ");
+                for id in chunk {
+                    list.push_bind(*id);
+                }
+            }
+            update.push(") RETURNING id, name, price, stock, updated_at, version");
+            let after: Vec<Item> = update
+                .build_query_as::<Item>()
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(banto_storage::storage_error)?;
+            written.extend(after.into_iter().map(|row| (row.id, row)));
+        }
+        let mut changed: Vec<(Item, Item)> = Vec::with_capacity(to_write.len());
+        for row in &current {
+            if to_write.binary_search(&row.id).is_err() {
+                continue;
+            }
+            let Some(after) = written.remove(&row.id) else {
+                // Unreachable while the rows are locked; never commit an
+                // update that is not the one that was checked.
+                return Err(BantoError::Storage(format!(
+                    "bulk update: row {} was not written",
+                    row.id
+                )));
+            };
+            changed.push(((*row).clone(), after));
+        }
+        if !written.is_empty() {
+            return Err(BantoError::Storage(format!(
+                "bulk update wrote {} rows it did not check",
+                written.len()
+            )));
+        }
+        let unchanged = current.len() - changed.len();
+        if !changed.is_empty() {
+            tx.commit().await.map_err(banto_storage::storage_error)?;
+        }
+        BulkUpdated { changed, unchanged }
+    }};
+}
+
+/// The `Validation` error of a bulk update whose row `id` would break a rule
+/// (design §4). A violation on a field the request sets is the request's own
+/// (the same for every row) and goes back as that field's error, like a
+/// single update's. A row that breaks a rule on a field the request does not
+/// touch (it was like that before) cannot be fixed in the request: the error
+/// is on `items` and names the row.
+fn bulk_update_validation_error(
+    id: i64,
+    changes: &ItemBulkChanges,
+    errors: Vec<FieldError>,
+) -> BantoError {
+    let (own, other): (Vec<FieldError>, Vec<FieldError>) = errors
+        .into_iter()
+        .partition(|error| changes.sets(&error.field));
+    let field_errors = if own.is_empty() {
+        vec![FieldError {
+            field: "items".to_string(),
+            message: format!("行 {id}: {}", format_field_errors(&other)),
+        }]
+    } else {
+        own
+    };
+    BantoError::Validation { field_errors }
 }
 
 /// Transaction body of [`ItemsService::restore`], expanded once per backend
@@ -1220,6 +1541,81 @@ impl ItemsService {
             self.notify_changed();
         }
         Ok(deleted)
+    }
+
+    /// Set the fields of `changes` on every row of `items` (Issue #1362,
+    /// `docs/design/bulk-edit-design.md` §4), all or nothing in ONE
+    /// transaction. The rows are locked in the order of their ids
+    /// ([`ids_in_lock_order`]); each must exist at the `version` the request
+    /// names and pass the rules of a single update as it would be after the
+    /// change ([`item_field_errors`]). A row that already has the values is
+    /// not written: its version, `updated_at` and audit trail do not move.
+    ///
+    /// - `BadRequest` before any SQL: no field in `changes`, no rows, more
+    ///   than [`MAX_BULK_UPDATE_ROWS`], or the same id twice.
+    /// - `Conflict`: a stale version (`current`: that row, as a single
+    ///   update answers) or a row that is gone (no `current`).
+    /// - `Validation`: see [`bulk_update_validation_error`].
+    ///
+    /// On those three nothing changes. **Any other error (`Storage`) is an
+    /// unknown outcome**: usually the transaction was rolled back, but when
+    /// only the answer to the COMMIT was lost every row is changed - and then
+    /// there is no event and no audit row either. A caller must not say
+    /// "nothing was changed" or send the request again by itself; it reads
+    /// the rows again (design §6).
+    ///
+    /// Emits one `resource_changed` event for the whole request, and none
+    /// when no row was written. The service
+    /// stays audit-unaware: the wiring turns the answer into audit rows with
+    /// [`item_bulk_update_audit_rows`].
+    pub async fn bulk_update(
+        &self,
+        request: &BulkUpdateRequest,
+    ) -> Result<BulkUpdated, BantoError> {
+        let BulkUpdateRequest::Ids { items, changes } = request;
+        if changes.is_empty() {
+            return Err(BantoError::BadRequest(
+                "変更する項目がありません".to_string(),
+            ));
+        }
+        let mut seen = std::collections::HashSet::with_capacity(items.len());
+        if let Some(duplicate) = items.iter().find(|entry| !seen.insert(entry.id)) {
+            return Err(BantoError::BadRequest(format!(
+                "同じ id が2回指定されています: {}",
+                duplicate.id
+            )));
+        }
+        if items.is_empty() {
+            return Err(BantoError::BadRequest("更新対象がありません".to_string()));
+        }
+        if items.len() > MAX_BULK_UPDATE_ROWS {
+            return Err(BantoError::BadRequest(format!(
+                "一度に更新できるのは{MAX_BULK_UPDATE_ROWS}件までです"
+            )));
+        }
+        let mut sorted: Vec<&BulkUpdateItem> = items.iter().collect();
+        sorted.sort_unstable_by_key(|entry| entry.id);
+        let today = (self.today)();
+
+        let updated = match &self.db {
+            Db::Sqlite(pool) => {
+                bulk_update_in_tx!(pool, "BEGIN IMMEDIATE", Sqlite, "", &sorted, changes, today)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => bulk_update_in_tx!(
+                pool,
+                "BEGIN ISOLATION LEVEL READ COMMITTED",
+                sqlx::Postgres,
+                " FOR UPDATE",
+                &sorted,
+                changes,
+                today
+            ),
+        };
+        if !updated.changed.is_empty() {
+            self.notify_changed();
+        }
+        Ok(updated)
     }
 
     /// Put deleted rows back from the trash (Issue #1361, design §4.2-§4.3),
@@ -2759,6 +3155,478 @@ mod tests {
         assert!(truncated.get("changes").is_none(), "`changes` is reserved");
 
         assert!(truncated.get("filters").is_none());
+    }
+
+    // --- Issue #1362: bulk update --------------------------------------------
+
+    fn bulk_request(items: &[(i64, i64)], changes: serde_json::Value) -> BulkUpdateRequest {
+        let items: Vec<serde_json::Value> = items
+            .iter()
+            .map(|&(id, version)| json!({ "id": id, "version": version }))
+            .collect();
+        BulkUpdateRequest::from_value(json!({ "kind": "ids", "items": items, "changes": changes }))
+            .expect("a well-formed request")
+    }
+
+    /// `n` rows (price 1, stock 1, version 1), as `(id, version)`.
+    async fn seeded(svc: &ItemsService, n: usize) -> Vec<(i64, i64)> {
+        let rows = (0..n)
+            .map(|i| ItemImportRow {
+                id: None,
+                name: format!("Row {i}"),
+                price: 1,
+                stock: 1,
+            })
+            .collect();
+        assert!(svc.import(rows).await.unwrap().errors.is_empty());
+        let all = svc.list(ListParams::default()).await.unwrap().rows;
+        assert_eq!(all.len(), n);
+        all.iter().map(|row| (row.id, row.version)).collect()
+    }
+
+    async fn all_rows(svc: &ItemsService) -> Vec<Item> {
+        let mut rows = svc.list(ListParams::default()).await.unwrap().rows;
+        rows.sort_by_key(|row| row.id);
+        rows
+    }
+
+    #[tokio::test]
+    async fn bulk_update_sets_only_the_sent_fields_with_one_event() {
+        let svc = service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        let b = svc.create(input("B", None)).await.unwrap();
+        let keep = svc.create(input("Keep", None)).await.unwrap();
+        let (tx, mut rx) = broadcast::channel(8);
+        let svc = svc.with_events(tx).with_today(fixed_today);
+
+        // One field; the rows are named in the other order than their ids.
+        let updated = svc
+            .bulk_update(&bulk_request(
+                &[(b.id, 1), (a.id, 1)],
+                json!({ "stock": 0 }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(updated.unchanged, 0);
+        let ids: Vec<i64> = updated.changed.iter().map(|(_, after)| after.id).collect();
+        assert_eq!(ids, vec![a.id, b.id], "in the order of the ids");
+        for (before, after) in &updated.changed {
+            assert_eq!((before.price, before.stock, before.version), (10, 1, 1));
+            assert_eq!((after.price, after.stock, after.version), (10, 0, 2));
+            assert_eq!(after.name, before.name);
+            assert_eq!(after.updated_at, "2031-02-03");
+            assert_eq!(&svc.get(after.id).await.unwrap(), after);
+        }
+        assert_eq!(svc.get(keep.id).await.unwrap(), keep);
+        rx.try_recv().expect("one event for the whole request");
+        assert!(rx.try_recv().is_err(), "not one event per row");
+
+        // Several fields at once.
+        let updated = svc
+            .bulk_update(&bulk_request(
+                &[(a.id, 2), (b.id, 2)],
+                json!({ "price": 500, "stock": 7 }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(BulkUpdateResult::from(&updated).updated, 2);
+        for id in [a.id, b.id] {
+            let row = svc.get(id).await.unwrap();
+            assert_eq!((row.price, row.stock, row.version), (500, 7, 3));
+        }
+    }
+
+    /// A row that already has the values is not written: its version and
+    /// `updated_at` stay, and it is counted as `unchanged`.
+    #[tokio::test]
+    async fn bulk_update_leaves_a_row_that_already_has_the_values_alone() {
+        let svc = service().await;
+        let same = svc.create(input("Same", None)).await.unwrap();
+        let other = svc
+            .create(ItemInput {
+                name: "Other".to_string(),
+                price: 10,
+                stock: 5,
+                version: None,
+            })
+            .await
+            .unwrap();
+        let (tx, mut rx) = broadcast::channel(8);
+        let svc = svc.with_events(tx).with_today(fixed_today);
+
+        // `same` already has stock 1 (and price 10); `other` does not.
+        let request = bulk_request(
+            &[(same.id, 1), (other.id, 1)],
+            json!({ "price": 10, "stock": 1 }),
+        );
+        let updated = svc.bulk_update(&request).await.unwrap();
+        assert_eq!(updated.unchanged, 1);
+        assert_eq!(updated.changed.len(), 1);
+        assert_eq!(updated.changed[0].1.id, other.id);
+        assert_eq!(
+            serde_json::to_value(BulkUpdateResult::from(&updated)).unwrap(),
+            json!({ "updated": 1, "unchanged": 1 })
+        );
+        assert_eq!(
+            svc.get(same.id).await.unwrap(),
+            same,
+            "version and date stay"
+        );
+        assert_ne!(same.updated_at, "2031-02-03");
+        rx.try_recv().expect("one event");
+
+        // Every row already has the values: nothing is written, no event.
+        let again = bulk_request(
+            &[(same.id, 1), (other.id, 2)],
+            json!({ "price": 10, "stock": 1 }),
+        );
+        let before = all_rows(&svc).await;
+        let updated = svc.bulk_update(&again).await.unwrap();
+        assert_eq!((updated.changed.len(), updated.unchanged), (0, 2));
+        assert_eq!(all_rows(&svc).await, before);
+        assert!(rx.try_recv().is_err(), "nothing written, no event");
+        assert!(item_bulk_update_audit_rows(&updated).is_empty());
+    }
+
+    #[tokio::test]
+    async fn bulk_update_is_all_or_nothing() {
+        let svc = trash_service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        let b = svc.create(input("B", None)).await.unwrap();
+        let b = svc.update(b.id, input("B2", Some(1))).await.unwrap();
+        let trashed = svc.create(input("Trashed", None)).await.unwrap();
+        svc.delete_as(trashed.id, None, Some("alice"))
+            .await
+            .unwrap();
+        let (tx, mut rx) = broadcast::channel(8);
+        let svc = svc.with_events(tx);
+        let before = all_rows(&svc).await;
+
+        // One stale version - on the LAST row - refuses the first one too.
+        let current = conflict_current(
+            svc.bulk_update(&bulk_request(
+                &[(a.id, 1), (b.id, 1)],
+                json!({ "stock": 0 }),
+            ))
+            .await,
+        );
+        assert_eq!(current["id"], b.id);
+        assert_eq!(current["version"], 2);
+        assert_eq!(all_rows(&svc).await, before);
+
+        // A row that is gone, or in the trash, is a conflict (no `current`).
+        for gone in [9_999, trashed.id] {
+            let missing = svc
+                .bulk_update(&bulk_request(
+                    &[(a.id, 1), (gone, 1)],
+                    json!({ "stock": 0 }),
+                ))
+                .await;
+            assert!(
+                matches!(missing, Err(BantoError::Conflict { current: None, .. })),
+                "{missing:?}"
+            );
+            assert_eq!(all_rows(&svc).await, before);
+        }
+        assert!(rx.try_recv().is_err(), "a refusal must not emit an event");
+
+        svc.bulk_update(&bulk_request(
+            &[(a.id, 1), (b.id, 2)],
+            json!({ "stock": 0 }),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(svc.get(a.id).await.unwrap().stock, 0);
+        assert_eq!(svc.get(b.id).await.unwrap().stock, 0);
+    }
+
+    /// The rules are a single update's. A violation on a field of `changes`
+    /// is that field's error; a row that breaks a rule on another field is
+    /// named in an error on `items`. Either way no row changes.
+    #[tokio::test]
+    async fn bulk_update_checks_each_row_with_the_rules_of_a_single_update() {
+        let svc = service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        let b = svc.create(input("B", None)).await.unwrap();
+        let before = all_rows(&svc).await;
+
+        let field_errors = |result: Result<BulkUpdated, BantoError>| match result {
+            Err(BantoError::Validation { field_errors }) => field_errors,
+            other => panic!("expected Validation, got {other:?}"),
+        };
+        let single = match svc
+            .update(
+                a.id,
+                ItemInput {
+                    name: "A".to_string(),
+                    price: MAX_PRICE + 1,
+                    stock: -1,
+                    version: None,
+                },
+            )
+            .await
+        {
+            Err(BantoError::Validation { field_errors }) => field_errors,
+            other => panic!("expected Validation, got {other:?}"),
+        };
+        let errors = field_errors(
+            svc.bulk_update(&bulk_request(
+                &[(a.id, 1), (b.id, 1)],
+                json!({ "price": MAX_PRICE + 1, "stock": -1 }),
+            ))
+            .await,
+        );
+        let pairs = |errors: &[FieldError]| -> Vec<(String, String)> {
+            errors
+                .iter()
+                .map(|e| (e.field.clone(), e.message.clone()))
+                .collect()
+        };
+        assert_eq!(errors.len(), 2);
+        assert_eq!(
+            pairs(&errors),
+            pairs(&single),
+            "the same errors as a single update"
+        );
+        assert_eq!(all_rows(&svc).await, before);
+
+        // A row that was outside the rules before (written past the service).
+        let pool = svc.db.as_sqlite().unwrap();
+        let odd: i64 = sqlx::query_scalar(
+            "INSERT INTO items (name, price, stock, updated_at) \
+             VALUES ('', 1, 1, '2020-01-01') RETURNING id",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let before = all_rows(&svc).await;
+        let errors = field_errors(
+            svc.bulk_update(&bulk_request(&[(a.id, 1), (odd, 1)], json!({ "stock": 0 })))
+                .await,
+        );
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].field, "items");
+        assert!(
+            errors[0].message.contains(&format!("行 {odd}:")) && errors[0].message.contains("name"),
+            "{errors:?}"
+        );
+        assert_eq!(
+            all_rows(&svc).await,
+            before,
+            "the valid row is not written either"
+        );
+    }
+
+    #[tokio::test]
+    async fn bulk_update_takes_exactly_the_limit_and_refuses_one_more() {
+        let svc = service().await;
+        let mut rows = seeded(&svc, MAX_BULK_UPDATE_ROWS + 1).await;
+        // Not in the order of the ids, and across more than one chunk.
+        rows.reverse();
+
+        let over = svc
+            .bulk_update(&bulk_request(&rows, json!({ "stock": 0 })))
+            .await;
+        assert!(matches!(over, Err(BantoError::BadRequest(_))), "{over:?}");
+        assert!(all_rows(&svc).await.iter().all(|row| row.stock == 1));
+
+        let updated = svc
+            .bulk_update(&bulk_request(
+                &rows[..MAX_BULK_UPDATE_ROWS],
+                json!({ "stock": 0 }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(updated.changed.len(), MAX_BULK_UPDATE_ROWS);
+        assert!(updated
+            .changed
+            .windows(2)
+            .all(|pair| pair[0].1.id < pair[1].1.id));
+        let after = all_rows(&svc).await;
+        assert_eq!(after.iter().filter(|row| row.stock == 0).count(), 1_000);
+        assert_eq!(after.iter().filter(|row| row.version == 2).count(), 1_000);
+        // The one row left out is the first id (the last of the reversed list).
+        assert_eq!((after[0].stock, after[0].version), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn bulk_update_rejects_empty_and_duplicate_requests() {
+        let svc = service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        for request in [
+            bulk_request(&[], json!({ "stock": 0 })),
+            bulk_request(&[(a.id, 1)], json!({})),
+            bulk_request(&[(a.id, 1), (a.id, 1)], json!({ "stock": 0 })),
+        ] {
+            let result = svc.bulk_update(&request).await;
+            assert!(
+                matches!(result, Err(BantoError::BadRequest(_))),
+                "{result:?}"
+            );
+        }
+        assert_eq!(svc.get(a.id).await.unwrap(), a);
+    }
+
+    /// An absent field is left alone; `null`, an unknown field, a missing
+    /// version and another `kind` are refused (400), wherever they are.
+    #[test]
+    fn bulk_update_request_wire_shape() {
+        let ok = BulkUpdateRequest::from_value(json!({
+            "kind": "ids",
+            "items": [{ "id": 1, "version": 3 }],
+            "changes": { "stock": 0 },
+        }))
+        .unwrap();
+        assert_eq!(
+            ok,
+            BulkUpdateRequest::Ids {
+                items: vec![BulkUpdateItem { id: 1, version: 3 }],
+                changes: ItemBulkChanges {
+                    price: None,
+                    stock: Some(0),
+                },
+            }
+        );
+        let item = json!([{ "id": 1, "version": 3 }]);
+        for bad in [
+            // `null` is not "leave it alone".
+            json!({ "kind": "ids", "items": item, "changes": { "stock": null } }),
+            json!({ "kind": "ids", "items": item, "changes": { "price": null, "stock": 0 } }),
+            // A field that may not be set in bulk, and a typo.
+            json!({ "kind": "ids", "items": item, "changes": { "name": "x" } }),
+            json!({ "kind": "ids", "items": item, "changes": { "stock": 0, "id": 2 } }),
+            json!({ "kind": "ids", "items": item, "changes": { "stok": 0 } }),
+            json!({ "kind": "ids", "items": item, "changes": { "stock": "0" } }),
+            // The version is required.
+            json!({ "kind": "ids", "items": [{ "id": 1 }], "changes": { "stock": 0 } }),
+            json!({ "kind": "ids", "items": [{ "id": 1, "version": null }], "changes": { "stock": 0 } }),
+            json!({ "kind": "ids", "items": [{ "id": 1, "version": 3, "x": 1 }], "changes": { "stock": 0 } }),
+            // The envelope.
+            json!({ "kind": "ids", "items": item, "changes": { "stock": 0 }, "filters": [] }),
+            json!({ "kind": "ids", "items": item }),
+            json!({ "kind": "ids", "changes": { "stock": 0 } }),
+            json!({ "kind": "filter", "items": item, "changes": { "stock": 0 } }),
+            json!({ "items": item, "changes": { "stock": 0 } }),
+            json!([]),
+        ] {
+            let result = BulkUpdateRequest::from_value(bad.clone());
+            assert!(
+                matches!(result, Err(BantoError::BadRequest(_))),
+                "{bad}: {result:?}"
+            );
+        }
+    }
+
+    /// One audit row a written row: a single update's detail plus the same
+    /// `bulk.id` and the number of written rows.
+    #[tokio::test]
+    async fn bulk_update_audit_rows_are_a_single_updates_detail_plus_the_bulk_mark() {
+        let svc = service().await;
+        let a = svc.create(input("A", None)).await.unwrap();
+        let b = svc.create(input("B", None)).await.unwrap();
+        let same = svc
+            .create(ItemInput {
+                name: "Same".to_string(),
+                price: 10,
+                stock: 0,
+                version: None,
+            })
+            .await
+            .unwrap();
+        let updated = svc
+            .bulk_update(&bulk_request(
+                &[(a.id, 1), (b.id, 1), (same.id, 1)],
+                json!({ "stock": 0 }),
+            ))
+            .await
+            .unwrap();
+
+        let rows = item_bulk_update_audit_rows(&updated);
+        let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, vec![a.id.to_string(), b.id.to_string()]);
+        let details: Vec<&serde_json::Value> =
+            rows.iter().map(|(_, d)| d.as_ref().unwrap()).collect();
+        let bulk_id = details[0]["bulk"]["id"].as_str().unwrap();
+        assert_eq!(bulk_id.len(), 36);
+        for (detail, (before, after)) in details.iter().zip(&updated.changed) {
+            assert_eq!(detail["bulk"], json!({ "id": bulk_id, "count": 2 }));
+            let mut single = item_update_detail(before, after);
+            single["bulk"] = detail["bulk"].clone();
+            assert_eq!(**detail, single);
+            assert_eq!(
+                detail["changes"],
+                json!([{ "field": "stock", "before": 1, "after": 0 }])
+            );
+        }
+        // Another request gets another id.
+        let other = item_bulk_update_audit_rows(&updated);
+        assert_ne!(other[0].1.as_ref().unwrap()["bulk"]["id"], bulk_id);
+    }
+
+    #[test]
+    fn bulk_rows_are_locked_in_the_order_of_their_ids() {
+        assert_eq!(
+            ids_in_lock_order([7, 2, 9, 1].into_iter()),
+            vec![1, 2, 7, 9]
+        );
+    }
+
+    /// Not a pass/fail timing: prints how long 1,000 rows take on a file
+    /// database, the audit rows included (design §10). Run it with
+    /// `cargo test -p admin-template-core --lib bulk_update_timing -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "a measurement, not a check"]
+    async fn bulk_update_timing_of_1000_rows_on_a_file_database() {
+        let dir = std::env::temp_dir().join(format!("banto-bulk-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::init_db(dir.join("timing.db")).await.unwrap();
+        let svc = ItemsService::new(db.clone());
+        let audit = crate::audit::AuditLogService::new(db);
+        let all = svc
+            .list(ListParams {
+                pagination: Some(Pagination {
+                    offset: 0,
+                    limit: MAX_BULK_UPDATE_ROWS as u64,
+                }),
+                ..ListParams::default()
+            })
+            .await
+            .unwrap()
+            .rows;
+        assert_eq!(all.len(), MAX_BULK_UPDATE_ROWS);
+        let rows: Vec<(i64, i64)> = all.iter().map(|row| (row.id, row.version)).collect();
+        let actor = banto_admin_services::audit::AuditActor {
+            username: "alice".to_string(),
+            id: Some(1),
+            role: "editor".to_string(),
+            kind: "user".to_string(),
+            uid: None,
+        };
+        for round in 0..3 {
+            let rows: Vec<(i64, i64)> = rows.iter().map(|&(id, v)| (id, v + round)).collect();
+            let request = bulk_request(&rows, json!({ "price": 77 + round, "stock": 900 + round }));
+            let started = std::time::Instant::now();
+            let updated = svc.bulk_update(&request).await.unwrap();
+            let update = started.elapsed();
+            let audit_rows = item_bulk_update_audit_rows(&updated);
+            assert_eq!(audit_rows.len(), MAX_BULK_UPDATE_ROWS);
+            assert!(
+                banto_server::routes::record_writes_as(
+                    &audit,
+                    Some(&actor),
+                    "rest",
+                    "update",
+                    RESOURCE,
+                    audit_rows
+                )
+                .await
+            );
+            let total = started.elapsed();
+            println!(
+                "bulk update of {MAX_BULK_UPDATE_ROWS} rows, round {round}: update {update:?}, with audit {total:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // --- Issue #1361: the trash ---------------------------------------------

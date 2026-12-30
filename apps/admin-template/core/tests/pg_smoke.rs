@@ -20,7 +20,8 @@ use admin_template_core::audit::{AuditEntry, AuditLogService};
 use admin_template_core::backup::BackupService;
 use admin_template_core::db::{init_db_from_target, init_db_from_target_with_pg_max_connections};
 use admin_template_core::items::{
-    BulkDeleteItem, BulkDeleteTarget, ImportResult, ItemImportRow, ItemInput, ItemsService,
+    BulkDeleteItem, BulkDeleteTarget, BulkUpdateRequest, ImportResult, ItemImportRow, ItemInput,
+    ItemsService,
 };
 use admin_template_core::settings::SettingsService;
 use admin_template_core::users::{Role, UserKind, UsersService};
@@ -186,6 +187,100 @@ async fn app_layer_crud_round_trips_on_postgres() {
         .expect("items list after delete");
     assert_eq!(after_delete.total_count, 1_000);
 
+    // --- items bulk update (Issue #1362): the Postgres arm of the transaction
+    // (`ORDER BY id FOR UPDATE` read of the ids, then one
+    // `UPDATE ... WHERE id IN (...) RETURNING`). Its three rows are deleted
+    // at the end, so the table is at the 1,000 seeded rows again.
+    let mut bulk = Vec::new();
+    for name in ["一括更新A", "一括更新B", "一括更新C"] {
+        bulk.push(
+            items
+                .create(ItemInput {
+                    name: name.to_string(),
+                    price: 1,
+                    stock: 1,
+                    version: None,
+                })
+                .await
+                .expect("create bulk update row"),
+        );
+    }
+    let bulk_update = |last_version: i64| {
+        BulkUpdateRequest::from_value(serde_json::json!({
+            "kind": "ids",
+            // Named in the other order than the ids.
+            "items": [
+                { "id": bulk[2].id, "version": last_version },
+                { "id": bulk[1].id, "version": 1 },
+                { "id": bulk[0].id, "version": 1 },
+            ],
+            "changes": { "price": 1, "stock": 42 },
+        }))
+        .expect("bulk update request")
+    };
+    let stale_update = items.bulk_update(&bulk_update(9)).await;
+    assert!(
+        matches!(stale_update, Err(banto_core::BantoError::Conflict { .. })),
+        "a stale version must refuse the whole bulk update, got {stale_update:?}"
+    );
+    for row in &bulk {
+        assert_eq!(
+            &items.get(row.id).await.expect("row after a refusal"),
+            row,
+            "the bulk update is all-or-nothing"
+        );
+    }
+    // One row already has the stock: it is left alone.
+    let already = items
+        .update(
+            bulk[1].id,
+            ItemInput {
+                name: bulk[1].name.clone(),
+                price: 1,
+                stock: 42,
+                version: Some(1),
+            },
+        )
+        .await
+        .expect("single update before the bulk update");
+    let request = BulkUpdateRequest::from_value(serde_json::json!({
+        "kind": "ids",
+        "items": [
+            { "id": bulk[2].id, "version": 1 },
+            { "id": bulk[1].id, "version": 2 },
+            { "id": bulk[0].id, "version": 1 },
+        ],
+        "changes": { "price": 1, "stock": 42 },
+    }))
+    .expect("bulk update request");
+    let bulk_updated = items.bulk_update(&request).await.expect("bulk update");
+    assert_eq!(bulk_updated.unchanged, 1);
+    assert_eq!(
+        bulk_updated
+            .changed
+            .iter()
+            .map(|(before, after)| (before.id, before.stock, after.stock, after.version))
+            .collect::<Vec<_>>(),
+        vec![(bulk[0].id, 1, 42, 2), (bulk[2].id, 1, 42, 2)],
+        "the written rows, in the order of the ids"
+    );
+    assert_eq!(
+        items.get(bulk[1].id).await.expect("the untouched row"),
+        already
+    );
+    items
+        .bulk_delete(&BulkDeleteTarget::Ids {
+            items: bulk
+                .iter()
+                .map(|row| BulkDeleteItem {
+                    id: row.id,
+                    version: None,
+                })
+                .collect(),
+        })
+        .await
+        .expect("remove the bulk update rows");
+
     // --- items bulk delete (Issue #713): the Postgres arm of the transaction --
     // (FOR UPDATE read of the ids, then a chunked `DELETE ... WHERE id IN`).
     // Leaves the table at the 1,000 seeded rows again.
@@ -245,6 +340,92 @@ async fn app_layer_crud_round_trips_on_postgres() {
         .await
         .expect("items list after bulk delete");
     assert_eq!(after_bulk.total_count, 1_000);
+
+    // --- items bulk update against bulk delete (Issue #1362): the same 600 rows
+    // - two `SELECT ... FOR UPDATE` chunks each - named in opposite orders by
+    // two requests at the same time. Both lock in the order of the ids, so one
+    // waits for the other and is then refused as a whole; locking in the order
+    // of the request could end in a deadlock (a `Storage` error).
+    for round in 0..4 {
+        let rows = (0..600)
+            .map(|n| ItemImportRow {
+                id: None,
+                name: format!("同時{round}-{n}"),
+                price: 1,
+                stock: 1,
+            })
+            .collect();
+        let seeded = items.import(rows).await.expect("seed concurrent rows");
+        assert!(seeded.errors.is_empty());
+        let concurrent = || async {
+            let mut rows = items
+                .list(ListParams::default())
+                .await
+                .expect("list concurrent rows")
+                .rows;
+            rows.retain(|row| row.name.starts_with("同時"));
+            rows.sort_by_key(|row| row.id);
+            rows
+        };
+        let before = concurrent().await;
+        assert_eq!(before.len(), 600);
+        let request = BulkUpdateRequest::from_value(serde_json::json!({
+            "kind": "ids",
+            "items": before
+                .iter()
+                .map(|row| serde_json::json!({ "id": row.id, "version": row.version }))
+                .collect::<Vec<_>>(),
+            "changes": { "stock": 7 },
+        }))
+        .expect("concurrent bulk update request");
+        let target = BulkDeleteTarget::Ids {
+            items: before
+                .iter()
+                .rev()
+                .map(|row| BulkDeleteItem {
+                    id: row.id,
+                    version: Some(row.version),
+                })
+                .collect(),
+        };
+        // Each goes first in half of the rounds.
+        let (update, delete) = if round % 2 == 0 {
+            tokio::join!(items.bulk_update(&request), items.bulk_delete(&target))
+        } else {
+            let (delete, update) =
+                tokio::join!(items.bulk_delete(&target), items.bulk_update(&request));
+            (update, delete)
+        };
+        let after = concurrent().await;
+        match (update, delete) {
+            (Ok(updated), Err(banto_core::BantoError::Conflict { .. })) => {
+                assert_eq!((updated.changed.len(), updated.unchanged), (600, 0));
+                assert_eq!(after.len(), 600, "the refused delete removed nothing");
+                assert!(after.iter().all(|row| (row.stock, row.version) == (7, 2)));
+                items
+                    .bulk_delete(&BulkDeleteTarget::Ids {
+                        items: after
+                            .iter()
+                            .map(|row| BulkDeleteItem {
+                                id: row.id,
+                                version: Some(row.version),
+                            })
+                            .collect(),
+                    })
+                    .await
+                    .expect("remove the concurrent rows");
+            }
+            (Err(banto_core::BantoError::Conflict { .. }), Ok(deleted)) => {
+                assert_eq!(deleted.len(), 600);
+                assert!(after.is_empty(), "the refused update left no row behind");
+            }
+            (update, delete) => panic!(
+                "exactly one must win and the other be a conflict: update {:?}, delete {:?}",
+                update.map(|updated| updated.changed.len()),
+                delete.map(|ids| ids.len())
+            ),
+        }
+    }
 
     // --- items import: round-trip + all-or-nothing rollback (spec M15) --------
     // Exercises `import_apply_postgres` - the hand-written Postgres mirror of

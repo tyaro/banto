@@ -2,8 +2,8 @@ use super::*;
 use banto_server::routes::machine_tokens::{require_auth_or_machine, MachineAccess, MachineTokens};
 
 /// Machine credentials work only on these item routes. In particular they
-/// cannot import a streamed body, bulk delete, restore from the trash, or
-/// manage other tokens.
+/// cannot import a streamed body, bulk delete, bulk update, restore from the
+/// trash, or manage other tokens.
 const MACHINE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/items/{id}"),
     ("PUT", "/api/items/{id}"),
@@ -197,6 +197,39 @@ async fn items_bulk_delete(
     Ok(Json(crate::items::BulkDeleteResult::from(&deleted)))
 }
 
+/// `POST /api/items/bulk-update` (Issue #1362,
+/// `docs/design/bulk-edit-design.md` §4-§5): set the same values on many
+/// items in one all-or-nothing transaction, `editor`+ (same
+/// `ItemsWriteState`/`RoleGuard` as the other write routes), no machine
+/// token. The body is a [`crate::items::BulkUpdateRequest`]
+/// (`{ kind: "ids", items: [{ id, version }], changes }`), read by
+/// [`crate::items::BulkUpdateRequest::from_value`] so a body of the wrong
+/// shape is the usual `ErrorBody` (`400 bad_request`) - the same answer the
+/// Tauri `items_bulk_update` command gives. The answer is
+/// `{ updated, unchanged }`.
+///
+/// A stale version or a missing id is a `409` `conflict`, a rule broken a
+/// `422`; either way nothing changes and nothing is audited. A `5xx` (or no
+/// answer) does not tell whether the rows changed: the client reads them
+/// again and never resends by itself (design §6). A success
+/// writes one `action: "update"` entry for each row that was WRITTEN
+/// ([`crate::items::item_bulk_update_audit_rows`]: a single update's detail
+/// plus `bulk: { id, count }`) in one `record_writes`, and none for a row
+/// that already had the values.
+async fn items_bulk_update(
+    State(state): State<ItemsWriteState>,
+    axum::Extension(actor): axum::Extension<AuditActor>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<crate::items::BulkUpdateResult>, ApiError> {
+    let request = crate::items::BulkUpdateRequest::from_value(body)?;
+    let updated = state.items.bulk_update(&request).await?;
+    let rows = crate::items::item_bulk_update_audit_rows(&updated);
+    if !rows.is_empty() {
+        banto_server::routes::record_writes(&state.audit, &actor, "update", "items", rows).await;
+    }
+    Ok(Json(crate::items::BulkUpdateResult::from(&updated)))
+}
+
 /// `POST /api/items/restore` (Issue #1361): put deleted items back from the
 /// trash in one all-or-nothing transaction, `editor`+ (who may delete may
 /// restore; a machine token may not - the route is not in
@@ -351,6 +384,7 @@ fn items_write_router(
             )),
         )
         .route("/api/items/bulk-delete", post(items_bulk_delete))
+        .route("/api/items/bulk-update", post(items_bulk_update))
         .route("/api/items/restore", post(items_restore))
         .with_state(state)
         .layer(middleware::from_fn_with_state(
