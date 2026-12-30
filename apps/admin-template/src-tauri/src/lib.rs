@@ -73,7 +73,7 @@ use admin_template_core::system_info::SystemInfoService;
 #[cfg(feature = "system-metrics")]
 use admin_template_core::system_metrics::SystemMetricsSampler;
 use admin_template_core::trash_wiring::{
-    PurgeResult, TrashListRow, TrashParts, TrashResources, TrashWiring,
+    PurgeResult, TrashListRow, TrashParts, TrashResources, TrashWiring, RESOURCE as TRASH_RESOURCE,
 };
 use admin_template_core::ui_settings::{UiSetting, UiSettingRevision, UiSettingsOwner};
 use admin_template_core::users::{
@@ -4499,12 +4499,7 @@ async fn trash_resources(state: State<'_, AppState>) -> Result<TrashResources, B
 }
 
 async fn trash_resources_body(state: &AppState) -> Result<TrashResources, BantoError> {
-    require_role(
-        state,
-        Role::Viewer,
-        admin_template_core::trash_wiring::RESOURCE,
-    )
-    .await?;
+    require_role(state, Role::Viewer, TRASH_RESOURCE).await?;
     Ok(state.trash.resources())
 }
 
@@ -4525,12 +4520,7 @@ async fn trash_list_body(
     state: &AppState,
     params: ListParams,
 ) -> Result<banto_core::ListResult<TrashListRow>, BantoError> {
-    require_role(
-        state,
-        Role::Admin,
-        admin_template_core::trash_wiring::RESOURCE,
-    )
-    .await?;
+    require_role(state, Role::Admin, TRASH_RESOURCE).await?;
     state.trash.list(params).await
 }
 
@@ -4550,12 +4540,7 @@ async fn trash_purge_body(
     state: &AppState,
     trash_ids: Vec<i64>,
 ) -> Result<PurgeResult, BantoError> {
-    let actor = require_role(
-        state,
-        Role::Admin,
-        admin_template_core::trash_wiring::RESOURCE,
-    )
-    .await?;
+    let actor = require_role(state, Role::Admin, TRASH_RESOURCE).await?;
     let purged = state.trash.purge(&trash_ids).await?;
     record_ok(
         &state.audit,
