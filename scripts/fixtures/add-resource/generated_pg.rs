@@ -110,16 +110,16 @@ async fn generated_resources_round_trip_through_the_trash_on_postgres() {
     assert_eq!(first.version, 2);
     let second = memos.create(sparse("空の欄")).await.expect("create");
     assert_eq!((second.pages, second.due_on.as_deref()), (None, None));
-    for (id, version) in [(first.id, Some(1)), (i64::MAX, None)] {
-        let refused = memos.delete_as(id, version, Some("pg")).await;
-        assert!(
-            matches!(
-                refused,
-                Err(BantoError::Conflict { .. } | BantoError::NotFound { .. })
-            ),
-            "{refused:?}"
-        );
-    }
+    let stale = memos.delete_as(first.id, Some(1), Some("pg")).await;
+    assert!(
+        matches!(stale, Err(BantoError::Conflict { .. })),
+        "{stale:?}"
+    );
+    let missing = memos.delete_as(i64::MAX, None, Some("pg")).await;
+    assert!(
+        matches!(missing, Err(BantoError::NotFound { .. })),
+        "{missing:?}"
+    );
     assert!(copies(pool, "memos").await.is_empty());
 
     // --- delete -> restore, one row then both ---------------------------------
@@ -144,10 +144,14 @@ async fn generated_resources_round_trip_through_the_trash_on_postgres() {
         to_trash(&memos, &second).await,
         to_trash(&memos, &first).await,
     ];
-    // In the order asked.
+    assert!(trash_ids[0] < trash_ids[1]);
+    // In the order asked, not in the order of the trash ids.
     assert_eq!(
-        memos.restore(&trash_ids).await.expect("restore both"),
-        [second.clone(), first.clone()]
+        memos
+            .restore(&[trash_ids[1], trash_ids[0]])
+            .await
+            .expect("restore both"),
+        [first.clone(), second.clone()]
     );
     assert_eq!(memos.get(second.id).await.expect("restored"), second);
     assert!(copies(pool, "memos").await.is_empty());
@@ -200,6 +204,8 @@ async fn generated_resources_round_trip_through_the_trash_on_postgres() {
             .expect("write the copy");
     };
     set_snapshot(copy.to_string()).await;
+    let renamed = copies(pool, "memos").await;
+    assert_ne!(renamed, before);
     match memos.restore(&trash_ids).await {
         Err(BantoError::Validation { field_errors }) => {
             assert_eq!(field_errors[0].field, "trashIds");
@@ -207,7 +213,7 @@ async fn generated_resources_round_trip_through_the_trash_on_postgres() {
         other => panic!("expected a validation error, got {other:?}"),
     }
     assert_eq!(ids(&memos).await, [third.id], "nothing came back");
-    assert_eq!(copies(pool, "memos").await.len(), 2);
+    assert_eq!(copies(pool, "memos").await, renamed);
     set_snapshot(original.clone()).await;
     assert_eq!(
         memos.restore(&trash_ids).await.expect("restore both"),
