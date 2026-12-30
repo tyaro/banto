@@ -2205,7 +2205,40 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				await page.unroute('**/api/trash/resources');
 			}
 
-			// (e) 390px: the toast and its buttons stay inside the screen.
+			// (e) The trash id never reaches the page (a proxy that drops the
+			// header): the first delete has neither a confirmation nor undo, and the
+			// confirmation is back for the next one.
+			let hiddenId = 0;
+			await page.route(`**/api/items/${idA}?*`, async (route) => {
+				if (route.request().method() !== 'DELETE') return route.fallback();
+				const response = await route.fetch();
+				const headers = response.headers();
+				hiddenId = Number(headers['x-banto-trash-id']);
+				delete headers['x-banto-trash-id'];
+				await route.fulfill({ response, headers });
+			});
+			try {
+				await openDetail(page, idA, `${NAME}-A`);
+				await formDelete(page).click();
+				await expect(page).toHaveURL(/\/items$/);
+				await expect(deletedToast(page)).toBeVisible();
+				await expect(undoOf(deletedToast(page))).toHaveCount(0);
+				expect(hiddenId).toBeGreaterThan(0);
+				expect((await api('POST', '/api/items/restore', { trashIds: [hiddenId] })).status).toBe(
+					200
+				);
+				await page.goBack();
+				// By role: the list's own "商品名" column is there until it is gone.
+				await expect(page.getByRole('textbox', { name: '商品名' })).toHaveValue(`${NAME}-A`);
+				await formDelete(page).click();
+				await expect(confirmDialog.getByText('削除しますか？', { exact: true })).toBeVisible();
+				await confirmDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+				await expect(confirmDialog).toBeHidden();
+			} finally {
+				await page.unroute(`**/api/items/${idA}?*`);
+			}
+
+			// (f) 390px: the toast and its buttons stay inside the screen.
 			await page.setViewportSize({ width: 390, height: 800 });
 			await openDetail(page, idA, `${NAME}-A`);
 			await formDelete(page).click();
@@ -2224,7 +2257,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(page.getByText('元に戻しました', { exact: true })).toBeVisible();
 			if (viewport) await page.setViewportSize(viewport);
 
-			// (f) A logout takes the toast away: the next person cannot restore in
+			// (g) A logout takes the toast away: the next person cannot restore in
 			// this one's name. (A context of its own - the shared page stays logged in.)
 			const context = await browser.newContext({ reducedMotion: 'reduce' });
 			const other = await context.newPage();

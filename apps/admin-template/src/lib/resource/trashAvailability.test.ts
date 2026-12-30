@@ -54,6 +54,25 @@ describe('createTrashAvailability (#1361)', () => {
 		expect(read).toHaveBeenCalledTimes(2);
 	});
 
+	it('says no for a resource whose delete reported no trash id, until the next login', async () => {
+		const read = vi.fn(async () => ['items', 'orders']);
+		const login = session();
+		const trash = createTrashAvailability({ read, ...login });
+		trash.prime();
+		await settled();
+		trash.distrust('items');
+		expect(trash.uses('items')).toBe(false);
+		expect(trash.uses('orders')).toBe(true);
+		trash.prime();
+		await settled();
+		expect(trash.uses('items')).toBe(false);
+
+		login.state.login = 2;
+		trash.prime();
+		await settled();
+		expect(trash.uses('items')).toBe(true);
+	});
+
 	it('a failed read means no, and is not asked again in the same login', async () => {
 		const read = vi.fn(async (): Promise<string[]> => {
 			throw new Error('404');

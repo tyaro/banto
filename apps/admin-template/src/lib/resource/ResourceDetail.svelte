@@ -802,6 +802,8 @@
 			}
 			return;
 		}
+		// The answer promised a trash id and none arrived: confirm the next ones.
+		if (trashed.id === null) trashAvailability.distrust(def.name);
 		// No id (a resource without the trash, an older server), or "undo" cannot
 		// be offered: the plain notice, as before.
 		if (

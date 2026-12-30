@@ -31,6 +31,13 @@ export interface TrashAvailability {
 	prime(): void;
 	/** Does the answer read for the CURRENT login name `resource`? Ask at the press. */
 	uses(resource: string): boolean;
+	/**
+	 * A delete of `resource` succeeded but no trash id reached this screen (a
+	 * proxy or a cross-origin answer that hides the header): it cannot offer
+	 * "undo", so `uses` says "no" for the rest of this login and the
+	 * confirmation is back.
+	 */
+	distrust(resource: string): void;
 }
 
 export function createTrashAvailability<Scope>(
@@ -40,7 +47,7 @@ export function createTrashAvailability<Scope>(
 	// arrived, or failed).
 	let scope: Scope | null = null;
 	let primed = false;
-	let resources: ReadonlySet<string> | null = null;
+	let resources: Set<string> | null = null;
 	// Only the latest read may write.
 	let latest = 0;
 
@@ -76,6 +83,9 @@ export function createTrashAvailability<Scope>(
 				deps.isCurrent(scope) &&
 				resources.has(resource)
 			);
+		},
+		distrust(resource: string): void {
+			if (scope !== null && deps.isCurrent(scope)) resources?.delete(resource);
 		}
 	};
 }
