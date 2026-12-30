@@ -1,4 +1,4 @@
-- chore(audit): `zbus` を 5.19.2、`zvariant` を 5.15.2 へ更新した（Linux のビルドだけに入る）。12/29 に公開された RUSTSEC-2026-0740（`zbus`）と RUSTSEC-2026-0741（`zvariant`）への対応で、#1448 の CI で検出した。`Cargo.lock` だけの変更。RUSTSEC-2026-0724 は 6.9.0 以降でしか直らないので、除外は残す。
-  - **消費側への注意**: 自分の `Cargo.lock` を持つアプリは、`cargo update -p zbus -p zvariant` で同じ版以上へ上げる。
+- chore(audit): `zbus` を 5.19.2、`zvariant` を 5.15.2 へ更新した（Linux のビルドだけに入る。`Cargo.lock` だけの変更）。RUSTSEC-2026-0724・RUSTSEC-2026-0740（`zbus`）と RUSTSEC-2026-0741（`zvariant`）に対応する。0724 は 5 系の修正版が無い間だけ `.cargo/audit.toml` で除外していた（#1418）が、5.19.1 で直ったので除外を外した。
+  - **消費側への注意**: 自分の `Cargo.lock` を持つアプリは、`cargo update -p zbus -p zvariant` で同じ版以上へ上げる。リリース前の main から `.cargo/audit.toml` の RUSTSEC-2026-0724 の除外を写していたら、更新したうえで外す。
   - **A（クレート）**: 変更なし。
-  - **B（コピーしたテンプレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: 変更なし（`.cargo/audit.toml` の除外は、前のリリースと同じに戻った）。
