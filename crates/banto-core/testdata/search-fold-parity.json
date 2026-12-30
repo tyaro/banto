@@ -1,0 +1,267 @@
+{
+  "$comment": "The search folding rule of Issue #1357 (docs/design/search-normalization-design.md §3), to be shared by banto-core's `search_fold::fold` (Rust), the SQLite function, the PostgreSQL expression and the TypeScript function. `cases`: `input` folds to `folded`. `matches`: the folded `value` contains the folded `query` iff `match`. All four implementations run all of them. Written by hand: do not regenerate the expected values from an implementation.",
+  "cases": [
+    { "input": "", "folded": "", "note": "empty string" },
+    { "input": "abc 123", "folded": "abc 123", "note": "already folded ASCII" },
+    {
+      "input": "アブラ部品、。・ー",
+      "folded": "アブラ部品、。・ー",
+      "note": "already folded Japanese"
+    },
+    {
+      "input": "｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ",
+      "folded": "。「」、・ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン",
+      "note": "every half-width kana and punctuation, U+FF61..U+FF9D"
+    },
+    {
+      "input": "ｶ\uFF9Eｷ\uFF9Eｸ\uFF9Eｹ\uFF9Eｺ\uFF9Eｻ\uFF9Eｼ\uFF9Eｽ\uFF9Eｾ\uFF9Eｿ\uFF9Eﾀ\uFF9Eﾁ\uFF9Eﾂ\uFF9Eﾃ\uFF9Eﾄ\uFF9Eﾊ\uFF9Eﾋ\uFF9Eﾌ\uFF9Eﾍ\uFF9Eﾎ\uFF9Eｳ\uFF9Eﾜ\uFF9Eｦ\uFF9E",
+      "folded": "ガギグゲゴザジズゼゾダヂヅデドバビブベボヴヷヺ",
+      "note": "every half-width kana that takes a dakuten"
+    },
+    {
+      "input": "ﾊ\uFF9Fﾋ\uFF9Fﾌ\uFF9Fﾍ\uFF9Fﾎ\uFF9F",
+      "folded": "パピプペポ",
+      "note": "every half-width kana that takes a handakuten"
+    },
+    {
+      "input": "カ\u3099キ\u3099ク\u3099ケ\u3099コ\u3099サ\u3099シ\u3099ス\u3099セ\u3099ソ\u3099タ\u3099チ\u3099ツ\u3099テ\u3099ト\u3099ハ\u3099ヒ\u3099フ\u3099ヘ\u3099ホ\u3099ウ\u3099ワ\u3099ヰ\u3099ヱ\u3099ヲ\u3099ヽ\u3099",
+      "folded": "ガギグゲゴザジズゼゾダヂヅデドバビブベボヴヷヸヹヺヾ",
+      "note": "every katakana + U+3099 pair"
+    },
+    {
+      "input": "か\u3099き\u3099く\u3099け\u3099こ\u3099さ\u3099し\u3099す\u3099せ\u3099そ\u3099た\u3099ち\u3099つ\u3099て\u3099と\u3099は\u3099ひ\u3099ふ\u3099へ\u3099ほ\u3099う\u3099わ\u3099ゐ\u3099ゑ\u3099を\u3099ゝ\u3099",
+      "folded": "ガギグゲゴザジズゼゾダヂヅデドバビブベボヴヷヸヹヺヾ",
+      "note": "every hiragana + U+3099 pair"
+    },
+    {
+      "input": "ハ\u309Aヒ\u309Aフ\u309Aヘ\u309Aホ\u309A",
+      "folded": "パピプペポ",
+      "note": "every katakana + U+309A pair"
+    },
+    {
+      "input": "は\u309Aひ\u309Aふ\u309Aへ\u309Aほ\u309A",
+      "folded": "パピプペポ",
+      "note": "every hiragana + U+309A pair"
+    },
+    {
+      "input": "ガギパヴヷヸヹヺヾ",
+      "folded": "ガギパヴヷヸヹヺヾ",
+      "note": "precomposed katakana stay"
+    },
+    { "input": "がぎぱゔゞ", "folded": "ガギパヴヾ", "note": "precomposed hiragana" },
+    { "input": "は\uFF9Fン", "folded": "パン", "note": "mixed: hiragana + half-width handakuten" },
+    { "input": "か\uFF9E", "folded": "ガ", "note": "mixed: hiragana + half-width dakuten" },
+    {
+      "input": "カ\uFF9E",
+      "folded": "ガ",
+      "note": "mixed: full-width katakana + half-width dakuten"
+    },
+    {
+      "input": "ｶ\u3099ﾊ\u309A",
+      "folded": "ガパ",
+      "note": "mixed: half-width kana + combining marks"
+    },
+    {
+      "input": "ア\uFF9E",
+      "folded": "ア\u3099",
+      "note": "no precomposed form: the half-width mark becomes U+3099"
+    },
+    { "input": "ア\u3099", "folded": "ア\u3099", "note": "no precomposed form: U+3099 stays" },
+    { "input": "カ\uFF9F", "folded": "カ\u309A", "note": "no precomposed form: handakuten" },
+    {
+      "input": "a\uFF9E1\uFF9F",
+      "folded": "a\u30991\u309A",
+      "note": "after a character that is not kana"
+    },
+    { "input": "\uFF9E\uFF9F", "folded": "\u3099\u309A", "note": "marks alone" },
+    { "input": "\u3099", "folded": "\u3099", "note": "combining dakuten alone" },
+    { "input": "カ \uFF9E", "folded": "カ \u3099", "note": "a space between: no composition" },
+    { "input": "カ\uFF9E\uFF9E", "folded": "ガ\u3099", "note": "a second mark stays" },
+    {
+      "input": "ハ\u309A\u3099",
+      "folded": "パ\u3099",
+      "note": "the first mark wins: handakuten then dakuten"
+    },
+    {
+      "input": "ハ\u3099\u309A",
+      "folded": "バ\u309A",
+      "note": "the first mark wins: dakuten then handakuten"
+    },
+    {
+      "input": "カ\u309B\u309C",
+      "folded": "カ\u309B\u309C",
+      "note": "the spacing marks U+309B / U+309C are not touched"
+    },
+    {
+      "input": "ぁぃぅぇぉっゃゅょゎゕゖ",
+      "folded": "ァィゥェォッャュョヮヵヶ",
+      "note": "small hiragana stay small"
+    },
+    { "input": "ゐゑをんゝ", "folded": "ヰヱヲンヽ", "note": "old and iteration kana" },
+    { "input": "ﾊ\uFF9F", "folded": "パ", "note": "handakuten: half-width kana and mark" },
+    { "input": "は\u309A", "folded": "パ", "note": "handakuten: hiragana and combining mark" },
+    { "input": "パ", "folded": "パ", "note": "handakuten: precomposed" },
+    {
+      "input": "は\u309Aﾊ\uFF9Fﾊ\u309Aハ\uFF9F",
+      "folded": "パパパパ",
+      "note": "handakuten: every mix of half-width and combining"
+    },
+    {
+      "input": "ゝ\u3099ゝ\uFF9Eヽ\u3099ヽ\uFF9Eゞ",
+      "folded": "ヾヾヾヾヾ",
+      "note": "voiced iteration mark, every spelling"
+    },
+    { "input": "\uFF9E", "folded": "\u3099", "note": "a half-width dakuten alone" },
+    { "input": "\uFF9F", "folded": "\u309A", "note": "a half-width handakuten alone" },
+    {
+      "input": "ゟヿㇰ",
+      "folded": "ゟヿㇰ",
+      "note": "kana ligatures and phonetic extensions are not touched"
+    },
+    {
+      "input": "ＡＢＣｘｙｚ０１９",
+      "folded": "abcxyz019",
+      "note": "full-width letters and digits"
+    },
+    {
+      "input": "！＂＃＄％＆＇（）＊＋，－．／：；＜＝＞？＠［＼］＾＿｀｛｜｝～",
+      "folded": "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~",
+      "note": "every full-width symbol"
+    },
+    { "input": "％＿＼", "folded": "%_\\", "note": "the LIKE metacharacters appear after folding" },
+    { "input": "WIDGET Ab", "folded": "widget ab", "note": "ASCII case" },
+    {
+      "input": "a\u3000b\u3000\u3000c",
+      "folded": "a b  c",
+      "note": "ideographic spaces, not collapsed"
+    },
+    {
+      "input": "①⑩㈱℡㌔㍻Ⅳ½²",
+      "folded": "①⑩㈱℡㌔㍻Ⅳ½²",
+      "note": "compatibility characters are not expanded"
+    },
+    {
+      "input": "髙﨑齋￥〜‐―−ー-",
+      "folded": "髙﨑齋￥〜‐―−ー-",
+      "note": "variants, yen, wave dash, hyphens and the long vowel stay"
+    },
+    {
+      "input": "｟｠￠￡￨",
+      "folded": "｟｠￠￡￨",
+      "note": "outside U+FF01..U+FF5E and the half-width kana"
+    },
+    { "input": "😀𠮷野家🅰", "folded": "😀𠮷野家🅰", "note": "surrogate pairs in UTF-16" },
+    {
+      "input": "ｱﾌ\uFF9Eﾗ Ａ－１\u3000あぶら",
+      "folded": "アブラ a-1 アブラ",
+      "note": "a mixed value"
+    },
+    { "input": "ÉÀÜ ΑΒΓ ДЖ", "folded": "ÉÀÜ ΑΒΓ ДЖ", "note": "case outside ASCII is not folded" },
+    { "input": "éàü Σσς", "folded": "éàü Σσς", "note": "case outside ASCII is not folded" },
+    {
+      "input": "İẞ Ⓐ\u212A\u212B",
+      "folded": "İẞ Ⓐ\u212A\u212B",
+      "note": "case outside ASCII is not folded"
+    }
+  ],
+  "matches": [
+    { "query": "アブラ", "value": "ｱﾌ\uFF9Eﾗ", "match": true, "note": "half-width kana" },
+    {
+      "query": "ｱﾌ\uFF9Eﾗ",
+      "value": "アブラ",
+      "match": true,
+      "note": "half-width kana, the other way"
+    },
+    {
+      "query": "ｱﾌ\uFF9Eﾗ",
+      "value": "ｱﾌ\uFF9Eﾗ油",
+      "match": true,
+      "note": "half-width kana inside a longer value"
+    },
+    { "query": "a1", "value": "Ａ１", "match": true, "note": "full-width letters and digits" },
+    {
+      "query": "Ａ１",
+      "value": "a1",
+      "match": true,
+      "note": "full-width letters and digits, the other way"
+    },
+    { "query": "-", "value": "－", "match": true, "note": "full-width hyphen-minus" },
+    { "query": "widget", "value": "ＷＩＤＧＥＴ", "match": true, "note": "case" },
+    { "query": "あぶら", "value": "アブラ", "match": true, "note": "hiragana and katakana" },
+    {
+      "query": "アブラ",
+      "value": "あぶら",
+      "match": true,
+      "note": "hiragana and katakana, the other way"
+    },
+    { "query": "いすゞ", "value": "イスヾ", "match": true, "note": "voiced iteration mark" },
+    { "query": "こゝろ", "value": "コヽロ", "match": true, "note": "iteration mark" },
+    { "query": "a b", "value": "a\u3000b", "match": true, "note": "ideographic space" },
+    {
+      "query": "a b",
+      "value": "a\u3000\u3000b",
+      "match": false,
+      "note": "the number of spaces is kept"
+    },
+    { "query": "が", "value": "か\u3099", "match": true, "note": "decomposed dakuten" },
+    {
+      "query": "ケーブル",
+      "value": "ｹｰﾌ\uFF9Eﾙ",
+      "match": true,
+      "note": "half-width long vowel mark"
+    },
+    {
+      "query": "サ-バ-",
+      "value": "サーバー",
+      "match": false,
+      "note": "long vowel mark and hyphen"
+    },
+    { "query": "サ‐バ―", "value": "サーバー", "match": false, "note": "other dashes" },
+    { "query": "A-1", "value": "Aー1", "match": false, "note": "hyphen and long vowel mark" },
+    { "query": "￥", "value": "\\", "match": false, "note": "yen sign" },
+    {
+      "query": "サーバ",
+      "value": "サーバー",
+      "match": true,
+      "note": "a partial match already finds it"
+    },
+    {
+      "query": "サーバー",
+      "value": "サーバ",
+      "match": false,
+      "note": "a trailing long vowel mark is not ignored"
+    },
+    { "query": "山田太郎", "value": "山田 太郎", "match": false, "note": "spaces are not ignored" },
+    { "query": "アフラ", "value": "アブラ", "match": false, "note": "dakuten is not ignored" },
+    {
+      "query": "カ",
+      "value": "ｶ\uFF9E",
+      "match": false,
+      "note": "dakuten is not ignored, half-width value"
+    },
+    {
+      "query": "ヴァイオリン",
+      "value": "バイオリン",
+      "match": false,
+      "note": "different spelling"
+    },
+    { "query": "キャノン", "value": "キヤノン", "match": false, "note": "small kana" },
+    { "query": "ハナヂ", "value": "ハナジ", "match": false, "note": "ヂ and ジ" },
+    { "query": "高橋", "value": "髙橋", "match": false, "note": "old character form" },
+    { "query": "崎", "value": "﨑", "match": false, "note": "variant character" },
+    { "query": "斎藤", "value": "齋藤", "match": false, "note": "variant character" },
+    { "query": "1", "value": "①", "match": false, "note": "enclosed digit" },
+    { "query": "(株)", "value": "㈱", "match": false, "note": "enclosed ideograph" },
+    { "query": "TEL", "value": "℡", "match": false, "note": "square letters" },
+    { "query": "キロ", "value": "㌔", "match": false, "note": "square katakana" },
+    { "query": "平成", "value": "㍻", "match": false, "note": "era name" },
+    { "query": "2024", "value": "2024", "match": true, "note": "digits are unchanged" },
+    { "query": "é", "value": "É", "match": false, "note": "case outside ASCII" },
+    {
+      "query": "cafÉ",
+      "value": "ＣＡＦÉ",
+      "match": true,
+      "note": "ASCII letters fold around a letter that does not"
+    }
+  ]
+}
