@@ -209,7 +209,9 @@ async fn items_bulk_delete(
 /// `{ updated, unchanged }`.
 ///
 /// A stale version or a missing id is a `409` `conflict`, a rule broken a
-/// `422`; either way nothing changes and nothing is audited. A success
+/// `422`; either way nothing changes and nothing is audited. A `5xx` (or no
+/// answer) does not tell whether the rows changed: the client reads them
+/// again and never resends by itself (design §6). A success
 /// writes one `action: "update"` entry for each row that was WRITTEN
 /// ([`crate::items::item_bulk_update_audit_rows`]: a single update's detail
 /// plus `bulk: { id, count }`) in one `record_writes`, and none for a row

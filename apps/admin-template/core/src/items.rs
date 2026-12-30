@@ -1557,8 +1557,15 @@ impl ItemsService {
     ///   update answers) or a row that is gone (no `current`).
     /// - `Validation`: see [`bulk_update_validation_error`].
     ///
-    /// On every error nothing changes. Emits one `resource_changed` event
-    /// for the whole request, and none when no row was written. The service
+    /// On those three nothing changes. **Any other error (`Storage`) is an
+    /// unknown outcome**: usually the transaction was rolled back, but when
+    /// only the answer to the COMMIT was lost every row is changed - and then
+    /// there is no event and no audit row either. A caller must not say
+    /// "nothing was changed" or send the request again by itself; it reads
+    /// the rows again (design §6).
+    ///
+    /// Emits one `resource_changed` event for the whole request, and none
+    /// when no row was written. The service
     /// stays audit-unaware: the wiring turns the answer into audit rows with
     /// [`item_bulk_update_audit_rows`].
     pub async fn bulk_update(

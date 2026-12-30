@@ -341,6 +341,92 @@ async fn app_layer_crud_round_trips_on_postgres() {
         .expect("items list after bulk delete");
     assert_eq!(after_bulk.total_count, 1_000);
 
+    // --- items bulk update against bulk delete (Issue #1362): the same 600 rows
+    // - two `SELECT ... FOR UPDATE` chunks each - named in opposite orders by
+    // two requests at the same time. Both lock in the order of the ids, so one
+    // waits for the other and is then refused as a whole; locking in the order
+    // of the request could end in a deadlock (a `Storage` error).
+    for round in 0..4 {
+        let rows = (0..600)
+            .map(|n| ItemImportRow {
+                id: None,
+                name: format!("同時{round}-{n}"),
+                price: 1,
+                stock: 1,
+            })
+            .collect();
+        let seeded = items.import(rows).await.expect("seed concurrent rows");
+        assert!(seeded.errors.is_empty());
+        let concurrent = || async {
+            let mut rows = items
+                .list(ListParams::default())
+                .await
+                .expect("list concurrent rows")
+                .rows;
+            rows.retain(|row| row.name.starts_with("同時"));
+            rows.sort_by_key(|row| row.id);
+            rows
+        };
+        let before = concurrent().await;
+        assert_eq!(before.len(), 600);
+        let request = BulkUpdateRequest::from_value(serde_json::json!({
+            "kind": "ids",
+            "items": before
+                .iter()
+                .map(|row| serde_json::json!({ "id": row.id, "version": row.version }))
+                .collect::<Vec<_>>(),
+            "changes": { "stock": 7 },
+        }))
+        .expect("concurrent bulk update request");
+        let target = BulkDeleteTarget::Ids {
+            items: before
+                .iter()
+                .rev()
+                .map(|row| BulkDeleteItem {
+                    id: row.id,
+                    version: Some(row.version),
+                })
+                .collect(),
+        };
+        // Each goes first in half of the rounds.
+        let (update, delete) = if round % 2 == 0 {
+            tokio::join!(items.bulk_update(&request), items.bulk_delete(&target))
+        } else {
+            let (delete, update) =
+                tokio::join!(items.bulk_delete(&target), items.bulk_update(&request));
+            (update, delete)
+        };
+        let after = concurrent().await;
+        match (update, delete) {
+            (Ok(updated), Err(banto_core::BantoError::Conflict { .. })) => {
+                assert_eq!((updated.changed.len(), updated.unchanged), (600, 0));
+                assert_eq!(after.len(), 600, "the refused delete removed nothing");
+                assert!(after.iter().all(|row| (row.stock, row.version) == (7, 2)));
+                items
+                    .bulk_delete(&BulkDeleteTarget::Ids {
+                        items: after
+                            .iter()
+                            .map(|row| BulkDeleteItem {
+                                id: row.id,
+                                version: Some(row.version),
+                            })
+                            .collect(),
+                    })
+                    .await
+                    .expect("remove the concurrent rows");
+            }
+            (Err(banto_core::BantoError::Conflict { .. }), Ok(deleted)) => {
+                assert_eq!(deleted.len(), 600);
+                assert!(after.is_empty(), "the refused update left no row behind");
+            }
+            (update, delete) => panic!(
+                "exactly one must win and the other be a conflict: update {:?}, delete {:?}",
+                update.map(|updated| updated.changed.len()),
+                delete.map(|ids| ids.len())
+            ),
+        }
+    }
+
     // --- items import: round-trip + all-or-nothing rollback (spec M15) --------
     // Exercises `import_apply_postgres` - the hand-written Postgres mirror of
     // the SQLite transaction body that no other test or CI path reached
