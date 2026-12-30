@@ -5,7 +5,8 @@
 	`<ResourceDetail resource={definition} id={…}>`: `id === null` creates a new
 	record, any other value edits that record. It owns `createFormResource` +
 	`BantoForm`, the unsaved-changes guard, save / delete and the viewer's
-	read-only form; what is offered follows `resourcePermissions` (ADR-0030 §5 —
+	read-only form (no save button; a new record without `create` shows only
+	that it is not allowed); what is offered follows `resourcePermissions` (ADR-0030 §5 —
 	hidden, not disabled; the server's `RoleGuard` / Tauri's `require_role`
 	stay the real check, conventions §1).
 
@@ -13,7 +14,7 @@
 	it renders the form panel and then `after`, as siblings, into whatever the
 	host puts around them - a route (`/<path>/[id]`, `/<path>/new`) or the
 	list's drawer (#591, `ResourceListPage`). The host owns the heading
-	(`resource.createTitle` / `resource.editTitle`).
+	(`resource.createTitle`, or `recordPageTitle` for a record).
 
 	In a drawer the host passes `onClose` (and `onSaved` / `onDeleted`): the
 	"back to list" controls become "close" buttons that call it, a save or a
@@ -113,7 +114,8 @@
 	import { isInternalFailure, loadFailureDescription, loadFailureDetail } from './loadFailure';
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
 	import { offerUndoDelete, trashAvailability } from '#lib/banto/trashUndo.js';
-	import { deleteConfirmSkipped, deleteUndoable, pressedByPointer } from './trashAvailability';
+	import { deleteConfirmSkipped, deleteFate, pressedByPointer } from './trashAvailability';
+	import { deleteConfirmText, deleteTargetName } from './deleteConfirmText';
 
 	// Silent once the user this screen was built for is gone (#1326).
 	const notify = createUserNotify();
@@ -175,9 +177,8 @@
 
 	// ADR-0030 §5. Spec M10 RBAC: a `viewer` can still open an existing
 	// record to look at it, but may not save or delete. `BantoForm`'s
-	// `submitting` prop disables every field AND the submit button together
-	// (there is no separate "read-only" prop), so passing it for a role that
-	// may not save doubles as "make the whole form read-only".
+	// `readOnly` disables every field and leaves the save button and the
+	// required marks out.
 	const perms = $derived(resourcePermissions(def, sessionStore.role));
 	const canSave = $derived(isNew ? perms.create : perms.edit);
 
@@ -619,6 +620,7 @@
 		// a second save must neither create it again nor start over.
 		if (isNew && creating) return;
 		if (isNew && fileField) creating = true;
+		saves += 1;
 		try {
 			const toSend = isNew
 				? values
@@ -626,6 +628,7 @@
 			await submitValues(formResource, toSend, retried);
 		} finally {
 			creating = false;
+			saves -= 1;
 		}
 	}
 
@@ -637,6 +640,14 @@
 
 	/** A create (with the upload of its files) is under way: further saves are turned away. */
 	let creating = $state(false);
+	/**
+	 * Saves under way, up to the moment `base` is the saved record (a re-read may
+	 * follow the answer, when `saving` is already false; a re-send is nested).
+	 * No delete starts meanwhile: it would name, and be checked against, a
+	 * record that is about to change.
+	 */
+	let saves = $state(0);
+	const deleteBlocked = $derived(saves > 0 || resolving);
 
 	async function submitValues(
 		resourceForm: NonNullable<typeof formResource>,
@@ -741,7 +752,7 @@
 	let deleting = false;
 
 	async function handleDelete(event: MouseEvent) {
-		if (isNew || !formResource || !perms.delete || deleting) return;
+		if (isNew || !formResource || !perms.delete || deleting || deleteBlocked) return;
 		deleting = true;
 		try {
 			await deleteRecord(formResource, pressedByPointer(event));
@@ -762,26 +773,33 @@
 			provider: getDataProvider()
 		};
 		const unsaved = guard.pending;
+		// Fixed before the dialog: what was confirmed is what is sent, by the
+		// session that was asked ("undo" belongs to it alone).
+		const asked = base;
+		const sentAs = currentSessionScope();
 		const skipped = deleteConfirmSkipped({ ...trash, unsaved, byPointer });
 		if (!skipped) {
 			const confirmed = await confirmAction({
 				title: m['common.deleteConfirmTitle'](),
-				message:
-					deleteUndoable(trash) && unsaved
-						? m['resource.deleteConfirmUnsaved']()
-						: m['resource.deleteConfirm'](),
+				message: deleteConfirmText(
+					deleteTargetName(def, { ...asked, id: parsedId }),
+					deleteFate(trash),
+					unsaved
+				),
 				confirmLabel: m['common.delete'](),
 				danger: true
 			});
 			// `destroyed`: the page may have gone while the dialog was open (the
 			// host cancels on navigation; this is the second guard).
 			if (!confirmed || destroyed) return;
+			if (!isCurrentSessionScope(sentAs) || !perms.delete || deleteBlocked) return;
+			// Not the record that was named any more: ask again, about this one.
+			// `false`: always with the dialog, whatever else has changed meanwhile.
+			if (base !== asked) return deleteRecord(form, false);
 		}
 		// Issue #638: delete only the record this form shows; a refusal
 		// (someone changed it meanwhile) shows their record instead.
-		const version = lockVersionOf(base);
-		// The session the delete goes out in: "undo" belongs to it alone.
-		const sentAs = currentSessionScope();
+		const version = lockVersionOf(asked);
 		const trashed: { id: number | null } = { id: null };
 		const removed = await form.remove({
 			...(version === undefined ? {} : { version }),
@@ -858,7 +876,14 @@
 	bind:this={formPanel}
 	onsubmit={extraKeys.length > 0 ? handleFormSubmitEvent : undefined}
 >
-	{#if isNotFoundError}
+	{#if isNew && !perms.create}
+		<!-- Opened by its address: hidden, not disabled (M10) - no form at all. -->
+		<EmptyState title={m['common.forbidden']()}>
+			{#snippet action()}
+				{@render backToList('secondary')}
+			{/snippet}
+		</EmptyState>
+	{:else if isNotFoundError}
 		<EmptyState
 			title={m['resource.notFoundTitle']({ resource: def.label })}
 			description={m['resource.notFoundDesc']()}
@@ -898,6 +923,7 @@
 			beforeFooter={shownExtras.length > 0 ? extraKeyParts : undefined}
 			submitting={(formResource?.saving ?? false) || creating || resolving || !canSave}
 			submitLabel={m['common.save']()}
+			readOnly={!canSave}
 			referenceMessages={referenceFieldMessages()}
 			fileParentId={isNew ? null : parsedId}
 			fileMessages={fileFieldMessages()}
@@ -906,7 +932,12 @@
 		>
 			<UnsavedChangesNotice pending={guard.pending} label={m['unsaved.notice']()} />
 			{#if !isNew && perms.delete}
-				<button type="button" class="banto-btn banto-btn--danger" onclick={handleDelete}>
+				<button
+					type="button"
+					class="banto-btn banto-btn--danger"
+					disabled={deleteBlocked}
+					onclick={handleDelete}
+				>
 					{m['common.delete']()}
 				</button>
 			{/if}

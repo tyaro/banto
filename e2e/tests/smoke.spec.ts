@@ -2190,7 +2190,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await page.getByLabel('価格').fill('123');
 			await formDelete(page).click();
 			await expect(
-				confirmDialog.getByText('保存していない入力があります。', { exact: false })
+				confirmDialog.getByText('保存していない入力は戻りません。', { exact: false })
 			).toBeVisible();
 			await confirmDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
 			await expect(confirmDialog).toBeHidden();
@@ -2206,7 +2206,9 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			try {
 				await openDetail(page, idB, `${NAME}-B`);
 				await formDelete(page).click();
-				await expect(confirmDialog.getByText('削除しますか？', { exact: true })).toBeVisible();
+				await expect(
+					confirmDialog.getByText(`「${NAME}-B」を削除しますか？`, { exact: true })
+				).toBeVisible();
 				await confirmDialog.getByRole('button', { name: '削除', exact: true }).click();
 				await expect(page).toHaveURL(/\/items$/);
 				await undoOf(deletedToast(page)).click();
@@ -2221,7 +2223,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await openDetail(page, idA, `${NAME}-A`);
 			await formDelete(page).focus();
 			await page.keyboard.press('Enter');
-			await expect(confirmDialog.getByText('削除しますか？', { exact: true })).toBeVisible();
+			await expect(
+				confirmDialog.getByText(
+					`「${NAME}-A」を削除しますか？ 削除したデータはごみ箱に入り、元に戻せます。`,
+					{ exact: true }
+				)
+			).toBeVisible();
 			await confirmDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
 			await expect(confirmDialog).toBeHidden();
 
@@ -2240,7 +2247,9 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			try {
 				await openDetail(page, idA, `${NAME}-A`);
 				await formDelete(page).click();
-				await expect(confirmDialog.getByText('削除しますか？', { exact: true })).toBeVisible();
+				await expect(
+					confirmDialog.getByText(`「${NAME}-A」を削除しますか？`, { exact: true })
+				).toBeVisible();
 				await confirmDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
 				await expect(confirmDialog).toBeHidden();
 			} finally {
@@ -2270,7 +2279,9 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				// By role: the list's own "商品名" column is there until it is gone.
 				await expect(page.getByRole('textbox', { name: '商品名' })).toHaveValue(`${NAME}-A`);
 				await formDelete(page).click();
-				await expect(confirmDialog.getByText('削除しますか？', { exact: true })).toBeVisible();
+				await expect(
+					confirmDialog.getByText(`「${NAME}-A」を削除しますか？`, { exact: true })
+				).toBeVisible();
 				await confirmDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
 				await expect(confirmDialog).toBeHidden();
 			} finally {
@@ -4070,11 +4081,26 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(viewerDrawer.getByLabel('添付ファイルをアップロード')).toHaveCount(0);
 			await expect(viewerDrawer.getByRole('button', { name: 'アップロード' })).toHaveCount(0);
 		}
-		await expect(viewerDrawer.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+		// No save button (hidden, not disabled), and nothing is marked required.
+		await expect(viewerDrawer.getByRole('button', { name: '保存', exact: true })).toHaveCount(0);
+		await expect(viewerDrawer.locator('.required')).toHaveCount(0);
 		// #1359: no "duplicate" without the create permission, and no row menu.
 		await expect(viewerDrawer.getByRole('button', { name: '複製', exact: true })).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(viewerDrawer).toBeHidden();
+
+		// Opened by address: the page is named "details", and the create page
+		// says it is not allowed instead of showing a form.
+		const viewedId = await rowItemId(anyRow);
+		await page.goto(`/items/${viewedId}`);
+		await expect(page.getByRole('heading', { name: '商品の詳細' })).toBeVisible();
+		await expect(page.getByRole('textbox', { name: '商品名' })).toBeDisabled();
+		await expect(page.getByRole('button', { name: '保存', exact: true })).toHaveCount(0);
+		await page.goto('/items/new');
+		await expect(page.getByText('この操作を行う権限がありません')).toBeVisible();
+		await expect(page.getByRole('textbox', { name: '商品名' })).toHaveCount(0);
+		await page.getByRole('link', { name: '一覧へ戻る' }).click();
+		await expect(page).toHaveURL(/\/items$/);
 		await anyRow.locator('[data-cell-field="id"]').click({ button: 'right' });
 		await expect(page.getByRole('menu')).toHaveCount(0);
 
@@ -4586,7 +4612,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(viewerDrawer.getByRole('tablist')).toHaveCount(0);
 			await expect(viewerDrawer.getByRole('tab', { name: '履歴', exact: true })).toHaveCount(0);
 			await expect(viewerDrawer.getByRole('spinbutton', { name: /^価格/ })).not.toBeEditable();
-			await expect(viewerDrawer.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+			await expect(viewerDrawer.getByRole('button', { name: '保存', exact: true })).toHaveCount(0);
 			await page.keyboard.press('Escape');
 			await expect(viewerDrawer).toBeHidden();
 		} finally {

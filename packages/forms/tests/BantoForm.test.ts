@@ -53,6 +53,25 @@ describe.each(['default', 'underline'] as const)('BantoForm (%s)', (appearance) 
 		expect(store.values.name).toBe('ペン');
 	});
 
+	it('readOnly: no submit button, no required marks, and a submit event sends nothing', async () => {
+		const onSubmit = vi.fn();
+		const { container } = renderForm({
+			schema,
+			store: createFormStore(schema, { name: 'ペン' }),
+			onSubmit,
+			readOnly: true
+		});
+
+		expect(screen.queryByRole('button', { name: '保存' })).toBeNull();
+		expect(container.querySelector('.required')).toBeNull();
+		const control = screen.getByLabelText(/商品名/) as HTMLInputElement;
+		expect(control.disabled).toBe(true);
+		expect(control.getAttribute('aria-required')).not.toBe('true');
+		expect(control.required).toBe(false);
+		await fireEvent.submit(container.querySelector('form')!);
+		expect(onSubmit).not.toHaveBeenCalled();
+	});
+
 	it('submits collected values when valid', async () => {
 		const store = createFormStore(schema);
 		const onSubmit = vi.fn();

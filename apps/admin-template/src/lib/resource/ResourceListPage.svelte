@@ -203,6 +203,8 @@
 	} from './listViews';
 	import { duplicateOffered } from './duplicate';
 	import { resourcePermissions } from './permissions';
+	import { bulkDeleteConfirmText } from './deleteConfirmText';
+	import { deleteFate } from './trashAvailability';
 	import { createRowSaveQueue } from './rowSaveQueue';
 	import ResourceClientGrid from './ResourceClientGrid.svelte';
 	import ResourceDetail from './ResourceDetail.svelte';
@@ -398,9 +400,16 @@
 					confirm: ({ count, allMatching }) =>
 						confirmAction({
 							title: m['resource.bulkDeleteTitle'](),
-							message: allMatching
-								? m['resource.bulkDeleteConfirmMatching']({ count: formatCount(count) })
-								: m['resource.bulkDeleteConfirm']({ count: formatCount(count) }),
+							message: bulkDeleteConfirmText(
+								allMatching
+									? m['resource.bulkDeleteConfirmMatching']({ count: formatCount(count) })
+									: m['resource.bulkDeleteConfirm']({ count: formatCount(count) }),
+								deleteFate({
+									available: trashAvailability.uses(name),
+									resourceOptIn: def.trash,
+									provider
+								})
+							),
 							confirmLabel: m['common.delete'](),
 							danger: true
 						}),

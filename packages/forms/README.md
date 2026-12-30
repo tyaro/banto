@@ -683,7 +683,7 @@ const schema: FormSchema = {
 </BantoForm>
 ```
 
-- 渡る引数は `disabled` だけ（欄に渡るものと同じ。`submitting` の間は `true`）。
+- 渡る引数は `disabled` だけ（欄に渡るものと同じ。`submitting` の間と `readOnly` のときは `true`）。
 - **値・検証・エラーの表示は差し込む側が持つ**。フォームは中身を知らない。値を `store.values` のスキーマに無いキーに
   置けば、`submitValues`（`onSubmit` に渡る値）に入り、`isDirty` は中身（JSON）で比べる。`store.setValue` は
   スキーマに無い名前も受け付け、その名前のエラーを消す。
@@ -691,6 +691,11 @@ const schema: FormSchema = {
   検証は `onSubmit` の中で行い、誤りを `store.errors`（または自分の状態）に入れて自分で表示・フォーカスする。
   `validateAll()` は `errors` を欄の誤りで置き換えるので、差し込んだ部分の誤りは送信のたびに入れ直す。
 - 渡さないときの DOM と見た目は、今までと同じ（包む要素を足さない）。
+
+## 見るだけのフォーム（`readOnly`）
+
+保存できない人に見せるときは `<BantoForm readOnly …>` にする。欄は無効になり、送信ボタンと必須の印（`aria-required` も）を
+出さず、送信のイベントが来ても `onSubmit` を呼ばない。`children`（ほかのボタン）は出る。判定はサーバーが持つ（画面の表示だけ）。
 
 ## アプリごとの権限（`AppPermissionsField`、Issue #1195 段 B5b、ADR-0042）
 

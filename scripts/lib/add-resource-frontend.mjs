@@ -124,9 +124,10 @@ export function detailPageSvelte(spec) {
 	return `<script lang="ts">
 	import { page } from '$app/state';
 	import { PageHeader } from '@banto/ui';
-	import * as m from '#lib/paraglide/messages.js';
 	import { ${spec.camel}Resource } from '#lib/banto/resources/${spec.camel}.js';
 	import ResourceDetail from '#lib/resource/ResourceDetail.svelte';
+	import { recordPageTitle } from '#lib/resource/recordPageTitle.js';
+	import { sessionStore } from '#lib/session.svelte.js';
 
 	// The (app) layout keys the page on its route params, so reading the param
 	// once is enough (SvelteKit reuses a page component between two [id] values).
@@ -134,7 +135,7 @@ export function detailPageSvelte(spec) {
 </script>
 
 <div class="page">
-	<PageHeader hideTitle title={m['resource.editTitle']({ resource: ${spec.camel}Resource.label })} />
+	<PageHeader hideTitle title={recordPageTitle(${spec.camel}Resource, sessionStore.role)} />
 
 	<ResourceDetail resource={${spec.camel}Resource} {id} />
 </div>

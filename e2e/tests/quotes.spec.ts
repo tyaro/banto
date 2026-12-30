@@ -507,7 +507,8 @@ test('a viewer reads the lines but cannot change or save them', async ({ browser
 		for (const control of await other.getByTestId('quote-lines').getByRole('button').all()) {
 			await expect(control).toBeDisabled();
 		}
-		await expect(other.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+		await expect(other.getByRole('heading', { name: /の詳細$/ })).toBeVisible();
+		await expect(other.getByRole('button', { name: '保存', exact: true })).toHaveCount(0);
 		await expect(other.getByRole('button', { name: '削除', exact: true })).toHaveCount(0);
 		await other.evaluate(async () => {
 			await fetch('/api/auth/logout', {
