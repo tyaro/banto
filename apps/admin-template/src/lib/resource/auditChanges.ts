@@ -101,6 +101,22 @@ export function auditSessionFields(
 }
 
 /**
+ * The keys of a forced logout's `detail` that `auditSessionFields` does not
+ * show, as pretty JSON; `null` when there are none.
+ */
+export function auditSessionRest(
+	action: string | null | undefined,
+	resource: string | null | undefined,
+	detail: string | null | undefined
+): string | null {
+	if (!detail || !auditSessionFields(action, resource, detail)) return null;
+	const rest = JSON.parse(detail) as Record<string, unknown>;
+	const shown = action === 'revoke' ? ['username', 'kind', 'startedAt'] : ['username', 'role'];
+	for (const key of shown) delete rest[key];
+	return Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : null;
+}
+
+/**
  * `null` unless a record of `CHANGE_ACTIONS` has a `changes` array. Older
  * records and unrelated operations keep their existing detail display.
  */

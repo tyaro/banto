@@ -3004,6 +3004,12 @@ function removeAdminPages() {
 		'demoUsers.ts 削除（usersAdmin.ts だけが使う見本）'
 	);
 
+	removeFile(`${APP}/src/lib/banto/auditLogLabels.ts`, 'auditLogLabels.ts 削除（参照元なし）');
+	removeFile(
+		`${APP}/src/lib/banto/auditLogLabels.test.ts`,
+		'auditLogLabels.test.ts 削除（参照元なし）'
+	);
+
 	drop(
 		NAV,
 		'nav: navItems の /users 行除去',

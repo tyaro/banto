@@ -3,6 +3,7 @@ import { formatStoredDateTime } from '#lib/banto/dateTime.js';
 import * as m from '#lib/paraglide/messages.js';
 import {
 	auditSessionFields,
+	auditSessionRest,
 	auditDetailRest,
 	auditFieldLabel,
 	auditRefusalReason,
@@ -240,5 +241,23 @@ describe('the forced logout records (Issue #1363)', () => {
 		expect(auditSessionFields('delete', 'users', detail)).toBeNull();
 		expect(auditSessionFields('revoke', 'sessions', 'broken')).toBeNull();
 		expect(auditSessionFields('revoke', 'sessions', detail)).toBeNull();
+	});
+});
+
+describe('auditSessionRest', () => {
+	it('keeps the keys the labelled fields do not show', () => {
+		const detail = JSON.stringify({
+			username: 'sato',
+			role: 'editor',
+			bulk: { id: 'b1', count: 2 }
+		});
+		expect(JSON.parse(auditSessionRest('end_sessions', 'users', detail)!)).toEqual({
+			bulk: { id: 'b1', count: 2 }
+		});
+	});
+
+	it('is null when every key is shown', () => {
+		const detail = JSON.stringify({ username: 'sato', role: 'editor' });
+		expect(auditSessionRest('end_sessions', 'users', detail)).toBeNull();
 	});
 });
