@@ -131,7 +131,12 @@
 
 ### 検証した組み合わせ
 
-リリース後に追記。
+- 外部アプリから Git 依存で導入し、dev 起動・Playwright・型検査・ビルドと Rust の `cargo check`（既定・全 feature）を確認した。
+  - タグ公開前の main（`9dc53f456c69db755e9ce58576192cd029471328`）で [run 52772732838](https://github.com/tyaro/banto/actions/runs/52772732838) が成功。
+  - 同じコミットのタグ `v16.0.0` で [run 52775482108](https://github.com/tyaro/banto/actions/runs/52775482108) が成功。
+- タグ経由の検証環境は Node.js 26.15.0、pnpm 10.33.0、Svelte 5.63.0、SvelteKit 3.7.0、Vite 8.4.6、vite-plugin-svelte 7.4.0、TypeScript 6.0.3、Rust 1.101.0（4fe83d837 2026-12-22）。
+- 同じコミットで [CI](https://github.com/tyaro/banto/actions/runs/52772345571)・[Tauri check](https://github.com/tyaro/banto/actions/runs/52772345443)・[Template acceptance](https://github.com/tyaro/banto/actions/runs/52772345558) が成功。
+- 例 31 の手順（v15.1.0 からの移行と、旧版へ戻す手順）を、実際の派生アプリで通しては確かめていない。
 
 ### 変更の一覧
 
