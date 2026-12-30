@@ -53,4 +53,20 @@ describe('keepToastsClear', () => {
 		expect(read()).toBe('100px');
 		action.destroy();
 	});
+
+	it('counts a bar across the middle, but not one with no room for a toast above it', () => {
+		setUp();
+		const across = keepToastsClear(barAt(380, 110));
+		vi.advanceTimersToNextFrame();
+		expect(read()).toBe('420px');
+		across.destroy();
+		const above = keepToastsClear(barAt(280, 110));
+		vi.advanceTimersToNextFrame();
+		expect(read()).toBe('');
+		above.destroy();
+		const noRoom = keepToastsClear(barAt(60, 400));
+		vi.advanceTimersToNextFrame();
+		expect(read()).toBe('');
+		noRoom.destroy();
+	});
 });

@@ -1,12 +1,16 @@
 /**
  * Keeps toasts off the bulk bar. `@banto/ui`'s ToastHost reads
  * `--banto-toast-avoid-bottom` (the two packages share only that variable): the
- * height from the viewport's bottom edge to the top of the highest bar in the
- * lower half of the screen, measured, so a wrapped or a denser bar needs no
- * number here. A bar scrolled out of view, or up where no toast is, counts for
- * nothing. The variable goes away with the last bar.
+ * height from the viewport's bottom edge to the top of the highest bar that
+ * reaches into the lower half of the screen, where the toasts are, measured, so
+ * a wrapped or a denser bar needs no number here. A bar scrolled out of view, or
+ * wholly in the upper half, counts for nothing; so does one with no room for a
+ * toast above it (a toast can be closed, one off the screen cannot). The
+ * variable goes away with the last bar.
  */
 const VARIABLE = '--banto-toast-avoid-bottom';
+/** Room for one toast of a few lines, in px. */
+const MIN_ROOM = 120;
 const bars = new Set<HTMLElement>();
 
 function measure(doc: Document): void {
@@ -15,7 +19,8 @@ function measure(doc: Document): void {
 	let reserve = 0;
 	for (const bar of bars) {
 		const box = bar.getBoundingClientRect();
-		if (box.height > 0 && box.top >= height / 2 && box.top < height) {
+		const inReach = box.top < height && box.top + box.height > height / 2;
+		if (box.height > 0 && inReach && box.top >= MIN_ROOM) {
 			reserve = Math.max(reserve, Math.ceil(height - box.top));
 		}
 	}

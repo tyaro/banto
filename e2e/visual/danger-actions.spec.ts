@@ -4,6 +4,7 @@
  * in the session list only "all devices" is marked as dangerous; and a toast
  * stands above the grid's bulk bar. No screenshot is taken.
  */
+import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { primeThemeAndAuth } from './theme';
 
@@ -177,5 +178,40 @@ for (const width of [1280, 390, 320]) {
 				)
 			)
 			.toBe('');
+	});
+}
+
+// A low screen: what the grid reserves for a bar near the middle, and an app's own offset.
+for (const [name, variable] of [
+	['a bar near the middle', '--banto-toast-avoid-bottom'],
+	['a high offset of the app', '--banto-toast-bottom']
+] as const) {
+	test(`many toasts stay on the screen above ${name}`, async ({ page }) => {
+		await page.setViewportSize({ width: 800, height: 420 });
+		await primeThemeAndAuth(page, { theme: 'light', preset: 'standard' });
+		await page.goto('/ui-demo');
+		const copy: Record<string, string> = JSON.parse(
+			readFileSync(new URL('../../apps/admin-template/messages/ja.json', import.meta.url), 'utf8')
+		);
+		const push = (key: string) =>
+			page.getByRole('button', { name: copy[`uiDemo.toast.${key}`], exact: true });
+		await push('error').scrollIntoViewIfNeeded();
+		await page.evaluate((v) => document.documentElement.style.setProperty(v, '230px'), variable);
+		// Dispatched, so that a toast over a button does not matter.
+		for (const key of ['error', 'warning', 'success', 'info'])
+			await push(key).dispatchEvent('click');
+		const host = page.locator('.toast-host');
+		await expect(host.locator('.toast')).toHaveCount(4);
+		for (const region of ['alert', 'status'] as const) {
+			const newest = host.getByRole(region).locator('.toast').last();
+			await expect
+				.poll(async () => {
+					const { y, height } = await box(newest);
+					return y >= 0 && y + height <= 420 - 230 + 1;
+				})
+				.toBe(true);
+			await newest.locator('.close').click({ trial: true });
+		}
+		expect((await box(host)).y).toBeGreaterThanOrEqual(0);
 	});
 }
