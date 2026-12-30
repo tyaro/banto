@@ -406,20 +406,20 @@
 </script>
 
 <div
-	class="datetime-input"
+	class="datetime-input banto-picker"
 	bind:this={rootEl}
 	{@attach stopPointerdown}
 	onfocusout={handleFocusOut}
 >
 	<div
-		class="datetime-input-field"
+		class="datetime-input-field banto-picker-box"
 		class:datetime-input-field--invalid={invalid}
 		bind:this={fieldEl}
 	>
 		<input
 			bind:this={inputEl}
 			{id}
-			class="datetime-input-text"
+			class="datetime-input-text banto-picker-text"
 			type="text"
 			autocomplete="off"
 			spellcheck="false"
@@ -436,7 +436,7 @@
 		<button
 			bind:this={buttonEl}
 			type="button"
-			class="datetime-input-button"
+			class="datetime-input-button banto-picker-button"
 			aria-label={buttonLabel}
 			title={buttonLabel}
 			aria-haspopup="dialog"

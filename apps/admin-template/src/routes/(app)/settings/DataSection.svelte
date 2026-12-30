@@ -344,7 +344,7 @@
 						/>
 						<span class="banto-field-label">{m['settings.retentionDays']()}</span>
 					</label>
-					<label class="banto-field">
+					<label class="banto-field banto-field--stacked">
 						<input
 							class="banto-field-control"
 							type="number"

@@ -185,6 +185,8 @@ LAN から開くブラウザで見た目・操作・表示の書式がばらば�
   DateInput 2 つの幅（`--banto-date-input-width`）に従い、狭いと折り返す。grid のセル編集（`.cell-editor-host`）は 3 つとも
   `100%` にしてセル幅に合わせ、高さも行の内側（行の下罫線 1px を引いた値）に収まるよう `--banto-control-height` を上書きする
   （部品は grid を知らない。下限は `--banto-control-height-sm`）。
+- 縦積みの欄（`.banto-field--stacked`）の中では、theme が枠を外して下線の形にし、幅は欄いっぱいになる
+  （上の幅の調整点は効かない。部品の `banto-picker*` クラスで当てる。[ADR-0023](../adr/0023-shared-control-styles.md)）。
 
 ### 5.3 手入力の解析と検証
 

@@ -371,12 +371,21 @@
 
 <svelte:window onkeydown={closeOnEscape} />
 
-<div class="time-input" bind:this={rootEl} {@attach stopPointerdown} onfocusout={handleFocusOut}>
-	<div class="time-input-field" class:time-input-field--invalid={invalid} bind:this={fieldEl}>
+<div
+	class="time-input banto-picker"
+	bind:this={rootEl}
+	{@attach stopPointerdown}
+	onfocusout={handleFocusOut}
+>
+	<div
+		class="time-input-field banto-picker-box"
+		class:time-input-field--invalid={invalid}
+		bind:this={fieldEl}
+	>
 		<input
 			bind:this={inputEl}
 			{id}
-			class="time-input-text"
+			class="time-input-text banto-picker-text"
 			type="text"
 			role="combobox"
 			inputmode="numeric"
@@ -398,7 +407,7 @@
 		/>
 		<button
 			type="button"
-			class="time-input-button"
+			class="time-input-button banto-picker-button"
 			tabindex="-1"
 			aria-label={t.timePickerOpen()}
 			title={t.timePickerOpen()}
