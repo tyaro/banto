@@ -1,6 +1,7 @@
 {
   "label": { "ja": "センサー", "en": "Sensors" },
   "machineTokens": true,
+  "bulkEdit": ["channel", "active"],
   "fields": [
     { "name": "name", "type": "text", "required": true, "max": 80, "audit": true, "title": true },
     { "name": "channel", "type": "number", "min": 0, "max": 255 },

@@ -75,6 +75,8 @@ pnpm banto add resource orders --dry-run             # print what it would write
   of the definition) the REST routes also accept machine tokens; see the next section.
 - **The trash is off by default.** With `"trash": true` a delete goes to the trash and a restore
   route is generated; see "Keeping deleted rows in the trash" below.
+- **No bulk edit by default.** With `"bulkEdit": ["status"]` (field names at the top level of the
+  definition) the list can set those fields on many rows at once; see "Offering the bulk edit" below.
 
 The field definition format (a JSON file close to `FormSchema`'s `fields`), the list of
 generated files and the anchor table are in the Japanese
@@ -167,15 +169,74 @@ wiring `items` has. How to add the trash to a resource you already have, and wha
 purge, is in the Japanese
 [add-resource.md](add-resource.md#ごみ箱を使うtrash).
 
+### Offering the bulk edit (`bulkEdit`)
+
+With `"bulkEdit": ["status", "assignee"]` (names of `fields[].name`) the fields named can be set to
+one value on every selected row of the list in one step (#1362). The screens (the "Edit selected"
+button of the selection bar and its dialog) are part of the template already; a generated resource
+uses them. The rules are those of the sample `items`
+([design note](../design/bulk-edit-design.md), in Japanese).
+
+| What changes | How                                                                                                                                                                 |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Service      | `bulk_update(&BulkUpdateRequest)`, the type `<Row>BulkChanges` holding only the fields that may be set, `<singular>_bulk_update_audit_rows`, `MAX_BULK_UPDATE_ROWS` |
+| REST         | New: `POST /api/<name>/bulk-update` (`{ kind: "ids", items: [{ id, version }], changes }` -> `{ updated, unchanged }`, editor and above)                            |
+| Tauri        | New: `<name>_bulk_update` (the argument `request` is the JSON REST takes as its body)                                                                               |
+| Wiring       | The command's registration, the route table row, `DUAL_PATH` of `verify-architecture`                                                                               |
+| Screens      | `bulkEdit: [...]` in the definition; the dialog lists the fields in the order written                                                                               |
+
+- **Do not name a field whose value must be unique.** Every row gets the same value, so with two
+  rows or more the unique constraint fails and nothing changes. Neither the generator nor the
+  screen's definition can tell that a field is unique. Leave out fields that should differ by row
+  (a name, a number) too.
+- A request names 1 to 1,000 rows by `id` and `version` (**the version is required**) and the
+  fields to set. No row, more than 1,000, the same `id` twice, no field or a row without a version
+  is `400`.
+- A field that is not in `bulkEdit` is `400` when it is in `changes` (`id`, `version`, `updatedAt`
+  and typos included): editing the screen's definition does not widen what the server accepts.
+- One request changes all of its rows or none. A stale version or a missing row (also one in the
+  trash) is `409`. Each row is checked **as it would be after the change** with the function a
+  single update uses; one failure is `422` - on the field when the request sets it, on `items`
+  (with the row's `id` in the message) when the row already broke a rule on another field.
+- **A field that is not sent is left alone; `null` empties it**, where the field may be empty: an
+  optional text or textarea becomes the empty string, an optional number or date becomes NULL. For
+  a required field and for a checkbox `null` is `400`. Text is trimmed as in a single update.
+- A row that already has the values is not written: its version, date and audit trail do not move
+  and it is counted in `unchanged`. Only a written row gets a new version.
+- Rows are locked in ascending order of `id`, so two bulk operations never wait for each other in
+  opposite orders. Keep that order in bulk operations you add.
+- One change event (`ResourceChanged`) for a request that wrote a row; none otherwise.
+- **The audit log grows by one row for each row written** (`action: "update"`, the detail of a
+  single update plus `bulk: { id, count }` shared by the rows of one request; only fields marked
+  `audit: true` are recorded). A hundred bulk edits of 1,000 rows reach the default retention
+  (100,000 rows): review the retention settings if the bulk edit is used a lot.
+- It works together with `machineTokens`: the route is not in `MACHINE_ROUTES`, so a machine
+  token gets `401`. It works together with `trash`: a row in the trash is a missing row (`409`).
+- Nothing is added to the demo (InMemory); when you add demo data, pass `bulkUpdate` in the seed
+  too (`itemsDemoBulkUpdate` in `resources/items.ts`).
+- Bulk delete (`bulkDelete` of the definition) is not generated.
+- Refused before anything is written: not an array, empty, an entry that is not a string, a name
+  twice, a name that is not in `fields`, a field the generator always adds (`id`, `updatedAt`,
+  `version`), and a required number whose `min` equals its `max`.
+- Without the key the output is the same as before.
+
+To add a field later, edit three places: `<Row>BulkChanges` in `core/src/<name>.rs` (the field and
+`is_empty`, `sets`, `applied_to`, `differs_from`), the `SET` part of `bulk_update_in_tx!` in the
+same file, and `bulkEdit` in `src/lib/banto/resources/<name>.ts`. To add the bulk edit to a
+resource you already have, follow `items` and a file generated with `"bulkEdit"`.
+
 CI checks generate-then-build (`Generate resource → check` in `template-acceptance.yml`): it
 generates `orders` from `scripts/fixtures/add-resource/orders.json` (all five types, required and
-optional, `audit`, `title`, min/max), `sensors` from `sensors.json` (`machineTokens: true`),
-`memos` from `memos.json` (`trash: true`) and `gauges` from `gauges.json` (both) into a clean copy, then runs `pnpm verify:architecture`,
+optional, `audit`, `title`, min/max; no `bulkEdit`), `sensors` from `sensors.json`
+(`machineTokens: true` and `bulkEdit`), `memos` from `memos.json` (`trash: true` and `bulkEdit`)
+and `gauges` from `gauges.json` (all three) into a clean copy, then runs `pnpm verify:architecture`,
 `pnpm --filter admin-template check`, `cargo test` (core and src-tauri), and the
-trash of `memos` and `gauges` on PostgreSQL (`generated_pg.rs` in the same folder). Finally it runs `pnpm build`,
+trash of `memos` and `gauges` and the bulk update of `memos` on PostgreSQL (`generated_pg.rs` in
+the same folder). Finally it runs `pnpm build`,
 builds `banto-serve`, and runs `pnpm e2e:add-resource` (`e2e/tests-add-resource/`): first-run
 setup, open the `orders` list from the nav, create one record through the form, see the row in the
-list; then delete a `memos` record on screen, press "undo" and see it back in the list
+list; then delete a `memos` record on screen, press "undo" and see it back in the list; then
+select the `memos` rows, use "Edit selected" and see the values changed
 (Playwright). That spec only works in a generated copy and is not part of the regular
 `pnpm e2e`.
 
@@ -287,6 +348,9 @@ definition, `updateMany` on the provider and the edit permission, the bar of a
 selection shows "Edit selected" (the dialog, `lib/resource/BulkEditDialog.svelte`,
 is shared: nothing to write per resource).
 
+- **Generated resources**: `"bulkEdit": [...]` in the field definition writes
+  the backend and the definition below (see
+  [Offering the bulk edit](#offering-the-bulk-edit-bulkedit) above).
 - **Backend**: `POST /api/<resource>/bulk-update` and `<resource>_bulk_update`.
   Follow `items`: a type that holds only the fields that may be changed.
 - **Provider**: the optional `DataProvider.updateMany?.(resource, { kind: 'ids', items: [{ id, version }], changes })`.

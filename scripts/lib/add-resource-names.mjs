@@ -147,6 +147,15 @@ const TRASH_TYPE_NAMES = new Set([
 	'TrashedRow'
 ]);
 
+// `bulkEdit` があるときだけ、生成したサービスのモジュールが定義する型（Issue #1362）。
+// 行の型から導く `<行の型>BulkChanges` は、下の「型の名前が重ならない」検査に足す。
+const BULK_TYPE_NAMES = new Set([
+	'BulkUpdateItem',
+	'BulkUpdateRequest',
+	'BulkUpdateResult',
+	'BulkUpdated'
+]);
+
 // 生成した Rust の関数が局所変数に使う名前と、その関数が呼ぶ関数の名前（リソース名・単数形も
 // 局所変数になるので、`get`・`record_write` などを隠すと呼び出しが解決できなくなる）。
 const RESERVED_LOCALS = new Set(
@@ -205,6 +214,13 @@ const TRASH_CONSTANTS = ['MAX_RESTORE_ROWS', 'RESTORE_AUDIT_IDS', 'RESTORE_CONFL
 const TRASH_FUNCTIONS = ['trash_entry'];
 const TRASH_SINGULAR_SUFFIXES = ['restore_detail', 'restore_entity_id', 'from_trash'];
 
+// `bulkEdit` があるときだけ、生成したサービスのモジュールが持つ定数・関数（固定の名前）と、単数形から
+// 導く関数の末尾（Issue #1362）。一括編集のコードも、リソース名・単数形を局所変数に使わないように
+// 書いてあるので、変数名の予約は要らない。
+const BULK_CONSTANTS = ['MAX_BULK_UPDATE_ROWS', 'BULK_UPDATE_CHUNK', 'BULK_UPDATE_MISSING_MESSAGE'];
+const BULK_FUNCTIONS = ['present', 'format_field_errors', 'bulk_update_validation_error'];
+const BULK_SINGULAR_SUFFIXES = ['bulk_update_audit_rows'];
+
 // 生成した TypeScript の定義が import・定義する名前（`<camel>Schema`・`<camel>Resource` と重ねない）。
 const FRONTEND_NAMES = ['Table2', 'm', 'defineResource', 'integerValidate'];
 
@@ -227,7 +243,15 @@ const BUILT_IN_FIELDS = new Set(['id', 'updatedAt', 'version']);
 export const FIELD_TYPES = ['text', 'textarea', 'number', 'checkbox', 'date'];
 
 const FIELD_KEYS = new Set(['name', 'type', 'required', 'min', 'max', 'label', 'audit', 'title']);
-const SPEC_KEYS = new Set(['singular', 'label', 'description', 'fields', 'machineTokens', 'trash']);
+const SPEC_KEYS = new Set([
+	'singular',
+	'label',
+	'description',
+	'fields',
+	'machineTokens',
+	'trash',
+	'bulkEdit'
+]);
 
 /**
  * フィールド定義を渡さないときの既定: 必須の `name`（80 文字まで）だけ。生成器が自分で決めた
@@ -427,6 +451,51 @@ function normalizeField(raw, index) {
 }
 
 /**
+ * `"bulkEdit"`（Issue #1362）の検査: まとめて変えてよい欄の名前の配列。返すのは、書いた順の欄。
+ *
+ * 画面の定義（`assertBulkEdit`、src/lib/resource/bulkEdit.ts）が断るのは、空・重複・無い欄と、
+ * `readonly`・計算・`file`・`dependsOn` の欄。生成器が作る欄でそれに当たるのは、必ず付ける
+ * `updatedAt`（readonly）だけなので、固定の列（id・updatedAt・version）を名指しで断る。ほかは
+ * フィールド定義に書けない（`FIELD_KEYS`・`FIELD_TYPES`）。
+ */
+function normalizeBulkEdit(raw, fields) {
+	if (!Array.isArray(raw))
+		throw new AddResourceError(
+			'"bulkEdit" は、まとめて変えてよい欄の名前の配列で書いてください（例: ["status", "assignee"]）。'
+		);
+	if (raw.length === 0)
+		throw new AddResourceError(
+			'"bulkEdit" が空です。欄の名前を 1 つ以上書くか、一括編集を出さないならキーごと外してください。'
+		);
+	const seen = new Set();
+	return raw.map((entry, index) => {
+		const at = `bulkEdit[${index}]`;
+		if (typeof entry !== 'string')
+			throw new AddResourceError(
+				`${at} は欄の名前（文字列）で書いてください（今の値: ${JSON.stringify(entry)}）。`
+			);
+		if (seen.has(entry))
+			throw new AddResourceError(`"bulkEdit" に "${entry}" が 2 回あります。1 回にしてください。`);
+		seen.add(entry);
+		if (BUILT_IN_FIELDS.has(entry))
+			throw new AddResourceError(
+				`${at} の "${entry}" は生成器が必ず付ける欄（id・updatedAt・version）で、一括編集では変えられません。外してください。`
+			);
+		const field = fields.find((candidate) => candidate.name === entry);
+		if (!field)
+			throw new AddResourceError(
+				`${at} の "${entry}" は "fields" にありません（書ける名前: ${fields.map((candidate) => candidate.name).join(', ')}）。`
+			);
+		// 値が 1 つしか無い欄は、まとめて変える先が無い（生成する試験も「変わった」を作れない）。
+		if (field.type === 'number' && field.required && field.min === field.max)
+			throw new AddResourceError(
+				`${at} の "${entry}" は min と max が同じ必須の number で、入る値が 1 つしかありません。一括編集から外してください。`
+			);
+		return field;
+	});
+}
+
+/**
  * リソース名とフィールド定義を検証し、テンプレートが使う名前一式を返す。
  * 問題があれば AddResourceError（何も書く前に呼ぶ）。
  */
@@ -490,11 +559,14 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 		[serviceType, 'サービスの型']
 	];
 	const trash = rawSpec.trash === true;
+	// 中身（配列か・欄があるか）は、欄を読んだ後に normalizeBulkEdit が見る。
+	const bulk = rawSpec.bulkEdit !== undefined;
 	for (const [type, role] of types)
 		if (
 			RESERVED_TYPE_NAMES.has(type) ||
 			(rawSpec.machineTokens === true && MACHINE_TYPE_NAMES.has(type)) ||
-			(trash && TRASH_TYPE_NAMES.has(type))
+			(trash && TRASH_TYPE_NAMES.has(type)) ||
+			(bulk && BULK_TYPE_NAMES.has(type))
 		)
 			throw new AddResourceError(
 				`${role}の名前 "${type}" は生成したコードが使う型と重なります。` +
@@ -505,23 +577,31 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 	// 例: `products` に singular: "products_service" だと、行の型もサービスの型も ProductsService。
 	// 例（trash）: `deleted_foos` に singular: "foos_service" だと、`Deleted<行の型>` もサービスの型も
 	// DeletedFoosService。
+	// `<行の型>BulkChanges`（bulkEdit）は、今の名前の付け方ではほかの型と重ならない（末尾が違う）。
+	// 型を足したときに取りこぼさないよう、同じ検査に入れておく。
 	assertDistinct(
-		trash ? [...types, [`Deleted${rowType}`, '削除の結果の型']] : types,
+		[
+			...types,
+			...(trash ? [[`Deleted${rowType}`, '削除の結果の型']] : []),
+			...(bulk ? [[`${rowType}BulkChanges`, '一括編集で変える欄の型']] : [])
+		],
 		'生成する Rust の型の名前',
 		'フィールド定義の "singular" を別の名前にしてください。'
 	);
 	assertDistinct(
 		[
-			...[...FIXED_FUNCTIONS, ...(trash ? TRASH_FUNCTIONS : [])].map((fn) => [
-				fn,
-				'生成するコードの関数'
-			]),
+			...[
+				...FIXED_FUNCTIONS,
+				...(trash ? TRASH_FUNCTIONS : []),
+				...(bulk ? BULK_FUNCTIONS : [])
+			].map((fn) => [fn, '生成するコードの関数']),
 			...[
 				'audit_fields',
 				'create_detail',
 				'update_detail',
 				'delete_detail',
-				...(trash ? TRASH_SINGULAR_SUFFIXES : [])
+				...(trash ? TRASH_SINGULAR_SUFFIXES : []),
+				...(bulk ? BULK_SINGULAR_SUFFIXES : [])
 			].map((suffix) => [`${singular}_${suffix}`, '単数形から導く関数'])
 		],
 		'生成する Rust の関数の名前',
@@ -549,10 +629,11 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 	// 例: text の `code`（max つき）と number の `codeLen`（max つき）は、どちらも MAX_CODE_LEN を作る。
 	assertDistinct(
 		[
-			...[...FIXED_CONSTANTS, ...(trash ? TRASH_CONSTANTS : [])].map((constant) => [
-				constant,
-				'生成するコードの定数'
-			]),
+			...[
+				...FIXED_CONSTANTS,
+				...(trash ? TRASH_CONSTANTS : []),
+				...(bulk ? BULK_CONSTANTS : [])
+			].map((constant) => [constant, '生成するコードの定数']),
 			...fields.flatMap((field) =>
 				Object.values(field.constants).map((constant) => [constant, `欄 "${field.name}"`])
 			)
@@ -564,6 +645,7 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 		throw new AddResourceError('"machineTokens" は true か false で書いてください。');
 	if (rawSpec.trash !== undefined && typeof rawSpec.trash !== 'boolean')
 		throw new AddResourceError('"trash" は true か false で書いてください。');
+	const bulkEdit = bulk ? normalizeBulkEdit(rawSpec.bulkEdit, fields) : null;
 
 	const titles = fields.filter((field) => field.title);
 	if (titles.length > 1)
@@ -590,6 +672,11 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 		machineTokens: rawSpec.machineTokens === true,
 		/** 削除した行をごみ箱へ入れ、戻す口を生成する（`"trash": true`、Issue #1361）。 */
 		trash,
+		/**
+		 * まとめて変えてよい欄（`"bulkEdit": [...]`、Issue #1362）。書いた順。指定が無ければ null で、
+		 * 一括編集の口は生成しない。
+		 */
+		bulkEdit,
 		/** 監査の `detail.name` に入れる欄（`title: true` を付けた text。無ければ name を入れない）。 */
 		titleField: titles[0] ?? null,
 		/** 生成したテストが更新で書き換える欄（最初の text / textarea）。監査とは関係しない。 */
