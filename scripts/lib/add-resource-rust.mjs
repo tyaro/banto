@@ -442,9 +442,14 @@ fn trash_entry(row: &${rowType}) -> Result<TrashEntry, BantoError> {
 }
 
 /// The row a trash copy describes. A copy that is not today's [\`${rowType}\`]
-/// (a field was added or renamed since the delete), or whose id is not the
-/// one the trash filed it under, is a \`Validation\` error (422) naming only
-/// the trash id, and the caller's rollback leaves the copy in the trash.
+/// (a field was renamed, removed or added since the delete), or whose id is
+/// not the one the trash filed it under, is a \`Validation\` error (422) naming
+/// only the trash id, and the caller's rollback leaves the copy in the trash.
+///
+/// \`deny_unknown_fields\` on [\`${rowType}\`] is part of this: without it the
+/// value of a renamed optional field would be dropped and the restore would
+/// still succeed. Only an \`Option\` field added since reads as \`None\`; to
+/// read copies from before a rename, add \`#[serde(alias = "oldName")]\`.
 fn ${singular}_from_trash(copy: TrashedRow) -> Result<${rowType}, BantoError> {
     // The parse error is dropped: it quotes the copy.
     match serde_json::from_value::<${rowType}>(copy.snapshot) {
@@ -931,6 +936,62 @@ ${edit ? `        input.${edit.column} = "${changedText}".to_string();\n` : ''} 
         assert!(service.get(second.id).await.is_err());
     }
 
+    /// A field renamed since the delete, optional ones included: the copy's
+    /// value has no place in today's row, so nothing is restored without it.
+    #[tokio::test]
+    async fn a_copy_with_a_renamed_field_is_refused_and_kept() {
+        let service = trash_service().await;
+        let created = service.create(sample_input()).await.expect("create");
+        let trash_id = service
+            .delete_as(created.id, None, None)
+            .await
+            .expect("delete")
+            .trash_id
+            .expect("a trash id");
+        let pool = service.db.as_sqlite().expect("sqlite");
+        let original: String = sqlx::query_scalar("SELECT snapshot FROM trash WHERE id = ?")
+            .bind(trash_id)
+            .fetch_one(pool)
+            .await
+            .expect("the copy");
+        for field in [${spec.fields.map((field) => `"${field.name}"`).join(', ')}] {
+            let mut copy: serde_json::Value = serde_json::from_str(&original).expect("json");
+            let fields = copy.as_object_mut().expect("an object");
+            let value = fields.remove(field).expect("the field is in the copy");
+            fields.insert(format!("{field}Before"), value);
+            let renamed = copy.to_string();
+            sqlx::query("UPDATE trash SET snapshot = ? WHERE id = ?")
+                .bind(&renamed)
+                .bind(trash_id)
+                .execute(pool)
+                .await
+                .expect("rename the field");
+            match service.restore(&[trash_id]).await {
+                Err(BantoError::Validation { field_errors }) => {
+                    assert_eq!(field_errors[0].field, "trashIds");
+                }
+                other => panic!("{field}: expected a validation error, got {other:?}"),
+            }
+            assert!(service.get(created.id).await.is_err(), "{field}");
+            let kept: String = sqlx::query_scalar("SELECT snapshot FROM trash WHERE id = ?")
+                .bind(trash_id)
+                .fetch_one(pool)
+                .await
+                .expect("the copy stays");
+            assert_eq!(kept, renamed);
+        }
+        sqlx::query("UPDATE trash SET snapshot = ? WHERE id = ?")
+            .bind(&original)
+            .bind(trash_id)
+            .execute(pool)
+            .await
+            .expect("put the copy back");
+        assert_eq!(
+            service.restore(&[trash_id]).await.expect("restore"),
+            [created]
+        );
+    }
+
     #[test]
     fn restore_audit_details_name_the_rows_and_nothing_of_them() {
         let rows: Vec<${rowType}> = (1..=RESTORE_AUDIT_IDS as i64 + 1)
@@ -1167,7 +1228,7 @@ use tokio::sync::broadcast;
 
 /// A row of the \`${name}\` table, wire-shaped for the frontend (camelCase).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase"${spec.trash ? ', deny_unknown_fields' : ''})]
 pub struct ${rowType} {
     pub id: i64,
 ${rowFields}

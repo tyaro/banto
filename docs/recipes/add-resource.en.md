@@ -149,6 +149,9 @@ template already; a generated resource uses them.
   of its rows or none: an id that is not in the trash is `404`, a taken `id` or unique value is
   `409`, a copy that no longer fits the row type is `422` (`field`: `trashIds`), and no id, more
   than 1,000 ids or the same id twice is `400`.
+- After a field is renamed or removed, older copies are refused (`422`) rather than restored without
+  the value (`deny_unknown_fields` on the row type); `#[serde(alias = "oldName")]` reads them. An
+  added optional field reads as empty, an added required one needs `#[serde(default)]`.
 - One `restore` audit entry per request (row ids only, nothing of the copies).
 - The name shown in the trash list is the field marked `title: true`, or the row id when there is
   none (only an admin can read the trash list).
@@ -166,8 +169,8 @@ purge, is in the Japanese
 
 CI checks generate-then-build (`Generate resource → check` in `template-acceptance.yml`): it
 generates `orders` from `scripts/fixtures/add-resource/orders.json` (all five types, required and
-optional, `audit`, `title`, min/max), `sensors` from `sensors.json` (`machineTokens: true`) and
-`memos` from `memos.json` (`trash: true`) into a clean copy, then runs `pnpm verify:architecture`,
+optional, `audit`, `title`, min/max), `sensors` from `sensors.json` (`machineTokens: true`),
+`memos` from `memos.json` (`trash: true`) and `gauges` from `gauges.json` (both) into a clean copy, then runs `pnpm verify:architecture`,
 `pnpm --filter admin-template check`, `cargo test` (core and src-tauri). Finally it runs `pnpm build`,
 builds `banto-serve`, and runs `pnpm e2e:add-resource` (`e2e/tests-add-resource/`): first-run
 setup, open the `orders` list from the nav, create one record through the form, see the row in the

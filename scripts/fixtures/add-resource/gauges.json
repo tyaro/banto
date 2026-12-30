@@ -1,0 +1,10 @@
+{
+  "label": { "ja": "計器", "en": "Gauges" },
+  "machineTokens": true,
+  "trash": true,
+  "fields": [
+    { "name": "name", "type": "text", "required": true, "max": 80, "audit": true },
+    { "name": "upperLimit", "type": "number", "min": 0, "max": 1000 },
+    { "name": "checkedOn", "type": "date" }
+  ]
+}

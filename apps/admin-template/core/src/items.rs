@@ -19,7 +19,7 @@ use tokio::sync::broadcast;
 /// A single row of the `items` table, wire-shaped for the frontend
 /// (`updatedAt`, matching `apps/admin-template/src/lib/banto/sampleData.ts::Item`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Item {
     pub id: i64,
     pub name: String,
@@ -487,9 +487,13 @@ fn trash_entry(item: &Item) -> Result<TrashEntry, BantoError> {
 }
 
 /// The row a trash copy describes. A copy that is not today's [`Item`] (a
-/// field was added or renamed since the delete) is a `Validation` error (422)
-/// naming only the trash id, and the caller's rollback leaves the copy in the
-/// trash.
+/// field was renamed, removed or added since the delete) is a `Validation`
+/// error (422) naming only the trash id, and the caller's rollback leaves the
+/// copy in the trash.
+///
+/// `deny_unknown_fields` on [`Item`] is part of this: without it the value of
+/// a removed field, or of a renamed `Option` field, would be dropped and the
+/// restore would still succeed.
 fn item_from_trash(row: TrashedRow) -> Result<Item, BantoError> {
     // The parse error is dropped: it quotes the copy.
     match serde_json::from_value::<Item>(row.snapshot) {
@@ -3073,11 +3077,17 @@ mod tests {
             "id": b.id + 100, "name": "secret", "price": 1, "stock": 1,
             "updatedAt": "2026-12-30", "version": 1
         });
+        let older_field = json!({
+            "id": b.id, "name": "secret", "price": 1, "stock": 1, "note": "secret",
+            "updatedAt": "2026-12-30", "version": 1
+        });
         for bad in [
             // An older shape (a field the row needs today is missing).
             json!({ "id": b.id, "name": "secret" }).to_string(),
             // A copy that is not of the record the trash row names.
             other_id.to_string(),
+            // A field today's row does not have: its value would be lost.
+            older_field.to_string(),
         ] {
             sqlx::query("UPDATE trash SET snapshot = ? WHERE id = ?")
                 .bind(&bad)
