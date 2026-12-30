@@ -243,6 +243,12 @@
 		return [...selectedRows.values()];
 	}
 
+	/** Whether the list is up to date and still holds every one of `ids`. */
+	function stillListed(ids: readonly number[]): boolean {
+		if (list.loading || stale || pruneWanted) return false;
+		return keepListed(ids, list.rows).length === ids.length;
+	}
+
 	/** The server's own text, if it sent one, after a sentence that claims no result. */
 	function withDetail(text: string, detail: string | undefined): string {
 		return detail ? `${text} (${detail})` : text;
@@ -323,6 +329,12 @@
 				danger: true
 			});
 			if (!confirmed || destroyed) return;
+			// The list can change under the open dialog. What was confirmed is sent
+			// only if it is still on a list known to be current, in full.
+			if (isCurrent() && !stillListed(ids)) {
+				notify('error', m['trash.purgeListChanged']());
+				return;
+			}
 			const outcome = await runPurge({ ids, purge: purgeTrash, isCurrent });
 			if (outcome.kind === 'stale') return;
 			if (outcome.kind === 'done') {

@@ -1,0 +1,4 @@
+- fix(admin-template): ごみ箱の「完全に消す」の確認を開いている間に、一覧が読み込み中・失効・読み込み失敗になったか、選んだ行が一覧から消えたら、確認を押しても送らず、「一覧が変わったので、何も消していません」と伝えるようにした（#1361）。選んだ行が全部残っていれば、そのまま消す。
+  - **消費側への注意**: なし（文言 `trash.purgeListChanged` が増える）。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: `src/routes/(app)/trash/+page.svelte`、`messages/ja.json`・`en.json`（`trash.purgeListChanged`）、e2e の `e2e/visual/trash-screen.spec.ts`。

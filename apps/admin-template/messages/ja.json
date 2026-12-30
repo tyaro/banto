@@ -2307,6 +2307,7 @@
   "trash.reasonGone": "もう戻されたか、完全に消されています。",
   "trash.purgeConfirmTitle": "完全に消しますか？",
   "trash.purgeConfirm": "{count}件を完全に消します。元に戻せません。",
+  "trash.purgeListChanged": "一覧が変わったので、何も消していません。選んだ行を確かめて、もう一度行ってください。",
   "trash.purged": "{count}件を完全に消しました",
   "trash.purgePending": "残りの添付は後の掃除で消えます。することはありません。",
   "trash.purgeGone": "もう戻されたか、完全に消されています。何も消していません。",
