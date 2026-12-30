@@ -1,0 +1,1 @@
+- chore(deps): 間接の依存 `minimatch` を 11.0.31 に上げた（#1457。11.0.0〜11.0.24 に、細工したパターンで CPU を使い切る脆弱性 GHSA-p9q2-3w37-w9wr。ESLint などの開発の道具だけが使い、配布物には入らない）。自分の `pnpm-lock.yaml` を持つアプリは `pnpm update -r minimatch --depth Infinity` で上げる。
