@@ -2,6 +2,7 @@
   "label": { "ja": "計器", "en": "Gauges" },
   "machineTokens": true,
   "trash": true,
+  "bulkEdit": ["name", "upperLimit"],
   "fields": [
     { "name": "name", "type": "text", "required": true, "max": 80, "audit": true },
     { "name": "upperLimit", "type": "number", "min": 0, "max": 1000 },

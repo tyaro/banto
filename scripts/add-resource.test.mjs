@@ -907,6 +907,326 @@ test('trash と machineTokens は併用でき、有効なリソースと無効�
 	});
 });
 
+// --- bulkEdit（#1362）: まとめて変えてよい欄 ---
+
+test('bulkEdit は欄の名前の配列だけで、既定は無し。誤りは生成の前に断る', () => {
+	const fields = ORDERS.fields;
+	assert.equal(normalizeSpec('orders', ORDERS).bulkEdit, null);
+	// 書いた順の欄を返す（画面はこの順に出す）。
+	assert.deepEqual(
+		normalizeSpec('orders', { fields, bulkEdit: ['shipped', 'quantity'] }).bulkEdit.map(
+			(field) => field.name
+		),
+		['shipped', 'quantity']
+	);
+	const bad = (bulkEdit, message) =>
+		assert.throws(
+			() => normalizeSpec('orders', { fields, bulkEdit }),
+			(error) => error instanceof AddResourceError && message.test(error.message),
+			JSON.stringify(bulkEdit)
+		);
+	// 配列でない。
+	for (const value of ['quantity', true, null, { quantity: true }, 1])
+		bad(value, /"bulkEdit" は、まとめて変えてよい欄の名前の配列で書いてください/);
+	// 空。
+	bad([], /"bulkEdit" が空です/);
+	// 文字列でない。
+	bad(['quantity', 1], /bulkEdit\[1\] は欄の名前（文字列）で書いてください（今の値: 1）/);
+	bad([{ name: 'quantity' }], /bulkEdit\[0\] は欄の名前（文字列）/);
+	bad([null], /bulkEdit\[0\] は欄の名前（文字列）/);
+	// 重複。
+	bad(['quantity', 'shipped', 'quantity'], /"bulkEdit" に "quantity" が 2 回あります/);
+	// 無い欄（列名で書いた・綴りの誤り）。
+	bad(
+		['customer_name'],
+		/bulkEdit\[0\] の "customer_name" は "fields" にありません（書ける名前: customerName, /
+	);
+	bad(['shipped', 'qty'], /bulkEdit\[1\] の "qty" は "fields" にありません/);
+	// 使えない欄: 生成器が必ず付ける固定の列（画面の assertBulkEdit は readonly の updatedAt を断る）。
+	for (const name of ['id', 'updatedAt', 'version'])
+		bad([name], new RegExp(`bulkEdit\\[0\\] の "${name}" は生成器が必ず付ける欄`));
+	// 値が 1 つしか無い必須の number。任意なら「空にする」があるので通る。
+	const single = (required) => ({
+		fields: [{ name: 'level', type: 'number', required, min: 3, max: 3 }],
+		bulkEdit: ['level']
+	});
+	assert.throws(() => normalizeSpec('orders', single(true)), /入る値が 1 つしかありません/);
+	assert.equal(normalizeSpec('orders', single(false)).bulkEdit.length, 1);
+	// trash・machineTokens とは別々に効く。
+	const all = normalizeSpec('orders', {
+		fields,
+		bulkEdit: ['quantity'],
+		trash: true,
+		machineTokens: true
+	});
+	assert.deepEqual([all.bulkEdit.length, all.trash, all.machineTokens], [1, true, true]);
+});
+
+test('bulkEdit のときだけ使う名前との重なりは、指定したときだけ断る', () => {
+	const fields = [{ name: 'note', type: 'text' }];
+	const bulkEdit = ['note'];
+	// 指定したときだけ定義する型と、行の型の名前が重なる（無ければ今までどおり使える）。
+	for (const [name, type] of [
+		['bulk_update_items', 'BulkUpdateItem'],
+		['bulk_update_requests', 'BulkUpdateRequest'],
+		['bulk_update_results', 'BulkUpdateResult'],
+		['bulk_updateds', 'BulkUpdated']
+	]) {
+		assert.equal(normalizeSpec(name, { fields }).rowType, type);
+		assert.throws(
+			() => normalizeSpec(name, { fields, bulkEdit }),
+			new RegExp(`"${type}" は生成したコードが使う型と重なります`),
+			name
+		);
+	}
+	// 指定したときだけ持つ定数と、欄から導く定数が重なる。
+	for (const [field, constant] of [
+		[{ name: 'bulkUpdateRows', type: 'number', max: 8 }, 'MAX_BULK_UPDATE_ROWS'],
+		[{ name: 'bulkUpdateChunk', type: 'text', max: 8 }, null]
+	]) {
+		const spec = { fields: [...fields, field] };
+		assert.equal(normalizeSpec('orders', spec).bulkEdit, null);
+		if (constant === null)
+			assert.equal(normalizeSpec('orders', { ...spec, bulkEdit }).bulkEdit.length, 1);
+		else
+			assert.throws(
+				() => normalizeSpec('orders', { ...spec, bulkEdit }),
+				new RegExp(`"${constant}" が重なります`)
+			);
+	}
+	// 一括編集のコードは単数形・リソース名を局所変数に使わないので、その変数と同じ名前でも通る。
+	for (const singular of ['row', 'entry', 'changes', 'updated', 'written', 'bulk'])
+		assert.equal(normalizeSpec('orders', { singular, fields, bulkEdit }).singular, singular);
+});
+
+test('bulkEdit は無ければ何も変えず、あればサービス・REST・Tauri・対応表・定義を変える', () => {
+	withCopy((dir) => {
+		const contents = (plan) =>
+			new Map([...plan.created, ...plan.edited].map(({ file, content }) => [file, content]));
+		const plain = contents(planAddResource(dir, 'orders', ORDERS));
+		const service = `${APP}/core/src/orders.rs`;
+		const rest = `${APP}/core/src/rest/orders.rs`;
+		const restMod = `${APP}/core/src/rest/mod.rs`;
+		const tauriLib = `${APP}/src-tauri/src/lib.rs`;
+		const tauriTests = `${APP}/src-tauri/src/tests.rs`;
+		const definition = `${APP}/src/lib/banto/resources/orders.ts`;
+		const architecture = 'scripts/verify-architecture.mjs';
+		for (const file of [service, rest, definition])
+			assert.doesNotMatch(plain.get(file), /bulk/i, file);
+		for (const file of [restMod, tauriLib, tauriTests, architecture])
+			assert.doesNotMatch(plain.get(file), /orders_bulk|orders\/bulk/, file);
+
+		const spec = { ...ORDERS, bulkEdit: ['shipped', 'quantity', 'weight', 'dueDate'] };
+		const on = contents(planAddResource(dir, 'orders', spec));
+		assert.deepEqual(
+			[...on.keys()].filter((file) => on.get(file) !== plain.get(file)).sort(),
+			[service, rest, restMod, tauriLib, tauriTests, definition, architecture].sort()
+		);
+		// 足すだけ: 指定が無いときの行は、どのファイルでも全部そのまま残る。
+		for (const [file, content] of on) {
+			const lines = new Set(content.split('\n'));
+			const missing = plain
+				.get(file)
+				.split('\n')
+				.filter((line) => !lines.has(line));
+			assert.deepEqual(missing, [], file);
+		}
+
+		// サービス: 変えてよい欄だけの型。必須の欄は null を断り、任意の欄は null（空にする）と欠落を分ける。
+		const svc = on.get(service);
+		const changes = svc.match(/pub struct OrderBulkChanges \{\n([\s\S]*?)\n\}/);
+		assert.ok(changes, 'OrderBulkChanges が無い');
+		assert.deepEqual(
+			changes[1]
+				.split('\n')
+				.filter((line) => line.includes('pub '))
+				.map((line) => line.trim()),
+			[
+				'pub quantity: Option<i64>,',
+				'pub weight: Option<Option<i64>>,',
+				'pub shipped: Option<bool>,',
+				'pub due_date: Option<Option<String>>,'
+			]
+		);
+		assert.match(
+			svc,
+			/#\[serde\(rename_all = "camelCase", deny_unknown_fields\)\]\npub struct OrderBulkChanges/
+		);
+		assert.match(
+			svc,
+			/#\[serde\(deny_unknown_fields\)\]\npub struct BulkUpdateItem \{\n {4}pub id: i64,\n {4}pub version: i64,\n\}/
+		);
+		assert.match(svc, /pub const MAX_BULK_UPDATE_ROWS: usize = 1_000;/);
+		// 版は必ず比べ、行ごとに変えた後の姿を 1 件の更新と同じ関数で検証し、変わる行だけ書く。
+		assert.match(svc, /check_version\(Some\(entry\.version\), row\)\?;/);
+		assert.match(svc, /validate_input\(&changes\.applied_to\(row\)\)/);
+		assert.match(svc, /if changes\.differs_from\(row\) \{\n\s+to_write\.push\(row\.id\);/);
+		// ロックは ID の昇順（両方言）。
+		assert.match(svc, /sorted\.sort_unstable_by_key\(\|entry\| entry\.id\);/);
+		assert.match(svc, /select\.push\("\) ORDER BY id"\)\.push\(\$lock\);/);
+		assert.match(
+			svc,
+			/"BEGIN ISOLATION LEVEL READ COMMITTED",\n\s+sqlx::Postgres,\n\s+" FOR UPDATE",/
+		);
+		// SET に入るのは指定した欄だけ（名前の欄は SQL に出ない）。
+		const update = svc.match(/QueryBuilder::new\("UPDATE orders SET "\);\n([\s\S]*?)update\n/);
+		assert.ok(update, '一括の UPDATE が無い');
+		assert.deepEqual(
+			[...update[1].matchAll(/update\.push\("(\w+) = "\)/g)].map((match) => match[1]),
+			['quantity', 'weight', 'shipped', 'due_date']
+		);
+		// 変更の知らせは書いたときに 1 回。
+		assert.match(svc, /if !updated\.changed\.is_empty\(\) \{\n\s+self\.notify_changed\(\);/);
+		// 監査は書いた行ごとに、1 件の更新と同じ detail に一括の印を足す。
+		assert.match(svc, /pub fn order_bulk_update_audit_rows\(/);
+		assert.match(
+			svc,
+			/let mut detail = order_update_detail\(before, after\);\n\s+detail\["bulk"\] = bulk\.clone\(\);/
+		);
+		// items のファイルには依存しない（display プリセットで消える）。
+		for (const file of [service, rest]) assert.doesNotMatch(on.get(file), /items::|ItemBulk/);
+
+		// REST: 書き込みの router（editor 以上）に入り、監査はまとめて書く。
+		assert.match(
+			on.get(rest),
+			/\.route\("\/api\/orders\/bulk-update", post\(orders_bulk_update\)\)\n\s+\.with_state\(state\)/
+		);
+		assert.match(
+			on.get(rest),
+			/banto_server::routes::record_writes\(&state\.audit, &actor, "update", "orders", rows\)/
+		);
+		assert.doesNotMatch(on.get(rest), /MACHINE_ROUTES/);
+		assert.match(
+			on.get(restMod),
+			/\| POST {3}\| `\/api\/orders\/bulk-update` \| `\{ kind: "ids", items: \[\{ id, version \}\], changes: \{ quantity\?, weight\?, shipped\?, dueDate\? \} \}` \|/
+		);
+
+		// Tauri: 同じ要求を同じ関数で読み、record_writes_as で書く。登録と対応表にも入る。
+		assert.match(
+			on.get(tauriLib),
+			/async fn orders_bulk_update\(\s*state: State<'_, AppState>,\s*request: serde_json::Value,/
+		);
+		assert.match(
+			on.get(tauriLib),
+			/let actor = require_role\(state, Role::Editor, "orders"\)\.await\?;\n\s+let request = admin_template_core::orders::BulkUpdateRequest::from_value\(request\)\?;/
+		);
+		assert.match(
+			on.get(tauriLib),
+			/banto_server::routes::record_writes_as\(\s*&state\.audit,\s*Some\(&actor\.actor\),\s*"tauri",\s*"update",\s*"orders",/
+		);
+		assert.match(on.get(tauriLib), /\n {12}orders_bulk_update,\n/);
+		assert.match(
+			on.get(tauriTests),
+			/orders_bulk_update_body\(\s*&state,\s*orders_bulk_update_request\(&\[\(1, 1\)\]/
+		);
+		assert.match(
+			on.get(architecture),
+			/\{ tauri: 'orders_bulk_update', rest: 'POST \/api\/orders\/bulk-update', role: 'Editor' \},?\n/
+		);
+		// 定義: 書いた順（画面に出る順）。
+		assert.match(
+			on.get(definition),
+			/\n\tbulkEdit: \['shipped', 'quantity', 'weight', 'dueDate'\],\n/
+		);
+
+		// 生成する試験: 指定外の欄・版なし・null の読み分け・1,000 行の上限。
+		assert.match(
+			svc,
+			/"changes": \{ "quantity": 2, "weight": 2, "shipped": true, "dueDate": "2031-03-04", "customerName": "Sample" \} \}\),/
+		);
+		assert.match(svc, /assert_eq!\(changes\.weight, Some\(None\)\);/);
+		assert.match(svc, /"quantity: null is not a value: \{result:\?\}"/);
+		assert.match(svc, /async fn bulk_update_takes_exactly_the_limit_and_refuses_the_rest\(\)/);
+		assert.match(
+			svc,
+			/async fn bulk_update_empties_a_field_on_null_and_leaves_an_absent_one_alone\(\)/
+		);
+		assert.match(
+			on.get(rest),
+			/async fn a_viewer_cannot_bulk_update_and_the_refusal_is_recorded_as_denied\(\)/
+		);
+		assert.doesNotMatch(on.get(rest), /a_machine_token_cannot_bulk_update/);
+
+		// 全部の欄を指定したリソース: 「指定外の欄」の試験は、固定の列で代える。
+		const every = { fields: [{ name: 'done', type: 'checkbox' }], bulkEdit: ['done'] };
+		const flags = contents(planAddResource(dir, 'flags', every));
+		assert.match(
+			flags.get(`${APP}/core/src/rest/flags.rs`),
+			/json!\(\{ "done": true, "id": 2 \}\)/
+		);
+		// 検証の規則が 1 つも無いので、規則の試験は出さない。
+		assert.doesNotMatch(
+			flags.get(`${APP}/core/src/flags.rs`),
+			/bulk_update_checks_each_row_with_the_rules/
+		);
+	});
+});
+
+test('bulkEdit は trash・machineTokens と併用でき、機械トークンは一括更新を呼べない', () => {
+	withCopy((dir) => {
+		const bulkEdit = ['quantity', 'shipped'];
+		applyPlan(dir, planAddResource(dir, 'orders', ORDERS));
+		applyPlan(dir, planAddResource(dir, 'notes', { ...ORDERS, bulkEdit }));
+		applyPlan(dir, planAddResource(dir, 'memos', { ...ORDERS, bulkEdit, trash: true }));
+		applyPlan(dir, planAddResource(dir, 'sensors', { ...ORDERS, bulkEdit, machineTokens: true }));
+		applyPlan(
+			dir,
+			planAddResource(dir, 'gauges', { ...ORDERS, bulkEdit, trash: true, machineTokens: true })
+		);
+		// 指定の無いリソースには何も出ない。
+		assert.doesNotMatch(read(dir, `${APP}/core/src/orders.rs`), /bulk/i);
+		assert.doesNotMatch(read(dir, `${APP}/core/src/rest/orders.rs`), /bulk/i);
+
+		for (const name of ['notes', 'memos', 'sensors', 'gauges']) {
+			const rest = read(dir, `${APP}/core/src/rest/${name}.rs`);
+			assert.match(
+				rest,
+				new RegExp(`\\.route\\("/api/${name}/bulk-update", post\\(${name}_bulk_update\\)\\)`)
+			);
+			assert.match(read(dir, `${APP}/core/src/${name}.rs`), /pub async fn bulk_update\(/);
+			assert.match(
+				read(dir, `${APP}/src-tauri/src/lib.rs`),
+				new RegExp(`\\n {12}${name}_bulk_update,\\n`)
+			);
+		}
+		// 機械トークン: 一括更新は許可表に入らず、断られる試験が出る。
+		for (const name of ['sensors', 'gauges']) {
+			const rest = read(dir, `${APP}/core/src/rest/${name}.rs`);
+			const routes = rest.match(/const MACHINE_ROUTES: &\[\(&str, &str\)\] = &\[\n([\s\S]*?)\];/);
+			assert.ok(routes, 'MACHINE_ROUTES が無い');
+			assert.doesNotMatch(routes[1], /bulk/);
+			assert.match(rest, /async fn a_machine_token_cannot_bulk_update\(\)/);
+		}
+		for (const name of ['notes', 'memos'])
+			assert.doesNotMatch(
+				read(dir, `${APP}/core/src/rest/${name}.rs`),
+				/a_machine_token_cannot_bulk_update/
+			);
+		// ごみ箱: ごみ箱にある行は「無い行」として 409 になる試験が出る。戻す口もそのまま。
+		for (const name of ['memos', 'gauges']) {
+			assert.match(
+				read(dir, `${APP}/core/src/${name}.rs`),
+				/for gone in \[i64::MAX, trashed\.id\]/
+			);
+			assert.match(
+				read(dir, `${APP}/core/src/rest/${name}.rs`),
+				new RegExp(`\\.route\\("/api/${name}/restore", post\\(${name}_restore\\)\\)`)
+			);
+			assert.match(
+				read(dir, `${APP}/src/lib/banto/resources/${name}.ts`),
+				/\n\ttrash: true,\n\t\/\/ #1362[\s\S]*?\n\tbulkEdit: \['quantity', 'shipped'\],\n/
+			);
+		}
+		assert.match(read(dir, `${APP}/core/src/notes.rs`), /for gone in \[i64::MAX\]/);
+		// 対応表: 5 つのリソースの行が並び、最後の要素にカンマが付かない（prettier）。
+		const architecture = read(dir, 'scripts/verify-architecture.mjs');
+		assert.equal(
+			(architecture.match(/_bulk_update', rest: 'POST \/api\/\w+\/bulk-update'/g) ?? []).length,
+			5
+		);
+	});
+});
+
 test('アンカーが 1 つでも欠けていれば、全部の理由を出して何も書かない', () => {
 	withCopy((dir) => {
 		// 2 つのファイルからアンカーを消す（1 つ目で止まらず、両方を報告すること）。

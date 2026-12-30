@@ -80,6 +80,10 @@ ${description}${
 		spec.trash
 			? `\t// #1361: a deleted row goes to the trash (\`${spec.serviceType}::with_trash()\`) and\n\t// both transports can restore it (\`rest/${name}.rs\`, \`${name}_restore\`).\n\ttrash: true,\n`
 			: ''
+	}${
+		spec.bulkEdit
+			? `\t// #1362: these fields can be set on many rows at once. \`${name}_bulk_update\` and\n\t// \`POST /api/${name}/bulk-update\` take exactly these (\`${spec.rowType}BulkChanges\` in\n\t// \`core/src/${name}.rs\`): add a field to both, never one whose value must be unique.\n\tbulkEdit: [${spec.bulkEdit.map((field) => `'${field.name}'`).join(', ')}],\n`
+			: ''
 	}	// #1359: add fields that must not be repeated to \`duplicate: { exclude: [...] }\`.
 	duplicate: true,
 	nav: {

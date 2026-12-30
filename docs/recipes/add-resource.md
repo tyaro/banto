@@ -90,10 +90,11 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
 
 欄の外（定義の一番上）には、次のキーも書ける。
 
-| キー            | 意味                                                                                                          |
-| --------------- | ------------------------------------------------------------------------------------------------------------- |
-| `machineTokens` | `true` で、生成する REST の口が機械トークンも受ける。**既定は `false`**。下の「機械トークンを受ける」を読む。 |
-| `trash`         | `true` で、削除した行をごみ箱へ入れ、戻す口を生成する。**既定は `false`**。下の「ごみ箱を使う」を読む。       |
+| キー            | 意味                                                                                                                             |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `machineTokens` | `true` で、生成する REST の口が機械トークンも受ける。**既定は `false`**。下の「機械トークンを受ける」を読む。                    |
+| `trash`         | `true` で、削除した行をごみ箱へ入れ、戻す口を生成する。**既定は `false`**。下の「ごみ箱を使う」を読む。                          |
+| `bulkEdit`      | 欄の名前の配列。一覧で選んだ行のその欄を、まとめて同じ値に変える口を生成する。**既定は無し**。下の「まとめて編集を出す」を読む。 |
 
 `select`・`radio`・`reference` などの型は生成しない。生成した後で、手本（items）と
 `@banto/forms` を見て足す。
@@ -238,6 +239,65 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
   [`banto-serve check-attachments`](database-backup.md#添付の食い違いを点検するbanto-serve-check-attachments1333)
   を実行する。
 
+#### まとめて編集を出す（`bulkEdit`）
+
+定義の一番上に `"bulkEdit": ["status", "assignee"]` のように欄の名前（`fields[].name`）を書くと、一覧で選んだ行の
+その欄を、1 回の操作で同じ値に変えられる（#1362）。画面（一覧の帯の「まとめて編集」とダイアログ）はテンプレートに
+元からあり、生成したリソースはそれを使う。決まりは見本の `items` と同じ（[設計メモ](../design/bulk-edit-design.md)）。
+
+| 変わる所 | 内容                                                                                                                                                           |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| サービス | `bulk_update(&BulkUpdateRequest)`、変えてよい欄だけの型 `<行の型>BulkChanges`、監査の行を作る `<singular>_bulk_update_audit_rows`、上限 `MAX_BULK_UPDATE_ROWS` |
+| REST     | `POST /api/<name>/bulk-update`（`{ kind: "ids", items: [{ id, version }], changes }` → `{ updated, unchanged }`、editor 以上）が増える                         |
+| Tauri    | `<name>_bulk_update`（引数 `request` は REST の本文と同じ JSON）が増える                                                                                       |
+| 配線     | コマンドの登録、Route table の行、`verify-architecture` の `DUAL_PATH`                                                                                         |
+| 画面     | 定義に `bulkEdit: [...]`。ダイアログには、書いた順に欄が並ぶ                                                                                                   |
+
+- **一意の値の欄は指定しない**。全部の行に同じ値を入れるので、2 行以上を選ぶと一意制約に当たり、何も変わらずに
+  エラーになる。生成器も画面の定義も、一意かどうかは見分けられない。行ごとに違う値を持つはずの欄（名前・番号など）も
+  指定しない。
+- 要求は、行の `id` と `version`（**版は必須**）、変える欄と値。1〜1,000 行。空・1,000 行超・同じ `id` が 2 回・
+  変える欄が 1 つも無い・版の無い行は `400`。
+- `bulkEdit` に書いていない欄は、`changes` に入っていれば `400`（`id`・`version`・`updatedAt` や綴りの誤りも）。
+  画面の定義を書き換えても、サーバーが受け付ける欄は増えない。
+- 1 回の要求は、全部変わるか、何も変わらないかのどちらか。1 行でも版が古い・行が無い（ごみ箱の中も）なら `409`。
+  行ごとに「変えた後の姿」を 1 件の更新と同じ関数で検証し、1 行でも落ちれば `422`。変える欄の誤りはその欄の誤りとして、
+  ほかの欄が前から規則に外れている行は `items` の誤りとして返し、文に行の `id` を入れる。
+- **送らなかった欄は変えない。`null` は「空にする」**で、空にできる欄にだけ使える。
+
+  | 欄の型                         | 送らない | `null`           |
+  | ------------------------------ | -------- | ---------------- |
+  | 必須の欄（どの型も）、checkbox | 変えない | `400`            |
+  | 任意の text・textarea          | 変えない | 空文字にする     |
+  | 任意の number・date            | 変えない | 空（NULL）にする |
+
+  文字は 1 件の更新と同じく、前後の空白を除いて入れる。任意の date は空文字でも空になる。
+
+- もう同じ値になっている行は書かない。その行の版・更新日・監査は動かず、応答の `unchanged` に数える。
+  版が上がるのは、書いた行だけ。
+- 行は `id` の昇順にロックする（2 つの一括の操作が、逆の順で待ち合わないようにする）。自分で一括の操作を足すときも、
+  同じ順にそろえる。
+- 変更の知らせ（`ResourceChanged`）は、1 行でも書いたときに 1 回。何も書かなければ出さない。
+- **監査は、書いた行ごとに 1 行増える**（`action` は `update`。1 件の更新と同じ `detail` に、同じ操作の印
+  `bulk: { id, count }` を足す。値が残るのは `audit: true` の欄だけ）。1,000 行の一括編集を 100 回で、監査の保持の
+  既定（100,000 行）に届く。よく使うなら、保持の設定を見直す。
+- `machineTokens` と一緒に使える。一括更新の口は許可表 `MACHINE_ROUTES` に入れていないので、機械トークンには
+  `401` を返す。
+- `trash` と一緒に使える。ごみ箱にある行は、無い行と同じく `409` になる。
+- デモ（InMemory）には何も足さない。デモのデータを足すときは、種に `bulkUpdate`（変えてよい欄と値の検査）も渡す
+  （手本は `resources/items.ts` の `itemsDemoBulkUpdate`）。
+- 一括削除（定義の `bulkDelete`）は生成しない。下の「一括削除」の手順で足す。
+- 次の指定は、何も書く前に理由を出して断る: 配列でない、空、文字列でない要素、同じ名前が 2 回、`fields` に無い名前、
+  生成器が必ず付ける欄（`id`・`updatedAt`・`version`）、`min` と `max` が同じ必須の number（入る値が 1 つしか無い）。
+  画面の定義が断る `readonly`・計算項目・`file`・`dependsOn` の欄は、フィールド定義に書けないので出てこない。
+- 省けば、生成物はこのキーが無いときと同じ。
+
+生成し直しはできないので、**あとから欄を足す**ときは 3 か所を直す: `core/src/<name>.rs` の `<行の型>BulkChanges`
+（欄と、`is_empty`・`sets`・`applied_to`・`differs_from`）、同じファイルの `bulk_update_in_tx!` の `SET` に足す所、
+`src/lib/banto/resources/<name>.ts` の `bulkEdit`。**生成済みのリソースや手で書いたリソースに足す**ときは、`items` と、
+`"bulkEdit"` つきで生成したファイル（リポジトリのコピーに生成して見比べる）を手本に、上の表の所を手で足す
+（下の「一括編集の口」も読む）。
+
 #### フォームとサービスの検証
 
 生成したフォームの定義と Rust の検証は、同じ入力を同じように通す・断る。
@@ -295,6 +355,7 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
 
 `"trash": true` のときは、上の「ごみ箱を使う」の表のとおり、サービス・REST・Tauri コマンド・配線・
 両経路の検査・フロントの定義に、ごみ箱へ入れる処理と戻す口が加わる（新しいファイルは増えない）。
+`"bulkEdit": [...]` のときは、上の「まとめて編集を出す」の表のとおり、同じ所に一括更新の口が加わる。
 
 版（`version` 列）による楽観ロックは既定で付く（下の「楽観ロック」の手順 1〜4 に当たる。
 汎用の画面は行に `version` があれば配線される）。生成しないもの: CSV の取込・一括削除
@@ -324,13 +385,14 @@ items と同じ形（`Services`・`AppState` に欄を足す）でも、`AppReso
 
 生成→ビルドは CI の `Generate resource → check`（`template-acceptance.yml`）が検査する。
 `scripts/fixtures/add-resource/orders.json`（5 つの型すべて・必須と任意・`audit`・`title`・
-min/max を含む）、`sensors.json`（`machineTokens: true`）、`memos.json`（`trash: true`）、`gauges.json`（両方）で素のコピーに
+min/max を含む。`bulkEdit` なし）、`sensors.json`（`machineTokens: true` と `bulkEdit`）、`memos.json`（`trash: true` と
+`bulkEdit`）、`gauges.json`（3 つとも）で素のコピーに
 `orders`・`sensors`・`memos`・`gauges` を生成し、`pnpm verify:architecture`・
 `pnpm --filter admin-template check`・`cargo test`（core と src-tauri）を通し、
-`memos`・`gauges` のごみ箱を PostgreSQL でも動かし（同じフォルダーの `generated_pg.rs`）、最後に
+`memos`・`gauges` のごみ箱と `memos` の一括更新を PostgreSQL でも動かし（同じフォルダーの `generated_pg.rs`）、最後に
 `pnpm build` → `banto-serve` のビルド → `pnpm e2e:add-resource`（`e2e/tests-add-resource/`）で、
 最初の管理者でログイン → ナビから `orders` の一覧 → フォームで 1 件作成 → 一覧にその行、までと、
-`memos` の 1 件を画面で消す →「元に戻す」→ 一覧に戻る、までを
+`memos` の 1 件を画面で消す →「元に戻す」→ 一覧に戻る、`memos` の行を選ぶ →「まとめて編集」→ 値が変わる、までを
 Playwright で確かめる（この spec は生成後のコピーでだけ動く。ふだんの `pnpm e2e` には入らない）。
 アンカーを動かしたら、この検査で崩れが見つかる。
 
@@ -647,6 +709,8 @@ DB の `datetime('now')` / `now()::text` の値は **UTC** で、SQLite の形�
 一覧で行を選んだときの帯に「まとめて編集」が出る（画面は `lib/resource/BulkEditDialog.svelte` が共通で持つので、
 リソースごとに作る物は無い）。
 
+- 生成器で作るリソースは、フィールド定義に `"bulkEdit": [...]` を書けば、下のサーバーの口と定義まで出る
+  （上の「[まとめて編集を出す](#まとめて編集を出すbulkedit)」）。
 - サーバー: `POST /api/<resource>/bulk-update` と `<resource>_bulk_update`。`items` を手本に、変えてよい項目だけの型を作る。
 - provider: 省略可能な `DataProvider.updateMany?.(resource, { kind: 'ids', items: [{ id, version }], changes })`。
   版は必須で、応答は `{ updated, unchanged }`。HTTP と Tauri の provider はどのリソースにも返すので、
