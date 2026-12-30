@@ -6,7 +6,7 @@
  * The resource name -> path map is the registered `resources` array itself (no
  * second table). `null` (no link) when the resource has no screen of its own
  * (users, attachments, ...), the record carries no entity id, or the action
- * was `delete` (the record is gone).
+ * was `delete` or `purge` (the record is gone).
  *
  * `defs` defaults to the registered resources; tests pass their own so they
  * do not depend on which resources a scaffold preset keeps (display has none).
@@ -22,7 +22,7 @@ export function auditTargetHref(
 	action: string,
 	defs: readonly AuditTargetResource[] = resources
 ): string | null {
-	if (action === 'delete') return null;
+	if (action === 'delete' || action === 'purge') return null;
 	if (entityId === null || entityId === undefined || entityId === '') return null;
 	const def = defs.find((r) => r.name === resource);
 	if (!def) return null;

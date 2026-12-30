@@ -16,6 +16,7 @@ describe('auditTargetHref', () => {
 
 	it('gives no link for a deleted record', () => {
 		expect(auditTargetHref('items', '42', 'delete', defs)).toBeNull();
+		expect(auditTargetHref('items', '42', 'purge', defs)).toBeNull();
 	});
 
 	it('gives no link without an entity id', () => {

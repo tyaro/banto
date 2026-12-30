@@ -87,7 +87,20 @@
 		password_reset: m['audit.actionPasswordReset'](),
 		settings_change: m['audit.actionSettingsChange'](),
 		firewall_change: m['audit.actionFirewallChange'](),
-		denied: m['audit.actionDenied']()
+		denied: m['audit.actionDenied'](),
+		purge: m['audit.actionPurge'](),
+		restore: m['audit.actionRestore'](),
+		bulk_delete: m['audit.actionBulkDelete'](),
+		import: m['audit.actionImport'](),
+		password_change: m['audit.actionPasswordChange'](),
+		backup: m['audit.actionBackup'](),
+		restore_staged: m['audit.actionRestoreStaged'](),
+		restore_cancelled: m['audit.actionRestoreCancelled'](),
+		restore_applied: m['audit.actionRestoreApplied'](),
+		publish: m['audit.actionPublish'](),
+		discard: m['audit.actionDiscard'](),
+		revert: m['audit.actionRevert'](),
+		unlock: m['audit.actionUnlock']()
 	};
 
 	const resultLabels: Record<string, string> = {
@@ -101,9 +114,10 @@
 		rest: m['audit.originRest']()
 	};
 
-	// Resources are shown by their names; only the session list's has a word.
+	// Resources are shown by their names; only the session list and the trash have a word.
 	function resourceLabel(resource: string): string {
-		return resource === 'sessions' ? m['audit.resourceSessions']() : resource;
+		if (resource === 'sessions') return m['audit.resourceSessions']();
+		return resource === 'trash' ? m['audit.resourceTrash']() : resource;
 	}
 
 	function actionLabel(action: string): string {

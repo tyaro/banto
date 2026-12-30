@@ -194,7 +194,7 @@ function usage(code) {
 			'                画面内キー・PDF の表示の見本を削除\n' +
 			'  full        … オプション資産を何も削除しない（banto 本体専用の検証\n' +
 			'                fixture の除去だけ。全プリセット共通）\n' +
-			'  display     … 表示専用アプリ: minimal の削除 + items デモ一式 + users/audit-log 画面\n' +
+			'  display     … 表示専用アプリ: minimal の削除 + items デモ一式 + users/audit-log/ごみ箱の画面\n' +
 			'                + /dashboard を削除し、/monitor・初回起動シード・キオスク既定・\n' +
 			'                i18n raw を入れる（docs/design/display-preset-plan.md）\n' +
 			'  --interactive/-i … プリセット（または資産ごとの残す/削除）を対話で選ぶ。\n' +
@@ -2984,7 +2984,7 @@ function replaceE2eForDisplay() {
 	);
 }
 
-// --- adminPages（users / audit-log の「画面」だけ外す）----------------------
+// --- adminPages（users / audit-log / trash の「画面」だけ外す）----------------------
 //
 // display-preset-plan.md §3.2。**サービス層 / REST / Tauri コマンドは残す** —
 // 表示専用アプリでもユーザー管理・監査ログの機能自体は裏に必要（LAN で誰かが
@@ -3044,6 +3044,17 @@ function removeAdminPages() {
 		1
 	);
 
+	// ごみ箱の画面（#1361）。items を外す display ではごみ箱に何も入らない。サーバー側（表・口・掃除）と
+	// `trashAdmin.ts`（削除の「元に戻す」が同じファイルの `readTrashResources` を使う）は残す。
+	removeDir(`${APP}/src/routes/(app)/trash`, 'trash 画面削除');
+	cutEveryMarked(NAV, 'nav: ごみ箱の import と項目を除去', 'trash-screen', 2);
+	cutEveryMarked(
+		`${APP}/src/lib/navigation.test.ts`,
+		'navigation.test: ごみ箱の項目の試験を除去',
+		'trash-screen',
+		2
+	);
+
 	// 文言キー。`audit.*` は設定画面（保持ポリシーの表示）が 4 キーだけ使い
 	// 続けるので、それらを除いて外す。
 	const KEEP_AUDIT = [
@@ -3071,8 +3082,8 @@ function removeAdminPages() {
 	])
 		removeMessageKeys(
 			file,
-			`${label}: users.* / audit.*（設定画面が使う4キーを除く）/ messageOverrides.*（試し表示の帯の9キーを除く）/ nav キー除去`,
-			['users', 'audit', 'messageOverrides', 'nav.users', 'nav.auditLog'],
+			`${label}: users.* / audit.*（設定画面が使う4キーを除く）/ messageOverrides.*（試し表示の帯の9キーを除く）/ trash.* / nav キー除去`,
+			['users', 'audit', 'messageOverrides', 'trash', 'nav.users', 'nav.auditLog'],
 			[...KEEP_AUDIT, ...KEEP_TRIAL_BAND]
 		);
 }

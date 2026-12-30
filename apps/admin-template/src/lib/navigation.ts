@@ -17,6 +17,11 @@ import * as m from '#lib/paraglide/messages.js';
 import { Languages } from '@lucide/svelte';
 import { messageOverridesEditable } from '#lib/banto/messageOverridesLoader.js';
 // [scaffold:message-overrides] end
+// [scaffold:trash-screen] begin
+// The trash screen's entry (Issue #1361), with its own label and icon for the same reason.
+import { Trash2 } from '@lucide/svelte';
+import { isTrashScreenAvailable } from '#lib/banto/trashAdmin.js';
+// [scaffold:trash-screen] end
 
 /** Icon resolution key (visual-refresh-design.md §5.1). Resolved to an actual
  *  icon component only in the display layer (#lib/components/navIcons.ts) -
@@ -160,6 +165,16 @@ const allNavItems: NavItem[] = [
 	},
 	{ path: '/users', labelKey: 'nav.users', icon: 'users', adminOnly: true },
 	{ path: '/audit-log', labelKey: 'nav.auditLog', icon: 'audit-log', adminOnly: true },
+	// [scaffold:trash-screen] begin
+	{
+		path: '/trash',
+		label: () => m['trash.nav'](),
+		icon: Trash2,
+		adminOnly: true,
+		// Not in the demo: there is no server trash to show.
+		available: isTrashScreenAvailable
+	},
+	// [scaffold:trash-screen] end
 	// [scaffold:message-overrides] begin
 	{
 		path: '/message-overrides',

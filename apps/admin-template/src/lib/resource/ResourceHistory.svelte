@@ -67,7 +67,9 @@
 		create: () => m['resource.historyActionCreate'](),
 		update: () => m['resource.historyActionUpdate'](),
 		delete: () => m['resource.historyActionDelete'](),
-		denied: () => m['resource.historyActionDenied']()
+		denied: () => m['resource.historyActionDenied'](),
+		restore: () => m['resource.historyActionRestore'](),
+		purge: () => m['resource.historyActionPurge']()
 	};
 	const resultLabels: Record<string, () => string> = {
 		ok: () => m['resource.historyResultOk'](),

@@ -104,6 +104,22 @@ const PAGES: ScannedPage[] = [
 			await expect(page.getByText('新しい記録は「再読み込み」で取り込みます。')).toBeVisible();
 		}
 	},
+	// [scaffold:trash-screen] begin
+	{
+		name: 'trash',
+		path: '/trash',
+		heading: 'ごみ箱',
+		authed: false,
+		runAs: 'server',
+		ready: async (page) => {
+			await expect(page.getByTestId('trash-count')).toHaveText('1件');
+			await expect(page.getByRole('gridcell', { name: '消した商品', exact: true })).toBeVisible();
+			// With a row selected, so the buttons are scanned too.
+			await page.getByRole('row').filter({ hasText: '消した商品' }).getByRole('checkbox').click();
+			await expect(page.getByRole('button', { name: '完全に消す', exact: true })).toBeVisible();
+		}
+	},
+	// [scaffold:trash-screen] end
 	// [scaffold:tree] begin
 	{
 		name: 'tree',

@@ -40,6 +40,23 @@ export async function serveStubbedServer(page: Page): Promise<void> {
 		'/api/login-notice': { notice: '' },
 		'/api/system/info': { dbDialect: 'sqlite' },
 		'/api/audit-log/config': { retentionDays: 90, retentionRows: 100_000 },
+		// [scaffold:trash-screen] begin
+		'/api/trash/resources': { resources: ['items'] },
+		'/api/trash/list': {
+			rows: [
+				{
+					id: 1,
+					resource: 'items',
+					resourceId: '12',
+					title: '消した商品',
+					deletedAt: '2026-12-16T00:00:00Z',
+					deletedBy: 'Admin',
+					purgeAfter: '2027-01-15T00:00:00Z'
+				}
+			],
+			totalCount: 1
+		},
+		// [scaffold:trash-screen] end
 		'/api/backups': [
 			{
 				fileName: 'banto-20261216-000000.sqlite3',

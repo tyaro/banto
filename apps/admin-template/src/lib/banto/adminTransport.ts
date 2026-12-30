@@ -68,7 +68,12 @@ export async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 			signal: init.signal
 		});
 	} catch {
-		throw new ProviderError({ kind: 'other', message: networkErrorMessage() });
+		// Marked so `isNetworkError` knows the server never answered - not when
+		// the caller aborted the request itself.
+		throw new ProviderError(
+			{ kind: 'other', message: networkErrorMessage() },
+			init.signal?.aborted ? undefined : { networkFailure: 'network' }
+		);
 	}
 
 	if (!response.ok) {
