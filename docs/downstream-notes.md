@@ -21,8 +21,8 @@
   起動時と削除のあとの掃除が走らない（一覧を開いたときの掃除だけになる）。Tauri は `AppState` に `trash` を持ち、
   `trash_resources`・`trash_list`・`trash_purge` を `invoke_handler` に足す。
 - **期限切れの行は、自動で消える**。ごみ箱に入って 30 日を過ぎた行は、次の掃除（起動時・ごみ箱の一覧を読む前・
-  ごみ箱へ行が入ったあとで前の掃除から 1 時間以上）で、添付と一緒に完全に消える。戻せない。30 日を変えるには
-  `banto_admin_services::trash::RETENTION_DAYS` を写して直す（設定の画面は無い）。
+  ごみ箱へ行が入ったあとで前の掃除から 1 時間以上）で、添付と一緒に完全に消える。戻せない。30 日は
+  クレートの定数（`banto_admin_services::trash::RETENTION_DAYS`）で、アプリからは変えられない。変える必要があれば Issue で知らせる。
 - **自分のリソースをごみ箱に入れている下流**。`GET /api/trash/resources` に出すには、`TrashWiring::new` の一覧
   （手で書いたリソース）か `AppResources::trash_users()`（生成器で足したリソース）に 1 行足す。足さなくても
   一覧・完全に消す・掃除はそのリソースの行に効く（表 `trash` を見るだけ）。出ないのは「元に戻す」を出すかどうかを
