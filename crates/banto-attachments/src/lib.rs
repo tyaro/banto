@@ -1313,23 +1313,7 @@ impl AttachmentsService {
         );
         let mut outcome = RecordPurge::default();
         for (id, created_at) in rows {
-            // The thumbnail whatever `has_thumbnail` says: the flag is
-            // written after the file, and that update may have failed.
-            let mut files_gone = true;
-            for path in [self.thumbnail_path(id), self.body_path(id)] {
-                match tokio::fs::remove_file(&path).await {
-                    Ok(()) => {}
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(err) => {
-                        eprintln!(
-                            "banto-attachments: purge could not remove a file of id {id}, the row is kept: {err}"
-                        );
-                        files_gone = false;
-                        break;
-                    }
-                }
-            }
-            if !files_gone {
+            if !self.remove_files(id).await {
                 outcome.kept_failed += 1;
                 continue;
             }
@@ -1337,26 +1321,73 @@ impl AttachmentsService {
                 outcome.kept_recent += 1;
                 continue;
             }
-            let delete = format!(
-                "DELETE FROM attachments WHERE id = {}",
-                dialect.placeholder(1)
-            );
-            outcome.removed += match &self.db {
-                Db::Sqlite(pool) => sqlx::query(sqlx::AssertSqlSafe(delete))
-                    .bind(id)
-                    .execute(pool)
-                    .await
-                    .map(|r| r.rows_affected()),
-                #[cfg(feature = "postgres")]
-                Db::Postgres(pool) => sqlx::query(sqlx::AssertSqlSafe(delete))
-                    .bind(id)
-                    .execute(pool)
-                    .await
-                    .map(|r| r.rows_affected()),
-            }
-            .map_err(storage_error)?;
+            outcome.removed += self.delete_row(id).await?;
         }
         Ok(outcome)
+    }
+
+    /// Take back one attachment that was just stored, **files first**: the
+    /// thumbnail and the body are removed, and only then the row. For the
+    /// wiring's second look at the parent after an upload (Issue #1361,
+    /// docs/design/trash-design.md section 7): the parent went away while the
+    /// file was being stored, so the attachment must not stay.
+    ///
+    /// `Ok(true)`: nothing of it is left (a file or a row that was already
+    /// gone counts). `Ok(false)`: a file could not be removed (logged to
+    /// stderr) and **the row is kept**, so the file still belongs to a row a
+    /// later clean-up can find - unlike [`AttachmentsService::delete`], which
+    /// removes the row first. An `Err` is a database failure; the files are
+    /// gone then and the row may remain.
+    pub async fn discard(&self, id: i64) -> Result<bool, BantoError> {
+        if !self.remove_files(id).await {
+            return Ok(false);
+        }
+        self.delete_row(id).await?;
+        Ok(true)
+    }
+
+    /// Remove the thumbnail and the body of `id`; `false` when one of them
+    /// could not be removed (a file that is not there counts as removed).
+    /// The thumbnail whatever `has_thumbnail` says: the flag is written after
+    /// the file, and that update may have failed.
+    async fn remove_files(&self, id: i64) -> bool {
+        for path in [self.thumbnail_path(id), self.body_path(id)] {
+            match tokio::fs::remove_file(&path).await {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    eprintln!(
+                        "banto-attachments: could not remove a file of id {id}, the row is kept: {err}"
+                    );
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Delete the row of `id` alone (no file); how many rows went (0 or 1).
+    async fn delete_row(&self, id: i64) -> Result<u64, BantoError> {
+        // AssertSqlSafe: only `dialect().placeholder(1)` (internal enum,
+        // never caller input) is interpolated; `id` is bound.
+        let delete = format!(
+            "DELETE FROM attachments WHERE id = {}",
+            self.db.dialect().placeholder(1)
+        );
+        match &self.db {
+            Db::Sqlite(pool) => sqlx::query(sqlx::AssertSqlSafe(delete))
+                .bind(id)
+                .execute(pool)
+                .await
+                .map(|r| r.rows_affected()),
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => sqlx::query(sqlx::AssertSqlSafe(delete))
+                .bind(id)
+                .execute(pool)
+                .await
+                .map(|r| r.rows_affected()),
+        }
+        .map_err(storage_error)
     }
 }
 
@@ -1966,6 +1997,48 @@ pub(crate) mod tests {
         assert_eq!((done.removed, done.remaining()), (1, 0));
         assert!(svc.list_for_record("items", "1").await.unwrap().is_empty());
         assert!(!svc.thumbnail_path(stuck.id).exists());
+    }
+
+    /// `discard` takes a stored attachment back, files first; when a file
+    /// cannot be removed the row stays (and the other attachments are not
+    /// touched). An id that is already gone is fine.
+    #[tokio::test]
+    async fn discard_removes_files_then_the_row_and_keeps_the_row_of_a_stuck_file() {
+        let (svc, _dir) = service().await;
+        let gone = svc
+            .upload(new_attachment("items", "1", "photo.png", png_bytes(64, 64)))
+            .await
+            .unwrap();
+        let other = svc
+            .upload(new_attachment("items", "1", "a.txt", b"a".to_vec()))
+            .await
+            .unwrap();
+        assert!(svc.thumbnail_path(gone.id).exists());
+        assert!(svc.discard(gone.id).await.unwrap());
+        assert!(!svc.body_path(gone.id).exists());
+        assert!(!svc.thumbnail_path(gone.id).exists());
+        assert!(matches!(
+            svc.get(gone.id).await,
+            Err(BantoError::NotFound { .. })
+        ));
+        assert!(svc.discard(gone.id).await.unwrap(), "already gone");
+        assert!(svc.body_path(other.id).exists());
+
+        let stuck = svc
+            .upload(new_attachment("items", "1", "b.txt", b"b".to_vec()))
+            .await
+            .unwrap();
+        let body = svc.body_path(stuck.id);
+        std::fs::remove_file(&body).unwrap();
+        std::fs::create_dir(&body).unwrap();
+        std::fs::write(body.join("keep"), b"x").unwrap();
+        assert!(!svc.discard(stuck.id).await.unwrap());
+        assert_eq!(svc.get(stuck.id).await.unwrap().id, stuck.id);
+        std::fs::remove_dir_all(&body).unwrap();
+        assert!(svc.discard(stuck.id).await.unwrap());
+        let left = svc.list_for_record("items", "1").await.unwrap();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(left[0].id, other.id);
     }
 
     /// `delete_for_record` is unchanged: the row goes even when the file

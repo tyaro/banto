@@ -906,3 +906,53 @@ async fn the_copy_does_not_leak() {
             .unwrap();
     assert_eq!(left, "");
 }
+
+/// `holds` answers for the record, not the trash id: while the row waits,
+/// while it is being purged, and not once it was restored or finished - and
+/// only for that resource and that id.
+#[tokio::test]
+async fn holds_is_true_while_the_record_waits_or_is_being_purged() {
+    let f = fixture().await;
+    let ids = put(&f.pool, "items", &[entry(7, "seven"), entry(8, "eight")]).await;
+    assert!(f.service.holds("items", "7").await.unwrap());
+    assert!(f.service.holds("items", "8").await.unwrap());
+    assert!(!f.service.holds("items", "9").await.unwrap());
+    assert!(
+        !f.service.holds("orders", "7").await.unwrap(),
+        "same id, other resource"
+    );
+    assert!(
+        !f.service.holds("items", "07").await.unwrap(),
+        "the text as stored"
+    );
+
+    // Restored: not held any more.
+    take(f.pool.clone(), "items", vec![ids[0]]).await.unwrap();
+    assert!(!f.service.holds("items", "7").await.unwrap());
+
+    // Being purged: still held, until the row itself goes.
+    f.service.begin_purge(&[ids[1]], marked_at()).await.unwrap();
+    assert!(f.service.holds("items", "8").await.unwrap());
+    assert_eq!(
+        f.service
+            .finish_purge(&[ids[1]], after_grace())
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(!f.service.holds("items", "8").await.unwrap());
+}
+
+/// A database without the table is an error, never "not in the trash".
+#[tokio::test]
+async fn holds_is_an_error_when_the_table_cannot_be_read() {
+    let f = fixture().await;
+    sqlx::query("DROP TABLE trash")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service.holds("items", "1").await,
+        Err(BantoError::Storage(_))
+    ));
+}
