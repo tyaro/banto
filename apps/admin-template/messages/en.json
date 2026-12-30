@@ -413,7 +413,7 @@
   "resource.malformedResult": "The server's answer was not in the expected form.",
   "resource.deleteConfirmRecord": "Delete \"{name}\"?",
   "resource.deleteRestorable": "Deleted records go to the trash and can be restored.",
-  "resource.deleteIrreversible": "This cannot be undone.",
+  "resource.deleteIrreversible": "This cannot be undone from this screen.",
   "resource.bulkDelete": "Delete {count}",
   "resource.bulkDeleteTitle": "Delete the selected rows",
   "resource.bulkDeleteConfirm": "Delete the {count} selected rows?",

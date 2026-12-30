@@ -154,7 +154,9 @@ test('a quote has no trash: the confirmation names it and says it cannot be undo
 	await openQuote(page);
 	await button(page, '削除').click();
 	const confirm = page.getByRole('alertdialog', { name: '削除の確認' });
-	await expect(confirm.getByText(/を削除しますか？\s*この操作は元に戻せません。/)).toBeVisible();
+	await expect(
+		confirm.getByText(/を削除しますか？\s*この画面からは元に戻せません。/)
+	).toBeVisible();
 	await confirm.getByRole('button', { name: 'キャンセル', exact: true }).click();
 	await expect(confirm).toBeHidden();
 });

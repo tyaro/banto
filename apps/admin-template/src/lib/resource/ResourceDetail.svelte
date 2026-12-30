@@ -620,6 +620,7 @@
 		// a second save must neither create it again nor start over.
 		if (isNew && creating) return;
 		if (isNew && fileField) creating = true;
+		saves += 1;
 		try {
 			const toSend = isNew
 				? values
@@ -627,6 +628,7 @@
 			await submitValues(formResource, toSend, retried);
 		} finally {
 			creating = false;
+			saves -= 1;
 		}
 	}
 
@@ -638,6 +640,14 @@
 
 	/** A create (with the upload of its files) is under way: further saves are turned away. */
 	let creating = $state(false);
+	/**
+	 * Saves under way, up to the moment `base` is the saved record (a re-read may
+	 * follow the answer, when `saving` is already false; a re-send is nested).
+	 * No delete starts meanwhile: it would name, and be checked against, a
+	 * record that is about to change.
+	 */
+	let saves = $state(0);
+	const deleteBlocked = $derived(saves > 0 || resolving);
 
 	async function submitValues(
 		resourceForm: NonNullable<typeof formResource>,
@@ -742,7 +752,7 @@
 	let deleting = false;
 
 	async function handleDelete(event: MouseEvent) {
-		if (isNew || !formResource || !perms.delete || deleting) return;
+		if (isNew || !formResource || !perms.delete || deleting || deleteBlocked) return;
 		deleting = true;
 		try {
 			await deleteRecord(formResource, pressedByPointer(event));
@@ -763,12 +773,16 @@
 			provider: getDataProvider()
 		};
 		const unsaved = guard.pending;
+		// Fixed before the dialog: what was confirmed is what is sent, by the
+		// session that was asked ("undo" belongs to it alone).
+		const asked = base;
+		const sentAs = currentSessionScope();
 		const skipped = deleteConfirmSkipped({ ...trash, unsaved, byPointer });
 		if (!skipped) {
 			const confirmed = await confirmAction({
 				title: m['common.deleteConfirmTitle'](),
 				message: deleteConfirmText(
-					deleteTargetName(def, { ...base, id: parsedId }),
+					deleteTargetName(def, { ...asked, id: parsedId }),
 					deleteFate(trash),
 					unsaved
 				),
@@ -778,12 +792,13 @@
 			// `destroyed`: the page may have gone while the dialog was open (the
 			// host cancels on navigation; this is the second guard).
 			if (!confirmed || destroyed) return;
+			if (!isCurrentSessionScope(sentAs) || !perms.delete) return;
+			// Not the record that was named any more: ask again, about this one.
+			if (base !== asked) return deleteRecord(form, byPointer);
 		}
 		// Issue #638: delete only the record this form shows; a refusal
 		// (someone changed it meanwhile) shows their record instead.
-		const version = lockVersionOf(base);
-		// The session the delete goes out in: "undo" belongs to it alone.
-		const sentAs = currentSessionScope();
+		const version = lockVersionOf(asked);
 		const trashed: { id: number | null } = { id: null };
 		const removed = await form.remove({
 			...(version === undefined ? {} : { version }),
@@ -916,7 +931,12 @@
 		>
 			<UnsavedChangesNotice pending={guard.pending} label={m['unsaved.notice']()} />
 			{#if !isNew && perms.delete}
-				<button type="button" class="banto-btn banto-btn--danger" onclick={handleDelete}>
+				<button
+					type="button"
+					class="banto-btn banto-btn--danger"
+					disabled={deleteBlocked}
+					onclick={handleDelete}
+				>
 					{m['common.delete']()}
 				</button>
 			{/if}

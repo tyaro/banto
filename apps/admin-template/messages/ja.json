@@ -413,7 +413,7 @@
   "resource.malformedResult": "サーバーの応答の形が正しくありませんでした。",
   "resource.deleteConfirmRecord": "「{name}」を削除しますか？",
   "resource.deleteRestorable": "削除したデータはごみ箱に入り、元に戻せます。",
-  "resource.deleteIrreversible": "この操作は元に戻せません。",
+  "resource.deleteIrreversible": "この画面からは元に戻せません。",
   "resource.bulkDelete": "{count}件を削除",
   "resource.bulkDeleteTitle": "選んだ行を削除",
   "resource.bulkDeleteConfirm": "選んだ{count}件を削除しますか？",

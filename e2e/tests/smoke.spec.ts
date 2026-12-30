@@ -2179,7 +2179,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await page.getByLabel('価格').fill('123');
 			await formDelete(page).click();
 			await expect(
-				confirmDialog.getByText('保存していない入力があります。', { exact: false })
+				confirmDialog.getByText('保存していない入力は戻りません。', { exact: false })
 			).toBeVisible();
 			await confirmDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
 			await expect(confirmDialog).toBeHidden();

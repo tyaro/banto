@@ -125,7 +125,9 @@ export function pressedByPointer(event: { detail: number }): boolean {
  * What the confirmation may say about getting the record back. `unknown` says
  * nothing: the definition opts in but the backend's answer is not there (not
  * arrived, failed, an older server), or the two disagree - neither promise
- * would be known to hold.
+ * would be known to hold. `irreversible` is about this screen ("cannot be undone
+ * from this screen"): for a definition without the trash, `available` is also
+ * false when the answer was never read, and the server may keep the record.
  */
 export type DeleteFate = 'restorable' | 'irreversible' | 'unknown';
 
