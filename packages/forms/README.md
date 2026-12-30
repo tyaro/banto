@@ -696,6 +696,8 @@ const schema: FormSchema = {
 
 保存できない人に見せるときは `<BantoForm readOnly …>` にする。欄は無効になり、送信ボタンと必須の印（`aria-required` も）を
 出さず、送信のイベントが来ても `onSubmit` を呼ばない。`children`（ほかのボタン）は出る。判定はサーバーが持つ（画面の表示だけ）。
+form には `banto-form--readonly` クラスが付く。`appearance="underline"` では、theme がこのクラスを見て、下線・減光・日付や
+select のボタンを出さず、値を普通の文字で見せる（高さと字下げは編集時と同じ。checkbox・radio・複数選択・file は無効の見た目のまま）。
 
 ## アプリごとの権限（`AppPermissionsField`、Issue #1195 段 B5b、ADR-0042）
 

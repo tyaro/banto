@@ -188,6 +188,11 @@ export interface ExtraKeyFormProps {
 	/** A save is under way, or the role may not save (a viewer): show, do not edit. */
 	disabled: boolean;
 	/**
+	 * The role may not save this record (`disabled` is on too): show the value as
+	 * text and leave out the controls, like the fields around it. Off while saving.
+	 */
+	readOnly?: boolean;
+	/**
 	 * Put a new value in the form (a new array / object, never the old one
 	 * changed in place). `errors`: this key's errors that still stand, under
 	 * their names for the NEW value (rows may have moved); omitted = none.

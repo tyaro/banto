@@ -705,7 +705,8 @@ export const quotesResource = defineResource({
 		{
 			key: 'lines',
 			label: () => m['quotes.lines'](),
-			// 編集の部品。props は ExtraKeyFormProps（value・errors・disabled・onChange）
+			// 編集の部品。props は ExtraKeyFormProps（value・errors・disabled・readOnly・onChange）。
+			// readOnly（保存できない人）のときは、入力とボタンを出さず文字で見せる
 			form: QuoteLines,
 			// 行の内容が同じか（省くと JSON の一致）
 			equals: (a, b) => sameLines(a, b),

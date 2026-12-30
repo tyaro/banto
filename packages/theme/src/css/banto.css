@@ -1020,6 +1020,68 @@ html[data-banto-preset='control-room'] {
 	font-size: var(--banto-font-size-sm);
 }
 
+/* A form that is only looked at (`<BantoForm readOnly>`): the values are content,
+   so no line, no fading, and nothing that looks like a way in. Sizes and indent
+   stay those of the editable form. `submitting` also disables the fields but
+   does not set this class, so saving never changes the look. */
+.banto-form--readonly .banto-field.banto-field--stacked .banto-field-control:disabled,
+.banto-form--readonly .banto-field.banto-field--stacked .banto-picker-text:disabled {
+	opacity: 1;
+	color: var(--banto-text);
+	-webkit-text-fill-color: currentColor;
+	cursor: default;
+}
+
+.banto-form--readonly .banto-field.banto-field--stacked > .banto-field-control:disabled,
+.banto-form--readonly
+	.banto-field.banto-field--stacked
+	> .banto-affix:has(> .banto-field-control:disabled),
+.banto-form--readonly
+	.banto-field.banto-field--stacked
+	.banto-picker-box:has(> .banto-picker-text:disabled) {
+	border-bottom-style: solid;
+	border-bottom-color: transparent;
+	opacity: 1;
+}
+
+/* A hint on what to type is not a value. */
+.banto-form--readonly .banto-field--stacked :disabled::placeholder {
+	color: transparent;
+	-webkit-text-fill-color: transparent;
+}
+
+.banto-form--readonly .banto-field--stacked > select.banto-field-control:disabled {
+	appearance: none;
+}
+
+.banto-form--readonly
+	.banto-field.banto-field--stacked
+	.banto-picker-text:disabled
+	+ .banto-picker-button,
+.banto-form--readonly .banto-field.banto-field--stacked > .banto-password > button:disabled,
+.banto-form--readonly .banto-field--stacked > input:disabled::-webkit-calendar-picker-indicator {
+	display: none;
+}
+
+@media (forced-colors: active) {
+	/* Transparent borders become visible in forced colors, and a value to read
+	   is not GrayText. */
+	.banto-form--readonly .banto-field.banto-field--stacked .banto-field-control:disabled,
+	.banto-form--readonly .banto-field.banto-field--stacked .banto-picker-text:disabled {
+		color: CanvasText;
+	}
+
+	.banto-form--readonly .banto-field.banto-field--stacked > .banto-field-control:disabled,
+	.banto-form--readonly
+		.banto-field.banto-field--stacked
+		> .banto-affix:has(> .banto-field-control:disabled),
+	.banto-form--readonly
+		.banto-field.banto-field--stacked
+		.banto-picker-box:has(> .banto-picker-text:disabled) {
+		border-bottom-color: Canvas;
+	}
+}
+
 /* Opt-in boolean switches (ADR-0026). State and labels stay native. */
 .banto-switch-field {
 	display: flex;

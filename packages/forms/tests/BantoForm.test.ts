@@ -72,6 +72,14 @@ describe.each(['default', 'underline'] as const)('BantoForm (%s)', (appearance) 
 		expect(onSubmit).not.toHaveBeenCalled();
 	});
 
+	it('marks the form for the read-only look only with readOnly, not while submitting', () => {
+		const props = { schema, store: createFormStore(schema), onSubmit: vi.fn() };
+		const look = (extra: object) =>
+			renderForm({ ...props, ...extra }).container.querySelector('form')!.classList;
+		expect(look({ readOnly: true }).contains('banto-form--readonly')).toBe(true);
+		expect(look({ submitting: true }).contains('banto-form--readonly')).toBe(false);
+	});
+
 	it('submits collected values when valid', async () => {
 		const store = createFormStore(schema);
 		const onSubmit = vi.fn();
