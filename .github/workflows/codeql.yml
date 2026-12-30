@@ -53,6 +53,13 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
+          # Rust の「直書きの値」の規則は、試験の中のパスワードに 1 件ずつ出るので外す（#1342）。
+          # 形の決まった秘密（API キーなど）は secret scanning が見る。普通のパスワードの直書きは、
+          # レビューで見る。
+          config: |
+            query-filters:
+              - exclude:
+                  id: rust/hard-coded-cryptographic-value
 
       - name: Analyze
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
