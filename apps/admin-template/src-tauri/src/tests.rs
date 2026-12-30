@@ -10075,6 +10075,20 @@ async fn call_the_commands_a_test_can_call(
             list_views_get_body(state, "items").await.map(drop),
         ),
         (
+            "trash_resources",
+            trash_resources_body(state).await.map(drop),
+        ),
+        (
+            "trash_list",
+            trash_list_body(state, ListParams::default())
+                .await
+                .map(drop),
+        ),
+        (
+            "trash_purge",
+            trash_purge_body(state, vec![1]).await.map(drop),
+        ),
+        (
             "list_views_set",
             list_views_set_body(state, "items", "[]", "")
                 .await

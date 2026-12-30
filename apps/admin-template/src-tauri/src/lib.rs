@@ -4510,18 +4510,21 @@ async fn trash_resources_body(state: &AppState) -> Result<TrashResources, BantoE
 
 /// The trash (admin; twin of REST `POST /api/trash/list`): no copy of a row,
 /// after a clean-up. A read: not audited.
+///
+/// `banto_core::ListResult` is spelled out: `pnpm scaffold --preset display`
+/// drops its import together with `items_list`, the only other user.
 #[tauri::command]
 async fn trash_list(
     state: State<'_, AppState>,
     params: ListParams,
-) -> Result<ListResult<TrashListRow>, BantoError> {
+) -> Result<banto_core::ListResult<TrashListRow>, BantoError> {
     trash_list_body(&state, params).await
 }
 
 async fn trash_list_body(
     state: &AppState,
     params: ListParams,
-) -> Result<ListResult<TrashListRow>, BantoError> {
+) -> Result<banto_core::ListResult<TrashListRow>, BantoError> {
     require_role(
         state,
         Role::Admin,

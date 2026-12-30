@@ -105,7 +105,6 @@ type SweepFuture = Pin<Box<dyn Future<Output = Result<Leftovers, BantoError>> + 
 /// Removes one kind of thing that hangs on a purged record. Must be safe to
 /// repeat and to run twice at once.
 type Sweep = Arc<dyn Fn(PurgedRow, SystemTime) -> SweepFuture + Send + Sync>;
-
 // [scaffold:attachments] begin
 /// The record's attachments, files first (`purge_for_record`).
 fn attachment_sweep(attachments: AttachmentsService) -> Sweep {
