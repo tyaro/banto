@@ -326,7 +326,8 @@ items と同じ形（`Services`・`AppState` に欄を足す）でも、`AppReso
 `scripts/fixtures/add-resource/orders.json`（5 つの型すべて・必須と任意・`audit`・`title`・
 min/max を含む）、`sensors.json`（`machineTokens: true`）、`memos.json`（`trash: true`）、`gauges.json`（両方）で素のコピーに
 `orders`・`sensors`・`memos`・`gauges` を生成し、`pnpm verify:architecture`・
-`pnpm --filter admin-template check`・`cargo test`（core と src-tauri）を通し、最後に
+`pnpm --filter admin-template check`・`cargo test`（core と src-tauri）を通し、
+`memos`・`gauges` のごみ箱を PostgreSQL でも動かし（同じフォルダーの `generated_pg.rs`）、最後に
 `pnpm build` → `banto-serve` のビルド → `pnpm e2e:add-resource`（`e2e/tests-add-resource/`）で、
 最初の管理者でログイン → ナビから `orders` の一覧 → フォームで 1 件作成 → 一覧にその行、までと、
 `memos` の 1 件を画面で消す →「元に戻す」→ 一覧に戻る、までを
