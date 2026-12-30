@@ -18,6 +18,7 @@
   "unsaved.leaveTitle": "未保存の変更",
   "unsaved.leaveDiscard": "破棄して移動",
   "unsaved.leaveKeep": "編集に戻る",
+  "unsaved.leaveFailed": "移動できませんでした。入力はこの画面に残っています。",
   "unsaved.confirmClose": "保存していない変更があります。変更を破棄してウィンドウを閉じますか？",
   "unsaved.discard": "変更を取り消す",
   "app.starting": "起動中…",

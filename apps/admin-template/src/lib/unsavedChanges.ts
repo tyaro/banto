@@ -28,6 +28,7 @@
 import { onMount } from 'svelte';
 import { beforeNavigate, goto } from '$app/navigation';
 import { resolve } from '$app/paths';
+import { notify } from '@banto/admin-core';
 import {
 	guardUnsavedChanges as guardWith,
 	type LeaveNavigation,
@@ -120,15 +121,19 @@ async function askThenGo(to: URL, delta: number | undefined): Promise<void> {
 	const release = () => {
 		if (agreedMove === move) agreedMove = null;
 	};
-	if (delta) {
-		// Back / Forward: walk the history again, so its entries stay as they were.
-		history.go(delta);
-		setTimeout(release, HISTORY_WALK_MS);
-		return;
-	}
 	try {
-		await goto(to);
-	} finally {
+		if (delta) {
+			// Back / Forward: walk the history again, so its entries stay as they were.
+			history.go(delta);
+			setTimeout(release, HISTORY_WALK_MS);
+		} else {
+			await goto(to);
+			release();
+		}
+	} catch (error) {
+		console.error('[unsaved] the agreed move failed', error);
+		// Still on this page, with the input: say so, and ask again next time.
+		if (agreedMove === move) notify('error', m['unsaved.leaveFailed']());
 		release();
 	}
 }

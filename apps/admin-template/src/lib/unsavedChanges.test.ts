@@ -12,7 +12,8 @@ const fake = vi.hoisted(() => ({
 	callbacks: [] as ((navigation: unknown) => void)[],
 	unmounts: [] as (() => void)[],
 	questions: [] as ((leave: boolean) => void)[],
-	gotos: [] as { to: string; fail: () => void }[]
+	gotos: [] as { to: string; fail: () => void }[],
+	notify: vi.fn()
 }));
 
 vi.mock('svelte', async (original) => ({
@@ -26,6 +27,7 @@ vi.mock('$app/navigation', () => ({
 			fake.gotos.push({ to: to.pathname, fail: () => reject(new Error('not started')) })
 		)
 }));
+vi.mock('@banto/admin-core', () => ({ notify: fake.notify }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => `/${path}` }));
 vi.mock('#lib/confirm.svelte.js', () => ({
 	confirmAction: () => new Promise<boolean>((resolve) => fake.questions.push(resolve))
@@ -69,6 +71,7 @@ afterEach(() => {
 	fake.questions.length = 0;
 	fake.gotos.length = 0;
 	walk.mockReset();
+	fake.notify.mockReset();
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
@@ -143,19 +146,37 @@ describe('leaving with unsaved input', () => {
 		}
 	);
 
-	it('forgets the agreement when `goto` fails to start the move', async () => {
-		const { guard } = mountGuard();
-		navigate('/settings');
-		await settle();
-		fake.questions[0](true);
-		await settle();
+	it.each([
+		['goto', {}],
+		['history.go', { type: 'popstate', delta: -1 }]
+	])('says so and forgets the agreement when `%s` fails', async (_, by) => {
 		const unhandled = vi.fn();
-		process.once('unhandledRejection', unhandled);
-		fake.gotos[0].fail();
-		await settle();
-		process.off('unhandledRejection', unhandled);
-		expect(guard.canAutoNavigate).toBe(true);
-		expect(navigate('/settings')).toBe(true);
+		process.on('unhandledRejection', unhandled);
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		walk.mockImplementation(() => {
+			throw new Error('not started');
+		});
+		try {
+			const { guard } = mountGuard();
+			navigate('/settings', by);
+			await settle();
+			fake.questions[0](true);
+			await settle();
+			fake.gotos[0]?.fail();
+			await settle();
+			await settle();
+			expect(unhandled).not.toHaveBeenCalled();
+			expect(logged).toHaveBeenCalledOnce();
+			expect(fake.notify).toHaveBeenCalledExactlyOnceWith('error', expect.any(String));
+			expect(guard.canAutoNavigate).toBe(true);
+			// The same move asks again.
+			expect(navigate('/settings', by)).toBe(true);
+			await settle();
+			expect(fake.questions).toHaveLength(2);
+		} finally {
+			process.off('unhandledRejection', unhandled);
+			logged.mockRestore();
+		}
 	});
 
 	it('forgets the agreement when a history walk never arrives', async () => {

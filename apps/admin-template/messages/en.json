@@ -18,6 +18,7 @@
   "unsaved.leaveTitle": "Unsaved changes",
   "unsaved.leaveDiscard": "Discard and leave",
   "unsaved.leaveKeep": "Keep editing",
+  "unsaved.leaveFailed": "Could not leave this screen. Your input is still here.",
   "unsaved.confirmClose": "You have unsaved changes. Discard them and close the window?",
   "unsaved.discard": "Discard changes",
   "app.starting": "Starting…",
