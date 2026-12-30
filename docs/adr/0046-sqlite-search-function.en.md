@@ -2,7 +2,7 @@
 
 > The Japanese [`0046-sqlite-search-function.md`](0046-sqlite-search-function.md) is the source of truth; this English version follows it. If they diverge, the Japanese wins.
 
-- Status: Proposed (the approach was decided by the owner on 2026-12-31; the dependency is added by a later PR)
+- Status: Accepted (the owner approved the approach on 2026-12-31; the dependency is added in a separate PR)
 - Date: 2026-12-31
 - Related: Issue #1357, [design memo](../design/search-normalization-design.md) (§3 contract, §4 measurements, §7 per database),
   [conventions.md §3](../conventions.en.md), [ADR-0002](0002-minimal-dependencies.en.md)

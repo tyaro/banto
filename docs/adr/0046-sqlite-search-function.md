@@ -2,7 +2,7 @@
 
 > English: [0046-sqlite-search-function.en.md](0046-sqlite-search-function.en.md)
 
-- 状態: Proposed（方式は 2026-12-31 にオーナーが決定。依存を足す実装は別の PR）
+- 状態: Accepted（2026-12-31 にオーナーが方式を承認。依存を足す実装は別の PR）
 - 日付: 2026-12-31
 - 関連: Issue #1357、[設計メモ](../design/search-normalization-design.md)（§3 契約・§4 実測・§7 DB ごとの作り）、
   [conventions.md §3](../conventions.md)、[ADR-0002](0002-minimal-dependencies.md)
