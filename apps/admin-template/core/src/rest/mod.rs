@@ -249,6 +249,16 @@
 //! service call returns `Err` outright (e.g. the row-count limit), which
 //! `?`-propagates straight to a `422` before this handler's audit code runs.
 //!
+//! `/api/trash/*` (Issue #1361): `POST /api/trash/purge` records ONE
+//! `action: "purge"` entry per request (record ids and counts, never a name
+//! or a copy; see `crate::trash_wiring`), and nothing when it refuses (`400`
+//! / `404`). The two reads are not audited - but `POST /api/trash/list` runs
+//! the trash's clean-up first, and a clean-up that removed something writes
+//! its own `purge` entry WITHOUT an actor (also at startup and after a
+//! delete; `crate::trash_wiring::TrashWiring::cleanup`). No `/api/trash/*`
+//! route is in a machine token's allow-list (`rest/items.rs`'s
+//! `MACHINE_ROUTES`): a token is answered `401`.
+//!
 //! `/api/backups/*` (spec M17): `admin`-only, guarded the same way
 //! `/api/users/*`/`/api/audit-log/*` are. `POST /api/backups` records
 //! `action: "backup"`; either restore-staging route records
