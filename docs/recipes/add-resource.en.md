@@ -347,7 +347,8 @@ extraKeys: [
 	{
 		key: 'lines',
 		label: () => m['quotes.lines'](),
-		// The editor. Props: ExtraKeyFormProps (value, errors, disabled, onChange)
+		// The editor. Props: ExtraKeyFormProps (value, errors, disabled, readOnly, onChange).
+		// With readOnly (a role that may not save) show text, without inputs and buttons
 		form: QuoteLines,
 		// Same content? (default: the same JSON)
 		equals: (a, b) => sameLines(a, b),

@@ -105,7 +105,8 @@ app.css・Tailwind・Svelte の wrapper は不要。下線型を選ばない欄�
   `.banto-field--stacked` を付ける。ラベルを通常フローで入力の上に置き、全文の高さを確保する。
   項目の幅や配置、どちらの表示を使うかは consumer が決める。
 - readonly / disabled はネイティブ属性を渡す。readonly のテキスト欄はフォーカス・選択ができ、
-  disabled は減光と破線で示す。select に readonly はない。CSS はイベント、値、検証、送信や認可を制御しない。
+  disabled は減光と破線で示す。ただし見るだけのフォーム（`BantoForm` の `readOnly`、`.banto-form--readonly`）の
+  `.banto-field--stacked` は、下線・減光・選択用のボタンを出さず、値を普通の文字で見せる。select に readonly はない。CSS はイベント、値、検証、送信や認可を制御しない。
 - 説明・単位・エラーはラベル領域の外に描画し、必要な `aria-describedby` / `aria-invalid` と
   一意な ID を consumer が設定する。`aria-invalid="true"` は下線の色も変えるが、エラー文を併記する。
 - `.banto-section-nav` は実際の `nav`、直下は `a[href]`。現在地は `aria-current="page"` で指定する。

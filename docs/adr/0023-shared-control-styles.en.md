@@ -33,6 +33,10 @@ SCADA consumes theme and ui directly, without forms, and owns different edit, co
   height, indent and states of a text field. The theme styles the hooks the components set
   (`banto-picker` / `banto-picker-box` / `banto-picker-text` / `banto-picker-button`, a contract like `.banto-affix`),
   not their internal classes. Outside a stacked field (grid cells, range filters, standalone use) they keep their box.
+- In a form that is only looked at (`<BantoForm readOnly>`, which sets `.banto-form--readonly` on the form), `--stacked`
+  fields show their values as plain text at full strength: no underline, no fading, no date or select button. Height and
+  indent stay those of the editable form. Disabling while saving (`submitting`) does not set the class and keeps the
+  disabled look.
 - Page navigation uses `nav.banto-section-nav > a[href]` and `aria-current="page"` for the current link.
   Preserve wrapping, focus outlines, and forced-colors selection indicators. This does not provide ARIA tabs behavior.
 - The consumer owns values, events, readonly/disabled attributes, descriptions, errors and ARIA, copy, permissions, hrefs, and routing.

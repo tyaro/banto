@@ -865,6 +865,7 @@
 			value={store.values[extra.key]}
 			errors={errorsOfKey(store.errors, extra.key)}
 			{disabled}
+			readOnly={!canSave}
 			onChange={(value, errors) => setExtraValue(extra.key, value, errors)}
 		/>
 	{/each}

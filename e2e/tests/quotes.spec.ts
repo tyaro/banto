@@ -500,13 +500,11 @@ test('a viewer reads the lines but cannot change or save them', async ({ browser
 		await expect(other).toHaveURL(/\/dashboard$/);
 
 		await other.goto(`/quotes/${quote.id}`);
-		await expect(other.getByLabel('2 行目の品名', { exact: true })).toHaveValue('水');
-		for (const input of await other.getByTestId('quote-lines').getByRole('textbox').all()) {
-			await expect(input).toBeDisabled();
-		}
-		for (const control of await other.getByTestId('quote-lines').getByRole('button').all()) {
-			await expect(control).toBeDisabled();
-		}
+		const lines = other.getByTestId('quote-lines');
+		await expect(lines.locator('[data-row="1"] [data-field-value="description"]')).toHaveText('水');
+		await expect(lines.getByRole('textbox')).toHaveCount(0);
+		await expect(lines.getByRole('button')).toHaveCount(0);
+		await expect(lines.getByTestId('quote-total')).toHaveText('¥250');
 		await expect(other.getByRole('heading', { name: /の詳細$/ })).toBeVisible();
 		await expect(other.getByRole('button', { name: '保存', exact: true })).toHaveCount(0);
 		await expect(other.getByRole('button', { name: '削除', exact: true })).toHaveCount(0);

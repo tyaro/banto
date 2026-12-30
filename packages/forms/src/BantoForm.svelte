@@ -43,7 +43,8 @@
 		/**
 		 * The form is only looked at (a role that may not save): the fields are
 		 * disabled, there is no submit button, no required marks, and a submit
-		 * event does nothing. `children` (the other footer buttons) stay.
+		 * event does nothing. `children` (the other footer buttons) stay. With
+		 * `appearance="underline"` the theme shows the values as plain text.
 		 */
 		readOnly?: boolean;
 		/** Underline keeps labels above controls; requires matching theme CSS. */
@@ -255,6 +256,7 @@
 <form
 	bind:this={formEl}
 	class="banto-form"
+	class:banto-form--readonly={readOnly}
 	onsubmit={handleSubmit}
 	novalidate
 	onfocusin={trackFocus}

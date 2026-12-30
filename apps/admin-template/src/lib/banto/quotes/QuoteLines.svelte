@@ -4,7 +4,8 @@
 	(`ExtraKeyFormProps`). Inputs in a table; rows are added, moved and removed
 	with buttons (no drag). A narrow form (a phone, the list's drawer) stacks
 	each row. The total is computed here for display; the server computes the
-	stored one.
+	stored one. `readOnly` (a role that may not save) shows the same table as
+	text, without the inputs, the row buttons and "add a line".
 -->
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte';
@@ -30,7 +31,7 @@
 		type LineValue
 	} from './quoteLines';
 
-	let { value, errors, disabled, onChange }: ExtraKeyFormProps = $props();
+	let { value, errors, disabled, readOnly = false, onChange }: ExtraKeyFormProps = $props();
 
 	const id = $props.id();
 	const rows = $derived(rowsOf(value));
@@ -188,7 +189,9 @@
 				<th scope="col" role="columnheader" class="num quantity">{m['quotes.lineQuantity']()}</th>
 				<th scope="col" role="columnheader" class="num price">{m['quotes.lineUnitPrice']()}</th>
 				<th scope="col" role="columnheader" class="num amount">{m['quotes.lineAmount']()}</th>
-				<th scope="col" role="columnheader" class="ops">{m['quotes.lineActions']()}</th>
+				{#if !readOnly}
+					<th scope="col" role="columnheader" class="ops">{m['quotes.lineActions']()}</th>
+				{/if}
 			</tr>
 		</thead>
 		<!-- svelte-ignore a11y_no_redundant_roles -->
@@ -199,9 +202,13 @@
 				<tr role="row" class="line" data-row={index}>
 					{#each LINE_FIELDS as field (field)}
 						{@const name = `lines.${index}.${field}`}
-						<td role="cell" class="cell-{field}">
+						<td role="cell" class="cell-{field}" class:num={readOnly && field !== 'description'}>
 							<span class="cell-label" aria-hidden="true">{labels[field]()}</span>
-							{#if field === 'description'}
+							{#if readOnly}
+								<span class="value" data-field-value={field}>
+									{field === 'description' ? (line.description ?? '') : numberText(line[field])}
+								</span>
+							{:else if field === 'description'}
 								<input
 									type="text"
 									data-field-input={field}
@@ -236,48 +243,50 @@
 						<span class="cell-label" aria-hidden="true">{m['quotes.lineAmount']()}</span>
 						<span class="value">¥{formatCount(lineAmount(line))}</span>
 					</td>
-					<td role="cell" class="cell-ops">
-						<div class="buttons">
-							<button
-								type="button"
-								class="banto-btn banto-btn--secondary icon"
-								data-op="up"
-								aria-label={m['quotes.moveUp']({ row })}
-								title={m['quotes.moveUp']({ row })}
-								disabled={disabled || index === 0}
-								onclick={() => void move(index, -1)}
-							>
-								<ArrowUp size={16} aria-hidden="true" />
-							</button>
-							<button
-								type="button"
-								class="banto-btn banto-btn--secondary icon"
-								data-op="down"
-								aria-label={m['quotes.moveDown']({ row })}
-								title={m['quotes.moveDown']({ row })}
-								disabled={disabled || index === rows.length - 1}
-								onclick={() => void move(index, 1)}
-							>
-								<ArrowDown size={16} aria-hidden="true" />
-							</button>
-							<button
-								type="button"
-								class="banto-btn banto-btn--secondary icon"
-								data-op="remove"
-								aria-label={m['quotes.removeLine']({ row })}
-								title={m['quotes.removeLine']({ row })}
-								{disabled}
-								onclick={() => void remove(index)}
-							>
-								<Trash2 size={16} aria-hidden="true" />
-							</button>
-						</div>
-					</td>
+					{#if !readOnly}
+						<td role="cell" class="cell-ops">
+							<div class="buttons">
+								<button
+									type="button"
+									class="banto-btn banto-btn--secondary icon"
+									data-op="up"
+									aria-label={m['quotes.moveUp']({ row })}
+									title={m['quotes.moveUp']({ row })}
+									disabled={disabled || index === 0}
+									onclick={() => void move(index, -1)}
+								>
+									<ArrowUp size={16} aria-hidden="true" />
+								</button>
+								<button
+									type="button"
+									class="banto-btn banto-btn--secondary icon"
+									data-op="down"
+									aria-label={m['quotes.moveDown']({ row })}
+									title={m['quotes.moveDown']({ row })}
+									disabled={disabled || index === rows.length - 1}
+									onclick={() => void move(index, 1)}
+								>
+									<ArrowDown size={16} aria-hidden="true" />
+								</button>
+								<button
+									type="button"
+									class="banto-btn banto-btn--secondary icon"
+									data-op="remove"
+									aria-label={m['quotes.removeLine']({ row })}
+									title={m['quotes.removeLine']({ row })}
+									{disabled}
+									onclick={() => void remove(index)}
+								>
+									<Trash2 size={16} aria-hidden="true" />
+								</button>
+							</div>
+						</td>
+					{/if}
 				</tr>
 			{:else}
 				<!-- svelte-ignore a11y_no_redundant_roles -->
 				<tr role="row">
-					<td role="cell" colspan="5" class="empty">{m['quotes.noLines']()}</td>
+					<td role="cell" colspan={readOnly ? 4 : 5} class="empty">{m['quotes.noLines']()}</td>
 				</tr>
 			{/each}
 		</tbody>
@@ -287,27 +296,31 @@
 			<tr role="row" class="total">
 				<th scope="row" role="rowheader" colspan="3">{m['quotes.fieldTotal']()}</th>
 				<td role="cell" class="num" data-testid="quote-total">¥{formatCount(totalOf(value))}</td>
-				<td role="cell" class="spacer"></td>
+				{#if !readOnly}
+					<td role="cell" class="spacer"></td>
+				{/if}
 			</tr>
 		</tfoot>
 	</table>
 
-	<div class="add">
-		<button
-			type="button"
-			class="banto-btn banto-btn--secondary"
-			data-op="add"
-			aria-describedby={otherErrors.length > 0 ? `${id}-errors` : undefined}
-			disabled={disabled || full}
-			onclick={() => void add()}
-		>
-			<Plus size={16} aria-hidden="true" />
-			{m['quotes.addLine']()}
-		</button>
-		{#if full}
-			<span class="hint">{m['quotes.linesMax']({ max: MAX_LINES })}</span>
-		{/if}
-	</div>
+	{#if !readOnly}
+		<div class="add">
+			<button
+				type="button"
+				class="banto-btn banto-btn--secondary"
+				data-op="add"
+				aria-describedby={otherErrors.length > 0 ? `${id}-errors` : undefined}
+				disabled={disabled || full}
+				onclick={() => void add()}
+			>
+				<Plus size={16} aria-hidden="true" />
+				{m['quotes.addLine']()}
+			</button>
+			{#if full}
+				<span class="hint">{m['quotes.linesMax']({ max: MAX_LINES })}</span>
+			{/if}
+		</div>
+	{/if}
 	<div class="announcement" aria-live="polite" aria-atomic="true" data-testid="quote-lines-status">
 		{announcement}
 	</div>
@@ -377,7 +390,7 @@
 		text-align: center;
 	}
 
-	.cell-amount .value,
+	.line .value,
 	tbody .empty,
 	tfoot th,
 	tfoot td {
@@ -517,6 +530,12 @@
 			display: block;
 			font-size: var(--banto-font-size-sm);
 			color: var(--banto-text-muted);
+			text-align: start;
+		}
+
+		/* Text under its label (`readOnly`), not at the far end of the block. */
+		.cell-quantity,
+		.cell-unitPrice {
 			text-align: start;
 		}
 
