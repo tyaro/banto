@@ -518,6 +518,7 @@ jobs:
   # `machineTokens: true`（#1364）の生成物を、無効の orders と同居させて同じ検査に通す。
   # 3 つ目の memos.json は `trash: true`（#1361）: 削除がごみ箱へ入り、戻す口を持つ生成物。
   # 4 つ目の gauges.json は `machineTokens` と `trash` の両方（戻す口が機械トークンを断る試験が出る）。
+  # `upperLimit` と `upperLimitBefore` は、生成する試験が「今の行に無い欄」を作るときに別の欄と重ならないことの確認。
   # clippy / fmt は回さない: 生成物は「この後は手で直す」足場で、lint の規則は ci.yml が
   # テンプレート本体に対して見ている。ここは「通る」ことに絞って時間を抑える。
   # scaffold の display プリセットの後に生成する組み合わせは未検査（今後の課題）。

@@ -958,7 +958,8 @@ ${edit ? `        input.${edit.column} = "${changedText}".to_string();\n` : ''} 
             let mut copy: serde_json::Value = serde_json::from_str(&original).expect("json");
             let fields = copy.as_object_mut().expect("an object");
             let value = fields.remove(field).expect("the field is in the copy");
-            fields.insert(format!("{field}Before"), value);
+            // Not a name a definition can have, so never another field of the row.
+            fields.insert(format!("__{field}"), value);
             let renamed = copy.to_string();
             sqlx::query("UPDATE trash SET snapshot = ? WHERE id = ?")
                 .bind(&renamed)
