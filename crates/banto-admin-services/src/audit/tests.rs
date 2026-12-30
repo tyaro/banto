@@ -2133,3 +2133,778 @@ async fn max_rows_refuses_until_it_is_dropped() {
         .await
         .is_ok());
 }
+
+// --- record_many (Issue #1362) ---------------------------------------------
+
+/// `count` entries of one bulk write: `entity_id` and `detail.n` are the
+/// position, so a row tells where in the call it came from.
+fn many_ids(count: usize) -> Vec<String> {
+    (0..count).map(|n| n.to_string()).collect()
+}
+
+fn many_entries(ids: &[String]) -> Vec<AuditEntry<'_>> {
+    ids.iter()
+        .enumerate()
+        .map(|(n, id)| AuditEntry {
+            entity_id: Some(id),
+            detail: Some(json!({ "n": n })),
+            ..sample_entry("update", "items", "admin")
+        })
+        .collect()
+}
+
+/// `entity_id` of every row, by `id`.
+async fn entity_ids(pool: &sqlx::SqlitePool) -> Vec<String> {
+    sqlx::query_scalar("SELECT entity_id FROM audit_log ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// Make the INSERT of the row with this `entity_id` fail.
+async fn fail_on_entity(pool: &sqlx::SqlitePool, entity_id: &str) {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER audit_log_boom BEFORE INSERT ON audit_log \
+         WHEN NEW.entity_id = '{entity_id}' BEGIN SELECT RAISE(ABORT, 'boom'); END"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn stop_failing(pool: &sqlx::SqlitePool) {
+    sqlx::query("DROP TRIGGER audit_log_boom")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+fn line_count(lines: &Lines) -> usize {
+    lines.lock().unwrap().len()
+}
+
+/// Every column of every entry is stored, in the order given, and `ts`
+/// has the text a single `record` writes.
+#[tokio::test]
+async fn record_many_writes_every_column_in_order() {
+    let svc = service().await;
+    let pool = pool_of(&svc);
+    svc.record(sample_entry("create", "items", "admin")).await;
+
+    let account = AuditActor::account("alice", 7, Some("uid-7"), "operator");
+    let entries = [
+        AuditEntry::by(
+            Some(&account),
+            "rest",
+            "update",
+            "items",
+            Some("10"),
+            Some(json!({ "changed": ["price"], "bulk": { "id": "b1", "count": 3 } })),
+            "ok",
+        ),
+        AuditEntry::by(None, "tauri", "denied", "users", None, None, "denied"),
+        AuditEntry::by(
+            Some(&account),
+            "rest",
+            "update",
+            "items",
+            Some("11"),
+            Some(json!("text")),
+            "failed",
+        ),
+    ];
+    assert!(svc.record_many_confirmed(&entries).await);
+
+    type Row = (
+        Option<String>,
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT actor_username, actor_id, actor_role, actor_kind, actor_uid, action, resource, \
+         entity_id, detail, origin, result, pending_id FROM audit_log ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let s = |v: &str| Some(v.to_string());
+    assert_eq!(
+        rows[1..],
+        [
+            (
+                s("alice"),
+                Some(7),
+                s("operator"),
+                s(ACTOR_KIND_ACCOUNT),
+                s("uid-7"),
+                "update".to_string(),
+                "items".to_string(),
+                s("10"),
+                s(r#"{"bulk":{"count":3,"id":"b1"},"changed":["price"]}"#),
+                "rest".to_string(),
+                "ok".to_string(),
+                None,
+            ),
+            (
+                None,
+                None,
+                None,
+                None,
+                None,
+                "denied".to_string(),
+                "users".to_string(),
+                None,
+                None,
+                "tauri".to_string(),
+                "denied".to_string(),
+                None,
+            ),
+            (
+                s("alice"),
+                Some(7),
+                s("operator"),
+                s(ACTOR_KIND_ACCOUNT),
+                s("uid-7"),
+                "update".to_string(),
+                "items".to_string(),
+                s("11"),
+                s(r#""text""#),
+                "rest".to_string(),
+                "failed".to_string(),
+                None,
+            ),
+        ]
+    );
+
+    // `ts` comes from the same column DEFAULT as the single `record`.
+    let ts: Vec<String> = sqlx::query_scalar("SELECT ts FROM audit_log ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    let shape = |t: &str| -> String {
+        t.chars()
+            .map(|c| if c.is_ascii_digit() { '0' } else { c })
+            .collect()
+    };
+    for t in &ts {
+        assert_eq!(shape(t), "0000-00-00 00:00:00");
+    }
+}
+
+/// Nothing to write is a success that touches nothing - with a spool too.
+#[tokio::test]
+async fn record_many_with_no_entries_does_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = file_db(tmp.path(), 4, true).await;
+    let pool = db.as_sqlite().unwrap().clone();
+    let spool_dir = tmp.path().join("spool");
+    let (lines, sink) = collecting_sink();
+    let plain = AuditLogService::new(db.clone()).with_log_sink(sink);
+    // Even with the table gone: no statement runs.
+    take_offline(&pool).await;
+    plain.try_record_many(&[]).await.unwrap();
+    assert!(plain.record_many_confirmed(&[]).await);
+    plain.record_many(&[]).await;
+    let spooled = plain.with_spool(&spool_dir, spool_config(2_000)).unwrap();
+    assert!(spooled.record_many_confirmed(&[]).await);
+    assert!(spool_files(&spool_dir).is_empty());
+    assert_eq!(line_count(&lines), 0);
+    bring_back(&pool).await;
+    assert_eq!(count_rows(&pool).await, 0);
+}
+
+/// 1,000 entries and the counts around the statement boundary
+/// (`MANY_CHUNK` rows an INSERT) all arrive, in order, without and with
+/// a spool.
+#[tokio::test]
+async fn record_many_keeps_the_order_across_statements() {
+    let chunk = super::MANY_CHUNK;
+    for count in [
+        1,
+        chunk - 1,
+        chunk,
+        chunk + 1,
+        2 * chunk,
+        2 * chunk + 1,
+        1_000,
+    ] {
+        let ids = many_ids(count);
+        let entries = many_entries(&ids);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = file_db(tmp.path(), 4, false).await;
+        let pool = db.as_sqlite().unwrap().clone();
+        let svc = AuditLogService::new(db);
+        svc.try_record_many(&entries).await.unwrap();
+        assert_eq!(entity_ids(&pool).await, ids, "{count} entries, no spool");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = file_db(tmp.path(), 4, true).await;
+        let pool = db.as_sqlite().unwrap().clone();
+        let spool_dir = tmp.path().join("spool");
+        let svc = AuditLogService::new(db)
+            .with_spool(&spool_dir, spool_config(30_000))
+            .unwrap();
+        assert!(svc.record_many_confirmed(&entries).await);
+        assert_eq!(entity_ids(&pool).await, ids, "{count} entries, spool");
+        assert!(spool_files(&spool_dir).is_empty());
+        // One `ts` for the call, and a `pending_id` on every row.
+        let rows = audit_rows(&pool).await;
+        assert!(rows.iter().all(|(ts, _, _)| *ts == rows[0].0));
+        let pending: std::collections::HashSet<_> =
+            rows.iter().map(|(_, id, _)| id.clone().unwrap()).collect();
+        assert_eq!(pending.len(), count);
+    }
+}
+
+/// A failure in a later statement leaves no row of the call: it is one
+/// transaction. Without a spool `record_many` logs one line and returns.
+#[tokio::test]
+async fn record_many_failing_midway_writes_no_row() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = file_db(tmp.path(), 4, false).await;
+    let pool = db.as_sqlite().unwrap().clone();
+    let (lines, sink) = collecting_sink();
+    let svc = AuditLogService::new(db).with_log_sink(sink);
+    svc.record(sample_entry("create", "items", "admin")).await;
+
+    let ids = many_ids(200);
+    let entries = many_entries(&ids);
+    // In the third statement (rows 152..).
+    fail_on_entity(&pool, "180").await;
+    assert!(svc.try_record_many(&entries).await.is_err());
+    assert_eq!(count_rows(&pool).await, 1, "only the earlier single record");
+
+    assert!(!svc.record_many_confirmed(&entries).await);
+    svc.record_many(&entries).await;
+    assert_eq!(count_rows(&pool).await, 1);
+    let logged = lines.lock().unwrap().clone();
+    assert_eq!(logged.len(), 2, "one line a call: {logged:?}");
+    assert!(
+        logged[0]
+            .contains("監査ログの記録に失敗しました（件数=200, action=update, resource=items）"),
+        "{}",
+        logged[0]
+    );
+
+    stop_failing(&pool).await;
+    assert!(svc.record_many_confirmed(&entries).await);
+    assert_eq!(count_rows(&pool).await, 201);
+}
+
+/// With a spool a failing transaction leaves no row and spools every
+/// entry; one flush then writes each once, in the order given, with the
+/// call's `ts` and `spooled: true`. A second flush, and the same files
+/// reappearing, add nothing.
+#[tokio::test]
+async fn record_many_spools_every_entry_after_a_failing_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = file_db(tmp.path(), 4, true).await;
+    let pool = db.as_sqlite().unwrap().clone();
+    let spool_dir = tmp.path().join("spool");
+    let (lines, sink) = collecting_sink();
+    let svc = AuditLogService::new(db)
+        .with_spool(&spool_dir, spool_config(30_000))
+        .unwrap()
+        .with_log_sink(sink);
+
+    let ids = many_ids(200);
+    let entries = many_entries(&ids);
+    fail_on_entity(&pool, "180").await;
+    let started = Instant::now();
+    assert!(
+        svc.record_many_confirmed(&entries).await,
+        "every entry is in the spool"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "an error must not wait out the timeout"
+    );
+    assert_eq!(count_rows(&pool).await, 0, "no part of the transaction");
+    let files = spool_files(&spool_dir);
+    assert_eq!(files.len(), 200);
+    let backlog = svc.spool_backlog();
+    assert_eq!(
+        (backlog.count, backlog.dropped, backlog.failed),
+        (200, 0, 0)
+    );
+    let logged = lines.lock().unwrap().clone();
+    assert_eq!(logged.len(), 1, "one line for the call: {logged:?}");
+    assert!(
+        logged[0].contains("監査ログ 200 件を DB に書けないため保留ファイルに退避しました")
+            && logged[0].contains("退避 200 件、破棄 0 件、失敗 0 件、保留 200 件"),
+        "{}",
+        logged[0]
+    );
+    // File-name order is the order given, and every file has the one `ts`.
+    let spooled: Vec<serde_json::Value> = files
+        .iter()
+        .map(|name| read_spool_file(&spool_dir, name))
+        .collect();
+    let ts = spooled[0]["ts"].as_str().unwrap().to_string();
+    for (n, file) in spooled.iter().enumerate() {
+        assert_eq!(file["entityId"], json!(n.to_string()));
+        assert_eq!(file["ts"], json!(ts));
+        assert!(file["spooledReason"]
+            .as_str()
+            .unwrap()
+            .starts_with("error:"));
+    }
+
+    stop_failing(&pool).await;
+    let report = svc.flush_spool().await.unwrap();
+    assert_eq!((report.flushed, report.remaining), (200, 0));
+    assert_eq!(entity_ids(&pool).await, ids);
+    for (n, (row_ts, pending_id, detail)) in audit_rows(&pool).await.into_iter().enumerate() {
+        assert_eq!(row_ts, ts);
+        assert_eq!(pending_id.as_deref(), spooled[n]["pendingId"].as_str());
+        let detail: serde_json::Value = serde_json::from_str(&detail.unwrap()).unwrap();
+        assert_eq!(detail, json!({ "n": n, "spooled": true }));
+    }
+    assert!(spool_files(&spool_dir).is_empty());
+
+    assert_eq!(
+        svc.flush_spool().await.unwrap(),
+        SpoolFlushReport::default()
+    );
+    for (name, file) in files.iter().zip(&spooled) {
+        std::fs::write(spool_dir.join(name), serde_json::to_vec(file).unwrap()).unwrap();
+    }
+    assert_eq!(svc.flush_spool().await.unwrap().flushed, 200);
+    assert_eq!(count_rows(&pool).await, 200, "each entry once");
+}
+
+/// The transaction hangs past the timeout: every entry is spooled, the
+/// transaction then commits on its own, and the flush adds no second row.
+#[tokio::test]
+async fn record_many_after_a_hang_does_not_duplicate_the_late_insert() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = file_db(tmp.path(), 1, true).await;
+    let pool = db.as_sqlite().unwrap().clone();
+    let spool_dir = tmp.path().join("spool");
+    let svc = AuditLogService::new(db.clone())
+        .with_spool(&spool_dir, spool_config(200))
+        .unwrap();
+
+    let ids = many_ids(150);
+    let entries = many_entries(&ids);
+    let held = pool.acquire().await.unwrap();
+    let started = Instant::now();
+    assert!(
+        tokio::time::timeout(
+            Duration::from_secs(120),
+            svc.record_many_confirmed(&entries)
+        )
+        .await
+        .expect("record_many returns"),
+        "every entry is in the spool"
+    );
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    assert_eq!(spool_files(&spool_dir).len(), 150);
+    assert_eq!(svc.spool_backlog().last_error.as_deref(), Some("timeout"));
+
+    drop(held);
+    assert!(
+        eventually(|| async { count_rows(&pool).await == 150 }).await,
+        "the timed-out transaction commits on its own"
+    );
+
+    let flusher = AuditLogService::new(db)
+        .with_spool(&spool_dir, spool_config(30_000))
+        .unwrap();
+    let report = flusher.flush_spool().await.unwrap();
+    assert_eq!((report.flushed, report.remaining), (150, 0));
+    assert_eq!(entity_ids(&pool).await, ids, "no second row, same order");
+    for (n, (_, _, detail)) in audit_rows(&pool).await.into_iter().enumerate() {
+        let detail: serde_json::Value = serde_json::from_str(&detail.unwrap()).unwrap();
+        assert_eq!(detail, json!({ "n": n }), "the late original won");
+    }
+    assert!(spool_files(&spool_dir).is_empty());
+}
+
+/// The flush gets to some entries before the late transaction does: the
+/// transaction skips those rows and commits the rest, each entry once.
+#[tokio::test]
+async fn record_many_late_insert_skips_rows_a_flush_already_wrote() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = file_db(tmp.path(), 4, true).await;
+    let pool = db.as_sqlite().unwrap().clone();
+    let ts = pending_ts(Dialect::Sqlite, SystemTime::now());
+    let ids = many_ids(100);
+    let pending: Vec<PendingEntry> = many_entries(&ids)
+        .iter()
+        .zip(super::ordered_pending_ids(100))
+        .map(|(entry, id)| PendingEntry::new(entry, id, ts.clone()))
+        .collect();
+    // What a flush does, for every third entry.
+    for entry in pending.iter().step_by(3) {
+        super::insert_pending(&db, entry, true).await.unwrap();
+    }
+    super::insert_pending_many(&db, &pending).await.unwrap();
+    assert_eq!(count_rows(&pool).await, 100);
+    let mut stored = entity_ids(&pool).await;
+    stored.sort_by_key(|id| id.parse::<usize>().unwrap());
+    assert_eq!(stored, ids);
+    // And the flush of the rest is a no-op afterwards.
+    for entry in &pending {
+        super::insert_pending(&db, entry, true).await.unwrap();
+    }
+    assert_eq!(count_rows(&pool).await, 100);
+}
+
+/// The wait is spent once for the call, not once an entry: 200 entries
+/// against a held connection return after one 300 ms timeout, not 200 of
+/// them (60 s). The spool takes nothing here (`max_files: 0`), so the
+/// time is the database wait alone, with no spool-file `sync_all` in it
+/// (#399) - and every entry is counted as dropped, in one log line.
+#[tokio::test]
+async fn record_many_waits_once_not_once_an_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = file_db(tmp.path(), 1, true).await;
+    let pool = db.as_sqlite().unwrap().clone();
+    let spool_dir = tmp.path().join("spool");
+    let (lines, sink) = collecting_sink();
+    let svc = AuditLogService::new(db)
+        .with_spool(
+            &spool_dir,
+            SpoolConfig {
+                max_files: 0,
+                ..spool_config(300)
+            },
+        )
+        .unwrap()
+        .with_log_sink(sink);
+
+    let ids = many_ids(200);
+    let entries = many_entries(&ids);
+    let held = pool.acquire().await.unwrap();
+    let started = Instant::now();
+    assert!(!svc.record_many_confirmed(&entries).await);
+    let elapsed = started.elapsed();
+    drop(held);
+    assert!(elapsed >= Duration::from_millis(300), "{elapsed:?}");
+    assert!(
+        elapsed < Duration::from_secs(20),
+        "one timeout for the call, got {elapsed:?}"
+    );
+    assert!(spool_files(&spool_dir).is_empty());
+    let backlog = svc.spool_backlog();
+    assert_eq!(
+        (backlog.count, backlog.dropped, backlog.failed),
+        (0, 200, 0)
+    );
+    let logged = lines.lock().unwrap().clone();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert!(
+        logged[0].contains("退避 0 件、破棄 200 件、失敗 0 件")
+            && logged[0].contains("理由=timeout"),
+        "{}",
+        logged[0]
+    );
+}
+
+/// The spool has room for only some of the call: the first entries that
+/// fit are spooled, the rest are counted as dropped, the caller is told
+/// (`false`) and nothing fails.
+#[tokio::test]
+async fn record_many_spools_what_fits_and_drops_the_rest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = file_db(tmp.path(), 4, true).await;
+    let pool = db.as_sqlite().unwrap().clone();
+    let spool_dir = tmp.path().join("spool");
+    let (lines, sink) = collecting_sink();
+    let svc = AuditLogService::new(db)
+        .with_spool(
+            &spool_dir,
+            SpoolConfig {
+                max_files: 5,
+                ..spool_config(2_000)
+            },
+        )
+        .unwrap()
+        .with_log_sink(sink);
+
+    take_offline(&pool).await;
+    svc.record(sample_entry("create", "items", "admin")).await;
+    svc.record(sample_entry("create", "items", "admin")).await;
+    let before = line_count(&lines);
+    let ids = many_ids(10);
+    assert!(!svc.record_many_confirmed(&many_entries(&ids)).await);
+    assert_eq!(spool_files(&spool_dir).len(), 5);
+    let backlog = svc.spool_backlog();
+    assert_eq!((backlog.count, backlog.dropped, backlog.failed), (5, 7, 0));
+    let logged = lines.lock().unwrap().clone();
+    assert_eq!(logged.len(), before + 1, "{logged:?}");
+    let line = logged.last().unwrap();
+    assert!(
+        line.contains("退避 3 件、破棄 7 件、失敗 0 件、保留 5 件")
+            && line.contains("保留の上限 5 件、破棄の累計 7 件"),
+        "{line}"
+    );
+
+    bring_back(&pool).await;
+    assert_eq!(svc.flush_spool().await.unwrap().flushed, 5);
+    let mut stored = entity_ids(&pool).await;
+    stored.sort();
+    assert_eq!(
+        stored,
+        ["0", "1", "1", "1", "2"],
+        "the first three of the call"
+    );
+    assert_eq!(svc.spool_backlog().dropped, 7, "dropped stays counted");
+}
+
+/// One spool file cannot be written: it is counted in `failed`, the
+/// entries after it are still spooled, and the flush writes those.
+#[tokio::test]
+async fn record_many_keeps_spooling_after_a_file_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = file_db(tmp.path(), 4, true).await;
+    let pool = db.as_sqlite().unwrap().clone();
+    let spool_dir = tmp.path().join("spool");
+    let (lines, sink) = collecting_sink();
+    let svc = AuditLogService::new(db)
+        .with_spool(&spool_dir, spool_config(2_000))
+        .unwrap()
+        .with_log_sink(sink);
+    let spool = svc.spool.clone().unwrap();
+
+    let ts = pending_ts(Dialect::Sqlite, SystemTime::now());
+    let ids = many_ids(5);
+    let pending: Vec<PendingEntry> = many_entries(&ids)
+        .iter()
+        .zip(super::ordered_pending_ids(5))
+        .map(|(entry, id)| PendingEntry::new(entry, id, ts.clone()))
+        .collect();
+    // The third entry's temporary name is taken (by a directory), so its
+    // file cannot be created.
+    std::fs::create_dir(spool_dir.join(format!("{}.json.tmp", pending[2].pending_id))).unwrap();
+
+    assert!(
+        !spool
+            .write_many(&svc.log, pending, "error: down".to_string())
+            .await
+    );
+    assert_eq!(spool_files(&spool_dir).len(), 4);
+    let backlog = svc.spool_backlog();
+    assert_eq!((backlog.count, backlog.dropped, backlog.failed), (4, 0, 1));
+    assert!(backlog
+        .last_error
+        .unwrap()
+        .starts_with("保留ファイルの書き込みに失敗"));
+    let logged = lines.lock().unwrap().clone();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert!(
+        logged[0].contains("退避 4 件、破棄 0 件、失敗 1 件、保留 4 件")
+            && logged[0].contains("保留ファイルの書き込みに失敗"),
+        "{}",
+        logged[0]
+    );
+
+    assert_eq!(svc.flush_spool().await.unwrap().flushed, 4);
+    assert_eq!(entity_ids(&pool).await, ["0", "1", "3", "4"]);
+    assert_eq!(svc.flush_spool().await.unwrap().flushed, 0);
+    assert_eq!(count_rows(&pool).await, 4);
+}
+
+/// `try_record_many` never spools: its caller sees the error.
+#[tokio::test]
+async fn try_record_many_does_not_spool() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = file_db(tmp.path(), 4, true).await;
+    let pool = db.as_sqlite().unwrap().clone();
+    let spool_dir = tmp.path().join("spool");
+    let svc = AuditLogService::new(db)
+        .with_spool(&spool_dir, spool_config(2_000))
+        .unwrap();
+    take_offline(&pool).await;
+    let ids = many_ids(3);
+    assert!(svc.try_record_many(&many_entries(&ids)).await.is_err());
+    assert!(spool_files(&spool_dir).is_empty());
+}
+
+// --- record_many on PostgreSQL (skipped unless BANTO_TEST_PG_URL is set;
+// the names keep the `pg_audit_spool` prefix CI filters on) -----------------
+
+#[cfg(feature = "postgres")]
+async fn pg_entity_ids(db: &Db) -> Vec<String> {
+    sqlx::query_scalar("SELECT entity_id FROM audit_log ORDER BY id")
+        .fetch_all(db.as_postgres().unwrap())
+        .await
+        .unwrap()
+}
+
+/// Without a spool: 1,000 rows in order with the DEFAULT `ts`, and a
+/// failure in a later statement (an `actor_id` beyond the column's
+/// `INTEGER`) leaves no row.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn pg_audit_spool_record_many_without_a_spool_is_one_transaction() {
+    let Ok(url) = std::env::var("BANTO_TEST_PG_URL") else {
+        return;
+    };
+    let schema = format!("banto_1362a_{}", std::process::id());
+    let (admin, db) = pg_scoped(&url, &schema).await;
+    let svc = AuditLogService::new(db.clone());
+
+    let ids = many_ids(1_000);
+    let mut entries = many_entries(&ids);
+    entries[900].actor_id = Some(i64::MAX);
+    assert!(svc.try_record_many(&entries).await.is_err());
+    assert!(!svc.record_many_confirmed(&entries).await);
+    assert_eq!(pg_count(&db).await, 0);
+
+    entries[900].actor_id = Some(7);
+    svc.try_record_many(&entries).await.unwrap();
+    assert_eq!(pg_entity_ids(&db).await, ids);
+    let distinct_ts: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT ts) FROM audit_log")
+        .fetch_one(db.as_postgres().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(distinct_ts, 1, "one transaction, one now()");
+    pg_drop_schema(&admin, &schema).await;
+}
+
+/// With a spool: a committed call keeps the order and stores the `ts`
+/// text of the instant; a failing one spools every entry, and flushing
+/// (twice) writes each once, in order.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn pg_audit_spool_record_many_round_trip_after_a_failing_write() {
+    let Ok(url) = std::env::var("BANTO_TEST_PG_URL") else {
+        return;
+    };
+    let schema = format!("banto_1362b_{}", std::process::id());
+    let (admin, db) = pg_scoped(&url, &schema).await;
+    let pool = db.as_postgres().unwrap().clone();
+    let tmp = tempfile::tempdir().unwrap();
+    let spool_dir = tmp.path().join("spool");
+    let svc = AuditLogService::new(db.clone())
+        .with_spool(&spool_dir, spool_config(30_000))
+        .unwrap();
+
+    let ids = many_ids(1_000);
+    let entries = many_entries(&ids);
+    assert!(svc.record_many_confirmed(&entries).await);
+    assert_eq!(pg_entity_ids(&db).await, ids);
+    assert!(spool_files(&spool_dir).is_empty());
+    sqlx::query("TRUNCATE audit_log")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    sqlx::query("ALTER TABLE audit_log RENAME TO audit_log_offline")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(svc.record_many_confirmed(&entries[..200]).await);
+    let files = spool_files(&spool_dir);
+    assert_eq!(files.len(), 200);
+    let ts = read_spool_file(&spool_dir, &files[0])["ts"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    sqlx::query("ALTER TABLE audit_log_offline RENAME TO audit_log")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(pg_count(&db).await, 0);
+
+    assert_eq!(svc.flush_spool().await.unwrap().flushed, 200);
+    assert_eq!(pg_entity_ids(&db).await, ids[..200]);
+    let expected: String = sqlx::query_scalar("SELECT CAST(CAST($1 AS timestamptz) AS text)")
+        .bind(&ts)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let stored: Vec<String> = sqlx::query_scalar("SELECT DISTINCT ts FROM audit_log")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, [expected]);
+
+    assert_eq!(
+        svc.flush_spool().await.unwrap(),
+        SpoolFlushReport::default()
+    );
+    assert_eq!(pg_count(&db).await, 200);
+    pg_drop_schema(&admin, &schema).await;
+}
+
+/// The hang on PostgreSQL (a table lock): one wait for the call, every
+/// entry spooled, the transaction commits once the lock is gone, and the
+/// flush adds no second row.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn pg_audit_spool_record_many_after_a_hang_does_not_duplicate_the_late_insert() {
+    let Ok(url) = std::env::var("BANTO_TEST_PG_URL") else {
+        return;
+    };
+    let schema = format!("banto_1362c_{}", std::process::id());
+    let (admin, db) = pg_scoped(&url, &schema).await;
+    let pool = db.as_postgres().unwrap().clone();
+    let tmp = tempfile::tempdir().unwrap();
+    let spool_dir = tmp.path().join("spool");
+    let svc = AuditLogService::new(db.clone())
+        .with_spool(&spool_dir, spool_config(300))
+        .unwrap();
+
+    let ids = many_ids(150);
+    let entries = many_entries(&ids);
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE audit_log IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    assert!(svc.record_many_confirmed(&entries).await);
+    assert_eq!(spool_files(&spool_dir).len(), 150);
+    assert_eq!(svc.spool_backlog().last_error.as_deref(), Some("timeout"));
+    lock.rollback().await.unwrap();
+
+    assert!(eventually(|| async { pg_count(&db).await == 150 }).await);
+    let flusher = AuditLogService::new(db.clone())
+        .with_spool(&spool_dir, spool_config(30_000))
+        .unwrap();
+    assert_eq!(flusher.flush_spool().await.unwrap().flushed, 150);
+    assert_eq!(pg_entity_ids(&db).await, ids, "no second row, same order");
+    pg_drop_schema(&admin, &schema).await;
+}
+
+/// The flush wrote some entries before the late transaction reached
+/// them: the transaction skips those rows and commits the rest, and a
+/// flush of all of them afterwards adds nothing.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn pg_audit_spool_record_many_late_insert_skips_rows_a_flush_already_wrote() {
+    let Ok(url) = std::env::var("BANTO_TEST_PG_URL") else {
+        return;
+    };
+    let schema = format!("banto_1362d_{}", std::process::id());
+    let (admin, db) = pg_scoped(&url, &schema).await;
+    let ts = pending_ts(Dialect::Postgres, SystemTime::now());
+    let ids = many_ids(100);
+    let pending: Vec<PendingEntry> = many_entries(&ids)
+        .iter()
+        .zip(super::ordered_pending_ids(100))
+        .map(|(entry, id)| PendingEntry::new(entry, id, ts.clone()))
+        .collect();
+    for entry in pending.iter().step_by(3) {
+        super::insert_pending(&db, entry, true).await.unwrap();
+    }
+    super::insert_pending_many(&db, &pending).await.unwrap();
+    assert_eq!(pg_count(&db).await, 100);
+    for entry in &pending {
+        super::insert_pending(&db, entry, true).await.unwrap();
+    }
+    assert_eq!(pg_count(&db).await, 100);
+    pg_drop_schema(&admin, &schema).await;
+}
