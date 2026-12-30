@@ -597,6 +597,11 @@ export function createInMemoryDataProvider(
 						message: '更新対象の一部が既に削除されています'
 					});
 				}
+				// There is no unchecked bulk update: a row without a version to
+				// compare is refused, not written like `update` would.
+				if (!Number.isSafeInteger(row.version)) {
+					throw badRequest(`version の無い行は一括で変更できません: ${item.id}`);
+				}
 				checkVersion(row, item.version);
 				return { index, row, id: item.id };
 			});

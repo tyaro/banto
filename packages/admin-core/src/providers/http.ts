@@ -49,7 +49,7 @@ import { identityRefusalKind, parseUserManagement } from '../provider';
 import type { ListParams, ListResult } from '../types';
 import { ProviderError, StaleAnswerError, type ErrorBody, type NetworkFailure } from '../errors';
 import { adminCoreMessage } from '../messages';
-import { unreadableUpdateMany, updateManyAnswer } from './updateManyAnswer';
+import { updateManyAnswer, updateManyFailure } from './updateManyAnswer';
 
 const CLIENT_HEADER_NAME = 'X-Banto-Client';
 const CLIENT_HEADER_VALUE = 'banto';
@@ -316,6 +316,8 @@ interface RequestInit {
 	expectNoContent?: boolean;
 	/** With `expectNoContent`: sees the successful response (its headers). A throw is swallowed. */
 	onNoContent?: (response: Response) => void;
+	/** Sees the status of an answer that is not a 2xx, before its body is read. */
+	onRefused?: (status: number) => void;
 }
 
 /** The header a `204` delete carries when the record went to the trash (`TRASH_ID_HEADER`, Issue #1361). */
@@ -351,7 +353,10 @@ export function createHttpDataProvider(options: HttpDataProviderOptions): DataPr
 			},
 			{ timeoutMs, onResult: options.onRequestResult },
 			async (response) => {
-				if (!response.ok) throw await errorFromResponse(response);
+				if (!response.ok) {
+					init.onRefused?.(response.status);
+					throw await errorFromResponse(response);
+				}
 				if (init.expectNoContent) {
 					try {
 						init.onNoContent?.(response);
@@ -411,12 +416,16 @@ export function createHttpDataProvider(options: HttpDataProviderOptions): DataPr
 		async updateMany(resource: string, body: UpdateManyRequest): Promise<UpdateManyResult> {
 			const sent = body.items.length;
 			let answer: unknown;
+			let refused: number | undefined;
 			try {
-				answer = await request<unknown>(`/api/${resource}/bulk-update`, { method: 'POST', body });
+				answer = await request<unknown>(`/api/${resource}/bulk-update`, {
+					method: 'POST',
+					body,
+					onRefused: (status) => (refused = status)
+				});
 			} catch (error) {
-				// A 2xx whose body is not JSON rejects with the parser's own error.
-				if (error instanceof ProviderError) throw error;
-				throw unreadableUpdateMany();
+				// Also a 2xx whose body is not JSON (the parser's own error).
+				throw updateManyFailure(error, refused);
 			}
 			return updateManyAnswer(answer, sent);
 		},

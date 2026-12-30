@@ -104,6 +104,66 @@ describe('updateMany over HTTP and Tauri', () => {
 		expect(await bodyOf(tauri.updateMany!('items', request))).toEqual(body);
 	});
 
+	const refusals: [number, ErrorBody][] = [
+		[400, { kind: 'bad_request', message: 'no' }],
+		[401, { kind: 'unauthorized' }],
+		[403, { kind: 'forbidden' }],
+		[404, { kind: 'not_found', resource: 'items', id: '1' }],
+		[409, { kind: 'conflict', message: 'gone' }],
+		[422, { kind: 'validation', field_errors: [{ field: 'stock', message: 'no' }] }]
+	];
+
+	it.each(refusals)(
+		'a %i with its body is a refusal, on another status it is not',
+		async (status, body) => {
+			const answered = (with_: number) =>
+				createHttpDataProvider({
+					getToken: () => 'tok',
+					fetchFn: vi.fn().mockResolvedValue(json(with_, body))
+				});
+			expect(await bodyOf(answered(status).updateMany!('items', request))).toEqual(body);
+			for (const wrong of [500, 502, status === 409 ? 422 : 409]) {
+				expect(await bodyOf(answered(wrong).updateMany!('items', request))).toEqual(unreadable);
+			}
+			const tauri = createTauriDataProvider({ invoke: vi.fn().mockRejectedValue(body) });
+			expect(await bodyOf(tauri.updateMany!('items', request))).toEqual(body);
+		}
+	);
+
+	it.each<[string, number, unknown]>([
+		['a validation without field_errors', 422, { kind: 'validation' }],
+		['a validation with none', 422, { kind: 'validation', field_errors: [] }],
+		['field_errors that are not a list', 422, { kind: 'validation', field_errors: 'stock' }],
+		[
+			'a field error without a message',
+			422,
+			{ kind: 'validation', field_errors: [{ field: 'a' }] }
+		],
+		['a field error that is null', 422, { kind: 'validation', field_errors: [null] }],
+		['a conflict without a message', 409, { kind: 'conflict' }],
+		['a bad_request without a message', 400, { kind: 'bad_request', message: 1 }],
+		['a not_found without its record', 404, { kind: 'not_found' }]
+	])('%s does not say that nothing changed', async (_, status, body) => {
+		const http = createHttpDataProvider({
+			getToken: () => 'tok',
+			fetchFn: vi.fn().mockResolvedValue(json(status, body))
+		});
+		const tauri = createTauriDataProvider({ invoke: vi.fn().mockRejectedValue(body) });
+		for (const provider of [http, tauri]) {
+			const answer = await bodyOf(provider.updateMany!('items', request));
+			expect(answer.kind).toBe('other');
+		}
+	});
+
+	it('keeps a storage error as it is', async () => {
+		const body = { kind: 'storage', message: 'disk' };
+		const http = createHttpDataProvider({
+			getToken: () => 'tok',
+			fetchFn: vi.fn().mockResolvedValue(json(500, body))
+		});
+		expect(await bodyOf(http.updateMany!('items', request))).toEqual(body);
+	});
+
 	it('keeps a lost connection a network error', async () => {
 		const http = createHttpDataProvider({
 			getToken: () => 'tok',
@@ -238,6 +298,38 @@ describe('updateMany in memory (same contract as items.rs bulk_update)', () => {
 		expect(body.kind).toBe('conflict');
 		expect(body).not.toHaveProperty('current');
 		expect(await rows(p)).toEqual(before);
+	});
+
+	it('refuses a row that has no version, and writes none of the others', async () => {
+		const provider = createInMemoryDataProvider({
+			mixed: {
+				rows: [
+					{ id: 1, stock: 5, version: 1 },
+					{ id: 2, stock: 5 },
+					{ id: 3, stock: 5, version: 'x' }
+				]
+			}
+		});
+		const heard = vi.fn();
+		const stop = onInvalidate('mixed', heard);
+		for (const id of [2, 3]) {
+			const answer = await bodyOf(
+				provider.updateMany!('mixed', {
+					kind: 'ids',
+					items: [
+						{ id: 1, version: 1 },
+						{ id, version: 999 }
+					],
+					changes: { stock: 0 }
+				})
+			);
+			expect(answer.kind).toBe('bad_request');
+		}
+		stop();
+		for (const id of [1, 2, 3]) {
+			expect(await provider.getOne('mixed', id)).toMatchObject({ stock: 5 });
+		}
+		expect(heard).not.toHaveBeenCalled();
 	});
 
 	it('looks at every version before any value', async () => {
