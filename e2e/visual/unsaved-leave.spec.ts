@@ -139,6 +139,33 @@ test('a save that finishes while the question is open is kept and closes it', as
 	expect(prompts).toEqual([]);
 });
 
+test('a save that finishes between "leave" and the move does not replace the chosen screen', async ({
+	page
+}) => {
+	const { prompts, finishSave } = await edit(page);
+	await page.getByRole('button', { name: '保存', exact: true }).click();
+	await expect(name(page)).toBeDisabled();
+	// Two entries back is the settings screen; the save would go to the list.
+	await page.evaluate(() => history.go(-2));
+	await expect(question(page)).toBeVisible();
+	// Hold the walk that follows the answer, so the save surely ends inside the gap.
+	await page.evaluate(() => {
+		const go = history.go.bind(history);
+		history.go = (delta) => {
+			document.documentElement.dataset.walk = String(delta);
+			addEventListener('test:walk', () => go(delta), { once: true });
+		};
+	});
+	await answer(page, '破棄して移動');
+	await expect(page.locator('html')).toHaveAttribute('data-walk', '-2');
+	finishSave();
+	await expect(page.getByText('保存しました')).toBeVisible();
+	await expect(page).toHaveURL(/\/items\/1$/);
+	await page.evaluate(() => dispatchEvent(new Event('test:walk')));
+	await expect(page).toHaveURL(/\/settings\/appearance$/);
+	expect(prompts).toEqual([]);
+});
+
 test('a reload keeps the browser prompt; logging out asks nothing', async ({ page }) => {
 	const { prompts } = await edit(page);
 	await page.evaluate(() => location.reload());

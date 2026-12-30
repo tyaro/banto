@@ -25,6 +25,7 @@
  * The desktop window close is not a router navigation; `(app)/+layout.svelte`
  * covers it with `guardWindowClose` (`#lib/banto/windowCloseGuard.ts`).
  */
+import { onMount } from 'svelte';
 import { beforeNavigate, goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import {
@@ -52,20 +53,32 @@ export interface AppUnsavedChangesOptions {
 /** What SvelteKit's navigation has besides the part `@banto/forms` reads. */
 type AppNavigation = LeaveNavigation & { willUnload?: boolean; delta?: number };
 
-/**
- * Where the user agreed to go, until the move made again arrives. ANY next
- * navigation uses it up, so an agreement never covers a later, different move.
- */
-let agreedTo: string | null = null;
+/** A move the user agreed to, from the answer until the router starts it again. */
+interface AgreedMove {
+	to: string;
+}
+let agreedMove: AgreedMove | null = null;
 /** The navigation the guards are answering right now, and whether it is the agreed one. */
 let asked: { navigation: AppNavigation; agreed: boolean } | null = null;
+/**
+ * Counts what makes an earlier question out of date: every navigation the
+ * guards see, and the last guard going away (the page is gone). A question or
+ * an agreed move belongs to the count it started at.
+ */
+let generation = 0;
+let mounted = 0;
+
+/** How long an agreed Back / Forward may take to arrive before it counts as not started. */
+const HISTORY_WALK_MS = 2_000;
 
 /** Called by every guard on the page with the same navigation object; only the first call counts. */
 function noteNavigation(navigation: AppNavigation): void {
 	if (asked?.navigation === navigation) return;
+	generation += 1;
 	const to = navigation.to?.url.href;
-	asked = { navigation, agreed: to !== undefined && to === agreedTo };
-	agreedTo = null;
+	asked = { navigation, agreed: to !== undefined && to === agreedMove?.to };
+	// ANY navigation uses the agreement up, so it never covers a later, different move.
+	agreedMove = null;
 }
 
 /** The guard's synchronous `confirm`: `false` holds the move while the dialog asks. */
@@ -79,14 +92,18 @@ function holdAndAsk(message: string): boolean {
 }
 
 /**
- * Asks, then makes the held move again. Another navigation while the dialog is
- * open answers it "stay" (`ConfirmHost`) - e.g. a save that finishes and goes
- * back to the list by itself, or the session ending.
+ * Asks, then makes the held move again - unless something newer happened
+ * meanwhile. Another navigation while the dialog is open answers it "stay"
+ * (`ConfirmHost`), e.g. a save that finishes and goes back to the list by
+ * itself, or the session ending; before the dialog opens and after it is
+ * answered there is nothing to answer, so `generation` is compared.
  */
 async function askThenGo(to: URL, delta: number | undefined): Promise<void> {
+	const own = generation;
 	// ConfirmHost's own `beforeNavigate` callback may run after this one for the
 	// same navigation, and would answer the question at once: ask after it.
 	await Promise.resolve();
+	if (generation !== own) return;
 	const leave = await confirmAction({
 		title: m['unsaved.leaveTitle'](),
 		message: m['unsaved.confirmLeave'](),
@@ -94,16 +111,40 @@ async function askThenGo(to: URL, delta: number | undefined): Promise<void> {
 		cancelLabel: m['unsaved.leaveKeep'](),
 		danger: true
 	});
-	if (!leave) return;
-	agreedTo = to.href;
-	// Back / Forward: walk the history again, so its entries stay as they were.
-	if (delta) history.go(delta);
-	else await goto(to);
+	if (!leave || generation !== own) return;
+
+	// Neither `goto` nor `history.go` starts the move at once. Until it starts,
+	// `canAutoNavigate` is false: a save finishing now must not go to the list.
+	const move: AgreedMove = { to: to.href };
+	agreedMove = move;
+	const release = () => {
+		if (agreedMove === move) agreedMove = null;
+	};
+	if (delta) {
+		// Back / Forward: walk the history again, so its entries stay as they were.
+		history.go(delta);
+		setTimeout(release, HISTORY_WALK_MS);
+		return;
+	}
+	try {
+		await goto(to);
+	} finally {
+		release();
+	}
 }
 
 /** Register the page's guard. Call during component initialisation. */
 export function guardUnsavedChanges(options: AppUnsavedChangesOptions): UnsavedChangesGuard {
-	return guardWith({
+	onMount(() => {
+		mounted += 1;
+		return () => {
+			mounted -= 1;
+			if (mounted > 0) return;
+			generation += 1;
+			agreedMove = null;
+		};
+	});
+	const guard = guardWith({
 		...options,
 		beforeNavigate: (callback) =>
 			beforeNavigate((navigation) => {
@@ -114,4 +155,18 @@ export function guardUnsavedChanges(options: AppUnsavedChangesOptions): UnsavedC
 		message: () => m['unsaved.confirmLeave'](),
 		isForced: isForcedNavigation
 	});
+	return {
+		get pending() {
+			return guard.pending;
+		},
+		get disposed() {
+			return guard.disposed;
+		},
+		get leaving() {
+			return guard.leaving || agreedMove !== null;
+		},
+		get canAutoNavigate() {
+			return guard.canAutoNavigate && agreedMove === null;
+		}
+	};
 }
