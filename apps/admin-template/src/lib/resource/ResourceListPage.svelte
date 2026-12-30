@@ -96,8 +96,9 @@
 		Copy,
 		Download,
 		Ellipsis,
+		Eye,
 		Maximize2,
-		PanelRightOpen,
+		Pencil,
 		Plus,
 		Search,
 		SearchX,
@@ -241,6 +242,9 @@
 	// ADR-0030 §5 / spec M10 RBAC: a `viewer` gets a read-only list (no "New",
 	// no inline cell editing below).
 	const perms = $derived(resourcePermissions(def, sessionStore.role));
+	// The row's open button and row menu say what the detail will allow: its
+	// form takes input exactly when `perms.edit` (ResourceDetail's `canSave`).
+	const RowOpenIcon = $derived(perms.edit ? Pencil : Eye);
 
 	// Issue #215: a list -> detail -> save/cancel -> list round trip must
 	// restore the filter/sort the user had, not reset to the page's own
@@ -2298,8 +2302,8 @@
 	{#if offersDuplicate}
 		<Menu bind:this={rowMenu} label={m['resource.rowMenu']({ id: String(menuRow?.id ?? '') })}>
 			<MenuItem
-				label={m['resource.rowMenuOpen']()}
-				icon={PanelRightOpen}
+				label={perms.edit ? m['resource.rowMenuEdit']() : m['resource.rowMenuOpen']()}
+				icon={RowOpenIcon}
 				onSelect={() => {
 					if (menuRow) void openRecord(menuRow.id);
 				}}
@@ -2382,8 +2386,10 @@
 	>
 		<IconButton
 			size="sm"
-			icon={PanelRightOpen}
-			label={m['resource.openRecord']({ id: String(row.id) })}
+			icon={RowOpenIcon}
+			label={perms.edit
+				? m['resource.editRecord']({ id: String(row.id) })
+				: m['resource.openRecord']({ id: String(row.id) })}
 			onclick={() => void openRecord(row.id)}
 		/>
 	</span>

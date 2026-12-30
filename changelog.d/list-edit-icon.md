@@ -1,0 +1,3 @@
+- feat(admin-template): 一覧の行の操作を、権限に合わせて「編集」と「開く」で出し分ける。詳細のフォームに入力できる人（書き込めるロールで、定義が `capabilities.edit`）には鉛筆のアイコンと「ID {id} を編集」、それ以外（閲覧者・閲覧公開・編集できないリソース）には目のアイコンと「ID {id} を開く」を出す。行の右クリックメニューも同じく「編集」か「開く」になる。押した後の動き（ドロワー・ダイアログ・ページ・フォーカス）は変わらない。
+  - **消費側への注意**: 「ID {id} を開く」やメニューの「開く」という名前でボタンを探している自前の試験は、編集できる役割で動かすなら「ID {id} を編集」・「編集」に直す（閲覧者で動かす試験はそのままでよい）。`data-resource-open` は変わらない。`resource.openRecord`・`resource.rowMenuOpen` の文言を差し替えているアプリは、編集できる人向けの `resource.editRecord`・`resource.rowMenuEdit` も差し替える。
+  - **B（コピーしたテンプレート）**: `src/lib/resource/ResourceListPage.svelte`、`messages/ja.json`・`en.json`（`resource.editRecord`・`resource.rowMenuEdit`）、e2e（`e2e/tests/smoke.spec.ts`・`e2e/demo/items-undo-delete.spec.ts`・`e2e/visual/a11y.spec.ts`・`e2e/tests-public-viewer/`）。

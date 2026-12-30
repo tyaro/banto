@@ -177,7 +177,7 @@ test.describe.serial('Banto viewer-public mode with accounts', () => {
 			.getByRole('row')
 			.filter({ hasText: SEARCH })
 			.first()
-			.getByRole('button', { name: /^ID \d+ を開く$/ });
+			.getByRole('button', { name: /^ID \d+ を編集$/ });
 		const drawer = page.getByRole('dialog', { name: /^商品 ID \d+$/ });
 		await expect(async () => {
 			if (!(await drawer.isVisible())) await openButton.click();

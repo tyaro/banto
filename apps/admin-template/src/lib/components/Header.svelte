@@ -3,9 +3,8 @@
 	 * App shell header (visual-refresh-design.md §8.2). DOM order: drawer button
 	 * (<=900px only) -> page heading -> spacer -> search pill -> theme toggle
 	 * (sun/moon) -> user menu.
-	 * The >900px fold button is NOT here: it sits at the left of the sidebar's
-	 * top row, before the logo (Sidebar.svelte; Google-apps style), so above
-	 * 900px the header starts with the page title.
+	 * The >900px fold button is NOT here: it sits at the bottom of the sidebar
+	 * (Sidebar.svelte), so above 900px the header starts with the page title.
 	 * In the dock layout (nav-launcher-plan.md §4.1/§4.6) no toggle is shown
 	 * (there is no drawer) and the brand the sidebar carried takes its place
 	 * at the left.
@@ -156,7 +155,7 @@
 	const pageTitleText = $derived(pageTitle(page.url.pathname, page.route.id));
 
 	// <=900px: the one button that opens/closes the overlay drawer. Above 900px
-	// the sidebar's own top row carries the fold button instead (one control
+	// the sidebar itself carries the fold button instead (one control
 	// at a time: `narrowViewport` decides which is rendered, not CSS).
 	const drawerLabel = $derived(
 		overlayOpen ? m['shell.closeSidebar']() : m['shell.expandSidebar']()
