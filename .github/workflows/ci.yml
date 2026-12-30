@@ -311,6 +311,14 @@ jobs:
           node --test scripts/sync-datetime-core.test.mjs
           pnpm check:datetime-core
 
+      # 検索の表記ゆれを畳む関数（search-fold.ts）は admin-core が原本で、grid-svelte は
+      # 生成した写し（Issue #1357）。写しが原本と違えば落とす。
+      - name: Verify search-fold copy matches the source
+        if: needs.changes.outputs.docs != 'true'
+        run: |
+          node --test scripts/sync-search-fold.test.mjs
+          pnpm check:search-fold
+
       - name: Format check (Prettier)
         run: pnpm format:check
 

@@ -342,6 +342,8 @@ tauri を含まない headless のビルドには入らない。窓の位置を�
   各パッケージに置く。日付・時刻の文字列の決まりは `packages/ui/src/datetime-core.ts` が原本で、
   forms・grid-svelte の `datetime-core.ts` は `pnpm sync:datetime-core` が書く写し
   （手で直さない。原本と違えば CI の `pnpm check:datetime-core` が落とす。Issue #811）。
+  検索の表記ゆれを畳む `packages/admin-core/src/search-fold.ts` も同じ形で、grid-svelte の写しは
+  `pnpm sync:search-fold` が書く（`pnpm check:search-fold`。Issue #1357）。
 - `theme/banto.css` の「charts/dock がこのトークンを消費する」等はコメントで
   あって import ではない。
 - app 層の **`apps/admin-template/src/lib/resource/`**（リソースの画面の共通部品。
