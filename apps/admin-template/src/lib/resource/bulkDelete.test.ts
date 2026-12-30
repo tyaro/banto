@@ -476,6 +476,31 @@ describe('runBulkDelete', () => {
 		return { ids, allMatching: false, capture, conditions: noConditions };
 	}
 
+	it('passes on the trash ids only when there is exactly one valid id per deleted row (#1361)', async () => {
+		const answer = (extra: object) =>
+			setup({
+				deleteMany: async (target) => ({ deleted: target.items.length, ...extra })
+			}).deps;
+		const request = selection(
+			[1, 2],
+			new Map([
+				[1, 3],
+				[2, 7]
+			])
+		);
+		expect(await runBulkDelete(request, answer({ trashIds: [8, 9] }))).toEqual({
+			kind: 'done',
+			deleted: 2,
+			trashIds: [8, 9]
+		});
+		for (const trashIds of [[8], [8, 9, 10], [8, 8], [8, '9'], [0, 9], 'x', null]) {
+			expect(await runBulkDelete(request, answer({ trashIds }))).toEqual({
+				kind: 'done',
+				deleted: 2
+			});
+		}
+	});
+
 	it('sends the selection in ONE request with the captured versions', async () => {
 		const { deps, sent, confirmed } = setup();
 		const outcome = await runBulkDelete(

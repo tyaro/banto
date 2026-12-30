@@ -893,3 +893,120 @@ describe('passwordChangeRequired (Issue #1351)', () => {
 		await expect(provider.resolve()).resolves.toMatchObject({ status: 'active', identity });
 	});
 });
+
+describe('createHttpDataProvider trash (Issue #1361)', () => {
+	function trashedResponse(value: string): Response {
+		return new Response(null, { status: 204, headers: { 'X-Banto-Trash-Id': value } });
+	}
+
+	it('deleteOne hands the X-Banto-Trash-Id of the 204 to onTrashed and still resolves undefined', async () => {
+		const fetchFn = vi.fn().mockResolvedValue(trashedResponse('42'));
+		const provider = createHttpDataProvider({ getToken: () => 'tok', fetchFn });
+		const onTrashed = vi.fn();
+
+		await expect(
+			provider.deleteOne('items', 1, { version: 3, onTrashed })
+		).resolves.toBeUndefined();
+
+		expect(onTrashed).toHaveBeenCalledTimes(1);
+		expect(onTrashed).toHaveBeenCalledWith(42);
+		// The listener is not part of the request.
+		expect(fetchFn).toHaveBeenCalledWith('/api/items/1?version=3', {
+			method: 'DELETE',
+			headers: { 'X-Banto-Client': 'banto', Authorization: 'Bearer tok' },
+			body: undefined,
+			signal: expect.any(AbortSignal)
+		});
+	});
+
+	it.each([
+		['no header', () => noContentResponse()],
+		['not a number', () => trashedResponse('abc')],
+		['zero', () => trashedResponse('0')],
+		['negative', () => trashedResponse('-3')],
+		['a fraction', () => trashedResponse('1.5')],
+		['an exponent', () => trashedResponse('1e3')],
+		['beyond a safe integer', () => trashedResponse('99999999999999999999')],
+		['empty', () => trashedResponse('')]
+	])('deleteOne succeeds without calling onTrashed: %s', async (_name, response) => {
+		const fetchFn = vi.fn().mockResolvedValue(response());
+		const provider = createHttpDataProvider({ getToken: () => null, fetchFn });
+		const onTrashed = vi.fn();
+
+		await expect(provider.deleteOne('items', 1, { onTrashed })).resolves.toBeUndefined();
+		expect(onTrashed).not.toHaveBeenCalled();
+	});
+
+	it('a throw from onTrashed does not fail the delete', async () => {
+		const fetchFn = vi.fn().mockResolvedValue(trashedResponse('7'));
+		const provider = createHttpDataProvider({ getToken: () => null, fetchFn });
+
+		await expect(
+			provider.deleteOne('items', 1, {
+				onTrashed: () => {
+					throw new Error('listener');
+				}
+			})
+		).resolves.toBeUndefined();
+	});
+
+	it('a failed delete does not call onTrashed', async () => {
+		const fetchFn = vi
+			.fn()
+			.mockResolvedValue(jsonResponse(404, { kind: 'not_found', resource: 'items', id: '1' }));
+		const provider = createHttpDataProvider({ getToken: () => null, fetchFn });
+		const onTrashed = vi.fn();
+
+		await expect(provider.deleteOne('items', 1, { onTrashed })).rejects.toBeInstanceOf(
+			ProviderError
+		);
+		expect(onTrashed).not.toHaveBeenCalled();
+	});
+
+	it('deleteMany passes trashIds on', async () => {
+		const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, { deleted: 2, trashIds: [5, 6] }));
+		const provider = createHttpDataProvider({ getToken: () => null, fetchFn });
+
+		await expect(
+			provider.deleteMany?.('items', { kind: 'ids', items: [{ id: 1 }, { id: 2 }] })
+		).resolves.toEqual({ deleted: 2, trashIds: [5, 6] });
+	});
+
+	it('restoreMany POSTs { trashIds } to {base}/api/{resource}/restore and returns { restored }', async () => {
+		const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, { restored: 2 }));
+		const provider = createHttpDataProvider({
+			baseUrl: 'http://host:1',
+			getToken: () => 'tok',
+			fetchFn
+		});
+
+		await expect(provider.restoreMany?.('items', [5, 6])).resolves.toEqual({ restored: 2 });
+		expect(fetchFn).toHaveBeenCalledWith('http://host:1/api/items/restore', {
+			method: 'POST',
+			headers: {
+				'X-Banto-Client': 'banto',
+				'Content-Type': 'application/json',
+				Authorization: 'Bearer tok'
+			},
+			body: JSON.stringify({ trashIds: [5, 6] }),
+			signal: expect.any(AbortSignal)
+		});
+	});
+
+	it('restoreMany keeps the 404 of an id that is no longer in the trash', async () => {
+		const fetchFn = vi
+			.fn()
+			.mockResolvedValue(jsonResponse(404, { kind: 'not_found', resource: 'trash', id: '5' }));
+		const provider = createHttpDataProvider({ getToken: () => null, fetchFn });
+
+		try {
+			await provider.restoreMany?.('items', [5]);
+			expect.unreachable('expected a ProviderError');
+		} catch (err) {
+			expect(isProviderError(err)).toBe(true);
+			if (isProviderError(err)) {
+				expect(err.body).toEqual({ kind: 'not_found', resource: 'trash', id: '5' });
+			}
+		}
+	});
+});

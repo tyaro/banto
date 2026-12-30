@@ -51,6 +51,19 @@ export function conflictOf(err: unknown): FormConflict | null {
 	};
 }
 
+/**
+ * Options of `FormResource.remove`: `DeleteOneOptions` (passed on to the
+ * provider) plus what only `remove` reads.
+ */
+export interface FormRemoveOptions extends DeleteOneOptions {
+	/**
+	 * Issue #1361: say nothing after a successful delete - the caller shows its
+	 * own notice (one with an "undo" button). A failure is still toasted.
+	 * Not passed on to the provider.
+	 */
+	silentSuccess?: boolean;
+}
+
 export class FormResource<T> {
 	initialValues: Record<string, unknown> | null = $state(null);
 	loading = $state(false);
@@ -131,14 +144,26 @@ export class FormResource<T> {
 	 * Delete the current record. No-op (returns false) when there is no id.
 	 * `options.version` (Issue #638) deletes only while the record is still at
 	 * that version; a refusal is in `lastError` (`kind: 'conflict'`).
+	 * `options.onTrashed` (Issue #1361) hears the trash id, when the backend
+	 * sent one, before this resolves; `options.silentSuccess` leaves the
+	 * success toast to the caller.
 	 */
-	async remove(options?: DeleteOneOptions): Promise<boolean> {
+	async remove(options?: FormRemoveOptions): Promise<boolean> {
 		if (this.#id === undefined) return false;
 		this.lastError = null;
 		const sameUser = captureSessionUser();
+		// `silentSuccess` is this method's own: the provider gets the rest (and
+		// `undefined` when nothing was given, as before).
+		let silentSuccess = false;
+		let deleteOptions: DeleteOneOptions | undefined = options;
+		if (options && 'silentSuccess' in options) {
+			const { silentSuccess: silent, ...rest } = options;
+			silentSuccess = silent === true;
+			deleteOptions = rest;
+		}
 		try {
-			await getDataProvider().deleteOne(this.#resource, this.#id, options);
-			if (sameUser()) notify('success', adminCoreMessage('deleted'));
+			await getDataProvider().deleteOne(this.#resource, this.#id, deleteOptions);
+			if (!silentSuccess && sameUser()) notify('success', adminCoreMessage('deleted'));
 			invalidate(this.#resource);
 			return true;
 		} catch (err) {

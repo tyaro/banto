@@ -23,6 +23,7 @@ import type {
 } from '@banto/admin-core';
 import type { RowId } from '@banto/grid-svelte';
 import { lockVersionOf } from './conflict';
+import { validTrashIds } from './undoDelete';
 
 /**
  * The most records one request may delete: the server's `MAX_BULK_DELETE_ROWS`
@@ -315,8 +316,12 @@ function errorMessageOf(err: unknown): string {
 }
 
 export type BulkDeleteOutcome =
-	/** Deleted: empty the selection and reload. */
-	| { kind: 'done'; deleted: number }
+	/**
+	 * Deleted: empty the selection and reload. `trashIds` (#1361): the trash id
+	 * of every deleted record, only when the answer carried exactly one valid id
+	 * per record - what "undo" sends back.
+	 */
+	| { kind: 'done'; deleted: number; trashIds?: number[] }
 	/** The user closed the confirmation. Nothing sent. */
 	| { kind: 'cancelled' }
 	/** The session changed or the page is gone. Nothing sent, nothing to say. */
@@ -395,7 +400,10 @@ export async function runBulkDelete(
 	if (!deps.canSend()) return { kind: 'stale' };
 	try {
 		const result = await deps.deleteMany({ kind: 'ids', items });
-		return { kind: 'done', deleted: result.deleted };
+		const trashIds = validTrashIds(result.trashIds, result.deleted);
+		return trashIds
+			? { kind: 'done', deleted: result.deleted, trashIds }
+			: { kind: 'done', deleted: result.deleted };
 	} catch (err) {
 		return bulkDeleteFailureOf(err);
 	}

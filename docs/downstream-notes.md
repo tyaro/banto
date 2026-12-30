@@ -13,6 +13,48 @@
 
 ## 未リリース
 
+削除のトーストに「元に戻す」が付いた（#1361）。ごみ箱の画面（`/trash`）はまだ無い（後の PR）。
+
+- **`@banto/admin-core` だけを使う下流（A）**。足しただけで、何もしなくても壊れない。`DeleteOneOptions.onTrashed?`・
+  `DeleteManyResult.trashIds?`・`DataProvider.restoreMany?`・`FormResource.remove` の `silentSuccess?` はどれも省略可能。
+  **`DataProvider` を自作している下流**は、`restoreMany` も `onTrashed` も実装しなくてよい（実装しなければ
+  「元に戻す」が出ず、確認もトーストも今のまま）。`deleteOne` の戻り値は `Promise<void>` のまま。
+  `createInMemoryDataProvider` のごみ箱は `InMemorySeed.trash: true` を付けたリソースだけで、付けなければ削除の答えも
+  `create` の採番も今までと同じ。
+- **テンプレートをコピーした下流（B）で、「元に戻す」を使う場合**。次を取り込む。
+  - 新しいファイル: `src/lib/resource/trashAvailability.ts`・`src/lib/resource/undoDelete.ts`・
+    `src/lib/banto/trashAdmin.ts`・`src/lib/banto/trashUndo.ts`・`src/lib/banto/providers/demoTrash.ts`（と各 `*.test.ts`）。
+  - 書き換えたファイル: `src/lib/resource/ResourceDetail.svelte`（削除の流れ）・`ResourceListPage.svelte`（一括削除の
+    トースト、答えを読むきっかけ）・`bulkDelete.ts`（`done` に `trashIds`）・`types.ts`（`trash?: boolean`）、
+    `src/lib/banto/resources/items.ts`（`trash: true`）、`src/lib/banto/setup.ts`（デモのシードに `trash: true`）、
+    `messages/ja.json`・`en.json`（`resource.deleteConfirmUnsaved`・`resource.undoDelete`・`resource.restored`・
+    `resource.bulkRestored`・`resource.restoreGone`・`resource.restoreConflict`・`resource.restoreForbidden`・
+    `resource.restoreUnknown`・`resource.restoreFailed`）。
+  - 自分のリソースで使うには、サーバー側でそのリソースをごみ箱に入れて `GET /api/trash/resources` に出し
+    （下の「自分のリソースをごみ箱に入れている下流」の項）、リソースの定義に `trash: true` を足す。デモでも動かすなら、`setup.ts` のシードと `demoTrash.ts` の
+    一覧にそのリソースを足す。
+- **取り込まない場合**は、今のまま動く（確認が出て、「削除しました」だけが出る）。サーバーだけ新しく画面が古い組でも、
+  画面だけ新しくサーバーが古い組でも、削除は成功する。後者は `GET /api/trash/resources` が 404 になるので、確認が出る。
+- **見本の `items` の動き**。詳細フォームの「削除」は、保存していない入力が無く、マウスやタッチで押したなら確認を出さずに消し、トーストの
+  「元に戻す」（10 秒）で戻す。入力が残っているとき・キーボードや支援技術で押したとき・一括削除・ごみ箱を使わないリソースは、今までどおり確認が出る。
+  自分の e2e が items の削除で確認のダイアログを待っているなら、直す。
+- **別オリジンから API を呼ぶ下流（CORS を自前で足している）**。削除の応答のヘッダー `X-Banto-Trash-Id` を
+  `Access-Control-Expose-Headers` に入れる。入れないと、ブラウザーの画面はヘッダーを読めず、1 件の削除は今までどおり
+  確認が出て、「元に戻す」は出ない（一括削除は本文の `trashIds` なので出る）。画面は `GET /api/trash/resources` の応答に
+  付く同じヘッダー（値は `0`）を読めるかで見分ける。**この口を自分で書いている下流は、応答に `X-Banto-Trash-Id: 0` を
+  付ける**（付けないと確認が省かれないだけ）。テンプレートのサーバーに CORS の設定は無い。
+- **トーストの要素の目印**。「元に戻す」のトーストは、ポインターやフォーカスが上にある間は消えない。その判定に
+  `@banto/ui` の `ToastHost` が各トーストに付ける `data-toast-id` を使う。`ToastHost` を自作に差し替えている下流は、
+  同じ属性を付ける（付けなければ、10 秒で消えるだけ）。
+
+`banto_storage::storage_error` が作る `BantoError::Storage` の文字列で、DB のコードの位置が変わった（#1328）。
+
+- v15.1.0 までは `error returned from database: (code: N) <文>`、次の版からは `error returned from database: <文> (code N)`
+  （コードが先頭から末尾へ移り、`code:` のコロンが無くなった）。
+- **Rust でこの文字列を `starts_with`・`ends_with` などで見分けている下流**は、`contains` に直すか、文字列を作る前の
+  条件（`sqlx::Error` のコードや `banto_storage` の判定の関数）を先に読む形に直す。文の並びは今後も変わり得るので、
+  文字列の位置に頼らない。
+
 ごみ箱の口（使えるリソース・一覧・完全に消す）と掃除が入った（#1361）。画面はまだ無い（後の PR）。
 
 - **`banto-serve.rs`・`src-tauri/src/lib.rs` を書き換えている下流**。`TrashWiring::new(TrashParts { .. })` を 1 つ作り、

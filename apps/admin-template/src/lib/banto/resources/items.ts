@@ -211,6 +211,9 @@ export const itemsResource = defineResource({
 	// #713: items has the bulk delete on both transports (`rest/items.rs`,
 	// `items_bulk_delete`), so the list offers it.
 	bulkDelete: true,
+	// #1361: a deleted item goes to the trash (`ItemsService::with_trash()`) and
+	// both transports can restore it (`rest/items.rs`, `items_restore`).
+	trash: true,
 	// #1359: no field of an item has to be unique, so nothing is excluded.
 	// `routes/(app)/items/new/+page.svelte` passes `copyFrom`.
 	duplicate: true,

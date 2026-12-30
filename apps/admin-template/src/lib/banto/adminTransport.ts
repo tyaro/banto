@@ -41,6 +41,8 @@ interface HttpInit {
 	method: string;
 	body?: unknown;
 	signal?: AbortSignal;
+	/** Sees the successful response before its body is read (for a header). */
+	onResponse?: (response: Response) => void;
 }
 
 /** Same token lookup as usersAdmin.ts - see that file's doc comment. */
@@ -86,6 +88,7 @@ export async function httpRequest<T>(path: string, init: HttpInit): Promise<T> {
 		});
 	}
 
+	init.onResponse?.(response);
 	if (response.status === 204) return undefined as T;
 	return (await response.json()) as T;
 }

@@ -143,6 +143,11 @@ pub struct TrashParts {
     pub origin: &'static str,
 }
 
+/// Response header of a single REST delete whose row went to the trash: the
+/// trash id as decimal text. `GET /api/trash/resources` sends it with `0`, so
+/// that a client can tell beforehand whether the header reaches it.
+pub const TRASH_ID_HEADER: &str = "x-banto-trash-id";
+
 /// Answer of `GET /api/trash/resources` / `trash_resources`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrashResources {

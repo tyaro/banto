@@ -112,6 +112,8 @@
 	import type { AppResourceDefinition, ResourceRow } from './types';
 	import { isInternalFailure, loadFailureDescription, loadFailureDetail } from './loadFailure';
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
+	import { offerUndoDelete, trashAvailability } from '#lib/banto/trashUndo.js';
+	import { deleteConfirmSkipped, deleteUndoable, pressedByPointer } from './trashAvailability';
 
 	// Silent once the user this screen was built for is gone (#1326).
 	const notify = createUserNotify();
@@ -728,23 +730,69 @@
 		}
 	}
 
-	async function handleDelete() {
-		if (isNew || !formResource || !perms.delete) return;
-		const confirmed = await confirmAction({
-			title: m['common.deleteConfirmTitle'](),
-			message: m['resource.deleteConfirm'](),
-			confirmLabel: m['common.delete'](),
-			danger: true
-		});
-		// `destroyed`: the page may have gone while the dialog was open (the
-		// host cancels on navigation; this is the second guard).
-		if (!confirmed || destroyed) return;
+	// #1361: ask once per login whether this resource's deletes can be undone
+	// (the list page asks too; a record opened by its address starts here).
+	$effect(() => {
+		if (!isNew && def.trash === true && perms.delete) trashAvailability.prime();
+	});
+
+	// Without the dialog nothing else stops a second press while the first
+	// delete is on its way.
+	let deleting = false;
+
+	async function handleDelete(event: MouseEvent) {
+		if (isNew || !formResource || !perms.delete || deleting) return;
+		deleting = true;
+		try {
+			await deleteRecord(formResource, pressedByPointer(event));
+		} finally {
+			deleting = false;
+		}
+	}
+
+	async function deleteRecord(form: NonNullable<typeof formResource>, byPointer: boolean) {
+		// #1361 (trash-design §6, §14.5): the confirmation is left out only when
+		// the delete is known - now, at the press - to be undoable AND the form
+		// has nothing unsaved (undo brings back the saved record; what was typed
+		// or chosen and not saved would be gone without a word) AND the press was
+		// a pointer's (the keyboard may not reach the toast in time).
+		const trash = {
+			available: trashAvailability.uses(def.name),
+			resourceOptIn: def.trash,
+			provider: getDataProvider()
+		};
+		const unsaved = guard.pending;
+		const skipped = deleteConfirmSkipped({ ...trash, unsaved, byPointer });
+		if (!skipped) {
+			const confirmed = await confirmAction({
+				title: m['common.deleteConfirmTitle'](),
+				message:
+					deleteUndoable(trash) && unsaved
+						? m['resource.deleteConfirmUnsaved']()
+						: m['resource.deleteConfirm'](),
+				confirmLabel: m['common.delete'](),
+				danger: true
+			});
+			// `destroyed`: the page may have gone while the dialog was open (the
+			// host cancels on navigation; this is the second guard).
+			if (!confirmed || destroyed) return;
+		}
 		// Issue #638: delete only the record this form shows; a refusal
 		// (someone changed it meanwhile) shows their record instead.
 		const version = lockVersionOf(base);
-		const removed = await formResource.remove(version === undefined ? undefined : { version });
+		// The session the delete goes out in: "undo" belongs to it alone.
+		const sentAs = currentSessionScope();
+		const trashed: { id: number | null } = { id: null };
+		const removed = await form.remove({
+			...(version === undefined ? {} : { version }),
+			// The notice is this screen's: with the trash id it carries "undo".
+			silentSuccess: true,
+			onTrashed: (trashId) => {
+				trashed.id = trashId;
+			}
+		});
 		if (!removed) {
-			const refused = conflictOf(formResource.lastError);
+			const refused = conflictOf(form.lastError);
 			if (refused && !destroyed) {
 				notify('error', m['resource.conflictNotDeleted']());
 				if (refused.current) {
@@ -755,6 +803,18 @@
 				}
 			}
 			return;
+		}
+		// The answer promised a trash id and none arrived: confirm the next ones.
+		if (trashed.id === null) trashAvailability.distrust(def.name);
+		// No id (a resource without the trash, an older server), or "undo" cannot
+		// be offered: the plain notice, as before.
+		if (
+			trashed.id === null ||
+			!offerUndoDelete({ resource: def.name, trashIds: [trashed.id], scope: sentAs, kind: 'one' })
+		) {
+			// Neither a confirmation nor "undo": say that, and who can bring it back.
+			if (skipped) notify('info', m['resource.deletedNoUndo']());
+			else notify('success', m['common.deleted']());
 		}
 		// The record is gone: unsaved edits to it are moot, don't prompt - and
 		// files still waiting to upload to it are dropped (they keep it dirty).

@@ -11,9 +11,14 @@
  * - `create`    -> `POST {base}/api/{resource}` with the values body
  * - `update`    -> `PUT {base}/api/{resource}/{id}` with the values body
  * - `deleteOne` -> `DELETE {base}/api/{resource}/{id}`, expects `204`
- *   (`?version=N` when `options.version` is given, Issue #638)
+ *   (`?version=N` when `options.version` is given, Issue #638). The answer's
+ *   `X-Banto-Trash-Id` header, when it is a positive integer, goes to
+ *   `options.onTrashed` (Issue #1361)
  * - `deleteMany` -> `POST {base}/api/{resource}/bulk-delete` with the target
- *   body, answers `{ deleted }` (Issue #713)
+ *   body, answers `{ deleted }` (Issue #713; plus `trashIds` from a resource
+ *   with the trash, Issue #1361)
+ * - `restoreMany` -> `POST {base}/api/{resource}/restore` with `{ trashIds }`,
+ *   answers `{ restored }` (Issue #1361)
  *
  * Every request carries `X-Banto-Client: banto` (spec §11.2's CSRF
  * mitigation, `banto_server::csrf`) and, once logged in,
@@ -31,6 +36,7 @@ import type {
 	DeleteOneOptions,
 	Identity,
 	IdentityLinkReading,
+	RestoreManyResult,
 	IdentityRefusalKind,
 	ResolvedAuth,
 	UserManagement
@@ -303,6 +309,23 @@ interface RequestInit {
 	body?: unknown;
 	/** `deleteOne` expects `204 No Content`: skip `response.json()` and resolve `undefined`. */
 	expectNoContent?: boolean;
+	/** With `expectNoContent`: sees the successful response (its headers). A throw is swallowed. */
+	onNoContent?: (response: Response) => void;
+}
+
+/** The header a `204` delete carries when the record went to the trash (`TRASH_ID_HEADER`, Issue #1361). */
+const TRASH_ID_HEADER = 'X-Banto-Trash-Id';
+
+/**
+ * The trash id of a delete's answer, or `null`: no header (a resource without
+ * the trash, an older server, a cross-origin answer that does not expose it)
+ * or anything but a positive integer in plain digits.
+ */
+function trashIdOf(response: Response): number | null {
+	const raw = response.headers?.get(TRASH_ID_HEADER);
+	if (typeof raw !== 'string' || !/^[1-9][0-9]*$/.test(raw.trim())) return null;
+	const id = Number(raw.trim());
+	return Number.isSafeInteger(id) ? id : null;
 }
 
 /** `DataProvider` backed by `fetch()` against the embedded REST server (spec §11.1). */
@@ -324,7 +347,15 @@ export function createHttpDataProvider(options: HttpDataProviderOptions): DataPr
 			{ timeoutMs, onResult: options.onRequestResult },
 			async (response) => {
 				if (!response.ok) throw await errorFromResponse(response);
-				if (init.expectNoContent) return undefined as T;
+				if (init.expectNoContent) {
+					try {
+						init.onNoContent?.(response);
+					} catch {
+						// The request has succeeded: what a listener does with the
+						// answer cannot fail it.
+					}
+					return undefined as T;
+				}
 				return (await response.json()) as T;
 			}
 		);
@@ -352,7 +383,13 @@ export function createHttpDataProvider(options: HttpDataProviderOptions): DataPr
 			const query = version === undefined ? '' : `?version=${encodeURIComponent(String(version))}`;
 			return request<void>(`/api/${resource}/${id}${query}`, {
 				method: 'DELETE',
-				expectNoContent: true
+				expectNoContent: true,
+				onNoContent: (response) => {
+					const onTrashed = options?.onTrashed;
+					if (!onTrashed) return;
+					const trashId = trashIdOf(response);
+					if (trashId !== null) onTrashed(trashId);
+				}
 			});
 		},
 
@@ -362,6 +399,14 @@ export function createHttpDataProvider(options: HttpDataProviderOptions): DataPr
 			return request<DeleteManyResult>(`/api/${resource}/bulk-delete`, {
 				method: 'POST',
 				body: target
+			});
+		},
+
+		// Issue #1361. A resource whose server has no such route answers 404/405.
+		restoreMany(resource: string, trashIds: number[]): Promise<RestoreManyResult> {
+			return request<RestoreManyResult>(`/api/${resource}/restore`, {
+				method: 'POST',
+				body: { trashIds }
 			});
 		}
 	};

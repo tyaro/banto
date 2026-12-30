@@ -271,6 +271,18 @@ export interface AppResourceDefinition extends ResourceDefinition {
 	 */
 	bulkDelete?: boolean;
 	/**
+	 * The resource's deletes go to the trash and can be undone (#1361,
+	 * trash-design §6). Set it ONLY when the resource's backend does that
+	 * (`POST /api/<resource>/restore` and `<resource>_restore`). With it, a
+	 * single delete is not confirmed first - but only while the backend's own
+	 * answer (`/api/trash/resources`) names the resource too and the provider
+	 * has `restoreMany`; otherwise the confirmation stays
+	 * (`deleteConfirmSkipped`). The HTTP and Tauri providers have `restoreMany`
+	 * for every resource name, so the method being there says nothing about
+	 * this resource. Default: confirmed, as before.
+	 */
+	trash?: boolean;
+	/**
 	 * Offer "duplicate" (#1359): a button on the detail form and a row context
 	 * menu ("open" / "duplicate") in the list, for roles that may create. It
 	 * opens `<path>/new?from=<id>` with the saved values of that record;

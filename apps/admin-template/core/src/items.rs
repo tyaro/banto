@@ -303,16 +303,12 @@ pub struct BulkDeleted {
 
 /// Wire result of a single delete on Tauri (`{ trashId }`, Issue #1361); REST
 /// answers `204` and carries the same number in the header
-/// [`TRASH_ID_HEADER`].
+/// [`crate::trash_wiring::TRASH_ID_HEADER`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteResult {
     pub trash_id: i64,
 }
-
-/// Response header of `DELETE /api/items/{id}` when the row went to the trash:
-/// the trash id as decimal text.
-pub const TRASH_ID_HEADER: &str = "x-banto-trash-id";
 
 /// Upper bound on rows one [`ItemsService::restore`] call puts back (design
 /// §12): one transaction, like [`MAX_BULK_DELETE_ROWS`].

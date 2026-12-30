@@ -2635,7 +2635,7 @@ function removeItems() {
 	swapText(
 		SETUP_TS,
 		'setup: デモ provider の items シード除去',
-		`createInMemoryDataProvider({\n\t\t// \`name\` only, like the server's \`ColumnMap::text_column\` (Issue #555):\n\t\t// \`updatedAt\` is a date stored as text, not free text.\n\t\titems: { rows: sampleItems, searchFields: ['name'] }\n\t})`,
+		`createInMemoryDataProvider({\n\t\t// \`name\` only, like the server's \`ColumnMap::text_column\` (Issue #555):\n\t\t// \`updatedAt\` is a date stored as text, not free text.\n\t\t// #1361: the demo's items go to a trash too, so "undo" works here\n\t\t// (\`providers/demoTrash.ts\` lists the resources seeded with \`trash\`).\n\t\titems: { rows: sampleItems, searchFields: ['name'], trash: true }\n\t})`,
 		`createInMemoryDataProvider({})`
 	);
 	swapText(
