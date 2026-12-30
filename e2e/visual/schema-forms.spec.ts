@@ -149,3 +149,35 @@ test('the stacked date field shares the underline of the text fields', async ({ 
 		await indent(form.getByLabel(copy['items.fieldName']))
 	);
 });
+
+test('an invalid stacked field keeps its danger line under the pointer', async ({ page }) => {
+	const copy: Record<string, string> = JSON.parse(
+		readFileSync(new URL('../../apps/admin-template/messages/ja.json', import.meta.url), 'utf8')
+	);
+	await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
+	await page.addInitScript(() => localStorage.setItem('banto.locale', 'ja'));
+	await page.goto('/items/new');
+	const form = page.locator('form');
+	const text = form.getByLabel(copy['items.fieldName']);
+	const date = form.locator('.date-input-text');
+	const lines = [
+		[text, text],
+		[date, form.locator('.date-input-field')]
+	] as const;
+	for (const [input, line] of lines) {
+		const color = () => line.evaluate((node) => getComputedStyle(node).borderBottomColor);
+		const plain = await color();
+		await input.evaluate((node) => node.setAttribute('aria-invalid', 'true'));
+		await expect.poll(color).not.toBe(plain);
+		// The colour is eased: read it once the transition is over.
+		await line.evaluate((node) =>
+			Promise.all(node.getAnimations().map((animation) => animation.finished))
+		);
+		const danger = await color();
+		await input.hover();
+		await line.evaluate((node) =>
+			Promise.all(node.getAnimations().map((animation) => animation.finished))
+		);
+		expect(await color()).toBe(danger);
+	}
+});

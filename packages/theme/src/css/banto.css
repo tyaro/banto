@@ -827,8 +827,9 @@ html[data-banto-preset='control-room'] {
 	color: var(--banto-text-muted);
 }
 
-.banto-field > .banto-field-control:hover:not(:disabled),
-.banto-field > .banto-affix > .banto-field-control:hover:not(:disabled) {
+/* An invalid field keeps its danger line under the pointer. */
+.banto-field > .banto-field-control:hover:not(:disabled, [aria-invalid='true']),
+.banto-field > .banto-affix > .banto-field-control:hover:not(:disabled, [aria-invalid='true']) {
 	border-bottom-color: var(--banto-primary-hover);
 }
 
@@ -865,7 +866,7 @@ html[data-banto-preset='control-room'] {
 	border-bottom: none;
 }
 
-.banto-field > .banto-affix:hover:has(> .banto-field-control:not(:disabled)),
+.banto-field > .banto-affix:hover:has(> .banto-field-control:not(:disabled, [aria-invalid='true'])),
 .banto-field > .banto-affix:has(> .banto-field-control:focus-visible) {
 	border-bottom-color: var(--banto-primary-hover);
 }
@@ -973,7 +974,8 @@ html[data-banto-preset='control-room'] {
 	border-radius: var(--banto-radius-sm);
 }
 
-.banto-field.banto-field--stacked .banto-picker-box:hover:has(> .banto-picker-text:not(:disabled)),
+.banto-field.banto-field--stacked
+	.banto-picker-box:hover:has(> .banto-picker-text:not(:disabled, [aria-invalid='true'])),
 .banto-field.banto-field--stacked .banto-picker-box:has(> .banto-picker-text:focus-visible) {
 	border-bottom-color: var(--banto-primary-hover);
 }
