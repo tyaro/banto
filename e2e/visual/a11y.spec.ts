@@ -357,8 +357,20 @@ const OVERLAYS: {
 		combo: DIAGONAL_MATRIX[1],
 		open: async (page) => {
 			await openItemDetail(page);
+			// #1361: an item's delete can be undone, so a clean form deletes at
+			// once. The confirmation comes with unsaved input.
+			await page.getByRole('dialog').getByRole('textbox', { name: '商品名' }).fill('未保存の名前');
 			await page.getByRole('dialog').getByRole('button', { name: '削除', exact: true }).click();
 			await expect(page.getByRole('alertdialog')).toBeVisible();
+		}
+	},
+	{
+		name: 'undo toast of a delete',
+		combo: DIAGONAL_MATRIX[1],
+		open: async (page) => {
+			await openItemDetail(page);
+			await page.getByRole('dialog').getByRole('button', { name: '削除', exact: true }).click();
+			await expect(page.getByRole('button', { name: '元に戻す', exact: true })).toBeVisible();
 		}
 	}
 ];

@@ -145,6 +145,7 @@
 		type VersionCapture
 	} from './bulkDelete';
 	import { LOCK_VERSION_FIELD, lockVersionOf } from './conflict';
+	import { offerUndoDelete, trashAvailability } from '#lib/banto/trashUndo.js';
 	import {
 		buildImportPreview,
 		canRunImport,
@@ -260,6 +261,12 @@
 	// on behalf of the next session. `(app)/+layout.svelte` rebuilds the page
 	// for the new session, which captures a fresh scope.
 	const scope = currentSessionScope();
+	// #1361: ask once per login whether this resource's deletes can be undone,
+	// so the answer is there by the time a record's form (the drawer, or the
+	// detail page) offers its delete. Only for someone who may delete.
+	$effect(() => {
+		if (def.trash === true && perms.delete) trashAvailability.prime();
+	});
 
 	// M5 Phase A (spec §4.1, §10) / ADR-0030 decision 3: `server` only unless
 	// the definition offers both (items does, as the demo of the switch).
@@ -363,6 +370,8 @@
 			view: () => viewKey
 		});
 		const sameView = captureViewGuard(() => viewKey);
+		// The session the request goes out in (`canSend` refuses any other).
+		const sentAs = currentSessionScope();
 		if (!canSend()) return;
 		// Set before the dialog: the button stays off while it is open too.
 		bulkDeleting = true;
@@ -403,7 +412,23 @@
 				case 'cancelled':
 					break;
 				case 'done':
-					notify('success', m['resource.bulkDeleteDone']({ count: formatCount(outcome.deleted) }));
+					// #1361: with the trash ids of the deleted rows, the notice carries
+					// "undo" (one request restores them all). The confirmation above
+					// stays either way.
+					if (
+						!outcome.trashIds ||
+						!offerUndoDelete({
+							resource: name,
+							trashIds: outcome.trashIds,
+							scope: sentAs,
+							kind: 'many'
+						})
+					) {
+						notify(
+							'success',
+							m['resource.bulkDeleteDone']({ count: formatCount(outcome.deleted) })
+						);
+					}
 					if (sameView()) {
 						context.clear();
 						clearSelection();

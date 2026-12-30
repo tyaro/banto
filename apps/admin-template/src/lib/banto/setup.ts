@@ -193,7 +193,9 @@ export const bantoReady: Promise<void> = (async () => {
 	const demoDataProvider = createInMemoryDataProvider({
 		// `name` only, like the server's `ColumnMap::text_column` (Issue #555):
 		// `updatedAt` is a date stored as text, not free text.
-		items: { rows: sampleItems, searchFields: ['name'] }
+		// #1361: the demo's items go to a trash too, so "undo" works here
+		// (`providers/demoTrash.ts` lists the resources seeded with `trash`).
+		items: { rows: sampleItems, searchFields: ['name'], trash: true }
 	});
 	// [scaffold:line-items] begin
 	addDemoQuotes(demoDataProvider);

@@ -322,6 +322,29 @@ async function confirmInDialog(
 }
 
 /**
+ * Deletes the record whose form is open (the detail page or the drawer). An
+ * item goes to the trash (#1361), so a form with nothing unsaved deletes at
+ * once; the confirmation still opens while the page has not heard that the
+ * delete can be undone, or over unsaved input - it is answered when it does.
+ * `settled`: what shows that the press was taken when the form stays open (a
+ * refused delete). Default: the form is gone.
+ */
+async function deleteOpenRecord(page: Page, settled?: Locator): Promise<void> {
+	const trigger = page.locator('.form-panel').getByRole('button', { name: '削除', exact: true });
+	const dialog = page.getByRole('alertdialog', { name: '削除の確認' });
+	await trigger.click();
+	await expect(async () => {
+		if (await dialog.isVisible()) return;
+		if (settled) await expect(settled).toBeVisible({ timeout: 500 });
+		else await expect(trigger).toHaveCount(0, { timeout: 500 });
+	}).toPass();
+	if (await dialog.isVisible()) {
+		await dialog.getByRole('button', { name: '削除', exact: true }).click();
+		await expect(dialog).toBeHidden();
+	}
+}
+
+/**
  * Drops the settings that the scenarios leave saved on the account: a serial
  * retry starts over on the same server and must start like the first run. 10
  * leaves the dark theme, 14 leaves English, and the dashboard's last layout
@@ -810,10 +833,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(page.getByLabel('価格')).toHaveValue(String(ITEM_PRICE_UPDATED));
 
 		// Delete (the in-page confirm dialog, Issue #556).
-		await confirmInDialog(page, page.getByRole('button', { name: '削除' }), {
-			title: '削除の確認',
-			confirm: '削除'
-		});
+		await deleteOpenRecord(page);
 		await expect(page).toHaveURL(/\/items$/);
 
 		await page.goto(href);
@@ -2027,6 +2047,209 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			dialogs.stop();
 			// Keep the item count at its seed baseline for later scenarios.
 			for (const id of createdIds) await api(`/api/items/${id}`, 'DELETE');
+		}
+	});
+
+	test('3i. items: a delete is undone from its toast - one record, a bulk delete, an older server, a narrow screen, a logout (#1361)', async ({
+		browser
+	}) => {
+		test.setTimeout(120_000);
+		const NAME = `E2E元に戻す-${Date.now()}`;
+		const confirmDialog = page.getByRole('alertdialog', { name: '削除の確認' });
+		const formDelete = (on: Page) =>
+			on.locator('.form-panel').getByRole('button', { name: '削除', exact: true });
+		const deletedToast = (on: Page, text = '削除しました') =>
+			on.locator('.toast').filter({ has: on.getByText(text, { exact: true }) });
+		const undoOf = (toast: Locator) => toast.getByRole('button', { name: '元に戻す', exact: true });
+
+		/** REST call with a page's session; the status instead of a throw. */
+		async function api(
+			method: string,
+			path: string,
+			body?: unknown,
+			on: Page = page
+		): Promise<{ status: number; body: Record<string, unknown> }> {
+			return on.evaluate(
+				async ({ method, path, body }) => {
+					const token =
+						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+					const res = await fetch(path, {
+						method,
+						headers: {
+							'Content-Type': 'application/json',
+							'X-Banto-Client': 'banto',
+							Authorization: `Bearer ${token}`
+						},
+						body: body === undefined ? undefined : JSON.stringify(body)
+					});
+					const text = await res.text();
+					let parsed: Record<string, unknown> = {};
+					try {
+						parsed = text === '' ? {} : (JSON.parse(text) as Record<string, unknown>);
+					} catch {
+						// Not JSON: only the status matters.
+					}
+					return { status: res.status, body: parsed };
+				},
+				{ method, path, body }
+			);
+		}
+		/** Opens the record's page afresh and waits for the answer that says its delete can be undone. */
+		async function openDetail(on: Page, id: string, name: string): Promise<void> {
+			const answered = on.waitForResponse(
+				(response) => new URL(response.url()).pathname === '/api/trash/resources'
+			);
+			await on.goto(`/items/${id}`);
+			await answered;
+			await expect(on.getByLabel('商品名')).toHaveValue(name);
+		}
+
+		await page.goto('/items');
+		const ids: string[] = [];
+		for (const suffix of ['A', 'B']) {
+			const created = await api('POST', '/api/items', {
+				name: `${NAME}-${suffix}`,
+				price: 100,
+				stock: 10
+			});
+			expect(created.status).toBe(200);
+			ids.push(String(created.body.id));
+		}
+		const [idA, idB] = ids;
+		const viewport = page.viewportSize();
+
+		try {
+			// (a) One record, from the detail page: no confirmation, and the toast
+			// (with its button) is still there on the list the page went back to.
+			const before = (await api('GET', `/api/items/${idA}`)).body;
+			await openDetail(page, idA, `${NAME}-A`);
+			await formDelete(page).click();
+			await expect(page).toHaveURL(/\/items$/);
+			await expect(confirmDialog).toHaveCount(0);
+			await expect(deletedToast(page)).toBeVisible();
+			expect((await api('GET', `/api/items/${idA}`)).status).toBe(404);
+			await applyColumnFilter(page, '商品名', NAME);
+			await expect(rowWithText(page, `${NAME}-A`)).toHaveCount(0);
+			await expect(rowWithText(page, `${NAME}-B`)).toHaveCount(1);
+
+			// The button is an ordinary one: the keyboard reaches and presses it.
+			await undoOf(deletedToast(page)).focus();
+			await expect(undoOf(deletedToast(page))).toBeFocused();
+			await page.keyboard.press('Enter');
+			await expect(page.getByText('元に戻しました', { exact: true })).toBeVisible();
+			await expect(deletedToast(page)).toHaveCount(0);
+			// The same record: id, values and version. The list shows it again.
+			expect((await api('GET', `/api/items/${idA}`)).body).toEqual(before);
+			await expect(rowWithText(page, `${NAME}-A`)).toHaveCount(1);
+
+			// (b) A bulk delete keeps its confirmation; its toast restores every row
+			// with one request.
+			const grid = page.getByRole('grid').first();
+			const bar = page.getByRole('group', { name: '一括操作' });
+			const headerBox = grid.getByRole('checkbox', { name: /をすべて選択/ });
+			await expect(async () => {
+				if (!(await headerBox.isChecked())) await headerBox.click({ timeout: 1000 });
+				await expect(bar).toContainText('2件を選択中', { timeout: 1000 });
+			}).toPass({ timeout: 30_000 });
+			await bar.getByRole('button', { name: '2件を削除' }).click();
+			const bulkDialog = page.getByRole('alertdialog', { name: '選んだ行を削除' });
+			await expect(bulkDialog.getByText('選んだ2件を削除しますか？')).toBeVisible();
+			await bulkDialog.getByRole('button', { name: '削除', exact: true }).click();
+			const bulkToast = deletedToast(page, '2件を削除しました');
+			await expect(bulkToast).toBeVisible();
+			await expect(rowWithText(page, NAME)).toHaveCount(0);
+			const restores: string[] = [];
+			const onRequest = (request: { url(): string; postData(): string | null }): void => {
+				if (new URL(request.url()).pathname === '/api/items/restore') {
+					restores.push(request.postData() ?? '');
+				}
+			};
+			page.on('request', onRequest);
+			await undoOf(bulkToast).click();
+			await expect(page.getByText('2件を元に戻しました', { exact: true })).toBeVisible();
+			page.off('request', onRequest);
+			expect(restores).toHaveLength(1);
+			expect((JSON.parse(restores[0]) as { trashIds: number[] }).trashIds).toHaveLength(2);
+			await expect(rowWithText(page, NAME)).toHaveCount(2);
+			await clearColumnFilter(page, '商品名');
+
+			// (c) Unsaved input: undo would not bring it back, so the delete asks
+			// first and says so. Cancelled: nothing is deleted.
+			await openDetail(page, idB, `${NAME}-B`);
+			await page.getByLabel('価格').fill('123');
+			await formDelete(page).click();
+			await expect(
+				confirmDialog.getByText('保存していない入力があります。', { exact: false })
+			).toBeVisible();
+			await confirmDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+			await expect(confirmDialog).toBeHidden();
+			expect((await api('GET', `/api/items/${idB}`)).status).toBe(200);
+			await page.getByLabel('価格').fill('100');
+
+			// (d) A server without the "which resources" endpoint (an older one):
+			// the confirmation is back. The delete's answer still carries the trash
+			// id here, so its toast offers undo.
+			await page.route('**/api/trash/resources', (route) =>
+				route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not Found' })
+			);
+			try {
+				await openDetail(page, idB, `${NAME}-B`);
+				await formDelete(page).click();
+				await expect(confirmDialog.getByText('削除しますか？', { exact: true })).toBeVisible();
+				await confirmDialog.getByRole('button', { name: '削除', exact: true }).click();
+				await expect(page).toHaveURL(/\/items$/);
+				await undoOf(deletedToast(page)).click();
+				await expect(page.getByText('元に戻しました', { exact: true })).toBeVisible();
+				expect((await api('GET', `/api/items/${idB}`)).status).toBe(200);
+			} finally {
+				await page.unroute('**/api/trash/resources');
+			}
+
+			// (e) 390px: the toast and its buttons stay inside the screen.
+			await page.setViewportSize({ width: 390, height: 800 });
+			await openDetail(page, idA, `${NAME}-A`);
+			await formDelete(page).click();
+			await expect(page).toHaveURL(/\/items$/);
+			const narrowToast = deletedToast(page);
+			await expect(narrowToast).toBeVisible();
+			for (const part of [narrowToast, undoOf(narrowToast)]) {
+				const box = (await part.boundingBox())!;
+				expect(box.x).toBeGreaterThanOrEqual(0);
+				expect(box.x + box.width).toBeLessThanOrEqual(390);
+			}
+			expect(
+				await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+			).toBe(true);
+			await undoOf(narrowToast).click();
+			await expect(page.getByText('元に戻しました', { exact: true })).toBeVisible();
+			if (viewport) await page.setViewportSize(viewport);
+
+			// (f) A logout takes the toast away: the next person cannot restore in
+			// this one's name. (A context of its own - the shared page stays logged in.)
+			const context = await browser.newContext({ reducedMotion: 'reduce' });
+			const other = await context.newPage();
+			try {
+				await other.goto('/login');
+				await other.getByLabel('ユーザー名').fill(ADMIN_USERNAME);
+				await other.getByLabel('パスワード', { exact: true }).fill(ADMIN_PASSWORD);
+				await other.getByRole('button', { name: 'ログイン' }).click();
+				await expect(other).toHaveURL(/\/dashboard$/);
+				await openDetail(other, idA, `${NAME}-A`);
+				await formDelete(other).click();
+				await expect(other).toHaveURL(/\/items$/);
+				await expect(undoOf(deletedToast(other))).toBeVisible();
+				await logout(other);
+				await expect(other).toHaveURL(/\/login$/);
+				await expect(other.getByRole('button', { name: '元に戻す', exact: true })).toHaveCount(0);
+				// Not restored by leaving: the record is still in the trash.
+				expect((await api('GET', `/api/items/${idA}`)).status).toBe(404);
+			} finally {
+				await context.close();
+			}
+		} finally {
+			if (viewport) await page.setViewportSize(viewport);
+			// Keep the item count at its seed baseline for later scenarios.
+			for (const id of ids) await api('DELETE', `/api/items/${id}`);
 		}
 	});
 
@@ -4280,10 +4503,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		// attachment tile above has its own same-labelled "削除" button, so an
 		// unscoped getByRole would be ambiguous). Deleting an item that still
 		// has an attachment must not error.
-		await confirmInDialog(page, page.locator('.form-panel').getByRole('button', { name: '削除' }), {
-			title: '削除の確認',
-			confirm: '削除'
-		});
+		await deleteOpenRecord(page);
 		await expect(page).toHaveURL(/\/items$/);
 
 		await page.goto(href);
@@ -4315,10 +4535,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		const id = await rowItemId(row);
 		await page.goto(`/items/${id}`);
 		await expect(page.getByRole('img', { name: PNG_FILE_NAME, exact: true })).toBeVisible();
-		await confirmInDialog(page, page.locator('.form-panel').getByRole('button', { name: '削除' }), {
-			title: '削除の確認',
-			confirm: '削除'
-		});
+		await deleteOpenRecord(page);
 		await expect(page).toHaveURL(/\/items$/);
 
 		// 2. The upload fails once: the record stays, its edit form opens with the file
@@ -4341,14 +4558,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await page.unroute('**/api/attachments?*');
 
 		// Cleanup: the item and its attachment.
-		await confirmInDialog(
-			page,
-			page.locator('.form-panel').getByRole('button', { name: '削除', exact: true }),
-			{
-				title: '削除の確認',
-				confirm: '削除'
-			}
-		);
+		await deleteOpenRecord(page);
 		await expect(page).toHaveURL(/\/items$/);
 	});
 
@@ -4389,11 +4599,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(rowWithText(page, name)).toHaveCount(1);
 		const id = await rowItemId(rowWithText(page, name));
 		await page.goto(`/items/${id}`);
-		await confirmInDialog(
-			page,
-			page.locator('.form-panel').getByRole('button', { name: '削除', exact: true }),
-			{ title: '削除の確認', confirm: '削除' }
-		);
+		await deleteOpenRecord(page);
 		await expect(page).toHaveURL(/\/items$/);
 	});
 
@@ -4506,11 +4712,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		// Cleanup (the reload also drops the style set above).
 		for (const id of [itemId, nextId]) {
 			await page.goto(`/items/${id}`);
-			await confirmInDialog(
-				page,
-				page.locator('.form-panel').getByRole('button', { name: '削除' }),
-				{ title: '削除の確認', confirm: '削除' }
-			);
+			await deleteOpenRecord(page);
 			await expect(page).toHaveURL(/\/items$/);
 		}
 	});
@@ -4622,10 +4824,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 
 		// Cleanup.
 		await page.goto(`/items/${id}`);
-		await confirmInDialog(page, page.locator('.form-panel').getByRole('button', { name: '削除' }), {
-			title: '削除の確認',
-			confirm: '削除'
-		});
+		await deleteOpenRecord(page);
 		await expect(page).toHaveURL(/\/items$/);
 	});
 
@@ -5548,10 +5747,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 
 		// Clean up so later scenarios see the data they expect.
 		await page.goto(`/items/${itemId}`);
-		await confirmInDialog(page, page.getByRole('button', { name: '削除' }), {
-			title: '削除の確認',
-			confirm: '削除'
-		});
+		await deleteOpenRecord(page);
 		await expect(page).toHaveURL(/\/items$/);
 	});
 
@@ -5676,19 +5872,13 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await page.goto(`/items/${id}`);
 			await expect(page.getByLabel('価格')).toHaveValue('777');
 			await api('PUT', `/api/items/${id}`, { name: `${NAME}-C`, price: 777, stock: 30 });
-			await confirmInDialog(page, page.getByRole('button', { name: '削除', exact: true }), {
-				title: '削除の確認',
-				confirm: '削除'
-			});
+			await deleteOpenRecord(page, page.getByText(NOT_DELETED, { exact: true }).first());
 			await expect(page.getByText(NOT_DELETED, { exact: true }).first()).toBeVisible();
 			await expect(page).toHaveURL(new RegExp(`/items/${id}$`));
 			await expect(page.getByLabel('商品名')).toHaveValue(`${NAME}-C`);
 
 			// The form now holds the latest version: deleting again goes through.
-			await confirmInDialog(page, page.getByRole('button', { name: '削除', exact: true }), {
-				title: '削除の確認',
-				confirm: '削除'
-			});
+			await deleteOpenRecord(page);
 			await expect(page).toHaveURL(/\/items$/);
 		} finally {
 			await context.close();
@@ -6409,10 +6599,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			expect(saved).toBe(0);
 
 			await tab.goto(href);
-			await confirmInDialog(tab, tab.locator('.form-panel').getByRole('button', { name: '削除' }), {
-				title: '削除の確認',
-				confirm: '削除'
-			});
+			await deleteOpenRecord(tab);
 			await expect(tab).toHaveURL(/\/items$/);
 		} finally {
 			await context.close();
