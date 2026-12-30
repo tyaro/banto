@@ -2080,6 +2080,22 @@ async fn restoring_a_row_by_its_id_on_postgres(db: &banto_storage::Db) {
         .expect("clean up trash");
 }
 
+/// Marks every expired row, one batch at a time, like the wiring does.
+async fn mark_all_expired(
+    service: banto_admin_services::trash::TrashService,
+    now: std::time::SystemTime,
+) -> Result<Vec<banto_admin_services::trash::PurgedRow>, banto_core::BantoError> {
+    let mut marked = Vec::new();
+    loop {
+        let batch = service.begin_purge_expired(now).await?;
+        assert!(batch.len() as i64 <= banto_admin_services::trash::PURGE_BATCH);
+        if batch.is_empty() {
+            return Ok(marked);
+        }
+        marked.extend(batch);
+    }
+}
+
 /// Issue #1361: `banto_admin_services::trash` on the REAL PostgreSQL
 /// migration (`migrations-postgres/0026_trash.sql`) - the multi-row insert
 /// that returns the ids, the savepoints, `DELETE ... RETURNING` and the purge's
@@ -2536,14 +2552,8 @@ async fn trash_on_postgres(db: &banto_storage::Db) {
     // the machine's: past the old rows' period, before the fresh row's.
     let now = at(1_583_020_800);
     let (first, second) = tokio::join!(
-        tokio::spawn({
-            let service = service.clone();
-            async move { service.begin_purge_expired(now).await }
-        }),
-        tokio::spawn({
-            let service = service.clone();
-            async move { service.begin_purge_expired(now).await }
-        }),
+        tokio::spawn(mark_all_expired(service.clone(), now)),
+        tokio::spawn(mark_all_expired(service.clone(), now)),
     );
     let mut marked = first.unwrap().expect("first purge");
     marked.extend(second.unwrap().expect("second purge"));

@@ -675,6 +675,22 @@ async fn only_rows_past_the_retention_period_are_purged() {
     take(fx.pool.clone(), "items", vec![ids[2]]).await.unwrap();
 }
 
+/// Marks every expired row, one batch at a time, like the wiring does.
+async fn mark_all_expired(
+    service: TrashService,
+    now: SystemTime,
+) -> Result<Vec<PurgedRow>, BantoError> {
+    let mut marked = Vec::new();
+    loop {
+        let batch = service.begin_purge_expired(now).await?;
+        assert!(batch.len() as i64 <= PURGE_BATCH);
+        if batch.is_empty() {
+            return Ok(marked);
+        }
+        marked.extend(batch);
+    }
+}
+
 /// More expired rows than one statement marks, and two purges at once:
 /// no error, every row marked, each reported by exactly one of them.
 #[tokio::test]
@@ -695,14 +711,8 @@ async fn expired_rows_are_purged_in_batches_and_two_purges_do_not_collide() {
     let now = at(1_583_020_800);
 
     let (first, second) = tokio::join!(
-        tokio::spawn({
-            let service = fx.service.clone();
-            async move { service.begin_purge_expired(now).await }
-        }),
-        tokio::spawn({
-            let service = fx.service.clone();
-            async move { service.begin_purge_expired(now).await }
-        }),
+        tokio::spawn(mark_all_expired(fx.service.clone(), now)),
+        tokio::spawn(mark_all_expired(fx.service.clone(), now)),
     );
     let mut marked = first.unwrap().expect("first purge");
     marked.extend(second.unwrap().expect("second purge"));

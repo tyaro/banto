@@ -434,6 +434,9 @@ const LINE_ITEMS_SERVICE = `${APP}/core/src/quotes.rs`;
 const CORE_DB = `${APP}/core/src/db.rs`;
 const CORE_STARTUP = `${APP}/core/src/startup.rs`;
 const CORE_JOINER_TESTS = `${APP}/core/src/joiner_set_tests.rs`;
+// ごみ箱の配線（Issue #1361）。ごみ箱の表と口は全プリセットに残り、items・添付に触れる所だけを印で外す。
+const TRASH_WIRING = `${APP}/core/src/trash_wiring.rs`;
+const REST_TRASH_TESTS = `${APP}/core/src/rest/tests/trash.rs`;
 const MIGRATION_SETS = 'scripts/lib/migration-sets.mjs';
 const FIRST_BOOT = `${APP}/core/src/first_boot.rs`;
 const SETUP_TS = `${APP}/src/lib/banto/setup.ts`;
@@ -1608,6 +1611,36 @@ function removeAttachments() {
 	//   core の共通部品（item 削除の掃除 + 監査 detail。REST/Tauri の両方から使う）
 	drop(CORE_LIB, 'core/lib.rs: pub mod attachment_wiring 除去', `pub mod attachment_wiring;\n`);
 	removeFile(`${APP}/core/src/attachment_wiring.rs`, 'core/src/attachment_wiring.rs 削除');
+	//   ごみ箱の配線（Issue #1361）: 完全に消すときの添付の片付け（use・片付けの関数・TrashParts の
+	//   フィールド・片付けの一覧の 4 か所）と、両サーバー・試験が TrashParts へ渡す添付のサービス。
+	//   添付を外したアプリの「完全に消す」は、ごみ箱の行だけを消す（片付けるものが無い）。
+	cutEveryMarked(TRASH_WIRING, 'trash_wiring: 添付の片付け除去', 'attachments', 4);
+	cutEveryMarked(
+		REST_TRASH_TESTS,
+		'rest/tests/trash: TrashParts の attachments 除去',
+		'attachments',
+		1
+	);
+	cutMarked(
+		BANTO_SERVE,
+		'banto-serve: TrashParts の attachments 除去',
+		'attachments',
+		'            '
+	);
+	cutMarked(LIB_RS, 'lib.rs: TrashParts の attachments 除去', 'attachments', '                ');
+	cutMarked(
+		TAURI_TESTS,
+		'tests.rs: trash_for_tests の attachments 除去',
+		'attachments',
+		'        '
+	);
+	//   添付のファイルを実際に消す試験（items と添付の両方を使う）。
+	drop(
+		CORE_LIB,
+		'core/lib.rs: mod trash_wiring_tests 除去',
+		`#[cfg(test)]\nmod trash_wiring_tests;\n`
+	);
+	removeFile(`${APP}/core/src/trash_wiring_tests.rs`, 'core/src/trash_wiring_tests.rs 削除');
 	// CI は --test pg_attachments を指定するため、ターゲット自体は残す。
 	cutEnd(
 		`${APP}/core/tests/pg_attachments.rs`,
@@ -2489,6 +2522,10 @@ function removeItems() {
 		'migrations-postgres/0011_items_version.sql 削除'
 	);
 	cutMarked(CORE_LIB, 'core/lib.rs: pub mod items 除去', 'items');
+	// ごみ箱の配線（Issue #1361）: items を「ごみ箱を使うリソース」に数える所（use・TrashParts の
+	// フィールド・一覧の 1 行）。外したあとの `GET /api/trash/resources` は、足したリソースだけを答える。
+	cutEveryMarked(TRASH_WIRING, 'trash_wiring: items の登録除去', 'items', 3);
+	cutEveryMarked(REST_TRASH_TESTS, 'rest/tests/trash: items の確認除去', 'items', 2);
 
 	// db.rs: 列0のマーカー2つ（SEED_ROW_COUNT / デモ seed 生成一式）と
 	// インデント4のマーカー2つ（seed 呼び出し / seed テスト）を出現順に。
@@ -2558,6 +2595,7 @@ function removeItems() {
 		'banto-serve: ItemsService 構築除去',
 		`    let items = ItemsService::new(db.clone())\n        .with_events(events.clone())\n        .with_trash();\n`
 	);
+	cutMarked(BANTO_SERVE, 'banto-serve: TrashParts の items 除去', 'items', '            ');
 	swapText(
 		BANTO_SERVE,
 		'banto-serve: Services リテラルから items 除去',
@@ -2709,6 +2747,10 @@ function removeItemsFromLibRs() {
 	// インデント16（2）: server_apply の実引数・AppState 構築リテラル
 	cutMarked(LIB_RS, 'lib.rs: server_apply の items 実引数除去', 'items', '                ');
 	cutMarked(LIB_RS, 'lib.rs: AppState 構築リテラルの items 除去', 'items', '                ');
+	// ごみ箱の配線（Issue #1361）: setup の TrashParts（インデント16の 3 つ目）と、
+	// tests.rs の trash_for_tests（インデント8の 3 つ目）。
+	cutMarked(LIB_RS, 'lib.rs: TrashParts の items 除去', 'items', '                ');
+	cutMarked(TAURI_TESTS, 'tests.rs: trash_for_tests の items 除去', 'items', '        ');
 	// インデント20（1）: setup の start_embedded_server 実引数
 	cutMarked(LIB_RS, 'lib.rs: setup の items 実引数除去', 'items', '                    ');
 }

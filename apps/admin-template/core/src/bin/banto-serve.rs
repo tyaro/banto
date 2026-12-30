@@ -1102,6 +1102,30 @@ async fn main() {
             audit.clone(),
             auth.clone(),
         ));
+    // The trash (Issue #1361): the one wiring the `/api/trash/*` routes call.
+    // Its clean-up runs apart from the start - once now, then when a row goes
+    // into the trash (`TrashWiring::run`) - so it can neither delay nor stop
+    // the start. Subscribed here, before the listener opens.
+    let trash = admin_template_core::trash_wiring::TrashWiring::new(
+        admin_template_core::trash_wiring::TrashParts {
+            // [scaffold:items] begin
+            items: items.clone(),
+            // [scaffold:items] end
+            resources: resources.clone(),
+            // [scaffold:attachments] begin
+            attachments: attachments.clone(),
+            // [scaffold:attachments] end
+            audit: audit.clone(),
+            events: events.clone(),
+            origin: "rest",
+        },
+    );
+    tokio::spawn(trash.clone().run(events.subscribe()));
+    let added_resources = added_resources.merge(admin_template_core::rest::trash_api_router(
+        trash,
+        audit.clone(),
+        auth.clone(),
+    ));
     let settings_for_messages = settings.clone();
     let backup_shutdown = backup.clone();
     let services = Services {

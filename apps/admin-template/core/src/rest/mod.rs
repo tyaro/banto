@@ -32,6 +32,9 @@
 //! | POST   | `/api/message-overrides/languages` | `{code,name,fallbackLocale}` | the added language (admin; starts unpublished; a refused one -> 422 with `field` = `code` / `name` / `fallbackLocale`) |
 //! | PUT    | `/api/message-overrides/languages/{code}` | `{revision,name,fallbackLocale,published}` | the language (admin; an old `revision` -> 409 with the current one) |
 //! | DELETE | `/api/message-overrides/languages/{code}?revision=&textsRevision=` | - | `{removed}` (admin; the language and its texts; `textsRevision` is the locale's entry of the rows' `textsRevisions`, empty when it has none; either one missing -> 400, either one old -> 409 with the current language, nothing removed) |
+//! | GET    | `/api/trash/resources` | - | `{ resources }` (any role, no machine token; the resources whose deletes go to the trash, as this server is assembled, #1361) |
+//! | POST   | `/api/trash/list` | `ListParams` | `ListResult<TrashListRow>` (admin, no machine token; no copy of a row; `purgeAfter` = `deletedAt` + the retention period; a clean-up runs first, #1361) |
+//! | POST   | `/api/trash/purge` | `{ trashIds }` | `{ purged, attachmentsPending }` (admin, no machine token; all or nothing; no id, too many or an id twice -> 400, not in the trash -> 404; cannot be undone, #1361) |
 // [scaffold:items] begin (Route table doc rows)
 //! | POST   | `/api/items/list`    | `ListParams`   | `ListResult<Item>` (any role) |
 //! | GET    | `/api/items/{id}`    | -              | `Item` (any role)      |
@@ -246,6 +249,16 @@
 //! service call returns `Err` outright (e.g. the row-count limit), which
 //! `?`-propagates straight to a `422` before this handler's audit code runs.
 //!
+//! `/api/trash/*` (Issue #1361): `POST /api/trash/purge` records ONE
+//! `action: "purge"` entry per request (record ids and counts, never a name
+//! or a copy; see `crate::trash_wiring`), and nothing when it refuses (`400`
+//! / `404`). The two reads are not audited - but `POST /api/trash/list` runs
+//! the trash's clean-up first, and a clean-up that removed something writes
+//! its own `purge` entry WITHOUT an actor (also at startup and after a
+//! delete; `crate::trash_wiring::TrashWiring::cleanup`). No `/api/trash/*`
+//! route is in a machine token's allow-list (`rest/items.rs`'s
+//! `MACHINE_ROUTES`): a token is answered `401`.
+//!
 //! `/api/backups/*` (spec M17): `admin`-only, guarded the same way
 //! `/api/users/*`/`/api/audit-log/*` are. `POST /api/backups` records
 //! `action: "backup"`; either restore-staging route records
@@ -333,6 +346,7 @@ pub(crate) mod devices;
 mod health;
 mod list_views;
 mod login_notice;
+mod trash;
 // [scaffold:items] begin
 mod items;
 // [scaffold:items] end
@@ -591,6 +605,23 @@ pub fn message_overrides_api_router(
 ) -> Router {
     banto_server::routes::message_overrides_router(service, audit, auth)
         .layer(middleware::from_fn(require_banto_client_header))
+}
+
+/// `/api/trash/*` (Issue #1361, docs/design/trash-design.md section 5),
+/// behind the same CSRF header check as [`api_router`]: which resources use
+/// the trash (any role), and the admin's list and purge. Kept apart from
+/// `api_router` (like [`message_overrides_api_router`]) so it does not change
+/// [`Services`] and its call sites: the two servers (`bin/banto-serve.rs`,
+/// `src-tauri`'s `start_embedded_server`) merge this next to `api_router`.
+/// `trash` is the process's one [`crate::trash_wiring::TrashWiring`]; the
+/// Tauri twins (`trash_resources`, `trash_list`, `trash_purge`) call the same
+/// value.
+pub fn trash_api_router(
+    trash: crate::trash_wiring::TrashWiring,
+    audit: AuditLogService,
+    auth: AuthState,
+) -> Router {
+    trash::trash_router(trash, audit, auth).layer(middleware::from_fn(require_banto_client_header))
 }
 // [scaffold:config-drafts] begin
 

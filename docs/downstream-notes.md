@@ -13,6 +13,25 @@
 
 ## 未リリース
 
+ごみ箱の口（使えるリソース・一覧・完全に消す）と掃除が入った（#1361）。画面はまだ無い（後の PR）。
+
+- **`banto-serve.rs`・`src-tauri/src/lib.rs` を書き換えている下流**。`TrashWiring::new(TrashParts { .. })` を 1 つ作り、
+  `rest::trash_api_router(trash, audit, auth)` を `api_router` の隣に足し、`trash.clone().run(events.subscribe())` を
+  1 回だけ動かす（`banto-serve` は `tokio::spawn`、デスクトップは `tauri::async_runtime::spawn`）。`run` を動かさないと、
+  起動時と削除のあとの掃除が走らない（一覧を開いたときの掃除だけになる）。Tauri は `AppState` に `trash` を持ち、
+  `trash_resources`・`trash_list`・`trash_purge` を `invoke_handler` に足す。
+- **期限切れの行は、自動で消える**。ごみ箱に入って 30 日を過ぎた行は、次の掃除（起動時・ごみ箱の一覧を読む前・
+  ごみ箱へ行が入ったあとで前の掃除から 1 時間以上）で、添付と一緒に完全に消える。戻せない。30 日は
+  クレートの定数（`banto_admin_services::trash::RETENTION_DAYS`）で、アプリからは変えられない。変える必要があれば Issue で知らせる。
+- **自分のリソースをごみ箱に入れている下流**。`GET /api/trash/resources` に出すには、`TrashWiring::new` の一覧
+  （手で書いたリソース）か `AppResources::trash_users()`（生成器で足したリソース）に 1 行足す。足さなくても
+  一覧・完全に消す・掃除はそのリソースの行に効く（表 `trash` を見るだけ）。出ないのは「元に戻す」を出すかどうかを
+  画面が決めるための名前だけ。
+- **添付以外にレコードにぶら下がるものがある下流**（別の表のファイルなど）。完全に消すときに片付けるのは添付だけ。
+  ほかのものは `trash_wiring.rs` の片付けの一覧（`sweeps`）に、何度呼んでも同じ結果になる処理を足す。
+- **監査の種類に `purge` が増えた**。主体の無い行（掃除）がある。監査の画面に言葉を足すのは、画面の PR で行う。
+- **機械トークン**は、ごみ箱の 3 つの口を呼べない（401）。
+
 ごみ箱にある親の添付を読めない・消せないようにし、アップロードのあとで親をもう一度見るようにした（#1361）。
 
 - **添付の口を自分で書いている・書き換えた下流**。upload は `state.attachments.upload(..)` を直接呼ばず、`attachment_wiring::upload_attachment(&attachments, &parents, NewAttachment { .. })` に差し替える（`uploadable_attachment_parent` のあと。REST と Tauri の両方）。直接呼んだままだと `verify:architecture` の `attachment-guard` が落ちる。答えは今までと同じ `AttachmentMeta` で、保存の間に親が消されたときだけ、存在しない親と同じ 404 になる（成功の監査は書かない）。
@@ -23,7 +42,7 @@
 
 見本の `items` の削除がごみ箱へ入るようになり、戻す口が増えた（#1361）。画面はまだ無い（後の PR）。
 
-- **テンプレートの `items` をそのまま使っている下流**。消した行は表 `trash` に残る。この時点では、ごみ箱を空にする口も自動の掃除も無いので、画面と掃除が入る版まで取り込みを待つか、`banto-serve.rs`・`src-tauri/src/lib.rs` の `ItemsService` から `.with_trash()` を外して取り込む（外せば、削除の動きと答えは今までどおり）。
+- **テンプレートの `items` をそのまま使っている下流**。消した行は表 `trash` に残る。完全に消す口と自動の掃除は上の節で入ったが、画面はまだ無いので、画面が入る版まで取り込みを待つか、`banto-serve.rs`・`src-tauri/src/lib.rs` の `ItemsService` から `.with_trash()` を外して取り込む（外せば、削除の動きと答えは今までどおり）。
 - **自分のリソースの削除**は変わらない。ごみ箱に入れるのは、サービスの削除に写しを足したリソースだけ（`items.rs` の `delete_as`・`bulk_delete_as`・`restore` が見本）。入れるリソースは、行の `id` を使い回さないこと（`AUTOINCREMENT`・`IDENTITY`）。
 - **削除の応答を読むコード**。1 件は `204` のまま（ヘッダー `X-Banto-Trash-Id` が付く）、Tauri の `items_delete` は `{ trashId }`、一括は `trashIds` が付く。読み飛ばしてよい。自前で CORS を足しているなら、ヘッダーを `Access-Control-Expose-Headers` に入れる。
 - **監査の種類に `restore` が増えた**。監査の画面に言葉を足すのは、画面の PR で行う（それまでは生の文字列で出る）。

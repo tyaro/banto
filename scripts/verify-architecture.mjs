@@ -544,6 +544,8 @@ const isAllowedPackageImport = (spec) =>
 		// Issue #1361: ごみ箱から戻す（消せる人は戻せる。機械トークンは不可）。
 		{ tauri: 'items_restore', rest: 'POST /api/items/restore', role: 'Editor' },
 		{ tauri: 'items_import', rest: 'POST /api/items/import', role: 'Editor' },
+		// Issue #1361: ごみ箱の行を完全に消す（管理者だけ。機械トークンは不可）。
+		{ tauri: 'trash_purge', rest: 'POST /api/trash/purge', role: 'Admin' },
 		{ tauri: 'users_create', rest: 'POST /api/users', role: 'Admin' },
 		{ tauri: 'users_update', rest: 'PUT /api/users/{id}', role: 'Admin' },
 		{ tauri: 'users_delete', rest: 'DELETE /api/users/{id}', role: 'Admin' },
@@ -653,6 +655,9 @@ const isAllowedPackageImport = (spec) =>
 		// [scaffold:config-drafts] end
 		// Issue #1312: 一覧の共有ビューの読み取り（viewer 以上）。
 		{ tauri: 'list_views_get', rest: 'GET /api/list-views/{resource}', role: 'Viewer' },
+		// Issue #1361: ごみ箱を使うリソースの名前（viewer 以上）と、ごみ箱の一覧（管理者だけ）。
+		{ tauri: 'trash_resources', rest: 'GET /api/trash/resources', role: 'Viewer' },
+		{ tauri: 'trash_list', rest: 'POST /api/trash/list', role: 'Admin' },
 		// Issue #697: the app's permission catalog (admin only, both paths).
 		{ tauri: 'permissions_catalog', rest: 'GET /api/permissions', role: 'Admin' }
 	];
@@ -770,6 +775,9 @@ const isAllowedPackageImport = (spec) =>
 		'sessions_list',
 		'system_info',
 		'settings_get',
+		// Issue #1361: the trash (REST twins and role floors in ROLE_READ).
+		'trash_list',
+		'trash_resources',
 		'ui_settings_get',
 		// [scaffold:config-drafts] begin
 		'config_list',
@@ -819,6 +827,9 @@ const isAllowedPackageImport = (spec) =>
 		// [scaffold:config-drafts] end
 		'GET /api/audit-log/config',
 		'GET /api/system/info',
+		// Issue #1361: ごみ箱（Tauri の対とロール床は ROLE_READ）。
+		'GET /api/trash/resources',
+		'POST /api/trash/list',
 		'GET /api/backups',
 		'GET /api/backups/status',
 		'GET /api/backups/config',

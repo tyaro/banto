@@ -24,6 +24,9 @@ mod message_overrides;
 // Issue #1363: `sessions_list`, `sessions_revoke` and `users_end_sessions`
 // (`src/tests/sessions.rs`).
 mod sessions;
+// Issue #1361: `trash_resources`, `trash_list` and `trash_purge`
+// (`src/tests/trash.rs`).
+mod trash;
 
 /// [`auth_config_apply_with_permissions_body`] without permissions,
 /// returning just the settings (most tests do not care about them).
@@ -162,6 +165,32 @@ async fn new_database_state() -> AppState {
     state
 }
 
+/// The trash wiring of a test state (Issue #1361), over the same database,
+/// assembled from the same parts as `run()`'s - and like the state's own
+/// `items`, without `with_trash()`. `attachments_dir` is where the state's
+/// `AttachmentsService` keeps its files.
+fn trash_for_tests(
+    resources: AppResources,
+    events: &broadcast::Sender<ServerEvent>,
+    attachments_dir: PathBuf,
+) -> TrashWiring {
+    // Nothing reads it when the app has no attachments.
+    let _ = &attachments_dir;
+    let pool = resources.db().clone();
+    TrashWiring::new(TrashParts {
+        // [scaffold:items] begin
+        items: ItemsService::new(pool.clone()).with_events(events.clone()),
+        // [scaffold:items] end
+        resources,
+        // [scaffold:attachments] begin
+        attachments: AttachmentsService::new(pool.clone(), attachments_dir),
+        // [scaffold:attachments] end
+        audit: AuditLogService::new(pool.clone()),
+        events: events.clone(),
+        origin: "tauri",
+    })
+}
+
 /// A minimal [`AppState`] over an in-memory DB, no running server, and a
 /// dummy REST verifier - just enough state to exercise command bodies
 /// (like [`change_own_password`]) that only touch the service handles.
@@ -185,6 +214,11 @@ async fn app_state() -> AppState {
         // [scaffold:config-drafts] end
         message_overrides: admin_template_core::open_message_overrides(&pool)
             .expect("the message catalog"),
+        trash: trash_for_tests(
+            AppResources::new(&pool, &events),
+            &events,
+            PathBuf::from("unused-in-tests").join("attachments"),
+        ),
         auth: Mutex::new(AuthSlot::default()),
         firewall_change_running: std::sync::atomic::AtomicBool::new(false),
         auth_config_lock: AsyncMutex::new(()),
@@ -255,6 +289,11 @@ async fn app_state_in(dir: &tempfile::TempDir) -> AppState {
         // [scaffold:config-drafts] end
         message_overrides: admin_template_core::open_message_overrides(&pool)
             .expect("the message catalog"),
+        trash: trash_for_tests(
+            AppResources::new(&pool, &events),
+            &events,
+            dir.path().join("attachments"),
+        ),
         auth: Mutex::new(AuthSlot::default()),
         firewall_change_running: std::sync::atomic::AtomicBool::new(false),
         auth_config_lock: AsyncMutex::new(()),
@@ -10034,6 +10073,20 @@ async fn call_the_commands_a_test_can_call(
         (
             "list_views_get",
             list_views_get_body(state, "items").await.map(drop),
+        ),
+        (
+            "trash_resources",
+            trash_resources_body(state).await.map(drop),
+        ),
+        (
+            "trash_list",
+            trash_list_body(state, ListParams::default())
+                .await
+                .map(drop),
+        ),
+        (
+            "trash_purge",
+            trash_purge_body(state, vec![1]).await.map(drop),
         ),
         (
             "list_views_set",

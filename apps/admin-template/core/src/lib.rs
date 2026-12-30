@@ -28,6 +28,9 @@ pub mod rest;
 pub mod startup;
 // The signals that stop the headless server (`bin/banto-serve.rs`, #1329).
 pub mod stop_signal;
+// The trash as both paths use it: the list, removing for good, the clean-up
+// (Issue #1361).
+pub mod trash_wiring;
 
 // The foundation-only migration set of a joining app (ADR-0042 段 B6c), on
 // the real migrations: the template does not select it, so its tests reach
@@ -38,6 +41,8 @@ mod joiner_set_tests;
 mod message_overrides_tests;
 #[cfg(test)]
 mod trash_tests;
+#[cfg(test)]
+mod trash_wiring_tests;
 
 // Theme C (docs/template-scope.md §7): the domain-agnostic services moved to
 // the shared `banto-admin-services` crate to shrink the surface a template

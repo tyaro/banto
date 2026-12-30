@@ -49,4 +49,16 @@ impl AppResources {
     pub fn db(&self) -> &Db {
         &self.db
     }
+
+    /// The added resources that can keep their deleted rows in the trash
+    /// (Issue #1361), each with whether its service was built to
+    /// (`uses_trash()`). `trash_wiring::TrashWiring` answers
+    /// `GET /api/trash/resources` from this, so a resource that uses the
+    /// trash is named here and nowhere else.
+    pub fn trash_users(&self) -> Vec<(&'static str, bool)> {
+        vec![
+            // One line per resource, e.g.
+            // `("widgets", self.widgets.uses_trash()),`
+        ]
+    }
 }
