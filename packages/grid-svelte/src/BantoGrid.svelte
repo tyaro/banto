@@ -26,6 +26,7 @@
 	import CellEditor from './CellEditor.svelte';
 	import { DEFAULT_ROW_HEIGHT, GridState } from './state.svelte';
 	import { CellSelection } from './selection.svelte';
+	import { keepToastsClear } from './toastClearance';
 	import { EditController } from './edit.svelte';
 	import { getColumnValue, sortRows } from './core/sort';
 	import { filterRows } from './core/filter';
@@ -3199,6 +3200,7 @@
 			<!-- Under the grid, so the rows do not move when it appears (#713). -->
 			<div
 				class="bulk-bar"
+				use:keepToastsClear
 				role="group"
 				aria-label={t.bulkBarLabel()}
 				tabindex="-1"

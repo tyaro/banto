@@ -1,11 +1,12 @@
 <script lang="ts">
 	/**
 	 * App shell sidebar (visual-refresh-design.md §8.3). Sections: top row
-	 * (fold button + brand) / primary nav / admin nav (role-gated, own
-	 * heading). The fold button is the first control of the top row, left of
-	 * the logo, above 900px only (aria-controls="app-sidebar"); folded, the
-	 * row keeps just that button, in the same place, so a second press
-	 * unfolds. At <=900px the drawer is opened by Header.svelte's button.
+	 * (brand) / primary nav / admin nav (role-gated, own heading) / fold
+	 * button. The fold button is pinned to the bottom, above 900px only
+	 * (aria-controls="app-sidebar"); only the menu between brand and button
+	 * scrolls. Folded, the top row keeps the logo mark and the button keeps
+	 * its icon, both on the icon column, so a second press unfolds. At
+	 * <=900px the drawer is opened by Header.svelte's button.
 	 * `overlayOpen` is owned by (app)/+layout.svelte (no
 	 * new global store) and only matters at <=900px, where this component
 	 * renders as a fixed slide-in drawer instead of the flex column.
@@ -27,7 +28,7 @@
 	import { navBadges } from '#lib/navBadges.svelte.js';
 	import { settings } from '#lib/settings.svelte.js';
 	import { sessionStore } from '#lib/session.svelte.js';
-	import { IconButton, narrowViewport } from '@banto/ui';
+	import { Tooltip, narrowViewport } from '@banto/ui';
 	import { PanelLeftClose, PanelLeftOpen } from '@lucide/svelte';
 
 	interface Props {
@@ -81,6 +82,7 @@
 	const foldLabel = $derived(
 		settings.sidebarCollapsed ? m['shell.expandSidebar']() : m['shell.collapseSidebar']()
 	);
+	const FoldIcon = $derived(settings.sidebarCollapsed ? PanelLeftOpen : PanelLeftClose);
 
 	/** Unseen-change badge text (wired by (app)/+layout.svelte). Capped for layout stability. */
 	function badgeText(count: number): string {
@@ -115,21 +117,10 @@
 	class:collapsed={folded}
 	class:overlay-open={overlayOpen}
 	class:compact={settings.kiosk}
+	class:has-fold={showFold}
 >
-	<div class="brand" class:with-toggle={showFold}>
-		{#if showFold}
-			<!-- One persistent element: folding only changes its props, so focus
-			     stays on it. Not rendered at <=900px (the header's drawer button
-			     is the control there). -->
-			<IconButton
-				label={foldLabel}
-				icon={settings.sidebarCollapsed ? PanelLeftOpen : PanelLeftClose}
-				expanded={!settings.sidebarCollapsed}
-				controls="app-sidebar"
-				onclick={() => settings.toggleSidebar()}
-			/>
-		{/if}
-		<!-- The logo is decoration, not a link or a toggle. Hidden while folded. -->
+	<!-- The logo is decoration, not a link or a toggle. -->
+	<div class="brand">
 		<div class="brand-logo">
 			<span class="brand-mark" aria-hidden="true">
 				<svg viewBox="0 0 24 24" width="14" height="14">
@@ -144,31 +135,58 @@
 		</div>
 	</div>
 
-	<nav class="nav-section" aria-label={m['shell.mainNav']()}>
-		{#each mainEntries as entry (entry.kind === 'item' ? entry.item.path : entry.key)}
-			{#if entry.kind === 'item'}
-				{@render navLink(entry.item)}
-			{:else}
-				<!-- A nav group (nav-menubar-plan D8-b): the visible heading is decoration for sighted
-				     users, the group's name is carried by role="group" (same as the admin heading). -->
-				<div class="nav-group" role="group" aria-label={m[entry.key]()}>
-					<p class="section-heading" aria-hidden="true">{m[entry.key]()}</p>
-					{#each entry.items as item (item.path)}
-						{@render navLink(item)}
-					{/each}
-				</div>
-			{/if}
-		{/each}
-	</nav>
-
-	{#if adminItems.length > 0}
-		<div class="section-divider"></div>
-		<nav class="nav-section" aria-label={m['shell.adminNav']()}>
-			<p class="section-heading" aria-hidden="true">{m['shell.adminHeading']()}</p>
-			{#each adminItems as item (item.path)}
-				{@render navLink(item)}
+	<div class="nav-scroll">
+		<nav class="nav-section" aria-label={m['shell.mainNav']()}>
+			{#each mainEntries as entry (entry.kind === 'item' ? entry.item.path : entry.key)}
+				{#if entry.kind === 'item'}
+					{@render navLink(entry.item)}
+				{:else}
+					<!-- A nav group (nav-menubar-plan D8-b): the visible heading is decoration for sighted
+					     users, the group's name is carried by role="group" (same as the admin heading). -->
+					<div class="nav-group" role="group" aria-label={m[entry.key]()}>
+						<p class="section-heading" aria-hidden="true">{m[entry.key]()}</p>
+						{#each entry.items as item (item.path)}
+							{@render navLink(item)}
+						{/each}
+					</div>
+				{/if}
 			{/each}
 		</nav>
+
+		{#if adminItems.length > 0}
+			<div class="section-divider"></div>
+			<nav class="nav-section" aria-label={m['shell.adminNav']()}>
+				<p class="section-heading" aria-hidden="true">{m['shell.adminHeading']()}</p>
+				{#each adminItems as item (item.path)}
+					{@render navLink(item)}
+				{/each}
+			</nav>
+		{/if}
+	</div>
+
+	{#if showFold}
+		<div class="fold">
+			<!-- One persistent element: folding only changes its props, so focus
+			     stays on it. Not rendered at <=900px (the header's drawer button
+			     is the control there). The visible word is part of the
+			     accessible name (WCAG 2.5.3). -->
+			<Tooltip text={foldLabel} describe={false}>
+				{#snippet children(trigger)}
+					<button
+						{...trigger}
+						type="button"
+						class="nav-item fold-button"
+						aria-label={foldLabel}
+						aria-expanded={!settings.sidebarCollapsed}
+						aria-controls="app-sidebar"
+						onclick={() => settings.toggleSidebar()}
+					>
+						<span class="icon"><FoldIcon size={20} aria-hidden="true" /></span>
+						<span class="label">{m['shell.collapseSidebarShort']()}</span>
+					</button>
+				{/snippet}
+			</Tooltip>
+		</div>
 	{/if}
 </aside>
 
@@ -200,27 +218,54 @@
 		width: var(--banto-shell-sidebar-width-collapsed);
 	}
 
+	/* With the fold button (>900px, not a drawer) only the menu scrolls, so
+	   the brand and the button stay in view. The drawers keep scrolling as a
+	   whole (the aside above). */
+	aside.has-fold {
+		overflow: hidden;
+	}
+
+	aside.has-fold .nav-scroll {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+	}
+
+	.fold {
+		flex-shrink: 0;
+		padding: var(--banto-space-2);
+		border-top: var(--banto-border-width) solid var(--banto-border);
+	}
+
+	/* A button that looks like a menu row (.nav-item). */
+	.fold-button {
+		width: 100%;
+		border: none;
+		background: transparent;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.fold-button:focus-visible {
+		outline: none;
+		box-shadow: var(--banto-focus-ring);
+	}
+
 	.brand {
 		display: flex;
+		flex-shrink: 0;
 		align-items: center;
-		gap: var(--banto-space-2);
 		height: var(--banto-shell-header-height);
 		padding: 0 var(--banto-space-4);
 		border-bottom: var(--banto-border-width) solid var(--banto-border);
 		font-weight: 700;
 	}
 
-	/* Fold button at the left (>900px): space-2 matches the nav items' own
-	   inset (space-2 section + space-2 item), so the 36px button is centred on
-	   the icon column and fits the folded width exactly. */
-	.brand.with-toggle {
-		gap: var(--banto-space-1);
-		padding: 0 var(--banto-space-2);
-	}
-
-	/* The button never shrinks while the aside's width transitions. */
-	.brand.with-toggle :global(.icon-button) {
-		flex-shrink: 0;
+	/* Centre the 26px mark on the menu's 20px icon column (section + item
+	   inset, both space-2), folded or not. */
+	aside.has-fold .brand {
+		padding: 0 var(--banto-space-2) 0 calc(var(--banto-space-2) * 2 - 3px);
 	}
 
 	.brand-logo {
@@ -229,15 +274,11 @@
 		gap: var(--banto-space-2);
 		min-width: 0;
 		overflow: hidden;
-		opacity: 1;
-		transition:
-			opacity var(--banto-duration-base) var(--banto-ease-out),
-			visibility var(--banto-duration-base) var(--banto-ease-out);
 	}
 
-	/* Folded: the row keeps only the button. visibility (not just opacity)
+	/* Folded: the row keeps only the mark. visibility (not just opacity)
 	   takes the wordmark out of the accessibility tree. */
-	aside.collapsed .brand-logo {
+	aside.collapsed .brand-name {
 		opacity: 0;
 		visibility: hidden;
 	}
@@ -267,7 +308,9 @@
 		overflow: hidden;
 		white-space: nowrap;
 		opacity: 1;
-		transition: opacity var(--banto-duration-base) var(--banto-ease-out);
+		transition:
+			opacity var(--banto-duration-base) var(--banto-ease-out),
+			visibility var(--banto-duration-base) var(--banto-ease-out);
 	}
 
 	.nav-section {
@@ -424,7 +467,7 @@
 		}
 
 		aside.collapsed .label,
-		aside.collapsed .brand-logo,
+		aside.collapsed .brand-name,
 		aside.collapsed .section-heading {
 			opacity: 1;
 			visibility: visible;

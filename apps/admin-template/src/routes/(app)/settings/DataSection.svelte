@@ -344,7 +344,7 @@
 						/>
 						<span class="banto-field-label">{m['settings.retentionDays']()}</span>
 					</label>
-					<label class="banto-field">
+					<label class="banto-field banto-field--stacked">
 						<input
 							class="banto-field-control"
 							type="number"
@@ -503,7 +503,7 @@
 											{/if}
 											<button
 												type="button"
-												class="banto-btn banto-btn--danger"
+												class="banto-btn banto-btn--secondary"
 												onclick={() => handleRestoreFromExisting(backup)}
 												disabled={stagingRestore}
 											>
@@ -511,7 +511,7 @@
 											</button>
 											<button
 												type="button"
-												class="banto-btn banto-btn--danger"
+												class="banto-btn banto-btn--secondary backup-delete"
 												onclick={() => handleDeleteBackup(backup)}
 												disabled={deletingBackup}
 												aria-label={m['backup.deleteLabel']({ target: backup.fileName })}
@@ -528,7 +528,7 @@
 							<div class="restore-upload">
 								<button
 									type="button"
-									class="banto-btn banto-btn--danger"
+									class="banto-btn banto-btn--secondary"
 									onclick={handleRestoreFileButtonClick}
 									disabled={stagingRestore}
 								>
@@ -545,9 +545,11 @@
 							</div>
 						{/if}
 
-						<p class="note">
-							{m['backup.note']()}
-						</p>
+						<p class="note">{m['backup.noteApply']()}</p>
+						<details class="backup-details">
+							<summary>{m['backup.more']()}</summary>
+							<p class="note">{m['backup.note']()}</p>
+						</details>
 					{:else if backupsRead.error}
 						<ResourceLoadFailure
 							error={backupsRead.error}

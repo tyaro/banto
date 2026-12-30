@@ -343,6 +343,13 @@ impl Spool {
     /// The files are written by one blocking task, a flush in this process
     /// does not read the directory until it is done, and the whole call logs
     /// **one** line.
+<<<<<<< HEAD
+=======
+    ///
+    /// Run it in a task of its own (`AuditLogService::store_pending_many`
+    /// does): the slots are released after the files are written, so a
+    /// dropped future would leave them reserved.
+>>>>>>> origin/main
     pub async fn write_many(
         &self,
         log: &AuditLogSink,

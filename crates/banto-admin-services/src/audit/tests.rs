@@ -2758,6 +2758,57 @@ async fn record_many_keeps_spooling_after_a_file_fails() {
     assert_eq!(count_rows(&pool).await, 4);
 }
 
+/// The caller goes away while the entries are being stored: the work still
+/// runs to its end. The file that cannot be written gives its slot back and
+/// is counted, and the others are spooled and flushed once.
+#[tokio::test]
+async fn record_many_finishes_when_the_caller_is_cancelled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = file_db(tmp.path(), 4, true).await;
+    let pool = db.as_sqlite().unwrap().clone();
+    let spool_dir = tmp.path().join("spool");
+    let svc = AuditLogService::new(db)
+        .with_spool(&spool_dir, spool_config(30_000))
+        .unwrap();
+    let spool = svc.spool.clone().unwrap();
+    fail_on_entity(&pool, "0").await;
+
+    let ts = pending_ts(Dialect::Sqlite, SystemTime::now());
+    let ids = many_ids(40);
+    let pending: Vec<PendingEntry> = many_entries(&ids)
+        .iter()
+        .zip(super::ordered_pending_ids(40))
+        .map(|(entry, id)| PendingEntry::new(entry, id, ts.clone()))
+        .collect();
+    std::fs::create_dir(spool_dir.join(format!("{}.json.tmp", pending[2].pending_id))).unwrap();
+
+    // Polled once (the work has started), then dropped.
+    {
+        let mut call = std::pin::pin!(svc.store_pending_many(&spool, pending));
+        let polled = std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(std::future::Future::poll(call.as_mut(), cx).is_ready())
+        })
+        .await;
+        assert!(!polled, "still running when it is dropped");
+    }
+
+    let give_up = Instant::now() + Duration::from_secs(60);
+    while svc.spool_backlog().failed == 0 {
+        assert!(Instant::now() < give_up, "the work stopped with the caller");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let backlog = svc.spool_backlog();
+    assert_eq!((backlog.count, backlog.dropped, backlog.failed), (39, 0, 1));
+
+    stop_failing(&pool).await;
+    let report = svc.flush_spool().await.unwrap();
+    assert_eq!((report.flushed, report.remaining), (39, 0));
+    let expected: Vec<String> = ids.iter().filter(|id| *id != "2").cloned().collect();
+    assert_eq!(entity_ids(&pool).await, expected);
+    assert_eq!(svc.flush_spool().await.unwrap().flushed, 0);
+    assert_eq!(count_rows(&pool).await, 39);
+}
+
 /// `try_record_many` never spools: its caller sees the error.
 #[tokio::test]
 async fn try_record_many_does_not_spool() {

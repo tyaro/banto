@@ -255,7 +255,7 @@
 						<div class="backup-actions">
 							<button
 								type="button"
-								class="banto-btn banto-btn--danger"
+								class="banto-btn banto-btn--secondary backup-delete"
 								onclick={() => remove(row)}
 								disabled={deleting}
 								aria-label={m['backup.deleteLabel']({

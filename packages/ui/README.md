@@ -199,6 +199,9 @@ blur・Enter で正規の形に直す。表示は全ロケールで `HH:mm`（�
   `success`・`info` は `role="status"`（`aria-live="polite"`）。閉じるボタンは `messages.toastClose()` の名前。
   アクション・閉じるはどちらも普通の `<button>`（Tab で届く）。
 - **置き場所**: 右下の固定。CSS 変数 `--banto-toast-right`・`--banto-toast-bottom`（既定 `1rem`）で動かす。
+  画面の下をしばらく占めるもの（`@banto/grid-svelte` の一括操作バー）は `--banto-toast-avoid-bottom`
+  （画面の下端からその上端までの高さ）を置き、トーストはその上に、残った空きに収まる高さで出る（`--banto-toast-bottom` は上書きしない）。
+  バーの上の空きが 120px 未満のときはバーが値を置かず、トーストはバーに重なることがある（画面の外に出ると閉じられないため）。
   重なりは `--banto-z-toast`。高さは画面の半分まで。`alert` の領域が上、`status` の領域が下で、それぞれが
   スクロールする（新しいものが下）。エラーが溜まっていても、また上へスクロールして読んでいる間でも、新しい
   `success`・`info` は見える（エラーがある間の `status` は画面の 4 分の 1 まで）。閉じるボタンにフォーカスが
