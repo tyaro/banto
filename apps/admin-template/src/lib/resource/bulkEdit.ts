@@ -8,10 +8,18 @@
  * version and value checks and the audit are the backend's.
  */
 import { isProviderError } from '@banto/admin-core';
-import type { DeleteManyItem, FieldError, UpdateManyItem } from '@banto/admin-core';
+import type {
+	DeleteManyItem,
+	FieldError,
+	ListParams,
+	ListResult,
+	UpdateManyItem,
+	UpdateManyRequest,
+	UpdateManyResult
+} from '@banto/admin-core';
 import type { FieldDef, FormSchema } from '@banto/forms';
 import type { RowId } from '@banto/grid-svelte';
-import type { VersionCapture } from './bulkDelete';
+import { collectMatchingItems, type ListConditions, type VersionCapture } from './bulkDelete';
 import { restoreFailureOf } from './undoDelete';
 
 /** The most records one request may change: the server's `MAX_BULK_UPDATE_ROWS`. */
@@ -237,5 +245,162 @@ export function bulkEditFailureOf(err: unknown): BulkEditFailure {
 		reason: reasons[err.body.kind],
 		message: err.message,
 		fieldErrors: err.body.kind === 'validation' ? err.body.field_errors : []
+	};
+}
+
+export interface BulkEditRequest {
+	/** The selected ids (`allMatching`: only the loaded ones - not used then). */
+	ids: readonly RowId[];
+	/** The grid's "all matching" mode: change what `conditions` match. */
+	allMatching: boolean;
+	capture: VersionCapture;
+	/** The list's conditions at the press (used by `allMatching`). */
+	conditions: ListConditions;
+}
+
+/** The records to change, or why nothing can be sent. */
+export type BulkEditPrepared =
+	| { kind: 'ready'; items: UpdateManyItem[] }
+	| { kind: 'versionMissing' }
+	| { kind: 'noRows' }
+	| { kind: 'tooMany' }
+	/** The matching rows moved while they were read. */
+	| { kind: 'changed' }
+	/** The session or the list changed while they were read. */
+	| { kind: 'stale' }
+	| { kind: 'error'; message: string };
+
+/**
+ * The first half of the flow: the records, fixed before the dialog shows their
+ * count - the captured selection, or (in "all matching" mode) a fresh read of
+ * what the conditions match. Never throws.
+ */
+export async function prepareBulkEdit(
+	request: BulkEditRequest,
+	deps: {
+		getList: (params: ListParams) => Promise<ListResult<Record<string, unknown>>>;
+		/** `captureSendGuard`'s function, captured at the press. */
+		canSend: () => boolean;
+		max?: number;
+		pageSize?: number;
+	}
+): Promise<BulkEditPrepared> {
+	const max = deps.max ?? BULK_EDIT_MAX_ROWS;
+	let built: BulkEditItems;
+	if (request.allMatching) {
+		try {
+			const collected = await collectMatchingItems(deps.getList, request.conditions, {
+				max,
+				pageSize: deps.pageSize
+			});
+			if (collected.kind !== 'ok') return collected;
+			built = bulkEditItems(collected.items, max);
+		} catch (err) {
+			return { kind: 'error', message: err instanceof Error ? err.message : String(err) };
+		}
+		if (!deps.canSend()) return { kind: 'stale' };
+	} else {
+		built = bulkEditItemsFromCapture(request.ids, request.capture, max);
+	}
+	return built.ok ? { kind: 'ready', items: built.items } : { kind: built.reason };
+}
+
+export type BulkEditOutcome =
+	| { kind: 'done'; updated: number; unchanged: number }
+	/** The session or the list changed before the send. Nothing sent. */
+	| { kind: 'stale' }
+	| BulkEditFailure;
+
+/**
+ * The second half: check the session and the list once more, then send ONE
+ * request with the records already counted. Never throws, never sends again.
+ */
+export async function sendBulkEdit(
+	items: UpdateManyItem[],
+	changes: Record<string, unknown>,
+	deps: {
+		updateMany: (request: UpdateManyRequest) => Promise<UpdateManyResult>;
+		canSend: () => boolean;
+	}
+): Promise<BulkEditOutcome> {
+	if (!deps.canSend()) return { kind: 'stale' };
+	try {
+		const { updated, unchanged } = await deps.updateMany({ kind: 'ids', items, changes });
+		return { kind: 'done', updated, unchanged };
+	} catch (err) {
+		return bulkEditFailureOf(err);
+	}
+}
+
+/** What the page and the dialog do once an outcome is in. */
+export interface BulkEditAfter {
+	/** `locked`: stays open with its input, and can only be closed. */
+	dialog: 'close' | 'keep' | 'locked';
+	clearSelection: boolean;
+	reload: boolean;
+	/** After a conflict: the selection takes the versions of the reloaded rows. */
+	refreshVersions: boolean;
+	/** `toast`: said outside the dialog (it closes). `null`: nothing to say. */
+	say: 'toast' | 'dialog' | null;
+}
+
+/**
+ * The effects of an outcome on the screen as it is NOW. `sessionCurrent`
+ * false: nothing of the old session's result reaches the new one. `sameView`
+ * false: the search, mode or selection are no longer the ones the request was
+ * built from, so the new selection is left alone and the dialog (which is
+ * about the old one) does not stay for another try.
+ */
+export function afterBulkEdit(
+	outcome: BulkEditOutcome | Exclude<BulkEditPrepared, { kind: 'ready' }>,
+	screen: { sessionCurrent: boolean; sameView: boolean }
+): BulkEditAfter {
+	const nothing = { clearSelection: false, reload: false, refreshVersions: false };
+	if (!screen.sessionCurrent) return { ...nothing, dialog: 'close', say: null };
+	const { sameView } = screen;
+	switch (outcome.kind) {
+		case 'done':
+		case 'unknown':
+			return {
+				...nothing,
+				dialog: 'close',
+				clearSelection: sameView,
+				reload: true,
+				say: 'toast'
+			};
+		case 'noRows':
+			return {
+				...nothing,
+				dialog: 'locked',
+				clearSelection: sameView,
+				reload: true,
+				say: 'dialog'
+			};
+		case 'refused': {
+			const conflict = outcome.reason === 'conflict';
+			return {
+				clearSelection: false,
+				reload: conflict,
+				refreshVersions: conflict && sameView,
+				dialog: !sameView ? 'close' : conflict ? 'locked' : 'keep',
+				say: sameView ? 'dialog' : 'toast'
+			};
+		}
+		default:
+			return { ...nothing, dialog: 'locked', say: 'dialog' };
+	}
+}
+
+/**
+ * The server's field errors: those of an input on the form go under it, the
+ * rest (the field `items`, about a record) are said for the whole form.
+ */
+export function splitBulkEditErrors(
+	errors: readonly FieldError[],
+	shown: ReadonlySet<string>
+): { fields: FieldError[]; general: string[] } {
+	return {
+		fields: errors.filter((error) => shown.has(error.field)),
+		general: errors.filter((error) => !shown.has(error.field)).map((error) => error.message)
 	};
 }

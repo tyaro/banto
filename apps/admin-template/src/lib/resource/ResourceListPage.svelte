@@ -204,6 +204,8 @@
 	import { duplicateOffered } from './duplicate';
 	import { resourcePermissions } from './permissions';
 	import { bulkDeleteConfirmText } from './deleteConfirmText';
+	import { bulkEditFieldsOf, bulkEditOffered } from './bulkEdit';
+	import BulkEditDialog from './BulkEditDialog.svelte';
 	import { deleteFate } from './trashAvailability';
 	import { createRowSaveQueue } from './rowSaveQueue';
 	import ResourceClientGrid from './ResourceClientGrid.svelte';
@@ -288,15 +290,15 @@
 		saveActiveListMode(scope, name, mode);
 	});
 
-	// #713: row selection, the bulk delete and the export of the selected rows
-	// (#1354). Not part of GridState (saved views): a selection is a moment's
+	// #713: row selection, the bulk delete, the bulk edit (#1362) and the export
+	// of the selected rows (#1354). Not part of GridState (saved views): a selection is a moment's
 	// work.
 	//
 	// The bulk delete is offered only when the resource opts in
 	// (`bulkDelete: true`), the provider has `deleteMany` and the user may delete
-	// (`bulkDeleteOffered`). Rows can be selected when that or the CSV export
-	// (`canExport`) is offered; otherwise neither the checkboxes nor the bar
-	// exist on this page.
+	// (`bulkDeleteOffered`). Rows can be selected when that, the bulk edit
+	// (`bulkEditOffered`) or the CSV export (`canExport`) is offered; otherwise
+	// neither the checkboxes nor the bar exist on this page.
 	const canBulkDelete = $derived(
 		bulkDeleteOffered({
 			resourceOptIn: def.bulkDelete,
@@ -308,7 +310,17 @@
 	const exportOption = def.csv?.export;
 	const toFolder = typeof exportOption === 'object' ? exportOption.toFolder : undefined;
 	const canExport = $derived(perms.export && exportOption !== undefined && exportOption !== false);
-	const canSelect = $derived(canBulkDelete || canExport);
+	const bulkEditFields = bulkEditFieldsOf(def);
+	const canBulkEdit = $derived(
+		bulkEditOffered({
+			bulkEdit: def.bulkEdit,
+			provider: getDataProvider(),
+			canEdit: perms.edit
+		})
+	);
+	const hasBulkAction = $derived(canBulkDelete || canBulkEdit);
+	const canSelect = $derived(hasBulkAction || canExport);
+	let bulkEditDialog: BulkEditDialog | undefined = $state();
 	let selectedIds: RowId[] = $state([]);
 	let bulkDeleting = $state(false);
 	// Each selected row's `version` as it was when the row was selected
@@ -484,6 +496,48 @@
 		} finally {
 			bulkDeleting = false;
 		}
+	}
+
+	/**
+	 * Set the same values on the selected rows (#1362): the dialog owns the flow
+	 * (`BulkEditDialog.svelte`); this page only says what its screen is at the
+	 * press and applies the effects to it. As the bulk delete, it does not wait
+	 * for inline edits still saving: their rows then conflict.
+	 */
+	function bulkEdit(context: GridBulkActionsContext): void {
+		if (!canBulkEdit || bulkDeleting || context.ids.length === 0) return;
+		const canSend = captureSendGuard({
+			capture: currentSessionScope,
+			isCurrent: isCurrentSessionScope,
+			isDestroyed: () => destroyed || !isCurrentSessionScope(scope),
+			view: () => viewKey
+		});
+		if (!canSend()) return;
+		const sentAs = currentSessionScope();
+		const ids = [...context.ids];
+		void bulkEditDialog?.start({
+			ids,
+			allMatching: context.allMatching,
+			capture: selectedVersions,
+			// What ResourceServerGrid is sending for the rows on screen.
+			conditions: {
+				sort: serverGridState.sort,
+				filters: serverGridState.filters,
+				search: search.trim() === '' ? undefined : search
+			},
+			canSend,
+			sessionCurrent: () =>
+				!destroyed && isCurrentSessionScope(sentAs) && isCurrentSessionScope(scope),
+			sameView: captureViewGuard(() => viewKey),
+			apply: (after) => {
+				if (after.clearSelection) {
+					context.clear();
+					clearSelection();
+				}
+				if (after.refreshVersions) pendingVersionRefresh = { generation: viewKey, ids };
+				if (after.reload) invalidate(name);
+			}
+		});
 	}
 
 	const MODE_LABELS: Record<ListLoadMode, () => string> = {
@@ -2278,7 +2332,7 @@
 			selectable={canSelect}
 			bind:selectedRowIds={selectedIds}
 			onSelectionChange={handleSelectionChange}
-			bulkActions={canBulkDelete ? bulkDeleteActions : undefined}
+			bulkActions={hasBulkAction ? bulkActions : undefined}
 			empty={emptyList}
 			onSwitchToServer={hasServer ? switchToServer : undefined}
 		/>
@@ -2299,11 +2353,11 @@
 			onLoadSettled={handleListLoadSettled}
 			{registerAdjacentRow}
 			selectable={canSelect}
-			selectAllMatching={canBulkDelete}
+			selectAllMatching={hasBulkAction}
 			bind:allMatchingSelected
 			bind:selectedRowIds={selectedIds}
 			onSelectionChange={handleSelectionChange}
-			bulkActions={canBulkDelete ? bulkDeleteActions : undefined}
+			bulkActions={hasBulkAction ? bulkActions : undefined}
 			empty={emptyList}
 		/>
 	{/if}
@@ -2364,21 +2418,37 @@
 	</div>
 {/snippet}
 
-<!-- #713: the bulk bar's action. Only passed when `canBulkDelete`. In "all
-     matching" mode the count is the list's total (`matchingCount`); the
-     confirmation shows the count actually read. -->
-{#snippet bulkDeleteActions(context: GridBulkActionsContext)}
-	<button
-		type="button"
-		class="banto-btn banto-btn--danger"
-		disabled={bulkDeleting}
-		onclick={() => void bulkDelete(context)}
-	>
-		{m['resource.bulkDelete']({
-			count: formatCount(context.allMatching ? context.matchingCount : context.ids.length)
-		})}
-	</button>
+<!-- #713 / #1362: the bulk bar's actions. Only passed when there is one. In
+     "all matching" mode the count is the list's total (`matchingCount`); the
+     dialog shows the count actually read. -->
+{#snippet bulkActions(context: GridBulkActionsContext)}
+	{#if canBulkEdit}
+		<button
+			type="button"
+			class="banto-btn banto-btn--secondary"
+			disabled={bulkDeleting}
+			onclick={() => bulkEdit(context)}
+		>
+			{m['resource.bulkEdit']()}
+		</button>
+	{/if}
+	{#if canBulkDelete}
+		<button
+			type="button"
+			class="banto-btn banto-btn--danger"
+			disabled={bulkDeleting}
+			onclick={() => void bulkDelete(context)}
+		>
+			{m['resource.bulkDelete']({
+				count: formatCount(context.allMatching ? context.matchingCount : context.ids.length)
+			})}
+		</button>
+	{/if}
 {/snippet}
+
+{#if canBulkEdit}
+	<BulkEditDialog bind:this={bulkEditDialog} resource={name} fields={bulkEditFields} />
+{/if}
 
 <svelte:window onkeydown={handleDrawerKeydown} />
 
