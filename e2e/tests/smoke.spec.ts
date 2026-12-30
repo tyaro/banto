@@ -21,9 +21,8 @@
  *
  * Flakiness: no explicit `waitForTimeout`/`sleep` in this file except one -
  * every wait is either Playwright's built-in locator auto-retry
- * (`expect(locator)...`) or a real event (`page.waitForEvent('download')`,
- * `page.once('dialog', ...)` for the unsaved-changes prompt, still a
- * `window.confirm`). The exception is scenario 13b's "the event
+ * (`expect(locator)...`) or a real event (`page.waitForEvent('download')`).
+ * The exception is scenario 13b's "the event
  * stream sends nothing more" check, which can only be observed over a window.
  */
 import {
@@ -287,10 +286,11 @@ const OWNER_CHANGED_NOTICE = '別のユーザーでログインされました';
 const LEAVE_PROMPT = '保存していない変更があります。変更を破棄してこの画面から移動しますか？';
 
 /**
- * Answers `window.confirm` dialogs from a queue and records every message, so
- * a test can assert both that a prompt appeared and that NO unexpected one
- * did. A dialog with no queued answer is dismissed (= "stay"), which also
- * makes an unexpected prompt fail the following URL assertion.
+ * Answers the unsaved-changes dialog from a queue and records every question,
+ * so a test can assert both that it was asked and that NO unexpected one was.
+ * With no queued answer it says "stay", which also makes an unexpected question
+ * fail the following URL assertion. A browser prompt (`window.confirm`) is
+ * dismissed and recorded too: in-app moves must not raise one.
  */
 function trackDialogs(page: Page): {
 	messages: string[];
@@ -300,14 +300,39 @@ function trackDialogs(page: Page): {
 	const messages: string[] = [];
 	const answers: boolean[] = [];
 	const onDialog = (dialog: Dialog) => {
-		messages.push(dialog.message());
-		void (answers.shift() ? dialog.accept() : dialog.dismiss());
+		messages.push(`browser prompt: ${dialog.message()}`);
+		void dialog.dismiss();
 	};
 	page.on('dialog', onDialog);
+	const question = page
+		.getByRole('alertdialog', { name: '未保存の変更', exact: true })
+		.filter({ hasText: LEAVE_PROMPT });
+	let stopped = false;
+	void (async () => {
+		while (!stopped && !page.isClosed()) {
+			try {
+				await question.waitFor({ state: 'visible', timeout: 1_000 });
+				if (stopped) return;
+				const leave = answers.shift() ?? false;
+				// "Leave" is recorded before the page goes, "stay" once the dialog is gone.
+				if (leave) messages.push(LEAVE_PROMPT);
+				await question
+					.getByRole('button', { name: leave ? '破棄して移動' : '編集に戻る', exact: true })
+					.click();
+				await question.waitFor({ state: 'hidden' });
+				if (!leave) messages.push(LEAVE_PROMPT);
+			} catch {
+				// Nothing asked within the second (or the page is closing): look again.
+			}
+		}
+	})();
 	return {
 		messages,
 		answer: (accept) => answers.push(accept),
-		stop: () => page.off('dialog', onDialog)
+		stop: () => {
+			stopped = true;
+			page.off('dialog', onDialog);
+		}
 	};
 }
 

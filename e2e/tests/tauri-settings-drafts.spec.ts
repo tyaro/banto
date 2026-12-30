@@ -38,6 +38,14 @@ import { expect, test, type Page } from '@playwright/test';
 const LEAVE_PROMPT = '保存していない変更があります。変更を破棄してこの画面から移動しますか？';
 const CLOSE_PROMPT = '保存していない変更があります。変更を破棄してウィンドウを閉じますか？';
 
+/** The leave question is the app's dialog: answer "stay". */
+async function stayOnPage(page: Page): Promise<void> {
+	const question = page.getByRole('alertdialog', { name: '未保存の変更', exact: true });
+	await expect(question).toContainText(LEAVE_PROMPT);
+	await question.getByRole('button', { name: '編集に戻る', exact: true }).click();
+	await expect(question).toBeHidden();
+}
+
 import {
 	installTauriStub,
 	openLanDetails,
@@ -138,12 +146,8 @@ test.describe('Tauri settings drafts (stubbed IPC)', () => {
 		await port.fill('9000');
 		await expect(unsaved).toBeVisible();
 		const messages: string[] = [];
-		page.once('dialog', (dialog) => {
-			messages.push(dialog.message());
-			void dialog.dismiss();
-		});
 		await categoryNav.getByRole('link', { name: '外観・言語' }).click();
-		await expect.poll(() => messages).toEqual([LEAVE_PROMPT]);
+		await stayOnPage(page);
 		await expect(page).toHaveURL(/\/settings\/connectivity$/);
 		await expect(port).toHaveValue('9000');
 
@@ -154,7 +158,7 @@ test.describe('Tauri settings drafts (stubbed IPC)', () => {
 			void dialog.dismiss();
 		});
 		await requestWindowClose(page);
-		await expect.poll(() => messages).toEqual([LEAVE_PROMPT, CLOSE_PROMPT]);
+		await expect.poll(() => messages).toEqual([CLOSE_PROMPT]);
 		expect(await destroyedCount(page)).toBe(0);
 
 		// ...and "leave" closes it (the JS side destroys the window).
@@ -255,16 +259,11 @@ test.describe('Tauri settings drafts (stubbed IPC)', () => {
 
 		await toggle.check();
 		await expect(page.getByText('未保存の変更があります')).toBeVisible();
-		const messages: string[] = [];
-		page.once('dialog', (dialog) => {
-			messages.push(dialog.message());
-			void dialog.dismiss();
-		});
 		await page
 			.getByRole('navigation', { name: '設定カテゴリ' })
 			.getByRole('link', { name: '外観・言語' })
 			.click();
-		await expect.poll(() => messages).toEqual([LEAVE_PROMPT]);
+		await stayOnPage(page);
 		await expect(page).toHaveURL(/\/settings\/security$/);
 		await expect(toggle).toBeChecked();
 	});

@@ -1,0 +1,3 @@
+- feat(admin-template): 未保存のままアプリの中の別の画面へ移るとき（リンク・ボタン・戻る・進む）の確認を、ブラウザー標準の画面から、アプリのダイアログ（「破棄して移動」「編集に戻る」）に替えた。再読み込み・タブを閉じる・アプリの外へのリンク・デスクトップのウィンドウを閉じるときは、今までどおり標準の確認。ログアウトなど、止めない移動も変わらない。
+  - **消費側への注意**: 文言のキー `unsaved.leaveTitle`・`unsaved.leaveDiscard`・`unsaved.leaveKeep` を足した。離脱の確認をブラウザーの `dialog` イベントで答える e2e は、ダイアログ（`alertdialog`「未保存の変更」）のボタンを押す形に直す。`@banto/forms` の動きは変わらない（`guardUnsavedChanges` の `confirm` の既定は `window.confirm` のまま）。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/` の `src/lib/unsavedChanges.ts`、`messages/{ja,en}.json`。
