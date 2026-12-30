@@ -417,7 +417,9 @@ fn column_map() -> ColumnMap {
         .column("updatedAt", "updated_at")
 }
 
-const RESOURCE: &str = "items";
+/// The resource's name: the `entity` of its audit rows, the `resource` of its
+/// events and of its rows in the trash.
+pub const RESOURCE: &str = "items";
 
 /// The `SET version = ...` expression of every update (Issue #638): +1, but
 /// back to 1 at `i64::MAX` instead of overflowing (PostgreSQL BIGINT would

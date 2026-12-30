@@ -62,7 +62,8 @@ use admin_template_core::message_overrides::{
 };
 use admin_template_core::resources::AppResources;
 use admin_template_core::rest::{
-    api_router, message_overrides_api_router, resources_router, user_auth_state, Services,
+    api_router, message_overrides_api_router, resources_router, trash_api_router, user_auth_state,
+    Services,
 };
 use admin_template_core::settings::{
     auth_server_combination_allowed, AuditSettings, AuthSettings, BackupSettings,
@@ -71,6 +72,9 @@ use admin_template_core::settings::{
 use admin_template_core::system_info::SystemInfoService;
 #[cfg(feature = "system-metrics")]
 use admin_template_core::system_metrics::SystemMetricsSampler;
+use admin_template_core::trash_wiring::{
+    PurgeResult, TrashListRow, TrashParts, TrashResources, TrashWiring,
+};
 use admin_template_core::ui_settings::{UiSetting, UiSettingRevision, UiSettingsOwner};
 use admin_template_core::users::{
     LoginCheck, PermissionDiff, PermissionEntry, PermissionKey, Role, SessionPermissions,
@@ -143,6 +147,10 @@ struct AppState {
     /// server's `/api/message-overrides*` gets a clone, so both paths check
     /// against the same catalog.
     message_overrides: MessageOverridesService,
+    /// The trash (Issue #1361): the one wiring `run()` built. The `trash_*`
+    /// commands call it, and the embedded server's `/api/trash/*` gets a
+    /// clone, so both paths share the rules and the clean-up's state.
+    trash: TrashWiring,
     /// The webview window's own session identity, set by `auth_login`
     /// and cleared by `auth_logout` - all called directly via
     /// `invoke()`, never through `/api/auth/login`. `Some` means logged in;
@@ -3338,6 +3346,7 @@ async fn start_embedded_server(
     config_drafts: ConfigDraftsService,
     // [scaffold:config-drafts] end
     message_overrides: MessageOverridesService,
+    trash: TrashWiring,
     users: UsersService,
     settings: SettingsService,
     audit: AuditLogService,
@@ -3373,6 +3382,10 @@ async fn start_embedded_server(
         audit.clone(),
         auth.clone(),
     ));
+    // `/api/trash/*` (Issue #1361) - the same router `banto-serve` merges,
+    // over the wiring the `trash_*` commands call.
+    let added_resources =
+        added_resources.merge(trash_api_router(trash, audit.clone(), auth.clone()));
     let services = Services {
         // [scaffold:items] begin
         items,
@@ -4028,6 +4041,7 @@ async fn server_apply_body(
                 state.config_drafts.clone(),
                 // [scaffold:config-drafts] end
                 state.message_overrides.clone(),
+                state.trash.clone(),
                 state.users.clone(),
                 state.settings.clone(),
                 state.audit.clone(),
@@ -4468,6 +4482,88 @@ async fn login_notice_set_body(state: &AppState, notice: &str) -> Result<String,
     )
     .await;
     Ok(saved)
+}
+
+// --- The trash (Issue #1361) -------------------------------------------------
+//
+// The Tauri twins of `/api/trash/*`: the same `TrashWiring`, the same floors
+// and the same audit row (`origin` aside, conventions section 1). Putting a
+// row in and restoring it are the resource's own commands (`items_delete`,
+// `items_restore`).
+
+/// Which resources' deletes go to the trash (any role; twin of REST
+/// `GET /api/trash/resources`). A read: not audited.
+#[tauri::command]
+async fn trash_resources(state: State<'_, AppState>) -> Result<TrashResources, BantoError> {
+    trash_resources_body(&state).await
+}
+
+async fn trash_resources_body(state: &AppState) -> Result<TrashResources, BantoError> {
+    require_role(
+        state,
+        Role::Viewer,
+        admin_template_core::trash_wiring::RESOURCE,
+    )
+    .await?;
+    Ok(state.trash.resources())
+}
+
+/// The trash (admin; twin of REST `POST /api/trash/list`): no copy of a row,
+/// after a clean-up. A read: not audited.
+#[tauri::command]
+async fn trash_list(
+    state: State<'_, AppState>,
+    params: ListParams,
+) -> Result<ListResult<TrashListRow>, BantoError> {
+    trash_list_body(&state, params).await
+}
+
+async fn trash_list_body(
+    state: &AppState,
+    params: ListParams,
+) -> Result<ListResult<TrashListRow>, BantoError> {
+    require_role(
+        state,
+        Role::Admin,
+        admin_template_core::trash_wiring::RESOURCE,
+    )
+    .await?;
+    state.trash.list(params).await
+}
+
+/// Remove rows of the trash for good (admin; twin of REST
+/// `POST /api/trash/purge`): all or nothing, and ONE `action: "purge"` audit
+/// entry for the request (record ids and counts only). A refusal (no id, too
+/// many, an id twice, not in the trash) removes nothing and records nothing.
+#[tauri::command]
+async fn trash_purge(
+    state: State<'_, AppState>,
+    trash_ids: Vec<i64>,
+) -> Result<PurgeResult, BantoError> {
+    trash_purge_body(&state, trash_ids).await
+}
+
+async fn trash_purge_body(
+    state: &AppState,
+    trash_ids: Vec<i64>,
+) -> Result<PurgeResult, BantoError> {
+    let actor = require_role(
+        state,
+        Role::Admin,
+        admin_template_core::trash_wiring::RESOURCE,
+    )
+    .await?;
+    let purged = state.trash.purge(&trash_ids).await?;
+    record_ok(
+        &state.audit,
+        &actor,
+        "purge",
+        purged.audit_entity(),
+        purged.audit_entity_id(),
+        Some(purged.audit_detail()),
+    )
+    .await;
+    Ok(purged.result)
 }
 
 // --- Shared list views (Issue #1312) -----------------------------------------
@@ -7479,6 +7575,24 @@ pub fn run() {
             // Subscribed here; the task starts once the state is managed
             // (below), because each event is checked against the session.
             let events_rx = events.subscribe();
+            // The trash (Issue #1361): the one wiring the `trash_*` commands
+            // and the embedded server's `/api/trash/*` call, assembled like
+            // `banto-serve`'s. Its clean-up runs apart from the start - once
+            // now, then when a row goes into the trash (`TrashWiring::run`) -
+            // so it can neither delay nor stop the start.
+            let trash = TrashWiring::new(TrashParts {
+                // [scaffold:items] begin
+                items: items.clone(),
+                // [scaffold:items] end
+                resources: resources.clone(),
+                // [scaffold:attachments] begin
+                attachments: attachments.clone(),
+                // [scaffold:attachments] end
+                audit: audit.clone(),
+                events: events.clone(),
+                origin: "tauri",
+            });
+            tauri::async_runtime::spawn(trash.clone().run(events.subscribe()));
 
             // M11 bootstrap: decide the webview's starting session before
             // anything else, in priority order -
@@ -7631,6 +7745,7 @@ pub fn run() {
                     config_drafts.clone(),
                     // [scaffold:config-drafts] end
                     message_overrides.clone(),
+                    trash.clone(),
                     users.clone(),
                     settings.clone(),
                     audit.clone(),
@@ -7692,6 +7807,7 @@ pub fn run() {
                 config_drafts,
                 // [scaffold:config-drafts] end
                 message_overrides,
+                trash,
                 auth: Mutex::new(AuthSlot::new(initial_auth)),
                 firewall_change_running: std::sync::atomic::AtomicBool::new(false),
                 auth_io: AuthIo::production(&users, &settings),
@@ -7746,6 +7862,9 @@ pub fn run() {
             items_import,
             items_export_csv_to_folder,
             // [scaffold:items] end
+            trash_resources,
+            trash_list,
+            trash_purge,
             // [scaffold:line-items] begin
             quotes_list,
             quotes_get,

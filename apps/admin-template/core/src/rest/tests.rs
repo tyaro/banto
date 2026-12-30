@@ -27,6 +27,8 @@ mod list_views;
 mod message_overrides;
 // Issue #1363: the session list, one revocation, ending an account's sessions.
 mod sessions;
+// Issue #1361: `/api/trash/*` as this app mounts it.
+mod trash;
 
 const CLIENT_HEADER: (&str, &str) = ("X-Banto-Client", "banto");
 

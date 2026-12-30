@@ -1948,3 +1948,382 @@ async fn a_parent_in_the_trash_hides_its_attachments_on_postgres() {
     cleanup(&pool, prefix).await;
     pool.close().await;
 }
+
+/// Issue #1361 (design sections 7 and 11): removing for good and the
+/// clean-up on PostgreSQL, through the same `TrashWiring` both servers use -
+/// the 24-hour and 30-day edges with the clock passed in, a file that cannot
+/// be removed, one audit entry however often the clean-up runs, and two
+/// servers cleaning up at the same moment. The SQLite twins are in
+/// `src/trash_wiring_tests.rs`. Its own database, so no other test's rows
+/// are in any count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purging_and_the_cleanup_on_postgres() {
+    use admin_template_core::audit::AuditLogService;
+    use admin_template_core::events::event_channel;
+    use admin_template_core::items::{ItemInput, ItemsService};
+    use admin_template_core::resources::AppResources;
+    use admin_template_core::trash_wiring::{CleanupReport, PurgeResult, TrashParts, TrashWiring};
+    use banto_core::{BantoError, ListParams};
+    use serde_json::json;
+    use std::time::{Duration, SystemTime};
+
+    const HOUR: u64 = 60 * 60;
+    const DAY: u64 = 24 * HOUR;
+
+    let Some(admin) = admin_url() else { return };
+    let pool = admin_pool(&admin).await;
+    let prefix = "banto1361_purge_";
+    let name = format!("{prefix}{}", std::process::id());
+    cleanup(&pool, prefix).await;
+    exec(&pool, &format!("CREATE DATABASE \"{name}\"")).await;
+    let url = url_for(&admin, &name, None);
+    let root = tempfile::tempdir().expect("tempdir");
+    let dir = base_dir_for_target(&url, true, Some(root.path())).expect("base dir");
+
+    // One "server": its own pool and wiring on the same database and files.
+    let server = |db: banto_storage::Db, attachments: AttachmentsService| {
+        let events = event_channel();
+        let items = ItemsService::new(db.clone())
+            .with_events(events.clone())
+            .with_trash();
+        let audit = AuditLogService::new(db.clone());
+        let trash = TrashWiring::new(TrashParts {
+            items: items.clone(),
+            resources: AppResources::new(&db, &events),
+            attachments,
+            audit: audit.clone(),
+            events,
+            origin: "rest",
+        });
+        (items, audit, trash)
+    };
+    let (db, attachments) = open(&url, root.path()).await;
+    let (items, audit, trash) = server(db.clone(), attachments.clone());
+    let (other_db, other_attachments) = open(&url, root.path()).await;
+    let (_, _, other_trash) = server(other_db.clone(), other_attachments);
+    let pg = db.as_postgres().expect("a PostgreSQL pool").clone();
+
+    let after = |start: SystemTime, seconds: u64| start + Duration::from_secs(seconds);
+    // An item with one attachment, deleted to the trash:
+    // `(item id, trash id, attachment id)`.
+    let trashed = |name: String| {
+        let (items, attachments) = (items.clone(), attachments.clone());
+        async move {
+            let item = items
+                .create(ItemInput {
+                    name,
+                    price: 1,
+                    stock: 1,
+                    version: None,
+                })
+                .await
+                .expect("create an item")
+                .id;
+            let file = attachments
+                .upload(NewAttachment {
+                    resource: "items".to_string(),
+                    resource_id: item.to_string(),
+                    file_name: "a.bin".to_string(),
+                    created_by: None,
+                    bytes: format!("file of {item}").into_bytes(),
+                })
+                .await
+                .expect("upload")
+                .id;
+            let trash_id = items
+                .delete_as(item, None, Some("eve"))
+                .await
+                .expect("delete to the trash")
+                .trash_id
+                .expect("a trash id");
+            (item, trash_id, file)
+        }
+    };
+    let files_of = |item: i64| {
+        let attachments = attachments.clone();
+        async move {
+            attachments
+                .list_for_record("items", &item.to_string())
+                .await
+                .expect("rows of the record")
+                .len()
+        }
+    };
+    // `Some(marked)` while the trash row exists.
+    let row = |trash_id: i64| {
+        let pg = pg.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<String>>("SELECT purging_at FROM trash WHERE id = $1")
+                .bind(trash_id)
+                .fetch_optional(&pg)
+                .await
+                .expect("read the trash row")
+                .map(|purging_at| purging_at.is_some())
+        }
+    };
+    let deleted_before = |trash_id: i64, now: SystemTime, seconds: u64| {
+        let pg = pg.clone();
+        async move {
+            let at = banto_core::datetime::iso8601_utc_from_system_time(
+                now - Duration::from_secs(seconds),
+            );
+            sqlx::query("UPDATE trash SET deleted_at = $1 WHERE id = $2")
+                .bind(at)
+                .bind(trash_id)
+                .execute(&pg)
+                .await
+                .expect("move deleted_at");
+        }
+    };
+    let listed = || {
+        let trash = trash.clone();
+        async move {
+            let mut ids: Vec<i64> = trash
+                .list(ListParams::default())
+                .await
+                .expect("list")
+                .rows
+                .into_iter()
+                .map(|row| row.id)
+                .collect();
+            ids.sort_unstable();
+            ids
+        }
+    };
+    // `(entity, entity_id, actor, detail)` of the `purge` entries, oldest first.
+    let purge_entries = || {
+        let audit = audit.clone();
+        async move {
+            let mut rows = audit
+                .list(ListParams::default())
+                .await
+                .expect("audit list")
+                .rows;
+            rows.retain(|row| row.action == "purge");
+            rows.sort_by_key(|row| row.id);
+            rows.into_iter()
+                .map(|row| {
+                    let detail: serde_json::Value =
+                        serde_json::from_str(row.detail.as_deref().expect("a detail")).unwrap();
+                    (row.resource, row.entity_id, row.actor_username, detail)
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+
+    // --- the admin's purge, a stuck file, and the 24 hours ---
+    let (gone, gone_trash, gone_file) = trashed("pg purge gone".to_string()).await;
+    let (stuck, stuck_trash, stuck_file) = trashed("pg purge stuck".to_string()).await;
+    let (kept, kept_trash, _) = trashed("pg purge kept".to_string()).await;
+    // A body that `remove_file` cannot remove: a directory that is not empty.
+    let stuck_body = dir.join(stuck_file.to_string());
+    std::fs::remove_file(&stuck_body).expect("remove the body");
+    std::fs::create_dir(&stuck_body).expect("a directory in its place");
+    std::fs::write(stuck_body.join("keep"), b"x").expect("a file inside");
+    // The attachments are a day old by then.
+    let t0 = after(SystemTime::now(), 25 * HOUR);
+
+    match trash
+        .purge_at(&[gone_trash, gone_trash + 100_000], t0)
+        .await
+    {
+        Err(BantoError::NotFound { resource, id }) => {
+            assert_eq!(resource, "trash");
+            assert_eq!(id, (gone_trash + 100_000).to_string());
+        }
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+    assert_eq!(row(gone_trash).await, Some(false), "all or nothing");
+
+    let purged = trash
+        .purge_at(&[gone_trash, stuck_trash], t0)
+        .await
+        .expect("purge");
+    assert_eq!(
+        purged.result,
+        PurgeResult {
+            purged: 1,
+            attachments_pending: 1
+        }
+    );
+    assert_eq!(purged.audit_entity(), "items");
+    assert_eq!(purged.audit_entity_id(), None);
+    assert_eq!(
+        purged.audit_detail(),
+        json!({
+            "count": 2,
+            "ids": [gone, stuck],
+            "attachmentsRemoved": 1,
+            "attachmentsPending": 1,
+        })
+    );
+    assert_eq!(files_of(gone).await, 0);
+    assert!(!dir.join(gone_file.to_string()).exists());
+    assert_eq!(files_of(stuck).await, 1);
+    assert_eq!(files_of(kept).await, 1);
+    assert_eq!(listed().await, [kept_trash]);
+    assert!(matches!(
+        items.restore(&[gone_trash]).await,
+        Err(BantoError::NotFound { .. })
+    ));
+    assert!(matches!(
+        items.restore(&[stuck_trash]).await,
+        Err(BantoError::NotFound { .. })
+    ));
+
+    // One second short of 24 hours both marked rows stay; at 24 hours the one
+    // with nothing left goes and the stuck one stays.
+    let early = trash.cleanup(after(t0, DAY - 1)).await;
+    assert_eq!(
+        early,
+        CleanupReport {
+            attachments_pending: 1,
+            ..CleanupReport::default()
+        }
+    );
+    assert_eq!(row(gone_trash).await, Some(true));
+    let at_a_day = trash.cleanup(after(t0, DAY)).await;
+    assert_eq!(
+        at_a_day,
+        CleanupReport {
+            finished: 1,
+            attachments_pending: 1,
+            ..CleanupReport::default()
+        }
+    );
+    assert_eq!(row(gone_trash).await, None);
+    assert_eq!(row(stuck_trash).await, Some(true));
+    // Nothing new happened in those runs: no entry (the request's own entry
+    // is the route's to write).
+    assert!(purge_entries().await.is_empty());
+
+    std::fs::remove_dir_all(&stuck_body).expect("remove the directory");
+    let unstuck = trash.cleanup(after(t0, DAY + 1)).await;
+    assert_eq!(
+        unstuck,
+        CleanupReport {
+            attachments_removed: 1,
+            finished: 1,
+            ..CleanupReport::default()
+        }
+    );
+    assert_eq!(files_of(stuck).await, 0);
+    assert_eq!(row(stuck_trash).await, None);
+    assert_eq!(
+        purge_entries().await,
+        [(
+            "trash".to_string(),
+            None,
+            None,
+            json!({ "count": 0, "ids": [], "attachmentsRemoved": 1 })
+        )]
+    );
+
+    // --- the retention period ---
+    let now = after(t0, 2 * DAY);
+    let (old, old_trash, _) = trashed("pg purge expired".to_string()).await;
+    let (_, edge_trash, _) = trashed("pg purge exactly 30 days".to_string()).await;
+    deleted_before(old_trash, now, 30 * DAY + 1).await;
+    deleted_before(edge_trash, now, 30 * DAY).await;
+    let first = trash.cleanup(now).await;
+    assert_eq!(
+        first,
+        CleanupReport {
+            expired: 1,
+            attachments_removed: 1,
+            ..CleanupReport::default()
+        }
+    );
+    assert_eq!(listed().await, [kept_trash, edge_trash]);
+    assert_eq!(files_of(old).await, 0);
+    let entries = purge_entries().await;
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(
+        entries[1],
+        (
+            "items".to_string(),
+            Some(old.to_string()),
+            None,
+            json!({ "count": 1, "ids": [old], "attachmentsRemoved": 1 })
+        )
+    );
+    // The marked row comes back at every clean-up; it is audited once.
+    assert_eq!(trash.cleanup(now).await, CleanupReport::default());
+    assert_eq!(
+        other_trash.cleanup(now).await,
+        CleanupReport::default(),
+        "the other server finds nothing new either"
+    );
+    assert_eq!(purge_entries().await.len(), 2);
+
+    // --- two servers at the same moment ---
+    let mut expected = vec![];
+    for n in 0..10 {
+        let (item, trash_id, _) = trashed(format!("pg purge both {n}")).await;
+        deleted_before(trash_id, now, 31 * DAY).await;
+        expected.push(item);
+    }
+    let (a, b) = tokio::join!(
+        tokio::spawn({
+            let trash = trash.clone();
+            async move { trash.cleanup(now).await }
+        }),
+        tokio::spawn({
+            let trash = other_trash.clone();
+            async move { trash.cleanup(now).await }
+        }),
+    );
+    let (a, b) = (a.expect("join"), b.expect("join"));
+    assert!(!a.failed && !b.failed, "{a:?} {b:?}");
+    assert_eq!(a.expired + b.expired, expected.len());
+    assert_eq!(a.attachments_removed + b.attachments_removed, 10);
+    let mut audited: Vec<i64> = Vec::new();
+    let mut removed = 0;
+    for (_, _, actor, detail) in purge_entries().await.into_iter().skip(2) {
+        assert_eq!(actor, None);
+        removed += detail["attachmentsRemoved"].as_u64().unwrap();
+        audited.extend(
+            detail["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| id.as_i64().unwrap()),
+        );
+    }
+    audited.sort_unstable();
+    assert_eq!(audited, expected, "each expired row is in one entry");
+    assert_eq!(removed, 10);
+    assert_eq!(listed().await, [kept_trash, edge_trash]);
+
+    // Both again, a day later: every marked row is deleted once, the row
+    // deleted exactly 30 days before `now` has expired meanwhile, and the
+    // fresh one is still there to restore.
+    let entries_before = purge_entries().await.len();
+    let later = after(now, DAY);
+    let (a, b) = tokio::join!(
+        tokio::spawn({
+            let trash = trash.clone();
+            async move { trash.cleanup(later).await }
+        }),
+        tokio::spawn({
+            let trash = other_trash.clone();
+            async move { trash.cleanup(later).await }
+        }),
+    );
+    let (a, b) = (a.expect("join"), b.expect("join"));
+    assert!(!a.failed && !b.failed, "{a:?} {b:?}");
+    assert_eq!(a.finished + b.finished, 11, "{a:?} {b:?}");
+    assert_eq!(a.expired + b.expired, 1, "{a:?} {b:?}");
+    assert!(purge_entries().await.len() > entries_before);
+    assert_eq!(listed().await, [kept_trash]);
+    assert_eq!(
+        items.restore(&[kept_trash]).await.expect("restore")[0].id,
+        kept
+    );
+    assert_eq!(files_of(kept).await, 1);
+
+    close(db).await;
+    close(other_db).await;
+    cleanup(&pool, prefix).await;
+    pool.close().await;
+}
