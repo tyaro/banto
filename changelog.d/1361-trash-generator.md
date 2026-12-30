@@ -1,4 +1,0 @@
-- feat(generator): `banto add resource` の定義に `"trash": true` を書けるようにした（#1361）。生成したリソースの削除がごみ箱へ入り、戻す口（REST とデスクトップ）・監査・画面の「元に戻す」が付く。既定は無効で、無効のときの生成物は今までと同じ。`machineTokens` と一緒に使える。手で書いたリソースをごみ箱に対応させる手順をレシピに足した。今の行に無い欄のある写し（欄の名前を変えた・無くしたあと）は、値を落として戻さず 422 で断る。見本の `items` も同じにした。
-  - **消費側への注意**: 何もしなくてよい。既にあるテンプレートのコピーで使うには、`core/src/resources.rs` の `trash_users()` に目印 `// [banto:add-resource:trash-users]` を置く。子の表がある親と、添付を付けるリソースは、生成したままでは足りない（レシピの「ごみ箱を使う」）。
-  - **A（クレート）**: 変更なし。
-  - **B（コピーしたテンプレート）**: `scripts/lib/add-resource.mjs`・`add-resource-names.mjs`・`add-resource-rust.mjs`・`add-resource-frontend.mjs`、`core/src/resources.rs`（目印）、`core/src/items.rs`（`Item` の `deny_unknown_fields`）、試験の `core/src/rest/tests/trash.rs`・`core/src/trash_wiring_tests.rs`・`src-tauri/src/tests.rs`・`src-tauri/src/tests/trash.rs`、受け入れの `scripts/fixtures/add-resource/memos.json`・`gauges.json`・`e2e/tests-add-resource/memos.spec.ts`。

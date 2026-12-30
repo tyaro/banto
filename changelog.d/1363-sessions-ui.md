@@ -1,4 +1,0 @@
-- feat(auth): ログイン中のセッションの一覧と強制ログアウトの画面を足した（#1363）。設定 > セキュリティのカード（利用者・種類・接続元・開始・最後の操作、行ごとの「ログアウトさせる」、「全端末をログアウト」、「更新」。自動の更新はしない）と、ユーザー管理の編集パネルの「すべての端末からログアウトさせる」。どちらも確認を出す。監査ログに操作「強制ログアウト」と対象「セッション」の言葉が付く。設定 > セキュリティは、LAN のブラウザーで入った管理者にも出るようになった（認証モードの設定はこれまでどおりデスクトップ版だけ）。
-  - **消費側への注意**: DB の変更は無い。`@banto/admin-core` に `TauriAuthProvider`（`createTauriAuthProvider` の戻り型。`runSessionCommand` を足した）がある。`AuthProvider` を自分で包んでいるデスクトップのアプリは、この口も通す。
-  - **A（クレート・パッケージ）**: `@banto/admin-core` の `TauriAuthProvider`・`runSessionCommand`。クレートの変更は無い。
-  - **B（コピーしたテンプレート）**: `lib/banto/sessionsAdmin.ts`・`sessionsCard.svelte.ts`・`sessionKind.ts`、`lib/resource/auditChanges.ts`、`routes/(app)/settings/`（`SessionsCard.svelte`・`securityCards.ts`・`+layout.ts`・`security/`）、`routes/(app)/users/+page.svelte`、`routes/(app)/audit-log/+page.svelte`、`messages/ja.json`・`en.json`。

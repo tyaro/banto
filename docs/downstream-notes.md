@@ -11,7 +11,9 @@
 - **更新の決まり**: リリースのたびに、その版の節を足す（新しい版が上）。下流へ伝え終えたかどうかの
   状態は書かない。
 
-## 未リリース
+## v16.0.0
+
+CHANGELOG [16.0.0] を正とする。`UsersService` を使う下流は migration 0022〜0024 が必須で、依存のタグを上げるだけで、エラーのトーストと内部エラーの応答の文が変わる。手順は [upgrading.md 例 31](upgrading.md#例-31-v1510--v1600アカウントの無効化ごみ箱などと既定の動きの変更)。
 
 ### 自分のリソースをごみ箱に入れる（#1361）
 
@@ -37,7 +39,9 @@
   サーバーが同じで（`restoreMany` も同じごみ箱へ戻す）、`deleteOne` が `onTrashed` まで実装していること。
   別のサーバーへ DELETE を送る provider や、番号を捨てる provider だと、確認を省いた削除に「元に戻す」が出ない。
 
-削除のトーストに「元に戻す」が付いた（#1361）。ごみ箱の画面（`/trash`）も入った（下の「ごみ箱の画面の取り込み」）。
+### 削除のトーストの「元に戻す」（#1361）
+
+削除のトーストに「元に戻す」が付いた（#1361）。ごみ箱の画面（`/trash`）も入った（上の「ごみ箱の画面の取り込み」）。
 
 - **`@banto/admin-core` だけを使う下流（A）**。足しただけで、何もしなくても壊れない。`DeleteOneOptions.onTrashed?`・
   `DeleteManyResult.trashIds?`・`DataProvider.restoreMany?`・`FormResource.remove` の `silentSuccess?` はどれも省略可能。
@@ -71,13 +75,17 @@
   `@banto/ui` の `ToastHost` が各トーストに付ける `data-toast-id` を使う。`ToastHost` を自作に差し替えている下流は、
   同じ属性を付ける（付けなければ、10 秒で消えるだけ）。
 
+### `storage_error` の文字列の並び（#1328）
+
 `banto_storage::storage_error` が作る `BantoError::Storage` の文字列で、DB のコードの位置が変わった（#1328）。
 
-- v15.1.0 までは `error returned from database: (code: N) <文>`、次の版からは `error returned from database: <文> (code N)`
+- v15.1.0 までは `error returned from database: (code: N) <文>`、v16.0.0 からは `error returned from database: <文> (code N)`
   （コードが先頭から末尾へ移り、`code:` のコロンが無くなった）。
 - **Rust でこの文字列を `starts_with`・`ends_with` などで見分けている下流**は、`contains` に直すか、文字列を作る前の
   条件（`sqlx::Error` のコードや `banto_storage` の判定の関数）を先に読む形に直す。文の並びは今後も変わり得るので、
   文字列の位置に頼らない。
+
+### ごみ箱の口と掃除（#1361）
 
 ごみ箱の口（使えるリソース・一覧・完全に消す）と掃除が入った（#1361）。画面は上の「ごみ箱の画面の取り込み」。
 
@@ -95,8 +103,10 @@
   画面が決めるための名前だけ。
 - **添付以外にレコードにぶら下がるものがある下流**（別の表のファイルなど）。完全に消すときに片付けるのは添付だけ。
   ほかのものは `trash_wiring.rs` の片付けの一覧（`sweeps`）に、何度呼んでも同じ結果になる処理を足す。
-- **監査の種類に `purge` が増えた**。主体の無い行（掃除）がある。監査の画面に言葉を足すのは、画面の PR で行う。
+- **監査の種類に `purge` が増えた**。主体の無い行（掃除）がある。監査の画面の言葉は「ごみ箱の画面の取り込み」に含まれる。
 - **機械トークン**は、ごみ箱の 3 つの口を呼べない（401）。
+
+### ごみ箱にある親の添付（#1361）
 
 ごみ箱にある親の添付を読めない・消せないようにし、アップロードのあとで親をもう一度見るようにした（#1361）。
 
@@ -106,19 +116,25 @@
 - **ごみ箱を使わないアプリ**は、読み取りと削除の答えは変わらない（判定のたびに `trash` を 1 回読むだけ。表が無いと 500 になるので、土台の migration は入れておく）。アップロードの再検査はごみ箱を使わなくても効く。保存の間に親が消されたアップロードは、今までは親なしの添付を残して成功していたが、404 になって添付は残らない。
 - **`banto-serve check-attachments`** は、ごみ箱にある親（消している途中も）を「親の記録が無い」に数えない。
 
-見本の `items` の削除がごみ箱へ入るようになり、戻す口が増えた（#1361）。画面はまだ無い（後の PR）。
+### 見本の `items` の削除（#1361）
 
-- **テンプレートの `items` をそのまま使っている下流**。消した行は表 `trash` に残る。完全に消す口と自動の掃除は上の節で入ったが、画面はまだ無いので、画面が入る版まで取り込みを待つか、`banto-serve.rs`・`src-tauri/src/lib.rs` の `ItemsService` から `.with_trash()` を外して取り込む（外せば、削除の動きと答えは今までどおり）。
+見本の `items` の削除がごみ箱へ入るようになり、戻す口が増えた（#1361）。画面は上の「削除のトーストの「元に戻す」」と「ごみ箱の画面の取り込み」。
+
+- **テンプレートの `items` をそのまま使っている下流**。消した行は表 `trash` に残る。完全に消す口と自動の掃除、画面も同じ版に入っている（上の節）。ごみ箱を使わないなら、`banto-serve.rs`・`src-tauri/src/lib.rs` の `ItemsService` から `.with_trash()` を外して取り込む（外せば、削除の動きと答えは今までどおり）。
 - **自分のリソースの削除**は変わらない。ごみ箱に入れるのは、サービスの削除に写しを足したリソースだけ（`items.rs` の `delete_as`・`bulk_delete_as`・`restore` が見本）。入れるリソースは、行の `id` を使い回さないこと（`AUTOINCREMENT`・`IDENTITY`）。
 - **削除の応答を読むコード**。1 件は `204` のまま（ヘッダー `X-Banto-Trash-Id` が付く）、Tauri の `items_delete` は `{ trashId }`、一括は `trashIds` が付く。読み飛ばしてよい。自前で CORS を足しているなら、ヘッダーを `Access-Control-Expose-Headers` に入れる。
-- **監査の種類に `restore` が増えた**。監査の画面に言葉を足すのは、画面の PR で行う（それまでは生の文字列で出る）。
+- **監査の種類に `restore` が増えた**。監査の画面の言葉は「ごみ箱の画面の取り込み」に含まれる（取り込まなければ生の文字列で出る）。
 
-ごみ箱の土台（#1361）。表 `trash` が増える。まだどこからも使っていないので、動きは変わらない。
+### ごみ箱の土台と migration（#1361）
 
-- **migration をコピーする**。標準の組は `0026_trash.sql`、参加の組（`migrations-joiner-*`）は `0011_trash.sql`（どちらも SQLite・PostgreSQL）。自分の migration が同じ番号を使っているなら、取り込む側の番号を自分の最大の次に変える。後の版で、起動時の掃除とごみ箱の一覧がこの表を読むので、ごみ箱を使わないアプリも入れておく。
+ごみ箱の土台（#1361）。表 `trash` が増える。見本の `items` の削除がこの表を使う（上の節）。
+
+- **migration をコピーする**。標準の組は `0026_trash.sql`、参加の組（`migrations-joiner-*`）は `0011_trash.sql`（どちらも SQLite・PostgreSQL）。自分の migration が同じ番号を使っているなら、取り込む側の番号を自分の最大の次に変える。ごみ箱のコードを取り込むと、起動時の掃除とごみ箱の一覧がこの表を読むので、ごみ箱を使わないアプリも入れておく。
 - **`scripts/lib/migration-sets.mjs` を取り込んでいる下流**。土台の表の一覧に `trash` が入ったので、migration を入れないと `verify:architecture` の `foundation-tables-two-sets` が「土台の表が無い」で落ちる。
 - **`trash` という名前の表・リソースを既に持っている下流**。migration が衝突する。先に相談する（表の名前を変える案を出す）。
 - **バックアップ**。必須の表には入れていないので、この migration より前のバックアップも今までどおり戻せる。
+
+### セッションの一覧と強制ログアウト（#1363）
 
 ログイン中のセッションの一覧と強制ログアウトの口と画面（#1363）。DB の変更は無い。
 
@@ -131,6 +147,8 @@
 - **自前の経路でセッションを作っている下流**。`AuthState::issue_account_token`・`issue_token` で作ったセッションは、一覧の接続元（`ip`）が `null` になる。
 - **接続元の扱い**。`ip` はメモリにだけあり、管理者の一覧にだけ出る。監査・ログ・DB には書かない。自前のコードで一覧の中身を記録するときも、同じにする。
 
+### アカウントの無効化・最終ログイン・パスワード変更の強制（#1351）
+
 アカウントの無効化と再有効化、最終ログインの記録、パスワード変更の強制（#1351）。`users` に列が増えるので、`UsersService` を使う下流は先に migration を入れる。
 
 - **migration をコピーする**。標準の組の `0022_users_disabled_at.sql`（SQLite・PostgreSQL。`users.disabled_at`、NULL 可）と `0023_users_last_login_at.sql`（同じく `users.last_login_at`、NULL 可）と `0024_users_must_change_password.sql`（同じく `users.must_change_password`、NOT NULL、既定は偽）。入れずにクレートだけ上げると、`list_users`・`verify`・`get_by_username`・`has_admin` などの SELECT が「列が無い」で失敗する。`0022`〜`0024` を自分の業務の表で使っているなら、自分の番号は変えず、取り込む側の番号を変える。参加用の組（`migrations-joiner-*`）には `users` が無いので足すものは無い。
@@ -139,7 +157,7 @@
   2. バックアップを取り、新しい版を 1 つ起動して migration を適用する。
   3. ほかも新しい版だけを起動する。古い版が残っていないことを確かめる。
   4. 試しに 1 人を無効にし、どのサーバーからもログインできないことを確かめてから、運用で使い始める。
-- **古い版へ戻すとき**。古い版は migration を適用した DB を開けないので、全部止めてから、適用する前のバックアップへ復元することになる。無効化も消え、古い版には止める手段が無い。戻す前に無効な人の一覧を控え、戻した後はパスワードの再設定か削除で止める。もう一度上げた後に、無効化をやり直す。
+- **古い版へ戻すとき**。古い版は migration を適用した DB を開けないので、全部止めてから、適用する前のバックアップへ復元することになる。無効化・変更の強制は消え、更新後に変えたパスワードや失効させた機械用トークンもバックアップの時点へ戻る。古い版を普通に起動すると、止め直すまでの間、無効にした人がログインできる。**外から届かない状態で起動し、制限を付け直して確かめてから再開する**（手順は [upgrading.md 例 31](upgrading.md#例-31-v1510--v1600アカウントの無効化ごみ箱などと既定の動きの変更)の「旧版へ戻すとき」）。もう一度上げた後に、無効化をやり直す。
 - **デスクトップ側の照合（`current_session` 相当）**。`UsersService::get_by_username` でアカウントを読み直している実装は、直さなくても無効なアカウントを「いない」と扱う（`get_by_username` が無効な行を返さなくなった）。`users` を自前の SQL で読み直しているなら、`disabled_at IS NULL` を条件に足す。
 - **デスクトップのログイン**。`UsersService::verify` を呼んでいる所は、そのままで無効なアカウントを断る（応答はパスワード違いと同じ）。監査に理由を残すなら `verify_login` に替え、`LoginCheck::AccountDisabled` のときに `login_failed` の detail へ `login_failed_account_disabled_detail()`（`{ "reason": "account_disabled" }`）を渡す。自動ログインの経路も同じ。LAN 側は `audited_credential_verifier` を使っていれば対応済み。
 - **Tauri コマンド `users_set_disabled`**。REST の `PUT /api/users/{id}/disabled` は `users_router` に入っているので、タグを上げれば使える。デスクトップ側はアプリのコードなので、テンプレートの `users_set_disabled`・`users_set_disabled_body`（`src-tauri/src/lib.rs`）を写し、`generate_handler!` に足す。中身は `banto_server::routes::set_user_disabled` を呼び、返った `audit` を記録するだけ。`scripts/verify-architecture.mjs` を写しているなら、対の表に `users_set_disabled` の行が要る。
