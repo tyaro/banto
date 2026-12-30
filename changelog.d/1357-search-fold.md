@@ -1,0 +1,4 @@
+- feat(core): 検索の表記ゆれを畳む関数 `banto_core::search_fold::fold` と、後で SQLite・PostgreSQL・TypeScript と共有する対応の例 `crates/banto-core/testdata/search-fold-parity.json` を足した（#1357。[ADR-0046](docs/adr/0046-sqlite-search-function.md)）。全角の英数字・記号と半角カナの幅をそろえ、ひらがなをカタカナに、ASCII と全角の英字の大文字を小文字にし、かなの分かれた濁点を合成する。まだどの検索も呼んでいないので、アプリの動きは変わらない。
+  - **消費側への注意**: 追従は要らない。公開の関数が増えただけで、依存も増えていない。
+  - **A（crate を依存に取る）**: 変更は要らない。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。
