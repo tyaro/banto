@@ -1706,3 +1706,245 @@ async fn the_attachment_check_counts_differences_and_migrates_nothing() {
     cleanup(&pool, prefix).await;
     pool.close().await;
 }
+
+/// Issue #1361 (docs/design/trash-design.md §7) on PostgreSQL, through the
+/// same guards REST and Tauri call: while a parent is in the trash (also
+/// while it is being purged) its attachments are out of reach and kept, a
+/// restore brings them back, an upload whose parent goes to the trash
+/// meanwhile is taken back, and `check-attachments` does not count a parent
+/// in the trash as missing. The SQLite twins are in `attachment_wiring.rs`
+/// and `banto_serve_check_attachments.rs`. Its own database, so no other
+/// test's rows are in any count.
+#[tokio::test]
+async fn a_parent_in_the_trash_hides_its_attachments_on_postgres() {
+    use admin_template_core::attachment_wiring::{
+        attachment_not_found, attachment_parent_not_found, deletable_attachment, delete_attachment,
+        list_attachments, read_attachment_body, upload_attachment,
+        with_before_upload_recheck_for_tests, AttachmentCaller, AttachmentParents,
+        BeforeUploadRecheck,
+    };
+    use admin_template_core::events::event_channel;
+    use admin_template_core::items::{ItemInput, ItemsService};
+    use admin_template_core::resources::AppResources;
+    use admin_template_core::users::{Role, SessionPermissions};
+    use banto_admin_services::trash::TrashService;
+
+    let Some(admin) = admin_url() else { return };
+    let pool = admin_pool(&admin).await;
+    let prefix = "banto1361_attach_";
+    let name = format!("{prefix}{}", std::process::id());
+    cleanup(&pool, prefix).await;
+    exec(&pool, &format!("CREATE DATABASE \"{name}\"")).await;
+    let url = url_for(&admin, &name, None);
+    let root = tempfile::tempdir().expect("tempdir");
+    let (db, attachments) = open(&url, root.path()).await;
+    let dir = base_dir_for_target(&url, true, Some(root.path())).expect("base dir");
+
+    let items = ItemsService::new(db.clone()).with_trash();
+    let parents = AttachmentParents::new(items.clone(), AppResources::new(&db, &event_channel()));
+    let permissions = SessionPermissions::none();
+    let caller = AttachmentCaller {
+        username: "eve",
+        role: Role::Editor,
+        permissions: &permissions,
+    };
+    let same = |actual: &banto_core::BantoError, expected: banto_core::BantoError| {
+        assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+    };
+    let new_item = |name: &'static str| {
+        let items = items.clone();
+        async move {
+            items
+                .create(ItemInput {
+                    name: name.to_string(),
+                    price: 1,
+                    stock: 1,
+                    version: None,
+                })
+                .await
+                .expect("create an item")
+                .id
+        }
+    };
+    let file_for = |item: i64, bytes: &'static [u8]| NewAttachment {
+        resource: "items".to_string(),
+        resource_id: item.to_string(),
+        file_name: "a.bin".to_string(),
+        created_by: None,
+        bytes: bytes.to_vec(),
+    };
+    let ids_of = |resource: &'static str, item: i64| {
+        let attachments = attachments.clone();
+        async move {
+            let mut ids: Vec<i64> = attachments
+                .list_for_record(resource, &item.to_string())
+                .await
+                .expect("rows of the record")
+                .into_iter()
+                .map(|meta| meta.id)
+                .collect();
+            ids.sort_unstable();
+            ids
+        }
+    };
+
+    let gone = new_item("pg trash gone").await;
+    let stays = new_item("pg trash stays").await;
+    let kept = upload_attachment(&attachments, &parents, file_for(gone, b"kept"))
+        .await
+        .expect("upload");
+    let other = upload_attachment(&attachments, &parents, file_for(stays, b"other"))
+        .await
+        .expect("upload");
+    // The same id under another resource is another parent.
+    let same_id = attachments
+        .upload(NewAttachment {
+            resource: "orders".to_string(),
+            ..file_for(gone, b"orders")
+        })
+        .await
+        .expect("upload");
+
+    let mut trash_id = items
+        .delete_as(gone, None, Some("eve"))
+        .await
+        .expect("delete to the trash")
+        .trash_id
+        .expect("a trash id");
+    for purging in [false, true] {
+        if purging {
+            trash_id = items
+                .delete_as(gone, None, Some("eve"))
+                .await
+                .expect("delete again")
+                .trash_id
+                .expect("a trash id");
+            TrashService::new(db.clone())
+                .begin_purge(&[trash_id], std::time::SystemTime::now())
+                .await
+                .expect("begin_purge");
+        }
+        let listed = list_attachments(&attachments, &parents, &caller, "items", &gone.to_string())
+            .await
+            .expect("list");
+        assert!(listed.is_empty(), "purging {purging}: {listed:?}");
+        same(
+            &read_attachment_body(&attachments, &parents, &caller, kept.id)
+                .await
+                .expect_err("out of reach"),
+            attachment_not_found(kept.id),
+        );
+        same(
+            &deletable_attachment(&attachments, &parents, &caller, kept.id)
+                .await
+                .expect_err("not Ok(None): nothing was refused"),
+            attachment_not_found(kept.id),
+        );
+        assert_eq!(ids_of("items", gone).await, [kept.id], "kept in the trash");
+        assert!(dir.join(kept.id.to_string()).exists());
+        // Other parents are not affected.
+        for (resource, item, id) in [("items", stays, other.id), ("orders", gone, same_id.id)] {
+            let listed =
+                list_attachments(&attachments, &parents, &caller, resource, &item.to_string())
+                    .await
+                    .expect("list");
+            assert_eq!(listed.len(), 1, "{resource}/{item}");
+            assert!(
+                deletable_attachment(&attachments, &parents, &caller, id)
+                    .await
+                    .expect("guard")
+                    .is_some(),
+                "{resource}/{item}"
+            );
+        }
+
+        // `check-attachments`: a parent in the trash is not a missing parent
+        // (the `orders` row is a kind this app cannot look up).
+        let found = check_attachments(&url, Some(root.path()))
+            .await
+            .expect("check");
+        assert!(
+            found.missing_parents.is_empty(),
+            "purging {purging}: {:?}",
+            found.missing_parents
+        );
+        assert_eq!(found.unverifiable_parents, 1);
+
+        if !purging {
+            items.restore(&[trash_id]).await.expect("restore");
+            let listed =
+                list_attachments(&attachments, &parents, &caller, "items", &gone.to_string())
+                    .await
+                    .expect("list");
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].id, kept.id);
+            let (_, bytes) = read_attachment_body(&attachments, &parents, &caller, kept.id)
+                .await
+                .expect("readable again");
+            assert_eq!(bytes, b"kept");
+        }
+    }
+
+    // The trash row gone with an attachment left behind (what a purge that
+    // lost track would leave): now it is a missing parent.
+    assert_eq!(
+        TrashService::new(db.clone())
+            .finish_purge(
+                &[trash_id],
+                std::time::SystemTime::now() + std::time::Duration::from_secs(25 * 60 * 60),
+            )
+            .await
+            .expect("finish_purge"),
+        1
+    );
+    let found = check_attachments(&url, Some(root.path()))
+        .await
+        .expect("check");
+    let missing: Vec<i64> = found.missing_parents.iter().map(|row| row.id).collect();
+    assert_eq!(missing, [kept.id]);
+    // And an attachment of a parent that is nowhere can be cleaned up.
+    assert!(
+        deletable_attachment(&attachments, &parents, &caller, kept.id)
+            .await
+            .expect("guard")
+            .is_some()
+    );
+    delete_attachment(&attachments, &parents, kept.id)
+        .await
+        .expect("delete");
+
+    // An upload whose parent goes to the trash before the second look.
+    let racing = new_item("pg trash racing").await;
+    let interrupt: BeforeUploadRecheck = {
+        let items = items.clone();
+        std::sync::Arc::new(move |meta| {
+            let items = items.clone();
+            Box::pin(async move {
+                items
+                    .delete_as(meta.resource_id.parse().unwrap(), None, None)
+                    .await
+                    .expect("delete to the trash");
+            })
+        })
+    };
+    let answer = with_before_upload_recheck_for_tests(
+        interrupt,
+        upload_attachment(&attachments, &parents, file_for(racing, b"racing")),
+    )
+    .await
+    .expect_err("the parent is gone");
+    same(
+        &answer,
+        attachment_parent_not_found("items", &racing.to_string()),
+    );
+    assert!(ids_of("items", racing).await.is_empty());
+    let found = check_attachments(&url, Some(root.path()))
+        .await
+        .expect("check");
+    assert!(found.files.orphan_files.is_empty(), "{:?}", found.files);
+    assert!(found.missing_parents.is_empty());
+
+    close(db).await;
+    cleanup(&pool, prefix).await;
+    pool.close().await;
+}

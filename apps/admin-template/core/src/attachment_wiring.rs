@@ -21,10 +21,24 @@
 //! down ([`uploadable_attachment_parent`], [`list_attachments`],
 //! [`read_attachment_body`], [`read_attachment_thumbnail`],
 //! [`deletable_attachment`]), never the `AttachmentsService` reads directly,
-//! and never `upload` / `delete` before the guard
+//! and never [`upload_attachment`] / [`delete_attachment`] before the guard
 //! (`pnpm verify:architecture`, rule `attachment-guard`).
+//!
+//! # A parent in the trash (Issue #1361, docs/design/trash-design.md §7)
+//!
+//! While a parent record is in the trash - waiting to be restored or being
+//! purged - its attachments stay stored but are out of reach: the guards
+//! answer what they answer for an attachment that does not exist (an empty
+//! list, `404` for an id), for reads and for deletes. Restoring the parent
+//! brings them back. This is decided by the parent's `resource` /
+//! `resource_id` alone ([`attachment_parent_in_trash`]), before the hooks, so
+//! it holds for every parent whose service uses the trash without a line
+//! here; a parent that does not use the trash is never in it. An upload is
+//! covered from the other side: [`upload_attachment`] looks at the parent
+//! again once the file is stored.
 
-use banto_attachments::{AttachmentMeta, AttachmentsService};
+use banto_admin_services::trash::TrashService;
+use banto_attachments::{AttachmentMeta, AttachmentsService, NewAttachment};
 use banto_core::BantoError;
 use serde_json::{json, Value};
 
@@ -46,11 +60,19 @@ use crate::users::{Role, SessionPermissions};
 pub struct AttachmentParents {
     pub items: ItemsService,
     pub resources: AppResources,
+    /// The trash of the database `resources` was built over (the one every
+    /// parent lives in), for [`attachment_parent_in_trash`].
+    trash: TrashService,
 }
 
 impl AttachmentParents {
     pub fn new(items: ItemsService, resources: AppResources) -> Self {
-        Self { items, resources }
+        let trash = TrashService::new(resources.db().clone());
+        Self {
+            items,
+            resources,
+            trash,
+        }
     }
 }
 
@@ -88,6 +110,13 @@ pub struct AttachmentCaller<'a> {
 /// target text cannot redirect record history. A parent that does not exist
 /// should be `NotFound { resource, id: resource_id }` (what `ItemsService::get`
 /// answers), because that is what a refused upload answers too.
+///
+/// "Exists" means: has a row in its own table now. A parent that was moved to
+/// the trash has none, so it is `NotFound` here without this function knowing
+/// about the trash. [`upload_attachment`] runs this a second time once the
+/// file is stored (and `banto-serve check-attachments` runs it for every
+/// stored parent), so it must answer the same whoever asks and must only
+/// read.
 pub async fn validate_attachment_parent(
     parents: &AttachmentParents,
     resource: &str,
@@ -237,6 +266,48 @@ pub async fn with_after_delete_probe_for_tests<F: std::future::Future>(
     (out, ids)
 }
 
+/// What [`with_before_upload_recheck_for_tests`] runs: given the attachment
+/// that was just stored.
+pub type BeforeUploadRecheck = std::sync::Arc<
+    dyn Fn(AttachmentMeta) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+        + Send
+        + Sync,
+>;
+
+tokio::task_local! {
+    static TEST_BEFORE_UPLOAD_RECHECK: BeforeUploadRecheck;
+}
+
+/// TESTS ONLY: runs `future` with `interrupt` called inside
+/// [`upload_attachment`], after the attachment is stored and before the
+/// parent is looked at again - where another request (or another process)
+/// may delete the parent. Only for the future it wraps; nothing in the app
+/// calls it.
+pub async fn with_before_upload_recheck_for_tests<F: std::future::Future>(
+    interrupt: BeforeUploadRecheck,
+    future: F,
+) -> F::Output {
+    TEST_BEFORE_UPLOAD_RECHECK.scope(interrupt, future).await
+}
+
+/// Whether the parent `resource` / `resource_id` is in the trash: deleted and
+/// waiting to be restored, or being purged (Issue #1361). The guards ask this
+/// before the hooks and answer a `true` like an attachment that does not
+/// exist; the hooks are not asked about a parent in the trash.
+///
+/// Decided by the two names alone, for every resource: a service that puts
+/// its deleted rows in the trash is covered without a change here, and a
+/// parent that is in no table at all (legacy metadata) is not in the trash
+/// either, so its clean-up stays possible. `Err` is a failed lookup - the
+/// guards pass it on (never "not in the trash").
+pub async fn attachment_parent_in_trash(
+    parents: &AttachmentParents,
+    resource: &str,
+    resource_id: &str,
+) -> Result<bool, BantoError> {
+    parents.trash.holds(resource, resource_id).await
+}
+
 async fn access_allowed(
     access: AttachmentAccess,
     parents: &AttachmentParents,
@@ -287,8 +358,78 @@ pub async fn uploadable_attachment_parent(
     .await
 }
 
+/// The upload itself, once [`uploadable_attachment_parent`] returned `true`:
+/// stores the attachment (`AttachmentsService::upload`, whose `Err` passes
+/// through) and then **looks at the parent again**
+/// ([`validate_attachment_parent`]). Both paths call this and never
+/// `AttachmentsService::upload` directly (`attachment-guard`).
+///
+/// Storing a file takes time, and the parent may be deleted meanwhile - by
+/// this process or by another one on the same database, so no lock in this
+/// process could prevent it (Issue #1361, docs/design/trash-design.md §7). The
+/// second look is what makes the order safe: the purge of a record commits
+/// its mark first and counts the attachments after, so an attachment
+/// committed before that count is removed by the purge, and one committed
+/// after it sees here that the parent is gone.
+///
+/// - The parent is still there: the stored attachment is returned.
+/// - The parent is gone (`NotFound`: deleted, in the trash or purged): the
+///   attachment is taken back - files first, then the row
+///   (`AttachmentsService::discard`) - and the answer is
+///   [`attachment_parent_not_found`], what an upload to a parent that never
+///   existed gets. The path writes no `create` entry and sends no event.
+///   If a file cannot be removed the row is kept (and logged): a row without
+///   a parent is found by the purge's clean-up while the trash row is there,
+///   and by `banto-serve check-attachments` after that; a file without a row
+///   would be found by nobody but that check.
+/// - The second look itself fails (a database error): the attachment is
+///   **kept** and returned as stored (logged). The failure does not show that
+///   the parent is gone, and the file the caller sent is already committed -
+///   removing it, or answering an error and leaving it without its `create`
+///   entry, would both be worse. If the parent was in fact purged meanwhile,
+///   the clean-up finds the attachment the same way it finds one of an
+///   upload that stopped before this look.
+pub async fn upload_attachment(
+    attachments: &AttachmentsService,
+    parents: &AttachmentParents,
+    input: NewAttachment,
+) -> Result<AttachmentMeta, BantoError> {
+    let meta = attachments.upload(input).await?;
+    if let Ok(interrupt) = TEST_BEFORE_UPLOAD_RECHECK.try_with(|interrupt| interrupt.clone()) {
+        interrupt(meta.clone()).await;
+    }
+    match validate_attachment_parent(parents, &meta.resource, &meta.resource_id).await {
+        Ok(()) => Ok(meta),
+        Err(BantoError::NotFound { .. }) => {
+            match attachments.discard(meta.id).await {
+                Ok(true) => {}
+                Ok(false) => eprintln!(
+                    "banto: 添付 {} の親（{}/{}）が保存の間に無くなりましたが、ファイルを消せませんでした。添付の行を残します（後の掃除か check-attachments が見つけます）",
+                    meta.id, meta.resource, meta.resource_id
+                ),
+                Err(err) => eprintln!(
+                    "banto: 添付 {} の親（{}/{}）が保存の間に無くなりましたが、添付の行を消せませんでした（後の掃除か check-attachments が見つけます）: {err}",
+                    meta.id, meta.resource, meta.resource_id
+                ),
+            }
+            Err(attachment_parent_not_found(
+                &meta.resource,
+                &meta.resource_id,
+            ))
+        }
+        Err(err) => {
+            eprintln!(
+                "banto: 添付 {} を保存したあと、親（{}/{}）を確かめ直せませんでした。添付は残します: {err}",
+                meta.id, meta.resource, meta.resource_id
+            );
+            Ok(meta)
+        }
+    }
+}
+
 /// Metadata of attachment `id` if `caller` may read it; otherwise
-/// [`attachment_not_found`], like an id that does not exist.
+/// [`attachment_not_found`], like an id that does not exist - also while its
+/// parent is in the trash ([`attachment_parent_in_trash`]).
 async fn readable_attachment(
     attachments: &AttachmentsService,
     parents: &AttachmentParents,
@@ -296,6 +437,9 @@ async fn readable_attachment(
     id: i64,
 ) -> Result<AttachmentMeta, BantoError> {
     let meta = attachments.get(id).await?;
+    if attachment_parent_in_trash(parents, &meta.resource, &meta.resource_id).await? {
+        return Err(attachment_not_found(id));
+    }
     let allowed = access_allowed(
         AttachmentAccess::Read,
         parents,
@@ -313,7 +457,8 @@ async fn readable_attachment(
 
 /// Guarded `AttachmentsService::list_for_record`: the attachments of one
 /// parent, or an empty list when `caller` may not read that parent - what a
-/// parent without attachments (or one that does not exist) answers.
+/// parent without attachments (or one that does not exist) answers. A parent
+/// in the trash answers the empty list too ([`attachment_parent_in_trash`]).
 pub async fn list_attachments(
     attachments: &AttachmentsService,
     parents: &AttachmentParents,
@@ -321,6 +466,9 @@ pub async fn list_attachments(
     resource: &str,
     resource_id: &str,
 ) -> Result<Vec<AttachmentMeta>, BantoError> {
+    if attachment_parent_in_trash(parents, resource, resource_id).await? {
+        return Ok(Vec::new());
+    }
     let allowed = access_allowed(
         AttachmentAccess::Read,
         parents,
@@ -364,6 +512,16 @@ pub async fn read_attachment_thumbnail(
 /// path records a `denied` entry with [`attachment_delete_denied_detail`] and
 /// answers [`attachment_not_found`]. An id that does not exist is the
 /// service's own `NotFound` (nothing was refused, so nothing is recorded).
+///
+/// An attachment whose parent is in the trash ([`attachment_parent_in_trash`])
+/// is that same `Err(NotFound)`, not `Ok(None)`: to this request the
+/// attachment is not there, exactly as its download says - no rule about who
+/// may delete was asked and none refused, so there is no `denied` entry (the
+/// audit log keeps `denied` for refusals of the caller, and a `404` of the
+/// trash is not recorded elsewhere either). Only a request that starts after
+/// the parent went to the trash is stopped here; one that passed this guard
+/// before goes on to [`delete_attachment`] and removes its one attachment, as
+/// if it had run just before the parent's delete (design §7).
 pub async fn deletable_attachment(
     attachments: &AttachmentsService,
     parents: &AttachmentParents,
@@ -371,6 +529,9 @@ pub async fn deletable_attachment(
     id: i64,
 ) -> Result<Option<AttachmentMeta>, BantoError> {
     let meta = attachments.get(id).await?;
+    if attachment_parent_in_trash(parents, &meta.resource, &meta.resource_id).await? {
+        return Err(attachment_not_found(id));
+    }
     let allowed = access_allowed(
         AttachmentAccess::Delete,
         parents,
@@ -899,5 +1060,588 @@ mod tests {
         let attachments = AttachmentsService::new(db, dir.path().join("attachments"));
 
         assert_eq!(sweep_item_attachments(&attachments, 7).await, None);
+    }
+
+    // --- Issue #1361: a parent in the trash --------------------------------
+
+    /// Items that keep deleted rows in the trash, attachments on a real
+    /// directory, and the parents over both.
+    struct TrashFixture {
+        db: Db,
+        items: ItemsService,
+        parents: AttachmentParents,
+        attachments: AttachmentsService,
+        files: std::path::PathBuf,
+        _dir: tempfile::TempDir,
+    }
+
+    impl TrashFixture {
+        async fn new(with_trash: bool) -> Self {
+            let db = crate::db::migrate_memory().await.unwrap();
+            let (events, _rx) = tokio::sync::broadcast::channel(1);
+            let items = ItemsService::new(db.clone());
+            let items = if with_trash {
+                items.with_trash()
+            } else {
+                items
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let files = dir.path().join("attachments");
+            Self {
+                parents: AttachmentParents::new(items.clone(), AppResources::new(&db, &events)),
+                attachments: AttachmentsService::new(db.clone(), files.clone()),
+                items,
+                db,
+                files,
+                _dir: dir,
+            }
+        }
+
+        async fn item(&self, name: &str) -> i64 {
+            self.items
+                .create(crate::items::ItemInput {
+                    name: name.to_string(),
+                    price: 1,
+                    stock: 1,
+                    version: None,
+                })
+                .await
+                .unwrap()
+                .id
+        }
+
+        async fn attach(&self, resource: &str, resource_id: i64, bytes: Vec<u8>) -> AttachmentMeta {
+            self.attachments
+                .upload(new_attachment(resource, resource_id, bytes))
+                .await
+                .unwrap()
+        }
+
+        /// Deletes item `id`; the trash id.
+        async fn trash(&self, id: i64) -> i64 {
+            let deleted = self.items.delete_as(id, None, Some("eve")).await.unwrap();
+            deleted.trash_id.expect("a trash id")
+        }
+
+        /// The attachment ids of one record, ascending.
+        async fn rows_of(&self, resource: &str, resource_id: i64) -> Vec<i64> {
+            let mut ids: Vec<i64> = self
+                .attachments
+                .list_for_record(resource, &resource_id.to_string())
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|meta| meta.id)
+                .collect();
+            ids.sort_unstable();
+            ids
+        }
+
+        fn body(&self, id: i64) -> std::path::PathBuf {
+            self.files.join(id.to_string())
+        }
+    }
+
+    fn new_attachment(resource: &str, resource_id: i64, bytes: Vec<u8>) -> NewAttachment {
+        NewAttachment {
+            resource: resource.to_string(),
+            resource_id: resource_id.to_string(),
+            file_name: "a.bin".to_string(),
+            created_by: Some("eve".to_string()),
+            bytes,
+        }
+    }
+
+    /// A 1x1 PNG: an attachment with a thumbnail.
+    fn png() -> Vec<u8> {
+        vec![
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0xDA, 0x63, 0x10, 0x50, 0x30, 0xF8, 0x0F, 0x00, 0x02, 0x04, 0x01, 0x60, 0x52, 0xE2,
+            0xA9, 0x61, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ]
+    }
+
+    fn same_error(actual: &BantoError, expected: &BantoError) -> bool {
+        format!("{actual:?}") == format!("{expected:?}")
+    }
+
+    /// What every read and the delete guard answer for attachment `id` while
+    /// its parent is in the trash: exactly an id that does not exist, and
+    /// (for the delete) an `Err`, not the `Ok(None)` of a refusal - so the
+    /// paths record no `denied` entry.
+    async fn assert_out_of_reach(f: &TrashFixture, parent: i64, id: i64) {
+        let listed = list_attachments(
+            &f.attachments,
+            &f.parents,
+            &VIEWER,
+            "items",
+            &parent.to_string(),
+        )
+        .await
+        .unwrap();
+        assert!(listed.is_empty(), "{listed:?}");
+        let missing = attachment_not_found(id);
+        let body = read_attachment_body(&f.attachments, &f.parents, &VIEWER, id)
+            .await
+            .unwrap_err();
+        assert!(same_error(&body, &missing), "{body:?}");
+        let thumbnail = read_attachment_thumbnail(&f.attachments, &f.parents, &VIEWER, id)
+            .await
+            .unwrap_err();
+        assert!(same_error(&thumbnail, &missing), "{thumbnail:?}");
+        let delete = deletable_attachment(&f.attachments, &f.parents, &EDITOR, id)
+            .await
+            .expect_err("not Ok(None): nothing was refused");
+        assert!(same_error(&delete, &missing), "{delete:?}");
+    }
+
+    /// Design §7: while the parent is in the trash its attachments are kept
+    /// but cannot be listed, read or deleted; a restore brings them back; a
+    /// row that is being purged counts as in the trash. Other parents - the
+    /// same id under another resource, a parent that is in no table - are not
+    /// affected.
+    #[tokio::test]
+    async fn attachments_of_a_parent_in_the_trash_are_out_of_reach_until_it_is_restored() {
+        let f = TrashFixture::new(true).await;
+        let gone = f.item("gone").await;
+        let stays = f.item("stays").await;
+        let picture = f.attach("items", gone, png()).await;
+        assert!(picture.has_thumbnail);
+        let other = f.attach("items", stays, b"stays".to_vec()).await;
+        // The same id under a resource this app does not know, and a parent
+        // that never existed: legacy metadata.
+        let same_id = f.attach("orders", gone, b"orders".to_vec()).await;
+        let legacy = f.attach("items", 999_999, b"legacy".to_vec()).await;
+
+        let trash_id = f.trash(gone).await;
+        assert_out_of_reach(&f, gone, picture.id).await;
+        // Kept: the row and the file are still there.
+        assert_eq!(f.rows_of("items", gone).await, [picture.id]);
+        assert!(f.body(picture.id).exists());
+
+        // Not the trashed parent's: as before.
+        for (resource, parent, id) in [
+            ("items", stays, other.id),
+            ("orders", gone, same_id.id),
+            ("items", 999_999, legacy.id),
+        ] {
+            let listed = list_attachments(
+                &f.attachments,
+                &f.parents,
+                &VIEWER,
+                resource,
+                &parent.to_string(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(listed.len(), 1, "{resource}/{parent}");
+            read_attachment_body(&f.attachments, &f.parents, &VIEWER, id)
+                .await
+                .unwrap_or_else(|err| panic!("{resource}/{parent}: {err:?}"));
+            assert!(
+                deletable_attachment(&f.attachments, &f.parents, &EDITOR, id)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                "{resource}/{parent}"
+            );
+        }
+        // The clean-up of legacy metadata still goes through.
+        delete_attachment(&f.attachments, &f.parents, legacy.id)
+            .await
+            .unwrap();
+        assert!(!f.body(legacy.id).exists());
+
+        // Restored: there again, as it was.
+        f.items.restore(&[trash_id]).await.unwrap();
+        let listed = list_attachments(
+            &f.attachments,
+            &f.parents,
+            &VIEWER,
+            "items",
+            &gone.to_string(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, picture.id);
+        let (_, bytes) = read_attachment_body(&f.attachments, &f.parents, &VIEWER, picture.id)
+            .await
+            .unwrap();
+        assert_eq!(bytes, png());
+        read_attachment_thumbnail(&f.attachments, &f.parents, &VIEWER, picture.id)
+            .await
+            .unwrap();
+        assert!(
+            deletable_attachment(&f.attachments, &f.parents, &EDITOR, picture.id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        // Deleted again and marked for the purge: still in the trash.
+        let trash_id = f.trash(gone).await;
+        TrashService::new(f.db.clone())
+            .begin_purge(&[trash_id], std::time::SystemTime::now())
+            .await
+            .unwrap();
+        assert_out_of_reach(&f, gone, picture.id).await;
+        assert_eq!(f.rows_of("items", gone).await, [picture.id]);
+    }
+
+    /// A service that deletes for good (no trash) never has a parent in the
+    /// trash: the legacy attachments of its deleted records stay readable and
+    /// deletable, as before.
+    #[tokio::test]
+    async fn without_the_trash_a_deleted_parents_attachments_answer_as_before() {
+        let f = TrashFixture::new(false).await;
+        let gone = f.item("gone").await;
+        let left = f.attach("items", gone, b"left".to_vec()).await;
+        assert_eq!(
+            f.items
+                .delete_as(gone, None, Some("eve"))
+                .await
+                .unwrap()
+                .trash_id,
+            None
+        );
+        assert!(
+            !attachment_parent_in_trash(&f.parents, "items", &gone.to_string())
+                .await
+                .unwrap()
+        );
+        read_attachment_body(&f.attachments, &f.parents, &VIEWER, left.id)
+            .await
+            .unwrap();
+        assert!(
+            deletable_attachment(&f.attachments, &f.parents, &EDITOR, left.id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    /// The trash lookup failing is an error of the request, never "not in
+    /// the trash" (which would show the attachments).
+    #[tokio::test]
+    async fn a_failed_trash_lookup_is_an_error_and_shows_nothing() {
+        let f = TrashFixture::new(true).await;
+        let parent = f.item("parent").await;
+        let meta = f.attach("items", parent, b"x".to_vec()).await;
+        sqlx::query("ALTER TABLE trash RENAME TO trash_gone")
+            .execute(f.db.as_sqlite().unwrap())
+            .await
+            .unwrap();
+        let parent = parent.to_string();
+        assert!(matches!(
+            list_attachments(&f.attachments, &f.parents, &VIEWER, "items", &parent).await,
+            Err(BantoError::Storage(_))
+        ));
+        assert!(matches!(
+            read_attachment_body(&f.attachments, &f.parents, &VIEWER, meta.id).await,
+            Err(BantoError::Storage(_))
+        ));
+        assert!(matches!(
+            read_attachment_thumbnail(&f.attachments, &f.parents, &VIEWER, meta.id).await,
+            Err(BantoError::Storage(_))
+        ));
+        assert!(matches!(
+            deletable_attachment(&f.attachments, &f.parents, &EDITOR, meta.id).await,
+            Err(BantoError::Storage(_))
+        ));
+    }
+
+    /// Design §7 ("添付の削除"): a delete that passed the guard before the
+    /// parent went to the trash still removes its one attachment; the others
+    /// come back with the parent.
+    #[tokio::test]
+    async fn a_delete_that_passed_the_guard_goes_through_after_the_parent_is_trashed() {
+        let f = TrashFixture::new(true).await;
+        let parent = f.item("parent").await;
+        let asked = f.attach("items", parent, b"asked".to_vec()).await;
+        let other = f.attach("items", parent, b"other".to_vec()).await;
+
+        assert!(
+            deletable_attachment(&f.attachments, &f.parents, &EDITOR, asked.id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let trash_id = f.trash(parent).await;
+        delete_attachment(&f.attachments, &f.parents, asked.id)
+            .await
+            .unwrap();
+        assert_eq!(f.rows_of("items", parent).await, [other.id]);
+        assert!(!f.body(asked.id).exists());
+
+        f.items.restore(&[trash_id]).await.unwrap();
+        let listed = list_attachments(
+            &f.attachments,
+            &f.parents,
+            &VIEWER,
+            "items",
+            &parent.to_string(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, other.id);
+    }
+
+    type Interrupt = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+    fn interrupt_with<F>(run: F) -> BeforeUploadRecheck
+    where
+        F: Fn(AttachmentMeta) -> Interrupt + Send + Sync + 'static,
+    {
+        std::sync::Arc::new(run)
+    }
+
+    /// No attachment row and no file of this upload is left.
+    async fn assert_nothing_stored(f: &TrashFixture, parent: i64, stored: &[i64]) {
+        assert!(f.rows_of("items", parent).await.is_empty());
+        for id in stored {
+            assert!(!f.body(*id).exists(), "body of {id}");
+            assert!(
+                !f.files.join(format!("{id}.thumb.jpg")).exists(),
+                "thumbnail of {id}"
+            );
+        }
+    }
+
+    /// Design §7 ("アップロード"): the parent is looked at again after the
+    /// attachment is stored. Deleted meanwhile - into the trash, into the
+    /// trash and purged, or for good by a service without the trash - the
+    /// upload answers like a parent that does not exist and leaves neither a
+    /// row nor a file. The interruption runs on its own handles, like another
+    /// request or another process would.
+    #[tokio::test]
+    async fn an_upload_whose_parent_is_deleted_meanwhile_is_taken_back() {
+        #[derive(Clone, Copy, Debug)]
+        enum Meanwhile {
+            Trashed,
+            Purged,
+            DeletedForGood,
+        }
+        for meanwhile in [
+            Meanwhile::Trashed,
+            Meanwhile::Purged,
+            Meanwhile::DeletedForGood,
+        ] {
+            let f = TrashFixture::new(!matches!(meanwhile, Meanwhile::DeletedForGood)).await;
+            let parent = f.item("parent").await;
+            assert!(uploadable_attachment_parent(
+                &f.parents,
+                &EDITOR,
+                "items",
+                &parent.to_string()
+            )
+            .await
+            .unwrap());
+            let stored = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let interrupt = {
+                let (items, db, attachments, stored) = (
+                    f.items.clone(),
+                    f.db.clone(),
+                    f.attachments.clone(),
+                    stored.clone(),
+                );
+                interrupt_with(move |meta| {
+                    let (items, db, attachments, stored) = (
+                        items.clone(),
+                        db.clone(),
+                        attachments.clone(),
+                        stored.clone(),
+                    );
+                    Box::pin(async move {
+                        stored.lock().unwrap().push(meta.id);
+                        let parent: i64 = meta.resource_id.parse().unwrap();
+                        let deleted = items.delete_as(parent, None, Some("eve")).await.unwrap();
+                        if matches!(meanwhile, Meanwhile::Purged) {
+                            // The purge: mark, then count and remove the
+                            // attachments. This one is younger than a day, so
+                            // its file goes and its row stays for now.
+                            let now = std::time::SystemTime::now();
+                            TrashService::new(db)
+                                .begin_purge(&[deleted.trash_id.unwrap()], now)
+                                .await
+                                .unwrap();
+                            let purge = attachments
+                                .purge_for_record("items", &meta.resource_id, now)
+                                .await
+                                .unwrap();
+                            assert_eq!((purge.removed, purge.kept_recent), (0, 1));
+                        }
+                    })
+                })
+            };
+            let answer = with_before_upload_recheck_for_tests(
+                interrupt,
+                upload_attachment(
+                    &f.attachments,
+                    &f.parents,
+                    new_attachment("items", parent, png()),
+                ),
+            )
+            .await
+            .expect_err("the parent is gone");
+            assert!(
+                same_error(
+                    &answer,
+                    &attachment_parent_not_found("items", &parent.to_string())
+                ),
+                "{meanwhile:?}: {answer:?}"
+            );
+            let stored = stored.lock().unwrap().clone();
+            assert_eq!(stored.len(), 1, "{meanwhile:?}");
+            assert_nothing_stored(&f, parent, &stored).await;
+        }
+    }
+
+    /// The parent stayed: the second look changes nothing, with or without
+    /// the trash.
+    #[tokio::test]
+    async fn an_upload_whose_parent_stays_is_stored() {
+        for with_trash in [true, false] {
+            let f = TrashFixture::new(with_trash).await;
+            let parent = f.item("parent").await;
+            let other = f.item("other").await;
+            // Another record going to the trash meanwhile is not this parent.
+            let interrupt = {
+                let items = f.items.clone();
+                interrupt_with(move |_meta| {
+                    let items = items.clone();
+                    Box::pin(async move {
+                        items.delete_as(other, None, None).await.unwrap();
+                    })
+                })
+            };
+            let meta = with_before_upload_recheck_for_tests(
+                interrupt,
+                upload_attachment(
+                    &f.attachments,
+                    &f.parents,
+                    new_attachment("items", parent, b"kept".to_vec()),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(f.rows_of("items", parent).await, [meta.id]);
+            assert!(f.body(meta.id).exists());
+            // And without any interruption at all (nothing in the app sets one).
+            let plain = upload_attachment(
+                &f.attachments,
+                &f.parents,
+                new_attachment("items", parent, b"plain".to_vec()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(f.rows_of("items", parent).await, [meta.id, plain.id]);
+        }
+    }
+
+    /// Taking the upload back fails on the file: the answer is still the
+    /// missing parent, and the ROW is kept so the file is not lost track of -
+    /// the purge's clean-up finds it and finishes once the file can go.
+    #[tokio::test]
+    async fn an_upload_that_cannot_be_taken_back_keeps_its_row_for_the_clean_up() {
+        let f = TrashFixture::new(true).await;
+        let parent = f.item("parent").await;
+        let interrupt = {
+            let (items, files) = (f.items.clone(), f.files.clone());
+            interrupt_with(move |meta| {
+                let (items, files) = (items.clone(), files.clone());
+                Box::pin(async move {
+                    items
+                        .delete_as(meta.resource_id.parse().unwrap(), None, None)
+                        .await
+                        .unwrap();
+                    // A non-empty directory in the body's place: removing it
+                    // as a file fails on Windows and on Linux alike.
+                    let body = files.join(meta.id.to_string());
+                    std::fs::remove_file(&body).unwrap();
+                    std::fs::create_dir(&body).unwrap();
+                    std::fs::write(body.join("keep"), b"x").unwrap();
+                })
+            })
+        };
+        let answer = with_before_upload_recheck_for_tests(
+            interrupt,
+            upload_attachment(
+                &f.attachments,
+                &f.parents,
+                new_attachment("items", parent, b"stuck".to_vec()),
+            ),
+        )
+        .await
+        .expect_err("the parent is gone");
+        assert!(
+            same_error(
+                &answer,
+                &attachment_parent_not_found("items", &parent.to_string())
+            ),
+            "{answer:?}"
+        );
+        let kept = f.rows_of("items", parent).await;
+        assert_eq!(kept.len(), 1, "the row stays with its file");
+        assert!(f.body(kept[0]).exists());
+        // Out of reach meanwhile, like everything of a parent in the trash.
+        assert!(same_error(
+            &read_attachment_body(&f.attachments, &f.parents, &VIEWER, kept[0])
+                .await
+                .unwrap_err(),
+            &attachment_not_found(kept[0])
+        ));
+
+        // The clean-up of a purge (a day later, the obstacle gone) removes it.
+        std::fs::remove_dir_all(f.body(kept[0])).unwrap();
+        let later = std::time::SystemTime::now()
+            + std::time::Duration::from_secs((banto_attachments::PURGE_RECENT_HOURS + 1) * 3600);
+        let purge = f
+            .attachments
+            .purge_for_record("items", &parent.to_string(), later)
+            .await
+            .unwrap();
+        assert_eq!((purge.removed, purge.remaining()), (1, 0));
+        assert!(f.rows_of("items", parent).await.is_empty());
+    }
+
+    /// The second look itself fails: that does not show the parent is gone,
+    /// so the stored attachment is kept and returned (the path then records
+    /// its `create` entry).
+    #[tokio::test]
+    async fn an_upload_is_kept_when_the_second_look_cannot_be_made() {
+        let f = TrashFixture::new(true).await;
+        let parent = f.item("parent").await;
+        let interrupt = {
+            let db = f.db.clone();
+            interrupt_with(move |_meta| {
+                let db = db.clone();
+                Box::pin(async move {
+                    sqlx::query("ALTER TABLE items RENAME TO items_unreadable")
+                        .execute(db.as_sqlite().unwrap())
+                        .await
+                        .unwrap();
+                })
+            })
+        };
+        let meta = with_before_upload_recheck_for_tests(
+            interrupt,
+            upload_attachment(
+                &f.attachments,
+                &f.parents,
+                new_attachment("items", parent, b"kept".to_vec()),
+            ),
+        )
+        .await
+        .expect("kept");
+        assert!(matches!(
+            f.items.get(parent).await,
+            Err(BantoError::Storage(_))
+        ));
+        assert_eq!(f.rows_of("items", parent).await, [meta.id]);
+        assert!(f.body(meta.id).exists());
     }
 }

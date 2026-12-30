@@ -101,6 +101,7 @@ import {
 	ATTACHMENT_CALLER_BUILDER,
 	attachmentCallerLiteralsOutsideBuilder,
 	directAttachmentDeleteCalls,
+	directAttachmentUploadCalls,
 	countAttachmentCallerBuilders,
 	withoutTestModules
 } from './lib/attachment-caller.mjs';
@@ -1847,6 +1848,9 @@ const isAllowedPackageImport = (spec) =>
 // 各経路の `fn attachment_caller` 1 つだけが作る。口ごとにその場で作ると、片方の経路や
 // 1 つの口だけが権限キーを渡し忘れても型では止まらない
 // （判定は scripts/lib/attachment-caller.mjs、テストあり）。
+// upload は `AttachmentsService::upload` を直接呼ばず、配線層の `upload_attachment`
+// （保存 → 親をもう一度見る → 親が無ければ取り消す）を通す（Issue #1361）。保存の間に親が
+// ごみ箱へ入った添付を、片方の経路だけが残さないように。
 // 添付を外したアプリ（scaffold）では attachment_wiring.rs が無いので飛ばす。
 {
 	const rule = 'attachment-guard';
@@ -1877,7 +1881,8 @@ const isAllowedPackageImport = (spec) =>
 			'read_attachment_body',
 			'read_attachment_thumbnail',
 			'deletable_attachment',
-			'delete_attachment'
+			'delete_attachment',
+			'upload_attachment'
 		];
 		const restFile = 'apps/admin-template/core/src/rest/attachments.rs';
 		const tauriFile = 'apps/admin-template/src-tauri/src/lib.rs';
@@ -1906,17 +1911,24 @@ const isAllowedPackageImport = (spec) =>
 					file,
 					'AttachmentsService::delete を直接呼んでいる — attachment_wiring::delete_attachment を通す（§1、削除後のフック after_attachment_delete が両経路で走るように）'
 				);
+			// upload は `AttachmentsService::upload` を直接呼ばず、配線層の `upload_attachment`
+			// （保存 → 親の再検査 → 取り消し）を通す（Issue #1361）。
+			if (directAttachmentUploadCalls(withoutTestModules(src)) > 0)
+				fail(
+					rule,
+					file,
+					'AttachmentsService::upload を直接呼んでいる — attachment_wiring::upload_attachment を通す（§1、保存のあとで親をもう一度見て、親が消されていれば取り消す）'
+				);
 			// upload・削除: 同じ関数の中で、先にそのガードを呼んでいること。
 			for (const seg of src.split(/\bfn /).slice(1)) {
 				for (const [method, guard, what] of [
 					['upload', 'uploadable_attachment_parent', 'upload も親で判定する'],
 					['delete', 'deletable_attachment', '削除も親で判定する']
 				]) {
-					// 削除は `delete_attachment`（配線層）を呼ぶ位置で見る（直接呼びは上で別に落とす）。
+					// どちらも配線層の関数（`upload_attachment`・`delete_attachment`）を呼ぶ位置で見る
+					// （直接呼びは上で別に落とす）。
 					const at = seg.search(
-						method === 'delete'
-							? /\bdelete_attachment\s*\(/
-							: new RegExp(`\\battachments\\s*\\.\\s*${method}\\s*\\(`)
+						method === 'delete' ? /\bdelete_attachment\s*\(/ : /\bupload_attachment\s*\(/
 					);
 					if (at < 0) continue;
 					const guardAt = seg.search(new RegExp(`\\b${guard}\\s*\\(`));
@@ -1924,12 +1936,12 @@ const isAllowedPackageImport = (spec) =>
 						fail(
 							rule,
 							file,
-							`\`fn ${seg.match(/^\w+/)?.[0] ?? '?'}\` が ${guard} を呼ぶ前に ${method === 'delete' ? 'delete_attachment' : `AttachmentsService::${method}`} を呼んでいる（§1、${what}）`
+							`\`fn ${seg.match(/^\w+/)?.[0] ?? '?'}\` が ${guard} を呼ぶ前に ${method}_attachment を呼んでいる（§1、${what}）`
 						);
 				}
 			}
 		}
-		// 両経路が 5 つのガードを全部使っていること（片方だけ素通しにしない）。
+		// 両経路がガードを全部使っていること（片方だけ素通しにしない）。
 		for (const file of [restFile, tauriFile]) {
 			if (!fs.existsSync(path.join(repoRoot, file))) continue;
 			const src = stripComments(read(file));

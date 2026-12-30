@@ -65,3 +65,13 @@ export function countAttachmentCallerBuilders(src) {
 export function directAttachmentDeleteCalls(src) {
 	return (src.match(/\battachments\s*\.\s*delete\s*\(/g) ?? []).length;
 }
+
+/**
+ * 経路から `AttachmentsService::upload` を直接呼んでいる箇所の数（Issue #1361）。
+ * upload は `attachment_wiring::upload_attachment`（保存 → 親をもう一度見る → 親が無ければ取り消す）
+ * だけを通す。直接呼ぶと、保存の間に親が消された（ごみ箱へ入った）添付がその経路でだけ残る。
+ * 入力はコメントと試験のモジュールを除いたソース。
+ */
+export function directAttachmentUploadCalls(src) {
+	return (src.match(/\battachments\s*\.\s*upload\s*\(/g) ?? []).length;
+}

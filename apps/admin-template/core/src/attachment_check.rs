@@ -12,7 +12,10 @@
 //!
 //! The rows and files are compared by `AttachmentsService::check_files`; the
 //! parent records by [`validate_attachment_parent`], so a parent an app adds
-//! there is checked here too.
+//! there is checked here too. A parent that is in the trash (Issue #1361) is
+//! not a missing parent, whatever its resource: its attachments wait there
+//! with it. The trash is read only after the migration history was found to
+//! be this version's, so the table is always there.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -22,7 +25,9 @@ use banto_attachments::{AttachmentRef, AttachmentsService, FileCheck};
 use banto_core::BantoError;
 use banto_storage::Db;
 
-use crate::attachment_wiring::{validate_attachment_parent, AttachmentParents};
+use crate::attachment_wiring::{
+    attachment_parent_in_trash, validate_attachment_parent, AttachmentParents,
+};
 use crate::db::{display_target, is_postgres_url, MIGRATION_SET};
 use crate::events::event_channel;
 use crate::items::ItemsService;
@@ -151,13 +156,21 @@ async fn require_current_schema(db: &Db) -> Result<(), BantoError> {
 
 /// Whether the parent record is missing (`Some(true)`), there (`Some(false)`)
 /// or cannot be looked up (`None`).
+///
+/// A parent in the trash - waiting to be restored or being purged - is
+/// **there** (Issue #1361): its attachments are kept on purpose, and go with
+/// it when it is purged. It is looked up after the parent's own table, so a
+/// record deleted between the two looks is seen in the trash; one restored in
+/// between is caught by the second look of [`compare`].
 async fn parent_is_missing(
     parents: &AttachmentParents,
     row: &AttachmentRef,
 ) -> Result<Option<bool>, BantoError> {
     match validate_attachment_parent(parents, &row.resource, &row.resource_id).await {
         Ok(()) => Ok(Some(false)),
-        Err(BantoError::NotFound { .. }) => Ok(Some(true)),
+        Err(BantoError::NotFound { .. }) => Ok(Some(
+            !attachment_parent_in_trash(parents, &row.resource, &row.resource_id).await?,
+        )),
         Err(BantoError::BadRequest(_) | BantoError::Validation { .. }) => Ok(None),
         Err(err) => Err(err),
     }
