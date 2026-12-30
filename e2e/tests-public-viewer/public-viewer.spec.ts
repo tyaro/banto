@@ -71,6 +71,9 @@ test.describe.serial('Banto viewer-public mode', () => {
 		// viewer role: the grid renders, the create button does not.
 		await expect(page.getByRole('grid')).toBeVisible();
 		await expect(page.getByRole('button', { name: '新規作成' })).toHaveCount(0);
+		// Read-only rows offer "open", never "edit".
+		await expect(page.getByRole('button', { name: /^ID \d+ を開く$/ }).first()).toBeVisible();
+		await expect(page.getByRole('button', { name: /^ID \d+ を編集$/ })).toHaveCount(0);
 		// Allowlist: no admin nav, and settings is not public either.
 		await expect(page.getByRole('link', { name: 'ユーザー管理' })).toHaveCount(0);
 		await expect(page.getByRole('link', { name: '設定' })).toHaveCount(0);
