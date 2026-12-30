@@ -280,6 +280,25 @@ The model is items (`ItemsService::bulk_delete`, `items_bulk_delete` in
   - A conflict deletes nothing and keeps the selection. The decisions are pure
     functions in `lib/resource/bulkDelete.ts`.
 
+## Bulk edit endpoint (optional, Issue #1362)
+
+Sets the same values on the selected records. **There is no list screen for it
+yet** (the provider method and the definition only).
+
+- **Backend**: `POST /api/<resource>/bulk-update` and `<resource>_bulk_update`.
+  Follow `items`: a type that holds only the fields that may be changed.
+- **Provider**: the optional `DataProvider.updateMany?.(resource, { kind: 'ids', items: [{ id, version }], changes })`.
+  The `version` is required; the answer is `{ updated, unchanged }`. The HTTP
+  and Tauri providers return it for every resource, so the method being there
+  does not guarantee support.
+- **Definition**: `bulkEdit: ['status']` names the fields the backend accepts.
+  `readonly`, computed, `file` and `dependsOn` fields, and fields another
+  field's `dependsOn` names, throw when the resource is defined. Unique fields
+  cannot be told from the definition: leave them out.
+- **Failures**: 400, 401, 403, 409 and 422 changed nothing. After a 500, a lost
+  connection or an unreadable answer the result is unknown: read again and do
+  not resend on your own (`bulkEditFailureOf` in `lib/resource/bulkEdit.ts`).
+
 ## Duplicating a record (optional, Issue #1359)
 
 With `duplicate` in the resource definition, the detail form (the page and the list's drawer)

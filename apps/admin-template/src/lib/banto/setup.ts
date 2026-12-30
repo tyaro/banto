@@ -64,6 +64,7 @@ import { addDemoQuotes } from './quotes/demoQuotes';
 // [scaffold:line-items] end
 import { resources } from './resources';
 import { sampleItems } from './sampleData';
+import { itemsDemoBulkUpdate } from './resources/items';
 import { resolveStartupTarget } from './startup';
 import { setStartupStatus, waitForStartupRetry } from './startupState.svelte';
 
@@ -195,7 +196,12 @@ export const bantoReady: Promise<void> = (async () => {
 		// `updatedAt` is a date stored as text, not free text.
 		// #1361: the demo's items go to a trash too, so "undo" works here
 		// (`providers/demoTrash.ts` lists the resources seeded with `trash`).
-		items: { rows: sampleItems, searchFields: ['name'], trash: true }
+		items: {
+			rows: sampleItems,
+			searchFields: ['name'],
+			trash: true,
+			bulkUpdate: itemsDemoBulkUpdate
+		}
 	});
 	// [scaffold:line-items] begin
 	addDemoQuotes(demoDataProvider);

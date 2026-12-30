@@ -7,6 +7,7 @@ import { filterRows, type GridColumn } from '@banto/grid-svelte';
 import { describe, expect, it } from 'vitest';
 import { priceBuckets } from '../dashboard';
 import { presetViewFromUrl, viewFitsFields } from '../../resource/listViews';
+import { bulkEditFieldsOf } from '../../resource/bulkEdit';
 import type { Item } from '../sampleData';
 import {
 	LOW_STOCK_VIEW_ID,
@@ -14,7 +15,8 @@ import {
 	PRICE_BAND_VIEW_ID,
 	itemsResource,
 	priceBandFilters,
-	updatedAfterFilters
+	updatedAfterFilters,
+	itemsDemoBulkUpdate
 } from './items';
 
 const columns = ['price', 'stock', 'updatedAt'].map((id) => ({
@@ -125,5 +127,22 @@ describe('the definition views', () => {
 			const content = presetViewFromUrl(entry, query(links[entry.id] ?? ''))?.content;
 			expect(content && viewFitsFields(content, both)).toBe(true);
 		}
+	});
+});
+
+describe('items bulk edit', () => {
+	it('passes the definition check and names what the demo takes', () => {
+		expect(bulkEditFieldsOf(itemsResource).map((field) => field.name)).toEqual(['stock', 'price']);
+		expect(itemsDemoBulkUpdate?.fields).toEqual(['price', 'stock']);
+	});
+
+	it('the demo checks a row as a single update would', () => {
+		const validate = itemsDemoBulkUpdate!.validate!;
+
+		expect(validate({ name: 'a', price: 1, stock: 0 })).toEqual([]);
+		expect(validate({ name: 'a', price: -1, stock: 1.5 }).map((error) => error.field)).toEqual([
+			'price',
+			'stock'
+		]);
 	});
 });

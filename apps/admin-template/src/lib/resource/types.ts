@@ -11,6 +11,7 @@
  * `resources/items.ts` uses `get label()`: evaluating at module load would
  * freeze the default locale.
  */
+import { assertBulkEdit } from './bulkEdit';
 import type { Component } from 'svelte';
 import type { ResourceDefinition } from '@banto/admin-core';
 import type { FilterState, GridColumn, SortState } from '@banto/grid-svelte';
@@ -271,6 +272,17 @@ export interface AppResourceDefinition extends ResourceDefinition {
 	 */
 	bulkDelete?: boolean;
 	/**
+	 * Offer the list's bulk edit (#1362): the names of the schema fields one
+	 * value can be set on for many records at once. Name ONLY fields the
+	 * resource's backend implements (`POST /api/<resource>/bulk-update` and
+	 * `<resource>_bulk_update`); leave out fields whose value must be unique.
+	 * `readonly`, computed, `file` and `dependsOn` fields, and fields another
+	 * field's `dependsOn` names, are refused when the resource is defined
+	 * (`assertBulkEdit`). Also needs `provider.updateMany` and the edit
+	 * permission (`bulkEditOffered`). Default: not offered.
+	 */
+	bulkEdit?: readonly string[];
+	/**
 	 * The resource's deletes go to the trash and can be undone (#1361,
 	 * trash-design §6). Set it ONLY when the resource's backend does that
 	 * (`POST /api/<resource>/restore` and `<resource>_restore`). With it, a
@@ -309,7 +321,11 @@ export interface AppResourceDefinition extends ResourceDefinition {
 	demoNotes?: () => string[];
 }
 
-/** Type inference helper only - an identity function with no runtime machinery. */
+/**
+ * Type inference helper: returns the definition as it is. Throws for a
+ * `bulkEdit` that names a field it cannot (`assertBulkEdit`).
+ */
 export function defineResource<T extends AppResourceDefinition>(definition: T): T {
+	assertBulkEdit(definition);
 	return definition;
 }

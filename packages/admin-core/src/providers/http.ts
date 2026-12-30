@@ -17,6 +17,8 @@
  * - `deleteMany` -> `POST {base}/api/{resource}/bulk-delete` with the target
  *   body, answers `{ deleted }` (Issue #713; plus `trashIds` from a resource
  *   with the trash, Issue #1361)
+ * - `updateMany` -> `POST {base}/api/{resource}/bulk-update` with the request
+ *   body, answers `{ updated, unchanged }` (Issue #1362)
  * - `restoreMany` -> `POST {base}/api/{resource}/restore` with `{ trashIds }`,
  *   answers `{ restored }` (Issue #1361)
  *
@@ -37,6 +39,8 @@ import type {
 	Identity,
 	IdentityLinkReading,
 	RestoreManyResult,
+	UpdateManyRequest,
+	UpdateManyResult,
 	IdentityRefusalKind,
 	ResolvedAuth,
 	UserManagement
@@ -45,6 +49,7 @@ import { identityRefusalKind, parseUserManagement } from '../provider';
 import type { ListParams, ListResult } from '../types';
 import { ProviderError, StaleAnswerError, type ErrorBody, type NetworkFailure } from '../errors';
 import { adminCoreMessage } from '../messages';
+import { updateManyAnswer, updateManyFailure } from './updateManyAnswer';
 
 const CLIENT_HEADER_NAME = 'X-Banto-Client';
 const CLIENT_HEADER_VALUE = 'banto';
@@ -311,6 +316,8 @@ interface RequestInit {
 	expectNoContent?: boolean;
 	/** With `expectNoContent`: sees the successful response (its headers). A throw is swallowed. */
 	onNoContent?: (response: Response) => void;
+	/** Sees the status of an answer that is not a 2xx, before its body is read. */
+	onRefused?: (status: number) => void;
 }
 
 /** The header a `204` delete carries when the record went to the trash (`TRASH_ID_HEADER`, Issue #1361). */
@@ -346,7 +353,10 @@ export function createHttpDataProvider(options: HttpDataProviderOptions): DataPr
 			},
 			{ timeoutMs, onResult: options.onRequestResult },
 			async (response) => {
-				if (!response.ok) throw await errorFromResponse(response);
+				if (!response.ok) {
+					init.onRefused?.(response.status);
+					throw await errorFromResponse(response);
+				}
 				if (init.expectNoContent) {
 					try {
 						init.onNoContent?.(response);
@@ -400,6 +410,24 @@ export function createHttpDataProvider(options: HttpDataProviderOptions): DataPr
 				method: 'POST',
 				body: target
 			});
+		},
+
+		// Issue #1362. A resource whose server has no such route answers 404/405.
+		async updateMany(resource: string, body: UpdateManyRequest): Promise<UpdateManyResult> {
+			const sent = body.items.length;
+			let answer: unknown;
+			let refused: number | undefined;
+			try {
+				answer = await request<unknown>(`/api/${resource}/bulk-update`, {
+					method: 'POST',
+					body,
+					onRefused: (status) => (refused = status)
+				});
+			} catch (error) {
+				// Also a 2xx whose body is not JSON (the parser's own error).
+				throw updateManyFailure(error, refused);
+			}
+			return updateManyAnswer(answer, sent);
 		},
 
 		// Issue #1361. A resource whose server has no such route answers 404/405.

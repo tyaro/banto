@@ -641,6 +641,20 @@ DB の `datetime('now')` / `now()::text` の値は **UTC** で、SQLite の形�
    条件と件数だけで消す方式は、確認の後に行が入れ替わっても件数が同じなら通って
    しまうので、持たない。
 
+## 一括編集の口（任意、Issue #1362）
+
+選んだレコードに同じ値を入れる口。**一覧の画面はまだ無い**（provider と定義まで）。
+
+- サーバー: `POST /api/<resource>/bulk-update` と `<resource>_bulk_update`。`items` を手本に、変えてよい項目だけの型を作る。
+- provider: 省略可能な `DataProvider.updateMany?.(resource, { kind: 'ids', items: [{ id, version }], changes })`。
+  版は必須で、応答は `{ updated, unchanged }`。HTTP と Tauri の provider はどのリソースにも返すので、
+  メソッドがあっても対応は保証しない。
+- 定義: `bulkEdit: ['status']` に、サーバーが受け付ける項目の名前を書く。`readonly`・計算項目・`file`・
+  `dependsOn` を持つ項目と、ほかの項目の `dependsOn` が挙げる項目は、定義の時点で例外になる。
+  一意の値の項目は定義から分からないので、書かない。
+- 失敗: 400・401・403・409・422 は何も変わっていない。500・通信の切断・読めない応答は結果が分からないので、
+  読み直し、自動では送り直さない（`lib/resource/bulkEdit.ts` の `bulkEditFailureOf`）。
+
 ## レコードの複製（任意、Issue #1359）
 
 リソース定義に `duplicate` を書くと、詳細フォーム（ページと一覧の引き出し）に「複製」ボタンが、
