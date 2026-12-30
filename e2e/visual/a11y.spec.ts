@@ -395,7 +395,7 @@ const OVERLAYS: {
 async function openItemDetail(page: Page): Promise<void> {
 	const panel = page.getByRole('dialog');
 	await expect(async () => {
-		await page.getByRole('button', { name: 'ID 1 を開く', exact: true }).click();
+		await page.getByRole('button', { name: 'ID 1 を編集', exact: true }).click();
 		await expect(panel).toBeVisible({ timeout: 2_000 });
 	}).toPass({ timeout: 30_000 });
 	await expect(panel.getByRole('textbox', { name: '商品名' })).toHaveValue(/.+/);
