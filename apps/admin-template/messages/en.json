@@ -2287,6 +2287,7 @@
   "messageOverrides.trialLeaving": "The language trial has ended. Reloading the page.",
   "trash.nav": "Trash",
   "trash.description": "Deleted records. Select rows and press Restore to put them back.",
+  "trash.more": "Details",
   "trash.purgeAfterNote": "After the \"removed after\" time, a later clean-up removes the row. It is not removed at that exact time.",
   "trash.purgeNote": "\"Delete forever\" means it can no longer be restored from this screen. Backups and the audit log may still hold it. It is not proof of erasure from disk.",
   "trash.demoNotice": "The trash screen is not available in the demo.",

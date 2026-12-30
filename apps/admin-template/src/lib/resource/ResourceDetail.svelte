@@ -930,17 +930,18 @@
 			passwordMessages={passwordInputMessages()}
 			formMessages={formMessages()}
 		>
-			<UnsavedChangesNotice pending={guard.pending} label={m['unsaved.notice']()} />
+			<!-- First, and alone at the left end: away from the save button (DOM order = tab order). -->
 			{#if !isNew && perms.delete}
 				<button
 					type="button"
-					class="banto-btn banto-btn--danger"
+					class="banto-btn banto-btn--danger delete-action"
 					disabled={deleteBlocked}
 					onclick={handleDelete}
 				>
 					{m['common.delete']()}
 				</button>
 			{/if}
+			<UnsavedChangesNotice pending={guard.pending} label={m['unsaved.notice']()} />
 			{@render actions?.()}
 			{#if !isNew && duplicateOffered(def, perms)}
 				<button
@@ -992,6 +993,11 @@
 		border: 0;
 		box-shadow: none;
 		padding: 0;
+	}
+
+	/* Takes the free space of its line in the form's action row. */
+	.delete-action {
+		margin-inline-end: auto;
 	}
 
 	.error-actions {
