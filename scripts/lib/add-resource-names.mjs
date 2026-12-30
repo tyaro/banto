@@ -137,6 +137,16 @@ const RESERVED_TYPE_NAMES = new Set([
 // `machineTokens: true` のときだけ、生成した REST の口が import する型。
 const MACHINE_TYPE_NAMES = new Set(['MachineAccess', 'MachineTokens']);
 
+// `trash: true` のときだけ、生成したサービスのモジュールが import・定義する型（Issue #1361）。
+// 行の型から導く `Deleted<行の型>` は、下の「型の名前が重ならない」検査に足す。
+const TRASH_TYPE_NAMES = new Set([
+	'DeleteResult',
+	'RestoreRequest',
+	'RestoreResult',
+	'TrashEntry',
+	'TrashedRow'
+]);
+
 // 生成した Rust の関数が局所変数に使う名前と、その関数が呼ぶ関数の名前（リソース名・単数形も
 // 局所変数になるので、`get`・`record_write` などを隠すと呼び出しが解決できなくなる）。
 const RESERVED_LOCALS = new Set(
@@ -188,6 +198,13 @@ const FIXED_FUNCTIONS = [
 	'local_today'
 ];
 
+// `trash: true` のときだけ、生成したサービスのモジュールが持つ定数・関数（固定の名前）と、単数形から
+// 導く関数の末尾。ごみ箱のコードは、リソース名・単数形を局所変数に使わないように書いてあるので、
+// 変数名の予約（`MACHINE_LOCALS` に当たるもの）は要らない。
+const TRASH_CONSTANTS = ['MAX_RESTORE_ROWS', 'RESTORE_AUDIT_IDS', 'RESTORE_CONFLICT_MESSAGE'];
+const TRASH_FUNCTIONS = ['trash_entry'];
+const TRASH_SINGULAR_SUFFIXES = ['restore_detail', 'restore_entity_id', 'from_trash'];
+
 // 生成した TypeScript の定義が import・定義する名前（`<camel>Schema`・`<camel>Resource` と重ねない）。
 const FRONTEND_NAMES = ['Table2', 'm', 'defineResource', 'integerValidate'];
 
@@ -210,7 +227,7 @@ const BUILT_IN_FIELDS = new Set(['id', 'updatedAt', 'version']);
 export const FIELD_TYPES = ['text', 'textarea', 'number', 'checkbox', 'date'];
 
 const FIELD_KEYS = new Set(['name', 'type', 'required', 'min', 'max', 'label', 'audit', 'title']);
-const SPEC_KEYS = new Set(['singular', 'label', 'description', 'fields', 'machineTokens']);
+const SPEC_KEYS = new Set(['singular', 'label', 'description', 'fields', 'machineTokens', 'trash']);
 
 /**
  * フィールド定義を渡さないときの既定: 必須の `name`（80 文字まで）だけ。生成器が自分で決めた
@@ -472,10 +489,12 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 		[inputType, '入力の型'],
 		[serviceType, 'サービスの型']
 	];
+	const trash = rawSpec.trash === true;
 	for (const [type, role] of types)
 		if (
 			RESERVED_TYPE_NAMES.has(type) ||
-			(rawSpec.machineTokens === true && MACHINE_TYPE_NAMES.has(type))
+			(rawSpec.machineTokens === true && MACHINE_TYPE_NAMES.has(type)) ||
+			(trash && TRASH_TYPE_NAMES.has(type))
 		)
 			throw new AddResourceError(
 				`${role}の名前 "${type}" は生成したコードが使う型と重なります。` +
@@ -484,18 +503,26 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 						: 'フィールド定義に "singular" を書いて別の名前にしてください。')
 			);
 	// 例: `products` に singular: "products_service" だと、行の型もサービスの型も ProductsService。
+	// 例（trash）: `deleted_foos` に singular: "foos_service" だと、`Deleted<行の型>` もサービスの型も
+	// DeletedFoosService。
 	assertDistinct(
-		types,
+		trash ? [...types, [`Deleted${rowType}`, '削除の結果の型']] : types,
 		'生成する Rust の型の名前',
 		'フィールド定義の "singular" を別の名前にしてください。'
 	);
 	assertDistinct(
 		[
-			...FIXED_FUNCTIONS.map((fn) => [fn, '生成するコードの関数']),
-			...['audit_fields', 'create_detail', 'update_detail', 'delete_detail'].map((suffix) => [
-				`${singular}_${suffix}`,
-				'単数形から導く関数'
-			])
+			...[...FIXED_FUNCTIONS, ...(trash ? TRASH_FUNCTIONS : [])].map((fn) => [
+				fn,
+				'生成するコードの関数'
+			]),
+			...[
+				'audit_fields',
+				'create_detail',
+				'update_detail',
+				'delete_detail',
+				...(trash ? TRASH_SINGULAR_SUFFIXES : [])
+			].map((suffix) => [`${singular}_${suffix}`, '単数形から導く関数'])
 		],
 		'生成する Rust の関数の名前',
 		'フィールド定義の "singular" を別の名前にしてください。'
@@ -522,7 +549,10 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 	// 例: text の `code`（max つき）と number の `codeLen`（max つき）は、どちらも MAX_CODE_LEN を作る。
 	assertDistinct(
 		[
-			...FIXED_CONSTANTS.map((constant) => [constant, '生成するコードの定数']),
+			...[...FIXED_CONSTANTS, ...(trash ? TRASH_CONSTANTS : [])].map((constant) => [
+				constant,
+				'生成するコードの定数'
+			]),
 			...fields.flatMap((field) =>
 				Object.values(field.constants).map((constant) => [constant, `欄 "${field.name}"`])
 			)
@@ -532,6 +562,8 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 	);
 	if (rawSpec.machineTokens !== undefined && typeof rawSpec.machineTokens !== 'boolean')
 		throw new AddResourceError('"machineTokens" は true か false で書いてください。');
+	if (rawSpec.trash !== undefined && typeof rawSpec.trash !== 'boolean')
+		throw new AddResourceError('"trash" は true か false で書いてください。');
 
 	const titles = fields.filter((field) => field.title);
 	if (titles.length > 1)
@@ -556,6 +588,8 @@ export function normalizeSpec(name, rawSpec = DEFAULT_SPEC) {
 		fields,
 		/** 生成する REST の口で機械トークンも受ける（`"machineTokens": true`、Issue #1364）。 */
 		machineTokens: rawSpec.machineTokens === true,
+		/** 削除した行をごみ箱へ入れ、戻す口を生成する（`"trash": true`、Issue #1361）。 */
+		trash,
 		/** 監査の `detail.name` に入れる欄（`title: true` を付けた text。無ければ name を入れない）。 */
 		titleField: titles[0] ?? null,
 		/** 生成したテストが更新で書き換える欄（最初の text / textarea）。監査とは関係しない。 */

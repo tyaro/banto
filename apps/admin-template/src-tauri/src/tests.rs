@@ -9955,12 +9955,13 @@ impl CrateFns {
 }
 
 /// Whether `command` is one of a resource that `pnpm banto add resource`
-/// wrote: its writes are called by the test generated with them
+/// wrote: its writes (the restore of a resource generated with
+/// `"trash": true` among them) are called by the test generated with them
 /// (`a_pending_password_change_is_refused_by_the_<resource>_commands`), and
 /// its two reads, which only a `tauri::State` can call, are checked from the
 /// source.
 fn called_by_its_resources_own_test(command: &str) -> bool {
-    ["_create", "_update", "_delete", "_get", "_list"]
+    ["_create", "_update", "_delete", "_restore", "_get", "_list"]
         .iter()
         .filter_map(|verb| command.strip_suffix(verb))
         .any(|resource| {

@@ -273,19 +273,24 @@ fn changed(rx: &mut broadcast::Receiver<ServerEvent>) -> Vec<String> {
     resources
 }
 
-/// The answer comes from how the services were built, not from a list.
+/// The answer comes from how the services were built, not from a list:
+/// `items` when it was built with the trash, then the resources
+/// `pnpm banto add resource` added with `"trash": true`
+/// (`AppResources::trash_users`).
 #[tokio::test]
 async fn the_resources_are_those_built_with_the_trash() {
-    assert_eq!(bench().await.trash.resources().resources, ["items"]);
-    assert!(bench_with(false)
-        .await
-        .trash
-        .resources()
-        .resources
-        .is_empty());
+    let b = bench().await;
+    let added: Vec<&str> = AppResources::new(&b.db, &b.events)
+        .trash_users()
+        .into_iter()
+        .filter_map(|(name, uses)| uses.then_some(name))
+        .collect();
+    let with_items: Vec<&str> = ["items"].into_iter().chain(added.clone()).collect();
+    assert_eq!(b.trash.resources().resources, with_items);
+    assert_eq!(bench_with(false).await.trash.resources().resources, added);
     assert_eq!(
-        serde_json::to_value(bench().await.trash.resources()).unwrap(),
-        json!({ "resources": ["items"] })
+        serde_json::to_value(b.trash.resources()).unwrap(),
+        json!({ "resources": with_items })
     );
 }
 

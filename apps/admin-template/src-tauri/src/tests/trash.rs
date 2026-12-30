@@ -73,15 +73,23 @@ async fn marked(state: &AppState) -> i64 {
 
 /// Every signed-in role may ask which resources use the trash; without a
 /// session nobody. The answer is made from the state's services: this
-/// state's `items` (when the preset has it) is built without the trash.
+/// state's `items` (when the preset has it) is built without the trash, so
+/// only the resources `pnpm banto add resource` added with `"trash": true`
+/// are named (`AppResources::trash_users`; none in the template as it is).
 #[tokio::test]
 async fn any_role_reads_the_resources() {
     for role in [Role::Admin, Role::Editor, Role::Viewer] {
         let state = state_as(role).await;
+        let added: Vec<&str> = state
+            .resources
+            .trash_users()
+            .into_iter()
+            .filter_map(|(name, uses)| uses.then_some(name))
+            .collect();
         let answer = trash_resources_body(&state).await.expect("resources");
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
-            json!({ "resources": [] })
+            json!({ "resources": added })
         );
         assert!(audit_rows(&state, "denied").await.is_empty());
     }

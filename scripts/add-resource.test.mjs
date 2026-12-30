@@ -691,6 +691,222 @@ test('machineTokens が有効なリソースと無効なリソースは同居で
 	});
 });
 
+test('trash は真偽値だけで、既定は無効', () => {
+	const fields = ORDERS.fields;
+	assert.equal(normalizeSpec('orders', ORDERS).trash, false);
+	assert.equal(normalizeSpec('orders', { fields, trash: false }).trash, false);
+	assert.equal(normalizeSpec('orders', { fields, trash: true }).trash, true);
+	for (const bad of ['true', 1, null, {}])
+		assert.throws(
+			() => normalizeSpec('orders', { fields, trash: bad }),
+			/"trash" は true か false で書いてください。/,
+			JSON.stringify(bad)
+		);
+	// machineTokens とは別々に効く。
+	const both = normalizeSpec('orders', { fields, trash: true, machineTokens: true });
+	assert.deepEqual([both.trash, both.machineTokens], [true, true]);
+});
+
+test('trash のときだけ使う名前との重なりは、有効のときだけ断る', () => {
+	const fields = [{ name: 'note', type: 'text' }];
+	// 有効のときだけ import・定義する型と、行の型の名前が重なる（無効なら今までどおり使える）。
+	for (const [name, type] of [
+		['restore_results', 'RestoreResult'],
+		['restore_requests', 'RestoreRequest'],
+		['delete_results', 'DeleteResult'],
+		['trash_entries', 'TrashEntry'],
+		['trashed_rows', 'TrashedRow']
+	]) {
+		const singular = name === 'trash_entries' ? { singular: 'trash_entry' } : {};
+		assert.equal(normalizeSpec(name, { ...singular, fields }).rowType, type);
+		assert.throws(
+			() => normalizeSpec(name, { ...singular, fields, trash: true }),
+			new RegExp(`"${type}" は生成したコードが使う型と重なります`),
+			name
+		);
+	}
+	// 行の型から導く `Deleted<行の型>` が、サービスの型と同じ名前になる。
+	const clash = { singular: 'foos_service', fields };
+	assert.equal(normalizeSpec('deleted_foos', clash).serviceType, 'DeletedFoosService');
+	assert.throws(
+		() => normalizeSpec('deleted_foos', { ...clash, trash: true }),
+		/"DeletedFoosService" が重なります（サービスの型 と 削除の結果の型）/
+	);
+	// 有効のときだけ持つ定数と、欄から導く定数が重なる。
+	for (const [field, constant] of [
+		[{ name: 'restoreRows', type: 'number', max: 8 }, 'MAX_RESTORE_ROWS'],
+		[{ name: 'restoreAuditIds', type: 'text', max: 8 }, null]
+	]) {
+		const spec = { fields: [...fields, field] };
+		assert.equal(normalizeSpec('orders', spec).trash, false);
+		if (constant === null)
+			assert.equal(normalizeSpec('orders', { ...spec, trash: true }).trash, true);
+		else
+			assert.throws(
+				() => normalizeSpec('orders', { ...spec, trash: true }),
+				new RegExp(`"${constant}" が重なります`)
+			);
+	}
+	// ごみ箱のコードは単数形・リソース名を局所変数に使わないので、その変数と同じ名前でも通る。
+	for (const singular of ['removed', 'row', 'trash_id', 'deleted', 'restored'])
+		assert.equal(normalizeSpec('orders', { singular, fields, trash: true }).singular, singular);
+});
+
+test('trash は無効なら何も変えず、有効ならサービス・REST・Tauri・対応表・定義を変える', () => {
+	withCopy((dir) => {
+		const contents = (plan) =>
+			new Map([...plan.created, ...plan.edited].map(({ file, content }) => [file, content]));
+		const plain = contents(planAddResource(dir, 'orders', ORDERS));
+		const off = contents(planAddResource(dir, 'orders', { ...ORDERS, trash: false }));
+		assert.deepEqual(off, plain);
+		const service = `${APP}/core/src/orders.rs`;
+		const rest = `${APP}/core/src/rest/orders.rs`;
+		const restMod = `${APP}/core/src/rest/mod.rs`;
+		const resources = `${APP}/core/src/resources.rs`;
+		const tauriLib = `${APP}/src-tauri/src/lib.rs`;
+		const tauriTests = `${APP}/src-tauri/src/tests.rs`;
+		const definition = `${APP}/src/lib/banto/resources/orders.ts`;
+		assert.doesNotMatch(plain.get(service), /trash|restore/i);
+		assert.doesNotMatch(plain.get(rest), /trash|restore/i);
+		assert.doesNotMatch(plain.get(definition), /trash/);
+
+		const on = contents(planAddResource(dir, 'orders', { ...ORDERS, trash: true }));
+		assert.deepEqual(
+			[...on.keys()].filter((file) => on.get(file) !== plain.get(file)).sort(),
+			[
+				service,
+				rest,
+				restMod,
+				resources,
+				tauriLib,
+				tauriTests,
+				definition,
+				'scripts/verify-architecture.mjs'
+			].sort()
+		);
+
+		// サービス: 写しは DELETE が返した行から、削除と同じトランザクションで入れる（両方言）。
+		const svc = on.get(service);
+		assert.match(svc, /pub fn with_trash\(mut self\) -> Self/);
+		assert.match(svc, /pub fn uses_trash\(&self\) -> bool/);
+		assert.match(svc, /pub async fn delete_as\(/);
+		assert.match(svc, /pub async fn restore\(&self, trash_ids: &\[i64\]\)/);
+		assert.match(svc, /put_on_sqlite\(&mut tx, RESOURCE, deleted_by, &entries\)/);
+		assert.match(svc, /put_on_postgres\(&mut tx, RESOURCE, deleted_by, &entries\)/);
+		assert.match(svc, /take_on_sqlite, sql, trash_ids\)/);
+		assert.match(svc, /take_on_postgres,\n/);
+		// 今までの形の削除は残り、delete_as を呼ぶ。
+		assert.match(
+			svc,
+			/pub async fn delete_returning_previous\(\s*&self,\s*id: i64,\s*expected_version: Option<i64>,\s*\) -> Result<Order, BantoError> \{\s*self\.delete_as\(id, expected_version, None\)/
+		);
+		// 戻す INSERT は id・version まで含む全部の列（ORDERS は 8 欄 + id・updated_at・version）。
+		const insert = svc.match(/"INSERT INTO orders \(id, ([^)]*)\) VALUES \(([^)]*)\)"/);
+		assert.ok(insert, '戻す INSERT が無い');
+		assert.match(insert[1], /^customer_name, .*, updated_at, version$/);
+		assert.equal(insert[2].split(', ').length, ORDERS.fields.length + 3);
+		// 一覧に出す名前は title: true の欄。
+		assert.match(svc, /title: row\.customer_name\.clone\(\),/);
+		// items のファイルには依存しない（display プリセットで消える）。
+		for (const file of [service, rest]) assert.doesNotMatch(on.get(file), /items/);
+
+		// REST: 削除は 204 のままヘッダーを足し、戻す口は書き込みの router に入る。
+		assert.match(on.get(rest), /crate::trash_wiring::TRASH_ID_HEADER/);
+		assert.match(on.get(rest), /\.delete_as\(id, query\.version, Some\(&actor\.username\)\)/);
+		assert.match(on.get(rest), /\.route\("\/api\/orders\/restore", post\(orders_restore\)\)/);
+		assert.doesNotMatch(on.get(rest), /MACHINE_ROUTES/);
+		assert.match(on.get(restMod), /\| POST {3}\| `\/api\/orders\/restore` \| `\{ trashIds \}` \|/);
+
+		// 差し込み: with_trash()、trash_users の 1 行、Tauri のコマンドと登録、対応表、定義。
+		assert.match(
+			on.get(resources),
+			/orders: crate::orders::OrdersService::new\(db\.clone\(\)\)\n\s+\.with_events\(events\.clone\(\)\)\n\s+\.with_trash\(\),/
+		);
+		assert.match(
+			on.get(resources),
+			/\("orders", self\.orders\.uses_trash\(\)\),\n\s+\/\/ \[banto:add-resource:trash-users\]/
+		);
+		assert.doesNotMatch(plain.get(resources), /self\.orders\.uses_trash/);
+		assert.match(
+			on.get(tauriLib),
+			/async fn orders_restore\(\s*state: State<'_, AppState>,\s*trash_ids: Vec<i64>,/
+		);
+		assert.match(on.get(tauriLib), /\n {12}orders_restore,\n/);
+		assert.match(
+			on.get(tauriLib),
+			/-> Result<Option<admin_template_core::orders::DeleteResult>, BantoError>/
+		);
+		assert.match(on.get(tauriTests), /orders_restore_body\(&state, vec!\[1\]\)/);
+		assert.match(
+			on.get('scripts/verify-architecture.mjs'),
+			/\{ tauri: 'orders_restore', rest: 'POST \/api\/orders\/restore', role: 'Editor' \},?\n/
+		);
+		assert.match(on.get(definition), /\n\ttrash: true,\n/);
+
+		// title の欄が無いリソースは、行の id を一覧の名前にする。
+		const untitled = { fields: [{ name: 'note', type: 'text' }], trash: true };
+		assert.match(
+			contents(planAddResource(dir, 'notes', untitled)).get(`${APP}/core/src/notes.rs`),
+			/title: row\.id\.to_string\(\),/
+		);
+
+		// trash-users のアンカーが無いテンプレートでも、trash を使わないリソースは今までどおり生成できる。
+		const full = path.join(dir, resources);
+		fs.writeFileSync(
+			full,
+			fs.readFileSync(full, 'utf8').replace('[banto:add-resource:trash-users]', '[removed]')
+		);
+		assert.deepEqual(
+			contents(planAddResource(dir, 'orders', ORDERS)).get(service),
+			plain.get(service)
+		);
+		assert.throws(
+			() => planAddResource(dir, 'orders', { ...ORDERS, trash: true }),
+			/resources\.rs: アンカー .*trash-users.* が見つかりません/
+		);
+	});
+});
+
+test('trash と machineTokens は併用でき、有効なリソースと無効なリソースは同居できる', () => {
+	withCopy((dir) => {
+		applyPlan(dir, planAddResource(dir, 'orders', ORDERS));
+		applyPlan(dir, planAddResource(dir, 'memos', { ...ORDERS, trash: true }));
+		applyPlan(dir, planAddResource(dir, 'gauges', { ...ORDERS, trash: true, machineTokens: true }));
+		const resources = read(dir, `${APP}/core/src/resources.rs`);
+		assert.match(
+			resources,
+			/\("memos", self\.memos\.uses_trash\(\)\),\n\s+\("gauges", self\.gauges\.uses_trash\(\)\),\n\s+\/\/ \[banto:add-resource:trash-users\]/
+		);
+		assert.doesNotMatch(resources, /"orders"/);
+		assert.match(
+			resources,
+			/orders: crate::orders::OrdersService::new\(db\.clone\(\)\)\n\s+\.with_events\(events\.clone\(\)\),/
+		);
+		assert.doesNotMatch(read(dir, `${APP}/core/src/orders.rs`), /trash/i);
+		assert.doesNotMatch(read(dir, `${APP}/core/src/rest/orders.rs`), /trash|restore/i);
+
+		// 併用: 機械トークンは削除までで、戻す口は許可表に入らない（試験も出る）。
+		const gauges = read(dir, `${APP}/core/src/rest/gauges.rs`);
+		const routes = gauges.match(/const MACHINE_ROUTES: &\[\(&str, &str\)\] = &\[\n([\s\S]*?)\];/);
+		assert.ok(routes, 'MACHINE_ROUTES が無い');
+		assert.match(routes[1], /\("DELETE", "\/api\/gauges\/\{id\}"\)/);
+		assert.doesNotMatch(routes[1], /restore/);
+		assert.match(gauges, /\.route\("\/api\/gauges\/restore", post\(gauges_restore\)\)/);
+		assert.match(gauges, /async fn a_machine_token_deletes_into_the_trash_but_cannot_restore\(\)/);
+		// 機械トークンを使わないリソースには、その試験を出さない。
+		const memos = read(dir, `${APP}/core/src/rest/memos.rs`);
+		assert.doesNotMatch(memos, /machine|MACHINE/i);
+		assert.match(
+			memos,
+			/async fn a_viewer_cannot_restore_and_the_refusal_is_recorded_as_denied\(\)/
+		);
+		assert.match(
+			read(dir, `${APP}/core/src/rest/mod.rs`),
+			/gauges::gauges_router\(\s*resources\.gauges\.clone\(\),\s*banto_server::routes::machine_tokens::MachineTokens::from_env/
+		);
+	});
+});
+
 test('アンカーが 1 つでも欠けていれば、全部の理由を出して何も書かない', () => {
 	withCopy((dir) => {
 		// 2 つのファイルからアンカーを消す（1 つ目で止まらず、両方を報告すること）。

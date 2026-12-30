@@ -76,7 +76,11 @@ ${spec.fields.map((field) => schemaField(spec, field)).join(',\n')},
 export const ${camel}Resource = defineResource({
 	name: '${name}',
 	path: '/${kebab}',
-${description}	// #1359: add fields that must not be repeated to \`duplicate: { exclude: [...] }\`.
+${description}${
+		spec.trash
+			? `\t// #1361: a deleted row goes to the trash (\`${spec.serviceType}::with_trash()\`) and\n\t// both transports can restore it (\`rest/${name}.rs\`, \`${name}_restore\`).\n\ttrash: true,\n`
+			: ''
+	}	// #1359: add fields that must not be repeated to \`duplicate: { exclude: [...] }\`.
 	duplicate: true,
 	nav: {
 		icon: Table2,

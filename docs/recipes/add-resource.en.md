@@ -73,6 +73,8 @@ pnpm banto add resource orders --dry-run             # print what it would write
 
 - **Machine tokens are off by default.** With `"machineTokens": true` (a boolean at the top level
   of the definition) the REST routes also accept machine tokens; see the next section.
+- **The trash is off by default.** With `"trash": true` a delete goes to the trash and a restore
+  route is generated; see "Keeping deleted rows in the trash" below.
 
 The field definition format (a JSON file close to `FormSchema`'s `fields`), the list of
 generated files and the anchor table are in the Japanese
@@ -127,14 +129,50 @@ the repository and compare). `rest/items.rs` uses the same shared middleware.
 Do not list a route guarded by a per-user permission (`require_permission`): a machine token has no
 permissions, so it cannot pass.
 
+### Keeping deleted rows in the trash (`trash`)
+
+With `"trash": true` a delete of the resource goes to the trash (#1361) and can be restored. The
+trash table, the retention period (30 days), purging and the admin's trash screen are part of the
+template already; a generated resource uses them.
+
+| What changes | How                                                                                                                                                                         |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Service      | `with_trash()`, `uses_trash()`, `delete_as(id, version, deleted_by)` (the removed row and its trash id), `restore(trash_ids)`. `delete_returning_previous` keeps its shape  |
+| REST         | `DELETE /api/<name>/{id}` still answers `204`, now with the header `X-Banto-Trash-Id`. New: `POST /api/<name>/restore` (`{ trashIds }` -> `{ restored }`, editor and above) |
+| Tauri        | `<name>_delete` answers `{ trashId }`. New: `<name>_restore` (argument `trashIds`)                                                                                          |
+| Wiring       | `.with_trash()` in `AppResources::new`, one line in `AppResources::trash_users()`, the route table rows, `DUAL_PATH` of `verify-architecture`                               |
+| Screens      | `trash: true` in the definition: a single delete is no longer confirmed and its toast offers "undo"; the row also shows up in the admin's trash screen                      |
+
+- The copy is made from the row the delete actually removed, in the same transaction. A stale
+  version (`409`) or a missing row (`404`) puts nothing in the trash.
+- A restored row has the same `id`, `version`, `updated_at` and values. One request restores all
+  of its rows or none: an id that is not in the trash is `404`, a taken `id` or unique value is
+  `409`, a copy that no longer fits the row type is `422` (`field`: `trashIds`), and no id, more
+  than 1,000 ids or the same id twice is `400`.
+- One `restore` audit entry per request (row ids only, nothing of the copies).
+- The name shown in the trash list is the field marked `title: true`, or the row id when there is
+  none (only an admin can read the trash list).
+- It works together with `machineTokens`. A machine token's delete goes to the trash under the
+  token's name; the restore route is not in `MACHINE_ROUTES`, so a machine token gets `401`.
+- Nothing is added to the demo (InMemory): there the delete is confirmed and final, as before.
+- Bulk delete is not generated.
+- Without the key, or with `false`, the output is the same as before.
+
+The generator copies the parent row only, so do not use it for a resource with child rows
+([line-items.md](line-items.md), in Japanese), and a resource with attachments needs the extra
+wiring `items` has. How to add the trash to a resource you already have, and what to check after a
+purge, is in the Japanese
+[add-resource.md](add-resource.md#ごみ箱を使うtrash).
+
 CI checks generate-then-build (`Generate resource → check` in `template-acceptance.yml`): it
 generates `orders` from `scripts/fixtures/add-resource/orders.json` (all five types, required and
-optional, `audit`, `title`, min/max) and `sensors` from `sensors.json` (`machineTokens: true`) into a
-clean copy, then runs `pnpm verify:architecture`,
+optional, `audit`, `title`, min/max), `sensors` from `sensors.json` (`machineTokens: true`) and
+`memos` from `memos.json` (`trash: true`) into a clean copy, then runs `pnpm verify:architecture`,
 `pnpm --filter admin-template check`, `cargo test` (core and src-tauri). Finally it runs `pnpm build`,
 builds `banto-serve`, and runs `pnpm e2e:add-resource` (`e2e/tests-add-resource/`): first-run
 setup, open the `orders` list from the nav, create one record through the form, see the row in the
-list (Playwright). That spec only works in a generated copy and is not part of the regular
+list; then delete a `memos` record on screen, press "undo" and see it back in the list
+(Playwright). That spec only works in a generated copy and is not part of the regular
 `pnpm e2e`.
 
 ## Checklist (in order of execution)

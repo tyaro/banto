@@ -1,0 +1,33 @@
+{
+  "label": { "ja": "メモ", "en": "Memos" },
+  "trash": true,
+  "fields": [
+    {
+      "name": "subject",
+      "type": "text",
+      "required": true,
+      "max": 80,
+      "audit": true,
+      "title": true,
+      "label": { "ja": "件名", "en": "Subject" }
+    },
+    { "name": "body", "type": "textarea", "max": 400 },
+    {
+      "name": "priority",
+      "type": "number",
+      "required": true,
+      "min": 1,
+      "max": 5,
+      "label": { "ja": "優先度", "en": "Priority" }
+    },
+    { "name": "pages", "type": "number", "min": 0 },
+    { "name": "pinned", "type": "checkbox" },
+    {
+      "name": "writtenOn",
+      "type": "date",
+      "required": true,
+      "label": { "ja": "記入日", "en": "Written on" }
+    },
+    { "name": "dueOn", "type": "date" }
+  ]
+}

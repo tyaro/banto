@@ -13,6 +13,18 @@
 
 ## 未リリース
 
+### 自分のリソースをごみ箱に入れる（#1361）
+
+- **これから生成するリソース**: 定義に `"trash": true` を書く（既定は無効。書かなければ生成物は今までと同じ）。
+  使うには、先に下の項の migration・ごみ箱の口・画面を取り込み、`core/src/resources.rs` の `trash_users()` に
+  目印 `// [banto:add-resource:trash-users]` を置く。目印が無いと、ごみ箱を使う生成だけが止まる。
+- **生成済みのリソース・手で書いたリソース**: 生成し直しはできない。手で直す所の一覧は
+  [レシピ](recipes/add-resource.md#ごみ箱を使うtrash)にある。何もしなければ、削除は今までどおり。
+- **子の表がある親と、添付を付けるリソース**は、生成したままでは足りない（レシピの「生成器が扱わないもの」）。
+- **試験をコピーした下流**: ごみ箱を使うリソースの一覧を固定値で比べていた試験を直した
+  （`core/src/rest/tests/trash.rs`・`core/src/trash_wiring_tests.rs`・`src-tauri/src/tests.rs`・`src-tauri/src/tests/trash.rs`）。
+  古いままだと、ごみ箱を使うリソースを足したときに落ちる。
+
 ### ごみ箱の画面の取り込み（#1361）
 
 - **写すもの**（コピーしたテンプレート）: `src/routes/(app)/trash/`（全部）、`src/lib/banto/trashAdmin.ts`・

@@ -231,9 +231,24 @@ async fn any_role_reads_the_resources_and_a_machine_token_does_not() {
             .unwrap()
             .iter()
             .all(|name| name.is_string()));
-        // [scaffold:items] begin
-        assert_eq!(body, json!({ "resources": ["items"] }));
-        // [scaffold:items] end
+        // The resources written by hand, then those `pnpm banto add resource`
+        // added with `"trash": true` (`AppResources::trash_users`).
+        let by_hand: Vec<&str> = vec![
+            // [scaffold:items] begin
+            "items",
+            // [scaffold:items] end
+        ];
+        let (events, _rx) = broadcast::channel(1);
+        let expected: Vec<&str> = by_hand
+            .into_iter()
+            .chain(
+                AppResources::new(&b.db, &events)
+                    .trash_users()
+                    .into_iter()
+                    .filter_map(|(name, uses)| uses.then_some(name)),
+            )
+            .collect();
+        assert_eq!(body, json!({ "resources": expected }));
     }
     assert_eq!(b.resources(None).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(

@@ -178,8 +178,19 @@ export function planAddResource(root, name, rawSpec = DEFAULT_SPEC) {
 			slot: 'resource-init',
 			text:
 				`            ${spec.name}: crate::${spec.name}::${spec.serviceType}::new(db.clone())\n` +
-				`                .with_events(events.clone()),`
+				`                .with_events(events.clone())${spec.trash ? '\n                .with_trash()' : ''},`
 		},
+		// `trash`（#1361）: `GET /api/trash/resources` が答えるリソースに足す。無効のときはこの
+		// アンカーを探さない（アンカーの無い古いテンプレートでも、今までどおり生成できる）。
+		...(spec.trash
+			? [
+					{
+						file: `${CORE}/src/resources.rs`,
+						slot: 'trash-users',
+						text: `            ("${spec.name}", self.${spec.name}.uses_trash()),`
+					}
+				]
+			: []),
 		{ file: `${CORE}/src/rest/mod.rs`, slot: 'route-table', text: routeTableRows(spec) },
 		{ file: `${CORE}/src/rest/mod.rs`, slot: 'rest-mod', text: `mod ${spec.name};` },
 		{
@@ -203,7 +214,10 @@ export function planAddResource(root, name, rawSpec = DEFAULT_SPEC) {
 			text: [
 				`\t\t{ tauri: '${spec.name}_create', rest: 'POST /api/${spec.name}', role: 'Editor' },`,
 				`\t\t{ tauri: '${spec.name}_update', rest: 'PUT /api/${spec.name}/{id}', role: 'Editor' },`,
-				`\t\t{ tauri: '${spec.name}_delete', rest: 'DELETE /api/${spec.name}/{id}', role: 'Editor' }`
+				`\t\t{ tauri: '${spec.name}_delete', rest: 'DELETE /api/${spec.name}/{id}', role: 'Editor' }` +
+					(spec.trash
+						? `,\n\t\t{ tauri: '${spec.name}_restore', rest: 'POST /api/${spec.name}/restore', role: 'Editor' }`
+						: '')
 			].join('\n')
 		},
 		{
