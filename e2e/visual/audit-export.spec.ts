@@ -5,7 +5,10 @@ import { filterButton } from '../grid-filter-button';
 test.use({ timezoneId: 'Asia/Tokyo' });
 
 /** A stubbed server's audit log screen, signed in as an admin. */
-async function serveAuditLog(page: Page, list: 'empty' | 'fails' = 'empty'): Promise<void> {
+async function serveAuditLog(
+	page: Page,
+	list: 'empty' | 'fails' | object[] = 'empty'
+): Promise<void> {
 	await page.addInitScript(() => {
 		sessionStorage.setItem('banto.auth.token', 'admin-session');
 		localStorage.setItem('banto.locale', 'ja');
@@ -28,7 +31,12 @@ async function serveAuditLog(page: Page, list: 'empty' | 'fails' = 'empty'): Pro
 			case '/api/audit-log/list':
 				return list === 'fails'
 					? route.fulfill({ status: 500, json: { kind: 'other', message: 'e2e: list failed' } })
-					: route.fulfill({ json: { rows: [], totalCount: 0, asOfId: 1 } });
+					: route.fulfill({
+							json:
+								list === 'empty'
+									? { rows: [], totalCount: 0, asOfId: 1 }
+									: { rows: list, totalCount: list.length, asOfId: list.length }
+						});
 			case '/api/audit-log/export':
 				return route.fulfill({ json: { rows: [], totalCount: 5001, limit: 5000 } });
 			default:
@@ -103,4 +111,48 @@ test('a failed audit log read stays visible outside the fold at 375px', async ({
 	expect(await overflow()).toBeLessThanOrEqual(0);
 	// The open notes leave the grid usable.
 	expect((await page.getByRole('grid').boundingBox())!.height).toBeGreaterThan(200);
+});
+
+// The left bar of a failed or selected row takes no width, and the detail names
+// the stored values in words (an unknown one stays as it is).
+test('failed and selected rows keep the columns in line', async ({ page }) => {
+	const row = (id: number, result: string, resource: string, actorKind: string) => ({
+		id,
+		ts: '2026-12-19 01:00:00',
+		actorUsername: 'sato',
+		actorId: 2,
+		actorRole: 'editor',
+		actorKind,
+		actorUid: null,
+		action: 'update',
+		resource,
+		entityId: '1',
+		detail: null,
+		origin: 'rest',
+		result
+	});
+	await serveAuditLog(page, [
+		row(3, 'ok', 'items', 'account'),
+		row(2, 'failed', 'users', 'grant:device_panel'),
+		row(1, 'denied', 'orders', 'grant:commissioning')
+	]);
+	await page.goto('/audit-log');
+	const cells = page.locator('[data-cell-field="ts"][role="gridcell"]');
+	await expect(cells).toHaveCount(3);
+	const xs = async () =>
+		Promise.all([0, 1, 2].map(async (i) => (await cells.nth(i).boundingBox())!.x));
+	const before = await xs();
+	expect(new Set(before).size).toBe(1);
+	const header = page.getByRole('columnheader', { name: '時刻' });
+	expect((await header.boundingBox())!.x).toBe(before[0]);
+
+	await cells.nth(2).click();
+	expect(await xs()).toEqual(before);
+	const detail = page.locator('section.detail');
+	await expect(detail).toContainText('orders');
+	await expect(detail).toContainText('grant:commissioning');
+	await cells.nth(1).click();
+	expect(await xs()).toEqual(before);
+	await expect(detail).toContainText('ユーザー（users）');
+	await expect(detail).toContainText('登録端末（device_panel）');
 });

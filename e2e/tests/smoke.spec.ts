@@ -799,7 +799,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(activeFilters.getByText('記録先ID')).toBeVisible();
 		await expect(activeFilters.getByRole('button', { name: 'すべて解除' })).toBeVisible();
 		await expect(page.getByTestId('audit-count-note')).toContainText(/\d/);
-		await expect(rowWithText(page, 'items').first()).toBeVisible();
+		await expect(rowWithText(page, '商品').first()).toBeVisible();
 		// Every row shown belongs to this record: no other item's history. The
 		// whole cell text must equal the id (a string `hasNotText` is a substring
 		// match, so id 1 would let 10 / 100 through).
@@ -4439,7 +4439,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		// resource-only filter is applied, or nothing would match.
 		await clearColumnFilter(page, 'アクション');
 		await applyColumnFilter(page, 'リソース', 'items');
-		await expect(rowWithText(page, 'items').first()).toBeVisible();
+		await expect(rowWithText(page, '商品').first()).toBeVisible();
 	});
 
 	test('7a. audit log: a 0-row filter recovers when cleared, and reload shows failures and new records', async () => {
