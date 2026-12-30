@@ -326,6 +326,10 @@ export async function sendBulkEdit(
 	if (!deps.canSend()) return { kind: 'stale' };
 	try {
 		const { updated, unchanged } = await deps.updateMany({ kind: 'ids', items, changes });
+		// The provider may be the app's own: counts that do not add up to the
+		// records sent are not a success to report.
+		const counts = [updated, unchanged].every((n) => Number.isSafeInteger(n) && n >= 0);
+		if (!counts || updated + unchanged !== items.length) return { kind: 'unknown' };
 		return { kind: 'done', updated, unchanged };
 	} catch (err) {
 		return bulkEditFailureOf(err);

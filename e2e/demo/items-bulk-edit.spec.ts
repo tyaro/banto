@@ -191,3 +191,23 @@ test('items: a row changed after it was selected refuses the whole edit (409)', 
 	await dialog.getByRole('button', { name: '2件を更新' }).click();
 	await expect(page.getByText('2件を更新しました', { exact: true })).toBeVisible();
 });
+
+test('items: in English every control of the dialog has an English name', async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem('banto.locale', 'en'));
+	await page.goto('/items');
+	const box = page.getByRole('grid').first().getByRole('checkbox').nth(1);
+	await expect(box).toBeVisible({ timeout: 60_000 });
+	const open = page.getByRole('button', { name: 'Edit selected', exact: true });
+	// Late hydration, as in `selectTwo`.
+	await expect(async () => {
+		if (!(await box.isChecked())) await box.click();
+		await expect(open).toBeVisible({ timeout: 2_000 });
+	}).toPass({ timeout: 60_000 });
+	await open.click();
+	const dialog = page.getByRole('dialog', { name: 'Edit selected items' });
+	await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+	const names = await dialog
+		.getByRole('button')
+		.evaluateAll((all) => all.map((el) => el.getAttribute('aria-label') ?? el.textContent ?? ''));
+	expect(names.join(' ')).not.toMatch(/[\u3040-\u30ff\u4e00-\u9fff]/);
+});

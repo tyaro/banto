@@ -2704,14 +2704,16 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				expect(after).toMatchObject({ price: 100, stock: 77, version: 2 });
 			}
 			// One `update` row per record, with what changed (the record's history).
-			await page.goto(`/items?id=${ids[0]}`);
-			const drawer = page.getByRole('dialog');
-			await drawer.getByRole('tab', { name: '履歴', exact: true }).click();
-			const history = drawer.getByRole('table', { name: /履歴/ });
-			await expect(history.getByRole('cell', { name: '更新', exact: true })).toHaveCount(1);
-			await expect(history).toContainText('77');
-			await page.keyboard.press('Escape');
-			await expect(drawer).toBeHidden();
+			for (const id of ids) {
+				await page.goto(`/items?id=${id}`);
+				const drawer = page.getByRole('dialog');
+				await drawer.getByRole('tab', { name: '履歴', exact: true }).click();
+				const history = drawer.getByRole('table', { name: /履歴/ });
+				await expect(history.getByRole('cell', { name: '更新', exact: true })).toHaveCount(1);
+				await expect(history).toContainText('77');
+				await page.keyboard.press('Escape');
+				await expect(drawer).toBeHidden();
+			}
 		} finally {
 			// Keep the item count at its seed baseline for later scenarios.
 			for (const id of ids) await api('DELETE', `/api/items/${id}`);

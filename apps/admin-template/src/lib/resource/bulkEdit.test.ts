@@ -380,6 +380,23 @@ describe('sendBulkEdit', () => {
 		expect(updateMany).not.toHaveBeenCalled();
 	});
 
+	it('counts that do not add up to the records sent are not a success', async () => {
+		const three = [1, 2, 3].map((id) => ({ id, version: 1 }));
+		for (const [updated, unchanged] of [
+			[1, 0],
+			[4, 0],
+			[4, -1],
+			[1.5, 1.5],
+			[Number.NaN, 3]
+		]) {
+			const updateMany = vi.fn(async () => ({ updated, unchanged }));
+			await expect(
+				sendBulkEdit(three, changes, { updateMany, canSend: () => true })
+			).resolves.toEqual({ kind: 'unknown' });
+			expect(updateMany).toHaveBeenCalledTimes(1);
+		}
+	});
+
 	it('never sends again when the answer is lost', async () => {
 		const updateMany = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
 		await expect(

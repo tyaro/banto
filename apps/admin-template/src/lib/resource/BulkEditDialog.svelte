@@ -232,6 +232,7 @@
 <Modal
 	{open}
 	title={m['resource.bulkEditTitle']()}
+	messages={{ overlayClose: () => m['common.close']() }}
 	width="480px"
 	onRequestClose={() => phase !== 'sending'}
 	onclose={() => (open = false)}
