@@ -792,9 +792,10 @@
 			// `destroyed`: the page may have gone while the dialog was open (the
 			// host cancels on navigation; this is the second guard).
 			if (!confirmed || destroyed) return;
-			if (!isCurrentSessionScope(sentAs) || !perms.delete) return;
+			if (!isCurrentSessionScope(sentAs) || !perms.delete || deleteBlocked) return;
 			// Not the record that was named any more: ask again, about this one.
-			if (base !== asked) return deleteRecord(form, byPointer);
+			// `false`: always with the dialog, whatever else has changed meanwhile.
+			if (base !== asked) return deleteRecord(form, false);
 		}
 		// Issue #638: delete only the record this form shows; a refusal
 		// (someone changed it meanwhile) shows their record instead.
