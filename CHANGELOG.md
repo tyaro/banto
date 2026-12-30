@@ -24,6 +24,119 @@
 
 ## [16.0.0] - 2026-12-30
 
+**v16.0.0 — エラーのトーストは閉じるまで残り、DB の内部エラーの応答の文が定型の文に変わりました。あわせて、アカウントの無効化とパスワード変更の強制、ログイン中のセッションの一覧と強制ログアウト、ごみ箱などを足しました。** 版の種類: major（破壊的）。公開 API の削除・改名はありません。次の 2 つは、タグを上げるだけで既定の動き・値が変わるので、[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の「既存の機能のままで実行時の値・意味が変わるものは `major`」に当たります。
+
+1. `@banto/ui` の `createToastStore()`: エラーのトーストが 4 秒で消えず、閉じるまで残ります（#1326）。
+2. `BantoError::Storage` の応答の `message` が、DB の文から定型の文 `internal error (id: …)` に変わります（#1328）。
+
+派生アプリへの影響: **`UsersService` を使うアプリ（テンプレートのコピーを含む）は、タグを上げるだけでは済みません。** 標準の組の migration **0022・0023・0024** を先に入れてください（無いと利用者の一覧などが失敗します）。使わないアプリは、下の A の型と動きの変化を確かめてください。
+
+| 経路                             | 影響 | 内容                                                                                                                               |
+| -------------------------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| A. 依存（`@banto/*`・`banto-*`） | あり | `v15.1.0` → `v16.0.0`（npm と Rust を同じタグに）。既定の動きの変化 2 件（major の理由）、型の追従、Rust 1.95 以上                 |
+| B. コピーしたテンプレート        | あり | 不具合の修正と新しい機能。取り込むと起動の条件と `items` の削除の動きが変わる                                                      |
+| C. DB・設定・配布資産            | あり | 標準の組の migration 0022〜0026、参加の組の 0011（SQLite・PostgreSQL）。適用した DB は旧版に戻せない（更新前のバックアップが要る） |
+
+手順は [更新手順・例 31](docs/upgrading.md#例-31-v1510--v1600アカウントの無効化ごみ箱などと既定の動きの変更)、特定の下流向けの注意は [下流の追従メモ](docs/downstream-notes.md#v1600) にあります。
+
+### A. 共通パッケージ・クレート
+
+- 更新: `v15.1.0` → `v16.0.0`（npm と Rust を同じタグに）。
+- Rust の最低版は 1.95 です。これより古いと、cargo がコンパイルの前に止まります（#1341）。
+- 削除・改名した公開 API: なし。
+
+**Rust の型の追従**（コンパイルが落ちる所）:
+
+| 型                                                                                     | 変わった所                                                | 直し方                                                            |
+| -------------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------- |
+| `banto_admin_services::backup::BackupInfo`                                             | 欄 `version` が増えた                                     | 構造体リテラルで作る所、`..` なしで分解する所に足す               |
+| `banto_admin_services::users::UserSummary`                                             | 欄 `disabled_at`・`last_login_at`・`must_change_password` | 組み立てるなら `None`・`None`・`false`。`..` なしの分解にも足す   |
+| `banto_server::LoginOutcome`・`banto_admin_services::identity::LoginOutcome`（列挙型） | `PasswordChangeRequired` が増えた                         | `_` なしの `match` に枝を足す（ログインや証明の発行を通さない側） |
+
+**TypeScript の型の追従**:
+
+- `AttachmentsMessages`（`@banto/attachments`）: 任意のキー `uploadFailed`・`folderRefused`・`dropHint`・`addHint`・`pastedName`・`uploadAmount`・`uploadProcessing`・`open`。`Required<AttachmentsMessages>` を全部埋めるアプリは足します。
+- `FileFieldMessages`（`@banto/forms`）: キー `folderRefused`・`dropHint`・`addHint`・`pastedName`・`uploadAmount`・`uploadProcessing`。この型の全部を実装している所は足します。
+- `AttachmentsClient.upload`・`FileFieldClient.upload`: 任意の第 4 引数 `onProgress(sentBytes, totalBytes)`。3 引数の実装はそのまま使えます。第 4 引数に別の型を持つ関数をそのまま渡していると、型が合いません。
+- `FieldDef.search` は常に 3 引数（3 つ目は `values`）で呼ばれます。呼び出しの引数まで検査する試験は直します。
+- `AdminCoreMessages` は変わりません。内部エラーの文 `internalError` は任意（`AdminCoreExtraMessages`）で、渡さなければ日本語の既定が出ます。多言語のアプリは足してください。
+
+**タグを上げるだけで変わる動き**:
+
+- エラーのトースト（上の 1）。時間で消したいエラーは `push` の `durationMs` を指定します。同じ文の残るトーストは 1 つにまとまります。
+- `kind: "storage"` の `message`（上の 2。REST・Tauri とも）。文面で分岐・表示している所を直します。`banto_storage::storage_error` が作る文字列では、DB のコードが末尾の `(code N)` に移りました。自分で `BantoError::Other(e.to_string())` と書いた内部のエラーは、今も本文にそのまま出ます。
+- `@banto/admin-core` の一覧・フォームなどは、要求を始めた利用者がログアウトした・別の利用者になった後の通知を出しません（#1326）。
+- `BantoForm` は、送信が検証で止まると最初の不正な項目へフォーカスを移して件数を読み上げ、必須の入力に `aria-required` を付けます（#1349）。
+- 添付のパネルと `file` 欄に、ドラッグ&ドロップ・貼り付け・進捗の表示が付き、案内が 1 行増えます（#1355）。画面の基準画像は作り直してください。
+- glass の見た目が変わります（ぼかしが効くようになる）。
+- `users_router` に `PUT /api/users/{id}/disabled`・`PUT /api/users/{id}/must-change-password`・`POST /api/users/{id}/end-sessions` が増えます。
+- バックアップの取り込み（`import_from_bytes`）で、作成時に付ける形の名前のファイルは、先頭に `imported-` が付きます（#1331）。
+
+依存を上げずに留まれるか: できます（`v15.1.0` のタグに固定したまま使えます）。ただし下の「セキュリティ」の修正は入りません。
+
+### B. コピーしたテンプレート
+
+対象は `git diff --stat v15.1.0 v16.0.0 -- apps/admin-template` で確かめます。ファイルと手順の詳しい内容は、下の「変更の一覧」の各項の「B」にあります。
+
+- **UsersService を使うなら必須**: migration 0022〜0024（C）。
+- **不具合の修正（取り込みを勧める）**: 読み込みの失敗の表示（#1326・#1328）、エラーのトーストを利用者の切り替えで消す（#1326）、CSV の Shift_JIS（#1327）、20,000 件の打ち切り（#1324・#1325）、フォームの競合と計算項目（#1353）、日時や書式の表示言語（#1346・#1358）など。
+- **機能（任意。サーバー・画面・Tauri のコマンドを一組で）**: アカウントの無効化とパスワード変更の強制（#1351）、セッションの一覧と強制ログアウト（#1363）、ごみ箱（#1361）、バックアップの削除・世代・お知らせ（#1331・#1356）、ヘルスチェックと `banto-serve` の改善（#1329・#1330・#1333）、見積の作例と明細（#1360）、添付の拡張（#1355）など。
+- **取り込むと変わること**:
+  - `banto-serve` は、誤った `PORT`・`BANTO_BIND`・`BANTO_VIEWER_PUBLIC` で起動しなくなります（#1333）。更新の前に起動の設定を直してください。
+  - `items` の削除はごみ箱に入り、30 日を過ぎた行は次の掃除で自動で完全に消えます（添付も消えます。#1361）。
+
+各項の「B」の行に無いファイル（同じ項の修正に含まれるので、一緒に取り込みます）:
+
+- CSV の Shift_JIS（#1327）: `src/lib/resource/csvDecode.ts`（新規）・`csvImport.ts`・`ResourceImportPanel.svelte`・`ResourceListPage.svelte`、`messages/{ja,en}.json`。
+- 20,000 件の打ち切り（#1325）: `src/lib/resource/rowLimit.ts`・`exportRows.ts`（新規）・`ResourceClientGrid.svelte`・`ResourceListPage.svelte`、`src/lib/banto/dashboardData.svelte.ts`、`routes/(app)/chart-gallery/+page.svelte`、`messages/{ja,en}.json`。帳票は #1324 の「B」に従います。
+- 内部エラーの ID の表示（#1328）: `src/lib/banto/adminCoreMessages.ts`、`src/lib/resource/loadFailure.ts`・`ResourceLoadError.svelte`・`ResourceClientGrid.svelte`・`ResourceServerGrid.svelte`・`ResourceDetail.svelte`・`ResourceHistory.svelte`、`messages/{ja,en}.json`。
+- 検証エラーへのフォーカス移動（#1349。テンプレート側）: `src/lib/banto/i18n.ts`、`src/lib/resource/ResourceDetail.svelte`、`routes/(app)/users/+page.svelte`・`ui-demo/+page.svelte`、`messages/{ja,en}.json`。
+- デスクトップ版のログ（#1332）: `src-tauri/src/startup_dialog.rs`（説明のコメントだけ）。
+- セッションの一覧のデモ（#1363）: `src/lib/banto/providers/demoSessions.ts`。
+- npm の依存の更新: `package.json`。
+
+### C. DB・設定・配布資産
+
+- マイグレーション（適用は起動時に自動。SQLite・PostgreSQL の両方）:
+
+| 組   | 番号                              | 内容                         | 要るアプリ                                               |
+| ---- | --------------------------------- | ---------------------------- | -------------------------------------------------------- |
+| 標準 | `0022_users_disabled_at`          | `users.disabled_at`          | `UsersService` を使うアプリは必須                        |
+| 標準 | `0023_users_last_login_at`        | `users.last_login_at`        | 同上                                                     |
+| 標準 | `0024_users_must_change_password` | `users.must_change_password` | 同上                                                     |
+| 標準 | `0025_quotes`                     | 見積の作例の表               | 取り込まなくてよい（作例を使うときだけ）                 |
+| 標準 | `0026_trash`                      | ごみ箱の表 `trash`           | テンプレートのごみ箱・添付のコードを取り込むアプリは必須 |
+| 参加 | `0011_trash`                      | ごみ箱の表 `trash`           | 同上（共通の利用者管理に参加するアプリ）                 |
+
+- 番号が自分の migration と重なるときは、取り込む側の番号を自分の最大の次に変えます。
+- 戻せる条件: 新版を本番の DB で最初に起動するまで。以降は、更新前のバックアップの復元が要ります。
+- 1 つの DB を複数のサーバーで使うなら、古い版を全部止めてから migration を適用します。
+- 設定・配布資産（テンプレートを取り込む場合）: 環境変数 `BANTO_PG_MAX_CONNECTIONS`（任意）、`tauri.conf.json` の窓の `dragDropEnabled: false`（#1355）。
+
+### 更新後の確認（この版に関係する範囲）
+
+1. `pnpm check` / `pnpm test` / `pnpm build` / `pnpm verify:architecture` / `cargo test`。
+2. ログインでき、ユーザー管理の一覧が開くこと。
+3. エラーのトーストが閉じるまで残ること。`kind: "storage"` の `message` の文面に頼る処理が残っていないこと。
+4. `banto-serve` を取り込んだら、本番と同じ起動の設定で起動すること。
+5. ごみ箱を取り込んだら、削除して戻せること。
+
+### セキュリティ
+
+あり。
+
+- **A**: 500 の本文に DB のエラーの文が載らなくなりました（#1328。REST・Tauri とも）。依存を上げると入ります。
+- 依存の脆弱性: `zbus`・`zvariant` を更新しました（RUSTSEC-2026-0724・0740・0741。Linux のビルドだけ）。自分の `Cargo.lock` を持つアプリは `cargo update -p zbus -p zvariant` を実行してください。
+- CI・手順（任意で **B**）: 依存の週次の監査と CodeQL の検査、ワークフローの既定の権限の絞り込み（#1342）、脆弱性の報告手順 `SECURITY.md`（#1340。自分のアプリの報告先で書きます）。
+
+### 検証した組み合わせ
+
+リリース後に追記。
+
+### 変更の一覧
+
+以下は PR ごとの記録です。「画面はまだ無い」などの途中の状態や、後の PR で変わった説明を含みます。取り込みの判断は上の案内と[例 31](docs/upgrading.md#例-31-v1510--v1600アカウントの無効化ごみ箱などと既定の動きの変更)を使ってください。
+
 - fix(csv): 一覧の CSV 取り込みが Shift_JIS（日本語版 Excel の「CSV（コンマ区切り）」）を読めるようにした。UTF-8 と Shift_JIS のどちらでも読めないファイル（UTF-16 など）は取り込まずにエラーを出す。ファイルを選ぶと前のプレビューはすぐ消え、読み込みの失敗は通知する。取り込みの実行中はファイルを選び直せない（#1327）。
 - fix(resource): 一覧・CSV 出力・日報が 20,000 件で黙って打ち切られないようにした。「全件を読み込む」一覧・日報・チャート見本は、超えた分があると常設の注記を出す（検索・絞り込み・並べ替え・集計も読んだ範囲だけ。一覧はサーバー方式へ切り替えられる）。CSV 出力は 20,000 件ずつ読んで全件を出し、読んでいる間にデータがずれて読み直しても揃わないときは出力しない。上限の値は `lib/resource/rowLimit.ts`。**消費側への注意**: `reports/daily.md` を写した帳票は、`truncated` の注記も写す（#1325）。
 - fix(forms): `BantoForm` の送信が検証（または `setServerErrors`）で止まると最初の不正な項目へフォーカスを移して件数を読み上げ、必須の入力に `aria-required` が付くようにした。タグを上げるだけで変わる動きです（読み上げの文は `formMessages` で差し替えられます）（#1349）。
@@ -223,19 +336,19 @@
   - **B（コピーしたテンプレート）**: `lib/components/dashboard/charts/StackedBarWidget.svelte`（`BarChart` に `horizontal`）。
     試験を写している場合は `e2e/visual/reflow-200.spec.ts`。
 - feat(users): アカウントを無効にする・有効に戻す口を足した（#1351）。REST・Tauri・共通認証の発行元と、ユーザー管理・監査ログの画面。無効にすると、その人の LAN・デスクトップ・「ログイン状態を保持」のセッションは次の要求で切れ、ログインはパスワード違いと同じ応答で断る（理由 `account_disabled` は `login_failed`・`issue_failed` の監査にだけ残る）。共通認証の発行元は新しい証明を出さず（パスワードを確かめた後、証明に署名する前に無効にされた・パスワードやロールが変わった要求も断り、監査に `account_changed` を残す）、見直しはアカウントの失効（`account`）と答える。組み込みの `admin`・自分自身・最後の「ログインできる管理者」は無効にできない。無効なアカウントは「ログインできる管理者」に数えない（起動の検査・復元の検査・ログイン必須への切り替え・降格と削除のガード）。無効なままでも、表示名と権限の変更・パスワードの再設定・削除はでき、再設定しても有効には戻らない。有効に戻しても前のセッションは戻らない。REST は `PUT /api/users/{id}/disabled`（本文 `{ "disabled": bool, "version"?: number }`、応答は `PUT /api/users/{id}` と同じ行）、Tauri は `users_set_disabled`。監査の action は `disable`・`enable`。画面では、ユーザーの一覧に「状態」の列が出て、編集パネルと行の右クリックメニューから無効にする・有効に戻すを行う（どちらも確認を挟む。自分自身と組み込みの行は無効にできない）。監査ログは `disable`・`enable` と、`account_disabled` の理由を言葉で出す。
-  - **消費側への注意**: `users` に列 `disabled_at` が増える。`UsersService` を使うアプリは、タグを上げる前に標準の組の migration `0022_users_disabled_at.sql`（SQLite・PostgreSQL）を入れる（入れないと `list_users`・`verify`・`get_by_username`・`has_admin` などが失敗する）。`UserSummary` に `disabled_at`（wire は `disabledAt`、有効なら `null`）が増えたので、Rust で `UserSummary` を組み立てている・`..` なしで分解しているコードはコンパイルが落ちる。`UsersService::get_by_username` は無効なアカウントを返さない（`None`）。`verify` の戻り値の型は変わらない。1 つの DB を複数のサーバーで使っているなら、古い版を全部止めてから migration を適用する（動いたままの古い版は無効化を見ない）。理由を知りたい呼び手は `verify_login`（`LoginCheck`）を使う。`users` を自前の SQL で読んで認可・管理者の数を決めている所は `disabled_at IS NULL` を足す。その人が発行した機械トークン、パスワードなしで入る端末、公開の閲覧は切れない。下流ごとの手順は [downstream-notes](docs/downstream-notes.md) の「未リリース」。
+  - **消費側への注意**: `users` に列 `disabled_at` が増える。`UsersService` を使うアプリは、タグを上げる前に標準の組の migration `0022_users_disabled_at.sql`（SQLite・PostgreSQL）を入れる（入れないと `list_users`・`verify`・`get_by_username`・`has_admin` などが失敗する）。`UserSummary` に `disabled_at`（wire は `disabledAt`、有効なら `null`）が増えたので、Rust で `UserSummary` を組み立てている・`..` なしで分解しているコードはコンパイルが落ちる。`UsersService::get_by_username` は無効なアカウントを返さない（`None`）。`verify` の戻り値の型は変わらない。1 つの DB を複数のサーバーで使っているなら、古い版を全部止めてから migration を適用する（動いたままの古い版は無効化を見ない）。理由を知りたい呼び手は `verify_login`（`LoginCheck`）を使う。`users` を自前の SQL で読んで認可・管理者の数を決めている所は `disabled_at IS NULL` を足す。その人が発行した機械トークン、パスワードなしで入る端末、公開の閲覧は切れない。下流ごとの手順は [downstream-notes](docs/downstream-notes.md) の「v16.0.0」。
   - **A（クレート）**: `banto-admin-services` に `UsersService::set_disabled`・`verify_login`、`LoginCheck`、`user_set_disabled_detail`、`login_failed_account_disabled_detail`、`LOGIN_FAILED_ACCOUNT_DISABLED`。`banto-server` に `routes::set_user_disabled`・`SetUserDisabled` と、`users_router` の `PUT /api/users/{id}/disabled`。
   - **B（コピーしたテンプレート）**: `core/migrations-sqlite/0022_users_disabled_at.sql`・`core/migrations-postgres/0022_users_disabled_at.sql`（新規）、`src-tauri/src/lib.rs`（`users_set_disabled`・`users_set_disabled_body`、`generate_handler!`、`login_body` と自動ログインの `verify_login` への置き換え、`autologin_failed_detail`）、`core/src/rest/mod.rs`（Route table の行）、`scripts/verify-architecture.mjs`（対の表の `users_set_disabled`）。画面は `src/routes/(app)/users/+page.svelte`（見出し「Danger zone」の直書きは文言の鍵にした）、`src/routes/(app)/audit-log/+page.svelte`、`src/lib/banto/usersAdmin.ts`（`UserSummary.disabledAt`・`setUserDisabled`・`disableBlockedReason`）、`src/lib/banto/providers/demoUsers.ts`（無効な見本を 1 人）、`src/lib/resource/auditChanges.ts`（`auditRefusalReason`、`disable`・`enable` の変更の表）。文言の鍵は `messages/{ja,en}.json` の `common.accountStatus`・`common.accountEnabled`・`common.accountDisabled`・`common.accountDisabledSince`、`audit.actionDisable`・`audit.actionEnable`・`audit.colReason`・`audit.reasonAccountDisabled`、`users.dangerZone`・`users.disable`・`users.enable`・`users.disableDesc`・`users.enableDesc`・`users.disableSelf`・`users.rowMenuDisableSelf`・`users.disabledNotice`・`users.disableConfirmTitle`・`users.disableConfirm`・`users.enableConfirmTitle`・`users.enableConfirm`・`users.disabled`・`users.enabled`・`users.conflictNotDisabled`・`users.conflictNotEnabled`。
 - feat(users): パスワードでのログインが成功した時刻を、アカウントごとに残すようにした（#1351）。ユーザー管理の一覧に「最終ログイン」の列を足した（記録が無ければ「記録なし」、パスワードを持たない組み込みの `admin` は「-」）。「ログイン状態を保持」で使い続けている人の日時は、パスワードを入れ直すまで変わらない。書くのは、LAN のログイン、デスクトップのログインと起動時の自動ログイン、共通認証の発行元が証明を出したとき（参加のアプリからのログインも発行元の `users` に書く）。断ったログイン、パスワードの確かめだけ（`verify`・`verify_login`。自動ログインの登録の確認など）、「ログイン状態を保持」での使い続けでは動かない。記録は `version`・`updated_at`・`auth_epoch` を動かさないので、編集中の管理者に競合を起こさず、セッションも切れない。書き込みに失敗しても、ほかの処理のロックで 2 秒待っても書けないときも、ログインは通り、標準エラーに警告の行を 1 つ出す。監査の行は増えない。接続元（IP）は持たない。
-  - **消費側への注意**: `users` に列 `last_login_at` が増える。`UsersService` を使うアプリは、タグを上げる前に標準の組の migration `0023_users_last_login_at.sql`（SQLite・PostgreSQL）を入れる（入れないと `list_users` と、ユーザーの更新・無効化・削除が「列が無い」で失敗する）。`UserSummary` に `last_login_at`（wire は `lastLoginAt`。記録が無ければ `null`、あれば `created_at` と同じ書式の文字列）が増えたので、Rust で `UserSummary` を組み立てている・`..` なしで分解しているコードはコンパイルが落ちる。列を足す前のログインは分からないので、既存の行は `null` で始まる。LAN は `audited_credential_verifier`、発行元は `IssuerService::login` を使っていれば、直さなくても記録される。デスクトップのログインを自前で書いている下流は、成功した所で `UsersService::record_login_or_warn(id)` を呼ぶ。下流ごとの手順は [downstream-notes](docs/downstream-notes.md) の「未リリース」。
+  - **消費側への注意**: `users` に列 `last_login_at` が増える。`UsersService` を使うアプリは、タグを上げる前に標準の組の migration `0023_users_last_login_at.sql`（SQLite・PostgreSQL）を入れる（入れないと `list_users` と、ユーザーの更新・無効化・削除が「列が無い」で失敗する）。`UserSummary` に `last_login_at`（wire は `lastLoginAt`。記録が無ければ `null`、あれば `created_at` と同じ書式の文字列）が増えたので、Rust で `UserSummary` を組み立てている・`..` なしで分解しているコードはコンパイルが落ちる。列を足す前のログインは分からないので、既存の行は `null` で始まる。LAN は `audited_credential_verifier`、発行元は `IssuerService::login` を使っていれば、直さなくても記録される。デスクトップのログインを自前で書いている下流は、成功した所で `UsersService::record_login_or_warn(id)` を呼ぶ。下流ごとの手順は [downstream-notes](docs/downstream-notes.md) の「v16.0.0」。
   - **A（クレート）**: `banto-admin-services` に `UsersService::record_login`・`record_login_or_warn`、`UserSummary::last_login_at`。`IssuerService::login` と、`banto-server` の `routes::audited_credential_verifier` が、成功したときに記録する。
   - **B（コピーしたテンプレート）**: `core/migrations-sqlite/0023_users_last_login_at.sql`・`core/migrations-postgres/0023_users_last_login_at.sql`（新規）、`src-tauri/src/lib.rs`（`login_body` と起動時の自動ログインの成功の所に `record_login_or_warn` の呼び出し）。画面は `src/routes/(app)/users/+page.svelte`（列）、`src/lib/banto/usersAdmin.ts`（`UserSummary.lastLoginAt`）、`src/lib/banto/providers/demoUsers.ts`（見本の値）。文言の鍵は `messages/ja.json`・`en.json` の `users.colLastLoginAt`・`users.noLoginRecord`。
 - feat(users): 「パスワードの変更が必要」の印を足した（#1351）。サーバーの側（共有クレート・REST・共通認証の発行元と参加のアプリ）とデスクトップのコマンドで、画面は次の PR。印は、管理者がアカウントを作るとき・パスワードを再設定するとき・今のパスワードのまま付けるときに付く。印のあるアカウントはログインできるが、本人がパスワードを変えるまで、REST は `GET /api/auth/check`・`GET /api/auth/identity`・`POST /api/auth/change-password`・`POST /api/auth/logout` のほかを `403`（本文 `{ "kind": "password_change_required", "message": … }`）で断る。`/api/events` も開けず、開いていた分は次の見直しで閉じる。本人が変えると印は外れ、変えたセッションはそのまま使え、その人のほかのセッションは切れる。印のある間は、今と同じパスワードへの変更を断る（`newPassword` の検証エラー）。今のパスワードのまま印を付けると、その人のセッションは切れる（外すだけなら切れない）。組み込みの `admin` と自分自身には付けられない。印のある管理者も「ログインできる管理者」に数える。本人の変更は、パスワードを確かめた後に管理者が印を付けた・無効にしたときは書かずに断る。共通認証の発行元は、印のあるアカウントに証明を出さず、`{ "result": "password_change_required" }` と答える（パスワードが合ったときだけ。監査は `issue_failed`、理由 `password_change_required`）。見直しはアカウントの失効（`account`）と答える。参加のアプリは、ログインを「パスワードの変更が必要です。利用者を管理しているアプリでパスワードを変更してから、もう一度ログインしてください。」と断る。REST は `PUT /api/users/{id}/must-change-password`（本文 `{ "mustChangePassword": bool, "version"?: number }`、応答は `PUT /api/users/{id}` と同じ行）と、`POST /api/users`・`POST /api/users/{id}/reset-password` の本文の `mustChangePassword`（省くと `false`）。`GET /api/auth/identity` は、印のある間だけ `passwordChangeRequired: true` を足し、`permissions` を空にする。デスクトップ（Tauri）も同じで、印のあるセッションは `auth_check`・`auth_identity`・`auth_resolve`・`auth_change_password`・`auth_logout` のほかのコマンドを `forbidden` で断られ（監査の `denied` は残らない）、`auth_identity`・`auth_resolve` の `identity` に `passwordChangeRequired: true` が付く。自動ログインは印のあるアカウントでもセッションを作るが、使えるのはこの 5 つだけ。ログイン不要モードは影響を受けない。コマンドは `users_set_must_change_password`（引数 `id`・`mustChangePassword`・`version?`）と、`users_create`・`users_reset_password` の引数 `mustChangePassword`（省くと `false`）。監査の action は `require_password_change`・`clear_password_change`。作成と再設定の監査には、印が変わったときだけ `mustChangePassword` の前後が残る。
-  - **消費側への注意**: `users` に列 `must_change_password` が増える。`UsersService` を使うアプリは、タグを上げる前に標準の組の migration `0024_users_must_change_password.sql`（SQLite・PostgreSQL）を入れる（入れないと `list_users`・`change_password`・`reset_password` などが失敗する）。`UserSummary` に `must_change_password`（wire は `mustChangePassword`）が増えたので、Rust で `UserSummary` を組み立てている・`..` なしで分解しているコードはコンパイルが落ちる。`LoginOutcome`（`banto-server` と `banto-admin-services::identity` の両方）に `PasswordChangeRequired` が増えたので、`_` なしで `match` しているコードもコンパイルが落ちる。`AuthState` を自分で組み立てていても、`users_router` に渡していれば判定が取り付く。`users_router` を使わず自前の口で印を付けるアプリは `.with_password_change_reader(user_password_change_reader(users))` を足す（足さないと印は判定されない）。デスクトップの `banto://event` は、有効なセッションがあり、印の無いときだけ届く（今まではログイン画面にも届いていた）。`AuthState::authenticate`・`authenticate_with_permissions` は印のあるセッションに `Err(BantoError::Forbidden)` を返し、`revalidate`・`revalidate_with_permissions` は `Ok(None)` を返す。既存の `reset_password` は印を外す。共通認証を使っているなら、参加のアプリを先に上げる（古い参加のアプリは新しい答えを知らず、「応答を確かめられない」と断って運用への知らせを出す）。その人が発行した機械トークン、パスワードなしで入る端末、公開の閲覧は影響を受けない。デスクトップ（Tauri）の判定はアプリのコードなので、下流は `src-tauri/src/lib.rs` の照合と通す口を自分で取り込む（取り込むまで、デスクトップでは印が判定されない）。下流ごとの手順は [downstream-notes](docs/downstream-notes.md) の「未リリース」。
+  - **消費側への注意**: `users` に列 `must_change_password` が増える。`UsersService` を使うアプリは、タグを上げる前に標準の組の migration `0024_users_must_change_password.sql`（SQLite・PostgreSQL）を入れる（入れないと `list_users`・`change_password`・`reset_password` などが失敗する）。`UserSummary` に `must_change_password`（wire は `mustChangePassword`）が増えたので、Rust で `UserSummary` を組み立てている・`..` なしで分解しているコードはコンパイルが落ちる。`LoginOutcome`（`banto-server` と `banto-admin-services::identity` の両方）に `PasswordChangeRequired` が増えたので、`_` なしで `match` しているコードもコンパイルが落ちる。`AuthState` を自分で組み立てていても、`users_router` に渡していれば判定が取り付く。`users_router` を使わず自前の口で印を付けるアプリは `.with_password_change_reader(user_password_change_reader(users))` を足す（足さないと印は判定されない）。デスクトップの `banto://event` は、有効なセッションがあり、印の無いときだけ届く（今まではログイン画面にも届いていた）。`AuthState::authenticate`・`authenticate_with_permissions` は印のあるセッションに `Err(BantoError::Forbidden)` を返し、`revalidate`・`revalidate_with_permissions` は `Ok(None)` を返す。既存の `reset_password` は印を外す。共通認証を使っているなら、参加のアプリを先に上げる（古い参加のアプリは新しい答えを知らず、「応答を確かめられない」と断って運用への知らせを出す）。その人が発行した機械トークン、パスワードなしで入る端末、公開の閲覧は影響を受けない。デスクトップ（Tauri）の判定はアプリのコードなので、下流は `src-tauri/src/lib.rs` の照合と通す口を自分で取り込む（取り込むまで、デスクトップでは印が判定されない）。下流ごとの手順は [downstream-notes](docs/downstream-notes.md) の「v16.0.0」。
   - **A（クレート）**: `banto-admin-services` に `UsersService::create_user_with_password_change`・`reset_password_with_password_change`・`set_must_change_password`・`password_change_required`、`user_set_must_change_password_detail`・`user_password_reset_detail`・`user_create_detail_with_password_change`、`identity::LoginOutcome::PasswordChangeRequired`・`ISSUE_FAILED_PASSWORD_CHANGE_REQUIRED`。`banto-server` に `AuthState::with_password_change_reader`、`PasswordChangeReader`、`routes::user_password_change_reader`・`set_user_must_change_password`・`SetUserMustChangePassword`、`LoginOutcome::PasswordChangeRequired`、`PASSWORD_CHANGE_REQUIRED_KIND`・`PASSWORD_CHANGE_REQUIRED_MESSAGE`・`LOGIN_PASSWORD_CHANGE_REQUIRED_MESSAGE`、`users_router` の `PUT /api/users/{id}/must-change-password`。
   - **B（コピーしたテンプレート）**: `core/migrations-sqlite/0024_users_must_change_password.sql`・`core/migrations-postgres/0024_users_must_change_password.sql`（新規）、`core/src/rest/mod.rs`（Route table の行）、`scripts/scaffold.mjs`（`rest/tests.rs` の印の数）、`src-tauri/src/lib.rs`（`mod password_change_gate`、`AuthIo::password_change_required`、`read_session_source`・`gated_session_at`・`current_session_at`・`displayed_session`・`session_allowing_password_change`・`resolve_body`・`change_own_password`・`auth_check`、`forward_events`、`Identity` の `passwordChangeRequired`、`users_set_must_change_password`、`users_create`・`users_reset_password` の引数）、`src-tauri/src/tests.rs`・`src-tauri/src/tests/config_drafts.rs`（試験）、`scripts/verify-architecture.mjs`（対の表の行）、`scripts/lib/add-resource-rust.mjs`（足したリソースの書き込みが、変更待ちのアカウントを断る試験も出す）。
 - feat(users): 「パスワードの変更が必要」の画面を足した（#1351）。印のある人がログインすると（デスクトップの自動ログインも）、専用の変更画面だけが出る。できるのは変更とログアウトで、変えると通常の画面に入る。変更画面には、確かめたアカウントのユーザー名を出す。別のタブで別の人がログインしたら、確認が済むまでフォームを隠して入力を捨て、前の人の入力を新しい人の資格で送らない。ユーザー管理の作成と再設定には「次のログインでパスワードの変更を求める」のチェックが出る（初めからオン。自分自身の再設定には出ない）。選んだユーザーには、今のパスワードのまま求める・取り消す操作が出る。一覧の「状態」の列は「有効・変更待ち」になる。監査ログは `require_password_change`・`clear_password_change` と項目 `mustChangePassword`、拒否の理由 `password_change_required` を言葉で出す。
-  - **消費側への注意**: 画面の作成・再設定は初めからオンなので、画面から作ったアカウントは最初のログインで変更を求められる（API で省いたときは今までどおりオフ）。画面はコピーしたテンプレートのコードなので、下流は取り込むまで変更画面が出ない。`(app)` の外に自前のルートがあるなら、そのルートは自分で印を見る。手順は [downstream-notes](docs/downstream-notes.md) の「未リリース」。
+  - **消費側への注意**: 画面の作成・再設定は初めからオンなので、画面から作ったアカウントは最初のログインで変更を求められる（API で省いたときは今までどおりオフ）。画面はコピーしたテンプレートのコードなので、下流は取り込むまで変更画面が出ない。`(app)` の外に自前のルートがあるなら、そのルートは自分で印を見る。手順は [downstream-notes](docs/downstream-notes.md) の「v16.0.0」。
   - **A（`@banto/admin-core`）**: `Identity` に省略できる `passwordChangeRequired`（欠けていれば「不要」）。`AuthProvider.changePassword` に省略できる 3 つ目の引数 `{ expectRevision }`。画面が確かめたときの資格と違えば、要求を出さずに `{ success: false, superseded: true }` を返す（HTTP・Tauri の provider。渡さなければ今までどおり）。
   - **B（コピーしたテンプレート）**: 新規は `src/routes/password-change/+page.ts`・`+page.svelte`、`src/lib/banto/passwordChange.ts`・`sessionCheckFailed.ts`、`src/lib/components/PasswordChangeFields.svelte`・`AuthFrame.svelte`。変更は `src/routes/(app)/+layout.ts`、`src/routes/login/+page.svelte`（枠を `AuthFrame` に移した）、`src/routes/panel/[id]/+page.svelte`、`src/routes/(app)/settings/AccountSection.svelte`、`src/routes/(app)/users/+page.svelte`、`src/routes/(app)/audit-log/+page.svelte`、`src/lib/banto/usersAdmin.ts`（`UserSummary.mustChangePassword`、`CreateUserInput.mustChangePassword` は必須、`resetUserPassword` の 3 つ目の引数は必須、`setUserMustChangePassword`）、`src/lib/banto/providers/demoUsers.ts`（印のある見本を 1 人）、`src/lib/resource/auditChanges.ts`。文言の鍵は `messages/{ja,en}.json` の `app.checkingSession`、`auth.changeRequiredTitle`・`auth.changeRequiredReason`・`auth.changeRequiredPanel`、`common.accountPasswordPending`、`audit.actionRequirePasswordChange`・`audit.actionClearPasswordChange`・`common.accountPasswordChange`・`common.accountPasswordChangeRequired`・`common.accountPasswordChangeNotRequired`・`audit.reasonPasswordChangeRequired`、`users.requirePasswordChange`・`users.mustChangeNotice`・`users.mustChange`・`users.mustChangeClear`・`users.mustChangeDesc`・`users.mustChangeClearDesc`・`users.mustChangeSelf`・`users.mustChangeConfirmTitle`・`users.mustChangeConfirm`・`users.mustChangeRequired`・`users.mustChangeCleared`・`users.conflictMustChange`。
 - feat(admin-template): CSV 取り込みで列の対応を選べるようにする（#1352）。見出しは内部名に加えて

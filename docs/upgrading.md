@@ -28,6 +28,7 @@ v13.2.0 の文言の変更は画面・サーバー・migration 0018 か参加の
 
 | 版 | 何が変わったか | 経路 | 必ずやること | 詳しい手順 |
 | --- | --- | --- | --- | --- |
+| v16.0.0 | エラーのトーストは閉じるまで残る、内部エラーの応答の文が変わる、`users` に列が増える | A・C | `UsersService` を使うアプリは、タグを上げる前に標準の組の **0022〜0024** を入れる。`kind: "storage"` の `message` の文面に頼る所を直し、時間で消したいエラーのトーストは `durationMs` を指定する。Rust は 1.95 以上にし、増えた欄・列挙の値で落ちる所を直す | [例 31](#例-31-v1510--v1600アカウントの無効化ごみ箱などと既定の動きの変更) |
 | v15.1.0 | 一覧の共有ビュー、盤で打った日付の確定 | A・B | `@sveltejs/kit` を 3.5.3 以降にするなら `src/hooks.client.ts` を取り込む。`DraftDateField` の入力部品を `>` で指す CSS があれば表示を確かめる | [例 30](#例-30-v1500--v1510一覧の共有ビューと盤の日付の確定) |
 | v15.0.0 | 添付の新規 SVG の MIME が `image/svg+xml` に変わる | A・C | 添付の MIME で分岐する所は両方の値を扱う。テンプレートの migration を使うなら、DB と添付をバックアップする（0020・0021、参加の組は 0009・0010） | [例 29](#例-29-v1400--v1500ガント監査-csv端末と機械添付) |
 | v14.0.0 | 表示言語の追加、「(なし)」グループのキーの変更 | A | `GroupEntry.key` を `"(なし)"` と比べる所を `EMPTY_GROUP_KEY` に。`MessageOverrideList` を組み立てる所に `texts_revisions` を足す | [例 28](#例-28-v1320--v1400表示言語の追加と英語表示の修正) |
@@ -2001,3 +2002,25 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 4. **C（DB）**。migration は無い。共有ビューは既存の `settings` 表に入る。旧版に戻しても DB はそのまま使える。
 5. 画面とサーバーの両方をビルドし直す。画面だけ新しいと、共有ビューは出ず、管理者の「全員で使う」も選べない。
 6. 確認: `pnpm check`・`pnpm test`・`pnpm build`・`pnpm verify:architecture`・`cargo test`。一覧画面を何度か再読み込みして止まらないこと。共有ビューを取り込んだら、管理者が共有したビューを閲覧者が選べ、閲覧者には「全員で使う」と削除が出ないこと。
+
+### 例 31: v15.1.0 → v16.0.0（アカウントの無効化・ごみ箱などと、既定の動きの変更）
+
+版の内容と型の一覧は [CHANGELOG 16.0.0](../CHANGELOG.md#1600---2026-12-30) の冒頭。**必須**は 1〜4・6・7、**任意**は 5。
+
+1. **準備（必須）**。DB と添付をバックアップする（旧版に戻すのに要る）。Rust を 1.95 以上にする（`rustup update stable`）。
+2. **C: migration（`UsersService` を使うアプリは必須。タグを上げる前に）**。標準の組の `0022_users_disabled_at.sql`・`0023_users_last_login_at.sql`・`0024_users_must_change_password.sql` を、`core/migrations-sqlite/` と `core/migrations-postgres/` に入れる。自分の migration と番号が重なるときは、取り込む側の番号を自分の最大の次に変える（[4 節](#4-db設定配布資産の移行)）。
+3. **A: 依存（必須）**。`@banto/*` と `banto-*` の参照を `v16.0.0` に揃え、ロックファイルを更新する。自分の `Cargo.lock` を持つアプリは `cargo update -p zbus -p zvariant` も実行する。
+4. **A: 追従（当てはまるアプリは必須）**。
+   1. Rust で `BackupInfo`・`UserSummary` を組み立てる・`..` なしで分解する所に、増えた欄を足す。`LoginOutcome` を `_` なしで `match` する所に `PasswordChangeRequired` の枝を足す。
+   2. TypeScript で `Required<AttachmentsMessages>` や `FileFieldMessages` の全部を実装する所にキーを足す。`upload` に第 4 引数の型が違う関数をそのまま渡している所を直す。
+   3. `kind: "storage"` の `message`、`storage_error` の文字列の位置に頼る所を直す。原因はサーバーの stderr を応答の ID で探す。
+   4. 時間で消したいエラーのトーストには `durationMs` を指定する。エラーのトーストが消えることに頼る E2E を直す。
+5. **B: テンプレート（任意）**。`git diff --stat v15.1.0 v16.0.0 -- apps/admin-template` で差分を確かめ、機能ごとにサーバー・画面・`src-tauri`・`messages/{ja,en}.json` を一組で取り込む。
+   - `banto-serve` の設定の確認（#1333）を取り込むなら、**先に**起動の設定（unit、compose、env ファイル、起動スクリプト）の `PORT`・`BANTO_BIND`・`BANTO_VIEWER_PUBLIC` を直す。
+   - ごみ箱（#1361）や添付のコードを取り込むなら、`0026_trash.sql`（参加の組は `0011_trash.sql`）も入れる。取り込むと `items` の削除はごみ箱に入り、30 日を過ぎた行は自動で完全に消える。
+   - `0025_quotes.sql` は見積の作例の表。作例を使わないなら入れず、`[scaffold:line-items]` の区画も取り込まない。
+   - パスワード変更の強制やセッションの操作をデスクトップ版でも使うなら、`src-tauri/src/lib.rs` の対応する部分も取り込む（[下流の追従メモ](downstream-notes.md#v1600)）。
+6. **起動（必須）**。1 つの DB を複数のサーバーで使っているなら、古い版を全部止める。検証用の DB の写しで新版を起動して確かめてから、本番を起動する。migration は起動時に自動で適用される。
+7. **確認（必須）**。`pnpm check`・`pnpm test`・`pnpm build`・`pnpm verify:architecture`・`cargo test`。ログインとユーザー管理の一覧が動くこと、エラーのトーストが閉じるまで残ること。取り込んだ機能は実際に操作する（ごみ箱なら削除して戻す、無効化ならその人がログインできないこと）。取り込んだ範囲を同期記録に残す。
+
+**旧版へ戻す条件**: migration を適用した DB は、旧版で開けない。全部のサーバーを止めてから、旧版のバイナリと**更新前のバックアップ**に戻す（添付も一緒に）。更新後の書き込みは失われる。無効化も消えるので、戻す前に無効な人を控え、戻した後にパスワードの再設定か削除で止める。
