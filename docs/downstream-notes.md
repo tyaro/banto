@@ -13,6 +13,14 @@
 
 ## 未リリース
 
+ごみ箱にある親の添付を読めない・消せないようにし、アップロードのあとで親をもう一度見るようにした（#1361）。
+
+- **添付の口を自分で書いている・書き換えた下流**。upload は `state.attachments.upload(..)` を直接呼ばず、`attachment_wiring::upload_attachment(&attachments, &parents, NewAttachment { .. })` に差し替える（`uploadable_attachment_parent` のあと。REST と Tauri の両方）。直接呼んだままだと `verify:architecture` の `attachment-guard` が落ちる。答えは今までと同じ `AttachmentMeta` で、保存の間に親が消されたときだけ、存在しない親と同じ 404 になる（成功の監査は書かない）。
+- **`validate_attachment_parent` を書き換えた下流**。upload のあとにもう一度呼ばれるようになった。読むだけで、呼ぶ人によらず同じ答えを返すこと（「業務の表に行があるか」だけを見る）。親が無いときは `NotFound` を返すこと（ほかの誤りでは、添付を残して成功にする）。
+- **ごみ箱の判定は足さなくてよい**。ごみ箱にある親かどうかは、ガードが `resource`・`resource_id` で表 `trash` を見て決める。自分のリソースをごみ箱に入れる（`put_on_sqlite` の `resource` に添付の `resource` と同じ名前、`resource_id` に同じ文字列を渡す）と、その添付にも同じ判定が効く。フック（`authorize_attachment_*`）は、ごみ箱にある親については呼ばれない。
+- **ごみ箱を使わないアプリ**は、読み取りと削除の答えは変わらない（判定のたびに `trash` を 1 回読むだけ。表が無いと 500 になるので、土台の migration は入れておく）。アップロードの再検査はごみ箱を使わなくても効く。保存の間に親が消されたアップロードは、今までは親なしの添付を残して成功していたが、404 になって添付は残らない。
+- **`banto-serve check-attachments`** は、ごみ箱にある親（消している途中も）を「親の記録が無い」に数えない。
+
 見本の `items` の削除がごみ箱へ入るようになり、戻す口が増えた（#1361）。画面はまだ無い（後の PR）。
 
 - **テンプレートの `items` をそのまま使っている下流**。消した行は表 `trash` に残る。この時点では、ごみ箱を空にする口も自動の掃除も無いので、画面と掃除が入る版まで取り込みを待つか、`banto-serve.rs`・`src-tauri/src/lib.rs` の `ItemsService` から `.with_trash()` を外して取り込む（外せば、削除の動きと答えは今までどおり）。

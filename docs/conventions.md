@@ -155,7 +155,11 @@ maintenance-review-2026-08 §5.3 で実測・是正済み）:
   Tauri は、同じモジュールのガード（`uploadable_attachment_parent`・
   `list_attachments`・`read_attachment_body`・`read_attachment_thumbnail`・
   `deletable_attachment`）だけを通してこの 3 つを呼び、`AttachmentsService` の
-  読み取りを直接呼ばず、`upload` の前に必ずそのガードを呼ぶ。削除は
+  読み取りを直接呼ばず、`upload` の前に必ずそのガードを呼ぶ。upload は
+  `AttachmentsService::upload` を直接呼ばず、`uploadable_attachment_parent` の後に
+  `attachment_wiring::upload_attachment`（保存 → 親をもう一度見る → 親が無ければ今足した添付を
+  取り消して、存在しない親と同じ `NotFound`）を通す。保存の間に親が消された（ごみ箱へ入った）添付を
+  残さないため（Issue #1361）。削除は
   `AttachmentsService::delete` を直接呼ばず、`deletable_attachment` の後に
   `attachment_wiring::delete_attachment`（delete → 監査の detail → 削除後のフック
   `after_attachment_delete`）を通す。親の側の後始末を両経路で同じに走らせるため
@@ -171,6 +175,10 @@ maintenance-review-2026-08 §5.3 で実測・是正済み）:
   存在しない親と同じ `NotFound`（どれも 403 にしない）。書き込みの拒否は、両経路とも
   `denied` を 1 行残す（detail は upload が `attachment_upload_denied_detail`、削除が
   `attachment_delete_denied_detail`。読み取りは他の読み取りと同じく監査しない）。
+  **親がごみ箱にある添付**（完全に消している途中も。Issue #1361）は、フックに聞く前にガードが
+  「存在しない添付」として答える（一覧は空、本体・縮小画像・削除は `NotFound`）。これは拒否ではないので、
+  削除でも `denied` を書かない（存在しない id の削除と同じ）。判定は親の `resource`・`resource_id` で
+  表 `trash` を見るだけなので、ごみ箱を使うリソースを増やしても配線に足すものは無い。
   テンプレートの 3 つのフックは常に許可を返す（`items` は全員が見られ、`editor` なら
   誰でも編集できるため）。**派生アプリが、レコード単位の閲覧・編集の制限を持つ
   リソースを添付先にするときは、この 3 つのフックを書き換える**
