@@ -243,9 +243,15 @@ async function rowItemId(row: Locator): Promise<string> {
 	return id;
 }
 
+/**
+ * What the row's open button offers: 「編集」 (a pencil) to a role that may
+ * edit, 「開く」 (an eye) to one that may only read.
+ */
+type RowAction = '編集' | '開く';
+
 /** #591: the row's "open" button (the first column), which opens the record in the list's drawer. */
-function openButtonOf(row: Locator, id: string): Locator {
-	return row.getByRole('button', { name: `ID ${id} を開く`, exact: true });
+function openButtonOf(row: Locator, id: string, action: RowAction = '編集'): Locator {
+	return row.getByRole('button', { name: `ID ${id} を${action}`, exact: true });
 }
 
 /** #591: the list's detail drawer for item `id` (its title is the accessible name). */
@@ -254,10 +260,15 @@ function itemDrawer(page: Page, id: string): Locator {
 }
 
 /** #591: click the row's open button until the drawer shows (a click before hydration does nothing). */
-async function openInDrawer(page: Page, row: Locator, id: string): Promise<Locator> {
+async function openInDrawer(
+	page: Page,
+	row: Locator,
+	id: string,
+	action: RowAction = '編集'
+): Promise<Locator> {
 	const drawer = itemDrawer(page, id);
 	await expect(async () => {
-		if (!(await drawer.isVisible())) await openButtonOf(row, id).click();
+		if (!(await drawer.isVisible())) await openButtonOf(row, id, action).click();
 		await expect(drawer).toBeVisible({ timeout: 1_000 });
 	}).toPass();
 	return drawer;
@@ -1237,7 +1248,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 	test('3d2. items: server mode - the filter chip x brings the rows back', async () => {
 		await page.goto('/items');
 		await expectItemsMode(page, SERVER_MODE, true);
-		const openButtons = page.getByRole('button', { name: /^ID \d+ を開く$/ });
+		const openButtons = page.getByRole('button', { name: /^ID \d+ を編集$/ });
 		await expect(openButtons.first()).toBeVisible();
 		await applyColumnFilter(page, '商品名', 'zz-no-such-item-zz');
 		await expect(openButtons).toHaveCount(0);
@@ -1263,7 +1274,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				body: JSON.stringify({ kind: 'storage', message: 'no such table: secret_table' })
 			});
 		const banner = page.getByRole('alert').filter({ hasText: '読み込みに失敗しました' });
-		const openButtons = page.getByRole('button', { name: /^ID \d+ を開く$/ });
+		const openButtons = page.getByRole('button', { name: /^ID \d+ を編集$/ });
 		const listUrl = (url: URL) => url.pathname === '/api/items/list';
 		let itemId = '';
 
@@ -1962,7 +1973,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			// The row menu: right-click, and Shift+F10 on the active cell.
 			const menu = page.getByRole('menu', { name: `ID ${sourceId} の操作`, exact: true });
 			await row.locator('[data-cell-field="id"]').click({ button: 'right' });
-			await expect(menu.getByRole('menuitem')).toHaveText(['開く', '複製']);
+			await expect(menu.getByRole('menuitem')).toHaveText(['編集', '複製']);
 			await page.keyboard.press('Escape');
 			await expect(menu).toBeHidden();
 			await page.keyboard.press('Shift+F10');
@@ -4053,7 +4064,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			.getByRole('row')
 			.filter({ has: page.locator('[data-resource-open]') })
 			.first();
-		const viewerDrawer = await openInDrawer(page, anyRow, await rowItemId(anyRow));
+		const viewerDrawer = await openInDrawer(page, anyRow, await rowItemId(anyRow), '開く');
 		if (HAS_ATTACHMENTS) {
 			await expect(viewerDrawer.getByRole('heading', { name: '添付ファイル' })).toBeVisible();
 			await expect(viewerDrawer.getByLabel('添付ファイルをアップロード')).toHaveCount(0);
@@ -4544,12 +4555,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		// The same row is opened for every role (its id is fixed from the
 		// admin's first look), so only the role differs between the drawers.
 		let targetId: string | null = null;
-		async function openTargetRowDrawer(): Promise<Locator> {
+		async function openTargetRowDrawer(action: RowAction = '編集'): Promise<Locator> {
 			await page.goto('/items');
 			const rows = page.getByRole('row').filter({ has: page.locator('[data-resource-open]') });
 			if (targetId === null) targetId = await rowItemId(rows.first());
 			const row = rows.filter({ has: page.locator(`[data-resource-open="${targetId}"]`) }).first();
-			return openInDrawer(page, row, targetId);
+			return openInDrawer(page, row, targetId, action);
 		}
 
 		let cleanupError: unknown;
@@ -4571,7 +4582,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(editorDrawer).toBeHidden();
 
 			await loginAs(VIEWER_USERNAME, VIEWER_PASSWORD);
-			const viewerDrawer = await openTargetRowDrawer();
+			const viewerDrawer = await openTargetRowDrawer('開く');
 			await expect(viewerDrawer.getByRole('tablist')).toHaveCount(0);
 			await expect(viewerDrawer.getByRole('tab', { name: '履歴', exact: true })).toHaveCount(0);
 			await expect(viewerDrawer.getByRole('spinbutton', { name: /^価格/ })).not.toBeEditable();

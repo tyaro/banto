@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }) => {
 async function openFirstItem(page: Page): Promise<string> {
 	const panel = page.getByRole('dialog');
 	await expect(async () => {
-		await page.getByRole('button', { name: 'ID 1 を開く', exact: true }).click();
+		await page.getByRole('button', { name: 'ID 1 を編集', exact: true }).click();
 		await expect(panel).toBeVisible({ timeout: 2_000 });
 	}).toPass({ timeout: 60_000 });
 	const name = panel.getByRole('textbox', { name: '商品名' });
@@ -39,7 +39,7 @@ test('items: a record deleted without a confirmation comes back from the toast',
 	await expect(panel).toHaveCount(0);
 	const toast = page.locator('.toast').filter({ hasText: '削除しました' });
 	await expect(toast).toBeVisible();
-	await expect(page.getByRole('button', { name: 'ID 1 を開く', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'ID 1 を編集', exact: true })).toHaveCount(0);
 
 	await toast.getByRole('button', { name: '元に戻す', exact: true }).click();
 	await expect(page.getByText('元に戻しました', { exact: true })).toBeVisible();
