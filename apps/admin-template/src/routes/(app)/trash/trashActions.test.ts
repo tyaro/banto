@@ -48,7 +48,7 @@ describe('trashFailureOf', () => {
 		// A gateway's timeout page has no error body: not a known failure.
 		expect(
 			trashFailureOf(new ProviderError({ kind: 'other', message: '504 Gateway Timeout' }))
-		).toEqual({ kind: 'unknown' });
+		).toEqual({ kind: 'unknown', detail: '504 Gateway Timeout' });
 		expect(trashFailureOf(new ProviderError({ kind: 'storage', message: 'x' })).kind).toBe(
 			'failed'
 		);

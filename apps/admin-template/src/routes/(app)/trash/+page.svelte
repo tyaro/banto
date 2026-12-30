@@ -134,6 +134,8 @@
 	// answer once it has arrived.
 	let pruneWanted = $state(false);
 	let busy = $state(false);
+	// The restore's own label; `busy` is also true while the purge asks.
+	let restoring = $state(false);
 	let destroyed = false;
 
 	function loadedRow(id: number): TrashRow | undefined {
@@ -238,6 +240,11 @@
 		return [...selectedRows.values()];
 	}
 
+	/** The server's own text, if it sent one, after a sentence that claims no result. */
+	function withDetail(text: string, detail: string | undefined): string {
+		return detail ? `${text} (${detail})` : text;
+	}
+
 	function failureReason(failure: TrashFailure): string {
 		switch (failure.kind) {
 			case 'gone':
@@ -268,6 +275,7 @@
 		const restoreMany = provider.restoreMany;
 		if (rows.length === 0 || !restoreMany || !isCurrent()) return;
 		busy = true;
+		restoring = true;
 		try {
 			const outcome = await restoreByResource({
 				rows,
@@ -283,7 +291,7 @@
 				notify(
 					'error',
 					failure.kind === 'unknown'
-						? m['trash.restoreUnknown'](values)
+						? withDetail(m['trash.restoreUnknown'](values), failure.detail)
 						: m['trash.restoreFailed']({ ...values, reason: failureReason(failure) })
 				);
 			}
@@ -293,6 +301,7 @@
 			invalidate('trash');
 		} finally {
 			busy = false;
+			restoring = false;
 			void keepFocus();
 		}
 	}
@@ -328,7 +337,10 @@
 							? m['trash.purgeForbidden']()
 							: failure.kind === 'failed'
 								? m['trash.purgeFailed']({ message: failure.message })
-								: m['trash.purgeUnknown']()
+								: withDetail(
+										m['trash.purgeUnknown'](),
+										failure.kind === 'unknown' ? failure.detail : undefined
+									)
 				);
 			}
 			invalidate('trash');
@@ -433,7 +445,7 @@
 		aria-disabled={blocked}
 		onclick={() => restore(context)}
 	>
-		{busy ? m['trash.busy']() : m['trash.restore']()}
+		{restoring ? m['trash.busy']() : m['trash.restore']()}
 	</button>
 	<button
 		type="button"

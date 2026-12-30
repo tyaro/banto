@@ -134,6 +134,10 @@ describe('restoreFailureOf (#1361)', () => {
 			kind: 'forbidden'
 		});
 		expect(restoreFailureOf(networkError())).toEqual({ kind: 'unknown' });
+		// A gateway's timeout page has no error body: not a known failure.
+		expect(
+			restoreFailureOf(new ProviderError({ kind: 'other', message: '504 Gateway Timeout' }))
+		).toEqual({ kind: 'unconfirmed', detail: '504 Gateway Timeout' });
 		expect(restoreFailureOf(new ProviderError({ kind: 'storage', message: 'disk' }))).toEqual({
 			kind: 'error',
 			message: 'storage error: disk'

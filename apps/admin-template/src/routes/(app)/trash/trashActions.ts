@@ -3,7 +3,6 @@
  * the component so they can be tested without one: which rows stay selected,
  * one restore per resource and how each went, and how a purge went.
  */
-import { isNetworkError, isProviderError } from '@banto/admin-core';
 import type { PurgeAnswer, TrashRow } from '#lib/banto/trashAdmin.js';
 import { restoreFailureOf, restoredAll } from '#lib/resource/undoDelete.js';
 
@@ -56,21 +55,14 @@ export type TrashFailure =
 	| { kind: 'conflict' }
 	| { kind: 'forbidden' }
 	/** No answer that says what happened: neither success nor failure. */
-	| { kind: 'unknown' }
+	| { kind: 'unknown'; detail?: string }
 	| { kind: 'failed'; message: string };
 
-/**
- * What a failed restore / purge means. `other` is what an answer without the
- * server's error body becomes (a gateway's timeout page, a lost desktop
- * call): whether the request ran is not known.
- */
+/** What a failed restore / purge means (`restoreFailureOf`, in this screen's words). */
 export function trashFailureOf(err: unknown): TrashFailure {
-	if (isNetworkError(err) || (isProviderError(err) && err.body.kind === 'other')) {
-		return { kind: 'unknown' };
-	}
 	const failure = restoreFailureOf(err);
 	if (failure.kind === 'error') return { kind: 'failed', message: failure.message };
-	if (failure.kind === 'unconfirmed') return { kind: 'unknown' };
+	if (failure.kind === 'unconfirmed') return { kind: 'unknown', detail: failure.detail };
 	return failure;
 }
 
