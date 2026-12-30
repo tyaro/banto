@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use banto_core::BantoError;
@@ -192,6 +192,11 @@ pub(super) struct Spool {
     /// One flush at a time per service (several processes are still safe:
     /// the INSERT is `ON CONFLICT (pending_id) DO NOTHING`).
     pub flush_lock: tokio::sync::Mutex<()>,
+    /// Read: a [`Spool::write_many`] is putting its files in the directory.
+    /// Write: a flush is reading the directory. So a flush in this process
+    /// sees all of a call's files or none of them, never the later ones
+    /// without the earlier ones. (Another process's flush is not held back.)
+    batch_files: Arc<tokio::sync::RwLock<()>>,
     state: Mutex<SpoolState>,
 }
 
@@ -221,6 +226,7 @@ impl Spool {
             dir,
             config,
             flush_lock: tokio::sync::Mutex::new(()),
+            batch_files: Arc::default(),
             state: Mutex::new(SpoolState {
                 index,
                 last_scan: Some(Instant::now()),
@@ -334,7 +340,8 @@ impl Spool {
     /// [`SpoolConfig::max_files`], the first entries that fit are spooled and
     /// each of the rest is counted in `dropped`. A file that cannot be
     /// written is counted in `failed` and the ones after it are still tried.
-    /// The files are written by one blocking task, and the whole call logs
+    /// The files are written by one blocking task, a flush in this process
+    /// does not read the directory until it is done, and the whole call logs
     /// **one** line.
     pub async fn write_many(
         &self,
@@ -347,6 +354,10 @@ impl Spool {
             return true;
         };
         let (action, resource) = (first.action.clone(), first.resource.clone());
+        // Taken before the slots are reserved, and held by the blocking task
+        // itself: the files are complete when it is released even if this
+        // future is dropped meanwhile.
+        let batch = self.batch_files.clone().read_owned().await;
         let room = {
             let mut state = self.state();
             state.last_error = Some(reason.clone());
@@ -373,14 +384,16 @@ impl Spool {
 
         let dir = self.dir.clone();
         // `(pending_id, error)` of each file that was not written.
-        let not_written: Vec<(String, String)> =
-            tokio::task::spawn_blocking(move || write_files(&dir, &entries))
-                .await
-                .unwrap_or_else(|err| {
-                    // The task died: files it already renamed are found by the next
-                    // flush's scan; none is counted as written here.
-                    ids.iter().map(|id| (id.clone(), err.to_string())).collect()
-                });
+        let not_written: Vec<(String, String)> = tokio::task::spawn_blocking(move || {
+            let _batch = batch;
+            write_files(&dir, &entries)
+        })
+        .await
+        .unwrap_or_else(|err| {
+            // The task died: files it already renamed are found by the next
+            // flush's scan; none is counted as written here.
+            ids.iter().map(|id| (id.clone(), err.to_string())).collect()
+        });
 
         let dropped = total - room;
         let failed = not_written.len();
@@ -422,15 +435,20 @@ impl Spool {
     /// process spooled them) are added to the index.
     pub async fn scan(&self, log: &AuditLogSink) -> Result<Scan, BantoError> {
         let dir = self.dir.clone();
-        let scan = tokio::task::spawn_blocking(move || scan_dir(&dir, true))
-            .await
-            .map_err(|err| BantoError::Other(err.to_string()))?
-            .map_err(|err| {
-                BantoError::Other(format!(
-                    "監査ログの保留ディレクトリを読めません（{}）: {err}",
-                    self.dir.display()
-                ))
-            })?;
+        // Wait for a `write_many` in progress (see `batch_files`).
+        let no_batch = self.batch_files.clone().write_owned().await;
+        let scan = tokio::task::spawn_blocking(move || {
+            let _no_batch = no_batch;
+            scan_dir(&dir, true)
+        })
+        .await
+        .map_err(|err| BantoError::Other(err.to_string()))?
+        .map_err(|err| {
+            BantoError::Other(format!(
+                "監査ログの保留ディレクトリを読めません（{}）: {err}",
+                self.dir.display()
+            ))
+        })?;
         for line in &scan.logs {
             log(line);
         }

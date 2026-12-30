@@ -84,9 +84,18 @@ Add an **opt-in spool** to `banto-admin-services`' `AuditLogService` (owner deci
     (PostgreSQL: the transaction asks for READ COMMITTED, skips the rows the flush already wrote and
     commits the rest). When the spool has room for only some, those are spooled and the rest counted
     in `dropped`; a file that cannot be written is counted in `failed` and the others still are. One
-    log line per call. `record_many_confirmed` returns `true` only when every entry is in the database
-    or the spool. Without a spool a failure writes no row and logs one line. `try_record_many` never
-    spools.
+    log line per call. Without a spool a failed transaction writes no row and logs one line.
+    `try_record_many` never spools.
+    - "All or none" and the order are promised only for **entries that went in with that one
+      transaction**. Entries coming back from the spool go in one by one, so part of them is visible
+      meanwhile. A flush in the same process waits until all files of a call are there and takes them
+      in the order given; but when a timed-out transaction commits late, another process flushes, or
+      a file cannot be read, `id` may not follow that order. In every case there is at most one row
+      an entry. Find the rows of one operation by a mark in `detail`, not by adjacent `id`s.
+    - `true` from `record_many_confirmed` means every entry is confirmed to be in the database or the
+      spool. `false` means "not all could be confirmed": it is neither proof of a loss nor leave to
+      repeat the call (after a timeout, or when only the COMMIT's answer was lost, the rows may be
+      in).
 
 ## Alternatives considered
 

@@ -925,6 +925,8 @@ impl AuditLogService {
 
     /// Write `entries` in **one transaction**, in the order given (`id`
     /// ascends in that order): all rows or none. Nothing to write is `Ok`.
+    /// An `Err` is not proof that no row is in: when the answer to the COMMIT
+    /// itself is lost, all of them may be.
     /// The statements are multi-row INSERTs of [`MANY_CHUNK`] rows, not one
     /// round trip a row. Like [`AuditLogService::try_record`] it returns the
     /// error, takes `ts` from the column DEFAULT and never spools.
@@ -952,7 +954,17 @@ impl AuditLogService {
     /// bulk edit writes one row for each record it changed): one
     /// transaction, in the order given, and it never fails the caller.
     ///
-    /// Without a spool a failure writes **no** row and logs one line (the
+    /// **"All or none" and the order are promises of that transaction**, not
+    /// of entries that went through the spool. Those are flushed one by one,
+    /// so for a while (or, if some were lost, for good) only part of them is
+    /// in `audit_log`. A flush takes them in the order given, but when a
+    /// timed-out transaction commits late, when several processes flush one
+    /// directory, or when a file was unreadable for a moment, `id` may not
+    /// follow that order. What always holds is at most one row an entry. To
+    /// find the rows of one operation use a mark in `detail`, not adjacent
+    /// `id`s.
+    ///
+    /// Without a spool a failed transaction writes no row and logs one line (the
     /// count, and the first entry's `action` and `resource` - never the
     /// contents). With a spool ([`AuditLogService::with_spool`], ADR-0019)
     /// the wait of [`SpoolConfig::timeout`] is spent **once for the whole
@@ -964,15 +976,16 @@ impl AuditLogService {
     }
 
     /// [`AuditLogService::record_many`], returning whether **every** entry
-    /// was acknowledged: `true` when the transaction committed, or when each
-    /// entry is in a spool file. `false` when at least one entry was lost:
-    /// no spool and the write failed (none is in), the spool had room for
+    /// was confirmed: `true` when the transaction is known to have committed,
+    /// or when each entry is in a spool file. `false` means **at least one
+    /// entry could not be confirmed** - not that it is missing, and never
+    /// that the call may be repeated: a transaction that timed out, or whose
+    /// COMMIT answer was lost, may be in after all. It is returned when there
+    /// is no spool and the write reported an error, the spool had room for
     /// only some ([`SpoolConfig::max_files`]; the first ones that fit are
     /// spooled, the rest counted in [`SpoolBacklog::dropped`]), or a spool
     /// file could not be written (counted in [`SpoolBacklog::failed`]; the
-    /// others are still written). As with
-    /// [`AuditLogService::record_confirmed`], a timed-out transaction may
-    /// still commit, so never retry a `false` blindly.
+    /// others are still written).
     ///
     /// Each entry gets its `pending_id` and the call's `ts` before the
     /// INSERT, and the spool file and the flush reuse them, so an entry is

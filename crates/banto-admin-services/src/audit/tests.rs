@@ -2532,7 +2532,8 @@ async fn record_many_after_a_hang_does_not_duplicate_the_late_insert() {
 }
 
 /// The flush gets to some entries before the late transaction does: the
-/// transaction skips those rows and commits the rest, each entry once.
+/// transaction skips those rows and commits the rest, each entry once (`id`
+/// does not follow the order given here, and is not promised to).
 #[tokio::test]
 async fn record_many_late_insert_skips_rows_a_flush_already_wrote() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2559,6 +2560,47 @@ async fn record_many_late_insert_skips_rows_a_flush_already_wrote() {
         super::insert_pending(&db, entry, true).await.unwrap();
     }
     assert_eq!(count_rows(&pool).await, 100);
+}
+
+/// Flushes running while the spool files of one call are being written take
+/// none of them until all are there, so the rows keep the order given (a
+/// flush that read the directory halfway would insert later entries first).
+#[tokio::test]
+async fn record_many_files_are_not_flushed_before_all_are_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = file_db(tmp.path(), 4, true).await;
+    let pool = db.as_sqlite().unwrap().clone();
+    let svc = AuditLogService::new(db)
+        .with_spool(tmp.path().join("spool"), spool_config(30_000))
+        .unwrap();
+    let ts = pending_ts(Dialect::Sqlite, SystemTime::now());
+    let ids = many_ids(300);
+    let pending: Vec<PendingEntry> = many_entries(&ids)
+        .iter()
+        .zip(super::ordered_pending_ids(300))
+        .map(|(entry, id)| PendingEntry::new(entry, id, ts.clone()))
+        .collect();
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flusher = {
+        let (svc, done) = (svc.clone(), done.clone());
+        tokio::spawn(async move {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                svc.flush_spool().await.unwrap();
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+    };
+    let spool = svc.spool.as_ref().unwrap();
+    assert!(
+        spool
+            .write_many(&svc.log, pending, "test".to_string())
+            .await
+    );
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    flusher.await.unwrap();
+    svc.flush_spool().await.unwrap();
+    assert_eq!(entity_ids(&pool).await, ids);
+    assert_eq!(svc.spool_backlog().count, 0);
 }
 
 /// The wait is spent once for the call, not once an entry: 200 entries
