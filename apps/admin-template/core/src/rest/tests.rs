@@ -303,6 +303,7 @@ async fn machine_tokens_scope_audit_expiry_and_revocation() {
         get_auth(manage, write),
         post_json_auth("/api/items/import", write, json!([])),
         post_json_auth("/api/items/bulk-delete", write, json!({})),
+        post_json_auth("/api/items/bulk-update", write, json!({})),
     ] {
         assert_eq!(
             router.clone().oneshot(request).await.unwrap().status(),
@@ -1664,6 +1665,270 @@ async fn bulk_delete_over_the_limit_or_empty_is_bad_request() {
     assert_eq!(items_total_via_rest(&router, &editor).await, 1);
     let rows = audit_rows_via_rest(&router, &admin).await;
     assert!(bulk_delete_entries(&rows).is_empty(), "{rows:?}");
+}
+
+// --- Issue #1362: POST /api/items/bulk-update --------------------------------
+
+/// The `update` audit rows of items, oldest first, with the parsed detail.
+async fn item_update_entries(
+    router: &Router,
+    admin: &str,
+) -> Vec<(serde_json::Value, serde_json::Value)> {
+    let mut entries: Vec<(serde_json::Value, serde_json::Value)> =
+        audit_rows_via_rest(router, admin)
+            .await
+            .into_iter()
+            .filter(|r| r["action"] == "update" && r["resource"] == "items")
+            .map(|r| {
+                let detail = serde_json::from_str(r["detail"].as_str().unwrap()).unwrap();
+                (r, detail)
+            })
+            .collect();
+    entries.sort_by_key(|(row, _)| row["id"].as_i64());
+    entries
+}
+
+async fn item_via_rest(router: &Router, token: &str, id: i64) -> serde_json::Value {
+    body_json(
+        router
+            .clone()
+            .oneshot(get_auth(&format!("/api/items/{id}"), token))
+            .await
+            .unwrap(),
+    )
+    .await
+}
+
+/// `viewer` (403, one `denied` row) and no session (401) cannot bulk-update;
+/// nothing changes and no `update` row is written. A machine token is
+/// refused too (401, the route is not in `MACHINE_ROUTES`): see
+/// `machine_tokens_scope_audit_expiry_and_revocation`.
+#[tokio::test]
+async fn bulk_update_is_refused_for_a_viewer_and_without_a_session() {
+    let (router, _audit, admin, editor, viewer) = router_with_role_tokens_and_audit().await;
+    let id = create_item_via_rest(&router, &editor, "Kept").await;
+    let body = json!({
+        "kind": "ids",
+        "items": [{ "id": id, "version": 1 }],
+        "changes": { "stock": 0 },
+    });
+
+    let response = router
+        .clone()
+        .oneshot(post_json_auth(
+            "/api/items/bulk-update",
+            &viewer,
+            body.clone(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(response).await["kind"], "forbidden");
+
+    let response = router
+        .clone()
+        .oneshot(post_json("/api/items/bulk-update", body))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    assert_eq!(item_via_rest(&router, &editor, id).await["stock"], 1);
+    assert_eq!(item_via_rest(&router, &editor, id).await["version"], 1);
+    let rows = audit_rows_via_rest(&router, &admin).await;
+    let denied: Vec<_> = rows
+        .iter()
+        .filter(|r| r["action"] == "denied" && r["resource"] == "items")
+        .collect();
+    assert_eq!(denied.len(), 1, "{rows:?}");
+    assert_eq!(denied[0]["actorUsername"], "viewer");
+    assert!(item_update_entries(&router, &admin).await.is_empty());
+}
+
+/// `editor` sets the values; the answer counts written and untouched rows,
+/// and the audit log gets one `update` row for each WRITTEN row - a single
+/// update's detail plus the shared `bulk` mark - and none for the row that
+/// already had the value.
+#[tokio::test]
+async fn editor_can_bulk_update_items_with_one_audit_row_a_written_row() {
+    let (router, _audit, admin, editor, _viewer) = router_with_role_tokens_and_audit().await;
+    let a = create_item_via_rest(&router, &editor, "A").await;
+    let b = create_item_via_rest(&router, &editor, "B").await;
+    let same = create_item_via_rest(&router, &editor, "Same").await;
+    // `same` already has price 500 (one single update: version 2).
+    let response = router
+        .clone()
+        .oneshot(put_json_auth(
+            &format!("/api/items/{same}"),
+            &editor,
+            json!({ "name": "Same", "price": 500, "stock": 1, "version": 1 }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let single = item_update_entries(&router, &admin).await;
+    assert_eq!(single.len(), 1);
+    assert!(single[0].1.get("bulk").is_none());
+
+    let response = router
+        .clone()
+        .oneshot(post_json_auth(
+            "/api/items/bulk-update",
+            &editor,
+            json!({
+                "kind": "ids",
+                "items": [
+                    { "id": b, "version": 1 },
+                    { "id": same, "version": 2 },
+                    { "id": a, "version": 1 }
+                ],
+                "changes": { "price": 500 },
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await,
+        json!({ "updated": 2, "unchanged": 1 })
+    );
+    for id in [a, b] {
+        let item = item_via_rest(&router, &editor, id).await;
+        assert_eq!((&item["price"], &item["stock"]), (&json!(500), &json!(1)));
+        assert_eq!(item["version"], 2);
+    }
+    assert_eq!(item_via_rest(&router, &editor, same).await["version"], 2);
+
+    let entries = item_update_entries(&router, &admin).await;
+    assert_eq!(
+        entries.len(),
+        3,
+        "the single update and two rows: {entries:?}"
+    );
+    let bulk = &entries[1..];
+    let bulk_id = bulk[0].1["bulk"]["id"].as_str().expect("bulk.id");
+    for ((row, detail), (id, name)) in bulk.iter().zip([(a, "A"), (b, "B")]) {
+        assert_eq!(row["entityId"], id.to_string());
+        assert_eq!(row["actorUsername"], "editor");
+        assert_eq!(row["actorRole"], "editor");
+        assert_eq!(row["origin"], "rest");
+        assert_eq!(row["result"], "ok");
+        assert_eq!(
+            *detail,
+            json!({
+                "name": name,
+                "changes": [{ "field": "price", "before": 1, "after": 500 }],
+                "bulk": { "id": bulk_id, "count": 2 },
+            })
+        );
+    }
+}
+
+/// A stale version, a missing row (409) or a broken rule (422, on the field
+/// of `changes`, like a single update) refuses the whole request: nothing
+/// changes and nothing is audited.
+#[tokio::test]
+async fn a_refused_bulk_update_changes_nothing_and_is_not_audited() {
+    let (router, _audit, admin, editor, _viewer) = router_with_role_tokens_and_audit().await;
+    let a = create_item_via_rest(&router, &editor, "A").await;
+    let b = create_item_via_rest(&router, &editor, "B").await;
+    let ok = json!([{ "id": a, "version": 1 }, { "id": b, "version": 1 }]);
+
+    for (items, changes, status, kind) in [
+        (
+            json!([{ "id": a, "version": 1 }, { "id": b, "version": 7 }]),
+            json!({ "stock": 0 }),
+            StatusCode::CONFLICT,
+            "conflict",
+        ),
+        (
+            json!([{ "id": a, "version": 1 }, { "id": 9_999, "version": 1 }]),
+            json!({ "stock": 0 }),
+            StatusCode::CONFLICT,
+            "conflict",
+        ),
+        (
+            ok.clone(),
+            json!({ "stock": -1 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation",
+        ),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(post_json_auth(
+                "/api/items/bulk-update",
+                &editor,
+                json!({ "kind": "ids", "items": items, "changes": changes }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        let body = body_json(response).await;
+        assert_eq!(body["kind"], kind);
+        if kind == "validation" {
+            assert_eq!(body["field_errors"][0]["field"], "stock");
+            // The same answer a single update gives.
+            let single = router
+                .clone()
+                .oneshot(put_json_auth(
+                    &format!("/api/items/{a}"),
+                    &editor,
+                    json!({ "name": "A", "price": 1, "stock": -1 }),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(single.status(), status);
+            assert_eq!(body_json(single).await, body);
+        }
+        for id in [a, b] {
+            let item = item_via_rest(&router, &editor, id).await;
+            assert_eq!((&item["stock"], &item["version"]), (&json!(1), &json!(1)));
+        }
+    }
+    assert!(item_update_entries(&router, &admin).await.is_empty());
+}
+
+/// A body that is not the request's shape - an unknown field, `null`, no
+/// version - or that names no field, no row, too many rows or a row twice is
+/// a 400 `bad_request` in the usual error body; nothing changes.
+#[tokio::test]
+async fn a_malformed_bulk_update_is_bad_request() {
+    let (router, _audit, admin, editor, _viewer) = router_with_role_tokens_and_audit().await;
+    let a = create_item_via_rest(&router, &editor, "A").await;
+    let one = json!([{ "id": a, "version": 1 }]);
+    let over = crate::items::MAX_BULK_UPDATE_ROWS as i64 + 1;
+    let too_many: Vec<serde_json::Value> = (1..=over)
+        .map(|id| json!({ "id": id, "version": 1 }))
+        .collect();
+
+    for body in [
+        json!({ "kind": "ids", "items": one, "changes": { "name": "x" } }),
+        json!({ "kind": "ids", "items": one, "changes": { "stock": 0, "extra": 1 } }),
+        json!({ "kind": "ids", "items": one, "changes": { "stock": null } }),
+        json!({ "kind": "ids", "items": one, "changes": { "stock": 0 }, "filters": [] }),
+        json!({ "kind": "ids", "items": [{ "id": a }], "changes": { "stock": 0 } }),
+        json!({ "kind": "ids", "items": one, "changes": {} }),
+        json!({ "kind": "ids", "items": [], "changes": { "stock": 0 } }),
+        json!({ "kind": "ids", "items": too_many, "changes": { "stock": 0 } }),
+        json!({ "kind": "ids", "items": [{ "id": a, "version": 1 }, { "id": a, "version": 1 }],
+                "changes": { "stock": 0 } }),
+        json!({}),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(post_json_auth(
+                "/api/items/bulk-update",
+                &editor,
+                body.clone(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body_json(response).await["kind"], "bad_request", "{body}");
+    }
+    let item = item_via_rest(&router, &editor, a).await;
+    assert_eq!((&item["stock"], &item["version"]), (&json!(1), &json!(1)));
+    assert!(item_update_entries(&router, &admin).await.is_empty());
 }
 
 // --- Issue #1361: the trash (DELETE's X-Banto-Trash-Id, bulk trashIds, restore) ---

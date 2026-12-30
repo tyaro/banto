@@ -1555,6 +1555,162 @@ async fn items_bulk_delete_over_the_limit_or_empty_is_bad_request() {
     assert!(audit_rows_for(&state, "bulk_delete").await.is_empty());
 }
 
+// --- Issue #1362: items_bulk_update ---
+
+fn bulk_update_request(items: &[(i64, i64)], changes: serde_json::Value) -> serde_json::Value {
+    let items: Vec<serde_json::Value> = items
+        .iter()
+        .map(|&(id, version)| serde_json::json!({ "id": id, "version": version }))
+        .collect();
+    serde_json::json!({ "kind": "ids", "items": items, "changes": changes })
+}
+
+/// `viewer` cannot bulk-update (editor+): `Forbidden`, the row stays as it
+/// was, one `denied` audit row and no `update` row.
+#[tokio::test]
+async fn viewer_cannot_bulk_update_items() {
+    let state = app_state_as(Role::Viewer).await;
+    let item = seed_item(&state, "Kept").await;
+
+    let err = items_bulk_update_body(
+        &state,
+        bulk_update_request(&[(item.id, 1)], serde_json::json!({ "stock": 0 })),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, BantoError::Forbidden));
+    assert_eq!(state.items.get(item.id).await.unwrap(), item);
+    let denied = audit_rows_for(&state, "denied").await;
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    assert_eq!(denied[0]["actorUsername"], "actor");
+    assert_eq!(denied[0]["origin"], "tauri");
+    assert_eq!(denied[0]["result"], "denied");
+    assert!(audit_rows_for(&state, "update").await.is_empty());
+}
+
+/// `editor` sets the values; one `update` entry for each WRITTEN row with
+/// the same detail shape as REST's (a single update's plus the shared
+/// `bulk` mark), and none for the row that already had the value.
+#[tokio::test]
+async fn items_bulk_update_records_one_audit_entry_a_written_row() {
+    let state = app_state_as(Role::Editor).await;
+    let a = seed_item(&state, "A").await;
+    let b = seed_item(&state, "B").await;
+    let same = seed_item(&state, "Same").await;
+    let stock = a.stock + 5;
+    let same = state
+        .items
+        .update(
+            same.id,
+            ItemInput {
+                name: same.name.clone(),
+                price: same.price,
+                stock,
+                version: Some(1),
+            },
+        )
+        .await
+        .unwrap();
+
+    let result = items_bulk_update_body(
+        &state,
+        bulk_update_request(
+            &[(b.id, 1), (same.id, 2), (a.id, 1)],
+            serde_json::json!({ "stock": stock }),
+        ),
+    )
+    .await
+    .expect("bulk update should succeed");
+    assert_eq!(
+        serde_json::to_value(&result).unwrap(),
+        serde_json::json!({ "updated": 2, "unchanged": 1 })
+    );
+    for id in [a.id, b.id] {
+        let row = state.items.get(id).await.unwrap();
+        assert_eq!((row.stock, row.price, row.version), (stock, a.price, 2));
+    }
+    assert_eq!(state.items.get(same.id).await.unwrap(), same);
+
+    let mut entries = audit_rows_for(&state, "update").await;
+    entries.sort_by_key(|entry| entry["id"].as_i64());
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    let details: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|entry| serde_json::from_str(entry["detail"].as_str().expect("detail")).unwrap())
+        .collect();
+    let bulk_id = details[0]["bulk"]["id"].as_str().expect("bulk.id");
+    for ((entry, detail), row) in entries.iter().zip(&details).zip([&a, &b]) {
+        assert_eq!(entry["entityId"], row.id.to_string());
+        assert_eq!(entry["actorUsername"], "actor");
+        assert_eq!(entry["actorRole"], "editor");
+        assert_eq!(entry["origin"], "tauri");
+        assert_eq!(entry["result"], "ok");
+        assert_eq!(
+            *detail,
+            serde_json::json!({
+                "name": row.name,
+                "changes": [{ "field": "stock", "before": row.stock, "after": stock }],
+                "bulk": { "id": bulk_id, "count": 2 },
+            })
+        );
+    }
+}
+
+/// A stale version or a missing row (`Conflict`), a broken rule
+/// (`Validation`) and a request of the wrong shape or size (`BadRequest`,
+/// the same as REST's 400) change nothing and record nothing.
+#[tokio::test]
+async fn a_refused_items_bulk_update_changes_nothing_and_is_not_audited() {
+    let state = app_state_as(Role::Editor).await;
+    let a = seed_item(&state, "A").await;
+    let b = seed_item(&state, "B").await;
+    let stock = serde_json::json!({ "stock": a.stock + 1 });
+    let both = [(a.id, 1), (b.id, 1)];
+
+    for request in [
+        bulk_update_request(&[(a.id, 1), (b.id, 7)], stock.clone()),
+        bulk_update_request(&[(a.id, 1), (i64::MAX, 1)], stock.clone()),
+    ] {
+        let result = items_bulk_update_body(&state, request).await;
+        assert!(
+            matches!(result, Err(BantoError::Conflict { .. })),
+            "{result:?}"
+        );
+    }
+    let result = items_bulk_update_body(
+        &state,
+        bulk_update_request(&both, serde_json::json!({ "stock": -1 })),
+    )
+    .await;
+    match result {
+        Err(BantoError::Validation { field_errors }) => assert_eq!(field_errors[0].field, "stock"),
+        other => panic!("expected Validation, got {other:?}"),
+    }
+
+    let over = admin_template_core::items::MAX_BULK_UPDATE_ROWS as i64 + 1;
+    let too_many: Vec<(i64, i64)> = (1..=over).map(|id| (id, 1)).collect();
+    for request in [
+        bulk_update_request(&too_many, stock.clone()),
+        bulk_update_request(&[], stock.clone()),
+        bulk_update_request(&both, serde_json::json!({})),
+        bulk_update_request(&[(a.id, 1), (a.id, 1)], stock.clone()),
+        bulk_update_request(&both, serde_json::json!({ "name": "x" })),
+        bulk_update_request(&both, serde_json::json!({ "stock": null })),
+        serde_json::json!({ "kind": "ids", "items": [{ "id": a.id }], "changes": stock }),
+        serde_json::json!({}),
+    ] {
+        let result = items_bulk_update_body(&state, request.clone()).await;
+        assert!(
+            matches!(result, Err(BantoError::BadRequest(_))),
+            "{request}: {result:?}"
+        );
+    }
+
+    assert_eq!(state.items.get(a.id).await.unwrap(), a);
+    assert_eq!(state.items.get(b.id).await.unwrap(), b);
+    assert!(audit_rows_for(&state, "update").await.is_empty());
+}
+
 // --- Issue #1361: the trash ---
 
 /// An `AppState` whose session is a fresh account of `role` and whose `items`
@@ -1825,6 +1981,15 @@ async fn a_pending_password_change_is_refused_by_the_items_commands() {
             items_bulk_delete_body(&state, bulk_ids(&[(1, None)]))
                 .await
                 .map(drop),
+        ),
+        (
+            "items_bulk_update",
+            items_bulk_update_body(
+                &state,
+                bulk_update_request(&[(1, 1)], serde_json::json!({})),
+            )
+            .await
+            .map(drop),
         ),
         (
             "items_import",
@@ -9755,6 +9920,7 @@ const PRESET_COMMANDS_A_TEST_CANNOT_CALL: &[&str] = &[
 ];
 const ITEMS_COMMANDS_CALLED: &[&str] = &[
     "items_bulk_delete",
+    "items_bulk_update",
     "items_delete",
     "items_import",
     "items_restore",

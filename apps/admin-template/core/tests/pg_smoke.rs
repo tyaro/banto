@@ -20,7 +20,8 @@ use admin_template_core::audit::{AuditEntry, AuditLogService};
 use admin_template_core::backup::BackupService;
 use admin_template_core::db::{init_db_from_target, init_db_from_target_with_pg_max_connections};
 use admin_template_core::items::{
-    BulkDeleteItem, BulkDeleteTarget, ImportResult, ItemImportRow, ItemInput, ItemsService,
+    BulkDeleteItem, BulkDeleteTarget, BulkUpdateRequest, ImportResult, ItemImportRow, ItemInput,
+    ItemsService,
 };
 use admin_template_core::settings::SettingsService;
 use admin_template_core::users::{Role, UserKind, UsersService};
@@ -185,6 +186,100 @@ async fn app_layer_crud_round_trips_on_postgres() {
         .await
         .expect("items list after delete");
     assert_eq!(after_delete.total_count, 1_000);
+
+    // --- items bulk update (Issue #1362): the Postgres arm of the transaction
+    // (`ORDER BY id FOR UPDATE` read of the ids, then one
+    // `UPDATE ... WHERE id IN (...) RETURNING`). Its three rows are deleted
+    // at the end, so the table is at the 1,000 seeded rows again.
+    let mut bulk = Vec::new();
+    for name in ["一括更新A", "一括更新B", "一括更新C"] {
+        bulk.push(
+            items
+                .create(ItemInput {
+                    name: name.to_string(),
+                    price: 1,
+                    stock: 1,
+                    version: None,
+                })
+                .await
+                .expect("create bulk update row"),
+        );
+    }
+    let bulk_update = |last_version: i64| {
+        BulkUpdateRequest::from_value(serde_json::json!({
+            "kind": "ids",
+            // Named in the other order than the ids.
+            "items": [
+                { "id": bulk[2].id, "version": last_version },
+                { "id": bulk[1].id, "version": 1 },
+                { "id": bulk[0].id, "version": 1 },
+            ],
+            "changes": { "price": 1, "stock": 42 },
+        }))
+        .expect("bulk update request")
+    };
+    let stale_update = items.bulk_update(&bulk_update(9)).await;
+    assert!(
+        matches!(stale_update, Err(banto_core::BantoError::Conflict { .. })),
+        "a stale version must refuse the whole bulk update, got {stale_update:?}"
+    );
+    for row in &bulk {
+        assert_eq!(
+            &items.get(row.id).await.expect("row after a refusal"),
+            row,
+            "the bulk update is all-or-nothing"
+        );
+    }
+    // One row already has the stock: it is left alone.
+    let already = items
+        .update(
+            bulk[1].id,
+            ItemInput {
+                name: bulk[1].name.clone(),
+                price: 1,
+                stock: 42,
+                version: Some(1),
+            },
+        )
+        .await
+        .expect("single update before the bulk update");
+    let request = BulkUpdateRequest::from_value(serde_json::json!({
+        "kind": "ids",
+        "items": [
+            { "id": bulk[2].id, "version": 1 },
+            { "id": bulk[1].id, "version": 2 },
+            { "id": bulk[0].id, "version": 1 },
+        ],
+        "changes": { "price": 1, "stock": 42 },
+    }))
+    .expect("bulk update request");
+    let bulk_updated = items.bulk_update(&request).await.expect("bulk update");
+    assert_eq!(bulk_updated.unchanged, 1);
+    assert_eq!(
+        bulk_updated
+            .changed
+            .iter()
+            .map(|(before, after)| (before.id, before.stock, after.stock, after.version))
+            .collect::<Vec<_>>(),
+        vec![(bulk[0].id, 1, 42, 2), (bulk[2].id, 1, 42, 2)],
+        "the written rows, in the order of the ids"
+    );
+    assert_eq!(
+        items.get(bulk[1].id).await.expect("the untouched row"),
+        already
+    );
+    items
+        .bulk_delete(&BulkDeleteTarget::Ids {
+            items: bulk
+                .iter()
+                .map(|row| BulkDeleteItem {
+                    id: row.id,
+                    version: None,
+                })
+                .collect(),
+        })
+        .await
+        .expect("remove the bulk update rows");
 
     // --- items bulk delete (Issue #713): the Postgres arm of the transaction --
     // (FOR UPDATE read of the ids, then a chunked `DELETE ... WHERE id IN`).

@@ -2759,11 +2759,13 @@ function removeItemsFromLibRs() {
 function removeItemsFromVerifyArch() {
 	drop(
 		VERIFY_ARCH,
-		'verify: DUAL_PATH の items 6対除去',
+		'verify: DUAL_PATH の items 7対除去',
 		`\t\t{ tauri: 'items_create', rest: 'POST /api/items', role: 'Editor' },\n` +
 			`\t\t{ tauri: 'items_update', rest: 'PUT /api/items/{id}', role: 'Editor' },\n` +
 			`\t\t{ tauri: 'items_delete', rest: 'DELETE /api/items/{id}', role: 'Editor' },\n` +
 			`\t\t{ tauri: 'items_bulk_delete', rest: 'POST /api/items/bulk-delete', role: 'Editor' },\n` +
+			`\t\t// Issue #1362: 選んだ行の項目をまとめて変える（機械トークンは不可）。\n` +
+			`\t\t{ tauri: 'items_bulk_update', rest: 'POST /api/items/bulk-update', role: 'Editor' },\n` +
 			`\t\t// Issue #1361: ごみ箱から戻す（消せる人は戻せる。機械トークンは不可）。\n` +
 			`\t\t{ tauri: 'items_restore', rest: 'POST /api/items/restore', role: 'Editor' },\n` +
 			`\t\t{ tauri: 'items_import', rest: 'POST /api/items/import', role: 'Editor' },\n`

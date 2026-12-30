@@ -1595,6 +1595,49 @@ async fn items_bulk_delete(
     items_bulk_delete_body(&state, target).await
 }
 
+/// Body of [`items_bulk_update`], split out (spec M14 pattern, see
+/// [`items_import_body`]) so its authz + audit behavior is testable with a
+/// plain `&AppState`.
+///
+/// Issue #1362: the Tauri twin of REST's `POST /api/items/bulk-update`
+/// (conventions section 1) - the same `editor` floor, the same request read
+/// by the same [`BulkUpdateRequest::from_value`] (`request` is the JSON REST
+/// takes as its body, so a wrong shape is the same `BadRequest`), the same
+/// all-or-nothing [`ItemsService::bulk_update`], and the same audit rows:
+/// one `action: "update"` entry for each row that was written, in one
+/// `record_writes_as`. A refusal changes nothing and records nothing.
+///
+/// [`BulkUpdateRequest::from_value`]: admin_template_core::items::BulkUpdateRequest::from_value
+async fn items_bulk_update_body(
+    state: &AppState,
+    request: serde_json::Value,
+) -> Result<admin_template_core::items::BulkUpdateResult, BantoError> {
+    let actor = require_role(state, Role::Editor, "items").await?;
+    let request = admin_template_core::items::BulkUpdateRequest::from_value(request)?;
+    let updated = state.items.bulk_update(&request).await?;
+    let rows = admin_template_core::items::item_bulk_update_audit_rows(&updated);
+    if !rows.is_empty() {
+        banto_server::routes::record_writes_as(
+            &state.audit,
+            Some(&actor.actor),
+            "tauri",
+            "update",
+            "items",
+            rows,
+        )
+        .await;
+    }
+    Ok(admin_template_core::items::BulkUpdateResult::from(&updated))
+}
+
+#[tauri::command]
+async fn items_bulk_update(
+    state: State<'_, AppState>,
+    request: serde_json::Value,
+) -> Result<admin_template_core::items::BulkUpdateResult, BantoError> {
+    items_bulk_update_body(&state, request).await
+}
+
 /// Body of [`items_restore`], split out (spec M14 pattern, see
 /// [`items_import_body`]) so its authz + audit behavior is testable with a
 /// plain `&AppState`.
@@ -7840,6 +7883,7 @@ pub fn run() {
             items_update,
             items_delete,
             items_bulk_delete,
+            items_bulk_update,
             items_restore,
             items_import,
             items_export_csv_to_folder,

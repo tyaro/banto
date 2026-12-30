@@ -71,6 +71,8 @@ rust-embed = { workspace = true, optional = true }
 futures-util = { workspace = true }
 # `items.updated_at` is stamped with the LOCAL date of the app process (items.rs `local_today`).
 chrono = { workspace = true, features = ["clock"] }
+# The `bulk.id` of a bulk update's audit rows (items.rs `item_bulk_update_audit_rows`, Issue #1362).
+uuid = { workspace = true }
 
 # Echo-off password entry for `banto-serve create-admin` (Issue #866, ADR-0002):
 # `bin/banto_serve_parts/password_input.rs` (private to the binary) calls the console (Windows) / termios (Unix) directly. Both
