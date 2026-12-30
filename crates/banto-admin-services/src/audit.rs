@@ -1017,20 +1017,43 @@ impl AuditLogService {
             .zip(ordered_pending_ids(entries.len()))
             .map(|(entry, pending_id)| PendingEntry::new(entry, pending_id, ts.clone()))
             .collect();
-        // One task and one wait for the whole transaction (see
-        // `record_spooled` for why it is a task).
-        let db = self.db.clone();
-        let attempt = pending.clone();
-        let insert = tokio::spawn(async move { insert_pending_many(&db, &attempt).await });
-        match wait_for_insert(spool.config.timeout, insert).await {
-            InsertWait::Completed => {
-                if spool.should_flush_after_success() {
-                    let svc = self.clone();
-                    tokio::spawn(async move { svc.flush_spool_if_idle().await });
+        self.store_pending_many(spool, pending).await
+    }
+
+    /// The transaction, the one wait for it and, if needed, the spooling of
+    /// `pending`, all in a task of their own: when the caller's future is
+    /// dropped meanwhile, the entries are still stored or spooled, and the
+    /// slots [`Spool::write_many`] reserved are released and its failures
+    /// counted (left behind, they would use up [`SpoolConfig::max_files`]
+    /// until a restart).
+    async fn store_pending_many(&self, spool: &Arc<Spool>, pending: Vec<PendingEntry>) -> bool {
+        let count = pending.len();
+        let svc = self.clone();
+        let spool = spool.clone();
+        let stored = tokio::spawn(async move {
+            // One task and one wait for the whole transaction (see
+            // `record_spooled` for why it is a task).
+            let db = svc.db.clone();
+            let attempt = pending.clone();
+            let insert = tokio::spawn(async move { insert_pending_many(&db, &attempt).await });
+            match wait_for_insert(spool.config.timeout, insert).await {
+                InsertWait::Completed => {
+                    if spool.should_flush_after_success() {
+                        tokio::spawn(async move { svc.flush_spool_if_idle().await });
+                    }
+                    true
                 }
-                true
+                InsertWait::NeedsSpool(reason) => spool.write_many(&svc.log, pending, reason).await,
             }
-            InsertWait::NeedsSpool(reason) => spool.write_many(&self.log, pending, reason).await,
+        });
+        match stored.await {
+            Ok(confirmed) => confirmed,
+            Err(err) => {
+                (self.log)(&format!(
+                    "banto: 監査ログ {count} 件の記録の処理が途中で止まりました: {err}"
+                ));
+                false
+            }
         }
     }
 
