@@ -170,6 +170,12 @@ pub struct TrashListRow {
     pub purge_after: Option<String>,
 }
 
+/// What the list answers (`{ rows, totalCount }`). Named here so the desktop
+/// commands do not import `ListResult`: `pnpm scaffold --preset display`
+/// removes that import together with `items_list`, and its test (#1137)
+/// expects the name to be gone from `src-tauri`.
+pub type TrashPage = ListResult<TrashListRow>;
+
 impl From<TrashListItem> for TrashListRow {
     fn from(item: TrashListItem) -> Self {
         Self {
@@ -396,7 +402,7 @@ impl TrashWiring {
     /// one resource, the sort fields are those of [`TrashListItem`]
     /// (`purgeAfter` follows `deletedAt`: sort by that). A failed clean-up
     /// does not fail the list.
-    pub async fn list(&self, params: ListParams) -> Result<ListResult<TrashListRow>, BantoError> {
+    pub async fn list(&self, params: ListParams) -> Result<TrashPage, BantoError> {
         self.cleanup(SystemTime::now()).await;
         let page = self.trash.list(params).await?;
         Ok(ListResult {

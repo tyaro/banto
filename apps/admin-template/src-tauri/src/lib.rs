@@ -73,7 +73,7 @@ use admin_template_core::system_info::SystemInfoService;
 #[cfg(feature = "system-metrics")]
 use admin_template_core::system_metrics::SystemMetricsSampler;
 use admin_template_core::trash_wiring::{
-    PurgeResult, TrashListRow, TrashParts, TrashResources, TrashWiring, RESOURCE as TRASH_RESOURCE,
+    PurgeResult, TrashPage, TrashParts, TrashResources, TrashWiring, RESOURCE as TRASH_RESOURCE,
 };
 use admin_template_core::ui_settings::{UiSetting, UiSettingRevision, UiSettingsOwner};
 use admin_template_core::users::{
@@ -4505,21 +4505,15 @@ async fn trash_resources_body(state: &AppState) -> Result<TrashResources, BantoE
 
 /// The trash (admin; twin of REST `POST /api/trash/list`): no copy of a row,
 /// after a clean-up. A read: not audited.
-///
-/// `banto_core::ListResult` is spelled out: `pnpm scaffold --preset display`
-/// drops its import together with `items_list`, the only other user.
 #[tauri::command]
 async fn trash_list(
     state: State<'_, AppState>,
     params: ListParams,
-) -> Result<banto_core::ListResult<TrashListRow>, BantoError> {
+) -> Result<TrashPage, BantoError> {
     trash_list_body(&state, params).await
 }
 
-async fn trash_list_body(
-    state: &AppState,
-    params: ListParams,
-) -> Result<banto_core::ListResult<TrashListRow>, BantoError> {
+async fn trash_list_body(state: &AppState, params: ListParams) -> Result<TrashPage, BantoError> {
     require_role(state, Role::Admin, TRASH_RESOURCE).await?;
     state.trash.list(params).await
 }
