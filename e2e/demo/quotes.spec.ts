@@ -147,3 +147,14 @@ test('in English the table and its announcements are English', async ({ page }) 
 		'This field is required'
 	);
 });
+
+test('a quote has no trash: the confirmation names it and says it cannot be undone', async ({
+	page
+}) => {
+	await openQuote(page);
+	await button(page, '削除').click();
+	const confirm = page.getByRole('alertdialog', { name: '削除の確認' });
+	await expect(confirm.getByText(/を削除しますか？\s*この操作は元に戻せません。/)).toBeVisible();
+	await confirm.getByRole('button', { name: 'キャンセル', exact: true }).click();
+	await expect(confirm).toBeHidden();
+});

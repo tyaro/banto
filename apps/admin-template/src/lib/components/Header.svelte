@@ -152,7 +152,7 @@
 		void tick().then(handOver);
 	});
 
-	const pageTitleText = $derived(pageTitle(page.url.pathname, page.route.id));
+	const pageTitleText = $derived(pageTitle(page.url.pathname, page.route.id, sessionStore.role));
 
 	// <=900px: the one button that opens/closes the overlay drawer. Above 900px
 	// the sidebar itself carries the fold button instead (one control

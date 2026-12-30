@@ -121,6 +121,19 @@ export function pressedByPointer(event: { detail: number }): boolean {
 	return event.detail > 0;
 }
 
+/**
+ * What the confirmation may say about getting the record back. `unknown` says
+ * nothing: the definition opts in but the backend's answer is not there (not
+ * arrived, failed, an older server), or the two disagree - neither promise
+ * would be known to hold.
+ */
+export type DeleteFate = 'restorable' | 'irreversible' | 'unknown';
+
+export function deleteFate(input: Parameters<typeof deleteUndoable>[0]): DeleteFate {
+	if (deleteUndoable(input)) return 'restorable';
+	return input.resourceOptIn !== true && !input.available ? 'irreversible' : 'unknown';
+}
+
 /** The three conditions of `deleteConfirmSkipped` that are about the trash. */
 export function deleteUndoable(input: {
 	available: boolean;

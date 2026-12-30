@@ -5,7 +5,8 @@
 	`<ResourceDetail resource={definition} id={…}>`: `id === null` creates a new
 	record, any other value edits that record. It owns `createFormResource` +
 	`BantoForm`, the unsaved-changes guard, save / delete and the viewer's
-	read-only form; what is offered follows `resourcePermissions` (ADR-0030 §5 —
+	read-only form (no save button; a new record without `create` shows only
+	that it is not allowed); what is offered follows `resourcePermissions` (ADR-0030 §5 —
 	hidden, not disabled; the server's `RoleGuard` / Tauri's `require_role`
 	stay the real check, conventions §1).
 
@@ -13,7 +14,7 @@
 	it renders the form panel and then `after`, as siblings, into whatever the
 	host puts around them - a route (`/<path>/[id]`, `/<path>/new`) or the
 	list's drawer (#591, `ResourceListPage`). The host owns the heading
-	(`resource.createTitle` / `resource.editTitle`).
+	(`resource.createTitle`, or `recordPageTitle` for a record).
 
 	In a drawer the host passes `onClose` (and `onSaved` / `onDeleted`): the
 	"back to list" controls become "close" buttons that call it, a save or a
@@ -113,7 +114,8 @@
 	import { isInternalFailure, loadFailureDescription, loadFailureDetail } from './loadFailure';
 	import { createUserNotify } from '#lib/banto/errorToastOwner.js';
 	import { offerUndoDelete, trashAvailability } from '#lib/banto/trashUndo.js';
-	import { deleteConfirmSkipped, deleteUndoable, pressedByPointer } from './trashAvailability';
+	import { deleteConfirmSkipped, deleteFate, pressedByPointer } from './trashAvailability';
+	import { deleteConfirmText, deleteTargetName } from './deleteConfirmText';
 
 	// Silent once the user this screen was built for is gone (#1326).
 	const notify = createUserNotify();
@@ -175,9 +177,8 @@
 
 	// ADR-0030 §5. Spec M10 RBAC: a `viewer` can still open an existing
 	// record to look at it, but may not save or delete. `BantoForm`'s
-	// `submitting` prop disables every field AND the submit button together
-	// (there is no separate "read-only" prop), so passing it for a role that
-	// may not save doubles as "make the whole form read-only".
+	// `readOnly` disables every field and leaves the save button and the
+	// required marks out.
 	const perms = $derived(resourcePermissions(def, sessionStore.role));
 	const canSave = $derived(isNew ? perms.create : perms.edit);
 
@@ -766,10 +767,11 @@
 		if (!skipped) {
 			const confirmed = await confirmAction({
 				title: m['common.deleteConfirmTitle'](),
-				message:
-					deleteUndoable(trash) && unsaved
-						? m['resource.deleteConfirmUnsaved']()
-						: m['resource.deleteConfirm'](),
+				message: deleteConfirmText(
+					deleteTargetName(def, { ...base, id: parsedId }),
+					deleteFate(trash),
+					unsaved
+				),
 				confirmLabel: m['common.delete'](),
 				danger: true
 			});
@@ -858,7 +860,14 @@
 	bind:this={formPanel}
 	onsubmit={extraKeys.length > 0 ? handleFormSubmitEvent : undefined}
 >
-	{#if isNotFoundError}
+	{#if isNew && !perms.create}
+		<!-- Opened by its address: hidden, not disabled (M10) - no form at all. -->
+		<EmptyState title={m['common.forbidden']()}>
+			{#snippet action()}
+				{@render backToList('secondary')}
+			{/snippet}
+		</EmptyState>
+	{:else if isNotFoundError}
 		<EmptyState
 			title={m['resource.notFoundTitle']({ resource: def.label })}
 			description={m['resource.notFoundDesc']()}
@@ -898,6 +907,7 @@
 			beforeFooter={shownExtras.length > 0 ? extraKeyParts : undefined}
 			submitting={(formResource?.saving ?? false) || creating || resolving || !canSave}
 			submitLabel={m['common.save']()}
+			readOnly={!canSave}
 			referenceMessages={referenceFieldMessages()}
 			fileParentId={isNew ? null : parsedId}
 			fileMessages={fileFieldMessages()}

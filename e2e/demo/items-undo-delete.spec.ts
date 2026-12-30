@@ -56,7 +56,11 @@ test('items: unsaved input brings the confirmation back', async ({ page }) => {
 
 	await panel.getByRole('button', { name: '削除', exact: true }).click();
 	const confirm = page.getByRole('alertdialog', { name: '削除の確認' });
-	await expect(confirm.getByText('保存していない入力があります。', { exact: false })).toBeVisible();
+	// The saved record's name, not the one typed and not saved.
+	await expect(
+		confirm.getByText(/「.+」を削除しますか？.*保存していない入力は戻りません。/)
+	).toBeVisible();
+	await expect(confirm.getByText('保存していない名前')).toHaveCount(0);
 	await confirm.getByRole('button', { name: 'キャンセル', exact: true }).click();
 	await expect(confirm).toBeHidden();
 	await expect(panel).toBeVisible();

@@ -40,6 +40,12 @@
 		onSubmit: (values: Record<string, unknown>) => void | Promise<void>;
 		submitting?: boolean;
 		submitLabel?: string;
+		/**
+		 * The form is only looked at (a role that may not save): the fields are
+		 * disabled, there is no submit button, no required marks, and a submit
+		 * event does nothing. `children` (the other footer buttons) stay.
+		 */
+		readOnly?: boolean;
 		/** Underline keeps labels above controls; requires matching theme CSS. */
 		appearance?: FormAppearance;
 		/** Escape hatch for extra footer content (e.g. a delete button) next to the submit button. */
@@ -76,6 +82,7 @@
 		onSubmit,
 		submitting = false,
 		submitLabel = '保存',
+		readOnly = false,
 		appearance = 'default',
 		children,
 		beforeFooter,
@@ -94,7 +101,16 @@
 	// store keys; indices avoid whitespace and input/error ID collisions.
 	const formId = $props.id();
 
-	const groups = $derived(layoutOf(schema, store.values));
+	const groups = $derived.by(() => {
+		const laidOut = layoutOf(schema, store.values);
+		if (!readOnly) return laidOut;
+		// Nothing is asked of someone who cannot type: no asterisk, no `aria-required`.
+		return laidOut.map((group) => ({
+			...group,
+			fields: group.fields.map((f) => ({ ...f, def: { ...f.def, required: false } }))
+		}));
+	});
+	const disabled = $derived(submitting || readOnly);
 
 	// A field that `visibleWhen` hides takes its focused control out of the
 	// DOM, which would drop focus to <body>. Remember which field holds focus
@@ -185,6 +201,7 @@
 
 	async function handleSubmit(event: SubmitEvent) {
 		event.preventDefault();
+		if (readOnly) return;
 		clearTimeout(announceTimer);
 		announcement = '';
 		if (!store.validateAll()) {
@@ -274,7 +291,7 @@
 								aria-describedby={describedBy}
 								value={store.values[def.name]}
 								error={store.errors[def.name]}
-								disabled={submitting}
+								{disabled}
 								onInput={(value: unknown) => store.setValue(def.name, value)}
 								onBlur={() => store.touch(def.name)}
 								input={temporalInput}
@@ -287,7 +304,7 @@
 								aria-describedby={describedBy}
 								value={store.values[def.name]}
 								error={store.errors[def.name]}
-								disabled={submitting}
+								{disabled}
 								messages={referenceMessages}
 								values={store.values}
 								onInput={(value: unknown) => store.setValue(def.name, value)}
@@ -301,7 +318,7 @@
 								aria-describedby={describedBy}
 								value={store.values[def.name]}
 								error={store.errors[def.name]}
-								disabled={submitting}
+								{disabled}
 								messages={passwordMessages}
 								onInput={(value: unknown) => store.setValue(def.name, value)}
 								onBlur={() => store.touch(def.name)}
@@ -313,7 +330,7 @@
 								aria-describedby={describedBy}
 								value={store.values[def.name]}
 								error={store.errors[def.name]}
-								disabled={submitting}
+								{disabled}
 								parentId={fileParentId}
 								messages={fileMessages}
 								validationMessages={store.messages}
@@ -328,7 +345,7 @@
 								aria-describedby={describedBy}
 								value={store.values[def.name]}
 								error={store.errors[def.name]}
-								disabled={submitting}
+								{disabled}
 								onInput={(value: unknown) => store.setValue(def.name, value)}
 								onBlur={() => store.touch(def.name)}
 							/>
@@ -396,13 +413,15 @@
 	{/each}
 
 	{#if beforeFooter}
-		{@render beforeFooter({ disabled: submitting })}
+		{@render beforeFooter({ disabled })}
 	{/if}
 	<div class="footer" class:footer--underline={appearance === 'underline'}>
 		{#if children}
 			{@render children()}
 		{/if}
-		<button type="submit" disabled={submitting}>{submitLabel}</button>
+		{#if !readOnly}
+			<button type="submit" disabled={submitting}>{submitLabel}</button>
+		{/if}
 	</div>
 	<!-- No `role="status"`: apps and tests look that role up for their own notices. -->
 	<div class="announcement" aria-live="polite" aria-atomic="true" data-form-announcement>

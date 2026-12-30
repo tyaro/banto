@@ -39,7 +39,9 @@ test('items: two selected rows are deleted from the bulk bar after a confirmatio
 
 	await bar.getByRole('button', { name: '2件を削除' }).click();
 	const dialog = page.getByRole('alertdialog').or(page.getByRole('dialog'));
-	await expect(dialog.getByText('選んだ2件を削除しますか？')).toBeVisible();
+	await expect(dialog.getByText('選んだ2件を削除しますか？')).toContainText(
+		'削除したデータはごみ箱に入り、元に戻せます。'
+	);
 	await dialog.getByRole('button', { name: '削除', exact: true }).click();
 
 	const toast = page.locator('.toast').filter({ hasText: '2件を削除しました' });

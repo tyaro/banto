@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { PageHeader } from '@banto/ui';
-	import * as m from '#lib/paraglide/messages.js';
+	import { recordPageTitle } from '#lib/resource/recordPageTitle.js';
+	import { sessionStore } from '#lib/session.svelte.js';
 	import { itemsResource } from '#lib/banto/resources/items.js';
 	import ResourceDetail from '#lib/resource/ResourceDetail.svelte';
 	// [scaffold:attachments] begin
@@ -16,7 +17,7 @@
 </script>
 
 <div class="page">
-	<PageHeader hideTitle title={m['resource.editTitle']({ resource: itemsResource.label })} />
+	<PageHeader hideTitle title={recordPageTitle(itemsResource, sessionStore.role)} />
 
 	<ResourceDetail resource={itemsResource} {id}>
 		<!-- [scaffold:attachments] begin -->

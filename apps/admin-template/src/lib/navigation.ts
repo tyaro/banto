@@ -11,6 +11,7 @@ import { isDemoBuild } from '#lib/banto/environment.js';
 import { resources } from '#lib/banto/resources/index.js';
 import { isAdmin, type Role } from '#lib/permissions.js';
 import * as m from '#lib/paraglide/messages.js';
+import { recordPageTitle } from '#lib/resource/recordPageTitle.js';
 // [scaffold:message-overrides] begin
 // The entry of the message-overrides edit screen (ADR-0044 decision 9). It carries its label and icon
 // itself, like a resource entry: the unions below are edited by exact text (scripts/scaffold.mjs).
@@ -54,7 +55,7 @@ export interface NavItem {
 	/** Resource whose current localized label is passed to route-specific titles. */
 	pageTitleResource?: string;
 	/** Exact route IDs keep static child pages distinct from record-edit routes. */
-	pageTitles?: Partial<Record<RouteId, (resourceLabel: string) => string>>;
+	pageTitles?: Partial<Record<RouteId, (resourceLabel: string, role?: Role) => string>>;
 	/** Spec M10 RBAC: only shown to the `admin` role. Undefined/false = visible to every role. */
 	adminOnly?: boolean;
 	/**
@@ -128,7 +129,7 @@ function resourceNavItems(): NavItem[] {
 				pageTitleResource: resource.name,
 				pageTitles: {
 					[createRoute]: (name: string) => m['resource.createTitle']({ resource: name }),
-					[editRoute]: (name: string) => m['resource.editTitle']({ resource: name })
+					[editRoute]: (name: string, role?: Role) => recordPageTitle(resource, role, name)
 				} as NavItem['pageTitles'],
 				publicViewer: nav.publicViewer,
 				adminOnly: nav.adminOnly,
@@ -262,7 +263,7 @@ export function navBarEntries(items: NavItem[]): NavBarEntry[] {
 // never entered into the dictionary (PR-B2 scope rule).
 const BRAND = 'Banto';
 
-export function pageTitle(pathname: string, routeId?: RouteId | null): string {
+export function pageTitle(pathname: string, routeId?: RouteId | null, role?: Role): string {
 	// Over every entry, not just the visible ones: a `demoOnly` page keeps its title when opened by URL.
 	const item = allNavItems.find((entry) => isPathActive(entry.path, pathname));
 	if (!item) return BRAND;
@@ -271,7 +272,7 @@ export function pageTitle(pathname: string, routeId?: RouteId | null): string {
 		// Read the definition lazily: localized getters and replacement resources
 		// work without requiring the runtime registry to have been initialized.
 		const label = resources.find((resource) => resource.name === item.pageTitleResource)?.label;
-		return title(label ?? navLabel(item));
+		return title(label ?? navLabel(item), role);
 	}
 	return navLabel(item);
 }

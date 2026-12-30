@@ -3,7 +3,8 @@ import {
 	createTrashAvailability,
 	deleteConfirmSkipped,
 	deleteUndoable,
-	pressedByPointer
+	pressedByPointer,
+	deleteFate
 } from './trashAvailability';
 
 /** A read whose answer the test hands over when it chooses. */
@@ -191,5 +192,23 @@ describe('deleteConfirmSkipped (#1361)', () => {
 		expect(deleteUndoable({ ...all, available: false })).toBe(false);
 		expect(deleteUndoable({ ...all, resourceOptIn: undefined })).toBe(false);
 		expect(deleteUndoable({ ...all, provider: {} })).toBe(false);
+	});
+});
+
+describe('deleteFate', () => {
+	const provider = { restoreMany: () => {} };
+	it('promises a restore only when the delete is known to be undoable', () => {
+		expect(deleteFate({ available: true, resourceOptIn: true, provider })).toBe('restorable');
+	});
+	it('says it is gone only for a resource without the trash', () => {
+		expect(deleteFate({ available: false, resourceOptIn: undefined, provider })).toBe(
+			'irreversible'
+		);
+		expect(deleteFate({ available: false, resourceOptIn: false, provider })).toBe('irreversible');
+	});
+	it('says nothing when it cannot tell', () => {
+		expect(deleteFate({ available: false, resourceOptIn: true, provider })).toBe('unknown');
+		expect(deleteFate({ available: true, resourceOptIn: undefined, provider })).toBe('unknown');
+		expect(deleteFate({ available: true, resourceOptIn: true, provider: {} })).toBe('unknown');
 	});
 });
