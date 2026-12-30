@@ -405,4 +405,75 @@ async fn generated_resources_round_trip_through_the_trash_on_postgres() {
     let changed: Vec<i64> = updated.changed.iter().map(|(_, after)| after.id).collect();
     assert_eq!(changed, [a.id, c.id]);
     assert_eq!(memos.get(b.id).await.expect("get").version, 3);
+
+    // --- more rows than one statement carries (500) ----------------------------
+    let mut many: Vec<i64> = Vec::with_capacity(600);
+    for n in 0..600 {
+        let row = memos.create(sparse(&format!("多数 {n}"))).await;
+        many.push(row.expect("create").id);
+    }
+    many.sort_unstable();
+    // `(priority, version)` of the rows, each distinct pair once.
+    let state = || async {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT DISTINCT priority, version FROM memos WHERE id = ANY($1) ORDER BY 1, 2",
+        )
+        .bind(&many)
+        .fetch_all(pool)
+        .await
+        .expect("read the rows")
+    };
+    assert_eq!(state().await, [(3, 1)]);
+
+    // The write of the second statement fails: the first one is undone too.
+    let last = many[599];
+    // DDL takes no bind parameters; `last` is an integer.
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "ALTER TABLE memos ADD CONSTRAINT refuse_last CHECK (id <> {last} OR priority <> 4)"
+    )))
+    .execute(pool)
+    .await
+    .expect("add the constraint");
+    let forward: Vec<(i64, i64)> = many.iter().map(|&id| (id, 1)).collect();
+    let refused = memos
+        .bulk_update(&bulk_request(&forward, priority.clone()))
+        .await;
+    assert!(
+        matches!(refused, Err(BantoError::Storage(_))),
+        "{refused:?}"
+    );
+    assert_eq!(state().await, [(3, 1)], "nothing was written");
+    sqlx::query("ALTER TABLE memos DROP CONSTRAINT refuse_last")
+        .execute(pool)
+        .await
+        .expect("drop the constraint");
+
+    // Two requests at the same time name the rows in opposite orders. Both lock
+    // in the order of the ids, so one waits for the other and is then refused
+    // as a whole; locking in the order of the request could end in a deadlock
+    // (a `Storage` error).
+    for round in 1..=4_i64 {
+        let ascending: Vec<(i64, i64)> = many.iter().map(|&id| (id, round)).collect();
+        let descending: Vec<(i64, i64)> = ascending.iter().rev().copied().collect();
+        // Neither value is the one the rows have: the odd and the even rounds
+        // write from different pairs.
+        let (up, down) = if round % 2 == 1 { (1, 2) } else { (4, 5) };
+        let up_request = bulk_request(&ascending, serde_json::json!({ "priority": up }));
+        let down_request = bulk_request(&descending, serde_json::json!({ "priority": down }));
+        let (first, second) = tokio::join!(
+            memos.bulk_update(&up_request),
+            memos.bulk_update(&down_request)
+        );
+        let (winner, value) = match (first, second) {
+            (Ok(updated), Err(BantoError::Conflict { .. })) => (updated, up),
+            (Err(BantoError::Conflict { .. }), Ok(updated)) => (updated, down),
+            (first, second) => panic!(
+                "exactly one must win and the other be a conflict: {:?} / {:?}",
+                first.map(|updated| updated.changed.len()),
+                second.map(|updated| updated.changed.len())
+            ),
+        };
+        assert_eq!((winner.changed.len(), winner.unchanged), (600, 0));
+        assert_eq!(state().await, [(value, round + 1)]);
+    }
 }

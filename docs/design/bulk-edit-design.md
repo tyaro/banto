@@ -158,6 +158,8 @@
 - 生成する試験は、サービス（指定した項目だけが変わる・同じ値は書かない・全部か無しか・検証・`null`・上限・要求の形・
   監査の行）、REST と Tauri（監査・断り・viewer・機械用トークン）。受け入れのフィクスチャは、`sensors`（機械用トークンと）・
   `memos`（ごみ箱と）・`gauges`（両方と）に付け、`orders` は指定なしで残す。
+  `bulkEdit` なしの組み合わせは、小さな `probes`・`labels`・`valves` で見る。PostgreSQL では、600 行（1 文の上限の
+  500 行をまたぐ）の逆順の同時の要求と、2 文目の失敗で全部戻ることも確かめる。
 - テンプレートの `src-tauri/src/tests.rs` の `called_by_its_resources_own_test` に `_bulk_update` を足した
   （生成したコマンドを、生成した試験が呼んでいると見つけるため）。
 - 画面の `bulkDelete` は生成しない（B8）。
