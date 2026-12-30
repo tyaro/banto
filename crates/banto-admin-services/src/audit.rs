@@ -1017,22 +1017,6 @@ impl AuditLogService {
             .zip(ordered_pending_ids(entries.len()))
             .map(|(entry, pending_id)| PendingEntry::new(entry, pending_id, ts.clone()))
             .collect();
-<<<<<<< HEAD
-        // One task and one wait for the whole transaction (see
-        // `record_spooled` for why it is a task).
-        let db = self.db.clone();
-        let attempt = pending.clone();
-        let insert = tokio::spawn(async move { insert_pending_many(&db, &attempt).await });
-        match wait_for_insert(spool.config.timeout, insert).await {
-            InsertWait::Completed => {
-                if spool.should_flush_after_success() {
-                    let svc = self.clone();
-                    tokio::spawn(async move { svc.flush_spool_if_idle().await });
-                }
-                true
-            }
-            InsertWait::NeedsSpool(reason) => spool.write_many(&self.log, pending, reason).await,
-=======
         self.store_pending_many(spool, pending).await
     }
 
@@ -1070,7 +1054,6 @@ impl AuditLogService {
                 ));
                 false
             }
->>>>>>> origin/main
         }
     }
 
