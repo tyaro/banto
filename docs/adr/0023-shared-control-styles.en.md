@@ -24,6 +24,15 @@ SCADA consumes theme and ui directly, without forms, and owns different edit, co
   Select labels always stay above the value, including descriptive empty options. Keep the native arrow and popup.
 - Use `.banto-field--stacked` for long labels or narrow fields. Return the label to normal flow, wrap the full text,
   and reserve its height above the control. A fixed absolute position alone does not reserve space for multiple lines.
+- In `--stacked`, the label is `--banto-font-size-sm` (13px) whether or not the control is filled or focused, and the value is
+  `--banto-font-size-lg` (16px). The underline control has a minimum height of `--banto-field-stacked-height`
+  (34px; `--banto-control-height-lg` in touch), so the value sits close to its line.
+  The floating-label form keeps its sizes.
+- Inside `--stacked`, date, time and date-time inputs (`@banto/ui`'s `DateInput` / `DatePicker` / `TimeInput` / `DateTimeInput`,
+  injected into a field) drop their border and radius: text and button share one underline, full field width, with the
+  height, indent and states of a text field. The theme styles the hooks the components set
+  (`banto-picker` / `banto-picker-box` / `banto-picker-text` / `banto-picker-button`, a contract like `.banto-affix`),
+  not their internal classes. Outside a stacked field (grid cells, range filters, standalone use) they keep their box.
 - Page navigation uses `nav.banto-section-nav > a[href]` and `aria-current="page"` for the current link.
   Preserve wrapping, focus outlines, and forced-colors selection indicators. This does not provide ARIA tabs behavior.
 - The consumer owns values, events, readonly/disabled attributes, descriptions, errors and ARIA, copy, permissions, hrefs, and routing.
