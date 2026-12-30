@@ -175,7 +175,6 @@
 												<span>{m['settings.sessionsCurrent']()}</span>
 											{:else if isRevocable(row)}
 												<Button
-													variant="danger"
 													size="sm"
 													icon={LogOut}
 													aria-label={m['settings.sessionsRevokeLabel']({
@@ -189,8 +188,8 @@
 												</Button>
 												{#if accountId !== null}
 													<Button
-														variant="ghost"
 														size="sm"
+														class="end-all"
 														aria-label={m['settings.sessionsEndAllLabel']({
 															username: row.username
 														})}
@@ -262,6 +261,12 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--banto-space-1);
+	}
+	/* Ends every session of the account: marked as dangerous without a red fill
+	   on every row (the fill is the confirmation's). */
+	.actions > :global(.end-all) {
+		border-color: var(--banto-danger);
+		color: var(--banto-danger-tint-text);
 	}
 
 	/* Narrow card (phones, a narrow window): one block per session. */

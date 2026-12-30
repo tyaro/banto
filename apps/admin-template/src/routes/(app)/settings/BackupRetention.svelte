@@ -103,5 +103,6 @@
 		flex-wrap: wrap;
 		align-items: flex-end;
 		gap: var(--banto-space-3);
+		margin-top: var(--banto-space-3);
 	}
 </style>
