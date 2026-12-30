@@ -4612,7 +4612,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(viewerDrawer.getByRole('tablist')).toHaveCount(0);
 			await expect(viewerDrawer.getByRole('tab', { name: '履歴', exact: true })).toHaveCount(0);
 			await expect(viewerDrawer.getByRole('spinbutton', { name: /^価格/ })).not.toBeEditable();
-			await expect(viewerDrawer.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+			await expect(viewerDrawer.getByRole('button', { name: '保存', exact: true })).toHaveCount(0);
 			await page.keyboard.press('Escape');
 			await expect(viewerDrawer).toBeHidden();
 		} finally {
