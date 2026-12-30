@@ -1,0 +1,3 @@
+- fix(admin-template): 監査ログで、失敗した行と選んだ行の列が 3px 右にずれないようにする。一覧と詳細の「リソース」「記録先リソース」と、詳細の「セッションの種類」を画面の言葉で出す（知らない値はそのまま出す）。詳細の「リソース」には、絞り込みに入れる内部の名前も添える（例: 商品（items））。強制ログアウトの詳細は、項目として出さないキーがあれば JSON も出す。
+  - 絞り込みに入れる値、CSV、リンクの値は、今までと同じ内部の名前。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/` の `src/routes/(app)/audit-log/+page.svelte`・`src/lib/banto/auditLogLabels.ts`（新規）・`src/lib/resource/auditChanges.ts`・`messages/{ja,en}.json` を取り込む。`scripts/scaffold.mjs`（display プリセットで `auditLogLabels.ts` を外す）も。

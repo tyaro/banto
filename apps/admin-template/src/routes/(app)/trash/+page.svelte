@@ -369,22 +369,17 @@
 </script>
 
 <div class="page" bind:this={pageEl}>
-	<PageHeader hideTitle title={m['trash.nav']()}>
-		{#snippet actions()}
-			{#if available}
-				<button type="button" class="banto-btn banto-btn--secondary" onclick={reload}>
-					{m['common.reload']()}
-				</button>
-			{/if}
-		{/snippet}
-	</PageHeader>
+	<PageHeader hideTitle title={m['trash.nav']()} />
 
 	{#if !available}
 		<p class="note">{m['trash.demoNotice']()}</p>
 	{:else}
 		<p class="note">{m['trash.description']()}</p>
-		<p class="note">{m['trash.purgeAfterNote']()}</p>
-		<p class="note">{m['trash.purgeNote']()}</p>
+		<details class="more">
+			<summary>{m['trash.more']()}</summary>
+			<p class="note">{m['trash.purgeAfterNote']()}</p>
+			<p class="note">{m['trash.purgeNote']()}</p>
+		</details>
 
 		<div class="filters">
 			<label>
@@ -405,6 +400,9 @@
 					{/each}
 				</select>
 			</label>
+			<button type="button" class="banto-btn banto-btn--secondary reload" onclick={reload}>
+				{m['common.reload']()}
+			</button>
 		</div>
 
 		<p class="note" data-testid="trash-count">
@@ -498,7 +496,33 @@
 		flex: 0 0 auto;
 		display: flex;
 		flex-wrap: wrap;
+		align-items: center;
 		gap: var(--banto-space-2) var(--banto-space-4);
+	}
+
+	/* The right end of the filter row, also when it wraps. */
+	.filters .reload {
+		margin-inline-start: auto;
+	}
+
+	.more {
+		flex: 0 0 auto;
+	}
+
+	.more summary {
+		width: fit-content;
+		cursor: pointer;
+		color: var(--banto-text-muted);
+		font-size: var(--banto-font-size-sm);
+	}
+
+	.more summary:focus-visible {
+		outline: var(--banto-border-width-strong) solid var(--banto-primary);
+		outline-offset: var(--banto-border-width);
+	}
+
+	.more .note {
+		margin-top: var(--banto-space-1);
 	}
 
 	.filters label {

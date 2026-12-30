@@ -31,11 +31,10 @@
 
 .settings-page .section-heading {
 	margin: var(--banto-space-2) 0 0;
-	font-size: var(--banto-font-size-sm);
+	/* One step above the card headings (h3) under it. */
+	font-size: var(--banto-font-size-lg);
 	font-weight: 700;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-	color: var(--banto-text-muted);
+	color: var(--banto-text);
 }
 
 .settings-page .settings-grid {

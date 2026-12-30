@@ -53,6 +53,11 @@
 		hasAuditLogQuery
 	} from '#lib/banto/auditLogQuery.js';
 	import { auditLogCsv } from '#lib/banto/auditLogCsv.js';
+	import {
+		auditActorKindLabel,
+		auditResourceDetail,
+		auditResourceLabel
+	} from '#lib/banto/auditLogLabels.js';
 	import { saveAuditCsvFile } from '#lib/banto/csvFile.js';
 	import { gridMessages } from '#lib/banto/i18n.js';
 	import AuditChanges from '#lib/resource/AuditChanges.svelte';
@@ -60,6 +65,7 @@
 		auditDetailRest,
 		auditRefusalReason,
 		auditSessionFields,
+		auditSessionRest,
 		parseAuditChanges
 	} from '#lib/resource/auditChanges.js';
 	import { auditTargetHref } from '#lib/resource/auditTarget.js';
@@ -114,12 +120,6 @@
 		rest: m['audit.originRest']()
 	};
 
-	// Resources are shown by their names; only the session list and the trash have a word.
-	function resourceLabel(resource: string): string {
-		if (resource === 'sessions') return m['audit.resourceSessions']();
-		return resource === 'trash' ? m['audit.resourceTrash']() : resource;
-	}
-
 	function actionLabel(action: string): string {
 		return actionLabels[action] ?? action;
 	}
@@ -170,10 +170,10 @@
 			id: 'resource',
 			header: m['audit.colResource'](),
 			accessor: 'resource',
-			width: 110,
+			width: 140,
 			filterable: true,
 			filterType: 'text',
-			format: (value) => resourceLabel(String(value))
+			format: (value) => auditResourceLabel(String(value))
 		},
 		{
 			id: 'entityId',
@@ -188,10 +188,11 @@
 			id: 'recordResource',
 			header: m['audit.colRecordResource'](),
 			accessor: (row) => auditRecordScope(row).resource,
-			width: 120,
+			width: 140,
 			hidden: true,
 			filterable: true,
-			filterType: 'text'
+			filterType: 'text',
+			format: (value) => auditResourceLabel(String(value))
 		},
 		{
 			id: 'recordId',
@@ -395,6 +396,9 @@
 	const selectedSessionFields = $derived.by(() =>
 		auditSessionFields(selected?.action, selected?.resource, selected?.detail)
 	);
+	const selectedSessionRest = $derived.by(() =>
+		auditSessionRest(selected?.action, selected?.resource, selected?.detail)
+	);
 	const selectedReason = $derived.by(() => auditRefusalReason(selected?.action, selected?.detail));
 	// #597 stage 2: the link to the record the audit record is about (none for
 	// delete, an unregistered resource, or no entity id). Sample rows (demo) have
@@ -547,11 +551,11 @@
 				<dt>{m['common.role']()}</dt>
 				<dd>{selected.actorRole === null ? '-' : roleLabel(selected.actorRole)}</dd>
 				<dt>{m['audit.colActorKind']()}</dt>
-				<dd>{selected.actorKind ?? '-'}</dd>
+				<dd>{auditActorKindLabel(selected.actorKind)}</dd>
 				<dt>{m['audit.colAction']()}</dt>
 				<dd>{actionLabel(selected.action)}</dd>
 				<dt>{m['audit.colResource']()}</dt>
-				<dd>{resourceLabel(selected.resource)}</dd>
+				<dd>{auditResourceDetail(selected.resource)}</dd>
 				<dt>{m['audit.colEntityId']()}</dt>
 				<dd>
 					{selected.entityId ?? '-'}
@@ -590,7 +594,12 @@
 					<h4>{m['audit.detailJson']()}</h4>
 					<pre>{selectedRest}</pre>
 				{/if}
-			{:else if selectedDetail && !selectedSessionFields}
+			{:else if selectedSessionFields}
+				{#if selectedSessionRest}
+					<h4>{m['audit.detailJson']()}</h4>
+					<pre>{selectedSessionRest}</pre>
+				{/if}
+			{:else if selectedDetail}
 				<h4>{m['audit.detailJson']()}</h4>
 				<pre>{selectedDetail}</pre>
 			{/if}
@@ -677,21 +686,39 @@
 		min-height: 0;
 	}
 
-	/* spec M14: BantoGrid's `rowClass` prop adds this class to a row's outer
-	   `.row` element (packages/grid-svelte/src/BantoGrid.svelte); `:global()`
-	   is required here since that element is rendered by a different
-	   component (Svelte scopes styles per-component by default). Subdued
-	   left border only, theme-variable based - no raw colors (spec M14). */
-	:global(.row.audit-row-alert) {
-		border-left: 3px solid var(--banto-danger);
+	/* spec M14: BantoGrid's `rowClass` prop adds these classes to a row's outer
+	   `.row` element; `:global()` is required since that element is rendered by
+	   another component. The left bar is drawn on top of the first cell, so it
+	   takes no width: a border on the row would shift that row's columns away
+	   from the headers. A border (not a shadow or a background) stays in
+	   forced colours. */
+	:global(.row.audit-row-alert > :first-child::before),
+	:global(.row.audit-row-selected > :first-child::before) {
+		content: '';
+		position: absolute;
+		inset-block: 0;
+		inset-inline-start: 0;
+		border-inline-start: 3px solid var(--banto-danger);
+		pointer-events: none;
 	}
 
 	/* Selected-row highlight (display-only, design.md §Phase 4): ties the
-	   detail panel below to the row it describes. Same left-accent idiom as
-	   .audit-row-alert above, primary hue instead of danger. */
+	   detail panel below to the row it describes. The bar takes the primary
+	   hue instead of danger. */
 	:global(.row.audit-row-selected) {
 		background: color-mix(in srgb, var(--banto-primary) 10%, transparent);
-		border-left: 3px solid var(--banto-primary);
+	}
+
+	:global(.row.audit-row-selected > :first-child::before) {
+		border-inline-start-color: var(--banto-primary);
+	}
+
+	/* The selected tint is gone in forced colours: keep its bar apart. A failed
+	   row is also named in the result column. */
+	@media (forced-colors: active) {
+		:global(.row.audit-row-selected > :first-child::before) {
+			border-inline-start-color: Highlight;
+		}
 	}
 
 	/* Detail panel (design.md §Phase 4 "選択行との関係が分かるレイアウト"):

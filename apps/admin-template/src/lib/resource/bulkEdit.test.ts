@@ -65,7 +65,7 @@ describe('assertBulkEdit', () => {
 	});
 
 	it('runs when a resource is defined', () => {
-		const resource = { name: 'tasks', label: 'Tasks', path: '/items' as const, schema };
+		const resource = { name: 'tasks', label: 'Tasks', path: '/' as const, schema };
 
 		expect(() => defineResource({ ...resource, bulkEdit: ['code'] })).toThrow(/readonly/);
 		expect(defineResource({ ...resource, bulkEdit: ['memo'] }).bulkEdit).toEqual(['memo']);

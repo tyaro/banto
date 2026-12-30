@@ -465,7 +465,7 @@ test('the audit log names the changed line and field', async () => {
 	const changes = page.getByTestId('audit-changes');
 	// The newest record is the update above (the list is newest first).
 	await expect(async () => {
-		await page.getByRole('row').filter({ hasText: 'quotes' }).first().click();
+		await page.getByRole('row').filter({ hasText: '見積' }).first().click();
 		await expect(changes).toContainText(`明細 #${quote.lines[0]!.id} の数量`, { timeout: 1_000 });
 	}).toPass();
 });

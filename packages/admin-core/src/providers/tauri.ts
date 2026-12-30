@@ -32,7 +32,7 @@ import type {
 } from '../provider';
 import type { ListParams, ListResult } from '../types';
 import { ProviderError, StaleAnswerError, type ErrorBody } from '../errors';
-import { updateManyAnswer } from './updateManyAnswer';
+import { updateManyAnswer, updateManyFailure } from './updateManyAnswer';
 
 export interface TauriInvokeOptions {
 	/** Injected so this module has no `@tauri-apps/api` dependency of its own. */
@@ -154,7 +154,13 @@ export function createTauriDataProvider(options: TauriInvokeOptions): DataProvid
 		// one `request` argument.
 		async updateMany(resource: string, request: UpdateManyRequest): Promise<UpdateManyResult> {
 			const sent = request.items.length;
-			return updateManyAnswer(await call<unknown>(`${resource}_bulk_update`, { request }), sent);
+			let answer: unknown;
+			try {
+				answer = await call<unknown>(`${resource}_bulk_update`, { request });
+			} catch (error) {
+				throw updateManyFailure(error);
+			}
+			return updateManyAnswer(answer, sent);
 		},
 
 		// Issue #1361: `${resource}_restore` takes the trash ids as `trashIds`.
