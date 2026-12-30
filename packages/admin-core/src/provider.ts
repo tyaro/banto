@@ -13,6 +13,16 @@ import type { ListParams, ListResult } from './types';
  */
 export interface DeleteOneOptions {
 	version?: number;
+	/**
+	 * Called once, before `deleteOne` resolves, when the backend moved the
+	 * record to the trash and said under which trash id (Issue #1361,
+	 * trash-design §5): the id `restoreMany` takes to bring it back. Not called
+	 * when no id arrived (a resource without the trash, an older server, a
+	 * provider that does not know the option, a cross-origin answer whose
+	 * header cannot be read) - the delete has succeeded either way. A throw
+	 * from it is swallowed: it never turns a finished delete into a failure.
+	 */
+	onTrashed?(trashId: number): void;
 }
 
 /** One record of an id-based `DataProvider.deleteMany` (Issue #713). */
@@ -46,6 +56,17 @@ export type DeleteManyOptions = Record<string, never>;
 /** Result of `DataProvider.deleteMany`: how many records were deleted. */
 export interface DeleteManyResult {
 	deleted: number;
+	/**
+	 * The trash ids of the deleted records, in the order they were asked for
+	 * (Issue #1361): present only when the backend moved them to the trash.
+	 * What a backend sent is passed on as it is - check the shape before use.
+	 */
+	trashIds?: number[];
+}
+
+/** Result of `DataProvider.restoreMany` (Issue #1361): how many records came back. */
+export interface RestoreManyResult {
+	restored: number;
 }
 
 /**
@@ -83,6 +104,21 @@ export interface DataProvider {
 		target: DeleteManyTarget,
 		options?: DeleteManyOptions
 	): Promise<DeleteManyResult>;
+	/**
+	 * Bring deleted records back from the trash in one all-or-nothing request
+	 * (Issue #1361, trash-design §5). `trashIds` are the ids a delete reported
+	 * (`DeleteOneOptions.onTrashed`, `DeleteManyResult.trashIds`), not record ids.
+	 * OPTIONAL, like `deleteMany`: check `provider.restoreMany` first, and the
+	 * method being there does not say the resource's backend has the trash (the
+	 * HTTP and Tauri providers build the route / command name from the resource
+	 * name).
+	 *
+	 * Rejects and restores nothing: `not_found` (`resource: 'trash'`) for an id
+	 * that is not in the trash (already restored, or purged), `conflict` when a
+	 * record with the same key exists, `bad_request` for an empty list, a
+	 * repeated id or one over the limit.
+	 */
+	restoreMany?(resource: string, trashIds: number[]): Promise<RestoreManyResult>;
 }
 
 export interface Identity {

@@ -22,6 +22,7 @@ export type {
 	DeleteManyResult,
 	DeleteManyTarget,
 	DeleteOneOptions,
+	RestoreManyResult,
 	AuthProvider,
 	AuthOperationResult,
 	CredentialRevision,
@@ -132,6 +133,7 @@ export {
 	conflictOf,
 	createFormResource,
 	type FormConflict,
+	type FormRemoveOptions,
 	type FormResourceOptions,
 	type SubmitResult
 } from './form.svelte';

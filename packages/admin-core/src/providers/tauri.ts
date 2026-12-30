@@ -2,7 +2,8 @@
  * `TauriDataProvider`/`TauriAuthProvider` (spec §3.2, §3.3, §10): map
  * `DataProvider`/`AuthProvider` calls onto Tauri `invoke()` using the
  * command naming convention `${resource}_list` / `_get` / `_create` /
- * `_update` / `_delete` (plus `_bulk_delete` for `deleteMany`), and `auth_login` / `auth_logout` / `auth_resolve`
+ * `_update` / `_delete` (plus `_bulk_delete` for `deleteMany` and `_restore`
+ * for `restoreMany`), and `auth_login` / `auth_logout` / `auth_resolve`
  * for auth.
  *
  * No dependency on `@tauri-apps/api` here — the app injects its own
@@ -24,6 +25,7 @@ import type {
 	DeleteOneOptions,
 	Identity,
 	ResolvedAuth,
+	RestoreManyResult,
 	SessionKind
 } from '../provider';
 import type { ListParams, ListResult } from '../types';
@@ -115,17 +117,50 @@ export function createTauriDataProvider(options: TauriInvokeOptions): DataProvid
 
 		// Issue #638: `version` is the `${resource}_delete` command's optional
 		// argument (Rust `Option<i64>`), sent only when given.
-		deleteOne(resource: string, id: string | number, options?: DeleteOneOptions): Promise<void> {
+		// Issue #1361: the command answers `{ trashId }` when the record went to
+		// the trash, nothing otherwise. `onTrashed` is this side's listener and is
+		// never part of the command's arguments.
+		async deleteOne(
+			resource: string,
+			id: string | number,
+			options?: DeleteOneOptions
+		): Promise<void> {
 			const version = options?.version;
-			return call<void>(`${resource}_delete`, version === undefined ? { id } : { id, version });
+			const answer = await call<unknown>(
+				`${resource}_delete`,
+				version === undefined ? { id } : { id, version }
+			);
+			const onTrashed = options?.onTrashed;
+			if (!onTrashed) return;
+			const trashId = trashIdOf(answer);
+			if (trashId === null) return;
+			try {
+				onTrashed(trashId);
+			} catch {
+				// The delete has succeeded: a listener cannot fail it.
+			}
 		},
 
 		// Issue #713: the `${resource}_bulk_delete` command takes the target as
 		// its one `target` argument (the same JSON as REST's request body).
 		deleteMany(resource: string, target: DeleteManyTarget): Promise<DeleteManyResult> {
 			return call<DeleteManyResult>(`${resource}_bulk_delete`, { target });
+		},
+
+		// Issue #1361: `${resource}_restore` takes the trash ids as `trashIds`.
+		restoreMany(resource: string, trashIds: number[]): Promise<RestoreManyResult> {
+			return call<RestoreManyResult>(`${resource}_restore`, { trashIds });
 		}
 	};
+}
+
+/** `{ trashId }` of a `${resource}_delete` answer (a positive integer), or `null`. */
+function trashIdOf(answer: unknown): number | null {
+	if (typeof answer !== 'object' || answer === null) return null;
+	const trashId = (answer as { trashId?: unknown }).trashId;
+	return typeof trashId === 'number' && Number.isSafeInteger(trashId) && trashId > 0
+		? trashId
+		: null;
 }
 
 /** Options of `createTauriAuthProvider`. */

@@ -310,3 +310,73 @@ describe('passwordChangeRequired (Issue #1351)', () => {
 		await expect(provider.resolve()).resolves.toMatchObject({ status: 'active', identity });
 	});
 });
+
+describe('createTauriDataProvider trash (Issue #1361)', () => {
+	it('deleteOne hands { trashId } to onTrashed and never sends the listener', async () => {
+		const invoke = vi.fn().mockResolvedValue({ trashId: 42 });
+		const provider = createTauriDataProvider({ invoke });
+		const onTrashed = vi.fn();
+
+		await expect(
+			provider.deleteOne('items', 1, { version: 3, onTrashed })
+		).resolves.toBeUndefined();
+
+		expect(onTrashed).toHaveBeenCalledTimes(1);
+		expect(onTrashed).toHaveBeenCalledWith(42);
+		expect(invoke).toHaveBeenCalledWith('items_delete', { id: 1, version: 3 });
+
+		await provider.deleteOne('items', 2, { onTrashed });
+		expect(invoke).toHaveBeenLastCalledWith('items_delete', { id: 2 });
+	});
+
+	it.each([
+		['null', null],
+		['undefined', undefined],
+		['an empty object', {}],
+		['a string id', { trashId: '42' }],
+		['zero', { trashId: 0 }],
+		['negative', { trashId: -1 }],
+		['a fraction', { trashId: 1.5 }]
+	])('deleteOne succeeds without calling onTrashed: %s', async (_name, answer) => {
+		const invoke = vi.fn().mockResolvedValue(answer);
+		const provider = createTauriDataProvider({ invoke });
+		const onTrashed = vi.fn();
+
+		await expect(provider.deleteOne('items', 1, { onTrashed })).resolves.toBeUndefined();
+		expect(onTrashed).not.toHaveBeenCalled();
+	});
+
+	it('a throw from onTrashed does not fail the delete', async () => {
+		const invoke = vi.fn().mockResolvedValue({ trashId: 7 });
+		const provider = createTauriDataProvider({ invoke });
+
+		await expect(
+			provider.deleteOne('items', 1, {
+				onTrashed: () => {
+					throw new Error('listener');
+				}
+			})
+		).resolves.toBeUndefined();
+	});
+
+	it('restoreMany calls `${resource}_restore` with { trashIds } and returns { restored }', async () => {
+		const invoke = vi.fn().mockResolvedValue({ restored: 2 });
+		const provider = createTauriDataProvider({ invoke });
+
+		await expect(provider.restoreMany?.('items', [5, 6])).resolves.toEqual({ restored: 2 });
+		expect(invoke).toHaveBeenCalledWith('items_restore', { trashIds: [5, 6] });
+	});
+
+	it('restoreMany keeps a not_found as a ProviderError', async () => {
+		const invoke = vi.fn().mockRejectedValue({ kind: 'not_found', resource: 'trash', id: '5' });
+		const provider = createTauriDataProvider({ invoke });
+
+		try {
+			await provider.restoreMany?.('items', [5]);
+			expect.unreachable('expected a ProviderError');
+		} catch (err) {
+			expect(isProviderError(err)).toBe(true);
+			if (isProviderError(err)) expect(err.body.kind).toBe('not_found');
+		}
+	});
+});

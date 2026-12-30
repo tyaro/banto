@@ -9,7 +9,8 @@ import type {
 	DataProvider,
 	DeleteManyResult,
 	DeleteManyTarget,
-	DeleteOneOptions
+	DeleteOneOptions,
+	RestoreManyResult
 } from '../provider';
 import type { FilterState, ListParams, ListResult, SortState } from '../types';
 
@@ -45,6 +46,15 @@ export interface InMemorySeed {
 	 * stored as text that is not free text (a `YYYY-MM-DD` date, for one).
 	 */
 	searchFields?: string[];
+	/**
+	 * Issue #1361: deletes of this resource go to a trash kept in memory, the
+	 * way the template server's `ItemsService::with_trash()` does - `deleteOne`
+	 * reports a trash id (`DeleteOneOptions.onTrashed`), `deleteMany` answers
+	 * `trashIds`, `restoreMany` brings the rows back, and `create` never hands
+	 * out the id of a row that is in the trash. Default `false`: deletes drop
+	 * the row and answer exactly as before.
+	 */
+	trash?: boolean;
 }
 
 export interface InMemoryDataProviderOptions {
@@ -291,6 +301,9 @@ function applySort(
 /** `deleteMany`'s row limit: the template server's `MAX_BULK_DELETE_ROWS`. */
 const IN_MEMORY_MAX_DELETE_MANY = 1000;
 
+/** `restoreMany`'s row limit: the template server's `MAX_RESTORE_ROWS`. */
+const IN_MEMORY_MAX_RESTORE_MANY = 1000;
+
 function badRequest(message: string): ProviderError {
 	return new ProviderError({ kind: 'bad_request', message });
 }
@@ -305,7 +318,8 @@ function wait(ms: number): Promise<void> {
 
 /**
  * Create an in-memory DataProvider seeded with one row array per resource.
- * `create` assigns the next numeric id (max existing + 1); `create`/`update`
+ * `create` assigns the next numeric id (max existing + 1; a resource with
+ * `trash: true` also counts the rows in its trash); `create`/`update`
  * stamp `updatedAt` with today's date (ISO) when the resource's rows carry
  * that field.
  */
@@ -325,21 +339,29 @@ export function createInMemoryDataProvider(
 		 * items table always versions, even when empty).
 		 */
 		versioned: boolean;
+		/** `InMemorySeed.trash` (Issue #1361). */
+		usesTrash: boolean;
+		/** Trash id -> the deleted row and where it was. Filled only with `usesTrash`. */
+		trash: Map<number, { row: Record<string, unknown>; index: number }>;
 	}
 	const tables = new Map<string, Table>();
+	// One counter for every resource, like the server's one `trash` table.
+	let nextTrashId = 1;
 	for (const [resource, def] of Object.entries(seed)) {
 		tables.set(resource, {
 			rows: def.rows.slice(),
 			idField: def.idField ?? 'id',
 			searchFields: def.searchFields,
-			versioned: def.rows.some(isVersioned)
+			versioned: def.rows.some(isVersioned),
+			usesTrash: def.trash === true,
+			trash: new Map()
 		});
 	}
 
 	function table(resource: string): Table {
 		let found = tables.get(resource);
 		if (!found) {
-			found = { rows: [], idField: 'id', versioned: false };
+			found = { rows: [], idField: 'id', versioned: false, usesTrash: false, trash: new Map() };
 			tables.set(resource, found);
 		}
 		return found;
@@ -347,6 +369,18 @@ export function createInMemoryDataProvider(
 
 	async function delay(): Promise<void> {
 		if (latencyMs > 0) await wait(latencyMs);
+	}
+
+	/** Move the rows at `indexes` (of `entry.rows`, before any is removed) to the trash; their trash ids, in that order. */
+	function moveToTrash(entry: Table, indexes: number[]): number[] {
+		const trashIds = indexes.map((index) => {
+			const trashId = nextTrashId++;
+			entry.trash.set(trashId, { row: entry.rows[index], index });
+			return trashId;
+		});
+		const gone = new Set(indexes);
+		entry.rows = entry.rows.filter((_, index) => !gone.has(index));
+		return trashIds;
 	}
 
 	return {
@@ -382,7 +416,10 @@ export function createInMemoryDataProvider(
 		async create<T>(resource: string, values: Record<string, unknown>): Promise<T> {
 			await delay();
 			const entry = table(resource);
-			const maxId = entry.rows.reduce((max, row) => {
+			// A row in the trash keeps its id: handing it to a new row would make
+			// the old one impossible to restore (Issue #1361).
+			const held = [...entry.rows, ...[...entry.trash.values()].map((kept) => kept.row)];
+			const maxId = held.reduce((max, row) => {
 				const value = Number(row[entry.idField]);
 				return Number.isFinite(value) && value > max ? value : max;
 			}, 0);
@@ -425,7 +462,16 @@ export function createInMemoryDataProvider(
 			const index = entry.rows.findIndex((row) => looseEquals(row[entry.idField], id));
 			if (index === -1) throw notFound(resource, id);
 			checkVersion(entry.rows[index], options?.version);
-			entry.rows.splice(index, 1);
+			if (!entry.usesTrash) {
+				entry.rows.splice(index, 1);
+				return;
+			}
+			const [trashId] = moveToTrash(entry, [index]);
+			try {
+				options?.onTrashed?.(trashId);
+			} catch {
+				// The delete has succeeded: a listener cannot fail it.
+			}
 		},
 
 		// Issue #713, the same contract as the server's `ItemsService::bulk_delete`:
@@ -445,9 +491,12 @@ export function createInMemoryDataProvider(
 			if (items.length > IN_MEMORY_MAX_DELETE_MANY) {
 				throw badRequest(`一度に削除できるのは${IN_MEMORY_MAX_DELETE_MANY}件までです`);
 			}
-			const doomed = new Set<Record<string, unknown>>();
+			const doomed: number[] = [];
 			for (const item of items) {
-				const row = entry.rows.find((candidate) => looseEquals(candidate[entry.idField], item.id));
+				const index = entry.rows.findIndex((candidate) =>
+					looseEquals(candidate[entry.idField], item.id)
+				);
+				const row = entry.rows[index];
 				if (!row) {
 					// Already gone: a conflict without `current`, not `not_found`.
 					throw new ProviderError({
@@ -456,10 +505,55 @@ export function createInMemoryDataProvider(
 					});
 				}
 				checkVersion(row, item.version);
-				doomed.add(row);
+				doomed.push(index);
 			}
-			entry.rows = entry.rows.filter((row) => !doomed.has(row));
-			return { deleted: doomed.size };
+			if (entry.usesTrash) {
+				// In the order asked for, as the server answers.
+				const trashIds = moveToTrash(entry, doomed);
+				return { deleted: trashIds.length, trashIds };
+			}
+			const gone = new Set(doomed);
+			entry.rows = entry.rows.filter((_, index) => !gone.has(index));
+			return { deleted: doomed.length };
+		},
+
+		// Issue #1361, the contract of the server's `ItemsService::restore`: all
+		// or nothing, every id checked before any row comes back. A restored row
+		// is the row that was deleted (same id, values and `version`), put back
+		// where it was as far as the rows around it still allow.
+		async restoreMany(resource: string, trashIds: number[]): Promise<RestoreManyResult> {
+			await delay();
+			const entry = table(resource);
+			if (trashIds.length === 0) throw badRequest('戻す対象がありません');
+			if (trashIds.length > IN_MEMORY_MAX_RESTORE_MANY) {
+				throw badRequest(`一度に戻せるのは${IN_MEMORY_MAX_RESTORE_MANY}件までです`);
+			}
+			if (new Set(trashIds).size !== trashIds.length) {
+				throw badRequest('同じごみ箱の id が2回指定されています');
+			}
+			const kept = trashIds.map((trashId) => {
+				const found = entry.trash.get(trashId);
+				// Not in this resource's trash: already restored, or never there.
+				if (!found) throw notFound('trash', trashId);
+				return { ...found, trashId };
+			});
+			for (const { row } of kept) {
+				const id = row[entry.idField];
+				if (entry.rows.some((candidate) => looseEquals(candidate[entry.idField], id))) {
+					throw new ProviderError({
+						kind: 'conflict',
+						message: '同じ値の行があるので戻せません'
+					});
+				}
+			}
+			// Lowest position first, so each row lands where it was; of two rows
+			// deleted from the same position, the one deleted later was behind.
+			const order = [...kept].sort((a, b) => a.index - b.index || b.trashId - a.trashId);
+			for (const { row, index } of order) {
+				entry.rows.splice(Math.min(index, entry.rows.length), 0, row);
+			}
+			for (const trashId of trashIds) entry.trash.delete(trashId);
+			return { restored: kept.length };
 		}
 	};
 }

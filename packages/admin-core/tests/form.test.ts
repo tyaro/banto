@@ -204,6 +204,70 @@ describe('createFormResource', () => {
 		expect(deletedId).toBe(7);
 		expect(seen).toEqual([{ kind: 'success', message: '削除しました' }]);
 	});
+
+	it('remove() without options passes undefined to the provider, as before', async () => {
+		const calls: unknown[][] = [];
+		initBanto({
+			dataProvider: unusedProvider({
+				deleteOne: async (...args) => {
+					calls.push(args);
+				}
+			}),
+			authProvider,
+			resources: [{ name: 'items', label: 'Items' }]
+		});
+		const options = { version: 3 };
+		await createFormResource('items', 7).remove();
+		await createFormResource('items', 7).remove(options);
+		expect(calls).toEqual([
+			['items', 7, undefined],
+			['items', 7, { version: 3 }]
+		]);
+		expect(calls[1][2]).toBe(options);
+	});
+
+	it('remove({ silentSuccess }) leaves the success toast to the caller and keeps it from the provider (Issue #1361)', async () => {
+		const seen: { kind: string; message: string }[] = [];
+		const calls: unknown[] = [];
+		const onTrashed = (): void => {};
+		initBanto({
+			dataProvider: unusedProvider({
+				deleteOne: async (_resource, _id, options) => {
+					calls.push(options);
+					options?.onTrashed?.(42);
+				}
+			}),
+			authProvider,
+			resources: [{ name: 'items', label: 'Items' }],
+			notifier: { notify: (kind, message) => seen.push({ kind, message }) }
+		});
+
+		const form = createFormResource('items', 7);
+		expect(await form.remove({ version: 2, silentSuccess: true, onTrashed })).toBe(true);
+		expect(seen).toEqual([]);
+		expect(calls).toEqual([{ version: 2, onTrashed }]);
+		expect(calls[0]).not.toHaveProperty('silentSuccess');
+
+		// `false` is the default: the toast is back.
+		expect(await form.remove({ silentSuccess: false })).toBe(true);
+		expect(seen).toEqual([{ kind: 'success', message: '削除しました' }]);
+	});
+
+	it('remove({ silentSuccess }) still toasts a failure', async () => {
+		const seen: { kind: string; message: string }[] = [];
+		initBanto({
+			dataProvider: unusedProvider({
+				deleteOne: async () => {
+					throw new ProviderError({ kind: 'forbidden' });
+				}
+			}),
+			authProvider,
+			resources: [{ name: 'items', label: 'Items' }],
+			notifier: { notify: (kind, message) => seen.push({ kind, message }) }
+		});
+		expect(await createFormResource('items', 7).remove({ silentSuccess: true })).toBe(false);
+		expect(seen).toEqual([{ kind: 'error', message: 'この操作を行う権限がありません' }]);
+	});
 });
 
 describe('createFormResource optimistic-lock conflict (Issue #638)', () => {

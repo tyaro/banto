@@ -363,3 +363,163 @@ describe('createInMemoryDataProvider deleteMany (Issue #713, same contract as it
 		).resolves.toEqual({ deleted: 1 });
 	});
 });
+
+describe('createInMemoryDataProvider trash (Issue #1361, same contract as items.rs restore)', () => {
+	function withTrash() {
+		return createInMemoryDataProvider(
+			{
+				items: {
+					rows: [
+						{ id: 1, name: 'Green Tea', price: 140, version: 4 },
+						{ id: 2, name: 'Coffee', price: 130, version: 1 },
+						{ id: 3, name: 'Black Tea', price: 160, version: 2 }
+					],
+					trash: true
+				},
+				notes: { rows: [{ id: 1, name: 'memo' }] }
+			},
+			{ latencyMs: 0 }
+		);
+	}
+
+	async function rowsOf(provider: ReturnType<typeof withTrash>, resource = 'items') {
+		return (await provider.getList<Item>(resource, { sort: [], filters: [] })).rows;
+	}
+
+	async function kindOf(promise: Promise<unknown>): Promise<unknown> {
+		try {
+			await promise;
+		} catch (err) {
+			if (isProviderError(err)) return err.body;
+			throw err;
+		}
+		return expect.unreachable('expected a ProviderError');
+	}
+
+	it('deleteOne reports a trash id and restoreMany brings the same row back', async () => {
+		const provider = withTrash();
+		const before = await provider.getOne<Item>('items', 1);
+		const seen: number[] = [];
+		await provider.deleteOne('items', 1, { version: 4, onTrashed: (id) => seen.push(id) });
+		expect(seen).toHaveLength(1);
+		expect((await rowsOf(provider)).map((row) => row.id)).toEqual([2, 3]);
+
+		await expect(provider.restoreMany!('items', seen)).resolves.toEqual({ restored: 1 });
+		expect(await provider.getOne<Item>('items', 1)).toEqual(before);
+		expect((await rowsOf(provider)).map((row) => row.id)).toEqual([1, 2, 3]);
+		// The second restore of the same id finds nothing and changes nothing.
+		expect(await kindOf(provider.restoreMany!('items', seen))).toEqual({
+			kind: 'not_found',
+			resource: 'trash',
+			id: String(seen[0])
+		});
+		expect(await rowsOf(provider)).toHaveLength(3);
+	});
+
+	it('a throw from onTrashed does not fail the delete', async () => {
+		const provider = withTrash();
+		await expect(
+			provider.deleteOne('items', 1, {
+				onTrashed: () => {
+					throw new Error('listener');
+				}
+			})
+		).resolves.toBeUndefined();
+		expect((await rowsOf(provider)).map((row) => row.id)).toEqual([2, 3]);
+	});
+
+	it('a refused delete puts nothing in the trash', async () => {
+		const provider = withTrash();
+		const seen: number[] = [];
+		const onTrashed = (id: number) => seen.push(id);
+		expect(await kindOf(provider.deleteOne('items', 1, { version: 9, onTrashed }))).toMatchObject({
+			kind: 'conflict'
+		});
+		expect(await kindOf(provider.deleteOne('items', 99, { onTrashed }))).toMatchObject({
+			kind: 'not_found'
+		});
+		expect(seen).toEqual([]);
+	});
+
+	it('deleteMany answers trashIds in the order asked for; one restore brings all back', async () => {
+		const provider = withTrash();
+		const result = await provider.deleteMany!('items', {
+			kind: 'ids',
+			items: [
+				{ id: 3, version: 2 },
+				{ id: 1, version: 4 }
+			]
+		});
+		expect(result.deleted).toBe(2);
+		expect(result.trashIds).toHaveLength(2);
+		// The first trash id is row 3's.
+		await provider.restoreMany!('items', [result.trashIds![0]]);
+		expect((await rowsOf(provider)).map((row) => row.id)).toEqual([2, 3]);
+		await provider.restoreMany!('items', [result.trashIds![1]]);
+		expect((await rowsOf(provider)).map((row) => [row.id, row.version])).toEqual([
+			[1, 4],
+			[2, 1],
+			[3, 2]
+		]);
+	});
+
+	it('create never reuses the id of a row in the trash', async () => {
+		const provider = withTrash();
+		const seen: number[] = [];
+		await provider.deleteOne('items', 3, { onTrashed: (id) => seen.push(id) });
+		const created = await provider.create<Item>('items', { name: 'New', price: 1 });
+		expect(created.id).toBe(4);
+		await provider.restoreMany!('items', seen);
+		expect((await rowsOf(provider)).map((row) => row.id)).toEqual([1, 2, 3, 4]);
+	});
+
+	it('restoreMany is all or nothing: one id that is not in the trash restores none', async () => {
+		const provider = withTrash();
+		const { trashIds } = await provider.deleteMany!('items', {
+			kind: 'ids',
+			items: [{ id: 1 }, { id: 2 }]
+		});
+		expect(await kindOf(provider.restoreMany!('items', [trashIds![0], 9999]))).toMatchObject({
+			kind: 'not_found',
+			resource: 'trash',
+			id: '9999'
+		});
+		expect((await rowsOf(provider)).map((row) => row.id)).toEqual([3]);
+		// Still there: both come back afterwards.
+		await expect(provider.restoreMany!('items', trashIds!)).resolves.toEqual({ restored: 2 });
+	});
+
+	it('an empty list, a repeated id and one over the limit are bad_request', async () => {
+		const provider = withTrash();
+		const seen: number[] = [];
+		await provider.deleteOne('items', 1, { onTrashed: (id) => seen.push(id) });
+		expect(await kindOf(provider.restoreMany!('items', []))).toMatchObject({ kind: 'bad_request' });
+		expect(await kindOf(provider.restoreMany!('items', [seen[0], seen[0]]))).toMatchObject({
+			kind: 'bad_request'
+		});
+		const tooMany = Array.from({ length: 1001 }, (_, index) => index + 1);
+		expect(await kindOf(provider.restoreMany!('items', tooMany))).toMatchObject({
+			kind: 'bad_request'
+		});
+		expect((await rowsOf(provider)).map((row) => row.id)).toEqual([2, 3]);
+	});
+
+	it("a trash id of another resource is not found in this one's trash", async () => {
+		const provider = withTrash();
+		const seen: number[] = [];
+		await provider.deleteOne('items', 1, { onTrashed: (id) => seen.push(id) });
+		expect(await kindOf(provider.restoreMany!('notes', seen))).toMatchObject({ kind: 'not_found' });
+		expect(await rowsOf(provider, 'notes')).toHaveLength(1);
+	});
+
+	it('without `trash: true` a delete answers as before and reuses ids as before', async () => {
+		const provider = withTrash();
+		const seen: number[] = [];
+		await provider.deleteOne('notes', 1, { onTrashed: (id) => seen.push(id) });
+		expect(seen).toEqual([]);
+		expect((await provider.create<Item>('notes', { name: 'again' })).id).toBe(1);
+		await expect(
+			provider.deleteMany!('notes', { kind: 'ids', items: [{ id: 1 }] })
+		).resolves.toEqual({ deleted: 1 });
+	});
+});
