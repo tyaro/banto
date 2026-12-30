@@ -386,8 +386,9 @@ items と同じ形（`Services`・`AppState` に欄を足す）でも、`AppReso
 生成→ビルドは CI の `Generate resource → check`（`template-acceptance.yml`）が検査する。
 `scripts/fixtures/add-resource/orders.json`（5 つの型すべて・必須と任意・`audit`・`title`・
 min/max を含む。`bulkEdit` なし）、`sensors.json`（`machineTokens: true` と `bulkEdit`）、`memos.json`（`trash: true` と
-`bulkEdit`）、`gauges.json`（3 つとも）で素のコピーに
-`orders`・`sensors`・`memos`・`gauges` を生成し、`pnpm verify:architecture`・
+`bulkEdit`）、`gauges.json`（3 つとも）と、`bulkEdit` の無い小さな
+`probes.json`（`machineTokens` だけ）・`labels.json`（`trash` だけ）・`valves.json`（その 2 つ）で素のコピーに
+7 つのリソースを生成し、`pnpm verify:architecture`・
 `pnpm --filter admin-template check`・`cargo test`（core と src-tauri）を通し、
 `memos`・`gauges` のごみ箱と `memos` の一括更新を PostgreSQL でも動かし（同じフォルダーの `generated_pg.rs`）、最後に
 `pnpm build` → `banto-serve` のビルド → `pnpm e2e:add-resource`（`e2e/tests-add-resource/`）で、

@@ -1,0 +1,9 @@
+{
+  "label": { "ja": "弁", "en": "Valves" },
+  "machineTokens": true,
+  "trash": true,
+  "fields": [
+    { "name": "name", "type": "text", "required": true, "max": 80, "audit": true, "title": true },
+    { "name": "checkedOn", "type": "date" }
+  ]
+}
