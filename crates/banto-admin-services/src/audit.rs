@@ -60,6 +60,12 @@
 //! retention prune ([`AuditLogService::prune`]) may delete it right after the
 //! flush if it is already older than the retention period.
 //!
+//! [`AuditLogService::record_many`] (Issue #1362) writes the entries of one
+//! operation in one transaction and spends the timeout once for the whole
+//! call; on an error or a timeout every entry is spooled, one file each, with
+//! the `pending_id` and `ts` fixed before the INSERT - so the flush above
+//! handles them unchanged.
+//!
 //! **Without a spool nothing changes**: `record` awaits [`try_record`]
 //! inline (no timeout, no `pending_id`, `ts` from the DEFAULT), so an app
 //! that has not applied migration `0008` keeps working. [`try_record`]
@@ -585,6 +591,160 @@ async fn insert_pending(db: &Db, entry: &PendingEntry, flushed: bool) -> Result<
     .map_err(banto_storage::storage_error)
 }
 
+/// Rows per `INSERT` of [`AuditLogService::record_many`]. A row binds at
+/// most [`MANY_BINDS_PER_ROW`] values (the spool path: the eleven columns of
+/// an entry plus `pending_id` and `ts`), so one statement stays under the
+/// 999-bind limit of an older SQLite (`SQLITE_MAX_VARIABLE_NUMBER` before
+/// 3.32; 32,766 since) and far under PostgreSQL's 65,535 parameters a
+/// statement. 1,000 entries are 14 statements in one transaction.
+const MANY_CHUNK: usize = 76;
+const MANY_BINDS_PER_ROW: usize = 13;
+const SQLITE_BIND_LIMIT: usize = 999;
+const _: () = assert!(MANY_CHUNK * MANY_BINDS_PER_ROW <= SQLITE_BIND_LIMIT);
+
+/// `detail` of each entry as the JSON text the column stores, before any
+/// statement runs (a `detail` that does not serialize writes no row).
+fn detail_texts<'a>(
+    details: impl Iterator<Item = Option<&'a serde_json::Value>>,
+) -> Result<Vec<Option<String>>, BantoError> {
+    details
+        .map(|detail| {
+            detail
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|err| {
+                    BantoError::Other(format!("監査ログのdetailシリアライズに失敗しました: {err}"))
+                })
+        })
+        .collect()
+}
+
+// The multi-row INSERT of `try_record_many` (no `pending_id`, `ts` from the
+// column DEFAULT, exactly like `insert_entry!`), in the caller's
+// transaction. Rows go in the order of `$entries`: both databases take the
+// rows of one `VALUES` list in order, so `id` follows it.
+macro_rules! insert_entries {
+    ($tx:expr, $db:ty, $entries:expr, $details:expr) => {{
+        let rows: Vec<(&AuditEntry<'_>, &Option<String>)> =
+            $entries.iter().zip($details.iter()).collect();
+        for chunk in rows.chunks(MANY_CHUNK) {
+            let mut insert: QueryBuilder<$db> = QueryBuilder::new(
+                "INSERT INTO audit_log (actor_username, actor_id, actor_role, actor_kind, actor_uid, action, resource, entity_id, detail, origin, result) ",
+            );
+            insert.push_values(chunk, |mut row, (entry, detail)| {
+                row.push_bind(entry.actor_username)
+                    .push_bind(entry.actor_id)
+                    .push_bind(entry.actor_role)
+                    .push_bind(entry.actor_kind)
+                    .push_bind(entry.actor_uid)
+                    .push_bind(entry.action)
+                    .push_bind(entry.resource)
+                    .push_bind(entry.entity_id)
+                    .push_bind(detail.as_deref())
+                    .push_bind(entry.origin)
+                    .push_bind(entry.result);
+            });
+            insert
+                .build()
+                .execute(&mut *$tx)
+                .await
+                .map_err(banto_storage::storage_error)?;
+        }
+    }};
+}
+
+// The multi-row twin of `SQLITE_INSERT_PENDING` / `PG_INSERT_PENDING` (same
+// columns, same `ts` cast on PostgreSQL, same `ON CONFLICT (pending_id) DO
+// NOTHING`), in the caller's transaction.
+macro_rules! insert_pending_rows {
+    ($tx:expr, $db:ty, $entries:expr, $details:expr, $cast_ts:expr) => {{
+        let rows: Vec<(&PendingEntry, &Option<String>)> =
+            $entries.iter().zip($details.iter()).collect();
+        for chunk in rows.chunks(MANY_CHUNK) {
+            let mut insert: QueryBuilder<$db> = QueryBuilder::new(
+                "INSERT INTO audit_log (pending_id, ts, actor_username, actor_id, actor_role, actor_kind, actor_uid, action, resource, entity_id, detail, origin, result) ",
+            );
+            insert.push_values(chunk, |mut row, (entry, detail)| {
+                row.push_bind(entry.pending_id.as_str());
+                if $cast_ts {
+                    row.push("CAST(CAST(")
+                        .push_bind_unseparated(entry.ts.as_str())
+                        .push_unseparated(" AS timestamptz) AS text)");
+                } else {
+                    row.push_bind(entry.ts.as_str());
+                }
+                row.push_bind(entry.actor_username.as_deref())
+                    .push_bind(entry.actor_id)
+                    .push_bind(entry.actor_role.as_deref())
+                    .push_bind(entry.actor_kind.as_deref())
+                    .push_bind(entry.actor_uid.as_deref())
+                    .push_bind(entry.action.as_str())
+                    .push_bind(entry.resource.as_str())
+                    .push_bind(entry.entity_id.as_deref())
+                    .push_bind(detail.as_deref())
+                    .push_bind(entry.origin.as_str())
+                    .push_bind(entry.result.as_str());
+            });
+            insert.push(" ON CONFLICT (pending_id) DO NOTHING");
+            insert
+                .build()
+                .execute(&mut *$tx)
+                .await
+                .map_err(banto_storage::storage_error)?;
+        }
+    }};
+}
+
+/// INSERT every pending entry of one `record_many` in **one transaction**
+/// (all rows or none), in order.
+///
+/// Like [`insert_pending`], each row is `ON CONFLICT (pending_id) DO
+/// NOTHING`. That matters when this transaction outlives the caller's wait
+/// (ADR-0019): the entries are spooled then, and a flush may write some of
+/// them while this is still running. The unique index decides each row once:
+///
+/// - the flush meets a row this transaction has written but not committed:
+///   it waits for the commit (PostgreSQL waits on the index entry; SQLite
+///   has one writer) or times out and tries again later - it never removes
+///   a file whose row is not in;
+/// - this transaction meets a row the flush committed: it skips the row and
+///   commits the others. PostgreSQL does that under READ COMMITTED only
+///   (under REPEATABLE READ a row committed after the snapshot is a
+///   serialization failure, which would roll this back and leave everything
+///   to the flush - still once each, but for no gain), so the level is set
+///   here and does not depend on the pool's default.
+async fn insert_pending_many(db: &Db, entries: &[PendingEntry]) -> Result<(), BantoError> {
+    let details = detail_texts(entries.iter().map(|entry| entry.detail.as_ref()))?;
+    match db {
+        Db::Sqlite(pool) => {
+            let mut tx = pool.begin().await.map_err(banto_storage::storage_error)?;
+            insert_pending_rows!(tx, Sqlite, entries, details, false);
+            tx.commit().await.map_err(banto_storage::storage_error)
+        }
+        #[cfg(feature = "postgres")]
+        Db::Postgres(pool) => {
+            let mut tx = pool
+                .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+                .await
+                .map_err(banto_storage::storage_error)?;
+            insert_pending_rows!(tx, sqlx::Postgres, entries, details, true);
+            tx.commit().await.map_err(banto_storage::storage_error)
+        }
+    }
+}
+
+/// The `pending_id`s of one `record_many`: random UUIDv4s like `record`'s,
+/// handed out in ascending order. The entries share one `ts` and a flush
+/// goes by (`ts`, `pending_id`), so spooled entries are flushed in the order
+/// they were given.
+fn ordered_pending_ids(count: usize) -> Vec<String> {
+    let mut ids: Vec<String> = (0..count)
+        .map(|_| uuid::Uuid::new_v4().to_string())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
 /// Outcome of waiting for one spooled INSERT.
 ///
 /// A timeout does not abort the task (ADR-0019): dropping the `JoinHandle`
@@ -760,6 +920,140 @@ impl AuditLogService {
                 true
             }
             InsertWait::NeedsSpool(reason) => spool.write(&self.log, pending, reason).await,
+        }
+    }
+
+    /// Write `entries` in **one transaction**, in the order given (`id`
+    /// ascends in that order): all rows or none. Nothing to write is `Ok`.
+    /// An `Err` is not proof that no row is in: when the answer to the COMMIT
+    /// itself is lost, all of them may be.
+    /// The statements are multi-row INSERTs of [`MANY_CHUNK`] rows, not one
+    /// round trip a row. Like [`AuditLogService::try_record`] it returns the
+    /// error, takes `ts` from the column DEFAULT and never spools.
+    pub async fn try_record_many(&self, entries: &[AuditEntry<'_>]) -> Result<(), BantoError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let details = detail_texts(entries.iter().map(|entry| entry.detail.as_ref()))?;
+        match &self.db {
+            Db::Sqlite(pool) => {
+                let mut tx = pool.begin().await.map_err(banto_storage::storage_error)?;
+                insert_entries!(tx, Sqlite, entries, details);
+                tx.commit().await.map_err(banto_storage::storage_error)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(banto_storage::storage_error)?;
+                insert_entries!(tx, sqlx::Postgres, entries, details);
+                tx.commit().await.map_err(banto_storage::storage_error)
+            }
+        }
+    }
+
+    /// [`AuditLogService::record`] for many entries at once (Issue #1362: a
+    /// bulk edit writes one row for each record it changed): one
+    /// transaction, in the order given, and it never fails the caller.
+    ///
+    /// **"All or none" and the order are promises of that transaction**, not
+    /// of entries that went through the spool. Those are flushed one by one,
+    /// so for a while (or, if some were lost, for good) only part of them is
+    /// in `audit_log`. A flush takes them in the order given, but when a
+    /// timed-out transaction commits late, when several processes flush one
+    /// directory, or when a file was unreadable for a moment, `id` may not
+    /// follow that order. What always holds is at most one row an entry. To
+    /// find the rows of one operation use a mark in `detail`, not adjacent
+    /// `id`s.
+    ///
+    /// Without a spool a failed transaction writes no row and logs one line (the
+    /// count, and the first entry's `action` and `resource` - never the
+    /// contents). With a spool ([`AuditLogService::with_spool`], ADR-0019)
+    /// the wait of [`SpoolConfig::timeout`] is spent **once for the whole
+    /// call**, not once an entry; on an error or no answer in time every
+    /// entry is spooled (see [`AuditLogService::record_many_confirmed`] for
+    /// the cases where some cannot be), and one line is logged for the call.
+    pub async fn record_many(&self, entries: &[AuditEntry<'_>]) {
+        self.record_many_confirmed(entries).await;
+    }
+
+    /// [`AuditLogService::record_many`], returning whether **every** entry
+    /// was confirmed: `true` when the transaction is known to have committed,
+    /// or when each entry is in a spool file. `false` means **at least one
+    /// entry could not be confirmed** - not that it is missing, and never
+    /// that the call may be repeated: a transaction that timed out, or whose
+    /// COMMIT answer was lost, may be in after all. It is returned when there
+    /// is no spool and the write reported an error, the spool had room for
+    /// only some ([`SpoolConfig::max_files`]; the first ones that fit are
+    /// spooled, the rest counted in [`SpoolBacklog::dropped`]), or a spool
+    /// file could not be written (counted in [`SpoolBacklog::failed`]; the
+    /// others are still written).
+    ///
+    /// Each entry gets its `pending_id` and the call's `ts` before the
+    /// INSERT, and the spool file and the flush reuse them, so an entry is
+    /// stored once whichever of the late transaction and the flush gets to
+    /// it first.
+    pub async fn record_many_confirmed(&self, entries: &[AuditEntry<'_>]) -> bool {
+        let Some(first) = entries.first() else {
+            return true;
+        };
+        if let Some(spool) = &self.spool {
+            return self.record_many_spooled(spool, entries).await;
+        }
+        if let Err(err) = self.try_record_many(entries).await {
+            (self.log)(&format!(
+                "banto: 監査ログの記録に失敗しました（件数={}, action={}, resource={}）: {err}",
+                entries.len(),
+                first.action,
+                first.resource
+            ));
+            return false;
+        }
+        true
+    }
+
+    async fn record_many_spooled(&self, spool: &Arc<Spool>, entries: &[AuditEntry<'_>]) -> bool {
+        let ts = pending_ts(self.db.dialect(), SystemTime::now());
+        let pending: Vec<PendingEntry> = entries
+            .iter()
+            .zip(ordered_pending_ids(entries.len()))
+            .map(|(entry, pending_id)| PendingEntry::new(entry, pending_id, ts.clone()))
+            .collect();
+        self.store_pending_many(spool, pending).await
+    }
+
+    /// The transaction, the one wait for it and, if needed, the spooling of
+    /// `pending`, all in a task of their own: when the caller's future is
+    /// dropped meanwhile, the entries are still stored or spooled, and the
+    /// slots [`Spool::write_many`] reserved are released and its failures
+    /// counted (left behind, they would use up [`SpoolConfig::max_files`]
+    /// until a restart).
+    async fn store_pending_many(&self, spool: &Arc<Spool>, pending: Vec<PendingEntry>) -> bool {
+        let count = pending.len();
+        let svc = self.clone();
+        let spool = spool.clone();
+        let stored = tokio::spawn(async move {
+            // One task and one wait for the whole transaction (see
+            // `record_spooled` for why it is a task).
+            let db = svc.db.clone();
+            let attempt = pending.clone();
+            let insert = tokio::spawn(async move { insert_pending_many(&db, &attempt).await });
+            match wait_for_insert(spool.config.timeout, insert).await {
+                InsertWait::Completed => {
+                    if spool.should_flush_after_success() {
+                        tokio::spawn(async move { svc.flush_spool_if_idle().await });
+                    }
+                    true
+                }
+                InsertWait::NeedsSpool(reason) => spool.write_many(&svc.log, pending, reason).await,
+            }
+        });
+        match stored.await {
+            Ok(confirmed) => confirmed,
+            Err(err) => {
+                (self.log)(&format!(
+                    "banto: 監査ログ {count} 件の記録の処理が途中で止まりました: {err}"
+                ));
+                false
+            }
         }
     }
 

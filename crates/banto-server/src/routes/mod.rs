@@ -173,6 +173,32 @@ pub async fn record_write_as(
     .await;
 }
 
+/// Record the rows of ONE successful write that changed many records (a bulk
+/// edit, Issue #1362): a row for each `(entity_id, detail)` of `rows`, in
+/// that order, all with the same actor, `origin`, `action`, `resource` and
+/// `result` `"ok"`. One call of [`AuditLogService::record_many`] - one
+/// transaction and, with a spool, one wait for the whole write - instead of
+/// a [`record_write_as`] a row. Returns what
+/// [`AuditLogService::record_many_confirmed`] does (`true`: every row is in
+/// the database or the spool); like the other helpers it never fails the
+/// write it records.
+pub async fn record_writes_as(
+    audit: &AuditLogService,
+    actor: Option<&AuditActor>,
+    origin: &str,
+    action: &str,
+    resource: &str,
+    rows: Vec<(String, Option<serde_json::Value>)>,
+) -> bool {
+    let (ids, details): (Vec<String>, Vec<Option<serde_json::Value>>) = rows.into_iter().unzip();
+    let entries: Vec<AuditEntry<'_>> = ids
+        .iter()
+        .zip(details)
+        .map(|(id, detail)| AuditEntry::by(actor, origin, action, resource, Some(id), detail, "ok"))
+        .collect();
+    audit.record_many_confirmed(&entries).await
+}
+
 /// Record a write that was allowed and then FAILED in a way worth keeping
 /// (Issue #1162: a backup that could not be completed leaves no file, so the
 /// audit log is the only trace): the same `action` its success would have,
@@ -272,6 +298,18 @@ pub async fn record_write(
         detail,
     )
     .await;
+}
+
+/// [`record_write`] for one REST write that changed many records: see
+/// [`record_writes_as`]. `origin` is `"rest"`.
+pub async fn record_writes(
+    audit: &AuditLogService,
+    actor: &AuditActor,
+    action: &str,
+    resource: &str,
+    rows: Vec<(String, Option<serde_json::Value>)>,
+) -> bool {
+    record_writes_as(audit, Some(actor), "rest", action, resource, rows).await
 }
 
 /// `State` for [`require_role_at_least`]: the [`AuthState`] needed to resolve
@@ -682,6 +720,47 @@ mod tests {
             role: "api_key".to_string(),
             kind: "apikey".to_string(),
             uid: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn record_writes_writes_a_row_for_each_record_in_order() {
+        let audit = service().await;
+        let actor = api_key_actor();
+        let bulk = json!({ "id": "b1", "count": 2 });
+        assert!(
+            record_writes(
+                &audit,
+                &actor,
+                "update",
+                "items",
+                vec![
+                    ("7".to_string(), Some(json!({ "bulk": bulk, "n": 0 }))),
+                    ("3".to_string(), None),
+                ],
+            )
+            .await
+        );
+        assert!(record_writes_as(&audit, None, "tauri", "update", "items", vec![]).await);
+        let mut rows = rows(&audit).await;
+        rows.sort_by_key(|row| row.id);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].entity_id.as_deref(), Some("7"));
+        assert_eq!(
+            rows[0].detail.as_deref(),
+            Some(r#"{"bulk":{"count":2,"id":"b1"},"n":0}"#)
+        );
+        assert_eq!(rows[1].entity_id.as_deref(), Some("3"));
+        assert_eq!(rows[1].detail, None);
+        for row in &rows {
+            assert_eq!(row.actor_username.as_deref(), Some("ci-key（abc123）"));
+            assert_eq!(row.actor_role.as_deref(), Some("api_key"));
+            assert_eq!(row.actor_kind.as_deref(), Some("apikey"));
+            assert_eq!(
+                (row.action.as_str(), row.resource.as_str()),
+                ("update", "items")
+            );
+            assert_eq!((row.origin.as_str(), row.result.as_str()), ("rest", "ok"));
         }
     }
 

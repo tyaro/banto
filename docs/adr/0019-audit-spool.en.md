@@ -74,6 +74,28 @@ Add an **opt-in spool** to `banto-admin-services`' `AuditLogService` (owner deci
     `AuditLogService::with_log_sink`, called before or after `with_spool` (`with_shared_log_sink` takes an already-shared `AuditLogSink`); the default stays
     `eprintln`, and no `tracing` is added.
 14. Applying it to banto-industrial's ChronoGazer comes later.
+15. **`record_many`, writing many entries at once** (added 2026-12-31, #1362, for a bulk edit: one
+    operation that changes many records). The entries go in, in the order given, in **one
+    transaction** (all or none; multi-row INSERTs of 76 rows). With a spool each entry gets its
+    `pending_id` (UUIDv4s handed out in ascending order) and the call's `ts` before the INSERT, and
+    **the timeout is spent once for the whole call**. On an error or a timeout every entry is spooled,
+    one file each (the same files and the same flush as `record`). Whether the timed-out transaction
+    commits later or the flush writes some entries first, there is one row per `pending_id`
+    (PostgreSQL: the transaction asks for READ COMMITTED, skips the rows the flush already wrote and
+    commits the rest). When the spool has room for only some, those are spooled and the rest counted
+    in `dropped`; a file that cannot be written is counted in `failed` and the others still are. One
+    log line per call. Without a spool a failed transaction writes no row and logs one line.
+    `try_record_many` never spools.
+    - "All or none" and the order are promised only for **entries that went in with that one
+      transaction**. Entries coming back from the spool go in one by one, so part of them is visible
+      meanwhile. A flush in the same process waits until all files of a call are there and takes them
+      in the order given; but when a timed-out transaction commits late, another process flushes, or
+      a file cannot be read, `id` may not follow that order. In every case there is at most one row
+      an entry. Find the rows of one operation by a mark in `detail`, not by adjacent `id`s.
+    - `true` from `record_many_confirmed` means every entry is confirmed to be in the database or the
+      spool. `false` means "not all could be confirmed": it is neither proof of a loss nor leave to
+      repeat the call (after a timeout, or when only the COMMIT's answer was lost, the rows may be
+      in).
 
 ## Alternatives considered
 
@@ -104,6 +126,9 @@ Add an **opt-in spool** to `banto-admin-services`' `AuditLogService` (owner deci
   the next generation).
 - The spool directory holds audit content itself (including `detail`), so protect it like the data
   directory (and, per conventions §6, `detail` never carries secrets).
+- A `record_many` of 1,000 entries that is spooled writes 1,000 files (about 1.4 s on the development
+  machine, Windows on NVMe; the files are written by a few threads). The default cap of 10,000
+  entries is filled by ten such bulk edits while the database stays down.
 - Tests live in `crates/banto-admin-services/src/audit.rs` (`spool_*`, `pg_audit_spool_*`: failure =
   renamed table, hang = held connection / exclusive lock). CI's app-postgres job runs the PostgreSQL
   ones.

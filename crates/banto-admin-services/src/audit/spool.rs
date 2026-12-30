@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use banto_core::BantoError;
@@ -192,6 +192,11 @@ pub(super) struct Spool {
     /// One flush at a time per service (several processes are still safe:
     /// the INSERT is `ON CONFLICT (pending_id) DO NOTHING`).
     pub flush_lock: tokio::sync::Mutex<()>,
+    /// Read: a [`Spool::write_many`] is putting its files in the directory.
+    /// Write: a flush is reading the directory. So a flush in this process
+    /// sees all of a call's files or none of them, never the later ones
+    /// without the earlier ones. (Another process's flush is not held back.)
+    batch_files: Arc<tokio::sync::RwLock<()>>,
     state: Mutex<SpoolState>,
 }
 
@@ -221,6 +226,7 @@ impl Spool {
             dir,
             config,
             flush_lock: tokio::sync::Mutex::new(()),
+            batch_files: Arc::default(),
             state: Mutex::new(SpoolState {
                 index,
                 last_scan: Some(Instant::now()),
@@ -326,21 +332,127 @@ impl Spool {
         }
     }
 
+    /// Write the entries of one `record_many` to the spool, one file each
+    /// (the same files [`Spool::write`] writes), in order. Never fails the
+    /// caller. Returns whether every entry was written.
+    ///
+    /// When fewer than `entries.len()` slots are left under
+    /// [`SpoolConfig::max_files`], the first entries that fit are spooled and
+    /// each of the rest is counted in `dropped`. A file that cannot be
+    /// written is counted in `failed` and the ones after it are still tried.
+    /// The files are written by one blocking task, a flush in this process
+    /// does not read the directory until it is done, and the whole call logs
+    /// **one** line.
+    ///
+    /// Run it in a task of its own (`AuditLogService::store_pending_many`
+    /// does): the slots are released after the files are written, so a
+    /// dropped future would leave them reserved.
+    pub async fn write_many(
+        &self,
+        log: &AuditLogSink,
+        mut entries: Vec<PendingEntry>,
+        reason: String,
+    ) -> bool {
+        let total = entries.len();
+        let Some(first) = entries.first() else {
+            return true;
+        };
+        let (action, resource) = (first.action.clone(), first.resource.clone());
+        // Taken before the slots are reserved, and held by the blocking task
+        // itself: the files are complete when it is released even if this
+        // future is dropped meanwhile.
+        let batch = self.batch_files.clone().read_owned().await;
+        let room = {
+            let mut state = self.state();
+            state.last_error = Some(reason.clone());
+            let room = self
+                .config
+                .max_files
+                .saturating_sub(state.index.len())
+                .min(total);
+            // Reserve the slots before the (slow) writes, as `write` does.
+            for entry in &entries[..room] {
+                state
+                    .index
+                    .insert(entry.pending_id.clone(), entry.ts.clone());
+                state.writing.insert(entry.pending_id.clone());
+            }
+            state.dropped += (total - room) as u64;
+            room
+        };
+        entries.truncate(room);
+        for entry in &mut entries {
+            entry.spooled_reason = reason.clone();
+        }
+        let ids: Vec<String> = entries.iter().map(|e| e.pending_id.clone()).collect();
+
+        let dir = self.dir.clone();
+        // `(pending_id, error)` of each file that was not written.
+        let not_written: Vec<(String, String)> = tokio::task::spawn_blocking(move || {
+            let _batch = batch;
+            write_files(&dir, &entries)
+        })
+        .await
+        .unwrap_or_else(|err| {
+            // The task died: files it already renamed are found by the next
+            // flush's scan; none is counted as written here.
+            ids.iter().map(|id| (id.clone(), err.to_string())).collect()
+        });
+
+        let dropped = total - room;
+        let failed = not_written.len();
+        let spooled = room - failed;
+        let (count, dropped_total) = {
+            let mut state = self.state();
+            for id in &ids {
+                state.writing.remove(id);
+            }
+            for (id, _) in &not_written {
+                state.index.remove(id);
+            }
+            state.failed += failed as u64;
+            if let Some((_, err)) = not_written.first() {
+                state.last_error = Some(format!("保留ファイルの書き込みに失敗: {err}"));
+            }
+            (state.index.len(), state.dropped)
+        };
+        let mut line = format!(
+            "banto: 監査ログ {total} 件を DB に書けないため保留ファイルに退避しました（action={action}, resource={resource}, 理由={reason}, 退避 {spooled} 件、破棄 {dropped} 件、失敗 {failed} 件、保留 {count} 件"
+        );
+        if dropped > 0 {
+            line.push_str(&format!(
+                "、保留の上限 {} 件、破棄の累計 {dropped_total} 件",
+                self.config.max_files
+            ));
+        }
+        if let Some((_, err)) = not_written.first() {
+            line.push_str(&format!("、保留ファイルの書き込みに失敗: {err}"));
+        }
+        line.push('）');
+        log(&line);
+        dropped == 0 && failed == 0
+    }
+
     /// Read the directory for a flush: removes stale `.tmp` files,
     /// quarantines unreadable entries, and returns the valid ones oldest
     /// first. Entries found on disk that the index did not know (another
     /// process spooled them) are added to the index.
     pub async fn scan(&self, log: &AuditLogSink) -> Result<Scan, BantoError> {
         let dir = self.dir.clone();
-        let scan = tokio::task::spawn_blocking(move || scan_dir(&dir, true))
-            .await
-            .map_err(|err| BantoError::Other(err.to_string()))?
-            .map_err(|err| {
-                BantoError::Other(format!(
-                    "監査ログの保留ディレクトリを読めません（{}）: {err}",
-                    self.dir.display()
-                ))
-            })?;
+        // Wait for a `write_many` in progress (see `batch_files`).
+        let no_batch = self.batch_files.clone().write_owned().await;
+        let scan = tokio::task::spawn_blocking(move || {
+            let _no_batch = no_batch;
+            scan_dir(&dir, true)
+        })
+        .await
+        .map_err(|err| BantoError::Other(err.to_string()))?
+        .map_err(|err| {
+            BantoError::Other(format!(
+                "監査ログの保留ディレクトリを読めません（{}）: {err}",
+                self.dir.display()
+            ))
+        })?;
         for line in &scan.logs {
             log(line);
         }
@@ -407,6 +519,57 @@ impl Spool {
             None => {}
         }
     }
+}
+
+/// The most threads [`write_files`] writes with.
+const WRITE_MANY_THREADS: usize = 8;
+/// Below this many files a second thread is not worth starting.
+const WRITE_MANY_PER_THREAD: usize = 16;
+
+/// [`write_file`] for each entry; returns `(pending_id, error)` of the ones
+/// that were not written, in the order of `entries`.
+///
+/// Nearly all of the time is each file's `sync_all`, and syncs of different
+/// files overlap, so a large call is split over a few threads (1,000 files
+/// on the development machine, an NVMe SSD on Windows: about 3 s on one
+/// thread, about 1.4 s on eight). Each thread takes one contiguous part.
+fn write_files(dir: &Path, entries: &[PendingEntry]) -> Vec<(String, String)> {
+    let write_part = |part: &[PendingEntry]| -> Vec<(String, String)> {
+        part.iter()
+            .filter_map(|entry| {
+                write_file(dir, entry)
+                    .err()
+                    .map(|err| (entry.pending_id.clone(), err.to_string()))
+            })
+            .collect()
+    };
+    let threads = entries
+        .len()
+        .div_ceil(WRITE_MANY_PER_THREAD)
+        .clamp(1, WRITE_MANY_THREADS);
+    if threads == 1 {
+        return write_part(entries);
+    }
+    let per_thread = entries.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = entries
+            .chunks(per_thread)
+            .map(|part| (part, scope.spawn(move || write_part(part))))
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|(part, handle)| {
+                // A thread that died wrote an unknown part of its files:
+                // count them all as not written (the next flush's scan
+                // finds the ones that are there).
+                handle.join().unwrap_or_else(|_| {
+                    part.iter()
+                        .map(|entry| (entry.pending_id.clone(), "writer panicked".to_string()))
+                        .collect()
+                })
+            })
+            .collect()
+    })
 }
 
 /// `<pending_id>.json.tmp` -> `sync_all` -> rename to `<pending_id>.json`.

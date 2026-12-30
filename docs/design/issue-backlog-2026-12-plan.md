@@ -235,7 +235,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 
 | 波 | Issue | 状態 | PR | 版 |
 | --- | --- | --- | --- | --- |
-| 0 | [#1342](https://github.com/tyaro/banto/issues/1342)（設定） | 未着手 | — | — |
+| 0 | [#1342](https://github.com/tyaro/banto/issues/1342)（設定） | 完了 | — | 2026-12-30 に Issue を閉じた |
 | 0 | [#1340](https://github.com/tyaro/banto/issues/1340)（設定） | 済み（12/27 に有効化） | — | — |
 | A | [#1327](https://github.com/tyaro/banto/issues/1327) | マージ済み（Excel・WebView2 の実機の確認待ち） | [#1371](https://github.com/tyaro/banto/pull/1371) | |
 | A | [#1325](https://github.com/tyaro/banto/issues/1325) | マージ済み | [#1376](https://github.com/tyaro/banto/pull/1376) | |
