@@ -157,7 +157,7 @@ CHANGELOG [16.0.0] を正とする。`UsersService` を使う下流は migration
   2. バックアップを取り、新しい版を 1 つ起動して migration を適用する。
   3. ほかも新しい版だけを起動する。古い版が残っていないことを確かめる。
   4. 試しに 1 人を無効にし、どのサーバーからもログインできないことを確かめてから、運用で使い始める。
-- **古い版へ戻すとき**。古い版は migration を適用した DB を開けないので、全部止めてから、適用する前のバックアップへ復元することになる。無効化も消え、古い版には止める手段が無い。戻す前に無効な人の一覧を控え、戻した後はパスワードの再設定か削除で止める。もう一度上げた後に、無効化をやり直す。
+- **古い版へ戻すとき**。古い版は migration を適用した DB を開けないので、全部止めてから、適用する前のバックアップへ復元することになる。無効化・変更の強制は消え、更新後に変えたパスワードや失効させた機械用トークンもバックアップの時点へ戻る。古い版を普通に起動すると、止め直すまでの間、無効にした人がログインできる。**外から届かない状態で起動し、制限を付け直して確かめてから再開する**（手順は [upgrading.md 例 31](upgrading.md#例-31-v1510--v1600アカウントの無効化ごみ箱などと既定の動きの変更)の「旧版へ戻すとき」）。もう一度上げた後に、無効化をやり直す。
 - **デスクトップ側の照合（`current_session` 相当）**。`UsersService::get_by_username` でアカウントを読み直している実装は、直さなくても無効なアカウントを「いない」と扱う（`get_by_username` が無効な行を返さなくなった）。`users` を自前の SQL で読み直しているなら、`disabled_at IS NULL` を条件に足す。
 - **デスクトップのログイン**。`UsersService::verify` を呼んでいる所は、そのままで無効なアカウントを断る（応答はパスワード違いと同じ）。監査に理由を残すなら `verify_login` に替え、`LoginCheck::AccountDisabled` のときに `login_failed` の detail へ `login_failed_account_disabled_detail()`（`{ "reason": "account_disabled" }`）を渡す。自動ログインの経路も同じ。LAN 側は `audited_credential_verifier` を使っていれば対応済み。
 - **Tauri コマンド `users_set_disabled`**。REST の `PUT /api/users/{id}/disabled` は `users_router` に入っているので、タグを上げれば使える。デスクトップ側はアプリのコードなので、テンプレートの `users_set_disabled`・`users_set_disabled_body`（`src-tauri/src/lib.rs`）を写し、`generate_handler!` に足す。中身は `banto_server::routes::set_user_disabled` を呼び、返った `audit` を記録するだけ。`scripts/verify-architecture.mjs` を写しているなら、対の表に `users_set_disabled` の行が要る。
