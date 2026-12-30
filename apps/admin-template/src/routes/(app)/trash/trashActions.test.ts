@@ -49,6 +49,7 @@ describe('trashFailureOf', () => {
 		expect(
 			trashFailureOf(new ProviderError({ kind: 'other', message: '504 Gateway Timeout' }))
 		).toEqual({ kind: 'unknown', detail: '504 Gateway Timeout' });
+		expect(trashFailureOf(new SyntaxError('Unexpected end of JSON input')).kind).toBe('unknown');
 		expect(trashFailureOf(new ProviderError({ kind: 'storage', message: 'x' })).kind).toBe(
 			'failed'
 		);

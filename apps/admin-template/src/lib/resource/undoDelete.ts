@@ -76,7 +76,9 @@ export function restoredAll(answer: unknown, count: number): boolean {
  * What a failed `restoreMany` means for the user. `other` is what an answer
  * without the server's error body becomes (a gateway's timeout page, a lost
  * desktop call): whether the request ran is not known. A server may also
- * refuse with it and say why, so its text goes along.
+ * refuse with it and say why, so its text goes along. An error that is not
+ * the server's at all (a successful answer cut off or unreadable while its
+ * body was read) says nothing about the outcome either.
  */
 export function restoreFailureOf(err: unknown): RestoreFailure {
 	if (isNetworkError(err)) return { kind: 'unknown' };
@@ -85,8 +87,9 @@ export function restoreFailureOf(err: unknown): RestoreFailure {
 		if (err.body.kind === 'conflict') return { kind: 'conflict' };
 		if (err.body.kind === 'forbidden') return { kind: 'forbidden' };
 		if (err.body.kind === 'other') return { kind: 'unconfirmed', detail: err.message };
+		return { kind: 'error', message: err.message };
 	}
-	return { kind: 'error', message: err instanceof Error ? err.message : String(err) };
+	return { kind: 'unconfirmed' };
 }
 
 export interface UndoMessages {

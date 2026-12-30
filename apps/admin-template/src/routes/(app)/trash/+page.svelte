@@ -229,7 +229,10 @@
 	// --- 元に戻す・完全に消す ----------------------------------------------
 	const tooMany = $derived(selectedIds.length > TRASH_ACTION_MAX_ROWS);
 	// `aria-disabled`, not `disabled`: a disabled button would drop the focus.
-	const blocked = $derived(busy || list.loading || tooMany);
+	// Neither while the rows on screen are known to be old (expired, or a read
+	// failed): the notice above the list says to reload.
+	const stale = $derived(list.expired || list.failures.length > 0);
+	const blocked = $derived(busy || list.loading || stale || tooMany);
 
 	const isCurrent = () => isCurrentSessionScope(scope);
 

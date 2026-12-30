@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isNetworkError } from '@banto/admin-core';
+import { restoreFailureOf } from '#lib/resource/undoDelete.js';
 import {
 	isTrashScreenAvailable,
 	listTrash,
@@ -177,6 +178,24 @@ describe('listTrash / purgeTrash (#1361)', () => {
 		const aborted = new AbortController();
 		aborted.abort();
 		await expect(listTrash(params, aborted.signal)).rejects.not.toSatisfy(isNetworkError);
+	});
+
+	it('a purge whose successful answer cannot be read ends as unknown, not as failed', async () => {
+		setup.mode = 'server';
+		const cutOff = new Response(
+			new ReadableStream({ start: (c) => c.error(new TypeError('connection reset')) })
+		);
+		for (const response of [new Response('{"purged":'), cutOff]) {
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(async () => response)
+			);
+			const failure = await purgeTrash([3]).then(
+				() => null,
+				(err: unknown) => restoreFailureOf(err)
+			);
+			expect(failure).toEqual({ kind: 'unconfirmed' });
+		}
 	});
 
 	it('on the desktop calls trash_list and trash_purge', async () => {
