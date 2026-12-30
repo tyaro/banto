@@ -521,6 +521,8 @@ jobs:
   # `upperLimit` と `upperLimitBefore` は、生成する試験が「今の行に無い欄」を作るときに別の欄と重ならないことの確認。
   # `"bulkEdit"`（#1362、一括編集の口）は sensors（machineTokens と）・memos（trash と。必須の text 以外の
   # 全部の型）・gauges（両方と。必須の text）に付け、orders は指定なしのまま残す。
+  # 残りの組み合わせ（`bulkEdit` なし）は、欄を 2 つに絞った probes（machineTokens だけ）・labels（trash だけ）・
+  # valves（その両方）で見る: どの指定も、ほかの指定が無くても生成物がコンパイルでき、試験が通ること。
   # clippy / fmt は回さない: 生成物は「この後は手で直す」足場で、lint の規則は ci.yml が
   # テンプレート本体に対して見ている。ここは「通る」ことに絞って時間を抑える。
   # scaffold の display プリセットの後に生成する組み合わせは未検査（今後の課題）。
@@ -574,6 +576,9 @@ jobs:
           node scripts/banto.mjs add resource sensors --fields scripts/fixtures/add-resource/sensors.json
           node scripts/banto.mjs add resource memos --fields scripts/fixtures/add-resource/memos.json
           node scripts/banto.mjs add resource gauges --fields scripts/fixtures/add-resource/gauges.json
+          node scripts/banto.mjs add resource probes --fields scripts/fixtures/add-resource/probes.json
+          node scripts/banto.mjs add resource labels --fields scripts/fixtures/add-resource/labels.json
+          node scripts/banto.mjs add resource valves --fields scripts/fixtures/add-resource/valves.json
           echo "DEST=${DEST}" >> "${GITHUB_ENV}"
 
       - name: Install deps in the generated copy
@@ -624,7 +629,8 @@ jobs:
       # 生成物の試験は SQLite で走る。ごみ箱を使う生成物（memos・gauges）が実 PostgreSQL でも同じ
       # id・版・値で戻り、途中で失敗したら何も戻らないことを、ここで確かめる（#1361）。
       # memos の一括更新（#1362）も同じファイルで通す: 指定した欄だけが変わり、null で空になり、
-      # 版違い・無い行・検証の誤りでは何も変わらない。
+      # 版違い・無い行・検証の誤りでは何も変わらない。1 文の上限（500 行）をまたぐ 600 行でも、逆順の 2 つの
+      # 要求が同時に来て片方だけが通り、2 文目の書き込みが失敗したら 1 文目も戻る。
       - name: Run the generated resources on PostgreSQL
         working-directory: ${{ env.DEST }}
         env:

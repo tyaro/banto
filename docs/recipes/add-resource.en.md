@@ -229,7 +229,8 @@ CI checks generate-then-build (`Generate resource → check` in `template-accept
 generates `orders` from `scripts/fixtures/add-resource/orders.json` (all five types, required and
 optional, `audit`, `title`, min/max; no `bulkEdit`), `sensors` from `sensors.json`
 (`machineTokens: true` and `bulkEdit`), `memos` from `memos.json` (`trash: true` and `bulkEdit`)
-and `gauges` from `gauges.json` (all three) into a clean copy, then runs `pnpm verify:architecture`,
+`gauges` from `gauges.json` (all three), and three small ones without `bulkEdit` - `probes`
+(`machineTokens` only), `labels` (`trash` only) and `valves` (both) - into a clean copy, then runs `pnpm verify:architecture`,
 `pnpm --filter admin-template check`, `cargo test` (core and src-tauri), and the
 trash of `memos` and `gauges` and the bulk update of `memos` on PostgreSQL (`generated_pg.rs` in
 the same folder). Finally it runs `pnpm build`,
