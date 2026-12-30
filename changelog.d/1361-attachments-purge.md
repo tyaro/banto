@@ -1,4 +1,0 @@
-- feat(attachments): 1 レコード分の添付を、ファイルを先に消してから行を消す口 `AttachmentsService::purge_for_record(resource, resource_id, now)` を足した（#1361）。ごみ箱から完全に消すときの後始末に使う（呼ぶ所は後の PR）。ファイルを消せなかった添付と、作られてから `PURGE_RECENT_HOURS`（24 時間）たっていない添付は行を残し（後者はファイルだけ消す。書きかけのアップロードが、行を失ったファイルを残さないため）、消した件数と残した件数を `RecordPurge` で返す。既に無いファイルは消せたものとして扱うので、何度呼んでもよい。
-  - **消費側への注意**: 直す所は無い。`delete`・`delete_for_record` の動きは変わらない（行を先に消し、ファイルを消せなくても成功にする）。
-  - **A（クレート）**: `banto-attachments` に `purge_for_record`・`RecordPurge`・`PURGE_RECENT_HOURS` が増えた。
-  - **B（コピーしたテンプレート）**: 変更なし。

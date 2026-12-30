@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+## [16.0.0] - 2026-12-30
+
 - fix(csv): 一覧の CSV 取り込みが Shift_JIS（日本語版 Excel の「CSV（コンマ区切り）」）を読めるようにした。UTF-8 と Shift_JIS のどちらでも読めないファイル（UTF-16 など）は取り込まずにエラーを出す。ファイルを選ぶと前のプレビューはすぐ消え、読み込みの失敗は通知する。取り込みの実行中はファイルを選び直せない（#1327）。
 - fix(resource): 一覧・CSV 出力・日報が 20,000 件で黙って打ち切られないようにした。「全件を読み込む」一覧・日報・チャート見本は、超えた分があると常設の注記を出す（検索・絞り込み・並べ替え・集計も読んだ範囲だけ。一覧はサーバー方式へ切り替えられる）。CSV 出力は 20,000 件ずつ読んで全件を出し、読んでいる間にデータがずれて読み直しても揃わないときは出力しない。上限の値は `lib/resource/rowLimit.ts`。**消費側への注意**: `reports/daily.md` を写した帳票は、`truncated` の注記も写す（#1325）。
 - fix(forms): `BantoForm` の送信が検証（または `setServerErrors`）で止まると最初の不正な項目へフォーカスを移して件数を読み上げ、必須の入力に `aria-required` が付くようにした。タグを上げるだけで変わる動きです（読み上げの文は `formMessages` で差し替えられます）（#1349）。
@@ -34,6 +36,411 @@
   - **B（コピーしたテンプレート）**: 取り込むなら `src-tauri/src/desktop_log.rs` と `src-tauri/src/desktop_log/tests.rs`（新規）、`src-tauri/src/lib.rs`（`mod desktop_log;`、`run()` の先頭の `desktop_log::install()` と最初の `.plugin(desktop_log::init())`、`exit_startup_refused` の `desktop_log::flush()`）、`src-tauri/src/instance_guard.rs`（`std::process::exit(0)` の前の `flush()` 2 か所）、`src-tauri/Cargo.toml`（`windows-sys` の feature に `Win32_System_Console`・`Win32_Storage_FileSystem`）、`core/src/lib.rs`（`pub use banto_admin_services::log_file;`）を一組で写す。plugin は必ずほかの plugin より前に登録する。
 - chore(ci): 呼ばれていなかった `check-doc-links`・`i18n-mode` の試験を CI に足し、週次の Template acceptance の失敗を Issue に起票するようにした。CI で検証されない `-win32` の visual の基準画像を削除して gitignore した（#1344）。
 - test(a11y): axe の走査の対象に、ユーザー管理・監査ログ・ツリービュー・画面の文言と表示言語の管理・設定の外観/データ管理/セキュリティと、商品の詳細のドロワー・新規作成・削除の確認を足した（#1343。違反は見つからず、製品のコードは変えていない）。
+- fix(report): 日報を、条件に合う全件を分けて読んで集計するようにした（#1324）。これまでは先頭 20,000 件だけを集計して注記を出していた。
+  - 読む間にデータが変わったと分かれば（`readAllRows` が 2 回試して `changed`）帳票を出さず、その旨と再読み込みを出す。途中の要求が失敗したときも帳票を出さない。
+  - 開いている間に商品が変わったら、前の帳票を外してから読み直す（古い数と分かっている帳票を印刷できないように）。
+  - 全件を読むので、超過の注記（テンプレートの `{{#if truncated}}` と `truncated`・`allCount`）は無くした。文言キー `report.dataChanged` を追加した。
+  - 派生アプリ向けに「全件が要る処理の書き方」を [docs/recipes/add-resource.md](docs/recipes/add-resource.md)（英語版も）に書いた。
+  - **B（コピーしたテンプレート）**: `routes/(app)/items/report/+page.svelte`・`lib/banto/reports/daily.md`・`messages/ja.json`・`en.json` を取り込む。`lib/resource/exportRows.ts`（#1376）と `lib/resource/valueRead.svelte.ts` が要る。`daily.md` を書き換えた帳票は `truncated`・`allCount` の行を消す。
+- feat(storage): アプリがサーバー側で設定できる、一覧の件数の上限を足した（#1324）。**既定は上限なしで、既存の動きは変わらない**。
+  - `ColumnMap::max_rows`・`ColumnMap::check_row_limit`、テンプレートの `ItemsService::with_max_rows`、`AuditLogService::with_max_rows`（外すのは `without_max_rows`）。`pnpm banto add resource` が作るサービスにも `with_max_rows` が付く。
+  - 上限を設定すると、`pagination` が無い要求と `limit` が上限を超える要求は、切り詰めずに `BadRequest` で断る。監査ログの CSV 出力は自前の上限で読むので影響しない。
+  - fix: `limit`・`offset` が `i64::MAX` を超えると負の値に折り返していたのを、`i64::MAX` に丸めるようにした。
+  - **消費側への注意**: 設定しないアプリには、大きい応答でサーバーに負荷を掛けられる危険が残る。テンプレートの画面を使うなら 20,000 以上にする（[docs/recipes/add-resource.md](docs/recipes/add-resource.md)）。
+  - **B（コピーしたテンプレート）**: 上限を使うなら `apps/admin-template/core/src/items.rs` の `with_max_rows` を取り込む。
+- fix(dashboard): 日報・ダッシュボード・ポップアウトの窓で、読み込みの失敗が「0 件」に見えるのを直した（#1326）。失敗の表示（内部エラーなら ID）と再読み込みを出す。
+  日報は失敗の間は出さず、印刷もできない。ダッシュボードとポップアウトは、一度も読めていなければ（最初の応答を待つ間も）件数・KPI・ウィジェットを出さず、再読み込みだけが失敗したときは前の値を残して失敗を知らせる。権限の拒否（403・401）では前の値も隠し、次に読めるまで出さない。
+  - **B（コピーしたテンプレート）**: `lib/resource/readState.svelte.ts` と `lib/resource/ResourceLoadFailure.svelte`（新規）、`lib/banto/dashboardData.svelte.ts`、`routes/(app)/dashboard/+page.svelte`、`routes/(app)/items/report/+page.svelte`、`routes/panel/[id]/+page.svelte` を取り込む。`DashboardData` に `error` と `loaded` が増えた。
+- fix(settings): 設定の各節で、読み込みの失敗が既定値・「無効」・「無い」に見えるのを直した（#1326）。
+  一度も読めていない値は、入力欄と保存ボタンを出さず、失敗の表示と再読み込みを出す（監査ログの保持期間・バックアップ・システム情報・PostgreSQL のバックアップ・LAN アクセス・ログイン不要モードと権限・自動ログイン・機械用 API トークン・ログイン画面のお知らせ・資料のフォルダ）。失敗はそのカードにだけ出す。後の再読み込みだけが失敗したときは前の値を残して知らせ、権限の拒否（403・401）では前の値を隠す。
+  - 拒否された読み込みでは「通信状態を確認し、再読み込みしてください」を出さず、権限が無い旨・ログインし直す旨を出す（失敗の表示を使う全画面）。
+  - クライアント側ページングの一覧（`ResourceClientGrid`）は、後の読み込みが拒否されたら前の行と件数を出さない。拒否の後に届いた保存の応答でも行を戻さない（次の読み込みの成功まで）。
+  - バックアップは一覧と復元の予約を別々に読む。どちらかが拒否されたら一覧・予約・操作の欄を隠し、それ以外の失敗はその部分にだけ出す。復元を予約した後の読み直しに失敗したら、予約の状態を確かめられていないと出す（「予約なし」に見せない）。拒否で隠した後に予約の成功が届いても、次の読み込みの成功まで隠したままにする。
+  - 再読み込みを重ねても、古い応答が入力中の値を上書きしない（お知らせ・資料のフォルダ・監査ログの保持期間）。
+  - LAN アクセスの状態は、ファイアウォールの案内などからの読み直しが拒否されたときも隠して失敗を出す。
+  - 文言キー `resource.loadErrorForbidden`・`resource.loadErrorUnauthorized` を追加し、`settings.savedValuesUnavailable`・`settings.loginNoticeRetry`・`settings.documentsDirRetry` を削除した。`backup.pendingUnknown` も追加した。
+  - **B（コピーしたテンプレート）**: `lib/resource/valueRead.svelte.ts`（新規）、`lib/resource/loadFailure.ts`・`ResourceLoadError.svelte`・`readState.svelte.ts`・`ResourceClientGrid.svelte`、`routes/(app)/settings/` の `+layout.svelte`・各 `*Section.svelte`・`MachineTokensCard.svelte`・`PostgresBackups.svelte`・`LoginNoticeCard.svelte`・`DocumentsDirCard.svelte`・`authSettingsStore.svelte.ts`・`systemInfoStore.svelte.ts`、`messages/ja.json`・`en.json` を取り込む。`reloadAuthSettings()` は無くなり、`authSettingsStore.open()`（設定に入るとき）・`load()`（読み直し）を使う。2 つのストアの `error` は `string` から `ProviderError` になった。
+- fix(ui): エラーのトーストを自動で消さないようにした（閉じるまで残る。#1326）。ほかの `kind` は今までどおり
+  4 秒。同じエラーが続くと重ねず 1 つにし、積み上がりは画面の半分の高さでスクロールする。モーダルが開いて
+  いる間はトーストがクリックとタッチを下へ通す。
+  `alert`（`error`・`warning`）の領域は `status`（`success`・`info`）の上に置き、別々にスクロールするので、
+  エラーが溜まっても新しい `success` は見える。閉じるボタンにフォーカスがあるときに同じエラーが来たら、
+  新しいトーストの閉じるボタンへフォーカスを移す。
+  - 利用者が替わった後に届いた失敗（と「保存しました」）はトーストにしない。`@banto/admin-core` の一覧・
+    フォーム・windowed・snapshot は、要求を始めた利用者がログアウトした／別の利用者になったら通知しない
+    （同じ利用者の再確認とセッションの無い使い方は今までどおり。公開 API の形は同じ）。`accountId` の無い
+    アカウントは、同じログイン名でも再確認のたびに別の利用者とみなす。
+  - **消費側への注意**: `@banto/ui` の `createToastStore()` の既定が変わる。時間で消したいエラーは
+    `push` の `durationMs` を指定する（ストアの `autoDismissMs` を指定していれば、従来どおり `error` にも
+    効く）。`maxToasts: 1` では、いま出した `success` が未読の `error` を追い出す。同じ `kind`・同じ文の残るトーストは 1 つにまとまり、前の id は使えなくなる（明示の `id` と
+    アクション付きは対象外）。`maxToasts` は時間で消えるトーストから先に追い出す。`[role="alert"]` の中の
+    トーストが残ることに頼る／困る E2E を確かめる。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/src/lib/banto/errorToastOwner.ts`（利用者が替わったら
+    エラーのトーストを消す `watchErrorToastOwner` と、画面の利用者に限る `createUserNotify`）、
+    `routes/+layout.svelte` の呼び出し、`createUserNotify` を使うようにした
+    `lib/resource/ResourceListPage.svelte`・`lib/resource/ResourceDetail.svelte`・
+    `lib/components/CommandPalette.svelte`・`routes/(app)/audit-log/+page.svelte`・
+    `routes/(app)/users/+page.svelte`・`routes/(app)/settings/` の `AccountSection`・`AppearanceSection`・
+    `DataSection`・`SecuritySection`。自分で足した画面の `notify` も同じに替える。
+- fix(dashboard): ウィジェット 1 つの描画の例外を、そのウィジェットの中だけに留める（#1326）。例外を投げたウィジェットの所に「このウィジェットを表示できませんでした」と「もう一度表示」のボタンを出し、ほかのウィジェットはそのまま残る（ドックの区画・1 列の表示・切り出した窓のすべて）。例外は画面に出さず、ウィジェットの id と一緒に `console.error` に出す。自動の再試行はしない。イベント処理と非同期の処理の例外は対象外。
+  - 文言キー `dashboard.widgetFailed`・`dashboard.widgetRetry` を追加した。
+  - **B（コピーしたテンプレート）**: `lib/components/dashboard/DashboardWidgetFrame.svelte`、`messages/ja.json`・`en.json` を取り込む。試験も取り込むなら `e2e/demo/dashboard-widget-boundary.spec.ts`。
+- fix(resource): 一覧（両方の方式）・詳細・履歴の読み込み失敗が固定の文だけで、内部エラーの ID が画面に残らなかった（#1328）。失敗の文を添えて出し、内部エラーでは「通信状態を確認し」の案内を出さない。ID の無い内部エラー（古いサーバーなど）は、DB の文が入り得るので決まった文だけを出す。全件方式の一覧にも再読み込み付きの失敗の表示を足した。
+- fix(serve): `banto-serve` が Ctrl-C 以外の停止の合図でも停止処理を通る（#1329）。これまでは
+  `systemctl stop`・`docker stop`（SIGTERM）や Windows のコンソールを閉じる操作で、受け付けた書き込みの
+  待ちと PostgreSQL バックアップの停止・回収が走らなかった。Unix は SIGINT・SIGTERM（SIGHUP は
+  `nohup` を壊すので受けない）、Windows は Ctrl-C・Ctrl-Break・コンソールを閉じる・シャットダウン
+  （ログオフの合図はサービスに他人のログオフでも届くので受けない）。停止の表示は
+  `shutting down (<合図>)` になる。詳細は[停止の説明](docs/recipes/lan-access.md)。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/core/src/stop_signal.rs` と
+    `core/tests/banto_serve_stop_signals.rs` を追加し、`core/src/lib.rs` の `pub mod stop_signal;` と
+    `core/src/bin/banto-serve.rs`（合図の登録と待ち）を取り込む。
+- feat(server): 監視・リバースプロキシ向けのヘルスチェックを足した（#1330）。`GET /api/health`（生存。DB を見ない）と
+  `GET /api/health/ready`（DB が 2 秒以内に応えれば 200、そうでなければ 503）。認証と `X-Banto-Client` は要らず、返すのは状態だけ。
+  使い分けは [docs/recipes/lan-access.md](docs/recipes/lan-access.md) の「ヘルスチェック」。
+  - **B（コピーしたテンプレート）**: `core/src/rest/health.rs`（新規）、`rest/mod.rs`（`mod health`・`pub use`・`api_router` の
+    CSRF の層の後ろの `merge`・経路の表）、`resources.rs`（`db` の欄と `db()`）、`core/Cargo.toml`（tokio の `time`、
+    試験用に `test-util`）を取り込む。試験は `rest/tests/health.rs` と `rest/tests.rs` の `router_with_token_over`、
+    `verify-architecture.mjs` を使うなら `REST_READ` の 2 行。
+- feat(backup): 設定 > データからバックアップを 1 件ずつ削除できるようにした（#1331 の第 1 段）。REST は
+  `DELETE /api/backups/{fileName}?version=`（`version` は一覧の値。同じ名前の別のファイルに替わっていれば 409）・`DELETE /api/postgres-backups/{id}`（管理者のみ、204）、デスクトップは
+  `backups_delete`・`postgres_backups_delete`。一覧に出ているものだけを消し、監査ログに `delete`・`backups` を残す。
+  使い方は [docs/recipes/database-backup.md](docs/recipes/database-backup.md)。
+  - 一覧・作成・取り込みの応答（`BackupInfo`）に `version` を足した。Rust で `BackupInfo` を自分で組み立てているコードは、
+    このフィールドを足す。
+  - **B（コピーしたテンプレート）**: `src-tauri/src/lib.rs`（2 コマンドと `invoke_handler` の登録）、
+    `src/lib/banto/backupsAdmin.ts`、`settings/DataSection.svelte`・`PostgresBackups.svelte`、`messages` の
+    `backup.delete*`、`verify-architecture.mjs` を使うなら `DUAL_PATH` の 2 行を取り込む。
+- feat(backup): バックアップの残す数（1〜1000）を決めて、作成が成功したあとに古いものを自動で消せるようにした
+  （#1331 の第 2 段）。**既定は無制限**で、設定しなければ何も消えない。REST は `GET`・`PUT /api/backups/config`、
+  デスクトップは `backups_config_get`・`backups_config_set`（管理者のみ）。消した 1 件ごとに監査ログに
+  `delete`・`backups` を残す。使い方は [docs/recipes/database-backup.md](docs/recipes/database-backup.md)。
+  - **消費側への注意**: 取り込み（`import_from_bytes`）で、アプリが作成時に付ける形の名前
+    （`banto-YYYYMMDD-HHMMSS(-N).sqlite3`）のファイルは、先頭に `imported-` が付くようになった。
+  - **B（コピーしたテンプレート）**: `src-tauri/src/lib.rs`（`backups_config_get`・`backups_config_set` と
+    `invoke_handler` の登録、`backups_create_body` は `create_backup` を呼ぶ）、`src/lib/banto/backupsAdmin.ts`、
+    `settings/BackupRetention.svelte`（新規）・`DataSection.svelte`・`PostgresBackups.svelte`、`messages` の
+    `backup.keep*`、`verify-architecture.mjs` を使うなら `DUAL_PATH`・`ROLE_READ` などの行を取り込む。
+- feat(attachments): 添付の行・ファイル・親の記録の食い違いを数える読み取り専用の
+  `banto-serve check-attachments` を足す（#1333）。行はあるのに本体が無い・大きさが違う・行の無いファイル・
+  親の記録の無い行を、件数と id で表示する。行もファイルも変えない。終了コードは 0 = 食い違い無し、
+  1 = 点検できない、2 = 引数の誤り、3 = 食い違いあり（[使い方](docs/recipes/database-backup.md)）。
+  - **A（crate を依存に取る）**: `banto-attachments` に `AttachmentsService::check_files`・`record_refs` と
+    型 `FileCheck`・`AttachmentRef`・`SizeMismatch` を足した。追加だけで、追従は要らない。
+  - **B（コピーしたテンプレート）**: 使うなら `core/src/attachment_check.rs`（新規）と
+    `core/tests/banto_serve_check_attachments.rs`（新規）を追加し、`core/src/lib.rs`（`pub mod attachment_check;`）、
+    `core/src/bin/banto-serve.rs`（サブコマンド）、`core/tests/pg_attachments.rs` を取り込む。取り込むまで
+    動きは変わらない。
+- fix(serve): `banto-serve` が使えない設定を黙って既定にせず、起動を止める（#1333）。`PORT`・`BANTO_BIND`・
+  `BANTO_VIEWER_PUBLIC` は DB を開く前（復元の適用より前）に確かめ、誤りをすべて表示して終了コード 2 で
+  止まる。待ち受けに失敗したとき（使用中・権限なし・この PC に無いアドレス）は、panic ではなく次にする
+  ことを表示して終了コード 1 で止まる。
+  - **消費側への注意: これまで誤った値のまま動いていたサーバーは、更新後に起動しなくなる。** 更新の前に
+    起動の設定（サービスの unit、compose、env ファイル、起動スクリプト）を直す。
+    - `PORT` が数でない・65535 を超える（これまでは 8721 で起動した）: 使いたいポートの数にする。
+      8721 のままでよければ、指定を消すか空にする。
+    - `BANTO_VIEWER_PUBLIC` が `true`・`yes`・`on` など（これまでは無効のまま起動した）: 閲覧公開を
+      ON にするつもりなら `1`、そうでなければ指定を消すか `0`。
+    - `BANTO_BIND` にポートを付けた値・URL など: アドレスかホスト名だけにし、ポートは `PORT` に指定する。
+      空の `BANTO_BIND` も誤りとして止める（変数の展開に失敗したまま、すべてのアドレスで待ち受けない
+      ため）。すべてのアドレスで待ち受けるなら指定を消すか `0.0.0.0`、このコンピューターだけなら
+      `127.0.0.1` にする。
+  - **A（crate を依存に取る）**: `crates/` は変えていない。取り込み直すものは無い。
+  - **B（コピーしたテンプレート）**: `core/src/bin/banto_serve_parts/server_env.rs`（新規）と
+    `core/tests/banto_serve_config.rs`（新規）を追加し、`core/src/bin/banto-serve.rs`（設定の読み取りと
+    待ち受け）と `core/Cargo.toml`（tokio の `net`）を取り込む。取り込むまで動きは変わらない。
+- docs(recipes): 上限を持たないものと対処を書いた（#1333）。添付の総量（[database-backup.md](docs/recipes/database-backup.md)「添付の総量と空き容量」）と、遅い接続・同時接続数（[lan-access.md](docs/recipes/lan-access.md)「遅い接続と同時接続数」）。動きは変わらない。
+- feat(serve): PostgreSQL の接続プールの大きさを `BANTO_PG_MAX_CONNECTIONS` で指定できる（#1333）。2〜10000、
+  未設定・空は今までと同じ 5。不正な値は、ほかの設定の誤りと一緒に DB を開く前に表示して終了コード 2 で
+  止まる。SQLite のプールは変わらない。
+  - **A（crate を依存に取る）**: `banto-storage` に `postgres::connect_with_max_connections`
+    （再公開名 `connect_postgres_with_max_connections`）と `Db::connect_postgres_with_max_connections` を
+    足した。既存の関数の署名と動きは変わらず、追従は要らない。
+  - **B（コピーしたテンプレート）**: 使うなら `core/src/db.rs`（`init_db_from_target_with_pg_max_connections`）、
+    `core/src/bin/banto-serve.rs`、`core/src/bin/banto_serve_parts/server_env.rs`、
+    `core/tests/banto_serve_config.rs` を取り込み、`banto-storage` をこの変更を含む版にする。
+    取り込むまで動きは変わらない。
+- fix(scaffold): コピー先のリポジトリに残った banto 本体専用の物が、動いたり赤くなったりしないようにした（#1335）。
+  `deploy-demo.yml` と `template-acceptance.yml` は `pnpm scaffold` が消し、消さないコピーでも `tyaro/banto`
+  以外では走らない。scaffold 済みのアプリで `ci.yml` の `add-resource` のテストが失敗していたのを直した。
+  `.claude/launch.json` の開発機の絶対パスを無くした。残る物は [rename のレシピ](docs/recipes/rename.md)。
+  - **B（コピーしたテンプレート）**: すでに作ったアプリは、上の 2 つのワークフローを消し、
+    `scripts/add-resource.test.mjs`・`scripts/check-doc-links.mjs` を取り込む。
+- docs(upgrading): [更新手順](docs/upgrading.md#版ごとの必ずやること)に、版ごとの必ずやることの一覧表を足した（#1336）。
+  CHANGELOG のメジャーの版が表に無いと、banto 本体では `pnpm check:doc-links` が落ちる。
+- docs: Windows のデスクトップ版を配布するための手引き [docs/recipes/desktop-distribution.md](docs/recipes/desktop-distribution.md) を追加した
+  （#1337。ビルドと成果物、データの場所、署名と SmartScreen、上書き更新と migration、元の版への戻し方）。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。
+- docs: `banto-serve` を動かし続けるための手引き [docs/recipes/server-operations.md](docs/recipes/server-operations.md) を追加した
+  （#1338。タスク スケジューラと systemd の常駐の例、安全な停止が働く場合、定期バックアップ、見張り、ログ、困ったときの表）。
+  `lan-access.md` の `banto-serve` の説明を「開発用バイナリ」から「Tauri 不要のサーバー」に直した（見出しのアンカーが変わる）。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。
+- chore(scaffold): `scripts/rename.mjs` が、banto 本体の保守者向けの `AGENTS.md`・`AGENTS.en.md`・`CLAUDE.md` を、派生アプリ向けのひな形（`docs/templates/`）に差し替えるようにした。書き換えた物と、手つかずかを git で確かめられない物は残す。コピーした後は、最初のコミットをしてから `rename.mjs` を実行する（#1339）。
+  - **B（コピーしたテンプレート）**: 作業は無い。すでに rename したアプリで使うなら、`docs/templates/` の 3 つをルートの `AGENTS.md`・`AGENTS.en.md`・`CLAUDE.md` に写し、相対リンクの `../../` と `.app` を外して、`{{APP_TITLE}}` などを自分の値にする。
+- docs(security): 脆弱性を非公開で報告する手順と、直す対象の版を `SECURITY.md` に書いた（#1340）。
+  - **B（コピーしたテンプレート）**: `SECURITY.md` は取り込まない（報告先が banto のもの）。自分のアプリの報告先で書く。`pnpm scaffold` は、README の案内と一緒に消す（自分の報告先に書き換えてあれば、どちらも残す）。
+- chore(cargo): Rust の最低版を `rust-version = "1.95"` として宣言した（#1341）。これまで宣言が無く、古い Rust ではコンパイルエラーで初めて分かった。依存の更新で宣言が古くなると CI が落ちる（`scripts/check-rust-version.mjs`）。週に 1 回、その版で実際にコンパイルできるかも Linux で確かめる（`tauri-check.yml`）。
+  - **消費側への注意**: Rust 1.95 未満では、cargo がコンパイルの前に止まる。`rustup update stable` で上げる。
+  - **B（コピーしたテンプレート）**: `Cargo.toml` の `[workspace.package]` と各 crate の `rust-version.workspace = true`。検査も使うなら `scripts/check-rust-version.mjs`（と試験）・`scripts/check-versions.mjs`・`.github/workflows/tauri-check.yml`。
+- ci(repo): 依存の監査を週に 1 回も回すようにした（`dependency-audit.yml`。#1342）。ci.yml の `audit` は PR と main への push でしか走らないので、開発が止まっている間に公表された脆弱性に気づけなかった。週次は開発依存の `pnpm audit --dev` も見る。失敗すると追跡用の Issue を立てる。
+  - **B（コピーしたテンプレート）**: 使うなら `.github/workflows/dependency-audit.yml` を取り込む。
+- ci(repo): CodeQL の検査を足した（`codeql.yml`。#1342）。PR では JavaScript / TypeScript と GitHub Actions、週に 1 回は Rust も見る。必須チェックにはしない。あわせて `ci.yml`・`tauri-check.yml`・`template-acceptance.yml` の既定の権限を `contents: read` に絞った。
+  - **B（コピーしたテンプレート）**: `codeql.yml` は banto 本体専用なので取り込まない（`pnpm scaffold` が消す）。`ci.yml`・`tauri-check.yml` の `permissions: contents: read` は取り込むとよい。自分で書き込みの要るジョブを足しているなら、そのジョブに `permissions` を書く。
+- ci(repo): Windows の配布ビルド（`tauri:build:windows`）を週に 1 回通しで回し、インストーラの中身（名前、本体と昇格ヘルパー、LAN 向けの Web UI）を検査するようにした（`desktop-bundle.yml` と `scripts/verify-desktop-bundle.mjs`。#1345）。これまでの CI は `tauri build` をしないので、配布ビルドの不備はリリースの後まで分からなかった（#478）。失敗すると追跡用の Issue を立てる。インストーラもアプリも起動しない。
+  - **B（コピーしたテンプレート）**: 使うなら `.github/workflows/desktop-bundle.yml`・`scripts/verify-desktop-bundle.mjs`・`scripts/verify-desktop-bundle.test.mjs` を取り込む（ci.yml の試験の step も。`scripts/build-fw-elev.mjs` が要る）。
+- fix(ui): 監査ログ・ユーザー管理・履歴・バックアップの日時を、表示の言語とブラウザーの時刻で秒まで表示する。
+  監査ログのロールは表示名で出し、時刻の絞り込みはローカルの日の境目でサーバーへ渡す（#1346）。
+  - **B（コピーしたテンプレート）**: `lib/banto/dateTime.ts`・`roleLabel.ts` を追加し、`auditLogAdmin.ts`・
+    `providers/demoAuditLog.ts`・`Header.svelte`・`ResourceHistory.svelte`・監査ログ / ユーザー管理 /
+    設定のデータの画面を取り込む。CSV 出力とセルのコピーは保存された値（UTC）のまま。
+- feat(admin-template): 監査ログの画面の上部をまとめ、表を広くした（#1347）。説明と件数は 1 行にし、「再読み込み」と
+  CSV の書き出しは見出しの操作の位置に並べる。保持ポリシーと 2 つのボタンの注記は「詳しく」の折りたたみに移した
+  （既定は閉じる。CSV のボタンの説明は閉じていても支援技術に届く）。デモの注記と読み込みの失敗の表示は
+  折りたたまない。監査の記録・権限・API・読み込みは変えない。
+  - **B（コピーしたテンプレート）**: `routes/(app)/audit-log/+page.svelte` と `messages/{ja,en}.json`
+    （`audit.more` を追加）。試験を写している場合は `e2e/visual/{a11y,audit-export}.spec.ts`。
+- feat(admin-template): ユーザー管理の画面を一覧が主の形にした（#1347）。作成は商品の一覧と同じ位置・見た目の
+  「新規作成」から開き、設定の「入力の表示」に従ってドロワーかダイアログで出る。入力の途中で閉じる・画面を
+  離れるときは確認し、閉じたら入力（パスワードを含む）を残さない。編集の欄は行を選んだときだけ出て、閉じる
+  ボタンで閉じられる（それまで一覧は全幅）。選んだアカウントが一覧から消えたら閉じる。認可・監査・API は変えない。
+  - **B（コピーしたテンプレート）**: `routes/(app)/users/+page.svelte` と `messages/{ja,en}.json`
+    （`users.selectPrompt`・`users.selectHint` を削除、`users.createHeading`・`users.listDesc` の文言を変更。
+    画面の文言を上書きしている場合は、削除した 2 キーの上書きは使われなくなる）。試験を写している場合は
+    `e2e/tests/smoke.spec.ts`・`e2e/demo/{admin-readonly,client-texts,users-layout}.spec.ts`・
+    `e2e/visual/{a11y,users-form-messages}.spec.ts`・`e2e/tests-public-viewer/with-login/public-viewer-login.spec.ts`。
+- feat(admin-template): ダッシュボードの KPI の帯と月別の推移を見やすくした（#1348）。KPI は帯の幅に応じて 4 列か
+  2×2 になる（3 + 1 に崩れず、スマホも 2×2）。「在庫合計」の横の小さい折れ線は外した（商品の最終更新月ごとの件数で、
+  在庫の推移と読まれるため。作者が足したタイルの `sparkline` は描き、72px の幅が取れないときは出さない）。途中の月
+  （データの最新の日が末日より前の月と、期間が途中から始まる最初の月）は「月別更新件数」の線から
+  外し、チャートの下で断る（外すと 2 か月未満になるときは外さず、途中の集計と断る）。月別の面グラフの縦軸は 0 から。
+  - **B（コピーしたテンプレート）**: `lib/components/DashboardKpiStrip.svelte`・`lib/components/dashboard/charts/MonthlyWidget.svelte`・
+    `lib/banto/{dashboardPeriod,dashboardData.svelte,dashboardKpis}.ts` と `messages/{ja,en}.json`
+    （`dashboard.monthPartialExcluded`・`dashboard.monthPartialIncluded` を追加）。`DashboardData` に `range` が増えた
+    ので、自分で組み立てている箇所（試験など）は足す。`scripts/scaffold.mjs` も写す。試験を写している場合は
+    `e2e/visual/reflow-200.spec.ts`。
+- feat(admin-template): ダッシュボードの「カテゴリ別在庫（価格帯積立）」を横向きの棒にした（#1348）。縦の棒では狭い画面で
+  カテゴリ名が 5 本中 2 本しか出なかった。横向きなら 5 本すべての名前が出る。
+  - **B（コピーしたテンプレート）**: `lib/components/dashboard/charts/StackedBarWidget.svelte`（`BarChart` に `horizontal`）。
+    試験を写している場合は `e2e/visual/reflow-200.spec.ts`。
+- feat(users): アカウントを無効にする・有効に戻す口を足した（#1351）。REST・Tauri・共通認証の発行元と、ユーザー管理・監査ログの画面。無効にすると、その人の LAN・デスクトップ・「ログイン状態を保持」のセッションは次の要求で切れ、ログインはパスワード違いと同じ応答で断る（理由 `account_disabled` は `login_failed`・`issue_failed` の監査にだけ残る）。共通認証の発行元は新しい証明を出さず（パスワードを確かめた後、証明に署名する前に無効にされた・パスワードやロールが変わった要求も断り、監査に `account_changed` を残す）、見直しはアカウントの失効（`account`）と答える。組み込みの `admin`・自分自身・最後の「ログインできる管理者」は無効にできない。無効なアカウントは「ログインできる管理者」に数えない（起動の検査・復元の検査・ログイン必須への切り替え・降格と削除のガード）。無効なままでも、表示名と権限の変更・パスワードの再設定・削除はでき、再設定しても有効には戻らない。有効に戻しても前のセッションは戻らない。REST は `PUT /api/users/{id}/disabled`（本文 `{ "disabled": bool, "version"?: number }`、応答は `PUT /api/users/{id}` と同じ行）、Tauri は `users_set_disabled`。監査の action は `disable`・`enable`。画面では、ユーザーの一覧に「状態」の列が出て、編集パネルと行の右クリックメニューから無効にする・有効に戻すを行う（どちらも確認を挟む。自分自身と組み込みの行は無効にできない）。監査ログは `disable`・`enable` と、`account_disabled` の理由を言葉で出す。
+  - **消費側への注意**: `users` に列 `disabled_at` が増える。`UsersService` を使うアプリは、タグを上げる前に標準の組の migration `0022_users_disabled_at.sql`（SQLite・PostgreSQL）を入れる（入れないと `list_users`・`verify`・`get_by_username`・`has_admin` などが失敗する）。`UserSummary` に `disabled_at`（wire は `disabledAt`、有効なら `null`）が増えたので、Rust で `UserSummary` を組み立てている・`..` なしで分解しているコードはコンパイルが落ちる。`UsersService::get_by_username` は無効なアカウントを返さない（`None`）。`verify` の戻り値の型は変わらない。1 つの DB を複数のサーバーで使っているなら、古い版を全部止めてから migration を適用する（動いたままの古い版は無効化を見ない）。理由を知りたい呼び手は `verify_login`（`LoginCheck`）を使う。`users` を自前の SQL で読んで認可・管理者の数を決めている所は `disabled_at IS NULL` を足す。その人が発行した機械トークン、パスワードなしで入る端末、公開の閲覧は切れない。下流ごとの手順は [downstream-notes](docs/downstream-notes.md) の「未リリース」。
+  - **A（クレート）**: `banto-admin-services` に `UsersService::set_disabled`・`verify_login`、`LoginCheck`、`user_set_disabled_detail`、`login_failed_account_disabled_detail`、`LOGIN_FAILED_ACCOUNT_DISABLED`。`banto-server` に `routes::set_user_disabled`・`SetUserDisabled` と、`users_router` の `PUT /api/users/{id}/disabled`。
+  - **B（コピーしたテンプレート）**: `core/migrations-sqlite/0022_users_disabled_at.sql`・`core/migrations-postgres/0022_users_disabled_at.sql`（新規）、`src-tauri/src/lib.rs`（`users_set_disabled`・`users_set_disabled_body`、`generate_handler!`、`login_body` と自動ログインの `verify_login` への置き換え、`autologin_failed_detail`）、`core/src/rest/mod.rs`（Route table の行）、`scripts/verify-architecture.mjs`（対の表の `users_set_disabled`）。画面は `src/routes/(app)/users/+page.svelte`（見出し「Danger zone」の直書きは文言の鍵にした）、`src/routes/(app)/audit-log/+page.svelte`、`src/lib/banto/usersAdmin.ts`（`UserSummary.disabledAt`・`setUserDisabled`・`disableBlockedReason`）、`src/lib/banto/providers/demoUsers.ts`（無効な見本を 1 人）、`src/lib/resource/auditChanges.ts`（`auditRefusalReason`、`disable`・`enable` の変更の表）。文言の鍵は `messages/{ja,en}.json` の `common.accountStatus`・`common.accountEnabled`・`common.accountDisabled`・`common.accountDisabledSince`、`audit.actionDisable`・`audit.actionEnable`・`audit.colReason`・`audit.reasonAccountDisabled`、`users.dangerZone`・`users.disable`・`users.enable`・`users.disableDesc`・`users.enableDesc`・`users.disableSelf`・`users.rowMenuDisableSelf`・`users.disabledNotice`・`users.disableConfirmTitle`・`users.disableConfirm`・`users.enableConfirmTitle`・`users.enableConfirm`・`users.disabled`・`users.enabled`・`users.conflictNotDisabled`・`users.conflictNotEnabled`。
+- feat(users): パスワードでのログインが成功した時刻を、アカウントごとに残すようにした（#1351）。ユーザー管理の一覧に「最終ログイン」の列を足した（記録が無ければ「記録なし」、パスワードを持たない組み込みの `admin` は「-」）。「ログイン状態を保持」で使い続けている人の日時は、パスワードを入れ直すまで変わらない。書くのは、LAN のログイン、デスクトップのログインと起動時の自動ログイン、共通認証の発行元が証明を出したとき（参加のアプリからのログインも発行元の `users` に書く）。断ったログイン、パスワードの確かめだけ（`verify`・`verify_login`。自動ログインの登録の確認など）、「ログイン状態を保持」での使い続けでは動かない。記録は `version`・`updated_at`・`auth_epoch` を動かさないので、編集中の管理者に競合を起こさず、セッションも切れない。書き込みに失敗しても、ほかの処理のロックで 2 秒待っても書けないときも、ログインは通り、標準エラーに警告の行を 1 つ出す。監査の行は増えない。接続元（IP）は持たない。
+  - **消費側への注意**: `users` に列 `last_login_at` が増える。`UsersService` を使うアプリは、タグを上げる前に標準の組の migration `0023_users_last_login_at.sql`（SQLite・PostgreSQL）を入れる（入れないと `list_users` と、ユーザーの更新・無効化・削除が「列が無い」で失敗する）。`UserSummary` に `last_login_at`（wire は `lastLoginAt`。記録が無ければ `null`、あれば `created_at` と同じ書式の文字列）が増えたので、Rust で `UserSummary` を組み立てている・`..` なしで分解しているコードはコンパイルが落ちる。列を足す前のログインは分からないので、既存の行は `null` で始まる。LAN は `audited_credential_verifier`、発行元は `IssuerService::login` を使っていれば、直さなくても記録される。デスクトップのログインを自前で書いている下流は、成功した所で `UsersService::record_login_or_warn(id)` を呼ぶ。下流ごとの手順は [downstream-notes](docs/downstream-notes.md) の「未リリース」。
+  - **A（クレート）**: `banto-admin-services` に `UsersService::record_login`・`record_login_or_warn`、`UserSummary::last_login_at`。`IssuerService::login` と、`banto-server` の `routes::audited_credential_verifier` が、成功したときに記録する。
+  - **B（コピーしたテンプレート）**: `core/migrations-sqlite/0023_users_last_login_at.sql`・`core/migrations-postgres/0023_users_last_login_at.sql`（新規）、`src-tauri/src/lib.rs`（`login_body` と起動時の自動ログインの成功の所に `record_login_or_warn` の呼び出し）。画面は `src/routes/(app)/users/+page.svelte`（列）、`src/lib/banto/usersAdmin.ts`（`UserSummary.lastLoginAt`）、`src/lib/banto/providers/demoUsers.ts`（見本の値）。文言の鍵は `messages/ja.json`・`en.json` の `users.colLastLoginAt`・`users.noLoginRecord`。
+- feat(users): 「パスワードの変更が必要」の印を足した（#1351）。サーバーの側（共有クレート・REST・共通認証の発行元と参加のアプリ）とデスクトップのコマンドで、画面は次の PR。印は、管理者がアカウントを作るとき・パスワードを再設定するとき・今のパスワードのまま付けるときに付く。印のあるアカウントはログインできるが、本人がパスワードを変えるまで、REST は `GET /api/auth/check`・`GET /api/auth/identity`・`POST /api/auth/change-password`・`POST /api/auth/logout` のほかを `403`（本文 `{ "kind": "password_change_required", "message": … }`）で断る。`/api/events` も開けず、開いていた分は次の見直しで閉じる。本人が変えると印は外れ、変えたセッションはそのまま使え、その人のほかのセッションは切れる。印のある間は、今と同じパスワードへの変更を断る（`newPassword` の検証エラー）。今のパスワードのまま印を付けると、その人のセッションは切れる（外すだけなら切れない）。組み込みの `admin` と自分自身には付けられない。印のある管理者も「ログインできる管理者」に数える。本人の変更は、パスワードを確かめた後に管理者が印を付けた・無効にしたときは書かずに断る。共通認証の発行元は、印のあるアカウントに証明を出さず、`{ "result": "password_change_required" }` と答える（パスワードが合ったときだけ。監査は `issue_failed`、理由 `password_change_required`）。見直しはアカウントの失効（`account`）と答える。参加のアプリは、ログインを「パスワードの変更が必要です。利用者を管理しているアプリでパスワードを変更してから、もう一度ログインしてください。」と断る。REST は `PUT /api/users/{id}/must-change-password`（本文 `{ "mustChangePassword": bool, "version"?: number }`、応答は `PUT /api/users/{id}` と同じ行）と、`POST /api/users`・`POST /api/users/{id}/reset-password` の本文の `mustChangePassword`（省くと `false`）。`GET /api/auth/identity` は、印のある間だけ `passwordChangeRequired: true` を足し、`permissions` を空にする。デスクトップ（Tauri）も同じで、印のあるセッションは `auth_check`・`auth_identity`・`auth_resolve`・`auth_change_password`・`auth_logout` のほかのコマンドを `forbidden` で断られ（監査の `denied` は残らない）、`auth_identity`・`auth_resolve` の `identity` に `passwordChangeRequired: true` が付く。自動ログインは印のあるアカウントでもセッションを作るが、使えるのはこの 5 つだけ。ログイン不要モードは影響を受けない。コマンドは `users_set_must_change_password`（引数 `id`・`mustChangePassword`・`version?`）と、`users_create`・`users_reset_password` の引数 `mustChangePassword`（省くと `false`）。監査の action は `require_password_change`・`clear_password_change`。作成と再設定の監査には、印が変わったときだけ `mustChangePassword` の前後が残る。
+  - **消費側への注意**: `users` に列 `must_change_password` が増える。`UsersService` を使うアプリは、タグを上げる前に標準の組の migration `0024_users_must_change_password.sql`（SQLite・PostgreSQL）を入れる（入れないと `list_users`・`change_password`・`reset_password` などが失敗する）。`UserSummary` に `must_change_password`（wire は `mustChangePassword`）が増えたので、Rust で `UserSummary` を組み立てている・`..` なしで分解しているコードはコンパイルが落ちる。`LoginOutcome`（`banto-server` と `banto-admin-services::identity` の両方）に `PasswordChangeRequired` が増えたので、`_` なしで `match` しているコードもコンパイルが落ちる。`AuthState` を自分で組み立てていても、`users_router` に渡していれば判定が取り付く。`users_router` を使わず自前の口で印を付けるアプリは `.with_password_change_reader(user_password_change_reader(users))` を足す（足さないと印は判定されない）。デスクトップの `banto://event` は、有効なセッションがあり、印の無いときだけ届く（今まではログイン画面にも届いていた）。`AuthState::authenticate`・`authenticate_with_permissions` は印のあるセッションに `Err(BantoError::Forbidden)` を返し、`revalidate`・`revalidate_with_permissions` は `Ok(None)` を返す。既存の `reset_password` は印を外す。共通認証を使っているなら、参加のアプリを先に上げる（古い参加のアプリは新しい答えを知らず、「応答を確かめられない」と断って運用への知らせを出す）。その人が発行した機械トークン、パスワードなしで入る端末、公開の閲覧は影響を受けない。デスクトップ（Tauri）の判定はアプリのコードなので、下流は `src-tauri/src/lib.rs` の照合と通す口を自分で取り込む（取り込むまで、デスクトップでは印が判定されない）。下流ごとの手順は [downstream-notes](docs/downstream-notes.md) の「未リリース」。
+  - **A（クレート）**: `banto-admin-services` に `UsersService::create_user_with_password_change`・`reset_password_with_password_change`・`set_must_change_password`・`password_change_required`、`user_set_must_change_password_detail`・`user_password_reset_detail`・`user_create_detail_with_password_change`、`identity::LoginOutcome::PasswordChangeRequired`・`ISSUE_FAILED_PASSWORD_CHANGE_REQUIRED`。`banto-server` に `AuthState::with_password_change_reader`、`PasswordChangeReader`、`routes::user_password_change_reader`・`set_user_must_change_password`・`SetUserMustChangePassword`、`LoginOutcome::PasswordChangeRequired`、`PASSWORD_CHANGE_REQUIRED_KIND`・`PASSWORD_CHANGE_REQUIRED_MESSAGE`・`LOGIN_PASSWORD_CHANGE_REQUIRED_MESSAGE`、`users_router` の `PUT /api/users/{id}/must-change-password`。
+  - **B（コピーしたテンプレート）**: `core/migrations-sqlite/0024_users_must_change_password.sql`・`core/migrations-postgres/0024_users_must_change_password.sql`（新規）、`core/src/rest/mod.rs`（Route table の行）、`scripts/scaffold.mjs`（`rest/tests.rs` の印の数）、`src-tauri/src/lib.rs`（`mod password_change_gate`、`AuthIo::password_change_required`、`read_session_source`・`gated_session_at`・`current_session_at`・`displayed_session`・`session_allowing_password_change`・`resolve_body`・`change_own_password`・`auth_check`、`forward_events`、`Identity` の `passwordChangeRequired`、`users_set_must_change_password`、`users_create`・`users_reset_password` の引数）、`src-tauri/src/tests.rs`・`src-tauri/src/tests/config_drafts.rs`（試験）、`scripts/verify-architecture.mjs`（対の表の行）、`scripts/lib/add-resource-rust.mjs`（足したリソースの書き込みが、変更待ちのアカウントを断る試験も出す）。
+- feat(users): 「パスワードの変更が必要」の画面を足した（#1351）。印のある人がログインすると（デスクトップの自動ログインも）、専用の変更画面だけが出る。できるのは変更とログアウトで、変えると通常の画面に入る。変更画面には、確かめたアカウントのユーザー名を出す。別のタブで別の人がログインしたら、確認が済むまでフォームを隠して入力を捨て、前の人の入力を新しい人の資格で送らない。ユーザー管理の作成と再設定には「次のログインでパスワードの変更を求める」のチェックが出る（初めからオン。自分自身の再設定には出ない）。選んだユーザーには、今のパスワードのまま求める・取り消す操作が出る。一覧の「状態」の列は「有効・変更待ち」になる。監査ログは `require_password_change`・`clear_password_change` と項目 `mustChangePassword`、拒否の理由 `password_change_required` を言葉で出す。
+  - **消費側への注意**: 画面の作成・再設定は初めからオンなので、画面から作ったアカウントは最初のログインで変更を求められる（API で省いたときは今までどおりオフ）。画面はコピーしたテンプレートのコードなので、下流は取り込むまで変更画面が出ない。`(app)` の外に自前のルートがあるなら、そのルートは自分で印を見る。手順は [downstream-notes](docs/downstream-notes.md) の「未リリース」。
+  - **A（`@banto/admin-core`）**: `Identity` に省略できる `passwordChangeRequired`（欠けていれば「不要」）。`AuthProvider.changePassword` に省略できる 3 つ目の引数 `{ expectRevision }`。画面が確かめたときの資格と違えば、要求を出さずに `{ success: false, superseded: true }` を返す（HTTP・Tauri の provider。渡さなければ今までどおり）。
+  - **B（コピーしたテンプレート）**: 新規は `src/routes/password-change/+page.ts`・`+page.svelte`、`src/lib/banto/passwordChange.ts`・`sessionCheckFailed.ts`、`src/lib/components/PasswordChangeFields.svelte`・`AuthFrame.svelte`。変更は `src/routes/(app)/+layout.ts`、`src/routes/login/+page.svelte`（枠を `AuthFrame` に移した）、`src/routes/panel/[id]/+page.svelte`、`src/routes/(app)/settings/AccountSection.svelte`、`src/routes/(app)/users/+page.svelte`、`src/routes/(app)/audit-log/+page.svelte`、`src/lib/banto/usersAdmin.ts`（`UserSummary.mustChangePassword`、`CreateUserInput.mustChangePassword` は必須、`resetUserPassword` の 3 つ目の引数は必須、`setUserMustChangePassword`）、`src/lib/banto/providers/demoUsers.ts`（印のある見本を 1 人）、`src/lib/resource/auditChanges.ts`。文言の鍵は `messages/{ja,en}.json` の `app.checkingSession`、`auth.changeRequiredTitle`・`auth.changeRequiredReason`・`auth.changeRequiredPanel`、`common.accountPasswordPending`、`audit.actionRequirePasswordChange`・`audit.actionClearPasswordChange`・`common.accountPasswordChange`・`common.accountPasswordChangeRequired`・`common.accountPasswordChangeNotRequired`・`audit.reasonPasswordChangeRequired`、`users.requirePasswordChange`・`users.mustChangeNotice`・`users.mustChange`・`users.mustChangeClear`・`users.mustChangeDesc`・`users.mustChangeClearDesc`・`users.mustChangeSelf`・`users.mustChangeConfirmTitle`・`users.mustChangeConfirm`・`users.mustChangeRequired`・`users.mustChangeCleared`・`users.conflictMustChange`。
+- feat(admin-template): CSV 取り込みで列の対応を選べるようにする（#1352）。見出しは内部名に加えて
+  画面の項目名でも一致し、確認パネルの「列の対応を変更」で CSV の列ごとに取り込み先を選べる。
+  取り込みに成功した対応は、その端末にユーザーごと・リソースごとに覚える（覚えない選択と、消す操作がある）。
+  - **消費側への注意**: 画面の項目名を見出しにした列は、これまで「無視される列」だったが、今回から
+    取り込まれる。同じ見出しが 2 列あるときは、後ろではなく先の列を使う。必須の列の不足を知らせる
+    文言も変わる。
+  - **B（コピーしたテンプレート）**: `lib/resource/csvMapping.ts`・`csvMappingStore.ts`（新規）と
+    `csvImport.ts`・`ResourceImportPanel.svelte`・`ResourceListPage.svelte`、`messages/ja.json`・
+    `en.json` の `resource.importMapping*` と `resource.importMissingRequiredDetail` を取り込む。
+    `buildImportPreview` は、ファイルの文字列ではなく解析済みの行と列の対応を受け取る。
+- feat(forms): 値をほかの項目から自動で計算できるようにする（#1353）。`FieldDef` に `compute` を足す。
+  `readonly` の欄は計算項目、ほかは手で直せる提案。純関数 `recalculated` を公開し、テンプレートの詳細画面は
+  保存の競合で計算項目を計算し直す。`/ui-demo` に見本。
+  - **消費側への注意**: 追加のみで、`compute` の無いスキーマは変わらない。正しい値はサーバーで計算・検証する。
+    `FormDraft` は `compute` を持つスキーマを受け付けない。CSV 取り込みでは計算しない。
+  - 詳細画面は、直した後に非表示になって送らない項目があると、計算項目をサーバーに残る値で計算して送る。
+  - 詳細画面の保存の競合も直した。送り直すとき、画面に出していない項目と、こちらで変えていない `readonly` の項目は
+    相手の値に合わせる。「相手の値を採る」で、画面に出していない項目の値が消えることがあったのも直した。
+  - **B（コピーしたテンプレート）**: `lib/resource/ResourceDetail.svelte` と `lib/resource/conflict.ts` を取り込む
+    （テストも持っていれば `lib/resource/conflict.test.ts`）。取り込まないと、保存の競合で金額などの計算項目が
+    入力と合わない値で送られることがある。`/ui-demo` の見本が要るなら `routes/(app)/ui-demo/+page.svelte` と
+    `messages/ja.json`・`en.json` の `uiDemo.computed.*`。
+- feat(forms): 選択肢をほかの項目の値で変えられるようにする（#1353）。`FieldDef` に `dependsOn` と
+  `optionsFor` を足し、`search` に 3 つ目の引数 `values` を渡す。親を変えると、合わなくなった子の値は空になる。
+  `columnsFromSchema` は連動する列とその親をセル編集できなくし、テンプレートの `referenceFrom` は
+  `filters` に関数を受け付ける。`/ui-demo` に見本。
+  - **消費側への注意**: 追加のみで、`dependsOn` の無いスキーマは変わらない。組み合わせの正しさはサーバーで
+    検証する。`FormDraft` と CSV 取り込みでは働かない。
+    参照選択の `search` は常に 3 引数で呼ばれるので、引数の完全一致を見る試験があれば直す。
+  - **B（コピーしたテンプレート）**: `lib/banto/reference.ts` を取り込む。`/ui-demo` の見本が要るなら
+    `routes/(app)/ui-demo/+page.svelte` と `messages/ja.json`・`en.json` の `uiDemo.dependent.*`。
+- feat(admin-template): 一覧で選んだ行だけを CSV に出力できるようにする（#1354）。1 行以上選ぶと
+  「…」メニューに「選択したN件をCSVエクスポート」が足される。並びは一覧のとおりで、値は出力時の
+  もの。消えた行・条件に合わなくなった行は件数を知らせる。
+  - **消費側への注意**: CSV 出力のある一覧では、削除できない人（閲覧者を含む）にも行の
+    チェックボックスの列と一括操作バー（削除のボタンは無い）が出る。チェックボックスのある
+    グリッドでは、読み取り専用でも Space は行を開かずに選択を切り替える（行を開くのは Enter）。
+  - **B（コピーしたテンプレート）**: `lib/resource/ResourceListPage.svelte`・
+    `lib/resource/exportRows.ts` と、`messages/ja.json`・`en.json` の
+    `resource.exportSelected*`・`resource.exportedSelected*` を取り込む。
+- feat(attachments): 添付で複数のファイルを選べるようにし、ドラッグ&ドロップと画像の貼り付けでも追加できるようにした（#1355）。
+  添付パネル（`@banto/attachments`）と `file` 欄（`@banto/forms`）の両方。パネルは 1 件ずつ順に送り、失敗はファイル名と理由を並べて残りを送る。
+  空のファイルと 25 MB を超えるファイルは送る前に断り、サーバーが断ったときはその理由を表示する（これまでは「validation failed」だった）。
+  受け口の外に落としたファイルは、ブラウザが開かないようにした。
+  - **消費側への注意**: 文言の型にキーが増えた（`AttachmentsMessages` は `uploadFailed`・`folderRefused`・`dropHint`・`addHint`・`pastedName`、
+    `FileFieldMessages` は後ろの 4 つ）。`Required<AttachmentsMessages>` や `FileFieldMessages` を全部埋めるアプリは足す。
+    ボタンの下に案内が 1 行増えるので、画面の基準画像を持つアプリは作り直す。
+  - **B（コピーしたテンプレート）**: `lib/banto/attachmentsAdmin.ts`・`attachmentsMessages.ts`・`i18n.ts`・`fileDropGuard.ts`（新規）、`routes/+layout.svelte`、
+    `messages/ja.json`・`en.json` の `attachments.*` と `fileField.*` の追加分、`src-tauri/tauri.conf.json` の窓の `dragDropEnabled: false`
+    （無いと Windows のデスクトップ版にドロップが届かない）を取り込む。
+- feat(admin-template): PDF の添付を画面の中で開けるようにした（#1355）。添付の一覧の PDF に「開く」が出て、ダイアログで読める
+  （詳細ページと一覧の引き出し）。PDF として開けないファイルは、ダイアログからダウンロードできる。
+  `@banto/attachments` の `AttachmentsPanel` に任意の `canOpen(item)`・`onOpen(item)` を足した（両方を渡した行にだけ「開く」を出す）。
+  - **消費側への注意**: `canOpen`・`onOpen` を渡さなければ表示は変わらない。文言の型にキーが増えた（`AttachmentsMessages.open`）。
+    `Required<AttachmentsMessages>` を全部埋めるアプリは足す。
+  - **B（コピーしたテンプレート）**: `lib/components/AttachmentPdfDialog.svelte`・`lib/banto/attachmentPdf.ts`（と試験）を足し、
+    `routes/(app)/items/ItemAttachments.svelte`・`lib/banto/attachmentsMessages.ts`・`messages/ja.json`・`en.json` の
+    `attachments.open` を取り込む。`@banto/pdf-viewer-svelte` の依存と `vite.config.ts` の `pdfjsAssets()` が要る
+    （`/ui-demo` の見本を外していたら足し直す。[レシピ](docs/recipes/pdf-viewer.md)）。
+- feat(attachments): 大きいファイルを送るときに進捗を表示するようにした（#1355）。添付パネル（`@banto/attachments`）と `file` 欄（`@banto/forms`。
+  保存のあとの `uploadPendingFiles` の間も）。1 件が 500ms を超えると、送った量と棒を出し、送り終えて応答を待つ間は「処理中…」にする。
+  続けて送るときは、一度出たら次のファイルからは待たずに出す。
+  `AttachmentsClient.upload`・`FileFieldClient.upload` に任意の第 4 引数 `onProgress(sentBytes, totalBytes)` を足した。
+  呼ばないクライアント（デスクトップ版を含む）は、量の無い動く棒になる。
+  - **消費側への注意**: 3 引数のクライアントはそのまま使える。ただし `upload: uploadAttachment` のように、第 4 引数に別の型を持つ関数を
+    そのまま渡していると型が合わない（下の B の形にする）。`upload` の呼び出しを引数まで検査している試験は第 4 引数の分を直す。
+    文言の型にキーが増えた（`uploadAmount`・`uploadProcessing`。`AttachmentsMessages` と `FileFieldMessages` の両方）。
+    `Required<AttachmentsMessages>` や `FileFieldMessages` を全部埋めるアプリは足す。
+  - **B（コピーしたテンプレート）**: `lib/banto/attachmentsAdmin.ts`（ブラウザの送信が `fetch` から `XMLHttpRequest` に変わる）・`attachmentsClient.ts`・
+    `attachmentsMessages.ts`・`i18n.ts`、`lib/resource/sessionUpload.ts`、`messages/ja.json`・`en.json` の `attachments.upload*`・`fileField.upload*` の
+    追加分を取り込む。
+- feat(backup): 最後のバックアップからの経過を出し、長く取っていないときは管理者のダッシュボードで知らせるようにした
+  （#1356）。**知らせるまでの日数の既定は 7 日**（0 で知らせない、1〜365）。設定 > データのバックアップのカードに
+  「最後のバックアップ: N 日前」を出す。REST は `GET /api/backups/status`、デスクトップは `backups_status`
+  （管理者のみ）。使い方は [docs/recipes/database-backup.md](docs/recipes/database-backup.md)。
+  - **更新したアプリで、バックアップが 7 日より古い（1 件も無く、DB を使い始めて 7 日以上の）場合は、お知らせが出る**。
+    外部ツールでバックアップを取っている場合は日数を 0 にする。
+  - `GET /api/backups/config` と `BackupSettings` に `reminderDays` を足した。`PUT` は送った項目だけを変える
+    （無制限は `0`。`null` は 422）。監査の detail に `backupReminderDays` が加わる。デスクトップの
+    `backups_config_set` の引数は `config`（オブジェクト）になった。
+  - **A（crate を使うコード）**: 保存は `BackupSettingsUpdate`（変えない項目は `None`）で渡す。
+    `BackupService::save_keep_count` は `save_backup_config` に改名した。
+    `banto_core::datetime::system_time_from_iso_datetime` を足した。
+  - **B（コピーしたテンプレート）**: `src-tauri/src/lib.rs`（`backups_status` と `invoke_handler` の登録、
+    `backups_config_set` の引数）、`src/lib/banto/backupsAdmin.ts`、`lib/components/BackupReminder.svelte`
+    （新規）と `dashboard/+page.svelte` の 2 行、`settings/LastBackup.svelte`（新規）・`BackupRetention.svelte`・
+    `DataSection.svelte`・`PostgresBackups.svelte`、`messages` の `backup.settings*`・`backup.reminder*`・
+    `backup.last*`（`backup.keepSave`・`backup.keepSaved` は削除）、`verify-architecture.mjs` を使うなら
+    `backups_status` の行を取り込む。
+- fix(report, charts): 日報の見本と、チャート・帳票の既定の数値・日付の書式が、表示言語に追従しないのを直した（#1358）。
+  - `@banto/report` の `renderReport`（`RenderOptions`）・`ReportView`、`@banto/charts` の既定の書式を持つチャート（`Sparkline`・`ScatterChart` 以外）に、任意の `locale`（BCP 47）を足した。**渡さなければ動きは今までと同じ**。`formatters`・`formatValue`・`formatY`・`formatDate` を渡した所はそちらが優先する。`Intl` が受け付けない文字列は `RangeError` になる。
+  - テンプレートの日報は、英語の表示では英語の見本（`daily.en.md`）を使う。日報・ダッシュボードの分布・`/chart-gallery/marks`・`/theme-lab` のチャートの数値と、ダッシュボードの推移の小数点は表示言語に従う。
+  - **B（コピーしたテンプレート）**: `lib/banto/reports/daily.en.md`・`daily.test.ts`（新規）、`routes/(app)/items/report/+page.svelte`、`lib/components/dashboard/charts/SpcWidget.svelte`・`TrendWidget.svelte`、`routes/(app)/chart-gallery/marks/+page.svelte`、`routes/(app)/theme-lab/ThemeLabCharts.svelte` を取り込む。`daily.md` を書き換えた帳票は、`daily.en.md` も合わせて書き換える（差し込みの一致は `daily.test.ts` が見る）。日本語だけでよければ [docs/recipes/remove-optional-assets.md](docs/recipes/remove-optional-assets.md) の「帳票デモ」のとおり英語版を消す。
+- feat(admin-template): レコードを複製して新規登録できるようにする（#1359）。詳細フォーム
+  （ページと引き出し）に「複製」ボタン、一覧の行に文脈メニュー「開く」「複製」を足す。元の値を
+  入れた新規フォームが開き、保存するまで登録しない。リソース定義の `duplicate` で有効にする
+  （items と生成器の出力は有効）。
+  - **消費側への注意**: 複製を有効にした一覧の行では、新規登録の権限がある人にはブラウザ標準の
+    右クリックメニューが出なくなる。
+  - **B（コピーしたテンプレート）**: `lib/resource/duplicate.ts`・`ResourceDetail.svelte`・
+    `ResourceListPage.svelte`・`ResourceServerGrid.svelte`・`ResourceClientGrid.svelte`・
+    `columns.ts`・`types.ts` と、`messages/ja.json`・`en.json` の `resource.duplicate`・
+    `resource.rowMenuOpen`・`resource.rowMenu` を取り込む。有効にするには定義に `duplicate`、
+    `new/+page.svelte` に `copyFrom`（add-resource レシピ）。
+- feat(forms, template): スキーマに欄の無い部分（明細行の表など）を、詳細フォームでレコードと一緒に扱う口を足した（#1360）。`@banto/forms` の `BantoForm` に、欄と保存ボタンの行の間へ描く snippet `beforeFooter`（引数は `disabled` だけ）を足した。テンプレートのリソース定義には `extraKeys` を足した。キーごとに、編集の部品（`form`）・同じかどうかの比べ方（`equals`）・保存前の検証（`validate`）・409 のダイアログでの 1 行の表示と見比べる中身（`summary`・`detail`）・「自分の値」を相手の版に対して送り直すときの直し（`rebase`）・複製での写し方（`duplicate`）を書く。詳細フォーム（ページと一覧の引き出し）は、その値を未保存の警告・保存前の検証・409 のダイアログ・複製に加える。相手がそのキーだけを変えた 409 でもダイアログが出る（自動では送り直さない）。読んだレコードにキーが無いときは、空として扱わず、描かず、送らない。作例の画面はまだ無い（後の PR）。使い方は [add-resource レシピ](docs/recipes/add-resource.md) と [`@banto/forms` の README](packages/forms/README.md)。
+  - **消費側への注意**: 追加のみ。`beforeFooter` を渡さない `BantoForm` と、`extraKeys` を書かないリソース（`items`・生成器で足したもの）は、動きも DOM も変わらない。
+  - **A（`@banto/forms`）**: `@banto/forms` の `BantoForm` に props `beforeFooter` が増えた（任意）。
+  - **B（コピーしたテンプレート）**: 使うなら `lib/resource/extraKeys.ts`（新規）・`types.ts`・`conflict.ts`・`duplicate.ts`・`ResourceDetail.svelte`・`ConflictDialog.svelte` と、`messages/ja.json`・`en.json` の `resource.conflictCompare`・`resource.conflictUnreadable` を取り込む（テストも持っていれば `lib/resource/extraKeys.test.ts`）。`ResourceDetail.svelte` と `ConflictDialog.svelte` は一緒に取り込むこと（片方だけだと型が合わない）。使わないなら取り込まなくてよい。
+- docs: 親と明細を 1 回で保存するリソースを作る手順（`docs/recipes/line-items.md`）を足した（#1360）。見積の作例（`full` に残る）を写して、自分の「受注と受注明細」を作る手順と、守る決まり（1 トランザクション・親だけの版・行の `id` の検査・サーバーが計算する合計）をまとめた。README・add-resource などから辿れる。設計メモに実装後の結果を書き戻した。
+  - **消費側への注意**: 直す所は無い（文書のみ）。
+  - **A（クレート・パッケージ）**: 変更なし。
+  - **B（コピーしたテンプレート）**: 取り込むものは無い。レシピが要るなら `docs/recipes/line-items.md` と、そこへ張る `README.md`・`README.en.md`・`AGENTS.md`・`docs/recipes/add-resource.md`（`.en.md`）・`docs/template-scope.md`・`docs/recipes/remove-optional-assets.md` の行。
+- feat(template): 明細行の作例（見積）の画面を足した（#1360）。ナビの「見積」から一覧・新規・詳細（一覧の引き出しも）を開ける。詳細フォームの欄と保存ボタンの間に明細の表があり、行の追加・「上へ」「下へ」・削除（200 行まで）と、入力のたびに計算する合計を持つ。行の誤りは欄のすぐ下に出し（サーバーの `lines.1.quantity` も同じ場所）、行を動かすと誤りも一緒に動く。409 は明細をまとめて選び、中身を見比べられる。「自分の値」を送り直すときは、相手の版にもう無い行を新しい行として送る。複製は明細も写す。監査ログでは、明細の path（`/lines/<行の id>/quantity`）を「明細 #<id> の数量」と出す。ブラウザー単体のデモにも見積の見本がある。閲覧公開・CSV の取り込み・一括削除は付けていない。あわせて、保存の応答に無い `extraKeys` を読み直している間は「保存中」として扱い、引き出しを閉じるときに破棄を尋ねないようにした。
+  - **消費側への注意**: 直す所は無い（追加のみ。`full` 以外の `pnpm scaffold` はこの画面も外す）。リソース定義に任意の `auditFieldLabel` が増えた（書かないリソースは今までと同じ表示）。
+  - **A（クレート・パッケージ）**: 変更なし。
+  - **B（コピーしたテンプレート）**: `lib/resource/types.ts`・`auditChanges.ts` の `auditFieldLabel` は、監査ログの欄の名前を定義の側で足したいときに取り込む。見積の作例を使うなら、`lib/banto/resources/quotes.ts`（と `quotes.test.ts`）・`lib/banto/quotes/`・`routes/(app)/quotes/`（どれも新規。上の `auditFieldLabel` も要る）、`resources/index.ts` と `lib/banto/setup.ts` の `[scaffold:line-items]` の区画、`messages/{ja,en}.json` の `quotes.*`・`nav.quotes` を取り込む。`setup.ts` はデモの data provider を一度変数に置く形に変わった。`lib/resource/ResourceDetail.svelte` の `rereading` は、`extraKeys` を取り込むなら一緒に取り込む。`scripts/scaffold.mjs`・`scripts/scaffold.test.mjs`、`docs/template-scope.md`・`docs/recipes/remove-optional-assets.md` も変わった。使わないなら何も取り込まなくてよい。
+- feat(template): 明細行（ヘッダー + 明細の親子入力）の作例の、サーバーとデスクトップの保存の口を足した（#1360）。見積（`quotes`）と見積明細（`quote_lines`）を 1 回の保存でまとめて書く見本で、画面はまだ無い（後の PR）。作成・更新に `lines`（配列）を載せると、明細がその配列に差し替わる（`id` のある行は更新、無い行は追加、配列に無い行は削除。配列の順が並び順）。更新で `lines` を送らなければ明細と合計に触らず、`[]` は全部消し、`null` は断る。別の見積の行・存在しない行・同じ `id` の重複は、1 つの同じ文言の検証の誤りで断る。合計（`total`）はサーバーが明細から計算し、送られた値は無視する。版（`version`）は親だけが持ち、明細だけの変更でも進む。**更新と削除は版が必須**で（無ければ検証の誤り。`items` の「版なしは後勝ち」は無い）、版が違えば 409 で、`current` は明細つきの見積。親のロック・版の検査・親と明細の書き込みは 1 つのトランザクションで、応答と 409 の `current` はその中で読んだもの。1 件の読み取りは親と明細を 1 つの SQL 文で読む。行の誤りの名前は `lines.<送った配列の番号>.<欄>`。監査は 1 回の保存で 1 件で、`changes` にヘッダーの差分と、明細の差分（`/lines/<行の id>/quantity` の形）が並ぶ（全体で 100 件・32 KiB まで。あふれたら `changesTruncated`）。口は `quotes_list`・`quotes_get`・`quotes_create`・`quotes_update`・`quotes_delete` と `POST /api/quotes/list`・`GET|PUT|DELETE /api/quotes/{id}`・`POST /api/quotes` で、読み取りは閲覧者以上、書き込みは編集者以上。機械トークンは受けない。
+  - **消費側への注意**: 直す所は無い（オプションの作例の追加だけ）。標準の組の migration `0025_quotes.sql`（SQLite・PostgreSQL）は作例の表なので、**取り込まなくてよい**。自分の migration が既に `0025` を使っているときは、そのままでよい（作例を取り込むなら、取り込む側の番号を自分の最大の次に変える）。`pnpm scaffold` は `full` 以外のプリセット（`minimal`・`standard`・`display`）でこの作例を外す。外せるのは DB を作る前だけで、`0025` を当てた DB で migration のファイルを消すと、sqlx が起動を止める。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: 使うなら `core/migrations-sqlite/0025_quotes.sql`・`core/migrations-postgres/0025_quotes.sql`、`core/src/quotes.rs`・`core/src/quotes/tests.rs`、`core/src/rest/quotes.rs`・`core/src/rest/quotes/tests.rs`（どれも新規）と、`[scaffold:line-items]` の印で囲んだ区画（`core/src/lib.rs`・`core/src/resources.rs`・`core/src/rest/mod.rs`・`core/tests/pg_smoke.rs`・`src-tauri/src/lib.rs`・`src-tauri/src/tests.rs`・`scripts/verify-architecture.mjs`）を取り込む。`scripts/scaffold.mjs`・`scripts/scaffold.test.mjs`（`lineItems` の工程）、`docs/template-scope.md`・`docs/recipes/remove-optional-assets.md` も変わった。使わないなら何も取り込まなくてよい。
+- feat(attachments): 1 レコード分の添付を、ファイルを先に消してから行を消す口 `AttachmentsService::purge_for_record(resource, resource_id, now)` を足した（#1361）。ごみ箱から完全に消すときの後始末に使う（呼ぶ所は後の PR）。ファイルを消せなかった添付と、作られてから `PURGE_RECENT_HOURS`（24 時間）たっていない添付は行を残し（後者はファイルだけ消す。書きかけのアップロードが、行を失ったファイルを残さないため）、消した件数と残した件数を `RecordPurge` で返す。既に無いファイルは消せたものとして扱うので、何度呼んでもよい。
+  - **消費側への注意**: 直す所は無い。`delete`・`delete_for_record` の動きは変わらない（行を先に消し、ファイルを消せなくても成功にする）。
+  - **A（クレート）**: `banto-attachments` に `purge_for_record`・`RecordPurge`・`PURGE_RECENT_HOURS` が増えた。
+  - **B（コピーしたテンプレート）**: 変更なし。
+- test(generator): 生成したリソースのごみ箱（消す・戻す）を、受け入れの CI で PostgreSQL でも動かすようにした（#1361）。製品のコードは変わらない。
+  - **消費側への注意**: なし。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: `scripts/fixtures/add-resource/generated_pg.rs`（新規）。
+- feat(admin-template): 見本の `items` の削除が、行をごみ箱（表 `trash`）へ写してから消すようになり、戻す口 `POST /api/items/restore`（`{ trashIds }` → `{ restored }`）と Tauri の `items_restore` を足した（#1361）。1 件の削除（`DELETE /api/items/{id}`）は `204`（中身なし）のままで、ヘッダー `X-Banto-Trash-Id` にごみ箱の `id` が付く。Tauri の `items_delete` は `{ trashId }` を返す。一括削除は `{ deleted }` に `trashIds`（頼んだ順）が付く。戻すのは editor 以上（機械トークンは不可）で、1〜1,000 件を全部か無しかで、同じ `id`・版・`updated_at`・値で入れ直す。ごみ箱に無い番号は 404、`id` や一意の値が使われていれば 409（文は「同じ値の行があるので戻せません」）、写しが今の形に合わなければ 422（ごみ箱に残る）。監査は種類 `restore` を 1 回の要求で 1 行（`detail` は件数と行の `id` 100 個まで。1 行だけ戻したときは `entity_id` にその `id`）。ごみ箱へ入った行の添付は、削除のときに消さない（完全に消すときに消す）。見本データは、ごみ箱に `items` の行があれば入れ直さない。入れ直すときの `id` は、使った番号の続きから振る（今までは 1 から）。**画面はまだ無い**（「元に戻す」とごみ箱の画面は後の PR。一覧・完全に消す・期限切れの掃除の口は、同じ版の別の項で入る）。
+  - **消費側への注意**: テンプレートをそのまま使っているアプリは、`items` を消すと行がごみ箱に残る。完全に消す口と自動の掃除は、同じ版の別の項（ごみ箱の口と掃除）で入る。古いクライアントは足された番号を読み飛ばすので、削除の応答を読むコードは直さなくてよい。別オリジンからの読み取りを許す設定（CORS）はテンプレートに無いので、ヘッダーを見せる設定は足していない。自前で CORS を足しているアプリは、`X-Banto-Trash-Id` を `Access-Control-Expose-Headers` に入れないと、ブラウザーのコードから番号を読めない（削除は成功する）。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: `core/src/items.rs`（`with_trash`・`uses_trash`・`delete_as`・`bulk_delete_as`・`restore`、`DeletedItem`・`BulkDeleted`・`DeleteResult`・`RestoreRequest`・`RestoreResult`・`item_restore_detail`・`item_restore_entity_id`・`TRASH_ID_HEADER`・`MAX_RESTORE_ROWS`、`BulkDeleteResult` に `trash_ids`）、`core/src/rest/items.rs`・`core/src/rest/mod.rs`（表のコメント）、`core/src/db.rs`（見本データの判定と採番）、`core/src/bin/banto-serve.rs` と `src-tauri/src/lib.rs`（`ItemsService` に `.with_trash()`、`items_delete`・`items_bulk_delete` の答え、`items_restore`）、`scripts/verify-architecture.mjs`（対応表に `items_restore`）、`scripts/scaffold.mjs`。試験は `core/src/rest/tests.rs`・`core/tests/pg_smoke.rs`・`src-tauri/src/tests.rs`。`delete_returning_previous`・`bulk_delete` の形は変わらない（ごみ箱を使う組み立てでは写しも入るが、消した人の名前とごみ箱の `id` は扱わない）。`.with_trash()` を付けなければ、削除の動きと答えは今までどおり。自分のリソースに入れるときは、`items.rs` の削除と `restore` を写し、配線で消した人の名前（`AuditActor::username`）を渡す。
+- fix(admin-template): ごみ箱の「完全に消す」の確認を開いている間に、一覧が読み込み中・失効・読み込み失敗になったか、選んだ行が一覧から消えたら、確認を押しても送らず、「一覧が変わったので、何も消していません」と伝えるようにした（#1361）。選んだ行が全部残っていれば、そのまま消す。
+  - **消費側への注意**: なし（文言 `trash.purgeListChanged` が増える）。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: `src/routes/(app)/trash/+page.svelte`、`messages/ja.json`・`en.json`（`trash.purgeListChanged`）、e2e の `e2e/visual/trash-screen.spec.ts`。
+- feat(admin-template): ごみ箱にある親の添付を、読めない・消せないようにした（#1361）。親（見本では `items`）がごみ箱にある間（完全に消している途中も）、添付の一覧は空、本体・サムネイル・削除は 404 で、添付が無いときと同じ答えになる。添付の行とファイルは残り、親を戻せばまた読める。親がごみ箱にも業務の表にも無い古い添付は、今までどおり読めて消せる。アップロードは、添付を保存したあとで親をもう一度見て、親が消されていれば今足した添付（ファイルと行）を取り消し、親が無いときと同じ 404 を返す。`banto-serve check-attachments` は、ごみ箱にある親を「親の記録が無い」に数えない。REST と Tauri で同じ。
+  - **消費側への注意**: 添付の口を自分で書いている・書き換えたアプリは、upload を `attachment_wiring::upload_attachment` に差し替える（`AttachmentsService::upload` を直接呼ぶと `verify:architecture` の `attachment-guard` が落ちる）。`validate_attachment_parent` はアップロードのあとにもう一度呼ばれるので、読むだけの、呼ぶ人によらない判定にしておく。ごみ箱を使わないアプリでも、保存の間に親が消されたアップロードは 404 になり、添付は残らない（今までは親なしの添付を残して成功していた）。ごみ箱にある親の添付の削除は 404 で、監査には何も残らない（存在しない添付の削除と同じ。`denied` は書かない）。取り消しでファイルを消せなかったときは、添付の行を残す（完全に消すときの掃除か `check-attachments` が見つける）。再検査が DB の失敗で行えなかったときは、添付を残して成功を返す。
+  - **A（クレート）**: `banto-admin-services` に `TrashService::holds(resource, resource_id)`（ごみ箱に行があるか。完全に消している途中も `true`）。`banto-attachments` に `AttachmentsService::discard(id)`（ファイルを先に消し、消せなければ行を残して `false`）。どちらも足しただけで、今ある関数の形と動きは変わらない。
+  - **B（コピーしたテンプレート）**: `core/src/attachment_wiring.rs`（`attachment_parent_in_trash`・`upload_attachment`・`with_before_upload_recheck_for_tests`・`BeforeUploadRecheck`、`list_attachments`・`read_attachment_body`・`read_attachment_thumbnail`・`deletable_attachment` にごみ箱の判定、`AttachmentParents` が `TrashService` を持つ。`AttachmentParents::new` の引数は変わらない）、`core/src/rest/attachments.rs` と `src-tauri/src/lib.rs`（upload が `upload_attachment` を呼ぶ）、`core/src/attachment_check.rs`（ごみ箱にある親を数えない）、`scripts/verify-architecture.mjs`・`scripts/lib/attachment-caller.mjs`（`attachment-guard` が upload の直接呼びを落とす）。試験は `core/src/attachment_wiring.rs`・`core/src/rest/tests.rs`・`core/tests/banto_serve_check_attachments.rs`・`core/tests/pg_attachments.rs`・`src-tauri/src/tests.rs`・`scripts/attachment-caller.test.mjs`。フック（`authorize_attachment_*`・`validate_attachment_parent`・`after_attachment_delete`）の形は変わらない。
+- feat(admin-services, storage): ごみ箱の土台を足した（#1361）。表 `trash`（標準の組 `0026_trash.sql`、参加の組 `0011_trash.sql`。SQLite・PostgreSQL）と、共通の部品 `banto_admin_services::trash`。入れる（`put_on_sqlite`・`put_on_postgres`。削除 1 回につき 1 つの、ごみ箱の `id` を返す）と取り出す（`take_on_sqlite`・`take_on_postgres`。ごみ箱の `id` とリソースで指す）は、呼び出し側のトランザクションの接続で動く。まだごみ箱にある（完全に消している途中も含む）行と同じ `resource`・`resource_id` は入れられない（ごみ箱を使うリソースは `id` を使い回さない前提）。`TrashService` は、一覧（写しは返さない）と、完全に消す手順（`begin_purge`・`begin_purge_expired` で印 `purging_at` を付け、写し・名前・消した人を空にする。`begin_purge_expired` は 1 回に 500 件（`PURGE_BATCH`）まで印を付けて返すので、空になるまで呼ぶ。添付を片付けたあと、印から `PURGE_GRACE_HOURS`（24 時間）たった行だけを `finish_purge` が消す。それまでの行は `pending_purges` が返す）を持つ。保持期間は定数 `RETENTION_DAYS`（30 日）。`banto_storage::is_unique_violation` は、一意制約と主キーの違反を両方言で見分ける。**まだどこからも呼んでいない**（`items` の削除・画面・REST と Tauri の口は後の PR）。
+  - **消費側への注意**: 動きは変わらない。migration を写す（下の B）。`pnpm add-resource` は、リソース名 `trash` を断るようになった。
+  - **A（クレート）**: `banto-admin-services` に `trash`、`banto-storage` に `is_unique_violation` が増えた。既にある関数の動きは変わらない（`storage_error` も同じ）。
+  - **B（コピーしたテンプレート）**: `core/migrations-sqlite/0026_trash.sql`・`core/migrations-postgres/0026_trash.sql`（参加の組を使うアプリは `core/migrations-joiner-sqlite/0011_trash.sql`・`core/migrations-joiner-postgres/0011_trash.sql`）を取り込む。自分の migration が同じ番号を使っているときは、取り込む側の番号を自分の最大の次に変える。`scripts/lib/migration-sets.mjs`（土台の表の一覧に `trash`）・`scripts/migration-sets.test.mjs`・`scripts/lib/add-resource-names.mjs`・`scripts/verify-architecture.mjs`（コメントだけ）、`core/src/trash_tests.rs`（新規）と `core/src/lib.rs`・`core/src/joiner_set_tests.rs`・`core/tests/pg_smoke.rs` の試験も変わった。
+- feat(generator): `banto add resource` の定義に `"trash": true` を書けるようにした（#1361）。生成したリソースの削除がごみ箱へ入り、戻す口（REST とデスクトップ）・監査・画面の「元に戻す」が付く。既定は無効で、無効のときの生成物は今までと同じ。`machineTokens` と一緒に使える。手で書いたリソースをごみ箱に対応させる手順をレシピに足した。今の行に無い欄のある写し（欄の名前を変えた・無くしたあと）は、値を落として戻さず 422 で断る。見本の `items` も同じにした。
+  - **消費側への注意**: 何もしなくてよい。既にあるテンプレートのコピーで使うには、`core/src/resources.rs` の `trash_users()` に目印 `// [banto:add-resource:trash-users]` を置く。子の表がある親と、添付を付けるリソースは、生成したままでは足りない（レシピの「ごみ箱を使う」）。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: `scripts/lib/add-resource.mjs`・`add-resource-names.mjs`・`add-resource-rust.mjs`・`add-resource-frontend.mjs`、`core/src/resources.rs`（目印）、`core/src/items.rs`（`Item` の `deny_unknown_fields`）、試験の `core/src/rest/tests/trash.rs`・`core/src/trash_wiring_tests.rs`・`src-tauri/src/tests.rs`・`src-tauri/src/tests/trash.rs`、受け入れの `scripts/fixtures/add-resource/memos.json`・`gauges.json`・`e2e/tests-add-resource/memos.spec.ts`。
+- feat(admin-template): ごみ箱の画面 `/trash` を足した（#1361）。管理者のナビの「ごみ箱」で、削除したレコードを 1 つの一覧で見る（リソース・名前・消した日時・消した人・自動で消える日。消した日時の新しい順、名前の検索、リソースの絞り込み）。行を選んで「元に戻す」（リソースごとに 1 回の要求。一部のリソースだけ失敗したら、戻せた件数と失敗したリソース・理由を分けて出す）と「完全に消す」（件数と、元に戻せないことを出す確認つき。添付が後の掃除に残っても失敗にしない）。一度に 1,000 件まで。デモではナビに出さず、URL を開くと使えない旨だけを出す。監査の画面とレコードの履歴が、`purge`・`restore`（監査の画面は `bulk_delete`・`import`・`password_change`・バックアップと復元・設定の公開の種類も）を言葉で出す。`purge` の行には「対象を開く」を出さない。削除のトーストの「元に戻す」は、504 のようなエラーの本体が無い応答や、読み切れなかった成功の応答を「戻せませんでした」と言い切らず、「確かめられませんでした」と受け取った文を出す。
+  - **消費側への注意**: テンプレートをそのまま使うアプリは、管理者のナビに「ごみ箱」が増える。自作の `DataProvider` を使うアプリは、`GET /api/trash/resources` に答えるサーバーと DELETE を送るサーバーが同じで、`restoreMany` が同じごみ箱へ戻し、`deleteOne` の `onTrashed` まで実装しているかを確かめる（画面の「元に戻す」は `restoreMany` を呼ぶ）。`httpRequest`（`adminTransport.ts`）は、サーバーに届かなかった失敗に `networkFailure: 'network'` を付けるようになった（`isNetworkError` が `true` になる。文は同じ）。display プリセットは画面・ナビ・文言を外す（サーバー側は残る）。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: 新規は `src/routes/(app)/trash/`（`+page.ts`・`+page.svelte`・`trashActions.ts` と試験）。書き換えは `src/lib/banto/trashAdmin.ts`（`listTrash`・`purgeTrash`・`parseTrashList`・`parsePurgeAnswer`・`isTrashScreenAvailable`・`TrashRow`・`PurgeAnswer`）・`adminTransport.ts`、`src/lib/navigation.ts`（目印 `trash-screen`）と `navigation.test.ts`、`src/routes/(app)/audit-log/+page.svelte`、`src/lib/resource/ResourceHistory.svelte`・`auditTarget.ts`・`undoDelete.ts`、`src/lib/banto/trashUndo.ts`、`messages/ja.json`・`en.json`（`trash.*`・`audit.action*`・`audit.resourceTrash`・`resource.historyActionRestore`・`resource.historyActionPurge`）、`scripts/scaffold.mjs`、e2e（`e2e/tests/smoke.spec.ts` の場面 3j、`e2e/demo/admin-readonly.spec.ts`、`e2e/visual/a11y.spec.ts`・`a11y-fixtures.ts`・`page-titles.spec.ts`・`trash-screen.spec.ts`）。
+- feat(admin-template): ごみ箱の口と掃除を足した（#1361）。`GET /api/trash/resources`（`{ resources }`。ごみ箱を使うリソースの名前、viewer 以上）、`POST /api/trash/list`（`ListParams` → `{ rows, totalCount }`。admin だけ。行は `id`・`resource`・`resourceId`・`title`・`deletedAt`・`deletedBy`・`purgeAfter` で、写しは出さない）、`POST /api/trash/purge`（`{ trashIds }` → `{ purged, attachmentsPending }`。admin だけ）と、Tauri の `trash_resources`・`trash_list`・`trash_purge`。完全に消すのは 1〜1,000 件を全部か無しかで、空・件数超え・同じ番号の重複は 400、ごみ箱に無い番号は 404。消した行は戻せず一覧にも出ず、添付（ファイルと行）も消す。ファイルを消せなかった添付と、作られて 24 時間たっていない添付は、行を残して `attachmentsPending` に数え、後の掃除が消す。ごみ箱に入って 30 日を過ぎた行は、掃除が同じ手順で完全に消す。掃除は、起動時に 1 回、ごみ箱の一覧を読む前、ごみ箱へ行が入ったあと（前の掃除から 1 時間たっていれば）に動く。時計で回す仕組みは無い。監査は種類 `purge`（管理者の操作は 1 回の要求で 1 行、掃除は主体なしで、何かを消した回だけ 1 行。`detail` は件数・行の `id` 100 個まで・`attachmentsRemoved`）。機械トークンは 3 つの口を呼べない。REST と Tauri で同じ。**画面はまだ無い**（後の PR）。
+  - **消費側への注意**: この版から、ごみ箱に入って 30 日を過ぎた行は自動で完全に消え、戻せなくなる（添付も消える）。「30 日で必ず消える」わけではなく、次の掃除までは残り、それまでは戻せる。`purgeAfter` は「この日時より後の掃除で消える」という目安。`banto-serve.rs`・`src-tauri/src/lib.rs` を書き換えているアプリは、`TrashWiring` を作って `trash_api_router` を足し、`TrashWiring::run` を 1 回動かす（動かさないと、起動時と削除のあとの掃除が走らない）。削除の応答は掃除を待たない。掃除の失敗は標準エラーに出るだけで、起動・一覧・削除は失敗しない。完全に消すが成功を返したあとは、添付の片付けに失敗しても誤りにならず、`attachmentsPending` に出る（利用者がすることは無い）。「完全に消した」はその時点で見えている添付を消したという意味で、消去の証明ではない。確かめる必要があるときは `banto-serve check-attachments` を使う。監査に主体の無い `purge` の行が増える（監査の画面の言葉は画面の PR で足す）。添付を外したアプリでは、完全に消すはごみ箱の行だけを消す。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: `core/src/trash_wiring.rs`（新規。`TrashWiring`・`TrashParts`・`TrashResources`・`TrashListRow`・`TrashPage`・`PurgeRequest`・`PurgeResult`・`Purged`・`CleanupReport`・`Leftovers`・`MAX_PURGE_ROWS`・`PURGE_AUDIT_IDS`・`CLEANUP_INTERVAL`）、`core/src/rest/trash.rs`（新規）、`core/src/rest/mod.rs`（`trash_api_router`、表のコメント）、`core/src/resources.rs`（`AppResources::trash_users`）、`core/src/items.rs`（`RESOURCE` を `pub` に）、`core/src/lib.rs`、`core/src/bin/banto-serve.rs` と `src-tauri/src/lib.rs`（`TrashWiring` の組み立て、`run` の起動、口とコマンド、`AppState` に `trash`、`start_embedded_server` の引数）、`scripts/verify-architecture.mjs`（対応表に `trash_purge`・`trash_resources`・`trash_list`）、`scripts/scaffold.mjs`。試験は `core/src/trash_wiring_tests.rs`・`core/src/rest/tests/trash.rs`・`core/tests/pg_attachments.rs`・`src-tauri/src/tests/trash.rs`・`src-tauri/src/tests.rs`。今ある口・コマンド・関数の形は変わらない。自分のリソースを `GET /api/trash/resources` に出すには、`TrashWiring::new` の一覧か `AppResources::trash_users()` に 1 行足す。
+- feat(admin-template): 削除のトーストに「元に戻す」を足した（#1361）。ごみ箱を使うリソース（見本の `items`）の詳細フォームの「削除」は、保存していない入力が無く、マウスやタッチで押したなら確認を出さずに消し、「削除しました」のトーストに「元に戻す」のボタンを 10 秒出す（ポインターかフォーカスが上にある間は消えない。最長 30 秒）。押すと同じ `id`・値・版で戻り、一覧を読み直す。一括削除は確認を残し、「N件を削除しました」のトーストの「元に戻す」が全部を 1 回の要求で戻す。確認を省くのは、押した時点で 5 つがそろったときだけ: サーバーの答え（`GET /api/trash/resources`・`trash_resources`。ログインごとに 1 回読む）にそのリソースがある・リソースの定義が `trash: true`・`DataProvider` に `restoreMany` がある・フォームに保存していない入力が無い・ポインターで押した（キーボードや支援技術で押したときは、トーストに届く前に消え得るので確認を出す）。サーバーは `GET /api/trash/resources` の応答に `X-Banto-Trash-Id: 0` を付け、画面はこれを読めなければ「使えない」とみなす。答えが無い（古いサーバー）・誤り・未着なら、今までどおり確認が出る。ログアウトや別の人のログインでトーストは消え、古いボタンは何も送らない。戻せなかったときは理由を出す（すでに戻されたか完全に消された・同じ値の行がある・権限が無い・通信できず結果が分からない）。デモでも `items` の「元に戻す」が動く。ごみ箱の画面（`/trash`）と監査の画面の言葉は後の PR。
+  - **消費側への注意**: 見本の `items` の詳細フォームは、削除の前に確認のダイアログを出さなくなった（保存していない入力があるとき・キーボードで押したとき・一括削除・ごみ箱を使わないリソースは今までどおり）。items の削除で確認を待つ e2e は直す。取り込まなければ今のまま動き、サーバーと画面の新旧のどの組でも削除は成功する。CORS を自前で足して別オリジンから呼ぶアプリは、`X-Banto-Trash-Id` を `Access-Control-Expose-Headers` に入れる（入れないと、1 件の削除は今までどおり確認が出て「元に戻す」が出ない）。`ToastHost` を自作に差し替えているアプリは、各トーストに `data-toast-id` を付ける（付けなければ、上にポインターがあっても 10 秒で消える）。
+  - **A（`@banto/admin-core`）**: 足しただけで、今ある口の意味は変わらない。`DeleteOneOptions.onTrashed?(trashId)`（ごみ箱の番号が届いたときだけ 1 回呼ぶ。中の例外は握りつぶす）、`DeleteManyResult.trashIds?`、`DataProvider.restoreMany?(resource, trashIds)` と `RestoreManyResult`（`{ restored }`）、`FormResource.remove` の `silentSuccess?`（成功のトーストを出さない。型 `FormRemoveOptions`）。`deleteOne` は `Promise<void>` のまま。HTTP の provider は `204` のヘッダー `X-Banto-Trash-Id`（数字だけの正の整数）を読み、`restoreMany` は `POST /api/{resource}/restore`。Tauri の provider は `{ trashId }` を読み（`onTrashed` は `invoke` へ渡さない）、`restoreMany` は `${resource}_restore`（引数 `trashIds`）。`createInMemoryDataProvider` は `InMemorySeed.trash: true` のリソースだけがごみ箱を持つ（戻すと同じ行が戻り、ごみ箱にある `id` を `create` が使い回さない。無い番号は 404、空・重複・1,000 件超は 400）。付けなければ今までと同じ。`DataProvider` を自作しているアプリは何もしなくてよい。
+  - **B（コピーしたテンプレート）**: 新規は `src/lib/resource/trashAvailability.ts`・`undoDelete.ts`、`src/lib/banto/trashAdmin.ts`・`trashUndo.ts`・`providers/demoTrash.ts`（と試験）。書き換えは `src/lib/resource/ResourceDetail.svelte`・`ResourceListPage.svelte`・`bulkDelete.ts`・`types.ts`（`trash?: boolean`）、`src/lib/banto/resources/items.ts`（`trash: true`）、`src/lib/banto/setup.ts`、`messages/ja.json`・`en.json`（`resource.deleteConfirmUnsaved`・`resource.undoDelete`・`resource.restored`・`resource.bulkRestored`・`resource.restore*`）、`scripts/scaffold.mjs`（display プリセットの `setup.ts` の書き換え）、e2e（`e2e/tests/smoke.spec.ts` の場面 3i と削除の helper、`e2e/demo/items-undo-delete.spec.ts`・`items-bulk-delete.spec.ts`、`e2e/visual/a11y.spec.ts`）。サーバーは `core/src/rest/trash.rs`（応答のヘッダー）と、定数 `TRASH_ID_HEADER` の移動（`items.rs` → `trash_wiring.rs`）。`src/lib/banto/adminTransport.ts` に `onResponse?`。自分のリソースで使うには、サーバー側でごみ箱に入れて `GET /api/trash/resources` に出し、定義に `trash: true` を足す。
+- feat(auth): ログイン中のセッションの一覧と、強制ログアウトの口を足した（#1363）。REST と Tauri だけで、**画面はまだ無い**（次の変更で足す）。管理者だけが使える。一覧は `GET /api/sessions`・Tauri の `sessions_list`（応答は `{ sessions, publicViewers }`。行は `id`・`username`・`accountId`・`displayName`・`role`・`kind`・`startedAt`・`lastActiveAt`・`remembered`・`ip`・`current`）で、答えたサーバーのプロセスが持つセッションだけを出す。期限切れと、次の要求で切れるもの（アカウントの世代が合わないもの）は出さず、一覧を読んでも載っているセッションの無操作の期限は延びない。トークンとその一部は出さない（`id` は発行ごとの別の乱数）。`ip` はログインしたときの接続元で、メモリにだけ持ち、監査にも DB にも残さない（リバースプロキシ越しではプロキシのアドレスになる。`X-Forwarded-For` は読まない）。公開の閲覧（`publicViewer`）は件数だけを出す。デスクトップの窓は一覧に入らない。1 件を切るのは `DELETE /api/sessions/{id}`・`sessions_revoke`（もう無ければ 404。今の自分のセッションと、資格情報なしのセッションは断る）。利用者の分を全部切るのは `POST /api/users/{id}/end-sessions`・`users_end_sessions` で、`auth_epoch` だけを進めるので、ほかのサーバーとデスクトップの窓のセッションも次の要求で切れる（パスワード・ロール・行の `version` は変わらない。締め出しではなく、本人はまたログインできる。締め出すのは無効化）。自分に対して行うと、操作した今のセッションだけが残る（その間に自分のアカウントがほかから変えられていたら、今のセッションも切れる。デスクトップの窓で途中にログインし直していたら、後のセッションも残らない。デスクトップのパスワードの変更も同じ条件にした）。監査の action は `revoke`（resource `sessions`、detail は利用者名・種類・始まった時刻）と `end_sessions`（resource `users`）。
+  - **消費側への注意**: DB の変更は無い。`users_router` を載せているアプリは、タグを上げると `POST /api/users/{id}/end-sessions` が増える。一覧と 1 件の口は新しい `banto_server::routes::sessions_router(audit, auth)` を自分のルーターに merge したアプリにだけ付く（テンプレートの `api_router` は載せている）。Tauri のコマンドはアプリのコードなので、要る下流は写す。自前の経路で `AuthState::issue_account_token`・`issue_token` を呼んでセッションを作っている所は、一覧の `ip` が `null` になる。共通認証の参加のアプリは `sessions_router` を載せられる（そのアプリに入っているセッションの一覧と 1 件の失効）。利用者の分を全部切る口は発行元にだけある。機械トークンと自動ログインは切れない。
+  - **A（クレート）**: `banto-server` に `AuthState::list_sessions`・`revoke_session`、`SessionList`・`SessionEntry`・`RevokedSession`、`REVOKE_CURRENT_SESSION_MESSAGE`・`REVOKE_GRANT_SESSION_MESSAGE`、`routes::sessions_router`・`session_revoke_audit`・`SESSIONS_RESOURCE`、`routes::end_user_sessions`・`EndUserSessions`、`users_router` の `POST /api/users/{id}/end-sessions`。`banto-admin-services` に `UsersService::end_sessions`・`user_end_sessions_detail`。
+  - **B（コピーしたテンプレート）**: `core/src/rest/mod.rs`（`api_router` に `sessions_router` を merge、Route table の 3 行）、`src-tauri/src/lib.rs`（`sessions_list`・`sessions_revoke`・`users_end_sessions` とその `_body`、`users_end_sessions_as`、`EndSessionsResult`、`rebind_own_session`、`Caller` の `session_seq`、`session_allowing_password_change` の 3 つ目の値、`change_own_password` の付け替え、`generate_handler!`）、`src-tauri/src/tests.rs`（変更待ちで断られるコマンドの一覧に 3 つ）、`scripts/verify-architecture.mjs`（対の表に 3 つ）。
+- feat(auth): ログイン中のセッションの一覧と強制ログアウトの画面を足した（#1363）。設定 > セキュリティのカード（利用者・種類・接続元・開始・最後の操作、行ごとの「ログアウトさせる」、「全端末をログアウト」、「更新」。自動の更新はしない）と、ユーザー管理の編集パネルの「すべての端末からログアウトさせる」。どちらも確認を出す。監査ログに操作「強制ログアウト」と対象「セッション」の言葉が付く。設定 > セキュリティは、LAN のブラウザーで入った管理者にも出るようになった（認証モードの設定はこれまでどおりデスクトップ版だけ）。
+  - **消費側への注意**: DB の変更は無い。`@banto/admin-core` に `TauriAuthProvider`（`createTauriAuthProvider` の戻り型。`runSessionCommand` を足した）がある。`AuthProvider` を自分で包んでいるデスクトップのアプリは、この口も通す。
+  - **A（クレート・パッケージ）**: `@banto/admin-core` の `TauriAuthProvider`・`runSessionCommand`。クレートの変更は無い。
+  - **B（コピーしたテンプレート）**: `lib/banto/sessionsAdmin.ts`・`sessionsCard.svelte.ts`・`sessionKind.ts`、`lib/resource/auditChanges.ts`、`routes/(app)/settings/`（`SessionsCard.svelte`・`securityCards.ts`・`+layout.ts`・`security/`）、`routes/(app)/users/+page.svelte`、`routes/(app)/audit-log/+page.svelte`、`messages/ja.json`・`en.json`。
+- feat(generator): `pnpm banto add resource` で足すリソースでも機械トークンを使えるようにする（#1364）。定義の
+  一番上に `"machineTokens": true` を書くと、生成する REST の 5 つの口が受ける。`banto-server` に共通部品
+  `require_auth_or_machine`・`MachineAccess`（`routes::machine_tokens`）を公開し、items もこれを使う。
+  [手順](docs/recipes/add-resource.md)。
+  - **消費側への注意**: 追加のみで、既定は無効。指定の無い定義の生成物は変わらない。トークンはリソースごとに
+    限定できないので、有効にすると発行済みのトークンがそのロールのまま新しいリソースにも使える。
+  - **B（コピーしたテンプレート）**: 生成器で使うなら `scripts/lib/add-resource.mjs`・`add-resource-names.mjs`・
+    `add-resource-rust.mjs` を取り込み、依存の `banto-server` も上げる。`core/src/rest/items.rs` の置き換えは
+    任意で、今のままでも動く。
+- chore(docs): PR ごとの変更の記録を `CHANGELOG.md` への追記から `changelog.d/<番号>.md` の断片に変えた（#1378）。`[Unreleased]` の衝突と、解消の push による CI のやり直しが無くなる。リリースの準備 PR で `pnpm changelog:collect` がまとめる（[publishing.md](docs/publishing.md)）。`CHANGELOG.md` の形は変わらない。scaffold は派生先からこの仕組みを外す。
+- fix(scaffold): preset（minimal・standard・display）で作った派生先に、消した画面や資産を前提にする e2e が残って失敗していた（#1379）。外す資産の spec・区画を scaffold が一緒に外し、dock の試験 3 本はツリーの見本の画面ではなくダッシュボードの上で流すようにした。ルートの無い path を開く spec が残っていないことは `scripts/e2e-routes.test.mjs` で確かめる。
+  - **消費側への注意**: glass を外したコピーでは、visual 系の組の dark 側が `dark-glass` ではなく `dark-standard` になります。scaffold で作った後に e2e:visual の基準画像を作っている場合は、作り直してください。
+  - **B（コピーしたテンプレート）**: `e2e/`（`visual/theme-css.ts` の追加を含む）と `scripts/scaffold.mjs`・`scripts/e2e-routes.test.mjs`。
+- chore(deps): npm の依存 10 件を更新した（svelte 5.63.0・@sveltejs/kit 3.7.0・vite 8.4.6・@playwright/test 1.66.1 など。#1412）。外部利用 fixture の版の指定も揃えた。公開する API と画面の動きは変えていない。
+  - **消費側への注意**: Svelte 5.62.0 から、`{@const}`・`class:`・`use:` などの古い書き方に非推奨の警告が出る。このリポジトリ（テンプレートと `packages/`）にもまだ残っていて、`pnpm check` と `pnpm build` に警告が出る（エラーではなく、動きは変わらない）。svelte-check で警告も失敗にしているアプリは、Svelte を上げる前に確かめること。
+- chore(audit): `zbus` を 5.19.2、`zvariant` を 5.15.2 へ更新した（Linux のビルドだけに入る。`Cargo.lock` だけの変更）。RUSTSEC-2026-0724・RUSTSEC-2026-0740（`zbus`）と RUSTSEC-2026-0741（`zvariant`）に対応する。0724 は 5 系の修正版が無い間だけ `.cargo/audit.toml` で除外していた（#1418）が、5.19.1 で直ったので除外を外した。
+  - **消費側への注意**: 自分の `Cargo.lock` を持つアプリは、`cargo update -p zbus -p zvariant` で同じ版以上へ上げる。リリース前の main から `.cargo/audit.toml` の RUSTSEC-2026-0724 の除外を写していたら、更新したうえで外す。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: 変更なし（`.cargo/audit.toml` の除外は、前のリリースと同じに戻った）。
+- fix(theme): 本番ビルドの CSS から無印の `backdrop-filter` が消え、Chromium・Firefox の glass でカード・サイドバー・
+  メニュー・`Modal`・`Drawer` などのぼかしが効いていなかったのを直した（#1355 の作業で発見）。圧縮（lightningcss）は、
+  同じ規則で `-webkit-backdrop-filter` が無印より後ろにあると無印を捨てる。`-webkit-` を先に書く順にそろえ、
+  `pnpm verify:architecture` の rule `backdrop-filter-order` で守る。ぼかした要素は中の `position: fixed` の基準に
+  なるので、`SurfaceCard`・`Modal`・`Drawer`・ドックの面と窓は、中にモーダルが出ている間は自分のぼかしを外す
+  （中から開いた `Modal` が器の幅に閉じ込められない）。閉じた `Menu` は配置に残さない（カードの中でページの高さを
+  伸ばしていた）。
+  - **消費側への注意**: glass の見た目が変わる（standard・control-room は変わらない）。自分の CSS で両方を併記して
+    いる所は `-webkit-` を先にする。glass のカードやドックの面の中に `position: fixed` の要素を自分で置いている所は、
+    その器が基準になるので位置を確かめる（座標に出すメニューは `Menu` の `openAt()`）。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/src/lib/components/Header.svelte`・`Sidebar.svelte`、
+    `routes/login/+page.svelte`、`routes/(app)/settings/settings.css`、`routes/(app)/tree/workspace/WorkspaceTree.svelte`
+    （行のメニューを `Menu` の `openAt()` で開く）。検査は `scripts/verify-architecture.mjs`・
+    `scripts/lib/backdrop-filter-order.mjs`。
+- ci(repo): 週次の `tauri-check.yml`・`template-acceptance.yml` が、同じ ref の push や手動の実行に取り消されないようにした（起票は週次の失敗だけなので、取り消されると知らせが失われた）。`ci.yml` の i18n の検査は、rename した派生アプリで何も compile せず緑になっていたので、名前に依存しない指定に直した（#1415）。
+  - **B（コピーしたテンプレート）**: `.github/workflows/ci.yml`・`.github/workflows/tauri-check.yml` を取り込む。rename 済みのアプリは、自分で足したワークフローの `--filter admin-template` も確かめる。
 
 ## [15.1.0] - 2026-12-25
 

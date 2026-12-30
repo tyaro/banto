@@ -1,4 +1,0 @@
-- docs: 親と明細を 1 回で保存するリソースを作る手順（`docs/recipes/line-items.md`）を足した（#1360）。見積の作例（`full` に残る）を写して、自分の「受注と受注明細」を作る手順と、守る決まり（1 トランザクション・親だけの版・行の `id` の検査・サーバーが計算する合計）をまとめた。README・add-resource などから辿れる。設計メモに実装後の結果を書き戻した。
-  - **消費側への注意**: 直す所は無い（文書のみ）。
-  - **A（クレート・パッケージ）**: 変更なし。
-  - **B（コピーしたテンプレート）**: 取り込むものは無い。レシピが要るなら `docs/recipes/line-items.md` と、そこへ張る `README.md`・`README.en.md`・`AGENTS.md`・`docs/recipes/add-resource.md`（`.en.md`）・`docs/template-scope.md`・`docs/recipes/remove-optional-assets.md` の行。

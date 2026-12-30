@@ -1,4 +1,0 @@
-- test(generator): 生成したリソースのごみ箱（消す・戻す）を、受け入れの CI で PostgreSQL でも動かすようにした（#1361）。製品のコードは変わらない。
-  - **消費側への注意**: なし。
-  - **A（クレート）**: 変更なし。
-  - **B（コピーしたテンプレート）**: `scripts/fixtures/add-resource/generated_pg.rs`（新規）。
