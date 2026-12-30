@@ -176,6 +176,36 @@ test.describe('three-pane workspace on a dock', () => {
 		expect(await centerIsSame(page)).toBe(true);
 	});
 
+	test('header buttons draw a line icon in the text colour and say their name on hover', async ({
+		page
+	}) => {
+		await open(page, '?target=line-a-press');
+		await toolbarButton(page, 'ツリーを切り離す').click();
+		await expect(windowOf(page, TREE)).toBeVisible();
+		const buttons = host(page).locator('.titlebar button, .tab-header button');
+		// centre: collapse; details: menu, pin, collapse, close; the window: + move, resize, lock, no pin
+		await expect(buttons).toHaveCount(1 + 4 + 6);
+		for (const button of await buttons.all()) {
+			await expect(button).toHaveText('');
+			await expect(button).toHaveAttribute(
+				'title',
+				(await button.getAttribute('aria-label')) ?? '-'
+			);
+			const icon = button.locator('svg');
+			await expect(icon).toHaveAttribute('aria-hidden', 'true');
+			expect(
+				await icon.evaluate((el) => getComputedStyle(el).stroke === getComputedStyle(el).color)
+			).toBe(true);
+			await expect(icon).toHaveCSS('width', '14px');
+		}
+		const lock = windowOf(page, TREE).locator('.lock-btn');
+		await expect(lock.locator('svg')).toHaveAttribute('data-dock-icon', 'unlock');
+		await lock.click();
+		await expect(lock.locator('svg')).toHaveAttribute('data-dock-icon', 'lock');
+		const collapse = pane(page, 'right').locator('.collapse-btn');
+		await expect(collapse.locator('svg')).toHaveAttribute('data-dock-icon', 'collapse');
+	});
+
 	test('the centre is the same DOM element through float, dock, edge, auto-hide, tabs and reset', async ({
 		page
 	}) => {
