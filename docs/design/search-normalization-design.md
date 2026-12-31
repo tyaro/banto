@@ -234,7 +234,8 @@
   InMemory の `foldedFields` は `items`（`setup.ts`）と `quotes`（`demoQuotes.ts`）の 2 か所。**デモのごみ箱には一覧が無い**
   （`listTrash` はデモでは拒む）ので、そこに指定は無い。参照の欄とコマンドパレットの記録の検索は、`ListParams.search` を
   送るだけで画面側で絞り直さないので、追加の指定は要らない。サーバーで畳む列を読むのは `items`・`quotes`・ごみ箱の一覧
-  （テンプレートのプールは `banto_storage` の `connect` で作るので登録済み。`check-attachments` の読み取り専用のプールは
+  （ごみ箱は共通の crate にあるので、既定は畳まず、`TrashService::with_folded_search()` を付けたときだけ畳む。既定を変えると、
+  SQLite のプールを自作している消費側の検索が壊れるため。見本は `trash_wiring.rs` で付ける。テンプレートのプールは `banto_storage` の `connect` で作るので登録済み。`check-attachments` の読み取り専用のプールは
   検索をしないので登録していない）。
 - TypeScript の畳む関数は §6 の規則どおりに書く（大小は `A`〜`Z` だけ）。
 - 強調表示を後で足すときは、畳むと文字数が変わる（`ｶﾞ` の 2 字が `ガ` の 1 字）ので、元の位置へ戻す対応が要る。今回は入れない。

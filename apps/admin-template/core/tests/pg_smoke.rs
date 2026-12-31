@@ -3640,6 +3640,18 @@ async fn items_trash_on_postgres(db: &banto_storage::Db) {
         (title.as_str(), deleted_by.as_deref()),
         ("ごみ箱A2", Some("pg"))
     );
+    // #1357: folded only where the application asked for it.
+    let list = banto_admin_services::trash::TrashService::new(db.clone());
+    for (service, expected) in [(list.clone(), 0), (list.with_folded_search(), 1)] {
+        let found = service
+            .list(ListParams {
+                search: Some("ｺﾞﾐ箱Ａ".to_string()),
+                ..Default::default()
+            })
+            .await
+            .expect("search the trash");
+        assert_eq!(found.total_count, expected);
+    }
 
     assert_eq!(
         items.restore(&[first]).await.expect("restore"),

@@ -968,10 +968,11 @@ async fn holds_is_an_error_when_the_table_cannot_be_read() {
 }
 
 /// #1357: the name is folded in the quick search and in `contains` /
-/// `startsWith`; count and pages agree.
+/// `startsWith` once `with_folded_search` asks for it; count and pages agree.
 #[tokio::test]
-async fn the_name_is_searched_with_kana_and_width_folded() {
+async fn with_folded_search_the_name_is_searched_with_kana_and_width_folded() {
     let fx = fixture().await;
+    let service = fx.service.clone().with_folded_search();
     put(
         &fx.pool,
         "items",
@@ -1001,10 +1002,9 @@ async fn the_name_is_searched_with_kana_and_width_folded() {
                     ..Default::default()
                 },
             ] {
-                let found = fx.service.list(params.clone()).await.unwrap();
+                let found = service.list(params.clone()).await.unwrap();
                 assert_eq!(found.total_count, expected, "{term} {params:?}");
-                let page = fx
-                    .service
+                let page = service
                     .list(ListParams {
                         pagination: Some(banto_core::Pagination {
                             offset: 1,
@@ -1019,4 +1019,44 @@ async fn the_name_is_searched_with_kana_and_width_folded() {
             }
         }
     }
+}
+
+/// #1357: the default is the search as it was, also on a pool the application
+/// built itself without `banto_fold`; asking for the folded one there is an
+/// error, not an empty list.
+#[tokio::test]
+async fn the_default_search_needs_no_function_and_does_not_fold() {
+    let fx = fixture().await;
+    put(
+        &fx.pool,
+        "items",
+        &[entry(1, "アブラ Tea"), entry(2, "ｱﾌﾞﾗ")],
+    )
+    .await;
+    let own = sqlx::sqlite::SqlitePoolOptions::new()
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(fx._dir.path().join("trash.db")),
+        )
+        .await
+        .unwrap();
+    let service = TrashService::new(Db::Sqlite(own));
+    let by_search = |term: &str| ListParams {
+        search: Some(term.to_string()),
+        ..Default::default()
+    };
+    for (term, expected) in [("アブラ", 1), ("tea", 1), ("あぶら", 0)] {
+        let by_filter = ListParams {
+            filters: vec![filter("title", FilterOp::Contains, json!(term))],
+            ..Default::default()
+        };
+        for params in [by_search(term), by_filter] {
+            let found = service.list(params).await.unwrap();
+            assert_eq!(found.total_count, expected, "{term}");
+        }
+    }
+    assert!(service
+        .with_folded_search()
+        .list(by_search("アブラ"))
+        .await
+        .is_err());
 }

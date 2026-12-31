@@ -517,6 +517,10 @@ let audit = AuditLogService::new(db).with_max_rows(1_000);
 - **SQLite のプールを自分で作っている場合**（`banto_storage::sqlite::connect`・`Db::connect_sqlite` を通らない）は、
   次の 1 行が要る。無いと、畳む列の検索が `no such function: banto_fold` で失敗する。
   `.after_connect(|conn, _meta| Box::pin(banto_storage::sqlite::register_search_functions(conn)))`
+  既に `after_connect` を使っているなら、もう 1 つ足さずに、その中でこの登録も呼ぶ（`after_connect` は 1 つしか持てず、
+  後から書いたものが前のものを置き換える）。
+- ごみ箱の一覧は、サーバーで `TrashService::new(db).with_folded_search()` と書いたときだけ畳む（既定は畳まない）。見本は
+  `core/src/trash_wiring.rs` で付けている。
 - 大文字と小文字を同じに扱うのは ASCII と全角の英字だけで、`É` と `é` は別の字になる。
 - **大量のデータ向けではない**。索引は使えず、全行を読む（10 万行で数百ミリ秒が目安。SQLite で 2 列のとき。
   PostgreSQL は測っていない）。

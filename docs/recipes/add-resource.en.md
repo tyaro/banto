@@ -578,6 +578,10 @@ column definition to decide whether a row just saved still matches, in server mo
   `Db::connect_sqlite`), add this line, or searching a folded column fails with
   `no such function: banto_fold`:
   `.after_connect(|conn, _meta| Box::pin(banto_storage::sqlite::register_search_functions(conn)))`
+  If the pool already has an `after_connect`, call the registration inside it instead of adding a
+  second one: a pool keeps only one, and the later one replaces the earlier.
+- The trash list folds only when the server says `TrashService::new(db).with_folded_search()` (off by
+  default). The sample does so in `core/src/trash_wiring.rs`.
 - Case is ignored only for ASCII and full-width letters: `É` and `é` are different characters.
 - **It is not meant for large data.** No index is used and every row is read (a few hundred
   milliseconds for 100,000 rows with two columns on SQLite, as a rough guide; PostgreSQL was not
