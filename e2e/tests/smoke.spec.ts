@@ -997,6 +997,10 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await mainNav.getByRole('link', { name: 'ダッシュボード' }).click();
 			await expect.poll(() => dialogs.messages).toEqual([LEAVE_PROMPT]);
 			await expect.poll(() => chunkHeld).toBe(true);
+			// The question is recorded before it is answered, and hovering the link
+			// already asks for the chunks: only the closed dialog shows the agreement.
+			// (A save that finishes while the dialog is open goes back to the list.)
+			await expect(page.getByRole('alertdialog', { name: '未保存の変更' })).toBeHidden();
 
 			// The save wins the race while the dashboard is still loading.
 			releaseSave();
@@ -1012,21 +1016,22 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			releaseChunks();
 			await page.unrouteAll({ behavior: 'wait' });
 			dialogs.stop();
+			// Keep the item count at its seed baseline for later scenarios, also after a failure.
+			if (createdId !== undefined) {
+				await page.evaluate(async (id) => {
+					const token =
+						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+					const res = await fetch(`/api/items/${id}`, {
+						method: 'DELETE',
+						headers: { 'X-Banto-Client': 'banto', Authorization: `Bearer ${token}` }
+					});
+					if (!res.ok) throw new Error(`delete failed: ${res.status}`);
+				}, createdId);
+			}
 		}
 		// A late goto('/items') would have replaced the dashboard by now:
 		// every request it makes has been let through above.
 		await expect(page).toHaveURL(/\/dashboard$/);
-
-		// Keep the item count at its seed baseline for later scenarios.
-		await page.evaluate(async (id) => {
-			const token =
-				localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
-			const res = await fetch(`/api/items/${id}`, {
-				method: 'DELETE',
-				headers: { 'X-Banto-Client': 'banto', Authorization: `Bearer ${token}` }
-			});
-			if (!res.ok) throw new Error(`delete failed: ${res.status}`);
-		}, createdId!);
 	});
 
 	// Issue #215: a list -> detail -> save -> list round trip must restore
