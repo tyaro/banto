@@ -320,6 +320,14 @@ tauri を含まない headless のビルドには入らない。窓の位置を�
 内側でだけ使う（配線は段 B2・B3。機械検査は `verify:architecture` の rule `identity-pure`）。
 発行元への通信はアプリが差し込み、TLS・HTTP のクライアントは足さない（ADR-0003 は変えない）。`ring`・`aws-lc-rs`・
 `ed25519-compact`・JWT の crate との比べは ADR に書いた。
+検索の表記ゆれ（Issue #1357）で、畳む関数 `banto_fold` を SQLite の接続に登録するために、`banto-storage` が
+`libsqlite3-sys` を直接の依存にする判断は [ADR-0046](adr/0046-sqlite-search-function.md)（12 件目。Accepted）。
+sqlx に SQL の関数を登録する安全な口が無く、生のハンドルで `sqlite3_create_function_v2` を呼ぶため。版は sqlx が引く版
+（0.40.0）に揃え、`Cargo.lock` の crate は増えない。feature `sqlite` の内側だけなので、PostgreSQL だけのビルドには入らない。
+`links = "sqlite3"` なので、sqlx を上げるときは一緒に揃える（ずれるとビルドが失敗する）。`unsafe` は非公開のモジュール
+`crates/banto-storage/src/sqlite_search_fn.rs` の 1 ファイルだけで、crate の `lib.rs` が `#![deny(unsafe_code)]` を持ち、
+このモジュールだけが許す。外へ出すのは安全な関数（`banto_storage::sqlite::register_search_functions`）だけ。
+この関数を表の定義（索引・生成列・トリガー・ビュー・`CHECK`）には使わない。
 
 ## 4. コア → オプションの逆依存禁止 [機械検査済み]
 

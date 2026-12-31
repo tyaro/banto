@@ -91,7 +91,7 @@ conventions.md の各不変条件の背後にある判断は、対応する ADR 
 | [0043](0043-postgresql-cutover.md)                  | PostgreSQL の接続先と添付ルートを一つの起動設定で切り替える                                                                                                                                                                    | Accepted                   |
 | [0044](0044-runtime-message-overrides.md)           | 画面の文言は、Paraglide の生成コードに差し替え口を足して実行時に上書きする（Issue #1266。標準の文言と呼び出し側は変えない）                                                                                                    | Accepted                   |
 | [0045](0045-lan-principals.md)                      | 端末の自動復帰と機械の API 利用                                                                                                                                                                                                | Proposed                   |
-| [0046](0046-sqlite-search-function.md)              | 検索用の関数を SQLite の接続に登録するため、`banto-storage` が `libsqlite3-sys` を直接の依存にする（`unsafe` は 1 ファイルに限る）                                                                                             | Proposed                   |
+| [0046](0046-sqlite-search-function.md)              | 検索用の関数を SQLite の接続に登録するため、`banto-storage` が `libsqlite3-sys` を直接の依存にする（`unsafe` は 1 ファイルに限る）                                                                                             | Accepted                   |
 
 ## ADR 化候補（未着手・バックフィルはしない）
 

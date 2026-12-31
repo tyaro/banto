@@ -284,6 +284,15 @@ For the hidden password entry of `banto-serve create-admin` (Issue #866) `rpassw
 takes `windows-sys` (`SetConsoleMode` on Windows) and `libc` (`termios` on Unix) as direct dependencies and confines about
 60 lines of `unsafe` to one binary-private file, `password_input.rs` (the sixth; both are versions already in `Cargo.lock`, so no crate
 enters the build, whereas `rpassword` adds two new crates and a second `windows-sys` version).
+For the search folding of Issue #1357, `banto-storage` takes `libsqlite3-sys` as a direct dependency to register the
+function `banto_fold` on SQLite connections: [ADR-0046](adr/0046-sqlite-search-function.en.md) (the twelfth in the
+Japanese text; Accepted). sqlx has no safe API for registering an SQL function, so the raw handle and
+`sqlite3_create_function_v2` are used. The version is the one sqlx pulls in (0.40.0), so `Cargo.lock` gains no crate; it
+sits inside the `sqlite` feature, so a PostgreSQL-only build does not get it. Because of `links = "sqlite3"`, move it
+together with sqlx (a mismatch fails the build). `unsafe` is confined to one private module,
+`crates/banto-storage/src/sqlite_search_fn.rs`: the crate's `lib.rs` has `#![deny(unsafe_code)]` and only that module
+allows it. Only safe functions are exported (`banto_storage::sqlite::register_search_functions`). The function is
+never used in a table definition (index, generated column, trigger, view, `CHECK`).
 
 ## 4. No reverse dependency from core → options [machine-checked]
 

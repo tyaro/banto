@@ -8,7 +8,10 @@
 //!   current-time expression) shared by the app service layer (V2).
 //! - [`error`]: `sqlx::Error` -> `banto_core::BantoError` mapping.
 //! - [`sqlite`] (feature `sqlite`, default): SQLite connection helpers
-//!   (WAL + foreign keys, spec §11.3).
+//!   (WAL + foreign keys, spec §11.3), which also register the search
+//!   function `banto_fold` on every connection (Issue #1357, ADR-0046). The
+//!   registration is the one place with `unsafe`: the private module
+//!   `sqlite_search_fn`.
 //! - [`postgres`] (feature `postgres`): PostgreSQL connection helper (pooled,
 //!   `postgres://` URL, database pre-provisioned - spec §12.1).
 //!
@@ -26,12 +29,18 @@
 //! this crate - only runtime queries, so building never requires a
 //! `DATABASE_URL` (CI-friendly, spec's "no compile-time DB access" design).
 
+// `unsafe` lives in `sqlite_search_fn` only (ADR-0046); that module allows it
+// for itself.
+#![deny(unsafe_code)]
+
 pub mod db;
 pub mod error;
 pub mod list_query;
 
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
+#[cfg(feature = "sqlite")]
+mod sqlite_search_fn;
 
 #[cfg(feature = "postgres")]
 pub mod postgres;
@@ -47,7 +56,10 @@ pub use db::Db;
 pub use db::Dialect;
 
 #[cfg(feature = "sqlite")]
-pub use sqlite::{connect as connect_sqlite, connect_memory as connect_sqlite_memory};
+pub use sqlite::{
+    connect as connect_sqlite, connect_memory as connect_sqlite_memory,
+    register_search_functions as register_sqlite_search_functions,
+};
 
 #[cfg(feature = "postgres")]
 pub use postgres::connect as connect_postgres;

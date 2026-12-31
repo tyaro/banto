@@ -98,6 +98,13 @@ embed-resource = "3.0"
 # create-admin` (admin-template-core, Unix only). Already in Cargo.lock as a
 # transitive dependency (0.2.191), so no crate is added; keep them equal.
 libc = "0.2"
+# Issue #1357 (ADR-0046, conventions §3's "依存を足す側の例外"): `banto-storage`
+# registers the SQL function `banto_fold` on SQLite connections, which sqlx has
+# no safe API for (`sqlite3_create_function_v2`). Only `banto-storage` uses it,
+# inside its `sqlite` feature. Already in Cargo.lock through sqlx (0.40.0), so
+# no crate is added; `links = "sqlite3"` makes a second version fail the build,
+# so move this together with sqlx. No default features: sqlx picks them.
+libsqlite3-sys = { version = "0.40", default-features = false }
 banto-core = { path = "crates/banto-core" }
 banto-storage = { path = "crates/banto-storage" }
 banto-server = { path = "crates/banto-server" }

@@ -1,0 +1,7 @@
+- feat(storage): SQLite の接続に、検索の表記ゆれを畳む SQL の関数 `banto_fold` を登録するようにした（#1357。[ADR-0046](docs/adr/0046-sqlite-search-function.md)）。中身は `banto_core::search_fold::fold` を呼ぶだけ。`banto_storage::sqlite::connect`・`connect_memory`（`Db::connect_sqlite`・`connect_sqlite_memory`）が開くプールは、どの物理接続にも自動で登録する。自分でプールを作る場合のために、登録だけの関数 `banto_storage::sqlite::register_search_functions`（別名 `banto_storage::register_sqlite_search_functions`）を公開した。このために `banto-storage` が `libsqlite3-sys` を直接の依存にした（feature `sqlite` の内側だけ。sqlx が引く 0.40.0 と同じ版で、`Cargo.lock` の crate は増えない）。`unsafe` は `crates/banto-storage/src/sqlite_search_fn.rs` の 1 ファイルだけ。まだどの検索の SQL もこの関数を使っていないので、アプリの動きは変わらない。
+  - **消費側への注意**: 今すぐの追従は、下の 1 つ目に当たる場合だけ。
+    - `libsqlite3-sys` を自分の `Cargo.toml` で直接指定している下流は、今までどおり banto と同じ版（0.40）にそろえる。`links = "sqlite3"` なので、ずれると黙って 2 つの SQLite が入るのではなく、ビルドが失敗する。
+    - SQLite のプールを自分で作っている下流（`SqlitePoolOptions` を直接使う。`banto_storage::sqlite::connect`・`Db::connect_sqlite` を通らない）は、この版では何もしなくてよい。後の版で検索が `banto_fold` を使い始めると、登録していない接続の一覧の検索は `no such function: banto_fold` で失敗するので、そのときまでに `after_connect` へ 1 行足す: `.after_connect(|conn, _meta| Box::pin(banto_storage::sqlite::register_search_functions(conn)))`。先に足しておいても害は無い。
+    - `banto_fold` を表の定義（索引・生成列・トリガー・ビュー・`CHECK`）には使わない。使うと、関数を登録していない道具（`sqlite3` コマンドなど）でその DB を書けなくなる。
+  - **A（crate を依存に取る）**: 上の注意のほかに変更は要らない。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い（テンプレートの `Cargo.toml` は変えていない）。

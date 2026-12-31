@@ -20,7 +20,7 @@
 - 列ごとに選ぶ。既にある `text_column` は今のまま（畳まない）で、見本と生成器が出す新しいリソースは畳む。
 - 理由: migration・既存の行の埋め直し・書き込み口の直しが要らない。規則を後で変えても、データを書き換えなくてよい。
   10 万行での実測は、今の 74〜107 ミリ秒に対して 141〜166 ミリ秒（§4）。登録を忘れた接続は「関数が無い」と**はっきり失敗する**。
-- 代わりに払うもの: SQLite の関数の登録に `unsafe` が 40 行ほどと、`libsqlite3-sys` の直接の依存（`Cargo.lock` には既にある。
+- 代わりに払うもの: SQLite の関数の登録の `unsafe`（1 ファイル。試作は 40 行ほど、実装は説明を含めて 360 行ほど）と、`libsqlite3-sys` の直接の依存（`Cargo.lock` には既にある。
   ADR を書く）。PostgreSQL の式は作業機で動かせていない（CI で確かめる）。
 
 ## 2. 決めたこと
@@ -129,6 +129,7 @@
 
 - **表の大きさ**: 全角の英数字・記号とひらがなは符号位置の足し引きで済む。表が要るのは、半角カナ 61 字の並び、濁点の 26 組
   （`ヰヱヽ` に濁点の付いた `ヸヹヾ` を含む）、半濁点の 5 組だけ。スクラッチの Rust は、畳む関数が 50 行ほど、SQLite への登録が 40 行ほど（`unsafe` はここだけ）。TypeScript も同じ大きさ。
+  実装の登録（`crates/banto-storage/src/sqlite_search_fn.rs`）は、§9 の FFI の条件と各 `unsafe` の説明を入れて 360 行ほどになった。
 - **`unicode-normalization` を足す場合**: `Cargo.lock` には 0.1.25 があるが、`sqlx-postgres` → `stringprep` の経路だけ
   （`cargo tree -i` で確かめた）。SQLite だけの既定のビルドには入っていないので、足すと crate が増える。そのうえ NFKC は
   ひらがなとカタカナを揃えず、§3 の「入れない」の組み文字まで変えるので、結局は自前の表と除外の表が要る。
@@ -161,10 +162,19 @@
   その列のクイック検索・「含む」・「始まる」だけを畳む。検索語は Rust で畳む → エスケープ → バインド。API の形（`ListParams`）は変えない。
   新しい口は無いので、REST と Tauri は同じサービスを通って同じ結果になる（conventions §1）。
 - **SQLite**: `banto_storage::sqlite::connect`・`connect_memory`（`crates/banto-storage/src/sqlite.rs:20`・`:35`）が、プールの
-  `after_connect` で関数を登録する。下流が自分でプールを作る場合のために、登録だけの関数も公開する。SQL は
+  `after_connect` で関数を登録する。下流が自分でプールを作る場合のために、登録だけの関数も公開する
+  （`banto_storage::sqlite::register_search_functions`。自作のプールの `after_connect` に 1 行で書く）。SQL は
   `banto_fold(CAST(列 AS TEXT)) LIKE ? ESCAPE '\'`。関数は `SQLITE_DETERMINISTIC` と `SQLITE_INNOCUOUS` を付け、`NULL` は `NULL` を返し、panic を外へ出さない。
   **この関数を表の定義（索引・生成列・トリガー・ビュー）には使わない**。使うと、関数を登録していない道具（`sqlite3` コマンド、
   バックアップの検証の接続）でその DB を書けなくなる。
+  **実装で決めたこと**（§12 の 4）: UTF-8 として不正なバイト（BLOB や壊れた文字の列）は、不正な所を U+FFFD に置き換えてから畳む
+  （1 行の壊れた値で一覧の問い合わせ全体を失敗させない）。
+  **保証しないこと**: 途中に NUL を含む値と、UTF-8 として不正な値の検索は、4 つの実装の一致の対象にしない（SQLite は NUL を
+  含む文字列の式の結果を定めていない。U+FFFD で探すと、置き換えた別々の値に当たる）。Rust 側のメモリ不足と `panic = "abort"` の
+  ビルドの panic は、SQLite のエラーにはならずプロセスが止まる。数値はそのまま渡しても `CAST(… AS TEXT)` と同じ結果になる。
+  登録の失敗は、`connect`・`connect_memory` では理由つきのエラーになる。ただし sqlx のプールは `after_connect` の失敗を
+  「その接続を捨てて、取得の期限（既定 30 秒）までやり直す」と扱うので、エラーが返るのは期限の後になる。自作のプールでは
+  理由は `tracing` のログにだけ出て、呼び出し側には `PoolTimedOut` が返る（どちらも、関数の無い接続が渡ることは無い）。
 - **PostgreSQL**: `translate(CAST(列 AS TEXT), 元, 先)` で 1 文字ずつの対応（全角の英数字、半角カナと半角の濁点、ひらがな、ASCII と
   全角の大文字 → ASCII の小文字）を 1 回で済ませ、濁点・半濁点の 31 組を `replace` の入れ子で合成する。元と先の文字列は
   Rust の表から作る（表の公開はその PR で行う）。畳む列には `LOWER` をかけない（ロケール次第なので）。
