@@ -212,7 +212,10 @@ fn read_expression(
         sql.open,
         format!("{}translate(CAST(", "replace(".repeat(pairs))
     );
-    let rest = sql.close.strip_prefix(" AS TEXT), ").expect("the cast");
+    let rest = sql
+        .close
+        .strip_prefix(" AS TEXT) COLLATE \"C\", ")
+        .expect("the cast");
     let (from, rest) = read_literal(rest);
     let (to, mut rest) = read_literal(rest.strip_prefix(", ").expect("a comma"));
     rest = rest.strip_prefix(')').expect("the end of translate");
@@ -668,7 +671,7 @@ mod postgres_tests {
         );
         let sql = builder.sql().as_str().to_string();
         assert_eq!(sql, expected);
-        assert!(sql.contains("translate(CAST(name AS TEXT), E'"));
+        assert!(sql.contains("translate(CAST(name AS TEXT) COLLATE \"C\", E'"));
         // The words of the request are bound, never written into the SQL.
         assert!(!sql.contains("OR 1=1"));
     }
@@ -801,6 +804,69 @@ mod postgres_tests {
                 .unwrap_or_else(|err| panic!("{case}: {err}"));
             assert_eq!(hit, case["match"].as_bool().expect("match"), "{case}");
         }
+    }
+
+    /// A column with a nondeterministic collation (here one that ignores case
+    /// and accents) is folded and compared like any other: the expression sets
+    /// its own collation. `code` is a plain text column and keeps the default
+    /// collation, since its `LIKE` is not changed here.
+    #[tokio::test]
+    async fn a_nondeterministic_collation_of_the_column_does_not_matter() {
+        let Some(pool) = pool_or_skip().await else {
+            return;
+        };
+        let table = "lq_pg_fold_nondet";
+        seed(&pool, table).await;
+        for sql in [
+            "CREATE COLLATION IF NOT EXISTS lq_pg_fold_ci \
+             (provider = icu, locale = 'und-u-ks-level1', deterministic = false)",
+            "ALTER TABLE lq_pg_fold_nondet \
+             ALTER COLUMN name TYPE TEXT COLLATE lq_pg_fold_ci, \
+             ALTER COLUMN note_text TYPE TEXT COLLATE lq_pg_fold_ci",
+            "INSERT INTO lq_pg_fold_nondet (id, name, note_text, code, price) \
+             VALUES (99, 'É', NULL, '-', 0)",
+        ] {
+            sqlx::query(sql).execute(&pool).await.expect(sql);
+        }
+        let columns = fixture::columns();
+        let filter = |op: FilterOp, value: &str| ListParams {
+            filters: vec![FilterState {
+                field: "name".to_string(),
+                op,
+                value: json!(value),
+            }],
+            ..Default::default()
+        };
+
+        // The column really has that collation: `=` still follows it.
+        let equal = ids(&pool, table, &columns, &filter(FilterOp::Eq, "é")).await;
+        assert!(equal.contains(&99), "the collation is not in effect");
+        // The folded comparisons do not.
+        for op in [FilterOp::Contains, FilterOp::StartsWith] {
+            let found = ids(&pool, table, &columns, &filter(op, "é")).await;
+            assert!(!found.contains(&99), "{op:?}");
+            let found = ids(&pool, table, &columns, &filter(op, "É")).await;
+            assert!(found.contains(&99), "{op:?}");
+        }
+
+        sqlx::query("DELETE FROM lq_pg_fold_nondet WHERE id = 99")
+            .execute(&pool)
+            .await
+            .expect("delete");
+        // The other operators (`eq`, ...) follow the column's collation.
+        let mut asked = 0;
+        for (name, params, expected) in fixture::cases() {
+            let folded_only = params
+                .filters
+                .iter()
+                .all(|f| matches!(f.op, FilterOp::Contains | FilterOp::StartsWith));
+            if folded_only {
+                let found = ids(&pool, table, &columns, &params).await;
+                assert_eq!(found, expected, "{name}");
+                asked += 1;
+            }
+        }
+        assert!(asked > 30, "the fixture lost its folded cases");
     }
 
     /// The constants read the same with `standard_conforming_strings` off

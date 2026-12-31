@@ -187,10 +187,13 @@
   - 表の公開は `banto_core::search_fold::single_char_mappings()`（1 文字の置き換えの組）と `mark_compositions()`
     （元のカナ・点・合成先の 31 組）。`banto-core` の試験が、全ての Unicode の文字について、この 2 つの表だけで作った
     「`translate` → `replace`」が `fold` と同じ結果になることと、1 文字の置き換えが表と一致することを確かめる。
-  - PostgreSQL の式は `replace(…replace(translate(CAST(列 AS TEXT), E'元', E'先'), E'ガ', E'ガ')…)`。プロセスで 1 回だけ作って使い回す
+  - PostgreSQL の式は `replace(…replace(translate(CAST(列 AS TEXT) COLLATE "C", E'元', E'先'), E'ガ', E'ガ')…)`。プロセスで 1 回だけ作って使い回す
     （`list_query.rs` の `postgres_fold`）。定数は全て `E'…'` で、`\` と `'` を 2 つ重ねて書く。この形は
     `standard_conforming_strings` と `backslash_quote` の設定に左右されない。同じ理由で、畳む列の `LIKE` は `ESCAPE E'\\'` と書く
     （今までの `text_column` の `ESCAPE '\'` は変えていない。こちらは `standard_conforming_strings = off` では元から動かない）。
+  - 照合順序は式の中で `COLLATE "C"` に固定し、列のものを引き継がない。列が非決定的な照合（大小やアクセントを無視する ICU の照合など）を
+    持つと、PostgreSQL 16 では `replace` と `LIKE` がエラーになり、後の版では `É` と `é` が当たり得るため。`eq`・並べ替えと、
+    `text_column` の `LIKE` は変えていない（`text_column` は、そのような列では PostgreSQL 16 で元からエラーになる）。
   - 検索語は `fold` → `%`・`_`・`\` のエスケープ → `%` を付ける → バインド。`fold` は文字を消さないので、畳んだ結果が空になるのは
     元が空のときだけで、空の語の扱いは `text_column` と同じ（クイック検索は検索なし、`contains` の空は NULL 以外の全部）。
   - 畳む列では `É` と `é` は別の字（`text_column` は `LOWER` を通すので、PostgreSQL ではロケール次第で同じになる）。

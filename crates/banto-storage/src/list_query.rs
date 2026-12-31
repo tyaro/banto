@@ -778,7 +778,12 @@ impl_list_query!(
 /// The fold of `banto_core::search_fold` as a PostgreSQL expression (Issue
 /// #1357, docs/design/search-normalization-design.md §7): one `translate` for
 /// the character-by-character step and one `replace` per kana + mark pair,
-/// around `CAST(column AS TEXT)`.
+/// around `CAST(column AS TEXT) COLLATE "C"`.
+///
+/// The collation is explicit so that it does not come from the column: with a
+/// nondeterministic one, `replace` and `LIKE` fail on PostgreSQL 16, and a
+/// later version could match characters the fold keeps apart (`É` / `é`).
+/// `"C"` compares the folded text character by character, on every server.
 ///
 /// Nothing here is written by hand: the characters come from
 /// `banto_core::search_fold::single_char_mappings` and `mark_compositions`,
@@ -837,7 +842,7 @@ mod postgres_fold {
         let mut open = "replace(".repeat(tables.pairs.len());
         open.push_str("translate(CAST(");
         let mut close = format!(
-            " AS TEXT), {}, {})",
+            " AS TEXT) COLLATE \"C\", {}, {})",
             literal(&tables.from),
             literal(&tables.to)
         );
