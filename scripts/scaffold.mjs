@@ -87,7 +87,7 @@ const BANTO_CONTACT_DOCS = [
 	},
 	{
 		path: 'CONTRIBUTING.md',
-		sha256: '85d63440c707cb5062d452326d20def801fbfb6af3a77564ae5e30098bc6b258',
+		sha256: 'c5cdd4ca3e385e1fd439bfabce8cb81ef79a0fb899c8351d8d555b2e395c8011',
 		contact: 'github.com/tyaro/banto/issues',
 		notices: [
 			{
@@ -3324,6 +3324,8 @@ function removeBantoReleaseOnly() {
  * 窓口の文書（BANTO_CONTACT_DOCS）のうち、残すものの path（#1340）。書き込みの前に呼ぶ。
  * - 本体のまま: 消す。ただし残る文書（書き換えた README など）がまだそれを指していれば、リンクが切れるので何も変えずに止める。
  * - 書き換え済み: README の案内ごと残す。banto の報告先が残っていれば知らせる。
+ *   ほかの本体専用のもの（changelog.d/ など）へのリンクが残っていれば、同じく何も変えずに止める
+ *   （check-doc-links は派生アプリでこのリンク切れを許すので、ここで見つける）。
  */
 function keptContactDocs() {
 	const read = (rel) => {
@@ -3355,6 +3357,18 @@ function keptContactDocs() {
 			fail(
 				`${linking.join('・')} が ${doc.path} を指していますが、${doc.path} は banto の報告先のままなので消す対象です。` +
 					`${doc.path} を自分のアプリの内容に書き換えるか、${linking.join('・')} の案内を消してから、もう一度実行してください（何も変更していません）。`
+			);
+	}
+	const goneToo = BANTO_RELEASE_ONLY.map((e) => e.path).filter(
+		(p) => !BANTO_CONTACT_DOCS.some((d) => d.path === p) && fs.existsSync(path.join(repoRoot, p))
+	);
+	for (const rel of kept) {
+		const links = [...read(rel).matchAll(/\]\((?:\.\/)?([^)#\s]+)/g)].map((m) => m[1]);
+		const broken = goneToo.filter((p) => links.some((l) => l === p || l.startsWith(`${p}/`)));
+		if (broken.length > 0)
+			fail(
+				`${rel} が ${broken.join('・')} を指していますが、banto 本体専用なので消す対象です。` +
+					`${rel} からその案内（日本語・英語の両方）を消してから、もう一度実行してください（何も変更していません）。`
 			);
 	}
 	return kept;

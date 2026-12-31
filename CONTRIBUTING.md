@@ -21,7 +21,7 @@ Banto は個人で保守しています。返答や対応の期限は約束で�
 
 出す前に確かめること:
 
-- [ ] Issue で方針が決まっていて、PR の本文にその番号を書いた
+- [ ] Issue で方針が決まっていて、PR の本文にその番号を書いた（誤字やリンク切れのような小さな直しを除く）
 - [ ] [docs/conventions.md](docs/conventions.md) の不変条件を守っている
 - [ ] 変えた動きを確かめる試験を足した
 - [ ] `pnpm format:check`・`pnpm lint`・`pnpm check`・`pnpm test` が通る（Rust を変えたら `cargo test` も）
@@ -39,7 +39,8 @@ This project is maintained by one person, so response times are not guaranteed.
 - **Vulnerabilities**: do not open an issue or pull request. Follow [SECURITY.md](SECURITY.md).
 - **Pull requests**: please open an issue and agree on the approach first. Pull requests without prior
   discussion may be closed. Small fixes such as typos and broken links are fine without one.
-- Before opening a pull request, go through the checklist above: the invariants in
+- Before opening a pull request, go through the checklist above: the number of the agreed issue
+  in the description (except for small fixes), the invariants in
   [docs/conventions.md](docs/conventions.md), tests for changed behavior, `pnpm format:check`, `pnpm lint`,
   `pnpm check` and `pnpm test` (plus `cargo test` for Rust), and a [changelog.d/](changelog.d/README.md) entry
   if users are affected.

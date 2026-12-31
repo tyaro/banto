@@ -98,7 +98,8 @@ Banto は**コピーして使う**前提のテンプレート（[template-scope.
 - `fixtures/external-consumer/`・`changelog.d/` と、それぞれのスクリプト
 - `SECURITY.md`（脆弱性の報告先）・`CONTRIBUTING.md`（Issue・プルリクエストの受け方）と、README の日本語版・英語版に
   あるその案内。どちらも窓口が banto のもの。書き換えた文書は案内ごと残し、banto の報告先が残っていれば警告する。
-  消す文書を、書き換えた README や残す文書が指したままなら、何も変えずに止まる
+  消す文書を、書き換えた README や残す文書が指したままなら、何も変えずに止まる。残す文書に `changelog.d/` など、
+  ほかの本体専用のものへのリンクが残っているときも同じ
 
 scaffold を使わず rename だけのコピーでは、これらは残る。上の 4 つのワークフローは
 `github.repository == 'tyaro/banto'` のときだけ走るので、何もしない（要らなければ消してよい）。

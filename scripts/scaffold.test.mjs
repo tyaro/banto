@@ -690,6 +690,24 @@ test('残す CONTRIBUTING.md が、消す SECURITY.md を指すなら、何も�
 	});
 });
 
+test('報告先だけを書き換えた CONTRIBUTING.md に changelog.d/ への案内が残るなら、何も変えずに止める（#1340）', () => {
+	const own = (s) => s.replaceAll('github.com/tyaro/banto', 'github.com/me/my-app');
+	const docs = { 'SECURITY.md': own, 'CONTRIBUTING.md': own };
+	withContactDocs(docs, (res, before, read, dir) => {
+		assert.equal(res.status, 1, res.stdout);
+		assert.match(res.stderr, /CONTRIBUTING\.md が changelog\.d を指しています/);
+		for (const [rel, text] of Object.entries(before)) assert.equal(read(rel), text, rel);
+		assert.ok(fs.existsSync(path.join(dir, 'changelog.d/README.md')));
+	});
+	// 案内の通りに日本語・英語の両方から消せば、両方の文書を残して通る。
+	const noLink = (s) => own(s).replaceAll('[changelog.d/](changelog.d/README.md)', 'CHANGELOG.md');
+	withContactDocs({ ...docs, 'CONTRIBUTING.md': noLink }, (res, before, read, dir) => {
+		assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+		for (const rel of ['SECURITY.md', 'CONTRIBUTING.md']) assert.equal(read(rel), before[rel], rel);
+		assert.ok(!fs.existsSync(path.join(dir, 'changelog.d')));
+	});
+});
+
 test('チャートと dock を外す minimal では、ダッシュボードの登録・KPI・ページにその参照（未使用警告の元）が残らない', () => {
 	// #716 W1: ページはチャートを import しない。チャートは登録の行 + 部品のファイルで、
 	// scaffold は `[scaffold:charts]` / `[scaffold:dock]` の領域と部品を消す。
