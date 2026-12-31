@@ -906,6 +906,10 @@ URL の文法はこれだけ。汎用の `?filter=` のように条件を組む�
 
 1 件の単票と一覧を `@banto/report` で印刷する手順は [print-reports.md](print-reports.md)。
 
+## 状態遷移と承認（任意、Issue #1367）
+
+下書き → 申請 → 承認／差し戻しのように、状態を専用の口でだけ変える手順は [approval-workflow.md](approval-workflow.md)。
+
 ## 検証
 
 ```bash
