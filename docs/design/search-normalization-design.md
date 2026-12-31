@@ -158,7 +158,7 @@
 
 ## 7. DB ごとの作り
 
-- **共通**: 畳む関数は `banto-core`（IO なし）に置く。`banto-storage` に `ColumnMap::folded_text_column`（見込み）を足し、
+- **共通**: 畳む関数は `banto-core`（IO なし）に置く。`banto-storage` に `ColumnMap::folded_text_column` を足し、
   その列のクイック検索・「含む」・「始まる」だけを畳む。検索語は Rust で畳む → エスケープ → バインド。API の形（`ListParams`）は変えない。
   新しい口は無いので、REST と Tauri は同じサービスを通って同じ結果になる（conventions §1）。
 - **SQLite**: `banto_storage::sqlite::connect`・`connect_memory`（`crates/banto-storage/src/sqlite.rs:20`・`:35`）が、プールの
@@ -180,6 +180,37 @@
   Rust の表から作る（表の公開はその PR で行う）。畳む列には `LOWER` をかけない（ロケール次第なので）。
   `translate`・`replace`・`lower`・`normalize` の説明は公式の文書（16 版）で読んだ。`normalize(x, NFKC)` は
   「サーバーの文字コードが UTF8 のときだけ」で、§3 の「入れない」まで変えるので使わない。
+  **実装で決めたこと**（§12 の 5）:
+  - 名前は `ColumnMap::folded_text_column(field, sql_column)`。`text_column` と同じくクイック検索の対象で、`text_columns()` にも
+    含まれる。畳むのはクイック検索・`contains`・`starts_with` だけで、`eq`・`in`・`between`・並べ替えは `column` と同じ。
+    同じ field を `column`・`text_column`・`folded_text_column` で登録し直すと、後のものが勝つ。`ColumnMap::is_folded(field)` で確かめられる。
+  - 表の公開は `banto_core::search_fold::single_char_mappings()`（1 文字の置き換えの組）と `mark_compositions()`
+    （元のカナ・点・合成先の 31 組）。`banto-core` の試験が、全ての Unicode の文字について、この 2 つの表だけで作った
+    「`translate` → `replace`」が `fold` と同じ結果になることと、1 文字の置き換えが表と一致することを確かめる。
+  - PostgreSQL の式は `replace(…replace(translate(CAST(列 AS TEXT) COLLATE "C", E'元', E'先'), E'ガ', E'ガ')…)`。プロセスで 1 回だけ作って使い回す
+    （`list_query.rs` の `postgres_fold`）。定数は全て `E'…'` で、`\` と `'` を 2 つ重ねて書く。この形は
+    `standard_conforming_strings` と `backslash_quote` の設定に左右されない。同じ理由で、畳む列の `LIKE` は `ESCAPE E'\\'` と書く
+    （今までの `text_column` の `ESCAPE '\'` は変えていない。こちらは `standard_conforming_strings = off` では元から動かない）。
+  - 照合順序は式の中で `COLLATE "C"` に固定し、列のものを引き継がない。列が非決定的な照合（大小やアクセントを無視する ICU の照合など）を
+    持つと、PostgreSQL 16 では `replace` と `LIKE` がエラーになり、後の版では `É` と `é` が当たり得るため。`eq`・並べ替えと、
+    `text_column` の `LIKE` は変えていない（`text_column` は、そのような列では PostgreSQL 16 で元からエラーになる）。
+  - 検索語は `fold` → `%`・`_`・`\` のエスケープ → `%` を付ける → バインド。`fold` は文字を消さないので、畳んだ結果が空になるのは
+    元が空のときだけで、空の語の扱いは `text_column` と同じ（クイック検索は検索なし、`contains` の空は NULL 以外の全部）。
+  - 畳む列では `É` と `é` は別の字（`text_column` は `LOWER` を通すので、PostgreSQL ではロケール次第で同じになる）。
+  - PostgreSQL の式は、サーバーの文字コードが UTF8 であることを前提にする（定数にかなと全角の字をそのまま書く）。
+- **SQLite の実測**（§12 の 5。`banto-storage` の `append_list_where`・`apply_list_params` が作る SQL をそのまま使った。作業機、
+  リリースビルド、バンドルの SQLite 3.54.1、ファイル DB、10 万行、文字の列 2 つ（平均 23 字と 26 字）のクイック検索、5 回のうち最良。
+  ほかのビルドが動いている中で測ったので、目安）:
+
+  | 検索語（当たる数: `text_column` / 畳む列） | 件数 `text_column` | 件数 畳む列 | 1 ページ（100 行）`text_column` | 1 ページ 畳む列 |
+  | ------------------------------------------ | ------------------ | ----------- | ------------------------------- | --------------- |
+  | `アブラ`（40,165 / 80,434）                | 77 ミリ秒          | 136 ミリ秒  | 0.5 ミリ秒                      | 0.5 ミリ秒      |
+  | `widget`（40,170 / 65,305）                | 62 ミリ秒          | 134 ミリ秒  | 0.5 ミリ秒                      | 0.5 ミリ秒      |
+  | `ｹｰﾌﾞﾙ 0`（508 / 991）                     | 78 ミリ秒          | 191 ミリ秒  | 20 ミリ秒                       | 19 ミリ秒       |
+  | `zzzz`（0 / 0）                            | 66 ミリ秒          | 171 ミリ秒  | 61 ミリ秒                       | 165 ミリ秒      |
+
+  件数（全行を読む）は `text_column` の 1.8〜2.6 倍。1 ページは、当たりが多ければ 100 行で止まるので差が無く、当たりが無いと
+  件数と同じだけかかる。§4 のスクラッチの数字（1.3〜2.2 倍）と同じ桁。
 - **推測（確かめていない）**: PostgreSQL の式の速さ。`translate`・`replace` が式の索引に使えること（`pg_trgm` の GIN 索引は
   `LIKE` を速くすると文書にあるが、式の索引との組み合わせは書かれていない）。大きな表で遅ければ、その列だけ (d) か索引に進む。
 - **大文字と小文字**: 畳む列では、どの実装も ASCII と全角の英字だけを小文字にする（§3）。TypeScript は `toLowerCase` を使わず、
@@ -198,6 +229,14 @@
 
 - 畳む規則の fixture を 4 つの実装で通す（§6）。`list-search-parity.json` に、畳む列と畳まない列の例を足す
   （SQLite・PostgreSQL・InMemory・一覧のクライアント側）。PostgreSQL は CI（`postgres:16`）で走る。
+  **実装で変えたこと**（§12 の 5）: 例は `list-search-parity.json` に足さず、別のファイル
+  `crates/banto-storage/testdata/list-search-fold-parity.json`（`textFields` と `foldedFields`、行、例）に置いた。
+  InMemory と一覧のクライアントは列ごとの指定をまだ持たない（§12 の 6）ので、同じファイルに足すと、その 2 つの試験が落ちるか、
+  畳む例だけを読み飛ばす分岐が要る。6 の PR で、この 2 つが同じファイルを読む。今読むのは `banto-storage` の SQLite と PostgreSQL の試験。
+- PostgreSQL の式は 3 通りに確かめる（`crates/banto-storage/src/list_query_fold_tests.rs`）。(1) SQL の文字列: 定数を読み戻すと
+  `banto-core` の表と同じ。(2) `translate` と `replace` を Rust で模したものが、対応表の全文字・31 組・BMP の全文字・fixture で
+  `fold` と同じ（`replace` の順を変えても同じ）。(3) 実際のサーバーで同じ入力と fixture（`BANTO_TEST_PG_URL` があるときだけ。
+  CI の `storage-postgres` ジョブが `postgres:16` で走らせる。手元には PostgreSQL が無いので、(3) は CI でだけ確かめられる）。
 - 全角の `％`・`＿`・`＼` が、畳んだ後も文字として当たること。関数を登録していない接続がエラーになること。
 - 畳まない列（既にある `text_column`）の結果が、今の fixture のまま変わらないこと。
 - 「条件に合う全部」の件数と、一括削除・一括編集が集める ID の数が同じこと（畳む語で）。
@@ -230,14 +269,19 @@
 2. `banto-core` に畳む関数と fixture（動きは変わらない）。
 3. TypeScript の畳む関数（原本と写し、写しの検査、fixture の試験。動きは変わらない）。
 4. `banto-storage`: SQLite の関数の登録（`connect` と公開の登録関数）。
-5. `banto-storage`: `folded_text_column` と、SQLite・PostgreSQL の SQL。共通の契約に例を足す。
+5. `banto-storage`: `folded_text_column` と、SQLite・PostgreSQL の SQL。共通の契約に例を足す
+   （例は別の fixture `list-search-fold-parity.json`。§9）。どの列もまだ畳む指定をしていないので、動きは変わらない。
 6. `@banto/grid-svelte` と InMemory の列ごとの指定。
 7. テンプレートの見本（`items`・`quotes`・ごみ箱）を有効にし、README とレシピに書く。
 8. 生成器（畳む指定。新しく生成するリソースの既定）。
 
 ## 13. 確かめていないこと
 
-- PostgreSQL での速さと、PostgreSQL の式が Rust の関数と同じ結果を出すこと（式はまだ書いていない。5 の PR の CI で確かめる）。
+- PostgreSQL での速さ。PostgreSQL の式が Rust の関数と同じ結果を出すことは、手元では SQL の文字列と Rust で模した評価でだけ
+  確かめた。実際のサーバーでの試験は書いたが、走るのは CI（`storage-postgres`）だけ（§9）。
+- サーバーの文字コードが UTF8 でない PostgreSQL（式の定数にかなと全角の字を書くので、表せない文字コードではエラーになるはず）。
+- `standard_conforming_strings = off` の PostgreSQL で動くのは畳む列の比較だけ（試験も畳む列だけ）。`text_column` の
+  `ESCAPE '\'` は元からこの設定では動かず、今回は変えていない。
 - デスクトップ版（`src-tauri`）のビルドで関数の登録が動くこと（スクラッチは `tokio` と sqlx だけの小さなプログラム）。
 - 長い文字の列（監査の `detail` のような JSON）や、10 万行を大きく超える表での関数の速さ。
 - sqlx の次の版が、関数の登録の安全な口を持つかどうか（0.9.1 には無い）。

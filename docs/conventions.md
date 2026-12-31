@@ -524,6 +524,12 @@ ADR-0018 §5）。transport の注入の形はレビューで担保する。
   どれかが大文字小文字を無視して含む行（`%`・`_`・`\` は文字どおり、NULL は当たらない）。空・空白だけの語は
   検索なし、filters とは AND。列名は `ColumnMap` 経由、語はバインドする。共通の fixture
   `crates/banto-storage/testdata/list-search-parity.json` を SQL（SQLite・PostgreSQL）・InMemory・grid のテストが読む。
+  **畳む列（`ColumnMap::folded_text_column`、#1357）**: この列のクイック検索・`contains`・`starts_with` だけは、列と語の両方を
+  `banto_core::search_fold::fold` の規則で畳んで比べる（半角と全角、ひらがなとカタカナ。大小は ASCII と全角の英字だけ）。
+  語は Rust で畳む → `%`・`_`・`\` をエスケープ → バインドの順（逆にすると全角の `％`・`＿`・`＼` がワイルドカードとして効く）。
+  列は SQLite が関数 `banto_fold`、PostgreSQL が `banto-core` の表から作る `translate`・`replace` の式で畳む（表を手で写さない）。
+  例は別の fixture `crates/banto-storage/testdata/list-search-fold-parity.json` に置く（今は SQL の試験だけが読む。InMemory と
+  grid は、列ごとの指定を足すときに同じファイルを読む）。
   **境界（`asOfId`）付きの一覧**（Issue #248、[ADR-0015](adr/0015-snapshot-list-resource.md)）:
   通知なしに行が増減する一覧（監査ログ）は `@banto/admin-core` の
   `SnapshotListResource` で読み、サーバー側は次を守る — 境界の決定・行・件数を

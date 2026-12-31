@@ -1,0 +1,464 @@
+{
+  "$comment": "Shared contract of the folded text columns (Issue #1357, docs/design/search-normalization-design.md §3, §9). `textFields` are the text columns the quick search looks in; those also in `foldedFields` compare the quick search and the `contains` / `starts_with` filters on folded text (SQL: ColumnMap::folded_text_column; the rule is banto-core's search_fold::fold, fixture crates/banto-core/testdata/search-fold-parity.json). The term is trimmed, folded, and then % _ \\ are matched literally. `code` is a plain text column (ColumnMap::text_column): it keeps the contract of list-search-parity.json and is not folded. Every other filter (`eq`, `in`, ...) is exact on every column. Only ASCII and full-width A-Z lose their case in a folded column. `price` is a number. A file of its own, next to list-search-parity.json, because the InMemory provider and the grid cannot mark a column as folded yet: that file's readers must keep passing unchanged, and this one is to be read by them too once they can. Asserted by banto-storage (SQLite + PostgreSQL, list_query.rs). `expectedIds` are in id order. Written by hand: do not regenerate the expected ids from an implementation. No case relies on the case of a non-ASCII letter in the plain column (SQLite and PostgreSQL differ there).",
+  "textFields": ["name", "note", "code"],
+  "foldedFields": ["name", "note"],
+  "rows": [
+    {
+      "id": 1,
+      "name": "ｱﾌﾞﾗ取り紙",
+      "note": "Ｗｉｄｇｅｔ\u3000Ａ１",
+      "code": "ab-1",
+      "price": 10
+    },
+    {
+      "id": 2,
+      "name": "あぶらとり",
+      "note": "widget a2",
+      "code": "ab-2",
+      "price": 20
+    },
+    {
+      "id": 3,
+      "name": "アブラ",
+      "note": null,
+      "code": "ab-3",
+      "price": 30
+    },
+    {
+      "id": 4,
+      "name": "アフラ",
+      "note": "100％ Off",
+      "code": "x%4",
+      "price": 40
+    },
+    {
+      "id": 5,
+      "name": "か\u3099っこう",
+      "note": "sale＿item",
+      "code": "x_5",
+      "price": 50
+    },
+    {
+      "id": 6,
+      "name": "ガッコウ",
+      "note": "path C:＼temp",
+      "code": "ｶﾞ",
+      "price": 60
+    },
+    {
+      "id": 7,
+      "name": "Élan",
+      "note": "サーバー",
+      "code": "z7",
+      "price": 70
+    },
+    {
+      "id": 8,
+      "name": "élan",
+      "note": "サ-バ-",
+      "code": "ｻｰﾊﾞ",
+      "price": 80
+    },
+    {
+      "id": 9,
+      "name": "ﾊﾟﾘ",
+      "note": "",
+      "code": "パリ",
+      "price": 90
+    },
+    {
+      "id": 10,
+      "name": "ハリ",
+      "note": "a\u3000b",
+      "code": "pa-10",
+      "price": 100
+    }
+  ],
+  "cases": [
+    {
+      "name": "no search",
+      "search": null,
+      "expectedIds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    },
+    {
+      "name": "a term of full-width spaces only is no search",
+      "search": "\u3000 \u3000",
+      "expectedIds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    },
+    {
+      "name": "katakana finds half-width kana and hiragana",
+      "search": "アブラ",
+      "expectedIds": [1, 2, 3]
+    },
+    {
+      "name": "half-width kana finds the others",
+      "search": "ｱﾌﾞﾗ",
+      "expectedIds": [1, 2, 3]
+    },
+    {
+      "name": "hiragana finds the others",
+      "search": "あぶら",
+      "expectedIds": [1, 2, 3]
+    },
+    {
+      "name": "a kana without its dakuten is another word",
+      "search": "アフラ",
+      "expectedIds": [4]
+    },
+    {
+      "name": "kanji and kana together",
+      "search": "取り",
+      "expectedIds": [1]
+    },
+    {
+      "name": "katakana inside a hiragana value",
+      "search": "トリ",
+      "expectedIds": [2]
+    },
+    {
+      "name": "full-width upper case finds ASCII and full-width",
+      "search": "ＷＩＤＧＥＴ",
+      "expectedIds": [1, 2]
+    },
+    {
+      "name": "ASCII lower case finds full-width",
+      "search": "widget",
+      "expectedIds": [1, 2]
+    },
+    {
+      "name": "a full-width space inside the term is a space",
+      "search": "widget\u3000a",
+      "expectedIds": [1, 2]
+    },
+    {
+      "name": "a space finds a full-width space",
+      "search": "a b",
+      "expectedIds": [10]
+    },
+    {
+      "name": "runs of spaces are not collapsed",
+      "search": "a  b",
+      "expectedIds": []
+    },
+    {
+      "name": "full-width digits",
+      "search": "１００",
+      "expectedIds": [4]
+    },
+    {
+      "name": "ASCII case in the term",
+      "search": "OFF",
+      "expectedIds": [4]
+    },
+    {
+      "name": "percent is literal",
+      "search": "%",
+      "expectedIds": [4]
+    },
+    {
+      "name": "a full-width percent is a literal percent",
+      "search": "％",
+      "expectedIds": [4]
+    },
+    {
+      "name": "underscore is literal",
+      "search": "_",
+      "expectedIds": [5]
+    },
+    {
+      "name": "a full-width underscore is a literal underscore",
+      "search": "＿",
+      "expectedIds": [5]
+    },
+    {
+      "name": "backslash is literal",
+      "search": "\\",
+      "expectedIds": [6]
+    },
+    {
+      "name": "a full-width backslash is a literal backslash",
+      "search": "＼",
+      "expectedIds": [6]
+    },
+    {
+      "name": "a path with ASCII upper case",
+      "search": "C:\\TEMP",
+      "expectedIds": [6]
+    },
+    {
+      "name": "hiragana with a dakuten finds a separate combining mark",
+      "search": "が",
+      "expectedIds": [5, 6]
+    },
+    {
+      "name": "a separate combining mark finds the composed kana",
+      "search": "か\u3099",
+      "expectedIds": [5, 6]
+    },
+    {
+      "name": "half-width kana and mark; the plain column reads the term as typed",
+      "search": "ｶﾞ",
+      "expectedIds": [5, 6]
+    },
+    {
+      "name": "the whole word in hiragana",
+      "search": "がっこう",
+      "expectedIds": [5, 6]
+    },
+    {
+      "name": "the kana without the mark does not find the composed one",
+      "search": "カ",
+      "expectedIds": []
+    },
+    {
+      "name": "no other letter changes case: lower",
+      "search": "é",
+      "expectedIds": [8]
+    },
+    {
+      "name": "no other letter changes case: upper",
+      "search": "É",
+      "expectedIds": [7]
+    },
+    {
+      "name": "ASCII letters next to it still fold",
+      "search": "ÉLAN",
+      "expectedIds": [7]
+    },
+    {
+      "name": "the ASCII part alone",
+      "search": "LAN",
+      "expectedIds": [7, 8]
+    },
+    {
+      "name": "a long vowel mark is not a hyphen",
+      "search": "サーバ",
+      "expectedIds": [7]
+    },
+    {
+      "name": "a hyphen is not a long vowel mark",
+      "search": "サ-バ-",
+      "expectedIds": [8]
+    },
+    {
+      "name": "a full-width hyphen-minus is a hyphen",
+      "search": "サ－バ",
+      "expectedIds": [8]
+    },
+    {
+      "name": "half-width kana with a long vowel mark; the plain column matches as typed",
+      "search": "ｻｰﾊﾞ",
+      "expectedIds": [7, 8]
+    },
+    {
+      "name": "handakuten from half-width",
+      "search": "パリ",
+      "expectedIds": [9]
+    },
+    {
+      "name": "handakuten from hiragana; the plain column is not folded",
+      "search": "ぱり",
+      "expectedIds": [9]
+    },
+    {
+      "name": "without the handakuten",
+      "search": "ﾊﾘ",
+      "expectedIds": [10]
+    },
+    {
+      "name": "the plain column is not folded",
+      "search": "ＰＡ",
+      "expectedIds": [6]
+    },
+    {
+      "name": "the plain column still ignores ASCII case",
+      "search": "PA",
+      "expectedIds": [6, 10]
+    },
+    {
+      "name": "no row contains it",
+      "search": "zeta",
+      "expectedIds": []
+    },
+    {
+      "name": "ANDed with the filters",
+      "search": "あぶら",
+      "filters": [
+        {
+          "field": "price",
+          "op": "gte",
+          "value": 20
+        }
+      ],
+      "expectedIds": [2, 3]
+    },
+    {
+      "name": "contains on a folded column",
+      "search": null,
+      "filters": [
+        {
+          "field": "name",
+          "op": "contains",
+          "value": "ぶら"
+        }
+      ],
+      "expectedIds": [1, 2, 3]
+    },
+    {
+      "name": "contains with full-width letters",
+      "search": null,
+      "filters": [
+        {
+          "field": "note",
+          "op": "contains",
+          "value": "ＩＴＥＭ"
+        }
+      ],
+      "expectedIds": [5]
+    },
+    {
+      "name": "contains: a full-width underscore is literal",
+      "search": null,
+      "filters": [
+        {
+          "field": "note",
+          "op": "contains",
+          "value": "e＿i"
+        }
+      ],
+      "expectedIds": [5]
+    },
+    {
+      "name": "contains: underscore is not a wildcard",
+      "search": null,
+      "filters": [
+        {
+          "field": "note",
+          "op": "contains",
+          "value": "1_0"
+        }
+      ],
+      "expectedIds": []
+    },
+    {
+      "name": "starts_with on a folded column",
+      "search": null,
+      "filters": [
+        {
+          "field": "name",
+          "op": "starts_with",
+          "value": "ｱﾌﾞ"
+        }
+      ],
+      "expectedIds": [1, 2, 3]
+    },
+    {
+      "name": "starts_with is anchored",
+      "search": null,
+      "filters": [
+        {
+          "field": "name",
+          "op": "starts_with",
+          "value": "ブラ"
+        }
+      ],
+      "expectedIds": []
+    },
+    {
+      "name": "starts_with with full-width letters",
+      "search": null,
+      "filters": [
+        {
+          "field": "note",
+          "op": "starts_with",
+          "value": "ｗｉｄ"
+        }
+      ],
+      "expectedIds": [1, 2]
+    },
+    {
+      "name": "starts_with: a full-width percent is literal",
+      "search": null,
+      "filters": [
+        {
+          "field": "note",
+          "op": "starts_with",
+          "value": "100％"
+        }
+      ],
+      "expectedIds": [4]
+    },
+    {
+      "name": "starts_with: percent is not a wildcard",
+      "search": null,
+      "filters": [
+        {
+          "field": "note",
+          "op": "starts_with",
+          "value": "1%"
+        }
+      ],
+      "expectedIds": []
+    },
+    {
+      "name": "contains on the plain column is not folded",
+      "search": null,
+      "filters": [
+        {
+          "field": "code",
+          "op": "contains",
+          "value": "ガ"
+        }
+      ],
+      "expectedIds": []
+    },
+    {
+      "name": "contains on the plain column, as typed",
+      "search": null,
+      "filters": [
+        {
+          "field": "code",
+          "op": "contains",
+          "value": "ｶﾞ"
+        }
+      ],
+      "expectedIds": [6]
+    },
+    {
+      "name": "eq on a folded column is exact",
+      "search": null,
+      "filters": [
+        {
+          "field": "name",
+          "op": "eq",
+          "value": "アブラ"
+        }
+      ],
+      "expectedIds": [3]
+    },
+    {
+      "name": "eq does not fold",
+      "search": null,
+      "filters": [
+        {
+          "field": "name",
+          "op": "eq",
+          "value": "あぶら"
+        }
+      ],
+      "expectedIds": []
+    },
+    {
+      "name": "in does not fold",
+      "search": null,
+      "filters": [
+        {
+          "field": "name",
+          "op": "in",
+          "value": ["アブラ", "パリ", "ﾊﾘ"]
+        }
+      ],
+      "expectedIds": [3]
+    }
+  ]
+}

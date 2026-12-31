@@ -88,7 +88,9 @@ pub struct ListParams {
     /// is trimmed; `None`, empty or whitespace-only means no search (see
     /// [`ListParams::search_term`]). Mirrors `ListParams.search` in
     /// `packages/admin-core/src/types.ts`; the shared cases are
-    /// `crates/banto-storage/testdata/list-search-parity.json`.
+    /// `crates/banto-storage/testdata/list-search-parity.json`. A column
+    /// registered with `ColumnMap::folded_text_column` is compared on folded
+    /// text instead ([`crate::search_fold`], Issue #1357).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<String>,
 }

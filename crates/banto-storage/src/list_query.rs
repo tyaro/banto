@@ -19,6 +19,14 @@
 //!   ANY text column (registered with [`ColumnMap::text_column`]) contains
 //!   the term case-insensitively - the same bound, escaped `LIKE` as the
 //!   `contains` filter - and is ANDed with the filters.
+//! - A text column registered with [`ColumnMap::folded_text_column`] (Issue
+//!   #1357) compares the quick search, `contains` and `starts_with` on
+//!   **folded** text instead: both the column and the term go through the
+//!   rule of `banto_core::search_fold`, so half-width / full-width and
+//!   hiragana / katakana spellings find each other. The term is folded in
+//!   Rust, then escaped, then bound; the column is folded in SQL
+//!   (`banto_fold` on SQLite, a `translate` / `replace` expression generated
+//!   from the same tables on PostgreSQL).
 //!
 //! A single generic implementation over `sqlx::Database` fights sqlx's
 //! trait bounds hard enough (see the module-level discussion in the spec
@@ -58,7 +66,9 @@ use serde_json::Value;
 /// Finally it names the **text columns** the quick search
 /// (`ListParams::search`, Issue #555) looks in: every field registered with
 /// [`ColumnMap::text_column`] instead of [`ColumnMap::column`]. A map with no
-/// text column matches no row for a non-blank search term.
+/// text column matches no row for a non-blank search term. A text column
+/// registered with [`ColumnMap::folded_text_column`] is compared on folded
+/// text (Issue #1357).
 #[derive(Debug, Clone, Default)]
 pub struct ColumnMap {
     columns: HashMap<String, String>,
@@ -66,6 +76,9 @@ pub struct ColumnMap {
     /// Wire fields registered with [`ColumnMap::text_column`], in
     /// registration order (so the generated SQL is deterministic).
     text_fields: Vec<String>,
+    /// The text fields registered with [`ColumnMap::folded_text_column`]
+    /// (always a subset of `text_fields`).
+    folded_fields: Vec<String>,
     /// See [`ColumnMap::max_rows`]; `None` = no cap.
     max_rows: Option<u64>,
 }
@@ -97,6 +110,7 @@ impl ColumnMap {
         self.columns
             .insert(field.to_string(), sql_column.to_string());
         self.text_fields.retain(|text| text != field);
+        self.folded_fields.retain(|folded| folded != field);
         self
     }
 
@@ -109,8 +123,50 @@ impl ColumnMap {
         self
     }
 
-    /// The SQL columns of the text columns (see [`ColumnMap::text_column`]),
-    /// in registration order.
+    /// Register `field` -> `sql_column` like [`ColumnMap::text_column`], and
+    /// compare it on **folded** text (Issue #1357): the quick search and the
+    /// `contains` / `starts_with` filters apply
+    /// [`banto_core::search_fold::fold`] to both the column and the term, so
+    /// `ｱﾌﾞﾗ`, `あぶら` and `アブラ`, or `Ａ１` and `a1`, find each other. Every
+    /// other filter (`eq`, `in`, `between`, ...) and sorting treat it exactly
+    /// like a `column`.
+    ///
+    /// Two things differ from `text_column` besides the folding:
+    ///
+    /// - Only ASCII and full-width `A`-`Z` lose their case. `É` and `é` are
+    ///   different letters here on every backend (with `text_column`,
+    ///   PostgreSQL's `LOWER` makes them equal and SQLite's does not).
+    /// - On SQLite the SQL calls the function `banto_fold`. The pools of
+    ///   `banto_storage::sqlite::connect` / `connect_memory` have it; a pool
+    ///   built by hand must register it with
+    ///   `banto_storage::sqlite::register_search_functions`, or the query
+    ///   fails with `no such function: banto_fold`.
+    ///
+    /// Registering the same `field` again with `column`, `text_column` or
+    /// this method replaces the earlier registration (the last one wins).
+    pub fn folded_text_column(mut self, field: &str, sql_column: &str) -> Self {
+        self = self.text_column(field, sql_column);
+        self.folded_fields.push(field.to_string());
+        self
+    }
+
+    /// Whether `field` was registered with [`ColumnMap::folded_text_column`].
+    pub fn is_folded(&self, field: &str) -> bool {
+        self.folded_fields.iter().any(|folded| folded == field)
+    }
+
+    /// The text columns as the quick search reads them: `(SQL column,
+    /// folded)` in registration order.
+    fn search_columns(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.text_fields.iter().filter_map(|field| {
+            self.resolve(field)
+                .map(|column| (column, self.is_folded(field)))
+        })
+    }
+
+    /// The SQL columns of the text columns (see [`ColumnMap::text_column`];
+    /// those of [`ColumnMap::folded_text_column`] included), in registration
+    /// order.
     pub fn text_columns(&self) -> impl Iterator<Item = &str> {
         self.text_fields
             .iter()
@@ -270,7 +326,15 @@ fn between_bounds(value: &Value) -> Result<(Option<&str>, Option<&str>), BantoEr
 }
 
 macro_rules! impl_list_query {
-    ($module:ident, $db:ty, $text_order_open:expr, $text_order_close:expr) => {
+    (
+        $module:ident,
+        $db:ty,
+        $text_order_open:expr,
+        $text_order_close:expr,
+        $fold_open:expr,
+        $fold_close:expr,
+        $fold_escape:expr
+    ) => {
         /// Backend-specific `ListParams` -> SQL implementation. See the
         /// module docs for why this is generated by a macro rather than a
         /// single generic function.
@@ -342,7 +406,8 @@ macro_rules! impl_list_query {
                         builder.push(" AND ");
                     }
                     first = false;
-                    push_condition(builder, column, filter)?;
+                    let folded = columns.is_folded(&filter.field);
+                    push_condition(builder, column, folded, filter)?;
                 }
                 Ok(true)
             }
@@ -350,19 +415,24 @@ macro_rules! impl_list_query {
             /// The quick search (Issue #555): one parenthesised OR of a
             /// case-insensitive `contains` per text column, each with its
             /// own bound pattern. With no text column it matches nothing
-            /// (`1=0`): a search term never silently widens the result.
+            /// (`1=0`): a search term never silently widens the result. A
+            /// folded text column (Issue #1357) gets the folded comparison.
             fn push_search(builder: &mut QueryBuilder<$db>, columns: &ColumnMap, term: &str) {
-                let mut text_columns = columns.text_columns().peekable();
+                let mut text_columns = columns.search_columns().peekable();
                 if text_columns.peek().is_none() {
                     builder.push("1=0");
                     return;
                 }
                 builder.push("(");
-                for (i, column) in text_columns.enumerate() {
+                for (i, (column, folded)) in text_columns.enumerate() {
                     if i > 0 {
                         builder.push(" OR ");
                     }
-                    push_like_pattern(builder, column, term, true, true);
+                    if folded {
+                        push_folded_like_pattern(builder, column, term, true, true);
+                    } else {
+                        push_like_pattern(builder, column, term, true, true);
+                    }
                 }
                 builder.push(")");
             }
@@ -433,6 +503,7 @@ macro_rules! impl_list_query {
             fn push_condition(
                 builder: &mut QueryBuilder<$db>,
                 column: &str,
+                folded: bool,
                 filter: &FilterState,
             ) -> Result<(), BantoError> {
                 match filter.op {
@@ -442,8 +513,12 @@ macro_rules! impl_list_query {
                     FilterOp::Lte => push_binop(builder, column, "<=", &filter.value)?,
                     FilterOp::Gt => push_binop(builder, column, ">", &filter.value)?,
                     FilterOp::Gte => push_binop(builder, column, ">=", &filter.value)?,
-                    FilterOp::Contains => push_like(builder, column, &filter.value, true, true)?,
-                    FilterOp::StartsWith => push_like(builder, column, &filter.value, false, true)?,
+                    FilterOp::Contains => {
+                        push_like(builder, column, folded, &filter.value, true, true)?
+                    }
+                    FilterOp::StartsWith => {
+                        push_like(builder, column, folded, &filter.value, false, true)?
+                    }
                     FilterOp::In => push_in(builder, column, &filter.value)?,
                     FilterOp::Between => push_between(builder, column, &filter.value)?,
                     FilterOp::IsNull => {
@@ -506,17 +581,63 @@ macro_rules! impl_list_query {
             /// `contains`/`starts_with`: case-insensitive `LIKE`, matched
             /// value escaped for `%`/`_`/`\`. `prefix_wildcard` adds a
             /// leading `%` (contains only); `suffix_wildcard` adds a
-            /// trailing `%` (both contains and starts_with).
+            /// trailing `%` (both contains and starts_with). A `folded`
+            /// column ([`ColumnMap::folded_text_column`]) compares folded
+            /// text instead of lowercased text.
             fn push_like(
                 builder: &mut QueryBuilder<$db>,
                 column: &str,
+                folded: bool,
                 value: &Value,
                 prefix_wildcard: bool,
                 suffix_wildcard: bool,
             ) -> Result<(), BantoError> {
                 let raw = value_as_like_operand(value)?;
-                push_like_pattern(builder, column, &raw, prefix_wildcard, suffix_wildcard);
+                if folded {
+                    push_folded_like_pattern(
+                        builder,
+                        column,
+                        &raw,
+                        prefix_wildcard,
+                        suffix_wildcard,
+                    );
+                } else {
+                    push_like_pattern(builder, column, &raw, prefix_wildcard, suffix_wildcard);
+                }
                 Ok(())
+            }
+
+            /// The `LIKE` of a folded text column (Issue #1357,
+            /// docs/design/search-normalization-design.md §7): the column
+            /// folded in SQL against the term folded here. The term is
+            /// **folded first and escaped afterwards** - folding turns the
+            /// full-width `％` `＿` `＼` into the three characters `LIKE`
+            /// reads - and is bound like every other value. No `LOWER`: the
+            /// fold lowercases `A`-`Z` itself, and nothing else, on every
+            /// backend. Folding never removes a character, so only an empty
+            /// operand gives an empty pattern, as in [`push_like_pattern`].
+            fn push_folded_like_pattern(
+                builder: &mut QueryBuilder<$db>,
+                column: &str,
+                raw: &str,
+                prefix_wildcard: bool,
+                suffix_wildcard: bool,
+            ) {
+                let escaped = escape_like(&banto_core::search_fold::fold(raw));
+                let mut pattern = String::with_capacity(escaped.len() + 2);
+                if prefix_wildcard {
+                    pattern.push('%');
+                }
+                pattern.push_str(&escaped);
+                if suffix_wildcard {
+                    pattern.push('%');
+                }
+                builder.push($fold_open);
+                builder.push(column);
+                builder.push($fold_close);
+                builder.push(" LIKE ");
+                builder.push_bind(pattern);
+                builder.push($fold_escape);
             }
 
             /// The `LIKE` of [`push_like`] for an operand already read as
@@ -627,11 +748,116 @@ macro_rules! impl_list_query {
     };
 }
 
+// The folded comparison on SQLite: the function `banto_fold`
+// (`sqlite_search_fn.rs`), which is `banto_core::search_fold::fold` itself.
 #[cfg(feature = "sqlite")]
-impl_list_query!(sqlite, sqlx::Sqlite, "", "");
+impl_list_query!(
+    sqlite,
+    sqlx::Sqlite,
+    "",
+    "",
+    "banto_fold(CAST(",
+    " AS TEXT))",
+    " ESCAPE '\\'"
+);
 
+// On PostgreSQL the fold is an expression generated from the same tables
+// (`postgres_fold`). `ESCAPE E'\\'` rather than `'\'`: the `E` form reads the
+// same whatever `standard_conforming_strings` is.
 #[cfg(feature = "postgres")]
-impl_list_query!(postgres, sqlx::Postgres, "CAST(", " AS TEXT) COLLATE \"C\"");
+impl_list_query!(
+    postgres,
+    sqlx::Postgres,
+    "CAST(",
+    " AS TEXT) COLLATE \"C\"",
+    postgres_fold::sql().open.as_str(),
+    postgres_fold::sql().close.as_str(),
+    " ESCAPE E'\\\\'"
+);
+
+/// The fold of `banto_core::search_fold` as a PostgreSQL expression (Issue
+/// #1357, docs/design/search-normalization-design.md §7): one `translate` for
+/// the character-by-character step and one `replace` per kana + mark pair,
+/// around `CAST(column AS TEXT) COLLATE "C"`.
+///
+/// The collation is explicit so that it does not come from the column: with a
+/// nondeterministic one, `replace` and `LIKE` fail on PostgreSQL 16, and a
+/// later version could match characters the fold keeps apart (`É` / `é`).
+/// `"C"` compares the folded text character by character, on every server.
+///
+/// Nothing here is written by hand: the characters come from
+/// `banto_core::search_fold::single_char_mappings` and `mark_compositions`,
+/// the tables `fold` itself is tested against. The literals are constants of
+/// this crate (never user input) and are written as `E'..'` strings with `\`
+/// and `'` doubled, which PostgreSQL reads the same whatever
+/// `standard_conforming_strings` and `backslash_quote` are.
+#[cfg(any(feature = "postgres", test))]
+mod postgres_fold {
+    use std::sync::OnceLock;
+
+    use banto_core::search_fold::{mark_compositions, single_char_mappings};
+
+    /// The rule as PostgreSQL's two functions take it.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) struct Tables {
+        /// `translate(text, from, to)`: the n-th character of `from` becomes
+        /// the n-th of `to`.
+        pub from: String,
+        pub to: String,
+        /// `replace(text, pair.0, pair.1)`, the first pair innermost.
+        pub pairs: Vec<(String, String)>,
+    }
+
+    pub(crate) fn tables() -> Tables {
+        let (from, to) = single_char_mappings().unzip();
+        let pairs = mark_compositions()
+            .map(|(base, mark, composed)| (format!("{base}{mark}"), composed.to_string()))
+            .collect();
+        Tables { from, to, pairs }
+    }
+
+    /// The expression is `open`, the SQL column, `close`.
+    #[derive(Debug)]
+    pub(crate) struct Sql {
+        pub open: String,
+        pub close: String,
+    }
+
+    /// An `E'..'` string constant.
+    pub(crate) fn literal(text: &str) -> String {
+        let mut out = String::with_capacity(text.len() + 3);
+        out.push_str("E'");
+        for c in text.chars() {
+            match c {
+                '\\' => out.push_str("\\\\"),
+                '\'' => out.push_str("''"),
+                _ => out.push(c),
+            }
+        }
+        out.push('\'');
+        out
+    }
+
+    pub(crate) fn render(tables: &Tables) -> Sql {
+        let mut open = "replace(".repeat(tables.pairs.len());
+        open.push_str("translate(CAST(");
+        let mut close = format!(
+            " AS TEXT) COLLATE \"C\", {}, {})",
+            literal(&tables.from),
+            literal(&tables.to)
+        );
+        for (from, to) in &tables.pairs {
+            close.push_str(&format!(", {}, {})", literal(from), literal(to)));
+        }
+        Sql { open, close }
+    }
+
+    /// The expression, built once per process.
+    pub(crate) fn sql() -> &'static Sql {
+        static SQL: OnceLock<Sql> = OnceLock::new();
+        SQL.get_or_init(|| render(&tables()))
+    }
+}
 
 /// The shared list-order fixture (Issue #243 review): the same rows and
 /// expected orders are asserted by this crate (SQLite + PostgreSQL), the
@@ -2608,3 +2834,7 @@ mod postgres_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "list_query_fold_tests.rs"]
+mod fold_tests;
