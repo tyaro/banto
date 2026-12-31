@@ -265,6 +265,8 @@ If you also want it in the standalone browser demo (InMemory), add generated
 data to `src/lib/banto/sampleData.ts` (optional; a feature not shown in the demo
 follows the "demo explicitly refuses" of conventions §10).
 
+To show a count on the navigation entry (such as "3 overdue"), see [nav-count.md](nav-count.md) (Japanese only).
+
 ## Keeping a list's filters and sort (optional, Issue #215)
 
 To keep a list's filters, sort and the row opened last across a list →

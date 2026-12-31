@@ -878,6 +878,8 @@ export const quotesResource = defineResource({
 - **リソースごとに読む権限を分ける派生アプリは、REST の `GET /api/list-views/{resource}` と Tauri の `list_views_get` の両方に
   自分の判定を足す**（[conventions.md](../conventions.md)）。
 
+定義のビューの件数をナビの項目に出す（期限切れ 3 件など）には、[nav-count.md](nav-count.md)。
+
 ## 一覧のビューに引数を持たせる（任意、Issue #882）
 
 ダッシュボードの印などから「この値で絞った一覧」へリンクしたいとき、定義のビュー（`list.views`）に
