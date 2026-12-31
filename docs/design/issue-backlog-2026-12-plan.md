@@ -251,7 +251,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | D | [#1343](https://github.com/tyaro/banto/issues/1343) | マージ済み | [#1377](https://github.com/tyaro/banto/pull/1377) | — |
 | D | [#1335](https://github.com/tyaro/banto/issues/1335) | マージ済み | [#1393](https://github.com/tyaro/banto/pull/1393) | |
 | D | [#1341](https://github.com/tyaro/banto/issues/1341) | マージ済み | [#1392](https://github.com/tyaro/banto/pull/1392) | |
-| D | [#1340](https://github.com/tyaro/banto/issues/1340)（文書） | 一部マージ済み | [#1394](https://github.com/tyaro/banto/pull/1394) | CONTRIBUTING の方針は未決（§8 の 4） |
+| D | [#1340](https://github.com/tyaro/banto/issues/1340)（文書） | PR 中（残りの CONTRIBUTING） | [#1394](https://github.com/tyaro/banto/pull/1394) | 方針は 12/31 に決定（§8 の 4） |
 | D | [#1342](https://github.com/tyaro/banto/issues/1342)（ワークフロー） | マージ済み | [#1395](https://github.com/tyaro/banto/pull/1395)、[#1397](https://github.com/tyaro/banto/pull/1397) | |
 | D | [#1336](https://github.com/tyaro/banto/issues/1336) | 一部マージ済み | [#1396](https://github.com/tyaro/banto/pull/1396) | 非推奨の予告の方針は保留（12/27） |
 | D | [#1339](https://github.com/tyaro/banto/issues/1339) | マージ済み | [#1398](https://github.com/tyaro/banto/pull/1398) | — |
@@ -317,7 +317,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
    などをそのまま残さない（何を落とすかを実装の前に決める）。下流が文面を当てにしていないかを、リリースの前に確かめる。
 3. **[#1326](https://github.com/tyaro/banto/issues/1326) のエラーのトーストの既定**。推奨: エラーは自動で消さない。`@banto/ui` の既定が変わるので、
    CHANGELOG の「消費側への注意」に書く。
-4. **[#1340](https://github.com/tyaro/banto/issues/1340) の、外部の PR・Issue を受けるかどうか**。方針が決まれば 1 行で済む。**未決**: 決まるまで D6 のうち CONTRIBUTING の部分は着手しない（`SECURITY.md`・週次の audit・CodeQL は進めてよい）。
+4. **[#1340](https://github.com/tyaro/banto/issues/1340) の、外部の PR・Issue を受けるかどうか**。方針が決まれば 1 行で済む。**決定（2026-12-31）**: Issue は受ける。PR は先に Issue で相談してもらう。Issue のテンプレートは作らない（増えてきたら足す）。
 5. **[#1351](https://github.com/tyaro/banto/issues/1351) の migration**。列の追加だけなら minor（[publishing.md](../publishing.md) の規約）。
    既存の利用者の既定値（有効、変更の強制なし）を確かめる。**無効化で既存のセッションをすぐ失効させること**は、
    列の追加とは別の話（認可の意味の変更）。ADR-0014 の失効の仕組みに載るか、共通認証・資格情報なしのセッションで

@@ -96,14 +96,14 @@ Banto は**コピーして使う**前提のテンプレート（[template-scope.
 - ワークフロー `deploy-demo.yml`（ライブデモの公開）・`template-acceptance.yml`（テンプレート自体の
   受け入れ）・`external-consumer.yml`（Git 依存の検証）・`codeql.yml`（CodeQL の検査）
 - `fixtures/external-consumer/`・`changelog.d/` と、それぞれのスクリプト
-- `SECURITY.md`（脆弱性の報告先が banto のもの）と、README の日本語版・英語版にあるその案内。書き換えた
-  `SECURITY.md` は案内ごと残し、banto の報告先が残っていれば警告する。README だけを書き換えて `SECURITY.md` を
-  指したままなら、何も変えずに止まる
+- `SECURITY.md`（脆弱性の報告先）・`CONTRIBUTING.md`（Issue・プルリクエストの受け方）と、README の日本語版・英語版に
+  あるその案内。どちらも窓口が banto のもの。書き換えた文書は案内ごと残し、banto の報告先が残っていれば警告する。
+  消す文書を、書き換えた README や残す文書が指したままなら、何も変えずに止まる
 
 scaffold を使わず rename だけのコピーでは、これらは残る。上の 4 つのワークフローは
 `github.repository == 'tyaro/banto'` のときだけ走るので、何もしない（要らなければ消してよい）。
-**`SECURITY.md` は、消すか自分の報告先に書き直す**（残すと、アプリの問題の報告が banto へ届く）。
-消すときは、`README.md`・`README.en.md` の `SECURITY.md` への案内も消す。
+**`SECURITY.md` と `CONTRIBUTING.md` は、消すか自分の窓口に書き直す**（残すと、アプリの問題の報告が banto へ届く）。
+消すときは、`README.md`・`README.en.md` にあるその案内も消す。
 
 どちらの場合も残るが、そのままで害は無いもの（要らなければ消してよい）:
 

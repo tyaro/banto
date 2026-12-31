@@ -63,22 +63,42 @@ import { createEditor, dropBlock, swap, cut, cutToEnd } from './lib/template-edi
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
- * 本体の SECURITY.md（改行は LF）の SHA-256。同じなら手つかずなので消し、違えば派生アプリの文書とみなして残す（#1340）。
- * SECURITY.md を変えたらここも直す（scaffold.test.mjs が違いを検出する）。
+ * 窓口が banto 本体の文書（#1340）。残すと、派生アプリの問題の報告が banto へ届いてしまう。
+ * - sha256: 本体の文書（改行は LF）のハッシュ。同じなら手つかずなので消し、違えば派生アプリの文書とみなして残す。
+ *   文書を変えたらここも直す（scaffold.test.mjs が違いを検出する）。
+ * - contact: 書き換えた文書に残っていれば警告する、banto の窓口。
+ * - notices: README にある文書への案内。文書と一緒に消す。
  */
-const BANTO_SECURITY_POLICY_SHA256 =
-	'5b28a596e7eeb58e791001a24f341c5040d8c6566b3442c1e4bf978309fe0e99';
-const BANTO_REPORT_URL = 'github.com/tyaro/banto/security/advisories';
-
-/** README にある SECURITY.md への案内。本体の SECURITY.md と一緒に消す。 */
-const README_SECURITY_NOTICES = [
+const BANTO_CONTACT_DOCS = [
 	{
-		path: 'README.md',
-		text: `## セキュリティ\n\n脆弱性は公開の Issue に書かず、[SECURITY.md](SECURITY.md) の手順で非公開で知らせてください。\n\n`
+		path: 'SECURITY.md',
+		sha256: '5b28a596e7eeb58e791001a24f341c5040d8c6566b3442c1e4bf978309fe0e99',
+		contact: 'github.com/tyaro/banto/security/advisories',
+		notices: [
+			{
+				path: 'README.md',
+				text: `## セキュリティ\n\n脆弱性は公開の Issue に書かず、[SECURITY.md](SECURITY.md) の手順で非公開で知らせてください。\n\n`
+			},
+			{
+				path: 'README.en.md',
+				text: `Report vulnerabilities privately, not in a public issue: see [SECURITY.md](SECURITY.md).\n\n`
+			}
+		]
 	},
 	{
-		path: 'README.en.md',
-		text: `Report vulnerabilities privately, not in a public issue: see [SECURITY.md](SECURITY.md).\n\n`
+		path: 'CONTRIBUTING.md',
+		sha256: '85d63440c707cb5062d452326d20def801fbfb6af3a77564ae5e30098bc6b258',
+		contact: 'github.com/tyaro/banto/issues',
+		notices: [
+			{
+				path: 'README.md',
+				text: `## 参加のしかた\n\n不具合の報告・要望は Issue へ。プルリクエストは、先に Issue で相談してください。詳しくは [CONTRIBUTING.md](CONTRIBUTING.md)。\n\n`
+			},
+			{
+				path: 'README.en.md',
+				text: `## Contributing\n\nBug reports and requests are welcome as issues; please discuss a pull request in an issue first. See\n[CONTRIBUTING.md](CONTRIBUTING.md).\n\n`
+			}
+		]
 	}
 ];
 
@@ -125,11 +145,16 @@ const BANTO_RELEASE_ONLY = [
 		path: '.github/workflows/codeql.yml',
 		label: 'codeql ワークフロー削除（banto 本体専用）'
 	},
-	// 脆弱性の報告の口（#1340）。残すと、派生アプリの問題の報告が banto へ届いてしまう。
+	// 窓口が banto 本体の文書（#1340、BANTO_CONTACT_DOCS）。
 	{
 		kind: 'file',
 		path: 'SECURITY.md',
 		label: 'SECURITY.md 削除（報告先が banto 本体。派生アプリは自分の報告先で書く）'
+	},
+	{
+		kind: 'file',
+		path: 'CONTRIBUTING.md',
+		label: 'CONTRIBUTING.md 削除（窓口が banto 本体。派生アプリは自分の方針で書く）'
 	},
 	// CHANGELOG の断片（#1378）。中身は banto 本体の変更の記録で、まとめるのは本体のリリース手順。
 	{
@@ -3273,7 +3298,7 @@ function applyDisplayDefaults() {
 // ライブデモの公開とテンプレートの受け入れのワークフロー（#1335）も本体だけのもの。
 // CHANGELOG の断片の仕組み（#1378）も同じで、ci.yml の step はスクリプトが無ければ飛ぶ。
 function removeBantoReleaseOnly() {
-	const keepSecurityPolicy = keepsSecurityPolicy();
+	const keptDocs = keptContactDocs();
 	// 資産の区間の外なので、削除系の drop ではなく置き換えで消す。
 	swapText(
 		'package.json',
@@ -3282,49 +3307,57 @@ function removeBantoReleaseOnly() {
 			`    "changelog:collect": "node scripts/changelog-collect.mjs",\n`,
 		''
 	);
-	if (!keepSecurityPolicy) {
-		// 残すと、無い SECURITY.md へ誘導する。
-		for (const { path: rel, text } of README_SECURITY_NOTICES)
-			swapText(rel, `${rel}: 脆弱性の報告の案内を除去（SECURITY.md は banto 本体専用）`, text, '');
+	for (const doc of BANTO_CONTACT_DOCS) {
+		if (keptDocs.has(doc.path)) continue;
+		// 残すと、無い文書へ誘導する。
+		for (const { path: rel, text } of doc.notices)
+			swapText(rel, `${rel}: ${doc.path} への案内を除去（banto 本体専用）`, text, '');
 	}
 	for (const e of BANTO_RELEASE_ONLY) {
-		if (e.path === 'SECURITY.md' && keepSecurityPolicy) continue;
+		if (keptDocs.has(e.path)) continue;
 		if (e.kind === 'dir') removeDir(e.path, e.label);
 		else removeFile(e.path, e.label);
 	}
 }
 
 /**
- * SECURITY.md を残すか（#1340）。書き込みの前に呼ぶ。
- * - 本体のまま: 消す。ただし書き換えた README がまだ SECURITY.md を指していれば、リンクが切れるので何も変えずに止める。
+ * 窓口の文書（BANTO_CONTACT_DOCS）のうち、残すものの path（#1340）。書き込みの前に呼ぶ。
+ * - 本体のまま: 消す。ただし残る文書（書き換えた README など）がまだそれを指していれば、リンクが切れるので何も変えずに止める。
  * - 書き換え済み: README の案内ごと残す。banto の報告先が残っていれば知らせる。
  */
-function keepsSecurityPolicy() {
+function keptContactDocs() {
 	const read = (rel) => {
 		const abs = path.join(repoRoot, rel);
 		return fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8').replaceAll('\r\n', '\n') : null;
 	};
-	const policy = read('SECURITY.md');
-	if (policy === null) return false;
-	const hash = crypto.createHash('sha256').update(policy).digest('hex');
-	if (hash !== BANTO_SECURITY_POLICY_SHA256) {
-		console.log('SECURITY.md は書き換え済みなので、README の案内と一緒に残します。');
-		if (policy.includes(BANTO_REPORT_URL))
+	const kept = new Set();
+	const removed = [];
+	for (const doc of BANTO_CONTACT_DOCS) {
+		const body = read(doc.path);
+		if (body === null) continue;
+		if (crypto.createHash('sha256').update(body).digest('hex') === doc.sha256) {
+			removed.push(doc);
+			continue;
+		}
+		kept.add(doc.path);
+		console.log(`${doc.path} は書き換え済みなので、README の案内と一緒に残します。`);
+		if (body.includes(doc.contact))
 			console.warn(
-				`警告: SECURITY.md に banto の報告先（${BANTO_REPORT_URL}）が残っています。` +
+				`警告: ${doc.path} に banto の報告先（${doc.contact}）が残っています。` +
 					'アプリの問題の報告が banto へ届かないか、日本語・英語の両方を確かめてください。'
 			);
-		return true;
 	}
-	const linking = README_SECURITY_NOTICES.filter(({ path: rel, text }) =>
-		read(rel)?.replace(text, '').includes('SECURITY.md')
-	).map((n) => n.path);
-	if (linking.length > 0)
-		fail(
-			`${linking.join('・')} が SECURITY.md を指していますが、SECURITY.md は banto の報告先のままなので消す対象です。` +
-				'SECURITY.md を自分の報告先に書き換えるか、README の案内を消してから、もう一度実行してください（何も変更していません）。'
-		);
-	return false;
+	for (const doc of removed) {
+		const linking = [...doc.notices, ...[...kept].map((rel) => ({ path: rel, text: '' }))]
+			.filter(({ path: rel, text }) => read(rel)?.replace(text, '').includes(doc.path))
+			.map((n) => n.path);
+		if (linking.length > 0)
+			fail(
+				`${linking.join('・')} が ${doc.path} を指していますが、${doc.path} は banto の報告先のままなので消す対象です。` +
+					`${doc.path} を自分のアプリの内容に書き換えるか、${linking.join('・')} の案内を消してから、もう一度実行してください（何も変更していません）。`
+			);
+	}
+	return kept;
 }
 
 const REMOVERS = {
