@@ -556,6 +556,38 @@ let audit = AuditLogService::new(db).with_max_rows(1_000);
 - A service of your own adds `.max_rows(n)` to its `column_map()` (`apply_list_params` then refuses).
   If it runs `COUNT(*)` before the rows, call `ColumnMap::check_row_limit` first.
 
+## Folding spelling variants in search (optional, Issue #1357)
+
+A folded column compares both the value and the search term in folded form, in the quick search
+and in the `contains` / `startsWith` filters: `ｱﾌﾞﾗ`, `あぶら` and `アブラ` find each other, and so do
+`Ａ１` and `a1` (half-width / full-width kana and letters, hiragana / katakana; the exact range is in
+section 3 of the [design note](../design/search-normalization-design.md), Japanese). `eq`, `in`,
+`between` and sorting do not change. The sample folds `name` of `items`, `title` and `customer` of
+`quotes`, and `title` of the trash (the audit log columns are codes and ids, so they are not folded).
+
+**Set all three on the same column**, or the server and the screen disagree (the list screen uses the
+column definition to decide whether a row just saved still matches, in server mode too).
+
+| Where                                     | Setting                                                          |
+| ----------------------------------------- | ---------------------------------------------------------------- |
+| Server (`column_map()`)                   | `.folded_text_column("name", "name")` (instead of `text_column`) |
+| Screen (`list.columns` of the definition) | `name: { searchFold: true }`                                     |
+| Demo InMemory seed                        | `foldedFields: ['name']`                                         |
+
+- **If you build the SQLite pool yourself** (not through `banto_storage::sqlite::connect` /
+  `Db::connect_sqlite`), add this line, or searching a folded column fails with
+  `no such function: banto_fold`:
+  `.after_connect(|conn, _meta| Box::pin(banto_storage::sqlite::register_search_functions(conn)))`
+  If the pool already has an `after_connect`, call the registration inside it instead of adding a
+  second one: a pool keeps only one, and the later one replaces the earlier.
+- The trash list folds only when the server says `TrashService::new(db).with_folded_search()` (off by
+  default). The sample does so in `core/src/trash_wiring.rs`.
+- Case is ignored only for ASCII and full-width letters: `É` and `é` are different characters.
+- **It is not meant for large data.** No index is used and every row is read (a few hundred
+  milliseconds for 100,000 rows with two columns on SQLite, as a rough guide; PostgreSQL was not
+  measured).
+- The generator (`pnpm banto add resource`) does not set this yet.
+
 ## Column mapping of CSV import
 
 A header is matched first against the column's internal name (`price`), then against its on-screen

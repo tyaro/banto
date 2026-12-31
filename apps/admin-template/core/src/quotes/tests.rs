@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::db::migrate_memory;
-use banto_core::{SortDirection, SortState};
+use banto_core::{FilterOp, FilterState, SortDirection, SortState};
 use serde_json::{json, Value};
 
 async fn service() -> QuotesService {
@@ -922,4 +922,49 @@ async fn get_never_pairs_a_parent_with_the_lines_of_another_version() {
         other => panic!("exactly one must win: {other:?}"),
     };
     assert_eq!(conflict_current(lost), serde_json::to_value(&won).unwrap());
+}
+
+/// #1357: `title` and `customer` are folded, in the quick search and in
+/// `contains` / `startsWith`.
+#[tokio::test]
+async fn the_title_and_the_customer_are_searched_with_kana_and_width_folded() {
+    let svc = service().await;
+    for (title, customer) in [
+        ("ｱﾌﾞﾗ 見積", "Ａ１商事"),
+        ("あぶら 見積", "a1工業"),
+        ("Tea", "Coffee"),
+    ] {
+        svc.create(QuoteInput {
+            customer: customer.to_string(),
+            ..input(title, None, rows(vec![new_line("x", 1, 1)]))
+        })
+        .await
+        .expect("create");
+    }
+    let params = |field: Option<(&str, FilterOp)>, term: &str| match field {
+        None => ListParams {
+            search: Some(term.to_string()),
+            ..Default::default()
+        },
+        Some((field, op)) => ListParams {
+            filters: vec![FilterState {
+                field: field.to_string(),
+                op,
+                value: json!(term),
+            }],
+            ..Default::default()
+        },
+    };
+    for (field, term) in [
+        (None, "アブラ"),
+        (None, "a1"),
+        (Some(("title", FilterOp::Contains)), "アブラ"),
+        (Some(("title", FilterOp::StartsWith)), "ｱﾌﾞﾗ"),
+        (Some(("customer", FilterOp::Contains)), "Ａ１"),
+        (Some(("customer", FilterOp::StartsWith)), "a1"),
+    ] {
+        let found = svc.list(params(field, term)).await.expect("list");
+        assert_eq!(found.total_count, 2, "{field:?} {term}");
+        assert_eq!(found.rows.len(), 2, "{field:?} {term}");
+    }
 }

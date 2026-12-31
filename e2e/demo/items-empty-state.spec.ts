@@ -45,3 +45,29 @@ test('items: the empty message stays inside a narrow grid frame without scrollin
 	expect(text!.x).toBeGreaterThanOrEqual(frame!.x - 1);
 	expect(text!.x + text!.width).toBeLessThanOrEqual(frame!.x + frame!.width + 1);
 });
+
+// #1357: the demo's items fold kana and width, like the server.
+test('items: a half-width kana search finds a full-width kana name', async ({ page }) => {
+	await page.goto('/items');
+	await expect(page.getByRole('checkbox', { name: /を選択$/ }).first()).toBeVisible({
+		timeout: 60_000
+	});
+	// Client-side navigation: the demo store lives only as long as the page.
+	await page.getByRole('button', { name: '新規作成', exact: true }).click();
+	await expect(page).toHaveURL(/\/items\/new$/);
+	await page.getByRole('textbox', { name: /^商品名/ }).fill('アブラ缶');
+	await page
+		.getByRole('textbox', { name: /^価格/ })
+		.or(page.getByRole('spinbutton', { name: /^価格/ }))
+		.fill('100');
+	await page
+		.getByRole('textbox', { name: /^在庫/ })
+		.or(page.getByRole('spinbutton', { name: /^在庫/ }))
+		.fill('5');
+	await page.getByRole('button', { name: /^(作成|保存)$/ }).click();
+	await expect(page).toHaveURL(/\/items$/);
+
+	await page.getByPlaceholder('検索…').first().fill('ｱﾌﾞﾗ');
+	await expect(page.getByRole('gridcell', { name: 'アブラ缶' })).toBeVisible();
+	await expect(page.getByRole('checkbox', { name: /を選択$/ })).toHaveCount(1);
+});

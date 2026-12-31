@@ -80,6 +80,18 @@ describe('recordSources', { timeout: 30_000 }, () => {
 		expect(goto).toHaveBeenCalledWith('/a?id=x%20y');
 	});
 
+	it('keeps a folded hit: the title need not contain the term as typed (#1357)', async () => {
+		const { recordSources } = await load([def('a', { nav: navEntry() as never })]);
+		const { createInMemoryDataProvider } = await import('@banto/admin-core');
+		const data = createInMemoryDataProvider(
+			{ a: { rows: [{ id: 1, name: 'アブラ缶' }], foldedFields: ['name'] } },
+			{ latencyMs: 0 }
+		);
+		getList.mockImplementation((resource, params) => data.getList(resource, params));
+		const found = await recordSources()[0].search('ｱﾌﾞﾗ', new AbortController().signal);
+		expect(found.map((c) => c.title)).toEqual(['アブラ缶']);
+	});
+
 	it('drops an answer that arrives after the request was aborted', async () => {
 		const { recordSources } = await load([def('a', { nav: navEntry() as never })]);
 		const controller = new AbortController();

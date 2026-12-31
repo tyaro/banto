@@ -498,6 +498,34 @@ let audit = AuditLogService::new(db).with_max_rows(1_000);
 - 自分で書いたサービスは `column_map()` に `.max_rows(n)` を付ける（`apply_list_params` が断る）。
   行より先に `COUNT(*)` を流すなら、先に `ColumnMap::check_row_limit` を呼ぶ。
 
+## 検索の表記ゆれを畳む（任意、Issue #1357）
+
+列を指定すると、その列のクイック検索と「含む」「始まる」の絞り込みが、値と検索語の両方を畳んで比べる。
+`ｱﾌﾞﾗ`・`あぶら`・`アブラ`、`Ａ１`・`a1` が互いに当たる（[当たる範囲](../design/search-normalization-design.md)の §3）。
+`eq`・`in`・`between`・並べ替えは変わらない。見本は `items` の `name`、`quotes` の `title`・`customer`、
+ごみ箱の `title`（監査の列はコードと ID なので畳まない）。
+
+**同じ列に、次の 3 つを揃えて付ける**（揃っていないと、サーバーと画面の答えがずれる。一覧の画面は、保存した行が
+まだ条件に合うかを列の定義で判定し、server の方式でも同じ）。
+
+| 場所                          | 指定                                                            |
+| ----------------------------- | --------------------------------------------------------------- |
+| サーバー（`column_map()`）    | `.folded_text_column("name", "name")`（`text_column` の代わり） |
+| 画面（定義の `list.columns`） | `name: { searchFold: true }`                                    |
+| デモの InMemory（seed）       | `foldedFields: ['name']`                                        |
+
+- **SQLite のプールを自分で作っている場合**（`banto_storage::sqlite::connect`・`Db::connect_sqlite` を通らない）は、
+  次の 1 行が要る。無いと、畳む列の検索が `no such function: banto_fold` で失敗する。
+  `.after_connect(|conn, _meta| Box::pin(banto_storage::sqlite::register_search_functions(conn)))`
+  既に `after_connect` を使っているなら、もう 1 つ足さずに、その中でこの登録も呼ぶ（`after_connect` は 1 つしか持てず、
+  後から書いたものが前のものを置き換える）。
+- ごみ箱の一覧は、サーバーで `TrashService::new(db).with_folded_search()` と書いたときだけ畳む（既定は畳まない）。見本は
+  `core/src/trash_wiring.rs` で付けている。
+- 大文字と小文字を同じに扱うのは ASCII と全角の英字だけで、`É` と `é` は別の字になる。
+- **大量のデータ向けではない**。索引は使えず、全行を読む（10 万行で数百ミリ秒が目安。SQLite で 2 列のとき。
+  PostgreSQL は測っていない）。
+- 生成器（`pnpm banto add resource`）は、まだこの指定をしない。
+
 ## CSV インポートの列の対応
 
 見出しは、まず列の内部名（`price`）、次に画面の項目名（`価格`）と照合する（どちらも前後の空白を

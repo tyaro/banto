@@ -378,7 +378,9 @@ impl TrashWiring {
             // [scaffold:attachments] end
         ];
         Self {
-            trash: TrashService::new(parts.resources.db().clone()),
+            // #1357: like the lists the rows come from. The screen's `title`
+            // column says `searchFold` too.
+            trash: TrashService::new(parts.resources.db().clone()).with_folded_search(),
             audit: parts.audit,
             events: parts.events,
             origin: parts.origin,

@@ -74,7 +74,15 @@
 			sortable: false,
 			format: (value) => resourceLabel(String(value))
 		},
-		{ id: 'title', header: m['trash.colTitle'](), accessor: 'title', width: 240, sortable: false },
+		// #1357: folded on the server (`banto-admin-services`' trash list).
+		{
+			id: 'title',
+			header: m['trash.colTitle'](),
+			accessor: 'title',
+			width: 240,
+			sortable: false,
+			searchFold: true
+		},
 		{
 			id: 'deletedAt',
 			header: m['trash.colDeletedAt'](),

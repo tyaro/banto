@@ -34,6 +34,10 @@ Architecture overview (Japanese, Mermaid diagrams):
   included — write one schema and get both the list view and the form; the
   grid's column order is set with `order`, independent of the form's field
   order).
+- **Spelling variants in search** (opt-in per column): in the quick search and `contains` /
+  `startsWith`, half-width and full-width kana and letters and hiragana / katakana find each other
+  ([how to set it, and its limits](docs/recipes/add-resource.en.md#folding-spelling-variants-in-search-optional-issue-1357);
+  not meant for large data).
 - **Schema-driven forms** (`@banto/forms`): input UI, validation, and state
   management generated from a definition object.
 - **Charts** (`@banto/charts`): dependency-free SVG charts, 14 types in

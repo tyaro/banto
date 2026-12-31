@@ -84,3 +84,23 @@ describe('the demo quotes (#1360)', () => {
 		expect(await body(provider.getOne('quotes', 1))).toMatchObject({ kind: 'not_found' });
 	});
 });
+
+describe('the demo quotes search (#1357)', () => {
+	it('folds kana and width in the title and the customer', async () => {
+		const provider = demo();
+		await provider.create('quotes', {
+			title: 'ｱﾌﾞﾗ見積',
+			customer: 'Ａ１商事',
+			lines: []
+		});
+		for (const search of ['アブラ', 'あぶら', 'a1']) {
+			const found = await provider.getList('quotes', { sort: [], filters: [], search });
+			expect(found.totalCount, search).toBe(1);
+		}
+		const filtered = await provider.getList('quotes', {
+			sort: [],
+			filters: [{ field: 'customer', op: 'starts_with', value: 'A1' }]
+		});
+		expect(filtered.totalCount).toBe(1);
+	});
+});

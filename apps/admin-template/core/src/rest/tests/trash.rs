@@ -433,3 +433,26 @@ async fn a_purge_is_all_or_nothing_and_audited_once() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[1].entity_id.as_deref(), Some("w-3"));
 }
+
+/// #1357: the template asks for the folded search (`with_folded_search`), so
+/// the trash screen finds a name the way the lists do. The titles are
+/// `Gear {id}`.
+#[tokio::test]
+async fn the_trash_list_folds_width_and_kana() {
+    let b = bench().await;
+    b.trashed(&["アブラ", "ｱﾌﾞﾗ", "Tea"]).await;
+    for (body, expected) in [
+        (json!({ "search": "ｇｅａｒ あぶら" }), 2),
+        (
+            json!({ "filters": [{ "field": "title", "op": "contains", "value": "あぶら" }] }),
+            2,
+        ),
+        (json!({ "search": "ｔｅａ" }), 1),
+    ] {
+        let (status, page) = b
+            .call(request("POST", LIST, Some(&b.admin), Some(body)))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["totalCount"], expected, "{page}");
+    }
+}

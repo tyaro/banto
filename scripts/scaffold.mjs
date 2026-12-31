@@ -2619,6 +2619,7 @@ function removeItems() {
 	removeFile(`${APP}/src/lib/banto/itemsAdmin.ts`, 'itemsAdmin.ts 削除');
 	removeFile(`${APP}/src/lib/banto/resources/items.ts`, 'resources/items.ts 削除');
 	removeFile(`${APP}/src/lib/banto/resources/items.test.ts`, 'resources/items.test.ts 削除');
+	removeFile(`${APP}/src/lib/banto/setup.items.test.ts`, 'setup.items.test.ts 削除');
 	removeFile(`${APP}/src/lib/banto/sampleData.ts`, 'sampleData.ts 削除');
 	// dashboard.ts は丸ごと items 集計（ファイル冒頭の D1-d メモ参照）。charts/dock
 	// remover が先に `@banto/charts` 参照を外しているので、ここで消して問題ない。
@@ -2639,7 +2640,7 @@ function removeItems() {
 	swapText(
 		SETUP_TS,
 		'setup: デモ provider の items シード除去',
-		`createInMemoryDataProvider({\n\t\t// \`name\` only, like the server's \`ColumnMap::text_column\` (Issue #555):\n\t\t// \`updatedAt\` is a date stored as text, not free text.\n\t\t// #1361: the demo's items go to a trash too, so "undo" works here\n\t\t// (\`providers/demoTrash.ts\` lists the resources seeded with \`trash\`).\n\t\titems: {\n\t\t\trows: sampleItems,\n\t\t\tsearchFields: ['name'],\n\t\t\ttrash: true,\n\t\t\tbulkUpdate: itemsDemoBulkUpdate\n\t\t}\n\t})`,
+		`createInMemoryDataProvider({\n\t\t// \`name\` only, like the server's \`ColumnMap::folded_text_column\` (Issues #555, #1357):\n\t\t// \`updatedAt\` is a date stored as text, not free text.\n\t\t// #1361: the demo's items go to a trash too, so "undo" works here\n\t\t// (\`providers/demoTrash.ts\` lists the resources seeded with \`trash\`).\n\t\titems: {\n\t\t\trows: sampleItems,\n\t\t\tsearchFields: ['name'],\n\t\t\tfoldedFields: ['name'],\n\t\t\ttrash: true,\n\t\t\tbulkUpdate: itemsDemoBulkUpdate\n\t\t}\n\t})`,
 		`createInMemoryDataProvider({})`
 	);
 	swapText(

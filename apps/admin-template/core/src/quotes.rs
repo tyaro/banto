@@ -580,12 +580,14 @@ fn issued_on_of(input: &QuoteInput) -> Option<&str> {
 
 /// Column whitelist for [`QuotesService::list`] (conventions section 6): the
 /// only names a sort or a filter may use. The quick search looks in the
-/// `text_column`s. The lines are not listed, so no line column is here.
+/// text columns. Both are folded (#1357: half-width / full-width / kana
+/// variants find each other; the grid columns say `searchFold` too). The lines
+/// are not listed, so no line column is here.
 fn column_map() -> ColumnMap {
     ColumnMap::new()
         .column("id", "id")
-        .text_column("title", "title")
-        .text_column("customer", "customer")
+        .folded_text_column("title", "title")
+        .folded_text_column("customer", "customer")
         .column("issuedOn", "issued_on")
         .column("total", "total")
         .column("updatedAt", "updated_at")

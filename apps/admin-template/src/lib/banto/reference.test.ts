@@ -132,3 +132,14 @@ describe('referenceFrom with filters from the form values (#1353)', () => {
 		expect((await source.resolve(2, live()))?.label).toBe('Aoyama');
 	});
 });
+
+describe('referenceFrom and folded search (#1357)', () => {
+	it('finds a record by half-width kana: the term goes to the provider as typed', async () => {
+		const data = createInMemoryDataProvider({
+			staff: { rows: [{ id: 1, name: 'アオキ' }], foldedFields: ['name'] }
+		});
+		const source = referenceFrom<Staff>(data, 'staff', { labelOf: (row) => row.name });
+		expect(await source.search('ｱｵｷ', live())).toEqual([{ value: 1, label: 'アオキ' }]);
+		expect(await source.search('あおき', live())).toEqual([{ value: 1, label: 'アオキ' }]);
+	});
+});

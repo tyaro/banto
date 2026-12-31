@@ -192,13 +192,14 @@ export const bantoReady: Promise<void> = (async () => {
 	// The demo has no stored message overrides either (conventions §10).
 	bantoMode = 'demo';
 	const demoDataProvider = createInMemoryDataProvider({
-		// `name` only, like the server's `ColumnMap::text_column` (Issue #555):
+		// `name` only, like the server's `ColumnMap::folded_text_column` (Issues #555, #1357):
 		// `updatedAt` is a date stored as text, not free text.
 		// #1361: the demo's items go to a trash too, so "undo" works here
 		// (`providers/demoTrash.ts` lists the resources seeded with `trash`).
 		items: {
 			rows: sampleItems,
 			searchFields: ['name'],
+			foldedFields: ['name'],
 			trash: true,
 			bulkUpdate: itemsDemoBulkUpdate
 		}

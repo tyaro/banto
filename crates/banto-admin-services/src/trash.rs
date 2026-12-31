@@ -434,15 +434,19 @@ pub async fn take_on_postgres(
 /// Wire field -> column of the trash list. `title` is the only text column,
 /// so the quick search (`ListParams::search`) looks at the name and nowhere
 /// else; `snapshot` is not registered and can be neither filtered nor sorted
-/// on.
-fn column_map() -> ColumnMap {
-    ColumnMap::new()
+/// on. `folded`: see [`TrashService::with_folded_search`].
+fn column_map(folded: bool) -> ColumnMap {
+    let columns = ColumnMap::new()
         .column("id", "id")
         .column("resource", "resource")
         .column("resourceId", "resource_id")
-        .text_column("title", "title")
         .column("deletedAt", "deleted_at")
-        .column("deletedBy", "deleted_by")
+        .column("deletedBy", "deleted_by");
+    if folded {
+        columns.folded_text_column("title", "title")
+    } else {
+        columns.text_column("title", "title")
+    }
 }
 
 // The list reads through a subquery so the `WHERE` that `list_query` appends
@@ -455,8 +459,8 @@ const PURGED_COLUMNS: &str = " RETURNING id, resource, resource_id";
 
 // One page of the list, expanded per backend (`list_query` is per-backend).
 macro_rules! list_rows {
-    ($pool:expr, $db:ty, $module:ident, $params:expr) => {{
-        let columns = column_map();
+    ($pool:expr, $db:ty, $module:ident, $folded:expr, $params:expr) => {{
+        let columns = column_map($folded);
         let mut rows_builder: QueryBuilder<$db> = QueryBuilder::new(SELECT_LIST);
         banto_storage::list_query::$module::apply_list_params(
             &mut rows_builder,
@@ -582,11 +586,31 @@ macro_rules! finish_purge_rows {
 #[derive(Clone)]
 pub struct TrashService {
     db: Db,
+    /// See [`TrashService::with_folded_search`].
+    folded_search: bool,
 }
 
 impl TrashService {
     pub fn new(db: Db) -> Self {
-        Self { db }
+        Self {
+            db,
+            folded_search: false,
+        }
+    }
+
+    /// Compare the names in [`TrashService::list`] with spelling variants
+    /// folded away (Issue #1357; off by default): the quick search and the
+    /// `contains` / `starts_with` filters on `title` then find `ｱﾌﾞﾗ`, `あぶら`
+    /// and `アブラ` by each other (`ColumnMap::folded_text_column`).
+    ///
+    /// On SQLite the pool must have the function `banto_fold`: a pool of
+    /// `banto_storage::sqlite::connect` has it, one built by hand needs
+    /// `banto_storage::sqlite::register_search_functions` in its
+    /// `after_connect`. Without it such a search fails with `no such function:
+    /// banto_fold`. Give the screen's `title` column `searchFold` too.
+    pub fn with_folded_search(mut self) -> Self {
+        self.folded_search = true;
+        self
     }
 
     /// Filtered/sorted/paginated read of the trash, without the copies and
@@ -600,9 +624,11 @@ impl TrashService {
     /// (design T4: the trash screen is the admin's).
     pub async fn list(&self, params: ListParams) -> Result<ListResult<TrashListItem>, BantoError> {
         match &self.db {
-            Db::Sqlite(pool) => list_rows!(pool, Sqlite, sqlite, &params),
+            Db::Sqlite(pool) => list_rows!(pool, Sqlite, sqlite, self.folded_search, &params),
             #[cfg(feature = "postgres")]
-            Db::Postgres(pool) => list_rows!(pool, sqlx::Postgres, postgres, &params),
+            Db::Postgres(pool) => {
+                list_rows!(pool, sqlx::Postgres, postgres, self.folded_search, &params)
+            }
         }
     }
 

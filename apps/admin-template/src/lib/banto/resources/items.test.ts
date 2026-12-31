@@ -3,12 +3,13 @@
  * The point: the dashboard's aggregate (`priceBuckets`) and the list's conditions are built from the
  * same cut points, so on the boundary values they pick the same rows.
  */
-import { filterRows, type GridColumn } from '@banto/grid-svelte';
+import { filterRows, searchRows, type GridColumn } from '@banto/grid-svelte';
 import { describe, expect, it } from 'vitest';
 import { priceBuckets } from '../dashboard';
 import { presetViewFromUrl, viewFitsFields } from '../../resource/listViews';
 import { bulkEditFieldsOf } from '../../resource/bulkEdit';
 import type { Item } from '../sampleData';
+import { resourceColumns } from '../../resource/columns';
 import {
 	LOW_STOCK_VIEW_ID,
 	PRICE_BANDS,
@@ -145,4 +146,30 @@ describe('items bulk edit', () => {
 			'stock'
 		]);
 	});
+});
+
+// #1357: `ResourceListPage` asks these columns whether a row just saved is
+// still listed, in server mode too. They must fold what the server folds.
+describe('items search folds the name (#1357)', () => {
+	// The open button column takes a snippet; none is rendered here.
+	const server = resourceColumns(itemsResource, (() => {}) as never);
+	const client = itemsResource.list!.client!.columns!(server);
+	const row = { ...item(1, 100), name: 'アブラ缶 A1' };
+
+	for (const [mode, modeColumns] of [
+		['server', server],
+		['client', client]
+	] as const) {
+		it(`${mode} columns: a row still matches a folded search and filter`, () => {
+			for (const term of ['ｱﾌﾞﾗ', 'あぶら', 'Ａ１', 'a1']) {
+				expect(searchRows([row], term, modeColumns)).toHaveLength(1);
+			}
+			const filtered = filterRows(
+				[row],
+				[{ field: 'name', op: 'starts_with', value: 'ｱﾌﾞﾗ' }],
+				modeColumns
+			);
+			expect(filtered).toHaveLength(1);
+		});
+	}
 });

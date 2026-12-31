@@ -560,10 +560,14 @@ fn format_field_errors(field_errors: &[FieldError]) -> String {
 /// one text column the quick search (`ListParams::search`, Issue #555) looks
 /// in: `updatedAt` is stored as text but is a date column, like its grid
 /// column (`filterType: date`), so the client search skips it too.
+///
+/// `name` is folded (#1357): a half-width kana, hiragana or full-width letter
+/// term finds the same rows. The grid column (`searchFold`) and the demo's
+/// seed (`foldedFields`) say the same.
 fn column_map() -> ColumnMap {
     ColumnMap::new()
         .column("id", "id")
-        .text_column("name", "name")
+        .folded_text_column("name", "name")
         .column("price", "price")
         .column("stock", "stock")
         .column("updatedAt", "updated_at")
@@ -2492,6 +2496,72 @@ mod tests {
         assert_eq!(svc.list(search("30")).await.expect("list").total_count, 0);
         assert_eq!(svc.list(search("20")).await.expect("list").total_count, 0);
         assert_eq!(svc.list(search("  ")).await.expect("list").total_count, 3);
+    }
+
+    /// #1357: `name` is folded. Half-width kana, hiragana, katakana and
+    /// full-width letters find each other in the quick search and in
+    /// `contains` / `startsWith`, and the count, the pages and the ids read
+    /// page by page (what a CSV export and "all matching" bulk actions do)
+    /// agree.
+    #[tokio::test]
+    async fn the_name_is_searched_with_kana_and_width_folded() {
+        let svc = service().await;
+        for name in [
+            "アブラ 缶",
+            "あぶら 瓶",
+            "ｱﾌﾞﾗ 袋",
+            "Ａ１ 部品",
+            "a1 部品",
+            "Tea",
+        ] {
+            svc.create(ItemInput {
+                name: name.to_string(),
+                price: 1,
+                stock: 1,
+                version: None,
+            })
+            .await
+            .unwrap();
+        }
+        let by_search = |term: &str| ListParams {
+            search: Some(term.to_string()),
+            ..Default::default()
+        };
+        let by_filter = |op: FilterOp, term: &str| ListParams {
+            filters: vec![FilterState {
+                field: "name".to_string(),
+                op,
+                value: json!(term),
+            }],
+            ..Default::default()
+        };
+        let cases: &[(&[&str], u64)] = &[(&["ｱﾌﾞﾗ", "あぶら", "アブラ"], 3), (&["Ａ１", "a1"], 2)];
+        for (terms, expected) in cases {
+            for term in *terms {
+                for params in [
+                    by_search(term),
+                    by_filter(FilterOp::Contains, term),
+                    by_filter(FilterOp::StartsWith, term),
+                ] {
+                    let all = svc.list(params.clone()).await.expect("list");
+                    assert_eq!(all.total_count, *expected, "{term} {params:?}");
+                    let mut paged = Vec::new();
+                    for offset in 0..*expected {
+                        let page = svc
+                            .list(ListParams {
+                                pagination: Some(Pagination { offset, limit: 1 }),
+                                ..params.clone()
+                            })
+                            .await
+                            .expect("page");
+                        assert_eq!(page.total_count, *expected, "{term}");
+                        paged.extend(page.rows.iter().map(|row| row.id));
+                    }
+                    let ids: Vec<i64> = all.rows.iter().map(|row| row.id).collect();
+                    assert_eq!(paged, ids, "{term}");
+                }
+            }
+        }
     }
 
     #[tokio::test]

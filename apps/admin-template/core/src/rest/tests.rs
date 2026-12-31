@@ -467,6 +467,38 @@ async fn items_list_over_the_row_cap_is_bad_request() {
     }
 }
 
+/// #1357: the folded search goes through the REST list.
+#[tokio::test]
+async fn items_list_finds_a_name_by_half_width_kana() {
+    let (router, token) = router_with_token().await;
+    for name in ["アブラ缶", "Tea"] {
+        let response = router
+            .clone()
+            .oneshot(post_json_auth(
+                "/api/items",
+                &token,
+                json!({"name": name, "price": 1, "stock": 1}),
+            ))
+            .await
+            .unwrap();
+        assert!(response.status().is_success(), "{}", response.status());
+    }
+    for body in [
+        json!({"search": "ｱﾌﾞﾗ"}),
+        json!({"filters": [{"field": "name", "op": "starts_with", "value": "あぶら"}]}),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(post_json_auth("/api/items/list", &token, body))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let json = body_json(response).await;
+        assert_eq!(json["totalCount"], 1, "{json}");
+        assert_eq!(json["rows"][0]["name"], "アブラ缶");
+    }
+}
+
 #[tokio::test]
 async fn items_get_missing_id_returns_404_not_found_shape() {
     let (router, token) = router_with_token().await;
