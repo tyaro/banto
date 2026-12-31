@@ -513,6 +513,21 @@ without a runtime guard are **upheld by reviewing every call site**.
   date-time-pickers §5.9) is shared by the same three implementations**: one
   fixture, `crates/banto-storage/testdata/filter-between-parity.json`, is read
   by the SQL (SQLite and PostgreSQL), InMemory and grid client-filter tests.
+  **The quick search (`ListParams.search`, #555) is shared the same way**
+  (fixture `crates/banto-storage/testdata/list-search-parity.json`; see the
+  Japanese text for the rule). **Folded columns
+  (`ColumnMap::folded_text_column`, #1357)**: only the quick search,
+  `contains` and `starts_with` on such a column compare both the column and
+  the term folded by the rule of `banto_core::search_fold::fold` (half-width
+  and full-width, hiragana and katakana; case only for ASCII and full-width
+  letters). The term is folded in Rust, then `%` `_` `\` are escaped, then it
+  is bound (the other order would let the full-width `％` `＿` `＼` act as
+  wildcards). The column is folded by the function `banto_fold` on SQLite and,
+  on PostgreSQL, by a `translate` / `replace` expression generated from
+  `banto-core`'s tables (never copied by hand). The cases are a fixture of
+  their own, `crates/banto-storage/testdata/list-search-fold-parity.json`
+  (read by the SQL tests today; InMemory and the grid read the same file once
+  they can mark a column).
   **Lists with a boundary (`asOfId`)** (Issue #248,
   [ADR-0015](adr/0015-snapshot-list-resource.en.md)): a list whose rows come
   and go without change events (the audit log) is read with
