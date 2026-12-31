@@ -966,3 +966,57 @@ async fn holds_is_an_error_when_the_table_cannot_be_read() {
         Err(BantoError::Storage(_))
     ));
 }
+
+/// #1357: the name is folded in the quick search and in `contains` /
+/// `startsWith`; count and pages agree.
+#[tokio::test]
+async fn the_name_is_searched_with_kana_and_width_folded() {
+    let fx = fixture().await;
+    put(
+        &fx.pool,
+        "items",
+        &[
+            entry(1, "アブラ 缶"),
+            entry(2, "ｱﾌﾞﾗ 袋"),
+            entry(3, "あぶら 瓶"),
+            entry(4, "Ａ１ 部品"),
+            entry(5, "a1 部品"),
+            entry(6, "Tea"),
+        ],
+    )
+    .await;
+    for (terms, expected) in [(["ｱﾌﾞﾗ", "あぶら"], 3), (["Ａ１", "a1"], 2)] {
+        for term in terms {
+            for params in [
+                ListParams {
+                    search: Some(term.to_string()),
+                    ..Default::default()
+                },
+                ListParams {
+                    filters: vec![filter("title", FilterOp::Contains, json!(term))],
+                    ..Default::default()
+                },
+                ListParams {
+                    filters: vec![filter("title", FilterOp::StartsWith, json!(term))],
+                    ..Default::default()
+                },
+            ] {
+                let found = fx.service.list(params.clone()).await.unwrap();
+                assert_eq!(found.total_count, expected, "{term} {params:?}");
+                let page = fx
+                    .service
+                    .list(ListParams {
+                        pagination: Some(banto_core::Pagination {
+                            offset: 1,
+                            limit: 1,
+                        }),
+                        ..params
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(page.total_count, expected, "{term}");
+                assert_eq!(page.rows.len(), 1, "{term}");
+            }
+        }
+    }
+}

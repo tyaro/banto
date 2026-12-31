@@ -187,6 +187,30 @@ async fn app_layer_crud_round_trips_on_postgres() {
         .expect("items list after delete");
     assert_eq!(after_delete.total_count, 1_000);
 
+    // --- folded search (#1357): the Postgres expression on the items list ----
+    let folded = items
+        .create(ItemInput {
+            name: "ｳﾞｨﾝﾃｰｼﾞ Ａ１".to_string(),
+            price: 1,
+            stock: 1,
+            version: None,
+        })
+        .await
+        .expect("create folded row");
+    let found = items
+        .list(ListParams {
+            search: Some("ゔぃんてーじ a1".to_string()),
+            ..Default::default()
+        })
+        .await
+        .expect("folded search");
+    assert_eq!(found.total_count, 1);
+    assert_eq!(found.rows[0].id, folded.id);
+    items
+        .delete_returning_previous(folded.id, Some(folded.version))
+        .await
+        .expect("remove the folded row");
+
     // --- items bulk update (Issue #1362): the Postgres arm of the transaction
     // (`ORDER BY id FOR UPDATE` read of the ids, then one
     // `UPDATE ... WHERE id IN (...) RETURNING`). Its three rows are deleted

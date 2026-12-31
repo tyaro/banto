@@ -239,7 +239,8 @@ export const itemsResource = defineResource({
 		// `server` only by default, ADR-0030 decision 3).
 		loadModes: ['client', 'server'],
 		columns: {
-			name: { width: 260 },
+			// #1357: the server folds `name` too (`ColumnMap::folded_text_column`).
+			name: { width: 260, searchFold: true },
 			price: { width: 120, format: (value) => `¥${formatCount(value as number)}` },
 			stock: { width: 100 },
 			updatedAt: { width: 140 }

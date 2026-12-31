@@ -92,8 +92,9 @@ export const quotesResource = defineResource({
 	auditFieldLabel: auditLineLabel,
 	list: {
 		columns: {
-			title: { width: 240 },
-			customer: { width: 180 },
+			// #1357: the server folds these two too (`ColumnMap::folded_text_column`).
+			title: { width: 240, searchFold: true },
+			customer: { width: 180, searchFold: true },
 			issuedOn: { width: 120 },
 			total: { width: 120, format: (value) => `¥${formatCount(value as number)}` },
 			updatedAt: { width: 140 }

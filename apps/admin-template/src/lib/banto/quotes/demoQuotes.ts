@@ -47,7 +47,14 @@ export function addDemoQuotes(
 ): void {
 	const seed = sampleQuotes();
 	const store = createInMemoryDataProvider(
-		{ [RESOURCE]: { rows: seed, searchFields: ['title', 'customer'] } },
+		{
+			[RESOURCE]: {
+				rows: seed,
+				searchFields: ['title', 'customer'],
+				// #1357: folded like the server's columns.
+				foldedFields: ['title', 'customer']
+			}
+		},
 		options
 	);
 	let lastLineId = Math.max(0, ...seed.flatMap((row) => rowsOf(row.lines).map((l) => l.id ?? 0)));

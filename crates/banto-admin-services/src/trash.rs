@@ -434,13 +434,14 @@ pub async fn take_on_postgres(
 /// Wire field -> column of the trash list. `title` is the only text column,
 /// so the quick search (`ListParams::search`) looks at the name and nowhere
 /// else; `snapshot` is not registered and can be neither filtered nor sorted
-/// on.
+/// on. `title` is folded (#1357), so the SQLite pool needs `banto_fold`
+/// (`banto_storage::sqlite::connect` registers it).
 fn column_map() -> ColumnMap {
     ColumnMap::new()
         .column("id", "id")
         .column("resource", "resource")
         .column("resourceId", "resource_id")
-        .text_column("title", "title")
+        .folded_text_column("title", "title")
         .column("deletedAt", "deleted_at")
         .column("deletedBy", "deleted_by")
 }

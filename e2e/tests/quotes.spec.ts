@@ -521,3 +521,29 @@ test('a viewer reads the lines but cannot change or save them', async ({ browser
 		await context.close();
 	}
 });
+
+// #1357: the server folds kana and width, and the list's own check of a row
+// just saved ("does it still match?") answers the same way.
+test('a half-width kana search finds the quote, and saving keeps it in the list', async () => {
+	const quote = await createQuote('アブラ', [line('品', 1, 100)]);
+	// Another one that the search must leave out.
+	await createQuote('緑茶', [line('品', 1, 100)]);
+	await page.goto('/quotes');
+	await page.getByRole('searchbox', { name: '見積を検索' }).fill(`${PREFIX} ｱﾌﾞﾗ`);
+	const row = page.getByRole('row').filter({ hasText: `${PREFIX} アブラ` });
+	await expect(row).toBeVisible();
+	await expect(page.getByRole('row')).toHaveCount(2);
+
+	await row.getByRole('button', { name: `ID ${quote.id} を編集`, exact: true }).click();
+	const drawer = page.getByRole('dialog', { name: `見積 ID ${quote.id}`, exact: true });
+	await expect(drawer.getByTestId('quote-lines')).toBeVisible();
+	const excluded = page.locator('.filter-exclusion-notice');
+	await drawer.getByRole('textbox', { name: /^得意先/ }).fill('Ａ１商事');
+	expect((await saved(save)).status).toBe(200);
+	await expect(drawer.getByText('未保存の変更があります')).toBeHidden();
+	await expect(excluded).toHaveCount(0);
+	// The control: a row that no longer matches is said so.
+	await title().fill(`${PREFIX} 別の件名`);
+	expect((await saved(save)).status).toBe(200);
+	await expect(excluded).toBeVisible();
+});
