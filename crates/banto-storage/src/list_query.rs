@@ -1672,6 +1672,38 @@ mod tests {
         assert_eq!(builder.sql(), "SELECT name FROM widgets");
     }
 
+    /// Issue #1366: a navigation count asks "how many rows match" with
+    /// `limit: 0` - no row comes back, and the `COUNT(*)` over the same
+    /// conditions is the number that match. A row cap does not refuse it.
+    #[tokio::test]
+    async fn limit_zero_returns_no_rows_and_the_count_still_matches() {
+        let pool = setup().await;
+        let capped = columns().max_rows(3);
+        let params = ListParams {
+            filters: vec![FilterState {
+                field: "active".to_string(),
+                op: FilterOp::Eq,
+                value: json!(1),
+            }],
+            pagination: slice(0, 0),
+            ..Default::default()
+        };
+
+        let mut rows = QueryBuilder::new("SELECT name FROM widgets");
+        apply_list_params(&mut rows, &capped, &params).expect("limit 0 passes the row cap");
+        let rows = rows.build().fetch_all(&pool).await.expect("rows");
+        assert!(rows.is_empty());
+
+        let mut count = QueryBuilder::new("SELECT COUNT(*) FROM widgets");
+        super::sqlite::append_list_where(&mut count, &capped, &params).expect("count where");
+        let total: i64 = count
+            .build_query_scalar()
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+        assert_eq!(total, 3);
+    }
+
     // ---- Issue #243: a total order for paging --------------------------
 
     /// Rows in the `ties` fixture. `grp` has only 3 distinct values, so almost
@@ -2832,6 +2864,44 @@ mod postgres_tests {
                 "{pagination:?}"
             );
         }
+    }
+
+    /// Issue #1366: the PostgreSQL side of the SQLite test of the same name.
+    #[tokio::test]
+    async fn limit_zero_returns_no_rows_and_the_count_still_matches() {
+        let Some(pool) = pool_or_skip().await else {
+            eprintln!("skip limit_zero_returns_no_rows: BANTO_TEST_PG_URL not set");
+            return;
+        };
+        seed(&pool, "widgets_limit_zero").await;
+        let capped = columns().max_rows(3);
+        let params = ListParams {
+            filters: vec![FilterState {
+                field: "active".to_string(),
+                op: FilterOp::Eq,
+                value: json!(1),
+            }],
+            pagination: Some(Pagination {
+                offset: 0,
+                limit: 0,
+            }),
+            ..Default::default()
+        };
+
+        let mut rows = QueryBuilder::<sqlx::Postgres>::new("SELECT name FROM widgets_limit_zero");
+        apply_list_params(&mut rows, &capped, &params).expect("limit 0 passes the row cap");
+        let rows = rows.build().fetch_all(&pool).await.expect("rows");
+        assert!(rows.is_empty());
+
+        let mut count =
+            QueryBuilder::<sqlx::Postgres>::new("SELECT COUNT(*) FROM widgets_limit_zero");
+        super::postgres::append_list_where(&mut count, &capped, &params).expect("count where");
+        let total: i64 = count
+            .build_query_scalar()
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+        assert_eq!(total, 3);
     }
 }
 
