@@ -408,7 +408,7 @@ export interface ResourceNavCount {
 見本には残していない）:
 
 - `limit: 0` の一覧は、`banto-serve`（HTTP・SQLite）と InMemory で「行は空、`totalCount` は当たった数」を返す。`max_rows` があっても
-  通る（`banto-storage` の試験。PostgreSQL の同じ試験は CI の `storage-postgres` でだけ走る）。
+  通る（`banto-storage` の試験。PostgreSQL の同じ試験は CI の `storage-postgres` で走り、#1488 で通った）。
 - ビューの `filters` を getter にしても、「ビュー」のメニューの印（`sameViewContent`）・URL からの適用・件数は期待どおりに動く。
   ビューに「条件を作る関数」を足す必要は無かった。
 - 件数と、件数のリンクから開いた一覧の行数が合う。保存した読み込み方が `client` の人でもサーバー側で開き、項目のリンクで
@@ -427,7 +427,7 @@ export interface ResourceNavCount {
 
 まだ確かめていないこと:
 
-- `limit: 0` の一覧を、PostgreSQL の実機と Tauri の経路で呼ぶこと（通らない経路があれば、`limit: 1` にする）。
+- `limit: 0` の一覧を、PostgreSQL につないだアプリと Tauri の経路で呼ぶこと（通らない経路があれば、`limit: 1` にする）。
 - 閲覧公開のセッションでの動き（見える項目だけを数える作りだが、動かしてはいない）。その無操作の期限がどう決まるかは読んでいない。
 - `COUNT(*)` の速さ（行の数・索引の有無）。実測していない。
 - 通知からの取得が無操作の期限を延ばすこと（§9）が、実際の運用で問題になるかどうか。
