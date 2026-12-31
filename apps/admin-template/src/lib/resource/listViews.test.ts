@@ -9,7 +9,12 @@ import {
 	isViewArgName,
 	menuViews,
 	presetViewFromUrl,
+	presetViewLinkRequest,
+	serverStrictViewHref,
+	VIEW_STRICT_PARAM,
+	VIEW_STRICT_SERVER,
 	viewFitsFields,
+	viewLinkId,
 	viewLinkParamNames,
 	definitionPinned,
 	newSavedViewId,
@@ -386,9 +391,132 @@ describe('view arguments (#882)', () => {
 		expect(viewFitsFields(sorted, [])).toBe(false);
 	});
 
-	it('applying a link removes only view and arg.*', () => {
-		const names = viewLinkParamNames(q('id=7&view=v&arg.band=1&arg.band=2&q=z&argx=1'));
-		expect(names.sort()).toEqual(['arg.band', 'view']);
+	it('applying a link removes only view, view.strict and arg.*', () => {
+		const names = viewLinkParamNames(
+			q('id=7&view=v&arg.band=1&arg.band=2&q=z&argx=1&view.strict=server&view.other=1')
+		);
+		expect(names.sort()).toEqual(['arg.band', 'view', 'view.strict']);
+	});
+});
+
+describe('a link that opens a view on the server, exactly (#1366)', () => {
+	const q = (text: string) => new URLSearchParams(text);
+	const view: ResourceListView = {
+		id: 'low',
+		label: () => 'Low',
+		filters: [{ field: 'stock', op: 'lt', value: 50 }],
+		sort: [{ field: 'stock', direction: 'asc' }],
+		search: 'pump'
+	};
+	// The client grid has a column the server grid lacks, and the other way round.
+	const list = {
+		hasServer: true,
+		serverFields: ['id', 'name', 'stock'],
+		clientFields: ['id', 'name', 'category']
+	};
+	const content = { filters: view.filters, sort: view.sort, search: 'pump' };
+
+	it('builds <list>?view=<id>&view.strict=server', () => {
+		expect(serverStrictViewHref('/base/items', 'low stock')).toBe(
+			'/base/items?view=low%20stock&view.strict=server'
+		);
+		expect(q('view=low&view.strict=server').get(VIEW_STRICT_PARAM)).toBe(VIEW_STRICT_SERVER);
+	});
+
+	it('a list shown with the client mode is shown on the server for the visit', () => {
+		expect(
+			presetViewLinkRequest(view, q('view=low&view.strict=server'), { ...list, mode: 'client' })
+		).toEqual({ kind: 'apply', content, strict: true, showServer: true });
+	});
+
+	it('a list already on the server only gets the view, whole', () => {
+		expect(
+			presetViewLinkRequest(view, q('view=low&view.strict=server'), { ...list, mode: 'server' })
+		).toEqual({ kind: 'apply', content, strict: true, showServer: false });
+	});
+
+	it('refuses when the server list lacks a column of the view - never a narrower view', () => {
+		for (const mode of ['client', 'server'] as const) {
+			expect(
+				presetViewLinkRequest(view, q('view=low&view.strict=server'), {
+					...list,
+					mode,
+					serverFields: ['id', 'name']
+				})
+			).toEqual({ kind: 'refuse' });
+		}
+	});
+
+	it('refuses on a list without the server mode, and for any other mark', () => {
+		const client = { ...list, mode: 'client' as const };
+		expect(
+			presetViewLinkRequest(view, q('view=low&view.strict=server'), { ...client, hasServer: false })
+		).toEqual({ kind: 'refuse' });
+		for (const query of [
+			'view=low&view.strict=client',
+			'view=low&view.strict=',
+			'view=low&view.strict=server&view.strict=server',
+			'view=low&view=other&view.strict=server'
+		]) {
+			expect(presetViewLinkRequest(view, q(query), client)).toEqual({ kind: 'refuse' });
+		}
+	});
+
+	it('a mark without a view is still a view link (to no view), a URL without either is none', () => {
+		expect(viewLinkId(q('view=low&view.strict=server'))).toBe('low');
+		expect(viewLinkId(q('view=low'))).toBe('low');
+		expect(viewLinkId(q('view.strict=server&id=3'))).toBe('');
+		expect(viewLinkId(q('id=3'))).toBeNull();
+	});
+
+	it('carries the arguments of the link too, and refuses what they refuse', () => {
+		const withArgs: ResourceListView = {
+			...view,
+			args: { after: 'optional' },
+			filtersFor: (args) =>
+				args.after === 'bad' ? null : [{ field: 'name', op: 'eq', value: args.after ?? '' }]
+		};
+		const server = { ...list, mode: 'client' as const };
+		const applied = presetViewLinkRequest(
+			withArgs,
+			q('view=low&view.strict=server&arg.after=x'),
+			server
+		);
+		expect(applied).toMatchObject({ kind: 'apply', strict: true, showServer: true });
+		expect(applied.kind === 'apply' && applied.content.filters).toEqual([
+			...(view.filters ?? []),
+			{ field: 'name', op: 'eq', value: 'x' }
+		]);
+		expect(
+			presetViewLinkRequest(withArgs, q('view=low&view.strict=server&arg.after=bad'), server)
+		).toEqual({ kind: 'refuse' });
+	});
+
+	it('without the mark the link does what it always did', () => {
+		// No arguments: applied loosely to the grid on screen, the mode untouched.
+		for (const mode of ['client', 'server'] as const) {
+			expect(presetViewLinkRequest(view, q('view=low'), { ...list, mode })).toEqual({
+				kind: 'apply',
+				content,
+				strict: false,
+				showServer: false
+			});
+		}
+		// With arguments (#882): whole or not at all, against the grid on screen.
+		const withArgs: ResourceListView = {
+			...view,
+			args: { min: 'required' },
+			filtersFor: (args) => [{ field: 'category', op: 'eq', value: args.min ?? '' }]
+		};
+		expect(
+			presetViewLinkRequest(withArgs, q('view=low&arg.min=a'), { ...list, mode: 'server' })
+		).toEqual({ kind: 'refuse' });
+		expect(
+			presetViewLinkRequest({ ...withArgs, filters: [], sort: [] }, q('view=low&arg.min=a'), {
+				...list,
+				mode: 'client'
+			})
+		).toMatchObject({ kind: 'apply', strict: true, showServer: false });
 	});
 });
 
