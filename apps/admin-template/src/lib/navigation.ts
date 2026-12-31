@@ -125,12 +125,6 @@ export function navLabel(item: NavItem): string {
 }
 
 /**
- * Entries derived from the resource definitions (ADR-0030 §8): every resource
- * with a `nav` object, in `resources` array order (placed right after the
- * dashboard). Labels stay functions so module evaluation does not freeze the
- * locale. `nav` false/undefined = no entry.
- */
-/**
  * A resource's `nav.count` as the entry's count (#1366): the view's `filters`
  * and `search` counted by the server (`limit: 0`, read again on every call),
  * the link that opens that view "on the server, exactly", and the resource's
@@ -157,6 +151,12 @@ export function resourceNavCount(resource: AppResourceDefinition): NavCount | un
 	};
 }
 
+/**
+ * Entries derived from the resource definitions (ADR-0030 §8): every resource
+ * with a `nav` object, in `resources` array order (placed right after the
+ * dashboard). Labels stay functions so module evaluation does not freeze the
+ * locale. `nav` false/undefined = no entry.
+ */
 function resourceNavItems(): NavItem[] {
 	return resources.flatMap((resource) => {
 		const nav = resource.nav;
