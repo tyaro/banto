@@ -33,8 +33,10 @@
 //! in any order, give the same result. No mark is ever dropped.
 //!
 //! The same answers are expected from the SQLite function, the PostgreSQL
-//! expression and the TypeScript function that follow; the cases they share are
-//! `testdata/search-fold-parity.json`.
+//! expression and the TypeScript function; the cases they share are
+//! `testdata/search-fold-parity.json`. [`single_char_mappings`] and
+//! [`mark_compositions`] give the two steps as data, for the PostgreSQL
+//! expression, which is generated from them.
 
 /// The full-width forms of `U+FF61..=U+FF9D`, in code point order.
 const HALF_KANA: &str =
@@ -64,6 +66,47 @@ pub fn fold(text: &str) -> String {
     }
     out
 }
+
+/// The first step of [`fold`] as data: every character that step replaces,
+/// with its replacement. No character appears twice, and a character that is
+/// not listed is left as it is.
+///
+/// Together with [`mark_compositions`] this is the whole rule, for an
+/// implementation that cannot call [`fold`] (the PostgreSQL expression of
+/// `banto-storage`: one `translate` for these, one `replace` per composition).
+pub fn single_char_mappings() -> impl Iterator<Item = (char, char)> {
+    MAPPED_RANGES
+        .iter()
+        .flat_map(|range| range.clone())
+        .map(|c| (c, map_width_and_kana(c)))
+}
+
+/// The second step of [`fold`] as data: `(base, mark, composed)` for every
+/// kana that joins the combining mark right after it. `base` and `mark` are
+/// characters as the first step leaves them.
+pub fn mark_compositions() -> impl Iterator<Item = (char, char, char)> {
+    [
+        (DAKUTEN, VOICED_FROM, VOICED_TO),
+        (HANDAKUTEN, SEMI_VOICED_FROM, SEMI_VOICED_TO),
+    ]
+    .into_iter()
+    .flat_map(|(mark, from, to)| {
+        from.chars()
+            .zip(to.chars())
+            .map(move |(base, composed)| (base, mark, composed))
+    })
+}
+
+/// Every character [`map_width_and_kana`] changes (a test walks all of
+/// Unicode to hold the two together).
+const MAPPED_RANGES: [std::ops::RangeInclusive<char>; 6] = [
+    'A'..='Z',
+    '\u{3000}'..='\u{3000}',
+    '\u{3041}'..='\u{3096}',
+    '\u{309D}'..='\u{309E}',
+    '\u{FF01}'..='\u{FF5E}',
+    '\u{FF61}'..='\u{FF9F}',
+];
 
 /// The one-to-one part of the rules.
 fn map_width_and_kana(c: char) -> char {
@@ -106,6 +149,7 @@ fn push_mark(out: &mut String, mark: char, from: &str, to: &str) {
 mod tests {
     use super::*;
     use serde_json::Value;
+    use std::collections::{HashMap, HashSet};
 
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../testdata/search-fold-parity.json"))
@@ -162,26 +206,78 @@ mod tests {
         }
     }
 
-    /// The shape of the PostgreSQL expression: `translate`, then `replace`.
-    fn translate_then_replace(text: &str, reversed: bool) -> String {
-        let mut pairs: Vec<(String, String)> = [
-            (DAKUTEN, VOICED_FROM, VOICED_TO),
-            (HANDAKUTEN, SEMI_VOICED_FROM, SEMI_VOICED_TO),
-        ]
-        .into_iter()
-        .flat_map(|(mark, from, to)| {
-            from.chars()
-                .zip(to.chars())
-                .map(move |(base, composed)| (format!("{base}{mark}"), composed.to_string()))
-        })
-        .collect();
-        if reversed {
-            pairs.reverse();
+    /// The shape of the PostgreSQL expression: `translate`, then `replace`,
+    /// from the two public tables alone.
+    struct TranslateThenReplace {
+        map: HashMap<char, char>,
+        pairs: Vec<(String, String)>,
+    }
+
+    impl TranslateThenReplace {
+        fn new(reversed: bool) -> Self {
+            let mut pairs: Vec<(String, String)> = mark_compositions()
+                .map(|(base, mark, composed)| (format!("{base}{mark}"), composed.to_string()))
+                .collect();
+            if reversed {
+                pairs.reverse();
+            }
+            Self {
+                map: single_char_mappings().collect(),
+                pairs,
+            }
         }
-        pairs.iter().fold(
-            text.chars().map(map_width_and_kana).collect(),
-            |text: String, (from, to)| text.replace(from, to),
-        )
+
+        fn apply(&self, text: &str) -> String {
+            self.pairs.iter().fold(
+                text.chars()
+                    .map(|c| *self.map.get(&c).unwrap_or(&c))
+                    .collect(),
+                |text: String, (from, to)| text.replace(from, to),
+            )
+        }
+    }
+
+    #[test]
+    fn the_public_tables_are_the_whole_rule() {
+        let mappings: Vec<(char, char)> = single_char_mappings().collect();
+        let map: HashMap<char, char> = mappings.iter().copied().collect();
+        assert_eq!(map.len(), mappings.len(), "a character is listed twice");
+        let compositions: Vec<(char, char, char)> = mark_compositions().collect();
+        assert_eq!(compositions.len(), 31);
+        let pairs: HashSet<(char, char)> = compositions
+            .iter()
+            .map(|(base, mark, _)| (*base, *mark))
+            .collect();
+        assert_eq!(pairs.len(), compositions.len(), "a pair is listed twice");
+        for (base, mark, composed) in &compositions {
+            assert_eq!(fold(&format!("{base}{mark}")), composed.to_string());
+            // What a composition reads and writes is out of reach of step one.
+            for c in [base, mark, composed] {
+                assert!(!map.contains_key(c), "{c} is mapped and composed");
+            }
+        }
+        // Every character: step one is exactly the table, and the two tables
+        // together are `fold`, alone and before each spelling of each mark.
+        // The model reads a line per case, a block of characters at a time
+        // (one `replace` per pair and case would take a minute).
+        let model = TranslateThenReplace::new(false);
+        let marks = ["", "\u{3099}", "\u{309A}", "\u{FF9E}", "\u{FF9F}"];
+        let all: Vec<char> = ('\0'..=char::MAX).collect();
+        for block in all.chunks(4096) {
+            let mut lines = String::new();
+            for &c in block {
+                let expected = map.get(&c).copied().unwrap_or(c);
+                assert_eq!(map_width_and_kana(c), expected, "U+{:04X}", c as u32);
+                assert_eq!(map.contains_key(&c), expected != c, "U+{:04X}", c as u32);
+                for mark in marks {
+                    lines.push(c);
+                    lines.push_str(mark);
+                    lines.push('\n');
+                }
+            }
+            let first = block[0] as u32;
+            assert!(model.apply(&lines) == fold(&lines), "from U+{first:04X}");
+        }
     }
 
     #[test]
@@ -190,6 +286,8 @@ mod tests {
         let alphabet = [
             "ハ", "ﾊ", "は", "パ", "ヽ", "ゝ", "ア", "a", " ", "\u{3099}", "\u{309A}", "ﾞ", "ﾟ",
         ];
+        let in_order = TranslateThenReplace::new(false);
+        let reversed = TranslateThenReplace::new(true);
         let mut texts = vec![String::new()];
         for _ in 0..4 {
             texts = texts
@@ -198,8 +296,8 @@ mod tests {
                 .collect();
             for text in &texts {
                 let folded = fold(text);
-                assert_eq!(translate_then_replace(text, false), folded, "{text:?}");
-                assert_eq!(translate_then_replace(text, true), folded, "{text:?}");
+                assert_eq!(in_order.apply(text), folded, "{text:?}");
+                assert_eq!(reversed.apply(text), folded, "{text:?}");
                 assert_eq!(fold(&folded), folded, "{text:?}");
             }
         }
