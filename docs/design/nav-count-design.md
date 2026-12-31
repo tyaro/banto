@@ -1,7 +1,7 @@
 # ナビの項目に、期限・要対応の件数を出す（#1366）
 
 作成日: 2026-12-31
-状態: **決定済み**（2026-12-31、§2 の N1〜N14 をオーナーがお勧めどおりに承認）。実装は §13 の順に進める（1〜4 は実装済み）。
+状態: **決定済み**（2026-12-31、§2 の N1〜N14 をオーナーがお勧めどおりに承認）。実装は §13 の順に進める（1〜5 は実装済み）。
 トラック: 保守者向け（トラックA）
 関連: [conventions](../conventions.md) §5・§8・§9・§10・§13 / [template-scope](../template-scope.md) §1（4 条件）/
 [publishing](../publishing.md)（版の規約）/ [ADR-0030](../adr/0030-resource-page.md)（リソースの画面。§8 がナビ）/
@@ -157,28 +157,7 @@ export const inspectionsResource: AppResourceDefinition = {
 ```
 
 リソースでない項目や、数え方が一覧の条件で書けないときは、関数の形で書く（`navigation.ts` の手書きの項目）。
-
-```ts
-{
-	path: '/approvals',
-	labelKey: 'nav.approvals',
-	icon: 'approvals',
-	count: {
-		read: async () =>
-			(
-				await getDataProvider().getList('approvals', {
-					sort: [],
-					filters: [{ field: 'status', op: 'eq', value: 'waiting' }],
-					pagination: { offset: 0, limit: 0 }
-				})
-			).totalCount,
-		label: (count) => m['approvals.navWaiting']({ count }),
-		resources: ['approvals'], // この通知で取り直す
-		href: () => `${resolveAppPath('/approvals')}?view=waiting`, // 省くと押せない
-		intervalMs: 10 * 60_000 // 省くと 5 分。1 分より短くはならない
-	}
-}
-```
+書き方は、[レシピ](../recipes/nav-count.md#条件で書けないときは関数で書く)にある。
 
 型の見込み:
 
@@ -429,9 +408,11 @@ export interface ResourceNavCount {
 - 名前（DOM の文字）は `label(count)` で、グループと「その他」の点は文を 1 つずつ並べる。
 - 画面の中で形を切り替えても、件数は残り、取り直さない（`read` の呼び出しの数が増えない）。
 
-まだ確かめていないこと:
+まだ確かめていないこと・残っていること:
 
 - `limit: 0` の一覧を、PostgreSQL につないだアプリと Tauri の経路で呼ぶこと（通らない経路があれば、`limit: 1` にする）。
+- `99+` の正確な数をマウスで見る方法が、ドックとメニューバーには無い（N11 は「読み上げとツールチップ」だが、ツールチップに出るのは
+  サイドバーだけ。#1490 のレビュー）。要るかどうかは決めていない。
 - 閲覧公開のセッションでの動き（見える項目だけを数える作りだが、動かしてはいない）。その無操作の期限がどう決まるかは読んでいない。
 - `COUNT(*)` の速さ（行の数・索引の有無）。実測していない。
 - 通知からの取得が無操作の期限を延ばすこと（§9）が、実際の運用で問題になるかどうか。
