@@ -59,7 +59,7 @@ ALTER TABLE quotes ADD COLUMN reject_reason TEXT;
   `UiSettingsOwner::Account` から取る。どちらも画面の設定の持ち主を決めるのと同じ値。
 
 閲覧公開などの grant のセッション、Tauri のログイン不要モード、利用者を別のアプリに任せる参加のアプリには
-`users.id` が無い。これらは**申請も承認もできない**（権限があっても）。参加のアプリで使うなら、何で本人を
+`users.id` が無い。これらは**申請も承認も差し戻しもできない**（権限があっても）。参加のアプリで使うなら、何で本人を
 見分けるかを自分で決め直す。
 
 ## サービス層
@@ -99,9 +99,13 @@ fn check_draft(current: &Quote) -> Result<(), BantoError> {
 規則の中心は次の形（`submitted_by_id` は同じ取引で `SELECT` する）。
 
 ```rust
+// 3 つの操作に共通: 利用者を区別できないセッションは断る。
+let Some(me) = who.account_id else {
+    return Err(refused("status", UNKNOWN));
+};
+// ...
 QuoteTransition::Approve => {
-    // Either side unknown: refuse.
-    let (Some(me), Some(submitter)) = (who.account_id, submitted_by_id) else {
+    let Some(submitter) = submitted_by_id else {
         return Err(refused("status", UNKNOWN));
     };
     if me == submitter {
@@ -111,7 +115,7 @@ QuoteTransition::Approve => {
 }
 ```
 
-申請は `who.account_id` が `None` なら断り、`submitted_by_id`・`submitted_by` を書いて `reject_reason` を消す。
+申請は `submitted_by_id`・`submitted_by` を書いて `reject_reason` を消す。
 差し戻しは状態を `draft` にし、`submitted_by_id`・`submitted_by` を消して理由を残す。
 
 ### エラーの種類
@@ -228,6 +232,10 @@ pub fn quote_transition_detail(before: &Quote, after: &Quote) -> serde_json::Val
 **先に 1 件を読んで版を覚え、それから `{#key}` でフォームを作る**。遷移の後も同じ順で作り直す。
 この順なら、ボタンが送る版がフォームに出ている版より新しくなることは無い（間に誰かが変えれば 409 になる）。
 
+**承認する中身は、先に読んだ 1 件から承認の欄に出す。** 下のフォームは自分で読み直すので、まだ読めていない、
+または読めなかったときにもボタンは押せる。欄に件名・得意先・発行日・明細と合計を出せば、見えている中身と
+送る版が必ず同じ読み取りのものになる。
+
 ```ts
 async function load() {
 	try {
@@ -267,7 +275,12 @@ async function run(action: Action) {
 ```svelte
 {#if revision > 0}
 	<div class="approval" inert={busy}>
-		<!-- 状態と、状態ごとのボタン。disabled={busy || unsaved} -->
+		{#if quote}
+			<!-- 状態。続けて、ボタンが対象にする中身（送る version と同じ読み取り） -->
+			<p>{quote.title} / {quote.customer || '—'} / {quote.issuedOn ?? '—'}</p>
+			<QuoteLinesView value={quote.lines} />
+			<!-- 状態ごとのボタン。disabled={busy || unsaved} -->
+		{/if}
 		{#key revision}
 			<ResourceDetail bind:this={form} resource={quotesResource} {id} />
 		{/key}
@@ -281,7 +294,7 @@ async function run(action: Action) {
 - `busy` の間は `inert` にする。二度押しと、遷移中の入力の消失を防ぐ。
 - ボタンの出し分けは `sessionStore` で決める。申請は `role` が `viewer` でないとき、承認と差し戻しは
   `hasPermission('quotes.approve')` のとき。`identity.id`（ユーザー名）が `submittedBy` と同じなら承認を
-  出さず理由を書く。`authDisabled` と `publicViewer` では申請と承認を出さない。**見た目だけで、判定はサーバー。**
+  出さず理由を書く。`authDisabled` と `publicViewer` では 3 つとも出さない。**見た目だけで、判定はサーバー。**
 - デモ（`getBantoMode() === 'demo'`）には専用の口が無いので、欄ごと出さない。
 
 `resources/quotes.ts` のスキーマには、読み取り専用の `status`（`select`、3 つの選択肢）を足す。
@@ -338,7 +351,9 @@ list: {
 | 申請中・承認済みの更新と削除の拒否                                          | サービス・REST・Tauri |
 | 保存に `status` を混ぜても変わらない                                        | サービス              |
 | 自己承認の拒否（権限があっても）                                            | サービス・REST・Tauri |
-| `users.id` の無いセッションは申請・承認できない                             | サービス・Tauri       |
+| `users.id` の無いセッションは申請・承認・差し戻しできない                   | サービス・Tauri       |
+| 申請した本人は、権限があれば差し戻せる（取り下げ）                          | サービス              |
+| 承認の欄が読めるまでボタンは無い。フォームが遅い・失敗でも中身が欄に出る    | 画面                  |
 | 権限なし（`admin` でも）は 403 と `denied`、権限のある `viewer` は通る      | REST・Tauri           |
 | 差し戻し → 直す → 再申請、遷移ごとの監査 1 件                               | サービス・REST・Tauri |
 | 同じ版への 2 つの承認が同時に来ると 1 つだけ通る（ファイルの DB で 2 接続） | サービス              |
@@ -369,7 +384,8 @@ pnpm verify:architecture
   `verify:architecture`。
 - `banto-serve` の画面を Chromium で、申請 → 差し戻し → 直して再申請 → 承認まで一巡。自己承認の欄の
   出し分け、申請後の保存・削除・セル編集の拒否、古い画面で承認を押したときの 409、未保存のままの
-  ボタン無効、監査ログの表示、複製が下書きになること。
+  ボタン無効、監査ログの表示、複製が下書きになること。承認の欄とフォームの読み取りを、それぞれ遅らせた
+  場合と失敗させた場合に、中身の見えない承認ができないこと。
 
 確かめていないこと。
 
