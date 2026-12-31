@@ -340,6 +340,32 @@ describe('HeaderNav', () => {
 		expect(a.textContent).not.toContain('overdue');
 	});
 
+	it.each(['Group', 'More'])(
+		'keeps the open "%s" and the focus in it while a count inside changes',
+		async (name) => {
+			// g1's count: appears, gains a digit, reaches the cap, changes under it, goes away.
+			const withCount = (count: number) => {
+				const list = entries({ counts: { g1: count } });
+				Object.assign((list[2] as { items: object[] }).items[0], { countLabel: `${count} late` });
+				return list;
+			};
+			const { nav, rerender } = await setup({ entries: withCount(0) });
+			if (name === 'More') await resizeTo(300);
+			const button = within(nav).getByRole('button', { name });
+			await fireEvent.click(button);
+			await flush();
+			const inner = screen.getByRole('link', { name: 'G1' });
+			inner.focus();
+			for (const count of [1, 9, 10, 99, 100, 101, 0]) {
+				await rerender({ entries: withCount(count) });
+				await flush();
+				expect(button.getAttribute('aria-expanded')).toBe('true');
+				expect(document.activeElement).toBe(inner);
+				expect(inner.textContent?.includes(`${count} late`)).toBe(count > 0);
+			}
+		}
+	);
+
 	it('does not rewrite the row when the count stays the same', async () => {
 		const { nav } = await setup();
 		await resizeTo(300);

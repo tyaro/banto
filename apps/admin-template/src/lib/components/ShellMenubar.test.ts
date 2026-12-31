@@ -43,15 +43,17 @@ const counted = item('/tasks', {
 	}
 });
 
-/** Each link of the markup with its text: tags, comments and spare white space removed. */
+/** The text of a piece of markup, its white space collapsed: only what stands between two tags. */
+function textOf(markup: string): string {
+	const runs = [...`>${markup}<`.matchAll(/>([^<>]+)</g)].map(([, text]) => text);
+	return runs.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Each link of the markup with its text. */
 function links(html: string): { tag: string; text: string }[] {
 	return [...html.matchAll(/(<a\b[^>]*>)([\s\S]*?)<\/a>/g)].map(([, tag, inner]) => ({
 		tag: tag!,
-		text: inner!
-			.replace(/<!--[\s\S]*?-->|<svg[\s\S]*?<\/svg>/g, '')
-			.replace(/<[^>]*>/g, ' ')
-			.replace(/\s+/g, ' ')
-			.trim()
+		text: textOf(inner!)
 	}));
 }
 
@@ -66,11 +68,7 @@ function draw(items: NavItem[]) {
 	const html = render(ShellMenubar, { props: {} }).body;
 	// The text of each button too: the dot of the admin group speaks there.
 	const buttons = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map(([, inner]) =>
-		inner!
-			.replace(/<!--[\s\S]*?-->|<svg[\s\S]*?<\/svg>/g, '')
-			.replace(/<[^>]*>/g, ' ')
-			.replace(/\s+/g, ' ')
-			.trim()
+		textOf(inner!)
 	);
 	return { links: links(html), buttons };
 }
