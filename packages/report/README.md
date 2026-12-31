@@ -53,4 +53,5 @@ npm レジストリには公開していない。モノレポ内では `workspac
 ## 関連ドキュメント
 
 - 本体リポジトリ: https://github.com/tyaro/banto
+- 手順: [1 件の単票と一覧を印刷する](../../docs/recipes/print-reports.md)
 - 仕様: [docs/design/report-plan.md](../../docs/design/report-plan.md)（M19: 帳票/印刷 計画書、§3.3 renderReport）
