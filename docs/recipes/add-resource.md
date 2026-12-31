@@ -902,6 +902,10 @@ URL の文法はこれだけ。汎用の `?filter=` のように条件を組む�
    （items: `PRICE_BANDS`・`LOW_STOCK_THRESHOLD`）。期間は「この日より後」（その日を含まない）で `after` に載せ、
    `filtersFor` は「次の日以後」の条件（`between`）へ直す。単体は境界の両側（99/100 など）を同じ行に当てて比べる。
 
+## 印刷する（任意、Issue #1367）
+
+1 件の単票と一覧を `@banto/report` で印刷する手順は [print-reports.md](print-reports.md)。
+
 ## 検証
 
 ```bash

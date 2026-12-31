@@ -471,6 +471,10 @@ extraKeys: [
 To build a parent with line items end to end (migration, service, both transports, screen and
 tests), see [line-items.md](line-items.md) (Japanese only).
 
+## Printing (optional, Issue #1367)
+
+To print one record and a list with `@banto/report`, see [print-reports.md](print-reports.md) (Japanese only).
+
 ## Verification
 
 ```bash
