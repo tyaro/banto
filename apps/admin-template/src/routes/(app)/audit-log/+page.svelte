@@ -164,7 +164,8 @@
 			width: 130,
 			filterable: true,
 			filterType: 'text',
-			format: (value) => actionLabel(String(value))
+			format: (value) => actionLabel(String(value)),
+			filterValueLabel: (value) => actionLabel(String(value))
 		},
 		{
 			id: 'resource',
@@ -173,7 +174,8 @@
 			width: 140,
 			filterable: true,
 			filterType: 'text',
-			format: (value) => auditResourceLabel(String(value))
+			format: (value) => auditResourceLabel(String(value)),
+			filterValueLabel: (value) => auditResourceLabel(String(value))
 		},
 		{
 			id: 'entityId',
@@ -192,7 +194,8 @@
 			hidden: true,
 			filterable: true,
 			filterType: 'text',
-			format: (value) => auditResourceLabel(String(value))
+			format: (value) => auditResourceLabel(String(value)),
+			filterValueLabel: (value) => auditResourceLabel(String(value))
 		},
 		{
 			id: 'recordId',

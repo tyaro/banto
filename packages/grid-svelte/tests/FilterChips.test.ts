@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import FilterChips from '../src/FilterChips.svelte';
+import { columnsFromSchema } from '../src/core/schema';
 import { GridState } from '../src/state.svelte';
 import type { GridColumn } from '../src/types';
 
@@ -149,5 +150,61 @@ describe('FilterChips', () => {
 		await tick();
 		await fireEvent.click(screen.getByRole('button', { name: 'すべて解除' }));
 		expect(onchange).toHaveBeenCalledTimes(2);
+	});
+
+	it('shows the option label of a select column, not the stored value', async () => {
+		let english = false;
+		const statusOptions = [
+			{
+				value: 'submitted',
+				get label() {
+					return english ? 'Submitted' : '申請中';
+				}
+			}
+		];
+		const schemaColumns = columnsFromSchema<Record<string, unknown>>(
+			{
+				fields: [
+					{ name: 'status', label: '状態', type: 'select', options: statusOptions },
+					{
+						name: 'tags',
+						label: 'タグ',
+						type: 'multiselect',
+						options: [{ value: 1, label: '急ぎ' }]
+					}
+				]
+			},
+			// The recipe's case: a column that is not edited in the cell has no editorOptions.
+			{ editable: false }
+		);
+		const state = new GridState<Record<string, unknown>>([
+			...schemaColumns,
+			{
+				id: 'kind',
+				header: '種類',
+				accessor: 'kind',
+				editor: 'select',
+				editorOptions: [{ value: 2, label: '見積' }]
+			}
+		]);
+		render(FilterChips<Record<string, unknown>>, { state });
+		const values = () =>
+			[...document.querySelectorAll('.chip .value')].map((element) => element.textContent);
+
+		state.setFilter({ field: 'status', op: 'eq', value: 'submitted' });
+		state.setFilter({ field: 'tags', op: 'in', value: [1, 9] });
+		state.setFilter({ field: 'kind', op: 'ne', value: '2' });
+		await tick();
+		expect(values()).toEqual(['申請中', '急ぎ, 9', '見積']);
+
+		english = true;
+		state.setFilter({ field: 'status', op: 'eq', value: 'submitted' });
+		await tick();
+		expect(values()).toContain('Submitted');
+
+		// A part of a value is what was typed, not a choice.
+		state.setFilter({ field: 'status', op: 'contains', value: 'submitted' });
+		await tick();
+		expect(values()).toContain('submitted');
 	});
 });

@@ -94,21 +94,9 @@ function isErrorBody(value: unknown): value is ErrorBody {
 	return typeof kind === 'string' && ERROR_KINDS.has(kind);
 }
 
-/**
- * A `validation` error names its reason in `field_errors` only; `message` is a
- * generic text. The panel and the `file` field show `message`, so put it there.
- */
-function withReason(body: ErrorBody): ProviderError {
-	const error = new ProviderError(body);
-	if (body.kind === 'validation' && body.field_errors.length > 0) {
-		error.message = body.field_errors.map((fe) => fe.message).join(' / ');
-	}
-	return error;
-}
-
 function toProviderError(err: unknown): ProviderError {
 	if (isProviderError(err)) return err;
-	if (isErrorBody(err)) return withReason(err);
+	if (isErrorBody(err)) return new ProviderError(err);
 	const message = err instanceof Error ? err.message : String(err);
 	return new ProviderError({ kind: 'other', message });
 }
@@ -145,7 +133,7 @@ async function errorFromResponse(response: Response): Promise<ProviderError> {
 			message: `${response.status} ${response.statusText}`
 		});
 	}
-	if (isErrorBody(body)) return withReason(body);
+	if (isErrorBody(body)) return new ProviderError(body);
 	return new ProviderError({ kind: 'other', message: `${response.status} ${response.statusText}` });
 }
 

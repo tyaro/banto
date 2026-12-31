@@ -137,6 +137,15 @@ export interface GridColumn<TRow> {
 	searchFold?: boolean;
 	align?: 'left' | 'right' | 'center';
 	format?: (value: unknown, row: TRow) => string;
+	/**
+	 * The name of one filter value of a column of choices, shown in the
+	 * applied-filter chips (`FilterChips`) for `eq` / `ne` / `in`. `value` is
+	 * the filter's value, which may be the option's value as text. Return
+	 * `undefined` to show the value as it is. Without this, the chips look the
+	 * value up in `editorOptions`. `columnsFromSchema` sets it for `select` /
+	 * `radio` / `multiselect` fields.
+	 */
+	filterValueLabel?: (value: unknown) => string | undefined;
 	comparator?: (a: unknown, b: unknown) => number;
 	/** Default false. Function form lets editability depend on the row (spec §4.5). */
 	editable?: boolean | ((row: TRow) => boolean);

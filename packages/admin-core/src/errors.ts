@@ -56,8 +56,18 @@ function describe(body: ErrorBody): string {
 	switch (body.kind) {
 		case 'not_found':
 			return `resource not found: ${body.resource}/${body.id}`;
-		case 'validation':
-			return 'validation failed';
+		// The server writes each `message` for the user, and a toast of an
+		// operation with no form (a delete) has only this text to say why. A
+		// form's save does not toast it: it shows `field_errors` under the fields.
+		case 'validation': {
+			// A body from the wire is only checked by its `kind`, so this must not
+			// throw on one without the list or with a `message` that is not text.
+			const fieldErrors = Array.isArray(body.field_errors) ? body.field_errors : [];
+			const reasons = fieldErrors
+				.map((error: { message?: unknown } | null) => error?.message)
+				.filter((message) => typeof message === 'string' && message.trim() !== '');
+			return reasons.length > 0 ? reasons.join(' / ') : 'validation failed';
+		}
 		case 'bad_request':
 			return body.message;
 		case 'unauthorized':

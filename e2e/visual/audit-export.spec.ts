@@ -67,6 +67,20 @@ test('audit CSV uses the current filters and refuses a partial download', async 
 	expect(downloads).toBe(0);
 });
 
+// A chip names a choice as the cells do, not by the stored value.
+test('the applied filter chip of an action shows its name', async ({ page }) => {
+	await serveAuditLog(page);
+	await page.goto('/audit-log');
+	await filterButton(page, 'アクション').click();
+	const dialog = page.getByRole('dialog', { name: 'アクションの絞り込み' });
+	await dialog.getByRole('combobox').selectOption('eq');
+	await dialog.getByRole('textbox').fill('update');
+	await dialog.getByRole('button', { name: '適用' }).click();
+	const chips = page.getByRole('group', { name: '適用中の絞り込み' });
+	await expect(chips.getByText('更新', { exact: true })).toBeVisible();
+	await expect(chips.getByText('update')).toHaveCount(0);
+});
+
 // #1347: the retention policy and the notes of the two buttons are folded under "詳しく".
 test('audit log notes are folded by default and still describe the CSV button', async ({
 	page

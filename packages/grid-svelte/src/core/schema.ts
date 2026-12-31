@@ -347,6 +347,14 @@ export function columnsFromSchema<TRow>(
 			};
 		}
 
+		// The filter chips say the same names as the cells. Read at call time, so
+		// a label getter follows the language.
+		if (field.options && ['select', 'radio', 'multiselect'].includes(field.type)) {
+			const options = field.options;
+			column.filterValueLabel = (value) =>
+				options.find((option) => String(option.value) === String(value))?.label;
+		}
+
 		// multiselect: the value is an array - shown as its labels joined with
 		// 、, display-only (no cell editor takes an array).
 		if (field.type === 'multiselect') {
