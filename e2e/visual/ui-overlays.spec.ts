@@ -23,16 +23,21 @@ async function gotoDemo(page: Page): Promise<void> {
 }
 
 /**
- * Focus a field and let the page come to rest. Focusing a field below the fold
- * scrolls the page, and the `scroll` event comes a frame later: a picker opened
- * in between closes on it.
+ * Let the page come to rest. Bringing something below the fold into view scrolls
+ * the page, and the `scroll` event comes a frame later: a picker or a menu
+ * opened in between closes on it.
  */
-async function focusSettled(field: Locator): Promise<void> {
-	await field.focus();
-	await field.evaluate(
+async function settleScroll(page: Page): Promise<void> {
+	await page.evaluate(
 		() =>
 			new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
 	);
+}
+
+/** Focus a field and let the page come to rest (`settleScroll`). */
+async function focusSettled(field: Locator): Promise<void> {
+	await field.focus();
+	await settleScroll(field.page());
 }
 
 test.describe('ui-demo Modal / Drawer behaviour', () => {
@@ -322,7 +327,10 @@ test('glass blurs the cards, the sidebar, the Modal, the Drawer and the Menu in 
 		await page.keyboard.press('Escape');
 		await expect(panel).toBeHidden();
 	}
-	await page.getByTestId('ui-demo-context-area').click({ button: 'right' });
+	const area = page.getByTestId('ui-demo-context-area');
+	await area.scrollIntoViewIfNeeded();
+	await settleScroll(page);
+	await area.click({ button: 'right' });
 	await expect(page.getByRole('menu')).toHaveCSS('backdrop-filter', /blur\(14px\)/);
 });
 
@@ -478,6 +486,7 @@ test.describe('ui-demo context menu', () => {
 	async function openAtArea(page: Page) {
 		const area = page.getByTestId('ui-demo-context-area');
 		await area.scrollIntoViewIfNeeded();
+		await settleScroll(page);
 		const box = (await area.boundingBox())!;
 		const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 		// A real right-click (press, release): on Linux `contextmenu` fires on

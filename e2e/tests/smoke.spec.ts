@@ -1578,7 +1578,9 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		expect(await grid.getAttribute('aria-rowcount')).toBe(String(before.lowStock + 1));
 
 		// #1366: nor does an EARLIER link then land. The first link names a saved view while the
-		// saved views are still loading; the second is refused; the views arrive after that.
+		// saved views are still loading; the second is refused; the views arrive after that. In the
+		// client mode, so that the refused link is also seen to leave the load mode (shown and saved).
+		await chooseItemsMode(page, CLIENT_MODE);
 		const savedViewsUrl = '**/api/ui-settings/list.views.items';
 		const saved = {
 			id: 'my-e2e',
@@ -1614,12 +1616,16 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(page.getByText(saved.label, { exact: true })).toBeVisible();
 			await page.keyboard.press('Escape');
 			expect(await grid.getAttribute('aria-rowcount')).toBe(String(before.lowStock + 1));
+			await expectItemsMode(page, CLIENT_MODE, true);
+			await page.goto('/items');
+			await expectItemsMode(page, CLIENT_MODE, true);
 			// By itself the same link does apply.
 			await page.goto(`/items?view=${saved.id}`);
 			await expect.poll(() => grid.getAttribute('aria-rowcount')).toBe('1');
 		} finally {
 			release();
 			await page.unroute(savedViewsUrl);
+			await chooseItemsMode(page, SERVER_MODE);
 		}
 
 		// Cleanup: the applied view lives on in this session's list state.

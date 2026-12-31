@@ -46,6 +46,18 @@ describe('createInMemoryDataProvider', () => {
 		]);
 	});
 
+	// #1366: how a navigation count asks "how many" without reading a row.
+	it('getList with limit 0 returns no rows and the number of matching rows', async () => {
+		const provider = createInMemoryDataProvider({ items: { rows: seedItems() } }, { latencyMs: 0 });
+		const result = await provider.getList<Item>('items', {
+			sort: [],
+			filters: [{ field: 'name', op: 'contains', value: 'tea' }],
+			pagination: { offset: 0, limit: 0 }
+		});
+		expect(result.rows).toEqual([]);
+		expect(result.totalCount).toBe(2);
+	});
+
 	it('getList with no pagination returns all matching rows', async () => {
 		const provider = createInMemoryDataProvider({ items: { rows: seedItems() } }, { latencyMs: 0 });
 		const result = await provider.getList<Item>('items', { sort: [], filters: [] });

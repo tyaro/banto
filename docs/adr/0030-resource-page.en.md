@@ -95,6 +95,7 @@ interface AppResourceDefinition<T extends { id: string | number }> extends Resou
 				label?: () => string; // defaults to label; separate for e.g. English plurals
 				publicViewer?: boolean; // viewer-public screen allowlist (ADR-0012; not authorization)
 				badge?: boolean; // unseen-change badge (navBadges)
+				count?: { view: string; label: (count: number) => string; intervalMs?: number }; // rows a view matches (#1366, nav-count-design); with it, badge is not shown
 				adminOnly?: boolean;
 		  };
 	list?: {

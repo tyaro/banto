@@ -21,11 +21,14 @@
 		navSections,
 		resolveAppPath,
 		type AppPath,
+		type NavCount,
 		type NavItem
 	} from '#lib/navigation.js';
 	import { loginBrand } from '#lib/banto/loginBrand.js';
 	import { navIcon } from './navIcons';
 	import { navBadges } from '#lib/navBadges.svelte.js';
+	import { navCounts } from '#lib/navCounts.svelte.js';
+	import { navBadgeText, navCountBadge } from './navCountBadge';
 	import { settings } from '#lib/settings.svelte.js';
 	import { sessionStore } from '#lib/session.svelte.js';
 	import { Tooltip, narrowViewport } from '@banto/ui';
@@ -40,11 +43,20 @@
 		 * full width with labels whatever `sidebarCollapsed` says, no fold button.
 		 */
 		drawer?: boolean;
+		/**
+		 * A count's own link was pressed (#1366). It may lead to the page already
+		 * open (`?view=...` on the same path), which the shell's "close the drawer
+		 * when the path changes" never sees: the shell closes the drawer here.
+		 */
+		onCountLink?: () => void;
 	}
 
-	let { overlayOpen = false, drawer = false }: Props = $props();
+	let { overlayOpen = false, drawer = false, onCountLink }: Props = $props();
 
 	const folded = $derived(settings.sidebarCollapsed && !drawer);
+	// Folded for real (the <=900px drawer ignores the fold): a count is a dot
+	// there, too small to press, so it is not a link of its own.
+	const dotOnly = $derived(folded && !narrowViewport.current);
 	const showFold = $derived(!narrowViewport.current && !drawer);
 
 	// A drawer that is closed (<=900px, or the menu bar layout's stand-in) only
@@ -85,12 +97,73 @@
 	const FoldIcon = $derived(settings.sidebarCollapsed ? PanelLeftOpen : PanelLeftClose);
 
 	/** Unseen-change badge text (wired by (app)/+layout.svelte). Capped for layout stability. */
-	function badgeText(count: number): string {
-		return count > 99 ? '99+' : String(count);
-	}
+	const badgeText = navBadgeText;
 </script>
 
+<!-- An entry that declares a count (`NavItem.count`, #1366). Always inside
+     `.nav-row`, count or not, so the entry's own link is never recreated when
+     a count arrives. With a count the row has two links, siblings (a link
+     cannot hold a link): the entry, then - laid over the row's end - the
+     count, which leads to `count.href()`. Not pressable (no `href`, or the
+     folded sidebar's dot): the count is part of the entry's link and of its
+     name instead. -->
+{#snippet countedLink(item: NavItem, count: NavCount)}
+	{@const Icon = navIcon(item.icon)}
+	{@const badge = navCountBadge(count, navCounts.count(item.path), dotOnly)}
+	{@const name =
+		badge && !badge.href
+			? m['shell.navItemWithCount']({ label: navLabel(item), detail: badge.label })
+			: undefined}
+	<div class="nav-row">
+		<a
+			href={resolveAppPath(item.path)}
+			class="nav-item"
+			class:active={isActive(item.path)}
+			aria-current={isActive(item.path) ? 'page' : undefined}
+			aria-label={name}
+			title={folded ? (name ?? navLabel(item)) : undefined}
+		>
+			<span class="icon"><Icon size={20} aria-hidden="true" /></span>
+			<span class="label">{navLabel(item)}</span>
+			{#if badge}
+				<!-- With a link of its own this only keeps the badge's room in the row. -->
+				<span
+					class="nav-badge"
+					class:nav-badge-room={badge.href !== undefined}
+					aria-hidden="true"
+					title={badge.href === undefined && !folded ? badge.label : undefined}
+				>
+					{badge.text}
+				</span>
+			{/if}
+		</a>
+		{#if badge?.href}
+			<Tooltip text={badge.label} describe={false}>
+				{#snippet children(trigger)}
+					<a
+						{...trigger}
+						href={badge.href}
+						class="nav-count"
+						aria-label={badge.label}
+						onclick={() => onCountLink?.()}
+					>
+						<span class="nav-badge" aria-hidden="true">{badge.text}</span>
+					</a>
+				{/snippet}
+			</Tooltip>
+		{/if}
+	</div>
+{/snippet}
+
 {#snippet navLink(item: NavItem)}
+	{#if item.count}
+		{@render countedLink(item, item.count)}
+	{:else}
+		{@render plainLink(item)}
+	{/if}
+{/snippet}
+
+{#snippet plainLink(item: NavItem)}
 	{@const Icon = navIcon(item.icon)}
 	{@const badgeCount = navBadges.count(item.path)}
 	<a
@@ -432,6 +505,41 @@
 		font-size: var(--banto-font-size-xs);
 		font-weight: 700;
 		line-height: 1;
+	}
+
+	/* A count with a link of its own (#1366). The entry's link keeps the whole
+	   row - its background, hover and focus ring are what they are without a
+	   count - and holds an invisible copy of the badge, so the label ends where
+	   it would. The count's link lies over that end of the row: the full row
+	   height, at least 32px wide, the visible pill where the copy is. */
+	.nav-row {
+		position: relative;
+	}
+
+	.nav-badge-room {
+		visibility: hidden;
+	}
+
+	.nav-count {
+		position: absolute;
+		inset-block: 0;
+		right: 0;
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		min-width: 32px;
+		padding: 0 var(--banto-space-2);
+		border-radius: var(--banto-radius-md);
+		text-decoration: none;
+	}
+
+	.nav-count:hover .nav-badge {
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--banto-primary-solid) 35%, transparent);
+	}
+
+	.nav-count:focus-visible {
+		outline: none;
+		box-shadow: var(--banto-focus-ring);
 	}
 
 	/* Collapsed fold (>900px): the label track is gone, so the count pill

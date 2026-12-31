@@ -92,6 +92,7 @@ interface AppResourceDefinition<T extends { id: string | number }> extends Resou
 				label?: () => string; // 既定は label。英語の複数形などで分ける
 				publicViewer?: boolean; // 閲覧公開の画面の許可リスト（ADR-0012。認可ではない）
 				badge?: boolean; // 未読の変更のバッジ（navBadges）
+				count?: { view: string; label: (count: number) => string; intervalMs?: number }; // ビューに当たる行の件数（#1366、nav-count-design）。書くと badge は出ない
 				adminOnly?: boolean;
 		  };
 	list?: {

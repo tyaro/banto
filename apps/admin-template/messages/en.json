@@ -57,6 +57,7 @@
   "shell.logout": "Log out",
   "shell.login": "Log in",
   "shell.navUpdates": "{count} unseen updates",
+  "shell.navItemWithCount": "{label}, {detail}",
   "shell.navMore": "More",
   "shell.openCommandPaletteWithShortcut": "{label} ({shortcut})",
   "shell.statusDemo": "Demo mode",
