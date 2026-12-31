@@ -20,7 +20,9 @@
 		type NavItem
 	} from '#lib/navigation.js';
 	import { navIcon } from './navIcons';
+	import { navCountBadge, navBadgeText } from './navCountBadge';
 	import { navBadges } from '#lib/navBadges.svelte.js';
+	import { navCounts } from '#lib/navCounts.svelte.js';
 	import { sessionStore } from '#lib/session.svelte.js';
 	import { settings } from '#lib/settings.svelte.js';
 	import { LauncherBar, type LauncherGroup, type LauncherItem } from '@banto/ui';
@@ -29,21 +31,30 @@
 		navSections({ publicViewer: sessionStore.publicViewer, role: sessionStore.role })
 	);
 
-	/** Unseen-change badge text, capped like the sidebar's. */
-	function badgeText(count: number): string {
-		return count > 99 ? '99+' : String(count);
+	/**
+	 * One badge per entry (#1366, nav-count-design N8): an entry with a count
+	 * shows that count only, any other its unseen changes. 0 draws none. The
+	 * dock's badge is not a link of its own - the item leads to the plain list.
+	 */
+	function badgeOf(item: NavItem): LauncherItem['badge'] {
+		if (item.count) {
+			const badge = navCountBadge(item.count, navCounts.count(item.path), true);
+			return badge && { text: badge.text, label: badge.label };
+		}
+		const count = navBadges.count(item.path);
+		return count > 0
+			? { text: navBadgeText(count), label: m['shell.navUpdates']({ count }) }
+			: undefined;
 	}
 
 	function toItem(item: NavItem): LauncherItem {
-		const count = navBadges.count(item.path);
 		return {
 			id: item.path,
 			href: resolveAppPath(item.path),
 			label: navLabel(item),
 			icon: navIcon(item.icon),
 			active: isPathActive(item.path, page.url.pathname),
-			badge:
-				count > 0 ? { text: badgeText(count), label: m['shell.navUpdates']({ count }) } : undefined
+			badge: badgeOf(item)
 		};
 	}
 

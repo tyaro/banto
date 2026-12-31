@@ -8,10 +8,10 @@
 import type { UiIconComponent } from './types';
 
 /**
- * One link. `count` is the unread count as a **number** (§4.5): the component
- * caps the badge at "99+", builds the spoken name with `updatesLabel(count)`,
- * and sums the counts for a group / "more" button - a "99+" string could not
- * be summed back.
+ * One link. `count` is the badge's count as a **number** (§4.5): the component
+ * caps the badge at "99+", builds the spoken name with `countLabel` or
+ * `updatesLabel(count)`, and sums the counts for a group / "more" button - a
+ * "99+" string could not be summed back.
  */
 export interface HeaderNavLink {
 	/** Unique among all links and groups of one `HeaderNav`; the `{#each}` key. */
@@ -22,8 +22,14 @@ export interface HeaderNavLink {
 	icon?: UiIconComponent;
 	/** The current page: `aria-current="page"` on the link, and the active look. */
 	active?: boolean;
-	/** Unread updates; 0 / undefined shows no badge. */
+	/** The badge's count (unread updates, unless `countLabel` says otherwise); 0 / undefined shows no badge. */
 	count?: number;
+	/**
+	 * The sentence read for this link's count ("3 overdue"), when it counts
+	 * something other than unread updates. Without it `updatesLabel(count)` is
+	 * read. Not read while `count` is 0.
+	 */
+	countLabel?: string;
 }
 
 /**
@@ -196,6 +202,31 @@ export function entryCount(entry: HeaderNavEntry): number {
 	return entry.items.reduce((sum, item) => sum + Math.max(item.count ?? 0, 0), 0);
 }
 
+/**
+ * What the dot of a group / "more" button says (nav-count-design §7). Counts of
+ * different kinds are not added up into "N updates": the links without a
+ * `countLabel` are summed into one `updatesLabel(total)` (left out when the
+ * total is 0), followed by the `countLabel` of each link that has one and a
+ * count above 0, in order. Menu entries count nothing.
+ */
+export function dotLabels(
+	entries: readonly HeaderNavEntry[],
+	updatesLabel: (count: number) => string
+): string[] {
+	const links = entries.flatMap((entry): HeaderNavLink[] => {
+		if (entry.kind === 'menu') return [];
+		return entry.kind === 'group' ? entry.items : [entry];
+	});
+	let updates = 0;
+	const labels: string[] = [];
+	for (const { count = 0, countLabel } of links) {
+		if (count <= 0) continue;
+		if (countLabel === undefined) updates += count;
+		else labels.push(countLabel);
+	}
+	return updates > 0 ? [updatesLabel(updates), ...labels] : labels;
+}
+
 /** Whether the entry is, or holds, the current page. */
 export function entryActive(entry: HeaderNavEntry): boolean {
 	if (entry.kind === 'link') return entry.active === true;
@@ -232,7 +263,8 @@ export function overflowSections(entries: readonly HeaderNavEntry[]): HeaderNavS
 			label: entry.label,
 			icon: entry.icon,
 			active: entry.active,
-			count: entry.count
+			count: entry.count,
+			countLabel: entry.countLabel
 		};
 		const last = sections[sections.length - 1];
 		if (last && last.heading === undefined) last.items.push(link);

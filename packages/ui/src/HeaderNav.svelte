@@ -29,7 +29,9 @@
 	 *   fall back to its drawer (§4.9); the measuring row keeps running.
 	 * - Top items are text only, dropdown links icon + text (D5). Unread
 	 *   counts come in as numbers: links show a capped badge, group / "more"
-	 *   buttons a dot, and each adds `updatesLabel(count)` to its name (§4.5).
+	 *   buttons a dot, and each adds a sentence to its name (§4.5): a link its
+	 *   `countLabel` or `updatesLabel(count)`, a button `dotLabels()` (kinds of
+	 *   counts are not added into one).
 	 * - Menu entries (#663 ①-B, a desktop-style "View" menu): a button that
 	 *   opens the ui `Menu` (`role="menu"`) with action / checkbox items and
 	 *   separators - commands, kept apart from the link disclosures. Keyboard
@@ -52,6 +54,7 @@
 	import MenuSeparator from './MenuSeparator.svelte';
 	import { closeOpenMenus } from './openMenus';
 	import {
+		dotLabels,
 		entryActive,
 		entryCount,
 		entryPinned,
@@ -71,7 +74,7 @@
 		ariaLabel: string;
 		/** The "more" button's text. */
 		moreLabel: string;
-		/** Spoken name of an unread count; defaults to the bare number. */
+		/** Spoken name of a count without a `countLabel` (unread updates); defaults to the bare number. */
 		updatesLabel?: (count: number) => string;
 		/**
 		 * `false` for a nav that never overflows (the admin nav: one group,
@@ -93,6 +96,8 @@
 
 	const uid = $props.id();
 	const MORE = 'more';
+	/** Between the sentences of a dot; written in the markup it would be trimmed at the block's edge. */
+	const SEPARATOR = ' ';
 
 	let navEl: HTMLElement | undefined = $state();
 	let measureEl: HTMLElement | undefined = $state();
@@ -516,17 +521,21 @@
 	});
 </script>
 
-{#snippet badge(count: number)}
+{#snippet badge(link: HeaderNavLink)}
+	{@const count = link.count ?? 0}
 	{#if count > 0}
 		<span class="badge" aria-hidden="true">{headerNavBadgeText(count)}</span>
-		<span class="sr-only">{updatesLabel(count)}</span>
+		<span class="sr-only">{link.countLabel ?? updatesLabel(count)}</span>
 	{/if}
 {/snippet}
 
-{#snippet dot(count: number)}
+{#snippet dot(count: number, under: readonly HeaderNavEntry[])}
 	{#if count > 0}
 		<span class="dot" aria-hidden="true"></span>
-		<span class="sr-only">{updatesLabel(count)}</span>
+		<!-- One element per sentence, a space between them so they do not run together. -->
+		{#each dotLabels(under, updatesLabel) as label, index (index)}
+			{SEPARATOR}<span class="sr-only">{label}</span>
+		{/each}
 	{/if}
 {/snippet}
 
@@ -552,7 +561,7 @@
 				>
 					{#if Icon}<Icon size={16} aria-hidden="true" />{/if}
 					<span class="link-label">{item.label}</span>
-					{@render badge(item.count ?? 0)}
+					{@render badge(item)}
 				</a>
 			</li>
 		{/each}
@@ -686,7 +695,7 @@
 						onkeydown={handleTopKeydown}
 					>
 						<span>{entry.label}</span>
-						{@render badge(entry.count ?? 0)}
+						{@render badge(entry)}
 					</a>
 				{:else}
 					{@const key = groupKey(entry.id)}
@@ -703,7 +712,7 @@
 						onkeydown={(event) => handleButtonKeydown(key, event)}
 					>
 						<span>{entry.label}</span>
-						{@render dot(entryCount(entry))}
+						{@render dot(entryCount(entry), [entry])}
 						{@render caret()}
 					</button>
 					{#snippet groupContent()}
@@ -727,7 +736,7 @@
 					onkeydown={(event) => handleButtonKeydown(MORE, event)}
 				>
 					<span>{moreLabel}</span>
-					{@render dot(moreCount)}
+					{@render dot(moreCount, moved)}
 					{@render caret()}
 				</button>
 				{#snippet moreContent()}

@@ -22,9 +22,9 @@
 	import { commandPaletteStore } from '#lib/commandPalette.svelte.js';
 	import { appShortcuts, commandPaletteCommand } from '#lib/shortcuts.js';
 	import { watchRecentCommandOwner } from '#lib/recentCommands.js';
-	import { navItems, navSections } from '#lib/navigation.js';
+	import { navBadgeItems, navCountEntries, navItems, navSections } from '#lib/navigation.js';
 	import { navBadges } from '#lib/navBadges.svelte.js';
-	import { navCounts, type NavCountEntry } from '#lib/navCounts.svelte.js';
+	import { navCounts } from '#lib/navCounts.svelte.js';
 	import { isTauri } from '#lib/banto/setup.js';
 	import { getServerStatus } from '#lib/banto/serverAdmin.js';
 	import { notifyServerPortNoticeOnce } from '#lib/banto/serverPortNotice.js';
@@ -160,13 +160,11 @@
 	// badge only (nav-count-design N8): its unseen changes are not counted, so
 	// no layout of the nav shows them.
 	$effect(() => {
-		const unsubscribes = navItems
-			.filter((item) => item.badgeResource !== undefined && item.count === undefined)
-			.map((item) =>
-				onInvalidate(item.badgeResource as string, (_resource, reason) =>
-					navBadges.noteInvalidation(item.path, page.url.pathname, reason)
-				)
-			);
+		const unsubscribes = navBadgeItems(navItems).map((item) =>
+			onInvalidate(item.badgeResource, (_resource, reason) =>
+				navBadges.noteInvalidation(item.path, page.url.pathname, reason)
+			)
+		);
 		return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
 	});
 
@@ -248,24 +246,23 @@
 
 	// Navigation counts (#1366, `#lib/navCounts.svelte.ts`): the store asks for
 	// the counts of the entries THIS session sees (`navSections`, the same list
-	// the nav shows - an admin-only entry sends nothing for anyone else), and
-	// only while the sidebar is the nav on screen: the dock and the menu bar do
-	// not show a count yet, and a count nobody can see must not send requests
-	// (each one also extends the session's idle window). A sidebar that is a
-	// closed drawer counts as on screen, on purpose: its counts are there the
-	// moment it opens. A new list keeps the
-	// entries that stay (they are not read again) and ends the ones that left.
-	const countEntries = $derived.by((): NavCountEntry[] => {
-		if (!shellNav.showSidebar) return [];
-		const sections = navSections({
-			publicViewer: sessionStore.publicViewer,
-			role: sessionStore.role
-		});
-		return [...sections.main, ...sections.admin].flatMap((item) =>
-			item.count ? [{ path: item.path, count: item.count }] : []
-		);
-	});
+	// the nav shows - an admin-only entry sends nothing for anyone else). The
+	// sidebar, the dock and the menu bar all show them, and one of the three is
+	// always on screen here, so the layout does not matter: switching it reads
+	// nothing again. A sidebar that is a closed drawer counts as on screen, on
+	// purpose: its counts are there the moment it opens (each read also extends
+	// the session's idle window). A new list keeps the entries that stay (they
+	// are not read again) and ends the ones that left.
+	const countEntries = $derived(
+		navCountEntries(
+			navSections({ publicViewer: sessionStore.publicViewer, role: sessionStore.role })
+		)
+	);
 	$effect(() => {
+		// Also after a change of session that leaves the list as it was (another
+		// user of the same role): the store reads nothing until it is handed the
+		// new session's list. Handing over the same list again reads nothing.
+		void sessionController.snapshot;
 		navCounts.start(countEntries);
 	});
 	$effect(() => () => navCounts.stop());

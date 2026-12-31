@@ -652,6 +652,7 @@ describe('createNavCountStore', () => {
 			const a = entry(A);
 			store.start([a]);
 			session.change();
+			store.start([a]);
 			expect(a.read).toHaveBeenCalledTimes(2);
 			store.start([]);
 			store.start([a]);
@@ -659,6 +660,7 @@ describe('createNavCountStore', () => {
 			store.stop();
 			store.start([a]);
 			session.change();
+			store.start([a]);
 			expect(a.read).toHaveBeenCalledTimes(MAX_UNSETTLED_NAV_COUNT_READS);
 
 			a.calls[1].resolve(7);
@@ -677,6 +679,7 @@ describe('createNavCountStore', () => {
 			store.start([a]);
 			await vi.advanceTimersByTimeAsync(TIMEOUT);
 			session.change();
+			store.start([a]);
 			expect(a.read).toHaveBeenCalledTimes(2);
 			a.calls[0].resolve(9);
 			a.calls[1].resolve(3);
@@ -834,7 +837,7 @@ describe('createNavCountStore', () => {
 	});
 
 	describe('sessions', () => {
-		it('a new generation removes every count, drops the late answer and reads again', async () => {
+		it('a new generation removes every count, drops the late answer and reads again with the new list', async () => {
 			const { store, session } = setup();
 			const resource = resourceName();
 			const a = entry(A, { resources: [resource] });
@@ -851,7 +854,9 @@ describe('createNavCountStore', () => {
 			session.change();
 			expect(store.count(A)).toBe(0);
 			expect(store.count(B)).toBe(0);
-			// The new session's reads start at once; the old read is not waited for.
+			expect(a.read).toHaveBeenCalledTimes(2);
+			store.start([a, b]);
+			// The new session's reads start with its list; the old read is not waited for.
 			expect(a.read).toHaveBeenCalledTimes(3);
 
 			a.calls[1].resolve(50);
@@ -880,6 +885,7 @@ describe('createNavCountStore', () => {
 			expect(a.read).toHaveBeenCalledTimes(1);
 
 			session.change(true);
+			store.start([a]);
 			expect(a.read).toHaveBeenCalledTimes(2);
 			store.stop();
 		});
@@ -907,6 +913,7 @@ describe('createNavCountStore', () => {
 			expect(store.count(A)).toBe(0);
 
 			session.change(true);
+			store.start([a, b]);
 			a.calls[1].resolve(5);
 			await flush();
 			b.calls[0].resolve(1);
@@ -925,7 +932,58 @@ describe('createNavCountStore', () => {
 			await vi.advanceTimersByTimeAsync(INTERVAL);
 			expect(a.read).not.toHaveBeenCalled();
 			session.change(true);
+			store.start([a]);
 			expect(a.read).toHaveBeenCalledTimes(1);
+			store.stop();
+		});
+
+		it("the previous session's list is never read for the new session, whatever asks", async () => {
+			const { store, session, page } = setup();
+			const resource = resourceName();
+			const adminOnly = entry(A, { resources: [resource] });
+			const everyone = entry(B);
+			store.start([adminOnly, everyone]);
+			adminOnly.calls[0].resolve(2);
+			await flush();
+			everyone.calls[0].resolve(3);
+			await flush();
+
+			// admin -> viewer: the controller tells the store before the shell has the new list.
+			session.change();
+			invalidate(resource);
+			page.fire('keydown');
+			page.hide();
+			page.show();
+			await vi.advanceTimersByTimeAsync(INTERVAL * 2);
+			page.fire('keydown');
+			expect(adminOnly.read).toHaveBeenCalledTimes(1);
+			expect(everyone.read).toHaveBeenCalledTimes(1);
+
+			store.start([everyone]);
+			expect(everyone.read).toHaveBeenCalledTimes(2);
+			everyone.calls[1].resolve(4);
+			await flush();
+			await vi.advanceTimersByTimeAsync(NOTICE);
+			expect(store.count(B)).toBe(4);
+			expect(store.count(A)).toBe(0);
+			expect(adminOnly.read).toHaveBeenCalledTimes(1);
+			store.stop();
+		});
+
+		it('a list handed over before the listener was told is the new session’s', async () => {
+			const { store, session } = setup();
+			const a = entry(A);
+			const b = entry(B);
+			store.start([a, b]);
+			session.changeSilently();
+			store.start([b]);
+			expect(b.read).toHaveBeenCalledTimes(1);
+			session.touch();
+			b.calls[0].resolve(1);
+			await flush();
+			expect(store.count(B)).toBe(1);
+			expect(a.read).toHaveBeenCalledTimes(1);
+			expect(b.read).toHaveBeenCalledTimes(1);
 			store.stop();
 		});
 
@@ -951,7 +1009,9 @@ describe('createNavCountStore', () => {
 			a.calls[0].resolve(2);
 			await flush();
 			expect(store.count(A)).toBe(0);
-			// ...and both entries are read for the new one.
+			expect(b.read).not.toHaveBeenCalled();
+			// ...and both entries are read for the new one, once it hands over its list.
+			store.start([a, b]);
 			expect(a.read).toHaveBeenCalledTimes(2);
 			a.calls[1].resolve(1);
 			await flush();

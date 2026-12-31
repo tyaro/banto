@@ -16,7 +16,7 @@ import { serverStrictViewHref } from '#lib/resource/listViews.js';
 import { navCountListParams, navCountProblem, navCountView } from '#lib/resource/navCount.js';
 import { recordPageTitle } from '#lib/resource/recordPageTitle.js';
 import type { AppResourceDefinition } from '#lib/resource/types.js';
-import type { NavCount } from '#lib/navCounts.svelte.js';
+import type { NavCount, NavCountEntry } from '#lib/navCounts.svelte.js';
 // [scaffold:message-overrides] begin
 // The entry of the message-overrides edit screen (ADR-0044 decision 9). It carries its label and icon
 // itself, like a resource entry: the unions below are edited by exact text (scripts/scaffold.mjs).
@@ -74,9 +74,10 @@ export interface NavItem {
 	/**
 	 * A count on this entry ("3 overdue", #1366): `read` says how many,
 	 * `#lib/navCounts.svelte.ts` decides when to ask (wired by
-	 * routes/(app)/+layout.svelte for the entries a session sees). The sidebar
-	 * shows it as a link of its own next to the entry (`href`). An entry has
-	 * one badge: with a count, `badgeResource` is neither shown nor counted.
+	 * routes/(app)/+layout.svelte for the entries a session sees). The sidebar,
+	 * the dock and the menu bar show it; only the sidebar makes it a link of
+	 * its own next to the entry (`href`). An entry has one badge: with a count,
+	 * `badgeResource` is neither shown nor counted.
 	 * A resource entry gets this from `nav.count` (a view's id).
 	 */
 	count?: NavCount;
@@ -274,6 +275,24 @@ export function navSections(session: { publicViewer: boolean; role: Role }): {
 				? navItems.filter((item) => item.adminOnly && available(item))
 				: []
 	};
+}
+
+/** The entries of a session's sections that declare a count: what `navCounts.start` is given (#1366). */
+export function navCountEntries(sections: ReturnType<typeof navSections>): NavCountEntry[] {
+	return [...sections.main, ...sections.admin].flatMap((item) =>
+		item.count ? [{ path: item.path, count: item.count }] : []
+	);
+}
+
+/**
+ * The entries whose unseen changes are counted (`navBadges`): the ones with a `badgeResource` and
+ * no `count` - an entry has one badge (nav-count-design N8), in every form of the nav.
+ */
+export function navBadgeItems(items: NavItem[]): (NavItem & { badgeResource: string })[] {
+	return items.filter(
+		(item): item is NavItem & { badgeResource: string } =>
+			item.badgeResource !== undefined && item.count === undefined
+	);
 }
 
 /** One slot of a grouped nav bar: a standalone entry, or a group of entries gathered at the first member's position. */

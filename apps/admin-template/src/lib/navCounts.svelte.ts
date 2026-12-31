@@ -41,9 +41,12 @@
  *   nothing to the user, and does not bring the next read forward.
  * - **Sessions.** When the session's generation changes (logout, another
  *   user) every count is removed at once and the read in flight is dropped.
- *   The store reads again by itself if a session is established: the app
- *   layout stays mounted across such a change, so nobody else would.
- *   Without an established session nothing is sent, whatever asks.
+ *   Nothing is asked until the shell calls `start` again: the entries the
+ *   store holds are the ended session's, and the change is reported before
+ *   the shell has worked out what the new session sees (an admin's count
+ *   must not be asked for by the viewer who comes next). That `start` reads
+ *   every entry of its list, also the ones that stay. Without an
+ *   established session nothing is sent, whatever asks.
  * - **Registrations.** `start(entries)` on a running store takes the new
  *   list. A path that stays is not read again (its definition is replaced
  *   in place). A path that is gone ends its registration: the count goes,
@@ -158,7 +161,10 @@ export interface NavCountStoreOptions {
 export interface NavCountStore {
 	/** Reactive. 0: nothing to show (zero, not read yet, or not allowed). */
 	count(path: AppPath): number;
-	/** Begin with these entries, or - when already running - take them as the new list. */
+	/**
+	 * Begin with these entries, or - when already running - take them as the new list. Call it again
+	 * after every change of the session, with the same entries too: until then nothing is read.
+	 */
 	start(entries: readonly NavCountEntry[]): void;
 	/** Stop: no timer, no subscription, no listener and no count left; later answers are dropped. */
 	stop(): void;
@@ -257,6 +263,11 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 	let deadline: TimerHandle | null = null;
 	/** The session the counts belong to. */
 	let scope: SessionScope | null = null;
+	/**
+	 * The session changed and `start` has not been called since: the entries are
+	 * the previous session's list (an admin's, say), so nothing is read.
+	 */
+	let awaitingList = false;
 	let unsubscribeSession: (() => void) | null = null;
 	let warned = false;
 	/**
@@ -331,7 +342,9 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 			sessionChanged();
 			return;
 		}
-		// Logged out: what is wanted waits. The next session is a change and asks for all.
+		// Whose entries are these? Wait for this session's list.
+		if (awaitingList) return;
+		// Logged out: what is wanted waits. The next session is a change with a list of its own.
 		if (!session.established()) return;
 		// ...and only for live registrations.
 		queue = queue.filter(registered);
@@ -480,11 +493,16 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 			// Opening the screen (or gaining an entry) is the user's doing.
 			want(entry, 'forced');
 		}
-		pump();
 	}
 
+	/**
+	 * Nothing of the ended session is kept, and nothing is asked yet: the
+	 * controller tells its listeners synchronously, before the shell can work out
+	 * which entries the new session sees. The next `start` brings that list.
+	 */
 	function sessionChanged(): void {
 		scope = session.scope();
+		awaitingList = true;
 		counts = {};
 		dropInflight();
 		queue = [];
@@ -492,15 +510,6 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 			clearTimers(entry);
 			entry.pending = 'none';
 		}
-		// Logged out: asking would only be refused. The next session is another change.
-		if (!session.established()) return;
-		for (const entry of entries.values()) {
-			// A new session is the user's doing: an entry with a stuck read is asked too.
-			entry.overdue = true;
-			entry.active = true;
-			want(entry, 'forced');
-		}
-		pump();
 	}
 
 	function onSession(): void {
@@ -530,8 +539,21 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 				page.addEventListener('visibilitychange', onVisibility);
 			}
 			unsubscribeSession = session.subscribe(onSession);
+		} else if (scope === null || !session.isCurrent(scope)) {
+			// The session's listener normally got here first.
+			sessionChanged();
 		}
 		take(list);
+		if (awaitingList) {
+			awaitingList = false;
+			for (const entry of entries.values()) {
+				// A new session is the user's doing: an entry with a stuck read is asked too.
+				entry.overdue = true;
+				entry.active = true;
+				want(entry, 'forced');
+			}
+		}
+		pump();
 	}
 
 	function end(): void {
@@ -549,6 +571,7 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 		unsubscribeSession?.();
 		unsubscribeSession = null;
 		scope = null;
+		awaitingList = false;
 		warned = false;
 		counts = {};
 	}

@@ -451,6 +451,8 @@ D8=b、ほかは a）: ナビをヘッダーの行に入れる「メニューバ
   `moreLabel`・`updatesLabel`・`overflow`（既定 `true`）・`onInsufficient`。未読は**数値**で受け、「99+」の
   頭打ちと読み上げの名前、グループ・「その他」の合計は部品が作る（表示の文字列からは合計を戻せないため）。
   主要ナビと管理ナビ（`overflow: false` で「管理 ▾」の 1 グループ）で 2 回使い、`<nav>` が 2 つになる。
+  未読でない件数は、項目の `countLabel` で読み上げの文を渡せる（任意。ボタンの名前では未読の合計と分けて読み、
+  種類の違う数を足し合わせない。#1366、[nav-count-design.md](../design/nav-count-design.md) §7）。
 - **disclosure の型にした理由（D3-c）**: 中身はページへのリンクで、アプリのコマンドではない。APG も
   サイトのナビには `menubar` ではなく disclosure navigation を勧めている。リンクのままなので中クリック・
   新しいタブ・`aria-current="page"`・SvelteKit のクライアント遷移・e2e の `getByRole('link')` がそのまま効く。

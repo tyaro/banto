@@ -22,7 +22,8 @@ import type { NavGroupKey } from '#lib/navigation.js';
 /**
  * A count on the resource's navigation entry (#1366, nav-count-design §3): how
  * many rows one of the definition's views matches, counted by the server.
- * Pressing it (the sidebar) opens that view with the server load mode, every
+ * The sidebar, the dock and the menu bar show it. Pressing it (only the
+ * sidebar makes the count a link) opens that view with the server load mode, every
  * condition applied - so the list shows what was counted.
  *
  * Needs (checked when the resource is defined, `assertNavCount`): the view

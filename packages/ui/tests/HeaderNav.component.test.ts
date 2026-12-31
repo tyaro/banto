@@ -311,6 +311,61 @@ describe('HeaderNav', () => {
 		expect(g1.querySelector('.badge')?.textContent).toBe('99+');
 	});
 
+	it("reads a link's countLabel, and keeps its kind apart from the unread total", async () => {
+		const list = entries({ counts: { a: 3, g1: 120, g2: 5, c: 2 } });
+		const [a, , g, c] = list;
+		Object.assign(a, { countLabel: '3 overdue' });
+		Object.assign((g as { items: object[] }).items[0], { countLabel: '120 waiting' });
+		Object.assign(c, { countLabel: '2 low' });
+		const { nav } = await setup({ entries: list });
+		within(nav).getByRole('link', { name: 'A 3 overdue' });
+		within(nav).getByRole('link', { name: 'C 2 low' });
+		const group = within(nav).getByRole('button', { name: 'Group 5 updates 120 waiting' });
+		// Apart in the text itself, not only by how a name is computed.
+		expect(group.textContent).toMatch(/5 updates\s+120 waiting/);
+		await resizeTo(300);
+		const more = within(nav).getByRole('button', { name: 'More 5 updates 120 waiting 2 low' });
+		await fireEvent.click(more);
+		await flush();
+		screen.getByRole('link', { name: 'G1 120 waiting' });
+		screen.getByRole('link', { name: 'G2 5 updates' });
+		screen.getByRole('link', { name: 'C 2 low' });
+	});
+
+	it('does not read the countLabel of a count of 0', async () => {
+		const list = entries();
+		Object.assign(list[0], { count: 0, countLabel: '0 overdue' });
+		const { nav } = await setup({ entries: list });
+		const a = within(nav).getByRole('link', { name: 'A' });
+		expect(a.textContent).not.toContain('overdue');
+	});
+
+	it.each(['Group', 'More'])(
+		'keeps the open "%s" and the focus in it while a count inside changes',
+		async (name) => {
+			// g1's count: appears, gains a digit, reaches the cap, changes under it, goes away.
+			const withCount = (count: number) => {
+				const list = entries({ counts: { g1: count } });
+				Object.assign((list[2] as { items: object[] }).items[0], { countLabel: `${count} late` });
+				return list;
+			};
+			const { nav, rerender } = await setup({ entries: withCount(0) });
+			if (name === 'More') await resizeTo(300);
+			const button = within(nav).getByRole('button', { name });
+			await fireEvent.click(button);
+			await flush();
+			const inner = screen.getByRole('link', { name: 'G1' });
+			inner.focus();
+			for (const count of [1, 9, 10, 99, 100, 101, 0]) {
+				await rerender({ entries: withCount(count) });
+				await flush();
+				expect(button.getAttribute('aria-expanded')).toBe('true');
+				expect(document.activeElement).toBe(inner);
+				expect(inner.textContent?.includes(`${count} late`)).toBe(count > 0);
+			}
+		}
+	);
+
 	it('does not rewrite the row when the count stays the same', async () => {
 		const { nav } = await setup();
 		await resizeTo(300);
