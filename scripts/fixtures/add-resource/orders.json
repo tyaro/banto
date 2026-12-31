@@ -18,6 +18,7 @@
       "name": "reference",
       "type": "text",
       "max": 40,
+      "searchFold": false,
       "label": { "ja": "整理番号 / 参照", "en": "Ref. no. / reference" }
     },
     {
