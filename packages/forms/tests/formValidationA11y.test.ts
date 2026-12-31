@@ -171,6 +171,12 @@ describe('BantoForm: a submit that stops on errors (#1349)', () => {
 		async (type) => {
 			const schema = schemaOf(type);
 			schema.fields[0].help = 'ヘルプ';
+			if (type === 'multiselect') {
+				schema.fields[0].options = [
+					{ value: 'a', label: 'A' },
+					{ value: 'b', label: 'B' }
+				];
+			}
 			const { container } = render(BantoForm, {
 				schema,
 				store: createFormStore(schema),
@@ -187,9 +193,12 @@ describe('BantoForm: a submit that stops on errors (#1349)', () => {
 			await submit();
 			expect(document.activeElement).toBe(first);
 			expect(said(first)).toEqual(['入力必須', 'ヘルプ', '必須項目です']);
-			for (const other of fieldOf(container, type).querySelectorAll('input[type="checkbox"]')) {
-				if (other !== first) expect(other.hasAttribute('aria-describedby')).toBe(false);
-			}
+			// Not repeated on the other choices.
+			expect(
+				[...fieldOf(container, type).querySelectorAll('input[type="checkbox"]')].map((box) =>
+					box.hasAttribute('aria-describedby')
+				)
+			).toEqual(type === 'multiselect' ? [true, false] : []);
 		}
 	);
 
