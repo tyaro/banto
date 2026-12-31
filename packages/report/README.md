@@ -31,7 +31,7 @@ const { html, warnings } = renderReport('# {{title}}', { title: '日報' });
 `ReportView` と `renderReport` の `locale`（任意、BCP 47。例 `'de-DE'`）は、既定の `yen` / `number` の
 桁区切りを決める。`¥` は通貨の記号なので変わらず、`date` は常に `YYYY-MM-DD`。渡さなければ端末の言語、
 `formatters` で同じ名前を渡せばそちらが優先する。`Intl` が受け付けない文字列（`''` など）は、
-値を書式化するときに `RangeError` を投げる。
+値を書式化するときに `RangeError` を投げる。値が `null` / `undefined` のときは、既定の書式はどれも空文字を返す。
 
 ```svelte
 <ReportView {template} {data} locale="de-DE" />
