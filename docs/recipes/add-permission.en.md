@@ -80,6 +80,9 @@ the consuming app.
 - Permissions are read from the DB on each request, so a revoked one stops working at
   the next request (no session reissue needed).
 
+For a worked example (a permission that decides who may approve), see
+[approval-workflow.md](approval-workflow.md) (Japanese only).
+
 ## What lands in the audit log
 
 - Grant/revoke: the user-update audit row (`action: "update"`, `resource: "users"`)

@@ -475,6 +475,9 @@ tests), see [line-items.md](line-items.md) (Japanese only).
 
 To print one record and a list with `@banto/report`, see [print-reports.md](print-reports.md) (Japanese only).
 
+For draft / submitted / approved states that change only through their own routes, see
+[approval-workflow.md](approval-workflow.md) (Japanese only).
+
 ## Verification
 
 ```bash
