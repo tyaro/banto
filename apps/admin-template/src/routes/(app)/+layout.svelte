@@ -251,7 +251,9 @@
 	// the nav shows - an admin-only entry sends nothing for anyone else), and
 	// only while the sidebar is the nav on screen: the dock and the menu bar do
 	// not show a count yet, and a count nobody can see must not send requests
-	// (each one also extends the session's idle window). A new list keeps the
+	// (each one also extends the session's idle window). A sidebar that is a
+	// closed drawer counts as on screen, on purpose: its counts are there the
+	// moment it opens. A new list keeps the
 	// entries that stay (they are not read again) and ends the ones that left.
 	const countEntries = $derived.by((): NavCountEntry[] => {
 		if (!shellNav.showSidebar) return [];
