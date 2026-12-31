@@ -402,8 +402,9 @@ export interface ResourceNavCount {
    - ドックは `LauncherItem.badge` に文を渡すだけで、`@banto/ui` の Launcher は変えていない。取る条件から
      「サイドバーが出ているとき」を外した（§3）。見える項目から登録の一覧を作る部分は `navigation.ts` の
      `navCountEntries`。
-5. レシピ（`docs/recipes/nav-count.md`: 点検の期限切れの作例、索引、数え方が書けないときの関数の形、やらないこと）と
-   README・`add-resource` からのリンク。N9 を (b) にしたときは、見本への配線・e2e・基準画像をここで別の PR にする。
+5. レシピ（[`docs/recipes/nav-count.md`](../recipes/nav-count.md): 点検の期限切れの作例、索引、数え方が書けないときの関数の形、やらないこと）と
+   README・`add-resource` からのリンク。**済み**。
+   - N9 は (a) のままなので、見本への配線・e2e・基準画像の PR は無い。
 
 ## 14. 確かめていないこと
 
