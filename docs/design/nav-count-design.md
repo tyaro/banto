@@ -202,7 +202,7 @@ export interface ResourceNavCount {
      （`scripts/lib/add-resource-rust.mjs:546`）。
 5. **定期の取得の作法**
    - データを一定の間隔で読み直す部品は無い。ダッシュボードは全行を 1 回読み、通知で読み直す（`banto/dashboardData.svelte.ts:1-12`、
-     `createListResource` は `list.svelte.ts:42-44` で購読）。依頼文にあった `BantoQuery` という名前は、リポジトリに無い。
+     `createListResource` は `list.svelte.ts:42-44` で購読）。
    - 間隔で読むのは `identityLinkMonitor`（`packages/admin-core/src/identityLinkMonitor.svelte.ts:8-44`）だけ。決まりは:
      見えていて、前の取得の後に操作があったときだけ読む／重ねない／期限を過ぎたら失敗として扱う／失敗は表示を変えない／
      セッションが変わったら消して、遅れて来た答えは捨てる。理由は「**タイマーだけでセッションを生かさない**」（`:14-17`）。
