@@ -33,16 +33,19 @@ export type FormatterMap = Record<string, Formatter>;
  * Default formatters (report-plan §3.2): `yen`, `number`, `date`. `locale`
  * (BCP 47; a string `Intl` rejects throws `RangeError`) sets the digit grouping
  * of `yen`/`number`, the device's locale when omitted. `¥` is the currency's
- * symbol, not a locale's; `date` is always `YYYY-MM-DD`.
+ * symbol, not a locale's; `date` is always `YYYY-MM-DD`. A missing value
+ * (`null`/`undefined`) is empty text, as in a placeholder without a formatter.
  */
 function defaultFormatters(locale: string | undefined): FormatterMap {
 	const number = (value: unknown): string =>
 		typeof value === 'number' && Number.isFinite(value)
 			? value.toLocaleString(locale)
-			: String(value);
+			: valueToText(value);
 	return {
 		yen: (value) =>
-			typeof value === 'number' && Number.isFinite(value) ? `¥${number(value)}` : String(value),
+			typeof value === 'number' && Number.isFinite(value)
+				? `¥${number(value)}`
+				: valueToText(value),
 		number,
 		date: formatDate
 	};
@@ -67,14 +70,14 @@ function formatDate(value: unknown): string {
 			return toYmd(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
 		}
 	}
-	return String(value);
+	return valueToText(value);
 }
 
 function toYmd(y: number, m: number, d: number): string {
 	return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-/** `undefined`/`null` -> `''`; anything else -> `String(value)`. Used for unformatted placeholders. */
+/** `undefined`/`null` -> `''`; anything else -> `String(value)`. Used for unformatted placeholders and by the default formatters. */
 function valueToText(value: unknown): string {
 	if (value === undefined || value === null) return '';
 	return String(value);

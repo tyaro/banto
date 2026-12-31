@@ -234,6 +234,37 @@ describe('bind - formatters', () => {
 		]);
 	});
 
+	it('the default formatters give empty text for null and undefined', () => {
+		for (const name of ['yen', 'number', 'date']) {
+			expect(DEFAULT_FORMATTERS[name](null)).toBe('');
+			expect(DEFAULT_FORMATTERS[name](undefined)).toBe('');
+		}
+		expect(DEFAULT_FORMATTERS.yen(0)).toBe('¥0');
+		const result = bindTemplate('[{{ due | date }}]', { due: null });
+		expect(result.blocks).toEqual([
+			{
+				type: 'paragraph',
+				children: [
+					{ type: 'text', value: '[' },
+					{ type: 'text', value: '' },
+					{ type: 'text', value: ']' }
+				]
+			}
+		]);
+		expect(result.warnings).toEqual([]);
+	});
+
+	it('a custom formatter still receives null', () => {
+		const result = bindTemplate(
+			'{{ due | date }}',
+			{ due: null },
+			{ date: (v) => (v === null ? '—' : 'x') }
+		);
+		expect(result.blocks).toEqual([
+			{ type: 'paragraph', children: [{ type: 'text', value: '—' }] }
+		]);
+	});
+
 	it('a custom formatter can override a default one', () => {
 		const result = bindTemplate('{{ amount | yen }}', { amount: 100 }, { yen: (v) => `JPY${v}` });
 		expect(result.blocks).toEqual([

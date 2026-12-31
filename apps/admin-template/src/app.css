@@ -66,7 +66,7 @@ body {
 }
 
 /* M19 report demo (docs/design/report-plan.md §3.4, deletable per
-   docs/template-scope.md §3): hides the app shell (sidebar/header) while
+   docs/template-scope.md §3): hides the app shell (sidebar/header/dock) while
    printing a report page, so the printed/PDF output is just the report
    paper, not the whole app chrome around it.
    `ReportView.svelte` (@banto/report) adds/removes `.banto-report-active`
@@ -78,8 +78,15 @@ body {
    sit inside an extra blank margin on top of `@page`'s own print margin. */
 @media print {
 	body.banto-report-active .shell aside,
-	body.banto-report-active .shell header {
+	body.banto-report-active .shell header,
+	body.banto-report-active .shell .launcher {
 		display: none;
+	}
+
+	/* The room (app)/+layout.svelte keeps for the dock: its rules are more
+	   specific than the plain `.shell main` one below. */
+	body.banto-report-active .shell.with-launcher main {
+		padding: 0;
 	}
 
 	body.banto-report-active .shell main {

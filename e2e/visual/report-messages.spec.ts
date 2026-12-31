@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { catalogFingerprint } from '../../apps/admin-template/vite/messageOverrides';
-import { DIAGONAL_MATRIX, primeTheme, primeThemeAndAuth } from './theme';
+import { DIAGONAL_MATRIX, primeLauncher, primeTheme, primeThemeAndAuth } from './theme';
 
 for (const [index, locale] of ['ja', 'en'].entries()) {
 	const copy: Record<string, string> = JSON.parse(
@@ -22,6 +22,27 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		await expect(
 			page.getByRole('button', { name: copy['report.print'], exact: true })
 		).toBeVisible();
+	});
+}
+
+// The dock is `position: fixed` (it would print over every page), and the room
+// <main> keeps for it would shift the paper or add a blank page.
+for (const position of ['bottom', 'top', 'left', 'right'] as const) {
+	test(`report: the dock is not printed (${position})`, async ({ page }) => {
+		await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
+		await primeLauncher(page, position);
+		await page.goto('/items/report');
+		await expect(page.locator('.report-body h1')).toBeVisible();
+		await expect(page.locator('.launcher')).toBeVisible();
+
+		await page.emulateMedia({ media: 'print' });
+		await expect(page.locator('.report-body h1')).toBeVisible();
+		await expect(page.locator('.launcher')).toBeHidden();
+		await expect(page.locator('.shell main')).toHaveCSS('padding', '0px');
+		// A printed page is narrower than 900px, where the dock is a tab bar.
+		await page.setViewportSize({ width: 700, height: 1000 });
+		await expect(page.locator('.launcher')).toBeHidden();
+		await expect(page.locator('.shell main')).toHaveCSS('padding', '0px');
 	});
 }
 

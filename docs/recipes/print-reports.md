@@ -83,7 +83,7 @@ export interface Quote {
 	lines?: LineValue[];
 }
 
-/** `| date` や `| yen` は `null` を "null" と出すので、空欄はここで文字にする。 */
+/** `null` は空欄になる。欄が空だと分かるように、ここで「—」にする。 */
 const orDash = (value: string | null): string => value || '—';
 
 export function quoteData(quote: Quote, createdAt: string) {
@@ -326,9 +326,7 @@ export function sumYen(quotes: Quote[], locale: string): string {
 
 確かめたのは、ヘッドレスの Chromium で `banto-serve` の画面を開いて作った PDF。
 
-- サイドバー・ヘッダー・ボタンは出ない。メニューバーの形でも出ない。
-- **ドックの形では、ドックが紙に出る。** 印刷する人はサイドバーかメニューバーの形にするか、
-  アプリ側の印刷用の CSS で隠す。
+- サイドバー・ヘッダー・ドック・ボタンは出ない。メニューバーの形でも出ない。
 - 複数ページの表は、見出しの行が各ページに出て、行は途中で切れない。
 - 余白は、紙の 12mm に帳票の内側の 12mm が足されて、端から約 24mm になる。
 
