@@ -259,6 +259,10 @@
 		)
 	);
 	$effect(() => {
+		// Also after a change of session that leaves the list as it was (another
+		// user of the same role): the store reads nothing until it is handed the
+		// new session's list. Handing over the same list again reads nothing.
+		void sessionController.snapshot;
 		navCounts.start(countEntries);
 	});
 	$effect(() => () => navCounts.stop());
