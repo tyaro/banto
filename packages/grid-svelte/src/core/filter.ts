@@ -4,6 +4,7 @@
  */
 import type { FilterState, GridColumn } from '../types';
 import { matchesBetween } from './dateRange';
+import { searchFold } from './search-fold';
 import { getColumnValue, isTemporalColumn } from './sort';
 
 function isNullish(value: unknown): boolean {
@@ -33,7 +34,9 @@ function looseEquals(a: unknown, b: unknown): boolean {
 function matchOne<TRow>(
 	row: TRow,
 	filter: FilterState,
-	column: GridColumn<TRow> | undefined
+	column: GridColumn<TRow> | undefined,
+	/** The folded operand of `contains` / `starts_with` on a `searchFold` column; else `undefined`. */
+	foldedTerm: string | undefined
 ): boolean {
 	const value = column
 		? getColumnValue(row, column)
@@ -69,10 +72,17 @@ function matchOne<TRow>(
 		case 'gte':
 			return toComparable(value) >= toComparable(filter.value);
 		case 'contains':
+			// Like the server's `LIKE` on a folded column, NULL matches nothing.
+			if (foldedTerm !== undefined) {
+				return !isNullish(value) && searchFold(String(value)).includes(foldedTerm);
+			}
 			return String(value ?? '')
 				.toLowerCase()
 				.includes(String(filter.value ?? '').toLowerCase());
 		case 'starts_with':
+			if (foldedTerm !== undefined) {
+				return !isNullish(value) && searchFold(String(value)).startsWith(foldedTerm);
+			}
 			return String(value ?? '')
 				.toLowerCase()
 				.startsWith(String(filter.value ?? '').toLowerCase());
@@ -97,7 +107,17 @@ export function filterRows<TRow>(
 ): TRow[] {
 	if (filters.length === 0) return rows.slice();
 	const columnMap = new Map(columns.map((column) => [column.id, column]));
+	// Folded once per filter, not once per row.
+	const prepared = filters.map((filter) => {
+		const column = columnMap.get(filter.field);
+		const folds = column?.searchFold && (filter.op === 'contains' || filter.op === 'starts_with');
+		return {
+			filter,
+			column,
+			foldedTerm: folds ? searchFold(String(filter.value ?? '')) : undefined
+		};
+	});
 	return rows.filter((row) =>
-		filters.every((filter) => matchOne(row, filter, columnMap.get(filter.field)))
+		prepared.every(({ filter, column, foldedTerm }) => matchOne(row, filter, column, foldedTerm))
 	);
 }

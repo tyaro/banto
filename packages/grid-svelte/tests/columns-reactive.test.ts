@@ -12,6 +12,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import BantoGrid from '../src/BantoGrid.svelte';
+import { searchRows } from '../src/core/search';
 import { GridState } from '../src/state.svelte';
 import type { CellEdit, GridColumn } from '../src/types';
 
@@ -328,6 +329,38 @@ describe('BantoGrid follows a changed `columns` prop (#890)', () => {
 		expect(state.widths.name).toBe(320);
 		expect(state.filters).toEqual([{ field: 'name', op: 'contains', value: 'ta' }]);
 		expect(cell(container, 0, 'value').classList.contains('active')).toBe(true);
+	});
+
+	it('`searchFold` on and off re-filters the drawn rows (#1357)', async () => {
+		const spelled: Tag[] = [
+			{ id: 1, name: 'ｱﾌﾞﾗ', value: 1, unit: '', decimals: 0 },
+			{ id: 2, name: 'あぶら', value: 2, unit: '', decimals: 0 }
+		];
+		const columns = (searchFold: boolean): GridColumn<Tag>[] => [
+			{ id: 'name', header: 'Name', accessor: 'name', searchFold }
+		];
+		const state = new GridState<Tag>(columns(false));
+		// The quick search is the host's: it passes the rows `searchRows` kept.
+		const props = (searchFold: boolean, term: string) => ({
+			rows: searchRows(spelled, term, columns(searchFold)),
+			columns: columns(searchFold)
+		});
+		const { container, rerender } = render(BantoGrid<Tag>, {
+			...props(false, 'アブラ'),
+			state,
+			getRowId: (row: Tag) => row.id
+		});
+		expect(names(container)).toEqual([]);
+
+		await rerender(props(true, 'アブラ'));
+		expect(names(container)).toEqual(['ｱﾌﾞﾗ', 'あぶら']);
+
+		await rerender(props(true, ''));
+		flushSync(() => state.setFilter({ field: 'name', op: 'starts_with', value: 'アブ' }));
+		expect(names(container)).toEqual(['ｱﾌﾞﾗ', 'あぶら']);
+
+		await rerender(props(false, ''));
+		expect(names(container)).toEqual([]);
 	});
 
 	it('drops the cell selection that sat on a removed column', async () => {
