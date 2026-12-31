@@ -525,9 +525,13 @@ without a runtime guard are **upheld by reviewing every call site**.
   wildcards). The column is folded by the function `banto_fold` on SQLite and,
   on PostgreSQL, by a `translate` / `replace` expression generated from
   `banto-core`'s tables (never copied by hand). The cases are a fixture of
-  their own, `crates/banto-storage/testdata/list-search-fold-parity.json`
-  (read by the SQL tests today; InMemory and the grid read the same file once
-  they can mark a column).
+  their own, `crates/banto-storage/testdata/list-search-fold-parity.json`,
+  read by the SQL (SQLite and PostgreSQL), InMemory and grid tests. On the
+  client side the InMemory provider marks fields with
+  `InMemorySeed.foldedFields` and the grid marks columns with
+  `GridColumn.searchFold` (both use the TypeScript `searchFold`; as on the
+  server, a `foldedFields` field is also a quick-search field). Mark the same
+  columns as on the server (kept by hand; nothing checks it).
   **Lists with a boundary (`asOfId`)** (Issue #248,
   [ADR-0015](adr/0015-snapshot-list-resource.en.md)): a list whose rows come
   and go without change events (the audit log) is read with
