@@ -265,14 +265,18 @@ async function run(action: Action) {
 ```
 
 ```svelte
-<div class="approval" inert={busy}>
-	<!-- 状態と、状態ごとのボタン。disabled={busy || unsaved} -->
-	{#key revision}
-		<ResourceDetail bind:this={form} resource={quotesResource} {id} />
-	{/key}
-</div>
+{#if revision > 0}
+	<div class="approval" inert={busy}>
+		<!-- 状態と、状態ごとのボタン。disabled={busy || unsaved} -->
+		{#key revision}
+			<ResourceDetail bind:this={form} resource={quotesResource} {id} />
+		{/key}
+	</div>
+{/if}
 ```
 
+- `revision` は 0 から始め、部品を作るときに `load()` を 1 回呼ぶ。最初の読み込みが終わるまでフォームを出さない
+  （先に出すと、作り直したときに入力が消える）。
 - 未保存の変更があるうちは、ボタンを押せなくして理由を出す（作り直すと入力が消えるため）。
 - `busy` の間は `inert` にする。二度押しと、遷移中の入力の消失を防ぐ。
 - ボタンの出し分けは `sessionStore` で決める。申請は `role` が `viewer` でないとき、承認と差し戻しは
