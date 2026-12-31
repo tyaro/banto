@@ -118,7 +118,9 @@ forced-colors で影が無効になってもシステム色の outline が残る
   `checkbox` には付きません。`required: true` でも未チェックは有効な値だからです。チェックを必須にする欄
   （同意など）は `validate` で断り、そのことを `label` か `help` に書いてください。
   `multiselect` と `file` は「入力必須」の説明をグループに付けます。
-- エラーの文は、入力（グループの型は `fieldset`）の `aria-describedby` で結ばれます。
+- エラーの文は、入力（グループの型は `fieldset`）の `aria-describedby` で結ばれます。`multiselect` と `file` は、
+  先頭の選択肢と「ファイルを選択」のボタンにも同じ説明（入力必須・ヘルプ・エラー）が付きます。NVDA が `group` の
+  説明を読まないためです。
 
 読み上げる文は `formMessages`（`invalidCount(count)`・`requiredHint()`、既定は日本語）で差し替えます。
 注入する日付・時刻の入力には `required` が渡るので、テキスト欄に `aria-required` を付けてください

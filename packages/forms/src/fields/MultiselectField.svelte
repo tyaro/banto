@@ -5,7 +5,9 @@
 	 * (`[]` when nothing is chosen; `required` means at least one).
 	 *
 	 * Like `RadioField`: a `fieldset` + `legend`, `id` on the first checkbox,
-	 * `aria-describedby` on the fieldset, no label drawn by `BantoForm`.
+	 * `aria-describedby` on the fieldset, no label drawn by `BantoForm`. The first
+	 * checkbox - where a stopped submit moves to - carries the description too:
+	 * NVDA reads a `radiogroup`'s, but not a plain `group`'s (#1349).
 	 */
 	import type { FieldDef } from '../types';
 
@@ -73,6 +75,7 @@
 					value={String(option.value)}
 					checked={chosen.includes(option.value)}
 					aria-invalid={!!error}
+					aria-describedby={index === 0 ? describedBy : undefined}
 					onchange={(event) => toggle(option.value, event.currentTarget.checked)}
 				/>
 				<span>{option.label}</span>
