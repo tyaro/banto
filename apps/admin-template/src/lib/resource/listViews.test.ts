@@ -14,6 +14,7 @@ import {
 	VIEW_STRICT_PARAM,
 	VIEW_STRICT_SERVER,
 	viewFitsFields,
+	viewLinkId,
 	viewLinkParamNames,
 	definitionPinned,
 	newSavedViewId,
@@ -454,10 +455,18 @@ describe('a link that opens a view on the server, exactly (#1366)', () => {
 		for (const query of [
 			'view=low&view.strict=client',
 			'view=low&view.strict=',
-			'view=low&view.strict=server&view.strict=server'
+			'view=low&view.strict=server&view.strict=server',
+			'view=low&view=other&view.strict=server'
 		]) {
 			expect(presetViewLinkRequest(view, q(query), client)).toEqual({ kind: 'refuse' });
 		}
+	});
+
+	it('a mark without a view is still a view link (to no view), a URL without either is none', () => {
+		expect(viewLinkId(q('view=low&view.strict=server'))).toBe('low');
+		expect(viewLinkId(q('view=low'))).toBe('low');
+		expect(viewLinkId(q('view.strict=server&id=3'))).toBe('');
+		expect(viewLinkId(q('id=3'))).toBeNull();
 	});
 
 	it('carries the arguments of the link too, and refuses what they refuse', () => {

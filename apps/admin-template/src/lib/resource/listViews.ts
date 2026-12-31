@@ -157,6 +157,15 @@ export function viewLinkParamNames(params: Pick<URLSearchParams, 'keys'>): strin
 	);
 }
 
+/**
+ * The view a URL asks for, or `null` when it asks for none. A link marked
+ * `view.strict` that names no view gives `''` - no view's id - so that it is
+ * refused aloud like any marked link that cannot be kept, not ignored.
+ */
+export function viewLinkId(params: Pick<URLSearchParams, 'get' | 'has'>): string | null {
+	return params.get('view') ?? (params.has(VIEW_STRICT_PARAM) ? '' : null);
+}
+
 /** `<list path>?view=<id>&view.strict=server`. `listHref`: the list's own href, without a query. */
 export function serverStrictViewHref(listHref: string, viewId: string): string {
 	return `${listHref}?view=${encodeURIComponent(viewId)}&${VIEW_STRICT_PARAM}=${VIEW_STRICT_SERVER}`;
@@ -169,8 +178,8 @@ export function serverStrictViewHref(listHref: string, viewId: string): string {
  *    it is. `showServer`: show the server grid for this visit first, WITHOUT
  *    saving it as the user's load mode.
  * With the `view.strict=server` mark the conditions must all have a column in the
- * server grid, and the list must offer the server load mode; a repeated mark or
- * any other value refuses the link (it asks for something this build cannot do).
+ * server grid, and the list must offer the server load mode; a repeated mark, any
+ * other value or more than one `view` refuses the link (it asks for something this build cannot do).
  * Without the mark this is what the list always did (#882).
  */
 export function presetViewLinkRequest(
@@ -196,6 +205,7 @@ export function presetViewLinkRequest(
 	if (
 		marks.length !== 1 ||
 		marks[0] !== VIEW_STRICT_SERVER ||
+		params.getAll('view').length !== 1 ||
 		!list.hasServer ||
 		!viewFitsFields(request.content, list.serverFields)
 	) {

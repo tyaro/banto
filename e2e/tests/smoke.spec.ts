@@ -1577,6 +1577,51 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(page.getByText('このリンクの絞り込みを適用できません').first()).toBeVisible();
 		expect(await grid.getAttribute('aria-rowcount')).toBe(String(before.lowStock + 1));
 
+		// #1366: nor does an EARLIER link then land. The first link names a saved view while the
+		// saved views are still loading; the second is refused; the views arrive after that.
+		const savedViewsUrl = '**/api/ui-settings/list.views.items';
+		const saved = {
+			id: 'my-e2e',
+			label: 'E2E 遅いビュー',
+			sort: [],
+			filters: [],
+			search: '該当なし'
+		};
+		let release = (): void => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		await page.route(savedViewsUrl, async (route) => {
+			if (route.request().method() !== 'GET') return route.continue();
+			await held;
+			await route.fulfill({
+				json: { value: JSON.stringify({ version: 1, views: [saved] }), revision: '1' }
+			});
+		});
+		try {
+			await page.goto(`/items?view=${saved.id}`);
+			await expect.poll(() => grid.getAttribute('aria-rowcount')).toBe(String(before.lowStock + 1));
+			await page.evaluate(() => {
+				const a = document.createElement('a');
+				a.href = '/items?view=price-band&view.strict=server';
+				a.id = 'e2e-view-link';
+				a.textContent = 'e2e link';
+				document.body.appendChild(a);
+			});
+			await page.locator('#e2e-view-link').click();
+			await expect(page.getByText('このリンクの絞り込みを適用できません').first()).toBeVisible();
+			release();
+			// The saved views are here (the menu lists it), and the list is as it was.
+			await page.getByRole('button', { name: 'ビュー', exact: true }).click();
+			await expect(page.getByText(saved.label, { exact: true })).toBeVisible();
+			await page.keyboard.press('Escape');
+			expect(await grid.getAttribute('aria-rowcount')).toBe(String(before.lowStock + 1));
+			// By itself the same link does apply.
+			await page.goto(`/items?view=${saved.id}`);
+			await expect.poll(() => grid.getAttribute('aria-rowcount')).toBe('1');
+		} finally {
+			release();
+			await page.unroute(savedViewsUrl);
+		}
+
 		// Cleanup: the applied view lives on in this session's list state.
 		await page.evaluate(() => {
 			for (const key of Object.keys(sessionStorage)) {

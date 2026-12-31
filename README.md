@@ -484,6 +484,10 @@ WebView2 Runtime を入れて `pnpm install` → `pnpm --filter admin-template t
 
 脆弱性は公開の Issue に書かず、[SECURITY.md](SECURITY.md) の手順で非公開で知らせてください。
 
+## 参加のしかた
+
+不具合の報告・要望は Issue へ。プルリクエストは、先に Issue で相談してください。詳しくは [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 ## ライセンス
 
 [MIT](LICENSE) © tyaro
