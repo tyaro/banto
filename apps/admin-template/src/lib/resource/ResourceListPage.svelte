@@ -192,6 +192,7 @@
 		menuViews,
 		VIEW_STRICT_PARAM,
 		viewFitsFields,
+		viewLinkId,
 		viewLinkParamNames,
 		removeSavedView,
 		sameViewContent,
@@ -835,6 +836,9 @@
 		refetch: boolean,
 		params: Pick<URLSearchParams, 'getAll' | 'keys'>
 	): void {
+		// The newest link wins, applied or refused: an earlier `?view=` still
+		// waiting for the saved views must not land after this one's answer.
+		pendingViewId = null;
 		const preset = presetViews.find((view) => view.id === id);
 		if (preset) {
 			// #882: a link with arguments is applied whole or not at all. #1366: so
@@ -879,12 +883,14 @@
 	// already carries it). The effect below handles a later `?view=` (a link
 	// to the same list while it is open) and removes the parameter.
 	const initialUrl = page.url;
-	const initialViewId = initialUrl.searchParams.get('view');
-	if (initialViewId) resolveViewRequest(initialViewId, false, initialUrl.searchParams);
+	const initialViewId = viewLinkId(initialUrl.searchParams);
+	if (initialViewId || initialUrl.searchParams.has(VIEW_STRICT_PARAM)) {
+		resolveViewRequest(initialViewId ?? '', false, initialUrl.searchParams);
+	}
 
 	$effect(() => {
 		const url = page.url;
-		const id = url.searchParams.get('view');
+		const id = viewLinkId(url.searchParams);
 		if (id === null) return;
 		untrack(() => {
 			if (url !== initialUrl) resolveViewRequest(id, true, url.searchParams);
