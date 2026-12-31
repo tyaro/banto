@@ -271,3 +271,4 @@ PostgreSQL で使うなら、見本の `core/tests/pg_smoke.rs` の区画（`quo
   `id` の検査はそのまま要る。
 - **明細が数千行になる**: この形（全体を 1 回で送って差し替える）は向かない。行ごとの口と行ごとの版を持つ
   別の設計になる。
+- **状態と承認を足す**（申請した後は直せない、など）: [approval-workflow.md](approval-workflow.md)。
