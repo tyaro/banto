@@ -54,12 +54,17 @@ export interface ListParams {
 	filters: FilterState[];
 	/**
 	 * Quick search (Issue #555): a row matches when ANY of the resource's text
-	 * columns contains the term, case-insensitively; ANDed with `filters`. The
+	 * columns contains the term, case-insensitively; ANDed with `filters`. A
+	 * folded column (#1357) compares the value and the term with spelling
+	 * variants folded away instead, lowercasing only ASCII and full-width
+	 * `A`-`Z`; its `contains` / `starts_with` filters do too. The
 	 * term is trimmed, and a missing, empty or whitespace-only one is no search.
-	 * Which columns are text is the server's call (`ColumnMap::text_column` in
-	 * banto-storage; `InMemorySeed.searchFields` here). Mirrors
+	 * Which columns are text, and which are folded, is the server's call
+	 * (`ColumnMap::text_column` / `folded_text_column` in banto-storage;
+	 * `InMemorySeed.searchFields` / `foldedFields` here). Mirrors
 	 * `crates/banto-core/src/params.rs::ListParams::search`; the shared cases are
-	 * `crates/banto-storage/testdata/list-search-parity.json`.
+	 * `crates/banto-storage/testdata/list-search-parity.json` and
+	 * `list-search-fold-parity.json`.
 	 */
 	search?: string;
 }

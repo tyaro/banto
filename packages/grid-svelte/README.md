@@ -265,6 +265,26 @@ Tab / Shift+Tab はブラウザの標準移動を使う非modalのまま。
 強制配色では範囲選択を内側の破線、active セルを実線で区別する。選択計算・通常配色・
 ソートやフィルタの値・セル編集・仮想スクロールの契約は維持する。
 
+## 検索の表記ゆれを畳む列（`searchFold`、#1357）
+
+列に `searchFold: true` を付けると、その列のクイック検索（`searchRows`）と「含む」「始まる」の絞り込みは、
+値と検索語の両方を畳んで比べる（半角カナと全角カナ、全角と半角の英数字・記号、ひらがなとカタカナが互いに当たる）。
+既定は無効で、付けない列の動きは変わらない。
+
+```ts
+const columns: GridColumn<Row>[] = [
+	{ id: 'name', header: '商品名', accessor: 'name', filterable: true, searchFold: true }
+];
+// クイック検索は利用側が行に適用して grid に渡す
+const shown = searchRows(rows, search, columns);
+```
+
+- 大文字と小文字を同じに扱うのは ASCII と全角の英字だけ（畳む列では `É` と `é` は別の字）。`null` の値は空の語にも当たらない。
+- `eq`・`in`・`between`・並べ替えは変わらない。クイック検索が見るのは今までどおり `filterType` が text の列だけ。
+- **client モードだけの指定**。server モードの一覧はサーバーが絞り込むので、同じ列をサーバー側の
+  `ColumnMap::folded_text_column` で登録して揃える（`ListParams` に送る内容は変わらない）。
+- `columnsFromSchema` の列には `overrides` で付ける。
+
 ## 組み込みのセル表現と条件つき書式（#713）
 
 列に `renderer` を付けると、値を文字以外で描く。解決は `core/cellView.ts` の純関数

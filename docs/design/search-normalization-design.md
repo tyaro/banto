@@ -218,8 +218,15 @@
 
 ## 8. クライアント
 
-- `@banto/grid-svelte`: 列に `searchFold`（見込み。既定は無効）を足し、`searchRows` と「含む」「始まる」がその列だけ畳む。
-- `@banto/admin-core` の InMemory: `InMemorySeed` に畳む項目の一覧を足す。
+- `@banto/grid-svelte`: 列の `GridColumn.searchFold`（既定は無効）。`searchRows` と「含む」「始まる」がその列だけ畳む。
+  クイック検索が見る列は今までどおり `filterType` が text の列（`searchFold` は対象を増やさない）。
+- `@banto/admin-core` の InMemory: `InMemorySeed.foldedFields`（任意）。`searchFields` に無い項目を `foldedFields` に書いた場合は、
+  クイック検索の対象にもする（`ColumnMap::folded_text_column` が `text_column` を含むのと同じ。サーバーと答えがずれない）。
+- 畳む列の `null` は、空の語の「含む」「始まる」にも当たらない（SQL と同じ。§5 の食い違い 5 は畳まない列にだけ残る）。
+  語を畳むのは、絞り込み 1 件・検索 1 回につき 1 回。
+- **4 つの実装の一致の対象は、語が文字列・整数・真偽値のとき**（実数は §5 の食い違い 2）。`contains`・`starts_with` の語が `null`・配列・オブジェクトの
+  場合は、サーバーは入力エラーにし、クライアント側（InMemory と grid）は `null` を空の語、ほかを文字列にして比べる。この差は
+  畳まない列に元からあり、畳む列でも変えていない（画面の絞り込みの入力はこの形の語を作らない）。
 - テンプレートのリソースの定義からこの 2 つへ渡す。見本は `items` の `name`、`quotes` の `title`・`customer`、ごみ箱の `title` を畳む。
   監査の列は畳まない（コードと ID なので）。
 - TypeScript の畳む関数は §6 の規則どおりに書く（大小は `A`〜`Z` だけ）。
@@ -232,7 +239,8 @@
   **実装で変えたこと**（§12 の 5）: 例は `list-search-parity.json` に足さず、別のファイル
   `crates/banto-storage/testdata/list-search-fold-parity.json`（`textFields` と `foldedFields`、行、例）に置いた。
   InMemory と一覧のクライアントは列ごとの指定をまだ持たない（§12 の 6）ので、同じファイルに足すと、その 2 つの試験が落ちるか、
-  畳む例だけを読み飛ばす分岐が要る。6 の PR で、この 2 つが同じファイルを読む。今読むのは `banto-storage` の SQLite と PostgreSQL の試験。
+  畳む例だけを読み飛ばす分岐が要る。6 の PR で、この 2 つが同じファイルを読むようにした（`banto-storage` の SQLite と
+  PostgreSQL、InMemory の `listOrderParity.test.ts`、grid の `search.test.ts` が全例を読む）。
 - PostgreSQL の式は 3 通りに確かめる（`crates/banto-storage/src/list_query_fold_tests.rs`）。(1) SQL の文字列: 定数を読み戻すと
   `banto-core` の表と同じ。(2) `translate` と `replace` を Rust で模したものが、対応表の全文字・31 組・BMP の全文字・fixture で
   `fold` と同じ（`replace` の順を変えても同じ）。(3) 実際のサーバーで同じ入力と fixture（`BANTO_TEST_PG_URL` があるときだけ。
@@ -271,7 +279,7 @@
 4. `banto-storage`: SQLite の関数の登録（`connect` と公開の登録関数）。
 5. `banto-storage`: `folded_text_column` と、SQLite・PostgreSQL の SQL。共通の契約に例を足す
    （例は別の fixture `list-search-fold-parity.json`。§9）。どの列もまだ畳む指定をしていないので、動きは変わらない。
-6. `@banto/grid-svelte` と InMemory の列ごとの指定。
+6. `@banto/grid-svelte` の `GridColumn.searchFold` と InMemory の `InMemorySeed.foldedFields`。見本はまだ指定しないので、動きは変わらない。
 7. テンプレートの見本（`items`・`quotes`・ごみ箱）を有効にし、README とレシピに書く。
 8. 生成器（畳む指定。新しく生成するリソースの既定）。
 

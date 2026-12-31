@@ -4,8 +4,9 @@
  * of `banto_core::search_fold::fold` (`crates/banto-core/src/search_fold.rs`),
  * which is where the rules are written down. Both must give the same answer for
  * every string (shared cases:
- * `crates/banto-core/testdata/search-fold-parity.json`). Nothing searches with
- * it yet.
+ * `crates/banto-core/testdata/search-fold-parity.json`). Used by the InMemory
+ * provider and the grid's client filter and quick search, for the columns
+ * marked to fold.
  *
  * Packages do not import each other (conventions §4), so this file is the one
  * source: `packages/admin-core/src/search-fold.ts` is the original and

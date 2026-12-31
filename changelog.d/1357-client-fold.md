@@ -1,0 +1,6 @@
+- feat(grid-svelte, admin-core): クライアント側の一覧にも、検索の表記ゆれを畳む指定を足した（#1357。[設計メモ](docs/design/search-normalization-design.md) §8）。`@banto/grid-svelte` は列の `GridColumn.searchFold`、`@banto/admin-core` の InMemory は `InMemorySeed.foldedFields`。指定した列・項目のクイック検索（`searchRows`）・`contains`・`starts_with` だけが、値と検索語の両方を畳んで比べる。`eq`・`in`・`between`・並べ替えと、server モードで送る `ListParams` は今までどおり。InMemory の `foldedFields` の項目は、`searchFields` に無くてもクイック検索の対象になる（サーバーの `folded_text_column` と同じ）。見本アプリと生成器の指定は後の版で足すので、この版ではどの画面の検索も変わらない。
+  - **消費側への注意**: 指定するまで何も変わらない。指定する場合は次の 2 つに注意する。
+    - サーバーで絞る一覧には効かない。サーバーの `ColumnMap::folded_text_column` と同じ列に付けて揃える（InMemory の `foldedFields` も同じ）。
+    - 畳む列では、大文字と小文字を同じに扱うのは ASCII と全角の英字だけで、`É` と `é` は別の字になる。`null` の値は、空の語の `contains`・`starts_with` にも当たらない。
+  - **A（crate を依存に取る）**: 上の注意のほかに変更は要らない。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。

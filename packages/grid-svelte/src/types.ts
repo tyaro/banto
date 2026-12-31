@@ -123,6 +123,18 @@ export interface GridColumn<TRow> {
 	 * order, §5.9).
 	 */
 	filterType?: FilterType;
+	/**
+	 * Default false. Compare this column with spelling variants folded away
+	 * (#1357): the quick search (`searchRows`) and the `contains` /
+	 * `starts_with` filters apply the same folding to the value and the term,
+	 * so half-width and full-width, and hiragana and katakana, find each other.
+	 * Only ASCII and full-width `A`-`Z` lose their case (`É` and `é` stay two
+	 * letters), and a `null` value never matches. `eq`, `in`, `between` and
+	 * sorting are unchanged. Client mode only: a server-mode list is searched
+	 * by the server, so give the same column `ColumnMap::folded_text_column`
+	 * there. The quick search still looks in text columns only (`filterType`).
+	 */
+	searchFold?: boolean;
 	align?: 'left' | 'right' | 'center';
 	format?: (value: unknown, row: TRow) => string;
 	comparator?: (a: unknown, b: unknown) => number;
