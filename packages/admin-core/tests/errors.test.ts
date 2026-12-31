@@ -110,6 +110,15 @@ describe('ProviderError message of a validation error', () => {
 		expect(new ProviderError(body).message).toBe('validation failed');
 	});
 
+	it('takes only text as a reason, without throwing on anything else', () => {
+		const broken = [null, 'text', {}, { message: 42 }, { message: {} }, { message: ['x'] }];
+		const of = (field_errors: unknown[]) =>
+			new ProviderError({ kind: 'validation', field_errors } as unknown as ErrorBody);
+		expect(of(broken).message).toBe('validation failed');
+		expect(of([...broken, { field: 'b', message: '理由' }]).message).toBe('理由');
+		expect(of(broken).body.kind).toBe('validation');
+	});
+
 	it('leaves out empty reasons and stays generic when there is none', () => {
 		const some = new ProviderError({
 			kind: 'validation',
