@@ -1,0 +1,4 @@
+- feat(add-resource): `pnpm banto add resource` が作るリソースの `text`・`textarea` の欄は、既定で検索の表記ゆれを畳むようにした（#1357。[レシピ](docs/recipes/add-resource.md)）。フィールド定義の欄の `searchFold: false` で外せる。生成するのは `column_map()` の `folded_text_column`、画面の定義の `list.columns` の `searchFold: true`、単体テスト 1 つ。
+  - **消費側への注意**: 生成済みのリソースは変わらない。これから生成するリソースは、検索が今までより広く当たる。SQLite のプールを自分で作っている場合（`banto_storage::sqlite::connect`・`Db::connect_sqlite` を通らない）は、`after_connect` で `banto_storage::sqlite::register_search_functions` を呼ぶ（呼ばないと `no such function: banto_fold` で失敗する）。
+  - **A（crate を依存に取る）**: 変更は要らない。
+  - **B（コピーしたテンプレート）**: 取り込むのは `scripts/lib/add-resource-names.mjs`・`add-resource-rust.mjs`・`add-resource-frontend.mjs`（試験を持っていれば `scripts/add-resource.test.mjs` も）。生成物が使うので、`folded_text_column` を持つ版の `banto-storage` と、列の `searchFold` を持つ版の `@banto/grid-svelte` が要る。

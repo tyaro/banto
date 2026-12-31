@@ -85,6 +85,7 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
 | `min`・`max`    | `number` は値の範囲、`text`・`textarea` の `max` は文字数の上限。Rust の検証とフォームの両方に同じ値が入る（下の「フォームとサービスの検証」）   |
 | `audit`         | `true` で、その欄の値を監査の detail に残す。**既定は `false`（残さない）**。下の「監査に残す欄」                                                |
 | `title`         | `true` で、その欄の値を監査の `detail.name` に入れる（一覧で行を見分ける名前）。`text` の欄に 1 つだけ。既定は無し                               |
+| `searchFold`    | 検索で表記ゆれ（全角半角・かな）を畳むか。`text`・`textarea` の欄だけに書ける。**既定は `true`**、`false` で外す。下の「検索の表記ゆれを畳む」   |
 | `label`         | 文字列か `{ "ja", "en" }`。省くと名前から作る（`customerName` → `Customer Name`）。生成した後に `messages/ja.json`・`en.json` で直す             |
 | `singular`      | 行の型の名前のもと（省くと複数形から導く: `orders` → `Order`）。導いた名前が予約語や既存の型と重なるときに書く                                   |
 
@@ -524,7 +525,25 @@ let audit = AuditLogService::new(db).with_max_rows(1_000);
 - 大文字と小文字を同じに扱うのは ASCII と全角の英字だけで、`É` と `é` は別の字になる。
 - **大量のデータ向けではない**。索引は使えず、全行を読む（10 万行で数百ミリ秒が目安。SQLite で 2 列のとき。
   PostgreSQL は測っていない）。
-- 生成器（`pnpm banto add resource`）は、まだこの指定をしない。
+
+### 生成器が作るリソース
+
+`pnpm banto add resource` は、`text`・`textarea` の欄を**既定で畳む**（フィールド定義を渡さないときの `name` も）。
+欄ごとに外すには `"searchFold": false` を書く。生成するのはサーバー（`column_map()` の `folded_text_column`）と画面
+（定義の `list.columns` の `searchFold: true`）で、デモ（InMemory）のデータは生成しないので `foldedFields` は書かない
+（自分でデモのデータを足すときは、同じ列を書く）。単体テストには、畳む欄があれば表記の違う語で当たることの試験
+`search_ignores_spelling_variants`、文字の欄がどれも `false` なら当たらないことの試験
+`search_does_not_fold_spelling_variants` が入る。ごみ箱の一覧の名前（`title`）は、欄の指定に関係なく、ごみ箱の一覧の
+設定（上の `with_folded_search()`）に従う。
+
+生成器は再生成しないので、**生成した後に付ける・外すときは手で直す**。サーバーと画面の両方を変えること。
+
+1. `core/src/<name>.rs` の `column_map()` で、`.folded_text_column(…)`（畳む）と `.text_column(…)`（畳まない）を入れ替える。
+2. `src/lib/banto/resources/<name>.ts` の `list.columns` に `<欄>: { searchFold: true }` を足す、または消す。
+3. 上の生成した試験を、変えた指定に合わせて直すか消す（試験は特定の 1 欄を見ている）。
+4. デモの InMemory の種を自分で足していれば、`foldedFields` も合わせる。
+
+この指定が無かった版の生成器で作ったリソースは、何も変わらない。畳むには 1・2 を足す。
 
 ## CSV インポートの列の対応
 
