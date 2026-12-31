@@ -57,6 +57,7 @@
   "shell.logout": "ログアウト",
   "shell.login": "ログイン",
   "shell.navUpdates": "{count}件の未確認の更新",
+  "shell.navItemWithCount": "{label}、{detail}",
   "shell.navMore": "その他",
   "shell.openCommandPaletteWithShortcut": "{label}（{shortcut}）",
   "shell.statusDemo": "デモモード",

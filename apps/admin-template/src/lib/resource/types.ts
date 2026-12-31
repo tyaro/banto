@@ -12,11 +12,33 @@
  * freeze the default locale.
  */
 import { assertBulkEdit } from './bulkEdit';
+import { assertNavCount } from './navCount';
 import type { Component } from 'svelte';
 import type { ResourceDefinition } from '@banto/admin-core';
 import type { FilterState, GridColumn, SortState } from '@banto/grid-svelte';
 import type { AppPath } from '#lib/appPath.js';
 import type { NavGroupKey } from '#lib/navigation.js';
+
+/**
+ * A count on the resource's navigation entry (#1366, nav-count-design §3): how
+ * many rows one of the definition's views matches, counted by the server.
+ * Pressing it (the sidebar) opens that view with the server load mode, every
+ * condition applied - so the list shows what was counted.
+ *
+ * Needs (checked when the resource is defined, `assertNavCount`): the view
+ * exists and has no `'required'` argument; `list.loadModes` offers `server`;
+ * every sort / filter entry of the view is on a column of the server list.
+ * A count the list cannot express goes on a hand-written `NavItem.count`
+ * instead (its `read` is any function).
+ */
+export interface ResourceNavCount {
+	/** Id of one of `list.views`. Its `filters` (a getter is read on every count) and `search` are what is counted. */
+	view: string;
+	/** The sentence for the accessible name and the tooltip ("3 overdue"): a bare number says nothing. */
+	label: (count: number) => string;
+	/** Time between reads. Default 5 minutes, at least 1 minute (`#lib/navCounts.svelte.ts`). */
+	intervalMs?: number;
+}
 
 export interface ResourceNav {
 	/** lucide component held directly by the definition file. */
@@ -25,8 +47,10 @@ export interface ResourceNav {
 	label?: () => string;
 	/** Allowlist for the LAN viewer-public session (ADR-0012; not an authorization check). */
 	publicViewer?: boolean;
-	/** Show the unseen-change badge (navBadges) for this resource. */
+	/** Show the unseen-change badge (navBadges) for this resource. Not shown (nor counted) with `count`: an entry has one badge. */
 	badge?: boolean;
+	/** Show how many rows a view matches (e.g. "overdue"), and open that view when pressed. */
+	count?: ResourceNavCount;
 	/** Only shown to the `admin` role. */
 	adminOnly?: boolean;
 	/** Nav group (`NavItem.group`): entries with the same key are gathered in the menubar. */
@@ -328,9 +352,11 @@ export interface AppResourceDefinition extends ResourceDefinition {
 
 /**
  * Type inference helper: returns the definition as it is. Throws for a
- * `bulkEdit` that names a field it cannot (`assertBulkEdit`).
+ * `bulkEdit` that names a field it cannot (`assertBulkEdit`) and for a
+ * `nav.count` that cannot work (`assertNavCount`).
  */
 export function defineResource<T extends AppResourceDefinition>(definition: T): T {
 	assertBulkEdit(definition);
+	assertNavCount(definition);
 	return definition;
 }

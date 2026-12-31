@@ -22,8 +22,9 @@
 	import { commandPaletteStore } from '#lib/commandPalette.svelte.js';
 	import { appShortcuts, commandPaletteCommand } from '#lib/shortcuts.js';
 	import { watchRecentCommandOwner } from '#lib/recentCommands.js';
-	import { navItems } from '#lib/navigation.js';
+	import { navItems, navSections } from '#lib/navigation.js';
 	import { navBadges } from '#lib/navBadges.svelte.js';
+	import { navCounts, type NavCountEntry } from '#lib/navCounts.svelte.js';
 	import { isTauri } from '#lib/banto/setup.js';
 	import { getServerStatus } from '#lib/banto/serverAdmin.js';
 	import { notifyServerPortNoticeOnce } from '#lib/banto/serverPortNotice.js';
@@ -155,10 +156,12 @@
 	// invalidation for the resource of the page currently on screen is not
 	// an "unseen" change (the page's own list resource refetches it live),
 	// so it never increments. A reconnect 'resync' (#289) is no known change
-	// either and never increments.
+	// either and never increments. An entry with a count (#1366) has that one
+	// badge only (nav-count-design N8): its unseen changes are not counted, so
+	// no layout of the nav shows them.
 	$effect(() => {
 		const unsubscribes = navItems
-			.filter((item) => item.badgeResource !== undefined)
+			.filter((item) => item.badgeResource !== undefined && item.count === undefined)
 			.map((item) =>
 				onInvalidate(item.badgeResource as string, (_resource, reason) =>
 					navBadges.noteInvalidation(item.path, page.url.pathname, reason)
@@ -243,6 +246,28 @@
 		closeOverlay();
 	});
 
+	// Navigation counts (#1366, `#lib/navCounts.svelte.ts`): the store asks for
+	// the counts of the entries THIS session sees (`navSections`, the same list
+	// the nav shows - an admin-only entry sends nothing for anyone else), and
+	// only while the sidebar is the nav on screen: the dock and the menu bar do
+	// not show a count yet, and a count nobody can see must not send requests
+	// (each one also extends the session's idle window). A new list keeps the
+	// entries that stay (they are not read again) and ends the ones that left.
+	const countEntries = $derived.by((): NavCountEntry[] => {
+		if (!shellNav.showSidebar) return [];
+		const sections = navSections({
+			publicViewer: sessionStore.publicViewer,
+			role: sessionStore.role
+		});
+		return [...sections.main, ...sections.admin].flatMap((item) =>
+			item.count ? [{ path: item.path, count: item.count }] : []
+		);
+	});
+	$effect(() => {
+		navCounts.start(countEntries);
+	});
+	$effect(() => () => navCounts.stop());
+
 	const launcherPosition = $derived(settings.launcherPosition);
 
 	// #663 ①-C: a page's View menu goes into the bar exactly while the bar is
@@ -317,10 +342,10 @@
 			     wrapper slides it in like its <=900px drawer (§4.9). Hidden
 			     while closed so its links leave the tab order and the a11y tree. -->
 			<div class="menubar-drawer" class:open={overlayOpen}>
-				<Sidebar {overlayOpen} drawer />
+				<Sidebar {overlayOpen} drawer onCountLink={closeOverlay} />
 			</div>
 		{:else}
-			<Sidebar {overlayOpen} />
+			<Sidebar {overlayOpen} onCountLink={closeOverlay} />
 		{/if}
 		{#if overlayOpen}
 			<button

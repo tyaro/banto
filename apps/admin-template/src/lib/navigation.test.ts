@@ -369,6 +369,29 @@ describe('navigation derived from resource definitions', () => {
 		);
 	});
 
+	// #1366 (nav-count-design N8): an entry has one badge.
+	it('gives an entry with nav.count its count, and no unseen-change badge', async () => {
+		const counted = (name: string, loadModes?: readonly ('server' | 'client')[]) => ({
+			...def(name, {
+				icon: Icon,
+				badge: true,
+				count: { view: 'open', label: (count: number) => `${count} open` }
+			}),
+			list: { views: [{ id: 'open', label: () => 'Open' }], ...(loadModes ? { loadModes } : {}) }
+		});
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const nav = await load([counted('tasks'), counted('local', ['client'])]);
+		const by = (path: string) => nav.navItems.find((item) => item.path === path)!;
+		expect(by('/tasks').count?.label(2)).toBe('2 open');
+		expect(by('/tasks').count?.resources).toEqual(['tasks']);
+		expect(by('/tasks').badgeResource).toBeUndefined();
+		// A count that cannot work is not shown; the entry keeps what it had.
+		expect(by('/local').count).toBeUndefined();
+		expect(by('/local').badgeResource).toBe('local');
+		expect(error).toHaveBeenCalledOnce();
+		error.mockRestore();
+	});
+
 	it('works with no resources (display preset): fixed pages only', async () => {
 		const nav = await load([]);
 		const paths = nav.navItems.map((item) => item.path);

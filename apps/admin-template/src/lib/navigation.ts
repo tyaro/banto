@@ -4,14 +4,19 @@
  * From M2, entries for CRUD pages are derived from resource definitions
  * (spec §3.1); manual entries like the ones below remain possible.
  */
-import { isPathActive, type AppPath } from '#lib/appPath.js';
+import { getDataProvider } from '@banto/admin-core';
+import { isPathActive, resolveAppPath, type AppPath } from '#lib/appPath.js';
 import type { Component } from 'svelte';
 import type { RouteId } from '$app/types';
 import { isDemoBuild } from '#lib/banto/environment.js';
 import { resources } from '#lib/banto/resources/index.js';
 import { isAdmin, type Role } from '#lib/permissions.js';
 import * as m from '#lib/paraglide/messages.js';
+import { serverStrictViewHref } from '#lib/resource/listViews.js';
+import { navCountListParams, navCountProblem, navCountView } from '#lib/resource/navCount.js';
 import { recordPageTitle } from '#lib/resource/recordPageTitle.js';
+import type { AppResourceDefinition } from '#lib/resource/types.js';
+import type { NavCount } from '#lib/navCounts.svelte.js';
 // [scaffold:message-overrides] begin
 // The entry of the message-overrides edit screen (ADR-0044 decision 9). It carries its label and icon
 // itself, like a resource entry: the unions below are edited by exact text (scripts/scaffold.mjs).
@@ -67,6 +72,16 @@ export interface NavItem {
 	badgeResource?: string;
 
 	/**
+	 * A count on this entry ("3 overdue", #1366): `read` says how many,
+	 * `#lib/navCounts.svelte.ts` decides when to ask (wired by
+	 * routes/(app)/+layout.svelte for the entries a session sees). The sidebar
+	 * shows it as a link of its own next to the entry (`href`). An entry has
+	 * one badge: with a count, `badgeResource` is neither shown nor counted.
+	 * A resource entry gets this from `nav.count` (a view's id).
+	 */
+	count?: NavCount;
+
+	/**
 	 * Opt-in allowlist for the LAN "viewer-public" session
 	 * (viewer-public-plan §3.1-6, ADR-0012): `sessionStore.publicViewer`
 	 * sessions see ONLY entries with `publicViewer: true` in the sidebar, and
@@ -102,6 +117,7 @@ export interface NavItem {
 }
 
 export { isPathActive, resolveAppPath, type AppPath } from '#lib/appPath.js';
+export type { NavCount } from '#lib/navCounts.svelte.js';
 
 /** The entry's visible label, resolved lazily so it follows the active locale. */
 export function navLabel(item: NavItem): string {
@@ -114,10 +130,38 @@ export function navLabel(item: NavItem): string {
  * dashboard). Labels stay functions so module evaluation does not freeze the
  * locale. `nav` false/undefined = no entry.
  */
+/**
+ * A resource's `nav.count` as the entry's count (#1366): the view's `filters`
+ * and `search` counted by the server (`limit: 0`, read again on every call),
+ * the link that opens that view "on the server, exactly", and the resource's
+ * own changes as what reads it again. A declaration that cannot work
+ * (`navCountProblem`) gives no count; `defineResource` already threw for it,
+ * so this only meets definitions written without that helper.
+ */
+export function resourceNavCount(resource: AppResourceDefinition): NavCount | undefined {
+	const declared = resource.nav ? resource.nav.count : undefined;
+	if (!declared) return undefined;
+	const problem = navCountProblem(resource);
+	const view = navCountView(resource);
+	if (problem !== null || !view) {
+		if (import.meta.env.DEV) console.error(`[banto] ${problem} The count is not shown.`);
+		return undefined;
+	}
+	return {
+		read: async () =>
+			(await getDataProvider().getList(resource.name, navCountListParams(view))).totalCount,
+		label: declared.label,
+		href: () => serverStrictViewHref(resolveAppPath(resource.path), view.id),
+		resources: [resource.name],
+		...(declared.intervalMs === undefined ? {} : { intervalMs: declared.intervalMs })
+	};
+}
+
 function resourceNavItems(): NavItem[] {
 	return resources.flatMap((resource) => {
 		const nav = resource.nav;
 		if (!nav) return [];
+		const count = resourceNavCount(resource);
 		const createRoute = `/(app)${resource.path}/new`;
 		const editRoute = `/(app)${resource.path}/[id]`;
 		return [
@@ -125,7 +169,9 @@ function resourceNavItems(): NavItem[] {
 				path: resource.path,
 				label: nav.label ?? (() => resource.label),
 				icon: nav.icon,
-				badgeResource: nav.badge ? resource.name : undefined,
+				// One badge per entry (N8): with a count the unseen-change badge is off.
+				badgeResource: nav.badge && !count ? resource.name : undefined,
+				...(count ? { count } : {}),
 				pageTitleResource: resource.name,
 				pageTitles: {
 					[createRoute]: (name: string) => m['resource.createTitle']({ resource: name }),
