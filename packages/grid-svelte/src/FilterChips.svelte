@@ -87,6 +87,21 @@
 		}
 	}
 
+	/**
+	 * The name of a whole value of a column of choices. A `contains` / range
+	 * value is what the user typed, so only `eq` / `ne` / `in` are looked up.
+	 */
+	function choiceLabel(filter: FilterState, value: unknown): string {
+		if (filter.op === 'eq' || filter.op === 'ne' || filter.op === 'in') {
+			const column = columnOf(filter.field);
+			const label = column?.filterValueLabel
+				? column.filterValueLabel(value)
+				: column?.editorOptions?.find((option) => String(option.value) === String(value))?.label;
+			if (label !== undefined) return label;
+		}
+		return String(value);
+	}
+
 	function valueLabel(filter: FilterState): string {
 		if (filter.op === 'is_null' || filter.op === 'not_null') return '';
 		if (filter.op === 'between' && isBetweenValue(filter.value)) {
@@ -100,8 +115,10 @@
 			}
 			return `${from ?? ''} ${t.filterChipRangeSeparator()} ${to ?? ''}`.trim();
 		}
-		if (Array.isArray(filter.value)) return filter.value.map(String).join(', ');
-		return String(filter.value ?? '');
+		if (Array.isArray(filter.value)) {
+			return filter.value.map((value) => choiceLabel(filter, value)).join(', ');
+		}
+		return choiceLabel(filter, filter.value ?? '');
 	}
 
 	const chips = $derived(

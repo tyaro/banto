@@ -14,21 +14,12 @@ import { isProviderError } from '@banto/admin-core';
 import { isTauri } from '#lib/banto/setup.js';
 
 /**
- * `validation` `ProviderError`s (e.g. a corrupt/foreign backup file
- * rejected by `PRAGMA integrity_check`, spec M17) carry the server's
- * actual reason in `field_errors`, not in `Error.message` (which is just
- * the generic "validation failed" - see `packages/admin-core/src/errors.ts`'s
- * `describe()`). Surface that reason instead so a toast shown from it is
- * useful, not generic.
+ * The text of a failure for a toast. A `ProviderError`'s message already says
+ * the reason (for `validation`, the server's `field_errors` sentences - e.g. a
+ * foreign backup file rejected by `PRAGMA integrity_check`, spec M17).
  */
 export function errorMessage(err: unknown): string {
-	if (isProviderError(err)) {
-		if (err.body.kind === 'validation' && err.body.field_errors.length > 0) {
-			return err.body.field_errors.map((fe) => fe.message).join(' / ');
-		}
-		return err.message;
-	}
-	return String(err);
+	return isProviderError(err) ? err.message : String(err);
 }
 
 /** Shared by ConnectivitySection's System Info card and DataSection's backup list (byte sizes). */

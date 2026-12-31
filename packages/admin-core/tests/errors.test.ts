@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { internalErrorId, isProviderError, ProviderError } from '../src/errors';
+import { internalErrorId, isProviderError, ProviderError, type ErrorBody } from '../src/errors';
 import { setAdminCoreMessages, type AdminCoreMessages } from '../src/messages';
 
 describe('ProviderError kind "forbidden" (spec M10 RBAC)', () => {
@@ -90,5 +90,39 @@ describe('ProviderError kind "storage" (Issue #1328)', () => {
 	it('shows a message without an id as before (an older server)', () => {
 		const error = new ProviderError({ kind: 'storage', message: 'database is locked' });
 		expect(error.message).toBe('storage error: database is locked');
+	});
+});
+
+describe('ProviderError message of a validation error', () => {
+	it('is the reasons the server wrote, so a toast without a form says why', () => {
+		const error = new ProviderError({
+			kind: 'validation',
+			field_errors: [
+				{ field: 'status', message: '承認済みの見積は削除できません' },
+				{ field: 'items', message: '使われています' }
+			]
+		});
+		expect(error.message).toBe('承認済みの見積は削除できません / 使われています');
+	});
+
+	it('stays generic, without throwing, for a body that has no list', () => {
+		const body = { kind: 'validation' } as unknown as ErrorBody;
+		expect(new ProviderError(body).message).toBe('validation failed');
+	});
+
+	it('leaves out empty reasons and stays generic when there is none', () => {
+		const some = new ProviderError({
+			kind: 'validation',
+			field_errors: [
+				{ field: 'a', message: '' },
+				{ field: 'b', message: '理由' }
+			]
+		});
+		expect(some.message).toBe('理由');
+		for (const field_errors of [[], [{ field: 'a', message: '  ' }]]) {
+			expect(new ProviderError({ kind: 'validation', field_errors }).message).toBe(
+				'validation failed'
+			);
+		}
 	});
 });
