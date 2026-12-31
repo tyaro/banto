@@ -12,6 +12,7 @@ import {
 	createNavCountStore,
 	DEFAULT_NAV_COUNT_INTERVAL_MS,
 	DEFAULT_NAV_COUNT_TIMEOUT_MS,
+	MAX_UNSETTLED_NAV_COUNT_READS,
 	MIN_NAV_COUNT_INTERVAL_MS,
 	NAV_COUNT_NOTICE_DELAY_MS,
 	type NavCount,
@@ -620,6 +621,56 @@ describe('createNavCountStore', () => {
 			store.stop();
 		});
 
+		it('never more than the limit of one path are left unsettled; one settling lets it read again', async () => {
+			const { store, page } = setup();
+			const a = entry(A);
+			let n = 0;
+			const b = entry(B, { read: async () => ++n });
+			store.start([a, b]);
+			await vi.advanceTimersByTimeAsync(TIMEOUT);
+			for (let i = 0; i < 10; i++) {
+				page.fire('keydown');
+				await vi.advanceTimersByTimeAsync(INTERVAL + TIMEOUT);
+			}
+			expect(a.read).toHaveBeenCalledTimes(MAX_UNSETTLED_NAV_COUNT_READS);
+			// The others are not held up.
+			expect(store.count(B)).toBeGreaterThan(5);
+
+			page.fire('keydown');
+			a.calls[0].resolve(9);
+			await flush();
+			expect(store.count(A)).toBe(0);
+			expect(a.read).toHaveBeenCalledTimes(MAX_UNSETTLED_NAV_COUNT_READS + 1);
+			a.calls.at(-1)!.resolve(4);
+			await flush();
+			expect(store.count(A)).toBe(4);
+			store.stop();
+		});
+
+		it('reads dropped by a session change, an ended registration or stop count toward the limit', async () => {
+			const { store, session } = setup();
+			const a = entry(A);
+			store.start([a]);
+			session.change();
+			expect(a.read).toHaveBeenCalledTimes(2);
+			store.start([]);
+			store.start([a]);
+			expect(a.read).toHaveBeenCalledTimes(3);
+			store.stop();
+			store.start([a]);
+			session.change();
+			expect(a.read).toHaveBeenCalledTimes(MAX_UNSETTLED_NAV_COUNT_READS);
+
+			a.calls[1].resolve(7);
+			await flush();
+			expect(store.count(A)).toBe(0);
+			expect(a.read).toHaveBeenCalledTimes(4);
+			a.calls[3].resolve(6);
+			await flush();
+			expect(store.count(A)).toBe(6);
+			store.stop();
+		});
+
 		it('a new session reads an entry whose earlier read is still stuck', async () => {
 			const { store, session } = setup();
 			const a = entry(A);
@@ -830,6 +881,51 @@ describe('createNavCountStore', () => {
 
 			session.change(true);
 			expect(a.read).toHaveBeenCalledTimes(2);
+			store.stop();
+		});
+
+		it('logged out: a change, a resync, a new entry and a shown tab send nothing; login reads each once', async () => {
+			const { store, session, page } = setup();
+			const resource = resourceName();
+			const a = entry(A, { resources: [resource] });
+			const b = entry(B);
+			store.start([a]);
+			a.calls[0].resolve(2);
+			await flush();
+
+			session.change(false);
+			invalidate(resource);
+			await vi.advanceTimersByTimeAsync(NOTICE);
+			invalidate(resource, 'resync');
+			await vi.advanceTimersByTimeAsync(NOTICE);
+			store.start([a, b]);
+			page.hide();
+			page.show();
+			await vi.advanceTimersByTimeAsync(INTERVAL * 2);
+			expect(a.read).toHaveBeenCalledTimes(1);
+			expect(b.read).not.toHaveBeenCalled();
+			expect(store.count(A)).toBe(0);
+
+			session.change(true);
+			a.calls[1].resolve(5);
+			await flush();
+			b.calls[0].resolve(1);
+			await flush();
+			expect(store.count(A)).toBe(5);
+			expect(a.read).toHaveBeenCalledTimes(2);
+			expect(b.read).toHaveBeenCalledTimes(1);
+			store.stop();
+		});
+
+		it('started before a session is established: nothing is sent until it is', async () => {
+			const { store, session } = setup();
+			session.change(false);
+			const a = entry(A);
+			store.start([a]);
+			await vi.advanceTimersByTimeAsync(INTERVAL);
+			expect(a.read).not.toHaveBeenCalled();
+			session.change(true);
+			expect(a.read).toHaveBeenCalledTimes(1);
 			store.stop();
 		});
 

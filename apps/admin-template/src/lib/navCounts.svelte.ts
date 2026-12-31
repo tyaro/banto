@@ -30,8 +30,10 @@
  *   such a read still unsettled, notices no longer read it (they would
  *   stack one stuck request on another, as fast as changes arrive): only
  *   the interval does, with its visibility and activity rule - at most one
- *   more per interval. Once the stuck reads settle, what a notice wanted
- *   meanwhile is read, once.
+ *   more per interval, and never more than `MAX_UNSETTLED_NAV_COUNT_READS`
+ *   of one path. Reads dropped by a session change, an ended registration
+ *   or `stop()` count too: they are still running. Once they settle, what
+ *   was wanted meanwhile is read, once.
  * - **Answers.** A safe integer >= 0 is the count (0 shows nothing).
  *   Anything else is a failed read. `forbidden` / `unauthorized` removes
  *   the entry's count. Every other failure (a synchronous throw too) keeps
@@ -41,6 +43,7 @@
  *   user) every count is removed at once and the read in flight is dropped.
  *   The store reads again by itself if a session is established: the app
  *   layout stays mounted across such a change, so nobody else would.
+ *   Without an established session nothing is sent, whatever asks.
  * - **Registrations.** `start(entries)` on a running store takes the new
  *   list. A path that stays is not read again (its definition is replaced
  *   in place). A path that is gone ends its registration: the count goes,
@@ -107,6 +110,13 @@ export const NAV_COUNT_NOTICE_DELAY_MS = 1_000;
  */
 export const DEFAULT_NAV_COUNT_TIMEOUT_MS = 30_000;
 
+/**
+ * How many reads of one path may be left behind unsettled. At this many the
+ * path is not read until one settles: a `read` that never answers would
+ * otherwise add one request per interval for as long as the screen is open.
+ */
+export const MAX_UNSETTLED_NAV_COUNT_READS = 3;
+
 /** `setTimeout` fires at once for a longer delay. */
 const MAX_TIMER_MS = 2_147_483_647;
 
@@ -167,8 +177,6 @@ interface Entry {
 	active: boolean;
 	/** The interval ended since this entry's last read began. */
 	overdue: boolean;
-	/** Reads given up at their deadline whose promise has not settled yet. */
-	stuck: number;
 	/** The interval. */
 	timer: TimerHandle | null;
 	/** Collecting notices. */
@@ -181,8 +189,10 @@ interface Entry {
 interface Flight {
 	readonly entry: Entry;
 	readonly scope: SessionScope;
-	/** Given up at its deadline; counted in `entry.stuck` until its promise settles. */
-	abandoned: boolean;
+	/** The author's promise settled (or `read` threw). */
+	settled: boolean;
+	/** No longer waited for, but not settled: counted in `unsettled` until it is. */
+	left: boolean;
 }
 
 type Outcome = { value: unknown } | { error: unknown };
@@ -249,6 +259,11 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 	let scope: SessionScope | null = null;
 	let unsubscribeSession: (() => void) | null = null;
 	let warned = false;
+	/**
+	 * Reads no longer waited for whose promise has not settled, by path. Kept
+	 * across registrations, sessions and `stop()`: the requests still run.
+	 */
+	const unsettled = new Map<string, number>();
 
 	const visible = (): boolean => page === null || page.visibilityState !== 'hidden';
 
@@ -267,7 +282,16 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 		entry.notice = null;
 	}
 
+	/** Stop waiting for a read that has not settled. */
+	function leave(flight: Flight): void {
+		if (flight.settled || flight.left) return;
+		flight.left = true;
+		const { path } = flight.entry;
+		unsettled.set(path, (unsettled.get(path) ?? 0) + 1);
+	}
+
 	function dropInflight(): void {
+		if (inflight !== null) leave(inflight);
 		inflight = null;
 		clearDeadline();
 	}
@@ -292,8 +316,10 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 
 	/** May this wanted read go out now (the page being visible)? */
 	function allowed(entry: Entry): boolean {
-		// Stuck reads are still running somewhere: only the interval adds one more.
-		if (entry.stuck > 0) return entry.overdue && entry.active;
+		const behind = unsettled.get(entry.path) ?? 0;
+		if (behind >= MAX_UNSETTLED_NAV_COUNT_READS) return false;
+		// Earlier reads are still running somewhere: only the interval adds one more.
+		if (behind > 0) return entry.overdue && entry.active;
 		return entry.pending === 'forced' || entry.active;
 	}
 
@@ -305,6 +331,8 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 			sessionChanged();
 			return;
 		}
+		// Logged out: what is wanted waits. The next session is a change and asks for all.
+		if (!session.established()) return;
 		// ...and only for live registrations.
 		queue = queue.filter(registered);
 		const index = queue.findIndex(allowed);
@@ -319,19 +347,19 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 		entry.pending = 'none';
 		entry.active = false;
 		entry.overdue = false;
-		const flight: Flight = { entry, scope: session.scope(), abandoned: false };
+		const flight: Flight = { entry, scope: session.scope(), settled: false, left: false };
 		inflight = flight;
 		deadline = scheduler.setTimeout(() => {
 			deadline = null;
 			if (inflight !== flight) return;
-			flight.abandoned = true;
-			entry.stuck += 1;
+			leave(flight);
 			settle(flight, { error: new Error(`no answer after ${timeoutMs} ms`) });
 		}, timeoutMs);
 		let pending: Promise<number>;
 		try {
 			pending = entry.def.read();
 		} catch (error) {
+			flight.settled = true;
 			settle(flight, { error });
 			return;
 		}
@@ -343,13 +371,16 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 	}
 
 	function arrived(flight: Flight, outcome: Outcome): void {
-		if (!flight.abandoned) {
+		flight.settled = true;
+		if (!flight.left) {
 			settle(flight, outcome);
 			return;
 		}
 		// Too late to apply, but the request is over: notices may read again.
-		flight.abandoned = false;
-		flight.entry.stuck -= 1;
+		const { path } = flight.entry;
+		const rest = (unsettled.get(path) ?? 1) - 1;
+		if (rest > 0) unsettled.set(path, rest);
+		else unsettled.delete(path);
 		pump();
 	}
 
@@ -435,9 +466,10 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 				path,
 				def,
 				pending: 'none',
-				active: false,
-				overdue: false,
-				stuck: 0,
+				// As after a session change: a read left behind by an earlier
+				// registration of this path does not hold up the first one.
+				active: true,
+				overdue: true,
 				timer: null,
 				notice: null,
 				resourcesKey: '',
