@@ -320,7 +320,9 @@ describe('HeaderNav', () => {
 		const { nav } = await setup({ entries: list });
 		within(nav).getByRole('link', { name: 'A 3 overdue' });
 		within(nav).getByRole('link', { name: 'C 2 low' });
-		within(nav).getByRole('button', { name: 'Group 5 updates 120 waiting' });
+		const group = within(nav).getByRole('button', { name: 'Group 5 updates 120 waiting' });
+		// Apart in the text itself, not only by how a name is computed.
+		expect(group.textContent).toMatch(/5 updates\s+120 waiting/);
 		await resizeTo(300);
 		const more = within(nav).getByRole('button', { name: 'More 5 updates 120 waiting 2 low' });
 		await fireEvent.click(more);

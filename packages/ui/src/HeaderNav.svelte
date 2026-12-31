@@ -96,6 +96,8 @@
 
 	const uid = $props.id();
 	const MORE = 'more';
+	/** Between the sentences of a dot; written in the markup it would be trimmed at the block's edge. */
+	const SEPARATOR = ' ';
 
 	let navEl: HTMLElement | undefined = $state();
 	let measureEl: HTMLElement | undefined = $state();
@@ -532,7 +534,7 @@
 		<span class="dot" aria-hidden="true"></span>
 		<!-- One element per sentence, a space between them so they do not run together. -->
 		{#each dotLabels(under, updatesLabel) as label, index (index)}
-			{' '}<span class="sr-only">{label}</span>
+			{SEPARATOR}<span class="sr-only">{label}</span>
 		{/each}
 	{/if}
 {/snippet}
