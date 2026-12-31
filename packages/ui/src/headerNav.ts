@@ -236,7 +236,12 @@ export function entryActive(entry: HeaderNavEntry): boolean {
 
 /** One block of the "more" dropdown: a group under its heading, or loose links. */
 export interface HeaderNavSection {
-	/** The source group's id, or the first loose link's id. */
+	/**
+	 * The source group's id, or the last loose link's id. Entries move into
+	 * "more" (and back) at the front of the list, so a run of loose links keeps
+	 * its last link while it lasts: the id stays, and a keyed list keeps the
+	 * block (and the focus inside it).
+	 */
 	id: string;
 	/** Absent for a run of loose links. */
 	heading?: string;
@@ -267,8 +272,10 @@ export function overflowSections(entries: readonly HeaderNavEntry[]): HeaderNavS
 			countLabel: entry.countLabel
 		};
 		const last = sections[sections.length - 1];
-		if (last && last.heading === undefined) last.items.push(link);
-		else sections.push({ id: entry.id, items: [link] });
+		if (last && last.heading === undefined) {
+			last.items.push(link);
+			last.id = entry.id;
+		} else sections.push({ id: entry.id, items: [link] });
 	}
 	return sections;
 }

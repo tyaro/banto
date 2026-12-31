@@ -589,6 +589,26 @@ describe('HeaderNav', () => {
 		expect(document.activeElement).toBe(c);
 	});
 
+	it.each([
+		['narrower, a single link joins in front of it', 200, 100, 'B'],
+		['narrower, a group and a link join in front of it', 200, 100, 'C'],
+		['wider, the link in front of it goes back on top', 100, 200, 'B'],
+		['wider, the group in front of it goes back on top', 200, 300, 'C']
+	])('keeps focus on a link in the open "more": %s', async (_name, from, to, label) => {
+		const { nav } = await setup();
+		await resizeTo(from);
+		const more = within(nav).getByRole('button', { name: /More/ });
+		await fireEvent.click(more);
+		await flush();
+		const inner = screen.getByRole('link', { name: label });
+		inner.focus();
+		expect(document.activeElement).toBe(inner);
+		await resizeTo(to);
+		await flush();
+		expect(document.activeElement).toBe(inner);
+		expect(more.getAttribute('aria-expanded')).toBe('true');
+	});
+
 	it('leaves focus alone when it is outside the nav', async () => {
 		const outside = document.createElement('button');
 		document.body.append(outside);

@@ -199,7 +199,7 @@ describe('counts and active', () => {
 		expect(headerNavEntryPinned(group('g', ['a']))).toBe(false);
 		expect(headerNavOverflowSections([link('a'), menu, link('b')])).toEqual([
 			{
-				id: 'a',
+				id: 'b',
 				items: [expect.objectContaining({ id: 'a' }), expect.objectContaining({ id: 'b' })]
 			}
 		]);
@@ -269,6 +269,16 @@ describe('headerNavOverflowSections (D2-a)', () => {
 			[null, ['c']],
 			['G-h', ['h1']]
 		]);
+	});
+
+	it('keeps the id of a section when entries are added in front of it', () => {
+		const all = [link('a'), link('b'), group('g', ['g1']), link('c'), link('d')];
+		const ids = (from: number) => headerNavOverflowSections(all.slice(from)).map((s) => s.id);
+		expect(ids(4)).toEqual(['d']);
+		expect(ids(3)).toEqual(['d']);
+		expect(ids(2)).toEqual(['g', 'd']);
+		expect(ids(1)).toEqual(['b', 'g', 'd']);
+		expect(ids(0)).toEqual(['b', 'g', 'd']);
 	});
 
 	it('returns nothing for nothing moved', () => {
