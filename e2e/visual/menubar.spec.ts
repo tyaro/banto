@@ -34,6 +34,11 @@ async function gotoDashboard(page: Page): Promise<void> {
 	await page.goto('/dashboard');
 	await expect(page.getByRole('heading', { name: 'ダッシュボード' })).toBeVisible();
 	await expect(mainNav(page).getByRole('link', { name: 'ダッシュボード' })).toBeVisible();
+	// [scaffold:dock] begin
+	// The View menu enters the bar only once the page's data and dock layout have loaded, and takes
+	// room from the main nav then: without this wait the bar can re-fit in the middle of a test.
+	await expect(pageMenuNav(page).getByRole('button', { name: '表示', exact: true })).toBeVisible();
+	// [scaffold:dock] end
 }
 // [scaffold:dock] begin
 /** The dashboard's View menu in the bar (#663 ①-C): its own fixed nav after the admin one. */

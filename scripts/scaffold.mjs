@@ -723,7 +723,7 @@ function removeDock() {
 		'e2e/visual/menubar.spec.ts',
 		'menubar.spec: dock の表示メニューの試験を除去',
 		'dock',
-		2
+		3
 	);
 	// W2: 既定の配置・dock の高さ・保存キー・保存値の確かめ。dock の型を import する。
 	removeFile(`${APP}/src/lib/banto/dashboardLayout.ts`, 'dashboardLayout.ts 削除');
