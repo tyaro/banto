@@ -22,6 +22,7 @@
 	 *
 	 * Like `RadioField`: a `fieldset` + `legend`, `id` on the button that opens
 	 * the picker, `aria-describedby` on the fieldset, no label drawn by `BantoForm`.
+	 * The button carries the description too: NVDA does not read a `group`'s (#1349).
 	 */
 	import { onDestroy, tick, untrack } from 'svelte';
 	import type {
@@ -108,6 +109,9 @@
 	const sending = $derived(current.pending.some((entry) => transfers.has(entry.key)));
 	const accepting = $derived(!isDisabled && ready && !full && !sending);
 	const hintId = $props.id();
+	const chooseDescribedBy = $derived(
+		[describedBy, isDisabled || full || error ? '' : hintId].filter(Boolean).join(' ') || undefined
+	);
 	let dragging = $state(false);
 
 	/** The value as it is NOW (an await may have passed since the last render). */
@@ -433,7 +437,7 @@
 			{id}
 			disabled={!ready || full}
 			onclick={() => inputEl?.click()}
-			aria-describedby={isDisabled || full || error ? undefined : hintId}
+			aria-describedby={chooseDescribedBy}
 		>
 			{t.choose()}
 		</button>

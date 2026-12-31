@@ -164,6 +164,35 @@ describe('BantoForm: a submit that stops on errors (#1349)', () => {
 		}
 	});
 
+	// NVDA does not read the description of a plain `group`: the control the
+	// focus moves to has to carry it (#1349).
+	it.each(['multiselect', 'file'] as const)(
+		'says required, help and error on the first control of a %s',
+		async (type) => {
+			const schema = schemaOf(type);
+			schema.fields[0].help = 'ヘルプ';
+			const { container } = render(BantoForm, {
+				schema,
+				store: createFormStore(schema),
+				onSubmit: vi.fn()
+			});
+			const said = (element: Element) =>
+				(element.getAttribute('aria-describedby') ?? '')
+					.split(' ')
+					.map((id) => document.getElementById(id)?.textContent?.trim());
+			const first = fieldOf(container, type).querySelector(
+				'input[type="checkbox"], button.choose'
+			)!;
+			expect(said(first).slice(0, 2)).toEqual(['入力必須', 'ヘルプ']);
+			await submit();
+			expect(document.activeElement).toBe(first);
+			expect(said(first)).toEqual(['入力必須', 'ヘルプ', '必須項目です']);
+			for (const other of fieldOf(container, type).querySelectorAll('input[type="checkbox"]')) {
+				if (other !== first) expect(other.hasAttribute('aria-describedby')).toBe(false);
+			}
+		}
+	);
+
 	it('submits a required checkbox left unchecked, and does not call it required', async () => {
 		const schema: FormSchema = {
 			fields: [{ name: 'active', label: 'active', type: 'checkbox', required: true }]
