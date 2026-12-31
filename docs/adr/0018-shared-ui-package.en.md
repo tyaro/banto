@@ -497,7 +497,9 @@ extension of the placement decision.
   `true`), `onInsufficient`. Unread counts come in as **numbers**; the component caps the badge at
   "99+", builds the spoken name and sums groups / "more" (a display string cannot be summed back).
   Used twice: the main nav and the admin nav (`overflow: false`, a single "Admin ▾" group), so two
-  `<nav>`s.
+  `<nav>`s. A count that is not unread updates can carry its own spoken sentence, the link's
+  optional `countLabel` (a button's name reads it apart from the unread total, never adding kinds
+  of counts together; #1366, [nav-count-design.md](../design/nav-count-design.md) §7).
 - **Why the disclosure pattern (D3-c)**: the entries are page links, not application commands, and
   the APG recommends disclosure navigation over `menubar` for site navigation. Links stay links:
   middle click, new tab, `aria-current="page"`, SvelteKit client navigation and e2e

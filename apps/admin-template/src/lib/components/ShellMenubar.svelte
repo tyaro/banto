@@ -10,7 +10,8 @@
 	 *
 	 * Two landmarks with the sidebar's names (§4.8): the main nav, which
 	 * overflows, and the admin nav as one fixed "Admin" group that never goes
-	 * into "more" (D4). Unread counts are passed as numbers (§4.5). Mounted by
+	 * into "more" (D4). Badge counts - unread changes, or an entry's own count
+	 * with its sentence (#1366) - are passed as numbers (§4.5). Mounted by
 	 * Header.svelte above 900px only; `onInsufficient` reports a main nav too
 	 * narrow even for "more" so the shell falls back to the drawer (§4.9).
 	 *
@@ -31,7 +32,9 @@
 		type NavItem
 	} from '#lib/navigation.js';
 	import { navIcon } from './navIcons';
+	import { navCountBadge } from './navCountBadge';
 	import { navBadges } from '#lib/navBadges.svelte.js';
+	import { navCounts } from '#lib/navCounts.svelte.js';
 	import { sessionStore } from '#lib/session.svelte.js';
 	import { pageViewMenuControl, usePageViewMenuHost } from '#lib/pageViewMenu.svelte.js';
 	import { HeaderNav, type HeaderNavEntry, type HeaderNavLink } from '@banto/ui';
@@ -59,6 +62,17 @@
 		navSections({ publicViewer: sessionStore.publicViewer, role: sessionStore.role })
 	);
 
+	/**
+	 * One badge per entry (#1366, nav-count-design N8): an entry with a count
+	 * shows that count only, read with its own sentence; any other its unseen
+	 * changes. The badge is not a link of its own.
+	 */
+	function badgeOf(item: NavItem): Pick<HeaderNavLink, 'count' | 'countLabel'> {
+		if (!item.count) return { count: navBadges.count(item.path) };
+		const count = navCounts.count(item.path);
+		return { count, countLabel: navCountBadge(item.count, count, true)?.label };
+	}
+
 	function toLink(item: NavItem): HeaderNavLink {
 		return {
 			id: item.path,
@@ -66,7 +80,7 @@
 			label: navLabel(item),
 			icon: navIcon(item.icon),
 			active: isPathActive(item.path, page.url.pathname),
-			count: navBadges.count(item.path)
+			...badgeOf(item)
 		};
 	}
 

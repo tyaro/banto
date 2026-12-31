@@ -311,6 +311,33 @@ describe('HeaderNav', () => {
 		expect(g1.querySelector('.badge')?.textContent).toBe('99+');
 	});
 
+	it("reads a link's countLabel, and keeps its kind apart from the unread total", async () => {
+		const list = entries({ counts: { a: 3, g1: 120, g2: 5, c: 2 } });
+		const [a, , g, c] = list;
+		Object.assign(a, { countLabel: '3 overdue' });
+		Object.assign((g as { items: object[] }).items[0], { countLabel: '120 waiting' });
+		Object.assign(c, { countLabel: '2 low' });
+		const { nav } = await setup({ entries: list });
+		within(nav).getByRole('link', { name: 'A 3 overdue' });
+		within(nav).getByRole('link', { name: 'C 2 low' });
+		within(nav).getByRole('button', { name: 'Group 5 updates 120 waiting' });
+		await resizeTo(300);
+		const more = within(nav).getByRole('button', { name: 'More 5 updates 120 waiting 2 low' });
+		await fireEvent.click(more);
+		await flush();
+		screen.getByRole('link', { name: 'G1 120 waiting' });
+		screen.getByRole('link', { name: 'G2 5 updates' });
+		screen.getByRole('link', { name: 'C 2 low' });
+	});
+
+	it('does not read the countLabel of a count of 0', async () => {
+		const list = entries();
+		Object.assign(list[0], { count: 0, countLabel: '0 overdue' });
+		const { nav } = await setup({ entries: list });
+		const a = within(nav).getByRole('link', { name: 'A' });
+		expect(a.textContent).not.toContain('overdue');
+	});
+
 	it('does not rewrite the row when the count stays the same', async () => {
 		const { nav } = await setup();
 		await resizeTo(300);

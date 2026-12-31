@@ -20,7 +20,14 @@ vi.mock('@banto/admin-core', async (importOriginal) => ({
 	getDataProvider: () => provider
 }));
 
-import { resourceNavCount } from './navigation';
+import {
+	navBadgeItems,
+	navCountEntries,
+	navItems,
+	navSections,
+	resourceNavCount,
+	type NavItem
+} from './navigation';
 import type { AppResourceDefinition, ResourceListView } from './resource/types';
 
 const schema: FormSchema = {
@@ -133,5 +140,31 @@ describe('resourceNavCount', () => {
 		expect(error).toHaveBeenCalledOnce();
 		expect(String(error.mock.calls[0]?.[0])).toMatch(/resource 'inspections': nav\.count /);
 		expect(provider.getList).not.toHaveBeenCalled();
+	});
+});
+
+describe('navCountEntries / navBadgeItems', () => {
+	const count = { read: async () => 1, label: (n: number) => `${n}` };
+	const added = [
+		{ path: '/a', label: () => 'a', icon: 'settings', count, badgeResource: 'a' },
+		{ path: '/b', label: () => 'b', icon: 'settings', count, adminOnly: true },
+		{ path: '/c', label: () => 'c', icon: 'settings', badgeResource: 'c' }
+	] as unknown as NavItem[];
+
+	const paths = (role: 'admin' | 'viewer') =>
+		navCountEntries(navSections({ publicViewer: false, role })).map((entry) => entry.path);
+
+	it("an admin-only entry's count is asked for by an admin only", () => {
+		navItems.push(...added);
+		try {
+			expect(paths('admin')).toEqual(['/a', '/b']);
+			expect(paths('viewer')).toEqual(['/a']);
+		} finally {
+			navItems.splice(navItems.length - added.length, added.length);
+		}
+	});
+
+	it('an entry with a count and a badge resource has its unseen changes not counted', () => {
+		expect(navBadgeItems(added).map((item) => item.path)).toEqual(['/c']);
 	});
 });

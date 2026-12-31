@@ -23,6 +23,7 @@ import {
 	headerNavTopRowTarget,
 	type HeaderNavEntry
 } from '../src/index';
+import { dotLabels } from '../src/headerNav';
 
 const INSUFFICIENT = HEADER_NAV_INSUFFICIENT;
 
@@ -205,7 +206,55 @@ describe('counts and active', () => {
 	});
 });
 
+describe('dotLabels (what a group / "more" dot says)', () => {
+	const updates = (count: number) => `${count} updates`;
+	const item = (id: string, count?: number, countLabel?: string) => ({
+		id,
+		href: `/${id}`,
+		label: id,
+		count,
+		countLabel
+	});
+	const of = (...items: ReturnType<typeof item>[]): HeaderNavEntry[] => [
+		{ kind: 'group', id: 'g', label: 'G', items }
+	];
+
+	it.each([
+		['nothing counted', of(item('a'), item('b', 0)), []],
+		['unread updates only: one total', of(item('a', 2), item('b', 3)), ['5 updates']],
+		[
+			'sentences only: each in order, no "updates"',
+			of(item('a', 3, '3 overdue'), item('b', 1, '1 waiting')),
+			['3 overdue', '1 waiting']
+		],
+		[
+			'both: the total first, the kinds not added up',
+			of(item('a', 3, '3 overdue'), item('b', 2), item('c', 4, '4 waiting'), item('d', 5)),
+			['7 updates', '3 overdue', '4 waiting']
+		],
+		['a sentence with a count of 0 is not said', of(item('a', 0, '0 overdue')), []]
+	])('%s', (_name, entries, expected) => {
+		expect(dotLabels(entries, updates)).toEqual(expected);
+	});
+
+	it('takes single links and groups in order, and counts nothing for a menu', () => {
+		const entries: HeaderNavEntry[] = [
+			{ kind: 'link', ...item('a', 1, '1 overdue') },
+			{ kind: 'menu', id: 'view', label: 'View', items: [] },
+			...of(item('b', 2), item('c', 6, '6 waiting'))
+		];
+		expect(dotLabels(entries, updates)).toEqual(['2 updates', '1 overdue', '6 waiting']);
+	});
+});
+
 describe('headerNavOverflowSections (D2-a)', () => {
+	it("carries a link's count and countLabel into its section", () => {
+		const sections = headerNavOverflowSections([
+			{ kind: 'link', id: 'a', href: '/a', label: 'a', count: 3, countLabel: '3 overdue' }
+		]);
+		expect(sections[0].items[0]).toMatchObject({ count: 3, countLabel: '3 overdue' });
+	});
+
 	it('keeps the order, puts each group under its heading and gathers loose links', () => {
 		const sections = headerNavOverflowSections([
 			link('a'),

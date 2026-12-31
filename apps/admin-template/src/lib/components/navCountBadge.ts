@@ -1,6 +1,7 @@
 /**
- * What the sidebar shows for a navigation count (#1366), kept out of
- * `Sidebar.svelte` so it is unit-tested without a DOM.
+ * What the navigation shows for a count (#1366) - the sidebar, the dock and
+ * the menu bar alike - kept out of the components so it is unit-tested
+ * without a DOM.
  */
 import type { NavCount } from '#lib/navCounts.svelte.js';
 
@@ -20,8 +21,9 @@ export interface NavCountBadge {
 
 /**
  * The badge of an entry whose count is `value`, or `undefined` for nothing
- * to show (0: zero, not read yet, or not allowed). `dotOnly`: the folded
- * sidebar, where the badge is a dot - never a link of its own.
+ * to show (0: zero, not read yet, or not allowed). `dotOnly`: the count is
+ * not a link of its own - the folded sidebar (a dot), the dock and the menu
+ * bar.
  */
 export function navCountBadge(
 	count: NavCount,
