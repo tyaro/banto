@@ -65,7 +65,8 @@
 		overflowSections,
 		topRowTarget,
 		type HeaderNavEntry,
-		type HeaderNavLink
+		type HeaderNavLink,
+		type HeaderNavSection
 	} from './headerNav';
 
 	interface Props {
@@ -120,6 +121,13 @@
 	});
 	const moved = $derived(overflow ? flowEntries.slice(shownCount) : []);
 	const moreSections = $derived(overflowSections(moved));
+	/**
+	 * Entries move into "more" (and back) at the front of the list, so a run of
+	 * loose links keeps its last link, not its first: keyed by that, a new fit
+	 * leaves the block - and the focus inside it - in place.
+	 */
+	const sectionKey = (section: HeaderNavSection): string =>
+		section.heading === undefined ? section.items[section.items.length - 1].id : section.id;
 	const moreCount = $derived(moved.reduce((sum, entry) => sum + entryCount(entry), 0));
 	const moreActive = $derived(moved.some(entryActive));
 
@@ -740,7 +748,7 @@
 					{@render caret()}
 				</button>
 				{#snippet moreContent()}
-					{#each moreSections as section, sectionIndex (section.id)}
+					{#each moreSections as section, sectionIndex (sectionKey(section))}
 						{#if section.heading !== undefined}
 							{@const headingId = `${uid}-heading-${sectionIndex}`}
 							<div class="section" role="group" aria-labelledby={headingId}>

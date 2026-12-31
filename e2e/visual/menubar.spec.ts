@@ -216,6 +216,51 @@ test.describe('menu bar layout (primed)', () => {
 		await expect(more).toHaveClass(/active/);
 	});
 
+	test('a link in the open "その他" keeps the focus when more entries move into it', async ({
+		page
+	}) => {
+		await gotoDashboard(page);
+		const nav = mainNav(page);
+		// Room for "その他" and `items` top entries, from the measuring row. Only the main nav is
+		// capped, so the admin nav or the View menu arriving late does not change its room.
+		const capMainNav = async (items: 0 | 1) => {
+			const width = await nav.evaluate((element, items) => {
+				const row = element.querySelector('.measure')!;
+				const widthOf = (selector: string) =>
+					row.querySelector(selector)!.getBoundingClientRect().width;
+				const more = widthOf('[data-header-nav-measure-more]');
+				const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+				const first = items ? widthOf('[data-header-nav-measure]') + gap : 0;
+				return Math.ceil(more + first) + 2;
+			}, items);
+			await page.addStyleTag({
+				content: `header nav[aria-label="主要ナビゲーション"] { max-width: ${width}px; }`
+			});
+			await expect(nav).toHaveAttribute('data-header-nav-shown', String(items));
+		};
+
+		await capMainNav(1);
+		const more = nav.getByRole('button', { name: /その他/ });
+		await more.click();
+		await expect(more).toHaveAttribute('aria-expanded', 'true');
+		const links = nav.locator('[popover] a[href]');
+		const href = await links.first().getAttribute('href');
+		const focused = nav.locator(`[popover] a[href="${href}"]`);
+		await focused.focus();
+		await expect(focused).toBeFocused();
+
+		await capMainNav(0);
+		await expect(focused).toBeFocused();
+		await expect(more).toHaveAttribute('aria-expanded', 'true');
+		// The entry that moved in is in front of it, and Tab goes on to the one after it.
+		await expect(links.nth(1)).toHaveAttribute('href', href!);
+		await page.keyboard.press('Tab');
+		await expect(links.nth(2)).toBeFocused();
+		await page.keyboard.press('Escape');
+		await expect(more).toHaveAttribute('aria-expanded', 'false');
+		await expect(more).toBeFocused();
+	});
+
 	test('<=900px: the hamburger opens the sidebar drawer (D10-a)', async ({ page }) => {
 		await page.setViewportSize({ width: 768, height: 1024 });
 		await page.goto('/dashboard');
