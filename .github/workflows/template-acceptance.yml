@@ -65,7 +65,9 @@ on:
       # 本体専用の残り物の検査（#1335、scaffold.test.mjs）が読むファイル
       - '.github/workflows/**'
       - '.claude/launch.json'
-      # scaffold が SECURITY.md への案内を消す（#1340）
+      # scaffold が、窓口が banto の文書と、その案内を消す（#1340）
+      - 'SECURITY.md'
+      - 'CONTRIBUTING.md'
       - 'README.md'
       - 'README.en.md'
       # scaffold のアンカー対象（remover が編集するファイル群）
@@ -129,7 +131,9 @@ on:
       # 本体専用の残り物の検査（#1335、scaffold.test.mjs）が読むファイル
       - '.github/workflows/**'
       - '.claude/launch.json'
-      # scaffold が SECURITY.md への案内を消す（#1340）
+      # scaffold が、窓口が banto の文書と、その案内を消す（#1340）
+      - 'SECURITY.md'
+      - 'CONTRIBUTING.md'
       - 'README.md'
       - 'README.en.md'
       # scaffold のアンカー対象（push 側と同一に保つ）

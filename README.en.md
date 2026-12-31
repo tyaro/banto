@@ -219,6 +219,11 @@ For the field definition format, the manual steps (without the generator, using
 For a parent saved together with its line items (an order and its lines), see
 [docs/recipes/line-items.md](docs/recipes/line-items.md) (Japanese only).
 
+## Contributing
+
+Bug reports and requests are welcome as issues; please discuss a pull request in an issue first. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Security note
 
 Report vulnerabilities privately, not in a public issue: see [SECURITY.md](SECURITY.md).
