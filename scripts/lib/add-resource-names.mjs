@@ -242,7 +242,17 @@ const BUILT_IN_FIELDS = new Set(['id', 'updatedAt', 'version']);
 
 export const FIELD_TYPES = ['text', 'textarea', 'number', 'checkbox', 'date'];
 
-const FIELD_KEYS = new Set(['name', 'type', 'required', 'min', 'max', 'label', 'audit', 'title']);
+const FIELD_KEYS = new Set([
+	'name',
+	'type',
+	'required',
+	'min',
+	'max',
+	'label',
+	'audit',
+	'title',
+	'searchFold'
+]);
 const SPEC_KEYS = new Set([
 	'singular',
 	'label',
@@ -403,11 +413,15 @@ function normalizeField(raw, index) {
 	if (raw.required !== undefined && typeof raw.required !== 'boolean')
 		throw new AddResourceError(`${at}.required は true か false で書いてください。`);
 	const required = raw.required === true;
-	for (const key of ['audit', 'title'])
+	for (const key of ['audit', 'title', 'searchFold'])
 		if (raw[key] !== undefined && typeof raw[key] !== 'boolean')
 			throw new AddResourceError(`${at}.${key} は true か false で書いてください。`);
 	if (raw.title === true && type !== 'text')
 		throw new AddResourceError(`${at}.title は text の欄にだけ付けられます。`);
+	if (raw.searchFold !== undefined && type !== 'text' && type !== 'textarea')
+		throw new AddResourceError(
+			`${at}.searchFold は text・textarea の欄にだけ書けます（今の type: ${JSON.stringify(type)}）。キーを外してください。`
+		);
 	let min = checkBound(raw.min, `${at}.min`);
 	let max = checkBound(raw.max, `${at}.max`);
 	const isText = type === 'text' || type === 'textarea';
@@ -440,6 +454,8 @@ function normalizeField(raw, index) {
 		audit: raw.audit === true,
 		/** 監査の `detail.name` に入れる欄か。 */
 		title: raw.title === true,
+		/** 検索で表記ゆれを畳む欄か（#1357。文字の欄は既定で畳み、`searchFold: false` で外す）。 */
+		searchFold: isText && raw.searchFold !== false,
 		/** 生成する Rust の定数の名前（検証の上限・下限。書かなかった number の範囲は共通の定数）。 */
 		constants: {
 			...(isText && max !== undefined ? { maxLength: `MAX_${upper}_LEN` } : {}),

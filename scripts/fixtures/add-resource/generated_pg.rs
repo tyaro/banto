@@ -15,7 +15,7 @@ use admin_template_core::gauges::{GaugeInput, GaugesService};
 use admin_template_core::memos::{
     memo_bulk_update_audit_rows, BulkUpdateRequest, Memo, MemoInput, MemosService,
 };
-use banto_core::{BantoError, ListParams};
+use banto_core::{BantoError, FilterOp, FilterState, ListParams};
 
 /// The optional field that is renamed in a copy.
 const RENAMED: &str = "dueOn";
@@ -475,5 +475,28 @@ async fn generated_resources_round_trip_through_the_trash_on_postgres() {
         };
         assert_eq!((winner.changed.len(), winner.unchanged), (600, 0));
         assert_eq!(state().await, [(value, round + 1)]);
+    }
+
+    // --- the search ignores spelling variants (#1357) --------------------------
+    // `subject` is a text field without `"searchFold": false`: half-width kana
+    // and full-width letters are found by the other spellings.
+    let folded = memos.create(sparse("ｱﾌﾞﾗ ＺＱ")).await.expect("create");
+    for term in ["あぶら", "アブラ", "ｱﾌﾞﾗ", "zq", "ＺＱ"] {
+        let by_search = ListParams {
+            search: Some(term.to_string()),
+            ..Default::default()
+        };
+        let by_filter = ListParams {
+            filters: vec![FilterState {
+                field: "subject".to_string(),
+                op: FilterOp::Contains,
+                value: serde_json::json!(term),
+            }],
+            ..Default::default()
+        };
+        for params in [by_search, by_filter] {
+            let listed = memos.list(params).await.expect("search");
+            assert_eq!(listed.rows, std::slice::from_ref(&folded), "{term}");
+        }
     }
 }

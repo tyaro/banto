@@ -189,6 +189,80 @@ test('フィールド定義の誤りは、欄の位置つきで断る', () => {
 	assert.throws(() => normalizeSpec('orders', { fields: ORDERS.fields, extra: 1 }), /"extra"/);
 });
 
+// --- 検索の表記ゆれを畳む欄（#1357） ---
+
+test('searchFold は text・textarea の真偽値だけで、既定は畳む', () => {
+	const spec = normalizeSpec('orders', {
+		fields: [
+			{ name: 'title', type: 'text' },
+			{ name: 'note', type: 'textarea', searchFold: true },
+			{ name: 'code', type: 'text', searchFold: false },
+			{ name: 'count', type: 'number' },
+			{ name: 'done', type: 'checkbox' },
+			{ name: 'due', type: 'date' }
+		]
+	});
+	assert.deepEqual(
+		spec.fields.map((field) => field.searchFold),
+		[true, true, false, false, false, false]
+	);
+	// 定義を渡さないときの `name` も畳む。
+	assert.equal(normalizeSpec('orders').fields[0].searchFold, true);
+	for (const type of ['number', 'checkbox', 'date'])
+		for (const searchFold of [true, false])
+			assert.throws(
+				withField({ name: 'count', type, searchFold }),
+				/fields\[0\]\.searchFold は text・textarea の欄にだけ/
+			);
+	for (const searchFold of ['false', 0, null])
+		assert.throws(
+			withField({ name: 'note', type: 'text', searchFold }),
+			/fields\[0\]\.searchFold は true か false/
+		);
+});
+
+test('searchFold の既定・false・混在で、column_map・画面の定義・生成する試験が変わる', () => {
+	const generate = (fields) => {
+		const spec = normalizeSpec('orders', { fields });
+		return { service: serviceRs(spec), screen: resourceTs(spec) };
+	};
+	const title = { name: 'title', type: 'text', max: 1 };
+	const code = { name: 'code', type: 'textarea' };
+	const count = { name: 'count', type: 'number' };
+	const off = (field) => ({ ...field, searchFold: false });
+
+	const folded = generate([title, code, count]);
+	assert.match(folded.service, /\.folded_text_column\("title", "title"\)/);
+	assert.match(folded.service, /\.folded_text_column\("code", "code"\)/);
+	assert.match(folded.service, /\.column\("count", "count"\)/);
+	assert.match(folded.service, /async fn search_ignores_spelling_variants\(\)/);
+	assert.doesNotMatch(folded.service, /search_does_not_fold/);
+	assert.match(
+		folded.screen,
+		/list: \{\n\t\tcolumns: \{\n\t\t\ttitle: \{ searchFold: true \},\n\t\t\tcode: \{ searchFold: true \}\n\t\t\}\n\t\},\n/
+	);
+
+	const plain = generate([off(title), off(code), count]);
+	assert.match(plain.service, /\.text_column\("title", "title"\)/);
+	assert.match(plain.service, /\.text_column\("code", "code"\)/);
+	assert.doesNotMatch(plain.service, /\.folded_text_column\(/);
+	assert.match(plain.service, /async fn search_does_not_fold_spelling_variants\(\)/);
+	assert.doesNotMatch(plain.service, /search_ignores_spelling_variants/);
+	assert.doesNotMatch(plain.screen, /searchFold|\n\tlist: \{/);
+
+	const mixed = generate([off(title), code]);
+	assert.match(mixed.service, /\.text_column\("title", "title"\)/);
+	assert.match(mixed.service, /\.folded_text_column\("code", "code"\)/);
+	// 試験が書き込むのは、畳む欄。
+	assert.match(mixed.service, /input\.code = "ｱ"\.to_string\(\);/);
+	assert.match(mixed.screen, /columns: \{\n\t\t\tcode: \{ searchFold: true \}\n\t\t\}/);
+
+	// 文字の欄が無ければ、試験も指定も出さない。
+	const none = generate([count]);
+	assert.doesNotMatch(none.service, /spelling_variants|folded_text_column\(/);
+	assert.doesNotMatch(none.screen, /searchFold|\n\tlist: \{/);
+});
+
 // --- 監査に残す欄（conventions §6: 既定で値を記録しない） ---
 
 test('監査の detail に出るのは audit: true の欄だけで、name は title: true の欄だけ', () => {

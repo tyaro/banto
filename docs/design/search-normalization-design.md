@@ -238,6 +238,10 @@
   SQLite のプールを自作している消費側の検索が壊れるため。見本は `trash_wiring.rs` で付ける。テンプレートのプールは `banto_storage` の `connect` で作るので登録済み。`check-attachments` の読み取り専用のプールは
   検索をしないので登録していない）。
 - TypeScript の畳む関数は §6 の規則どおりに書く（大小は `A`〜`Z` だけ）。
+- **生成器**（§12 の 8）: フィールド定義の欄の任意の真偽値 `searchFold`（`text`・`textarea` だけ。既定は `true`）。
+  生成するのは `column_map()` の `folded_text_column` と、定義の `list.columns` の `searchFold: true`。デモの InMemory の種は
+  生成しないので `foldedFields` は書かない。生成する単体テストは、畳む欄があれば当たること、文字の欄がどれも `false` なら
+  当たらないことを確かめる。既に生成したリソースは変わらない。
 - 強調表示を後で足すときは、畳むと文字数が変わる（`ｶﾞ` の 2 字が `ガ` の 1 字）ので、元の位置へ戻す対応が要る。今回は入れない。
 
 ## 9. 試験
@@ -289,7 +293,7 @@
    （例は別の fixture `list-search-fold-parity.json`。§9）。どの列もまだ畳む指定をしていないので、動きは変わらない。
 6. `@banto/grid-svelte` の `GridColumn.searchFold` と InMemory の `InMemorySeed.foldedFields`。見本はまだ指定しないので、動きは変わらない。
 7. テンプレートの見本（`items`・`quotes`・ごみ箱）を有効にし、README とレシピに書く（実装済み。ここで初めて検索の結果が変わる）。
-8. 生成器（畳む指定。新しく生成するリソースの既定）。
+8. 生成器（畳む指定。新しく生成するリソースの既定。実装済み）。
 
 ## 13. 確かめていないこと
 

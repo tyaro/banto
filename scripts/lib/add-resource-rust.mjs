@@ -1079,10 +1079,14 @@ ${audited.map((field) => `        "${field.name}": ${singular}.${field.column},`
     let _ = ${singular};
     serde_json::json!({})`;
 	const columnMap = fields
-		.map(
-			(field) =>
-				`        .${field.isText ? 'text_column' : 'column'}("${field.name}", "${field.column}")`
-		)
+		.map((field) => {
+			const method = field.searchFold
+				? 'folded_text_column'
+				: field.isText
+					? 'text_column'
+					: 'column';
+			return `        .${method}("${field.name}", "${field.column}")`;
+		})
 		.join('\n');
 	const title = spec.titleField ? `"name": ${singular}.${spec.titleField.column}, ` : '';
 	const titleAfter = spec.titleField ? `"name": after.${spec.titleField.column}, ` : '';
@@ -1321,7 +1325,10 @@ ${validateBody}
 
 /// Column whitelist for [\`${serviceType}::list\`] (conventions section 6): the
 /// only names a sort or a filter may use. The quick search looks in the
-/// \`text_column\`s.
+/// \`text_column\`s and \`folded_text_column\`s; the latter ignore spelling
+/// variants (half/full width, hiragana/katakana) there and in "contains" /
+/// "starts with" filters. Change it together with \`list.columns\` of the screen's
+/// definition (\`searchFold\`).
 fn column_map() -> ColumnMap {
     ColumnMap::new()
         .column("id", "id")
@@ -1745,7 +1752,76 @@ ${
     }
 `
 		: ''
-}${auditTest(spec)}${trash.tests}${bulk.tests}}
+}${searchTest(spec)}${auditTest(spec)}${trash.tests}${bulk.tests}}
+`;
+}
+
+/**
+ * 生成した Rust のテスト（#1357）: 畳む欄があれば、表記の違う語でその行が見つかること。文字の欄が
+ * どれも `searchFold: false` なら、見つからないこと。文字の欄が無ければ何も出さない。
+ *
+ * 値も語も 1 文字（UTF-16 で 1 単位）なので、欄の `max` がいくつでも検証を通る。`Ｚ` は、ほかの欄の
+ * 値（`Sample`）に無い字（クイック検索は文字の欄を全部見るので、当たると行を見分けられない）。
+ */
+function searchTest(spec) {
+	const folded = spec.fields.find((field) => field.searchFold);
+	const field = folded ?? spec.fields.find((candidate) => candidate.isText);
+	if (!field) return '';
+	const create = (binding, value) => `        let mut input = sample_input();
+        input.${field.column} = "${value}".to_string();
+        let ${binding} = service.create(input).await.expect("create");`;
+	const params = `        let by_search = ListParams {
+            search: Some(term.to_string()),
+            ..Default::default()
+        };
+        let by_filter = ListParams {
+            filters: vec![banto_core::FilterState {
+                field: "${field.name}".to_string(),
+                op: banto_core::FilterOp::Contains,
+                value: serde_json::json!(term),
+            }],
+            ..Default::default()
+        };`;
+	if (folded)
+		return `
+    #[tokio::test]
+    async fn search_ignores_spelling_variants() {
+        let service = service().await;
+${create('kana', 'ｱ')}
+${create('wide', 'Ｚ')}
+
+        for (term, expected) in [
+            ("ア", kana.id),
+            ("あ", kana.id),
+            ("ｱ", kana.id),
+            ("z", wide.id),
+            ("Z", wide.id),
+            ("ｚ", wide.id),
+        ] {
+${params.replace(/^/gm, '    ')}
+            for params in [by_search, by_filter] {
+                let listed = service.list(params).await.expect("list");
+                let ids: Vec<i64> = listed.rows.iter().map(|row| row.id).collect();
+                assert_eq!(ids, [expected], "{term}");
+            }
+        }
+    }
+`;
+	return `
+    #[tokio::test]
+    async fn search_does_not_fold_spelling_variants() {
+        let service = service().await;
+${create('kana', 'ア')}
+
+        for (term, expected) in [("ア", vec![kana.id]), ("あ", vec![]), ("ｱ", vec![])] {
+${params.replace(/^/gm, '    ')}
+            for params in [by_search, by_filter] {
+                let listed = service.list(params).await.expect("list");
+                let ids: Vec<i64> = listed.rows.iter().map(|row| row.id).collect();
+                assert_eq!(ids, expected, "{term}");
+            }
+        }
+    }
 `;
 }
 

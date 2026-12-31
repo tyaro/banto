@@ -42,6 +42,19 @@ const integerValidate = (value: unknown): string | null =>
 		: m['validation.integer']();
 `
 		: '';
+	const folded = spec.fields.filter((field) => field.searchFold);
+	const list =
+		folded.length > 0
+			? `	// #1357: the quick search and the "contains" / "starts with" filters ignore
+	// spelling variants on these columns. Keep the list the same as the
+	// \`folded_text_column\`s of \`column_map()\` (\`core/src/${name}.rs\`).
+	list: {
+		columns: {
+${folded.map((field) => `			${field.name}: { searchFold: true }`).join(',\n')}
+		}
+	},
+`
+			: '';
 	const description = spec.description ? `\tdescription: () => m['${camel}.description'](),\n` : '';
 	return `/**
  * The \`${name}\` resource definition (ADR-0030): form schema + registration
@@ -86,7 +99,7 @@ ${description}${
 			: ''
 	}	// #1359: add fields that must not be repeated to \`duplicate: { exclude: [...] }\`.
 	duplicate: true,
-	nav: {
+${list}	nav: {
 		icon: Table2,
 		label: () => m['nav.${camel}']()
 	},
