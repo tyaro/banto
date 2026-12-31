@@ -198,7 +198,8 @@ list: {
 ### 全件を読む
 
 `readAllRows`（`lib/resource/exportRows.ts`）で全ページを読む。1 回の読み込みの行だけで紙を作ると、
-一部の表と合計が全体に見える。先に件数だけを聞き、多すぎるときは作らない。
+一部の表と合計が全体に見える。件数はページを読むたびに確かめ、多すぎるときは作らない。
+最初に 1 回だけ確かめると、読む間に増えた分で上限を超えることがある。
 
 ```ts
 // src/routes/(app)/quotes/print/+page.svelte（import は省略）
@@ -214,17 +215,21 @@ const read = new ValueRead(async () => {
 	const provider = getDataProvider();
 	const { sort, filters, search } = presetViewContent(QUOTES_PRINT_VIEW);
 	const conditions = { sort, filters, ...(search ? { search } : {}) };
-	// 先に件数だけを聞く。
-	const { totalCount } = await provider.getList<Quote>('quotes', {
-		...conditions,
-		pagination: { offset: 0, limit: 0 }
-	});
-	if (totalCount > PRINT_ROW_LIMIT) return { kind: 'tooMany' as const, totalCount };
+	const isCurrent = () => !left && ticket === latestRead && isCurrentSessionScope(scope);
+	// ページごとに件数を見て、上限を超えたらそこで読むのをやめる。
+	let totalCount = 0;
 	const result = await readAllRows<Quote>(
-		(params) => provider.getList<Quote>('quotes', params),
+		async (params) => {
+			const page = await provider.getList<Quote>('quotes', params);
+			totalCount = page.totalCount;
+			return page;
+		},
 		conditions,
-		{ isActive: () => !left && ticket === latestRead && isCurrentSessionScope(scope) }
+		{ pageSize: PRINT_ROW_LIMIT, isActive: () => isCurrent() && totalCount <= PRINT_ROW_LIMIT }
 	);
+	if (isCurrent() && totalCount > PRINT_ROW_LIMIT) {
+		return { kind: 'tooMany' as const, totalCount };
+	}
 	return result.kind === 'ok' ? { ...result, createdAt: timestamp() } : result;
 });
 
@@ -241,7 +246,7 @@ $effect(() => {
 `ReportView` を出すのは `read.value?.kind === 'ok'` のときだけ。
 
 - `'tooMany'`: 件数と上限を出す。切り詰めた紙は作らない。
-- `'changed'`（読む間にデータが変わった）: 作らずに、再読み込みを出す。
+- `'changed'`（読む間の変化を検出した）: 作らずに、再読み込みを出す。
 - `read.error`: `ResourceLoadFailure`。
 
 上限の 1,000 は目安。自分の紙の量で決める。試しの 1,000 行は、A4 横で 51 ページになった。
@@ -268,11 +273,24 @@ $effect(() => {
 該当する見積はありません。
 {{/if}}
 
-**合計: {{ sum | yen }}**
+**合計: {{ sum }}**
 ```
 
 `condition` には `QUOTES_PRINT_VIEW.label()` を渡す。`count`・`sum`・`empty`・`rows` は `quoteData.ts` で作る。
 `rows` の空欄は、単票と同じく `orDash` を通す。
+
+**一覧の合計は `BigInt` で足す。** 見積 1 件の合計は `number` で正確に表せるが、多くの見積を足すと、
+正確に表せる整数の範囲（約 9,007 兆）を超えることがある。`yen` は `BigInt` を書式化しないので、文字にしてから渡す。
+
+```ts
+/** 合計を正確に足して、通貨の文字にする。`number` で足すと、大きな合計で 1 円がずれる。 */
+export function sumYen(quotes: Quote[], locale: string): string {
+	const sum = quotes.reduce((total, quote) => total + BigInt(quote.total), 0n);
+	return `¥${sum.toLocaleString(locale)}`;
+}
+```
+
+`sum` には `sumYen(quotes, formatLocale())` を渡す。テンプレートでは `{{ sum }}` とだけ書く。
 
 件名などが長いと、番号や日付の列が折り返す。一覧は `ReportView` に `orientation="landscape"`（A4 横）を渡した。
 
@@ -294,7 +312,10 @@ $effect(() => {
 
 - **条件と作成日時を紙に入れる。** 印刷した紙は更新されない。全件か、いつの値かが紙で分かるようにする。
 - **古い値を印刷できる状態で残さない。** 変更の通知（ほかの端末の保存も）で帳票を消して読み直す。
-  失敗したときと、途中でデータが変わったときは、帳票を出さない。
+  失敗したときと、読む間の変化を検出したときは、帳票を出さない。
+- **一覧は、ある一瞬の値とは限らない。** ページに分けて読むので、読み終えた行がその後に変わったことや、
+  同じ件数の入れ替わりは、`readAllRows` では分からないことがある。作成日時は、読み終えた時刻である。
+  一瞬の値の保証が要る帳票（締めの集計など）は、確定したデータか、サーバー側の 1 回の読み取りから作る。
 - **読める人だけが印刷できる。** 読むのは普段の `getOne` / `getList` で、サーバーの読み取りの権限がそのまま効く。
   ボタンを隠しても権限にはならない。印刷のための口を足すときは、[不変条件](../conventions.md)に従う。
 - **見せたくない欄は、データに入れない。** 読ませたくない値は、サーバーから返さない。
