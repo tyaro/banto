@@ -139,11 +139,74 @@ export function menuViews(views: readonly ResourceListView[]): ResourceListView[
 	return views.filter((view) => !hasRequiredViewArg(view));
 }
 
-/** The query names a view link uses (`view`, `arg.*`): what applying the link removes. */
+/**
+ * The mark of a link that opens a definition view "on the server, exactly"
+ * (`?view=<id>&view.strict=server`, #1366): the list is shown with the server
+ * load mode for that visit - the load mode the user saved is not touched - and
+ * the view is applied whole or not at all. A navigation count's link carries
+ * it, so the list shows the rows the count counted.
+ */
+export const VIEW_STRICT_PARAM = 'view.strict';
+/** The mark's only value. */
+export const VIEW_STRICT_SERVER = 'server';
+
+/** The query names a view link uses (`view`, `view.strict`, `arg.*`): what applying the link removes. */
 export function viewLinkParamNames(params: Pick<URLSearchParams, 'keys'>): string[] {
 	return [...new Set([...params.keys()])].filter(
-		(key) => key === 'view' || key.startsWith(VIEW_ARG_PREFIX)
+		(key) => key === 'view' || key === VIEW_STRICT_PARAM || key.startsWith(VIEW_ARG_PREFIX)
 	);
+}
+
+/** `<list path>?view=<id>&view.strict=server`. `listHref`: the list's own href, without a query. */
+export function serverStrictViewHref(listHref: string, viewId: string): string {
+	return `${listHref}?view=${encodeURIComponent(viewId)}&${VIEW_STRICT_PARAM}=${VIEW_STRICT_SERVER}`;
+}
+
+/**
+ * What a `?view=<id>` link to a DEFINITION view asks of the list on screen.
+ *  - `refuse`: apply nothing and say so (`resource.viewLinkNotApplicable`);
+ *  - `apply`: set `content`. `strict`: a grid that lacks a column of it is left as
+ *    it is. `showServer`: show the server grid for this visit first, WITHOUT
+ *    saving it as the user's load mode.
+ * With the `view.strict=server` mark the conditions must all have a column in the
+ * server grid, and the list must offer the server load mode; a repeated mark or
+ * any other value refuses the link (it asks for something this build cannot do).
+ * Without the mark this is what the list always did (#882).
+ */
+export function presetViewLinkRequest(
+	view: ResourceListView,
+	params: Pick<URLSearchParams, 'getAll' | 'keys'>,
+	list: {
+		mode: 'server' | 'client';
+		hasServer: boolean;
+		serverFields: readonly string[];
+		clientFields: readonly string[];
+	}
+):
+	| { kind: 'refuse' }
+	| { kind: 'apply'; content: ListViewContent; strict: boolean; showServer: boolean } {
+	const request = presetViewFromUrl(view, params);
+	if (!request) return { kind: 'refuse' };
+	const marks = params.getAll(VIEW_STRICT_PARAM);
+	if (marks.length === 0) {
+		const fields = list.mode === 'client' ? list.clientFields : list.serverFields;
+		if (request.strict && !viewFitsFields(request.content, fields)) return { kind: 'refuse' };
+		return { kind: 'apply', ...request, showServer: false };
+	}
+	if (
+		marks.length !== 1 ||
+		marks[0] !== VIEW_STRICT_SERVER ||
+		!list.hasServer ||
+		!viewFitsFields(request.content, list.serverFields)
+	) {
+		return { kind: 'refuse' };
+	}
+	return {
+		kind: 'apply',
+		content: request.content,
+		strict: true,
+		showServer: list.mode !== 'server'
+	};
 }
 
 /**

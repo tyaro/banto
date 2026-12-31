@@ -179,6 +179,7 @@
 		listLoadModes
 	} from './listState';
 	import { pickSelectedRows, readAllRows } from './exportRows';
+	import { ListModeState } from './listMode.svelte';
 	import {
 		SAVED_VIEW_LIMIT,
 		VIEW_LABEL_MAX,
@@ -187,8 +188,9 @@
 		newSavedViewId,
 		parseSavedViews,
 		presetViewContent,
-		presetViewFromUrl,
+		presetViewLinkRequest,
 		menuViews,
+		VIEW_STRICT_PARAM,
 		viewFitsFields,
 		viewLinkParamNames,
 		removeSavedView,
@@ -285,9 +287,14 @@
 	const loadModes = listLoadModes(def);
 	const hasClient = loadModes.includes('client');
 	const hasServer = loadModes.includes('server');
-	let mode: ListLoadMode = $state(initialLoadMode(loadActiveListMode(scope, name), loadModes));
+	// #1366: a link may show the server grid for one visit (`view.strict=server`,
+	// a navigation count's link). That is not the user's choice, so it is not
+	// saved - `ListModeState.toSave` is then `null`.
+	const modeState = new ListModeState(initialLoadMode(loadActiveListMode(scope, name), loadModes));
+	const mode: ListLoadMode = $derived(modeState.shown);
 	$effect(() => {
-		saveActiveListMode(scope, name, mode);
+		const chosen = modeState.toSave;
+		if (chosen !== null) saveActiveListMode(scope, name, chosen);
 	});
 
 	// #713: row selection, the bulk delete, the bulk edit (#1362) and the export
@@ -817,7 +824,9 @@
 		clearTimeout(searchTimer);
 		searchInput = content.search;
 		search = content.search;
-		if (refetch && mode === 'server') serverGridRef?.applyStateParams();
+		// A server grid just asked for by a link is not mounted yet: its first
+		// fetch carries the state set above.
+		if (refetch && modeState.shown === 'server') serverGridRef?.applyStateParams();
 	}
 
 	/** `?view=<id>`: a definition view, else an own one, else a shared one (once loaded), else a notice. */
@@ -828,14 +837,27 @@
 	): void {
 		const preset = presetViews.find((view) => view.id === id);
 		if (preset) {
-			// #882: a link with arguments is applied whole or not at all.
-			const request = presetViewFromUrl(preset, params);
-			const fields = mode === 'client' ? clientFieldIds : serverFieldIds;
-			if (!request || (request.strict && !viewFitsFields(request.content, fields))) {
+			// #882: a link with arguments is applied whole or not at all. #1366: so
+			// is one marked `view.strict=server`, which also shows the server grid
+			// for this visit (the saved load mode stays as it is).
+			const request = presetViewLinkRequest(preset, params, {
+				mode,
+				hasServer,
+				serverFields: serverFieldIds,
+				clientFields: clientFieldIds
+			});
+			if (request.kind === 'refuse') {
 				notify('info', m['resource.viewLinkNotApplicable']());
 				return;
 			}
+			if (request.showServer) modeState.showServerForLink();
 			applyView(request.content, refetch, request.strict);
+			return;
+		}
+		// The mark is a promise about a definition view's conditions: a saved or
+		// shared view cannot keep it, so it is not applied in its place.
+		if (params.getAll(VIEW_STRICT_PARAM).length > 0) {
+			notify('info', m['resource.viewLinkNotApplicable']());
 			return;
 		}
 		if (canSaveViews && (savedViewsLoad === 'idle' || savedViewsLoad === 'loading')) {
@@ -1893,7 +1915,7 @@
 	}
 	// #1325: the pressed button goes away with the client grid; keep the focus on the list.
 	async function switchToServer() {
-		mode = 'server';
+		modeState.choose('server');
 		await tick();
 		focusGrid();
 	}
@@ -2028,7 +2050,7 @@
 								<MenuItem
 									label={MODE_LABELS[option]()}
 									checked={mode === option}
-									onSelect={() => (mode = option)}
+									onSelect={() => modeState.choose(option)}
 								/>
 							{/each}
 						</MenuGroup>
