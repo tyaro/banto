@@ -6,6 +6,7 @@
  */
 import { notFound, ProviderError, validation, type FieldError } from '../errors';
 import { invalidate } from '../invalidate';
+import { searchFold } from '../search-fold';
 import type {
 	DataProvider,
 	DeleteManyResult,
@@ -49,6 +50,17 @@ export interface InMemorySeed {
 	 * stored as text that is not free text (a `YYYY-MM-DD` date, for one).
 	 */
 	searchFields?: string[];
+	/**
+	 * The text fields compared with spelling variants folded away (#1357, the
+	 * InMemory side of banto-storage's `ColumnMap::folded_text_column`): the
+	 * quick search and the `contains` / `starts_with` filters on them apply the
+	 * same folding to the value and the term. As on the server, a folded field
+	 * is also a quick-search field, whether or not `searchFields` names it.
+	 * Only ASCII and full-width `A`-`Z` lose their case (`É` and `é` stay two
+	 * letters), and a `null` value never matches. `eq`, `in`, `between` and
+	 * sorting are unchanged. Default: none.
+	 */
+	foldedFields?: string[];
 	/**
 	 * Issue #1361: deletes of this resource go to a trash kept in memory, the
 	 * way the template server's `ItemsService::with_trash()` does - `deleteOne`
@@ -128,7 +140,12 @@ function looseEquals(a: unknown, b: unknown): boolean {
 	return String(a) === String(b);
 }
 
-function matchOne(row: Record<string, unknown>, filter: FilterState): boolean {
+function matchOne(
+	row: Record<string, unknown>,
+	filter: FilterState,
+	/** The folded operand of `contains` / `starts_with` on a folded field; else `undefined`. */
+	foldedTerm: string | undefined
+): boolean {
 	const value = row[filter.field];
 	switch (filter.op) {
 		case 'eq':
@@ -152,10 +169,17 @@ function matchOne(row: Record<string, unknown>, filter: FilterState): boolean {
 			return order !== null && order >= 0;
 		}
 		case 'contains':
+			// Like the server's `LIKE` on a folded column, NULL matches nothing.
+			if (foldedTerm !== undefined) {
+				return !isNullish(value) && searchFold(String(value)).includes(foldedTerm);
+			}
 			return String(value ?? '')
 				.toLowerCase()
 				.includes(String(filter.value ?? '').toLowerCase());
 		case 'starts_with':
+			if (foldedTerm !== undefined) {
+				return !isNullish(value) && searchFold(String(value)).startsWith(foldedTerm);
+			}
 			return String(value ?? '')
 				.toLowerCase()
 				.startsWith(String(filter.value ?? '').toLowerCase());
@@ -200,19 +224,28 @@ function matchesBetween(value: unknown, range: unknown): boolean {
  * contains the trimmed term, case-insensitively; a blank term keeps every row.
  * Must stay in sync with banto-storage's `push_search` and grid-svelte's
  * `searchRows` (shared cases:
- * `crates/banto-storage/testdata/list-search-parity.json`).
+ * `crates/banto-storage/testdata/list-search-parity.json` and, for the fields
+ * in `folded`, `list-search-fold-parity.json`).
  */
 function applySearch(
 	rows: Record<string, unknown>[],
 	search: string | undefined,
-	fields: readonly string[]
+	fields: readonly string[],
+	folded: ReadonlySet<string>
 ): Record<string, unknown>[] {
-	const term = search?.trim().toLowerCase() ?? '';
-	if (term === '') return rows;
+	const trimmed = search?.trim() ?? '';
+	if (trimmed === '') return rows;
+	const term = trimmed.toLowerCase();
+	const foldedTerm = searchFold(trimmed);
+	// A folded field is searched even when `fields` leaves it out.
+	const searched = [...new Set([...fields, ...folded])];
 	return rows.filter((row) =>
-		fields.some((field) => {
+		searched.some((field) => {
 			const value = row[field];
-			return !isNullish(value) && String(value).toLowerCase().includes(term);
+			if (isNullish(value)) return false;
+			return folded.has(field)
+				? searchFold(String(value)).includes(foldedTerm)
+				: String(value).toLowerCase().includes(term);
 		})
 	);
 }
@@ -231,10 +264,19 @@ function stringFields(rows: Record<string, unknown>[]): string[] {
 /** Apply all filters with AND semantics. */
 function applyFilters(
 	rows: Record<string, unknown>[],
-	filters: FilterState[]
+	filters: FilterState[],
+	folded: ReadonlySet<string>
 ): Record<string, unknown>[] {
 	if (filters.length === 0) return rows.slice();
-	return rows.filter((row) => filters.every((filter) => matchOne(row, filter)));
+	// Folded once per filter, not once per row.
+	const prepared = filters.map((filter) => {
+		const folds =
+			folded.has(filter.field) && (filter.op === 'contains' || filter.op === 'starts_with');
+		return { filter, foldedTerm: folds ? searchFold(String(filter.value ?? '')) : undefined };
+	});
+	return rows.filter((row) =>
+		prepared.every(({ filter, foldedTerm }) => matchOne(row, filter, foldedTerm))
+	);
 }
 
 /**
@@ -362,6 +404,8 @@ export function createInMemoryDataProvider(
 		rows: Record<string, unknown>[];
 		idField: string;
 		searchFields?: readonly string[];
+		/** `InMemorySeed.foldedFields` (#1357). */
+		foldedFields: ReadonlySet<string>;
 		/**
 		 * Whether the resource is versioned (Issue #638). Table metadata, not
 		 * inferred from the current rows: set by a versioned seed row or a create
@@ -384,6 +428,7 @@ export function createInMemoryDataProvider(
 			rows: def.rows.slice(),
 			idField: def.idField ?? 'id',
 			searchFields: def.searchFields,
+			foldedFields: new Set(def.foldedFields),
 			versioned: def.rows.some(isVersioned),
 			usesTrash: def.trash === true,
 			bulkUpdate: def.bulkUpdate,
@@ -394,7 +439,14 @@ export function createInMemoryDataProvider(
 	function table(resource: string): Table {
 		let found = tables.get(resource);
 		if (!found) {
-			found = { rows: [], idField: 'id', versioned: false, usesTrash: false, trash: new Map() };
+			found = {
+				rows: [],
+				idField: 'id',
+				foldedFields: new Set(),
+				versioned: false,
+				usesTrash: false,
+				trash: new Map()
+			};
 			tables.set(resource, found);
 		}
 		return found;
@@ -419,11 +471,12 @@ export function createInMemoryDataProvider(
 	return {
 		async getList<T>(resource: string, params: ListParams): Promise<ListResult<T>> {
 			await delay();
-			const { rows, idField, searchFields } = table(resource);
+			const { rows, idField, searchFields, foldedFields } = table(resource);
 			const filtered = applySearch(
-				applyFilters(rows, params.filters),
+				applyFilters(rows, params.filters, foldedFields),
 				params.search,
-				searchFields ?? stringFields(rows)
+				searchFields ?? stringFields(rows),
+				foldedFields
 			);
 			const sorted = applySort(filtered, params.sort, idField, tableColumns(rows));
 			const totalCount = sorted.length;

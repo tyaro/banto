@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import betweenFixture from '../../../crates/banto-storage/testdata/filter-between-parity.json';
 import parityFixture from '../../../crates/banto-storage/testdata/list-order-parity.json';
+import foldFixture from '../../../crates/banto-storage/testdata/list-search-fold-parity.json';
 import searchFixture from '../../../crates/banto-storage/testdata/list-search-parity.json';
 import { createInMemoryDataProvider } from '../src/providers/inMemory';
 import type { FilterState, SortState } from '../src/types';
@@ -163,5 +164,83 @@ describe('InMemory search matches the shared SQL contract', () => {
 			search: '2026-01'
 		});
 		expect(result.rows.map((row) => row.id)).toEqual([4]);
+	});
+});
+
+/**
+ * Folded columns (#1357): the cases banto-storage's SQL and the grid assert
+ * (`crates/banto-storage/testdata/list-search-fold-parity.json`), with the
+ * fixture's own `textFields` / `foldedFields`.
+ */
+describe('InMemory folded columns match the shared SQL contract', () => {
+	const fold = foldFixture as {
+		textFields: string[];
+		foldedFields: string[];
+		rows: Record<string, unknown>[];
+		cases: {
+			name: string;
+			search: string | null;
+			filters?: FilterState[];
+			expectedIds: number[];
+		}[];
+	};
+
+	async function ids(
+		seed: { searchFields?: string[]; foldedFields?: string[] },
+		params: { search?: string; filters?: FilterState[] },
+		rows: Record<string, unknown>[] = fold.rows
+	): Promise<unknown[]> {
+		const provider = createInMemoryDataProvider({ things: { rows, ...seed } }, { latencyMs: 0 });
+		const result = await provider.getList<Record<string, unknown>>('things', {
+			sort: [],
+			filters: [],
+			...params
+		});
+		return result.rows.map((row) => row.id);
+	}
+
+	const seed = { searchFields: fold.textFields, foldedFields: fold.foldedFields };
+
+	for (const { name, search, filters, expectedIds } of fold.cases) {
+		it(name, async () => {
+			const params = { filters: filters ?? [], ...(search !== null && { search }) };
+			expect(await ids(seed, params)).toEqual(expectedIds);
+		});
+	}
+
+	const spelled = [
+		{ id: 1, name: 'É ｱ', other: null },
+		{ id: 2, name: null, other: 'é ア' }
+	];
+
+	it('leaves an unmarked field as it was, and reverses it when marked', async () => {
+		const plain = { searchFields: ['name'] };
+		const marked = { ...plain, foldedFields: ['name'] };
+		const contains = (value: string) => ({
+			filters: [{ field: 'name', op: 'contains' as const, value }]
+		});
+		for (const params of [{ search: 'é' }, contains('é')]) {
+			expect(await ids(plain, params, spelled)).toEqual([1]);
+			expect(await ids(marked, params, spelled)).toEqual([]);
+		}
+		for (const params of [{ search: 'ア' }, contains('ア')]) {
+			expect(await ids(plain, params, spelled)).toEqual([]);
+			expect(await ids(marked, params, spelled)).toEqual([1]);
+		}
+	});
+
+	it('matches NULL with an empty contains only on an unmarked field', async () => {
+		const params = { filters: [{ field: 'name', op: 'contains' as const, value: '' }] };
+		expect(await ids({}, params, spelled)).toEqual([1, 2]);
+		expect(await ids({ foldedFields: ['name'] }, params, spelled)).toEqual([1]);
+	});
+
+	it('searches a folded field that searchFields leaves out, like the server', async () => {
+		const result = await ids(
+			{ searchFields: ['other'], foldedFields: ['name'] },
+			{ search: 'ア' },
+			spelled
+		);
+		expect(result).toEqual([1, 2]);
 	});
 });
