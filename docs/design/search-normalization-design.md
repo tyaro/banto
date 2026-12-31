@@ -229,6 +229,13 @@
   畳まない列に元からあり、畳む列でも変えていない（画面の絞り込みの入力はこの形の語を作らない）。
 - テンプレートのリソースの定義からこの 2 つへ渡す。見本は `items` の `name`、`quotes` の `title`・`customer`、ごみ箱の `title` を畳む。
   監査の列は畳まない（コードと ID なので）。
+  **実装**（§12 の 7）: 列の定義は `list.columns` の上書きで `searchFold: true`（ごみ箱の画面は自前の列の定義）。
+  server の方式の一覧でも、`ResourceListPage` は保存した行がまだ条件に合うかをこの列の定義で判定するので、指定が要る。
+  InMemory の `foldedFields` は `items`（`setup.ts`）と `quotes`（`demoQuotes.ts`）の 2 か所。**デモのごみ箱には一覧が無い**
+  （`listTrash` はデモでは拒む）ので、そこに指定は無い。参照の欄とコマンドパレットの記録の検索は、`ListParams.search` を
+  送るだけで画面側で絞り直さないので、追加の指定は要らない。サーバーで畳む列を読むのは `items`・`quotes`・ごみ箱の一覧
+  （テンプレートのプールは `banto_storage` の `connect` で作るので登録済み。`check-attachments` の読み取り専用のプールは
+  検索をしないので登録していない）。
 - TypeScript の畳む関数は §6 の規則どおりに書く（大小は `A`〜`Z` だけ）。
 - 強調表示を後で足すときは、畳むと文字数が変わる（`ｶﾞ` の 2 字が `ガ` の 1 字）ので、元の位置へ戻す対応が要る。今回は入れない。
 
@@ -280,11 +287,12 @@
 5. `banto-storage`: `folded_text_column` と、SQLite・PostgreSQL の SQL。共通の契約に例を足す
    （例は別の fixture `list-search-fold-parity.json`。§9）。どの列もまだ畳む指定をしていないので、動きは変わらない。
 6. `@banto/grid-svelte` の `GridColumn.searchFold` と InMemory の `InMemorySeed.foldedFields`。見本はまだ指定しないので、動きは変わらない。
-7. テンプレートの見本（`items`・`quotes`・ごみ箱）を有効にし、README とレシピに書く。
+7. テンプレートの見本（`items`・`quotes`・ごみ箱）を有効にし、README とレシピに書く（実装済み。ここで初めて検索の結果が変わる）。
 8. 生成器（畳む指定。新しく生成するリソースの既定）。
 
 ## 13. 確かめていないこと
 
+- 見本の一覧を大量の行で畳んで検索したときの画面の体感（§4 の実測は SQL だけ）。
 - PostgreSQL での速さ。PostgreSQL の式が Rust の関数と同じ結果を出すことは、手元では SQL の文字列と Rust で模した評価でだけ
   確かめた。実際のサーバーでの試験は書いたが、走るのは CI（`storage-postgres`）だけ（§9）。
 - サーバーの文字コードが UTF8 でない PostgreSQL（式の定数にかなと全角の字を書くので、表せない文字コードではエラーになるはず）。
