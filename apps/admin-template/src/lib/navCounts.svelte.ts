@@ -58,6 +58,7 @@
  * Deliberately NOT persisted (no storage of any kind): a count is asked
  * again each time the screen opens.
  */
+import { untrack } from 'svelte';
 import {
 	currentSessionScope,
 	getSessionController,
@@ -486,42 +487,49 @@ export function createNavCountStore(options: NavCountStoreOptions = {}): NavCoun
 		if (visible()) onActivity();
 	}
 
+	function begin(list: readonly NavCountEntry[]): void {
+		if (!running) {
+			running = true;
+			scope = session.scope();
+			if (page !== null) {
+				for (const type of ACTIVITY_EVENTS) {
+					page.addEventListener(type, onActivity, { capture: true, passive: true });
+				}
+				page.addEventListener('visibilitychange', onVisibility);
+			}
+			unsubscribeSession = session.subscribe(onSession);
+		}
+		take(list);
+	}
+
+	function end(): void {
+		if (!running) return;
+		running = false;
+		for (const entry of [...entries.values()]) remove(entry);
+		dropInflight();
+		queue = [];
+		if (page !== null) {
+			for (const type of ACTIVITY_EVENTS) {
+				page.removeEventListener(type, onActivity, { capture: true });
+			}
+			page.removeEventListener('visibilitychange', onVisibility);
+		}
+		unsubscribeSession?.();
+		unsubscribeSession = null;
+		scope = null;
+		warned = false;
+		counts = {};
+	}
+
 	return {
 		count(path) {
 			return counts[path] ?? 0;
 		},
-		start(list) {
-			if (!running) {
-				running = true;
-				scope = session.scope();
-				if (page !== null) {
-					for (const type of ACTIVITY_EVENTS) {
-						page.addEventListener(type, onActivity, { capture: true, passive: true });
-					}
-					page.addEventListener('visibilitychange', onVisibility);
-				}
-				unsubscribeSession = session.subscribe(onSession);
-			}
-			take(list);
-		},
-		stop() {
-			if (!running) return;
-			running = false;
-			for (const entry of [...entries.values()]) remove(entry);
-			dropInflight();
-			queue = [];
-			if (page !== null) {
-				for (const type of ACTIVITY_EVENTS) {
-					page.removeEventListener(type, onActivity, { capture: true });
-				}
-				page.removeEventListener('visibilitychange', onVisibility);
-			}
-			unsubscribeSession?.();
-			unsubscribeSession = null;
-			scope = null;
-			warned = false;
-			counts = {};
-		}
+		// Untracked: the shell calls these from an `$effect`, which must depend on
+		// the entries it passes - not on the counts, the session or whatever state
+		// an author's `read` looks at before its first `await`.
+		start: (list) => untrack(() => begin(list)),
+		stop: () => untrack(end)
 	};
 }
 
