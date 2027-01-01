@@ -218,25 +218,37 @@ describe('CommentsPanel new comment', () => {
 		expect(other.create).toHaveLength(1);
 	});
 
-	it('shows the new comment once when a read that missed it answers later', async () => {
-		const { create, list, rerender } = await setup();
-		await rerender({ revision: 1 });
+	/** A read on its way, then a new comment: written, answered and shown. */
+	async function postedDuringRead() {
+		const view = await setup();
+		await view.rerender({ revision: 1 });
 		await flush();
 		await type(draft(), 'text');
 		await press(submit());
-		create[0].resolve(row(3));
+		view.create[0].resolve(row(3));
 		await flush();
 		expect(shownIds()).toEqual([3, 2, 1]);
-		// Read before the comment existed.
-		list[1].resolve(page([2, 1]));
+		// The read ends without it: read before it existed, or after it was deleted.
+		view.list[1].resolve(page([2, 1]));
 		await flush();
-		expect(shownIds()).toEqual([3, 2, 1]);
-		// One more read settles what that one could not know.
-		expect(list).toHaveLength(3);
+		expect(shownIds()).toEqual([2, 1]);
+		expect(view.list).toHaveLength(3);
+		return view;
+	}
+
+	it('shows a new comment again when a read missed it and the next one has it', async () => {
+		const { list } = await postedDuringRead();
 		list[2].resolve(page([3, 2, 1]));
 		await flush();
 		expect(shownIds()).toEqual([3, 2, 1]);
 		expect(list).toHaveLength(3);
+	});
+
+	it('does not keep a new comment that a read does not have when the next one fails', async () => {
+		const { list } = await postedDuringRead();
+		list[2].reject(new Error('offline'));
+		await flush();
+		expect(shownIds()).toEqual([2, 1]);
 	});
 
 	it('shows the new comment once when a read that has it answers first', async () => {

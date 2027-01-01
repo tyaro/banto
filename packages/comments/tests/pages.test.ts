@@ -37,16 +37,17 @@ describe('putRow', () => {
 describe('applyLocal', () => {
 	it('gives a list read the writes it has not seen', () => {
 		const next = applyLocal(page([3, 2, 1]).rows, [
-			{ type: 'create', row: row(4) },
+			// Not in the list: it may be deleted again, so it is not added.
+			{ type: 'put', row: row(4) },
 			{ type: 'remove', id: 2 },
-			{ type: 'create', row: row(1, { version: 2 }) }
+			{ type: 'put', row: row(1, { version: 2 }) }
 		]);
-		expect(ids(next)).toEqual([4, 3, 1]);
-		expect(next[2].version).toBe(2);
+		expect(ids(next)).toEqual([3, 1]);
+		expect(next[1].version).toBe(2);
 	});
 
 	it('does not repeat a comment the read already has', () => {
-		expect(ids(applyLocal(page([4, 3]).rows, [{ type: 'create', row: row(4) }]))).toEqual([4, 3]);
+		expect(ids(applyLocal(page([4, 3]).rows, [{ type: 'put', row: row(4) }]))).toEqual([4, 3]);
 	});
 
 	it('answers the same list when nothing is to be removed', () => {

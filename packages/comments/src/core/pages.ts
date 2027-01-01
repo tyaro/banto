@@ -5,14 +5,12 @@
 import type { CommentPage, CommentRow } from '../types';
 
 /**
- * A write of this panel that a list read in flight may not have seen. An
- * `update` of a comment that is not in the list adds nothing: a list without
- * it is the later word (somebody deleted it).
+ * A write of this panel that a list read in flight may not have seen. A `put`
+ * replaces an older version of its comment and adds nothing: in which order
+ * the server did the write and read the list is not known here, so a comment
+ * the list does not have may be deleted again.
  */
-export type LocalWrite =
-	| { type: 'create'; row: CommentRow }
-	| { type: 'update'; row: CommentRow }
-	| { type: 'remove'; id: number };
+export type LocalWrite = { type: 'put'; row: CommentRow } | { type: 'remove'; id: number };
 
 /** `row` in its place; an entry of the same id stays when it is not older. */
 export function putRow(rows: CommentRow[], row: CommentRow): CommentRow[] {
@@ -33,7 +31,7 @@ export function removeRow(rows: CommentRow[], id: number): CommentRow[] {
 export function applyLocal(rows: CommentRow[], writes: LocalWrite[]): CommentRow[] {
 	return writes.reduce((list, write) => {
 		if (write.type === 'remove') return removeRow(list, write.id);
-		if (write.type === 'update' && !list.some((row) => row.id === write.row.id)) return list;
+		if (!list.some((row) => row.id === write.row.id)) return list;
 		return putRow(list, write.row);
 	}, rows);
 }

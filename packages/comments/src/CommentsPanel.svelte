@@ -17,7 +17,14 @@
 	import { countText } from './core/count';
 	import { conflictCurrent, errorKind, errorMessage } from './core/errors';
 	import { deviceDateTime } from './core/format';
-	import { applyLocal, mergeOlder, oldestId, readThrough, type LocalWrite } from './core/pages';
+	import {
+		applyLocal,
+		mergeOlder,
+		oldestId,
+		putRow,
+		readThrough,
+		type LocalWrite
+	} from './core/pages';
 	import { defaultCommentsMessages, type CommentsMessages } from './messages';
 	import type { CommentRow, CommentsClient } from './types';
 
@@ -213,15 +220,16 @@
 
 	/**
 	 * The answer of a create or an update. `since` is `readsStarted` from when
-	 * the write was sent: a read that started later may be newer than the write,
-	 * and a comment it does not have may be deleted again. So a new comment is
-	 * added at once only when there was no such read; otherwise a read adds it.
+	 * the write was sent. A new comment is shown at once only when no read
+	 * started since then. A list read that ends without it takes it away again,
+	 * and it comes back when one more read has it: it may be deleted by now.
 	 */
 	function commitAnswer(type: 'create' | 'update', row: CommentRow, since: number): void {
-		const late = since !== readsStarted;
 		const known = rows.some((entry) => entry.id === row.id);
-		commit({ type: late ? 'update' : type, row });
-		if (!known && (type === 'update' || late)) void requestRefresh();
+		const show = type === 'create' && since === readsStarted;
+		commit({ type: 'put', row });
+		if (show) rows = putRow(rows, row);
+		else if (!known) void requestRefresh();
 	}
 
 	/** Replaces the list in one step. A focus on something that goes away is not lost. */
@@ -528,7 +536,7 @@
 				return;
 			}
 			const current = conflictCurrent(err);
-			if (current?.id === id) commit({ type: 'update', row: current });
+			if (current?.id === id) commit({ type: 'put', row: current });
 			// The text stays; the list says what the comment is now.
 			await requestRefresh();
 			now = mine();
@@ -599,7 +607,7 @@
 				return;
 			}
 			const current = conflictCurrent(err);
-			if (current?.id === row.id) commit({ type: 'update', row: current });
+			if (current?.id === row.id) commit({ type: 'put', row: current });
 			const outcome = await requestRefresh();
 			if (!sameRecord() || outcome === 'unavailable') return;
 			const still = rows.some((entry) => entry.id === row.id);
