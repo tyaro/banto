@@ -436,23 +436,20 @@ describe('stopping the updates', () => {
 		});
 		await open(container);
 		await rerender({ data: many(600, 1) });
-		const region = container.querySelector('[role="region"]')!;
-		const described = () =>
-			document.getElementById(region.getAttribute('aria-describedby') ?? '')?.textContent;
-		expect(described()).toBeUndefined();
+		const caption = () => container.querySelector('caption')!.textContent;
+		expect(caption()).toBe('設備A');
 		await fireEvent.click(pause(container)!);
-		expect(described()).toBe('更新を止めています');
+		expect(caption()).toBe('設備A - 更新を止めています');
 
 		await rerender({ label: '設備B', data: many(600, 1000) });
-		expect(container.querySelector('caption')!.textContent).toBe('設備A');
+		expect(caption()).toBe('設備A - 更新を止めています');
 		await fireEvent.click(container.querySelector('.page-button')!);
-		expect(container.querySelector('caption')!.textContent).toBe('設備A');
+		expect(caption()).toBe('設備A - 更新を止めています');
 		expect(body(container)[0]).toEqual(['r1', '1']);
 
 		await fireEvent.click(pause(container)!);
-		expect(container.querySelector('caption')!.textContent).toBe('設備B');
+		expect(caption()).toBe('設備B');
 		expect(body(container)[0]).toEqual(['r1000', '1,000']);
-		expect(described()).toBeUndefined();
 	});
 
 	it('keeps a stopped table when the data is cleared', async () => {

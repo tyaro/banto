@@ -4,7 +4,7 @@
  * widget, and the SPC panel's SVG export. Removed with the charts by `scripts/scaffold.mjs`.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { primeKiosk, primeThemeAndAuth } from '../visual/theme';
+import { primeDensity, primeKiosk, primeThemeAndAuth } from '../visual/theme';
 
 const TOGGLE = '表で見る';
 const SCATTER = '価格と在庫の散布図';
@@ -90,6 +90,31 @@ for (const width of [1440, 375]) {
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
 			width
 		);
+	});
+}
+
+for (const density of ['standard', 'touch'] as const) {
+	test(`long names never hide the rows of a low table (${density})`, async ({ page }) => {
+		await primeDensity(page, density);
+		await page.setViewportSize({ width: 375, height: 900 });
+		await openDashboard(page);
+		const box = chartBox(page, SCATTER);
+		await box.getByRole('button', { name: TOGGLE }).click();
+		const seen = await box.locator('.chart-table').evaluate((table: HTMLElement) => {
+			// The lowest chart, and names that would wrap to many lines.
+			table.style.minHeight = '40px';
+			const long = Array(12).fill('long name').join(' ');
+			for (const cell of table.querySelectorAll('th')) cell.textContent = long;
+			const scroll = table.querySelector<HTMLElement>('.table-scroll')!;
+			const head = scroll.querySelector('thead')!.getBoundingClientRect().height;
+			const row = scroll.querySelector('tbody tr')!.getBoundingClientRect().height;
+			return {
+				rows: (scroll.clientHeight - head) / row,
+				scrolls: scroll.scrollWidth > scroll.clientWidth
+			};
+		});
+		expect(seen.rows).toBeGreaterThanOrEqual(1);
+		expect(seen.scrolls).toBe(true);
 	});
 }
 

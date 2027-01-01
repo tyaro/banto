@@ -31,11 +31,12 @@
 
 	const uid = $props.id();
 	const captionId = `${uid}-caption`;
-	const pausedId = `${uid}-paused`;
 
 	const live = $derived({ model, label, zoomed, height });
 	let paused = $state.raw<typeof live | null>(null);
 	const shown = $derived(paused ?? live);
+	// In the name itself: NVDA does not read a region's description when it is entered.
+	const name = $derived(paused ? `${shown.label} - ${t.tablePaused()}` : shown.label);
 
 	// Stays true once set, so a focused button never vanishes.
 	let changed = $state(false);
@@ -116,18 +117,16 @@
 	<div
 		bind:this={region}
 		class="table-scroll"
-		style:--floor-lines={1 + Math.min(2, shown.model.rowCount)}
 		role="region"
 		tabindex="0"
-		aria-label={empty ? shown.label : undefined}
+		aria-label={empty ? name : undefined}
 		aria-labelledby={empty ? undefined : captionId}
-		aria-describedby={paused ? pausedId : undefined}
 	>
 		{#if empty}
 			<div class="empty-state">{t.emptyState()}</div>
 		{:else}
 			<table>
-				<caption id={captionId}>{shown.label}</caption>
+				<caption id={captionId}>{name}</caption>
 				<thead>
 					<tr>
 						{#each shown.model.columns as column, c (c)}
@@ -158,7 +157,7 @@
 				<span class="table-range">{rangeText}</span>
 			{/if}
 			{#if paused}
-				<span id={pausedId} class="table-paused">{t.tablePaused()}</span>
+				<span class="table-paused">{t.tablePaused()}</span>
 			{/if}
 			{#if changed}
 				<button
@@ -203,15 +202,13 @@
 		width: 100%;
 	}
 
-	/* The header and up to two rows stay in view, even when a wrapped pager or a short
-	   chart leaves less: the box then grows past `height`. A `0px` basis, not `flex: 1`
+	/* Room for the header and two rows (or one and a horizontal scrollbar), even when a
+	   wrapped pager or a short chart leaves less: the box then grows past `height`. A `0px` basis, not `flex: 1`
 	   (`0%` of a height that is not set would size it to the whole table). */
 	.table-scroll {
 		position: relative;
 		flex: 1 1 0px;
-		min-height: calc(
-			var(--floor-lines) * (1lh + 2 * var(--banto-space-1) + var(--banto-border-width))
-		);
+		min-height: calc(3 * (1lh + 2 * var(--banto-space-1) + var(--banto-border-width)));
 		overflow: auto;
 		font-size: var(--banto-font-size-sm);
 	}
@@ -258,6 +255,8 @@
 		border-bottom: var(--banto-border-width) solid var(--banto-border);
 		text-align: left;
 		font-weight: normal;
+		/* One line each: a wrapped sticky header could cover every row of a low table. */
+		white-space: nowrap;
 	}
 
 	thead th {
