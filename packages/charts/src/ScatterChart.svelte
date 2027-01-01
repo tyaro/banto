@@ -156,23 +156,27 @@
 
 	// Drawn points only, formatted as in the tooltip.
 	const tableModel = $derived.by((): TableModel => {
-		const name = pointLabel;
+		const points = samples;
+		// Names are data: taken now, so a row changed later does not rename a paused one.
+		const names = pointLabel ? points.map((s) => pointLabel(s.row)) : null;
+		const formatPointX = formatXValue;
+		const formatPointY = formatYValue;
 		const rowKey = tableRowKeys(
-			samples.map((s) => s.xValue),
-			(i) => samples[i].index
+			points.map((s) => s.xValue),
+			(i) => points[i].index
 		);
 		return {
 			columns: [
-				...(name ? [{ label: t.tablePointName() }] : []),
+				...(names ? [{ label: t.tablePointName() }] : []),
 				{ label: t.tableX(), numeric: true },
 				{ label: t.tableY(), numeric: true }
 			],
-			rowCount: samples.length,
+			rowCount: points.length,
 			rowKey,
 			row: (i) => {
-				const s = samples[i];
-				const xy = [formatXValue(s.xValue), formatYValue(s.yValue)];
-				return name ? [name(s.row), ...xy] : xy;
+				const s = points[i];
+				const xy = [formatPointX(s.xValue), formatPointY(s.yValue)];
+				return names ? [names[i], ...xy] : xy;
 			}
 		};
 	});

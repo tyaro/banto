@@ -42,6 +42,14 @@ export function chartMessages(): Required<ChartMessages> {
 		tableValue: () => m['charts.tableValue'](),
 		tablePointName: () => m['charts.tablePointName'](),
 		tableX: () => 'X',
-		tableY: () => 'Y'
+		tableY: () => 'Y',
+		tablePause: () => m['charts.tablePause'](),
+		tablePaused: () => m['charts.tablePaused'](),
+		tableYCategory: () => m['charts.tableYCategory'](),
+		tableXCategory: () => m['charts.tableXCategory'](),
+		tableBin: () => m['charts.tableBin'](),
+		tableGroup: () => m['charts.tableGroup'](),
+		tableQ3: () => m['charts.tableQ3'](),
+		tableQ1: () => m['charts.tableQ1']()
 	};
 }

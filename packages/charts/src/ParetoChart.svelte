@@ -14,6 +14,7 @@
 	 * the single bar series takes slot 0, the cumulative line takes slot 1.
 	 */
 	import { paretoData } from './core/pareto';
+	import { tableRowKeys, type TableModel } from './core/table';
 	import { linearScale, bandScale, niceTicks } from './core/scale';
 	import { roundedTopBarPath, linePath } from './core/path';
 	import { everyNthIndex } from './core/ticks-time';
@@ -46,9 +47,23 @@
 		margins?: Partial<ChartMargin>;
 		/** i18n layer 1 (docs/conventions.md §13): overrides for this component's visible strings (and `ChartContainer`'s empty-state text). Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
-	let { items, label, height = 240, formatValue, locale, margins, messages = {} }: Props = $props();
+	let {
+		items,
+		label,
+		height = 240,
+		formatValue,
+		locale,
+		margins,
+		messages = {},
+		tableToggle = false,
+		onTableOpenChange
+	}: Props = $props();
 
 	// `messages` is merged with the defaults via `$derived`, so a parent that
 	// swaps the bundle later (a locale switch) is followed.
@@ -135,11 +150,41 @@
 			}
 		];
 	}
+
+	const tableModel = $derived.by((): TableModel => {
+		const list = data;
+		const format = formatValueDisplay;
+		return {
+			columns: [
+				{ label: t.tableCategory() },
+				{ label: t.paretoValue(), numeric: true },
+				{ label: t.paretoCumulativePct(), numeric: true }
+			],
+			rowCount: list.length,
+			rowKey: tableRowKeys(categories),
+			row: (i) => [list[i].label, format(list[i].value), formatPercent(list[i].cumulativePercent)]
+		};
+	});
+
+	// The plot leaves the DOM with the table: no pointerleave would clear this.
+	function handleTableOpen(open: boolean) {
+		hoveredIndex = null;
+		onTableOpenChange?.(open);
+	}
 </script>
 
 <div class="banto-paretochart">
 	<Legend items={legendItems} />
-	<ChartContainer {label} {height} empty={isEmpty} bind:width={plotWidth} {messages}>
+	<ChartContainer
+		{label}
+		{height}
+		empty={isEmpty}
+		bind:width={plotWidth}
+		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		onTableOpenChange={handleTableOpen}
+	>
 		{#snippet plot({ width, height: plotHeight })}
 			{@const m = plotMetrics(width, plotHeight)}
 			{@const valueScale = linearScale(

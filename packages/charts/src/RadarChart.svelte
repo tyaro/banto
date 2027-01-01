@@ -24,7 +24,8 @@
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Legend from './internal/Legend.svelte';
 	import Tooltip from './internal/Tooltip.svelte';
-	import type { ChartMessages } from './messages';
+	import { seriesTable } from './core/table';
+	import { defaultChartMessages, type ChartMessages } from './messages';
 
 	interface RadarSeries<TRow> {
 		id: string;
@@ -47,6 +48,10 @@
 		locale?: string;
 		/** i18n layer 1 (docs/conventions.md §13): overrides forwarded to `ChartContainer`'s empty-state text. Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
 	let {
@@ -58,8 +63,12 @@
 		max,
 		formatValue,
 		locale,
-		messages = {}
+		messages = {},
+		tableToggle = false,
+		onTableOpenChange
 	}: Props = $props();
+
+	const t = $derived({ ...defaultChartMessages, ...messages });
 
 	// Room for the perimeter labels at the 11px label font; scaled by the
 	// rendered axis-label font (D9-b: read from the first label, 11px
@@ -111,21 +120,51 @@
 
 	let hovered: { seriesIndex: number; axisIndex: number } | null = $state(null);
 
+	// One value as text: the tooltip and the table view share it.
+	function valueText(value: number, format: (n: number) => string): string {
+		return Number.isFinite(value) ? format(value) : '-';
+	}
+
 	function tooltipRows(axisIndex: number): TooltipRow[] {
-		return series.map((s, i) => {
-			const raw = valueMatrix[i][axisIndex];
-			return {
-				label: s.label,
-				value: Number.isFinite(raw) ? formatValueDisplay(raw) : '-',
-				colorVar: seriesColorVar(i)
-			};
+		return series.map((s, i) => ({
+			label: s.label,
+			value: valueText(valueMatrix[i][axisIndex], formatValueDisplay),
+			colorVar: seriesColorVar(i)
+		}));
+	}
+
+	const tableModel = $derived.by(() => {
+		const values = valueMatrix;
+		const format = formatValueDisplay;
+		return seriesTable({
+			x: axisLabels,
+			formatX: (v) => String(v ?? ''),
+			series,
+			cell: (s, r) => valueText(values[s][r], format),
+			xHeader: t.tableCategory(),
+			seriesHeader: t.tableSeries(),
+			valueHeader: t.tableValue()
 		});
+	});
+
+	// The plot leaves the DOM with the table: no pointerleave would clear this.
+	function handleTableOpen(open: boolean) {
+		hovered = null;
+		onTableOpenChange?.(open);
 	}
 </script>
 
 <div class="banto-radarchart">
 	<Legend items={legendItems} />
-	<ChartContainer {label} {height} empty={isEmpty} {messages}>
+	<ChartContainer
+		{label}
+		{height}
+		empty={isEmpty}
+		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		onTableOpenChange={handleTableOpen}
+	>
 		{#snippet plot({ width, height: plotHeight })}
 			{@const g = geometry(width, plotHeight)}
 

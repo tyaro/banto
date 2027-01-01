@@ -79,6 +79,18 @@ export interface ChartMessages {
 	tablePointName?: () => string;
 	tableX?: () => string;
 	tableY?: () => string;
+	/** Table view: the button that stops the updates (state: `aria-pressed`), and the note shown then. */
+	tablePause?: () => string;
+	tablePaused?: () => string;
+	/** `Heatmap`'s column headers (its value column is `tableValue`). */
+	tableYCategory?: () => string;
+	tableXCategory?: () => string;
+	/** `Histogram`'s range column header. */
+	tableBin?: () => string;
+	/** `BoxPlot`'s column headers (the others are the `boxplot*` labels). */
+	tableGroup?: () => string;
+	tableQ3?: () => string;
+	tableQ1?: () => string;
 }
 
 export const defaultChartMessages: Required<ChartMessages> = {
@@ -121,5 +133,13 @@ export const defaultChartMessages: Required<ChartMessages> = {
 	tableValue: () => '値',
 	tablePointName: () => '名前',
 	tableX: () => 'X',
-	tableY: () => 'Y'
+	tableY: () => 'Y',
+	tablePause: () => '更新を止める',
+	tablePaused: () => '更新を止めています',
+	tableYCategory: () => '縦軸の区分',
+	tableXCategory: () => '横軸の区分',
+	tableBin: () => '範囲',
+	tableGroup: () => '群',
+	tableQ3: () => '第3四分位',
+	tableQ1: () => '第1四分位'
 };

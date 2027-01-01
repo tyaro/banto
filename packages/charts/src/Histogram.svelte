@@ -22,6 +22,7 @@
 	import { linearScale, niceTicks } from './core/scale';
 	import { linePath, roundedTopBarPath } from './core/path';
 	import { seriesColorVar } from './core/color';
+	import { tableRowKeys, type TableModel } from './core/table';
 	import {
 		leftMarginForFirstLabel,
 		leftMarginForTicks,
@@ -58,6 +59,10 @@
 		margins?: Partial<ChartMargin>;
 		/** i18n layer 1 (docs/conventions.md §13): overrides for this component's visible strings (and `ChartContainer`'s empty-state text). Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
 	let {
@@ -69,7 +74,9 @@
 		formatValue,
 		locale,
 		margins,
-		messages = {}
+		messages = {},
+		tableToggle = false,
+		onTableOpenChange
 	}: Props = $props();
 
 	// `messages` is merged with the defaults via `$derived`, so a parent that
@@ -188,10 +195,15 @@
 
 	let hoveredIndex: number | null = $state(null);
 
+	// A bin's range as text: the tooltip and the table view share it.
+	function rangeText(bin: { x0: number; x1: number }, format: (n: number) => string): string {
+		return `${format(bin.x0)} - ${format(bin.x1)}`;
+	}
+
 	function tooltipFor(index: number): { title: string; rows: TooltipRow[] } {
 		const bin = bins[index];
 		return {
-			title: `${formatValueDisplay(bin.x0)} - ${formatValueDisplay(bin.x1)}`,
+			title: rangeText(bin, formatValueDisplay),
 			rows: [
 				{
 					label: t.histogramFrequency(),
@@ -201,11 +213,38 @@
 			]
 		};
 	}
+
+	const tableModel = $derived.by((): TableModel => {
+		const list = bins;
+		const format = formatValueDisplay;
+		const count = formatCount;
+		return {
+			columns: [{ label: t.tableBin() }, { label: t.histogramFrequency(), numeric: true }],
+			rowCount: list.length,
+			rowKey: tableRowKeys(list.map((b) => b.x0)),
+			row: (i) => [rangeText(list[i], format), count(list[i].count)]
+		};
+	});
+
+	// The plot leaves the DOM with the table: no pointerleave would clear this.
+	function handleTableOpen(open: boolean) {
+		hoveredIndex = null;
+		onTableOpenChange?.(open);
+	}
 </script>
 
 <div class="banto-histogram">
 	<Legend items={legendItems} />
-	<ChartContainer {label} {height} empty={isEmpty} bind:width={plotWidth} {messages}>
+	<ChartContainer
+		{label}
+		{height}
+		empty={isEmpty}
+		bind:width={plotWidth}
+		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		onTableOpenChange={handleTableOpen}
+	>
 		{#snippet plot({ width, height: plotHeight })}
 			{@const m = plotMetrics(width, plotHeight)}
 			{@const xScale = linearScale(domain, [m.innerLeft, m.innerLeft + m.innerWidth])}

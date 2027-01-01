@@ -165,6 +165,32 @@ Banto のチャート。依存ライブラリなしの SVG フルスクラッチ
 - 矢印キーの移動先を決める関数（`nextMarkIndex`・`clampMarkIndex`）は、`core/mark-nav.ts` の純関数で、パッケージからも export する。
 - ほかのチャート（`ParetoChart`・`Histogram`・`ScatterChart`・`Heatmap` など）はまだ対応しない。
 
+### 表で見る（`tableToggle`）
+
+`Gauge` と `Sparkline` 以外のチャートは、`tableToggle`（既定 `false`）を渡すと、グラフの下に「表で見る」のボタン
+（状態は `aria-pressed`）が出て、押すとグラフと同じ高さの表に入れ替わる。値は吹き出しと同じ書式で出る
+（長いデータはページに分ける）。渡さなければ、見た目も DOM も変わらない。
+
+```svelte
+<LineChart
+	data={rows}
+	x="time"
+	{series}
+	label="温度"
+	tableToggle
+	onTableOpenChange={(open) => (tableOpen = open)}
+/>
+<button disabled={tableOpen} onclick={exportSvg}>SVG を書き出す</button>
+```
+
+- 表を出している間はグラフの `<svg>` が DOM に無い。SVG を書き出すボタンがあるなら、上の例のように
+  `onTableOpenChange(open)` を受けて使えなくする。
+- 表を開いている間にデータが変わると、表の下に「更新を止める」のボタンが出る。押すと、表は押した時点の内容のまま
+  止まる（読んでいる行が古くなって消えない）。もう一度押すか、グラフへ戻して開き直すと、今のデータになる。
+  止めた後に開いたページの値は、そのときに書式を通す。`formatY` などの書式の関数は、渡された値だけから文を作り、
+  単位などを変えるときは新しい関数を渡す（関数の外の状態を読むと、止めた後に文が変わりうる）。
+- 文言は `messages` の `table*` などで差し替える。
+
 ### 系列の色（16 枠。v8.0.0 から）
 
 系列は並び順に `--banto-chart-1`〜`16` を使う（`seriesColorVar(index)`、`MAX_CHART_SERIES = 16`）。

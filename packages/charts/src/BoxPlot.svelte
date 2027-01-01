@@ -18,6 +18,7 @@
 	import { boxStats, type BoxStats } from './core/boxplot';
 	import { linearScale, bandScale, niceTicks } from './core/scale';
 	import { seriesColorVar } from './core/color';
+	import { tableRowKeys, type TableModel } from './core/table';
 	import {
 		fitBandLabels,
 		leftMarginForTicks,
@@ -50,6 +51,10 @@
 		margins?: Partial<ChartMargin>;
 		/** i18n layer 1 (docs/conventions.md §13): overrides for this component's visible strings (and `ChartContainer`'s empty-state text). Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
 	let {
@@ -59,7 +64,9 @@
 		formatValue,
 		locale,
 		margins,
-		messages = {}
+		messages = {},
+		tableToggle = false,
+		onTableOpenChange
 	}: Props = $props();
 
 	// `messages` is merged with the defaults via `$derived`, so a parent that
@@ -134,10 +141,56 @@
 			{ label: t.boxplotOutliers(), value: t.boxplotOutlierCount(s.outliers.length) }
 		];
 	}
+
+	// Max / min are the data's own (outliers included), as in the tooltip. A
+	// group without a finite value keeps its axis label, so it is listed as '-'.
+	const tableModel = $derived.by((): TableModel => {
+		const labels = groups.map((g) => g.label);
+		const list = stats;
+		const format = formatValueDisplay;
+		const outlierCount = t.boxplotOutlierCount;
+		return {
+			columns: [
+				{ label: t.tableGroup() },
+				{ label: t.boxplotMax(), numeric: true },
+				{ label: t.tableQ3(), numeric: true },
+				{ label: t.boxplotMedian(), numeric: true },
+				{ label: t.tableQ1(), numeric: true },
+				{ label: t.boxplotMin(), numeric: true },
+				{ label: t.boxplotOutliers(), numeric: true }
+			],
+			rowCount: labels.length,
+			rowKey: tableRowKeys(labels),
+			row: (i) => {
+				const s = list[i];
+				if (!s) return [labels[i], '-', '-', '-', '-', '-', '-'];
+				return [
+					labels[i],
+					...[s.max, s.q3, s.median, s.q1, s.min].map((v) => format(v)),
+					outlierCount(s.outliers.length)
+				];
+			}
+		};
+	});
+
+	// The plot leaves the DOM with the table: no pointerleave would clear this.
+	function handleTableOpen(open: boolean) {
+		hoveredIndex = null;
+		onTableOpenChange?.(open);
+	}
 </script>
 
 <div class="banto-boxplot">
-	<ChartContainer {label} {height} empty={isEmpty} bind:width={plotWidth} {messages}>
+	<ChartContainer
+		{label}
+		{height}
+		empty={isEmpty}
+		bind:width={plotWidth}
+		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		onTableOpenChange={handleTableOpen}
+	>
 		{#snippet plot({ width, height: plotHeight })}
 			{@const m = plotMetrics(width, plotHeight)}
 			{@const valueScale = linearScale(

@@ -2,7 +2,10 @@
 	/**
 	 * The table view of a chart (#1350): takes the chart's place at the same
 	 * `height`, scrolls inside it and pages long data. Only the shown page's rows
-	 * are built. Nothing here is a live region.
+	 * are built. Data updates are never announced; only turning a page is, once.
+	 *
+	 * Once the data changed while open, a button offers to stop the updates: the
+	 * table then keeps the model (a snapshot), the label and the height of that moment.
 	 */
 	import { untrack } from 'svelte';
 	import {
@@ -28,23 +31,38 @@
 
 	const uid = $props.id();
 	const captionId = `${uid}-caption`;
+	const pausedId = `${uid}-paused`;
+
+	const live = $derived({ model, label, zoomed, height });
+	let paused = $state.raw<typeof live | null>(null);
+	const shown = $derived(paused ?? live);
+
+	// Stays true once set, so a focused button never vanishes.
+	let changed = $state(false);
+	const opened = untrack(() => model);
+	$effect.pre(() => {
+		if (model !== opened) changed = true;
+	});
 
 	// Not the chart's own `empty`: values that draw nothing (a pie of zeros) are still listed.
-	const empty = $derived(model.rowCount === 0);
+	const empty = $derived(shown.model.rowCount === 0);
 
-	const pageSize = $derived(tablePageSize(model.columns.length));
-	const pageCount = $derived(tablePageCount(model.rowCount, pageSize));
+	const pageSize = $derived(tablePageSize(shown.model.columns.length));
+	const pageCount = $derived(tablePageCount(shown.model.rowCount, pageSize));
 
 	// Seeds only: the effect below owns later changes.
 	let seenCount = untrack(() => pageCount);
 	let page = $state(untrack(() => (startPage === 'last' ? seenCount - 1 : 0)));
 	const current = $derived(Math.min(page, pageCount - 1));
 
-	const range = $derived(tablePageRange(current, pageSize, model.rowCount));
+	const range = $derived(tablePageRange(current, pageSize, shown.model.rowCount));
+	const rangeText = $derived(
+		(shown.zoomed ? t.tableRangeZoomed : t.tableRange)(shown.model.rowCount, range[0] + 1, range[1])
+	);
 	const rows = $derived.by(() => {
 		const result: { key: string; cells: string[] }[] = [];
 		for (let i = range[0]; i < range[1]; i++) {
-			result.push({ key: model.rowKey(i), cells: model.row(i) });
+			result.push({ key: shown.model.rowKey(i), cells: shown.model.row(i) });
 		}
 		return result;
 	});
@@ -79,10 +97,20 @@
 		if (target < 0 || target >= pageCount) return;
 		page = target;
 		if (region) region.scrollTop = 0;
+		turnedTo = rangeText;
 	}
+
+	// What the live region says: the rows of a page the user turned to. Not the
+	// range itself, which changes with every update; emptied again once spoken.
+	let turnedTo = $state('');
+	$effect(() => {
+		if (!turnedTo) return;
+		const timer = setTimeout(() => (turnedTo = ''), 1000);
+		return () => clearTimeout(timer);
+	});
 </script>
 
-<div class="chart-table" style:height={`${height}px`}>
+<div class="chart-table" style:height={`${shown.height}px`}>
 	<!-- The scroll area is a Tab stop so the keyboard can scroll it. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
@@ -90,17 +118,18 @@
 		class="table-scroll"
 		role="region"
 		tabindex="0"
-		aria-label={empty ? label : undefined}
+		aria-label={empty ? shown.label : undefined}
 		aria-labelledby={empty ? undefined : captionId}
+		aria-describedby={paused ? pausedId : undefined}
 	>
 		{#if empty}
 			<div class="empty-state">{t.emptyState()}</div>
 		{:else}
 			<table>
-				<caption id={captionId}>{label}</caption>
+				<caption id={captionId}>{shown.label}</caption>
 				<thead>
 					<tr>
-						{#each model.columns as column, c (c)}
+						{#each shown.model.columns as column, c (c)}
 							<th scope="col" class={{ numeric: column.numeric }}>{column.label}</th>
 						{/each}
 					</tr>
@@ -110,9 +139,9 @@
 						<tr>
 							{#each row.cells as cell, c (c)}
 								{#if c === 0}
-									<th scope="row" class={{ numeric: model.columns[c]?.numeric }}>{cell}</th>
+									<th scope="row" class={{ numeric: shown.model.columns[c]?.numeric }}>{cell}</th>
 								{:else}
-									<td class={{ numeric: model.columns[c]?.numeric }}>{cell}</td>
+									<td class={{ numeric: shown.model.columns[c]?.numeric }}>{cell}</td>
 								{/if}
 							{/each}
 						</tr>
@@ -121,12 +150,26 @@
 			</table>
 		{/if}
 	</div>
-	{#if !empty}
+	{#if !empty || changed}
 		<div class="table-pager">
-			<span class="table-range">
-				{(zoomed ? t.tableRangeZoomed : t.tableRange)(model.rowCount, range[0] + 1, range[1])}
-			</span>
-			{#if pageCount > 1}
+			<!-- Two flex items, not one line of text: a screen reader would run them together. -->
+			{#if !empty}
+				<span class="table-range">{rangeText}</span>
+			{/if}
+			{#if paused}
+				<span id={pausedId} class="table-paused">{t.tablePaused()}</span>
+			{/if}
+			{#if changed}
+				<button
+					type="button"
+					class="pause-button"
+					aria-pressed={paused !== null}
+					onclick={() => (paused = paused ? null : live)}
+				>
+					{t.tablePause()}
+				</button>
+			{/if}
+			{#if !empty && pageCount > 1}
 				<button
 					bind:this={prevButton}
 					type="button"
@@ -148,10 +191,12 @@
 			{/if}
 		</div>
 	{/if}
+	<div class="turned-to" role="status">{turnedTo}</div>
 </div>
 
 <style>
 	.chart-table {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		width: 100%;
@@ -166,7 +211,8 @@
 
 	/* Drawn outside the box: the sticky header row would cover an inset outline. */
 	.table-scroll:focus-visible,
-	.page-button:focus-visible {
+	.page-button:focus-visible,
+	.pause-button:focus-visible {
 		outline: var(--banto-border-width-strong) solid var(--banto-primary-hover);
 		outline-offset: 0;
 	}
@@ -187,8 +233,9 @@
 		color: var(--banto-text);
 	}
 
-	/* Visually hidden, still read: it names the table and the region. */
-	caption {
+	/* Visually hidden, still read: the caption names the table and the region. */
+	caption,
+	.turned-to {
 		position: absolute;
 		width: 1px;
 		height: 1px;
@@ -222,19 +269,22 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		justify-content: flex-end;
 		gap: var(--banto-space-2);
 		padding-top: var(--banto-space-1);
 		font-size: var(--banto-font-size-sm);
 		color: var(--banto-text-muted);
 	}
 
+	.table-pager > button:first-of-type {
+		margin-left: auto;
+	}
+
 	.table-range {
-		margin-right: auto;
 		font-variant-numeric: tabular-nums;
 	}
 
-	.page-button {
+	.page-button,
+	.pause-button {
 		padding: var(--banto-space-1) var(--banto-space-2);
 		font-size: var(--banto-font-size-sm);
 		color: var(--banto-text);
@@ -242,6 +292,16 @@
 		border: var(--banto-border-width) solid var(--banto-border);
 		border-radius: var(--banto-radius);
 		cursor: pointer;
+	}
+
+	.table-paused {
+		color: var(--banto-text);
+	}
+
+	.pause-button[aria-pressed='true'] {
+		color: var(--banto-on-solid);
+		background: var(--banto-primary-solid);
+		border-color: var(--banto-primary-solid);
 	}
 
 	.page-button[aria-disabled='true'] {
