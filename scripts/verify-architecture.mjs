@@ -257,6 +257,7 @@ const scaffoldTouched = () => (scaffoldTouchedCache ??= collectScaffoldTouchedFi
 		'crates/banto-core/src',
 		'crates/banto-storage/src',
 		'crates/banto-attachments/src',
+		'crates/banto-comments/src',
 		'crates/banto-admin-services/src'
 	];
 	for (const dir of dirs) {

@@ -1,0 +1,28 @@
+[package]
+name = "banto-comments"
+description = "Banto record comments: resource-agnostic service layer for the notes written on a record (Issue #1365, design docs/design/record-comments-design.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# PostgreSQL backend. Off by default so the crate stays SQLite-only in
+# ordinary builds. Same bridging shape as `banto-attachments`'s `postgres`
+# feature.
+postgres = ["banto-storage/postgres", "sqlx/postgres"]
+
+[dependencies]
+banto-core = { workspace = true }
+banto-storage = { workspace = true, features = ["sqlite"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "macros"] }
+serde = { workspace = true }
+# `BantoError::Conflict` carries the current comment as a `serde_json::Value`.
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# `rt-multi-thread`: the concurrent-update test runs two writers in parallel.
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
+tempfile = { workspace = true }
