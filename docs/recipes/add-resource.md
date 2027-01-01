@@ -121,7 +121,7 @@ pnpm banto add resource orders --dry-run             # 何を書くかだけを�
 #### 機械トークンを受ける（`machineTokens`）
 
 定義の一番上に `"machineTokens": true` を書くと、そのリソースの次の口が機械トークン
-（[利用方法](leaps-features.md)の #1295。サーバーに `BANTO_MACHINE_TOKENS=1` が要る）も受ける。
+（[利用方法](v15-features.md)の #1295。サーバーに `BANTO_MACHINE_TOKENS=1` が要る）も受ける。
 
 | 操作                                                 | 必要なロール |
 | ---------------------------------------------------- | ------------ |

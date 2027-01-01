@@ -1985,7 +1985,7 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 1. **A（Git 依存）**。参照を `v15.0.0` に揃えてロックファイルを更新する。ガントの選択は任意。添付の MIME で処理を分ける場合は、以前の SVG と新たな `image/svg+xml` の両方で原本を直接表示しない。ハードリンクで本体を共有することがあるので、保存ファイルを直接編集しない。
 2. **B（テンプレート）**。`git diff --stat v14.0.0 v15.0.0 -- apps/admin-template` で差分を確認する。各機能で `messages/{ja,en}.json` と `core`・サーバー・`src-tauri` の対応する変更も取り込む。
    - 監査 CSV は `src/lib/banto/` の `auditLogAdmin.ts`・`auditLogCsv.ts`・`csvFile.ts` と監査ログ画面。
-   - 端末と機械は `adminTransport.ts`・`deviceGrant.ts`・`machineTokensAdmin.ts`、セッション、ヘッダー、ログイン、アプリと設定のレイアウト、アカウント設定、文言管理の画面。設定は[利用方法](recipes/leaps-features.md)を参照。
+   - 端末と機械は `adminTransport.ts`・`deviceGrant.ts`・`machineTokensAdmin.ts`、セッション、ヘッダー、ログイン、アプリと設定のレイアウト、アカウント設定、文言管理の画面。設定は[利用方法](recipes/v15-features.md)を参照。
    - 添付は `attachmentsAdmin.ts`・`attachmentsClient.ts` と `ItemAttachments.svelte`。Wizard の見本は `ui-demo` 以下だけで、業務画面には不要。
 3. **C（DB）**。DB と添付を一緒に退避する。標準の 0020・0021 または共通認証参加用の 0009・0010 を確認する。自前の番号と重なる場合は取り込む側を次の空き番号にする。添付を外した場合は添付用索引を除く。起動時に適用し、旧版に戻すときは更新前の控えから両方を復元する（更新後の書き込みは失われる）。
 4. 画面とサーバーを再ビルドする。採用した機能ごとに、登録端末の再起動、機械トークンの失効、管理者以外の CSV 出力拒否、同一内容の添付を片方だけ削除した後の読み出しと SVG の静止画表示を確認する。
