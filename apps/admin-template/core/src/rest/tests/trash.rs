@@ -71,6 +71,9 @@ async fn bench() -> Bench {
             std::path::PathBuf::from("unused-in-tests").join("attachments"),
         ),
         // [scaffold:attachments] end
+        // [scaffold:comments] begin
+        comments: crate::comment_wiring::CommentsService::new(pool.clone()),
+        // [scaffold:comments] end
         audit: audit.clone(),
         events,
         origin: "rest",

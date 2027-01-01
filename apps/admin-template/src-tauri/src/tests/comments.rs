@@ -703,3 +703,118 @@ async fn a_pending_password_change_is_refused_by_the_comment_commands() {
     );
     assert_the_refusals_left_no_trace(state, "newcomer").await;
 }
+
+async fn comments_of(state: &AppState, item: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM record_comments WHERE resource = 'items' AND resource_id = ?",
+    )
+    .bind(item)
+    .fetch_one(state.resources.db().as_sqlite().unwrap())
+    .await
+    .unwrap()
+}
+
+/// The `detail` of the last audit row of `action` on `resource`.
+async fn last_detail(state: &AppState, resource: &str, action: &str) -> Value {
+    let mut rows = state
+        .audit
+        .list(ListParams::default())
+        .await
+        .expect("audit list")
+        .rows;
+    rows.retain(|row| row.resource == resource && row.action == action);
+    rows.sort_by_key(|row| row.id);
+    let row = rows.last().expect("an audit row");
+    serde_json::from_str(row.detail.as_deref().expect("a detail")).unwrap()
+}
+
+/// Design §4.4, the twin of REST's test of the same name: a delete that does
+/// not go to the trash - single and bulk - takes the comments of those items.
+#[tokio::test]
+async fn a_delete_without_the_trash_takes_the_items_comments() {
+    // Like `comments_state()`, but this state's items do not use the trash.
+    let with_trash = comments_state().await;
+    let state = AppState {
+        items: ItemsService::new(with_trash.resources.db().clone())
+            .with_events(with_trash.events.clone()),
+        ..with_trash
+    };
+    sign_in(&state, "alice").await;
+    for item in ["1", "1", "2", "3"] {
+        written(&state, item).await;
+    }
+    let mut events = state.events.subscribe();
+
+    assert_eq!(items_delete_body(&state, 1, None).await.unwrap(), None);
+    assert_eq!(comments_of(&state, "1").await, 0);
+    assert_eq!(comments_of(&state, "2").await, 1);
+    let detail = last_detail(&state, "items", "delete").await;
+    assert_eq!(detail["commentsRemoved"], json!(2));
+    assert!(!detail.to_string().contains(SECRET));
+    assert_eq!(
+        sent(&mut events),
+        [ServerEvent::ResourceChanged {
+            resource: "comments".to_string()
+        }]
+    );
+
+    let target = admin_template_core::items::BulkDeleteTarget::Ids {
+        items: vec![admin_template_core::items::BulkDeleteItem {
+            id: 2,
+            version: None,
+        }],
+    };
+    items_bulk_delete_body(&state, target).await.unwrap();
+    assert_eq!(comments_of(&state, "2").await, 0);
+    assert_eq!(comments_of(&state, "3").await, 1);
+    let detail = last_detail(&state, "items", "bulk_delete").await;
+    assert_eq!(detail["commentsRemoved"], json!(1));
+
+    // The sweep fails: the delete has succeeded all the same.
+    sqlx::query("ALTER TABLE record_comments RENAME TO record_comments_away")
+        .execute(state.resources.db().as_sqlite().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(items_delete_body(&state, 3, None).await.unwrap(), None);
+    let detail = last_detail(&state, "items", "delete").await;
+    assert!(detail.get("commentsRemoved").is_none());
+}
+
+/// Design §4.4, the twin of REST's test of the same name: in the trash the
+/// comments stay, a restore shows them again, and the purge takes them.
+#[tokio::test]
+async fn the_trash_keeps_the_comments_until_the_purge() {
+    let state = comments_state().await;
+    sign_in(&state, "alice").await;
+    for item in ["1", "2"] {
+        written(&state, item).await;
+    }
+
+    let deleted = items_delete_body(&state, 1, None).await.unwrap();
+    let trash_id = deleted.expect("a trash id").trash_id;
+    assert_eq!(comments_of(&state, "1").await, 1);
+    let detail = last_detail(&state, "items", "delete").await;
+    assert!(detail.get("commentsRemoved").is_none());
+    let hidden = comments_list_body(&state, "items", "1", None).await;
+    assert!(is_missing_parent(&hidden.unwrap_err(), "1"));
+
+    items_restore_body(&state, vec![trash_id]).await.unwrap();
+    let page = comments_list_body(&state, "items", "1", None)
+        .await
+        .unwrap();
+    assert_eq!(page.rows.len(), 1);
+
+    let deleted = items_delete_body(&state, 1, None).await.unwrap();
+    let trash_id = deleted.expect("a trash id").trash_id;
+    sign_in(&state, "manager").await;
+    let answer = trash_purge_body(&state, vec![trash_id]).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(answer).unwrap(),
+        json!({ "purged": 1, "attachmentsPending": 0 })
+    );
+    assert_eq!(comments_of(&state, "1").await, 0);
+    assert_eq!(comments_of(&state, "2").await, 1);
+    let detail = last_detail(&state, "items", "purge").await;
+    assert_eq!(detail["commentsRemoved"], json!(1));
+    assert!(!detail.to_string().contains(SECRET));
+}

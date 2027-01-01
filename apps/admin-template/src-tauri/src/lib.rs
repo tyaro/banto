@@ -1511,6 +1511,11 @@ async fn items_delete_body(
     version: Option<i64>,
 ) -> Result<Option<admin_template_core::items::DeleteResult>, BantoError> {
     let actor = require_role(state, Role::Editor, "items").await?;
+    // [scaffold:comments] begin
+    // Before the delete: what it leaves is not forgotten if the request is
+    // dropped after it.
+    let leftovers = admin_template_core::comment_wiring::CommentLeftovers::possible(&state.items);
+    // [scaffold:comments] end
     let deleted = state
         .items
         .delete_as(id, version, Some(&actor.actor.username))
@@ -1524,6 +1529,19 @@ async fn items_delete_body(
         None => sweep_item_attachments(&state.attachments, id).await,
     };
     let detail = admin_template_core::items::item_delete_detail(&deleted.item, sweep);
+    // [scaffold:comments] begin
+    // Its comments go with it too, unless it went to the trash (#1365).
+    let detail = match deleted.trash_id {
+        Some(_) => {
+            leftovers.none();
+            detail
+        }
+        None => {
+            admin_template_core::comment_wiring::sweep_items_comments(leftovers, &[id], detail)
+                .await
+        }
+    };
+    // [scaffold:comments] end
     record_ok(
         &state.audit,
         &actor,
@@ -1562,6 +1580,11 @@ async fn items_bulk_delete_body(
     target: admin_template_core::items::BulkDeleteTarget,
 ) -> Result<admin_template_core::items::BulkDeleteResult, BantoError> {
     let actor = require_role(state, Role::Editor, "items").await?;
+    // [scaffold:comments] begin
+    // Before the delete: what it leaves is not forgotten if the request is
+    // dropped after it.
+    let leftovers = admin_template_core::comment_wiring::CommentLeftovers::possible(&state.items);
+    // [scaffold:comments] end
     let deleted = state
         .items
         .bulk_delete_as(&target, Some(&actor.actor.username))
@@ -1580,6 +1603,22 @@ async fn items_bulk_delete_body(
         }
     };
     let detail = admin_template_core::items::item_bulk_delete_detail(&target, &deleted.ids, sweep);
+    // [scaffold:comments] begin
+    let detail = match deleted.trash_ids {
+        Some(_) => {
+            leftovers.none();
+            detail
+        }
+        None => {
+            admin_template_core::comment_wiring::sweep_items_comments(
+                leftovers,
+                &deleted.ids,
+                detail,
+            )
+            .await
+        }
+    };
+    // [scaffold:comments] end
     record_ok(
         &state.audit,
         &actor,
@@ -7874,6 +7913,9 @@ pub fn run() {
                 // [scaffold:attachments] begin
                 attachments: attachments.clone(),
                 // [scaffold:attachments] end
+                // [scaffold:comments] begin
+                comments: CommentsService::new(resources.db().clone()),
+                // [scaffold:comments] end
                 audit: audit.clone(),
                 events: events.clone(),
                 origin: "tauri",

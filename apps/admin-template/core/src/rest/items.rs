@@ -124,6 +124,11 @@ async fn items_delete(
     // (`bad_request`), not axum's plain-text rejection.
     let axum::extract::Query(query) =
         query.map_err(|err| banto_core::BantoError::BadRequest(err.body_text()))?;
+    // [scaffold:comments] begin
+    // Before the delete: what it leaves is not forgotten if the request is
+    // dropped after it.
+    let leftovers = crate::comment_wiring::CommentLeftovers::possible(&state.items);
+    // [scaffold:comments] end
     let deleted = state
         .items
         .delete_as(id, query.version, Some(&actor.username))
@@ -135,13 +140,24 @@ async fn items_delete(
         Some(_) => None,
         None => crate::attachment_wiring::sweep_item_attachments(&state.attachments, id).await,
     };
+    let detail = crate::items::item_delete_detail(&deleted.item, sweep);
+    // [scaffold:comments] begin
+    // Its comments go with it too, unless it went to the trash (#1365).
+    let detail = match deleted.trash_id {
+        Some(_) => {
+            leftovers.none();
+            detail
+        }
+        None => crate::comment_wiring::sweep_items_comments(leftovers, &[id], detail).await,
+    };
+    // [scaffold:comments] end
     record_write(
         &state.audit,
         &actor,
         "delete",
         "items",
         Some(&id.to_string()),
-        Some(crate::items::item_delete_detail(&deleted.item, sweep)),
+        Some(detail),
     )
     .await;
     let mut response = axum::response::IntoResponse::into_response(StatusCode::NO_CONTENT);
@@ -170,6 +186,11 @@ async fn items_bulk_delete(
     axum::Extension(actor): axum::Extension<AuditActor>,
     Json(target): Json<crate::items::BulkDeleteTarget>,
 ) -> Result<Json<crate::items::BulkDeleteResult>, ApiError> {
+    // [scaffold:comments] begin
+    // Before the delete: what it leaves is not forgotten if the request is
+    // dropped after it.
+    let leftovers = crate::comment_wiring::CommentLeftovers::possible(&state.items);
+    // [scaffold:comments] end
     let deleted = state
         .items
         .bulk_delete_as(&target, Some(&actor.username))
@@ -185,6 +206,15 @@ async fn items_bulk_delete(
         }
     };
     let detail = crate::items::item_bulk_delete_detail(&target, &deleted.ids, sweep);
+    // [scaffold:comments] begin
+    let detail = match deleted.trash_ids {
+        Some(_) => {
+            leftovers.none();
+            detail
+        }
+        None => crate::comment_wiring::sweep_items_comments(leftovers, &deleted.ids, detail).await,
+    };
+    // [scaffold:comments] end
     record_write(
         &state.audit,
         &actor,

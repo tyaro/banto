@@ -16,25 +16,44 @@
 //!
 //! 1. mark the rows (`TrashService::begin_purge*`): from here they cannot be
 //!    restored, are not listed, and hold nothing of the record;
-//! 2. remove what hangs on each record (its attachments, files first);
-//! 3. delete a marked row only once it has been marked for 24 hours AND no
-//!    attachment row of its record is left (`TrashService::finish_purge`).
+//! 2. remove what hangs on each record (its attachments, files first, and its
+//!    comments);
+//! 3. delete a marked row only once it has been marked for 24 hours AND
+//!    nothing of step 2 is left (`TrashService::finish_purge`).
 //!
 //! Step 1 is committed before step 2 starts, so nothing after it can be
 //! undone, and a failure after it is never an error of the request: the
 //! answer says how many records still have attachments to remove, and every
 //! clean-up repeats steps 2 and 3 for every marked row until it is gone.
+//! Comments that could not be removed are not in the answer: they are logged
+//! and the row stays marked for the next clean-up, like a failed step.
+//!
+//! A clean-up also removes the **strays**: what hangs on a record that is
+//! neither in its table nor in the trash (the comments of a record deleted
+//! without the trash whose sweep failed, or written while it was deleted -
+//! `comment_wiring::sweep_stray_comments`).
 //!
 //! ## When the clean-up runs
 //!
-//! No timer (design section 7). It runs once at startup, before every read of
-//! the list, and after a row went into the trash when the last clean-up of
-//! this process began at least [`CLEANUP_INTERVAL`] ago. The last one is
-//! [`TrashWiring::run`], which both servers spawn once: it follows the
-//! `trash` event the services send after their commit, so **the delete's
+//! No timer while nothing is left to do (design section 7). It runs once at
+//! startup, before every read of the list, and after a row went into the
+//! trash when the last clean-up of this process began at least
+//! [`CLEANUP_INTERVAL`] ago. The last one is [`TrashWiring::run`], which both
+//! servers spawn once: it follows the `trash` event the services send after
+//! their commit (and the `comments` event, for the strays), so **the delete's
 //! answer never waits for a clean-up** and a delete is never failed by one. (A
 //! restore and a purge send the same event; a clean-up after them is
-//! harmless.) A clean-up never returns an error: what fails is logged to
+//! harmless.)
+//!
+//! Work that is known to be left does not wait for another event: when an
+//! event came before the interval was over, when another clean-up was
+//! running, or when a clean-up or a purge failed, left attachments or was
+//! dropped half-way, `run` wakes once the interval is over and tries again -
+//! every interval while something is left. Once a clean-up left nothing,
+//! `run` waits for events only. The
+//! events a clean-up sends itself do not start another one.
+//!
+//! A clean-up never returns an error: what fails is logged to
 //! stderr and left to the next run. Running it twice at once - in this
 //! process or in two processes on one database - is harmless: a row is marked
 //! by exactly one run, removing a file that is gone counts as removed, and
@@ -45,15 +64,20 @@
 //! `action: "purge"`. The admin's request writes one row (the route / command
 //! does, with [`Purged`]'s parts). A clean-up writes one row without an actor,
 //! and only when it did something new: it marked rows, or it removed
-//! attachments. A marked row comes back from `pending_purges` at every
-//! clean-up for 24 hours; it is in the `ids` of the one run that marked it
-//! and of no later one. Attachments that go later are counted in the
+//! attachments or comments. A marked row comes back from `pending_purges` at
+//! every clean-up for 24 hours; it is in the `ids` of the one run that marked
+//! it and of no later one. Attachments that go later are counted in the
 //! `attachmentsRemoved` of the run that removed them (`count` is then 0).
-//! Nothing of a copy, and no record's name, is in any `detail`.
+//! `commentsRemoved` (only when not 0) counts the comments of the purged
+//! records and, in a clean-up, the strays. Nothing of a copy, no record's
+//! name and nothing of a comment is in any `detail`.
 
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -66,7 +90,7 @@ use banto_core::{BantoError, ListParams, ListResult};
 use banto_server::ServerEvent;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Notify};
 
 use crate::audit::AuditLogService;
 // [scaffold:items] begin
@@ -88,7 +112,8 @@ pub const MAX_PURGE_ROWS: usize = 1_000;
 pub const PURGE_AUDIT_IDS: usize = 100;
 
 /// A clean-up that follows a row going into the trash runs only when the
-/// last clean-up of this process began at least this long ago.
+/// last clean-up of this process began at least this long ago. Also how long
+/// [`TrashWiring::run`] waits before it tries again what was left.
 pub const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// What one sweep did to what hangs on a purged record.
@@ -99,6 +124,12 @@ pub struct Leftovers {
     /// Attachment rows the record still has (a file could not be removed, or
     /// the attachment is too young - `AttachmentsService::purge_for_record`).
     pub remaining: u64,
+    /// Comments removed.
+    pub comments_removed: u64,
+    /// Something that is not an attachment could not be removed (the sweep
+    /// logged it): the row stays marked for the next clean-up, but it is not
+    /// one of the answer's `attachmentsPending`.
+    pub unfinished: bool,
 }
 
 type SweepFuture = Pin<Box<dyn Future<Output = Result<Leftovers, BantoError>> + Send>>;
@@ -117,11 +148,59 @@ fn attachment_sweep(attachments: AttachmentsService) -> Sweep {
             Ok(Leftovers {
                 removed: purge.removed,
                 remaining: purge.remaining(),
+                ..Leftovers::default()
             })
         })
     })
 }
 // [scaffold:attachments] end
+// [scaffold:comments] begin
+/// The record's comments. A failure is logged here and keeps the row marked
+/// (`unfinished`), so it never shows as attachments that are pending.
+fn comment_sweep(comments: crate::comment_wiring::CommentsService) -> Sweep {
+    Arc::new(move |row: PurgedRow, _now: SystemTime| {
+        let comments = comments.clone();
+        Box::pin(async move {
+            let swept = crate::comment_wiring::sweep_record_comments(
+                &comments,
+                &row.resource,
+                &[row.resource_id],
+            )
+            .await;
+            Ok(Leftovers {
+                comments_removed: swept.removed,
+                unfinished: swept.failed,
+                ..Leftovers::default()
+            })
+        })
+    })
+}
+
+/// The comments whose record is neither in its table nor in the trash.
+fn stray_comments(db: banto_storage::Db) -> Stray {
+    Stray {
+        resource: crate::comment_wiring::RESOURCE,
+        sweep: Arc::new(move || {
+            let db = db.clone();
+            Box::pin(async move { crate::comment_wiring::sweep_stray_comments(&db).await })
+        }),
+    }
+}
+// [scaffold:comments] end
+
+type StrayFuture = Pin<Box<dyn Future<Output = Result<u64, BantoError>> + Send>>;
+/// Removes one kind of thing that hangs on records which are gone without a
+/// trash row, and says how many it removed. Must never remove what hangs on
+/// a record that is in the trash or being restored, and must be safe to
+/// repeat and to run twice at once.
+#[derive(Clone)]
+struct Stray {
+    /// The resource the removed rows are of. Its event is sent when some were
+    /// removed, and [`TrashWiring::run`] follows it: a delete without the
+    /// trash sends it when its own sweep failed.
+    resource: &'static str,
+    sweep: Arc<dyn Fn() -> StrayFuture + Send + Sync>,
+}
 
 /// The handles [`TrashWiring::new`] is built from. Every field is required,
 /// so the two servers cannot assemble the trash differently.
@@ -135,6 +214,9 @@ pub struct TrashParts {
     // [scaffold:attachments] begin
     pub attachments: AttachmentsService,
     // [scaffold:attachments] end
+    // [scaffold:comments] begin
+    pub comments: crate::comment_wiring::CommentsService,
+    // [scaffold:comments] end
     pub audit: AuditLogService,
     pub events: broadcast::Sender<ServerEvent>,
     /// `origin` of the clean-up's audit rows, which have no caller: the
@@ -213,10 +295,12 @@ pub struct PurgeRequest {
 
 /// Wire result of a purge, the same on REST and Tauri. The two counts add up
 /// to the number of rows asked for; none of them can be restored any more.
+/// A record whose comments could not be removed yet counts as `purged` (the
+/// clean-up goes on with them; nothing of it is shown).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PurgeResult {
-    /// Records removed for good with nothing left behind.
+    /// Records removed for good with no attachment left behind.
     pub purged: usize,
     /// Records removed for good whose attachments are not all gone yet (a
     /// file could not be removed, or an attachment is less than 24 hours
@@ -272,8 +356,14 @@ fn record_id_value(resource_id: &str) -> Value {
 /// restore's `ids`), at most [`PURGE_AUDIT_IDS`]; rows of more than one
 /// resource are listed as `records: [{ resource, id }]` under the entity
 /// [`RESOURCE`] instead. `attachmentsRemoved` is always there;
-/// `attachmentsPending` (records with attachments left) only when not 0.
-fn purge_audit(rows: &[PurgedRow], attachments_removed: u64, pending: usize) -> PurgeAudit {
+/// `attachmentsPending` (records with attachments left) and `commentsRemoved`
+/// only when not 0.
+fn purge_audit(
+    rows: &[PurgedRow],
+    attachments_removed: u64,
+    pending: usize,
+    comments_removed: u64,
+) -> PurgeAudit {
     let resources: BTreeSet<&str> = rows.iter().map(|row| row.resource.as_str()).collect();
     let single = match (resources.len(), resources.first()) {
         (1, Some(resource)) => Some((*resource).to_string()),
@@ -296,6 +386,9 @@ fn purge_audit(rows: &[PurgedRow], attachments_removed: u64, pending: usize) -> 
     if pending > 0 {
         detail["attachmentsPending"] = json!(pending);
     }
+    if comments_removed > 0 {
+        detail["commentsRemoved"] = json!(comments_removed);
+    }
     let entity_id = match (rows, &single) {
         ([row], Some(_)) => Some(row.resource_id.clone()),
         _ => None,
@@ -312,10 +405,16 @@ fn purge_audit(rows: &[PurgedRow], attachments_removed: u64, pending: usize) -> 
 struct SweepPass {
     /// Attachments removed in this pass.
     removed: u64,
-    /// Trash ids of the rows whose record has no attachment row left.
+    /// Comments removed in this pass.
+    comments_removed: u64,
+    /// Trash ids of the rows whose record has nothing left.
     clean: Vec<i64>,
-    /// Rows whose record still has one (or could not be looked at).
+    /// Rows whose record still has an attachment row (or whose attachments
+    /// could not be looked at).
     pending: usize,
+    /// Rows with something else left (`Leftovers::unfinished`), whether or not
+    /// they are `pending` too.
+    unfinished: usize,
 }
 
 /// What one [`TrashWiring::cleanup`] did (for the log and the tests).
@@ -329,6 +428,8 @@ pub struct CleanupReport {
     pub finished: u64,
     /// Marked rows whose record still has attachments after this run.
     pub attachments_pending: usize,
+    /// Comments this run removed: of every marked row, and the strays.
+    pub comments_removed: u64,
     /// A step failed (logged); the next run goes on.
     pub failed: bool,
 }
@@ -339,6 +440,49 @@ struct CleanupState {
     running: tokio::sync::Mutex<()>,
     /// When the last clean-up of this process began.
     last: Mutex<Option<SystemTime>>,
+    /// Work is known to be left: a clean-up was skipped or failed, or the
+    /// sweep of a purge did. [`TrashWiring::run`] then goes again once the
+    /// interval is over, without an event. Counts how often that was said.
+    left: AtomicU64,
+    /// The value `left` had when the last clean-up that went through BEGAN:
+    /// what was left while it ran may have come too late for it, so it stays
+    /// left. (Nothing is taken back at the beginning: a clean-up may be
+    /// dropped half-way, with the request that asked for the list.)
+    settled: AtomicU64,
+    /// Wakes [`TrashWiring::run`] to look at `left` again.
+    rearm: Notify,
+    /// Followed events the clean-ups sent and `run` has not received yet:
+    /// `run` passes over that many, so a clean-up does not start the next.
+    echoes: Mutex<usize>,
+    // The tests that read it go with `pnpm scaffold` in some presets.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    runs: std::sync::atomic::AtomicUsize,
+}
+
+/// Work that has begun. Dropped before it is `settled` - it failed, left
+/// something, or its request was dropped - it is work that is left
+/// ([`TrashWiring::leave_unfinished`]).
+struct UnsettledWork<'a> {
+    wiring: &'a TrashWiring,
+    settled: bool,
+}
+
+impl<'a> UnsettledWork<'a> {
+    fn new(wiring: &'a TrashWiring) -> Self {
+        Self {
+            wiring,
+            settled: false,
+        }
+    }
+}
+
+impl Drop for UnsettledWork<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.wiring.leave_unfinished();
+        }
+    }
 }
 
 /// The trash as both paths use it. `Clone` is cheap and shares the clean-up's
@@ -347,10 +491,15 @@ struct CleanupState {
 pub struct TrashWiring {
     trash: TrashService,
     audit: AuditLogService,
-    events: broadcast::Sender<ServerEvent>,
+    /// Weak, so that [`TrashWiring::run`] does not keep the channel open by
+    /// itself.
+    events: broadcast::WeakSender<ServerEvent>,
     origin: &'static str,
     resources: Arc<[String]>,
     sweeps: Arc<[Sweep]>,
+    strays: Arc<[Stray]>,
+    /// [`CLEANUP_INTERVAL`]; shorter in tests only.
+    interval: Duration,
     state: Arc<CleanupState>,
 }
 
@@ -376,21 +525,76 @@ impl TrashWiring {
             // [scaffold:attachments] begin
             attachment_sweep(parts.attachments),
             // [scaffold:attachments] end
+            // [scaffold:comments] begin
+            comment_sweep(parts.comments),
+            // [scaffold:comments] end
+        ];
+        let strays: Vec<Stray> = vec![
+            // What may be left hanging on a record that is gone for good.
+            // [scaffold:comments] begin
+            stray_comments(parts.resources.db().clone()),
+            // [scaffold:comments] end
         ];
         Self {
             // #1357: like the lists the rows come from. The screen's `title`
             // column says `searchFold` too.
             trash: TrashService::new(parts.resources.db().clone()).with_folded_search(),
             audit: parts.audit,
-            events: parts.events,
+            events: parts.events.downgrade(),
             origin: parts.origin,
             resources: resources.into(),
             sweeps: sweeps.into(),
+            strays: strays.into(),
+            interval: CLEANUP_INTERVAL,
             state: Arc::new(CleanupState {
                 running: tokio::sync::Mutex::new(()),
                 last: Mutex::new(None),
+                left: AtomicU64::new(0),
+                settled: AtomicU64::new(0),
+                rearm: Notify::new(),
+                echoes: Mutex::new(0),
+                #[cfg(test)]
+                runs: std::sync::atomic::AtomicUsize::new(0),
             }),
         }
+    }
+
+    /// TESTS ONLY: another interval than [`CLEANUP_INTERVAL`], so a test of
+    /// [`TrashWiring::run`] does not wait for an hour.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn with_cleanup_interval(mut self, interval: Duration) -> Self {
+        self.interval = interval;
+        self
+    }
+
+    /// TESTS ONLY: the first sweep of a row never ends (the later ones are
+    /// the usual ones), so a test can drop a purge or a clean-up after the
+    /// row is marked.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn with_a_first_sweep_that_hangs(mut self) -> Self {
+        let hung = Arc::new(AtomicBool::new(false));
+        let hang: Sweep = Arc::new(move |_row: PurgedRow, _now: SystemTime| {
+            let first = !hung.swap(true, Ordering::SeqCst);
+            Box::pin(async move {
+                if first {
+                    std::future::pending::<()>().await;
+                }
+                Ok(Leftovers::default())
+            })
+        });
+        self.sweeps = std::iter::once(hang)
+            .chain(self.sweeps.iter().cloned())
+            .collect();
+        self
+    }
+
+    /// TESTS ONLY: how many clean-ups this process has begun.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn cleanup_runs(&self) -> usize {
+        self.state.runs.load(Ordering::SeqCst)
     }
 
     /// Which resources' deletes go to the trash (any signed-in role may ask;
@@ -436,6 +640,8 @@ impl TrashWiring {
     /// request has succeeded**: the records cannot be restored any more.
     /// Their attachments are removed next; what could not be removed is not
     /// an error but `attachments_pending`, and the clean-up goes on with it.
+    /// Their comments go too; if that fails, the record is `purged` all the
+    /// same and [`TrashWiring::run`] tries again (module doc).
     /// The trash rows themselves stay, marked and empty, for 24 hours.
     ///
     /// Sends `ResourceChanged` for each resource and for `trash`.
@@ -456,21 +662,26 @@ impl TrashWiring {
                 "一度に完全に消せるのは{MAX_PURGE_ROWS}件までです"
             )));
         }
+        // From before the marking: once it is committed the records are gone,
+        // and the request may be dropped at any `await` after that.
+        let mut work = UnsettledWork::new(self);
         let rows = self.trash.begin_purge(trash_ids, now).await?;
         let pass = self.sweep(&rows, now).await;
-        self.notify_purged(&rows);
+        work.settled = pass.unfinished == 0 && pass.pending == 0;
+        self.notify_purged(&rows, false);
         Ok(Purged {
             result: PurgeResult {
-                purged: pass.clean.len(),
+                purged: rows.len() - pass.pending,
                 attachments_pending: pass.pending,
             },
-            audit: purge_audit(&rows, pass.removed, pass.pending),
+            audit: purge_audit(&rows, pass.removed, pass.pending, pass.comments_removed),
         })
     }
 
     /// One clean-up as of `now` (pass `SystemTime::now()`): mark the rows
-    /// past the retention period, remove the attachments of every marked row
-    /// again, and delete the marked rows that are done (module doc). Waits
+    /// past the retention period, remove what hangs on every marked row
+    /// again, delete the marked rows that are done, and remove the strays
+    /// (module doc). Waits
     /// for a clean-up that is running in this process, then runs. Never an
     /// error: a failed step is logged and `failed` is set.
     pub async fn cleanup(&self, now: SystemTime) -> CleanupReport {
@@ -481,44 +692,141 @@ impl TrashWiring {
     /// [`TrashWiring::cleanup`] if the last one of this process began at
     /// least [`CLEANUP_INTERVAL`] before `now` (or `now` is before it: the
     /// clock was set back). `None` when it is not due, or when one is running
-    /// right now - that one does the work.
+    /// right now - that one does the work. Whoever asked had a reason, so a
+    /// `None` is remembered as work that is left ([`TrashWiring::run`]).
     pub async fn cleanup_if_due(&self, now: SystemTime) -> Option<CleanupReport> {
+        if self.due_in(now).is_zero() {
+            if let Ok(_running) = self.state.running.try_lock() {
+                return Some(self.cleanup_locked(now).await);
+            }
+        }
+        self.leave_unfinished();
+        None
+    }
+
+    /// How long after `now` the next clean-up is due: nothing when none has
+    /// run, or when the last one began after `now` (the clock was set back).
+    fn due_in(&self, now: SystemTime) -> Duration {
         let last = *self
             .state
             .last
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let due = match last {
-            None => true,
-            Some(last) => now
-                .duration_since(last)
-                .map(|since| since >= CLEANUP_INTERVAL)
-                .unwrap_or(true),
-        };
-        if !due {
-            return None;
+        match last.map(|last| now.duration_since(last)) {
+            Some(Ok(since)) => self.interval.saturating_sub(since),
+            None | Some(Err(_)) => Duration::ZERO,
         }
-        let _running = self.state.running.try_lock().ok()?;
-        Some(self.cleanup_locked(now).await)
+    }
+
+    /// Work is left that no event will announce: [`TrashWiring::run`] goes
+    /// again once the interval is over.
+    fn leave_unfinished(&self) {
+        self.state.left.fetch_add(1, Ordering::SeqCst);
+        self.state.rearm.notify_one();
+    }
+
+    fn work_is_left(&self) -> bool {
+        self.state.left.load(Ordering::SeqCst) != self.state.settled.load(Ordering::SeqCst)
     }
 
     /// The clean-ups nobody asks for: one now (the startup's), then one
-    /// whenever a `trash` event arrives and it is due
-    /// ([`TrashWiring::cleanup_if_due`]). Each server spawns this once, with a
+    /// whenever a followed event arrives - `trash`, or the resource of a
+    /// stray sweep (`comments`) - and it is due
+    /// ([`TrashWiring::cleanup_if_due`]). While work is known to be left
+    /// (module doc) it also goes again when the interval is over; otherwise
+    /// it waits for events only. Each server spawns this once, with a
     /// receiver subscribed BEFORE its first request can be served. Returns
-    /// when every sender is gone.
+    /// when every sender is gone, also in the middle of a wait.
     pub async fn run(self, mut events: broadcast::Receiver<ServerEvent>) {
+        // What a clean-up sent before `events` existed never arrives here.
+        self.forget_echoes();
         self.cleanup(SystemTime::now()).await;
         loop {
-            match events.recv().await {
-                Ok(ServerEvent::ResourceChanged { resource }) if resource == RESOURCE => {}
-                Ok(_) => continue,
-                // Events were missed; one of them may have been the trash's.
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => return,
+            let retry = self.work_is_left().then(|| self.due_in(SystemTime::now()));
+            let retry = async {
+                match retry {
+                    Some(wait) => tokio::time::sleep(wait).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                event = events.recv() => match event {
+                    Ok(ServerEvent::ResourceChanged { resource }) if self.follows(&resource) => {
+                        if self.take_echo() {
+                            continue;
+                        }
+                    }
+                    Ok(_) => continue,
+                    // Events were missed; one of them may have been followed,
+                    // and the echoes among them are no longer to come.
+                    Err(broadcast::error::RecvError::Lagged(_)) => self.forget_echoes(),
+                    Err(broadcast::error::RecvError::Closed) => return,
+                },
+                // More is left: work out the wait again.
+                _ = self.state.rearm.notified() => continue,
+                _ = retry => {
+                    // One that is running may settle it. Waiting for it also
+                    // keeps a clock that was set back (due at once, but the
+                    // lock is taken) from spinning here.
+                    drop(self.state.running.lock().await);
+                    if !self.work_is_left() {
+                        continue;
+                    }
+                }
             }
             self.cleanup_if_due(SystemTime::now()).await;
         }
+    }
+
+    fn follows(&self, resource: &str) -> bool {
+        resource == RESOURCE || self.strays.iter().any(|stray| stray.resource == resource)
+    }
+
+    /// Sends `ResourceChanged` for `resource`. Nobody listening is not an
+    /// error. `true` when [`TrashWiring::run`] will receive it as a followed
+    /// event.
+    fn announce(&self, resource: &str) -> bool {
+        let sent = self.events.upgrade().is_some_and(|events| {
+            events
+                .send(ServerEvent::ResourceChanged {
+                    resource: resource.to_string(),
+                })
+                .is_ok()
+        });
+        sent && self.follows(resource)
+    }
+
+    /// [`TrashWiring::announce`] from inside a clean-up: `run` passes over
+    /// the event instead of starting the next clean-up for it.
+    fn announce_from_cleanup(&self, resource: &str) {
+        // Counted before it is sent, so `run` cannot receive it first.
+        let mut echoes = self
+            .state
+            .echoes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.announce(resource) {
+            *echoes += 1;
+        }
+    }
+
+    fn take_echo(&self) -> bool {
+        let mut echoes = self
+            .state
+            .echoes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let echo = *echoes > 0;
+        *echoes = echoes.saturating_sub(1);
+        echo
+    }
+
+    fn forget_echoes(&self) {
+        *self
+            .state
+            .echoes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = 0;
     }
 
     async fn cleanup_locked(&self, now: SystemTime) -> CleanupReport {
@@ -527,6 +835,12 @@ impl TrashWiring {
             .last
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(now);
+        #[cfg(test)]
+        self.state.runs.fetch_add(1, Ordering::SeqCst);
+        let left = self.state.left.load(Ordering::SeqCst);
+        // Also when this is dropped half-way (the request that reads the list
+        // may be).
+        let mut work = UnsettledWork::new(self);
         let mut report = CleanupReport::default();
         // Batch by batch, each committed when it is returned. A batch that
         // fails ends the marking for this run, but not the run: the batches
@@ -546,13 +860,15 @@ impl TrashWiring {
         }
         report.expired = expired.len();
         if !expired.is_empty() {
-            self.notify_purged(&expired);
+            self.notify_purged(&expired, true);
         }
         match self.trash.pending_purges().await {
             Ok(marked) => {
                 let pass = self.sweep(&marked, now).await;
                 report.attachments_removed = pass.removed;
                 report.attachments_pending = pass.pending;
+                report.comments_removed = pass.comments_removed;
+                report.failed |= pass.unfinished > 0;
                 match self.trash.finish_purge(&pass.clean, now).await {
                     Ok(finished) => report.finished = finished,
                     Err(err) => {
@@ -568,13 +884,32 @@ impl TrashWiring {
                 report.failed = true;
             }
         }
+        // After the marked rows: a row in the trash table, marked or not,
+        // keeps what hangs on its record out of the strays.
+        for stray in self.strays.iter() {
+            match (stray.sweep)().await {
+                Ok(0) => {}
+                Ok(removed) => {
+                    report.comments_removed += removed;
+                    self.announce_from_cleanup(stray.resource);
+                }
+                Err(err) => {
+                    eprintln!(
+                        "banto: ごみ箱の掃除: 取り残された {} を片付けられませんでした: {err}",
+                        stray.resource
+                    );
+                    report.failed = true;
+                }
+            }
+        }
         // One row, and only for something new (module doc): rows this run
-        // marked, or attachments this run removed.
-        if report.expired > 0 || report.attachments_removed > 0 {
+        // marked, or attachments or comments this run removed.
+        if report.expired > 0 || report.attachments_removed > 0 || report.comments_removed > 0 {
             let entry = purge_audit(
                 &expired,
                 report.attachments_removed,
                 report.attachments_pending,
+                report.comments_removed,
             );
             banto_server::routes::record_write_as(
                 &self.audit,
@@ -587,6 +922,12 @@ impl TrashWiring {
             )
             .await;
         }
+        // Attachments that are left are not a failure of this run, but they
+        // are work: the file may be free again, or old enough, by the next.
+        if !report.failed && report.attachments_pending == 0 {
+            self.state.settled.store(left, Ordering::SeqCst);
+            work.settled = true;
+        }
         report
     }
 
@@ -598,11 +939,14 @@ impl TrashWiring {
         for row in rows {
             let mut remaining = 0;
             let mut failed = false;
+            let mut unfinished = false;
             for sweep in self.sweeps.iter() {
                 match sweep(row.clone(), now).await {
                     Ok(leftovers) => {
                         pass.removed += leftovers.removed;
                         remaining += leftovers.remaining;
+                        pass.comments_removed += leftovers.comments_removed;
+                        unfinished |= leftovers.unfinished;
                     }
                     Err(err) => {
                         eprintln!(
@@ -613,9 +957,12 @@ impl TrashWiring {
                     }
                 }
             }
+            if unfinished {
+                pass.unfinished += 1;
+            }
             if failed || remaining > 0 {
                 pass.pending += 1;
-            } else {
+            } else if !unfinished {
                 pass.clean.push(row.id);
             }
         }
@@ -624,12 +971,14 @@ impl TrashWiring {
 
     /// Rows left the list: each resource's screens and the trash screen read
     /// again (design section 5). Nobody listening is not an error.
-    fn notify_purged(&self, rows: &[PurgedRow]) {
+    fn notify_purged(&self, rows: &[PurgedRow], from_cleanup: bool) {
         let resources: BTreeSet<&str> = rows.iter().map(|row| row.resource.as_str()).collect();
         for resource in resources.into_iter().chain([RESOURCE]) {
-            let _ = self.events.send(ServerEvent::ResourceChanged {
-                resource: resource.to_string(),
-            });
+            if from_cleanup {
+                self.announce_from_cleanup(resource);
+            } else {
+                self.announce(resource);
+            }
         }
     }
 }

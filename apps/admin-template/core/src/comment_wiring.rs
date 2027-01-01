@@ -11,7 +11,8 @@
 //! A comment belongs to a parent record (`resource` + `resource_id`). The
 //! three functions a derived app rewrites are next to each other below:
 //!
-//! - [`validate_comment_parent`] - which parents a comment may hang on.
+//! - [`COMMENT_PARENTS`] and [`validate_comment_parent`] - which parents a
+//!   comment may hang on, and the table each is in.
 //! - [`authorize_comment_read`] - who may read a parent's comments.
 //! - [`authorize_comment_write`] - who may write, edit or delete them.
 //!
@@ -42,8 +43,20 @@
 //! account (a grant, the no-login desktop session, the built-in `admin`) has
 //! none: it can write, but it is nobody's writer - not even of what it wrote
 //! (ADR-0034 and ADR-0042, the addenda of 2027-01-01).
+//!
+//! # When the parent goes
+//!
+//! Design §4.4. In the trash the comments stay (a restore shows them again).
+//! A parent removed for good takes them along: the purge of a trash row
+//! (`trash_wiring`'s sweeps) and a delete that did not go to the trash
+//! ([`sweep_items_comments`], from both paths) call
+//! [`sweep_record_comments`]. Neither fails the delete. What they leave - and
+//! a comment written while its parent was deleted - is a stray:
+//! [`sweep_stray_comments`] removes it in the trash's clean-up.
 
 use banto_core::BantoError;
+use banto_server::ServerEvent;
+use banto_storage::{Db, Dialect};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -98,8 +111,48 @@ impl CommentCaller<'_> {
     }
 }
 
-/// The template hangs comments on items only. A derived app that adds a
-/// target extends this allowlist and its existence check.
+/// The `resource` of the comments themselves: what their routes are audited
+/// under and what `ServerEvent::ResourceChanged` names.
+pub const RESOURCE: &str = "comments";
+
+/// How a parent's id column compares with `record_comments.resource_id`,
+/// which is text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentId {
+    /// An integer key, written as canonical decimal text.
+    Integer,
+    /// A text key, stored as it is.
+    Text,
+}
+
+/// One kind of parent: its `resource` and where its rows are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommentParent {
+    pub resource: &'static str,
+    /// The table and its key column: written into SQL as they are, so never
+    /// from input.
+    pub table: &'static str,
+    pub id_column: &'static str,
+    pub id: ParentId,
+}
+
+/// THE list of what a comment may hang on. The template: items only.
+///
+/// [`validate_comment_parent`] refuses every resource that is not here, and
+/// [`sweep_stray_comments`] removes the comments of these resources whose
+/// parent is gone. Comments of a resource that is NOT here are never removed
+/// by it (an app that took a target out keeps its rows until it removes them
+/// itself).
+pub const COMMENT_PARENTS: &[CommentParent] = &[CommentParent {
+    resource: "items",
+    table: "items",
+    id_column: "id",
+    id: ParentId::Integer,
+}];
+
+/// A derived app that adds a target adds a line to [`COMMENT_PARENTS`] and
+/// its existence check here (a test fails when one is there without the
+/// other).
 ///
 /// "Exists" means: has a row in its own table now, so a parent in the trash
 /// is `NotFound` here. [`create_comment`] runs this a second time once the
@@ -110,22 +163,35 @@ pub async fn validate_comment_parent(
     resource: &str,
     resource_id: &str,
 ) -> Result<(), BantoError> {
-    if resource != "items" {
+    if !COMMENT_PARENTS
+        .iter()
+        .any(|parent| parent.resource == resource)
+    {
         return Err(BantoError::BadRequest(format!(
             "unsupported comment resource: {resource}"
         )));
     }
-    let id = resource_id
-        .parse::<i64>()
-        .map_err(|_| BantoError::BadRequest("invalid items comment id".to_string()))?;
-    if id.to_string() != resource_id {
-        return Err(BantoError::BadRequest(
-            "non-canonical items comment id".to_string(),
-        ));
+    match resource {
+        "items" => {
+            let id = resource_id
+                .parse::<i64>()
+                .map_err(|_| BantoError::BadRequest("invalid items comment id".to_string()))?;
+            if id.to_string() != resource_id {
+                return Err(BantoError::BadRequest(
+                    "non-canonical items comment id".to_string(),
+                ));
+            }
+            parents.items.get(id).await?;
+            Ok(())
+        }
+        // In `COMMENT_PARENTS` without a check above.
+        _ => Err(BantoError::Storage(format!(
+            "{MISSING_PARENT_CHECK}: {resource}"
+        ))),
     }
-    parents.items.get(id).await?;
-    Ok(())
 }
+
+const MISSING_PARENT_CHECK: &str = "no existence check for the comment resource";
 
 /// HOOK: may `caller` read the comments of the parent `resource` /
 /// `resource_id`? Runs after [`validate_comment_parent`]. `Ok(false)`
@@ -404,7 +470,9 @@ pub async fn list_comments(
 /// ([`validate_comment_parent`]), like an attachment's upload: the parent may
 /// be deleted meanwhile, by this process or another. Gone: the comment is
 /// taken back and the answer is [`comment_parent_not_found`] (no audit entry,
-/// no event). The second look itself fails: the comment is kept and returned.
+/// no event). If it cannot be taken back, the clean-up is told
+/// ([`CommentLeftovers`]). The second look itself fails: the comment is kept
+/// and returned.
 pub async fn create_comment(
     comments: &CommentsService,
     parents: &CommentParents,
@@ -423,7 +491,10 @@ pub async fn create_comment(
             conflict: None,
         });
     }
-    let created = comments
+    // Until the parent is seen again, a comment that is stored may be a stray:
+    // the request may be dropped, and the comment may not go away.
+    let leftover = CommentLeftovers::possible(&parents.items);
+    let created = match comments
         .create(NewComment {
             resource: resource.to_string(),
             resource_id: resource_id.to_string(),
@@ -434,18 +505,30 @@ pub async fn create_comment(
                 name: caller.name.to_string(),
             },
         })
-        .await?;
+        .await
+    {
+        Ok(created) => created,
+        Err(err) => {
+            // Refused, so nothing was stored; a storage error may be one of
+            // the commit's answer.
+            if !matches!(err, BantoError::Storage(_)) {
+                leftover.none();
+            }
+            return Err(err.into());
+        }
+    };
     interrupt_for_tests(&created).await;
     match validate_comment_parent(parents, resource, resource_id).await {
-        Ok(()) => {}
+        Ok(()) => leftover.none(),
         Err(BantoError::NotFound { .. }) => {
             // Logged by id, with `Display` (never `{:?}`, which prints a
             // conflict's `current`): no text of a comment.
-            if let Err(err) = comments.delete(created.id, created.version).await {
-                eprintln!(
-                    "banto: コメント {} の親（{resource}/{resource_id}）が保存の間に無くなりましたが、コメントを消せませんでした: {err}",
+            match comments.delete(created.id, created.version).await {
+                Ok(_) => leftover.none(),
+                Err(err) => eprintln!(
+                    "banto: コメント {} の親（{resource}/{resource_id}）が保存の間に無くなりましたが、コメントを消せませんでした（次の掃除でやり直します）: {err}",
                     created.id
-                );
+                ),
             }
             return Err(comment_parent_not_found(resource, resource_id).into());
         }
@@ -618,5 +701,182 @@ pub async fn delete_comment(
     }
 }
 
+/// What [`sweep_record_comments`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommentSweep {
+    pub removed: u64,
+    /// A record's comments could not be removed (logged). They are strays
+    /// now, or - for a row in the trash - the next clean-up's.
+    pub failed: bool,
+}
+
+/// Removes every comment of the records `resource` / `resource_ids`, which
+/// are gone for good. The one place `CommentsService::delete_for_record` is
+/// called from (`comment-guard`). Never an error: the records are gone either
+/// way, so a failure is logged (by the record's id; no text, no writer) and
+/// reported in the result.
+pub async fn sweep_record_comments(
+    comments: &CommentsService,
+    resource: &str,
+    resource_ids: &[String],
+) -> CommentSweep {
+    let mut sweep = CommentSweep::default();
+    for resource_id in resource_ids {
+        match comments.delete_for_record(resource, resource_id).await {
+            Ok(removed) => sweep.removed += removed,
+            Err(err) => {
+                eprintln!(
+                    "banto: {resource} {resource_id} のコメントを消せませんでした（次の掃除でやり直します）: {err}"
+                );
+                sweep.failed = true;
+            }
+        }
+    }
+    sweep
+}
+
+/// Comments that MAY be left without a parent. Dropped before
+/// [`CommentLeftovers::none`], it sends the `comments` event: that is how the
+/// trash's clean-up (`TrashWiring::run`) learns of strays, and it remembers
+/// them until they are gone. So a request that is dropped half-way (the
+/// client went away) tells it like one that failed.
+///
+/// Make it BEFORE the write that may leave them: no `await` may come between
+/// that write's commit and this.
+#[must_use = "dropped at once, it announces leftovers before the write"]
+pub struct CommentLeftovers {
+    items: ItemsService,
+    possible: bool,
+}
+
+impl CommentLeftovers {
+    pub fn possible(items: &ItemsService) -> Self {
+        Self {
+            items: items.clone(),
+            possible: true,
+        }
+    }
+
+    /// There are none: nothing was written, or the parent is there (also: in
+    /// the trash).
+    pub fn none(mut self) {
+        self.possible = false;
+    }
+}
+
+impl Drop for CommentLeftovers {
+    fn drop(&mut self) {
+        if !self.possible {
+            return;
+        }
+        if let Some(events) = self.items.events() {
+            let _ = events.send(ServerEvent::ResourceChanged {
+                resource: RESOURCE.to_string(),
+            });
+        }
+    }
+}
+
+/// The comments of the just-deleted items `ids`, for a delete that did NOT
+/// go to the trash (a single delete or a bulk delete, on both paths; in the
+/// trash the comments stay until the purge). Returns the audit `detail` of
+/// the delete with `commentsRemoved` added when it is not 0.
+///
+/// `leftovers` is made before the delete, so that a request dropped between
+/// the two is not forgotten. A delete that is refused drops it too: one
+/// `comments` event too many, and no harm.
+///
+/// Best-effort like the attachments' sweep: the delete has succeeded. The
+/// `comments` event is sent once when something was removed and ALSO when the
+/// sweep failed ([`CommentLeftovers`]).
+pub async fn sweep_items_comments(
+    leftovers: CommentLeftovers,
+    ids: &[i64],
+    mut detail: Value,
+) -> Value {
+    let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+    let comments = CommentsService::new(leftovers.items.db().clone());
+    let sweep = sweep_record_comments(&comments, "items", &ids).await;
+    if sweep.removed > 0 {
+        detail["commentsRemoved"] = json!(sweep.removed);
+    }
+    if sweep.removed == 0 && !sweep.failed {
+        leftovers.none();
+    }
+    detail
+}
+
+/// The predicate "this row of `parent.table` is the comment's parent".
+fn parent_match(parent: &CommentParent, dialect: Dialect) -> String {
+    let key = format!("{}.{}", parent.table, parent.id_column);
+    match (parent.id, dialect) {
+        (ParentId::Text, _) => format!("{key} = record_comments.resource_id"),
+        // The text must be the key's own spelling (`7`, not `07`). SQLite
+        // looks the row up by the number first - its cast never fails - so
+        // the table is not read through once per comment.
+        (ParentId::Integer, Dialect::Sqlite) => format!(
+            "{key} = CAST(record_comments.resource_id AS INTEGER) \
+             AND CAST({key} AS TEXT) = record_comments.resource_id"
+        ),
+        // PostgreSQL's cast of a text that is no number is an error.
+        (ParentId::Integer, Dialect::Postgres) => {
+            format!("CAST({key} AS TEXT) = record_comments.resource_id")
+        }
+    }
+}
+
+/// The ONE statement that removes the strays of `parent`: the comments whose
+/// parent is neither in its table nor in the trash. A row of the trash table
+/// counts while it is there, marked for purging or not (the purge removes
+/// the comments of a marked row itself).
+///
+/// One statement on purpose: a restore takes the row out of the trash and
+/// puts the parent back in one transaction, so a single statement sees the
+/// parent in one of the two places, never in neither.
+fn stray_comments_sql(parent: &CommentParent, dialect: Dialect) -> String {
+    format!(
+        "DELETE FROM record_comments \
+         WHERE resource = {resource} \
+         AND NOT EXISTS (SELECT 1 FROM {table} WHERE {parent_match}) \
+         AND NOT EXISTS (SELECT 1 FROM trash \
+         WHERE trash.resource = {trash_resource} \
+         AND trash.resource_id = record_comments.resource_id)",
+        resource = dialect.placeholder(1),
+        table = parent.table,
+        parent_match = parent_match(parent, dialect),
+        trash_resource = dialect.placeholder(2),
+    )
+}
+
+/// Removes the strays of every resource in [`COMMENT_PARENTS`] and returns
+/// how many there were. Safe to repeat and to run twice at once. Runs in the
+/// trash's clean-up (`trash_wiring`), so at startup, before the trash is
+/// listed, and after the events that clean-up follows.
+pub async fn sweep_stray_comments(db: &Db) -> Result<u64, BantoError> {
+    let mut removed = 0;
+    for parent in COMMENT_PARENTS {
+        let sql = stray_comments_sql(parent, db.dialect());
+        let done = match db {
+            Db::Sqlite(pool) => sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(parent.resource)
+                .bind(parent.resource)
+                .execute(pool)
+                .await
+                .map(|done| done.rows_affected()),
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(parent.resource)
+                .bind(parent.resource)
+                .execute(pool)
+                .await
+                .map(|done| done.rows_affected()),
+        };
+        removed += done.map_err(|err| BantoError::Storage(err.to_string()))?;
+    }
+    Ok(removed)
+}
+
+#[cfg(test)]
+mod cleanup_tests;
 #[cfg(test)]
 mod tests;

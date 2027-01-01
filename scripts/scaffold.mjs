@@ -465,6 +465,8 @@ const CORE_STARTUP = `${APP}/core/src/startup.rs`;
 const CORE_JOINER_TESTS = `${APP}/core/src/joiner_set_tests.rs`;
 // ごみ箱の配線（Issue #1361）。ごみ箱の表と口は全プリセットに残り、items・添付に触れる所だけを印で外す。
 const TRASH_WIRING = `${APP}/core/src/trash_wiring.rs`;
+const COMMENT_CLEANUP_TESTS = `${APP}/core/src/comment_wiring/cleanup_tests.rs`;
+const REST_COMMENTS_TESTS = `${APP}/core/src/rest/tests/comments.rs`;
 const REST_TRASH_TESTS = `${APP}/core/src/rest/tests/trash.rs`;
 const MIGRATION_SETS = 'scripts/lib/migration-sets.mjs';
 const FIRST_BOOT = `${APP}/core/src/first_boot.rs`;
@@ -1631,8 +1633,8 @@ function removeAttachments() {
 	swapText(
 		REST_ITEMS,
 		'rest/items: items_delete の添付 sweep を None に',
-		`Some(crate::items::item_delete_detail(&deleted.item, sweep))`,
-		`Some(crate::items::item_delete_detail(&deleted.item, None))`
+		`let detail = crate::items::item_delete_detail(&deleted.item, sweep);`,
+		`let detail = crate::items::item_delete_detail(&deleted.item, None);`
 	);
 	//   一括削除（#713）の添付の掃除も同じく外す（detail の sweep は None に）。
 	cutRegion(
@@ -1672,6 +1674,20 @@ function removeAttachments() {
 		'tests.rs: trash_for_tests の attachments 除去',
 		'attachments',
 		'        '
+	);
+	//   コメントの試験（Issue #1365）が TrashParts と items_router へ渡す添付のサービス。
+	//   コメントを先に外していれば、ファイルごと無い（editFile が適用済みとして扱う）。
+	cutEveryMarked(
+		COMMENT_CLEANUP_TESTS,
+		'comment_wiring/cleanup_tests: TrashParts の attachments 除去',
+		'attachments',
+		1
+	);
+	cutEveryMarked(
+		REST_COMMENTS_TESTS,
+		'rest/tests/comments: TrashParts・items_router の attachments 除去',
+		'attachments',
+		2
 	);
 	//   添付のファイルを実際に消す試験（items と添付の両方を使う）。
 	drop(
@@ -2454,6 +2470,29 @@ function removeComments() {
 	removeFile(COMMENT_WIRING, 'core/src/comment_wiring.rs 削除');
 	removeDir(`${APP}/core/src/comment_wiring`, 'core/src/comment_wiring/（配線の試験）削除');
 	cutEveryMarked(CORE_LIB, 'core: mod comment_wiring 除去', 'comments', 1);
+	//     親が消えるときの掃除（設計 §4.4）: ごみ箱の配線（片付けの関数 2 つ・TrashParts のフィールド・
+	//     片付けの一覧・取り残しの一覧の 4 か所）、items の削除が掃除へ渡す `db()`・`events()`、
+	//     REST の削除と一括削除の呼び出し。外したあとの「完全に消す」は、コメントを見ない。
+	cutEveryMarked(TRASH_WIRING, 'trash_wiring: コメントの片付け除去', 'comments', 4);
+	cutEveryMarked(`${APP}/core/src/items.rs`, 'items: コメントの掃除へ渡す口除去', 'comments', 1);
+	cutEveryMarked(REST_ITEMS, 'rest/items: 削除・一括削除のコメントの掃除除去', 'comments', 4);
+	cutEveryMarked(REST_TRASH_TESTS, 'rest/tests/trash: TrashParts の comments 除去', 'comments', 1);
+	//     添付の試験の中の TrashParts。添付を先に外していれば、試験ごと無い（`--dry-run` は
+	//     消さないので、素の木ではここも数える）。
+	if (fs.existsSync(path.join(repoRoot, `${APP}/core/src/attachment_wiring.rs`))) {
+		cutEveryMarked(
+			`${APP}/core/src/trash_wiring_tests.rs`,
+			'trash_wiring_tests: TrashParts の comments 除去',
+			'comments',
+			1
+		);
+		cutEveryMarked(
+			`${APP}/core/tests/pg_attachments.rs`,
+			'pg_attachments: TrashParts の comments 除去',
+			'comments',
+			1
+		);
+	}
 
 	// (3) REST: ルートとその試験、Route table の行・mod・`comments_api_router`、サーバーへの合流。
 	removeFile(`${APP}/core/src/rest/comments.rs`, 'core/src/rest/comments.rs 削除');
@@ -2465,18 +2504,23 @@ function removeComments() {
 		'comments',
 		2
 	);
-	cutEveryMarked(BANTO_SERVE, 'banto-serve: /api/comments の合流除去', 'comments', 1);
+	cutEveryMarked(
+		BANTO_SERVE,
+		'banto-serve: /api/comments の合流と TrashParts の comments 除去',
+		'comments',
+		2
+	);
 	//     PostgreSQL の確認（表の掃除・呼び出し・本体）。
 	cutEveryMarked(PG_SMOKE, 'pg_smoke: コメントの確認除去', 'comments', 3);
 
 	// (4) Tauri: AppState の欄・埋め込みサーバーへの合流・コマンド 4 つ・起動時の用意・
-	//     invoke_handler の登録、その試験。
-	cutEveryMarked(LIB_RS, 'lib.rs: comments_* コマンドと配線除去', 'comments', 5);
+	//     invoke_handler の登録、削除と一括削除のコメントの掃除・TrashParts の comments、その試験。
+	cutEveryMarked(LIB_RS, 'lib.rs: comments_* コマンドと配線除去', 'comments', 10);
 	cutEveryMarked(
 		TAURI_TESTS,
-		'tests.rs: コメントの試験の配線除去（mod・AppState の欄）',
+		'tests.rs: コメントの試験の配線除去（mod・AppState の欄・trash_for_tests）',
 		'comments',
-		3
+		4
 	);
 	removeFile(`${APP}/src-tauri/src/tests/comments.rs`, 'src-tauri/src/tests/comments.rs 削除');
 

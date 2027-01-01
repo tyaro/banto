@@ -1991,6 +1991,9 @@ async fn purging_and_the_cleanup_on_postgres() {
             items: items.clone(),
             resources: AppResources::new(&db, &events),
             attachments,
+            // [scaffold:comments] begin
+            comments: admin_template_core::comment_wiring::CommentsService::new(db.clone()),
+            // [scaffold:comments] end
             audit: audit.clone(),
             events,
             origin: "rest",

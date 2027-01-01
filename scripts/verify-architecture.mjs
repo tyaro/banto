@@ -2031,6 +2031,9 @@ const isAllowedPackageImport = (spec) =>
 // 迂回していないことを見る。判定に渡す `CommentCaller`（名前・ロール・権限キー・本人の UID・
 // 閲覧公開かどうか）は、各経路の `fn comment_caller` 1 つだけが作る（添付の rule 17 と同じ決まり。
 // 判定は scripts/lib/attachment-caller.mjs、テストあり）。
+// 親が消えるときの掃除（設計 §4.4）も同じ: 経路とごみ箱の配線は `delete_for_record` を直接呼ばず、
+// `comment_wiring` の `sweep_record_comments`（経路は、その上の `sweep_items_comments`）を通す。
+// 直接呼ぶと、失敗したときの扱い（削除は成功のまま・取り残しの掃除へ知らせる）がその経路でだけ欠ける。
 // コメントを外したアプリ（scaffold）では comment_wiring.rs が無いので飛ばす。
 {
 	const rule = 'comment-guard';
@@ -2063,6 +2066,8 @@ const isAllowedPackageImport = (spec) =>
 		];
 		const CALLER = 'CommentCaller';
 		const BUILDER = 'comment_caller';
+		// ごみ箱を通らない削除のあとの掃除。両経路が同じ関数を呼ぶ。
+		const PARENT_SWEEP = 'sweep_items_comments';
 		const restFile = 'apps/admin-template/core/src/rest/comments.rs';
 		const tauriFile = 'apps/admin-template/src-tauri/src/lib.rs';
 		const pathFiles = [
@@ -2085,6 +2090,13 @@ const isAllowedPackageImport = (spec) =>
 					file,
 					`CommentsService::${method} を直接呼んでいる — comment_wiring の関数（${GUARDS.join(' / ')}）を通す（§1、親・本人の判定を迂回しない）`
 				);
+			// 受け手の名前によらず見る（経路は添付の `delete_for_record` も直接は呼ばない）。
+			if (/\.\s*delete_for_record\s*\(/.test(src))
+				fail(
+					rule,
+					file,
+					`\`delete_for_record\` を直接呼んでいる — 親が消えるときのコメントの掃除は comment_wiring の \`${PARENT_SWEEP}\` を通す（§1、設計 §4.4）`
+				);
 			// `CommentCaller { … }` を書くのは、各経路の `fn comment_caller` だけ。
 			for (const fnName of callerLiteralsOutsideBuilder(src, CALLER, BUILDER, {
 				allowBuilder: file === restFile || file === tauriFile
@@ -2095,6 +2107,40 @@ const isAllowedPackageImport = (spec) =>
 					`${fnName ? `\`fn ${fnName}\`` : '関数の外'} が \`${CALLER} { … }\` を直接作っている — この経路の \`fn ${BUILDER}\` を通す（§1、本人の UID・閲覧公開かどうかを全部の口で同じに渡す）`
 				);
 		}
+		// ごみ箱の配線も、配線の関数を通す。
+		const trashFile = 'apps/admin-template/core/src/trash_wiring.rs';
+		if (
+			fs.existsSync(path.join(repoRoot, trashFile)) &&
+			directServiceCalls(stripComments(read(trashFile)), 'comments', ['delete_for_record']).length >
+				0
+		)
+			fail(
+				rule,
+				trashFile,
+				'`CommentsService::delete_for_record` を直接呼んでいる — comment_wiring の `sweep_record_comments` を通す（設計 §4.4）'
+			);
+		// 親（見本は items）を消す口が、両経路とも掃除を呼ぶこと。片方だけだと、その経路で消した
+		// レコードのコメントが残る。items を外したアプリ（display）ではどちらにも無い。
+		const deleters = ['apps/admin-template/core/src/rest/items.rs', tauriFile].filter((file) =>
+			fs.existsSync(path.join(repoRoot, file))
+		);
+		const sweeping = deleters.filter(
+			(file) =>
+				(
+					withoutTestModules(stripComments(read(file))).match(
+						new RegExp(`\\b${PARENT_SWEEP}\\s*\\(`, 'g')
+					) ?? []
+				).length >= 2
+		);
+		const deletesItems = (file) =>
+			/\bbulk_delete_as\s*\(/.test(withoutTestModules(stripComments(read(file))));
+		for (const file of deleters)
+			if (deletesItems(file) && !sweeping.includes(file))
+				fail(
+					rule,
+					file,
+					`items の削除と一括削除の両方が \`${PARENT_SWEEP}\` を呼んでいない（§1、設計 §4.4。ごみ箱を通らない削除でコメントが残る）`
+				);
 		for (const fnName of callerLiteralsOutsideBuilder(withoutTestModules(wiring), CALLER, BUILDER))
 			fail(
 				rule,
