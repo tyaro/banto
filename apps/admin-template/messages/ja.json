@@ -2070,6 +2070,8 @@
   "attachments.title": "添付ファイル",
   "attachments.upload": "アップロード",
   "attachments.uploading": "アップロード中…",
+  "attachments.uploaded": "{count} 件を追加しました",
+  "attachments.actionLabel": "{fileName}: {action}",
   "attachments.uploadAmount": "{sent} / {total}",
   "attachments.uploadProcessing": "処理中…",
   "attachments.uploadAria": "{title}をアップロード",

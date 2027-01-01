@@ -16,6 +16,10 @@ export interface AttachmentsMessages {
 	deleteConfirm?: (fileName: string) => string;
 	/** Upload button label while an upload is in flight. */
 	uploading?: () => string;
+	/** Read out (not shown) when files arrived: how many. */
+	uploaded?: (count: number) => string;
+	/** Accessible name of a file's button: the button's label and the file name. */
+	actionLabel?: (action: string, fileName: string) => string;
 	/** Amount under the progress bar; both sizes are already formatted. */
 	uploadAmount?: (sent: string, total: string) => string;
 	/** All bytes sent, waiting for the server's answer. */
@@ -53,6 +57,8 @@ export interface AttachmentsMessages {
 export const defaultAttachmentsMessages: Required<AttachmentsMessages> = {
 	deleteConfirm: (fileName) => `「${fileName}」を削除しますか？`,
 	uploading: () => 'アップロード中…',
+	uploaded: (count) => `${count} 件を追加しました`,
+	actionLabel: (action, fileName) => `${fileName}: ${action}`,
 	upload: () => 'アップロード',
 	uploadAriaLabel: (title) => `${title}をアップロード`,
 	uploadFailed: (fileName, reason) => `${fileName}: ${reason}`,

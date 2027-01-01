@@ -80,7 +80,10 @@ describe('AttachmentsPanel upload progress', () => {
 	it('shows a moving bar without an amount when the client reports nothing', async () => {
 		const { calls, choose } = await setup();
 		await choose('a.txt');
+		const live = () => document.querySelector('.announcement')?.textContent;
+		expect(live()).toBe('');
 		await later(500);
+		expect(live()).toBe('アップロード中…');
 		expect(bar().hasAttribute('value')).toBe(false);
 		expect(screen.queryByText(/ \/ /)).toBeNull();
 		calls[0].resolve();
