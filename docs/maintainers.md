@@ -178,6 +178,9 @@ ignore）、要るなら `rust-version` と README などの記述を上げて `
      あると、中断の残りか別の変更かを決められないので、何も変えずに止まる。
    - 次の版を決める前に、`git diff -U0 <前タグ> HEAD -- 'crates/*/src/*'` の `^-\s*pub` と
      `packages/*/src/index.ts` の削除された export を見る。
+   - 消した公開 API（export と `pub` だけでなく、公開の型のフィールド・props・文言のキーも）は、期限が来ているか
+     （[非推奨の予告](publishing.md#非推奨の予告)）を確かめる。major を出すときは、
+     `git grep -n "on or after"`（日付は次の行に折れることがある）と CHANGELOG の「非推奨」で、期限の来た予告を洗い、消すか、残すなら日付を直す。
    - CHANGELOG の B 節（テンプレート）は、`git diff --stat vX.Y.Z HEAD -- apps/admin-template/src` で
      取り込むファイルを洗う（v7.6.0 で ShellMenubar・Header・dashboardMemo が漏れた）。
    - 公開の union に種類を足した版は、型エラーの注意に全部の union を挙げる。
@@ -264,7 +267,8 @@ packages の CSS に生の色を書くと raw-colors で Frontend と Scaffold 4
   `dock.open` は浮動で開くまま（Tauri pop-out の戻りを守る）。
 - 「表示」メニューはページが中身を渡し、シェルが置き場を決める（メニューバーが出ていればそこ、出ていなければ
   ページ見出しの「表示」ボタン。常に 1 か所）。チェックを外す＝✕ と同じ。
-- 浮動ウィンドウの位置固定は錠（#699）。旧ピンの API・文言・JSON の `pinned` は非推奨の別名で、次の major で削除する。
+- 浮動ウィンドウの位置固定は錠（#699）。旧ピンの API・文言・型の `pinned` は非推奨の別名で、2027-02-24 以降の
+  最初の major で削除する。保存済みの古い JSON の `pinned` を読む処理（`validateDockLayout`）は残す。
   固定中は、移動・リサイズ・キーボード移動/リサイズ・ドラッグでの合流を止め、タブの出し入れ・閉じる・前面化は許す。
   clamp は効く。
 - pane が組み替わると再マウントされる（Svelte は親を移せない）。確認（`beforePanelChange`。押し出される側 → 動かす pane の順）で守る。

@@ -137,7 +137,7 @@ divider）は、host ごとに 1 つの持ち主が 1 回の操作として扱�
   ボタンの上にいる間は、入る場所（区画の全体か半分）の枠が出て、ボタンが塗られる。
 - **ボタンの外で離すと**、区画の上でも浮動になる（浮動 window はその位置へ動き、docked の pane は undock。
   `undock: false` の pane は何も起きない）。host の外で離したら何もしない。これまでの「区画の端 25% の帯へ落とすと
-  分割、残りは中央」の判定はやめた（`computeDropRegion` は非推奨。export は次の major で消す。十字の配置と当たり判定は `crossButtons` と `hitGuideButton`）。
+  分割、残りは中央」の判定はやめた（`computeDropRegion` は非推奨。export は 2027-02-24 以降の最初の major で消す。十字の配置と当たり判定は `crossButtons` と `hitGuideButton`）。
 - ボタンは 32px 角・間隔 4px（`GUIDE_BUTTON_SIZE` / `GUIDE_BUTTON_GAP`）。区画が小さいときは、十字と区画の縁の
   余白 8px（`GUIDE_INSET`）が収まるまで小さくし、16px（`GUIDE_BUTTON_MIN`）を下回るなら十字を出さない（その区画へは
   ドッキングできない。浮動になる）。
@@ -590,7 +590,7 @@ dock-svelte は一覧と操作だけを出す（`@banto/ui` に依存しない�
 - 固定中の `dock.move` / `dock.resize` は何もしない。ドラッグ・リサイズの最中に固定されたら、その操作は取り消して
   操作前の位置と大きさに戻る。window がドックに入ると `locked` は消え、あとで引き出した pane は固定なしで始まる。
 - ボタンのラベルは `messages.lockWindow(title)` / `messages.unlockWindow(title)`。
-- **非推奨（次の major で消す）**: `dock.isPinned` / `dock.setPinned` は `isLocked` / `setLocked` の別名。
+- **非推奨（v7.7.0 から。2027-02-24 以降の最初の major で消す）**: `dock.isPinned` / `dock.setPinned` は `isLocked` / `setLocked` の別名。
   `FloatingWindow.pinned` は書き出さない。古い JSON の `pinned: true` は `validateDockLayout`（`hydrate` も）が `locked: true` として読む。
   `messages.pinWindow` / `unpinWindow` は、`lockWindow` / `unlockWindow` を渡さないときだけ使われる。
 

@@ -131,7 +131,7 @@ export {
 	type DockLayoutValidation
 } from './core/validate';
 
-/** The cross guide on a docked pane (#694 PR-2; `computeDropRegion` is the pre-PR-2 band rule: deprecated, removed in the next major - use `crossButtons` + `hitGuideButton`). */
+/** The cross guide on a docked pane (#694 PR-2; `computeDropRegion` is the pre-PR-2 band rule: deprecated, removed in the first major on or after 2027-02-24 - use `crossButtons` + `hitGuideButton`). */
 export {
 	computeDropRegion,
 	crossButtons,

@@ -23,9 +23,9 @@ export interface DockMessages {
 	lockWindow?: (title: string) => string;
 	/** Lock button aria-label while the window IS locked: pressing it unlocks. */
 	unlockWindow?: (title: string) => string;
-	/** @deprecated Use `lockWindow` (#694 PR-3: the pin now means auto-hide). Still honoured when `lockWindow` is not given. Removed in the next major. */
+	/** @deprecated Since v7.7.0: use `lockWindow` (#694 PR-3: the pin now means auto-hide). Still honoured when `lockWindow` is not given. Removed in the first major on or after 2027-02-24. */
 	pinWindow?: (title: string) => string;
-	/** @deprecated Use `unlockWindow` (#694 PR-3). Still honoured when `unlockWindow` is not given. Removed in the next major. */
+	/** @deprecated Since v7.7.0: use `unlockWindow` (#694 PR-3). Still honoured when `unlockWindow` is not given. Removed in the first major on or after 2027-02-24. */
 	unpinWindow?: (title: string) => string;
 	/** Collapse button aria-label while the window is expanded (DockWindow titlebar); `aria-expanded` carries the state (#663 ③-A). */
 	collapseWindow?: (title: string) => string;

@@ -139,10 +139,11 @@ export function hitGuideButton<R extends DropRegion>(
  * is NOT in that edge's band (strict `<`), so it resolves to `'center'`
  * unless it's within another edge's band.
  *
- * @deprecated Removed in the next major. The pre-#694 PR-2 rule (an edge band of 25%); the
- * drag does not use it any more: a drop needs a guide button (module doc). Lay the buttons out
- * with `crossButtons` (a docked pane) / `edgeButtons` (the host's outer edges) and hit-test them
- * with `hitGuideButton` (`computeEdgeDrop` for the outer edges).
+ * @deprecated Since v9.2.0: use the guide buttons. Removed in the first major on or after
+ * 2027-02-24. The pre-#694 PR-2 rule (an edge band of 25%); the drag does not use it any more:
+ * a drop needs a guide button (module doc). Lay the buttons out with `crossButtons` (a docked
+ * pane) / `edgeButtons` (the host's outer edges) and hit-test them with `hitGuideButton`
+ * (`computeEdgeDrop` for the outer edges).
  */
 export function computeDropRegion(
 	localX: number,
