@@ -105,6 +105,12 @@
 
 ### 検証した組み合わせ
 
+- 外部アプリから Git 依存で導入し、dev 起動・Playwright・型検査・ビルドと Rust の `cargo check`（既定・全 feature）を確認した。
+  - タグ公開前の main（`855259ea924698958268ab43c89dc3dd02c00d60`）で [run 53175460847](https://github.com/tyaro/banto/actions/runs/53175460847) が成功。
+  - 同じコミットのタグ `v17.0.0` で [run 53177702126](https://github.com/tyaro/banto/actions/runs/53177702126) が成功。
+  - この 2 回の npm の検証に `@banto/comments` は入っていない（検証用の見本に足したのはタグの後）。タグから導入して型検査とビルドが通ることは、手元の Windows で確かめた。
+- タグ経由の検証環境は Node.js 26.15.1、pnpm 10.33.0、Svelte 5.63.0、SvelteKit 3.7.0、Vite 8.4.6、vite-plugin-svelte 7.4.0、TypeScript 6.0.3、Rust 1.101.0（4fe83d837 2026-12-22）。
+- 同じコミットで [CI](https://github.com/tyaro/banto/actions/runs/53175412736)・[Tauri check](https://github.com/tyaro/banto/actions/runs/53175412843)・[Template acceptance](https://github.com/tyaro/banto/actions/runs/53175412821) が成功。
 - 公開前に、main `d45ca4ee` で実機を確認した（Windows 11。デスクトップ版は新しい DB と v16.0.0 の DB からの更新、NVDA は Edge）。見た範囲と見ていない範囲は [#757 の記録](https://github.com/tyaro/banto/issues/757#issuecomment-8286448276)。
 - 例 32 の手順を、実際の派生アプリで通しては確かめていない。
 

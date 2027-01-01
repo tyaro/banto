@@ -1,0 +1,1 @@
+- chore(fixtures): 外部利用 fixture の参照先を `v17.0.0` に更新して `@banto/comments` を足し、[17.0.0] に検証結果を追記した（#1515）。
