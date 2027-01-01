@@ -1009,3 +1009,188 @@ async fn a_conflict_after_the_caller_lost_its_rights_carries_no_text() {
         }
     }
 }
+
+/// The routes that remove a parent, next to the comments' own: `items` as
+/// given (its deletes go to the trash, or not) and the trash.
+fn router_with_deletes(bench: &Bench, items: &ItemsService) -> Router {
+    let (events, _rx) = broadcast::channel(16);
+    let pool = &bench.db;
+    let settings = crate::settings::SettingsService::new(pool.clone());
+    let trash = crate::trash_wiring::TrashWiring::new(crate::trash_wiring::TrashParts {
+        items: items.clone(),
+        resources: AppResources::new(pool, &events),
+        // [scaffold:attachments] begin
+        attachments: banto_attachments::AttachmentsService::new(
+            pool.clone(),
+            std::path::PathBuf::from("unused-in-tests").join("attachments"),
+        ),
+        // [scaffold:attachments] end
+        comments: CommentsService::new(pool.clone()),
+        audit: bench.audit.clone(),
+        events: events.clone(),
+        origin: "rest",
+    });
+    router_with(pool, items, &bench.audit, &bench.auth, &events)
+        .merge(super::super::items::items_router(
+            items.clone(),
+            banto_server::routes::machine_tokens::MachineTokens::new(&settings, true),
+            bench.audit.clone(),
+            bench.auth.clone(),
+            // [scaffold:attachments] begin
+            banto_attachments::AttachmentsService::new(
+                pool.clone(),
+                std::path::PathBuf::from("unused-in-tests").join("attachments"),
+            ),
+            // [scaffold:attachments] end
+        ))
+        .merge(trash_api_router(
+            trash,
+            bench.audit.clone(),
+            bench.auth.clone(),
+        ))
+}
+
+/// The `detail` of the last audit row of `action` on `resource`.
+async fn last_detail(bench: &Bench, resource: &str, action: &str) -> Value {
+    let mut rows = bench
+        .audit
+        .list(ListParams::default())
+        .await
+        .expect("audit list")
+        .rows;
+    rows.retain(|row| row.resource == resource && row.action == action);
+    rows.sort_by_key(|row| row.id);
+    let row = rows.last().expect("an audit row");
+    serde_json::from_str(row.detail.as_deref().expect("a detail")).unwrap()
+}
+
+async fn comments_of(bench: &Bench, item: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM record_comments WHERE resource = 'items' AND resource_id = ?",
+    )
+    .bind(item)
+    .fetch_one(bench.db.as_sqlite().unwrap())
+    .await
+    .unwrap()
+}
+
+/// Design §4.4: a delete that does not go to the trash - single and bulk -
+/// takes the comments of those items, and says how many in its audit row.
+#[tokio::test]
+async fn a_delete_without_the_trash_takes_the_items_comments() {
+    let bench = bench().await;
+    let (events, mut rx) = broadcast::channel(16);
+    let items = ItemsService::new(bench.db.clone()).with_events(events);
+    let third = items
+        .create(ItemInput {
+            name: "three".to_string(),
+            price: 1,
+            stock: 1,
+            version: None,
+        })
+        .await
+        .expect("an item")
+        .id
+        .to_string();
+    for item in ["1", "1", "2", &third] {
+        bench.written(&bench.alice, item).await;
+    }
+    let router = router_with_deletes(&bench, &items);
+
+    let delete = request("DELETE", "/api/items/1", Some(&bench.alice), None);
+    assert_eq!(call_on(&router, delete).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(comments_of(&bench, "1").await, 0);
+    assert_eq!(comments_of(&bench, "2").await, 1);
+    let detail = last_detail(&bench, "items", "delete").await;
+    assert_eq!(detail["commentsRemoved"], json!(2));
+    assert!(!detail.to_string().contains(SECRET));
+    let mut sent = Vec::new();
+    while let Ok(ServerEvent::ResourceChanged { resource }) = rx.try_recv() {
+        sent.push(resource);
+    }
+    // One `comments` event for the whole sweep, after the item's own.
+    assert_eq!(sent.iter().filter(|name| *name == "comments").count(), 1);
+    assert_eq!(sent.last().map(String::as_str), Some("comments"));
+
+    let bulk = request(
+        "POST",
+        "/api/items/bulk-delete",
+        Some(&bench.alice),
+        Some(json!({ "kind": "ids", "items": [{ "id": 2 }] })),
+    );
+    assert_eq!(call_on(&router, bulk).await.0, StatusCode::OK);
+    assert_eq!(comments_of(&bench, "2").await, 0);
+    assert_eq!(comments_of(&bench, &third).await, 1);
+    let detail = last_detail(&bench, "items", "bulk_delete").await;
+    assert_eq!(detail["commentsRemoved"], json!(1));
+
+    // The sweep fails: the delete has succeeded all the same, and its audit
+    // row has no count.
+    sqlx::query("ALTER TABLE record_comments RENAME TO record_comments_away")
+        .execute(bench.db.as_sqlite().unwrap())
+        .await
+        .unwrap();
+    let delete = request(
+        "DELETE",
+        &format!("/api/items/{third}"),
+        Some(&bench.alice),
+        None,
+    );
+    assert_eq!(call_on(&router, delete).await.0, StatusCode::NO_CONTENT);
+    let detail = last_detail(&bench, "items", "delete").await;
+    assert!(detail.get("commentsRemoved").is_none());
+}
+
+/// Design §4.4: in the trash the comments stay, a restore shows them again,
+/// and the purge takes them - without a word of it in the answer.
+#[tokio::test]
+async fn the_trash_keeps_the_comments_until_the_purge() {
+    let bench = bench().await;
+    for item in ["1", "2"] {
+        bench.written(&bench.alice, item).await;
+    }
+    let router = router_with_deletes(&bench, &bench.items);
+    let trash_id = |response: &axum::response::Response| -> i64 {
+        response.headers()[crate::trash_wiring::TRASH_ID_HEADER]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+
+    let delete = || request("DELETE", "/api/items/1", Some(&bench.alice), None);
+    let response = router.clone().oneshot(delete()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(comments_of(&bench, "1").await, 1);
+    let detail = last_detail(&bench, "items", "delete").await;
+    assert!(detail.get("commentsRemoved").is_none());
+    let list = || request("GET", &list_path("1"), Some(&bench.alice), None);
+    assert_eq!(call_on(&router, list()).await.0, StatusCode::NOT_FOUND);
+
+    let restore = request(
+        "POST",
+        "/api/items/restore",
+        Some(&bench.alice),
+        Some(json!({ "trashIds": [trash_id(&response)] })),
+    );
+    assert_eq!(call_on(&router, restore).await.0, StatusCode::OK);
+    let (status, page) = call_on(&router, list()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["rows"].as_array().unwrap().len(), 1);
+
+    let response = router.clone().oneshot(delete()).await.unwrap();
+    let purge = request(
+        "POST",
+        "/api/trash/purge",
+        Some(&bench.admin),
+        Some(json!({ "trashIds": [trash_id(&response)] })),
+    );
+    let (status, answer) = call_on(&router, purge).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer, json!({ "purged": 1, "attachmentsPending": 0 }));
+    assert_eq!(comments_of(&bench, "1").await, 0);
+    assert_eq!(comments_of(&bench, "2").await, 1);
+    let detail = last_detail(&bench, "items", "purge").await;
+    assert_eq!(detail["commentsRemoved"], json!(1));
+    assert!(!detail.to_string().contains(SECRET));
+}

@@ -189,6 +189,9 @@ fn trash_for_tests(
         // [scaffold:attachments] begin
         attachments: AttachmentsService::new(pool.clone(), attachments_dir),
         // [scaffold:attachments] end
+        // [scaffold:comments] begin
+        comments: admin_template_core::comment_wiring::CommentsService::new(pool.clone()),
+        // [scaffold:comments] end
         audit: AuditLogService::new(pool.clone()),
         events: events.clone(),
         origin: "tauri",

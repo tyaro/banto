@@ -135,13 +135,21 @@ async fn items_delete(
         Some(_) => None,
         None => crate::attachment_wiring::sweep_item_attachments(&state.attachments, id).await,
     };
+    let detail = crate::items::item_delete_detail(&deleted.item, sweep);
+    // [scaffold:comments] begin
+    // Its comments go with it too, unless it went to the trash (#1365).
+    let detail = match deleted.trash_id {
+        Some(_) => detail,
+        None => crate::comment_wiring::sweep_items_comments(&state.items, &[id], detail).await,
+    };
+    // [scaffold:comments] end
     record_write(
         &state.audit,
         &actor,
         "delete",
         "items",
         Some(&id.to_string()),
-        Some(crate::items::item_delete_detail(&deleted.item, sweep)),
+        Some(detail),
     )
     .await;
     let mut response = axum::response::IntoResponse::into_response(StatusCode::NO_CONTENT);
@@ -185,6 +193,14 @@ async fn items_bulk_delete(
         }
     };
     let detail = crate::items::item_bulk_delete_detail(&target, &deleted.ids, sweep);
+    // [scaffold:comments] begin
+    let detail = match deleted.trash_ids {
+        Some(_) => detail,
+        None => {
+            crate::comment_wiring::sweep_items_comments(&state.items, &deleted.ids, detail).await
+        }
+    };
+    // [scaffold:comments] end
     record_write(
         &state.audit,
         &actor,

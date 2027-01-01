@@ -790,6 +790,7 @@ async fn app_layer_crud_round_trips_on_postgres() {
     // [scaffold:line-items] end
     // [scaffold:comments] begin
     comments_on_postgres(&db).await;
+    comments_of_a_parent_that_goes_on_postgres(&db).await;
     // [scaffold:comments] end
     message_overrides_on_postgres(&db).await;
     restoring_a_row_by_its_id_on_postgres(&db).await;
@@ -4029,5 +4030,154 @@ async fn comments_on_postgres(db: &banto_storage::Db) {
         .delete(item.id)
         .await
         .expect("remove the item");
+}
+
+/// Design §4.4 on PostgreSQL: the sweep of a delete that did not go to the
+/// trash, what counts as a stray (`sweep_stray_comments` is ONE statement in
+/// PostgreSQL's spelling), and a restore at the same time. The SQLite twins
+/// are in `src/comment_wiring/cleanup_tests.rs`. Leaves no row behind.
+async fn comments_of_a_parent_that_goes_on_postgres(db: &banto_storage::Db) {
+    use admin_template_core::comment_wiring::{
+        sweep_items_comments, sweep_stray_comments, CommentsService,
+    };
+    use banto_comments::{CommentAuthor, NewComment};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let pool = db.as_postgres().unwrap();
+    let comments = CommentsService::new(db.clone());
+    let plain = ItemsService::new(db.clone());
+    let trashing = ItemsService::new(db.clone()).with_trash();
+    let item = |name: &'static str| {
+        let plain = plain.clone();
+        async move {
+            let input = ItemInput {
+                name: name.to_string(),
+                price: 1,
+                stock: 1,
+                version: None,
+            };
+            plain.create(input).await.expect("an item").id
+        }
+    };
+    // Straight into the table: the parent is not looked at.
+    let comment = |resource: &'static str, resource_id: String| {
+        let comments = comments.clone();
+        async move {
+            comments
+                .create(NewComment {
+                    resource: resource.to_string(),
+                    resource_id,
+                    body: "pg-smoke comment".to_string(),
+                    author: CommentAuthor {
+                        uid: None,
+                        username: "pg-smoke".to_string(),
+                        name: "pg-smoke".to_string(),
+                    },
+                })
+                .await
+                .expect("a comment");
+        }
+    };
+    let count = |resource: &'static str, resource_id: String| {
+        let comments = comments.clone();
+        async move {
+            comments
+                .list_for_record(resource, &resource_id, None)
+                .await
+                .expect("a page")
+                .rows
+                .len()
+        }
+    };
+    // Whatever an earlier check left is not this one's to count.
+    sweep_stray_comments(db).await.expect("a first sweep");
+
+    // A delete without the trash takes the comments of that item only.
+    let (gone, alive) = (item("pg gone").await, item("pg alive").await);
+    for id in [gone, gone, alive] {
+        comment("items", id.to_string()).await;
+    }
+    plain.delete(gone).await.expect("delete");
+    let detail = sweep_items_comments(&plain, &[gone], serde_json::json!({})).await;
+    assert_eq!(detail, serde_json::json!({ "commentsRemoved": 2 }));
+    assert_eq!(count("items", alive.to_string()).await, 1);
+
+    // Strays: a parent that is in neither place - and a text that is no
+    // number, which must not be an error here.
+    let (trashed, marked) = (item("pg trashed").await, item("pg marked").await);
+    for id in [trashed, marked] {
+        comment("items", id.to_string()).await;
+    }
+    trashing
+        .delete_as(trashed, None, None)
+        .await
+        .expect("to the trash");
+    let marked_trash = trashing
+        .delete_as(marked, None, None)
+        .await
+        .expect("to the trash")
+        .trash_id
+        .expect("a trash id");
+    sqlx::query("UPDATE trash SET purging_at = '2027-01-01T00:00:00Z' WHERE id = $1")
+        .bind(marked_trash)
+        .execute(pool)
+        .await
+        .expect("mark the row");
+    comment("pg_smoke_widgets", "no-such".to_string()).await;
+    comment("items", gone.to_string()).await;
+    comment("items", "abc".to_string()).await;
+    comment("items", format!("0{alive}")).await;
+    assert_eq!(sweep_stray_comments(db).await.expect("the sweep"), 3);
+    for id in [alive, trashed, marked] {
+        assert_eq!(count("items", id.to_string()).await, 1, "item {id}");
+    }
+    assert_eq!(count("pg_smoke_widgets", "no-such".to_string()).await, 1);
+    assert_eq!(sweep_stray_comments(db).await.expect("again"), 0);
+
+    // An item goes to the trash and comes back, over and over, while strays
+    // are removed on another connection without a pause.
+    comment("items", gone.to_string()).await;
+    let stop = Arc::new(AtomicBool::new(false));
+    let sweeper = tokio::spawn({
+        let (stop, db) = (stop.clone(), db.clone());
+        async move {
+            let (mut sweeps, mut removed) = (0u32, 0);
+            while !stop.load(Ordering::SeqCst) {
+                removed += sweep_stray_comments(&db).await.expect("a sweep");
+                sweeps += 1;
+                tokio::task::yield_now().await;
+            }
+            (sweeps, removed)
+        }
+    });
+    for _ in 0..100 {
+        let trash_id = trashing
+            .delete_as(alive, None, None)
+            .await
+            .expect("to the trash")
+            .trash_id
+            .expect("a trash id");
+        trashing.restore(&[trash_id]).await.expect("restore");
+    }
+    stop.store(true, Ordering::SeqCst);
+    let (sweeps, removed) = sweeper.await.expect("the sweeper");
+    assert!(sweeps > 0, "the sweeper never ran");
+    assert_eq!(removed, 1, "the one real stray");
+    assert_eq!(count("items", alive.to_string()).await, 1);
+
+    // Nothing of this check stays behind.
+    sqlx::query("DELETE FROM trash WHERE resource = 'items' AND resource_id IN ($1, $2)")
+        .bind(trashed.to_string())
+        .bind(marked.to_string())
+        .execute(pool)
+        .await
+        .expect("empty the trash");
+    plain.delete(alive).await.expect("remove the item");
+    sqlx::query("DELETE FROM record_comments WHERE resource = 'pg_smoke_widgets'")
+        .execute(pool)
+        .await
+        .expect("remove the other resource's comment");
+    assert_eq!(sweep_stray_comments(db).await.expect("the last sweep"), 3);
 }
 // [scaffold:comments] end

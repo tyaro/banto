@@ -82,6 +82,7 @@ pub fn item_delete_detail(item: &Item, sweep: Option<serde_json::Value>) -> serd
     let mut detail = serde_json::json!({ "name": item.name, "changes": changes });
     // sweep_item_attachments currently returns only attachmentsRemoved. Keep
     // this field explicit so future sweep metadata needs an audit review.
+    // (`commentsRemoved` is added by `comment_wiring::sweep_items_comments`.)
     if let Some(count) = sweep.and_then(|s| s.get("attachmentsRemoved").cloned()) {
         detail["attachmentsRemoved"] = count;
     }
@@ -1037,6 +1038,17 @@ impl ItemsService {
         self.max_rows = Some(max);
         self
     }
+    // [scaffold:comments] begin
+    /// The database and the event sender, for what hangs on a deleted item
+    /// and goes with it (`comment_wiring::sweep_items_comments`).
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
+    pub fn events(&self) -> Option<&broadcast::Sender<ServerEvent>> {
+        self.events.as_ref()
+    }
+    // [scaffold:comments] end
 
     /// Attach an event sender: `create`/`update`/`delete` will emit
     /// `ServerEvent::ResourceChanged { resource: "items" }` after their SQL

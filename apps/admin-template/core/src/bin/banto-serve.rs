@@ -1125,6 +1125,11 @@ async fn main() {
             // [scaffold:attachments] begin
             attachments: attachments.clone(),
             // [scaffold:attachments] end
+            // [scaffold:comments] begin
+            comments: admin_template_core::comment_wiring::CommentsService::new(
+                resources.db().clone(),
+            ),
+            // [scaffold:comments] end
             audit: audit.clone(),
             events: events.clone(),
             origin: "rest",

@@ -81,6 +81,9 @@ async fn wiring_on(
         items: items.clone(),
         resources: AppResources::new(db, events),
         attachments: attachments.clone(),
+        // [scaffold:comments] begin
+        comments: crate::comment_wiring::CommentsService::new(db.clone()),
+        // [scaffold:comments] end
         audit: audit.clone(),
         events: events.clone(),
         origin: "rest",

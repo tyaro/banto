@@ -1524,6 +1524,16 @@ async fn items_delete_body(
         None => sweep_item_attachments(&state.attachments, id).await,
     };
     let detail = admin_template_core::items::item_delete_detail(&deleted.item, sweep);
+    // [scaffold:comments] begin
+    // Its comments go with it too, unless it went to the trash (#1365).
+    let detail = match deleted.trash_id {
+        Some(_) => detail,
+        None => {
+            admin_template_core::comment_wiring::sweep_items_comments(&state.items, &[id], detail)
+                .await
+        }
+    };
+    // [scaffold:comments] end
     record_ok(
         &state.audit,
         &actor,
@@ -1580,6 +1590,19 @@ async fn items_bulk_delete_body(
         }
     };
     let detail = admin_template_core::items::item_bulk_delete_detail(&target, &deleted.ids, sweep);
+    // [scaffold:comments] begin
+    let detail = match deleted.trash_ids {
+        Some(_) => detail,
+        None => {
+            admin_template_core::comment_wiring::sweep_items_comments(
+                &state.items,
+                &deleted.ids,
+                detail,
+            )
+            .await
+        }
+    };
+    // [scaffold:comments] end
     record_ok(
         &state.audit,
         &actor,
@@ -7874,6 +7897,9 @@ pub fn run() {
                 // [scaffold:attachments] begin
                 attachments: attachments.clone(),
                 // [scaffold:attachments] end
+                // [scaffold:comments] begin
+                comments: CommentsService::new(resources.db().clone()),
+                // [scaffold:comments] end
                 audit: audit.clone(),
                 events: events.clone(),
                 origin: "tauri",
