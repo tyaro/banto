@@ -4038,7 +4038,7 @@ async fn comments_on_postgres(db: &banto_storage::Db) {
 /// are in `src/comment_wiring/cleanup_tests.rs`. Leaves no row behind.
 async fn comments_of_a_parent_that_goes_on_postgres(db: &banto_storage::Db) {
     use admin_template_core::comment_wiring::{
-        sweep_items_comments, sweep_stray_comments, CommentsService,
+        sweep_items_comments, sweep_stray_comments, CommentLeftovers, CommentsService,
     };
     use banto_comments::{CommentAuthor, NewComment};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -4099,7 +4099,12 @@ async fn comments_of_a_parent_that_goes_on_postgres(db: &banto_storage::Db) {
         comment("items", id.to_string()).await;
     }
     plain.delete(gone).await.expect("delete");
-    let detail = sweep_items_comments(&plain, &[gone], serde_json::json!({})).await;
+    let detail = sweep_items_comments(
+        CommentLeftovers::possible(&plain),
+        &[gone],
+        serde_json::json!({}),
+    )
+    .await;
     assert_eq!(detail, serde_json::json!({ "commentsRemoved": 2 }));
     assert_eq!(count("items", alive.to_string()).await, 1);
 

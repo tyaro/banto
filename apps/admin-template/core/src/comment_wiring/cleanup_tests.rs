@@ -425,7 +425,12 @@ async fn a_delete_without_the_trash_takes_the_comments() {
         .unwrap()
         .trash_id
         .is_none());
-    let detail = sweep_items_comments(&b.items, &[one], json!({ "name": "1" })).await;
+    let detail = sweep_items_comments(
+        CommentLeftovers::possible(&b.items),
+        &[one],
+        json!({ "name": "1" }),
+    )
+    .await;
     assert_eq!(detail, json!({ "name": "1", "commentsRemoved": 2 }));
     assert_eq!(
         changed(&mut rx)
@@ -442,13 +447,19 @@ async fn a_delete_without_the_trash_takes_the_comments() {
             .collect(),
     };
     let deleted = b.items.bulk_delete_as(&target, None).await.unwrap();
-    let detail = sweep_items_comments(&b.items, &deleted.ids, json!({ "count": 2 })).await;
+    let detail = sweep_items_comments(
+        CommentLeftovers::possible(&b.items),
+        &deleted.ids,
+        json!({ "count": 2 }),
+    )
+    .await;
     assert_eq!(detail["commentsRemoved"], json!(2));
     assert_eq!(b.comments_of("items", &kept.to_string()).await, 1);
 
     // Nothing to remove: no key, no event.
     changed(&mut rx);
-    let detail = sweep_items_comments(&b.items, &[one], json!({})).await;
+    let detail =
+        sweep_items_comments(CommentLeftovers::possible(&b.items), &[one], json!({})).await;
     assert_eq!(detail, json!({}));
     assert!(!changed(&mut rx).contains(&RESOURCE.to_string()));
 }
@@ -467,7 +478,12 @@ async fn a_failed_sweep_of_a_delete_is_announced_and_cleaned_up_later() {
     let mut rx = b.events.subscribe();
 
     b.break_comments(true).await;
-    let detail = sweep_items_comments(&b.items, &[gone], json!({ "name": "a" })).await;
+    let detail = sweep_items_comments(
+        CommentLeftovers::possible(&b.items),
+        &[gone],
+        json!({ "name": "a" }),
+    )
+    .await;
     assert_eq!(detail, json!({ "name": "a" }));
     assert_eq!(changed(&mut rx), [RESOURCE]);
     b.break_comments(false).await;
@@ -668,6 +684,153 @@ async fn run_comes_back_for_what_was_left_during_another_cleanup() {
     tokio::time::sleep(interval + Duration::from_millis(500)).await;
     assert_eq!(trash.cleanup_runs(), 4, "nothing is left: no clean-up");
     task.abort();
+}
+
+/// A comment stored after its parent went, when every clean-up was over and
+/// taking it back failed: it goes without anybody doing anything more.
+#[tokio::test]
+async fn a_comment_that_could_not_be_taken_back_is_cleaned_up() {
+    let b = bench(false).await;
+    let item = b.item("a").await;
+    let interval = Duration::from_millis(400);
+    let trash = b.trash.clone().with_cleanup_interval(interval);
+    let task = tokio::spawn(trash.clone().run(b.events.subscribe()));
+    eventually("the startup's clean-up", || async {
+        trash.cleanup_runs() == 1
+    })
+    .await;
+
+    // Behind the services' back: no event of the delete helps.
+    let pool = b.pool().clone();
+    let interrupt: CommentInterrupt = Arc::new(move |_stored| {
+        let pool = pool.clone();
+        Box::pin(async move {
+            for sql in [
+                "DELETE FROM items",
+                "CREATE TRIGGER keep_comments BEFORE DELETE ON record_comments \
+                 BEGIN SELECT RAISE(ABORT, 'kept'); END",
+            ] {
+                sqlx::query(sql).execute(&pool).await.unwrap();
+            }
+        })
+    });
+    let parents = CommentParents::new(b.items.clone(), AppResources::new(&b.db, &b.events));
+    let writer = CommentCaller {
+        username: WRITER,
+        name: WRITER,
+        role: Role::Editor,
+        permissions: &crate::users::SessionPermissions::default(),
+        uid: Some(WRITER_UID),
+        public_viewer: false,
+    };
+    let refused = with_comment_interrupt_for_tests(
+        interrupt,
+        create_comment(
+            &b.comments,
+            &parents,
+            &writer,
+            "items",
+            &item.to_string(),
+            TEXT,
+        ),
+    )
+    .await;
+    assert!(refused.is_err());
+    assert_eq!(b.comments_of("items", &item.to_string()).await, 1);
+
+    sqlx::query("DROP TRIGGER keep_comments")
+        .execute(b.pool())
+        .await
+        .unwrap();
+    eventually("the comment is removed", || async {
+        b.comments_of("items", &item.to_string()).await == 0
+    })
+    .await;
+    task.abort();
+}
+
+/// The request of a delete without the trash is dropped between the delete
+/// and the sweep.
+#[tokio::test]
+async fn a_delete_dropped_before_its_sweep_is_cleaned_up() {
+    let b = bench(false).await;
+    let item = b.item("a").await;
+    b.comment("items", &item.to_string()).await;
+    let trash = b
+        .trash
+        .clone()
+        .with_cleanup_interval(Duration::from_millis(400));
+    let task = tokio::spawn(trash.clone().run(b.events.subscribe()));
+    eventually("the startup's clean-up", || async {
+        trash.cleanup_runs() == 1
+    })
+    .await;
+
+    let request = async {
+        let leftovers = CommentLeftovers::possible(&b.items);
+        b.items.delete(item).await.unwrap();
+        // What the routes do next (the attachments' sweep) never ends here.
+        std::future::pending::<()>().await;
+        sweep_items_comments(leftovers, &[item], json!({})).await
+    };
+    assert!(tokio::time::timeout(Duration::from_millis(150), request)
+        .await
+        .is_err());
+    assert!(b.items.get(item).await.is_err(), "the delete is committed");
+    eventually("the comment is removed", || async {
+        b.comments_of("items", &item.to_string()).await == 0
+    })
+    .await;
+    task.abort();
+}
+
+/// The request of a purge, or the one a clean-up runs in (reading the list),
+/// is dropped once the row is marked and before its comments are removed.
+#[tokio::test]
+async fn a_purge_or_a_cleanup_dropped_half_way_is_finished_later() {
+    for purge in [true, false] {
+        let b = bench(true).await;
+        let item = b.item("a").await;
+        b.comment("items", &item.to_string()).await;
+        let trash = b
+            .trash
+            .clone()
+            .with_cleanup_interval(Duration::from_millis(600))
+            .with_a_first_sweep_that_hangs();
+        let task = tokio::spawn(trash.clone().run(b.events.subscribe()));
+        eventually("the startup's clean-up", || async {
+            trash.cleanup_runs() == 1
+        })
+        .await;
+        // Into the trash without an event.
+        let trash_id = ItemsService::new(b.db.clone())
+            .with_trash()
+            .delete_as(item, None, None)
+            .await
+            .unwrap()
+            .trash_id
+            .unwrap();
+        let now = SystemTime::now();
+        b.deleted_before(trash_id, now, 31 * DAY).await;
+
+        let request = async {
+            if purge {
+                trash.purge_at(&[trash_id], now).await.map(|_| ())
+            } else {
+                trash.cleanup(now).await;
+                Ok(())
+            }
+        };
+        assert!(tokio::time::timeout(Duration::from_millis(200), request)
+            .await
+            .is_err());
+        assert_eq!(b.comments_of("items", &item.to_string()).await, 1);
+        eventually("the comment is removed", || async {
+            b.comments_of("items", &item.to_string()).await == 0
+        })
+        .await;
+        task.abort();
+    }
 }
 
 /// Nothing left and no event: `run` does not wake by itself.

@@ -47,9 +47,10 @@
 //!
 //! Work that is known to be left does not wait for another event: when an
 //! event came before the interval was over, when another clean-up was
-//! running, or when a clean-up (or the sweep of a purge) failed, `run` wakes
-//! once the interval is over and tries again - every interval while it keeps
-//! failing. Once a clean-up went through, `run` waits for events only. The
+//! running, or when a clean-up or a purge failed, left attachments or was
+//! dropped half-way, `run` wakes once the interval is over and tries again -
+//! every interval while something is left. Once a clean-up left nothing,
+//! `run` waits for events only. The
 //! events a clean-up sends itself do not start another one.
 //!
 //! A clean-up never returns an error: what fails is logged to
@@ -74,6 +75,8 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -457,6 +460,31 @@ struct CleanupState {
     runs: std::sync::atomic::AtomicUsize,
 }
 
+/// Work that has begun. Dropped before it is `settled` - it failed, left
+/// something, or its request was dropped - it is work that is left
+/// ([`TrashWiring::leave_unfinished`]).
+struct UnsettledWork<'a> {
+    wiring: &'a TrashWiring,
+    settled: bool,
+}
+
+impl<'a> UnsettledWork<'a> {
+    fn new(wiring: &'a TrashWiring) -> Self {
+        Self {
+            wiring,
+            settled: false,
+        }
+    }
+}
+
+impl Drop for UnsettledWork<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.wiring.leave_unfinished();
+        }
+    }
+}
+
 /// The trash as both paths use it. `Clone` is cheap and shares the clean-up's
 /// state.
 #[derive(Clone)]
@@ -540,6 +568,28 @@ impl TrashWiring {
         self
     }
 
+    /// TESTS ONLY: the first sweep of a row never ends (the later ones are
+    /// the usual ones), so a test can drop a purge or a clean-up after the
+    /// row is marked.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn with_a_first_sweep_that_hangs(mut self) -> Self {
+        let hung = Arc::new(AtomicBool::new(false));
+        let hang: Sweep = Arc::new(move |_row: PurgedRow, _now: SystemTime| {
+            let first = !hung.swap(true, Ordering::SeqCst);
+            Box::pin(async move {
+                if first {
+                    std::future::pending::<()>().await;
+                }
+                Ok(Leftovers::default())
+            })
+        });
+        self.sweeps = std::iter::once(hang)
+            .chain(self.sweeps.iter().cloned())
+            .collect();
+        self
+    }
+
     /// TESTS ONLY: how many clean-ups this process has begun.
     #[cfg(test)]
     #[allow(dead_code)]
@@ -612,11 +662,12 @@ impl TrashWiring {
                 "一度に完全に消せるのは{MAX_PURGE_ROWS}件までです"
             )));
         }
+        // From before the marking: once it is committed the records are gone,
+        // and the request may be dropped at any `await` after that.
+        let mut work = UnsettledWork::new(self);
         let rows = self.trash.begin_purge(trash_ids, now).await?;
         let pass = self.sweep(&rows, now).await;
-        if pass.unfinished > 0 {
-            self.leave_unfinished();
-        }
+        work.settled = pass.unfinished == 0 && pass.pending == 0;
         self.notify_purged(&rows, false);
         Ok(Purged {
             result: PurgeResult {
@@ -787,6 +838,9 @@ impl TrashWiring {
         #[cfg(test)]
         self.state.runs.fetch_add(1, Ordering::SeqCst);
         let left = self.state.left.load(Ordering::SeqCst);
+        // Also when this is dropped half-way (the request that reads the list
+        // may be).
+        let mut work = UnsettledWork::new(self);
         let mut report = CleanupReport::default();
         // Batch by batch, each committed when it is returned. A batch that
         // fails ends the marking for this run, but not the run: the batches
@@ -868,10 +922,11 @@ impl TrashWiring {
             )
             .await;
         }
-        if report.failed {
-            self.leave_unfinished();
-        } else {
+        // Attachments that are left are not a failure of this run, but they
+        // are work: the file may be free again, or old enough, by the next.
+        if !report.failed && report.attachments_pending == 0 {
             self.state.settled.store(left, Ordering::SeqCst);
+            work.settled = true;
         }
         report
     }

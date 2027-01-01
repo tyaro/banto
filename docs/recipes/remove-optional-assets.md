@@ -493,12 +493,12 @@ custom では `touchKeys`）。テンプレートの配線は `/ui-demo` のカ�
    `core/src/rest/tests.rs`（2 つ）・`core/src/bin/banto-serve.rs`（2 つ。`/api/comments` の合流と `TrashParts` の
    `comments`）・`core/tests/pg_smoke.rs`（3 つ）の印の区画を消す。
    - 親が消えるときの掃除: `core/src/trash_wiring.rs`（4 つ。片付けの関数・`TrashParts` の欄・片付けの一覧・
-     取り残しの一覧）、`core/src/items.rs`（1 つ。`db()`・`events()`）、`core/src/rest/items.rs`（2 つ。削除と一括削除）、
+     取り残しの一覧）、`core/src/items.rs`（1 つ。`db()`・`events()`）、`core/src/rest/items.rs`（4 つ。削除と一括削除に、削除の前と後の 2 つずつ）、
      `core/src/rest/tests/trash.rs`（1 つ）の印の区画を消す。添付を残すなら、`core/src/trash_wiring_tests.rs` と
      `core/tests/pg_attachments.rs` の `TrashParts` の `comments`（1 つずつ）も消す。
    - 逆に、コメントを残して添付だけを外すときは、`core/src/comment_wiring/cleanup_tests.rs`（1 つ）と
      `core/src/rest/tests/comments.rs`（2 つ）の `[scaffold:attachments]` の区画も消す（`removeAttachments()` が行う）。
-3. `src-tauri/src/lib.rs` の印の区画 8 つ（`AppState` の欄・埋め込みサーバーへの合流・コマンド・起動時の用意・
+3. `src-tauri/src/lib.rs` の印の区画 10 個（`AppState` の欄・埋め込みサーバーへの合流・コマンド・起動時の用意・
    `invoke_handler` の行・items の削除と一括削除のコメントの掃除・`TrashParts` の `comments`）と、`src-tauri/src/tests.rs` の
    4 つを消し、`src-tauri/src/tests/comments.rs` を消す。
 4. `scripts/verify-architecture.mjs` の印の区画 4 つ（`DUAL_PATH`・`ROLE_READ`・`TAURI_READ`・`REST_READ`）と、

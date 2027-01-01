@@ -470,7 +470,9 @@ pub async fn list_comments(
 /// ([`validate_comment_parent`]), like an attachment's upload: the parent may
 /// be deleted meanwhile, by this process or another. Gone: the comment is
 /// taken back and the answer is [`comment_parent_not_found`] (no audit entry,
-/// no event). The second look itself fails: the comment is kept and returned.
+/// no event). If it cannot be taken back, the clean-up is told
+/// ([`CommentLeftovers`]). The second look itself fails: the comment is kept
+/// and returned.
 pub async fn create_comment(
     comments: &CommentsService,
     parents: &CommentParents,
@@ -489,7 +491,10 @@ pub async fn create_comment(
             conflict: None,
         });
     }
-    let created = comments
+    // Until the parent is seen again, a comment that is stored may be a stray:
+    // the request may be dropped, and the comment may not go away.
+    let leftover = CommentLeftovers::possible(&parents.items);
+    let created = match comments
         .create(NewComment {
             resource: resource.to_string(),
             resource_id: resource_id.to_string(),
@@ -500,18 +505,30 @@ pub async fn create_comment(
                 name: caller.name.to_string(),
             },
         })
-        .await?;
+        .await
+    {
+        Ok(created) => created,
+        Err(err) => {
+            // Refused, so nothing was stored; a storage error may be one of
+            // the commit's answer.
+            if !matches!(err, BantoError::Storage(_)) {
+                leftover.none();
+            }
+            return Err(err.into());
+        }
+    };
     interrupt_for_tests(&created).await;
     match validate_comment_parent(parents, resource, resource_id).await {
-        Ok(()) => {}
+        Ok(()) => leftover.none(),
         Err(BantoError::NotFound { .. }) => {
             // Logged by id, with `Display` (never `{:?}`, which prints a
             // conflict's `current`): no text of a comment.
-            if let Err(err) = comments.delete(created.id, created.version).await {
-                eprintln!(
-                    "banto: コメント {} の親（{resource}/{resource_id}）が保存の間に無くなりましたが、コメントを消せませんでした: {err}",
+            match comments.delete(created.id, created.version).await {
+                Ok(_) => leftover.none(),
+                Err(err) => eprintln!(
+                    "banto: コメント {} の親（{resource}/{resource_id}）が保存の間に無くなりましたが、コメントを消せませんでした（次の掃除でやり直します）: {err}",
                     created.id
-                );
+                ),
             }
             return Err(comment_parent_not_found(resource, resource_id).into());
         }
@@ -718,28 +735,73 @@ pub async fn sweep_record_comments(
     sweep
 }
 
+/// Comments that MAY be left without a parent. Dropped before
+/// [`CommentLeftovers::none`], it sends the `comments` event: that is how the
+/// trash's clean-up (`TrashWiring::run`) learns of strays, and it remembers
+/// them until they are gone. So a request that is dropped half-way (the
+/// client went away) tells it like one that failed.
+///
+/// Make it BEFORE the write that may leave them: no `await` may come between
+/// that write's commit and this.
+#[must_use = "dropped at once, it announces leftovers before the write"]
+pub struct CommentLeftovers {
+    items: ItemsService,
+    possible: bool,
+}
+
+impl CommentLeftovers {
+    pub fn possible(items: &ItemsService) -> Self {
+        Self {
+            items: items.clone(),
+            possible: true,
+        }
+    }
+
+    /// There are none: nothing was written, or the parent is there (also: in
+    /// the trash).
+    pub fn none(mut self) {
+        self.possible = false;
+    }
+}
+
+impl Drop for CommentLeftovers {
+    fn drop(&mut self) {
+        if !self.possible {
+            return;
+        }
+        if let Some(events) = self.items.events() {
+            let _ = events.send(ServerEvent::ResourceChanged {
+                resource: RESOURCE.to_string(),
+            });
+        }
+    }
+}
+
 /// The comments of the just-deleted items `ids`, for a delete that did NOT
 /// go to the trash (a single delete or a bulk delete, on both paths; in the
 /// trash the comments stay until the purge). Returns the audit `detail` of
 /// the delete with `commentsRemoved` added when it is not 0.
 ///
+/// `leftovers` is made before the delete, so that a request dropped between
+/// the two is not forgotten. A delete that is refused drops it too: one
+/// `comments` event too many, and no harm.
+///
 /// Best-effort like the attachments' sweep: the delete has succeeded. The
 /// `comments` event is sent once when something was removed and ALSO when the
-/// sweep failed: that is how the trash's clean-up (`TrashWiring::run`) learns
-/// of strays to remove.
-pub async fn sweep_items_comments(items: &ItemsService, ids: &[i64], mut detail: Value) -> Value {
+/// sweep failed ([`CommentLeftovers`]).
+pub async fn sweep_items_comments(
+    leftovers: CommentLeftovers,
+    ids: &[i64],
+    mut detail: Value,
+) -> Value {
     let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
-    let comments = CommentsService::new(items.db().clone());
+    let comments = CommentsService::new(leftovers.items.db().clone());
     let sweep = sweep_record_comments(&comments, "items", &ids).await;
     if sweep.removed > 0 {
         detail["commentsRemoved"] = json!(sweep.removed);
     }
-    if sweep.removed > 0 || sweep.failed {
-        if let Some(events) = items.events() {
-            let _ = events.send(ServerEvent::ResourceChanged {
-                resource: RESOURCE.to_string(),
-            });
-        }
+    if sweep.removed == 0 && !sweep.failed {
+        leftovers.none();
     }
     detail
 }

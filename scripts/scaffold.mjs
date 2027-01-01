@@ -2475,7 +2475,7 @@ function removeComments() {
 	//     REST の削除と一括削除の呼び出し。外したあとの「完全に消す」は、コメントを見ない。
 	cutEveryMarked(TRASH_WIRING, 'trash_wiring: コメントの片付け除去', 'comments', 4);
 	cutEveryMarked(`${APP}/core/src/items.rs`, 'items: コメントの掃除へ渡す口除去', 'comments', 1);
-	cutEveryMarked(REST_ITEMS, 'rest/items: 削除・一括削除のコメントの掃除除去', 'comments', 2);
+	cutEveryMarked(REST_ITEMS, 'rest/items: 削除・一括削除のコメントの掃除除去', 'comments', 4);
 	cutEveryMarked(REST_TRASH_TESTS, 'rest/tests/trash: TrashParts の comments 除去', 'comments', 1);
 	//     添付の試験の中の TrashParts。添付を先に外していれば、試験ごと無い（`--dry-run` は
 	//     消さないので、素の木ではここも数える）。
@@ -2515,7 +2515,7 @@ function removeComments() {
 
 	// (4) Tauri: AppState の欄・埋め込みサーバーへの合流・コマンド 4 つ・起動時の用意・
 	//     invoke_handler の登録、削除と一括削除のコメントの掃除・TrashParts の comments、その試験。
-	cutEveryMarked(LIB_RS, 'lib.rs: comments_* コマンドと配線除去', 'comments', 8);
+	cutEveryMarked(LIB_RS, 'lib.rs: comments_* コマンドと配線除去', 'comments', 10);
 	cutEveryMarked(
 		TAURI_TESTS,
 		'tests.rs: コメントの試験の配線除去（mod・AppState の欄・trash_for_tests）',

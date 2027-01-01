@@ -1054,6 +1054,52 @@ async fn run_cleans_up_at_startup_and_then_follows_the_trash_events() {
     task.abort();
 }
 
+/// Attachments alone keep `run` going: a file that could not be removed goes
+/// once it can be, without a further event - and then `run` sleeps.
+#[tokio::test]
+async fn run_comes_back_for_attachments_that_are_left() {
+    let b = bench().await;
+    let (item, trash_id, files) = b.trashed_with_files("Blocked", 1).await;
+    // Old enough for its row to go with the file.
+    let old = SystemTime::now() - Duration::from_secs(2 * DAY);
+    sqlx::query("UPDATE attachments SET created_at = ? WHERE id = ?")
+        .bind(banto_core::datetime::iso8601_utc_from_system_time(old))
+        .bind(files[0])
+        .execute(b.db.as_sqlite().unwrap())
+        .await
+        .unwrap();
+    b.block(files[0]);
+    let purged = b.trash.purge_at(&[trash_id], SystemTime::now()).await;
+    assert_eq!(purged.unwrap().result.attachments_pending, 1);
+
+    // `run` begins after the purge: its event is not received.
+    let interval = Duration::from_millis(300);
+    let trash = b.trash.clone().with_cleanup_interval(interval);
+    let task = tokio::spawn(trash.clone().run(b.events.subscribe()));
+    for _ in 0..200 {
+        if trash.cleanup_runs() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(trash.cleanup_runs() >= 2, "it is tried again");
+    assert_eq!(b.attachment_rows(item).await, files);
+
+    b.unblock(files[0]);
+    for _ in 0..200 {
+        if b.attachment_rows(item).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(b.attachment_rows(item).await.is_empty());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let runs = trash.cleanup_runs();
+    tokio::time::sleep(interval * 3).await;
+    assert_eq!(trash.cleanup_runs(), runs, "nothing is left: no clean-up");
+    task.abort();
+}
+
 /// A clean-up that cannot do its work says so and fails nobody: the request
 /// that put a row in the trash has long been answered, and a purge whose
 /// attachments cannot be looked at still succeeds, with the record pending.
