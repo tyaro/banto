@@ -6879,6 +6879,33 @@ async fn comment_refused(state: &AppState, caller: &Caller, refusal: CommentRefu
     refusal.error
 }
 
+/// [`comment_refused`] for a write to a stored comment. A conflict is
+/// answered by the session and the permissions as of NOW: the command's are
+/// older than the write, which may have waited, and its answer carries the
+/// text (`comment_wiring::answer_conflict`).
+async fn comment_write_refused(
+    state: &AppState,
+    caller: &Caller,
+    mut refusal: CommentRefusal,
+) -> BantoError {
+    let Some(conflict) = refusal.conflict.take() else {
+        return comment_refused(state, caller, refusal).await;
+    };
+    let (caller, permissions) =
+        match require_role_with_permissions(state, Role::Editor, "comments").await {
+            Ok(now) => now,
+            Err(err) => return err,
+        };
+    let answer = admin_template_core::comment_wiring::answer_conflict(
+        &state.comments,
+        &comment_parents(state),
+        &comment_caller(&caller, &permissions),
+        conflict,
+    )
+    .await;
+    comment_refused(state, &caller, answer).await
+}
+
 async fn comment_written(
     state: &AppState,
     caller: &Caller,
@@ -6996,7 +7023,7 @@ async fn comments_update_body(
     .await
     {
         Ok(done) => done,
-        Err(refusal) => return Err(comment_refused(state, &caller, refusal).await),
+        Err(refusal) => return Err(comment_write_refused(state, &caller, refusal).await),
     };
     comment_written(state, &caller, "update", id, done.detail).await;
     Ok(done.comment)
@@ -7027,7 +7054,7 @@ async fn comments_delete_body(state: &AppState, id: i64, version: i64) -> Result
     .await
     {
         Ok(detail) => detail,
-        Err(refusal) => return Err(comment_refused(state, &caller, refusal).await),
+        Err(refusal) => return Err(comment_write_refused(state, &caller, refusal).await),
     };
     comment_written(state, &caller, "delete", id, detail).await;
     Ok(())

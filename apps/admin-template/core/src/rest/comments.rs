@@ -10,11 +10,13 @@ use std::str::FromStr;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
 use axum::{middleware, Json, Router};
 use banto_core::BantoError;
-use banto_server::routes::{require_role_at_least, AuditActor, RoleGuard};
+use banto_server::routes::{
+    recheck_role_at_least_with_permissions, require_role_at_least, AuditActor, RoleGuard,
+};
 use banto_server::{
     require_auth, ApiError, AuthState, AuthenticatedSession, GrantKind, ServerEvent,
 };
@@ -22,8 +24,8 @@ use tokio::sync::broadcast;
 
 use crate::audit::AuditLogService;
 use crate::comment_wiring::{
-    create_comment, delete_comment, list_comments, update_comment, CommentCaller, CommentPageView,
-    CommentParents, CommentRefusal, CommentView, CommentsService,
+    answer_conflict, create_comment, delete_comment, list_comments, update_comment, CommentCaller,
+    CommentPageView, CommentParents, CommentRefusal, CommentView, CommentsService,
 };
 use crate::users::{Role, SessionPermissions};
 
@@ -37,6 +39,7 @@ struct CommentsState {
     comments: CommentsService,
     parents: CommentParents,
     audit: AuditLogService,
+    auth: AuthState,
     events: broadcast::Sender<ServerEvent>,
 }
 
@@ -90,6 +93,44 @@ async fn refused(state: &CommentsState, actor: &AuditActor, refusal: CommentRefu
         .await;
     }
     refusal.error.into()
+}
+
+/// [`refused`] for a write to the stored comment `id`. A conflict is answered
+/// by the session and the permissions as of NOW: the ones of `require_auth`
+/// are older than the write, which may have waited, and its answer carries
+/// the text (`comment_wiring::answer_conflict`).
+async fn refused_write(
+    state: &CommentsState,
+    headers: &HeaderMap,
+    actor: &AuditActor,
+    method: &str,
+    id: i64,
+    mut refusal: CommentRefusal,
+) -> ApiError {
+    let Some(conflict) = refusal.conflict.take() else {
+        return refused(state, actor, refusal).await;
+    };
+    let (session, permissions) = match recheck_role_at_least_with_permissions(
+        &state.auth,
+        &state.audit,
+        headers,
+        Role::Editor,
+        "comments",
+        serde_json::json!({ "method": method, "path": format!("/api/comments/{id}") }),
+    )
+    .await
+    {
+        Ok(now) => now,
+        Err(err) => return err.into(),
+    };
+    let actor = state.auth.audit_actor(&session);
+    let permissions = Some(axum::Extension(permissions));
+    let caller = match comment_caller(&session, &actor, &permissions) {
+        Ok(caller) => caller,
+        Err(err) => return err.into(),
+    };
+    let answer = answer_conflict(&state.comments, &state.parents, &caller, conflict).await;
+    refused(state, &actor, answer).await
 }
 
 async fn written(
@@ -202,6 +243,7 @@ async fn comments_update(
     axum::Extension(actor): axum::Extension<AuditActor>,
     axum::Extension(session): axum::Extension<AuthenticatedSession>,
     permissions: RequestPermissions,
+    headers: HeaderMap,
     Path(id): Path<i64>,
     Json(input): Json<CommentUpdateBody>,
 ) -> Result<Json<CommentView>, ApiError> {
@@ -217,7 +259,9 @@ async fn comments_update(
     .await
     {
         Ok(done) => done,
-        Err(refusal) => return Err(refused(&state, &actor, refusal).await),
+        Err(refusal) => {
+            return Err(refused_write(&state, &headers, &actor, "PUT", id, refusal).await)
+        }
     };
     written(&state, &actor, "update", id, done.detail).await;
     Ok(Json(done.comment))
@@ -233,6 +277,7 @@ async fn comments_delete(
     axum::Extension(actor): axum::Extension<AuditActor>,
     axum::Extension(session): axum::Extension<AuthenticatedSession>,
     permissions: RequestPermissions,
+    headers: HeaderMap,
     Path(id): Path<i64>,
     query: Result<Query<CommentDeleteQuery>, QueryRejection>,
 ) -> Result<StatusCode, ApiError> {
@@ -241,7 +286,9 @@ async fn comments_delete(
     let detail =
         match delete_comment(&state.comments, &state.parents, &caller, id, query.version).await {
             Ok(detail) => detail,
-            Err(refusal) => return Err(refused(&state, &actor, refusal).await),
+            Err(refusal) => {
+                return Err(refused_write(&state, &headers, &actor, "DELETE", id, refusal).await)
+            }
         };
     written(&state, &actor, "delete", id, detail).await;
     Ok(StatusCode::NO_CONTENT)
@@ -292,6 +339,7 @@ pub(super) fn comments_router(
         comments,
         parents,
         audit: audit.clone(),
+        auth: auth.clone(),
         events,
     };
     comments_read_router(state.clone(), auth.clone())

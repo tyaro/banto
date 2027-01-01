@@ -76,7 +76,7 @@
  *  18. §3・§4 `crates/banto-identity`（ADR-0042）は純粋な部品 … 依存は名前を挙げた一覧だけ、
  *      src に unsafe・ファイル・通信・時計なし。`ed25519-dalek` を直接引くのはこの crate だけ。
  *      この crate に依存してよいのは banto-admin-services・banto-server の optional な依存だけ
- *  20. §1 レコードのコメントの読み書きは判定（comment_wiring の 4 つの関数）を通る
+ *  20. §1 レコードのコメントの読み書きは判定（comment_wiring の 5 つの関数）を通る
  *      … REST（core/src/rest）と Tauri（src-tauri/src/lib.rs）が CommentsService の
  *        list_for_record / get / create / update / delete を直接呼ばず、`CommentCaller` は
  *        各経路の `fn comment_caller` だけが作ること（Issue #1365）
@@ -2026,8 +2026,8 @@ const isAllowedPackageImport = (spec) =>
 //
 // コメントは親のレコードにぶら下がる。誰が読めるか・書けるか・直せるか・消せるか（親の判定、
 // 書いた本人の判定、閲覧公開には出さないこと、409 の `current` を返してよい相手）は、
-// `comment_wiring` の 4 つの関数（list_comments / create_comment / update_comment /
-// delete_comment）が決める。ここは、どちらかの経路が CommentsService を直接呼んでそれを
+// `comment_wiring` の 5 つの関数（list_comments / create_comment / update_comment /
+// delete_comment / 衝突の答えの answer_conflict）が決める。ここは、どちらかの経路が CommentsService を直接呼んでそれを
 // 迂回していないことを見る。判定に渡す `CommentCaller`（名前・ロール・権限キー・本人の UID・
 // 閲覧公開かどうか）は、各経路の `fn comment_caller` 1 つだけが作る（添付の rule 17 と同じ決まり。
 // 判定は scripts/lib/attachment-caller.mjs、テストあり）。
@@ -2054,7 +2054,13 @@ const isAllowedPackageImport = (spec) =>
 					`フック \`${hook}\` の定義か、配線からの呼び出しが無い（検査の前提が変わったなら検査を更新）`
 				);
 		}
-		const GUARDS = ['list_comments', 'create_comment', 'update_comment', 'delete_comment'];
+		const GUARDS = [
+			'list_comments',
+			'create_comment',
+			'update_comment',
+			'delete_comment',
+			'answer_conflict'
+		];
 		const CALLER = 'CommentCaller';
 		const BUILDER = 'comment_caller';
 		const restFile = 'apps/admin-template/core/src/rest/comments.rs';
@@ -2095,7 +2101,7 @@ const isAllowedPackageImport = (spec) =>
 				wiringFile,
 				`${fnName ? `\`fn ${fnName}\`` : '関数の外'} が \`${CALLER} { … }\` を直接作っている（配線層は作らない）`
 			);
-		// 両経路が 4 つの関数を全部使い、`fn comment_caller` を 1 つずつ持つこと。
+		// 両経路が 5 つの関数を全部使い、`fn comment_caller` を 1 つずつ持つこと。
 		for (const file of [restFile, tauriFile]) {
 			if (!fs.existsSync(path.join(repoRoot, file))) continue;
 			const src = withoutTestModules(stripComments(read(file)));

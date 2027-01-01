@@ -1,6 +1,6 @@
 //! Record comments (Issue #1365, docs/design/record-comments-design.md §4.2)
 //! as both paths use them: the REST handlers (`crate::rest`) and the Tauri
-//! commands (`src-tauri`) call the four functions at the bottom of this file
+//! commands (`src-tauri`) call the functions at the bottom of this file
 //! and nothing of `banto_comments::CommentsService` directly
 //! (`pnpm verify:architecture`, rule `comment-guard`), so who may read, write,
 //! edit and delete a comment is decided once (conventions §1). The role floor
@@ -24,7 +24,15 @@
 //! 4. the caller is the writer (edit), or the writer or an `admin` (delete);
 //! 5. the comment is still at the version the caller saw.
 //!
-//! Only a request that passed 1-4 gets the `current` of a `409`.
+//! Only a request that passed 1-4 gets the `current` of a `409` - and passes
+//! them AGAIN for it, with the session and the permissions as of then
+//! ([`answer_conflict`]): the write may have waited for the database while
+//! the caller lost the parent, the role or the session.
+//!
+//! Otherwise a request is judged once, by the session it was authorized
+//! with, like the other resources: a permission revoked after that counts
+//! from the next request. A page of the list is judged after it was read, so
+//! a parent that went to the trash by then shows nothing.
 //!
 //! # Who "the writer" is
 //!
@@ -204,10 +212,25 @@ pub struct CommentWritten {
 /// A write that did not happen. `denied` is the `detail` of the `denied`
 /// audit entry the path records when a rule refused the caller; `None` when
 /// nothing was refused (not found, a conflict, invalid input, a failure).
+///
+/// `conflict` is set when `error` is a `Conflict`, which then carries no
+/// `current`: the path authorizes the session anew and hands both to
+/// [`answer_conflict`]. A path that did not would answer without the text.
 #[derive(Debug)]
 pub struct CommentRefusal {
     pub error: BantoError,
     pub denied: Option<Value>,
+    pub conflict: Option<Box<CommentConflict>>,
+}
+
+/// The write [`answer_conflict`] judges again, and who asked for it.
+#[derive(Debug)]
+pub struct CommentConflict {
+    id: i64,
+    need: Need,
+    message: String,
+    uid: Option<String>,
+    username: String,
 }
 
 impl From<BantoError> for CommentRefusal {
@@ -215,6 +238,7 @@ impl From<BantoError> for CommentRefusal {
         Self {
             error,
             denied: None,
+            conflict: None,
         }
     }
 }
@@ -248,8 +272,9 @@ pub enum CommentAccess {
     Write,
 }
 
-/// A refusal injected by a test: `(access, resource, resource_id) -> refuse?`.
-pub type CommentTestRefusal = fn(CommentAccess, &str, &str) -> bool;
+/// A refusal injected by a test:
+/// `(access, caller, resource, resource_id) -> refuse?`.
+pub type CommentTestRefusal = fn(CommentAccess, &CommentCaller<'_>, &str, &str) -> bool;
 
 tokio::task_local! {
     static TEST_REFUSAL: CommentTestRefusal;
@@ -265,26 +290,32 @@ pub async fn with_comment_refusal_for_tests<F: std::future::Future>(
     TEST_REFUSAL.scope(refuse, future).await
 }
 
-/// What [`with_before_create_recheck_for_tests`] runs: given the comment that
-/// was just stored.
-pub type BeforeCreateRecheck = std::sync::Arc<
+/// What [`with_comment_interrupt_for_tests`] runs: given the comment.
+pub type CommentInterrupt = std::sync::Arc<
     dyn Fn(Comment) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
         + Send
         + Sync,
 >;
 
 tokio::task_local! {
-    static TEST_BEFORE_CREATE_RECHECK: BeforeCreateRecheck;
+    static TEST_INTERRUPT: CommentInterrupt;
 }
 
-/// TESTS ONLY: runs `future` with `interrupt` called inside
-/// [`create_comment`], after the comment is stored and before the parent is
-/// looked at again.
-pub async fn with_before_create_recheck_for_tests<F: std::future::Future>(
-    interrupt: BeforeCreateRecheck,
+/// TESTS ONLY: runs `future` with `interrupt` called inside a write, at the
+/// moment something else may happen: in [`create_comment`] after the comment
+/// is stored and before the parent is looked at again; in [`update_comment`]
+/// and [`delete_comment`] after the checks and before the write.
+pub async fn with_comment_interrupt_for_tests<F: std::future::Future>(
+    interrupt: CommentInterrupt,
     future: F,
 ) -> F::Output {
-    TEST_BEFORE_CREATE_RECHECK.scope(interrupt, future).await
+    TEST_INTERRUPT.scope(interrupt, future).await
+}
+
+async fn interrupt_for_tests(comment: &Comment) {
+    if let Ok(interrupt) = TEST_INTERRUPT.try_with(|interrupt| interrupt.clone()) {
+        interrupt(comment.clone()).await;
+    }
 }
 
 async fn access_allowed(
@@ -295,7 +326,7 @@ async fn access_allowed(
     resource_id: &str,
 ) -> Result<bool, BantoError> {
     let refused_by_test = TEST_REFUSAL
-        .try_with(|refuse| refuse(access, resource, resource_id))
+        .try_with(|refuse| refuse(access, caller, resource, resource_id))
         .unwrap_or(false);
     if refused_by_test {
         return Ok(false);
@@ -339,7 +370,8 @@ async fn parent_writable(
 /// One page of a parent's comments, newest first. A parent that does not
 /// exist, is in the trash, or that `caller` may not read (every parent, for a
 /// viewer-public session) answers [`comment_parent_not_found`] - no rows, no
-/// count, no names.
+/// count, no names. The page is read first and judged after: a parent that
+/// went away in between discards it.
 pub async fn list_comments(
     comments: &CommentsService,
     parents: &CommentParents,
@@ -348,14 +380,14 @@ pub async fn list_comments(
     resource_id: &str,
     before: Option<i64>,
 ) -> Result<CommentPageView, BantoError> {
+    let page = comments
+        .list_for_record(resource, resource_id, before)
+        .await?;
     validate_comment_parent(parents, resource, resource_id).await?;
     if !access_allowed(CommentAccess::Read, parents, caller, resource, resource_id).await? {
         return Err(comment_parent_not_found(resource, resource_id));
     }
     let writable = parent_writable(parents, caller, resource, resource_id).await?;
-    let page = comments
-        .list_for_record(resource, resource_id, before)
-        .await?;
     Ok(CommentPageView {
         rows: page
             .rows
@@ -388,6 +420,7 @@ pub async fn create_comment(
         return Err(CommentRefusal {
             error: comment_parent_not_found(resource, resource_id),
             denied: Some(create_denied_detail(resource, resource_id)),
+            conflict: None,
         });
     }
     let created = comments
@@ -402,9 +435,7 @@ pub async fn create_comment(
             },
         })
         .await?;
-    if let Ok(interrupt) = TEST_BEFORE_CREATE_RECHECK.try_with(|interrupt| interrupt.clone()) {
-        interrupt(created.clone()).await;
-    }
+    interrupt_for_tests(&created).await;
     match validate_comment_parent(parents, resource, resource_id).await {
         Ok(()) => {}
         Err(BantoError::NotFound { .. }) => {
@@ -430,7 +461,7 @@ pub async fn create_comment(
 }
 
 /// What the writer rule asks of the caller of a write to a stored comment.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum Need {
     Edit,
     Delete,
@@ -475,6 +506,7 @@ async fn writable_comment(
         return Err(CommentRefusal {
             error: comment_not_found(id),
             denied: Some(comment_denied_detail(id, "parent")),
+            conflict: None,
         });
     }
     let view = view_for(caller, true, comment);
@@ -482,20 +514,15 @@ async fn writable_comment(
         return Err(CommentRefusal {
             error: BantoError::Forbidden,
             denied: Some(comment_denied_detail(id, "author")),
+            conflict: None,
         });
     }
     Ok(view.comment)
 }
 
 /// The error of a conditional write whose caller passed [`writable_comment`].
-/// A `Conflict` carries the text as it is now, and the parent may have gone
-/// to the trash, or its permission been lost, since that check: the comment
-/// is read and judged **again** here and the service's own `current` is
-/// dropped. Passed: `current` in the shape of a list row (`canEdit` /
-/// `canDelete`, no `author_uid`). Refused: that refusal, without a `current`.
-async fn write_refusal(
-    comments: &CommentsService,
-    parents: &CommentParents,
+/// The service's own `current` is dropped (see [`answer_conflict`]).
+fn write_refusal(
     caller: &CommentCaller<'_>,
     id: i64,
     need: Need,
@@ -504,9 +531,46 @@ async fn write_refusal(
     let BantoError::Conflict { message, .. } = err else {
         return err.into();
     };
-    match writable_comment(comments, parents, caller, id, need).await {
-        Ok(fresh) => BantoError::Conflict {
+    CommentRefusal {
+        error: BantoError::Conflict {
+            message: message.clone(),
+            current: None,
+        },
+        denied: None,
+        conflict: Some(Box::new(CommentConflict {
+            id,
+            need,
             message,
+            uid: caller.own_uid().map(str::to_string),
+            username: caller.username.to_string(),
+        })),
+    }
+}
+
+/// Answers a conflict. `caller` is the same session, authorized **anew** by
+/// the path once the write had failed - role floor, permissions and audit
+/// actor as of now, not the ones the request began with. The comment is read
+/// and judged from the start: passed, the `Conflict` gets its `current` in
+/// the shape of a list row (`canEdit` / `canDelete`, no `author_uid`);
+/// refused, that refusal. Another person's session (a desktop window signed
+/// in anew meanwhile) is `Unauthorized`.
+pub async fn answer_conflict(
+    comments: &CommentsService,
+    parents: &CommentParents,
+    caller: &CommentCaller<'_>,
+    conflict: Box<CommentConflict>,
+) -> CommentRefusal {
+    // By the account where there is one; a username may have been changed.
+    let same_caller = match (conflict.uid.as_deref(), caller.own_uid()) {
+        (None, None) => conflict.username == caller.username,
+        (before, now) => before == now,
+    };
+    if !same_caller {
+        return BantoError::Unauthorized.into();
+    }
+    match writable_comment(comments, parents, caller, conflict.id, conflict.need).await {
+        Ok(fresh) => BantoError::Conflict {
+            message: conflict.message,
             current: serde_json::to_value(view_for(caller, true, fresh)).ok(),
         }
         .into(),
@@ -525,13 +589,14 @@ pub async fn update_comment(
     version: i64,
     body: &str,
 ) -> Result<CommentWritten, CommentRefusal> {
-    writable_comment(comments, parents, caller, id, Need::Edit).await?;
+    let judged = writable_comment(comments, parents, caller, id, Need::Edit).await?;
+    interrupt_for_tests(&judged).await;
     match comments.update(id, version, body).await {
         Ok(updated) => Ok(CommentWritten {
             detail: comment_audit_detail(&updated),
             comment: view_for(caller, true, updated),
         }),
-        Err(err) => Err(write_refusal(comments, parents, caller, id, Need::Edit, err).await),
+        Err(err) => Err(write_refusal(caller, id, Need::Edit, err)),
     }
 }
 
@@ -545,10 +610,11 @@ pub async fn delete_comment(
     id: i64,
     version: i64,
 ) -> Result<Value, CommentRefusal> {
-    writable_comment(comments, parents, caller, id, Need::Delete).await?;
+    let judged = writable_comment(comments, parents, caller, id, Need::Delete).await?;
+    interrupt_for_tests(&judged).await;
     match comments.delete(id, version).await {
         Ok(deleted) => Ok(comment_audit_detail(&deleted)),
-        Err(err) => Err(write_refusal(comments, parents, caller, id, Need::Delete, err).await),
+        Err(err) => Err(write_refusal(caller, id, Need::Delete, err)),
     }
 }
 

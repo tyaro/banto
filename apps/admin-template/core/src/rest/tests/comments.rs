@@ -10,11 +10,12 @@ use super::*;
 // `rest/tests.rs` must not matter.
 use crate::audit::AuditLogService;
 use crate::comment_wiring::{
-    with_comment_refusal_for_tests, CommentAccess, CommentParents, CommentsService,
+    with_comment_interrupt_for_tests, with_comment_refusal_for_tests, CommentAccess, CommentCaller,
+    CommentInterrupt, CommentParents, CommentsService,
 };
 use crate::items::{ItemInput, ItemsService};
 use crate::resources::AppResources;
-use crate::users::{Role, UsersService};
+use crate::users::{PermissionCatalog, PermissionKey, Role, UsersService};
 use axum::http::StatusCode;
 use banto_core::ListParams;
 use banto_server::{GrantKind, GrantSpec, ServerEvent};
@@ -41,7 +42,11 @@ struct Bench {
 /// 1 and 2, whose deletes go to the trash.
 async fn bench() -> Bench {
     let pool = migrate_memory().await.expect("migrate_memory");
-    let users = reserved_users(&pool);
+    let users = reserved_users(&pool).with_permission_catalog(
+        PermissionCatalog::empty()
+            .register("notes.use", "perm.notes", "perm.notes_desc")
+            .unwrap(),
+    );
     let audit = AuditLogService::new(pool.clone());
     for (name, role) in [
         ("manager", Role::Admin),
@@ -731,7 +736,12 @@ async fn a_session_vouched_for_by_an_issuer_is_the_writer_by_its_sub() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-fn refuse_reading_item_1(access: CommentAccess, resource: &str, resource_id: &str) -> bool {
+fn refuse_reading_item_1(
+    access: CommentAccess,
+    _: &CommentCaller<'_>,
+    resource: &str,
+    resource_id: &str,
+) -> bool {
     access == CommentAccess::Read && resource == "items" && resource_id == "1"
 }
 
@@ -911,4 +921,91 @@ async fn a_stale_version_conflicts_with_current_only_for_those_who_may_write() {
         );
     }
     assert_eq!(bench.stored().await, 1);
+}
+
+/// Stands for a derived app whose parent is for holders of a permission key.
+fn refuse_without_the_key(_: CommentAccess, caller: &CommentCaller<'_>, _: &str, _: &str) -> bool {
+    !caller
+        .permissions
+        .has(&PermissionKey::parse("notes.use").unwrap())
+}
+
+/// A `409` is answered by the session as of then: a caller who lost the
+/// permission key, the role or the session while the write was on its way
+/// gets a refusal without the text - although every check had passed.
+#[tokio::test]
+async fn a_conflict_after_the_caller_lost_its_rights_carries_no_text() {
+    for (lost, expected) in [
+        ("nothing", StatusCode::CONFLICT),
+        ("key", StatusCode::NOT_FOUND),
+        // A role change ends the account's sessions.
+        ("role", StatusCode::UNAUTHORIZED),
+        ("session", StatusCode::UNAUTHORIZED),
+    ] {
+        for deleting in [false, true] {
+            let bench = bench().await;
+            let alice = bench
+                .users
+                .get_by_username("alice")
+                .await
+                .unwrap()
+                .unwrap()
+                .id;
+            let key = PermissionKey::parse("notes.use").unwrap();
+            bench
+                .users
+                .set_permissions(alice, &[key], None, "manager")
+                .await
+                .unwrap();
+            let (id, version) = bench.written(&bench.alice, "1").await;
+            let before = bench.audit_rows().await.len();
+
+            let comments = CommentsService::new(bench.db.clone());
+            let (users, auth, token) =
+                (bench.users.clone(), bench.auth.clone(), bench.alice.clone());
+            let interrupt: CommentInterrupt = std::sync::Arc::new(move |judged| {
+                let (comments, users, auth, token) =
+                    (comments.clone(), users.clone(), auth.clone(), token.clone());
+                Box::pin(async move {
+                    comments.update(judged.id, version, SECRET).await.unwrap();
+                    match lost {
+                        "key" => {
+                            let none = users.set_permissions(alice, &[], None, "manager").await;
+                            none.unwrap();
+                        }
+                        "role" => {
+                            let viewer = users.update_user(alice, "alice さん", Role::Viewer).await;
+                            viewer.unwrap();
+                        }
+                        "session" => auth.logout(&token),
+                        _ => {}
+                    }
+                })
+            });
+            let write = async {
+                if deleting {
+                    bench.delete(Some(&bench.alice), id, version).await
+                } else {
+                    bench.update(Some(&bench.alice), id, version).await
+                }
+            };
+            let (status, body) = with_comment_refusal_for_tests(
+                refuse_without_the_key,
+                with_comment_interrupt_for_tests(interrupt, write),
+            )
+            .await;
+            assert_eq!(status, expected, "{lost}, deleting={deleting}: {body}");
+            if lost == "nothing" {
+                assert_eq!(body["current"]["body"], SECRET);
+                assert_eq!(body["current"]["version"], version + 1);
+            } else {
+                assert_no_text(status, &body);
+            }
+            let rows = bench.audit_rows().await;
+            let denied = usize::from(lost == "key");
+            assert_eq!(rows.len(), before + denied, "{lost}");
+            assert!(rows.iter().all(|row| !row.to_string().contains(SECRET)));
+            assert_eq!(bench.stored().await, 1);
+        }
+    }
 }

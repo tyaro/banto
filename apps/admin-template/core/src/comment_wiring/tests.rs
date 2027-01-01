@@ -78,7 +78,8 @@ impl Bench {
         id: i64,
         version: i64,
     ) -> Result<CommentWritten, CommentRefusal> {
-        update_comment(&self.comments, &self.parents, by, id, version, "edited").await
+        let done = update_comment(&self.comments, &self.parents, by, id, version, "edited").await;
+        self.answered(by, done).await
     }
 
     async fn remove(
@@ -87,7 +88,31 @@ impl Bench {
         id: i64,
         version: i64,
     ) -> Result<Value, CommentRefusal> {
-        delete_comment(&self.comments, &self.parents, by, id, version).await
+        let done = delete_comment(&self.comments, &self.parents, by, id, version).await;
+        self.answered(by, done).await
+    }
+
+    /// What a path does with a conflict, for a session that is still `by`.
+    async fn answered<T>(
+        &self,
+        by: &CommentCaller<'_>,
+        done: Result<T, CommentRefusal>,
+    ) -> Result<T, CommentRefusal> {
+        match done {
+            Err(CommentRefusal {
+                conflict: Some(conflict),
+                error,
+                denied,
+            }) => {
+                assert!(
+                    matches!(error, BantoError::Conflict { current: None, .. }),
+                    "no text before the session is authorized anew"
+                );
+                assert!(denied.is_none());
+                Err(answer_conflict(&self.comments, &self.parents, by, conflict).await)
+            }
+            done => done,
+        }
     }
 
     async fn stored(&self) -> i64 {
@@ -318,11 +343,21 @@ async fn a_parent_in_the_trash_hides_its_comments() {
     assert_eq!(back.rows[0].comment, note);
 }
 
-fn refuse_reading_item_1(access: CommentAccess, resource: &str, resource_id: &str) -> bool {
+fn refuse_reading_item_1(
+    access: CommentAccess,
+    _: &CommentCaller<'_>,
+    resource: &str,
+    resource_id: &str,
+) -> bool {
     access == CommentAccess::Read && resource == "items" && resource_id == "1"
 }
 
-fn refuse_writing_item_1(access: CommentAccess, resource: &str, resource_id: &str) -> bool {
+fn refuse_writing_item_1(
+    access: CommentAccess,
+    _: &CommentCaller<'_>,
+    resource: &str,
+    resource_id: &str,
+) -> bool {
     access == CommentAccess::Write && resource == "items" && resource_id == "1"
 }
 
@@ -672,7 +707,12 @@ tokio::task_local! {
 }
 
 /// Lets the first look at the parent pass and refuses every later one.
-fn refuse_after_the_first_look(access: CommentAccess, _: &str, _: &str) -> bool {
+fn refuse_after_the_first_look(
+    access: CommentAccess,
+    _: &CommentCaller<'_>,
+    _: &str,
+    _: &str,
+) -> bool {
     access == CommentAccess::Read
         && READS_ASKED.with(|asked| {
             asked.set(asked.get() + 1);
@@ -710,6 +750,48 @@ async fn a_conflict_after_the_parent_was_lost_carries_no_text() {
     assert_eq!(bench.stored().await, 1);
 }
 
+/// A conflict is answered to the session that asked, not to one signed in
+/// meanwhile, and by what that session may do now.
+#[tokio::test]
+async fn a_conflict_is_judged_by_the_session_as_of_then() {
+    let bench = bench().await;
+    let alice = caller("alice", Role::Editor, Some("uid-alice"));
+    let note = bench.write(&alice, "1", "the secret text").await.comment;
+    let answer_to = async |now: CommentCaller<'_>| {
+        let refusal = update_comment(
+            &bench.comments,
+            &bench.parents,
+            &alice,
+            note.id,
+            note.version + 7,
+            "edited",
+        )
+        .await
+        .unwrap_err();
+        let conflict = refusal.conflict.expect("a conflict to answer");
+        answer_conflict(&bench.comments, &bench.parents, &now, conflict).await
+    };
+    for other in [
+        caller("root", Role::Admin, Some("uid-root")),
+        caller("alice", Role::Editor, Some("uid-alice-2")),
+        caller("alice", Role::Editor, None),
+    ] {
+        let refusal = answer_to(other).await;
+        assert!(matches!(refusal.error, BantoError::Unauthorized));
+    }
+    let demoted = answer_to(caller("alice", Role::Viewer, Some("uid-alice"))).await;
+    assert!(is_missing_comment(&demoted.error, note.id));
+    // The same account under a new name is the same person.
+    let renamed = answer_to(caller("alice.k", Role::Editor, Some("uid-alice"))).await;
+    assert!(matches!(
+        renamed.error,
+        BantoError::Conflict {
+            current: Some(_),
+            ..
+        }
+    ));
+}
+
 /// The parent goes to the trash while the comment is being stored: the
 /// comment is taken back and the answer is the one of a missing parent.
 #[tokio::test]
@@ -717,14 +799,14 @@ async fn a_comment_stored_while_its_parent_is_deleted_is_taken_back() {
     let bench = bench().await;
     let alice = caller("alice", Role::Editor, Some("uid-alice"));
     let items = bench.parents.items.clone();
-    let interrupt: BeforeCreateRecheck = std::sync::Arc::new(move |stored: Comment| {
+    let interrupt: CommentInterrupt = std::sync::Arc::new(move |stored: Comment| {
         let items = items.clone();
         Box::pin(async move {
             assert_eq!(stored.resource_id, "1");
             items.delete_as(1, None, Some("bob")).await.unwrap();
         })
     });
-    let refused = with_before_create_recheck_for_tests(
+    let refused = with_comment_interrupt_for_tests(
         interrupt,
         create_comment(
             &bench.comments,
