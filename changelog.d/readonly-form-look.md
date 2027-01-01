@@ -1,4 +1,0 @@
-- fix(theme,forms): 見るだけのフォーム（`BantoForm` の `readOnly`。閲覧者の詳細など）で、`appearance="underline"` の欄が入力欄のように見えていたのを直した。下線・減光・日付や select のボタン・入力例を出さず、値を普通の濃さの文字で見せる。高さと字下げは編集時と同じ。保存中の一時的な無効化と、`readOnly` を使わないフォームの見た目は変わらない。`readOnly` のとき form に `banto-form--readonly` クラスが付く。
-  - **消費側への注意**: `readOnly` と `appearance="underline"` を使う画面は見た目が変わる。`@banto/forms` と `@banto/theme` を一緒に更新する（片方だけだと今までの見た目のまま）。
-- fix(admin-template): 見積の明細の表を、閲覧者には入力欄の枠・行の並べ替えと削除・「行を追加」を出さず、文字の表で見せる。明細の編集の部品に渡す `ExtraKeyFormProps` に任意の `readOnly` を足した（保存できない人のとき `true`。`disabled` は今までどおり）。
-  - **B（コピーしたテンプレート）**: `apps/admin-template/` の `src/lib/resource/{types.ts,ResourceDetail.svelte}` と `src/lib/banto/quotes/QuoteLines.svelte`。自作の `extraKeys` の `form` は、`readOnly` を受け取らなければ今までの見た目のまま。

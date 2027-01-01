@@ -1,6 +1,6 @@
 {
   "name": "@banto/theme",
-  "version": "16.0.0",
+  "version": "17.0.0",
   "description": "Banto default theme: CSS variables with light/dark modes",
   "license": "MIT",
   "repository": {

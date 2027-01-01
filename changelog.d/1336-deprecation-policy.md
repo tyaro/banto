@@ -1,3 +1,0 @@
-- docs(publishing, dock-svelte): 非推奨の予告の決まりを定めた（#1336。[publishing.md](docs/publishing.md#非推奨の予告)）。公開 API を消すときは、予告した版のリリースから 90 日以上残し、その後の major で消す。
-  - **非推奨（2027-02-24 以降の最初の major で消す）**: `@banto/dock-svelte` の `computeDropRegion`（v9.2.0 から）、`DockState.isPinned`・`setPinned`、`DockMessages` の `pinWindow`・`unpinWindow`、`FloatingWindow.pinned`（v7.7.0 から）。これまでの「次の major で消す」を、日付に直したもの。代わりは `crossButtons` と `hitGuideButton`、`isLocked`・`setLocked`、`lockWindow`・`unlockWindow`、`locked`。保存済みの配置の `pinned` は、消した後も読む。
-  - **消費側への注意**: 今回の版で追従は要らない（API は消していない）。

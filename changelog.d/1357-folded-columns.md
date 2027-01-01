@@ -1,6 +1,0 @@
-- feat(storage, core): 一覧の検索で表記ゆれを畳む列の指定 `ColumnMap::folded_text_column(field, sql_column)` を足した（#1357。[設計メモ](docs/design/search-normalization-design.md) §7）。`text_column` と同じくクイック検索の対象になり、この列のクイック検索・`contains`・`starts_with` だけが、列と検索語の両方を `banto_core::search_fold::fold` の規則で畳んで比べる（`ｱﾌﾞﾗ`・`あぶら`・`アブラ`、`Ａ１`・`a1` が互いに当たる）。`eq`・`in`・`between`・並べ替えは今までどおり。SQLite は関数 `banto_fold`、PostgreSQL は `translate` と `replace` の式で列を畳む。PostgreSQL の式は `banto-core` の表から作る（そのために `banto_core::search_fold::single_char_mappings`・`mark_compositions` を公開した）。指定されているかは `ColumnMap::is_folded(field)` で分かる。見本アプリ・InMemory・グリッドの列の指定は後の版で足すので、この版ではどの画面の検索も変わらない。
-  - **消費側への注意**: 列を `folded_text_column` で登録するまで、何も変わらない（`column`・`text_column` の SQL と結果は同じ）。登録する場合は次の 2 つに注意する。
-    - 畳む列では、大文字と小文字を同じに扱うのは ASCII と全角の英字だけ。`É` と `é` は別の字になる（`text_column` は `LOWER` を通すので、PostgreSQL ではロケール次第で同じになっていた）。
-    - SQLite のプールを自分で作っている場合（`banto_storage::sqlite::connect`・`Db::connect_sqlite` を通らない）は、`after_connect` で `banto_storage::sqlite::register_search_functions` を呼んでおく。登録していない接続で畳む列を検索すると `no such function: banto_fold` で失敗する。
-  - **A（crate を依存に取る）**: 上の注意のほかに変更は要らない。
-  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。

@@ -22,6 +22,289 @@
 
 ## [Unreleased]
 
+## [17.0.0] - 2027-01-02
+
+**v17.0.0 — 入力の検証で断られたときの通知に、固定の文「validation failed」ではなく、サーバーが書いた理由が出るようになりました。あわせて、レコードのコメント、一覧のまとめて編集、検索の表記ゆれ、ナビの件数、チャートの「表で見る」を足しました。** 版の種類: major（破壊的）。公開 API の削除・改名はありません。major にした理由は次の 1 つです。
+
+- `@banto/admin-core` の `kind: "validation"` の `ProviderError.message` が、`validation failed` から `field_errors[].message` を `/` でつないだ文に変わります（文が無ければ今までどおり）。
+
+派生アプリへの影響: **DB の変更は、コメントを取り込むアプリだけにあります。** 依存だけを上げるアプリは migration が要りません。下の A の「タグを上げるだけで変わる動き」を確かめてください。
+
+| 経路                             | 影響 | 内容                                                                                                                            |
+| -------------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------- |
+| A. 依存（`@banto/*`・`banto-*`） | あり | `v16.0.0` → `v17.0.0`（npm と Rust を同じタグに）。`message` の変化（major の理由）、見た目・アクセシブルな名前、文言の型の追従 |
+| B. コピーしたテンプレート        | あり | 新しい機能と不具合の修正。取り込むと検索が広く当たるようになり、文言のキーが 2 つ替わる                                         |
+| C. DB・設定・配布資産            | 任意 | コメントを取り込むときだけ、標準の組の migration 0027、参加の組の 0012（SQLite・PostgreSQL）                                    |
+
+手順は [更新手順・例 32](docs/upgrading.md#例-32-v1600--v1700検証の理由の通知とコメントまとめて編集など)、特定の下流向けの注意は [下流の追従メモ](docs/downstream-notes.md#v1700) にあります。
+
+### A. 共通パッケージ・クレート
+
+- 更新: `v16.0.0` → `v17.0.0`（npm と Rust を同じタグに）。**`@banto/theme`・`@banto/ui`・`@banto/forms` は一緒に上げます**（片方だけだと、欄の見た目がそろいません）。
+- 新しいパッケージとクレート: `@banto/comments`・`banto-comments`（#1365。使うアプリだけ足します）。
+- 削除・改名した公開 API: なし。`@banto/dock-svelte` の非推奨の 6 つは残っています。消すのは 2027-02-24 以降の最初の major です（#1336）。
+- Rust の型の追従: なし（追加だけ）。`libsqlite3-sys` を自分の `Cargo.toml` で直接指定しているアプリは、banto と同じ 0.40 にそろえます（ずれるとビルドが失敗します。#1357）。
+
+**TypeScript の型の追従**（全部のキーを埋めている所だけ）:
+
+- `Required<ChartMessages>`（`@banto/charts`）: 表の切り替え・ページ・更新の一時停止・列の見出しのキー（#1350）。
+- `Required<AttachmentsMessages>`（`@banto/attachments`）: `uploaded`・`actionLabel`（#1355）。
+
+**タグを上げるだけで変わる動き**:
+
+- `kind: "validation"` の `message`（major の理由）。`message` を `validation failed` と比べている所は、`body.kind` で判定するように直します。
+- 縦積みの入力欄（`.banto-field--stacked`）の高さが、standard で 40px → 34px、compact で 36px → 34px になり、欄の中の日付・時刻の入力欄も下線の形になります。ドックの見出しのボタンは、文字の記号から線のアイコンに替わります。画面の基準画像は作り直してください。
+- 添付のボタンの名前が「`ファイル名: 削除`」の形になります。送信中・処理中のボタンと、PDF の端のボタンは、`disabled` でなく `aria-disabled` になります（#1355）。`multiselect` の先頭の選択肢と `file` のボタンには、説明（入力必須・ヘルプ・エラー）が付きます（#1349）。名前・説明・`disabled` を見ている試験を直します。
+- 帳票の既定の書式（`yen`・`number`・`date`）は、`null`・`undefined` を空欄で印字します。
+- 一括操作バーが出ている間、トーストはバーの上に出ます。
+
+指定するまで動かない追加: チャートの `tableToggle`、`GridColumn.searchFold`・`InMemorySeed.foldedFields`・`BantoForm` の `readOnly`・`ColumnMap::folded_text_column`・`TrashService::with_folded_search()`、`DataProvider.updateMany`、`HeaderNavLink.countLabel`、`AuditLogService::record_many`。
+
+依存を上げずに留まれるか: できます（`v16.0.0` のタグに固定したまま使えます）。
+
+### B. コピーしたテンプレート
+
+対象は `git diff --stat v16.0.0 v17.0.0 -- apps/admin-template` で確かめます。ファイルと手順の詳しい内容は、下の「変更の一覧」の各項の「B」にあります。
+
+- **依存を上げるなら必須**: 文言の型を全部埋めている `src/lib/banto/chartMessages.ts`・`attachmentsMessages.ts` と、`messages/{ja,en}.json` の `charts.table*`・`attachments.uploaded`・`attachments.actionLabel`（無いと型検査が通りません）。
+- **不具合の修正（取り込みを勧める）**: 一括削除のロックの順（#1362）、ドックの形での帳票の印刷の余白、閲覧者の詳細と見積の明細の見せ方、削除の確認に出すレコードの名前（#1361）、監査ログの列のずれ。
+- **機能（任意。サーバー・画面・Tauri のコマンドを一組で）**: レコードのコメント（#1365）、まとめて編集（#1362）、検索の表記ゆれ（#1357）、ナビの件数（#1366）、チャートの「表で見る」（#1350）、未保存で移動するときのアプリのダイアログ、サイドバーの折りたたみの位置、行の「編集」と「開く」の出し分け。
+- **取り込むと変わること**:
+  - 表記ゆれを取り込むと、対象の列の検索は今までより広く当たります（`ｱﾌﾞﾗ`・`あぶら`・`アブラ` が互いに当たる）。**SQLite のプールを自分で作っているアプリは、`after_connect` で `banto_storage::sqlite::register_search_functions` を呼ぶ必要があります**（無いと `no such function: banto_fold` で検索が失敗します）。下の一覧に「この版では何もしなくてよい」とあるのは、途中の PR の時点の説明です。
+  - 文言のキー `resource.deleteConfirm`・`resource.deleteConfirmUnsaved` は、`resource.deleteConfirmRecord`・`resource.deleteConfirmUnsavedRecord`（`{name}` 入り）に替わります。画面の文言の上書きを保存しているなら、新しいキーで入れ直します。
+  - まとめて編集は、書いた行ごとに監査が 1 行増えます。よく使うなら、監査の保持の日数と行数を見直します。
+  - 未保存の確認を `dialog` イベントで答える E2E は、`alertdialog`「未保存の変更」のボタンを押す形に直します。
+
+### C. DB・設定・配布資産
+
+- マイグレーション（適用は起動時に自動。SQLite・PostgreSQL の両方）:
+
+| 組   | 番号                   | 内容                           | 要るアプリ                               |
+| ---- | ---------------------- | ------------------------------ | ---------------------------------------- |
+| 標準 | `0027_record_comments` | コメントの表 `record_comments` | コメントを取り込むアプリだけ             |
+| 参加 | `0012_record_comments` | 同上                           | 同上（共通の利用者管理に参加するアプリ） |
+
+- 番号が自分の migration と重なるときは、取り込む側の番号を自分の最大の次に変えます。
+- 戻せる条件: migration を足さなければ、依存とコードを戻すだけで戻せます。足したときは、新版を本番の DB で最初に起動した後は旧版で開けないので、更新前のバックアップ（DB と添付の一組）の復元が要ります。**業務を再開した後は、そのまま復元しないでください**（更新後のレコードの変更・添付・監査ログも消えます）。先に全部の書き込みを止め、今の DB と添付を保全してから、方針を決めます（[例 32](docs/upgrading.md#例-32-v1600--v1700検証の理由の通知とコメントまとめて編集など)の「旧版へ戻すとき」）。v16.0.0 のバックアップは v17.0.0 に戻せます。
+- 設定・配布資産の変更: なし。
+
+### 更新後の確認（この版に関係する範囲）
+
+1. `pnpm check` / `pnpm test` / `pnpm build` / `pnpm verify:architecture` / `cargo test`。
+2. 入力の検証で断られる操作をして、通知に理由が出ること。`validation failed` の文面に頼る処理が残っていないこと。
+3. 縦積みの入力欄のある画面の見た目。
+4. 表記ゆれを取り込んだら、一覧の検索が失敗しないこと（自分でプールを作っているアプリは特に）。
+5. コメントを取り込んだら、書いて、直して、消せること。親を完全に消すとコメントも消えること。
+
+### セキュリティ
+
+配布物のコードの修正はありません。依存の更新だけです。タグを上げても、自分のロックファイルの間接の依存は古いまま残ります（確かめ方と上げ方は[例 32](docs/upgrading.md#例-32-v1600--v1700検証の理由の通知とコメントまとめて編集など)の手順 1）。
+
+- `zbus` を 5.19.3 に上げました（RUSTSEC-2026-0752。Linux のデスクトップ版だけ）。自分の `Cargo.lock` に `zbus` があるアプリは `cargo update -p zbus --precise 5.19.3` を実行してください。
+- `minimatch` を 11.0.31 に上げました（GHSA-p9q2-3w37-w9wr。開発の道具だけ）。自分の `pnpm-lock.yaml` を持つアプリは `pnpm update -r minimatch --depth Infinity` を実行してください。
+
+### 検証した組み合わせ
+
+- 公開前に、main `d45ca4ee` で実機を確認した（Windows 11。デスクトップ版は新しい DB と v16.0.0 の DB からの更新、NVDA は Edge）。見た範囲と見ていない範囲は [#757 の記録](https://github.com/tyaro/banto/issues/757#issuecomment-8286448276)。
+- 例 32 の手順を、実際の派生アプリで通しては確かめていない。
+
+### 変更の一覧
+
+以下は PR ごとの記録です。「まだどこからも使っていない」などの途中の状態や、後の PR で変わった説明を含みます。取り込みの判断は上の案内と[例 32](docs/upgrading.md#例-32-v1600--v1700検証の理由の通知とコメントまとめて編集など)を使ってください。
+
+- docs(publishing, dock-svelte): 非推奨の予告の決まりを定めた（#1336。[publishing.md](docs/publishing.md#非推奨の予告)）。公開 API を消すときは、予告した版のリリースから 90 日以上残し、その後の major で消す。
+  - **非推奨（2027-02-24 以降の最初の major で消す）**: `@banto/dock-svelte` の `computeDropRegion`（v9.2.0 から）、`DockState.isPinned`・`setPinned`、`DockMessages` の `pinWindow`・`unpinWindow`、`FloatingWindow.pinned`（v7.7.0 から）。これまでの「次の major で消す」を、日付に直したもの。代わりは `crossButtons` と `hitGuideButton`、`isLocked`・`setLocked`、`lockWindow`・`unlockWindow`、`locked`。保存済みの配置の `pinned` は、消した後も読む。
+  - **消費側への注意**: 今回の版で追従は要らない（API は消していない）。
+- docs(repo): 不具合の報告・要望は Issue で受け、プルリクエストは先に Issue で相談してもらう方針を `CONTRIBUTING.md` に書いた（#1340）。
+  - **B（コピーしたテンプレート）**: `CONTRIBUTING.md` は取り込まない（窓口が banto のもの）。`pnpm scaffold` は、`SECURITY.md` と同じく README の案内と一緒に消す（自分の内容に書き換えてあれば、どちらも残す）。
+- fix(forms): `multiselect` と `file` の欄で、「入力必須」・ヘルプ・エラーの文を NVDA が読まなかったのを直した（#1349）。NVDA は `fieldset`（`group`）の説明を読まないので、先頭の選択肢と「ファイルを選択」のボタンにも同じ `aria-describedby` を付けた。見た目は変わらない。
+  - **消費側への注意**: `multiselect` の先頭の選択肢と `file` のボタンに、アクセシブルな説明（入力必須・ヘルプ・エラー）が付く。説明を完全一致で見ている試験は直す。
+  - **A（クレート）**: 変更なし。`@banto/forms` を直した。
+  - **B（コピーしたテンプレート）**: 変更なし。
+- feat(charts): `LineChart`・`BarChart`・`PieChart`・`ScatterChart` に、チャートの値を表で読む切り替えを足した（#1350）。任意の prop `tableToggle`（既定 `false`）を渡すと、グラフの下に「表で見る」のボタン（状態は `aria-pressed`）が出て、押すとグラフと同じ高さの表に入れ替わる。値は吹き出しと同じ書式で、1 ページは 500 行・2,000 セルまで（系列が 20 を超えるときは「区分・系列・値」の縦長）。開閉は `onTableOpenChange(open)` で受け取れる。`tableToggle` を渡さなければ、見た目も DOM も変わらない。テンプレートの画面ではまだ有りにしていない。
+  - **消費側への注意**: `ChartMessages` に任意の項目が増えた（表の切り替え・ページ・列の見出し。既定は日本語）。`Required<ChartMessages>` を返すコードは、足さないと型検査が通らない（実行時の動きは変わらない）。表を出している間はグラフの `<svg>` が DOM から無くなるので、SVG を書き出すボタンがあるアプリで `tableToggle` を有りにするときは、`onTableOpenChange` を受けてそのボタンを使えなくする。
+  - **A（パッケージ）**: `@banto/charts` の `core/table.ts`・`internal/ChartTable.svelte`（新規）、`internal/ChartContainer.svelte`、4 種のチャート、`messages.ts`。
+  - **B（コピーしたテンプレート）**: `src/lib/banto/chartMessages.ts` は `Required<ChartMessages>` を返すので、文言の追加が要る。合わせて `messages/ja.json`・`messages/en.json` の `charts.table*`。
+- feat(charts): `ComboChart`・`StackedAreaChart`・`RadarChart`・`Heatmap`・`Histogram`・`ParetoChart`・`BoxPlot`・`GanttChart` にも、値を表で読む切り替え（任意の prop `tableToggle`、既定 `false`。`onTableOpenChange(open)`）を足した（#1350）。値は吹き出しと同じ書式。積み上げ面の表には合計が付く（あわせて、正と負の値が混ざるときに、吹き出しの「合計」が誤っていたのを直した）。あわせて全種類の表に「更新を止める」を足した。表を開いている間にデータが変わると表の下に出て、止めている間は押した時点の内容のままになる（読んでいる行が古くなって消えない）。`tableToggle` を渡さなければ、見た目も DOM も変わらない。テンプレートの画面ではまだ有りにしていない。
+  - **消費側への注意**: `ChartMessages` に任意の項目が増えた（更新の一時停止と、ヒートマップ・ヒストグラム・箱ひげの列の見出し。既定は日本語）。`Required<ChartMessages>` を返すコードは、足さないと型検査が通らない（実行時の動きは変わらない）。表を出している間はグラフの `<svg>` が DOM から無くなるので、SVG を書き出すボタンがあるアプリで `tableToggle` を有りにするときは、`onTableOpenChange` を受けてそのボタンを使えなくする。
+  - **A（パッケージ）**: `@banto/charts` の `core/table.ts`・`internal/ChartTable.svelte`、8 種と既存 4 種のチャート、`messages.ts`。
+  - **B（コピーしたテンプレート）**: `src/lib/banto/chartMessages.ts` は `Required<ChartMessages>` を返すので、文言の追加が要る。合わせて `messages/ja.json`・`messages/en.json` の `charts.table*`。
+- feat(template): ダッシュボードとチャート見本のチャートを「表で見る」に対応させた（#1350）。グラフの下のボタンを押すと、同じ場所の表で値を読める（ゲージと KPI の帯の Sparkline は対象外）。全画面の表示（キオスク）ではボタンを出さない。別ウィンドウの SPC は、ヒストグラムを表で出している間「SVGエクスポート」が使えない。あわせて `@banto/charts` の表のボタンを高くし（`--banto-control-height-sm`。標準 28px、タッチ向けの密度 40px）、低いグラフや狭い枠でも表の見出しと 2 行ぶんの高さを取るようにした（足りないときは、表がグラフより高くなる。見出しと行は折り返さない）。更新を止めている間は、表の読み上げの名前に「更新を止めています」が付く。
+  - **消費側への注意**: 版を上げるだけでは、チャートの見た目は変わらない（`tableToggle` を渡したチャートだけが対象）。
+  - **A（パッケージ）**: `@banto/charts` の `internal/ChartContainer.svelte`・`internal/ChartTable.svelte`。
+  - **B（コピーしたテンプレート）**: 取り込まなくても動きは変わらない。同じようにするときは、`src/lib/components/dashboard/charts/` の 7 つのウィジェット（`MonthlyWidget`・`CategoryStockWidget`・`PriceBucketsWidget`・`ScatterWidget`・`StackedBarWidget`・`TrendWidget`・`SpcWidget`）と `src/routes/(app)/chart-gallery/+page.svelte` の各チャートに `tableToggle={!settings.kiosk}` を足し、`SpcWidget.svelte` の書き出しボタンを `onTableOpenChange` で `disabled` にする。チャートの下にボタンの行が増えるので、画面の基準画像を持つアプリは撮り直す。
+- fix(attachments, pdf-viewer): 添付欄と PDF の表示を、読み上げソフトとキーボードで使いやすくした（#1355）。添付の「開く」「ダウンロード」「削除」の名前（画像のサムネイルのボタンも）にファイル名を入れ、時間のかかる送信の始まりと、追加した件数を読み上げる。送信中の「アップロード」と、PDF の端での「前／次のページ」「縮小」「拡大」は `disabled` でなく `aria-disabled` にし、フォーカスが外れないようにした。見た目は変わらない。
+  - **消費側への注意**: 添付のボタンのアクセシブルな名前が「`ファイル名: 削除`」の形になる。名前を完全一致で見ている試験は直す。`AttachmentsMessages` に任意の `uploaded`・`actionLabel` を足した（渡さなければ日本語の既定）。端の PDF のボタンと送信中の「アップロード」は `button.disabled` が `false` になる（`aria-disabled` を見る）。
+  - **A（クレート）**: 変更なし。`@banto/attachments`・`@banto/pdf-viewer-svelte` を直した。
+  - **B（コピーしたテンプレート）**: `messages/ja.json`・`en.json` に `attachments.uploaded`・`attachments.actionLabel` を足し、`src/lib/banto/attachmentsMessages.ts` に 2 行足す。入れないと型検査が通らない（`Required<AttachmentsMessages>`）。
+- fix(attachments): 添付をダウンロードしている間と、削除した後に、キーボードのフォーカスが外れないようにした（#1355）。押したボタンは待っている間 `disabled` でなく `aria-disabled` になり、フォーカスが残る。印はファイルごとに持つので、複数のファイルを並行して操作しても、待っているファイルは押せないまま。一覧を読み直すとき（削除・送信の後）にフォーカスが一覧の中にあれば、「アップロード」のボタンへ移す。削除の後に、前の「〜件を追加しました」がもう一度読まれることも無くした。
+  - **消費側への注意**: 「ダウンロード」「削除」が処理中に `disabled` になることを見ている試験やスタイルは、`aria-disabled="true"` に直す。
+  - **A（パッケージ）**: `@banto/attachments` の中だけの変更。props と文言は変わらない。
+  - **B（コピーしたテンプレート）**: 変更なし。
+- fix(attachments): 添付のパネルが閲覧専用に変わるとき（権限の変更）、閲覧専用のまま別のレコードに替わるとき、読み込みの「再試行」を押したときに、消えるボタンにあったフォーカスが失われないようにした（#1355）。「アップロード」のボタンがあればそこへ、無ければパネルの見出しへ移す。あわせて、権限だけが変わったときに、同じレコードの一覧を読み直さないようにした。削除の確認に答える前に、閲覧専用に変わるか別のレコード（または別の `client`）に替わったときは、「削除」を押しても削除を送らない。送った後に替わったときは、新しい一覧を読み直さず、前のレコードのエラーも出さない。`client` だけが替わったときも一覧を読み直す（前の `client` の一覧から、新しい `client` の同じ ID の別のファイルを削除できてしまうため）。
+  - **消費側への注意**: 多くは追従は要らない。描画のたびに `client` を作り直して渡していると、そのたびに一覧を読み直すので、同じオブジェクトを渡し続ける。パネルの見出し（`h2`）に `tabindex="-1"` が付く（Tab では止まらない）。
+  - **A（パッケージ）**: `@banto/attachments` の中だけの変更。props と文言は変わらない。
+  - **B（コピーしたテンプレート）**: 変更なし。
+- feat(grid-svelte, admin-core): クライアント側の一覧にも、検索の表記ゆれを畳む指定を足した（#1357。[設計メモ](docs/design/search-normalization-design.md) §8）。`@banto/grid-svelte` は列の `GridColumn.searchFold`、`@banto/admin-core` の InMemory は `InMemorySeed.foldedFields`。指定した列・項目のクイック検索（`searchRows`）・`contains`・`starts_with` だけが、値と検索語の両方を畳んで比べる。`eq`・`in`・`between`・並べ替えと、server モードで送る `ListParams` は今までどおり。InMemory の `foldedFields` の項目は、`searchFields` に無くてもクイック検索の対象になる（サーバーの `folded_text_column` と同じ）。見本アプリと生成器の指定は後の版で足すので、この版ではどの画面の検索も変わらない。
+  - **消費側への注意**: 指定するまで何も変わらない。指定する場合は次の 2 つに注意する。
+    - サーバーで絞る一覧には効かない。サーバーの `ColumnMap::folded_text_column` と同じ列に付けて揃える（InMemory の `foldedFields` も同じ）。
+    - 畳む列では、大文字と小文字を同じに扱うのは ASCII と全角の英字だけで、`É` と `é` は別の字になる。`null` の値は、空の語の `contains`・`starts_with` にも当たらない。
+  - **A（crate を依存に取る）**: 上の注意のほかに変更は要らない。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。
+- feat(storage, core): 一覧の検索で表記ゆれを畳む列の指定 `ColumnMap::folded_text_column(field, sql_column)` を足した（#1357。[設計メモ](docs/design/search-normalization-design.md) §7）。`text_column` と同じくクイック検索の対象になり、この列のクイック検索・`contains`・`starts_with` だけが、列と検索語の両方を `banto_core::search_fold::fold` の規則で畳んで比べる（`ｱﾌﾞﾗ`・`あぶら`・`アブラ`、`Ａ１`・`a1` が互いに当たる）。`eq`・`in`・`between`・並べ替えは今までどおり。SQLite は関数 `banto_fold`、PostgreSQL は `translate` と `replace` の式で列を畳む。PostgreSQL の式は `banto-core` の表から作る（そのために `banto_core::search_fold::single_char_mappings`・`mark_compositions` を公開した）。指定されているかは `ColumnMap::is_folded(field)` で分かる。見本アプリ・InMemory・グリッドの列の指定は後の版で足すので、この版ではどの画面の検索も変わらない。
+  - **消費側への注意**: 列を `folded_text_column` で登録するまで、何も変わらない（`column`・`text_column` の SQL と結果は同じ）。登録する場合は次の 2 つに注意する。
+    - 畳む列では、大文字と小文字を同じに扱うのは ASCII と全角の英字だけ。`É` と `é` は別の字になる（`text_column` は `LOWER` を通すので、PostgreSQL ではロケール次第で同じになっていた）。
+    - SQLite のプールを自分で作っている場合（`banto_storage::sqlite::connect`・`Db::connect_sqlite` を通らない）は、`after_connect` で `banto_storage::sqlite::register_search_functions` を呼んでおく。登録していない接続で畳む列を検索すると `no such function: banto_fold` で失敗する。
+  - **A（crate を依存に取る）**: 上の注意のほかに変更は要らない。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。
+- feat(add-resource): `pnpm banto add resource` が作るリソースの `text`・`textarea` の欄は、既定で検索の表記ゆれを畳むようにした（#1357。[レシピ](docs/recipes/add-resource.md)）。フィールド定義の欄の `searchFold: false` で外せる。生成するのは `column_map()` の `folded_text_column`、画面の定義の `list.columns` の `searchFold: true`、単体テスト 1 つ。
+  - **消費側への注意**: 生成済みのリソースは変わらない。これから生成するリソースは、検索が今までより広く当たる。SQLite のプールを自分で作っている場合（`banto_storage::sqlite::connect`・`Db::connect_sqlite` を通らない）は、`after_connect` で `banto_storage::sqlite::register_search_functions` を呼ぶ（呼ばないと `no such function: banto_fold` で失敗する）。
+  - **A（crate を依存に取る）**: 変更は要らない。
+  - **B（コピーしたテンプレート）**: 取り込むのは `scripts/lib/add-resource-names.mjs`・`add-resource-rust.mjs`・`add-resource-frontend.mjs`（試験を持っていれば `scripts/add-resource.test.mjs` も）。生成物が使うので、`folded_text_column` を持つ版の `banto-storage` と、列の `searchFold` を持つ版の `@banto/grid-svelte` が要る。
+- feat(core): 検索の表記ゆれを畳む関数 `banto_core::search_fold::fold` と、後で SQLite・PostgreSQL・TypeScript と共有する対応の例 `crates/banto-core/testdata/search-fold-parity.json` を足した（#1357。[ADR-0046](docs/adr/0046-sqlite-search-function.md)）。全角の英数字・記号と半角カナの幅をそろえ、ひらがなをカタカナに、ASCII と全角の英字の大文字を小文字にし、かなの分かれた濁点を合成する。まだどの検索も呼んでいないので、アプリの動きは変わらない。
+  - **消費側への注意**: 追従は要らない。公開の関数が増えただけで、依存も増えていない。
+  - **A（crate を依存に取る）**: 変更は要らない。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。
+- feat(admin-core, grid-svelte): 検索の表記ゆれを畳む TypeScript の関数 `searchFold` を足した（#1357）。規則は `banto_core::search_fold::fold` と同じで、同じ対応の例 `crates/banto-core/testdata/search-fold-parity.json` で確かめる。原本は `packages/admin-core/src/search-fold.ts`、grid-svelte は `pnpm sync:search-fold` が書く写しで、違えば CI の `pnpm check:search-fold` が落とす。パッケージからは公開していない。まだどの検索も呼んでいないので、アプリの動きは変わらない。
+  - **消費側への注意**: 追従は要らない。公開の面も依存も増えていない。
+  - **A（パッケージを依存に取る）**: 変更は要らない。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。
+- feat(storage): SQLite の接続に、検索の表記ゆれを畳む SQL の関数 `banto_fold` を登録するようにした（#1357。[ADR-0046](docs/adr/0046-sqlite-search-function.md)）。中身は `banto_core::search_fold::fold` を呼ぶだけ。`banto_storage::sqlite::connect`・`connect_memory`（`Db::connect_sqlite`・`connect_sqlite_memory`）が開くプールは、どの物理接続にも自動で登録する。自分でプールを作る場合のために、登録だけの関数 `banto_storage::sqlite::register_search_functions`（別名 `banto_storage::register_sqlite_search_functions`）を公開した。このために `banto-storage` が `libsqlite3-sys` を直接の依存にした（feature `sqlite` の内側だけ。sqlx が引く 0.40.0 と同じ版で、`Cargo.lock` の crate は増えない）。`unsafe` は `crates/banto-storage/src/sqlite_search_fn.rs` の 1 ファイルだけ。まだどの検索の SQL もこの関数を使っていないので、アプリの動きは変わらない。
+  - **消費側への注意**: 今すぐの追従は、下の 1 つ目に当たる場合だけ。
+    - `libsqlite3-sys` を自分の `Cargo.toml` で直接指定している下流は、今までどおり banto と同じ版（0.40）にそろえる。`links = "sqlite3"` なので、ずれると黙って 2 つの SQLite が入るのではなく、ビルドが失敗する。
+    - SQLite のプールを自分で作っている下流（`SqlitePoolOptions` を直接使う。`banto_storage::sqlite::connect`・`Db::connect_sqlite` を通らない）は、この版では何もしなくてよい。後の版で検索が `banto_fold` を使い始めると、登録していない接続の一覧の検索は `no such function: banto_fold` で失敗するので、そのときまでに `after_connect` へ 1 行足す: `.after_connect(|conn, _meta| Box::pin(banto_storage::sqlite::register_search_functions(conn)))`。先に足しておいても害は無い。
+    - `banto_fold` を表の定義（索引・生成列・トリガー・ビュー・`CHECK`）には使わない。使うと、関数を登録していない道具（`sqlite3` コマンドなど）でその DB を書けなくなる。
+  - **A（crate を依存に取る）**: 上の注意のほかに変更は要らない。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い（テンプレートの `Cargo.toml` は変えていない）。
+- feat(admin-template, admin-services): 見本アプリの一覧の検索で、表記ゆれを畳むようにした（#1357。[設計メモ](docs/design/search-normalization-design.md) §8）。`items` の `name`、`quotes` の `title`・`customer`、ごみ箱の `title` のクイック検索・`contains`・`starts_with` で、`ｱﾌﾞﾗ`・`あぶら`・`アブラ`、`Ａ１`・`a1` が互いに当たる。`eq`・`in`・`between`・並べ替え・監査ログは今までどおり。指定の仕方は [レシピ](docs/recipes/add-resource.md)。
+  - **消費側への注意**: 上の列の検索は、今までより広く当たる。`É` と `é` は別の字になる（PostgreSQL では、今までロケール次第で同じになっていた）。大量のデータ向けではない（全行を読む）。
+  - **A（crate を依存に取る）**: 変更は要らない。`banto-admin-services` のごみ箱の一覧（`TrashService`）は、既定では今までどおり畳まない。畳むには `TrashService::new(db).with_folded_search()` とし、画面の `title` の列に `searchFold` を付ける。SQLite のプールを自分で作っている場合（`banto_storage::sqlite::connect`・`Db::connect_sqlite` を通らない）は、`after_connect` で `banto_storage::sqlite::register_search_functions` も呼ぶ（既に `after_connect` があれば、その中で呼ぶ）。呼ばないと、畳む検索が `no such function: banto_fold` で失敗する。
+  - **B（コピーしたテンプレート）**: 取り込むと検索が変わる。同じ列に 3 つを揃えて取り込む。サーバーは `core/src/items.rs`・`core/src/quotes.rs` の `column_map()`（`folded_text_column`）と `core/src/trash_wiring.rs`（`with_folded_search()`）、画面は `src/lib/banto/resources/items.ts`・`quotes.ts` と `src/routes/(app)/trash/+page.svelte` の列の `searchFold: true`、デモは `src/lib/banto/setup.ts`・`quotes/demoQuotes.ts` の `foldedFields`。自分でプールを作っていれば A の登録も要る。
+- fix(admin-template,forms): 編集できない人（閲覧者）の詳細は、ページ名を「{resource}の詳細」にし、「保存」ボタンと必須の印を出さない。登録の権限が無い人が `/<path>/new` を開くと、入力欄ではなく権限が無いことと一覧へ戻る操作を出す。削除の確認は、消すレコードの名前を示し、元に戻せる（ごみ箱に入る）か戻せないかを添える（分からないときは添えない）。一括削除の確認も同じ。確認を省く条件は変わらない。保存の途中（保存後の読み直しを含む）は「削除」を押せず、確認に出した版だけを削除する（#1361）。
+  - `BantoForm` に任意の `readOnly` を足した（欄を無効にし、送信ボタンと必須の印を出さず、送信しない）。指定しなければ今までと同じ。
+  - **消費側への注意**: 文言のキー `resource.deleteConfirm`・`resource.deleteConfirmUnsaved` を削除し、`resource.deleteConfirmRecord`・`resource.deleteConfirmUnsavedRecord`（`{name}`）に替えた。古いキーに保存した画面の文言の上書きは使われなくなるので、新しいキーで入れ直す。`resource.detailTitle`・`resource.deleteRestorable`・`resource.deleteIrreversible` も足した。キーが変わるので、画面とサーバーの両方をビルドし直す。
+  - **B（コピーしたテンプレート）**: `packages/forms` の更新に加えて、`apps/admin-template/` の `src/lib/resource/{ResourceDetail,ResourceListPage}.svelte`・`{deleteConfirmText,recordPageTitle,trashAvailability}.ts`、`src/lib/navigation.ts`、`src/lib/components/Header.svelte`、`messages/{ja,en}.json` を取り込む。`src/routes/(app)/*/[id]/+page.svelte`（生成したリソースの分も）は `PageHeader` の `title` を `recordPageTitle(<resource>, sessionStore.role)` にする。生成器を使うなら `scripts/lib/add-resource-frontend.mjs` も。
+- feat(audit): 監査ログをまとめて書く口 `AuditLogService::record_many` を足した（#1362。一括編集の 1 つ目。まだどこからも呼ばない）。渡した項目を渡した順に 1 トランザクションで入れ（全部か無しか。複数行の INSERT を 76 行ずつ）、保留（ADR-0019）ありでは待ちの上限を呼び出し全体で 1 回にする。失敗・時間切れなら全部の項目を保留し、時間切れのトランザクションが後から確定しても流し込みで二重にならない。保留の残りが足りないときは入る分だけ保留して残りを `dropped` に、書けなかったファイルは `failed` に数え、ログは 1 回の呼び出しで 1 行。「全部か無しか」と順序は、そのトランザクションで入ったときの約束（保留から戻す分は 1 件ずつ入る）。`record_many_confirmed` は全部が DB か保留に残ったと確かめられたかを返し（`false` は失われた証拠ではない）、`try_record_many` はエラーを返す（保留しない）。`banto-server` に、同じ主体・同じ操作で記録ごとの行を書く `routes::record_writes`・`record_writes_as` を足した。決定は [ADR-0019](docs/adr/0019-audit-spool.md) の 15。
+  - **消費側への注意**: 追従は要らない。既存の `record`・`record_confirmed`・`try_record` と保留ファイルの形は変えていない。migration は無い。
+  - **A（crate を依存に取る）**: `banto-admin-services` に `AuditLogService::record_many`・`record_many_confirmed`・`try_record_many`、`banto-server` に `routes::record_writes`・`record_writes_as` を追加した（追加だけ）。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。
+- feat(generator): `pnpm banto add resource` のフィールド定義に `"bulkEdit": ["項目名", ...]` を足した（#1362。一括編集の 4 つ目）。書くと、生成したリソースに見本の `items` と同じ一括更新が出る: サービスの `bulk_update` と変えてよい項目だけの型 `<行の型>BulkChanges`、`POST /api/<name>/bulk-update`、Tauri の `<name>_bulk_update`、監査の行を作る `<singular>_bulk_update_audit_rows`、`verify-architecture` の `DUAL_PATH` と Route table の行、リソース定義の `bulkEdit`、それぞれの試験。版は必須で 1〜1,000 行、全部か無しか（版が古い・行が無いは 409、変えた後の姿を 1 件の更新と同じ関数で検証して 422）、指定していない項目・同じ ID が 2 回・空の `changes` は 400。送らなかった項目は変えず、`null` は任意の text・textarea・number・date を空にする（必須の項目と checkbox の `null` は 400）。同じ値の行は書かず `unchanged` に数え、版は書いた行だけ上がる。行のロックは ID の昇順、変更の知らせは書いたときに 1 回、監査は書いた行ごとに `update` を 1 行（`bulk: { id, count }` つき）。editor 以上で、`machineTokens` つきのリソースでも機械用トークンは使えない（401）。指定の誤り（配列でない・空・文字列でない・重複・無い項目・`id`・`updatedAt`・`version`・値が 1 つしか無い必須の number）と、新しく使う名前の重なりは、生成の前に断る。`trash`・`machineTokens` と一緒に使える。受け入れ（`template-acceptance.yml`）のフィクスチャ `sensors`・`memos`・`gauges` に指定を足し、`memos` の一括更新を PostgreSQL（`generated_pg.rs`）と E2E でも通す。テンプレートの `src-tauri/src/tests.rs` は、生成した `<name>_bulk_update` を「リソースの試験が呼んでいるコマンド」として見つけるようにした。レシピ（[add-resource](docs/recipes/add-resource.md)）と下流への案内（[downstream-notes](docs/downstream-notes.md)）に書いた。
+  - **消費側への注意**: 追従は要らない。`bulkEdit` を書かなければ、生成物は今までと 1 文字も変わらない。書くときは、一意の値の項目を指定しないことと、監査が書いた行ごとに増える（1,000 行の一括編集を 100 回で、保持の既定の 100,000 行に届く）ことに気をつける。画面の一括削除（`bulkDelete`）は今までどおり生成しない。
+  - **A（crate を依存に取る）**: 変更は無い。
+  - **B（コピーしたテンプレート）**: `bulkEdit` つきで生成するなら、先に #1362 の 1〜3 つ目（`record_writes`・`core/Cargo.toml` の `uuid`・`updateMany`・一覧の「まとめて編集」）を取り込み、`scripts/lib/add-resource*.mjs`（`add-resource-bulk.mjs` が増えた）を写す。`src-tauri/src/tests.rs` を写しているなら、`called_by_its_resources_own_test` の一覧に `"_bulk_update"` を足す（古いままだと、生成のあとに `a_pending_password_change_is_refused_by_every_command_but_the_named_ones` が落ちる）。
+- feat(admin-core,admin-template): 一覧に「まとめて編集」を足した（#1362）。`DataProvider` に省略可能な `updateMany(resource, { kind: 'ids', items: [{ id, version }], changes })` を足し（応答は `{ updated, unchanged }`。版は型でも必須）、http（`POST /api/{resource}/bulk-update`）・tauri（`{resource}_bulk_update`）・InMemory の 3 つに実装した。http と tauri は、件数が 0 以上の整数でない・合計が頼んだ行の数と違う応答を、読めない応答の `ProviderError`（`kind: 'other'`）にする。InMemory はサーバーと同じ決まり（全部か無しか、版が違う・行が無いは 409、値の検証、同じ値の行は書かず `unchanged`、書いたときだけ変更の知らせを 1 回）で、`InMemorySeed.bulkUpdate`（変えてよい項目と値の検査）を新しく受け取る。テンプレートはリソース定義に `bulkEdit`（変えてよい項目の名前）を足し、`items` は `['stock', 'price']`。判断の関数は `lib/resource/bulkEdit.ts`。一覧で行を選ぶと帯に「まとめて編集」が出る（定義の `bulkEdit`・`provider.updateMany`・更新の権限がそろうとき。削除が使えなくても行を選べる）。ダイアログ（`lib/resource/BulkEditDialog.svelte`）で変える項目を選んで値を入れ、件数のボタンで送る。既定値は入れず、必須が空なら送らない。409 は一覧を読み直して送り直させず、結果が分からないときは閉じて選択を外し、読み直す（自動では送り直さない）。文言 `resource.bulkEdit*` を `messages/ja.json`・`en.json` に足した。 「断られた」と扱うのは、状態コードと誤りの本文がそろった答え（400・401・403・404・409・422）だけで、500 番台や欠けた本文は「読めない応答」にする。InMemory は、版の無い行の一括更新を断る。
+  - **消費側への注意**: 追従は要らない。`updateMany` を持たない自前の provider はそのまま動き、`bulkEdit` を書かないリソースの画面は変わらない。`bulkEdit` を書いたリソース定義は、`readonly`・計算項目・`file`・`dependsOn` を持つ項目・ほかの項目の `dependsOn` が挙げる項目・無い名前・重複・空の配列だと、`defineResource` が例外を投げる。
+  - **A（crate を依存に取る）**: 変更は無い（`@banto/admin-core` の追加だけ）。
+  - **B（コピーしたテンプレート）**: 取り込むなら `lib/resource/bulkEdit.ts`、`lib/resource/types.ts`（`bulkEdit` と `defineResource` の検査）、`lib/banto/resources/items.ts`、デモ用の `lib/banto/setup.ts`、`scripts/scaffold.mjs`、`lib/resource/BulkEditDialog.svelte`、`lib/resource/ResourceListPage.svelte`（帯のボタンは snippet `bulkActions` にまとめた）、`messages/ja.json`・`en.json`。画面の基準画像 `items-bulk-edit-dialog-*` が増える。
+- feat(admin-template): 選んだ商品の項目をまとめて変える口 `POST /api/items/bulk-update` と Tauri の `items_bulk_update` を足した（#1362。一括編集の 2 つ目。画面・provider・生成器はまだ無い）。要求は `{ "kind": "ids", "items": [{ "id", "version" }], "changes": { "price"?, "stock"? } }`、応答は `{ updated, unchanged }`。editor 以上で、機械用トークンは使えない。1 トランザクションで全部か無しか: ID の昇順に行をロックし、1 行でも版が古い・行が無い（ごみ箱の中も）なら 409、1 件の更新と同じ検証（同じ関数）に落ちるなら 422 で、何も変えない。版は必須で、送った項目だけが変わる。知らない項目・`null`・版の無い行・空の `changes`・0 行・1,000 行を超える・同じ ID が 2 回は 400（両経路とも同じ形）。すでに同じ値の行は書かず、版・更新日・監査を動かさない。監査は書いた行ごとに `update` を 1 行（1 件の更新と同じ `detail` に `bulk: { id, count }` を足す）、`record_writes` でまとめて書く。変更の知らせは 1 回の操作で 1 回。
+  - **消費側への注意**: 追従は要らない。既存の口の応答は変えていない。migration は無い。記録ごとの履歴で `detail.bulk` を見れば、同じ操作で変わった行をまとめられる（`bulk.id` が同じ）。
+  - **A（crate を依存に取る）**: 変更は無い。
+  - **B（コピーしたテンプレート）**: 取り込むなら `core/src/items.rs`（`bulk_update`・`BulkUpdateRequest`・`item_bulk_update_audit_rows`。検証は `item_field_errors` に寄せた）・`core/src/rest/items.rs`・`core/Cargo.toml`（`uuid`）・`src-tauri/src/lib.rs`（`items_bulk_update`）・`scripts/verify-architecture.mjs`（`DUAL_PATH`）。自分のリソースに足すときは、`items` を手本に、変えてよい項目だけの型（`deny_unknown_fields`）を作る。
+- fix(admin-template): 商品の一括削除が、行を ID の昇順にロックするようにした（#1362）。今までは頼まれた順で、500 行を超えると 500 行ずつ別の文でロックしていたので、同じ行を逆の順で挙げた 2 つの一括削除が PostgreSQL で重なると、互いのロックを待ち合って片方がデッドロックの検出で失敗し得た（コードを読んだ判断で、再現はしていない）。一括更新と同じ順にそろえた。応答（`deleted`・`trashIds` の順）と 409 の出し方は変わらない。SQLite は書き込みを 1 つずつ通すので影響しない。
+  - **消費側への注意**: 追従は要らない。
+  - **B（コピーしたテンプレート）**: 取り込むなら `core/src/items.rs`（`ids_in_lock_order`・`lock_items_by_id!`）。`items` を手本に一括削除を足したリソースは、行を読む `SELECT ... FOR UPDATE` に `ORDER BY id` を足し、ID を並べてから分ける。
+- feat(admin-template,comments): 親のレコードを完全に消すと、そのコメントも消えるようにした（#1365。2 つ目の後半）。ごみ箱の「完全に消す」と期限切れの掃除、ごみ箱を通らない削除・一括削除（REST と Tauri の両方）で、そのレコードのコメントを消す。ごみ箱へ入れただけでは残り、戻せばそのまま見える。コメントを消せなくても削除と「完全に消す」は成功のままで、応答の形（`{ purged, attachmentsPending }`）は変わらない（コメントが残った行は `purged` に数え、`attachmentsPending` には入れない。次の掃除がやり直す）。監査の `detail` に `commentsRemoved` を、1 件以上のときだけ足す（items の `delete`・`bulk_delete` と、ごみ箱の `purge`。本文・書いた人は入れない）。
+  - 取り残しの掃除を足した。「親の表にも、ごみ箱にも無い」コメント（書き込みと親の削除が重なって残ったもの、削除のあとの掃除が失敗したもの）を、ごみ箱の掃除の中で、リソースごとに 1 つの `DELETE` で消す。対象は `comment_wiring.rs` の `COMMENT_PARENTS` に書いたリソースだけで、ほかのリソースのコメントは消さない。消した件数は掃除の監査（`purge`）の `commentsRemoved` に入り、`comments` の知らせを 1 回出す。
+  - ごみ箱の掃除（`TrashWiring::run`）は、`trash` に加えて `comments` の知らせでも動く。**やり残しがあるときは、知らせを待たずにもう一度走る**: 前の掃除から 1 時間たつ前に来た知らせを見送ったとき、掃除や「完全に消す」が失敗した・途中で中断された・添付を残したときは、1 時間が明けたところで走り直す（残っている間は 1 時間ごと）。削除の確定の後に要求が中断されたときと、親の無くなったコメントの取り消しが失敗したときも、掃除へ伝わる（`CommentLeftovers`）。最後まで通れば、今までどおり知らせだけを待つ。これはコメントを使わないアプリのごみ箱にも当てはまる（今までは、見送った分は次の知らせまで残った）。
+  - `verify:architecture` の rule `comment-guard` に、経路とごみ箱の配線が `delete_for_record` を直接呼ばないこと、items の削除と一括削除が両方の経路で掃除を呼ぶことを足した。
+  - **消費側への注意**: 既存の API の形は変わらない。監査の `detail` に `commentsRemoved` が増えることがある（`detail` を厳密に比べている試験は直す）。`TrashWiring` を自分で組み立てているアプリは、`TrashParts` に `comments`（`CommentsService`）を渡す（コメントを外したアプリには、この欄は無い）。`validate_comment_parent` を書き換えて親のリソースを足しているアプリは、`COMMENT_PARENTS` にも同じリソースと表を足す（足さないと、そのリソースは「対象外」と断られる）。
+  - **A（crate を依存に取る）**: 追従は要らない（`banto-comments`・`banto-admin-services` の API は変えていない）。
+  - **B（コピーしたテンプレート）**: コメントを取り込むなら、[#1510](https://github.com/tyaro/banto/pull/1510) の一覧に加えて `core/src/comment_wiring/cleanup_tests.rs` と `core/src/trash_wiring.rs` を取り込み（`core/src/comment_wiring.rs`・`core/src/rest/tests/comments.rs`・`src-tauri/src/tests/comments.rs` も変わっている）、`[scaffold:comments]` の印の区画（`core/src/items.rs`・`core/src/rest/items.rs`・`core/src/rest/tests/trash.rs`・`core/src/trash_wiring_tests.rs`・`core/src/bin/banto-serve.rs`・`core/tests/{pg_smoke,pg_attachments}.rs`・`src-tauri/src/{lib,tests}.rs`）を足す。`scripts/verify-architecture.mjs` と `scripts/scaffold.mjs` も取り込む。コメントを使わないアプリも、`core/src/trash_wiring.rs` を取り込めば、ごみ箱の掃除のやり直しが入る（印の区画 4 つは足さない）。
+- feat(comments): レコードのコメント（経過メモ）のサービス層のクレート `banto-comments` を足した（#1365。1 つ目。テンプレートへの配線・migration・REST・Tauri・画面は次の PR）。作成・50 件ずつの新しい順の読み出し（続きは id で引くので、読み進める間に追加や削除があっても、既に見えていた行が重複したり飛んだりしない。後から確定した追加は先頭からの読み直しで出る）・版を比べる編集と削除・親ごとの一括削除を持つ。本文は改行を LF にそろえて前後の空白を除いた 1〜2,000 文字。書いた人の ID（`author_uid`）は直列化しないので、応答にも 409 の `current` にも出ない。表 `record_comments` はアプリが持つ（定義はクレートの doc）。SQLite が既定で、PostgreSQL は feature `postgres`。
+  - **消費側への注意**: 追従は要らない。
+  - **A（crate を依存に取る）**: 使うアプリは `banto-comments` を足し、クレートの doc の表の定義どおりの migration を持つ。ロール・親の実在と権限・監査・変更の知らせは、呼ぶ側が行う。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い（テンプレートへの配線は次の PR）。
+- feat(comments): レコードのコメントの画面のパッケージ `@banto/comments`（`packages/comments`）を足した（#1365。3 つ目）。`CommentsPanel` は、入力欄と「書き込む」、新しい順の一覧（名前・日時・「編集済み」・本文）、`canEdit`・`canDelete` の行の「編集」「削除」、「前のコメントを読む」を出す。通信（`client`）・文言（`messages`）・削除の確認（`confirmDelete`）は外から渡し、`svelte` のほかは何も import しない（`dependencies`・`peerDependencies` は空）。テンプレートの画面への配線（`items` の見本・変更の知らせの接続）は、同じ #1365 の 4 つ目で足した。
+  - 本文はただの文字として出す（改行は残す）。Enter は改行、送るのはボタンか Ctrl+Enter（Meta+Enter）。日本語の変換中は送らない。空白だけ・上限（既定 2,000 文字。サロゲートペアは 1 文字）超え・使えない文字は送らず、理由を入力欄に結び付けて出す。検査はサーバー（`banto-comments`）と同じ結果になる。
+  - `revision` の値が変わると、出ている一覧・フォーカス・入力中の文・編集中の文とその `version` を残したまま読み直す。「前のコメント」を読んであれば、その範囲まで読んでから一度に入れ替える。読めなくなっていた（`not_found`・`forbidden`・`unauthorized`）ら一覧を消して理由を出し、通信の失敗なら一覧を残して知らせる。一覧の読み込みは 1 つずつ順に行い、古い答えで新しい一覧を上書きしない。
+  - 409（`kind: 'conflict'`）のときは、編集中の文を残して今の本文を見せ、次の保存はその版で送る。編集中のコメントが無くなっていたら、文を読み取り専用で残し、保存はできなくする。何も書き換えずに「保存」したときは送らずに閉じる（「編集済み」を付けない）。削除は、確認の間に版や対象が変わっていたら送らない。
+  - `client`・`resource`・`resourceId` が替わると、書きかけの文は持ち越さず、前の宛先への送信の答えで新しい画面を書き換えない。`ondirty`・`onbusy` は、送っていない文があるかどうかが変わったときだけ呼ぶ（離れるときの確認はアプリが出す）。
+  - **消費側への注意**: 足すだけで、既存の API・画面・DB は変わらない。使うアプリは、`/api/comments`（Tauri は `comments_*`）を呼ぶ `CommentsClient` を自分で書いて渡す（テンプレートの見本は `apps/admin-template/src/lib/banto/commentsAdmin.ts`）。失敗は `{ body: { kind } }`（`@banto/admin-core` の `ProviderError` の形）で投げると、読めない・衝突を見分ける。
+  - **A（crate・パッケージを依存に取る）**: 追従は要らない。使うなら、他の `@banto/*` と同じ入れ方（git タグ＋ `path:packages/comments`）で、このパッケージを含む版から取れる。
+  - **B（コピーしたテンプレート）**: 追従は要らない。取り込むなら `packages/comments/` と、`scripts/scaffold.test.mjs` の登録の `'comments'`（画面へ配線する 4 つ目と一緒なら `ASSET_PACKAGES`、パッケージだけなら `EXCLUDED`）。
+- feat(admin-template,comments): レコードのコメント（経過メモ）を、テンプレートの `items` の画面に出した（#1365。4 つ目）。詳細ページ（`/items/<id>`）と一覧のドロワーの、添付の下に `@banto/comments` の `CommentsPanel` が出る。書けるのは親を編集できる人（`editor` 以上）で、閲覧者は読むだけ。ブラウザーだけのデモと閲覧公開のセッションには出ない。
+  - ほかの人が書いた・直した・消したコメントは、開いたままの画面に読み直しなしで出る（変更の知らせ `resource_changed` の `comments`）。親がごみ箱へ移ったとき・再接続の後も読み直す。入力中の文と編集中の文は残る。ナビの未確認のバッジは、コメントでは増えない。
+  - 書きかけのコメントがあるまま詳細ページを離れる・ドロワーを閉じる・次のレコードへ移るときは、フォームの未保存と同じ確認が出る。フォームの保存に成功した後の一覧への移動も、書きかけがあれば確認する。レコードを削除した後の移動は確認しない。フォームの「未保存の変更があります」の表示は、フォームの入力だけを見る（今までどおり）。
+  - 保存や送信の途中で画面を離れる・デスクトップのウィンドウを閉じるときの確認は、「変更を破棄して…」ではなく「すでに送信した操作は取り消せません」と伝える文言になった（`unsaved.sending*` の 5 つ。フォームや設定の保存中も同じ）。送信中でないときの確認は今までどおり。
+  - `ResourceDetail` の `after`（`ResourceListPage` の `detailAfter`）の snippet が受け取る値に `setUnsaved(source, unsaved)` を足した。下に置いたパネルが「まだ送っていない物がある」と知らせると、離れるときの確認とドロワーの `hasPendingChanges()` に入る。3 つ目の引数 `sending`（送って返事を待っている）の間、ドロワーは取り消すかを聞かずに、終わるまで閉じない（フォームの保存中と同じ。`src/lib/resource/afterUnsaved.svelte.ts`）。
+  - `items` 以外のリソースにもコメントを付ける手順を、レシピ `docs/recipes/add-comment-target.md` にした。ごみ箱を通らない削除で、どの親からもコメントを消せるように、`comment_wiring` に `sweep_parent_comments` と `CommentLeftovers::on` を足した（`items` の削除の動きは同じ）。
+  - `pnpm scaffold` の `comments`（`full` 以外のプリセット）は、画面の配線（`items/ItemComments.svelte`・`src/lib/banto/commentsAdmin.ts`・`commentsMessages.ts`・文言の `comments.*`・依存の `@banto/comments`）も外す。添付とコメントのパネルは同じ snippet に並び、片方だけ外すともう片方が残る。
+  - **消費側への注意**: 既存の API・DB は変わらない。`items` の詳細の下にパネルが 1 つ増える（`full` のまま使うアプリ）。`after`・`detailAfter` の snippet は、受け取る値が 1 つ増えただけで、今の書き方のまま動く。
+  - **A（crate・パッケージを依存に取る）**: 追従は要らない。使うなら、`packages/comments/README.md` の `CommentsClient` を自分のアプリの通信で書いて渡す（テンプレートの `commentsAdmin.ts` が見本）。
+  - **B（コピーしたテンプレート）**: 追従は要らない。取り込むなら、`src/lib/resource/afterUnsaved.svelte.ts`（と試験）、`ResourceDetail.svelte`・`ResourceListPage.svelte` の `setUnsaved` の所、`items/ItemComments.svelte`、`items/[id]/+page.svelte`・`items/+page.svelte` の snippet（添付とコメントを 1 つの snippet に並べる形へ変えた）、`src/lib/banto/commentsAdmin.ts`・`commentsMessages.ts`（と試験）、`messages/{ja,en}.json` の `comments.*`・`unsaved.sending*`、`src/lib/unsavedChanges.ts`（と試験）、`src/routes/(app)/+layout.svelte` の `closeMessage`、`package.json` の `@banto/comments`、`scripts/scaffold.mjs` の `cutItemPanel()`・`removeAttachments()`・`removeComments()`。`core/src/comment_wiring.rs` の `sweep_parent_comments`・`CommentLeftovers::on`（と `comment_wiring/cleanup_tests.rs` の試験）。サーバー側（#1365 の 2 つ目）が入っていること。
+- feat(admin-template,comments): レコードのコメント（経過メモ）のサーバー側をテンプレートに配線した（#1365。2 つ目の前半。画面はまだ無い）。表 `record_comments`（migration: 標準の組 `0027_record_comments.sql`、参加の組 `0012_record_comments.sql`、どちらも SQLite と PostgreSQL）、判定の配線 `core/src/comment_wiring.rs`、REST（`GET`・`POST /api/comments`、`PUT`・`DELETE /api/comments/{id}`）、Tauri のコマンド（`comments_list`・`comments_create`・`comments_update`・`comments_delete`）を足した。読むのは `viewer` 以上で親のレコードを読める人（閲覧公開のセッションには出さない）、書くのは `editor` 以上で親を編集できる人、直せるのは書いた本人だけ、消せるのは本人か `admin`。本人かどうかはサーバーが決め、各行に `canEdit`・`canDelete` を付けて返す（書いた人の `account_uid` は応答に出さない）。アカウントの無いセッション（登録端末・ログインなしのデスクトップ・組み込みの `admin`）は、書けるが直せない。版の衝突（409）の `current` には今の本文が入るので、セッションと権限を取り直して判定し直し、通った人にだけ付ける。監査の `detail` は親（`parentResource`・`parentId`）と文字数だけで、本文は入れない。成功した書き込みは `ResourceChanged`（`resource: "comments"`）を 1 回流す。
+  - `account_uid`（`Identity.accountId`・監査の `actor_uid`・証明の `sub`）は「認可の入力にしない」と決めていたが、「この行の書き手は自分か」の判定にだけ使うことを許した（[ADR-0034](docs/adr/0034-owner-identity-builtin-admin.md)・[ADR-0042](docs/adr/0042-shared-identity-assertion.md) の追記）。比べるのは、サーバーが認証したアカウントのセッションの値だけで、ロールの床と親の権限を通った後。要求に書かれた UID は読まない。
+  - scaffold に資産 `comments` を足した。`full` だけが残し、`minimal`・`standard`・`display` は表・migration・配線・コマンド・`crates/banto-comments` を外す。`verify:architecture` に rule `comment-guard`（両方の経路が配線の関数を通り、`CommentCaller` は各経路の `fn comment_caller` だけが作る）を足した。
+  - **消費側への注意**: 既存の API・表・画面は変わらない。取り込まなければ追従は要らない。取り込むアプリは migration が 1 つ増える（標準の組 `0027`、参加の組 `0012`。起動時に自動で当たる。バックアップの必須の表には入れていないので、前の版のバックアップはそのまま戻せる）。`--interactive` の custom は、聞く資産が 1 つ増えた（最後に `comments`）。
+  - **A（crate を依存に取る）**: 追従は要らない（`banto-comments` の API は変えていない）。`banto-server` の `Identity::account_id` と `banto-admin-services` の `AuditActor::uid` は、説明だけを上の追記に合わせた。
+  - **B（コピーしたテンプレート）**: 使うなら `crates/banto-comments/`、`apps/admin-template/core/` の `migrations-{sqlite,postgres}/0027_record_comments.sql`（参加の組は `migrations-joiner-{sqlite,postgres}/0012_record_comments.sql`）・`src/comment_wiring.rs`・`src/comment_wiring/`・`src/rest/comments.rs`・`src/rest/tests/comments.rs`、`src-tauri/src/tests/comments.rs` を取り込み、ルートの `Cargo.toml` と `core/Cargo.toml` の `banto-comments` の行、`[scaffold:comments]` の印の区画（`core/src/lib.rs`・`core/src/rest/{mod,tests}.rs`・`core/src/bin/banto-serve.rs`・`core/src/joiner_set_tests.rs`・`core/tests/pg_smoke.rs`・`src-tauri/src/{lib,tests}.rs`・`scripts/lib/migration-sets.mjs`・`scripts/verify-architecture.mjs`）を足す。`scripts/lib/attachment-caller.mjs` と `scripts/scaffold.mjs` も取り込む。親にできるリソースは `comment_wiring.rs` の `validate_comment_parent`（今は `items` だけ）、親の権限は `authorize_comment_read`・`authorize_comment_write` を自分のアプリの決まりに書き換える。使わないなら何も取り込まない（外す手順は [remove-optional-assets.md](docs/recipes/remove-optional-assets.md)）。
+- feat(ui, admin-template): ナビの項目の件数（`nav.count`・`NavItem.count`）を、ドックとメニューバーにも出すようにした（#1366）。上限の `99+` と、0 なら出さないのはサイドバーと同じで、読み上げは `label(count)`。どちらも件数は押せず、項目のリンクから素の一覧が開く。件数は、ナビの形によらず `(app)` の画面にいる間は取り、形を切り替えても取り直さない。`@banto/ui` の `HeaderNavLink` に、件数の読み上げの文を渡す任意の `countLabel` を足した（無ければ今までどおり `updatesLabel(count)`）。グループと「その他」の点は、種類の違う数を足し合わせず、`countLabel` の無いリンクの合計を `updatesLabel(合計)` で、件数のあるリンクの文を 1 つずつ読む。
+  - **消費側への注意**: 件数のストアは、セッションが変わったら、新しい項目の一覧を `start` で渡されるまで取らない（前の人に見えていた項目を、次の人で取りに行かないため）。件数を登録していなければ、表示も読み上げも変わらない。登録した項目は、ドックとメニューバーの形でも件数の要求が出る（前は、サイドバーが出ているときだけ）。`HeaderNav` で `countLabel` を渡さない利用者は何も変えなくてよい。
+  - **A（クレート）**: 変更なし。`@banto/ui` に `HeaderNavLink.countLabel`（任意）を追加。
+  - **B（コピーしたテンプレート）**: `src/lib/components/ShellLauncher.svelte`・`ShellMenubar.svelte`・`navCountBadge.ts`、`src/lib/navCounts.svelte.ts`、`src/lib/navigation.ts`（`navCountEntries`・`navBadgeItems` を追加）、`src/lib/resource/types.ts`（コメントだけ）、`src/routes/(app)/+layout.svelte`、それぞれの試験。`ShellMenubar.svelte` は `@banto/ui` の `countLabel` を使うので、あわせて上げる。
+- feat(admin-template): ナビの項目に、期限切れ・承認待ちなどの件数を出せるようにした（#1366）。リソースは定義の `nav.count: { view, label }` にビュー（`list.views`）の ID を書くだけで、そのビューの `filters`・`search` に当たる行の数がサイドバーに出る（`getList` を `limit: 0` で呼んで `totalCount` を読む。サーバーの口は足していない）。リソースでない項目は `NavItem.count`（`read`・`label`・`href`・`resources`・`intervalMs`）に関数で書く。サイドバーでは、件数は項目とは別のリンクで、押すとそのビューが「サーバー側で、厳密に」開く（`view.strict=server`）ので、件数と一覧の行数が合う。上限は `99+` で、正確な数は名前とツールチップ（`label(count)`）に出る。折りたたんだサイドバーでは点だけになり、項目の名前に件数の文が足される。件数を書いた項目では、未確認の変更のバッジ（`nav.badge`）は出さず、数えない。見本のリソースには登録していないので、見本の画面は変わらない。ドックとメニューバーにも同じ件数が出る（この 2 つでは件数は押せず、項目のリンクから素の一覧が開く）。
+  - **消費側への注意**: 登録しなければ何も変わらない（件数を書いていない項目の DOM は同じ）。`nav.count` は、ビューが無い・必須の引数がある・`loadModes` に `server` が無い・条件や並びの列がサーバー側の一覧に無い、のどれかで `defineResource` が例外を投げる（`defineResource` を通さない定義は、開発ビルドの console に理由を出して件数を出さない）。
+  - **A（クレート）**: 変更なし（`banto-storage` と `@banto/admin-core` は `limit: 0` の試験を足しただけ）。
+  - **B（コピーしたテンプレート）**: `src/lib/navigation.ts`、`src/lib/resource/types.ts`、`src/lib/resource/navCount.ts`（新規）、`src/lib/components/Sidebar.svelte`・`navCountBadge.ts`（新規）、`src/routes/(app)/+layout.svelte`、`messages/ja.json`・`en.json`（`shell.navItemWithCount` を追加）、それぞれの試験。
+- feat(admin-template): ナビの項目に出す件数（期限切れ・承認待ちなど）を持つストア `src/lib/navCounts.svelte.ts` を足した（#1366）。項目ごとの `read` をいつ呼ぶか（開始時に 1 つずつ順に／関係するリソースの変更の通知を 1 秒まとめて／間隔は既定 5 分・下限 1 分で、タブが見えていて操作があったときだけ）、重ねて送らないこと、返らない `read` を 30 秒で見切ること、失敗では前の数を残し 403・401 では消すこと、セッションや項目が替わったら数を消して遅い答えを捨てることを決める。**まだどこからも使っていない**ので、画面の動きは変わらない（ナビの定義・配線・表示は次の変更で足す）。
+  - **消費側への注意**: なし（動きは変わらない）。数はどこにも保存しない。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: `src/lib/navCounts.svelte.ts`・`src/lib/navCounts.svelte.test.ts`（どちらも新規）。
+- feat(admin-template): 一覧を、定義のビューで「サーバー側で、厳密に」開くリンク `<一覧のパス>?view=<id>&view.strict=server` を足した（#1366。ナビの件数のリンクが使う）。一覧はその表示の間だけサーバー側の読み込みに切り替わり、ビューの条件を 1 つも落とさずに当てる。条件や並びの列がサーバー側の一覧に無い・一覧に `server` の読み込み方が無い・印の値が `server` でない・定義のビューでない・`view` が無いか 2 つ以上ある、のどれかなら何も当てず、今ある「このリンクの絞り込みを適用できません」を出す。**その人が保存した読み込み方は書き換えない**: 印つきのリンクで切り替わったサーバー側の表示は保存せず、一覧を開き直すと元の読み込み方に戻る。その人が自分で「表示」メニューから読み込み方を選んだら、そこからは今までどおり保存する。
+  - **消費側への注意**: 印の無い `?view=<id>`（引数つきも）のリンクの動きは変わらない。`viewLinkParamNames` が消す引数に `view.strict` が増えた（適用の後に URL から消える）。あわせて直した点: 保存したビューの読み込みを待っているリンクの後に別のビューのリンクを開くと、後のリンクが「適用できません」だったときに、前のリンクが遅れて当たっていた。いまは後のリンクが常に勝つ。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: `src/lib/resource/listViews.ts`・`ResourceListPage.svelte`、`src/lib/resource/listMode.svelte.ts`（新規）、それぞれの試験、`e2e/demo/items-view-args.spec.ts`・`e2e/tests/smoke.spec.ts`。
+- fix(admin-template): 監査ログで、失敗した行と選んだ行の列が 3px 右にずれないようにする。一覧と詳細の「リソース」「記録先リソース」と、詳細の「セッションの種類」を画面の言葉で出す（知らない値はそのまま出す）。詳細の「リソース」には、絞り込みに入れる内部の名前も添える（例: 商品（items））。強制ログアウトの詳細は、項目として出さないキーがあれば JSON も出す。
+  - 絞り込みに入れる値、CSV、リンクの値は、今までと同じ内部の名前。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/` の `src/routes/(app)/audit-log/+page.svelte`・`src/lib/banto/auditLogLabels.ts`（新規）・`src/lib/resource/auditChanges.ts`・`messages/{ja,en}.json` を取り込む。`scripts/scaffold.mjs`（display プリセットで `auditLogLabels.ts` を外す）も。
+- fix(admin-template): データ管理とログイン中のセッションで赤の塗りを確認ダイアログの実行ボタンだけにし、一括操作バーがトーストに隠れないようにした。
+  - データ管理: 行の「このバックアップからリストア」「削除」と「ファイルからリストア」を枠線のボタンにし（確認は今までどおり）、「削除」は行の右端へ離した。バックアップの長い説明は「詳しく」に畳み、次回起動時に適用する旨の 1 文は常に出す（文言のキー `backup.noteApply`・`backup.more` を追加）。
+  - セッション: 「ログアウトさせる」は枠線のボタン、「全端末をログアウト」は危険色の枠と文字。
+  - **消費側への注意**: `@banto/grid-svelte` の一括操作バーは、画面の下半分にかかる間、ルート要素に `--banto-toast-avoid-bottom` を置く。`@banto/ui` の `ToastHost` はその上に、残った空きに収まる高さで出る（`--banto-toast-bottom` の上書きはそのまま効く）。帯の上の空きが 120px 未満のときは避けず、重なることがある。
+  - **B（コピーしたテンプレート）**: `settings/DataSection.svelte`・`PostgresBackups.svelte`・`BackupRetention.svelte`・`SessionsCard.svelte`・`settings.css`、`messages/{ja,en}.json`。
+- fix(admin-core, grid-svelte): サーバーが削除などを `Validation` で断ったとき、通知が「validation failed」だけだったのを、サーバーが書いた理由を出すようにした。適用中の絞り込みのチップが、選択肢の列で内部の値（`submitted` など）でなく表示名を出すようにした。
+  - **消費側への注意**: `validation` の `ProviderError.message` は、`field_errors[].message` を `/` でつないだ文になる（文が無ければ今までどおり `validation failed`）。`message` を `validation failed` と比べている処理は `body.kind` で判定する。`GridColumn` に任意の `filterValueLabel` を足した（`columnsFromSchema` は `select`・`radio`・`multiselect` に自動で付ける。手書きの列は `editorOptions` があればそれを使う）。
+  - **A（クレート）**: 変更なし。`@banto/admin-core` と `@banto/grid-svelte` を直した。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/` の `src/routes/(app)/audit-log/+page.svelte`（チップに操作とリソースの名前を出す）を取り込む。`src/routes/(app)/settings/shared.ts` と `src/lib/banto/attachmentsAdmin.ts` の回避策は要らなくなったので外した（残しても動きは同じ）。
+- style(dock-svelte): パネルの見出しのボタン（パネルの操作・自動的に隠す・折りたたみ・固定・別の窓・閉じる、キーボードの移動と大きさの変更）を、絵文字と文字の記号から、線のアイコンに替えた。色は文字の色に従い、端末によって形や色が変わらない。ポインターを載せると、ボタンの名前（`aria-label` と同じ文言）が説明として出る。ボタンの並び・働き・読み上げの名前は変わらない。依存は増えない（アイコンは部品に同梱）。
+  - **消費側への注意**: ボタンの中の文字（`✕`・`📌` など）で要素を探す試験は、名前（`aria-label`）で探すように直す。ドックが写った見た目の基準画像は作り直す。
+- style(theme): 縦積みの入力欄（`.banto-field--stacked`）の文字の大きさと高さをそろえた。見出しは値の有無に関係なく 13px、入力の文字は 16px にし、下線つきの欄は 34px に詰めて値を下線に近づけた。浮く見出しの形（`--stacked` なし。ログイン画面など）は変わらない。縦積みの欄の中の日付・時刻・日時の入力欄（`@banto/ui` の `DateInput` / `DatePicker` / `TimeInput` / `DateTimeInput`）は、枠つきの箱をやめ、ほかの欄と同じ下線の形（幅は欄いっぱい、ボタンは右端で枠なし）にした。欄の外（一覧のセル編集、期間の絞り込み、単独の利用）は枠つきのまま。エラーの欄にポインターを載せても、下線は赤のままになる（前は、浮く見出しの形も含めて、ポインターを載せる間だけ通常の色に変わった）。
+  - **消費側への注意**: `@banto/theme` の `.banto-field--stacked` を使う画面は見た目が変わる（欄の高さは standard で 40px から 34px、compact で 36px から 34px。touch は 52px のまま）。欄の中の文字の入力欄（注入した日付・時刻の入力欄を含む）は 16px になる。注入した日付・時刻の入力欄は `--banto-date-input-width` などの指定が縦積みの中では効かない。`@banto/ui` の部品には当て先の `banto-picker*` クラスが付くので、`@banto/theme` と `@banto/ui` は一緒に更新する。高さは `--banto-field-stacked-height` で変えられる。画面の見本や見た目の基準画像を持つアプリは作り直す。
+  - **B（コピーしたテンプレート）**: `src/routes/(app)/settings/DataSection.svelte`（監査ログの保持の「上限行数」を `--stacked` にし、隣の「保持日数」と高さと下線をそろえた）、`src/lib/themeLab.ts`（`--banto-field-stacked-height`）。ほかは `@banto/theme`・`@banto/ui` の追従で反映される。
+- chore(fixtures): 外部利用 fixture の参照先を `v16.0.0` に更新し、[16.0.0] に検証結果を追記した（#1455）。
+- fix(ui): メニューバー（`HeaderNav`）の「その他」を開いて中のリンクにフォーカスがある間に、幅の測り直しで上段の項目が「その他」へ移る（または上段へ戻る）と、フォーカスが「その他」のボタンへ戻ることがあったのを直した。見出しの無いリンクの区画を、先頭のリンクの id で区別していたため、区画ごと作り直されていた。
+  - **消費側への注意**: なし（公開している型と関数は変えていない）。
+  - **A（クレート）**: 変更なし。`@banto/ui` の `HeaderNav` を直した。
+  - **B（コピーしたテンプレート）**: 変更なし（リポジトリの e2e `e2e/visual/menubar.spec.ts` に試験を 1 つ足した）。
+- feat(admin-template): 一覧の行の操作を、権限に合わせて「編集」と「開く」で出し分ける。詳細のフォームに入力できる人（書き込めるロールで、定義が `capabilities.edit`）には鉛筆のアイコンと「ID {id} を編集」、それ以外（閲覧者・閲覧公開・編集できないリソース）には目のアイコンと「ID {id} を開く」を出す。行の右クリックメニューも同じく「編集」か「開く」になる。押した後の動き（ドロワー・ダイアログ・ページ・フォーカス）は変わらない。
+  - **消費側への注意**: 「ID {id} を開く」やメニューの「開く」という名前でボタンを探している自前の試験は、編集できる役割で動かすなら「ID {id} を編集」・「編集」に直す（閲覧者で動かす試験はそのままでよい）。`data-resource-open` は変わらない。`resource.openRecord`・`resource.rowMenuOpen` の文言を差し替えているアプリは、編集できる人向けの `resource.editRecord`・`resource.rowMenuEdit` も差し替える。
+  - **B（コピーしたテンプレート）**: `src/lib/resource/ResourceListPage.svelte`、`messages/ja.json`・`en.json`（`resource.editRecord`・`resource.rowMenuEdit`）、e2e（`e2e/tests/smoke.spec.ts`・`e2e/demo/items-undo-delete.spec.ts`・`e2e/visual/a11y.spec.ts`・`e2e/tests-public-viewer/`）。
+- chore(deps): 間接の依存 `minimatch` を 11.0.31 に上げた（#1457。11.0.0〜11.0.24 に、細工したパターンで CPU を使い切る脆弱性 GHSA-p9q2-3w37-w9wr。ESLint などの開発の道具だけが使い、配布物には入らない）。自分の `pnpm-lock.yaml` を持つアプリは `pnpm update -r minimatch --depth Infinity` で上げる。
+- fix(theme,forms): 見るだけのフォーム（`BantoForm` の `readOnly`。閲覧者の詳細など）で、`appearance="underline"` の欄が入力欄のように見えていたのを直した。下線・減光・日付や select のボタン・入力例を出さず、値を普通の濃さの文字で見せる。高さと字下げは編集時と同じ。保存中の一時的な無効化と、`readOnly` を使わないフォームの見た目は変わらない。`readOnly` のとき form に `banto-form--readonly` クラスが付く。
+  - **消費側への注意**: `readOnly` と `appearance="underline"` を使う画面は見た目が変わる。`@banto/forms` と `@banto/theme` を一緒に更新する（片方だけだと今までの見た目のまま）。
+- fix(admin-template): 見積の明細の表を、閲覧者には入力欄の枠・行の並べ替えと削除・「行を追加」を出さず、文字の表で見せる。明細の編集の部品に渡す `ExtraKeyFormProps` に任意の `readOnly` を足した（保存できない人のとき `true`。`disabled` は今までどおり）。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/` の `src/lib/resource/{types.ts,ResourceDetail.svelte}` と `src/lib/banto/quotes/QuoteLines.svelte`。自作の `extraKeys` の `form` は、`readOnly` を受け取らなければ今までの見た目のまま。
+- fix(report, admin-template): ナビがドックの形のとき、帳票の印刷にドックと、ドックのための余白が出ていたのを直した。帳票の既定の書式（`yen`・`number`・`date`）が、値の `null` / `undefined` を「null」「undefined」と印字していたのを、空欄にした。
+  - **消費側への注意**: 「null」の文字を当てにした処理があれば直す。自分で渡した `formatters` には、今までどおり `null` がそのまま渡る。
+  - **A（クレート）**: 変更なし。`@banto/report` の既定の書式を直した。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/src/app.css` の `@media print` に、ドックを隠す規則と余白を消す規則を足した。ドックの形を使うコピーは写す。
+- fix(admin-template): 設定・詳細・ごみ箱の画面の配置を直した。
+  - 設定: 節の見出し（「データ管理」など）を、下のカードの見出しより一段大きく濃くした（大文字への変換と字間の指定はやめた）。
+  - 詳細: 「削除」を操作の行の左端へ移し、「保存」から離した（Tab の順も左から）。
+  - ごみ箱: 「再読み込み」を絞り込みの行の右端へ移した。説明は 1 文目を常に出し、残りの 2 段落は「詳しく」に畳んだ（文言のキー `trash.more` を追加。「完全に消す」の確認の「元に戻せません」は今までどおり）。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/` の `src/routes/(app)/settings/settings.css`・`src/lib/resource/ResourceDetail.svelte`・`src/routes/(app)/trash/+page.svelte`、`messages/{ja,en}.json`。
+- feat(admin-template): サイドバーの折りたたみボタンを、最上段のロゴの左からサイドバーの最下部へ移した。展開時はアイコンと「たたむ」、折りたたみ時はアイコンだけで、メニューの項目と同じ行の形。メニューが長いときはメニューの部分だけがスクロールし、ボタンは常に見える。折りたたんでも最上段のロゴマークは残る（名前だけ隠す）。900px 以下のドロワーとドックのレイアウトは変えていない。
+  - **消費側への注意**: キーボードの順序では、折りたたみボタンがサイドバーの最初ではなく最後になる。ボタンは `IconButton`（`.icon-button`）ではなくなった。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: `src/lib/components/Sidebar.svelte`・`Header.svelte`（コメントだけ）、`messages/ja.json`・`en.json`（`shell.collapseSidebarShort` を追加）、`e2e/visual/sidebar.spec.ts`。
+- feat(admin-template): 未保存のままアプリの中の別の画面へ移るとき（リンク・ボタン・戻る・進む）の確認を、ブラウザー標準の画面から、アプリのダイアログ（「破棄して移動」「編集に戻る」）に替えた。再読み込み・タブを閉じる・アプリの外へのリンク・デスクトップのウィンドウを閉じるときは、今までどおり標準の確認。ログアウトなど、止めない移動も変わらない。
+  - **消費側への注意**: 文言のキー `unsaved.leaveTitle`・`unsaved.leaveDiscard`・`unsaved.leaveKeep`・`unsaved.leaveFailed` を足した。離脱の確認をブラウザーの `dialog` イベントで答える e2e は、ダイアログ（`alertdialog`「未保存の変更」）のボタンを押す形に直す。`@banto/forms` の動きは変わらない（`guardUnsavedChanges` の `confirm` の既定は `window.confirm` のまま）。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/` の `src/lib/unsavedChanges.ts`、`messages/{ja,en}.json`。
+- chore(deps): `zbus` を 5.19.3 に上げた（RUSTSEC-2026-0752。D-Bus のサービスが応答しなくなることがある）。Linux のデスクトップ版だけが使う間接の依存で、`Cargo.lock` だけの変更。
+  - **消費側への注意**: 自分の `Cargo.lock` を持つアプリは `cargo update -p zbus --precise 5.19.3` で上げる。
+  - **A（クレート）**: 変更なし。
+  - **B（コピーしたテンプレート）**: 変更なし。
+
 ## [16.0.0] - 2026-12-30
 
 **v16.0.0 — エラーのトーストは閉じるまで残り、DB の内部エラーの応答の文が定型の文に変わりました。あわせて、アカウントの無効化とパスワード変更の強制、ログイン中のセッションの一覧と強制ログアウト、ごみ箱などを足しました。** 版の種類: major（破壊的）。公開 API の削除・改名はありません。次の 2 つは、タグを上げるだけで既定の動き・値が変わるので、[publishing.md「バージョニング規約」](docs/publishing.md#バージョニング規約)の「既存の機能のままで実行時の値・意味が変わるものは `major`」に当たります。

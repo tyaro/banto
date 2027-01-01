@@ -1,5 +1,0 @@
-- fix(admin-template): 設定・詳細・ごみ箱の画面の配置を直した。
-  - 設定: 節の見出し（「データ管理」など）を、下のカードの見出しより一段大きく濃くした（大文字への変換と字間の指定はやめた）。
-  - 詳細: 「削除」を操作の行の左端へ移し、「保存」から離した（Tab の順も左から）。
-  - ごみ箱: 「再読み込み」を絞り込みの行の右端へ移した。説明は 1 文目を常に出し、残りの 2 段落は「詳しく」に畳んだ（文言のキー `trash.more` を追加。「完全に消す」の確認の「元に戻せません」は今までどおり）。
-  - **B（コピーしたテンプレート）**: `apps/admin-template/` の `src/routes/(app)/settings/settings.css`・`src/lib/resource/ResourceDetail.svelte`・`src/routes/(app)/trash/+page.svelte`、`messages/{ja,en}.json`。

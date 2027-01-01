@@ -1,4 +1,0 @@
-- feat(audit): 監査ログをまとめて書く口 `AuditLogService::record_many` を足した（#1362。一括編集の 1 つ目。まだどこからも呼ばない）。渡した項目を渡した順に 1 トランザクションで入れ（全部か無しか。複数行の INSERT を 76 行ずつ）、保留（ADR-0019）ありでは待ちの上限を呼び出し全体で 1 回にする。失敗・時間切れなら全部の項目を保留し、時間切れのトランザクションが後から確定しても流し込みで二重にならない。保留の残りが足りないときは入る分だけ保留して残りを `dropped` に、書けなかったファイルは `failed` に数え、ログは 1 回の呼び出しで 1 行。「全部か無しか」と順序は、そのトランザクションで入ったときの約束（保留から戻す分は 1 件ずつ入る）。`record_many_confirmed` は全部が DB か保留に残ったと確かめられたかを返し（`false` は失われた証拠ではない）、`try_record_many` はエラーを返す（保留しない）。`banto-server` に、同じ主体・同じ操作で記録ごとの行を書く `routes::record_writes`・`record_writes_as` を足した。決定は [ADR-0019](docs/adr/0019-audit-spool.md) の 15。
-  - **消費側への注意**: 追従は要らない。既存の `record`・`record_confirmed`・`try_record` と保留ファイルの形は変えていない。migration は無い。
-  - **A（crate を依存に取る）**: `banto-admin-services` に `AuditLogService::record_many`・`record_many_confirmed`・`try_record_many`、`banto-server` に `routes::record_writes`・`record_writes_as` を追加した（追加だけ）。
-  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。
