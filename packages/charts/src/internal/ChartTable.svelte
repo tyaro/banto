@@ -2,7 +2,7 @@
 	/**
 	 * The table view of a chart (#1350): takes the chart's place at the same
 	 * `height`, scrolls inside it and pages long data. Only the shown page's rows
-	 * are built. Nothing here is a live region.
+	 * are built. Data updates are never announced; only turning a page is, once.
 	 *
 	 * Once the data changed while open, a button offers to stop the updates: the
 	 * table then keeps the model (a snapshot), and the height, of that moment.
@@ -54,6 +54,9 @@
 	const current = $derived(Math.min(page, pageCount - 1));
 
 	const range = $derived(tablePageRange(current, pageSize, shown.model.rowCount));
+	const rangeText = $derived(
+		(shown.zoomed ? t.tableRangeZoomed : t.tableRange)(shown.model.rowCount, range[0] + 1, range[1])
+	);
 	const rows = $derived.by(() => {
 		const result: { key: string; cells: string[] }[] = [];
 		for (let i = range[0]; i < range[1]; i++) {
@@ -92,7 +95,17 @@
 		if (target < 0 || target >= pageCount) return;
 		page = target;
 		if (region) region.scrollTop = 0;
+		turnedTo = rangeText;
 	}
+
+	// What the live region says: the rows of a page the user turned to. Not the
+	// range itself, which changes with every update; emptied again once spoken.
+	let turnedTo = $state('');
+	$effect(() => {
+		if (!turnedTo) return;
+		const timer = setTimeout(() => (turnedTo = ''), 1000);
+		return () => clearTimeout(timer);
+	});
 </script>
 
 <div class="chart-table" style:height={`${shown.height}px`}>
@@ -138,14 +151,11 @@
 		<div class="table-pager">
 			<span class="table-range">
 				{#if !empty}
-					{(shown.zoomed ? t.tableRangeZoomed : t.tableRange)(
-						shown.model.rowCount,
-						range[0] + 1,
-						range[1]
-					)}
+					{rangeText}
 				{/if}
 				{#if paused}
-					<span class="table-paused">{t.tablePaused()}</span>
+					<!-- The space keeps the two texts apart when read. -->
+					<span class="table-paused">{` ${t.tablePaused()}`}</span>
 				{/if}
 			</span>
 			{#if changed}
@@ -180,10 +190,12 @@
 			{/if}
 		</div>
 	{/if}
+	<div class="turned-to" role="status">{turnedTo}</div>
 </div>
 
 <style>
 	.chart-table {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		width: 100%;
@@ -220,8 +232,9 @@
 		color: var(--banto-text);
 	}
 
-	/* Visually hidden, still read: it names the table and the region. */
-	caption {
+	/* Visually hidden, still read: the caption names the table and the region. */
+	caption,
+	.turned-to {
 		position: absolute;
 		width: 1px;
 		height: 1px;
@@ -279,7 +292,6 @@
 	}
 
 	.table-paused {
-		display: inline-block;
 		margin-left: var(--banto-space-2);
 		color: var(--banto-text);
 	}

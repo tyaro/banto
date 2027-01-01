@@ -5,6 +5,7 @@
  */
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 import BarChart from '../src/BarChart.svelte';
 import LineChart from '../src/LineChart.svelte';
 import PieChart from '../src/PieChart.svelte';
@@ -273,6 +274,27 @@ describe('paging buttons', () => {
 		expect(prev.getAttribute('aria-disabled')).toBe('true');
 		await fireEvent.click(prev);
 		expect(range(container)).toBe('全 600 行のうち 1〜500 行');
+	});
+
+	it('announce the rows turned to, once, and never a data update', async () => {
+		vi.useFakeTimers();
+		try {
+			const { container, rerender } = render(LineChart, props);
+			toggle(container).click();
+			await tick();
+			const status = container.querySelector('[role="status"]')!;
+			expect(status.textContent).toBe('');
+			pageButtons(container)[0].click();
+			await tick();
+			expect(status.textContent).toBe('全 600 行のうち 1〜500 行');
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(status.textContent).toBe('');
+			await rerender({ data: many(700) });
+			expect(range(container)).toContain('全 700 行のうち 1〜500 行');
+			expect(status.textContent).toBe('');
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('stay on the page number when not on the last page', async () => {
