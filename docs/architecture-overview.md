@@ -263,6 +263,7 @@ flowchart BT
   STOR["banto-storage"]
   ADSV["banto-admin-services"]
   ATT["banto-attachments"]
+  COM["banto-comments"]
   SERV["banto-server"]
   ATC["admin-template-core"]
   TAURI["admin-template<br/>src-tauri"]
@@ -272,6 +273,8 @@ flowchart BT
   ADSV --> CORE
   ATT --> STOR
   ATT --> CORE
+  COM --> STOR
+  COM --> CORE
   SERV --> CORE
   SERV --> ADSV
   ATC --> CORE

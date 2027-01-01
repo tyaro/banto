@@ -5,6 +5,7 @@ members = [
   "crates/banto-storage",
   "crates/banto-server",
   "crates/banto-attachments",
+  "crates/banto-comments",
   "crates/banto-admin-services",
   "crates/banto-tauri-panel",
   "crates/banto-identity",
@@ -109,6 +110,7 @@ banto-core = { path = "crates/banto-core" }
 banto-storage = { path = "crates/banto-storage" }
 banto-server = { path = "crates/banto-server" }
 banto-attachments = { path = "crates/banto-attachments" }
+banto-comments = { path = "crates/banto-comments" }
 banto-admin-services = { path = "crates/banto-admin-services" }
 # ADR-0042: 純粋な部品。依存してよいのは `banto-admin-services`・`banto-server` の optional だけ
 # （feature `identity`、`verify:architecture` の rule `identity-pure`）。

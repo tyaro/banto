@@ -1,4 +1,4 @@
-# 外部利用 fixture（#271）の Rust 側。公開対象の 7 crate（`crates/*`）を、派生アプリと
+# 外部利用 fixture（#271）の Rust 側。公開対象の 8 crate（`crates/*`）を、派生アプリと
 # 同じ Git 依存で導入して `cargo check` する。commit してある値は派生アプリと同じ
 # `tag = "<現行リリースタグ>"`。CI は `node scripts/external-fixture-set-ref.mjs <ref>` で
 # 書き換える（PR・dispatch は `rev = "<sha>"`、タグの push はそのタグ名の `tag`）。
@@ -21,12 +21,16 @@ postgres = [
   "banto-storage/postgres",
   "banto-admin-services/postgres",
   "banto-attachments/postgres",
+  "banto-comments/postgres",
 ]
 system-metrics = ["banto-admin-services/system-metrics"]
 
 [dependencies]
 banto-admin-services = { git = "https://github.com/tyaro/banto.git", tag = "v16.0.0" }
 banto-attachments = { git = "https://github.com/tyaro/banto.git", tag = "v16.0.0" }
+# #1365: v16.0.0 の後に足した crate。下の `banto-identity` と同じく、commit してある `tag` では
+# 次のリリースまで解決できない。
+banto-comments = { git = "https://github.com/tyaro/banto.git", tag = "v16.0.0" }
 banto-core = { git = "https://github.com/tyaro/banto.git", tag = "v16.0.0" }
 # ADR-0042: v12.0.0 の後に足した crate。commit してある `tag` では次のリリースまで解決できない
 # （CI は `external-fixture-set-ref.mjs` で検証する commit の `rev` に書き換える）。

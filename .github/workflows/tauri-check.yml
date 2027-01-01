@@ -180,6 +180,7 @@ jobs:
           cargo check --workspace --all-targets
           cargo check -p banto-storage --no-default-features --features postgres --all-targets
           cargo check -p banto-admin-services --features postgres,identity --all-targets
+          cargo check -p banto-comments --features postgres --all-targets
           cargo check -p banto-server --features identity --all-targets
           cargo check -p admin-template-core --features postgres --all-targets
 
