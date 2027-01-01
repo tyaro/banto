@@ -178,7 +178,8 @@ ignore）、要るなら `rust-version` と README などの記述を上げて `
      あると、中断の残りか別の変更かを決められないので、何も変えずに止まる。
    - 次の版を決める前に、`git diff -U0 <前タグ> HEAD -- 'crates/*/src/*'` の `^-\s*pub` と
      `packages/*/src/index.ts` の削除された export を見る。
-   - 消した公開 API は、期限が来ているか（[非推奨の予告](publishing.md#非推奨の予告)）を確かめる。major を出すときは、
+   - 消した公開 API（export と `pub` だけでなく、公開の型のフィールド・props・文言のキーも）は、期限が来ているか
+     （[非推奨の予告](publishing.md#非推奨の予告)）を確かめる。major を出すときは、
      `git grep -n "on or after"`（日付は次の行に折れることがある）と CHANGELOG の「非推奨」で、期限の来た予告を洗い、消すか、残すなら日付を直す。
    - CHANGELOG の B 節（テンプレート）は、`git diff --stat vX.Y.Z HEAD -- apps/admin-template/src` で
      取り込むファイルを洗う（v7.6.0 で ShellMenubar・Header・dashboardMemo が漏れた）。
