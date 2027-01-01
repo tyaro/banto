@@ -358,7 +358,7 @@ Windows のデスクトップ版をビルドして利用者に配る・更新す
   [display-preset-plan.md](docs/design/display-preset-plan.md) D1-c）。
 - **オプションの拡張パッケージ**: 帳票/印刷（`@banto/report`、M19）、添付ファイル/画像管理
   （`@banto/attachments`、M20）、バーコード/QR スキャナ入力（`@banto/scan-wedge`、M21）、
-  ツリービュー（`@banto/tree-svelte`）。帳票・添付・ツリービューは削除可能なデモ配線付き
+  ツリービュー（`@banto/tree-svelte`）、レコードのコメント（`@banto/comments`。テンプレートへの配線はこれから）。帳票・添付・ツリービューは削除可能なデモ配線付き
   （ツリービューはサイドバーの「ツリービュー」= `/tree` デモページ。ライブデモでも触れる）。
   scan-wedge はバックエンド/DB 依存ゼロのため**本体には配線せず**、レシピで各アプリに直接
   組み込む（[docs/recipes/scan-wedge.md](docs/recipes/scan-wedge.md)。ツリービューは
@@ -396,6 +396,7 @@ npm パッケージ（`packages/`、すべて `@banto/*`、ライセンスはリ
 | `@banto/image-assets`      | ブラウザ側の画像の原本・取込検査・object URL の寿命（ADR-0020、オプション・未配線）                                                 |
 | `@banto/touch-keys-svelte` | タッチ向けの画面内テンキー・文字キーボード（ADR-0036、オプション。配線は `/ui-demo` の見本だけ）                                    |
 | `@banto/pdf-viewer-svelte` | 画面の中の PDF の表示（バイト列を canvas に 1 ページずつ。ADR-0041、オプション。配線は `/ui-demo` の見本だけ。`pdfjs-dist` に依存） |
+| `@banto/comments`          | レコードのコメント（経過メモ）のパネル（#1365、オプション。テンプレートには未配線）                                                 |
 
 Rust クレート（`crates/`、MIT）:
 

@@ -146,7 +146,9 @@ test('packages/ の全パッケージが scaffold の判断（remover / コア /
 	// 意図的な除外（レシピのみ・未配線。scaffold.mjs 冒頭 doc と plan §3 の決定）。
 	// image-assets（ADR-0020 §6）もアプリが依存しない未配線のオプションで、外すアプリ側の配線が無い。
 	// パッケージ本体は他の remover と同じく同梱のまま（消すと docs の参照が rule docs-package-refs に落ちる）。
-	const EXCLUDED = new Set(['scan-wedge', 'image-assets']);
+	// comments（#1365 の画面のパッケージ）も、テンプレートへ配線するまではアプリが依存しない。配線する PR で
+	// ASSET_PACKAGES へ移す（remover の `comments` は今はサーバー側だけを外す）。
+	const EXCLUDED = new Set(['scan-wedge', 'image-assets', 'comments']);
 
 	const source = fs.readFileSync(path.join(repoRoot, 'scripts/scaffold.mjs'), 'utf8');
 	const dirs = fs

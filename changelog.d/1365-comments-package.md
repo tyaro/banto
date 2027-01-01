@@ -1,0 +1,8 @@
+- feat(comments): レコードのコメントの画面のパッケージ `@banto/comments`（`packages/comments`）を足した（#1365。3 つ目）。`CommentsPanel` は、入力欄と「書き込む」、新しい順の一覧（名前・日時・「編集済み」・本文）、`canEdit`・`canDelete` の行の「編集」「削除」、「前のコメントを読む」を出す。通信（`client`）・文言（`messages`）・削除の確認（`confirmDelete`）は外から渡し、`svelte` のほかは何も import しない（`dependencies`・`peerDependencies` は空）。**テンプレートの画面にはまだ出ない**（`items` の見本・変更の知らせの接続・e2e・レシピは次の PR）。
+  - 本文はただの文字として出す（改行は残す）。Enter は改行、送るのはボタンか Ctrl+Enter（Meta+Enter）。日本語の変換中は送らない。空白だけ・上限（既定 2,000 文字。サロゲートペアは 1 文字）超え・使えない文字は送らず、理由を入力欄に結び付けて出す。検査はサーバー（`banto-comments`）と同じ結果になる。
+  - `revision` の値が変わると、出ている一覧・フォーカス・入力中の文・編集中の文とその `version` を残したまま読み直す。「前のコメント」を読んであれば、その範囲まで読んでから一度に入れ替える。読めなくなっていた（`not_found`・`forbidden`・`unauthorized`）ら一覧を消して理由を出し、通信の失敗なら一覧を残して知らせる。一覧の読み込みは 1 つずつ順に行い、古い答えで新しい一覧を上書きしない。
+  - 409（`kind: 'conflict'`）のときは、編集中の文を残して今の本文を見せ、次の保存はその版で送る。編集中のコメントが無くなっていたら、文を読み取り専用で残し、保存はできなくする。何も書き換えずに「保存」したときは送らずに閉じる（「編集済み」を付けない）。削除は、確認の間に版や対象が変わっていたら送らない。
+  - `client`・`resource`・`resourceId` が替わると、書きかけの文は持ち越さず、前の宛先への送信の答えで新しい画面を書き換えない。`ondirty` は、送っていない文があるかどうかが変わったときだけ呼ぶ（離れるときの確認はアプリが出す）。
+  - **消費側への注意**: 足すだけで、既存の API・画面・DB は変わらない。使うアプリは、`/api/comments`（Tauri は `comments_*`）を呼ぶ `CommentsClient` を自分で書いて渡す（テンプレートの見本は次の PR で足す）。失敗は `{ body: { kind } }`（`@banto/admin-core` の `ProviderError` の形）で投げると、読めない・衝突を見分ける。
+  - **A（crate・パッケージを依存に取る）**: 追従は要らない。使うなら、他の `@banto/*` と同じ入れ方（git タグ＋ `path:packages/comments`）で、このパッケージを含む版から取れる。
+  - **B（コピーしたテンプレート）**: 追従は要らない。取り込むなら `packages/comments/` と、`scripts/scaffold.test.mjs` の `EXCLUDED` の `'comments'`（`scripts/scaffold.mjs` は冒頭のコメントだけ）。

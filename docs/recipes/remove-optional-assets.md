@@ -34,6 +34,8 @@ pnpm install                       # 外れた依存の反映（lockfile も更�
   （[scan-wedge.md](scan-wedge.md)）。
 - `@banto/image-assets` もテンプレート未配線（アプリが依存しない）のため scaffold は触れない
   （下記「`@banto/image-assets`」、[ADR-0020](../adr/0020-image-assets-package.md)）。
+- `@banto/comments`（レコードのコメントのパネル）もテンプレート未配線のため、scaffold はパッケージに触れない
+  （下記「レコードのコメント」）。
 - `@banto/touch-keys-svelte` の配線は `/ui-demo` のカード 1 枚だけで、`full` 以外のプリセットが外す
   （下記「`@banto/touch-keys-svelte`」、[ADR-0036](../adr/0036-touch-keys-package.md)）。パッケージ本体は残る。
 - `@banto/pdf-viewer-svelte` の配線（`/ui-demo` のカードと添付の PDF の「開く」）は、`full` 以外のプリセットが外す
@@ -479,8 +481,10 @@ custom では `touchKeys`）。テンプレートの配線は `/ui-demo` のカ�
 ### レコードのコメント（`comments`、Issue #1365）
 
 `pnpm scaffold --preset minimal|standard|display` は自動で外す（`full` だけが残す。
-スクリプトは `removeComments()`）。今あるのはサーバー側だけ（表・判定・REST・Tauri のコマンド・親が消えるときの掃除）で、
-画面はまだ無い。既存のファイルへ足した所は全部 `// [scaffold:comments] begin` … `end` の印で
+スクリプトは `removeComments()`）。テンプレートにあるのはサーバー側だけ（表・判定・REST・Tauri のコマンド・親が消えるときの掃除）で、
+画面のパッケージ `@banto/comments`（`packages/comments`）はまだ配線していない（アプリが依存しないので、scaffold は
+パッケージに触れない。要らなければ `packages/comments/` を消し、`pnpm install` で lockfile を更新して、`docs/` と README の
+`@banto/comments` の参照と `scripts/scaffold.test.mjs` の `EXCLUDED` の `'comments'` を外す）。既存のファイルへ足した所は全部 `// [scaffold:comments] begin` … `end` の印で
 囲んである。添付には依存しない。親の判定が `items` を読むので、`items` も外すなら先にこちらを外す。
 **外せるのは DB を作る前だけ**（`0027` を当てた DB で migration のファイルを消すと、sqlx が起動を止める。
 作った後なら表とファイルは残し、2 以降だけ行う）。
