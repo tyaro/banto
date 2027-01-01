@@ -13,6 +13,8 @@ export function attachmentsMessages(): Required<AttachmentsMessages> {
 	return {
 		deleteConfirm: (fileName) => m['attachments.deleteConfirm']({ fileName }),
 		uploading: () => m['attachments.uploading'](),
+		uploaded: (count) => m['attachments.uploaded']({ count }),
+		actionLabel: (action, fileName) => m['attachments.actionLabel']({ action, fileName }),
 		upload: () => m['attachments.upload'](),
 		uploadAmount: (sent, total) => m['attachments.uploadAmount']({ sent, total }),
 		uploadProcessing: () => m['attachments.uploadProcessing'](),

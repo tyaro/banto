@@ -108,6 +108,32 @@ describe('AttachmentsPanel several files', () => {
 		expect(screen.getByRole('button').textContent?.trim()).toBe('アップロード中…');
 	});
 
+	it('keeps the focus while sending, then reads out how many arrived', async () => {
+		const { calls } = await setup();
+		const button = screen.getByRole('button');
+		const live = () => document.querySelector('.announcement')?.textContent;
+		button.focus();
+		await choose([file('a.txt'), file('b.txt')]);
+		expect(button.getAttribute('aria-disabled')).toBe('true');
+		expect((button as HTMLButtonElement).disabled).toBe(false);
+		expect(document.activeElement).toBe(button);
+		const input = screen.getByLabelText<HTMLInputElement>('添付ファイルをアップロード');
+		expect(input.disabled).toBe(false);
+		// A press opens no picker: the click of the input is cancelled.
+		expect(await fireEvent.click(input)).toBe(false);
+		expect(live()).toBe('');
+		calls[0].reject(new Error('大きすぎます'));
+		await tick();
+		calls[1].resolve();
+		await tick();
+		expect(live()).toBe('1 件を追加しました');
+		expect(button.getAttribute('aria-disabled')).toBe('false');
+		expect(document.activeElement).toBe(button);
+
+		await choose([file('c.txt')]);
+		expect(live()).toBe('');
+	});
+
 	it('takes nothing new while sending', async () => {
 		const { calls, panel } = await setup();
 		await choose([file('a.txt')]);
@@ -131,6 +157,7 @@ describe('AttachmentsPanel several files', () => {
 		list.mockClear();
 		calls[0].reject(new Error('late'));
 		await tick();
+		expect(document.querySelector('.announcement')?.textContent).toBe('');
 		expect(calls.map((c) => [c.resourceId, c.name])).toEqual([
 			['1', 'a.txt'],
 			['2', 'c.txt']

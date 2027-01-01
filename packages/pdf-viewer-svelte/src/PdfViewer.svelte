@@ -287,6 +287,7 @@
 </script>
 
 <div class="viewer" role="group" aria-label={t.viewer()} data-status={status}>
+	<!-- At an end, `aria-disabled` (a press does nothing), not `disabled`: it would drop the focus. -->
 	<div class="toolbar" role="toolbar" aria-label={t.toolbar()}>
 		<div class="cluster">
 			<button
@@ -294,8 +295,11 @@
 				class="button"
 				aria-label={t.previousPage()}
 				title={t.previousPage()}
-				disabled={!ready || !canGoPrevious(current, pageCount)}
-				onclick={() => (page = previousPage(current, pageCount))}
+				disabled={!ready}
+				aria-disabled={!canGoPrevious(current, pageCount)}
+				onclick={() => {
+					if (canGoPrevious(current, pageCount)) page = previousPage(current, pageCount);
+				}}
 			>
 				<span aria-hidden="true">‹</span>
 			</button>
@@ -307,8 +311,11 @@
 				class="button"
 				aria-label={t.nextPage()}
 				title={t.nextPage()}
-				disabled={!ready || !canGoNext(current, pageCount)}
-				onclick={() => (page = nextPage(current, pageCount))}
+				disabled={!ready}
+				aria-disabled={!canGoNext(current, pageCount)}
+				onclick={() => {
+					if (canGoNext(current, pageCount)) page = nextPage(current, pageCount);
+				}}
 			>
 				<span aria-hidden="true">›</span>
 			</button>
@@ -319,8 +326,11 @@
 				class="button"
 				aria-label={t.zoomOut()}
 				title={t.zoomOut()}
-				disabled={!ready || !canZoomOut(step, zoomSteps)}
-				onclick={() => (zoom = zoomOut(step, zoomSteps))}
+				disabled={!ready}
+				aria-disabled={!canZoomOut(step, zoomSteps)}
+				onclick={() => {
+					if (canZoomOut(step, zoomSteps)) zoom = zoomOut(step, zoomSteps);
+				}}
 			>
 				<span aria-hidden="true">−</span>
 			</button>
@@ -332,8 +342,11 @@
 				class="button"
 				aria-label={t.zoomIn()}
 				title={t.zoomIn()}
-				disabled={!ready || !canZoomIn(step, zoomSteps)}
-				onclick={() => (zoom = zoomIn(step, zoomSteps))}
+				disabled={!ready}
+				aria-disabled={!canZoomIn(step, zoomSteps)}
+				onclick={() => {
+					if (canZoomIn(step, zoomSteps)) zoom = zoomIn(step, zoomSteps);
+				}}
 			>
 				<span aria-hidden="true">+</span>
 			</button>
@@ -435,7 +448,7 @@
 		padding: 0 var(--banto-space-3);
 		font-size: var(--banto-font-size-md);
 	}
-	.button:active:not(:disabled) {
+	.button:active:not(:disabled, [aria-disabled='true']) {
 		background: var(--banto-surface-hover);
 	}
 	.button[aria-pressed='true'] {
@@ -446,7 +459,8 @@
 		outline: none;
 		box-shadow: var(--banto-focus-ring);
 	}
-	.button:disabled {
+	.button:disabled,
+	.button[aria-disabled='true'] {
 		opacity: 0.45;
 		cursor: default;
 	}

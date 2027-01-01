@@ -163,6 +163,8 @@ const props = (data: ArrayBuffer | null, extra: Record<string, unknown> = {}) =>
 	...extra
 });
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+/** A button at its end: it can be focused, a press does nothing. */
+const atEnd = (name: string) => button(name).getAttribute('aria-disabled') === 'true';
 const pageOf = () => screen.getByTestId('page-of').textContent?.trim();
 const taskCount = (n: number) => vi.waitFor(() => expect(tasks).toHaveLength(n));
 
@@ -205,13 +207,19 @@ describe('PdfViewer', () => {
 		await taskCount(1);
 		tasks[0].open('A', 2);
 		await vi.waitFor(() => expect(drawn).toEqual(['A:1']));
-		expect(button('前のページ').disabled).toBe(true);
-		expect(button('次のページ').disabled).toBe(false);
+		expect(atEnd('前のページ')).toBe(true);
+		expect(atEnd('次のページ')).toBe(false);
 
+		button('次のページ').focus();
 		await fireEvent.click(button('次のページ'));
 		await vi.waitFor(() => expect(drawn).toEqual(['A:1', 'A:2']));
 		expect(pageOf()).toBe('2 / 2 ページ');
-		expect(button('次のページ').disabled).toBe(true);
+		expect(atEnd('次のページ')).toBe(true);
+		// The press that reached the last page keeps the focus (#1355), and another does nothing.
+		expect(button('次のページ').disabled).toBe(false);
+		expect(document.activeElement).toBe(button('次のページ'));
+		await fireEvent.click(button('次のページ'));
+		expect(pageOf()).toBe('2 / 2 ページ');
 
 		await fireEvent.click(button('前のページ'));
 		await vi.waitFor(() => expect(drawn).toEqual(['A:1', 'A:2', 'A:1']));
@@ -238,7 +246,42 @@ describe('PdfViewer', () => {
 		await fireEvent.click(button('縮小'));
 		await fireEvent.click(button('縮小'));
 		await vi.waitFor(() => expect(renders.at(-1)?.scale).toBe(0.5));
-		expect(button('縮小').disabled).toBe(true);
+		expect(atEnd('縮小')).toBe(true);
+	});
+
+	it('writes nothing back to the caller when a button at its end is pressed', async () => {
+		const written: unknown[] = [];
+		render(PdfViewer, {
+			...props(bytes(1)),
+			// What `bind:page` / `bind:zoom` compile to. Both are beyond the end and shown clamped.
+			get page() {
+				return 999;
+			},
+			set page(value: number) {
+				written.push(['page', value]);
+			},
+			get zoom() {
+				return 3.2;
+			},
+			set zoom(value: number) {
+				written.push(['zoom', value]);
+			}
+		});
+		await taskCount(1);
+		tasks[0].open('A', 2);
+		await vi.waitFor(() => expect(drawn).not.toEqual([]));
+		expect(atEnd('次のページ')).toBe(true);
+		expect(atEnd('拡大')).toBe(true);
+		written.length = 0;
+		await fireEvent.click(button('次のページ'));
+		await fireEvent.click(button('拡大'));
+		expect(written).toEqual([]);
+		await fireEvent.click(button('前のページ'));
+		await fireEvent.click(button('縮小'));
+		expect(written).toEqual([
+			['page', 1],
+			['zoom', expect.any(Number)]
+		]);
 	});
 
 	it('draws at the device pixel ratio and redraws when its width changes', async () => {

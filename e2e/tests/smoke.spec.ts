@@ -5095,7 +5095,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			buffer: Buffer.from('%PDF-1.7\nnot a document\n', 'utf-8')
 		});
 		const row = (file: string) => page.locator('.file-row').filter({ hasText: file });
-		const open = row('manual.pdf').getByRole('button', { name: '開く', exact: true });
+		const open = row('manual.pdf').getByRole('button', { name: 'manual.pdf: 開く', exact: true });
 		const dialog = page.getByRole('dialog', { name: 'manual.pdf' });
 		const canvas = dialog.getByTestId('page-canvas');
 		// The reload after the second upload draws the list anew: wait for it, or
@@ -5108,7 +5108,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(dialog).toHaveCount(0);
 		await expect(open).toBeFocused();
 
-		await row('broken.pdf').getByRole('button', { name: '開く', exact: true }).click();
+		await row('broken.pdf').getByRole('button', { name: 'broken.pdf: 開く', exact: true }).click();
 		const broken = page.getByRole('dialog', { name: 'broken.pdf' });
 		await expect(broken.getByRole('alert')).toBeVisible();
 		const download = page.waitForEvent('download');
@@ -5140,7 +5140,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		const openInPanel = drawer
 			.locator('.file-row')
 			.filter({ hasText: 'manual.pdf' })
-			.getByRole('button', { name: '開く', exact: true });
+			.getByRole('button', { name: 'manual.pdf: 開く', exact: true });
 		await openInPanel.click();
 		await expect(canvas).toBeVisible();
 		await expect
@@ -6990,7 +6990,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		const tab = await context.newPage();
 		const other = await context.newPage();
 		const row = tab.locator('.file-row').filter({ hasText: 'switch.pdf' });
-		const open = row.getByRole('button', { name: '開く', exact: true });
+		const open = row.getByRole('button', { name: 'switch.pdf: 開く', exact: true });
 		const dialog = tab.getByRole('dialog', { name: 'switch.pdf' });
 		const canvas = tab.getByTestId('page-canvas');
 		let saved = 0;

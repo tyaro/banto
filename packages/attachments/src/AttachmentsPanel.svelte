@@ -93,9 +93,13 @@
 	} | null>(null);
 	/** Shows the progress of the file on its way once `PROGRESS_DELAY_MS` passed. */
 	let revealTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Reads out the start of the batch. Per batch, not per file: many quick files are a long wait too. */
+	let announceTimer: ReturnType<typeof setTimeout> | undefined;
 	const PROGRESS_DELAY_MS = 500;
 	/** The files of the last batch that were not uploaded. */
 	let failures = $state<{ name: string; reason: string }[]>([]);
+	/** Read out, not shown: a slow batch is on its way, files arrived. Failures are alerts of their own. */
+	let announcement = $state('');
 	let dragging = $state(false);
 	let deletingId = $state<number | null>(null);
 	let downloadingId = $state<number | null>(null);
@@ -214,8 +218,10 @@
 			batchToken++;
 			progress = null;
 			clearTimeout(revealTimer);
+			clearTimeout(announceTimer);
 			sending = null;
 			failures = [];
+			announcement = '';
 			dragging = false;
 		};
 	});
@@ -223,6 +229,7 @@
 	async function addFiles(files: File[], folders: string[] = []): Promise<void> {
 		if (!canWrite || progress !== null || files.length + folders.length === 0) return;
 		failures = folders.map((name) => ({ name, reason: t.folderRefused() }));
+		announcement = '';
 		if (files.length === 0) return;
 
 		const owner = { client: currentClient, resource, resourceId };
@@ -235,6 +242,10 @@
 			resourceId === owner.resourceId;
 		const mine = () => token === batchToken && sameRecord();
 		let sent = 0;
+		const startTimer = setTimeout(() => {
+			if (mine()) announcement = t.uploading();
+		}, PROGRESS_DELAY_MS);
+		announceTimer = startTimer;
 		try {
 			for (const [index, file] of files.entries()) {
 				if (!mine() || !canWrite) break;
@@ -267,11 +278,14 @@
 					clearTimeout(timer);
 				}
 			}
+			clearTimeout(startTimer);
 			if (token === batchToken) sending = null;
 			// What arrived belongs to the record, also when the batch was cut short.
 			if (sent > 0 && sameRecord()) await reload(owner.resource, owner.resourceId);
 		} finally {
+			clearTimeout(startTimer);
 			if (token === batchToken) {
+				announcement = sent > 0 ? t.uploaded(sent) : '';
 				progress = null;
 				sending = null;
 			}
@@ -312,7 +326,11 @@
 	}
 
 	function triggerUpload(): void {
-		fileInput?.click();
+		if (!uploading) fileInput?.click();
+	}
+
+	function handleInputClick(event: MouseEvent): void {
+		if (uploading) event.preventDefault();
 	}
 
 	function handleFileChange(event: Event): void {
@@ -373,11 +391,12 @@
 	<header class="header">
 		<h2>{title}</h2>
 		{#if canWrite}
+			<!-- `aria-disabled`, not `disabled`: a batch must not drop the focus. -->
 			<div class="upload">
 				<button
 					type="button"
 					onclick={triggerUpload}
-					disabled={uploading}
+					aria-disabled={uploading}
 					aria-describedby={hintId}
 				>
 					{#if progress === null}
@@ -393,8 +412,9 @@
 					type="file"
 					multiple
 					bind:this={fileInput}
+					onclick={handleInputClick}
 					onchange={handleFileChange}
-					disabled={uploading}
+					aria-disabled={uploading}
 					aria-label={t.uploadAriaLabel(title)}
 					aria-describedby={hintId}
 				/>
@@ -404,6 +424,7 @@
 
 	{#if canWrite}
 		<p class="hint" id={hintId}>{t.addHint()}</p>
+		<p class="announcement" aria-live="polite">{announcement}</p>
 	{/if}
 
 	{#if sending?.shown}
@@ -451,6 +472,7 @@
 							onclick={() => void handleDownload(item)}
 							disabled={downloadingId === item.id}
 							title={item.fileName}
+							aria-label={t.actionLabel(t.download(), item.fileName)}
 						>
 							{#if thumbnails.get(item.id)}
 								<img src={thumbnails.get(item.id)} alt={item.fileName} />
@@ -464,6 +486,7 @@
 							<button
 								type="button"
 								class="delete-btn"
+								aria-label={t.actionLabel(t.remove(), item.fileName)}
 								onclick={() => void handleDelete(item)}
 								disabled={deletingId === item.id}
 							>
@@ -483,12 +506,18 @@
 						<span class="file-name">{item.fileName}</span>
 						<span class="file-size">{formatFileSize(item.sizeBytes)}</span>
 						{#if onOpen && canOpen?.(item)}
-							<button type="button" class="open-btn" onclick={() => onOpen(item)}>
+							<button
+								type="button"
+								class="open-btn"
+								aria-label={t.actionLabel(t.open(), item.fileName)}
+								onclick={() => onOpen(item)}
+							>
 								{t.open()}
 							</button>
 						{/if}
 						<button
 							type="button"
+							aria-label={t.actionLabel(t.download(), item.fileName)}
 							onclick={() => void handleDownload(item)}
 							disabled={downloadingId === item.id}
 						>
@@ -498,6 +527,7 @@
 							<button
 								type="button"
 								class="delete-btn"
+								aria-label={t.actionLabel(t.remove(), item.fileName)}
 								onclick={() => void handleDelete(item)}
 								disabled={deletingId === item.id}
 							>
@@ -557,6 +587,16 @@
 		color: var(--banto-text-muted);
 	}
 
+	.announcement {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
 	.transfer {
 		display: flex;
 		flex-direction: column;
@@ -595,7 +635,7 @@
 		cursor: pointer;
 	}
 
-	.file-input:disabled {
+	.file-input[aria-disabled='true'] {
 		cursor: not-allowed;
 	}
 
@@ -613,11 +653,12 @@
 		transition: background var(--banto-duration-fast) var(--banto-ease-out);
 	}
 
-	button:hover:not(:disabled) {
+	button:hover:not(:disabled, [aria-disabled='true']) {
 		background: var(--banto-primary-solid-hover);
 	}
 
-	button:disabled {
+	button:disabled,
+	button[aria-disabled='true'] {
 		opacity: 0.5;
 		cursor: not-allowed;
 	}

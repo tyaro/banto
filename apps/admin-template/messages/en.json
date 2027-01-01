@@ -2070,6 +2070,8 @@
   "attachments.title": "Attachments",
   "attachments.upload": "Upload",
   "attachments.uploading": "Uploading…",
+  "attachments.uploaded": "Files added: {count}",
+  "attachments.actionLabel": "{fileName}: {action}",
   "attachments.uploadAmount": "{sent} / {total}",
   "attachments.uploadProcessing": "Processing…",
   "attachments.uploadAria": "Upload: {title}",
