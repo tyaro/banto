@@ -1,7 +1,7 @@
 # 2026-12 の洗い出しで起票した Issue の消化計画
 
 作成日: 2026-12-25（同日、[PR #1368](https://github.com/tyaro/banto/pull/1368) のレビューを受けて §2・§4.1・§4.4・§6・§7・§8・§10 を直した）
-状態: **確定**（2026-12-25、§8 の 1・2・3・5・7・8 をオーナーが推奨どおりで確定。推奨を添えていなかった §8 の 4・6 は未決で、止まるのは D6 の一部と E3 だけ。実装の進み具合は §7 の表）
+状態: **完了**（2027-01-02。44 件すべて対応して閉じた。版ごとの内訳は [CHANGELOG](../../CHANGELOG.md)、進み具合の記録は §7 の表）。計画は 2026-12-25 に確定（§8 の 1・2・3・5・7・8 をオーナーが推奨どおりで確定。推奨を添えていなかった §8 の 4・6 は、4 を 2026-12-31、6 を 2027-01-01 に決めた）
 トラック: 保守者向け（トラックA）
 Issue: 親 [#1323](https://github.com/tyaro/banto/issues/1323)、子 [#1324](https://github.com/tyaro/banto/issues/1324)〜[#1367](https://github.com/tyaro/banto/issues/1367)（44 件）
 関連: [template-scope.md](../template-scope.md) §1・§4、[publishing.md](../publishing.md)（版の判定）、
@@ -281,21 +281,21 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | G | [#1357](https://github.com/tyaro/banto/issues/1357) | 完了（2026-12-31 に閉じた。実機・PostgreSQL での速さなどの未確認は Issue に記載） | 設計: [search-normalization-design](search-normalization-design.md)（[#1476](https://github.com/tyaro/banto/pull/1476)）、畳む関数と ADR-0046: [#1477](https://github.com/tyaro/banto/pull/1477)、TypeScript の関数: [#1478](https://github.com/tyaro/banto/pull/1478)、SQLite の関数の登録: [#1479](https://github.com/tyaro/banto/pull/1479)、畳む列の指定: [#1480](https://github.com/tyaro/banto/pull/1480)、画面側: [#1481](https://github.com/tyaro/banto/pull/1481)、見本: [#1482](https://github.com/tyaro/banto/pull/1482)、生成器: [#1483](https://github.com/tyaro/banto/pull/1483) | S1〜S9 は 2026-12-31 に決定。問い合わせのときに検索語と列の両方を畳む。既にある `text_column` は今のまま、見本と生成する新しいリソースは畳む。PostgreSQL での実行は CI だけ（作業機では未確認） |
 | G | [#1366](https://github.com/tyaro/banto/issues/1366) | 完了（2026-12-31 に閉じた。実機・NVDA・閲覧公開などの未確認は Issue に記載） | 設計: [nav-count-design](nav-count-design.md)（[#1484](https://github.com/tyaro/banto/pull/1484)）、ストア: [#1485](https://github.com/tyaro/banto/pull/1485)、一覧のリンク: [#1487](https://github.com/tyaro/banto/pull/1487)、サイドバー: [#1488](https://github.com/tyaro/banto/pull/1488)、ドックとメニューバー: [#1489](https://github.com/tyaro/banto/pull/1489)、レシピ: [#1490](https://github.com/tyaro/banto/pull/1490) | N1〜N14 は 2026-12-31 に決定。サーバーの口は足さず、`getList` の `totalCount` で数える。実装は設計メモ §13 の順 |
 | G | [#1367](https://github.com/tyaro/banto/issues/1367) | 完了（PostgreSQL・実機などの未確認は各レシピに記載） | 印刷: [#1493](https://github.com/tyaro/banto/pull/1493)、印刷の直し: [#1494](https://github.com/tyaro/banto/pull/1494)、状態遷移と承認: [#1495](https://github.com/tyaro/banto/pull/1495) | — |
-| G | [#1365](https://github.com/tyaro/banto/issues/1365) | 設計は決定済み（実装中） | 設計: [record-comments-design](record-comments-design.md)（[#1508](https://github.com/tyaro/banto/pull/1508)）、クレート: [#1509](https://github.com/tyaro/banto/pull/1509)、サーバー側の前半: [#1510](https://github.com/tyaro/banto/pull/1510)、後半: [#1511](https://github.com/tyaro/banto/pull/1511)、画面のパッケージ: [#1512](https://github.com/tyaro/banto/pull/1512)、画面への配線: [#1513](https://github.com/tyaro/banto/pull/1513) | |
+| G | [#1365](https://github.com/tyaro/banto/issues/1365) | 完了（2027-01-02 に閉じた。デスクトップ版・英語の読み上げなどの未確認は Issue に記載） | 設計: [record-comments-design](record-comments-design.md)（[#1508](https://github.com/tyaro/banto/pull/1508)）、クレート: [#1509](https://github.com/tyaro/banto/pull/1509)、サーバー側の前半: [#1510](https://github.com/tyaro/banto/pull/1510)、後半: [#1511](https://github.com/tyaro/banto/pull/1511)、画面のパッケージ: [#1512](https://github.com/tyaro/banto/pull/1512)、画面への配線: [#1513](https://github.com/tyaro/banto/pull/1513) | |
 
 ## 8. オーナーの判断が要る点
 
 **2026-12-25 にオーナーが「推奨どおり」で確定した**。確定したのは、推奨を添えていた 1・2・3・5・7・8。
-4 と 6 は推奨を添えていなかったので未決のまま（それぞれの項に書いた）。
+4 と 6 は推奨を添えていなかったので、着手のときに決めた（それぞれの項に書いた）。
 
 | 項 | 決まったこと |
 | --- | --- |
 | 1 | 波 A では [#1324](https://github.com/tyaro/banto/issues/1324) の第 1 段（全件の経路の移し替え）までを入れる。上限の形 (a)〜(c) は、洗い出しの結果を見てから決める |
 | 2 | 500 の本文は形を変えず定型の文にし、相関 ID を付ける。記録に残さない情報を実装の前に決める。下流の確認はリリースの前 |
 | 3 | エラーのトーストは自動で消さない。CHANGELOG の「消費側への注意」に書く |
-| 4 | **未決**（外部の PR・Issue を受けるかどうか） |
+| 4 | Issue は受ける。PR は先に Issue で相談してもらう（2026-12-31） |
 | 5 | [#1351](https://github.com/tyaro/banto/issues/1351) の列の追加は minor の扱い。セッションの即時失効は設計の確認で先に決める |
-| 6 | **未決**（チャートの代替の表を再考するかどうか） |
+| 6 | 「表で見る」の切り替えを作る（2027-01-01） |
 | 7 | 波 G は G1（明細行）→ G2（ごみ箱）の順。G7（コメント）は要望待ち |
 | 8 | 波の順番は A → B → E → F → U → G（D は並行） |
 
