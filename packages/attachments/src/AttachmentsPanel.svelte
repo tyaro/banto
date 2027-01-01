@@ -112,6 +112,7 @@
 	let fileInput: HTMLInputElement | undefined = $state();
 	let uploadButton: HTMLButtonElement | undefined = $state();
 	let panel: HTMLElement | undefined = $state();
+	let heading: HTMLElement | undefined = $state();
 
 	const uploading = $derived(progress !== null);
 	// Drop and paste send at once, so they wait for a list that is known.
@@ -161,19 +162,42 @@
 	}
 
 	/**
-	 * The list is about to go away (it is read again, e.g. after a delete): a
-	 * focus inside it moves to the upload button instead of being lost.
+	 * What matches `leaving` is about to go away: a focus inside it moves to the
+	 * upload button, or to the heading when there is none, instead of being lost.
 	 */
-	function keepFocus(): void {
+	function keepFocus(leaving: string): void {
 		const focused = document.activeElement;
-		if (focused && panel?.contains(focused) && focused.closest('.thumb-grid, .file-list')) {
-			uploadButton?.focus();
+		if (focused && panel?.contains(focused) && focused.closest(leaving)) {
+			focusStable();
 		}
 	}
 
+	function focusStable(): void {
+		(canWrite ? uploadButton : heading)?.focus();
+	}
+
+	/**
+	 * A dialog that asked gives the focus back to the button that opened it. When
+	 * that button is gone by then, nothing has the focus.
+	 */
+	function recoverFocus(opener: Element): void {
+		// After the dialog closed and had its turn.
+		setTimeout(() => {
+			if (destroyed || opener.isConnected) return;
+			const focused = document.activeElement;
+			if (!focused || focused === document.body || focused.closest('[inert]')) focusStable();
+		});
+	}
+
+	// Before the DOM update that removes the buttons of a writer.
+	$effect.pre(() => {
+		if (!canWrite) untrack(() => keepFocus('.upload, .delete-btn'));
+	});
+
 	async function reload(targetResource: string, targetResourceId: string): Promise<void> {
 		const token = ++loadToken;
-		keepFocus();
+		// The list, or the retry button of a failed one.
+		keepFocus('.thumb-grid, .file-list, .retry');
 		loading = true;
 		error = null;
 		actionError = null;
@@ -197,11 +221,21 @@
 		void reload(resource, resourceId);
 	}
 
+	// Deriveds: a parent that passes the same record again (e.g. because only
+	// `canWrite` changed) must not have the list read again.
+	const currentClient = $derived(client);
+	const targetResource = $derived(resource);
+	const targetResourceId = $derived(resourceId);
+
+	/** Counts the lists shown: what is marked busy belongs to one of them. */
+	let listToken = 0;
+
 	$effect(() => {
-		// Re-run on mount and whenever resource/resourceId change (attachments-plan §3.7).
-		// These two reads are the effect's ONLY intended dependencies.
-		const targetResource = resource;
-		const targetResourceId = resourceId;
+		// Re-run on mount and whenever client/resource/resourceId change (attachments-plan §3.7).
+		// These three reads are the effect's ONLY intended dependencies. The client too:
+		// another one may use the same ids for other files.
+		void currentClient;
+		const record = [targetResource, targetResourceId] as const;
 		// untrack: reload()'s synchronous prefix (everything before its first
 		// await) otherwise runs inside this effect's tracking context, and
 		// clearThumbnails() both READS `thumbnails` (registering it as a
@@ -209,18 +243,23 @@
 		// forever (effect_update_depth_exceeded, hammering list requests;
 		// caught by smoke scenario 8, which lingers on the panel where the
 		// pre-existing scenarios navigated away too fast to crash).
-		untrack(() => void reload(targetResource, targetResourceId));
+		untrack(() => void reload(...record));
 		return () => {
 			loadToken++;
 			clearThumbnails();
+			listToken++;
+			askedIds.clear();
+			deletingIds = [];
+			downloadingIds = [];
 		};
 	});
 
 	// Where the files go (conventions §8). Deriveds, so that a parent which
 	// passes the same values again does not count as a change of destination.
-	const currentClient = $derived(client);
 	const destination = $derived(JSON.stringify([resource, resourceId, canWrite]));
 	let batchToken = 0;
+	/** A question asked before the destination changed is void, also when it changed back. */
+	let destinationToken = 0;
 	let destroyed = false;
 	onDestroy(() => {
 		destroyed = true;
@@ -232,6 +271,7 @@
 		void currentClient;
 		void destination;
 		return () => {
+			destinationToken++;
 			batchToken++;
 			progress = null;
 			clearTimeout(revealTimer);
@@ -243,6 +283,16 @@
 		};
 	});
 
+	/** Whether the panel still shows the record (and uses the client) of this call. */
+	function trackRecord(): () => boolean {
+		const owner = { client: currentClient, resource, resourceId };
+		return () =>
+			!destroyed &&
+			currentClient === owner.client &&
+			resource === owner.resource &&
+			resourceId === owner.resourceId;
+	}
+
 	async function addFiles(files: File[], folders: string[] = []): Promise<void> {
 		if (!canWrite || progress !== null || files.length + folders.length === 0) return;
 		failures = folders.map((name) => ({ name, reason: t.folderRefused() }));
@@ -252,11 +302,7 @@
 		const owner = { client: currentClient, resource, resourceId };
 		const token = ++batchToken;
 		// The props are compared too: the effect above runs only after they changed.
-		const sameRecord = () =>
-			!destroyed &&
-			currentClient === owner.client &&
-			resource === owner.resource &&
-			resourceId === owner.resourceId;
+		const sameRecord = trackRecord();
 		const mine = () => token === batchToken && sameRecord();
 		let sent = 0;
 		const startTimer = setTimeout(() => {
@@ -366,19 +412,32 @@
 		if (askedIds.has(item.id)) return;
 		askedIds.add(item.id);
 		clearAdded();
+		const owner = currentClient;
+		const sameRecord = trackRecord();
+		const asked = destinationToken;
+		const list = listToken;
+		const focused = document.activeElement;
+		const opener = focused && panel?.contains(focused) ? focused : null;
 		try {
-			if (!(await confirmDelete(t.deleteConfirm(item.fileName), item))) return;
+			const confirmed = await confirmDelete(t.deleteConfirm(item.fileName), item);
+			if (opener) recoverFocus(opener);
+			// The answer is for what was on screen when it was asked. The props are
+			// compared too: the effect that counts runs only after they changed.
+			if (!confirmed || asked !== destinationToken || !canWrite || !sameRecord()) return;
 			deletingIds = [...deletingIds, item.id];
 			actionError = null;
-			await client.remove(item.id);
+			await owner.remove(item.id);
+			if (!sameRecord()) return;
 			// Again: an upload may have ended in the meantime.
 			clearAdded();
 			await reload(resource, resourceId);
 		} catch (err) {
-			actionError = errorMessage(err, { unknown: t.unknownError });
+			if (sameRecord()) actionError = errorMessage(err, { unknown: t.unknownError });
 		} finally {
-			askedIds.delete(item.id);
-			deletingIds = deletingIds.filter((id) => id !== item.id);
+			if (list === listToken) {
+				askedIds.delete(item.id);
+				deletingIds = deletingIds.filter((id) => id !== item.id);
+			}
 		}
 	}
 
@@ -386,6 +445,7 @@
 		if (downloadingIds.includes(item.id)) return;
 		downloadingIds = [...downloadingIds, item.id];
 		actionError = null;
+		const list = listToken;
 		try {
 			const url = await client.downloadUrl(item);
 			try {
@@ -400,9 +460,9 @@
 				URL.revokeObjectURL(url);
 			}
 		} catch (err) {
-			actionError = errorMessage(err, { unknown: t.unknownError });
+			if (list === listToken) actionError = errorMessage(err, { unknown: t.unknownError });
 		} finally {
-			downloadingIds = downloadingIds.filter((id) => id !== item.id);
+			if (list === listToken) downloadingIds = downloadingIds.filter((id) => id !== item.id);
 		}
 	}
 </script>
@@ -419,7 +479,7 @@
 	onpaste={handlePaste}
 >
 	<header class="header">
-		<h2>{title}</h2>
+		<h2 bind:this={heading} tabindex="-1">{title}</h2>
 		{#if canWrite}
 			<!-- `aria-disabled`, not `disabled`: a batch must not drop the focus. -->
 			<div class="upload">
@@ -488,7 +548,7 @@
 	{:else if error}
 		<div class="message message--error">
 			<p role="alert">{error}</p>
-			<button type="button" onclick={retry}>{t.retry()}</button>
+			<button type="button" class="retry" onclick={retry}>{t.retry()}</button>
 		</div>
 	{:else if items.length === 0}
 		<p class="message">{t.empty()}</p>
@@ -606,6 +666,11 @@
 		font-size: var(--banto-font-size-md);
 		font-weight: 600;
 		color: var(--banto-text);
+	}
+
+	h2:focus-visible {
+		outline: var(--banto-border-width-strong) solid var(--banto-primary);
+		outline-offset: 2px;
 	}
 
 	.upload {
