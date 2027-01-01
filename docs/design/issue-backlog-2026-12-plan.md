@@ -237,14 +237,14 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | --- | --- | --- | --- | --- |
 | 0 | [#1342](https://github.com/tyaro/banto/issues/1342)（設定） | 完了 | — | 2026-12-30 に Issue を閉じた |
 | 0 | [#1340](https://github.com/tyaro/banto/issues/1340)（設定） | 済み（12/27 に有効化） | — | — |
-| A | [#1327](https://github.com/tyaro/banto/issues/1327) | マージ済み（Excel・WebView2 の実機の確認待ち） | [#1371](https://github.com/tyaro/banto/pull/1371) | |
+| A | [#1327](https://github.com/tyaro/banto/issues/1327) | 完了（2027-01-01 に閉じた。Excel と WebView2 の実機で確認済み） | [#1371](https://github.com/tyaro/banto/pull/1371) | |
 | A | [#1325](https://github.com/tyaro/banto/issues/1325) | マージ済み | [#1376](https://github.com/tyaro/banto/pull/1376) | |
 | A | [#1326](https://github.com/tyaro/banto/issues/1326) | マージ済み | [#1383](https://github.com/tyaro/banto/pull/1383)、[#1384](https://github.com/tyaro/banto/pull/1384)、[#1385](https://github.com/tyaro/banto/pull/1385)、[#1386](https://github.com/tyaro/banto/pull/1386) | |
 | A | [#1328](https://github.com/tyaro/banto/issues/1328) | マージ済み | [#1373](https://github.com/tyaro/banto/pull/1373)、[#1381](https://github.com/tyaro/banto/pull/1381) | |
 | A | [#1324](https://github.com/tyaro/banto/issues/1324) 第 1 段（全件の経路の移し替え） | マージ済み | [#1376](https://github.com/tyaro/banto/pull/1376)、[#1387](https://github.com/tyaro/banto/pull/1387) | |
 | A | [#1324](https://github.com/tyaro/banto/issues/1324) 第 2 段（上限の判断と導入。§8 の 1） | マージ済み（(a) に決定） | [#1388](https://github.com/tyaro/banto/pull/1388) | |
 | A | [#1346](https://github.com/tyaro/banto/issues/1346) | マージ済み | [#1389](https://github.com/tyaro/banto/pull/1389) | |
-| A | [#1349](https://github.com/tyaro/banto/issues/1349) | マージ済み（NVDA の実機の確認待ち） | [#1372](https://github.com/tyaro/banto/pull/1372) | |
+| A | [#1349](https://github.com/tyaro/banto/issues/1349) | 完了（2027-01-01 に閉じた。NVDA で確認済み。未確認は Issue に記載） | [#1372](https://github.com/tyaro/banto/pull/1372)・[#1497](https://github.com/tyaro/banto/pull/1497) | |
 | A | [#1358](https://github.com/tyaro/banto/issues/1358) | マージ済み | [#1390](https://github.com/tyaro/banto/pull/1390) | |
 | D | [#1334](https://github.com/tyaro/banto/issues/1334) | マージ済み | [#1370](https://github.com/tyaro/banto/pull/1370) | — |
 | D | [#1344](https://github.com/tyaro/banto/issues/1344) | マージ済み | [#1374](https://github.com/tyaro/banto/pull/1374) | — |
@@ -270,7 +270,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | F | [#1354](https://github.com/tyaro/banto/issues/1354) | マージ済み | [#1422](https://github.com/tyaro/banto/pull/1422) | チェックボックスは CSV 出力ができる一覧・人すべてに出す（閲覧者も） |
 | F | [#1359](https://github.com/tyaro/banto/issues/1359) | マージ済み | [#1423](https://github.com/tyaro/banto/pull/1423) | 詳細のボタンと行の右クリックメニュー。定義の `duplicate` で有効にする |
 | F | [#1352](https://github.com/tyaro/banto/issues/1352) | マージ済み | [#1424](https://github.com/tyaro/banto/pull/1424) | 対応は成功したときだけ端末に覚える（ユーザー・一覧ごと）。ID は `id` の見出し以外では自動で選ばず、覚えない |
-| F | [#1355](https://github.com/tyaro/banto/issues/1355) | 実装はマージ済み（実機の確認が残る） | [#1425](https://github.com/tyaro/banto/pull/1425)・[#1426](https://github.com/tyaro/banto/pull/1426)・[#1427](https://github.com/tyaro/banto/pull/1427) | 1 つ目（マージ済み）: 複数選択・ドロップ・画像の貼り付け。2 つ目（#1426、マージ済み）: 進捗の表示。3 つ目（#1427、マージ済み）: PDF の画面内表示。残りは実機の確認だけ |
+| F | [#1355](https://github.com/tyaro/banto/issues/1355) | 実装はマージ済み（タッチ、Firefox・Safari の確認などが残る） | [#1425](https://github.com/tyaro/banto/pull/1425)・[#1426](https://github.com/tyaro/banto/pull/1426)・[#1427](https://github.com/tyaro/banto/pull/1427)・[#1498](https://github.com/tyaro/banto/pull/1498) | 1 つ目（マージ済み）: 複数選択・ドロップ・画像の貼り付け。2 つ目（#1426、マージ済み）: 進捗の表示。3 つ目（#1427、マージ済み）: PDF の画面内表示。4 つ目（#1498、マージ済み）: デスクトップ版の NVDA の確認で見つかった、ボタンの名前・送信の読み上げ・フォーカスの直し |
 | F | [#1353](https://github.com/tyaro/banto/issues/1353) | マージ済み | [#1429](https://github.com/tyaro/banto/pull/1429)・[#1430](https://github.com/tyaro/banto/pull/1430) | 1 つ目（#1429、マージ済み）: 連動する選択肢。2 つ目（#1430、マージ済み）: 自動計算 |
 | F | [#1364](https://github.com/tyaro/banto/issues/1364) | マージ済み | [#1431](https://github.com/tyaro/banto/pull/1431) | 定義の `"machineTokens": true` で、生成する REST の口が機械トークンを受ける。既定は無効 |
 | U | [#1351](https://github.com/tyaro/banto/issues/1351) | マージ済み（実機の確認が残る） | 設計: [#1432](https://github.com/tyaro/banto/pull/1432)、無効化: [#1433](https://github.com/tyaro/banto/pull/1433)、最終ログイン: [#1434](https://github.com/tyaro/banto/pull/1434)、変更の強制（サーバー）: [#1435](https://github.com/tyaro/banto/pull/1435)、変更の強制（画面）: [#1436](https://github.com/tyaro/banto/pull/1436) | [設計メモ](user-status-design.md)。D1〜D7 は 2026-12-28 に決定。無効化 → 最終ログイン → 変更の強制の 3 つの PR に分ける |
