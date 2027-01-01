@@ -33,6 +33,11 @@ Banto の添付ファイル/画像管理 UI パッケージ（M20、オプショ
 - 受け口の外に落としたファイルをブラウザが開かないようにするのはアプリの側（テンプレートは `lib/banto/fileDropGuard.ts`）。
 - Tauri のアプリは、窓の `dragDropEnabled` を `false` にする（既定の `true` では、Windows の WebView2 にドロップが届かない）。
 
+## キーボードのフォーカス
+
+フォーカスのあるボタンが消えるとき（一覧の読み直し、`canWrite` が `false` になる、表示するレコードが替わる）は、「アップロード」のボタンへ移す。
+ボタンの無い閲覧専用では、パネルの見出し（`title`）へ移す。パネルの外にあるフォーカスは動かさない。
+
 ## 依存
 
 `dependencies`/`peerDependencies` は空。`@banto/*` 間の import もゼロ

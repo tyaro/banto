@@ -112,6 +112,7 @@
 	let fileInput: HTMLInputElement | undefined = $state();
 	let uploadButton: HTMLButtonElement | undefined = $state();
 	let panel: HTMLElement | undefined = $state();
+	let heading: HTMLElement | undefined = $state();
 
 	const uploading = $derived(progress !== null);
 	// Drop and paste send at once, so they wait for a list that is known.
@@ -161,19 +162,25 @@
 	}
 
 	/**
-	 * The list is about to go away (it is read again, e.g. after a delete): a
-	 * focus inside it moves to the upload button instead of being lost.
+	 * What matches `leaving` is about to go away: a focus inside it moves to the
+	 * upload button, or to the heading when there is none, instead of being lost.
 	 */
-	function keepFocus(): void {
+	function keepFocus(leaving: string): void {
 		const focused = document.activeElement;
-		if (focused && panel?.contains(focused) && focused.closest('.thumb-grid, .file-list')) {
-			uploadButton?.focus();
+		if (focused && panel?.contains(focused) && focused.closest(leaving)) {
+			(canWrite ? uploadButton : heading)?.focus();
 		}
 	}
 
+	// Before the DOM update that removes the buttons of a writer.
+	$effect.pre(() => {
+		if (!canWrite) untrack(() => keepFocus('.upload, .delete-btn'));
+	});
+
 	async function reload(targetResource: string, targetResourceId: string): Promise<void> {
 		const token = ++loadToken;
-		keepFocus();
+		// The list, or the retry button of a failed one.
+		keepFocus('.thumb-grid, .file-list, .retry');
 		loading = true;
 		error = null;
 		actionError = null;
@@ -197,11 +204,15 @@
 		void reload(resource, resourceId);
 	}
 
+	// Deriveds: a parent that passes the same record again (e.g. because only
+	// `canWrite` changed) must not have the list read again.
+	const targetResource = $derived(resource);
+	const targetResourceId = $derived(resourceId);
+
 	$effect(() => {
 		// Re-run on mount and whenever resource/resourceId change (attachments-plan §3.7).
 		// These two reads are the effect's ONLY intended dependencies.
-		const targetResource = resource;
-		const targetResourceId = resourceId;
+		const record = [targetResource, targetResourceId] as const;
 		// untrack: reload()'s synchronous prefix (everything before its first
 		// await) otherwise runs inside this effect's tracking context, and
 		// clearThumbnails() both READS `thumbnails` (registering it as a
@@ -209,7 +220,7 @@
 		// forever (effect_update_depth_exceeded, hammering list requests;
 		// caught by smoke scenario 8, which lingers on the panel where the
 		// pre-existing scenarios navigated away too fast to crash).
-		untrack(() => void reload(targetResource, targetResourceId));
+		untrack(() => void reload(...record));
 		return () => {
 			loadToken++;
 			clearThumbnails();
@@ -419,7 +430,7 @@
 	onpaste={handlePaste}
 >
 	<header class="header">
-		<h2>{title}</h2>
+		<h2 bind:this={heading} tabindex="-1">{title}</h2>
 		{#if canWrite}
 			<!-- `aria-disabled`, not `disabled`: a batch must not drop the focus. -->
 			<div class="upload">
@@ -488,7 +499,7 @@
 	{:else if error}
 		<div class="message message--error">
 			<p role="alert">{error}</p>
-			<button type="button" onclick={retry}>{t.retry()}</button>
+			<button type="button" class="retry" onclick={retry}>{t.retry()}</button>
 		</div>
 	{:else if items.length === 0}
 		<p class="message">{t.empty()}</p>
@@ -606,6 +617,11 @@
 		font-size: var(--banto-font-size-md);
 		font-weight: 600;
 		color: var(--banto-text);
+	}
+
+	h2:focus-visible {
+		outline: var(--banto-border-width-strong) solid var(--banto-primary);
+		outline-offset: 2px;
 	}
 
 	.upload {

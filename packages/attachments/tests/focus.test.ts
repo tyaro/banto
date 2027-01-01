@@ -17,7 +17,7 @@ afterEach(() => {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve));
 
-function setup(confirmDelete: () => boolean | Promise<boolean> = () => true) {
+function setup(confirmDelete: () => boolean | Promise<boolean> = () => true, canWrite = true) {
 	let items = ['a.txt', 'b.png'].map(
 		(fileName, index) =>
 			({ id: index + 1, fileName, sizeBytes: 1, hasThumbnail: index === 1 }) as AttachmentMeta
@@ -34,7 +34,7 @@ function setup(confirmDelete: () => boolean | Promise<boolean> = () => true) {
 	});
 	const upload = vi.fn(async () => items[0]);
 	const client: AttachmentsClient = {
-		list: async () => items,
+		list: () => list(),
 		upload,
 		remove,
 		thumbnailUrl: async () => 'blob:thumb',
@@ -42,14 +42,15 @@ function setup(confirmDelete: () => boolean | Promise<boolean> = () => true) {
 	};
 	vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-	render(AttachmentsPanel, {
+	const list = vi.fn(async () => items);
+	const { rerender } = render(AttachmentsPanel, {
 		client,
 		resource: 'items',
 		resourceId: '1',
-		canWrite: true,
+		canWrite,
 		confirmDelete
 	});
-	return { settle, remove, downloadUrl, upload };
+	return { settle, remove, downloadUrl, upload, list, rerender };
 }
 
 async function press(name: string) {
@@ -60,6 +61,7 @@ async function press(name: string) {
 	return button;
 }
 
+const heading = () => screen.getByRole('heading', { name: '添付ファイル' });
 const uploadButton = () => screen.getByRole('button', { name: 'アップロード' });
 
 describe('AttachmentsPanel focus', () => {
@@ -167,6 +169,62 @@ describe('AttachmentsPanel focus', () => {
 		await tick();
 		expect(screen.getByRole('alert')).toBeTruthy();
 		expect(document.activeElement).toBe(button);
+	});
+
+	it.each(['a.txt: 削除', 'b.png: 削除', 'アップロード'])(
+		'moves from "%s" to the heading when the right to write goes away',
+		async (name) => {
+			const { rerender } = setup();
+			(await screen.findByRole('button', { name })).focus();
+			await rerender({ canWrite: false });
+			expect(screen.queryByRole('button', { name })).toBeNull();
+			expect(document.activeElement).toBe(heading());
+		}
+	);
+
+	it('keeps a focus that the change of rights does not remove', async () => {
+		const { list, rerender } = setup();
+		const button = await screen.findByRole('button', { name: 'a.txt: ダウンロード' });
+		button.focus();
+		await rerender({ canWrite: false });
+		expect(document.activeElement).toBe(button);
+		// The same record: its list is not read again.
+		expect(list).toHaveBeenCalledTimes(1);
+	});
+
+	it('stays on the heading when the right goes away while a delete is waiting', async () => {
+		const { settle, rerender } = setup();
+		await press('a.txt: 削除');
+		await rerender({ canWrite: false });
+		expect(document.activeElement).toBe(heading());
+		settle[0].resolve();
+		await tick();
+		expect(screen.queryByText('a.txt')).toBeNull();
+		expect(document.activeElement).toBe(heading());
+	});
+
+	it.each([
+		['read-only', false],
+		['writable, then read-only', true]
+	])('moves to the heading when another record is shown (%s)', async (_, before) => {
+		const { rerender } = setup(undefined, before);
+		(await screen.findByRole('button', { name: 'a.txt: ダウンロード' })).focus();
+		await rerender({ resourceId: '2', canWrite: false });
+		await tick();
+		expect(document.activeElement).toBe(heading());
+	});
+
+	it.each([
+		['the upload button', true],
+		['the heading', false]
+	])('moves from "retry" to %s', async (_, canWrite) => {
+		const { list, rerender } = setup(undefined, canWrite);
+		await screen.findByText('a.txt');
+		list.mockRejectedValueOnce(new Error('no'));
+		await rerender({ resourceId: '2' });
+		await press('再試行');
+		await screen.findByText('a.txt');
+		expect(document.activeElement).toBe(canWrite ? uploadButton() : heading());
 	});
 
 	it('leaves a focus outside the list alone', async () => {
