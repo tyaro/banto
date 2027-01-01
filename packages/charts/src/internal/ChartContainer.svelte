@@ -97,7 +97,6 @@
 		model={table()}
 		{label}
 		{height}
-		{empty}
 		startPage={tableStartPage}
 		zoomed={tableZoomed}
 		messages={t}

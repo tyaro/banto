@@ -74,7 +74,7 @@ export function seriesTable(o: SeriesTableOptions): TableModel {
 	if (count <= TABLE_WIDE_SERIES) {
 		return {
 			columns: [{ label: o.xHeader }, ...o.series.map((s) => ({ label: s.label, numeric: true }))],
-			rowCount: o.x.length,
+			rowCount: count === 0 ? 0 : o.x.length,
 			rowKey: xKey,
 			row: (r) => [o.formatX(o.x[r]), ...o.series.map((_, s) => o.cell(s, r))]
 		};

@@ -18,17 +18,19 @@
 		model: TableModel;
 		label: string;
 		height: number;
-		empty: boolean;
 		startPage: 'first' | 'last';
 		/** The chart shows only part of the data (zoomed): say the table holds all of it. */
 		zoomed: boolean;
 		messages: Required<ChartMessages>;
 	}
 
-	let { model, label, height, empty, startPage, zoomed, messages: t }: Props = $props();
+	let { model, label, height, startPage, zoomed, messages: t }: Props = $props();
 
 	const uid = $props.id();
 	const captionId = `${uid}-caption`;
+
+	// Not the chart's own `empty`: values that draw nothing (a pie of zeros) are still listed.
+	const empty = $derived(model.rowCount === 0);
 
 	const pageSize = $derived(tablePageSize(model.columns.length));
 	const pageCount = $derived(tablePageCount(model.rowCount, pageSize));
@@ -41,7 +43,6 @@
 	const range = $derived(tablePageRange(current, pageSize, model.rowCount));
 	const rows = $derived.by(() => {
 		const result: { key: string; cells: string[] }[] = [];
-		if (empty) return result;
 		for (let i = range[0]; i < range[1]; i++) {
 			result.push({ key: model.rowKey(i), cells: model.row(i) });
 		}

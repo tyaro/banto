@@ -370,6 +370,36 @@ describe('PieChart', () => {
 		]);
 		expect(tip[0]).toBe('1,500');
 	});
+
+	it('still lists the values when none of them draws a slice', async () => {
+		const data = (a: unknown, b: unknown) => [
+			{ name: 'A', a },
+			{ name: 'B', a: b }
+		];
+		const { container, rerender } = render(PieChart, {
+			data: data(5, 0),
+			category: (r: unknown) => row(r).name,
+			value: (r: unknown) => row(r).a,
+			label: '円',
+			tableToggle: true
+		});
+		await open(container);
+		await rerender({ data: data(0, 0) });
+		expect(body(container)).toEqual([
+			['A', '0'],
+			['B', '0']
+		]);
+		await rerender({ data: data(0, undefined) });
+		expect(body(container)).toEqual([
+			['A', '0'],
+			['B', '-']
+		]);
+		await rerender({ data: [] });
+		expect(container.querySelector('table')).toBeNull();
+		expect(container.querySelector('[role="region"]')!.textContent!.trim()).toBe(
+			'データがありません'
+		);
+	});
 });
 
 describe('ScatterChart', () => {
