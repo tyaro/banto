@@ -185,7 +185,7 @@ F1・F2 は `ResourceListPage.svelte`・`ResourceDetail.svelte` に触る。F3 �
 | G4 | [#1357](https://github.com/tyaro/banto/issues/1357) 検索の表記ゆれ | 中〜大 | SQLite / PostgreSQL、サーバー側 / クライアント側を揃える |
 | G5 | [#1366](https://github.com/tyaro/banto/issues/1366) ナビの件数のバッジ | 中 | 口だけ足し、中身はレシピ |
 | G6 | [#1367](https://github.com/tyaro/banto/issues/1367) 状態遷移・印刷の作例 | 小〜中 | レシピだけ。G1 の作例を使えるなら G1 の後 |
-| G7 | [#1365](https://github.com/tyaro/banto/issues/1365) レコードのコメント | 中 | 下流から具体的な要望が出てから。それまでは着手しない |
+| G7 | [#1365](https://github.com/tyaro/banto/issues/1365) レコードのコメント | 中 | 下流から具体的な要望が出てから、としていた。2027-01-01 にオーナーが着手を決めた |
 
 ## 5. 依存の関係
 
@@ -281,7 +281,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | G | [#1357](https://github.com/tyaro/banto/issues/1357) | 完了（2026-12-31 に閉じた。実機・PostgreSQL での速さなどの未確認は Issue に記載） | 設計: [search-normalization-design](search-normalization-design.md)（[#1476](https://github.com/tyaro/banto/pull/1476)）、畳む関数と ADR-0046: [#1477](https://github.com/tyaro/banto/pull/1477)、TypeScript の関数: [#1478](https://github.com/tyaro/banto/pull/1478)、SQLite の関数の登録: [#1479](https://github.com/tyaro/banto/pull/1479)、畳む列の指定: [#1480](https://github.com/tyaro/banto/pull/1480)、画面側: [#1481](https://github.com/tyaro/banto/pull/1481)、見本: [#1482](https://github.com/tyaro/banto/pull/1482)、生成器: [#1483](https://github.com/tyaro/banto/pull/1483) | S1〜S9 は 2026-12-31 に決定。問い合わせのときに検索語と列の両方を畳む。既にある `text_column` は今のまま、見本と生成する新しいリソースは畳む。PostgreSQL での実行は CI だけ（作業機では未確認） |
 | G | [#1366](https://github.com/tyaro/banto/issues/1366) | 完了（2026-12-31 に閉じた。実機・NVDA・閲覧公開などの未確認は Issue に記載） | 設計: [nav-count-design](nav-count-design.md)（[#1484](https://github.com/tyaro/banto/pull/1484)）、ストア: [#1485](https://github.com/tyaro/banto/pull/1485)、一覧のリンク: [#1487](https://github.com/tyaro/banto/pull/1487)、サイドバー: [#1488](https://github.com/tyaro/banto/pull/1488)、ドックとメニューバー: [#1489](https://github.com/tyaro/banto/pull/1489)、レシピ: [#1490](https://github.com/tyaro/banto/pull/1490) | N1〜N14 は 2026-12-31 に決定。サーバーの口は足さず、`getList` の `totalCount` で数える。実装は設計メモ §13 の順 |
 | G | [#1367](https://github.com/tyaro/banto/issues/1367) | 完了（PostgreSQL・実機などの未確認は各レシピに記載） | 印刷: [#1493](https://github.com/tyaro/banto/pull/1493)、印刷の直し: [#1494](https://github.com/tyaro/banto/pull/1494)、状態遷移と承認: [#1495](https://github.com/tyaro/banto/pull/1495) | — |
-| G | [#1365](https://github.com/tyaro/banto/issues/1365) | 未着手（要望待ち） | | |
+| G | [#1365](https://github.com/tyaro/banto/issues/1365) | 設計の案（決定待ち） | 設計: [record-comments-design](record-comments-design.md) | |
 
 ## 8. オーナーの判断が要る点
 
