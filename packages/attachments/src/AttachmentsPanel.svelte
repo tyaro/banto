@@ -168,8 +168,25 @@
 	function keepFocus(leaving: string): void {
 		const focused = document.activeElement;
 		if (focused && panel?.contains(focused) && focused.closest(leaving)) {
-			(canWrite ? uploadButton : heading)?.focus();
+			focusStable();
 		}
+	}
+
+	function focusStable(): void {
+		(canWrite ? uploadButton : heading)?.focus();
+	}
+
+	/**
+	 * A dialog that asked gives the focus back to the button that opened it. When
+	 * that button is gone by then, nothing has the focus.
+	 */
+	function recoverFocus(opener: Element): void {
+		// After the dialog closed and had its turn.
+		setTimeout(() => {
+			if (destroyed || opener.isConnected) return;
+			const focused = document.activeElement;
+			if (!focused || focused === document.body || focused.closest('[inert]')) focusStable();
+		});
 	}
 
 	// Before the DOM update that removes the buttons of a writer.
@@ -254,6 +271,16 @@
 		};
 	});
 
+	/** Whether the panel still shows the record (and uses the client) of this call. */
+	function trackRecord(): () => boolean {
+		const owner = { client: currentClient, resource, resourceId };
+		return () =>
+			!destroyed &&
+			currentClient === owner.client &&
+			resource === owner.resource &&
+			resourceId === owner.resourceId;
+	}
+
 	async function addFiles(files: File[], folders: string[] = []): Promise<void> {
 		if (!canWrite || progress !== null || files.length + folders.length === 0) return;
 		failures = folders.map((name) => ({ name, reason: t.folderRefused() }));
@@ -263,11 +290,7 @@
 		const owner = { client: currentClient, resource, resourceId };
 		const token = ++batchToken;
 		// The props are compared too: the effect above runs only after they changed.
-		const sameRecord = () =>
-			!destroyed &&
-			currentClient === owner.client &&
-			resource === owner.resource &&
-			resourceId === owner.resourceId;
+		const sameRecord = trackRecord();
 		const mine = () => token === batchToken && sameRecord();
 		let sent = 0;
 		const startTimer = setTimeout(() => {
@@ -377,16 +400,24 @@
 		if (askedIds.has(item.id)) return;
 		askedIds.add(item.id);
 		clearAdded();
+		const owner = currentClient;
+		const sameRecord = trackRecord();
+		const focused = document.activeElement;
+		const opener = focused && panel?.contains(focused) ? focused : null;
 		try {
-			if (!(await confirmDelete(t.deleteConfirm(item.fileName), item))) return;
+			const confirmed = await confirmDelete(t.deleteConfirm(item.fileName), item);
+			if (opener) recoverFocus(opener);
+			// The answer is for what was on screen when it was asked.
+			if (!confirmed || !canWrite || !sameRecord()) return;
 			deletingIds = [...deletingIds, item.id];
 			actionError = null;
-			await client.remove(item.id);
+			await owner.remove(item.id);
+			if (!sameRecord()) return;
 			// Again: an upload may have ended in the meantime.
 			clearAdded();
 			await reload(resource, resourceId);
 		} catch (err) {
-			actionError = errorMessage(err, { unknown: t.unknownError });
+			if (sameRecord()) actionError = errorMessage(err, { unknown: t.unknownError });
 		} finally {
 			askedIds.delete(item.id);
 			deletingIds = deletingIds.filter((id) => id !== item.id);

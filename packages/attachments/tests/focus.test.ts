@@ -227,6 +227,80 @@ describe('AttachmentsPanel focus', () => {
 		expect(document.activeElement).toBe(canWrite ? uploadButton() : heading());
 	});
 
+	describe('while the delete is being asked about', () => {
+		/** Like a dialog: takes the focus, closes with the answer, and returns the focus if it can. */
+		function dialog() {
+			const button = document.createElement('button');
+			let answer = (_yes: boolean) => {};
+			const ask = () => {
+				const opener = document.activeElement as HTMLElement;
+				document.body.append(button);
+				button.focus();
+				return new Promise<boolean>((resolve) => {
+					answer = (yes) => {
+						button.remove();
+						resolve(yes);
+						void Promise.resolve().then(() => opener.focus());
+					};
+				});
+			};
+			return { ask, answer: (yes: boolean) => answer(yes) };
+		}
+		const otherClient = { list: async () => [] } as unknown as AttachmentsClient;
+
+		it.each([
+			['the right to write goes away', { canWrite: false }, true],
+			['the right to write goes away', { canWrite: false }, false],
+			['another record is shown', { resourceId: '2' }, true],
+			['another record is shown', { resourceId: '2' }, false],
+			['the client is replaced', { client: otherClient }, true]
+		])('deletes nothing and keeps the focus when %s (%o, answer: %s)', async (_, props, yes) => {
+			const { ask, answer } = dialog();
+			const { remove, rerender } = setup(ask);
+			const button = await press('a.txt: 削除');
+			await rerender(props);
+			await tick();
+			answer(yes);
+			await tick();
+			await tick();
+			expect(remove).not.toHaveBeenCalled();
+			// A new client alone does not have the list read again: the button is still there.
+			const gone = 'canWrite' in props ? heading() : uploadButton();
+			expect(document.activeElement).toBe('client' in props ? button : gone);
+		});
+
+		it('does not take the focus from where it went in the meantime', async () => {
+			const { ask, answer } = dialog();
+			const { rerender } = setup(ask);
+			await press('a.txt: 削除');
+			await rerender({ canWrite: false });
+			const other = document.body.appendChild(document.createElement('input'));
+			other.focus();
+			answer(false);
+			await tick();
+			await tick();
+			expect(document.activeElement).toBe(other);
+		});
+	});
+
+	it.each(['succeeds', 'fails'])(
+		'leaves the record shown now alone when a delete of the one before %s',
+		async (outcome) => {
+			const { settle, list, rerender } = setup();
+			await press('a.txt: 削除');
+			await rerender({ resourceId: '2' });
+			const button = await screen.findByRole('button', { name: 'b.png: ダウンロード' });
+			button.focus();
+			const reads = list.mock.calls.length;
+			if (outcome === 'succeeds') settle[0].resolve();
+			else settle[0].reject(new Error('no'));
+			await tick();
+			expect(list).toHaveBeenCalledTimes(reads);
+			expect(screen.queryByRole('alert')).toBeNull();
+			expect(document.activeElement).toBe(button);
+		}
+	);
+
 	it('leaves a focus outside the list alone', async () => {
 		const { settle } = setup();
 		const other = document.body.appendChild(document.createElement('input'));
