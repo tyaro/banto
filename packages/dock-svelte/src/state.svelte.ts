@@ -808,12 +808,12 @@ export class DockState {
 		});
 	}
 
-	/** @deprecated Use `isLocked` (#694 PR-3: the pin now means auto-hide). Removed in the next major. */
+	/** @deprecated Since v7.7.0: use `isLocked` (#694 PR-3: the pin now means auto-hide). Removed in the first major on or after 2027-02-24. */
 	isPinned(id: string): boolean {
 		return this.isLocked(id);
 	}
 
-	/** @deprecated Use `setLocked` (#694 PR-3: the pin now means auto-hide). Removed in the next major. */
+	/** @deprecated Since v7.7.0: use `setLocked` (#694 PR-3: the pin now means auto-hide). Removed in the first major on or after 2027-02-24. */
 	setPinned(id: string, pinned: boolean): void {
 		this.setLocked(id, pinned);
 	}

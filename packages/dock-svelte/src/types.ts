@@ -48,10 +48,11 @@ export interface FloatingWindow {
 	 */
 	locked?: boolean;
 	/**
-	 * @deprecated Since #694 PR-3 the pin means "auto-hide" (a docked region); the
+	 * @deprecated Since v7.7.0 (#694 PR-3) the pin means "auto-hide" (a docked region); the
 	 * window's position lock is `locked`. Still READ: `validateDockLayout` turns an
 	 * older JSON's `pinned: true` into `locked: true` (and `DockState.isLocked` honours
-	 * it on a layout assigned without validation). Never written. Removed in the next major.
+	 * it on a layout assigned without validation). Never written. The field is removed in
+	 * the first major on or after 2027-02-24; `validateDockLayout` keeps reading the older JSON.
 	 */
 	pinned?: boolean;
 	/**

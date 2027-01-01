@@ -253,7 +253,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | D | [#1341](https://github.com/tyaro/banto/issues/1341) | マージ済み | [#1392](https://github.com/tyaro/banto/pull/1392) | |
 | D | [#1340](https://github.com/tyaro/banto/issues/1340)（文書） | マージ済み | [#1394](https://github.com/tyaro/banto/pull/1394)、[#1486](https://github.com/tyaro/banto/pull/1486) | 方針は 12/31 に決定（§8 の 4） |
 | D | [#1342](https://github.com/tyaro/banto/issues/1342)（ワークフロー） | マージ済み | [#1395](https://github.com/tyaro/banto/pull/1395)、[#1397](https://github.com/tyaro/banto/pull/1397) | |
-| D | [#1336](https://github.com/tyaro/banto/issues/1336) | 一部マージ済み | [#1396](https://github.com/tyaro/banto/pull/1396) | 非推奨の予告の方針は保留（12/27） |
+| D | [#1336](https://github.com/tyaro/banto/issues/1336) | 完了 | [#1396](https://github.com/tyaro/banto/pull/1396)・#NNNN | 非推奨の予告の方針は 2027-01-01 に決定（[publishing](../publishing.md#非推奨の予告)） |
 | D | [#1339](https://github.com/tyaro/banto/issues/1339) | マージ済み | [#1398](https://github.com/tyaro/banto/pull/1398) | — |
 | B | [#1329](https://github.com/tyaro/banto/issues/1329) | マージ済み | [#1399](https://github.com/tyaro/banto/pull/1399) | |
 | B | [#1330](https://github.com/tyaro/banto/issues/1330) | マージ済み | [#1400](https://github.com/tyaro/banto/pull/1400) | |
