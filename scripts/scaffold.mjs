@@ -19,6 +19,7 @@
  *   ※ scan-wedge は現状レシピのみ・未配線なので scaffold は一切触れない（plan §3）。
  *     image-assets（ADR-0020 §6）も同じく未配線（アプリが依存しない）なので触れない。
  *     pdf-viewer-svelte（ADR-0041）は `/ui-demo` のカードとして配線したので、remover（pdfViewer）を持つ。
+ *     packages/comments（#1365 の画面）はまだアプリに配線していないので触れない（comments の remover が外すのはサーバー側）。
  *
  * 各資産の削除は docs/recipes/remove-optional-assets.md（旧 README「3. オプション
  * 資産の削除」）の手動手順を 1 対 1 で自動化した
