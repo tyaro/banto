@@ -1,5 +1,0 @@
-- fix(admin-template): データ管理とログイン中のセッションで赤の塗りを確認ダイアログの実行ボタンだけにし、一括操作バーがトーストに隠れないようにした。
-  - データ管理: 行の「このバックアップからリストア」「削除」と「ファイルからリストア」を枠線のボタンにし（確認は今までどおり）、「削除」は行の右端へ離した。バックアップの長い説明は「詳しく」に畳み、次回起動時に適用する旨の 1 文は常に出す（文言のキー `backup.noteApply`・`backup.more` を追加）。
-  - セッション: 「ログアウトさせる」は枠線のボタン、「全端末をログアウト」は危険色の枠と文字。
-  - **消費側への注意**: `@banto/grid-svelte` の一括操作バーは、画面の下半分にかかる間、ルート要素に `--banto-toast-avoid-bottom` を置く。`@banto/ui` の `ToastHost` はその上に、残った空きに収まる高さで出る（`--banto-toast-bottom` の上書きはそのまま効く）。帯の上の空きが 120px 未満のときは避けず、重なることがある。
-  - **B（コピーしたテンプレート）**: `settings/DataSection.svelte`・`PostgresBackups.svelte`・`BackupRetention.svelte`・`SessionsCard.svelte`・`settings.css`、`messages/{ja,en}.json`。

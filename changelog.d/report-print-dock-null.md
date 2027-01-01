@@ -1,4 +1,0 @@
-- fix(report, admin-template): ナビがドックの形のとき、帳票の印刷にドックと、ドックのための余白が出ていたのを直した。帳票の既定の書式（`yen`・`number`・`date`）が、値の `null` / `undefined` を「null」「undefined」と印字していたのを、空欄にした。
-  - **消費側への注意**: 「null」の文字を当てにした処理があれば直す。自分で渡した `formatters` には、今までどおり `null` がそのまま渡る。
-  - **A（クレート）**: 変更なし。`@banto/report` の既定の書式を直した。
-  - **B（コピーしたテンプレート）**: `apps/admin-template/src/app.css` の `@media print` に、ドックを隠す規則と余白を消す規則を足した。ドックの形を使うコピーは写す。

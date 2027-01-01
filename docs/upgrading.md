@@ -28,6 +28,7 @@ v13.2.0 の文言の変更は画面・サーバー・migration 0018 か参加の
 
 | 版 | 何が変わったか | 経路 | 必ずやること | 詳しい手順 |
 | --- | --- | --- | --- | --- |
+| v17.0.0 | 検証エラーの通知にサーバーの理由が出る、縦積みの入力欄の高さ、添付のボタンの名前 | A・B | `message` を `validation failed` と比べる所を `body.kind` に直す。`Required<ChartMessages>`・`Required<AttachmentsMessages>` を埋める所にキーを足す。検索の表記ゆれを取り込むアプリで SQLite のプールを自分で作っているなら `register_search_functions` を呼ぶ。コメントを取り込むなら migration **0027**（参加の組は **0012**） | [例 32](#例-32-v1600--v1700検証の理由の通知とコメントまとめて編集など) |
 | v16.0.0 | エラーのトーストは閉じるまで残る、内部エラーの応答の文が変わる、`users` に列が増える | A・C | `UsersService` を使うアプリは、タグを上げる前に標準の組の **0022〜0024** を入れる。`kind: "storage"` の `message` の文面に頼る所を直し、時間で消したいエラーのトーストは `durationMs` を指定する。Rust は 1.95 以上にし、増えた欄・列挙の値で落ちる所を直す | [例 31](#例-31-v1510--v1600アカウントの無効化ごみ箱などと既定の動きの変更) |
 | v15.1.0 | 一覧の共有ビュー、盤で打った日付の確定 | A・B | `@sveltejs/kit` を 3.5.3 以降にするなら `src/hooks.client.ts` を取り込む。`DraftDateField` の入力部品を `>` で指す CSS があれば表示を確かめる | [例 30](#例-30-v1500--v1510一覧の共有ビューと盤の日付の確定) |
 | v15.0.0 | 添付の新規 SVG の MIME が `image/svg+xml` に変わる | A・C | 添付の MIME で分岐する所は両方の値を扱う。テンプレートの migration を使うなら、DB と添付をバックアップする（0020・0021、参加の組は 0009・0010） | [例 29](#例-29-v1400--v1500ガント監査-csv端末と機械添付) |
@@ -2033,3 +2034,21 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 3. DB と添付を復元し、手順 1 の届かない設定のまま旧版を起動する。
 4. 控えと照らして制限を付け直す。旧版には無効化と変更の強制が無いので、無効だった人は、パスワードを本人の知らないものに再設定するか、削除する。変更を求めていた人も再設定し、新しいパスワードは本人にだけ渡す。更新後に変えたパスワード・ロール・設定、削除した人、失効させた機械用トークンも、もう一度同じ状態にする。
 5. 止めた人がログインできず、失効させたトークンで読めないことを確かめてから、外からの接続を戻す。旧版で同じ制限にできないものが残るなら、別の手段（ネットワークで断つなど）で止めるまで再開しない。
+
+### 例 32: v16.0.0 → v17.0.0（検証の理由の通知と、コメント・まとめて編集など）
+
+版の内容と型の一覧は [CHANGELOG 17.0.0](../CHANGELOG.md#1700---2027-01-02) の冒頭。**必須**は 1〜3・5、**任意**は 4。
+
+1. **A: 依存（必須）**。`@banto/*` と `banto-*` の参照を `v17.0.0` に揃え、ロックファイルを更新する。`@banto/theme`・`@banto/ui`・`@banto/forms` は必ず一緒に上げる。自分の `Cargo.lock` を持つアプリは `cargo update -p zbus --precise 5.19.3` も実行する。`libsqlite3-sys` を直接指定しているなら 0.40 に揃える。
+2. **A: 追従（当てはまるアプリは必須）**。
+   1. `ProviderError.message` を `validation failed` と比べている所を、`body.kind === 'validation'` に直す。
+   2. `Required<ChartMessages>`・`Required<AttachmentsMessages>` を返す所（テンプレートでは `src/lib/banto/chartMessages.ts`・`attachmentsMessages.ts`）と `messages/{ja,en}.json` に、増えたキーを足す。
+3. **試験と基準画像（当てはまるアプリは必須）**。添付のボタンを名前の完全一致で探す所、`disabled` を見る所（`aria-disabled="true"` に）、ドックのボタンを `✕` などの文字で探す所を直す。縦積みの入力欄・ドックが写る基準画像を作り直す。
+4. **B: テンプレート（任意）**。`git diff --stat v16.0.0 v17.0.0 -- apps/admin-template` で差分を確かめ、機能ごとにサーバー・画面・`src-tauri`・`messages/{ja,en}.json` を一組で取り込む。
+   - **検索の表記ゆれ（#1357）**: サーバーの `folded_text_column`、画面の列の `searchFold`、デモの `foldedFields` を、同じ列に揃えて付ける。SQLite のプールを自分で作っているアプリ（`banto_storage::sqlite::connect`・`Db::connect_sqlite` を通らない）は、先に `.after_connect(|conn, _meta| Box::pin(banto_storage::sqlite::register_search_functions(conn)))` を足す。
+   - **コメント（#1365）**: migration（標準の組は `0027_record_comments.sql`、参加の組は `0012_record_comments.sql`。SQLite・PostgreSQL）も入れる。番号が自分の migration と重なるときは、自分の最大の次に変える（[4 節](#4-db設定配布資産の移行)）。`items` 以外に付ける手順は[レシピ](recipes/add-comment-target.md)。
+   - **まとめて編集（#1362）**: 自分のリソースへの足し方と、監査の行数の注意は[下流の追従メモ](downstream-notes.md#v1700)。
+   - **削除の確認の文言（#1361）**: `resource.deleteConfirm`・`resource.deleteConfirmUnsaved` を画面で上書きしているなら、`resource.deleteConfirmRecord`・`resource.deleteConfirmUnsavedRecord` で入れ直す。
+5. **確認（必須）**。`pnpm check`・`pnpm test`・`pnpm build`・`pnpm verify:architecture`・`cargo test`。検証で断られる操作で、通知に理由が出ること。取り込んだ機能は実際に操作する。取り込んだ範囲を同期記録に残す。
+
+**本番の切り替えと、旧版へ戻すとき**: migration を足さないなら、依存とコードを戻せば戻せる。コメントの migration を足すなら、本番に書き込むものを全部止め、止めたまま DB と添付の最終バックアップを一組で取ってから新版を起動する。その後に旧版へ戻すには、そのバックアップの復元が要り、更新後の書き込みは失われる（パスワードや無効化などのアカウントの状態もその時点に戻る。再開する前に付け直す。進め方は[例 31](#例-31-v1510--v1600アカウントの無効化ごみ箱などと既定の動きの変更)の「旧版へ戻すとき」と同じ。ただし、無効化と変更の強制は v16.0.0 にもある）。

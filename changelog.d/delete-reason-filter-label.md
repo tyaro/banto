@@ -1,4 +1,0 @@
-- fix(admin-core, grid-svelte): サーバーが削除などを `Validation` で断ったとき、通知が「validation failed」だけだったのを、サーバーが書いた理由を出すようにした。適用中の絞り込みのチップが、選択肢の列で内部の値（`submitted` など）でなく表示名を出すようにした。
-  - **消費側への注意**: `validation` の `ProviderError.message` は、`field_errors[].message` を `/` でつないだ文になる（文が無ければ今までどおり `validation failed`）。`message` を `validation failed` と比べている処理は `body.kind` で判定する。`GridColumn` に任意の `filterValueLabel` を足した（`columnsFromSchema` は `select`・`radio`・`multiselect` に自動で付ける。手書きの列は `editorOptions` があればそれを使う）。
-  - **A（クレート）**: 変更なし。`@banto/admin-core` と `@banto/grid-svelte` を直した。
-  - **B（コピーしたテンプレート）**: `apps/admin-template/` の `src/routes/(app)/audit-log/+page.svelte`（チップに操作とリソースの名前を出す）を取り込む。`src/routes/(app)/settings/shared.ts` と `src/lib/banto/attachmentsAdmin.ts` の回避策は要らなくなったので外した（残しても動きは同じ）。

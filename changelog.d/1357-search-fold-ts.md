@@ -1,4 +1,0 @@
-- feat(admin-core, grid-svelte): 検索の表記ゆれを畳む TypeScript の関数 `searchFold` を足した（#1357）。規則は `banto_core::search_fold::fold` と同じで、同じ対応の例 `crates/banto-core/testdata/search-fold-parity.json` で確かめる。原本は `packages/admin-core/src/search-fold.ts`、grid-svelte は `pnpm sync:search-fold` が書く写しで、違えば CI の `pnpm check:search-fold` が落とす。パッケージからは公開していない。まだどの検索も呼んでいないので、アプリの動きは変わらない。
-  - **消費側への注意**: 追従は要らない。公開の面も依存も増えていない。
-  - **A（パッケージを依存に取る）**: 変更は要らない。
-  - **B（コピーしたテンプレート）**: 取り込むファイルは無い。
