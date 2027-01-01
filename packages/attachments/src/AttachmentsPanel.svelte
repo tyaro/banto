@@ -101,8 +101,11 @@
 	/** Read out, not shown: a slow batch is on its way, files arrived. Failures are alerts of their own. */
 	let announcement = $state('');
 	let dragging = $state(false);
-	let deletingId = $state<number | null>(null);
-	let downloadingId = $state<number | null>(null);
+	// Lists, not one id: several files can be on their way at once.
+	let deletingIds = $state<number[]>([]);
+	let downloadingIds = $state<number[]>([]);
+	/** Deletes from the question on, so that a file is asked about once. Not shown, hence not state. */
+	const askedIds = new Set<number>();
 	/** Surfaced separately from `error` so a failed delete/download doesn't blank out the currently-rendered list. */
 	let actionError = $state<string | null>(null);
 
@@ -354,26 +357,34 @@
 		void addFiles(files);
 	}
 
-	async function handleDelete(item: AttachmentMeta): Promise<void> {
-		if (deletingId === item.id) return;
-		// Left in place, "files added" would be read out again as the focus passes it.
+	/** Left in place, "files added" would be read out again as the focus passes it. */
+	function clearAdded(): void {
 		if (!uploading) announcement = '';
-		if (!(await confirmDelete(t.deleteConfirm(item.fileName), item))) return;
-		deletingId = item.id;
-		actionError = null;
+	}
+
+	async function handleDelete(item: AttachmentMeta): Promise<void> {
+		if (askedIds.has(item.id)) return;
+		askedIds.add(item.id);
+		clearAdded();
 		try {
+			if (!(await confirmDelete(t.deleteConfirm(item.fileName), item))) return;
+			deletingIds = [...deletingIds, item.id];
+			actionError = null;
 			await client.remove(item.id);
+			// Again: an upload may have ended in the meantime.
+			clearAdded();
 			await reload(resource, resourceId);
 		} catch (err) {
 			actionError = errorMessage(err, { unknown: t.unknownError });
 		} finally {
-			deletingId = null;
+			askedIds.delete(item.id);
+			deletingIds = deletingIds.filter((id) => id !== item.id);
 		}
 	}
 
 	async function handleDownload(item: AttachmentMeta): Promise<void> {
-		if (downloadingId === item.id) return;
-		downloadingId = item.id;
+		if (downloadingIds.includes(item.id)) return;
+		downloadingIds = [...downloadingIds, item.id];
 		actionError = null;
 		try {
 			const url = await client.downloadUrl(item);
@@ -391,7 +402,7 @@
 		} catch (err) {
 			actionError = errorMessage(err, { unknown: t.unknownError });
 		} finally {
-			downloadingId = null;
+			downloadingIds = downloadingIds.filter((id) => id !== item.id);
 		}
 	}
 </script>
@@ -490,7 +501,7 @@
 							type="button"
 							class="thumb-button"
 							onclick={() => void handleDownload(item)}
-							aria-disabled={downloadingId === item.id}
+							aria-disabled={downloadingIds.includes(item.id)}
 							title={item.fileName}
 							aria-label={t.actionLabel(t.download(), item.fileName)}
 						>
@@ -508,7 +519,7 @@
 								class="delete-btn"
 								aria-label={t.actionLabel(t.remove(), item.fileName)}
 								onclick={() => void handleDelete(item)}
-								aria-disabled={deletingId === item.id}
+								aria-disabled={deletingIds.includes(item.id)}
 							>
 								{t.remove()}
 							</button>
@@ -539,7 +550,7 @@
 							type="button"
 							aria-label={t.actionLabel(t.download(), item.fileName)}
 							onclick={() => void handleDownload(item)}
-							aria-disabled={downloadingId === item.id}
+							aria-disabled={downloadingIds.includes(item.id)}
 						>
 							{t.download()}
 						</button>
@@ -549,7 +560,7 @@
 								class="delete-btn"
 								aria-label={t.actionLabel(t.remove(), item.fileName)}
 								onclick={() => void handleDelete(item)}
-								aria-disabled={deletingId === item.id}
+								aria-disabled={deletingIds.includes(item.id)}
 							>
 								{t.remove()}
 							</button>

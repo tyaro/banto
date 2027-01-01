@@ -17,7 +17,7 @@ afterEach(() => {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve));
 
-function setup() {
+function setup(confirmDelete: () => boolean | Promise<boolean> = () => true) {
 	let items = ['a.txt', 'b.png'].map(
 		(fileName, index) =>
 			({ id: index + 1, fileName, sizeBytes: 1, hasThumbnail: index === 1 }) as AttachmentMeta
@@ -32,9 +32,10 @@ function setup() {
 		await wait();
 		return 'blob:test';
 	});
+	const upload = vi.fn(async () => items[0]);
 	const client: AttachmentsClient = {
 		list: async () => items,
-		upload: async () => items[0],
+		upload,
 		remove,
 		thumbnailUrl: async () => 'blob:thumb',
 		downloadUrl
@@ -46,9 +47,9 @@ function setup() {
 		resource: 'items',
 		resourceId: '1',
 		canWrite: true,
-		confirmDelete: () => true
+		confirmDelete
 	});
-	return { settle, remove, downloadUrl };
+	return { settle, remove, downloadUrl, upload };
 }
 
 async function press(name: string) {
@@ -59,7 +60,7 @@ async function press(name: string) {
 	return button;
 }
 
-const upload = () => screen.getByRole('button', { name: 'アップロード' });
+const uploadButton = () => screen.getByRole('button', { name: 'アップロード' });
 
 describe('AttachmentsPanel focus', () => {
 	it.each(['a.txt: ダウンロード', 'b.png: ダウンロード'])(
@@ -88,7 +89,7 @@ describe('AttachmentsPanel focus', () => {
 		settle[0].resolve();
 		await tick();
 		expect(screen.queryByText(file)).toBeNull();
-		expect(document.activeElement).toBe(upload());
+		expect(document.activeElement).toBe(uploadButton());
 	});
 
 	it('does not leave "files added" to be read out after a delete', async () => {
@@ -105,6 +106,58 @@ describe('AttachmentsPanel focus', () => {
 		settle[0].resolve();
 		await tick();
 		expect(live.textContent).toBe('');
+	});
+
+	it('clears "files added" of an upload that ended while the delete was waiting', async () => {
+		const { settle, upload } = setup();
+		await screen.findByText('a.txt');
+		let sent = () => {};
+		upload.mockImplementation(
+			() => new Promise((resolve) => (sent = () => resolve({} as AttachmentMeta)))
+		);
+		const live = document.querySelector('.announcement')!;
+		await fireEvent.change(screen.getByLabelText('添付ファイルをアップロード'), {
+			target: { files: [new File(['x'], 'c.txt')] }
+		});
+		await press('a.txt: 削除');
+		sent();
+		await tick();
+		expect(live.textContent).toBe('1 件を追加しました');
+		settle[0].resolve();
+		await tick();
+		expect(live.textContent).toBe('');
+	});
+
+	it.each(['ダウンロード', '削除'])('keeps each file busy on its own (%s)', async (action) => {
+		const { settle, remove, downloadUrl } = setup();
+		const a = await press(`a.txt: ${action}`);
+		const b = await press(`b.png: ${action}`);
+		const busy = () => [a, b].map((button) => button.getAttribute('aria-disabled'));
+		await fireEvent.click(a);
+		expect((action === '削除' ? remove : downloadUrl).mock.calls.length).toBe(2);
+		expect(busy()).toEqual(['true', 'true']);
+		// The second one ends first.
+		if (action === '削除') settle[1].reject(new Error('no'));
+		else settle[1].resolve();
+		await tick();
+		expect(busy()).toEqual(['true', 'false']);
+		await fireEvent.click(a);
+		expect(settle.length).toBe(2);
+	});
+
+	it('asks about a file once, and again after a "no"', async () => {
+		let answer = (_yes: boolean) => {};
+		const ask = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+		const { remove } = setup(ask);
+		const button = await press('a.txt: 削除');
+		await fireEvent.click(button);
+		expect(ask).toHaveBeenCalledTimes(1);
+		expect(button.getAttribute('aria-disabled')).toBe('false');
+		answer(false);
+		await tick();
+		await fireEvent.click(button);
+		expect(ask).toHaveBeenCalledTimes(2);
+		expect(remove).not.toHaveBeenCalled();
 	});
 
 	it('stays on the button when the delete fails', async () => {
