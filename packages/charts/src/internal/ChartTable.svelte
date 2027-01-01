@@ -1,0 +1,250 @@
+<script lang="ts">
+	/**
+	 * The table view of a chart (#1350): takes the chart's place at the same
+	 * `height`, scrolls inside it and pages long data. Only the shown page's rows
+	 * are built. Nothing here is a live region.
+	 */
+	import { untrack } from 'svelte';
+	import {
+		nextTablePage,
+		tablePageCount,
+		tablePageRange,
+		tablePageSize,
+		type TableModel
+	} from '../core/table';
+	import type { ChartMessages } from '../messages';
+
+	interface Props {
+		model: TableModel;
+		label: string;
+		height: number;
+		empty: boolean;
+		startPage: 'first' | 'last';
+		/** The chart shows only part of the data (zoomed): say the table holds all of it. */
+		zoomed: boolean;
+		messages: Required<ChartMessages>;
+	}
+
+	let { model, label, height, empty, startPage, zoomed, messages: t }: Props = $props();
+
+	const uid = $props.id();
+	const captionId = `${uid}-caption`;
+
+	const pageSize = $derived(tablePageSize(model.columns.length));
+	const pageCount = $derived(tablePageCount(model.rowCount, pageSize));
+
+	// Seeds only: the effect below owns later changes.
+	let seenCount = untrack(() => pageCount);
+	let page = $state(untrack(() => (startPage === 'last' ? seenCount - 1 : 0)));
+	const current = $derived(Math.min(page, pageCount - 1));
+
+	const range = $derived(tablePageRange(current, pageSize, model.rowCount));
+	const rows = $derived.by(() => {
+		const result: { key: string; cells: string[] }[] = [];
+		if (empty) return result;
+		for (let i = range[0]; i < range[1]; i++) {
+			result.push({ key: model.rowKey(i), cells: model.row(i) });
+		}
+		return result;
+	});
+
+	let region: HTMLElement | undefined = $state();
+	let prevButton: HTMLButtonElement | undefined = $state();
+	let nextButton: HTMLButtonElement | undefined = $state();
+
+	$effect.pre(() => {
+		const count = pageCount;
+		if (count === seenCount) return;
+		page = nextTablePage(
+			untrack(() => page),
+			seenCount,
+			count,
+			untrack(() => startPage) === 'last'
+		);
+		seenCount = count;
+	});
+
+	// Runs before the DOM update that removes the pager: move a focus it holds.
+	$effect.pre(() => {
+		if (!empty && pageCount > 1) return;
+		untrack(() => {
+			const focused = document.activeElement;
+			if (focused && (focused === prevButton || focused === nextButton)) region?.focus();
+		});
+	});
+
+	function go(step: number) {
+		const target = current + step;
+		if (target < 0 || target >= pageCount) return;
+		page = target;
+		if (region) region.scrollTop = 0;
+	}
+</script>
+
+<div class="chart-table" style:height={`${height}px`}>
+	<!-- The scroll area is a Tab stop so the keyboard can scroll it. -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div
+		bind:this={region}
+		class="table-scroll"
+		role="region"
+		tabindex="0"
+		aria-label={empty ? label : undefined}
+		aria-labelledby={empty ? undefined : captionId}
+	>
+		{#if empty}
+			<div class="empty-state">{t.emptyState()}</div>
+		{:else}
+			<table>
+				<caption id={captionId}>{label}</caption>
+				<thead>
+					<tr>
+						{#each model.columns as column, c (c)}
+							<th scope="col" class={{ numeric: column.numeric }}>{column.label}</th>
+						{/each}
+					</tr>
+				</thead>
+				<tbody>
+					{#each rows as row (row.key)}
+						<tr>
+							{#each row.cells as cell, c (c)}
+								{#if c === 0}
+									<th scope="row" class={{ numeric: model.columns[c]?.numeric }}>{cell}</th>
+								{:else}
+									<td class={{ numeric: model.columns[c]?.numeric }}>{cell}</td>
+								{/if}
+							{/each}
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		{/if}
+	</div>
+	{#if !empty}
+		<div class="table-pager">
+			<span class="table-range">
+				{(zoomed ? t.tableRangeZoomed : t.tableRange)(model.rowCount, range[0] + 1, range[1])}
+			</span>
+			{#if pageCount > 1}
+				<button
+					bind:this={prevButton}
+					type="button"
+					class="page-button"
+					aria-disabled={current === 0}
+					onclick={() => go(-1)}
+				>
+					{t.tablePrevPage()}
+				</button>
+				<button
+					bind:this={nextButton}
+					type="button"
+					class="page-button"
+					aria-disabled={current === pageCount - 1}
+					onclick={() => go(1)}
+				>
+					{t.tableNextPage()}
+				</button>
+			{/if}
+		</div>
+	{/if}
+</div>
+
+<style>
+	.chart-table {
+		display: flex;
+		flex-direction: column;
+		width: 100%;
+	}
+
+	.table-scroll {
+		position: relative;
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+	}
+
+	.table-scroll:focus-visible,
+	.page-button:focus-visible {
+		outline: var(--banto-border-width-strong) solid var(--banto-primary-hover);
+		outline-offset: calc(-1 * var(--banto-border-width-strong));
+	}
+
+	.empty-state {
+		height: 100%;
+		display: grid;
+		place-items: center;
+		color: var(--banto-text-muted);
+		font-size: var(--banto-font-size-md);
+	}
+
+	table {
+		width: 100%;
+		border-collapse: separate;
+		border-spacing: 0;
+		font-size: var(--banto-font-size-sm);
+		color: var(--banto-text);
+	}
+
+	/* Visually hidden, still read: it names the table and the region. */
+	caption {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	th,
+	td {
+		padding: var(--banto-space-1) var(--banto-space-2);
+		border-bottom: var(--banto-border-width) solid var(--banto-border);
+		text-align: left;
+		font-weight: normal;
+	}
+
+	thead th {
+		position: sticky;
+		top: 0;
+		background: var(--banto-surface-raised, var(--banto-surface));
+		color: var(--banto-text-muted);
+	}
+
+	.numeric {
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.table-pager {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--banto-space-2);
+		padding-top: var(--banto-space-1);
+		font-size: var(--banto-font-size-sm);
+		color: var(--banto-text-muted);
+	}
+
+	.table-range {
+		margin-right: auto;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.page-button {
+		padding: var(--banto-space-1) var(--banto-space-2);
+		font-size: var(--banto-font-size-sm);
+		color: var(--banto-text);
+		background: var(--banto-surface-raised, var(--banto-surface));
+		border: var(--banto-border-width) solid var(--banto-border);
+		border-radius: var(--banto-radius);
+		cursor: pointer;
+	}
+
+	.page-button[aria-disabled='true'] {
+		color: var(--banto-text-muted);
+		cursor: default;
+		opacity: 0.6;
+	}
+</style>

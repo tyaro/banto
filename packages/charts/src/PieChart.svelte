@@ -5,6 +5,7 @@
 	 * cycled if a row disappears between renders).
 	 */
 	import { pieSlices, arcPath } from './core/pie';
+	import { tableRowKeys, type TableModel } from './core/table';
 	import { seriesColorVar } from './core/color';
 	import { handleMarkKeydown, isKeyboardFocus, onMarkDetached } from './internal/mark-keys';
 	import {
@@ -36,6 +37,10 @@
 		locale?: string;
 		/** i18n layer 1 (docs/conventions.md §13): overrides forwarded to `ChartContainer`'s empty-state text. Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
 	let {
@@ -50,7 +55,9 @@
 		messages = {},
 		onMarkActivate,
 		markLabel,
-		markSelected
+		markSelected,
+		tableToggle = false,
+		onTableOpenChange
 	}: Props = $props();
 
 	const formatValueDisplay = $derived(formatValue ?? defaultNumberFormat(locale));
@@ -127,6 +134,27 @@
 		return markLabel ? markLabel(mark) : t.markLabel(mark.category, formatValueDisplay(values[i]));
 	}
 
+	// A missing or negative value draws no slice: '-'. Zero is a value.
+	const tableModel = $derived.by((): TableModel => {
+		const rowKey = tableRowKeys(categories);
+		return {
+			columns: [{ label: t.tableCategory() }, { label: t.tableValue(), numeric: true }],
+			rowCount: data.length,
+			rowKey,
+			row: (i) => [
+				String(categories[i] ?? ''),
+				Number.isFinite(values[i]) && values[i] >= 0 ? formatValueDisplay(values[i]) : '-'
+			]
+		};
+	});
+
+	// The slices leave the DOM with the table: no blur / pointerleave would clear these.
+	function handleTableOpen(open: boolean) {
+		pointedIndex = null;
+		focusedIndex = null;
+		onTableOpenChange?.(open);
+	}
+
 	function tooltipRows(index: number): TooltipRow[] {
 		return [
 			{
@@ -146,6 +174,9 @@
 		empty={isEmpty}
 		interactive={onMarkActivate !== undefined}
 		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot({ width, height: plotHeight })}
 			{@const g = geometry(width, plotHeight)}

@@ -61,6 +61,7 @@
 		type TooltipRow
 	} from './types';
 	import { formatTooltipValue, type FormatTooltip } from './core/tooltip';
+	import { seriesTable } from './core/table';
 	import { defaultNumberFormat } from './internal/format';
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Legend from './internal/Legend.svelte';
@@ -125,6 +126,10 @@
 		 * the auto margins; non-finite values stay `'-'` and skip it.
 		 */
 		formatTooltip?: FormatTooltip;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
 	let {
@@ -145,7 +150,9 @@
 		messages = {},
 		gaps = 'join',
 		includeY,
-		formatTooltip
+		formatTooltip,
+		tableToggle = false,
+		onTableOpenChange
 	}: Props = $props();
 
 	// `messages` is merged with the defaults via `$derived`, so a parent that
@@ -434,27 +441,60 @@
 	}
 
 	function tooltipRows(index: number): TooltipRow[] {
-		return series.map((s, i) => {
-			const raw = seriesValues[i][index];
-			return {
-				label: s.label,
-				value: formatTooltipValue(
-					raw,
-					{ id: s.id, label: s.label, axis: isRight(s) ? 'right' : 'left' },
-					index,
-					formatTooltip,
-					formatYValue,
-					formatYRightValue
-				),
-				colorVar: seriesColorVar(i)
-			};
-		});
+		return series.map((s, i) => ({
+			label: s.label,
+			value: valueText(i, index),
+			colorVar: seriesColorVar(i)
+		}));
+	}
+
+	// One value of one series as text: the tooltip and the table view share it.
+	function valueText(seriesIndex: number, index: number): string {
+		const s = series[seriesIndex];
+		return formatTooltipValue(
+			seriesValues[seriesIndex][index],
+			{ id: s.id, label: s.label, axis: isRight(s) ? 'right' : 'left' },
+			index,
+			formatTooltip,
+			formatYValue,
+			formatYRightValue
+		);
+	}
+
+	const tableModel = $derived(
+		seriesTable({
+			x: xLabels,
+			formatX: formatXValue,
+			series,
+			cell: valueText,
+			xHeader: t.tableCategory(),
+			seriesHeader: t.tableSeries(),
+			valueHeader: t.tableValue()
+		})
+	);
+
+	// The plot leaves the DOM with the table: no pointerleave would clear these.
+	function handleTableOpen(open: boolean) {
+		hoveredIndex = null;
+		panning = false;
+		onTableOpenChange?.(open);
 	}
 </script>
 
 <div class="banto-linechart">
 	<Legend items={legendItems} />
-	<ChartContainer {label} {height} empty={isEmpty} bind:width={plotWidth} {messages}>
+	<ChartContainer
+		{label}
+		{height}
+		empty={isEmpty}
+		bind:width={plotWidth}
+		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		tableStartPage="last"
+		tableZoomed={zoomed}
+		onTableOpenChange={handleTableOpen}
+	>
 		{#snippet plot()}
 			{@const m = metrics}
 			<!-- Threshold bands (drawn first, under the data). -->

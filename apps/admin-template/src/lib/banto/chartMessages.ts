@@ -31,6 +31,17 @@ export function chartMessages(): Required<ChartMessages> {
 		lineReset: () => m['charts.reset'](),
 		markLabel: (category, value) => m['charts.markLabel']({ category, value }),
 		markLabelWithSeries: (category, series, value) =>
-			m['charts.markLabelWithSeries']({ category, series, value })
+			m['charts.markLabelWithSeries']({ category, series, value }),
+		tableToggle: () => m['charts.tableToggle'](),
+		tableRange: (total, from, to) => m['charts.tableRange']({ total, from, to }),
+		tableRangeZoomed: (total, from, to) => m['charts.tableRangeZoomed']({ total, from, to }),
+		tablePrevPage: () => m['charts.tablePrevPage'](),
+		tableNextPage: () => m['charts.tableNextPage'](),
+		tableCategory: () => m['charts.tableCategory'](),
+		tableSeries: () => m['charts.tableSeries'](),
+		tableValue: () => m['charts.tableValue'](),
+		tablePointName: () => m['charts.tablePointName'](),
+		tableX: () => 'X',
+		tableY: () => 'Y'
 	};
 }
