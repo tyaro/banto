@@ -428,6 +428,33 @@ describe('stopping the updates', () => {
 		expect(range(container)).toBe('全 1200 行のうち 1001〜1200 行');
 	});
 
+	it('keeps the name of the stopped data, on every page, and says it is stopped', async () => {
+		const { container, rerender } = render(LineChart, {
+			...lineProps,
+			label: '設備A',
+			data: many(600)
+		});
+		await open(container);
+		await rerender({ data: many(600, 1) });
+		const region = container.querySelector('[role="region"]')!;
+		const described = () =>
+			document.getElementById(region.getAttribute('aria-describedby') ?? '')?.textContent;
+		expect(described()).toBeUndefined();
+		await fireEvent.click(pause(container)!);
+		expect(described()).toBe('更新を止めています');
+
+		await rerender({ label: '設備B', data: many(600, 1000) });
+		expect(container.querySelector('caption')!.textContent).toBe('設備A');
+		await fireEvent.click(container.querySelector('.page-button')!);
+		expect(container.querySelector('caption')!.textContent).toBe('設備A');
+		expect(body(container)[0]).toEqual(['r1', '1']);
+
+		await fireEvent.click(pause(container)!);
+		expect(container.querySelector('caption')!.textContent).toBe('設備B');
+		expect(body(container)[0]).toEqual(['r1000', '1,000']);
+		expect(described()).toBeUndefined();
+	});
+
 	it('keeps a stopped table when the data is cleared', async () => {
 		const { container, rerender } = render(LineChart, lineProps);
 		await open(container);

@@ -5,7 +5,7 @@
 	 * are built. Data updates are never announced; only turning a page is, once.
 	 *
 	 * Once the data changed while open, a button offers to stop the updates: the
-	 * table then keeps the model (a snapshot), and the height, of that moment.
+	 * table then keeps the model (a snapshot), the label and the height of that moment.
 	 */
 	import { untrack } from 'svelte';
 	import {
@@ -31,9 +31,11 @@
 
 	const uid = $props.id();
 	const captionId = `${uid}-caption`;
+	const pausedId = `${uid}-paused`;
 
-	let paused = $state.raw<{ model: TableModel; zoomed: boolean; height: number } | null>(null);
-	const shown = $derived(paused ?? { model, zoomed, height });
+	const live = $derived({ model, label, zoomed, height });
+	let paused = $state.raw<typeof live | null>(null);
+	const shown = $derived(paused ?? live);
 
 	// Stays true once set, so a focused button never vanishes.
 	let changed = $state(false);
@@ -116,14 +118,15 @@
 		class="table-scroll"
 		role="region"
 		tabindex="0"
-		aria-label={empty ? label : undefined}
+		aria-label={empty ? shown.label : undefined}
 		aria-labelledby={empty ? undefined : captionId}
+		aria-describedby={paused ? pausedId : undefined}
 	>
 		{#if empty}
 			<div class="empty-state">{t.emptyState()}</div>
 		{:else}
 			<table>
-				<caption id={captionId}>{label}</caption>
+				<caption id={captionId}>{shown.label}</caption>
 				<thead>
 					<tr>
 						{#each shown.model.columns as column, c (c)}
@@ -154,14 +157,14 @@
 				<span class="table-range">{rangeText}</span>
 			{/if}
 			{#if paused}
-				<span class="table-paused">{t.tablePaused()}</span>
+				<span id={pausedId} class="table-paused">{t.tablePaused()}</span>
 			{/if}
 			{#if changed}
 				<button
 					type="button"
 					class="pause-button"
 					aria-pressed={paused !== null}
-					onclick={() => (paused = paused ? null : { model, zoomed, height })}
+					onclick={() => (paused = paused ? null : live)}
 				>
 					{t.tablePause()}
 				</button>
