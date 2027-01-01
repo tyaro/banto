@@ -3877,8 +3877,8 @@ async fn seeding_again_uses_new_ids_on_postgres(url: &str, db: &banto_storage::D
 /// Leaves no row behind.
 async fn comments_on_postgres(db: &banto_storage::Db) {
     use admin_template_core::comment_wiring::{
-        create_comment, delete_comment, list_comments, update_comment, CommentCaller,
-        CommentParents, CommentsService,
+        answer_conflict, create_comment, delete_comment, list_comments, update_comment,
+        CommentCaller, CommentParents, CommentsService,
     };
     use admin_template_core::resources::AppResources;
     use admin_template_core::users::SessionPermissions;
@@ -3967,7 +3967,17 @@ async fn comments_on_postgres(db: &banto_storage::Db) {
     let stale = update_comment(&comments, &parents, &alice, first.comment.id, 1, "again")
         .await
         .unwrap_err();
-    match stale.error {
+    // No text until the path has authorized the session anew ...
+    assert!(matches!(
+        stale.error,
+        BantoError::Conflict { current: None, .. }
+    ));
+    let conflict = stale.conflict.expect("a conflict to answer");
+    // ... and then only for a caller who may still write to it.
+    match answer_conflict(&comments, &parents, &alice, conflict)
+        .await
+        .error
+    {
         BantoError::Conflict { current, .. } => {
             let current = current.expect("current");
             assert_eq!(current["body"], "edited");
@@ -3976,6 +3986,15 @@ async fn comments_on_postgres(db: &banto_storage::Db) {
         }
         other => panic!("expected a conflict, got {other}"),
     }
+    let stale = update_comment(&comments, &parents, &alice, first.comment.id, 1, "again")
+        .await
+        .unwrap_err();
+    let lost_role = caller("alice", Role::Viewer, Some("uid-alice"));
+    let conflict = stale.conflict.expect("a conflict to answer");
+    let refused = answer_conflict(&comments, &parents, &lost_role, conflict).await;
+    assert!(
+        matches!(&refused.error, BantoError::NotFound { resource, .. } if resource == "comments")
+    );
 
     // The parent in the trash: out of reach; restored: back.
     let deleted = items
