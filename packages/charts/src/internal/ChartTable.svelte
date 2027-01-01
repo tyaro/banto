@@ -149,15 +149,13 @@
 	</div>
 	{#if !empty || changed}
 		<div class="table-pager">
-			<span class="table-range">
-				{#if !empty}
-					{rangeText}
-				{/if}
-				{#if paused}
-					<!-- The space keeps the two texts apart when read. -->
-					<span class="table-paused">{` ${t.tablePaused()}`}</span>
-				{/if}
-			</span>
+			<!-- Two flex items, not one line of text: a screen reader would run them together. -->
+			{#if !empty}
+				<span class="table-range">{rangeText}</span>
+			{/if}
+			{#if paused}
+				<span class="table-paused">{t.tablePaused()}</span>
+			{/if}
 			{#if changed}
 				<button
 					type="button"
@@ -268,15 +266,17 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		justify-content: flex-end;
 		gap: var(--banto-space-2);
 		padding-top: var(--banto-space-1);
 		font-size: var(--banto-font-size-sm);
 		color: var(--banto-text-muted);
 	}
 
+	.table-pager > button:first-of-type {
+		margin-left: auto;
+	}
+
 	.table-range {
-		margin-right: auto;
 		font-variant-numeric: tabular-nums;
 	}
 
@@ -292,7 +292,6 @@
 	}
 
 	.table-paused {
-		margin-left: var(--banto-space-2);
 		color: var(--banto-text);
 	}
 

@@ -402,18 +402,22 @@ describe('stopping the updates', () => {
 		const { container, rerender } = render(LineChart, { ...lineProps, data: many(600) });
 		await open(container);
 		await rerender({ data: many(600, 1) });
+		const note = () => container.querySelector('.table-paused')?.textContent;
 		const button = pause(container)!;
 		button.focus();
 		await fireEvent.click(button);
 		expect(button.getAttribute('aria-pressed')).toBe('true');
-		expect(range(container)).toBe('全 600 行のうち 501〜600 行 更新を止めています');
+		expect(range(container)).toBe('全 600 行のうち 501〜600 行');
+		expect(note()).toBe('更新を止めています');
 		await rerender({ data: many(1200) });
-		expect(range(container)).toBe('全 600 行のうち 501〜600 行 更新を止めています');
+		expect(range(container)).toBe('全 600 行のうち 501〜600 行');
+		expect(note()).toBe('更新を止めています');
 		expect(body(container).at(-1)).toEqual(['r600', '600']);
 		expect(document.activeElement).toBe(button);
 		await fireEvent.click(button);
 		await flush();
 		expect(range(container)).toBe('全 1200 行のうち 1001〜1200 行');
+		expect(note()).toBeUndefined();
 		expect(body(container).at(-1)).toEqual(['r1199', '1,199']);
 		expect(document.activeElement).toBe(button);
 
