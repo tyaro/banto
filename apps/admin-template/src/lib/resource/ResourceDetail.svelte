@@ -79,6 +79,7 @@
 	import { sessionStore } from '#lib/session.svelte.js';
 	import { guardUnsavedChanges } from '#lib/unsavedChanges.js';
 	import { resolveAppPath, type AppPath } from '#lib/appPath.js';
+	import { createAfterUnsaved, type SetAfterUnsaved } from './afterUnsaved.svelte';
 	import ConflictDialog from './ConflictDialog.svelte';
 	import { recordRecentRecord } from './recentRecords';
 	import { recordTitle } from './recordTitle';
@@ -141,8 +142,14 @@
 		 * not-found / errored / new record. `canWrite` is the `edit` permission.
 		 * `filesInForm`: the form itself lists the record's files (the retry
 		 * of a failed upload), so a panel of the same files should stay out.
+		 * `setUnsaved`: a panel that holds something not sent yet (a comment
+		 * being written) says so, and leaving the record asks first
+		 * (`afterUnsaved.svelte.ts`). What it has sent and awaits the answer of
+		 * goes in as `sending`: the drawer waits for that.
 		 */
-		after?: Snippet<[{ id: number; canWrite: boolean; filesInForm: boolean }]>;
+		after?: Snippet<
+			[{ id: number; canWrite: boolean; filesInForm: boolean; setUnsaved: SetAfterUnsaved }]
+		>;
 		/** Extra buttons in the form's action row, before "back to list". */
 		actions?: Snippet;
 		/**
@@ -264,21 +271,38 @@
 	// a duplicate's) is (re-)built from the loaded values in `loadForm()`.
 	let storeReady = $state(isNew && !copying);
 
+	// What the panels in `after` hold unsent (a comment being written). The
+	// attachments panel saves immediately and never reports anything.
+	const afterUnsaved = createAfterUnsaved();
+	const afterShown = $derived(after !== undefined && idValid && storeReady);
+	$effect(() => {
+		if (!afterShown) untrack(() => afterUnsaved.clear());
+	});
+
 	// Issue #214: ask before leaving with unsaved edits (or mid-save). `store`
-	// is re-created by `loadForm()`, so read it at call time. Panels in
-	// `after` (attachments) save immediately and have nothing to guard.
+	// is re-created by `loadForm()`, so read it at call time.
+	const formDirty = () => storeReady && store.isDirty;
 	const guard = guardUnsavedChanges({
-		isDirty: () => storeReady && store.isDirty,
+		isDirty: () => formDirty() || afterUnsaved.pending,
 		isSaving
 	});
+	/** The form's own part of `guard.pending`: what "save" would save, or is saving. */
+	const formPending = () => formDirty() || formSaving();
 
 	/**
 	 * #591: whether closing / switching away now would drop something - an
 	 * unsaved edit or a save still in flight (the same test as the leave
 	 * guard above). The drawer's host asks before it closes or moves.
 	 */
-	/** #591 review: a save is in flight - the host waits instead of offering to discard it. */
+	/**
+	 * #591 review: a save is in flight - the form's, or what a panel in `after`
+	 * sent - and the host waits instead of offering to discard it.
+	 */
 	export function isSaving(): boolean {
+		return formSaving() || afterUnsaved.sending;
+	}
+
+	function formSaving(): boolean {
 		return (formResource?.saving ?? false) || rereading;
 	}
 
@@ -696,7 +720,9 @@
 				// the retry) instead of going on with the value that was sent.
 				store.markClean();
 				if (!destroyed) await loadForm();
-			} else if (onSaved && !isNew) {
+			} else if ((onSaved || afterUnsaved.pending) && !isNew) {
+				// Also on a page whose panels below hold something unsent: the
+				// move to the list asks first, and may be turned down.
 				const current = store.values;
 				// `base` has the submitted values under the response: a DataProvider
 				// may answer an update with only some fields (or without `id`).
@@ -840,6 +866,8 @@
 			store.values = { ...store.values, [fileField.name]: emptyFileValue() };
 		}
 		store.markClean();
+		// Nor what a panel below held for it (the panel is still on screen).
+		afterUnsaved.close();
 		if (onDeleted) {
 			if (!destroyed) onDeleted();
 		} else if (guard.canAutoNavigate) {
@@ -942,7 +970,7 @@
 					{m['common.delete']()}
 				</button>
 			{/if}
-			<UnsavedChangesNotice pending={guard.pending} label={m['unsaved.notice']()} />
+			<UnsavedChangesNotice pending={formPending()} label={m['unsaved.notice']()} />
 			{@render actions?.()}
 			{#if !isNew && duplicateOffered(def, perms)}
 				<button
@@ -974,8 +1002,13 @@
 	/>
 {/if}
 
-{#if after && idValid && storeReady}
-	{@render after({ id: parsedId, canWrite: perms.edit, filesInForm })}
+{#if after && afterShown}
+	{@render after({
+		id: parsedId,
+		canWrite: perms.edit,
+		filesInForm,
+		setUnsaved: afterUnsaved.set
+	})}
 {/if}
 
 <style>

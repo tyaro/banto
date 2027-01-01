@@ -66,6 +66,8 @@ const nav = (page: Page, label: string) =>
 const name = (page: Page) => page.locator('[data-field="name"] input');
 const question = (page: Page) =>
 	page.getByRole('alertdialog', { name: '未保存の変更', exact: true });
+const sendingQuestion = (page: Page) =>
+	page.getByRole('alertdialog', { name: '送信の途中です', exact: true });
 const answer = (page: Page, label: string) =>
 	question(page).getByRole('button', { name: label, exact: true }).click();
 
@@ -132,9 +134,11 @@ test('a save that finishes while the question is open is kept and closes it', as
 	await page.getByRole('button', { name: '保存', exact: true }).click();
 	await expect(name(page)).toBeDisabled();
 	await nav(page, '設定').click();
-	await expect(question(page)).toBeVisible();
-	finishSave();
+	// The save is on its way: the question does not offer to discard it.
+	await expect(sendingQuestion(page)).toContainText('すでに送信した操作は取り消せません');
 	await expect(question(page)).toHaveCount(0);
+	finishSave();
+	await expect(sendingQuestion(page)).toHaveCount(0);
 	await expect(page).toHaveURL(/\/items$/);
 	expect(prompts).toEqual([]);
 });
@@ -147,7 +151,7 @@ test('a save that finishes between "leave" and the move does not replace the cho
 	await expect(name(page)).toBeDisabled();
 	// Two entries back is the settings screen; the save would go to the list.
 	await page.evaluate(() => history.go(-2));
-	await expect(question(page)).toBeVisible();
+	await expect(sendingQuestion(page)).toBeVisible();
 	// Hold the walk that follows the answer, so the save surely ends inside the gap.
 	await page.evaluate(() => {
 		const go = history.go.bind(history);
@@ -156,7 +160,7 @@ test('a save that finishes between "leave" and the move does not replace the cho
 			addEventListener('test:walk', () => go(delta), { once: true });
 		};
 	});
-	await answer(page, '破棄して移動');
+	await sendingQuestion(page).getByRole('button', { name: '移動する', exact: true }).click();
 	await expect(page.locator('html')).toHaveAttribute('data-walk', '-2');
 	finishSave();
 	await expect(page.getByText('保存しました')).toBeVisible();

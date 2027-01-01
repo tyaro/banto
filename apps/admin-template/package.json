@@ -23,6 +23,7 @@
     "@banto/admin-core": "workspace:*",
     "@banto/attachments": "workspace:*",
     "@banto/charts": "workspace:*",
+    "@banto/comments": "workspace:*",
     "@banto/dock-svelte": "workspace:*",
     "@banto/forms": "workspace:*",
     "@banto/grid-svelte": "workspace:*",

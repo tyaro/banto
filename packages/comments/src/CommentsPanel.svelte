@@ -53,6 +53,11 @@
 		revision?: unknown;
 		/** Whether unsent text exists. Called when that changes, and with `false` when the panel goes. */
 		ondirty?: (dirty: boolean) => void;
+		/**
+		 * Whether a text (a new comment or an edit) was sent and its answer is
+		 * still out: leaving does not call it off. Called like `ondirty`.
+		 */
+		onbusy?: (busy: boolean) => void;
 	}
 
 	let {
@@ -66,7 +71,8 @@
 		formatDateTime = deviceDateTime,
 		maxLength = MAX_COMMENT_CHARS,
 		revision,
-		ondirty
+		ondirty,
+		onbusy
 	}: Props = $props();
 
 	// A parent may swap `messages` later (locale switch), so merge reactively.
@@ -652,9 +658,19 @@
 		untrack(() => ondirty?.(now));
 	});
 
+	const busy = $derived(sending || (editing?.saving ?? false));
+	let reportedBusy = false;
+	$effect(() => {
+		const now = busy;
+		if (now === reportedBusy) return;
+		reportedBusy = now;
+		untrack(() => onbusy?.(now));
+	});
+
 	onDestroy(() => {
 		destroyed = true;
 		if (reported) ondirty?.(false);
+		if (reportedBusy) onbusy?.(false);
 	});
 
 	function authorOf(row: CommentRow): string {

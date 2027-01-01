@@ -56,7 +56,7 @@ Banto（番頭）は **PC1台から始めて、必要に応じて LAN 内へ共�
   lan-access / database-backup / windows-setup / no-login-app / scan-wedge /
   notifications / tree-svelte / three-pane-screen / image-assets / add-role /
   line-items / dashboard-widgets / touch-keys / panel-windows / open-external-url / open-local-pdf /
-  add-attachment-target / pdf-viewer / join-shared-identity / server-operations /
+  add-attachment-target / add-comment-target / pdf-viewer / join-shared-identity / server-operations /
   desktop-distribution）。
 
 ## タスク別の入り口
@@ -71,6 +71,9 @@ Banto（番頭）は **PC1台から始めて、必要に応じて LAN 内へ共�
 - **添付先のリソースを増やす（`items` 以外のレコードにファイルを付ける）** →
   [docs/recipes/add-attachment-target.md](docs/recipes/add-attachment-target.md)。
   upload・読み取り・削除の親の判定（`attachment_wiring` のフック）もここ。
+- **コメントを付けるリソースを増やす（`items` 以外のレコードに経過メモを付ける）** →
+  [docs/recipes/add-comment-target.md](docs/recipes/add-comment-target.md)。
+  親の判定（`comment_wiring` のフック）と、親を消したときの掃除もここ。
 - **利用パッケージをアプリへ組み込む**（scan-wedge / 通知トースト / tree-svelte / 画像の取込）→
   [docs/recipes/](docs/recipes/)（README から切り出したトラックB レシピ群）。
 - **オプション資産を一括で外す（dock/charts/glass/コマンドパレット/添付/帳票/ツリー）** →

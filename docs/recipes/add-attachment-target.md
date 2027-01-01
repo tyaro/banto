@@ -57,6 +57,8 @@ pub async fn authorize_attachment_read(
             match parents.resources.reports.get(id).await {
                 Ok(report) => Ok(!report.draft
                     || caller.role.at_least(Role::Admin)
+                    // ユーザー名は、消して作り直すと別の人になる。名前を使い回すなら、
+                    // `AttachmentCaller` に `uid` を足して比べる（add-comment-target.md の 2）。
                     || report.created_by.as_deref() == Some(caller.username)),
                 // 存在しない親は「見えない」と同じ答えにする。
                 Err(BantoError::NotFound { .. }) => Ok(false),
@@ -217,5 +219,6 @@ pnpm check
 
 - [docs/conventions.md](../conventions.md) §1 — 両経路で同じ認可と監査
 - [add-resource.md](add-resource.md) — 親にするリソースの足し方
+- [add-comment-target.md](add-comment-target.md) — 同じリソースにコメント（経過メモ）も付ける
 - [remove-optional-assets.md](remove-optional-assets.md) — 添付を使わないなら外す
 - [docs/design/attachments-plan.md](../design/attachments-plan.md) §3.5 — 添付の API

@@ -59,6 +59,7 @@ use banto_server::ServerEvent;
 use banto_storage::{Db, Dialect};
 use serde::Serialize;
 use serde_json::{json, Value};
+use tokio::sync::broadcast;
 
 pub use banto_comments::{Comment, CommentsService};
 use banto_comments::{CommentAuthor, NewComment};
@@ -745,14 +746,22 @@ pub async fn sweep_record_comments(
 /// that write's commit and this.
 #[must_use = "dropped at once, it announces leftovers before the write"]
 pub struct CommentLeftovers {
-    items: ItemsService,
+    db: Db,
+    events: Option<broadcast::Sender<ServerEvent>>,
     possible: bool,
 }
 
 impl CommentLeftovers {
     pub fn possible(items: &ItemsService) -> Self {
+        Self::on(items.db(), items.events())
+    }
+
+    /// The same for the parent of another resource: its service's database
+    /// and event channel.
+    pub fn on(db: &Db, events: Option<&broadcast::Sender<ServerEvent>>) -> Self {
         Self {
-            items: items.clone(),
+            db: db.clone(),
+            events: events.cloned(),
             possible: true,
         }
     }
@@ -769,7 +778,7 @@ impl Drop for CommentLeftovers {
         if !self.possible {
             return;
         }
-        if let Some(events) = self.items.events() {
+        if let Some(events) = &self.events {
             let _ = events.send(ServerEvent::ResourceChanged {
                 resource: RESOURCE.to_string(),
             });
@@ -777,9 +786,19 @@ impl Drop for CommentLeftovers {
     }
 }
 
-/// The comments of the just-deleted items `ids`, for a delete that did NOT
-/// go to the trash (a single delete or a bulk delete, on both paths; in the
-/// trash the comments stay until the purge). Returns the audit `detail` of
+/// [`sweep_parent_comments`] for the items `ids`.
+pub async fn sweep_items_comments(
+    leftovers: CommentLeftovers,
+    ids: &[i64],
+    detail: Value,
+) -> Value {
+    let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+    sweep_parent_comments(leftovers, "items", &ids, detail).await
+}
+
+/// The comments of the just-deleted records `resource` / `resource_ids`, for
+/// a delete that did NOT go to the trash (a single delete or a bulk delete,
+/// on both paths; in the trash the comments stay until the purge). Returns the audit `detail` of
 /// the delete with `commentsRemoved` added when it is not 0.
 ///
 /// `leftovers` is made before the delete, so that a request dropped between
@@ -789,14 +808,14 @@ impl Drop for CommentLeftovers {
 /// Best-effort like the attachments' sweep: the delete has succeeded. The
 /// `comments` event is sent once when something was removed and ALSO when the
 /// sweep failed ([`CommentLeftovers`]).
-pub async fn sweep_items_comments(
+pub async fn sweep_parent_comments(
     leftovers: CommentLeftovers,
-    ids: &[i64],
+    resource: &str,
+    resource_ids: &[String],
     mut detail: Value,
 ) -> Value {
-    let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
-    let comments = CommentsService::new(leftovers.items.db().clone());
-    let sweep = sweep_record_comments(&comments, "items", &ids).await;
+    let comments = CommentsService::new(leftovers.db.clone());
+    let sweep = sweep_record_comments(&comments, resource, resource_ids).await;
     if sweep.removed > 0 {
         detail["commentsRemoved"] = json!(sweep.removed);
     }

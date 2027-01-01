@@ -38,6 +38,7 @@ import {
 	type Route,
 	type Download
 } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import fs from 'node:fs';
 import { E2E_ADMIN, loginAsFirstAdmin } from '../first-admin';
 import { filterButton } from '../grid-filter-button';
@@ -180,6 +181,7 @@ const APP_DEPENDENCIES: Record<string, string> =
 const HAS_CHARTS = '@banto/charts' in APP_DEPENDENCIES;
 const HAS_DOCK = '@banto/dock-svelte' in APP_DEPENDENCIES;
 const HAS_ATTACHMENTS = '@banto/attachments' in APP_DEPENDENCIES;
+const HAS_COMMENTS = '@banto/comments' in APP_DEPENDENCIES;
 const HAS_REPORT = '@banto/report' in APP_DEPENDENCIES;
 const HAS_PDF = '@banto/pdf-viewer-svelte' in APP_DEPENDENCIES;
 // The command palette is app code, not a package: its component file says whether it is there.
@@ -284,6 +286,9 @@ const OWNER_CHANGED_NOTICE = '別のユーザーでログインされました';
 
 /** Issue #214: the unsaved-changes guard's prompt (messages/ja.json `unsaved.confirmLeave`). */
 const LEAVE_PROMPT = '保存していない変更があります。変更を破棄してこの画面から移動しますか？';
+/** The same guard while a save is in flight (`unsaved.sendingLeave`). */
+const SENDING_PROMPT =
+	'送信中の操作があります。すでに送信した操作は取り消せません。保存していない入力は失われます。この画面から移動しますか？';
 
 /**
  * Answers the unsaved-changes dialog from a queue and records every question,
@@ -304,9 +309,13 @@ function trackDialogs(page: Page): {
 		void dialog.dismiss();
 	};
 	page.on('dialog', onDialog);
-	const question = page
+	const unsaved = page
 		.getByRole('alertdialog', { name: '未保存の変更', exact: true })
 		.filter({ hasText: LEAVE_PROMPT });
+	const sending = page
+		.getByRole('alertdialog', { name: '送信の途中です', exact: true })
+		.filter({ hasText: SENDING_PROMPT });
+	const question = unsaved.or(sending);
 	let stopped = false;
 	void (async () => {
 		while (!stopped && !page.isClosed()) {
@@ -314,13 +323,20 @@ function trackDialogs(page: Page): {
 				await question.waitFor({ state: 'visible', timeout: 1_000 });
 				if (stopped) return;
 				const leave = answers.shift() ?? false;
+				const isSending = await sending.isVisible();
+				const prompt = isSending ? SENDING_PROMPT : LEAVE_PROMPT;
+				const label = isSending
+					? leave
+						? '移動する'
+						: 'この画面に残る'
+					: leave
+						? '破棄して移動'
+						: '編集に戻る';
 				// "Leave" is recorded before the page goes, "stay" once the dialog is gone.
-				if (leave) messages.push(LEAVE_PROMPT);
-				await question
-					.getByRole('button', { name: leave ? '破棄して移動' : '編集に戻る', exact: true })
-					.click();
+				if (leave) messages.push(prompt);
+				await question.getByRole('button', { name: label, exact: true }).click();
 				await question.waitFor({ state: 'hidden' });
-				if (!leave) messages.push(LEAVE_PROMPT);
+				if (!leave) messages.push(prompt);
 			} catch {
 				// Nothing asked within the second (or the page is closing): look again.
 			}
@@ -995,12 +1011,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			});
 			dialogs.answer(true);
 			await mainNav.getByRole('link', { name: 'ダッシュボード' }).click();
-			await expect.poll(() => dialogs.messages).toEqual([LEAVE_PROMPT]);
+			await expect.poll(() => dialogs.messages).toEqual([SENDING_PROMPT]);
 			await expect.poll(() => chunkHeld).toBe(true);
 			// The question is recorded before it is answered, and hovering the link
 			// already asks for the chunks: only the closed dialog shows the agreement.
 			// (A save that finishes while the dialog is open goes back to the list.)
-			await expect(page.getByRole('alertdialog', { name: '未保存の変更' })).toBeHidden();
+			await expect(page.getByRole('alertdialog', { name: '送信の途中です' })).toBeHidden();
 
 			// The save wins the race while the dashboard is still loading.
 			releaseSave();
@@ -5173,6 +5189,312 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await deleteOpenRecord(page);
 			await expect(page).toHaveURL(/\/items$/);
 		}
+	});
+
+	// Record comments (#1365, record-comments-design §4.2, §4.5): the panel below
+	// the attachments, on the detail page and in the list's drawer. Three
+	// sessions look at one item. (Viewer-public has a server of its own:
+	// tests-public-viewer/with-login.)
+	test('8e. items: a comment reaches another user without a reload, only its writer edits it, and a draft asks before leaving (#1365)', async ({
+		browser
+	}) => {
+		test.skip(!HAS_COMMENTS, 'needs @banto/comments');
+		test.setTimeout(120_000);
+		const EDITOR_USERNAME = 'e2e-commenter';
+		const EDITOR_PASSWORD = 'E2eCommenterPass1';
+		const EDITOR_NAME = 'E2Eコメント編集者';
+		const stamp = Date.now();
+		const adminText = `管理者のコメント-${stamp}`;
+		const editorText = `編集者のコメント-${stamp}`;
+		const editedText = `編集者が直したコメント-${stamp}`;
+		const draftText = `書きかけ-${stamp}`;
+		const unavailable = 'コメントを表示できません。レコードが見つからないか、権限がありません';
+
+		const itemName = `E2Eコメント商品-${stamp}`;
+		await page.goto('/items/new');
+		await page.getByLabel('商品名').fill(itemName);
+		await page.getByLabel('価格').fill(String(ITEM_PRICE));
+		await page.getByLabel('在庫').fill(String(ITEM_STOCK));
+		await page.getByRole('button', { name: '保存' }).click();
+		await expect(page).toHaveURL(/\/items$/);
+		// A second row of the same filter: a record the drawer can move to.
+		const neighbourId = await page.evaluate(async (name) => {
+			const token =
+				localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+			const res = await fetch('/api/items', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'X-Banto-Client': 'banto',
+					Authorization: `Bearer ${token}`
+				},
+				body: JSON.stringify({ name, price: 1, stock: 1 })
+			});
+			if (!res.ok) throw new Error(`create failed: ${res.status}`);
+			return ((await res.json()) as { id: number }).id;
+		}, `E2E隣の商品-${stamp}`);
+		await applyColumnFilter(page, '商品名', String(stamp));
+		const itemId = await rowItemId(rowWithText(page, itemName));
+		const href = `/items/${itemId}`;
+
+		// The editor account, from the admin's own session (as in 7b).
+		const editorId = await page.evaluate(
+			async ({ username, password, displayName }) => {
+				const token =
+					localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+				const created = await fetch('/api/users', {
+					method: 'POST',
+					headers: {
+						'X-Banto-Client': 'banto',
+						Authorization: `Bearer ${token}`,
+						'Content-Type': 'application/json'
+					},
+					body: JSON.stringify({ username, password, displayName, role: 'editor' })
+				});
+				if (!created.ok) throw new Error(`create editor failed: ${created.status}`);
+				return ((await created.json()) as { id: number }).id;
+			},
+			{ username: EDITOR_USERNAME, password: EDITOR_PASSWORD, displayName: EDITOR_NAME }
+		);
+
+		const contexts: BrowserContext[] = [];
+		async function signIn(username: string, password: string): Promise<Page> {
+			const context = await browser.newContext({ reducedMotion: 'reduce' });
+			contexts.push(context);
+			const tab = await context.newPage();
+			await tab.goto('/login');
+			await tab.getByLabel('ユーザー名').fill(username);
+			await tab.getByLabel('パスワード', { exact: true }).fill(password);
+			await tab.getByRole('button', { name: 'ログイン' }).click();
+			await expect(tab).toHaveURL(/\/dashboard$/);
+			await tab.goto(href);
+			await expect(panelOf(tab)).toBeVisible();
+			return tab;
+		}
+		const panelOf = (tab: Page | Locator) =>
+			tab.getByRole('region', { name: 'コメント', exact: true });
+		const composerOf = (tab: Page | Locator) => panelOf(tab).getByLabel('コメントを書く');
+		const commentOf = (tab: Page | Locator, text: string) =>
+			panelOf(tab).locator('.comment').filter({ hasText: text });
+		async function write(tab: Page, text: string): Promise<void> {
+			await composerOf(tab).fill(text);
+			await panelOf(tab).getByRole('button', { name: '書き込む', exact: true }).click();
+			await expect(commentOf(tab, text)).toBeVisible();
+			await expect(composerOf(tab)).toHaveValue('');
+		}
+
+		const dialogs = trackDialogs(page);
+		let cleanupError: unknown;
+		try {
+			await page.goto(href);
+			await expect(panelOf(page).getByText('コメントはありません')).toBeVisible();
+			const editor = await signIn(EDITOR_USERNAME, EDITOR_PASSWORD);
+
+			// The admin writes: the editor's open page shows it, and may not touch it.
+			await write(page, adminText);
+			const adminsAtEditor = commentOf(editor, adminText);
+			await expect(adminsAtEditor).toBeVisible();
+			await expect(adminsAtEditor.getByText(ADMIN_DISPLAY_NAME, { exact: true })).toBeVisible();
+			await expect(adminsAtEditor.getByRole('button')).toHaveCount(0);
+
+			// The editor writes: the writer edits and deletes, the admin only deletes.
+			await write(editor, editorText);
+			const own = commentOf(editor, editorText);
+			await expect(own.getByRole('button', { name: /: 編集$/ })).toBeVisible();
+			await expect(own.getByRole('button', { name: /: 削除$/ })).toBeVisible();
+			const editorsAtAdmin = commentOf(page, editorText);
+			await expect(editorsAtAdmin).toBeVisible();
+			await expect(editorsAtAdmin.getByText(EDITOR_NAME, { exact: true })).toBeVisible();
+			await expect(editorsAtAdmin.getByRole('button', { name: /: 編集$/ })).toHaveCount(0);
+			await expect(editorsAtAdmin.getByRole('button', { name: /: 削除$/ })).toBeVisible();
+
+			// An edit reaches the other page too, marked as edited.
+			await own.getByRole('button', { name: /: 編集$/ }).click();
+			await panelOf(editor)
+				.getByRole('textbox', { name: /のコメントを編集$/ })
+				.fill(editedText);
+			await panelOf(editor).getByRole('button', { name: '保存', exact: true }).click();
+			await expect(commentOf(editor, editedText).getByText('編集済み')).toBeVisible();
+			await expect(commentOf(page, editedText).getByText('編集済み')).toBeVisible();
+			await expect(commentOf(page, editorText)).toHaveCount(0);
+
+			// On the editor's page (axe needs a page of a context of its own): the
+			// field, a comment of its own with both buttons, and one of someone else.
+			const scan = await new AxeBuilder({ page: editor })
+				.include('section:has(.comment-list)')
+				.withTags(['wcag2a', 'wcag2aa'])
+				.analyze();
+			expect(scan.violations.map((violation) => violation.id)).toEqual([]);
+
+			// A viewer reads, and gets neither the field nor a button.
+			const viewer = await signIn(VIEWER_USERNAME, VIEWER_PASSWORD);
+			await expect(commentOf(viewer, adminText)).toBeVisible();
+			await expect(commentOf(viewer, editedText)).toBeVisible();
+			await expect(composerOf(viewer)).toHaveCount(0);
+			await expect(panelOf(viewer).getByRole('button')).toHaveCount(0);
+
+			// A comment is no unseen change of 商品: no nav badge on another screen.
+			await editor.goto('/dashboard');
+			await expect(editor.getByRole('heading', { name: 'ダッシュボード' })).toBeVisible();
+			await write(page, `${adminText}-2`);
+			await expect(commentOf(viewer, `${adminText}-2`)).toBeVisible();
+			await expect(editor.locator('.nav-badge')).toHaveCount(0);
+			await editor.goto(href);
+			await expect(commentOf(editor, `${adminText}-2`)).toBeVisible();
+
+			// A comment being written asks before leaving, and is no "unsaved" of the form.
+			await composerOf(page).fill(draftText);
+			await expect(page.getByText('未保存の変更があります')).toHaveCount(0);
+			dialogs.answer(false);
+			await page.getByRole('link', { name: '一覧へ戻る' }).click();
+			await expect.poll(() => dialogs.messages).toEqual([LEAVE_PROMPT]);
+			await expect(page).toHaveURL(new RegExp(`${href}$`));
+			await expect(composerOf(page)).toHaveValue(draftText);
+
+			// Saving the form does not take it away either: the move to the list asks.
+			const price = page.getByRole('spinbutton', { name: /^価格/ });
+			await price.fill(String(ITEM_PRICE + 1));
+			dialogs.answer(false);
+			await page.getByRole('button', { name: '保存', exact: true }).click();
+			await expect.poll(() => dialogs.messages).toHaveLength(2);
+			await expect(page).toHaveURL(new RegExp(`${href}$`));
+			await expect(composerOf(page)).toHaveValue(draftText);
+			await expect(price).toHaveValue(String(ITEM_PRICE + 1));
+			await expect(page.getByText('未保存の変更があります')).toHaveCount(0);
+
+			// Agreeing leaves. In the drawer, closing asks the same way.
+			dialogs.answer(true);
+			await page.getByRole('link', { name: '一覧へ戻る' }).click();
+			await expect(page).toHaveURL(/\/items$/);
+			expect(dialogs.messages).toHaveLength(3);
+			const drawer = await openInDrawer(page, rowWithText(page, itemName), itemId);
+			await expect(commentOf(drawer, adminText).first()).toBeVisible();
+			await composerOf(drawer).fill(draftText);
+			const discard = page.getByRole('alertdialog', { name: '未保存の変更' });
+			await drawer.getByRole('button', { name: '閉じる', exact: true }).first().click();
+			await expect(discard).toBeVisible();
+			await discard.getByRole('button', { name: 'キャンセル', exact: true }).click();
+			await expect(discard).toBeHidden();
+			await expect(composerOf(drawer)).toHaveValue(draftText);
+			await drawer.getByRole('button', { name: '閉じる', exact: true }).first().click();
+			await discard.getByRole('button', { name: '変更を取り消す', exact: true }).click();
+			await expect(drawer).toBeHidden();
+
+			// Sent and not answered yet: "discard" would be a lie (it lands all
+			// the same), so the drawer stays without asking, also with an emptied
+			// field and for the move to another record. Then it closes.
+			const sentText = `送信中-${stamp}`;
+			const resentText = `保存中-${stamp}`;
+			const again = await openInDrawer(page, rowWithText(page, itemName), itemId);
+			const close = again.getByRole('button', { name: '閉じる', exact: true }).first();
+			// Newest first or last: one of the two has a record to go to.
+			const move = again
+				.getByRole('button', { name: /^(前|次)の行/ })
+				.and(again.locator('button:enabled'))
+				.first();
+			await expect(move).toBeVisible();
+			for (const method of ['POST', 'PUT']) {
+				let release = () => {};
+				const held = new Promise<void>((resolve) => (release = resolve));
+				let arrived = () => {};
+				const onItsWay = new Promise<void>((resolve) => (arrived = resolve));
+				await page.route(/\/api\/comments(\/\d+)?$/, async (route) => {
+					if (route.request().method() === method) {
+						arrived();
+						await held;
+					}
+					await route.continue();
+				});
+				if (method === 'POST') {
+					await composerOf(again).fill(sentText);
+					await panelOf(again).getByRole('button', { name: '書き込む', exact: true }).click();
+					await onItsWay;
+					await composerOf(again).fill('');
+				} else {
+					await commentOf(again, sentText)
+						.getByRole('button', { name: /: 編集$/ })
+						.click();
+					await panelOf(again)
+						.getByRole('textbox', { name: /のコメントを編集$/ })
+						.fill(resentText);
+					await panelOf(again).getByRole('button', { name: '保存', exact: true }).click();
+					await onItsWay;
+				}
+				await close.click();
+				await move.click();
+				await expect(again).toBeVisible();
+				await expect(discard).toHaveCount(0);
+				release();
+				await expect(commentOf(again, method === 'POST' ? sentText : resentText)).toBeVisible();
+				await page.unroute(/\/api\/comments(\/\d+)?$/);
+			}
+			await close.click();
+			await expect(again).toBeHidden();
+			await expect(discard).toHaveCount(0);
+
+			// The full page may be left while it is sent, so the question says
+			// that what was sent stays, and it does.
+			const leftText = `送信中に移動-${stamp}`;
+			await page.goto(href);
+			await expect(commentOf(page, editedText)).toBeVisible();
+			let releasePost = () => {};
+			const heldPost = new Promise<void>((resolve) => (releasePost = resolve));
+			await page.route(/\/api\/comments$/, async (route) => {
+				if (route.request().method() === 'POST') await heldPost;
+				await route.continue();
+			});
+			await composerOf(page).fill(leftText);
+			const posted = page.waitForRequest(
+				(request) => request.method() === 'POST' && request.url().endsWith('/api/comments')
+			);
+			await panelOf(page).getByRole('button', { name: '書き込む', exact: true }).click();
+			await posted;
+			dialogs.answer(true);
+			await page.getByRole('link', { name: '一覧へ戻る' }).click();
+			await expect(page).toHaveURL(/\/items$/);
+			expect(dialogs.messages.at(-1)).toBe(SENDING_PROMPT);
+			expect(dialogs.messages).toHaveLength(4);
+			releasePost();
+			await expect(commentOf(editor, leftText)).toBeVisible();
+			await page.unroute(/\/api\/comments$/);
+
+			// Deleting the record with a draft below it: the delete is confirmed,
+			// the move to the list is not asked about (the record is gone).
+			await page.goto(href);
+			await expect(commentOf(page, editedText)).toBeVisible();
+			await composerOf(page).fill(draftText);
+			await deleteOpenRecord(page);
+			await expect(page).toHaveURL(/\/items$/);
+			expect(dialogs.messages).toHaveLength(4);
+
+			// The editor's open page hears that the item changed and shows no comment of it.
+			await expect(panelOf(editor).getByText(unavailable)).toBeVisible();
+			await expect(panelOf(editor).locator('.comment')).toHaveCount(0);
+		} finally {
+			dialogs.stop();
+			try {
+				for (const context of contexts) await context.close();
+				await page.evaluate(
+					async (paths) => {
+						const token =
+							localStorage.getItem('banto.auth.token') ??
+							sessionStorage.getItem('banto.auth.token');
+						for (const path of paths) {
+							const res = await fetch(path, {
+								method: 'DELETE',
+								headers: { 'X-Banto-Client': 'banto', Authorization: `Bearer ${token}` }
+							});
+							if (!res.ok) throw new Error(`delete ${path} failed: ${res.status}`);
+						}
+					},
+					[`/api/users/${editorId}`, `/api/items/${neighbourId}`]
+				);
+			} catch (error) {
+				// Rethrown below only when the test body itself passed.
+				cleanupError = error;
+			}
+		}
+		if (cleanupError !== undefined) throw cleanupError;
 	});
 
 	test('9. command palette: search and navigate to the audit log', async () => {

@@ -13,6 +13,7 @@ const fake = vi.hoisted(() => ({
 	unmounts: [] as (() => void)[],
 	questions: [] as ((leave: boolean) => void)[],
 	gotos: [] as { to: string; fail: () => void }[],
+	titles: [] as { title: string; message: string; confirmLabel: string }[],
 	notify: vi.fn()
 }));
 
@@ -30,10 +31,14 @@ vi.mock('$app/navigation', () => ({
 vi.mock('@banto/admin-core', () => ({ notify: fake.notify }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => `/${path}` }));
 vi.mock('#lib/confirm.svelte.js', () => ({
-	confirmAction: () => new Promise<boolean>((resolve) => fake.questions.push(resolve))
+	confirmAction: (options: (typeof fake.titles)[number]) => {
+		fake.titles.push(options);
+		return new Promise<boolean>((resolve) => fake.questions.push(resolve));
+	}
 }));
 
-import { guardUnsavedChanges } from './unsavedChanges';
+import { closeMessage, guardUnsavedChanges } from './unsavedChanges';
+import * as m from '#lib/paraglide/messages.js';
 
 const url = (path: string) => new URL(path, 'http://app.test');
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -69,6 +74,7 @@ beforeEach(() => vi.stubGlobal('history', { go: walk }));
 afterEach(() => {
 	unmountAll();
 	fake.questions.length = 0;
+	fake.titles.length = 0;
 	fake.gotos.length = 0;
 	walk.mockReset();
 	fake.notify.mockReset();
@@ -90,6 +96,36 @@ describe('leaving with unsaved input', () => {
 		expect(guard.canAutoNavigate).toBe(false);
 		// Used up: the same target asks again.
 		expect(navigate('/settings')).toBe(true);
+	});
+
+	it('does not offer to discard what is being sent, whichever guard is sending', async () => {
+		mountGuard();
+		const sending = { now: true };
+		guardUnsavedChanges({ isDirty: () => false, isSaving: () => sending.now });
+		expect(closeMessage()).toBe(m['unsaved.sendingClose']());
+		navigate('/settings');
+		await settle();
+		expect(fake.titles[0]).toMatchObject({
+			title: m['unsaved.sendingTitle'](),
+			message: m['unsaved.sendingLeave'](),
+			confirmLabel: m['unsaved.sendingLeaveConfirm']()
+		});
+
+		// Answered: only the unsent input is left, and that can be discarded.
+		sending.now = false;
+		expect(closeMessage()).toBe(m['unsaved.confirmClose']());
+		navigate('/settings');
+		await settle();
+		expect(fake.titles[1]).toMatchObject({
+			title: m['unsaved.leaveTitle'](),
+			message: m['unsaved.confirmLeave'](),
+			confirmLabel: m['unsaved.leaveDiscard']()
+		});
+
+		// A guard that is gone no longer counts.
+		sending.now = true;
+		unmountAll();
+		expect(closeMessage()).toBe(m['unsaved.confirmClose']());
 	});
 
 	it('does not ask about a move that a newer one replaced before the dialog opened', async () => {

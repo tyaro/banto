@@ -37,6 +37,8 @@ import { expect, test, type Page } from '@playwright/test';
 
 const LEAVE_PROMPT = '保存していない変更があります。変更を破棄してこの画面から移動しますか？';
 const CLOSE_PROMPT = '保存していない変更があります。変更を破棄してウィンドウを閉じますか？';
+const SENDING_CLOSE_PROMPT =
+	'送信中の操作があります。すでに送信した操作は取り消せません。保存していない入力は失われます。ウィンドウを閉じますか？';
 
 /** The leave question is the app's dialog: answer "stay". */
 async function stayOnPage(page: Page): Promise<void> {
@@ -168,6 +170,28 @@ test.describe('Tauri settings drafts (stubbed IPC)', () => {
 		});
 		await requestWindowClose(page);
 		await expect.poll(() => destroyedCount(page)).toBe(1);
+
+		// While the apply is in flight nothing promises to discard it.
+		await page.evaluate(() => {
+			const m = (window as unknown as { __bantoMock: Record<string, unknown> }).__bantoMock;
+			m.serverApplyGate = new Promise<void>((resolve) => (m.releaseServerApply = resolve));
+		});
+		await save.click();
+		await expect(save).toBeDisabled();
+		page.once('dialog', (dialog) => {
+			messages.push(dialog.message());
+			void dialog.dismiss();
+		});
+		await requestWindowClose(page);
+		await expect.poll(() => messages.at(-1)).toBe(SENDING_CLOSE_PROMPT);
+		expect(await destroyedCount(page)).toBe(1);
+		await page.evaluate(() =>
+			(
+				window as unknown as { __bantoMock: { releaseServerApply: () => void } }
+			).__bantoMock.releaseServerApply()
+		);
+		await expect(save).toBeEnabled();
+		await port.fill('9001');
 
 		// Discarding makes it clean again: no more close-requested listener.
 		await page.getByRole('button', { name: '変更を取り消す' }).click();

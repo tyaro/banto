@@ -881,6 +881,38 @@ describe('CommentsPanel delete', () => {
 	});
 });
 
+describe('CommentsPanel onbusy', () => {
+	it('tells while a new comment is on its way, also with an empty field', async () => {
+		const onbusy = vi.fn();
+		const { create } = await setup(page([2, 1]), { onbusy });
+		await type(draft(), 'text');
+		expect(onbusy).not.toHaveBeenCalled();
+		await press(submit());
+		expect(onbusy.mock.calls).toEqual([[true]]);
+		await type(draft(), '');
+		expect(onbusy.mock.calls).toEqual([[true]]);
+		create[0].reject(new Error('offline'));
+		await flush();
+		expect(onbusy.mock.calls).toEqual([[true], [false]]);
+	});
+
+	it('tells while an edit is on its way, and false when the panel goes', async () => {
+		const onbusy = vi.fn();
+		const { update, unmount } = await setup(page([2, 1]), { onbusy });
+		await press(editButton(2));
+		await type(editor(2), 'changed');
+		await press(save());
+		expect(onbusy.mock.calls).toEqual([[true]]);
+		update[0].resolve(row(2, { body: 'changed', version: 2 }));
+		await flush();
+		expect(onbusy.mock.calls).toEqual([[true], [false]]);
+		await type(draft(), 'text');
+		await press(submit());
+		unmount();
+		expect(onbusy.mock.calls).toEqual([[true], [false], [true], [false]]);
+	});
+});
+
 describe('CommentsPanel ondirty', () => {
 	it('tells when unsent text appears and goes, once per change', async () => {
 		const ondirty = vi.fn();

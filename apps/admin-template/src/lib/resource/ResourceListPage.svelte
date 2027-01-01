@@ -26,7 +26,9 @@
 	- `beforeGrid`: above the grid (KPIs etc.), below the import panel.
 	- `annotation`: the demo annotation's paragraphs, instead of `demoNotes`.
 	- `detailAfter`: below the form in the detail drawer (`ResourceDetail`'s
-	  `after`; the items attachments panel).
+	  `after`; the items attachments and comments panels). What a panel reports
+	  through `setUnsaved` is part of `hasPendingChanges()`, so closing the
+	  drawer or moving to another record asks first.
 
 	Detail drawer (#591, B-3): the small button at the start of each row (and
 	a read-only grid's row click / a double-click on a read-only cell) opens
@@ -213,6 +215,7 @@
 	import { createRowSaveQueue } from './rowSaveQueue';
 	import ResourceClientGrid from './ResourceClientGrid.svelte';
 	import ResourceDetail from './ResourceDetail.svelte';
+	import type { SetAfterUnsaved } from './afterUnsaved.svelte';
 	import ResourceHistory from './ResourceHistory.svelte';
 	import ResourceImportPanel from './ResourceImportPanel.svelte';
 	import ResourceServerGrid from './ResourceServerGrid.svelte';
@@ -228,7 +231,7 @@
 		viewMenu?: Snippet;
 		beforeGrid?: Snippet;
 		annotation?: Snippet;
-		detailAfter?: Snippet<[{ id: number; canWrite: boolean }]>;
+		detailAfter?: Snippet<[{ id: number; canWrite: boolean; setUnsaved: SetAfterUnsaved }]>;
 	}
 
 	// `actions` is renamed: PageHeader's own `actions` snippet below shadows the name.

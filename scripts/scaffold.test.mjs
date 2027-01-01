@@ -134,10 +134,12 @@ test('packages/ の全パッケージが scaffold の判断（remover / コア /
 	// 資産 → 対応パッケージ（アプリ内資産のみの glass/commandPalette はパッケージ無し）
 	// touch-keys-svelte（ADR-0036、#937 T7）は `/ui-demo` のカードとして配線したので、remover（touchKeys）を持つ。
 	// pdf-viewer-svelte（ADR-0041、#1189 PR2）も同じ（remover は pdfViewer）。
+	// comments（#1365）は `items` の詳細の下のパネルとして配線した（remover は comments。サーバー側も外す）。
 	const ASSET_PACKAGES = new Set([
 		'charts',
 		'dock-svelte',
 		'attachments',
+		'comments',
 		'report',
 		'tree-svelte',
 		'touch-keys-svelte',
@@ -146,9 +148,7 @@ test('packages/ の全パッケージが scaffold の判断（remover / コア /
 	// 意図的な除外（レシピのみ・未配線。scaffold.mjs 冒頭 doc と plan §3 の決定）。
 	// image-assets（ADR-0020 §6）もアプリが依存しない未配線のオプションで、外すアプリ側の配線が無い。
 	// パッケージ本体は他の remover と同じく同梱のまま（消すと docs の参照が rule docs-package-refs に落ちる）。
-	// comments（#1365 の画面のパッケージ）も、テンプレートへ配線するまではアプリが依存しない。配線する PR で
-	// ASSET_PACKAGES へ移す（remover の `comments` は今はサーバー側だけを外す）。
-	const EXCLUDED = new Set(['scan-wedge', 'image-assets', 'comments']);
+	const EXCLUDED = new Set(['scan-wedge', 'image-assets']);
 
 	const source = fs.readFileSync(path.join(repoRoot, 'scripts/scaffold.mjs'), 'utf8');
 	const dirs = fs
@@ -1325,6 +1325,105 @@ for (const [asset, index, other] of [
 			const later = runIn(dir, ['--interactive'], onlyRemove(asset === 'pdfViewer' ? 5 : 10));
 			assert.equal(later.status, 0, `後からの ${other} の削除が失敗:\n${later.stdout}`);
 			assert.ok(!fs.existsSync(panel), 'ItemAttachments.svelte が残っている');
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+}
+
+// items の詳細の下のパネル（添付・コメント。#1365）は、詳細ページの `after` と一覧のドロワーの `detailAfter` の
+// 1 つの snippet に並ぶ。片方だけ外すと、もう片方と snippet が残る。両方外すと、どちらの順でも snippet ごと消える。
+const ITEM_PANELS = {
+	attachments: {
+		index: 5,
+		component: 'ItemAttachments',
+		dependency: '@banto/attachments',
+		files: ['attachmentsAdmin.ts', 'attachmentsClient.ts', 'attachmentsMessages.ts']
+	},
+	comments: {
+		index: 12,
+		component: 'ItemComments',
+		dependency: '@banto/comments',
+		files: [
+			'commentsAdmin.ts',
+			'commentsAdmin.test.ts',
+			'commentsMessages.ts',
+			'commentsMessages.test.ts'
+		]
+	}
+};
+for (const [first, second] of [
+	['attachments', 'comments'],
+	['comments', 'attachments']
+]) {
+	test(`${first} だけを外すと items のパネルは ${second} だけになり、続けて外すと snippet ごと消える（#1365）`, async () => {
+		const dir = copyRepo();
+		try {
+			const app = path.join(dir, 'apps/admin-template');
+			const read = (rel) => fs.readFileSync(path.join(app, rel), 'utf8');
+			const detail = 'src/routes/(app)/items/[id]/+page.svelte';
+			const list = 'src/routes/(app)/items/+page.svelte';
+			const gone = ITEM_PANELS[first];
+			const kept = ITEM_PANELS[second];
+
+			const res = runIn(dir, ['--interactive'], onlyRemove(gone.index));
+			assert.equal(res.status, 0, `${first} だけの削除が失敗:\n${res.stdout}\n${res.stderr}`);
+			assert.match(res.stdout, new RegExp(`削除する資産: ${first}\n`));
+			const route = `src/routes/(app)/items/${gone.component}.svelte`;
+			assert.ok(!fs.existsSync(path.join(app, route)), `${route} が残っている`);
+			for (const file of gone.files)
+				assert.ok(!fs.existsSync(path.join(app, 'src/lib/banto', file)), `${file} が残っている`);
+			assert.ok(fs.existsSync(path.join(app, `src/routes/(app)/items/${kept.component}.svelte`)));
+			for (const file of kept.files)
+				assert.ok(fs.existsSync(path.join(app, 'src/lib/banto', file)), `${file} が消えた`);
+			for (const [rel, snippet] of [
+				[detail, '{#snippet after(panel)}'],
+				[list, '{#snippet detailAfter(panel)}']
+			]) {
+				const source = read(rel);
+				for (const left of [gone.component, `[scaffold:${first}]`])
+					assert.ok(!source.includes(left), `${rel} に ${left} が残っている`);
+				for (const needed of [snippet, `<${kept.component} `, `import ${kept.component} from`])
+					assert.ok(source.includes(needed), `${rel} から ${needed} が消えた:\n${source}`);
+			}
+			const dependencies = JSON.parse(read('package.json')).dependencies;
+			assert.ok(!(gone.dependency in dependencies), `${gone.dependency} の依存が残っている`);
+			assert.ok(kept.dependency in dependencies, `${kept.dependency} の依存が消えた`);
+			for (const locale of ['ja', 'en']) {
+				const keys = Object.keys(JSON.parse(read(`messages/${locale}.json`)));
+				assert.ok(
+					!keys.some((key) => key.startsWith(`${first}.`)),
+					`${locale}: ${first}.* が残っている`
+				);
+				assert.ok(
+					keys.some((key) => key.startsWith(`${second}.`)),
+					`${locale}: ${second}.* が消えた`
+				);
+			}
+			// コアの口（`after` の `setUnsaved`）は、どちらを外しても残る。
+			assert.ok(fs.existsSync(path.join(app, 'src/lib/resource/afterUnsaved.svelte.ts')));
+			assert.deepEqual(await prettierViolations(dir), [], '生成先が整形とずれている');
+
+			const later = runIn(dir, ['--interactive'], onlyRemove(kept.index));
+			assert.equal(
+				later.status,
+				0,
+				`後からの ${second} の削除が失敗:\n${later.stdout}\n${later.stderr}`
+			);
+			const detailSource = read(detail);
+			assert.ok(
+				detailSource.includes('\t<ResourceDetail resource={itemsResource} {id} />\n</div>'),
+				`ResourceDetail が自己終了タグになっていない:\n${detailSource}`
+			);
+			for (const source of [detailSource, read(list)])
+				for (const left of [
+					'snippet after',
+					'snippet detailAfter',
+					'ItemAttachments',
+					'ItemComments'
+				])
+					assert.ok(!source.includes(left), `両方外した後に ${left} が残っている:\n${source}`);
+			assert.deepEqual(await prettierViolations(dir), [], '両方外した生成先が整形とずれている');
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}

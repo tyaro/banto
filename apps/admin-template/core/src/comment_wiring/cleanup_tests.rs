@@ -464,6 +464,30 @@ async fn a_delete_without_the_trash_takes_the_comments() {
     assert!(!changed(&mut rx).contains(&RESOURCE.to_string()));
 }
 
+/// The sweep of another resource's parent, with a text key: only that
+/// resource's comments of the named records go.
+#[tokio::test]
+async fn the_sweep_of_another_parent_takes_only_its_own_comments() {
+    let b = bench(false).await;
+    for (resource, id) in [("reports", "r-1"), ("reports", "r-2"), ("items", "r-1")] {
+        b.comment(resource, id).await;
+    }
+    let mut rx = b.events.subscribe();
+
+    let detail = sweep_parent_comments(
+        CommentLeftovers::on(b.items.db(), Some(&b.events)),
+        "reports",
+        &["r-1".to_string()],
+        json!({}),
+    )
+    .await;
+    assert_eq!(detail, json!({ "commentsRemoved": 1 }));
+    assert_eq!(changed(&mut rx), [RESOURCE]);
+    assert_eq!(b.comments_of("reports", "r-1").await, 0);
+    assert_eq!(b.comments_of("reports", "r-2").await, 1);
+    assert_eq!(b.comments_of("items", "r-1").await, 1);
+}
+
 /// The sweep of a delete fails: the delete's audit detail simply has no
 /// count, the `comments` event is sent all the same, and the clean-up that
 /// follows it removes the strays.
