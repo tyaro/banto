@@ -46,7 +46,7 @@ function setup(canSave?: () => boolean) {
 async function pressDownload() {
 	const btn = await screen.findByRole('button', { name: /ダウンロード/ });
 	await fireEvent.click(btn);
-	await vi.waitFor(() => expect(btn.hasAttribute('disabled')).toBe(false));
+	await vi.waitFor(() => expect(btn.getAttribute('aria-disabled')).toBe('false'));
 }
 
 describe('AttachmentsPanel canSave', () => {

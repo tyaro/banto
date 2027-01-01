@@ -101,12 +101,17 @@
 	/** Read out, not shown: a slow batch is on its way, files arrived. Failures are alerts of their own. */
 	let announcement = $state('');
 	let dragging = $state(false);
-	let deletingId = $state<number | null>(null);
-	let downloadingId = $state<number | null>(null);
+	// Lists, not one id: several files can be on their way at once.
+	let deletingIds = $state<number[]>([]);
+	let downloadingIds = $state<number[]>([]);
+	/** Deletes from the question on, so that a file is asked about once. Not shown, hence not state. */
+	const askedIds = new Set<number>();
 	/** Surfaced separately from `error` so a failed delete/download doesn't blank out the currently-rendered list. */
 	let actionError = $state<string | null>(null);
 
 	let fileInput: HTMLInputElement | undefined = $state();
+	let uploadButton: HTMLButtonElement | undefined = $state();
+	let panel: HTMLElement | undefined = $state();
 
 	const uploading = $derived(progress !== null);
 	// Drop and paste send at once, so they wait for a list that is known.
@@ -155,8 +160,20 @@
 		thumbnails = map;
 	}
 
+	/**
+	 * The list is about to go away (it is read again, e.g. after a delete): a
+	 * focus inside it moves to the upload button instead of being lost.
+	 */
+	function keepFocus(): void {
+		const focused = document.activeElement;
+		if (focused && panel?.contains(focused) && focused.closest('.thumb-grid, .file-list')) {
+			uploadButton?.focus();
+		}
+	}
+
 	async function reload(targetResource: string, targetResourceId: string): Promise<void> {
 		const token = ++loadToken;
+		keepFocus();
 		loading = true;
 		error = null;
 		actionError = null;
@@ -340,22 +357,34 @@
 		void addFiles(files);
 	}
 
+	/** Left in place, "files added" would be read out again as the focus passes it. */
+	function clearAdded(): void {
+		if (!uploading) announcement = '';
+	}
+
 	async function handleDelete(item: AttachmentMeta): Promise<void> {
-		if (!(await confirmDelete(t.deleteConfirm(item.fileName), item))) return;
-		deletingId = item.id;
-		actionError = null;
+		if (askedIds.has(item.id)) return;
+		askedIds.add(item.id);
+		clearAdded();
 		try {
+			if (!(await confirmDelete(t.deleteConfirm(item.fileName), item))) return;
+			deletingIds = [...deletingIds, item.id];
+			actionError = null;
 			await client.remove(item.id);
+			// Again: an upload may have ended in the meantime.
+			clearAdded();
 			await reload(resource, resourceId);
 		} catch (err) {
 			actionError = errorMessage(err, { unknown: t.unknownError });
 		} finally {
-			deletingId = null;
+			askedIds.delete(item.id);
+			deletingIds = deletingIds.filter((id) => id !== item.id);
 		}
 	}
 
 	async function handleDownload(item: AttachmentMeta): Promise<void> {
-		downloadingId = item.id;
+		if (downloadingIds.includes(item.id)) return;
+		downloadingIds = [...downloadingIds, item.id];
 		actionError = null;
 		try {
 			const url = await client.downloadUrl(item);
@@ -373,7 +402,7 @@
 		} catch (err) {
 			actionError = errorMessage(err, { unknown: t.unknownError });
 		} finally {
-			downloadingId = null;
+			downloadingIds = downloadingIds.filter((id) => id !== item.id);
 		}
 	}
 </script>
@@ -382,6 +411,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section
 	class="panel"
+	bind:this={panel}
 	ondragenter={handleDragOver}
 	ondragover={handleDragOver}
 	ondragleave={handleDragLeave}
@@ -395,6 +425,7 @@
 			<div class="upload">
 				<button
 					type="button"
+					bind:this={uploadButton}
 					onclick={triggerUpload}
 					aria-disabled={uploading}
 					aria-describedby={hintId}
@@ -470,7 +501,7 @@
 							type="button"
 							class="thumb-button"
 							onclick={() => void handleDownload(item)}
-							disabled={downloadingId === item.id}
+							aria-disabled={downloadingIds.includes(item.id)}
 							title={item.fileName}
 							aria-label={t.actionLabel(t.download(), item.fileName)}
 						>
@@ -488,7 +519,7 @@
 								class="delete-btn"
 								aria-label={t.actionLabel(t.remove(), item.fileName)}
 								onclick={() => void handleDelete(item)}
-								disabled={deletingId === item.id}
+								aria-disabled={deletingIds.includes(item.id)}
 							>
 								{t.remove()}
 							</button>
@@ -519,7 +550,7 @@
 							type="button"
 							aria-label={t.actionLabel(t.download(), item.fileName)}
 							onclick={() => void handleDownload(item)}
-							disabled={downloadingId === item.id}
+							aria-disabled={downloadingIds.includes(item.id)}
 						>
 							{t.download()}
 						</button>
@@ -529,7 +560,7 @@
 								class="delete-btn"
 								aria-label={t.actionLabel(t.remove(), item.fileName)}
 								onclick={() => void handleDelete(item)}
-								disabled={deletingId === item.id}
+								aria-disabled={deletingIds.includes(item.id)}
 							>
 								{t.remove()}
 							</button>
@@ -673,7 +704,7 @@
 		color: var(--banto-danger-tint-text);
 	}
 
-	.delete-btn:hover:not(:disabled) {
+	.delete-btn:hover:not([aria-disabled='true']) {
 		background: var(--banto-danger-solid);
 		color: var(--banto-on-solid);
 	}
