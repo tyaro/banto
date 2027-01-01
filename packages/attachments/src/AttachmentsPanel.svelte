@@ -223,12 +223,18 @@
 
 	// Deriveds: a parent that passes the same record again (e.g. because only
 	// `canWrite` changed) must not have the list read again.
+	const currentClient = $derived(client);
 	const targetResource = $derived(resource);
 	const targetResourceId = $derived(resourceId);
 
+	/** Counts the lists shown: what is marked busy belongs to one of them. */
+	let listToken = 0;
+
 	$effect(() => {
-		// Re-run on mount and whenever resource/resourceId change (attachments-plan §3.7).
-		// These two reads are the effect's ONLY intended dependencies.
+		// Re-run on mount and whenever client/resource/resourceId change (attachments-plan §3.7).
+		// These three reads are the effect's ONLY intended dependencies. The client too:
+		// another one may use the same ids for other files.
+		void currentClient;
 		const record = [targetResource, targetResourceId] as const;
 		// untrack: reload()'s synchronous prefix (everything before its first
 		// await) otherwise runs inside this effect's tracking context, and
@@ -241,14 +247,19 @@
 		return () => {
 			loadToken++;
 			clearThumbnails();
+			listToken++;
+			askedIds.clear();
+			deletingIds = [];
+			downloadingIds = [];
 		};
 	});
 
 	// Where the files go (conventions §8). Deriveds, so that a parent which
 	// passes the same values again does not count as a change of destination.
-	const currentClient = $derived(client);
 	const destination = $derived(JSON.stringify([resource, resourceId, canWrite]));
 	let batchToken = 0;
+	/** A question asked before the destination changed is void, also when it changed back. */
+	let destinationToken = 0;
 	let destroyed = false;
 	onDestroy(() => {
 		destroyed = true;
@@ -260,6 +271,7 @@
 		void currentClient;
 		void destination;
 		return () => {
+			destinationToken++;
 			batchToken++;
 			progress = null;
 			clearTimeout(revealTimer);
@@ -402,13 +414,16 @@
 		clearAdded();
 		const owner = currentClient;
 		const sameRecord = trackRecord();
+		const asked = destinationToken;
+		const list = listToken;
 		const focused = document.activeElement;
 		const opener = focused && panel?.contains(focused) ? focused : null;
 		try {
 			const confirmed = await confirmDelete(t.deleteConfirm(item.fileName), item);
 			if (opener) recoverFocus(opener);
-			// The answer is for what was on screen when it was asked.
-			if (!confirmed || !canWrite || !sameRecord()) return;
+			// The answer is for what was on screen when it was asked. The props are
+			// compared too: the effect that counts runs only after they changed.
+			if (!confirmed || asked !== destinationToken || !canWrite || !sameRecord()) return;
 			deletingIds = [...deletingIds, item.id];
 			actionError = null;
 			await owner.remove(item.id);
@@ -419,8 +434,10 @@
 		} catch (err) {
 			if (sameRecord()) actionError = errorMessage(err, { unknown: t.unknownError });
 		} finally {
-			askedIds.delete(item.id);
-			deletingIds = deletingIds.filter((id) => id !== item.id);
+			if (list === listToken) {
+				askedIds.delete(item.id);
+				deletingIds = deletingIds.filter((id) => id !== item.id);
+			}
 		}
 	}
 
@@ -428,6 +445,7 @@
 		if (downloadingIds.includes(item.id)) return;
 		downloadingIds = [...downloadingIds, item.id];
 		actionError = null;
+		const list = listToken;
 		try {
 			const url = await client.downloadUrl(item);
 			try {
@@ -442,9 +460,9 @@
 				URL.revokeObjectURL(url);
 			}
 		} catch (err) {
-			actionError = errorMessage(err, { unknown: t.unknownError });
+			if (list === listToken) actionError = errorMessage(err, { unknown: t.unknownError });
 		} finally {
-			downloadingIds = downloadingIds.filter((id) => id !== item.id);
+			if (list === listToken) downloadingIds = downloadingIds.filter((id) => id !== item.id);
 		}
 	}
 </script>

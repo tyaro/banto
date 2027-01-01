@@ -33,9 +33,13 @@ Banto の添付ファイル/画像管理 UI パッケージ（M20、オプショ
 - 受け口の外に落としたファイルをブラウザが開かないようにするのはアプリの側（テンプレートは `lib/banto/fileDropGuard.ts`）。
 - Tauri のアプリは、窓の `dragDropEnabled` を `false` にする（既定の `true` では、Windows の WebView2 にドロップが届かない）。
 
+## `client` の差し替え
+
+`client` が別のオブジェクトに替わると、`resource`・`resourceId` が同じでも一覧を読み直す（添付の ID が `client` をまたいで同じファイルを指すとは限らない）。読み直しを避けるには、同じオブジェクトを渡し続ける。
+
 ## 削除の確認
 
-`confirmDelete` の答えは、尋ねたときに表示していたものにだけ効く。答える前に `client`・`resource`・`resourceId` が替わる、`canWrite` が `false` になる、パネルが消える、のどれかがあれば、`true` でも `client.remove` を呼ばない。
+`confirmDelete` の答えは、尋ねたときに表示していたものにだけ効く。答える前に `client`・`resource`・`resourceId` が替わる、`canWrite` が `false` になる、パネルが消える、のどれかがあれば、`true` でも `client.remove` を呼ばない（答える前に元へ戻っても同じ。もう一度押す）。
 すでに呼んだ 1 件は止めない。終わったときに別のレコードを表示していれば、その一覧・エラー・フォーカスは変えない。
 
 ## キーボードのフォーカス

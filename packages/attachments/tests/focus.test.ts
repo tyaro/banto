@@ -257,16 +257,35 @@ describe('AttachmentsPanel focus', () => {
 		])('deletes nothing and keeps the focus when %s (%o, answer: %s)', async (_, props, yes) => {
 			const { ask, answer } = dialog();
 			const { remove, rerender } = setup(ask);
-			const button = await press('a.txt: 削除');
+			await press('a.txt: 削除');
 			await rerender(props);
 			await tick();
 			answer(yes);
 			await tick();
 			await tick();
 			expect(remove).not.toHaveBeenCalled();
-			// A new client alone does not have the list read again: the button is still there.
-			const gone = 'canWrite' in props ? heading() : uploadButton();
-			expect(document.activeElement).toBe('client' in props ? button : gone);
+			expect(document.activeElement).toBe('canWrite' in props ? heading() : uploadButton());
+		});
+
+		it.each([
+			['the right to write', { canWrite: false }, { canWrite: true }],
+			['the record', { resourceId: '2' }, { resourceId: '1' }]
+		])('deletes nothing when %s changed and changed back', async (_, away, back) => {
+			const { ask, answer } = dialog();
+			const { remove, rerender } = setup(ask);
+			await press('a.txt: 削除');
+			await rerender(away);
+			await rerender(back);
+			await tick();
+			answer(true);
+			await tick();
+			await tick();
+			expect(remove).not.toHaveBeenCalled();
+			// Asked again, it is deleted.
+			await press('a.txt: 削除');
+			answer(true);
+			await tick();
+			expect(remove).toHaveBeenCalledTimes(1);
 		});
 
 		it('does not take the focus from where it went in the meantime', async () => {
@@ -282,6 +301,38 @@ describe('AttachmentsPanel focus', () => {
 			expect(document.activeElement).toBe(other);
 		});
 	});
+
+	it.each(['ダウンロード', '削除'])(
+		'shows the files of a new client before anything can be done with them (%s waiting)',
+		async (action) => {
+			const { settle, remove, rerender } = setup();
+			await press(`a.txt: ${action}`);
+			let listed = (_items: AttachmentMeta[]) => {};
+			const removeOther = vi.fn(async () => {});
+			await rerender({
+				client: {
+					list: () => new Promise((resolve) => (listed = resolve)),
+					remove: removeOther
+				} as unknown as AttachmentsClient
+			});
+			expect(screen.queryByRole('button', { name: /削除|ダウンロード/ })).toBeNull();
+			expect(document.activeElement).toBe(uploadButton());
+			// The same id, another file: not busy with what the old client is doing.
+			listed([
+				{ id: 1, fileName: 'other.txt', sizeBytes: 1, hasThumbnail: false } as AttachmentMeta
+			]);
+			await tick();
+			const button = screen.getByRole('button', { name: `other.txt: ${action}` });
+			expect(button.getAttribute('aria-disabled')).toBe('false');
+			settle[0].reject(new Error('no'));
+			await tick();
+			expect(screen.queryByRole('alert')).toBeNull();
+			const before = remove.mock.calls.length;
+			await press('other.txt: 削除');
+			expect(removeOther).toHaveBeenCalledWith(1);
+			expect(remove).toHaveBeenCalledTimes(before);
+		}
+	);
 
 	it.each(['succeeds', 'fails'])(
 		'leaves the record shown now alone when a delete of the one before %s',
