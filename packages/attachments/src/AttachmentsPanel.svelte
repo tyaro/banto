@@ -107,6 +107,8 @@
 	let actionError = $state<string | null>(null);
 
 	let fileInput: HTMLInputElement | undefined = $state();
+	let uploadButton: HTMLButtonElement | undefined = $state();
+	let panel: HTMLElement | undefined = $state();
 
 	const uploading = $derived(progress !== null);
 	// Drop and paste send at once, so they wait for a list that is known.
@@ -155,8 +157,20 @@
 		thumbnails = map;
 	}
 
+	/**
+	 * The list is about to go away (it is read again, e.g. after a delete): a
+	 * focus inside it moves to the upload button instead of being lost.
+	 */
+	function keepFocus(): void {
+		const focused = document.activeElement;
+		if (focused && panel?.contains(focused) && focused.closest('.thumb-grid, .file-list')) {
+			uploadButton?.focus();
+		}
+	}
+
 	async function reload(targetResource: string, targetResourceId: string): Promise<void> {
 		const token = ++loadToken;
+		keepFocus();
 		loading = true;
 		error = null;
 		actionError = null;
@@ -341,6 +355,9 @@
 	}
 
 	async function handleDelete(item: AttachmentMeta): Promise<void> {
+		if (deletingId === item.id) return;
+		// Left in place, "files added" would be read out again as the focus passes it.
+		if (!uploading) announcement = '';
 		if (!(await confirmDelete(t.deleteConfirm(item.fileName), item))) return;
 		deletingId = item.id;
 		actionError = null;
@@ -355,6 +372,7 @@
 	}
 
 	async function handleDownload(item: AttachmentMeta): Promise<void> {
+		if (downloadingId === item.id) return;
 		downloadingId = item.id;
 		actionError = null;
 		try {
@@ -382,6 +400,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section
 	class="panel"
+	bind:this={panel}
 	ondragenter={handleDragOver}
 	ondragover={handleDragOver}
 	ondragleave={handleDragLeave}
@@ -395,6 +414,7 @@
 			<div class="upload">
 				<button
 					type="button"
+					bind:this={uploadButton}
 					onclick={triggerUpload}
 					aria-disabled={uploading}
 					aria-describedby={hintId}
@@ -470,7 +490,7 @@
 							type="button"
 							class="thumb-button"
 							onclick={() => void handleDownload(item)}
-							disabled={downloadingId === item.id}
+							aria-disabled={downloadingId === item.id}
 							title={item.fileName}
 							aria-label={t.actionLabel(t.download(), item.fileName)}
 						>
@@ -488,7 +508,7 @@
 								class="delete-btn"
 								aria-label={t.actionLabel(t.remove(), item.fileName)}
 								onclick={() => void handleDelete(item)}
-								disabled={deletingId === item.id}
+								aria-disabled={deletingId === item.id}
 							>
 								{t.remove()}
 							</button>
@@ -519,7 +539,7 @@
 							type="button"
 							aria-label={t.actionLabel(t.download(), item.fileName)}
 							onclick={() => void handleDownload(item)}
-							disabled={downloadingId === item.id}
+							aria-disabled={downloadingId === item.id}
 						>
 							{t.download()}
 						</button>
@@ -529,7 +549,7 @@
 								class="delete-btn"
 								aria-label={t.actionLabel(t.remove(), item.fileName)}
 								onclick={() => void handleDelete(item)}
-								disabled={deletingId === item.id}
+								aria-disabled={deletingId === item.id}
 							>
 								{t.remove()}
 							</button>
@@ -673,7 +693,7 @@
 		color: var(--banto-danger-tint-text);
 	}
 
-	.delete-btn:hover:not(:disabled) {
+	.delete-btn:hover:not([aria-disabled='true']) {
 		background: var(--banto-danger-solid);
 		color: var(--banto-on-solid);
 	}

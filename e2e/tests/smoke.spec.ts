@@ -4919,6 +4919,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			}
 		);
 		await expect(drawing).toHaveCount(0);
+		// #1355: the deleted file's button is gone; the focus is not.
+		await expect(page.getByRole('button', { name: 'アップロード', exact: true })).toBeFocused();
 
 		// 5. Re-upload one attachment and deliberately leave it in place: the
 		// cleanup step below deletes the item itself while it still owns an
