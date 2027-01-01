@@ -1,7 +1,7 @@
 # レコードのコメント（経過メモ）（#1365）
 
 作成日: 2027-01-01
-状態: **決定済み**（§3 の K1〜K11。2027-01-01 にオーナーがお勧めどおりで承認。ADR-0034・ADR-0042 の改訂を含む）。実装は §6 の順で進める
+状態: **決定済み**（§3 の K1〜K11。2027-01-01 にオーナーがお勧めどおりで承認。ADR-0034・ADR-0042 の改訂を含む）。§6 の PR 1〜4 まで実装済み
 トラック: 保守者向け（トラックA）
 関連: [conventions](../conventions.md) §1・§4・§6・§10・§11 / [template-scope](../template-scope.md) §1（4 条件）/
 [attachments-plan](attachments-plan.md)・[add-attachment-target](../recipes/add-attachment-target.md)（親の判定の前例）/
@@ -197,11 +197,31 @@ PR 3 で決まったこと（細かい振る舞いは [packages/comments/README.
 - フォーカスの行き先が無くなるときは、パネルの見出しへ移す（添付は「アップロード」のボタンだが、こちらは入力欄へ移すと
   タッチの端末でキーボードが開くため）。
 
+PR 4（`items` への配線）で決まったこと:
+
+- 置き場は `ResourceDetail` の `after`（詳細ページと、一覧のドロワー）の、添付の下。部品は `items/ItemComments.svelte`、
+  通信は `src/lib/banto/commentsAdmin.ts`、文言は `comments.*`。ブラウザーだけのデモと閲覧公開のセッションでは、パネルを置かない。
+- 入力欄と行のボタンを出すのは、親を編集できるセッション（`after` の `canWrite`。`items` では `editor` 以上）。行ごとの
+  「編集」「削除」は、サーバーの `canEdit`・`canDelete` のとおり。
+- 読み直すのは、`resource_changed` の `comments`（どのレコードのコメントかは流れないので、開いているパネルは全部読み直す）、
+  親のリソース（`items`。ごみ箱へ移ると読めなくなる）、再接続の後（`resync`）、`canWrite` が変わったとき。読むだけなので、
+  自分の書き込みの知らせでもう 1 回読むことはあっても、繰り返さない。ナビの未確認のバッジは `comments` を数えない。
+- 書きかけの文は、`after` の snippet が受け取る `setUnsaved(名前, 有無)` で `ResourceDetail` へ知らせる（`lib/resource/` は
+  コメントを知らない。ほかのパネルも同じ口を使える）。フォームの離脱の確認と、ドロワーの `hasPendingChanges()` に合流する。
+  - フォームの「未保存の変更があります」と保存のボタンは、フォームの入力だけを見る（今までどおり）。
+  - フォームの保存に成功した後の一覧への移動は、書きかけがあれば同じ確認を出す。残ると、保存した値のフォームに戻る。
+  - レコードの削除の確認には「保存していない入力は戻りません」が付く（確認を省かない）。削除した後の移動は確認しない。
+  - セッションが終わったときの移動（ログイン画面へ）は、今までどおり確認しない。
+- セッションが替わった後は、パネルから何も送らない（添付と同じ `whileLive`）。
+
 ## 5. 外し方
 
 - 印は `[scaffold:comments]`。プリセットは **`full` だけが残す**（添付と同じ。`standard` は実アプリの出発点で、見本の表を残さない）。
 - `verify:architecture` に、添付と同じ「両経路が判定の関数を通る」検査を足す。
-- パッケージは `@banto/comments`（`packages/comments`）。テンプレートへ配線するまでは、アプリに外す所は無い（scaffold は触れない）。
+- パッケージは `@banto/comments`（`packages/comments`）。`removeComments()` は、画面の配線（`ItemComments.svelte`・
+  `commentsAdmin.ts`・`commentsMessages.ts`・`comments.*`・依存）も外す。パッケージ本体は、ほかのオプションと同じく残る。
+- 添付とコメントのパネルは、同じ snippet（`after`・`detailAfter`）の中に、それぞれの印で並ぶ。片方だけ外すと snippet は残り、
+  両方外すと snippet ごと消える（どちらの順でも同じ）。「書きかけ」の口（`setUnsaved`）はコアなので残る。
 
 ## 6. 進め方
 
@@ -211,11 +231,12 @@ PR 3 で決まったこと（細かい振る舞いは [packages/comments/README.
 | 2a | テンプレートのサーバー側: ADR-0034・ADR-0042 の追記、migration・判定の配線・REST・Tauri・監査・検査・scaffold の印 | minor |
 | 2b | 親を完全に消したときにコメントも消す（ごみ箱の完全削除・ごみ箱を通らない削除・一括削除）と、取り残しの掃除・やり直し（§4.4）。2a と同じ版で出す | minor |
 | 3 | パッケージ `@banto/comments`（パネルと単体試験） | minor |
-| 4 | `items` の見本・文言・変更の知らせ・e2e・レシピ（対象のリソースの増やし方） | minor |
+| 4 | `items` の見本・文言・変更の知らせ・離れるときの確認・e2e・レシピ（対象のリソースの増やし方） | minor |
 
 2a と 2b を分けたのは、PR を小さくするため。2a だけでは、親を完全に消してもコメントの行が残る（親が無いので
 どの口からも読めないが、DB には残る）。2b が入ったので、この制約は無い。2（a・b）と 3 は互いに独立。確かめ方: 単体試験、両方言の試験（PostgreSQL は CI）、smoke に 1 場面（書く → 別の利用者が見る →
 他人のものは直せない → 親を消す。閲覧公開には、本文も書いた人の名前も出ない）、axe、NVDA（デスクトップ版）。
+smoke の場面は 8e（axe はこの中で、パネルの範囲を見る。2 つのテーマと言語では `e2e/visual/comments-messages.spec.ts`）。閲覧公開は別のサーバーなので `tests-public-viewer/with-login` の 1b・2a。
 
 ## 7. 入れないもの
 

@@ -14,6 +14,8 @@
  *      account gets the normal UI back - with public viewing still on;
  *   1a. an auth-check outage keeps the login session (it does not fall back
  *      to the viewer);
+ *   1b / 2a. a comment the account wrote on an item is not shown to the
+ *      synthetic viewer, on the screen or by the API (#1365);
  *   2. logging out offers "閲覧のみで続ける", which re-enters the synthetic
  *      session;
  *   3. a session that ends while a list is open moves to the synthetic viewer
@@ -24,6 +26,7 @@
  * No `waitForTimeout`/`sleep` except the one bounded window in scenario 4.
  */
 import { expect, test, type Page } from '@playwright/test';
+import fs from 'node:fs';
 import { E2E_ADMIN } from '../../first-admin';
 import { filterButton } from '../../grid-filter-button';
 import { reloadAndReadIdentity } from '../../reload-identity';
@@ -35,6 +38,16 @@ import { expectCheckOutageKeepsTheSession } from '../../tests/session-check-outa
 const ADMIN_USERNAME = E2E_ADMIN.username;
 const ADMIN_PASSWORD = E2E_ADMIN.password;
 
+/** A copy without the record comments (#1365) skips their scenarios (as the smoke suite does). */
+const HAS_COMMENTS =
+	'@banto/comments' in
+	((
+		JSON.parse(
+			fs.readFileSync(new URL('../../../apps/admin-template/package.json', import.meta.url), 'utf8')
+		) as { dependencies?: Record<string, string> }
+	).dependencies ?? {});
+const COMMENT_TEXT = `公開しないコメント-${Date.now()}`;
+
 /** Issue #260 実装-3 (wiring ②): the change-of-user notice (messages/ja.json `session.ownerChanged`). */
 const OWNER_CHANGED_NOTICE = '別のユーザーでログインされました';
 
@@ -45,6 +58,8 @@ function loginButton(page: Page) {
 
 test.describe.serial('Banto viewer-public mode with accounts', () => {
 	let page: Page;
+	/** The item scenario 1b wrote a comment on. */
+	let commentedItemId = '';
 
 	test.beforeAll(async ({ browser }) => {
 		page = await browser.newPage({ reducedMotion: 'reduce' });
@@ -116,6 +131,22 @@ test.describe.serial('Banto viewer-public mode with accounts', () => {
 		await expectCheckOutageKeepsTheSession(page, true);
 	});
 
+	// #1365 (record-comments-design §3 K11): the account writes a comment on an
+	// item. Scenario 2a looks for it as the synthetic viewer.
+	test('1b. the account writes a comment on an item', async () => {
+		test.skip(!HAS_COMMENTS, 'needs @banto/comments');
+		await page.goto('/items');
+		const open = page.getByRole('button', { name: /^ID \d+ を編集$/ }).first();
+		await expect(open).toBeVisible();
+		commentedItemId = /\d+/.exec((await open.getAttribute('aria-label')) ?? '')?.[0] ?? '';
+		expect(commentedItemId).not.toBe('');
+		await page.goto(`/items/${commentedItemId}`);
+		const panel = page.getByRole('region', { name: 'コメント', exact: true });
+		await panel.getByLabel('コメントを書く').fill(COMMENT_TEXT);
+		await panel.getByRole('button', { name: '書き込む', exact: true }).click();
+		await expect(panel.locator('.comment').filter({ hasText: COMMENT_TEXT })).toBeVisible();
+	});
+
 	test('2. logging out offers "閲覧のみで続ける", which re-enters the synthetic session', async () => {
 		await page.getByRole('button', { name: 'ユーザーメニューを開く' }).click();
 		await page.getByRole('menuitem', { name: 'ログアウト' }).click();
@@ -139,6 +170,28 @@ test.describe.serial('Banto viewer-public mode with accounts', () => {
 		await expect(page).toHaveURL(/\/dashboard$/);
 		await page.goto('/settings');
 		await expect(page).toHaveURL(/\/dashboard$/);
+	});
+
+	test('2a. the synthetic viewer gets no comment: no panel, and the API answers as for a record that is not there', async () => {
+		test.skip(!HAS_COMMENTS, 'needs @banto/comments');
+		await page.goto(`/items/${commentedItemId}`);
+		// The record itself is public: its form is shown, read-only.
+		await expect(page.getByRole('spinbutton', { name: /^価格/ })).toBeVisible();
+		await expect(page.getByRole('region', { name: 'コメント', exact: true })).toHaveCount(0);
+		await expect(page.getByText(COMMENT_TEXT)).toHaveCount(0);
+
+		const headers = { 'X-Banto-Client': 'banto' };
+		const mint = await page.request.post('/api/auth/grant/publicViewer', { headers });
+		expect(mint.ok()).toBe(true);
+		const { token } = (await mint.json()) as { token: string };
+		const answer = await page.request.get(
+			`/api/comments?resource=items&resourceId=${commentedItemId}`,
+			{ headers: { ...headers, Authorization: `Bearer ${token}` } }
+		);
+		expect(answer.status()).toBe(404);
+		const text = await answer.text();
+		expect(text).not.toContain(COMMENT_TEXT);
+		expect(text).not.toContain(E2E_ADMIN.displayName);
 	});
 
 	// Issue #215/#255 4th review (P2 2): with public viewing ON, a session

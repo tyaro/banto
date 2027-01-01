@@ -59,6 +59,9 @@ importers:
       '@banto/charts':
         specifier: workspace:*
         version: link:../../packages/charts
+      '@banto/comments':
+        specifier: workspace:*
+        version: link:../../packages/comments
       '@banto/dock-svelte':
         specifier: workspace:*
         version: link:../../packages/dock-svelte

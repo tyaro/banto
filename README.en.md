@@ -124,7 +124,7 @@ Architecture overview (Japanese, Mermaid diagrams):
   with deletable demo wiring (the tree view is the sidebar "Tree view" = `/tree`
   demo, reachable on the live demo too); scan-wedge is recipe-only (not wired
   into the demo app). The panel for record comments (`@banto/comments`) is
-  not wired into the template yet. Per-package integration recipes live under
+  wired below an item's attachments, deletable like them. Per-package integration recipes live under
   [docs/recipes/](docs/recipes/) (scan-wedge, notifications, tree-svelte,
   image-assets, touch-keys: on-screen number keypad / text keyboard for touch panels, pdf-viewer: showing a PDF inside the page, app-sse-stream: an app's own value-carrying SSE stream).
 

@@ -8,6 +8,9 @@
 	// [scaffold:attachments] begin
 	import ItemAttachments from '../ItemAttachments.svelte';
 	// [scaffold:attachments] end
+	// [scaffold:comments] begin
+	import ItemComments from '../ItemComments.svelte';
+	// [scaffold:comments] end
 
 	// SvelteKit REUSES a page component between two [id] values (Issue #290);
 	// the (app) layout keys the page on its route params, so reading the param
@@ -20,23 +23,19 @@
 	<PageHeader hideTitle title={recordPageTitle(itemsResource, sessionStore.role)} />
 
 	<ResourceDetail resource={itemsResource} {id}>
-		<!-- [scaffold:attachments] begin -->
-		<!-- M20 demo wiring (ItemAttachments.svelte has the details). -->
-		{#snippet after({
-			id: recordId,
-			canWrite,
-			filesInForm
-		}: {
-			id: number;
-			canWrite: boolean;
-			filesInForm: boolean;
-		})}
-			<!-- The retry of a failed upload lists the files in the form itself: one list, not two. -->
-			{#if !filesInForm}
-				<ItemAttachments id={recordId} {canWrite} />
+		{#snippet after(panel)}
+			<!-- [scaffold:attachments] begin -->
+			<!-- M20 demo wiring (ItemAttachments.svelte has the details). The retry of a
+			     failed upload lists the files in the form itself: one list, not two. -->
+			{#if !panel.filesInForm}
+				<ItemAttachments id={panel.id} canWrite={panel.canWrite} />
 			{/if}
+			<!-- [scaffold:attachments] end -->
+			<!-- [scaffold:comments] begin -->
+			<!-- Record comments (ItemComments.svelte has the details). -->
+			<ItemComments id={panel.id} canWrite={panel.canWrite} setUnsaved={panel.setUnsaved} />
+			<!-- [scaffold:comments] end -->
 		{/snippet}
-		<!-- [scaffold:attachments] end -->
 	</ResourceDetail>
 </div>
 

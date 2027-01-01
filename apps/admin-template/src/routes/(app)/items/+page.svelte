@@ -1,8 +1,9 @@
 <!--
 	The items list (ADR-0030): `ResourceListPage` renders the page from
 	`itemsResource` (CSV import included, through `csv.import`); this route only
-	adds the daily report button and the attachments panel of the detail drawer
-	(#591) - optional assets the report / attachments removers cut.
+	adds the daily report button and, below the form of the detail drawer
+	(#591), the attachments and comments panels - optional assets the report /
+	attachments / comments removers cut.
 -->
 <script lang="ts">
 	import { itemsResource } from '#lib/banto/resources/items.js';
@@ -17,6 +18,9 @@
 	// [scaffold:attachments] begin
 	import ItemAttachments from './ItemAttachments.svelte';
 	// [scaffold:attachments] end
+	// [scaffold:comments] begin
+	import ItemComments from './ItemComments.svelte';
+	// [scaffold:comments] end
 </script>
 
 <ResourceListPage resource={itemsResource}>
@@ -33,11 +37,15 @@
 		/>
 	{/snippet}
 	<!-- [scaffold:report] end -->
-	<!-- [scaffold:attachments] begin -->
-	<!-- M20 demo wiring (ItemAttachments.svelte has the details), below the
-	     form in the list's detail drawer. -->
-	{#snippet detailAfter({ id, canWrite }: { id: number; canWrite: boolean })}
-		<ItemAttachments {id} {canWrite} />
+	{#snippet detailAfter(panel)}
+		<!-- [scaffold:attachments] begin -->
+		<!-- M20 demo wiring (ItemAttachments.svelte has the details), below the
+		     form in the list's detail drawer. -->
+		<ItemAttachments id={panel.id} canWrite={panel.canWrite} />
+		<!-- [scaffold:attachments] end -->
+		<!-- [scaffold:comments] begin -->
+		<!-- Record comments (ItemComments.svelte has the details). -->
+		<ItemComments id={panel.id} canWrite={panel.canWrite} setUnsaved={panel.setUnsaved} />
+		<!-- [scaffold:comments] end -->
 	{/snippet}
-	<!-- [scaffold:attachments] end -->
 </ResourceListPage>

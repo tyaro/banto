@@ -19,7 +19,7 @@
  *   ※ scan-wedge は現状レシピのみ・未配線なので scaffold は一切触れない（plan §3）。
  *     image-assets（ADR-0020 §6）も同じく未配線（アプリが依存しない）なので触れない。
  *     pdf-viewer-svelte（ADR-0041）は `/ui-demo` のカードとして配線したので、remover（pdfViewer）を持つ。
- *     packages/comments（#1365 の画面）はまだアプリに配線していないので触れない（comments の remover が外すのはサーバー側）。
+ *     packages/comments（#1365）は `items` の詳細の下のパネルとして配線したので、remover（comments）が画面側も外す。
  *
  * 各資産の削除は docs/recipes/remove-optional-assets.md（旧 README「3. オプション
  * 資産の削除」）の手動手順を 1 対 1 で自動化した
@@ -1485,35 +1485,46 @@ function removeAttachmentPdfFiles() {
 }
 
 /**
+ * items の詳細の下のパネル（添付・コメント）を 1 つ外す。パネルは 1 つの snippet（詳細ページの `after`、
+ * 一覧のドロワーの `detailAfter`）の中に、資産ごとの `<!-- [scaffold:<tag>] -->` の印で並ぶ。
+ * 自分の領域を消し、**snippet が空になったら snippet ごと消す**（最後のパネルを外した remover が消す。
+ * どの順で外しても同じ結果になる）。`<ResourceDetail>` の中身が無くなったら自己終了タグにする。
+ * どれも同じ 1 回の編集で行う（`--dry-run` は編集を積み重ねずに各編集を元のファイルへ当てるので、
+ * 段に分けると後の段が見つからない）。
+ */
+function cutItemPanel(rel, label, tag, snippet) {
+	const mark = `<!-- \\[scaffold:${tag}\\]`;
+	const region = new RegExp(`\\n[\\t ]*${mark} begin -->[\\s\\S]*?${mark} end -->`, 'g');
+	const empty = new RegExp(`\\n[\\t ]*\\{#snippet ${snippet}\\(panel\\)\\}\\s*\\{/snippet\\}`);
+	editRemoval(rel, label, (s) => {
+		const found = s.match(region)?.length ?? 0;
+		if (found === 0) return null;
+		if (found !== 1) return undefined;
+		return s
+			.replace(region, '')
+			.replace(empty, '')
+			.replace(/(<ResourceDetail\b[^<>\n]*[^<>\n/])>\n[\t ]*<\/ResourceDetail>/, '$1 />');
+	});
+}
+
+/**
  * 添付ファイル（`@banto/attachments` + items 添付デモ、M20）。remove-optional-assets.md「添付ファイル機能」。
  * remove-optional-assets.md の 6 ステップ順（依存の少ない順）で外す。src-tauri（lib.rs / Cargo）は
  * 非コンパイル・コードレビュー担保。rest/tests.rs（`cargo test` 対象）も併せて
  * 更新し、全プリセットで `cargo test` が緑になるようにする。
  */
 function removeAttachments() {
-	// (1) フロント: items/[id] の薄いルートにある AttachmentsPanel 配線（ResourceDetail の
-	// `after` snippet）と関連 import。どちらも `[scaffold:attachments]` の印で挟んである
-	// （ADR-0030 §9）。snippet を消すと ResourceDetail の中身が空になるので、同じ 1 回の
-	// 編集で自己終了タグにする（--dry-run は編集を積み重ねずに各編集を元のファイルへ当てるので、
-	// 「消してから閉じタグを置換」の 2 段に分けると 2 段目が見つからない）。
+	// (1) フロント: items/[id] の薄いルートと items の一覧（#591 のドロワー）にある AttachmentsPanel の
+	// 配線と import。どちらも `[scaffold:attachments]` の印で挟んである（ADR-0030 §9）。パネルは
+	// コメントと同じ snippet の中に並ぶので、`cutItemPanel` で外す。
 	cutMarked(ITEM_EDIT, 'AttachmentsPanel import 除去', 'attachments', '\t');
-	editRemoval(ITEM_EDIT, 'AttachmentsPanel の after snippet 除去', (s) => {
-		const start = `>\n\t\t<!-- [scaffold:attachments] begin -->`;
-		const end = `<!-- [scaffold:attachments] end -->\n\t</ResourceDetail>`;
-		const i = s.indexOf(start);
-		if (i === -1) return null;
-		const j = s.indexOf(end, i + start.length);
-		if (j === -1) return undefined;
-		return `${s.slice(0, i)} />${s.slice(j + end.length)}`;
-	});
-	// items の一覧（#591）: 詳細ドロワーの `detailAfter` snippet と import。日報の印と隣り合うが、
-	// どちらの順で外しても当たるよう、snippet 側は前の改行を含めない（日報を先に外すと直前が `>` になる）。
+	cutItemPanel(ITEM_EDIT, 'AttachmentsPanel（after snippet）除去', 'attachments', 'after');
 	cutMarked(ITEMS, 'items 一覧の添付パネル import 除去', 'attachments', '\t');
-	cutRegion(
+	cutItemPanel(
 		ITEMS,
 		'items 一覧のドロワーの添付パネル（detailAfter snippet）除去',
-		`\t<!-- [scaffold:attachments] begin -->`,
-		`<!-- [scaffold:attachments] end -->\n`
+		'attachments',
+		'detailAfter'
 	);
 	// items の resource 定義（#714 F2）: `file` 欄と、その欄だけが使う 3 つの import。
 	// 欄の前のカンマごと消す（最後の要素になるので、残すと prettier の整形とずれる）。
@@ -2446,7 +2457,9 @@ function removeLineItems() {
 // --- レコードのコメント（Issue #1365）----------------------------------------
 //
 // docs/recipes/remove-optional-assets.md の「レコードのコメント」を 1 対 1 で自動化する。
-// サーバー側の配線だけ（画面はまだ無い）: migration（標準 `0027`・参加の組 `0012`、両方言）、
+// 画面: `items` の詳細ページと一覧のドロワーの、添付の下のパネル（`ItemComments.svelte`）、アプリ側の
+// クライアントと文言（`commentsAdmin.ts`・`commentsMessages.ts`・`comments.*`）、依存（`@banto/comments`）。
+// サーバー: migration（標準 `0027`・参加の組 `0012`、両方言）、
 // 判定の配線（`core/src/comment_wiring.rs` とその試験）、REST（`core/src/rest/comments.rs` と
 // その試験）、Tauri のコマンド 4 つと `AppState` の欄、verify-architecture の分類、PostgreSQL の確認
 // （`pg_smoke`）、依存（`banto-comments`。クレートごと外す）。既存のファイルへ足した所は全部
@@ -2456,6 +2469,27 @@ function removeLineItems() {
 // 親の判定が `items` を読むので、`items` より前に走らせる（display）。添付には依存しない。
 // 消せるのは DB を作る前だけ（`0027` を当てた DB で migration のファイルを消すと、sqlx が起動を止める）。
 function removeComments() {
+	// (0) フロント: items の詳細ページと一覧のドロワーのパネル（添付と同じ snippet の中。`cutItemPanel`）と
+	//     import、アプリ側のクライアント・文言、依存。`lib/resource/` の `setUnsaved` の口は、コアなので残る。
+	cutMarked(ITEM_EDIT, 'ItemComments import 除去', 'comments', '\t');
+	cutItemPanel(ITEM_EDIT, 'コメントのパネル（after snippet）除去', 'comments', 'after');
+	cutMarked(ITEMS, 'items 一覧のコメントのパネル import 除去', 'comments', '\t');
+	cutItemPanel(
+		ITEMS,
+		'items 一覧のドロワーのコメントのパネル（detailAfter snippet）除去',
+		'comments',
+		'detailAfter'
+	);
+	removeFile(`${APP}/src/routes/(app)/items/ItemComments.svelte`, 'ItemComments.svelte 削除');
+	for (const name of ['commentsAdmin', 'commentsMessages']) {
+		removeFile(`${APP}/src/lib/banto/${name}.ts`, `${name}.ts 削除`);
+		removeFile(`${APP}/src/lib/banto/${name}.test.ts`, `${name}.test.ts 削除`);
+	}
+	removeFile('e2e/visual/comments-messages.spec.ts', 'e2e/visual/comments-messages.spec.ts 削除');
+	for (const rel of [MSG_JA, MSG_EN])
+		removeMessageKeys(rel, `${path.basename(rel)}: comments.* キー除去`, ['comments']);
+	removeAppDep('@banto/comments');
+
 	// (1) 表（両方言・両方の組）と、一致の検査が比べる表の一覧、参加の組の試験の部分。
 	for (const [set, file] of [
 		['migrations-sqlite', '0027_record_comments.sql'],

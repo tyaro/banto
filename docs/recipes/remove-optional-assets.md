@@ -34,8 +34,8 @@ pnpm install                       # 外れた依存の反映（lockfile も更�
   （[scan-wedge.md](scan-wedge.md)）。
 - `@banto/image-assets` もテンプレート未配線（アプリが依存しない）のため scaffold は触れない
   （下記「`@banto/image-assets`」、[ADR-0020](../adr/0020-image-assets-package.md)）。
-- `@banto/comments`（レコードのコメントのパネル）もテンプレート未配線のため、scaffold はパッケージに触れない
-  （下記「レコードのコメント」）。
+- `@banto/comments`（レコードのコメントのパネル）は `items` の詳細の、添付の下に配線してあり、`full` 以外の
+  プリセットが外す（下記「レコードのコメント」）。パッケージ本体は残る。
 - `@banto/touch-keys-svelte` の配線は `/ui-demo` のカード 1 枚だけで、`full` 以外のプリセットが外す
   （下記「`@banto/touch-keys-svelte`」、[ADR-0036](../adr/0036-touch-keys-package.md)）。パッケージ本体は残る。
 - `@banto/pdf-viewer-svelte` の配線（`/ui-demo` のカードと添付の PDF の「開く」）は、`full` 以外のプリセットが外す
@@ -269,11 +269,12 @@ dock（背景レイヤーの見本）を残すなら、`e2e/demo/workspace-backg
 以下の順で外すとビルド・テストが引き続き通る（依存の少ない順）。
 
 1. `apps/admin-template/src/routes/(app)/items/[id]/+page.svelte` の
-   添付パネルの配線（`ResourceDetail` の `after` snippet）と、一覧
+   添付パネルの配線（`ResourceDetail` の `after` snippet の中）と、一覧
    `items/+page.svelte` の詳細ドロワーの配線（`ResourceListPage` の
-   `detailAfter` snippet）、それぞれの `ItemAttachments` の import を削除。
-   どれも `[scaffold:attachments]` の印で囲んである。`[id]` の snippet を消したら
-   `<ResourceDetail … />` の自己終了タグにする。そのうえで
+   `detailAfter` snippet の中）、それぞれの `ItemAttachments` の import を削除。
+   どれも `[scaffold:attachments]` の印で囲んである。snippet はコメントのパネルと共有なので、
+   **コメントも外してあって中身が空になるときだけ** snippet ごと消し、`[id]` は
+   `<ResourceDetail … />` の自己終了タグにする（コメントを残すなら snippet は残す）。そのうえで
    `items/ItemAttachments.svelte`（`AttachmentsPanel` を置く部品）を削除。
    PDF の「開く」の `src/lib/components/AttachmentPdfDialog.svelte`・`src/lib/banto/attachmentPdf.ts`
    （と試験の `attachmentPdf.test.ts`）も削除する（あれば）。
@@ -481,14 +482,24 @@ custom では `touchKeys`）。テンプレートの配線は `/ui-demo` のカ�
 ### レコードのコメント（`comments`、Issue #1365）
 
 `pnpm scaffold --preset minimal|standard|display` は自動で外す（`full` だけが残す。
-スクリプトは `removeComments()`）。テンプレートにあるのはサーバー側だけ（表・判定・REST・Tauri のコマンド・親が消えるときの掃除）で、
-画面のパッケージ `@banto/comments`（`packages/comments`）はまだ配線していない（アプリが依存しないので、scaffold は
-パッケージに触れない。要らなければ `packages/comments/` を消し、`pnpm install` で lockfile を更新して、`docs/` と README の
-`@banto/comments` の参照と `scripts/scaffold.test.mjs` の `EXCLUDED` の `'comments'` を外す）。既存のファイルへ足した所は全部 `// [scaffold:comments] begin` … `end` の印で
+スクリプトは `removeComments()`）。テンプレートにあるのは、画面（`items` の詳細ページと一覧のドロワーの、添付の下の
+パネル）とサーバー側（表・判定・REST・Tauri のコマンド・親が消えるときの掃除）。パッケージ `packages/comments` 本体は、
+ほかのオプションと同じく残る（要らなければ手で消し、`pnpm install` で lockfile を更新して、`docs/` と README の
+`@banto/comments` の参照と `scripts/scaffold.test.mjs` の `ASSET_PACKAGES` の `'comments'` を外す）。既存のファイルへ足した所は全部
+`[scaffold:comments]` の印（`// … begin` … `end`、markup は `<!-- … -->`）で
 囲んである。添付には依存しない。親の判定が `items` を読むので、`items` も外すなら先にこちらを外す。
 **外せるのは DB を作る前だけ**（`0027` を当てた DB で migration のファイルを消すと、sqlx が起動を止める。
-作った後なら表とファイルは残し、2 以降だけ行う）。
+作った後なら表とファイルは残し、0 と 2 以降だけ行う）。
 
+0. 画面: `src/routes/(app)/items/[id]/+page.svelte` の `after` snippet の中と、`items/+page.svelte` の
+   `detailAfter` snippet の中の印の区画、それぞれの `ItemComments` の import の区画を消す。snippet は添付のパネルと
+   共有なので、**添付も外してあって中身が空になるときだけ** snippet ごと消し、`[id]` は `<ResourceDetail … />` の
+   自己終了タグにする。`items/ItemComments.svelte`、`src/lib/banto/commentsAdmin.ts`・`commentsMessages.ts`（と
+   それぞれの `*.test.ts`）を消し、`messages/{ja,en}.json` の `comments.*` と、`package.json` の
+   `@banto/comments` を消して `pnpm install`。`src/lib/resource/` の「書きかけ」の口
+   （`afterUnsaved.svelte.ts`、`after` の `setUnsaved`）はコアなので残す。e2e のコメントの場面
+   （`smoke` の 8e、`tests-public-viewer/with-login` の 1b・2a）は、依存が無ければ自分で飛ぶ。
+   `e2e/visual/comments-messages.spec.ts`（パネルの文言と axe）は消す。
 1. `core/migrations-sqlite/0027_record_comments.sql`・`core/migrations-postgres/0027_record_comments.sql` と、
    参加の組の `core/migrations-joiner-{sqlite,postgres}/0012_record_comments.sql` を消す。
    `scripts/lib/migration-sets.mjs`（1 つ）と `core/src/joiner_set_tests.rs`（1 つ）の印の区画を消す。
