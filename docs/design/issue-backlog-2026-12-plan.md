@@ -266,7 +266,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | B | [#1345](https://github.com/tyaro/banto/issues/1345) | マージ済み | [#1415](https://github.com/tyaro/banto/pull/1415) | 起動の確認は見送り。Firefox / WebKit の e2e は別の PR |
 | E | [#1347](https://github.com/tyaro/banto/issues/1347) | マージ済み | [#1417](https://github.com/tyaro/banto/pull/1417)、[#1419](https://github.com/tyaro/banto/pull/1419) | 商品一覧は横スクロールが再現せず変更なし |
 | E | [#1348](https://github.com/tyaro/banto/issues/1348) | マージ済み | [#1420](https://github.com/tyaro/banto/pull/1420)、[#1421](https://github.com/tyaro/banto/pull/1421) | KPI と途中の月 → 積み上げ棒を横向きに（名前を縮める案は読めず見送り）の 2 PR |
-| E | [#1350](https://github.com/tyaro/banto/issues/1350) | 設計を決定（実装はこれから） | 設計: [#1502](https://github.com/tyaro/banto/pull/1502) | 設計: [chart-table-design](chart-table-design.md)。PR は 3 つに分ける |
+| E | [#1350](https://github.com/tyaro/banto/issues/1350) | 完了 | [#1502](https://github.com/tyaro/banto/pull/1502)（設計）・[#1503](https://github.com/tyaro/banto/pull/1503)・[#1504](https://github.com/tyaro/banto/pull/1504)・[#1505](https://github.com/tyaro/banto/pull/1505) | 設計: [chart-table-design](chart-table-design.md) |
 | F | [#1354](https://github.com/tyaro/banto/issues/1354) | マージ済み | [#1422](https://github.com/tyaro/banto/pull/1422) | チェックボックスは CSV 出力ができる一覧・人すべてに出す（閲覧者も） |
 | F | [#1359](https://github.com/tyaro/banto/issues/1359) | マージ済み | [#1423](https://github.com/tyaro/banto/pull/1423) | 詳細のボタンと行の右クリックメニュー。定義の `duplicate` で有効にする |
 | F | [#1352](https://github.com/tyaro/banto/issues/1352) | マージ済み | [#1424](https://github.com/tyaro/banto/pull/1424) | 対応は成功したときだけ端末に覚える（ユーザー・一覧ごと）。ID は `id` の見出し以外では自動で選ばず、覚えない |

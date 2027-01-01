@@ -20,6 +20,7 @@
 	import { ROW_READ_LIMIT, rowsTruncated } from '#lib/resource/rowLimit.js';
 	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
+	import { settings } from '#lib/settings.svelte.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import type { Item } from '#lib/banto/sampleData.js';
 	import {
@@ -95,6 +96,7 @@
 				<p class="card-caption">{m['chartGallery.comboCaption']()}</p>
 				<ComboChart
 					messages={chartMessages()}
+					tableToggle={!settings.kiosk}
 					data={monthlyAvg}
 					x={(row) => row.month}
 					bars={[
@@ -112,6 +114,7 @@
 				<p class="card-caption">{m['chartGallery.heatmapCaption']()}</p>
 				<Heatmap
 					messages={chartMessages()}
+					tableToggle={!settings.kiosk}
 					data={weekdayHeat}
 					x={(row) => row.month}
 					y={(row) => weekdayLabel(row.weekday)}
@@ -140,6 +143,7 @@
 				<p class="card-caption">{m['chartGallery.radarCaption']()}</p>
 				<RadarChart
 					messages={chartMessages()}
+					tableToggle={!settings.kiosk}
 					data={topCategories}
 					axis={(row) => row.category}
 					series={[
@@ -163,6 +167,7 @@
 				<p class="card-caption">{m['chartGallery.categoryTrendCaption']()}</p>
 				<StackedAreaChart
 					messages={chartMessages()}
+					tableToggle={!settings.kiosk}
 					data={categoryTrend.rows}
 					x={(row) => row.month}
 					series={categoryTrend.categories.map((c) => ({
@@ -181,6 +186,7 @@
 				<p class="card-caption">{m['chartGallery.scheduleCaption']()}</p>
 				<GanttChart
 					messages={chartMessages()}
+					tableToggle={!settings.kiosk}
 					tasks={schedule.tasks}
 					label={m['chartGallery.scheduleAria']()}
 					today={schedule.today}

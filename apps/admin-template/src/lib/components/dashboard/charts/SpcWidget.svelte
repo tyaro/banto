@@ -7,6 +7,7 @@
 	import { BoxPlot, downloadSvg, Histogram, ParetoChart } from '@banto/charts';
 	import { categoryCounts, priceByCategoryGroups, priceValues } from '#lib/banto/dashboard.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { settings } from '#lib/settings.svelte.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import { formatLocale } from '#lib/banto/displayLanguage.js';
@@ -23,6 +24,8 @@
 	// grabs it with a plain DOM query on the wrapping element instead (the
 	// pattern `core/export.ts`'s doc comment describes for "利用側").
 	let histogramWrapper: HTMLElement | undefined = $state();
+	// The table view takes the chart's `<svg>` out of the DOM: nothing to export then.
+	let histogramTableOpen = $state(false);
 	function exportHistogram(): void {
 		const svg = histogramWrapper?.querySelector('svg');
 		if (svg) downloadSvg(svg, 'price-histogram.svg');
@@ -36,12 +39,19 @@
 	<section class="spc-chart" bind:this={histogramWrapper}>
 		<div class="spc-chart-header">
 			<h3>{m['dashboard.spcHistogramTitle']()}</h3>
-			<button type="button" class="export-btn" onclick={exportHistogram}>
+			<button
+				type="button"
+				class="export-btn"
+				disabled={histogramTableOpen}
+				onclick={exportHistogram}
+			>
 				{m['dashboard.svgExport']()}
 			</button>
 		</div>
 		<Histogram
 			messages={chartMessages()}
+			tableToggle={!settings.kiosk}
+			onTableOpenChange={(open) => (histogramTableOpen = open)}
 			values={prices}
 			label={m['dashboard.spcHistogramAria']()}
 			height={220}
@@ -54,6 +64,7 @@
 		<h3>{m['dashboard.spcParetoTitle']()}</h3>
 		<ParetoChart
 			messages={chartMessages()}
+			tableToggle={!settings.kiosk}
 			items={paretoItems}
 			label={m['dashboard.spcParetoAria']()}
 			height={220}
@@ -64,6 +75,7 @@
 		<h3>{m['dashboard.spcBoxTitle']()}</h3>
 		<BoxPlot
 			messages={chartMessages()}
+			tableToggle={!settings.kiosk}
 			groups={boxGroups}
 			label={m['dashboard.spcBoxAria']()}
 			height={220}
@@ -124,7 +136,12 @@
 			color var(--banto-duration-fast) var(--banto-ease-out);
 	}
 
-	.export-btn:hover {
+	.export-btn:disabled {
+		cursor: default;
+		opacity: 0.6;
+	}
+
+	.export-btn:hover:not(:disabled) {
 		border-color: var(--banto-primary);
 		color: var(--banto-primary);
 	}

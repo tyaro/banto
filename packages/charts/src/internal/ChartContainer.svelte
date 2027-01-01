@@ -155,7 +155,9 @@
 		padding-top: var(--banto-space-1);
 	}
 
+	/* The small control height: a finger can hit it under the touch density. */
 	.table-toggle {
+		min-height: var(--banto-control-height-sm, 28px);
 		padding: var(--banto-space-1) var(--banto-space-2);
 		font-size: var(--banto-font-size-sm);
 		line-height: 1;

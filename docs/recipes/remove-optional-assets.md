@@ -170,6 +170,7 @@ dock の高さも 1 行ぶん = 300px になる。`dashboardLayout.ts`）。dock
 `messages/{ja,en}.json` の `chartGallery.*`・`nav.chartGallery` を外す。
 チャートの文言の束 `src/lib/banto/chartMessages.ts`（と試験の `chartMessages.test.ts`・
 `e2e/visual/chart-messages.spec.ts`）と、`messages/{ja,en}.json` の `charts.*` も外す。
+表の切り替えの試験 `e2e/demo/chart-table.spec.ts` も消す（dock だけを外すときは、`[scaffold:dock]` の印の間を消す）。
 テーマを試すページ `src/routes/(app)/theme-lab/` は残し、チャートの部分だけを外す
 （`ThemeLabCharts.svelte` の削除、`+page.svelte` の `ThemeLabCharts` の import と
 `[scaffold:charts]` の印で挟んだ節、`messages/{ja,en}.json` の `themeLab.charts.*`）。

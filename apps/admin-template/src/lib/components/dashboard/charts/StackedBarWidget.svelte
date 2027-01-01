@@ -3,6 +3,7 @@
 	import { BarChart } from '@banto/charts';
 	import { stockByCategoryPriceBand } from '#lib/banto/dashboard.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { settings } from '#lib/settings.svelte.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import type { DashboardWidgetProps } from '#lib/banto/dashboardWidgets.js';
@@ -19,6 +20,7 @@
 	{#snippet children(chartHeight)}
 		<BarChart
 			messages={chartMessages()}
+			tableToggle={!settings.kiosk}
 			data={categoryPriceBand}
 			category={(row) => row.category}
 			series={[

@@ -1,0 +1,4 @@
+- feat(template): ダッシュボードとチャート見本のチャートを「表で見る」に対応させた（#1350）。グラフの下のボタンを押すと、同じ場所の表で値を読める（ゲージと KPI の帯の Sparkline は対象外）。全画面の表示（キオスク）ではボタンを出さない。別ウィンドウの SPC は、ヒストグラムを表で出している間「SVGエクスポート」が使えない。あわせて `@banto/charts` の表のボタンを高くし（`--banto-control-height-sm`。標準 28px、タッチ向けの密度 40px）、低いグラフや狭い枠でも表の見出しと 2 行ぶんの高さを取るようにした（足りないときは、表がグラフより高くなる。見出しと行は折り返さない）。更新を止めている間は、表の読み上げの名前に「更新を止めています」が付く。
+  - **消費側への注意**: 版を上げるだけでは、チャートの見た目は変わらない（`tableToggle` を渡したチャートだけが対象）。
+  - **A（パッケージ）**: `@banto/charts` の `internal/ChartContainer.svelte`・`internal/ChartTable.svelte`。
+  - **B（コピーしたテンプレート）**: 取り込まなくても動きは変わらない。同じようにするときは、`src/lib/components/dashboard/charts/` の 7 つのウィジェット（`MonthlyWidget`・`CategoryStockWidget`・`PriceBucketsWidget`・`ScatterWidget`・`StackedBarWidget`・`TrendWidget`・`SpcWidget`）と `src/routes/(app)/chart-gallery/+page.svelte` の各チャートに `tableToggle={!settings.kiosk}` を足し、`SpcWidget.svelte` の書き出しボタンを `onTableOpenChange` で `disabled` にする。チャートの下にボタンの行が増えるので、画面の基準画像を持つアプリは撮り直す。
