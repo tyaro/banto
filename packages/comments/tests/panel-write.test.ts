@@ -269,8 +269,44 @@ describe('CommentsPanel late answer of a create', () => {
 		await flush();
 		create[0].resolve(row(3, { body: 'new' }));
 		await flush();
+		// It may be deleted again: not shown before a read says that it is there.
+		expect(shownIds()).toEqual([2, 1]);
 		expect(list).toHaveLength(3);
-		// It was deleted again.
+		list[2].resolve(page([3, 2, 1]));
+		await flush();
+		expect(shownIds()).toEqual([3, 2, 1]);
+	});
+
+	it.each(['after that list', 'while that list is on its way'])(
+		'does not show it when the read that should confirm it fails: answer %s',
+		async (order) => {
+			const { list, create } = await sent();
+			if (order === 'after that list') {
+				list[1].resolve(page([2, 1]));
+				await flush();
+				create[0].resolve(row(3, { body: 'new' }));
+			} else {
+				create[0].resolve(row(3, { body: 'new' }));
+				await flush();
+				list[1].resolve(page([2, 1]));
+			}
+			await flush();
+			expect(list).toHaveLength(3);
+			list[2].reject(new Error('offline'));
+			await flush();
+			expect(shownIds()).toEqual([2, 1]);
+			expect(alerts()).toEqual(['最新のコメントを読み込めませんでした: offline']);
+		}
+	);
+
+	it('does not bring it back when a later list no longer has it', async () => {
+		const { list, create, rerender } = await sent();
+		list[1].resolve(page([3, 2, 1]));
+		await flush();
+		await rerender({ revision: 2 });
+		await flush();
+		create[0].resolve(row(3, { body: 'new' }));
+		await flush();
 		list[2].resolve(page([2, 1]));
 		await flush();
 		expect(shownIds()).toEqual([2, 1]);

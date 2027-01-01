@@ -203,8 +203,8 @@
 	/** The read that has not started yet: a request for another one joins it. */
 	let queued: Promise<ReadOutcome> | null = null;
 	let overlay: LocalWrite[] = [];
-	/** Counts the reads that replaced the list. */
-	let listsShown = 0;
+	/** Counts the reads from the top, when they start. */
+	let readsStarted = 0;
 
 	function commit(write: LocalWrite): void {
 		overlay.push(write);
@@ -212,15 +212,16 @@
 	}
 
 	/**
-	 * The answer of a create or an update. It may come late: after a list that
-	 * is newer than the write, in which the comment is gone again. `since` is
-	 * `listsShown` from when the write was sent.
+	 * The answer of a create or an update. `since` is `readsStarted` from when
+	 * the write was sent: a read that started later may be newer than the write,
+	 * and a comment it does not have may be deleted again. So a new comment is
+	 * added at once only when there was no such read; otherwise a read adds it.
 	 */
 	function commitAnswer(type: 'create' | 'update', row: CommentRow, since: number): void {
+		const late = since !== readsStarted;
 		const known = rows.some((entry) => entry.id === row.id);
-		commit({ type, row });
-		// Which of the two is newer is not known: one more read settles it.
-		if (!known && (type === 'update' || since !== listsShown)) void requestRefresh();
+		commit({ type: late ? 'update' : type, row });
+		if (!known && (type === 'update' || late)) void requestRefresh();
 	}
 
 	/** Replaces the list in one step. A focus on something that goes away is not lost. */
@@ -228,7 +229,6 @@
 		const focused = document.activeElement;
 		const inList = !!focused && !!listArea?.contains(focused);
 		const inEditor = inList && !!focused.closest('.editor');
-		listsShown++;
 		rows = next;
 		hasMore = more;
 		status = nextStatus;
@@ -260,6 +260,7 @@
 		// comment being edited, so that one further down is not taken for gone.
 		const shown = status === 'ready' ? oldestId(rows) : undefined;
 		const through = editing ? Math.min(editing.id, shown ?? editing.id) : shown;
+		readsStarted++;
 		overlay = [];
 		try {
 			const page = await readThrough(
@@ -416,7 +417,7 @@
 		const sameRecord = trackRecord();
 		const token = ++sendToken;
 		const sent = draft;
-		const since = listsShown;
+		const since = readsStarted;
 		sending = true;
 		draftFailure = null;
 		try {
@@ -497,7 +498,7 @@
 		}
 		const { session, id, version } = edit;
 		const owner = currentClient;
-		const since = listsShown;
+		const since = readsStarted;
 		const sameRecord = trackRecord();
 		/** The edit this save belongs to, while it is still the one on screen. */
 		const mine = () => (sameRecord() && editing?.session === session ? editing : null);
