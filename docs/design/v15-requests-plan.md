@@ -1,7 +1,7 @@
-# LEAPS からの要望 6 件の対応計画
+# 利用側の業務アプリからの要望 6 件の対応計画
 
 状態: #1299・#1298・#1294・#1295・#1297 の初版を実装。#1296 は登録端末の自動復帰だけでよいとの確認により保留。
-[利用方法と制限](../recipes/leaps-features.md)・[認証設計](leaps-auth-design.md)・[ADR-0045](../adr/0045-lan-principals.md)を参照。
+[利用方法と制限](../recipes/v15-features.md)・[認証設計](lan-auth-design.md)・[ADR-0045](../adr/0045-lan-principals.md)を参照。
 
 当初の計画からの変更点は以下のとおり。
 

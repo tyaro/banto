@@ -2,7 +2,7 @@
 
 > English: [0045-lan-principals.en.md](0045-lan-principals.en.md)
 
-状態: Proposed（#1294・#1295・#1296）。[設定例](../recipes/leaps-features.md)
+状態: Proposed（#1294・#1295・#1296）。[設定例](../recipes/v15-features.md)
 
 ## 背景
 

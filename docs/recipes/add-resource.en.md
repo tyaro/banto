@@ -88,7 +88,7 @@ generated files and the anchor table are in the Japanese
 ### Accepting machine tokens (`machineTokens`)
 
 With `"machineTokens": true` these routes of the resource also accept a machine token (#1295; the
-server needs `BANTO_MACHINE_TOKENS=1`, see [leaps-features.md](leaps-features.md), in Japanese):
+server needs `BANTO_MACHINE_TOKENS=1`, see [v15-features.md](v15-features.md), in Japanese):
 
 | Operation                                             | Required role    |
 | ----------------------------------------------------- | ---------------- |
