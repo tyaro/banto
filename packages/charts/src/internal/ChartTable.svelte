@@ -163,10 +163,11 @@
 		overflow: auto;
 	}
 
+	/* Drawn outside the box: the sticky header row would cover an inset outline. */
 	.table-scroll:focus-visible,
 	.page-button:focus-visible {
 		outline: var(--banto-border-width-strong) solid var(--banto-primary-hover);
-		outline-offset: calc(-1 * var(--banto-border-width-strong));
+		outline-offset: 0;
 	}
 
 	.empty-state {
