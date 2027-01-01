@@ -5,18 +5,24 @@
  * record asks first; the form's own "unsaved" notice does not (nothing the
  * save button would save).
  *
+ * What a panel has SENT and awaits the answer of is `sending`, apart from
+ * that: it cannot be called off, so the drawer waits for it, like for the
+ * form's own save, instead of offering to discard it.
+ *
  * A panel names itself (`source`), so several panels do not clear each other,
  * and says `false` again when it has nothing left or goes away.
  */
-import { SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 
-/** The function a panel in `after` is handed. */
-export type SetAfterUnsaved = (source: string, unsaved: boolean) => void;
+/** The function a panel in `after` is handed. It tells the whole state each time. */
+export type SetAfterUnsaved = (source: string, unsaved: boolean, sending?: boolean) => void;
 
 export interface AfterUnsaved {
 	set: SetAfterUnsaved;
-	/** Some panel holds something unsent. Reactive. */
+	/** Some panel holds something unsent, or awaits an answer. Reactive. */
 	readonly pending: boolean;
+	/** Some panel awaits the answer to what it sent. Reactive. */
+	readonly sending: boolean;
 	/** The panels are not on screen any more. */
 	clear(): void;
 	/** The record is gone: nothing is left to lose, now or later. */
@@ -24,15 +30,19 @@ export interface AfterUnsaved {
 }
 
 export function createAfterUnsaved(): AfterUnsaved {
-	const sources = new SvelteSet<string>();
+	/** The panels that hold something; the value: whether it was sent. */
+	const sources = new SvelteMap<string, boolean>();
 	let closed = false;
 	return {
-		set(source, unsaved) {
-			if (unsaved && !closed) sources.add(source);
+		set(source, unsaved, sending = false) {
+			if ((unsaved || sending) && !closed) sources.set(source, sending);
 			else sources.delete(source);
 		},
 		get pending() {
 			return sources.size > 0;
+		},
+		get sending() {
+			return [...sources.values()].includes(true);
 		},
 		clear() {
 			sources.clear();

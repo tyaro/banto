@@ -57,6 +57,8 @@ pub async fn authorize_attachment_read(
             match parents.resources.reports.get(id).await {
                 Ok(report) => Ok(!report.draft
                     || caller.role.at_least(Role::Admin)
+                    // ユーザー名は、消して作り直すと別の人になる。名前を使い回すなら、
+                    // `AttachmentCaller` に `uid` を足して比べる（add-comment-target.md の 2）。
                     || report.created_by.as_deref() == Some(caller.username)),
                 // 存在しない親は「見えない」と同じ答えにする。
                 Err(BantoError::NotFound { .. }) => Ok(false),

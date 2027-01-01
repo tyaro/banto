@@ -144,7 +144,8 @@
 		 * of a failed upload), so a panel of the same files should stay out.
 		 * `setUnsaved`: a panel that holds something not sent yet (a comment
 		 * being written) says so, and leaving the record asks first
-		 * (`afterUnsaved.svelte.ts`).
+		 * (`afterUnsaved.svelte.ts`). What it has sent and awaits the answer of
+		 * goes in as `sending`: the drawer waits for that.
 		 */
 		after?: Snippet<
 			[{ id: number; canWrite: boolean; filesInForm: boolean; setUnsaved: SetAfterUnsaved }]
@@ -286,15 +287,22 @@
 		isSaving
 	});
 	/** The form's own part of `guard.pending`: what "save" would save, or is saving. */
-	const formPending = () => formDirty() || isSaving();
+	const formPending = () => formDirty() || formSaving();
 
 	/**
 	 * #591: whether closing / switching away now would drop something - an
 	 * unsaved edit or a save still in flight (the same test as the leave
 	 * guard above). The drawer's host asks before it closes or moves.
 	 */
-	/** #591 review: a save is in flight - the host waits instead of offering to discard it. */
+	/**
+	 * #591 review: a save is in flight - the form's, or what a panel in `after`
+	 * sent - and the host waits instead of offering to discard it.
+	 */
 	export function isSaving(): boolean {
+		return formSaving() || afterUnsaved.sending;
+	}
+
+	function formSaving(): boolean {
 		return (formResource?.saving ?? false) || rereading;
 	}
 

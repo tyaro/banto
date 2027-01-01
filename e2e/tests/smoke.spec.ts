@@ -5203,7 +5203,23 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await page.getByLabel('在庫').fill(String(ITEM_STOCK));
 		await page.getByRole('button', { name: '保存' }).click();
 		await expect(page).toHaveURL(/\/items$/);
-		await applyColumnFilter(page, '商品名', itemName);
+		// A second row of the same filter: a record the drawer can move to.
+		const neighbourId = await page.evaluate(async (name) => {
+			const token =
+				localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+			const res = await fetch('/api/items', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'X-Banto-Client': 'banto',
+					Authorization: `Bearer ${token}`
+				},
+				body: JSON.stringify({ name, price: 1, stock: 1 })
+			});
+			if (!res.ok) throw new Error(`create failed: ${res.status}`);
+			return ((await res.json()) as { id: number }).id;
+		}, `E2E隣の商品-${stamp}`);
+		await applyColumnFilter(page, '商品名', String(stamp));
 		const itemId = await rowItemId(rowWithText(page, itemName));
 		const href = `/items/${itemId}`;
 
@@ -5350,6 +5366,58 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await discard.getByRole('button', { name: '変更を取り消す', exact: true }).click();
 			await expect(drawer).toBeHidden();
 
+			// Sent and not answered yet: "discard" would be a lie (it lands all
+			// the same), so the drawer stays without asking, also with an emptied
+			// field and for the move to another record. Then it closes.
+			const sentText = `送信中-${stamp}`;
+			const resentText = `保存中-${stamp}`;
+			const again = await openInDrawer(page, rowWithText(page, itemName), itemId);
+			const close = again.getByRole('button', { name: '閉じる', exact: true }).first();
+			// Newest first or last: one of the two has a record to go to.
+			const move = again
+				.getByRole('button', { name: /^(前|次)の行/ })
+				.and(again.locator('button:enabled'))
+				.first();
+			await expect(move).toBeVisible();
+			for (const method of ['POST', 'PUT']) {
+				let release = () => {};
+				const held = new Promise<void>((resolve) => (release = resolve));
+				let arrived = () => {};
+				const onItsWay = new Promise<void>((resolve) => (arrived = resolve));
+				await page.route(/\/api\/comments(\/\d+)?$/, async (route) => {
+					if (route.request().method() === method) {
+						arrived();
+						await held;
+					}
+					await route.continue();
+				});
+				if (method === 'POST') {
+					await composerOf(again).fill(sentText);
+					await panelOf(again).getByRole('button', { name: '書き込む', exact: true }).click();
+					await onItsWay;
+					await composerOf(again).fill('');
+				} else {
+					await commentOf(again, sentText)
+						.getByRole('button', { name: /: 編集$/ })
+						.click();
+					await panelOf(again)
+						.getByRole('textbox', { name: /のコメントを編集$/ })
+						.fill(resentText);
+					await panelOf(again).getByRole('button', { name: '保存', exact: true }).click();
+					await onItsWay;
+				}
+				await close.click();
+				await move.click();
+				await expect(again).toBeVisible();
+				await expect(discard).toHaveCount(0);
+				release();
+				await expect(commentOf(again, method === 'POST' ? sentText : resentText)).toBeVisible();
+				await page.unroute(/\/api\/comments(\/\d+)?$/);
+			}
+			await close.click();
+			await expect(again).toBeHidden();
+			await expect(discard).toHaveCount(0);
+
 			// Deleting the record with a draft below it: the delete is confirmed,
 			// the move to the list is not asked about (the record is gone).
 			await page.goto(href);
@@ -5366,15 +5434,21 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			dialogs.stop();
 			try {
 				for (const context of contexts) await context.close();
-				await page.evaluate(async (id) => {
-					const token =
-						localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
-					const res = await fetch(`/api/users/${id}`, {
-						method: 'DELETE',
-						headers: { 'X-Banto-Client': 'banto', Authorization: `Bearer ${token}` }
-					});
-					if (!res.ok) throw new Error(`delete editor failed: ${res.status}`);
-				}, editorId);
+				await page.evaluate(
+					async (paths) => {
+						const token =
+							localStorage.getItem('banto.auth.token') ??
+							sessionStorage.getItem('banto.auth.token');
+						for (const path of paths) {
+							const res = await fetch(path, {
+								method: 'DELETE',
+								headers: { 'X-Banto-Client': 'banto', Authorization: `Bearer ${token}` }
+							});
+							if (!res.ok) throw new Error(`delete ${path} failed: ${res.status}`);
+						}
+					},
+					[`/api/users/${editorId}`, `/api/items/${neighbourId}`]
+				);
 			} catch (error) {
 				// Rethrown below only when the test body itself passed.
 				cleanupError = error;

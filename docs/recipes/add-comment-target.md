@@ -100,10 +100,8 @@ pub async fn authorize_comment_read(
                 return Ok(false);
             };
             match parents.resources.reports.get(id).await {
-                // 欄の `draft`・`created_by` は例。
-                Ok(report) => Ok(!report.draft
-                    || caller.role.at_least(Role::Admin)
-                    || report.created_by.as_deref() == Some(caller.username)),
+                // 一覧・詳細の口と同じ関数を使う。
+                Ok(report) => Ok(reports::may_read(&report, caller.role, caller.own_uid())),
                 Err(BantoError::NotFound { .. }) => Ok(false),
                 Err(err) => Err(err),
             }
@@ -115,6 +113,19 @@ pub async fn authorize_comment_read(
 ```
 
 - 規則は親の読み取りの口（一覧・詳細）と同じにする。2 か所に書かず、関数 1 つを両方から呼ぶ。
+- **本人かどうかはユーザー名で決めない。** ユーザーを消して同じ名前で作り直すと、別の人が前の人の行と
+  コメントを読めてしまう。使い回されない ID（`users.account_uid`。`caller.own_uid()` が空でないものだけを返す）を
+  親の行にも保存して比べる。
+
+```rust
+// 欄の `draft`・`created_by_uid` は例。
+pub fn may_read(report: &Report, role: Role, uid: Option<&str>) -> bool {
+    // 両方あって同じときだけ本人。ID の無い古い行やセッションは、本人として扱わない。
+    let own = uid.is_some() && report.created_by_uid.as_deref() == uid;
+    !report.draft || role.at_least(Role::Admin) || own
+}
+```
+
 - `authorize_comment_write` は、親の**書き込み**の口と同じ規則にする。書く・直す・消すの全部が通り、
   先に読み取りの判定も通るので、読めない親には書けない。応答の `canEdit`・`canDelete` にも効く。
 - 返すのは `Ok(true)` か `Ok(false)`。`Err` は調べること自体の失敗だけ。
@@ -175,6 +186,7 @@ let detail = match deleted.trash_id {
 - 親が見える人は一覧と作成ができる。存在しない親は「見つからない」。
 - 見えない人は一覧・作成が「見つからない」、コメントの id を指定した編集・削除も「見つからない」
   （`comments_of_a_parent_out_of_reach_answer_like_none`）。
+- 行を作った人で決めるなら、その人を消して**同じユーザー名で作り直した人**には、親もコメントも「見つからない」。
 - 読めるが編集できない人は、一覧の `canEdit`・`canDelete` が `false` で、書けない。
 - ごみ箱を使わない削除（と足してあれば一括削除）で、コメントの行が無くなる
   （`a_delete_without_the_trash_takes_the_items_comments`）。

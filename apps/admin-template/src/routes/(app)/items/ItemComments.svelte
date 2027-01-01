@@ -56,9 +56,16 @@
 	onDestroy(followComments(RESOURCE, () => (changes += 1)));
 	// A change of what this session may do reads again too: `canEdit` /
 	// `canDelete` of the rows on screen are the server's answer for the old role.
-	const revision = $derived(`${changes}:${canWrite}`);
+	// An admin made an editor still writes, but deletes only its own.
+	const revision = $derived(
+		[changes, canWrite, sessionStore.role, ...sessionStore.permissions].join(':')
+	);
 
 	const SOURCE = 'comments';
+	// Plain variables: only the callbacks below read them.
+	let unsent = false;
+	let sending = false;
+	const report = () => setUnsaved(SOURCE, unsent, sending);
 	// The panel says `false` itself when it goes away; this covers a panel that never was mounted.
 	onDestroy(() => setUnsaved(SOURCE, false));
 </script>
@@ -73,7 +80,14 @@
 		{canWrite}
 		{revision}
 		formatDateTime={formatStoredDateTime}
-		ondirty={(dirty) => setUnsaved(SOURCE, dirty)}
+		ondirty={(dirty) => {
+			unsent = dirty;
+			report();
+		}}
+		onbusy={(busy) => {
+			sending = busy;
+			report();
+		}}
 		confirmDelete={(message) =>
 			confirmAction({
 				title: m['common.deleteConfirmTitle'](),
