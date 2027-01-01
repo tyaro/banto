@@ -42,7 +42,8 @@
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Legend from './internal/Legend.svelte';
 	import Tooltip from './internal/Tooltip.svelte';
-	import type { ChartMessages } from './messages';
+	import { seriesTable } from './core/table';
+	import { defaultChartMessages, type ChartMessages } from './messages';
 
 	interface ComboBarSeries<TRow> {
 		id: string;
@@ -78,6 +79,10 @@
 		markers?: EventMarker[];
 		/** i18n layer 1 (docs/conventions.md §13): overrides forwarded to `ChartContainer`'s empty-state text. Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
 	let {
@@ -93,8 +98,12 @@
 		margins,
 		bands = [],
 		markers = [],
-		messages = {}
+		messages = {},
+		tableToggle = false,
+		onTableOpenChange
 	}: Props = $props();
+
+	const t = $derived({ ...defaultChartMessages, ...messages });
 
 	const DEFAULT_MARGIN: ChartMargin = { top: 12, right: 16, bottom: 26, left: 48 };
 	// Left margin auto-expands to fit the y tick labels (never below the
@@ -183,24 +192,62 @@
 		hoveredIndex = indexFromX(localX, innerLeft, innerWidth);
 	}
 
+	// One value as text: the tooltip and the table view share it.
+	function valueText(value: number, format: (n: number) => string): string {
+		return Number.isFinite(value) ? format(value) : '-';
+	}
+
 	function tooltipRows(index: number): TooltipRow[] {
 		const barRows = bars.map((s, i) => ({
 			label: s.label,
-			value: Number.isFinite(barMatrix[index][i]) ? formatYValue(barMatrix[index][i]) : '-',
+			value: valueText(barMatrix[index][i], formatYValue),
 			colorVar: seriesColorVar(i)
 		}));
 		const lineRows = lines.map((s, i) => ({
 			label: s.label,
-			value: Number.isFinite(lineMatrix[index][i]) ? formatYValue(lineMatrix[index][i]) : '-',
+			value: valueText(lineMatrix[index][i], formatYValue),
 			colorVar: seriesColorVar(bars.length + i)
 		}));
 		return [...barRows, ...lineRows];
+	}
+
+	const tableModel = $derived.by(() => {
+		const barValues = barMatrix;
+		const lineValues = lineMatrix;
+		const format = formatYValue;
+		const barCount = bars.length;
+		return seriesTable({
+			x: categories,
+			formatX: formatXValue,
+			series: [...bars, ...lines],
+			cell: (s, r) =>
+				valueText(s < barCount ? barValues[r][s] : lineValues[r][s - barCount], format),
+			xHeader: t.tableCategory(),
+			seriesHeader: t.tableSeries(),
+			valueHeader: t.tableValue()
+		});
+	});
+
+	// The plot leaves the DOM with the table: no pointerleave would clear this.
+	function handleTableOpen(open: boolean) {
+		hoveredIndex = null;
+		onTableOpenChange?.(open);
 	}
 </script>
 
 <div class="banto-combochart">
 	<Legend items={legendItems} />
-	<ChartContainer {label} {height} empty={isEmpty} bind:width={plotWidth} {messages}>
+	<ChartContainer
+		{label}
+		{height}
+		empty={isEmpty}
+		bind:width={plotWidth}
+		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		tableStartPage="last"
+		onTableOpenChange={handleTableOpen}
+	>
 		{#snippet plot({ width, height: plotHeight })}
 			{@const m = plotMetrics(width, plotHeight)}
 			{@const valueScale = linearScale(

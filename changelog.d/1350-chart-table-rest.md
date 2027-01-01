@@ -1,0 +1,4 @@
+- feat(charts): `ComboChart`・`StackedAreaChart`・`RadarChart`・`Heatmap`・`Histogram`・`ParetoChart`・`BoxPlot`・`GanttChart` にも、値を表で読む切り替え（任意の prop `tableToggle`、既定 `false`。`onTableOpenChange(open)`）を足した（#1350）。値は吹き出しと同じ書式。積み上げ面の表には合計が付く（あわせて、正と負の値が混ざるときに、吹き出しの「合計」が誤っていたのを直した）。あわせて全種類の表に「更新を止める」を足した。表を開いている間にデータが変わると表の下に出て、止めている間は押した時点の内容のままになる（読んでいる行が古くなって消えない）。`tableToggle` を渡さなければ、見た目も DOM も変わらない。テンプレートの画面ではまだ有りにしていない。
+  - **消費側への注意**: `ChartMessages` に任意の項目が増えた（更新の一時停止と、ヒートマップ・ヒストグラム・箱ひげの列の見出し。既定は日本語）。`Required<ChartMessages>` を返すコードは、足さないと型検査が通らない（実行時の動きは変わらない）。表を出している間はグラフの `<svg>` が DOM から無くなるので、SVG を書き出すボタンがあるアプリで `tableToggle` を有りにするときは、`onTableOpenChange` を受けてそのボタンを使えなくする。
+  - **A（パッケージ）**: `@banto/charts` の `core/table.ts`・`internal/ChartTable.svelte`、8 種と既存 4 種のチャート、`messages.ts`。
+  - **B（コピーしたテンプレート）**: `src/lib/banto/chartMessages.ts` は `Required<ChartMessages>` を返すので、文言の追加が要る。合わせて `messages/ja.json`・`messages/en.json` の `charts.table*`。

@@ -136,14 +136,17 @@
 
 	// A missing or negative value draws no slice: '-'. Zero is a value.
 	const tableModel = $derived.by((): TableModel => {
-		const rowKey = tableRowKeys(categories);
+		const names = categories;
+		const list = values;
+		const format = formatValueDisplay;
+		const rowKey = tableRowKeys(names);
 		return {
 			columns: [{ label: t.tableCategory() }, { label: t.tableValue(), numeric: true }],
-			rowCount: data.length,
+			rowCount: names.length,
 			rowKey,
 			row: (i) => [
-				String(categories[i] ?? ''),
-				Number.isFinite(values[i]) && values[i] >= 0 ? formatValueDisplay(values[i]) : '-'
+				String(names[i] ?? ''),
+				Number.isFinite(list[i]) && list[i] >= 0 ? format(list[i]) : '-'
 			]
 		};
 	});

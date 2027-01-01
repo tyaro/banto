@@ -29,6 +29,7 @@
 	} from './core/labels';
 	import { DEFAULT_LABEL_FONT_SIZE, trackFontSize } from './internal/label-font';
 	import { stackSeries } from './core/stack';
+	import { seriesTable } from './core/table';
 	import { bandAreaPath, linePath, type Point } from './core/path';
 	import { everyNthIndex } from './core/ticks-time';
 	import { seriesColorVar } from './core/color';
@@ -62,6 +63,10 @@
 		margins?: Partial<ChartMargin>;
 		/** i18n layer 1 (docs/conventions.md §13): overrides for this component's visible strings (and `ChartContainer`'s empty-state text). Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
 	let {
@@ -74,7 +79,9 @@
 		locale,
 		formatX,
 		margins,
-		messages = {}
+		messages = {},
+		tableToggle = false,
+		onTableOpenChange
 	}: Props = $props();
 
 	// `messages` is merged with the defaults via `$derived`, so a parent that
@@ -213,24 +220,63 @@
 		hoveredIndex = null;
 	}
 
+	// One value as text: the tooltip and the table view share it.
+	function valueText(value: number, format: (n: number) => string): string {
+		return Number.isFinite(value) ? format(value) : '-';
+	}
+
+	// The sum of one x's values. Not the last segment's `end`: positive and negative
+	// values stack apart, so that is not the total when the signs are mixed.
+	function totalOf(row: number[]): number {
+		return row.reduce((sum, v) => (Number.isFinite(v) ? sum + v : sum), 0);
+	}
+
 	function tooltipRows(index: number): TooltipRow[] {
-		const rows: TooltipRow[] = series.map((s, i) => {
-			const raw = matrix[index][i];
-			return {
-				label: s.label,
-				value: Number.isFinite(raw) ? formatYValue(raw) : '-',
-				colorVar: seriesColorVar(i)
-			};
-		});
-		const last = segments[index][series.length - 1];
-		if (last) rows.push({ label: t.stackedAreaTotal(), value: formatYValue(last.end) });
+		const rows: TooltipRow[] = series.map((s, i) => ({
+			label: s.label,
+			value: valueText(matrix[index][i], formatYValue),
+			colorVar: seriesColorVar(i)
+		}));
+		if (rows.length > 0)
+			rows.push({ label: t.stackedAreaTotal(), value: formatYValue(totalOf(matrix[index])) });
 		return rows;
+	}
+
+	const tableModel = $derived.by(() => {
+		const values = matrix;
+		const format = formatYValue;
+		return seriesTable({
+			x: xLabels,
+			formatX: formatXValue,
+			series,
+			cell: (s, r) => valueText(values[r][s], format),
+			total: { label: t.stackedAreaTotal(), cell: (r) => format(totalOf(values[r])) },
+			xHeader: t.tableCategory(),
+			seriesHeader: t.tableSeries(),
+			valueHeader: t.tableValue()
+		});
+	});
+
+	// The plot leaves the DOM with the table: no pointerleave would clear this.
+	function handleTableOpen(open: boolean) {
+		hoveredIndex = null;
+		onTableOpenChange?.(open);
 	}
 </script>
 
 <div class="banto-stackedarea">
 	<Legend items={legendItems} />
-	<ChartContainer {label} {height} empty={isEmpty} bind:width={plotWidth} {messages}>
+	<ChartContainer
+		{label}
+		{height}
+		empty={isEmpty}
+		bind:width={plotWidth}
+		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		tableStartPage="last"
+		onTableOpenChange={handleTableOpen}
+	>
 		{#snippet plot()}
 			{@const m = metrics}
 			<!-- Gridlines + y ticks (recessive, rule 4). -->

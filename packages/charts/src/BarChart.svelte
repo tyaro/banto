@@ -390,17 +390,19 @@
 	}
 
 	// The series' own value (not the stacked offset), formatted as in the tooltip.
-	const tableModel = $derived(
-		seriesTable({
+	const tableModel = $derived.by(() => {
+		const values = matrix;
+		const format = formatValueDisplay;
+		return seriesTable({
 			x: categories,
 			formatX: (cat) => String(cat ?? ''),
 			series,
-			cell: (s, r) => (Number.isFinite(matrix[r][s]) ? formatValueDisplay(matrix[r][s]) : '-'),
+			cell: (s, r) => (Number.isFinite(values[r][s]) ? format(values[r][s]) : '-'),
 			xHeader: t.tableCategory(),
 			seriesHeader: t.tableSeries(),
 			valueHeader: t.tableValue()
-		})
-	);
+		});
+	});
 
 	// The marks leave the DOM with the table: no blur / pointerleave would clear these.
 	function handleTableOpen(open: boolean) {

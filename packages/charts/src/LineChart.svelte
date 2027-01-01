@@ -441,6 +441,7 @@
 	}
 
 	function tooltipRows(index: number): TooltipRow[] {
+		const valueText = valueTextOf();
 		return series.map((s, i) => ({
 			label: s.label,
 			value: valueText(i, index),
@@ -449,16 +450,19 @@
 	}
 
 	// One value of one series as text: the tooltip and the table view share it.
-	function valueText(seriesIndex: number, index: number): string {
-		const s = series[seriesIndex];
-		return formatTooltipValue(
-			seriesValues[seriesIndex][index],
-			{ id: s.id, label: s.label, axis: isRight(s) ? 'right' : 'left' },
-			index,
-			formatTooltip,
-			formatYValue,
-			formatYRightValue
-		);
+	// It holds the values and formatters of the moment it was made.
+	function valueTextOf(): (seriesIndex: number, index: number) => string {
+		const list = series.map((s) => ({
+			id: s.id,
+			label: s.label,
+			axis: isRight(s) ? ('right' as const) : ('left' as const)
+		}));
+		const values = seriesValues;
+		const custom = formatTooltip;
+		const left = formatYValue;
+		const right = formatYRightValue;
+		return (seriesIndex, index) =>
+			formatTooltipValue(values[seriesIndex][index], list[seriesIndex], index, custom, left, right);
 	}
 
 	const tableModel = $derived(
@@ -466,7 +470,7 @@
 			x: xLabels,
 			formatX: formatXValue,
 			series,
-			cell: valueText,
+			cell: valueTextOf(),
 			xHeader: t.tableCategory(),
 			seriesHeader: t.tableSeries(),
 			valueHeader: t.tableValue()

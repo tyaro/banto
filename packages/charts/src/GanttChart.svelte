@@ -22,6 +22,7 @@
 		type GanttSelection
 	} from './core/gantt';
 	import { seriesColorVar } from './core/color';
+	import { tableRowKeys, type TableModel } from './core/table';
 	import { leftMarginFor, rightMarginForLastTick, truncateLabel } from './core/labels';
 	import { DEFAULT_LABEL_FONT_SIZE, trackFontSize } from './internal/label-font';
 	import type { ChartMargin, TooltipRow } from './types';
@@ -52,6 +53,10 @@
 		margins?: Partial<ChartMargin>;
 		/** i18n layer 1 (docs/conventions.md §13): overrides for this component's visible strings (and `ChartContainer`'s empty-state text). Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
 	let {
@@ -64,7 +69,9 @@
 		locale,
 		today,
 		margins,
-		messages = {}
+		messages = {},
+		tableToggle = false,
+		onTableOpenChange
 	}: Props = $props();
 
 	// `messages` is merged with the defaults via `$derived`, so a parent that
@@ -181,6 +188,11 @@
 		if (focused === id) focused = null;
 	}
 
+	// A task's instants (ms) and progress as text: the tooltip and the table view share them.
+	function progressText(progress: number): string {
+		return `${Math.round(progress * 100)}%`;
+	}
+
 	function tooltipRows(index: number): TooltipRow[] {
 		const t = tasks[index];
 		const rows: TooltipRow[] = [
@@ -188,11 +200,45 @@
 			{ label: msg.ganttEnd(), value: formatDateValue(toMs(t.end)) }
 		];
 		if (Number.isFinite(t.progress ?? NaN))
-			rows.push({
-				label: msg.ganttProgress(),
-				value: `${Math.round((t.progress as number) * 100)}%`
-			});
+			rows.push({ label: msg.ganttProgress(), value: progressText(t.progress as number) });
 		return rows;
+	}
+
+	const tableModel = $derived.by((): TableModel => {
+		const format = formatDateValue;
+		const list = tasks.map((task) => ({
+			id: task.id,
+			label: task.label,
+			start: toMs(task.start),
+			end: toMs(task.end),
+			progress: task.progress ?? NaN
+		}));
+		const withProgress = list.some((task) => Number.isFinite(task.progress));
+		const date = (ms: number) => (Number.isFinite(ms) ? format(ms) : '-');
+		return {
+			columns: [
+				{ label: msg.tablePointName() },
+				{ label: msg.ganttStart() },
+				{ label: msg.ganttEnd() },
+				...(withProgress ? [{ label: msg.ganttProgress(), numeric: true }] : [])
+			],
+			rowCount: list.length,
+			rowKey: tableRowKeys(list.map((task) => task.id)),
+			row: (i) => {
+				const task = list[i];
+				const cells = [task.label, date(task.start), date(task.end)];
+				if (withProgress)
+					cells.push(Number.isFinite(task.progress) ? progressText(task.progress) : '-');
+				return cells;
+			}
+		};
+	});
+
+	// The marks leave the DOM with the table: no blur / pointerleave would clear these.
+	function handleTableOpen(open: boolean) {
+		pointed = null;
+		focused = null;
+		onTableOpenChange?.(open);
 	}
 </script>
 
@@ -204,6 +250,9 @@
 		empty={isEmpty}
 		bind:width={plotWidth}
 		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot()}
 			{@const m = metrics}

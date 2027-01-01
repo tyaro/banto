@@ -23,7 +23,8 @@
 	import { defaultNumberFormat } from './internal/format';
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Tooltip from './internal/Tooltip.svelte';
-	import type { ChartMessages } from './messages';
+	import type { TableModel } from './core/table';
+	import { defaultChartMessages, type ChartMessages } from './messages';
 
 	interface Props {
 		data: TRow[];
@@ -41,6 +42,10 @@
 		ramp?: string[];
 		/** i18n layer 1 (docs/conventions.md §13): overrides forwarded to `ChartContainer`'s empty-state text. Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
 	let {
@@ -53,8 +58,12 @@
 		formatValue,
 		locale,
 		ramp,
-		messages = {}
+		messages = {},
+		tableToggle = false,
+		onTableOpenChange
 	}: Props = $props();
+
+	const t = $derived({ ...defaultChartMessages, ...messages });
 
 	const formatValueDisplay = $derived(formatValue ?? defaultNumberFormat(locale));
 	const rampColors = $derived(ramp ?? [...SEQ_RAMP]);
@@ -96,10 +105,47 @@
 	function cellValue(xIndex: number, yIndex: number): number | undefined {
 		return grid.cells.get(heatmapCellKey(grid.xCats[xIndex], grid.yCats[yIndex]));
 	}
+
+	// The drawn cells only (long form), row by row as the chart lays them out.
+	const tableModel = $derived.by((): TableModel => {
+		const format = formatValueDisplay;
+		const cells: { x: string; y: string; value: number }[] = [];
+		for (const yCat of grid.yCats) {
+			for (const xCat of grid.xCats) {
+				const v = grid.cells.get(heatmapCellKey(xCat, yCat));
+				if (v !== undefined) cells.push({ x: xCat, y: yCat, value: v });
+			}
+		}
+		return {
+			columns: [
+				{ label: t.tableYCategory() },
+				{ label: t.tableXCategory() },
+				{ label: t.tableValue(), numeric: true }
+			],
+			rowCount: cells.length,
+			rowKey: (i) => JSON.stringify([cells[i].y, cells[i].x]),
+			row: (i) => [cells[i].y, cells[i].x, format(cells[i].value)]
+		};
+	});
+
+	// The plot leaves the DOM with the table: no pointerleave would clear this.
+	function handleTableOpen(open: boolean) {
+		hovered = null;
+		onTableOpenChange?.(open);
+	}
 </script>
 
 <div class="banto-heatmap">
-	<ChartContainer {label} {height} empty={isEmpty} bind:width={plotWidth} {messages}>
+	<ChartContainer
+		{label}
+		{height}
+		empty={isEmpty}
+		bind:width={plotWidth}
+		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		onTableOpenChange={handleTableOpen}
+	>
 		{#snippet plot({ width, height: plotHeight })}
 			{@const m = plotMetrics(width, plotHeight)}
 			{@const xScale = bandScale(grid.xCats.length, [m.innerLeft, m.innerLeft + m.innerWidth], 0)}

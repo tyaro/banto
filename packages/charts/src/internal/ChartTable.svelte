@@ -3,6 +3,9 @@
 	 * The table view of a chart (#1350): takes the chart's place at the same
 	 * `height`, scrolls inside it and pages long data. Only the shown page's rows
 	 * are built. Nothing here is a live region.
+	 *
+	 * Once the data changed while open, a button offers to stop the updates: the
+	 * table then keeps the model (a snapshot), and the height, of that moment.
 	 */
 	import { untrack } from 'svelte';
 	import {
@@ -29,22 +32,32 @@
 	const uid = $props.id();
 	const captionId = `${uid}-caption`;
 
-	// Not the chart's own `empty`: values that draw nothing (a pie of zeros) are still listed.
-	const empty = $derived(model.rowCount === 0);
+	let paused = $state.raw<{ model: TableModel; zoomed: boolean; height: number } | null>(null);
+	const shown = $derived(paused ?? { model, zoomed, height });
 
-	const pageSize = $derived(tablePageSize(model.columns.length));
-	const pageCount = $derived(tablePageCount(model.rowCount, pageSize));
+	// Stays true once set, so a focused button never vanishes.
+	let changed = $state(false);
+	const opened = untrack(() => model);
+	$effect.pre(() => {
+		if (model !== opened) changed = true;
+	});
+
+	// Not the chart's own `empty`: values that draw nothing (a pie of zeros) are still listed.
+	const empty = $derived(shown.model.rowCount === 0);
+
+	const pageSize = $derived(tablePageSize(shown.model.columns.length));
+	const pageCount = $derived(tablePageCount(shown.model.rowCount, pageSize));
 
 	// Seeds only: the effect below owns later changes.
 	let seenCount = untrack(() => pageCount);
 	let page = $state(untrack(() => (startPage === 'last' ? seenCount - 1 : 0)));
 	const current = $derived(Math.min(page, pageCount - 1));
 
-	const range = $derived(tablePageRange(current, pageSize, model.rowCount));
+	const range = $derived(tablePageRange(current, pageSize, shown.model.rowCount));
 	const rows = $derived.by(() => {
 		const result: { key: string; cells: string[] }[] = [];
 		for (let i = range[0]; i < range[1]; i++) {
-			result.push({ key: model.rowKey(i), cells: model.row(i) });
+			result.push({ key: shown.model.rowKey(i), cells: shown.model.row(i) });
 		}
 		return result;
 	});
@@ -82,7 +95,7 @@
 	}
 </script>
 
-<div class="chart-table" style:height={`${height}px`}>
+<div class="chart-table" style:height={`${shown.height}px`}>
 	<!-- The scroll area is a Tab stop so the keyboard can scroll it. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
@@ -100,7 +113,7 @@
 				<caption id={captionId}>{label}</caption>
 				<thead>
 					<tr>
-						{#each model.columns as column, c (c)}
+						{#each shown.model.columns as column, c (c)}
 							<th scope="col" class={{ numeric: column.numeric }}>{column.label}</th>
 						{/each}
 					</tr>
@@ -110,9 +123,9 @@
 						<tr>
 							{#each row.cells as cell, c (c)}
 								{#if c === 0}
-									<th scope="row" class={{ numeric: model.columns[c]?.numeric }}>{cell}</th>
+									<th scope="row" class={{ numeric: shown.model.columns[c]?.numeric }}>{cell}</th>
 								{:else}
-									<td class={{ numeric: model.columns[c]?.numeric }}>{cell}</td>
+									<td class={{ numeric: shown.model.columns[c]?.numeric }}>{cell}</td>
 								{/if}
 							{/each}
 						</tr>
@@ -121,12 +134,31 @@
 			</table>
 		{/if}
 	</div>
-	{#if !empty}
+	{#if !empty || changed}
 		<div class="table-pager">
 			<span class="table-range">
-				{(zoomed ? t.tableRangeZoomed : t.tableRange)(model.rowCount, range[0] + 1, range[1])}
+				{#if !empty}
+					{(shown.zoomed ? t.tableRangeZoomed : t.tableRange)(
+						shown.model.rowCount,
+						range[0] + 1,
+						range[1]
+					)}
+				{/if}
+				{#if paused}
+					<span class="table-paused">{t.tablePaused()}</span>
+				{/if}
 			</span>
-			{#if pageCount > 1}
+			{#if changed}
+				<button
+					type="button"
+					class="pause-button"
+					aria-pressed={paused !== null}
+					onclick={() => (paused = paused ? null : { model, zoomed, height })}
+				>
+					{t.tablePause()}
+				</button>
+			{/if}
+			{#if !empty && pageCount > 1}
 				<button
 					bind:this={prevButton}
 					type="button"
@@ -166,7 +198,8 @@
 
 	/* Drawn outside the box: the sticky header row would cover an inset outline. */
 	.table-scroll:focus-visible,
-	.page-button:focus-visible {
+	.page-button:focus-visible,
+	.pause-button:focus-visible {
 		outline: var(--banto-border-width-strong) solid var(--banto-primary-hover);
 		outline-offset: 0;
 	}
@@ -234,7 +267,8 @@
 		font-variant-numeric: tabular-nums;
 	}
 
-	.page-button {
+	.page-button,
+	.pause-button {
 		padding: var(--banto-space-1) var(--banto-space-2);
 		font-size: var(--banto-font-size-sm);
 		color: var(--banto-text);
@@ -242,6 +276,18 @@
 		border: var(--banto-border-width) solid var(--banto-border);
 		border-radius: var(--banto-radius);
 		cursor: pointer;
+	}
+
+	.table-paused {
+		display: inline-block;
+		margin-left: var(--banto-space-2);
+		color: var(--banto-text);
+	}
+
+	.pause-button[aria-pressed='true'] {
+		color: var(--banto-on-solid);
+		background: var(--banto-primary-solid);
+		border-color: var(--banto-primary-solid);
 	}
 
 	.page-button[aria-disabled='true'] {

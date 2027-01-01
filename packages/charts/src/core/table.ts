@@ -19,6 +19,11 @@ export interface TableColumn {
 	numeric?: boolean;
 }
 
+/**
+ * A snapshot: `rowKey` / `row` read only data and formatters taken when the
+ * model was built (copy `$derived` / prop values into locals), never live state.
+ * The view keeps an old model while updates are paused.
+ */
 export interface TableModel {
 	columns: readonly TableColumn[];
 	rowCount: number;
@@ -65,32 +70,51 @@ export interface SeriesTableOptions {
 	/** Column headers of the long form. */
 	seriesHeader: string;
 	valueHeader: string;
+	/** A total per x: a last column, or a last row of each x in the long form. */
+	total?: { label: string; cell: (rowIndex: number) => string };
 }
 
 /** One column per series; above `TABLE_WIDE_SERIES`, the long form "x, series, value". */
 export function seriesTable(o: SeriesTableOptions): TableModel {
-	const xKey = tableRowKeys(o.x);
-	const count = o.series.length;
+	const { x, formatX, cell, total } = o;
+	const series = o.series.map(({ id, label }) => ({ id, label }));
+	const xKey = tableRowKeys(x);
+	const count = series.length;
 	if (count <= TABLE_WIDE_SERIES) {
 		return {
-			columns: [{ label: o.xHeader }, ...o.series.map((s) => ({ label: s.label, numeric: true }))],
-			rowCount: count === 0 ? 0 : o.x.length,
+			columns: [
+				{ label: o.xHeader },
+				...series.map((s) => ({ label: s.label, numeric: true })),
+				...(total ? [{ label: total.label, numeric: true }] : [])
+			],
+			rowCount: count === 0 ? 0 : x.length,
 			rowKey: xKey,
-			row: (r) => [o.formatX(o.x[r]), ...o.series.map((_, s) => o.cell(s, r))]
+			row: (r) => [
+				formatX(x[r]),
+				...series.map((_, s) => cell(s, r)),
+				...(total ? [total.cell(r)] : [])
+			]
 		};
 	}
+	const perX = total ? count + 1 : count;
 	return {
 		columns: [
 			{ label: o.xHeader },
 			{ label: o.seriesHeader },
 			{ label: o.valueHeader, numeric: true }
 		],
-		rowCount: o.x.length * count,
-		rowKey: (i) => JSON.stringify([xKey(Math.floor(i / count)), o.series[i % count].id]),
+		rowCount: x.length * perX,
+		// The total row's key has no series id, so it can't meet a series' key.
+		rowKey: (i) => {
+			const key = xKey(Math.floor(i / perX));
+			return JSON.stringify(i % perX < count ? [key, series[i % perX].id] : [key]);
+		},
 		row: (i) => {
-			const r = Math.floor(i / count);
-			const s = i % count;
-			return [o.formatX(o.x[r]), o.series[s].label, o.cell(s, r)];
+			const r = Math.floor(i / perX);
+			const s = i % perX;
+			return s < count
+				? [formatX(x[r]), series[s].label, cell(s, r)]
+				: [formatX(x[r]), total!.label, total!.cell(r)];
 		}
 	};
 }
