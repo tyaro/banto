@@ -25,6 +25,7 @@ pnpm install                       # 外れた依存の反映（lockfile も更�
 | `@banto/touch-keys-svelte` の見本（`/ui-demo` のカード）                                       |    ✗    |    ✗     |  ✓   |       ✗       |
 | `@banto/pdf-viewer-svelte` の見本（`/ui-demo` のカード）                                       |    ✗    |    ✗     |  ✓   |       ✗       |
 | 明細行の作例（見積 `quotes` と明細 `quote_lines`、Issue #1360）                                |    ✗    |    ✗     |  ✓   |       ✗       |
+| レコードのコメントのサーバー側（`record_comments`、Issue #1365）                               |    ✗    |    ✗     |  ✓   |       ✗       |
 | `items` デモリソース一式                                                                       |    ✓    |    ✓     |  ✓   | ✗（追加削除） |
 
 - テンプレートは `full` 相当で出荷され、scaffold は基本「引く」だけ。`display` だけが
@@ -474,6 +475,31 @@ custom では `touchKeys`）。テンプレートの配線は `/ui-demo` のカ�
 6. 試験: `core/src/rest/tests/config_drafts.rs`・`src-tauri/src/tests/config_drafts.rs` と、
    `core/src/rest/tests.rs`・`src-tauri/src/tests.rs`・`core/tests/pg_smoke.rs` の印の区画を消す。
 7. フロントで読み口（`createHttpConfigDrafts` など）を使っていれば、その呼び出しを消す。
+
+### レコードのコメント（`comments`、Issue #1365）
+
+`pnpm scaffold --preset minimal|standard|display` は自動で外す（`full` だけが残す。
+スクリプトは `removeComments()`）。今あるのはサーバー側だけ（表・判定・REST・Tauri のコマンド）で、
+画面はまだ無い。既存のファイルへ足した所は全部 `// [scaffold:comments] begin` … `end` の印で
+囲んである。添付には依存しない。親の判定が `items` を読むので、`items` も外すなら先にこちらを外す。
+**外せるのは DB を作る前だけ**（`0027` を当てた DB で migration のファイルを消すと、sqlx が起動を止める。
+作った後なら表とファイルは残し、2 以降だけ行う）。
+
+1. `core/migrations-sqlite/0027_record_comments.sql`・`core/migrations-postgres/0027_record_comments.sql` と、
+   参加の組の `core/migrations-joiner-{sqlite,postgres}/0012_record_comments.sql` を消す。
+   `scripts/lib/migration-sets.mjs`（1 つ）と `core/src/joiner_set_tests.rs`（1 つ）の印の区画を消す。
+2. `core/src/comment_wiring.rs`・`core/src/comment_wiring/`・`core/src/rest/comments.rs`・
+   `core/src/rest/tests/comments.rs` を消し、`core/src/lib.rs`（1 つ）・`core/src/rest/mod.rs`（3 つ）・
+   `core/src/rest/tests.rs`（2 つ）・`core/src/bin/banto-serve.rs`（1 つ）・`core/tests/pg_smoke.rs`（3 つ）の
+   印の区画を消す。
+3. `src-tauri/src/lib.rs` の印の区画 5 つ（`AppState` の欄・埋め込みサーバーへの合流・コマンド・起動時の用意・
+   `invoke_handler` の行）と、`src-tauri/src/tests.rs` の 3 つを消し、`src-tauri/src/tests/comments.rs` を消す。
+4. `scripts/verify-architecture.mjs` の印の区画 4 つ（`DUAL_PATH`・`ROLE_READ`・`TAURI_READ`・`REST_READ`）と、
+   rule 1 の対象の `'crates/banto-comments/src',` の行を消す（rule `comment-guard` は、配線のファイルが
+   無ければ自分で飛ぶ）。
+5. 依存: ルートの `Cargo.toml` の `members` と `[workspace.dependencies]` の `banto-comments`、
+   `core/Cargo.toml` の `banto-comments`（依存の行と、`postgres` feature の `"banto-comments/postgres"`）を消し、
+   `crates/banto-comments/` を消す。
 
 ### 明細行の作例（`lineItems`、Issue #1360）
 

@@ -16,8 +16,11 @@
 /** 経路ごとに 1 つだけ置く、`AttachmentCaller` を作る関数の名前。 */
 export const ATTACHMENT_CALLER_BUILDER = 'attachment_caller';
 
-/** 構造体リテラル `AttachmentCaller {`（パス付きも可）。定義 `struct AttachmentCaller<'a> {` は当たらない。 */
-const LITERAL = /\bAttachmentCaller\s*\{/g;
+/** 添付の構造体の名前。 */
+const ATTACHMENT_CALLER = 'AttachmentCaller';
+
+/** 構造体リテラル `<Name> {`（パス付きも可）。定義 `struct <Name><'a> {` は当たらない。 */
+const literalOf = (structName) => new RegExp(`\\b${structName}\\s*\\{`, 'g');
 
 /** 末尾の `#[cfg(test)] mod <name> { … }` より前（試験は自分で作ってよい）。 */
 export function withoutTestModules(src) {
@@ -39,20 +42,51 @@ function functionSegments(src) {
  * `src-tauri/src/lib.rs` だけが渡す）は `fn attachment_caller` の中を除く。既定は偽で、
  * 他のファイルでは同名の関数の中でも違反にする（別の REST モジュールのローカル関数のすり抜けを防ぐ）。
  */
-export function attachmentCallerLiteralsOutsideBuilder(src, { allowBuilder = false } = {}) {
-	const out = [];
-	for (const { name, body } of functionSegments(src)) {
-		if (allowBuilder && name === ATTACHMENT_CALLER_BUILDER) continue;
-		for (const _ of body.matchAll(LITERAL)) out.push(name);
-	}
-	return out;
+export function attachmentCallerLiteralsOutsideBuilder(src, options) {
+	return callerLiteralsOutsideBuilder(src, ATTACHMENT_CALLER, ATTACHMENT_CALLER_BUILDER, options);
 }
 
 /** `AttachmentCaller { … }` を書いている `fn attachment_caller` の数（経路ごとに 1 のはず）。 */
 export function countAttachmentCallerBuilders(src) {
+	return countCallerBuilders(src, ATTACHMENT_CALLER, ATTACHMENT_CALLER_BUILDER);
+}
+
+/**
+ * 上の 2 つの一般の形: 構造体 `structName` のリテラルを、`fn builderName` の外で書いている場所。
+ * コメント（レコードのコメント、Issue #1365）の `CommentCaller` と `fn comment_caller` も、
+ * rule `comment-guard` が同じ決まりで見る。
+ */
+export function callerLiteralsOutsideBuilder(
+	src,
+	structName,
+	builderName,
+	{ allowBuilder = false } = {}
+) {
+	const literal = literalOf(structName);
+	const out = [];
+	for (const { name, body } of functionSegments(src)) {
+		if (allowBuilder && name === builderName) continue;
+		for (const _ of body.matchAll(literal)) out.push(name);
+	}
+	return out;
+}
+
+/** `structName { … }` を書いている `fn builderName` の数（経路ごとに 1 のはず）。 */
+export function countCallerBuilders(src, structName, builderName) {
+	const literal = literalOf(structName);
 	return functionSegments(src).filter(
-		({ name, body }) => name === ATTACHMENT_CALLER_BUILDER && body.search(LITERAL) >= 0
+		({ name, body }) => name === builderName && body.search(literal) >= 0
 	).length;
+}
+
+/**
+ * 経路から、サービスのメソッドを直接呼んでいる箇所: `<receiver>.<method>(`（rustfmt の改行も拾う）の
+ * `method` の配列。`methods` に挙げた名前だけを見る（`delete` は `delete_for_record` に当たらない）。
+ * 入力はコメントと試験のモジュールを除いたソース。
+ */
+export function directServiceCalls(src, receiver, methods) {
+	const call = new RegExp(`\\b${receiver}\\s*\\.\\s*(${methods.join('|')})\\s*\\(`, 'g');
+	return [...src.matchAll(call)].map((m) => m[1]);
 }
 
 /**

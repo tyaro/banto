@@ -54,7 +54,7 @@ ALTER TABLE quotes ADD COLUMN reject_reason TEXT;
   戻すと番号も戻るが、見積も同じ時点に戻る。
 - ユーザー名は、消した利用者の名前で作り直せるので判定に使わない。
 - 監査の `AuditActor`（`id`・`uid`）や `Identity.account_id`（`account_uid`）は、記録と画面のための値で、
-  認可の入力にしないと決めてある。
+  認可の入力にしないと決めてある（例外は、レコードのコメントの書き手の判定だけ。ADR-0034 の追記、Issue #1365）。
 - REST は `require_auth` が付けた `AuthenticatedSession` の `stamp`、Tauri は `Caller` の
   `UiSettingsOwner::Account` から取る。どちらも画面の設定の持ち主を決めるのと同じ値。
 

@@ -11,6 +11,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
 	attachmentCallerLiteralsOutsideBuilder,
+	callerLiteralsOutsideBuilder,
+	countCallerBuilders,
+	directServiceCalls,
 	countAttachmentCallerBuilders,
 	directAttachmentDeleteCalls,
 	directAttachmentUploadCalls,
@@ -228,3 +231,45 @@ test(
 		}
 	}
 );
+
+// 一般の形（レコードのコメントの rule `comment-guard` が使う。Issue #1365）。
+test('callerLiteralsOutsideBuilder: 別の構造体と作る関数の名前でも同じ決まりで見る', () => {
+	const src = `
+pub struct CommentCaller<'a> { pub uid: Option<&'a str> }
+fn comment_caller<'a>(actor: &'a AuditActor) -> CommentCaller<'a> {
+    CommentCaller { uid: actor.uid.as_deref() }
+}
+async fn comments_update(req: Req) {
+    let caller = CommentCaller { uid: req.uid.as_deref() };
+}
+`;
+	assert.deepEqual(
+		callerLiteralsOutsideBuilder(src, 'CommentCaller', 'comment_caller', { allowBuilder: true }),
+		['comments_update']
+	);
+	// 作る関数を許さない（配線層）なら、その関数も数える。定義 `struct …<'a> {` は当たらない。
+	assert.deepEqual(callerLiteralsOutsideBuilder(src, 'CommentCaller', 'comment_caller'), [
+		'comment_caller',
+		'comments_update'
+	]);
+	assert.equal(countCallerBuilders(src, 'CommentCaller', 'comment_caller'), 1);
+	// 添付の名前では当たらない（構造体ごとに別々に見る）。
+	assert.deepEqual(attachmentCallerLiteralsOutsideBuilder(src), []);
+});
+
+test('directServiceCalls: 挙げたメソッドだけを、改行を挟んでも拾う', () => {
+	const src = `
+let row = state.comments.get(id).await?;
+state
+    .comments
+    .delete(id, version)
+    .await?;
+comments.delete_for_record("items", "1").await?;
+create_comment(&state.comments, &parents, &caller, resource, id, body).await?;
+other.update(1);
+`;
+	assert.deepEqual(
+		directServiceCalls(src, 'comments', ['list_for_record', 'get', 'create', 'update', 'delete']),
+		['get', 'delete']
+	);
+});

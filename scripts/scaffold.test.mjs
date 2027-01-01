@@ -59,14 +59,14 @@ test('--interactive --dry-run はプリセット選択（1=minimal）を pipe st
 });
 
 test('--interactive --dry-run は custom（5）で資産ごとの残す/削除を pipe stdin から読む', () => {
-	// charts/dock は残す(Y)、それ以外（glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys/pdfViewer/lineItems）は
-	// 削除する(n)。custom で聞かれるのは**オプション資産12種だけ**（display の items/画面削除は
+	// charts/dock は残す(Y)、それ以外（glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys/pdfViewer/lineItems/comments）は
+	// 削除する(n)。custom で聞かれるのは**オプション資産13種だけ**（display の items/画面削除は
 	// 一括適用なので個別トグルの対象外 — scaffold.mjs の `CUSTOM_TOGGLEABLE`）。
-	const res = run(['--interactive', '--dry-run'], '5\nY\nY\nn\nn\nn\nn\nn\nn\nn\nn\nn\nn\n');
+	const res = run(['--interactive', '--dry-run'], '5\nY\nY\nn\nn\nn\nn\nn\nn\nn\nn\nn\nn\nn\n');
 	assert.equal(res.status, 0, `非0終了:\n${res.stdout}\n${res.stderr}`);
 	assert.match(
 		res.stdout,
-		/削除する資産: glass, controlRoom, commandPalette, attachments, report, tree, configDrafts, touchKeys, pdfViewer, lineItems/
+		/削除する資産: glass, controlRoom, commandPalette, attachments, report, tree, configDrafts, touchKeys, pdfViewer, lineItems, comments/
 	);
 });
 
@@ -92,10 +92,10 @@ test('--interactive は確認で n を選ぶと変更せずに正常終了する
 test('--preset display --dry-run --strict が全アンカー一致で通り、削除と追加の両方を計画する', () => {
 	const res = run(['--preset', 'display', '--dry-run', '--strict'], '');
 	assert.equal(res.status, 0, `非0終了:\n${res.stdout}\n${res.stderr}`);
-	// minimal の12資産 + display 固有の3 remover、そして唯一の「足す」工程。
+	// minimal の13資産 + display 固有の3 remover、そして唯一の「足す」工程。
 	assert.match(
 		res.stdout,
-		/削除する資産: charts, dock, glass, controlRoom, commandPalette, attachments, report, tree, configDrafts, touchKeys, pdfViewer, lineItems, items, adminPages, dashboard/
+		/削除する資産: charts, dock, glass, controlRoom, commandPalette, attachments, report, tree, configDrafts, touchKeys, pdfViewer, lineItems, comments, items, adminPages, dashboard/
 	);
 	assert.match(res.stdout, /足す工程: displayDefaults/);
 	// display の「足す」側の要（plan §3.2）。どれが欠けても表示専用アプリとして
@@ -190,9 +190,10 @@ test('各プリセットの全工程が ORDER に載っていて、計画出力�
 			'configDrafts',
 			'touchKeys',
 			'pdfViewer',
-			'lineItems'
+			'lineItems',
+			'comments'
 		],
-		standard: ['attachments', 'report', 'tree', 'touchKeys', 'pdfViewer', 'lineItems'],
+		standard: ['attachments', 'report', 'tree', 'touchKeys', 'pdfViewer', 'lineItems', 'comments'],
 		full: [],
 		display: [
 			'charts',
@@ -207,6 +208,7 @@ test('各プリセットの全工程が ORDER に載っていて、計画出力�
 			'touchKeys',
 			'pdfViewer',
 			'lineItems',
+			'comments',
 			'items',
 			'adminPages',
 			'dashboard',
@@ -839,7 +841,7 @@ test('charts だけを外して dock を残すと、背景レイヤーの見本�
 	// custom で charts だけ外したとき、ページと demo の spec に charts の参照が残らず、一覧と入力は残る。
 	const dir = copyRepo();
 	try {
-		const answers = ['5', 'n', ...Array(11).fill('Y'), 'y'].join('\n') + '\n';
+		const answers = ['5', 'n', ...Array(12).fill('Y'), 'y'].join('\n') + '\n';
 		const res = runIn(dir, ['--interactive'], answers);
 		assert.equal(res.status, 0, `charts だけの削除が失敗:\n${res.stdout}\n${res.stderr}`);
 		assert.match(res.stdout, /削除する資産: charts\n/);
@@ -906,7 +908,7 @@ const SETTINGS_APPEARANCE =
 /** custom の回答（OPTIONAL_ASSETS の順: charts, dock, glass, controlRoom, パレット, …）。n=外す。 */
 function customAnswers({ glass, controlRoom }) {
 	const keep = (removed) => (removed ? 'n' : 'Y');
-	const answers = ['5', 'Y', 'Y', keep(glass), keep(controlRoom), ...Array(8).fill('Y'), 'y'];
+	const answers = ['5', 'Y', 'Y', keep(glass), keep(controlRoom), ...Array(9).fill('Y'), 'y'];
 	return answers.join('\n') + '\n';
 }
 
@@ -1201,7 +1203,7 @@ test('glass だけ・control-room だけを外した生成先も prettier の整
 test('pdfViewer だけを外すと、/ui-demo と vite.config から PDF の配線だけが消える', async () => {
 	const dir = copyRepo();
 	try {
-		const answers = ['5', ...Array(10).fill('Y'), 'n', 'Y', 'y'].join('\n') + '\n';
+		const answers = ['5', ...Array(10).fill('Y'), 'n', 'Y', 'Y', 'y'].join('\n') + '\n';
 		const res = runIn(dir, ['--interactive'], answers);
 		assert.equal(res.status, 0, `pdfViewer だけの削除が失敗:\n${res.stdout}\n${res.stderr}`);
 		assert.match(res.stdout, /削除する資産: pdfViewer\n/);
@@ -1253,7 +1255,7 @@ test('pdfViewer を外しても、static/ui-demo に置いたほかのファイ�
 		fs.writeFileSync(path.join(demo, 'pdf/manual.pdf'), 'not ours');
 		fs.mkdirSync(path.join(demo, 'images'));
 		fs.writeFileSync(path.join(demo, 'images/photo.jpg'), 'not ours');
-		const answers = ['5', ...Array(10).fill('Y'), 'n', 'Y', 'y'].join('\n') + '\n';
+		const answers = ['5', ...Array(10).fill('Y'), 'n', 'Y', 'Y', 'y'].join('\n') + '\n';
 		const res = runIn(dir, ['--interactive'], answers);
 		assert.equal(res.status, 0, `pdfViewer だけの削除が失敗:\n${res.stdout}\n${res.stderr}`);
 		for (const gone of ['pdf/sample.pdf', 'pdf/cjk-no-embed.pdf'])
@@ -1285,7 +1287,7 @@ const ATTACHMENT_PDF_FILES = [
 
 /** `--interactive` の custom で、`removed` の番目（0 始まり）の資産だけを外す回答。 */
 function onlyRemove(removed) {
-	const keep = Array.from({ length: 12 }, (_, i) => (i === removed ? 'n' : 'Y'));
+	const keep = Array.from({ length: 13 }, (_, i) => (i === removed ? 'n' : 'Y'));
 	return ['5', ...keep, 'y'].join('\n') + '\n';
 }
 
@@ -1501,6 +1503,76 @@ test('src-tauri の lib.rs・tests.rs で、items 専用の `ListResult` と `ex
 		);
 	}
 	assert.ok(lines.length >= 1, 'lib.rs の banto_core の import の行が見つからない（検査のずれ）');
+});
+
+// レコードのコメント（#1365）: custom で comments だけを外す。migration（両方の組・両方言）・判定の配線・
+// REST・Tauri のコマンド・検査の表・PostgreSQL の確認・クレートが消え、`[scaffold:comments]` の印も
+// 残らない。添付（別のオプション）と `items` はそのまま。
+test('comments だけを外すと、コメントの配線だけが消え、添付と items は残る（#1365）', () => {
+	const dir = copyRepo();
+	try {
+		const res = runIn(dir, ['--interactive'], onlyRemove(12));
+		assert.equal(res.status, 0, `comments だけの削除が失敗:\n${res.stdout}\n${res.stderr}`);
+		assert.match(res.stdout, /削除する資産: comments\n/);
+		const app = 'apps/admin-template';
+		for (const gone of [
+			`${app}/core/migrations-sqlite/0027_record_comments.sql`,
+			`${app}/core/migrations-postgres/0027_record_comments.sql`,
+			`${app}/core/migrations-joiner-sqlite/0012_record_comments.sql`,
+			`${app}/core/migrations-joiner-postgres/0012_record_comments.sql`,
+			`${app}/core/src/comment_wiring.rs`,
+			`${app}/core/src/comment_wiring`,
+			`${app}/core/src/rest/comments.rs`,
+			`${app}/core/src/rest/tests/comments.rs`,
+			`${app}/src-tauri/src/tests/comments.rs`,
+			'crates/banto-comments'
+		])
+			assert.ok(!fs.existsSync(path.join(dir, gone)), `${gone} が残っている`);
+		for (const rel of [
+			'Cargo.toml',
+			`${app}/core/Cargo.toml`,
+			`${app}/core/src/lib.rs`,
+			`${app}/core/src/rest/mod.rs`,
+			`${app}/core/src/rest/tests.rs`,
+			`${app}/core/src/bin/banto-serve.rs`,
+			`${app}/core/src/joiner_set_tests.rs`,
+			`${app}/core/tests/pg_smoke.rs`,
+			`${app}/src-tauri/src/lib.rs`
+		])
+			assert.doesNotMatch(
+				fs.readFileSync(path.join(dir, rel), 'utf8'),
+				/banto[-_]comments|comment_wiring|comments_(?:list|create|update|delete|api_router)|record_comments|\/api\/comments|scaffold:comments/,
+				`${rel} にコメントの残り物がある`
+			);
+		// 表の一覧は、説明の文に名前が残るだけ（登録が消える）。
+		assert.doesNotMatch(
+			fs.readFileSync(path.join(dir, 'scripts/lib/migration-sets.mjs'), 'utf8'),
+			/OPTIONAL_FOUNDATION_TABLES\.set\('comments'|scaffold:comments/,
+			'migration-sets.mjs にコメントの表の登録が残っている'
+		);
+		// src-tauri の試験には、コマンドの名前の一覧（`COMMENTS_COMMANDS_CALLED`。登録されていなくてよい）だけが残る。
+		assert.doesNotMatch(
+			fs.readFileSync(path.join(dir, `${app}/src-tauri/src/tests.rs`), 'utf8'),
+			/mod comments;|CommentsService|scaffold:comments/,
+			'src-tauri/src/tests.rs にコメントの残り物がある'
+		);
+		// 検査の表からも消える（rule `comment-guard` は、配線のファイルが無ければ自分で飛ぶ）。
+		assert.doesNotMatch(
+			fs.readFileSync(path.join(dir, 'scripts/verify-architecture.mjs'), 'utf8'),
+			/comments_(?:list|create|update|delete)'|'[A-Z]+ \/api\/comments|scaffold:comments|banto-comments\/src/,
+			'verify-architecture にコメントの分類が残っている'
+		);
+		// 添付と items はそのまま。
+		assert.ok(fs.existsSync(path.join(dir, `${app}/core/src/attachment_wiring.rs`)));
+		assert.ok(fs.existsSync(path.join(dir, `${app}/core/src/items.rs`)));
+		assert.ok(fs.existsSync(path.join(dir, 'crates/banto-attachments')));
+		// 2 回目は何も変えない。
+		const again = runIn(dir, ['--interactive'], onlyRemove(12));
+		assert.equal(again.status, 0, `2 回目が失敗:\n${again.stdout}\n${again.stderr}`);
+		assert.doesNotMatch(again.stdout, /^ {2}✔/m, '2 回目に変更が出た');
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 // 明細行の作例（#1360）: custom で lineItems だけを外す。`quotes` の migration・サービス層・REST・

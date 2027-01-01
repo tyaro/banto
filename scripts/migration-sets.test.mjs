@@ -147,7 +147,7 @@ test('比べる表は、必須の土台の表＋有効な任意の機能の表',
 	);
 	// 一覧にある任意の機能は、名前を知っているものだけ（足したら、この試験と scaffold の remover も直す）。
 	for (const feature of OPTIONAL_FOUNDATION_TABLES.keys())
-		assert.ok(['attachments', 'config-drafts'].includes(feature), feature);
+		assert.ok(['attachments', 'comments', 'config-drafts'].includes(feature), feature);
 });
 
 const BASELINES = readBaselineVersions(fs.readFileSync(path.join(core, 'src/db.rs'), 'utf8'));

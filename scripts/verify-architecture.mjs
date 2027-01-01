@@ -76,6 +76,10 @@
  *  18. §3・§4 `crates/banto-identity`（ADR-0042）は純粋な部品 … 依存は名前を挙げた一覧だけ、
  *      src に unsafe・ファイル・通信・時計なし。`ed25519-dalek` を直接引くのはこの crate だけ。
  *      この crate に依存してよいのは banto-admin-services・banto-server の optional な依存だけ
+ *  20. §1 レコードのコメントの読み書きは判定（comment_wiring の 4 つの関数）を通る
+ *      … REST（core/src/rest）と Tauri（src-tauri/src/lib.rs）が CommentsService の
+ *        list_for_record / get / create / update / delete を直接呼ばず、`CommentCaller` は
+ *        各経路の `fn comment_caller` だけが作ること（Issue #1365）
  *  19. §9 `backdrop-filter` は `-webkit-` を先、無印を後ろに書く … 逆だと本番ビルドの圧縮が無印を
  *      捨て、Chromium・Firefox でぼかしが消える。対象は 15 と同じ。判定は
  *      scripts/lib/backdrop-filter-order.mjs（テストあり）
@@ -100,6 +104,9 @@ import {
 import {
 	ATTACHMENT_CALLER_BUILDER,
 	attachmentCallerLiteralsOutsideBuilder,
+	callerLiteralsOutsideBuilder,
+	countCallerBuilders,
+	directServiceCalls,
 	directAttachmentDeleteCalls,
 	directAttachmentUploadCalls,
 	countAttachmentCallerBuilders,
@@ -621,6 +628,12 @@ const isAllowedPackageImport = (spec) =>
 		{ tauri: 'config_revert', rest: 'POST /api/config/{target}/revert', role: 'Admin' },
 		{ tauri: 'config_unlock', rest: 'POST /api/config/{target}/unlock', role: 'Admin' },
 		// [scaffold:config-drafts] end
+		// [scaffold:comments] begin
+		// レコードのコメント（Issue #1365）の書き込み 3 つ。床の先の判定は comment_wiring（rule 20）。
+		{ tauri: 'comments_create', rest: 'POST /api/comments', role: 'Editor' },
+		{ tauri: 'comments_update', rest: 'PUT /api/comments/{id}', role: 'Editor' },
+		{ tauri: 'comments_delete', rest: 'DELETE /api/comments/{id}', role: 'Editor' },
+		// [scaffold:comments] end
 		{ tauri: 'attachments_upload', rest: 'POST /api/attachments', role: 'Editor' },
 		{ tauri: 'attachments_delete', rest: 'DELETE /api/attachments/{id}', role: 'Editor' }
 	];
@@ -656,6 +669,10 @@ const isAllowedPackageImport = (spec) =>
 			role: 'Admin'
 		},
 		// [scaffold:config-drafts] end
+		// [scaffold:comments] begin
+		// Issue #1365: レコードのコメントの一覧（viewer 以上。閲覧公開には配線が出さない）。
+		{ tauri: 'comments_list', rest: 'GET /api/comments', role: 'Viewer' },
+		// [scaffold:comments] end
 		// Issue #1312: 一覧の共有ビューの読み取り（viewer 以上）。
 		{ tauri: 'list_views_get', rest: 'GET /api/list-views/{resource}', role: 'Viewer' },
 		// Issue #1361: ごみ箱を使うリソースの名前（viewer 以上）と、ごみ箱の一覧（管理者だけ）。
@@ -738,6 +755,9 @@ const isAllowedPackageImport = (spec) =>
 		'quotes_get',
 		'quotes_list',
 		// [scaffold:line-items] end
+		// [scaffold:comments] begin
+		'comments_list',
+		// [scaffold:comments] end
 		'attachments_list',
 		'attachments_read_body',
 		'attachments_read_thumbnail',
@@ -806,6 +826,9 @@ const isAllowedPackageImport = (spec) =>
 		'GET /api/quotes/{id}',
 		'POST /api/quotes/list',
 		// [scaffold:line-items] end
+		// [scaffold:comments] begin
+		'GET /api/comments',
+		// [scaffold:comments] end
 		'GET /api/auth/status',
 		'GET /api/machine-tokens',
 		'GET /api/sessions',
@@ -1995,6 +2018,110 @@ const isAllowedPackageImport = (spec) =>
 			pass(
 				rule,
 				`添付の upload・読み取り 3 経路・削除は REST / Tauri とも attachment_wiring のガード（${GUARDS.length} つ）を通り、AttachmentCaller は各経路の ${ATTACHMENT_CALLER_BUILDER} だけが作る`
+			);
+	}
+}
+
+// --- 20. §1 レコードのコメントの読み書きは判定を通る（Issue #1365） ------------
+//
+// コメントは親のレコードにぶら下がる。誰が読めるか・書けるか・直せるか・消せるか（親の判定、
+// 書いた本人の判定、閲覧公開には出さないこと、409 の `current` を返してよい相手）は、
+// `comment_wiring` の 4 つの関数（list_comments / create_comment / update_comment /
+// delete_comment）が決める。ここは、どちらかの経路が CommentsService を直接呼んでそれを
+// 迂回していないことを見る。判定に渡す `CommentCaller`（名前・ロール・権限キー・本人の UID・
+// 閲覧公開かどうか）は、各経路の `fn comment_caller` 1 つだけが作る（添付の rule 17 と同じ決まり。
+// 判定は scripts/lib/attachment-caller.mjs、テストあり）。
+// コメントを外したアプリ（scaffold）では comment_wiring.rs が無いので飛ばす。
+{
+	const rule = 'comment-guard';
+	const wiringFile = 'apps/admin-template/core/src/comment_wiring.rs';
+	if (!fs.existsSync(path.join(repoRoot, wiringFile))) {
+		skip(rule, 'comment_wiring.rs が無い（コメントを外したアプリ）');
+	} else {
+		const stripComments = (src) => src.replace(/\/\/[^\n]*/g, '');
+		const wiring = stripComments(read(wiringFile));
+		// フックの定義と、配線からの呼び出しの両方があること（定義 1 + 呼び出し 1 以上）。
+		for (const hook of [
+			'validate_comment_parent',
+			'authorize_comment_read',
+			'authorize_comment_write'
+		]) {
+			const uses = wiring.match(new RegExp(`\\b${hook}\\s*\\(`, 'g')) ?? [];
+			if (uses.length < 2)
+				fail(
+					rule,
+					wiringFile,
+					`フック \`${hook}\` の定義か、配線からの呼び出しが無い（検査の前提が変わったなら検査を更新）`
+				);
+		}
+		const GUARDS = ['list_comments', 'create_comment', 'update_comment', 'delete_comment'];
+		const CALLER = 'CommentCaller';
+		const BUILDER = 'comment_caller';
+		const restFile = 'apps/admin-template/core/src/rest/comments.rs';
+		const tauriFile = 'apps/admin-template/src-tauri/src/lib.rs';
+		const pathFiles = [
+			...[...walk('apps/admin-template/core/src/rest', ['.rs'])].filter(
+				(file) => !/\/tests(?:\.rs$|\/)/.test(file.replaceAll('\\', '/'))
+			),
+			...(fs.existsSync(path.join(repoRoot, tauriFile)) ? [tauriFile] : [])
+		];
+		for (const file of pathFiles) {
+			const src = withoutTestModules(stripComments(read(file)));
+			for (const method of directServiceCalls(src, 'comments', [
+				'list_for_record',
+				'get',
+				'create',
+				'update',
+				'delete'
+			]))
+				fail(
+					rule,
+					file,
+					`CommentsService::${method} を直接呼んでいる — comment_wiring の関数（${GUARDS.join(' / ')}）を通す（§1、親・本人の判定を迂回しない）`
+				);
+			// `CommentCaller { … }` を書くのは、各経路の `fn comment_caller` だけ。
+			for (const fnName of callerLiteralsOutsideBuilder(src, CALLER, BUILDER, {
+				allowBuilder: file === restFile || file === tauriFile
+			}))
+				fail(
+					rule,
+					file,
+					`${fnName ? `\`fn ${fnName}\`` : '関数の外'} が \`${CALLER} { … }\` を直接作っている — この経路の \`fn ${BUILDER}\` を通す（§1、本人の UID・閲覧公開かどうかを全部の口で同じに渡す）`
+				);
+		}
+		for (const fnName of callerLiteralsOutsideBuilder(withoutTestModules(wiring), CALLER, BUILDER))
+			fail(
+				rule,
+				wiringFile,
+				`${fnName ? `\`fn ${fnName}\`` : '関数の外'} が \`${CALLER} { … }\` を直接作っている（配線層は作らない）`
+			);
+		// 両経路が 4 つの関数を全部使い、`fn comment_caller` を 1 つずつ持つこと。
+		for (const file of [restFile, tauriFile]) {
+			if (!fs.existsSync(path.join(repoRoot, file))) continue;
+			const src = withoutTestModules(stripComments(read(file)));
+			for (const guard of GUARDS)
+				if (!new RegExp(`\\b${guard}\\s*\\(`).test(src))
+					fail(rule, file, `\`${guard}\` を呼んでいない（§1、両経路で同じ判定）`);
+			const builders = countCallerBuilders(src, CALLER, BUILDER);
+			if (builders !== 1)
+				fail(
+					rule,
+					file,
+					`\`${CALLER}\` を作る \`fn ${BUILDER}\` が ${builders} 個（経路ごとに 1 つ。検査の前提が変わったなら検査を更新）`
+				);
+			// 本人の UID は監査の主体（`AuditActor::attribute` の結果）から取る。要求からは読まない。
+			const builder = src.split(/\bfn /).find((seg) => seg.startsWith(`${BUILDER}<`)) ?? '';
+			if (!/\buid:\s*(?:\w+\.)*actor\s*\.\s*uid\b/.test(builder))
+				fail(
+					rule,
+					file,
+					`\`fn ${BUILDER}\` の \`uid\` が監査の主体（\`actor.uid\`）から取られていない（§1、本人の決め方を経路ごとに変えない。ADR-0034・ADR-0042 の追記）`
+				);
+		}
+		if (!results.some((r) => r.includes(`[${rule}]`)))
+			pass(
+				rule,
+				`コメントの読み書きは REST / Tauri とも comment_wiring の関数（${GUARDS.length} つ）を通り、${CALLER} は各経路の ${BUILDER} だけが作る（本人の UID は監査の主体から）`
 			);
 	}
 }

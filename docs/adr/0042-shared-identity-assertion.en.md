@@ -128,7 +128,7 @@ Five points need fitting.
 | `kid`        | The id of the signing key (hex of the first 16 bytes of the SHA-256 of the public key)                                                                                                                                   | Is in the pinned key list                                                                                                                                                                        |
 | `aud`        | The audience, `<app kind>:<instance id>`                                                                                                                                                                                 | **Equals itself exactly**                                                                                                                                                                        |
 | `nonce`      | The single-use value the app sent with its request (128 random bits)                                                                                                                                                     | Equals an unused value the app issued (once only)                                                                                                                                                |
-| `sub`        | The never-changing id = `users.account_uid` (ADR-0034 §1)                                                                                                                                                                | The audit key and `Identity.account_id`. Never an input to authorization                                                                                                                         |
+| `sub`        | The never-changing id = `users.account_uid` (ADR-0034 §1)                                                                                                                                                                | The audit key and `Identity.account_id`. Never an input to authorization (one exception: the addendum at the end)                                                                                |
 | `name`, `dn` | Username and display name                                                                                                                                                                                                | Length and characters. They become `Identity.id` and `Identity.name`                                                                                                                             |
 | `role`       | The role for this audience                                                                                                                                                                                               | A value not in the list the app passed is rejected (`banto-server` only carries the role as a string)                                                                                            |
 | `perms`      | The permissions of this audience only (names whose first segment equals the kind in `aud`)                                                                                                                               | Keep only those in the app's `PermissionCatalog`; drop unknown ones                                                                                                                              |
@@ -285,7 +285,8 @@ Type names and arguments are decided in the PR of step B3. What this ADR fixes i
   `actor_role` are the snapshot of the assertion at authorization (today's "snapshot at the time of
   authorization" rule).
 - Grants, the built-in `admin`, local and CLI actors have no `actor_uid` (they have no `account_uid`).
-- `actor_uid` is a record only, never an input to authorization (like `actor_kind`).
+- `actor_uid` is a record only, never an input to authorization (like `actor_kind`). The one exception is the
+  addendum at the end (2027-01-01, Issue #1365).
 - The issuer records in its own audit that it issued or refused an assertion and that a review answered
   "revoked" (with the audience `aud`; the IP reported by the relaying app, identified by its credential, is recorded as reported).
 
@@ -913,3 +914,29 @@ Criteria 1 and 3 hold conditionally, so this is **an option, not core** (templat
 - Single sign-on or forwarding of assertions is added (`nonce` cannot be used there, so expiry and clock skew
   are decided again, with a new version).
 - Sites report that 60 seconds is too slow for a review (add the change-notification endpoint).
+
+## Addendum (2027-01-01, Issue #1365): `sub` (`actor_uid`) decides "did I write this row", and nothing else
+
+The decision table's `sub` and the `actor_uid` of section 8 say "never an input to authorization". Record comments
+(Issue #1365, decision K6 in section 4.2 of [record-comments-design.md](../design/record-comments-design.md), in
+Japanese) let only the writer edit a comment and only the writer or an admin delete it; for that, this one use is
+allowed ([ADR-0034](0034-owner-identity-builtin-admin.en.md) section 1 carries the same addendum). In a joining app
+the value compared is **the `sub` of the assertion the app itself verified**, the same value as the same person's
+at the issuer.
+
+- The only value compared is **the one of an account session the server authenticated** - in a joining app, the
+  `sub` of the assertion it verified. It is taken from the same place as the audit actor (the `uid` of what
+  `AuditActor::attribute` returns, ADR-0042 section 8); there is no second way to decide it. A UID in a request's
+  body, query or headers is never read.
+- The only use is "did I write this row". **The role floor and the permission on the parent record are checked
+  first**, and the comparison happens only for a request that passed them. It never widens a permission: a match
+  does not let through what the floor or the parent's permission refuses.
+- A credential-less session (a device grant, the public viewer), `local`, the built-in `admin` and the CLI count as
+  having no UID. A missing or empty value never matches, not even when both sides are missing.
+- The value is still not a secret, but another person's value is not put in a response, an error, an audit `detail`
+  or a log. The screen gets only what the server decided (`canEdit`, `canDelete`).
+- **It is still never an input to authentication**: not to signing in, not to checking or revoking a session.
+- Any other use in a decision needs this addendum extended first (the ADR changes before the code).
+
+`banto-identity` and `banto-server` do not change: they only carry the value. The comparison is in the app's wiring,
+`apps/admin-template/core/src/comment_wiring.rs`.

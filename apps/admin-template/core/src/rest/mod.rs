@@ -95,6 +95,12 @@
 //! | GET    | `/api/attachments/{id}/thumbnail` | -   | `image/jpeg`, 404 if none (any role) |
 //! | POST   | `/api/attachments?resource=&resourceId=&fileName=` | raw bytes (`application/octet-stream`) | `AttachmentMeta` (editor+) |
 //! | DELETE | `/api/attachments/{id}` | -              | 204 (editor+)           |
+// [scaffold:comments] begin (Route table doc rows)
+//! | GET    | `/api/comments?resource=&resourceId=&before=` | - | `{ rows, hasMore }` (any role but a viewer-public session, no machine token; 50 rows, newest first; each row has `canEdit` / `canDelete`; a parent that is missing, in the trash or not readable -> 404, #1365) |
+//! | POST   | `/api/comments` | `{ resource, resourceId, body }` | the comment (editor+) |
+//! | PUT    | `/api/comments/{id}` | `{ version, body }` | the comment (editor+, the writer only; another version -> 409 with `current`) |
+//! | DELETE | `/api/comments/{id}?version=` | -     | 204 (editor+, the writer or an admin; another version -> 409 with `current`) |
+// [scaffold:comments] end
 // [scaffold:config-drafts] begin (Route table doc rows)
 //! | GET    | `/api/config`        | -              | `ConfigTargetSummary[]` (admin; no values, #938) |
 //! | GET    | `/api/config/{target}` | -            | `ConfigState` (`{target,published,draft,lock,lockIsMine}`, admin) |
@@ -343,6 +349,9 @@ use crate::system_info::SystemInfoService;
 use crate::users::{Role, UsersService};
 
 mod attachments;
+// [scaffold:comments] begin
+mod comments;
+// [scaffold:comments] end
 pub(crate) mod devices;
 mod health;
 mod list_views;
@@ -624,6 +633,27 @@ pub fn trash_api_router(
 ) -> Router {
     trash::trash_router(trash, audit, auth).layer(middleware::from_fn(require_banto_client_header))
 }
+// [scaffold:comments] begin
+
+/// `/api/comments*` (Issue #1365, docs/design/record-comments-design.md
+/// §4.3), behind the same CSRF header check as [`api_router`]. Kept apart
+/// from `api_router` (like [`trash_api_router`]) so the option does not
+/// change [`Services`] and its call sites: the two servers
+/// (`bin/banto-serve.rs`, `src-tauri`'s `start_embedded_server`) merge this
+/// next to `api_router`. `events` is the sender `/api/events` is fed from.
+/// Who may do what is `crate::comment_wiring`'s; the Tauri twins are
+/// `src-tauri`'s `comments_*`.
+pub fn comments_api_router(
+    comments: crate::comment_wiring::CommentsService,
+    parents: crate::comment_wiring::CommentParents,
+    audit: AuditLogService,
+    auth: AuthState,
+    events: broadcast::Sender<ServerEvent>,
+) -> Router {
+    comments::comments_router(comments, parents, audit, auth, events)
+        .layer(middleware::from_fn(require_banto_client_header))
+}
+// [scaffold:comments] end
 // [scaffold:config-drafts] begin
 
 /// Who may do what on `/api/config/*` (design §4.9): the ONE value both

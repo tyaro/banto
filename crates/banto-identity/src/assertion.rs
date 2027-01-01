@@ -135,7 +135,8 @@ pub struct Claims {
     pub aud: Audience,
     /// 参加のアプリが要求に添えた使い捨ての値。
     pub nonce: Nonce,
-    /// 変わらない id（`users.account_uid`）。監査の鍵。認可の入力にしない。
+    /// 変わらない id（`users.account_uid`）。監査の鍵。認可の入力にしない（例外は「この行の書き手は
+    /// 自分か」だけ。ADR-0042 の追記、Issue #1365）。
     pub sub: String,
     /// 利用者名。
     pub name: String,

@@ -7,7 +7,7 @@
  * - 従来の組: `migrations-sqlite/`・`migrations-postgres/`（0001〜。`users` と業務の表を含む）
  * - 参加の組: `migrations-joiner-sqlite/`・`migrations-joiner-postgres/`（0001〜。土台の表だけ）
  *
- * 土台の表（settings・audit_log・ui_settings・message_overrides・message_languages・machine_tokens・trash・attachments・設定の下書きの 4 表）の定義は 2 つの組に
+ * 土台の表（settings・audit_log・ui_settings・message_overrides・message_languages・machine_tokens・trash・attachments・record_comments・設定の下書きの 4 表）の定義は 2 つの組に
  * 1 つずつある。連番は組ごとに別で、従来の組は `CREATE TABLE` のあとに `ALTER TABLE … ADD COLUMN` を
  * 重ねているが、参加の組は 1 つの `CREATE TABLE` で書いている。そこで、ファイルの本文ではなく
  * 「migration を順に流した結果の表」を組み立てて比べる:
@@ -76,6 +76,9 @@ export const OPTIONAL_FOUNDATION_TABLES = new Map();
 // [scaffold:attachments] begin
 OPTIONAL_FOUNDATION_TABLES.set('attachments', ['attachments']);
 // [scaffold:attachments] end
+// [scaffold:comments] begin
+OPTIONAL_FOUNDATION_TABLES.set('comments', ['record_comments']);
+// [scaffold:comments] end
 // [scaffold:config-drafts] begin
 OPTIONAL_FOUNDATION_TABLES.set('config-drafts', [
 	'config_drafts',

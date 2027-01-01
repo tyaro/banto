@@ -125,7 +125,8 @@ pub struct AuditLogEntry {
     /// joining app's session - the same value in the issuer's log and in every
     /// joining app's. `None` for an actor that is no account (a grant, the
     /// built-in `admin`, `local`, `cli`) and for a row written before the
-    /// column existed. A record only - never an input to authorization.
+    /// column existed. A record only: nothing reads a stored row's value to
+    /// authorize.
     pub actor_uid: Option<String>,
     pub action: String,
     pub resource: String,
@@ -322,8 +323,11 @@ pub struct AuditActor {
     ///
     /// `None` for an actor that is no account: a grant, the built-in `admin`
     /// (it has no `account_uid`, so a session attributed to it has none
-    /// either), `local`, `cli`, an API key. A record only - never an input to
-    /// authorization - and not a secret.
+    /// either), `local`, `cli`, an API key. Not a secret. Not an input to
+    /// authorization, with one exception: "did this actor write this row"
+    /// (record comments), compared only after the role floor and the parent's
+    /// permission; `None` never matches (the addendum of ADR-0034 and
+    /// ADR-0042, Issue #1365).
     pub uid: Option<String>,
 }
 
