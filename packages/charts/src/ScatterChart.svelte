@@ -20,7 +20,8 @@
 	import { getValue, toNumber, type Accessor, type ChartMargin } from './types';
 	import ChartContainer from './internal/ChartContainer.svelte';
 	import Tooltip from './internal/Tooltip.svelte';
-	import type { ChartMessages } from './messages';
+	import { defaultChartMessages, type ChartMessages } from './messages';
+	import { tableRowKeys, type TableModel } from './core/table';
 
 	interface Props {
 		data: TRow[];
@@ -33,8 +34,12 @@
 		formatY?: (v: unknown) => string;
 		/** Per-side overrides merged over the defaults below. */
 		margins?: Partial<ChartMargin>;
-		/** i18n layer 1 (docs/conventions.md §13): overrides forwarded to `ChartContainer`'s empty-state text. Defaults reproduce today's Japanese output. */
+		/** i18n layer 1 (docs/conventions.md §13): overrides for the table view and `ChartContainer`'s empty-state text. Defaults are Japanese. */
 		messages?: Partial<ChartMessages>;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
 	let {
@@ -47,8 +52,12 @@
 		formatX,
 		formatY,
 		margins,
-		messages = {}
+		messages = {},
+		tableToggle = false,
+		onTableOpenChange
 	}: Props = $props();
+
+	const t = $derived({ ...defaultChartMessages, ...messages });
 
 	const DEFAULT_MARGIN: ChartMargin = { top: 12, right: 16, bottom: 28, left: 48 };
 	// Left margin auto-expands to fit the y tick labels (never below the
@@ -98,14 +107,17 @@
 		row: TRow;
 		xValue: number;
 		yValue: number;
+		/** Position in `data` (invalid rows are left out of the samples). */
+		index: number;
 	}
 
 	const samples = $derived.by(() => {
 		const result: Sample[] = [];
-		for (const row of data) {
+		for (const [index, row] of data.entries()) {
 			const xValue = toNumber(getValue(row, x));
 			const yValue = toNumber(getValue(row, y));
-			if (Number.isFinite(xValue) && Number.isFinite(yValue)) result.push({ row, xValue, yValue });
+			if (Number.isFinite(xValue) && Number.isFinite(yValue))
+				result.push({ row, xValue, yValue, index });
 		}
 		return result;
 	});
@@ -141,10 +153,48 @@
 	}
 
 	let hoveredIndex: number | null = $state(null);
+
+	// Drawn points only, formatted as in the tooltip.
+	const tableModel = $derived.by((): TableModel => {
+		const name = pointLabel;
+		const rowKey = tableRowKeys(
+			samples.map((s) => s.xValue),
+			(i) => samples[i].index
+		);
+		return {
+			columns: [
+				...(name ? [{ label: t.tablePointName() }] : []),
+				{ label: t.tableX(), numeric: true },
+				{ label: t.tableY(), numeric: true }
+			],
+			rowCount: samples.length,
+			rowKey,
+			row: (i) => {
+				const s = samples[i];
+				const xy = [formatXValue(s.xValue), formatYValue(s.yValue)];
+				return name ? [name(s.row), ...xy] : xy;
+			}
+		};
+	});
+
+	// The points leave the DOM with the table: no pointerleave would clear this.
+	function handleTableOpen(open: boolean) {
+		hoveredIndex = null;
+		onTableOpenChange?.(open);
+	}
 </script>
 
 <div class="banto-scatterchart">
-	<ChartContainer {label} {height} empty={isEmpty} bind:width={plotWidth} {messages}>
+	<ChartContainer
+		{label}
+		{height}
+		empty={isEmpty}
+		bind:width={plotWidth}
+		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		onTableOpenChange={handleTableOpen}
+	>
 		{#snippet plot({ width, height: plotHeight })}
 			{@const m = plotMetrics(width, plotHeight)}
 			{@const xScale = linearScale(

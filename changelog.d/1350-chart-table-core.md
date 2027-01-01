@@ -1,0 +1,4 @@
+- feat(charts): `LineChart`・`BarChart`・`PieChart`・`ScatterChart` に、チャートの値を表で読む切り替えを足した（#1350）。任意の prop `tableToggle`（既定 `false`）を渡すと、グラフの下に「表で見る」のボタン（状態は `aria-pressed`）が出て、押すとグラフと同じ高さの表に入れ替わる。値は吹き出しと同じ書式で、1 ページは 500 行・2,000 セルまで（系列が 20 を超えるときは「区分・系列・値」の縦長）。開閉は `onTableOpenChange(open)` で受け取れる。`tableToggle` を渡さなければ、見た目も DOM も変わらない。テンプレートの画面ではまだ有りにしていない。
+  - **消費側への注意**: `ChartMessages` に任意の項目が増えた（表の切り替え・ページ・列の見出し。既定は日本語）。`Required<ChartMessages>` を返すコードは、足さないと型検査が通らない（実行時の動きは変わらない）。表を出している間はグラフの `<svg>` が DOM から無くなるので、SVG を書き出すボタンがあるアプリで `tableToggle` を有りにするときは、`onTableOpenChange` を受けてそのボタンを使えなくする。
+  - **A（パッケージ）**: `@banto/charts` の `core/table.ts`・`internal/ChartTable.svelte`（新規）、`internal/ChartContainer.svelte`、4 種のチャート、`messages.ts`。
+  - **B（コピーしたテンプレート）**: `src/lib/banto/chartMessages.ts` は `Required<ChartMessages>` を返すので、文言の追加が要る。合わせて `messages/ja.json`・`messages/en.json` の `charts.table*`。

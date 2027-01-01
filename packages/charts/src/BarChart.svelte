@@ -15,6 +15,7 @@
 	import { linearScale, bandScale, niceTicks } from './core/scale';
 	import { stackSeries, type StackSegment } from './core/stack';
 	import { roundedTopBarPath } from './core/path';
+	import { seriesTable } from './core/table';
 	import { seriesColorVar } from './core/color';
 	import {
 		leftMarginFor,
@@ -71,6 +72,10 @@
 		margins?: Partial<ChartMargin>;
 		/** i18n layer 1 (docs/conventions.md §13): overrides forwarded to `ChartContainer`'s empty-state text. Defaults reproduce today's Japanese output. */
 		messages?: Partial<ChartMessages>;
+		/** Adds a button below the chart that swaps it for a table of the same data (#1350). Default false. */
+		tableToggle?: boolean;
+		/** Called when the table view opens or closes. */
+		onTableOpenChange?: (open: boolean) => void;
 	}
 
 	let {
@@ -87,7 +92,9 @@
 		messages = {},
 		onMarkActivate,
 		markLabel,
-		markSelected
+		markSelected,
+		tableToggle = false,
+		onTableOpenChange
 	}: Props = $props();
 
 	const RADIUS = 4;
@@ -382,6 +389,26 @@
 			: { x: bar.x, y: m.innerTop, w: bar.w, h: m.innerHeight };
 	}
 
+	// The series' own value (not the stacked offset), formatted as in the tooltip.
+	const tableModel = $derived(
+		seriesTable({
+			x: categories,
+			formatX: (cat) => String(cat ?? ''),
+			series,
+			cell: (s, r) => (Number.isFinite(matrix[r][s]) ? formatValueDisplay(matrix[r][s]) : '-'),
+			xHeader: t.tableCategory(),
+			seriesHeader: t.tableSeries(),
+			valueHeader: t.tableValue()
+		})
+	);
+
+	// The marks leave the DOM with the table: no blur / pointerleave would clear these.
+	function handleTableOpen(open: boolean) {
+		pointed = null;
+		focusedMark = null;
+		onTableOpenChange?.(open);
+	}
+
 	function tooltipFor(bar: BarRect): { title: string; rows: TooltipRow[] } {
 		return {
 			title: String(categories[bar.catIndex] ?? ''),
@@ -405,6 +432,9 @@
 		interactive={onMarkActivate !== undefined}
 		bind:width={plotWidth}
 		{messages}
+		{tableToggle}
+		table={() => tableModel}
+		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot({ width, height: plotHeight })}
 			{@const m = plotMetrics(width, plotHeight)}

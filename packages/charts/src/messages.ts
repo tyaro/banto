@@ -61,6 +61,24 @@ export interface ChartMessages {
 	markLabel?: (category: string, value: string) => string;
 	/** Same, for a multi-series `BarChart` (grouped or stacked): the series is named too. */
 	markLabelWithSeries?: (category: string, series: string, value: string) => string;
+
+	/** Label of the button that swaps a chart for its table (`tableToggle`); the state is `aria-pressed`. */
+	tableToggle?: () => string;
+	/** Table view: which rows the page shows. */
+	tableRange?: (total: number, from: number, to: number) => string;
+	/** Same, while the chart is zoomed: the table still holds all the data. */
+	tableRangeZoomed?: (total: number, from: number, to: number) => string;
+	tablePrevPage?: () => string;
+	tableNextPage?: () => string;
+	/** Column header of the horizontal axis / the category. */
+	tableCategory?: () => string;
+	/** Column headers "series" and "value" (`tableValue` is also `PieChart`'s value column). */
+	tableSeries?: () => string;
+	tableValue?: () => string;
+	/** `ScatterChart`'s column headers. */
+	tablePointName?: () => string;
+	tableX?: () => string;
+	tableY?: () => string;
 }
 
 export const defaultChartMessages: Required<ChartMessages> = {
@@ -91,5 +109,17 @@ export const defaultChartMessages: Required<ChartMessages> = {
 	lineReset: () => 'リセット',
 
 	markLabel: (category, value) => `${category}: ${value}`,
-	markLabelWithSeries: (category, series, value) => `${category}（${series}）: ${value}`
+	markLabelWithSeries: (category, series, value) => `${category}（${series}）: ${value}`,
+
+	tableToggle: () => '表で見る',
+	tableRange: (total, from, to) => `全 ${total} 行のうち ${from}〜${to} 行`,
+	tableRangeZoomed: (total, from, to) => `全体の ${total} 行のうち ${from}〜${to} 行`,
+	tablePrevPage: () => '前のページ',
+	tableNextPage: () => '次のページ',
+	tableCategory: () => '区分',
+	tableSeries: () => '系列',
+	tableValue: () => '値',
+	tablePointName: () => '名前',
+	tableX: () => 'X',
+	tableY: () => 'Y'
 };
