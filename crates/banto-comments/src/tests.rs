@@ -226,6 +226,55 @@ async fn paging_while_the_list_changes(bench: &Bench) {
     assert_eq!(read, expected);
 }
 
+/// `has_more` speaks of the moment it was read.
+async fn the_next_page_can_be_empty(bench: &Bench) {
+    let oldest = bench.add("items", "1", "oldest").await;
+    for n in 0..50 {
+        bench.add("items", "1", &format!("c{n}")).await;
+    }
+    let (read, more) = bench.page(None).await;
+    assert!(more);
+    bench.b.delete(oldest.id, 1).await.unwrap();
+    assert_eq!(bench.page(read.last().copied()).await, (Vec::new(), false));
+}
+
+/// PostgreSQL gives out ids before the commit, so a lower id can become
+/// visible after higher ones were read. The next page does not go back for it;
+/// a fresh read has it, in its place. (SQLite has one writer at a time.)
+#[cfg(feature = "postgres")]
+async fn a_late_commit_shows_on_a_fresh_read(bench: &Bench) {
+    for n in 0..30 {
+        bench.add("items", "1", &format!("old{n}")).await;
+    }
+    let mut late = bench.b.db.as_postgres().unwrap().begin().await.unwrap();
+    let late_id: i64 = sqlx::query_scalar(
+        "INSERT INTO record_comments \
+         (resource, resource_id, body, author_username, author_name, created_at) \
+         VALUES ('items', '1', 'late', 'bob', 'Bob', '2027-01-01T00:00:00Z') RETURNING id",
+    )
+    .fetch_one(&mut *late)
+    .await
+    .unwrap();
+    for n in 0..40 {
+        bench.add("items", "1", &format!("new{n}")).await;
+    }
+
+    // Reads past the place of the uncommitted row.
+    let (first, more) = bench.page(None).await;
+    let cursor = *first.last().unwrap();
+    assert!(more && cursor < late_id && !first.contains(&late_id));
+    late.commit().await.unwrap();
+
+    let (next, more) = bench.page(Some(cursor)).await;
+    assert!(!more && !next.contains(&late_id));
+    // What was visible from the start is there exactly once.
+    assert_eq!(first.len() + next.len(), 70);
+    assert!(first.iter().chain(&next).is_sorted_by(|a, b| a > b));
+
+    let (fresh, _) = bench.page(None).await;
+    assert_eq!(fresh[40], late_id);
+}
+
 async fn body_rules(bench: &Bench) {
     let create = |body: String| bench.a.create(comment("items", "1", &body));
     let existing = bench.add("items", "1", "kept").await;
@@ -464,10 +513,25 @@ async fn pg_bench(url: &str, schema: &str) -> (Bench, Db) {
     (Bench::new(first, second), admin)
 }
 
+/// `None` without `BANTO_TEST_PG_URL`.
+#[cfg(feature = "postgres")]
+async fn pg_bench_from_env() -> Option<(Bench, Db, String)> {
+    /// Numbers the schemas of this process's tests.
+    static NEXT_SCHEMA: AtomicU64 = AtomicU64::new(0);
+    let url = std::env::var("BANTO_TEST_PG_URL").ok()?;
+    let schema = format!(
+        "banto_1365_{}_{}",
+        std::process::id(),
+        NEXT_SCHEMA.fetch_add(1, Ordering::SeqCst)
+    );
+    let (bench, admin) = pg_bench(&url, &schema).await;
+    Some((bench, admin, schema))
+}
+
 /// One test per case and backend. The PostgreSQL ones are all under
 /// `pg_comments` (the name CI filters by).
 macro_rules! on_both_backends {
-    ($($case:ident),+ $(,)?) => {
+    ($($case:ident),+ ; postgres only: $($pg_case:ident),+ $(,)?) => {
         mod sqlite_two_pools {
             $(
                 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -480,23 +544,29 @@ macro_rules! on_both_backends {
 
         #[cfg(feature = "postgres")]
         mod pg_comments {
-            /// Numbers the schemas of this process's tests.
-            static NEXT_SCHEMA: std::sync::atomic::AtomicUsize =
-                std::sync::atomic::AtomicUsize::new(0);
-
             $(
                 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
                 async fn $case() {
-                    let Ok(url) = std::env::var("BANTO_TEST_PG_URL") else {
+                    let Some((bench, admin, schema)) = super::pg_bench_from_env().await else {
                         return;
                     };
-                    let schema = format!(
-                        "banto_1365_{}_{}",
-                        std::process::id(),
-                        NEXT_SCHEMA.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                    );
-                    let (bench, admin) = super::pg_bench(&url, &schema).await;
                     super::$case(&bench).await;
+                    sqlx::query(sqlx::AssertSqlSafe(format!(
+                        "DROP SCHEMA IF EXISTS {schema} CASCADE"
+                    )))
+                    .execute(admin.as_postgres().unwrap())
+                    .await
+                    .unwrap();
+                }
+            )+
+
+            $(
+                #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+                async fn $pg_case() {
+                    let Some((bench, admin, schema)) = super::pg_bench_from_env().await else {
+                        return;
+                    };
+                    super::$pg_case(&bench).await;
                     sqlx::query(sqlx::AssertSqlSafe(format!(
                         "DROP SCHEMA IF EXISTS {schema} CASCADE"
                     )))
@@ -521,4 +591,6 @@ on_both_backends!(
     two_updates_at_once,
     ids_are_never_reused,
     names_are_stored_as_written,
+    the_next_page_can_be_empty;
+    postgres only: a_late_commit_shows_on_a_fresh_read,
 );

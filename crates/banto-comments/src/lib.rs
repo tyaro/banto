@@ -151,7 +151,8 @@ pub struct NewComment {
 #[serde(rename_all = "camelCase")]
 pub struct CommentPage {
     pub rows: Vec<Comment>,
-    /// Older comments exist: ask again with the last row's id as `before`.
+    /// Older comments existed at this read: ask again with the last row's id
+    /// as `before`.
     pub has_more: bool,
 }
 
@@ -184,7 +185,13 @@ impl CommentsService {
 
     /// Up to [`COMMENTS_PAGE_SIZE`] comments of one record, newest first,
     /// older than `before` when given. The cursor is an id, not an offset, so
-    /// comments added or removed while someone reads on shift nothing.
+    /// a row that was already visible is neither repeated nor skipped when
+    /// others are added or removed between two pages.
+    ///
+    /// Each page is its own read, not one snapshot. A comment that becomes
+    /// visible later shows up on a fresh read from the top, not necessarily on
+    /// the next page (PostgreSQL may commit a lower id after a higher one),
+    /// and the page after `has_more` is empty if its rows were removed.
     pub async fn list_for_record(
         &self,
         resource: &str,
