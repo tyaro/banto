@@ -266,7 +266,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
 | B | [#1345](https://github.com/tyaro/banto/issues/1345) | マージ済み | [#1415](https://github.com/tyaro/banto/pull/1415) | 起動の確認は見送り。Firefox / WebKit の e2e は別の PR |
 | E | [#1347](https://github.com/tyaro/banto/issues/1347) | マージ済み | [#1417](https://github.com/tyaro/banto/pull/1417)、[#1419](https://github.com/tyaro/banto/pull/1419) | 商品一覧は横スクロールが再現せず変更なし |
 | E | [#1348](https://github.com/tyaro/banto/issues/1348) | マージ済み | [#1420](https://github.com/tyaro/banto/pull/1420)、[#1421](https://github.com/tyaro/banto/pull/1421) | KPI と途中の月 → 積み上げ棒を横向きに（名前を縮める案は読めず見送り）の 2 PR |
-| E | [#1350](https://github.com/tyaro/banto/issues/1350) | 未着手 | | |
+| E | [#1350](https://github.com/tyaro/banto/issues/1350) | 案を作成（決定待ち） | | 案: [chart-table-design](chart-table-design.md) |
 | F | [#1354](https://github.com/tyaro/banto/issues/1354) | マージ済み | [#1422](https://github.com/tyaro/banto/pull/1422) | チェックボックスは CSV 出力ができる一覧・人すべてに出す（閲覧者も） |
 | F | [#1359](https://github.com/tyaro/banto/issues/1359) | マージ済み | [#1423](https://github.com/tyaro/banto/pull/1423) | 詳細のボタンと行の右クリックメニュー。定義の `duplicate` で有効にする |
 | F | [#1352](https://github.com/tyaro/banto/issues/1352) | マージ済み | [#1424](https://github.com/tyaro/banto/pull/1424) | 対応は成功したときだけ端末に覚える（ユーザー・一覧ごと）。ID は `id` の見出し以外では自動で選ばず、覚えない |
@@ -322,7 +322,7 @@ PR を入れるたびに、この表を直す。状態は「未着手 / 設計�
    既存の利用者の既定値（有効、変更の強制なし）を確かめる。**無効化で既存のセッションをすぐ失効させること**は、
    列の追加とは別の話（認可の意味の変更）。ADR-0014 の失効の仕組みに載るか、共通認証・資格情報なしのセッションで
    どうなるかを、設計の確認で先に決める。
-6. **[#1350](https://github.com/tyaro/banto/issues/1350) のチャートの代替の表**。ポインター専用は意図した設計。再考するかどうか。**未決**: 決まるまで E3 は着手しない（E1・E2 は進めてよい）。
+6. **[#1350](https://github.com/tyaro/banto/issues/1350) のチャートの代替の表**。ポインター専用は意図した設計。再考するかどうか。案は [chart-table-design](chart-table-design.md)。**未決**: 決まるまで E3 は着手しない（E1・E2 は進めてよい）。
 7. **波 G のどれを入れるか**。推奨の順は G1（明細行）→ G2（ごみ箱）。G7（コメント）は要望待ち。
 8. **波の順番**。推奨は A → B → E → F → U → G（D は並行）。画面の体裁（E）を先に見せたいなら、
    A の次に E を入れてもよい。E と B は互いに依存しない。
