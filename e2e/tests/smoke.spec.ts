@@ -286,6 +286,9 @@ const OWNER_CHANGED_NOTICE = '別のユーザーでログインされました';
 
 /** Issue #214: the unsaved-changes guard's prompt (messages/ja.json `unsaved.confirmLeave`). */
 const LEAVE_PROMPT = '保存していない変更があります。変更を破棄してこの画面から移動しますか？';
+/** The same guard while a save is in flight (`unsaved.sendingLeave`). */
+const SENDING_PROMPT =
+	'送信中の操作があります。すでに送信した操作は取り消せません。保存していない入力は失われます。この画面から移動しますか？';
 
 /**
  * Answers the unsaved-changes dialog from a queue and records every question,
@@ -306,9 +309,13 @@ function trackDialogs(page: Page): {
 		void dialog.dismiss();
 	};
 	page.on('dialog', onDialog);
-	const question = page
+	const unsaved = page
 		.getByRole('alertdialog', { name: '未保存の変更', exact: true })
 		.filter({ hasText: LEAVE_PROMPT });
+	const sending = page
+		.getByRole('alertdialog', { name: '送信の途中です', exact: true })
+		.filter({ hasText: SENDING_PROMPT });
+	const question = unsaved.or(sending);
 	let stopped = false;
 	void (async () => {
 		while (!stopped && !page.isClosed()) {
@@ -316,13 +323,20 @@ function trackDialogs(page: Page): {
 				await question.waitFor({ state: 'visible', timeout: 1_000 });
 				if (stopped) return;
 				const leave = answers.shift() ?? false;
+				const isSending = await sending.isVisible();
+				const prompt = isSending ? SENDING_PROMPT : LEAVE_PROMPT;
+				const label = isSending
+					? leave
+						? '移動する'
+						: 'この画面に残る'
+					: leave
+						? '破棄して移動'
+						: '編集に戻る';
 				// "Leave" is recorded before the page goes, "stay" once the dialog is gone.
-				if (leave) messages.push(LEAVE_PROMPT);
-				await question
-					.getByRole('button', { name: leave ? '破棄して移動' : '編集に戻る', exact: true })
-					.click();
+				if (leave) messages.push(prompt);
+				await question.getByRole('button', { name: label, exact: true }).click();
 				await question.waitFor({ state: 'hidden' });
-				if (!leave) messages.push(LEAVE_PROMPT);
+				if (!leave) messages.push(prompt);
 			} catch {
 				// Nothing asked within the second (or the page is closing): look again.
 			}
@@ -997,12 +1011,12 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			});
 			dialogs.answer(true);
 			await mainNav.getByRole('link', { name: 'ダッシュボード' }).click();
-			await expect.poll(() => dialogs.messages).toEqual([LEAVE_PROMPT]);
+			await expect.poll(() => dialogs.messages).toEqual([SENDING_PROMPT]);
 			await expect.poll(() => chunkHeld).toBe(true);
 			// The question is recorded before it is answered, and hovering the link
 			// already asks for the chunks: only the closed dialog shows the agreement.
 			// (A save that finishes while the dialog is open goes back to the list.)
-			await expect(page.getByRole('alertdialog', { name: '未保存の変更' })).toBeHidden();
+			await expect(page.getByRole('alertdialog', { name: '送信の途中です' })).toBeHidden();
 
 			// The save wins the race while the dashboard is still loading.
 			releaseSave();
@@ -5418,6 +5432,32 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(again).toBeHidden();
 			await expect(discard).toHaveCount(0);
 
+			// The full page may be left while it is sent, so the question says
+			// that what was sent stays, and it does.
+			const leftText = `送信中に移動-${stamp}`;
+			await page.goto(href);
+			await expect(commentOf(page, editedText)).toBeVisible();
+			let releasePost = () => {};
+			const heldPost = new Promise<void>((resolve) => (releasePost = resolve));
+			await page.route(/\/api\/comments$/, async (route) => {
+				if (route.request().method() === 'POST') await heldPost;
+				await route.continue();
+			});
+			await composerOf(page).fill(leftText);
+			const posted = page.waitForRequest(
+				(request) => request.method() === 'POST' && request.url().endsWith('/api/comments')
+			);
+			await panelOf(page).getByRole('button', { name: '書き込む', exact: true }).click();
+			await posted;
+			dialogs.answer(true);
+			await page.getByRole('link', { name: '一覧へ戻る' }).click();
+			await expect(page).toHaveURL(/\/items$/);
+			expect(dialogs.messages.at(-1)).toBe(SENDING_PROMPT);
+			expect(dialogs.messages).toHaveLength(4);
+			releasePost();
+			await expect(commentOf(editor, leftText)).toBeVisible();
+			await page.unroute(/\/api\/comments$/);
+
 			// Deleting the record with a draft below it: the delete is confirmed,
 			// the move to the list is not asked about (the record is gone).
 			await page.goto(href);
@@ -5425,7 +5465,7 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await composerOf(page).fill(draftText);
 			await deleteOpenRecord(page);
 			await expect(page).toHaveURL(/\/items$/);
-			expect(dialogs.messages).toHaveLength(3);
+			expect(dialogs.messages).toHaveLength(4);
 
 			// The editor's open page hears that the item changed and shows no comment of it.
 			await expect(panelOf(editor).getByText(unavailable)).toBeVisible();

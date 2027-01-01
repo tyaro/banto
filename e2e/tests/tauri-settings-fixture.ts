@@ -101,6 +101,8 @@ export async function installTauriStub(page: Page): Promise<void> {
 			firewallChangeGate: null as Promise<void> | null,
 			/** The args `server_apply` was called with (Issue #558). */
 			serverApplyCalls: [] as unknown[],
+			/** When set, `server_apply` waits for it. */
+			serverApplyGate: null as Promise<void> | null,
 			/** Merged into `serverStatusPatch` by `server_apply` (the listener it started). */
 			serverStatusAfterApply: null as Record<string, unknown> | null
 		};
@@ -200,6 +202,7 @@ export async function installTauriStub(page: Page): Promise<void> {
 					return { ...serverStatus, ...mock.serverStatusPatch };
 				case 'server_apply':
 					mock.serverApplyCalls.push(args);
+					if (mock.serverApplyGate) await mock.serverApplyGate;
 					if (mock.serverStatusAfterApply !== null)
 						mock.serverStatusPatch = { ...mock.serverStatusPatch, ...mock.serverStatusAfterApply };
 					return { ...serverStatus, ...mock.serverStatusPatch };

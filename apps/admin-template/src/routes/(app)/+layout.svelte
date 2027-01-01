@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { getSessionController, notify, onInvalidate } from '@banto/admin-core';
 	import { hasUnsavedChanges } from '@banto/forms';
+	import { closeMessage } from '#lib/unsavedChanges.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { guardWindowClose } from '#lib/banto/windowCloseGuard.js';
 	import { isLeavingForLogin, leaveForLogin } from '#lib/banto/logout.svelte.js';
@@ -66,7 +67,7 @@
 	const unsaved = $derived(hasUnsavedChanges());
 	$effect(() => {
 		if (!unsaved) return;
-		return guardWindowClose(hasUnsavedChanges, () => m['unsaved.confirmClose']());
+		return guardWindowClose(hasUnsavedChanges, closeMessage);
 	});
 
 	// Issue #260 (design §6.1 wiring ①, since 実装-2): whenever the session

@@ -69,6 +69,27 @@ let asked: { navigation: AppNavigation; agreed: boolean } | null = null;
 let generation = 0;
 let mounted = 0;
 
+/** The `isSaving` of every mounted guard. */
+const savingChecks = new Set<() => boolean>();
+
+/**
+ * While a save or a post is in flight, "discard your changes" would promise too
+ * much: what was sent may be stored whatever the user answers. So the question
+ * says that instead. With nothing in flight it is the ordinary one.
+ */
+function isSending(): boolean {
+	return [...savingChecks].some((saving) => saving());
+}
+
+function leaveMessage(): string {
+	return isSending() ? m['unsaved.sendingLeave']() : m['unsaved.confirmLeave']();
+}
+
+/** The same choice for closing the desktop window (`(app)/+layout.svelte`). */
+export function closeMessage(): string {
+	return isSending() ? m['unsaved.sendingClose']() : m['unsaved.confirmClose']();
+}
+
 /** How long an agreed Back / Forward may take to arrive before it counts as not started. */
 const HISTORY_WALK_MS = 2_000;
 
@@ -105,11 +126,12 @@ async function askThenGo(to: URL, delta: number | undefined): Promise<void> {
 	// same navigation, and would answer the question at once: ask after it.
 	await Promise.resolve();
 	if (generation !== own) return;
+	const sending = isSending();
 	const leave = await confirmAction({
-		title: m['unsaved.leaveTitle'](),
-		message: m['unsaved.confirmLeave'](),
-		confirmLabel: m['unsaved.leaveDiscard'](),
-		cancelLabel: m['unsaved.leaveKeep'](),
+		title: sending ? m['unsaved.sendingTitle']() : m['unsaved.leaveTitle'](),
+		message: leaveMessage(),
+		confirmLabel: sending ? m['unsaved.sendingLeaveConfirm']() : m['unsaved.leaveDiscard'](),
+		cancelLabel: sending ? m['unsaved.sendingStay']() : m['unsaved.leaveKeep'](),
 		danger: true
 	});
 	if (!leave || generation !== own) return;
@@ -142,7 +164,11 @@ async function askThenGo(to: URL, delta: number | undefined): Promise<void> {
 export function guardUnsavedChanges(options: AppUnsavedChangesOptions): UnsavedChangesGuard {
 	onMount(() => {
 		mounted += 1;
+		// One function per guard: two guards may be given the same `isSaving`.
+		const saving = () => options.isSaving?.() ?? false;
+		savingChecks.add(saving);
 		return () => {
+			savingChecks.delete(saving);
 			mounted -= 1;
 			if (mounted > 0) return;
 			generation += 1;
@@ -157,7 +183,7 @@ export function guardUnsavedChanges(options: AppUnsavedChangesOptions): UnsavedC
 				callback(navigation);
 			}),
 		confirm: holdAndAsk,
-		message: () => m['unsaved.confirmLeave'](),
+		message: leaveMessage,
 		isForced: isForcedNavigation
 	});
 	return {
