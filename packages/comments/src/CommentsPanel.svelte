@@ -203,10 +203,24 @@
 	/** The read that has not started yet: a request for another one joins it. */
 	let queued: Promise<ReadOutcome> | null = null;
 	let overlay: LocalWrite[] = [];
+	/** Counts the reads that replaced the list. */
+	let listsShown = 0;
 
 	function commit(write: LocalWrite): void {
 		overlay.push(write);
 		rows = applyLocal(rows, [write]);
+	}
+
+	/**
+	 * The answer of a create or an update. It may come late: after a list that
+	 * is newer than the write, in which the comment is gone again. `since` is
+	 * `listsShown` from when the write was sent.
+	 */
+	function commitAnswer(type: 'create' | 'update', row: CommentRow, since: number): void {
+		const known = rows.some((entry) => entry.id === row.id);
+		commit({ type, row });
+		// Which of the two is newer is not known: one more read settles it.
+		if (!known && (type === 'update' || since !== listsShown)) void requestRefresh();
 	}
 
 	/** Replaces the list in one step. A focus on something that goes away is not lost. */
@@ -214,6 +228,7 @@
 		const focused = document.activeElement;
 		const inList = !!focused && !!listArea?.contains(focused);
 		const inEditor = inList && !!focused.closest('.editor');
+		listsShown++;
 		rows = next;
 		hasMore = more;
 		status = nextStatus;
@@ -365,6 +380,7 @@
 				// The page after "more" may be empty: then this was the end.
 				hasMore = page.hasMore && page.rows.length > 0;
 				loadingOlder = false;
+				if (overlay.length > 0) void requestRefresh();
 				void say(merged.added.length > 0 ? t.olderLoaded(merged.added.length) : t.noOlder());
 				await tick();
 				if (!sameRecord() || !(onButton || focusLost())) return;
@@ -400,12 +416,13 @@
 		const sameRecord = trackRecord();
 		const token = ++sendToken;
 		const sent = draft;
+		const since = listsShown;
 		sending = true;
 		draftFailure = null;
 		try {
 			const row = await owner.client.create(owner.resource, owner.resourceId, check.body);
 			if (!sameRecord()) return;
-			commit({ type: 'put', row });
+			commitAnswer('create', row, since);
 			// What was typed while it was on its way stays.
 			draft = draft.startsWith(sent) ? draft.slice(sent.length) : draft;
 			draftAttempted = false;
@@ -480,6 +497,7 @@
 		}
 		const { session, id, version } = edit;
 		const owner = currentClient;
+		const since = listsShown;
 		const sameRecord = trackRecord();
 		/** The edit this save belongs to, while it is still the one on screen. */
 		const mine = () => (sameRecord() && editing?.session === session ? editing : null);
@@ -488,9 +506,17 @@
 		try {
 			const row = await owner.update(id, check.body, version);
 			if (!sameRecord()) return;
-			commit({ type: 'put', row });
-			if (!mine()) return;
-			await closeEdit();
+			commitAnswer('update', row, since);
+			const now = mine();
+			if (!now) return;
+			now.original = row.body;
+			now.version = row.version;
+			now.current = null;
+			now.attempted = false;
+			// Saved, and gone since: what the editor says about that stays.
+			if (now.gone) return;
+			// Text typed while it was on its way: the edit goes on, from what was saved.
+			if (normalizeBody(now.text) === check.body) await closeEdit();
 			void say(t.saved());
 		} catch (err) {
 			let now = mine();
@@ -501,7 +527,7 @@
 				return;
 			}
 			const current = conflictCurrent(err);
-			if (current?.id === id) commit({ type: 'put', row: current });
+			if (current?.id === id) commit({ type: 'update', row: current });
 			// The text stays; the list says what the comment is now.
 			await requestRefresh();
 			now = mine();
@@ -572,7 +598,7 @@
 				return;
 			}
 			const current = conflictCurrent(err);
-			if (current?.id === row.id) commit({ type: 'put', row: current });
+			if (current?.id === row.id) commit({ type: 'update', row: current });
 			const outcome = await requestRefresh();
 			if (!sameRecord() || outcome === 'unavailable') return;
 			const still = rows.some((entry) => entry.id === row.id);

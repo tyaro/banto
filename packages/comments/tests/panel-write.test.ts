@@ -253,6 +253,52 @@ describe('CommentsPanel new comment', () => {
 	});
 });
 
+describe('CommentsPanel late answer of a create', () => {
+	async function sent() {
+		const view = await setup();
+		await type(draft(), 'new');
+		await press(submit());
+		await view.rerender({ revision: 1 });
+		await flush();
+		return view;
+	}
+
+	it('asks the list again when a list without the comment was shown meanwhile', async () => {
+		const { list, create } = await sent();
+		list[1].resolve(page([2, 1]));
+		await flush();
+		create[0].resolve(row(3, { body: 'new' }));
+		await flush();
+		expect(list).toHaveLength(3);
+		// It was deleted again.
+		list[2].resolve(page([2, 1]));
+		await flush();
+		expect(shownIds()).toEqual([2, 1]);
+	});
+
+	it('does not ask again when the list already has the comment', async () => {
+		const { list, create } = await sent();
+		list[1].resolve(page([3, 2, 1]));
+		await flush();
+		create[0].resolve(row(3));
+		await flush();
+		expect(shownIds()).toEqual([3, 2, 1]);
+		expect(list).toHaveLength(2);
+	});
+
+	it('shows nothing of a record that cannot be read any more', async () => {
+		const { list, create } = await sent();
+		list[1].reject(providerError({ kind: 'not_found' }));
+		await flush();
+		create[0].resolve(row(3, { body: 'new' }));
+		await flush();
+		expect(shownIds()).toEqual([]);
+		list[2].reject(providerError({ kind: 'not_found' }));
+		await flush();
+		expect(shownIds()).toEqual([]);
+	});
+});
+
 describe('CommentsPanel edit', () => {
 	it('edits in place: the focus goes into the field and back to "edit"', async () => {
 		const { update } = await setup();
@@ -451,6 +497,77 @@ describe('CommentsPanel edit', () => {
 		expect(alerts()).toEqual([]);
 		await fireEvent.click(save());
 		expect(update[0].args).toEqual([2, 'mine', 1]);
+	});
+
+	it('keeps what was typed while a save was on its way, and saves it from there', async () => {
+		const ondirty = vi.fn();
+		const { update } = await setup(page([2, 1]), { ondirty });
+		await press(editButton(2));
+		await type(editor(2), 'first');
+		await fireEvent.click(save());
+		await type(editor(2), 'first and more');
+		update[0].resolve(row(2, { body: 'first', version: 2, updatedAt: '2027-01-02T00:00:00Z' }));
+		await flush();
+		expect(editor(2).value).toBe('first and more');
+		expect(announced()).toBe('コメントを保存しました');
+		expect(ondirty.mock.calls).toEqual([[true]]);
+
+		await fireEvent.click(save());
+		expect(update[1].args).toEqual([2, 'first and more', 2]);
+		update[1].resolve(row(2, { body: 'first and more', version: 3 }));
+		await flush();
+		expect(item(2).querySelector('.body')?.textContent).toBe('first and more');
+		expect(ondirty.mock.calls).toEqual([[true], [false]]);
+	});
+
+	it.each(['the list read before the answer', 'a read still on its way'])(
+		'does not bring a comment back that was deleted after the save: %s',
+		async (order) => {
+			const { list, update, rerender } = await setup();
+			await press(editButton(2));
+			await type(editor(2), 'mine');
+			await fireEvent.click(save());
+			// Saved on the server, then deleted by somebody else; the answer is late.
+			await rerender({ revision: 1 });
+			await flush();
+			const answer = () => update[0].resolve(row(2, { body: 'mine', version: 2 }));
+			if (order === 'a read still on its way') {
+				answer();
+				await flush();
+				list[1].resolve(page([1]));
+			} else {
+				list[1].resolve(page([1]));
+				await flush();
+				answer();
+			}
+			await flush();
+			expect(shownIds()).toEqual([1]);
+			// Read once more, to be sure.
+			expect(list).toHaveLength(3);
+			list[2].resolve(page([1]));
+			await flush();
+			expect(shownIds()).toEqual([1]);
+			expect(list).toHaveLength(3);
+		}
+	);
+
+	it('does not call a save done whose comment is gone by then, and keeps its text', async () => {
+		const { list, update, rerender } = await setup();
+		await press(editButton(2));
+		await type(editor(2), 'mine');
+		await fireEvent.click(save());
+		await rerender({ revision: 1 });
+		await flush();
+		list[1].resolve(page([1]));
+		await flush();
+		update[0].resolve(row(2, { body: 'mine', version: 2 }));
+		await flush();
+		expect(editor(2).value).toBe('mine');
+		expect(editor(2).readOnly).toBe(true);
+		expect(alerts()).toEqual([
+			'このコメントは削除されました。保存はできません。書いた文はコピーできます'
+		]);
+		expect(announced()).not.toBe('コメントを保存しました');
 	});
 
 	it('closes without sending when nothing was changed', async () => {

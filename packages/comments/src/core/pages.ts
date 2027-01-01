@@ -4,8 +4,15 @@
  */
 import type { CommentPage, CommentRow } from '../types';
 
-/** A write of this panel that a list read in flight may not have seen. */
-export type LocalWrite = { type: 'put'; row: CommentRow } | { type: 'remove'; id: number };
+/**
+ * A write of this panel that a list read in flight may not have seen. An
+ * `update` of a comment that is not in the list adds nothing: a list without
+ * it is the later word (somebody deleted it).
+ */
+export type LocalWrite =
+	| { type: 'create'; row: CommentRow }
+	| { type: 'update'; row: CommentRow }
+	| { type: 'remove'; id: number };
 
 /** `row` in its place; an entry of the same id stays when it is not older. */
 export function putRow(rows: CommentRow[], row: CommentRow): CommentRow[] {
@@ -24,10 +31,11 @@ export function removeRow(rows: CommentRow[], id: number): CommentRow[] {
 
 /** What a list read returned, with the writes made while it was on its way. */
 export function applyLocal(rows: CommentRow[], writes: LocalWrite[]): CommentRow[] {
-	return writes.reduce(
-		(list, write) => (write.type === 'put' ? putRow(list, write.row) : removeRow(list, write.id)),
-		rows
-	);
+	return writes.reduce((list, write) => {
+		if (write.type === 'remove') return removeRow(list, write.id);
+		if (write.type === 'update' && !list.some((row) => row.id === write.row.id)) return list;
+		return putRow(list, write.row);
+	}, rows);
 }
 
 /** The id to ask the next page with: the oldest row's. */
