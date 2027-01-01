@@ -691,9 +691,7 @@ impl TrashWiring {
         self.forget_echoes();
         self.cleanup(SystemTime::now()).await;
         loop {
-            let retry = self
-                .work_is_left()
-                .then(|| self.due_in(SystemTime::now()));
+            let retry = self.work_is_left().then(|| self.due_in(SystemTime::now()));
             let retry = async {
                 match retry {
                     Some(wait) => tokio::time::sleep(wait).await,

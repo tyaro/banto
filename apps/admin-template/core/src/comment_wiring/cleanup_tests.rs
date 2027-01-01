@@ -643,7 +643,7 @@ async fn run_comes_back_for_what_was_left_during_another_cleanup() {
     })
     .await;
     // Let it finish, then hold the next one at its first write.
-    drop(trash.cleanup(SystemTime::now()).await);
+    let _ = trash.cleanup(SystemTime::now()).await;
     let other = Db::connect_sqlite(&b.path).await.expect("connect");
     let mut lock = other.as_sqlite().unwrap().acquire().await.unwrap();
     sqlx::query("BEGIN IMMEDIATE")
