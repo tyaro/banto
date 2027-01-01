@@ -77,6 +77,26 @@ describe('AttachmentsPanel upload progress', () => {
 		expect(bar().hasAttribute('value')).toBe(false);
 	});
 
+	it('reads out the start of a long batch even when every file is quick', async () => {
+		const { calls, choose } = await setup();
+		const live = () => document.querySelector('.announcement')?.textContent;
+		await choose('a.txt', 'b.txt', 'c.txt');
+		await later(300);
+		calls[0].resolve();
+		await later(199);
+		expect(live()).toBe('');
+		await later(1);
+		expect(live()).toBe('アップロード中…');
+		expect(bars()).toEqual([]);
+		calls[1].resolve();
+		await later(100);
+		calls[2].resolve();
+		await later(0);
+		expect(live()).toBe('3 件を追加しました');
+		await later(1000);
+		expect(live()).toBe('3 件を追加しました');
+	});
+
 	it('shows a moving bar without an amount when the client reports nothing', async () => {
 		const { calls, choose } = await setup();
 		await choose('a.txt');
@@ -125,9 +145,9 @@ describe('AttachmentsPanel upload progress', () => {
 	it('leaves no timer behind when unmounted', async () => {
 		const { choose, unmount } = await setup();
 		await choose('a.txt');
-		// Lets Svelte's own 0ms timer run; the 500ms one is left.
+		// Lets Svelte's own 0ms timer run; the two of 500ms (the bar, the announcement) are left.
 		await later(0);
-		expect(vi.getTimerCount()).toBe(1);
+		expect(vi.getTimerCount()).toBe(2);
 		unmount();
 		expect(vi.getTimerCount()).toBe(0);
 	});

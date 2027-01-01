@@ -249,6 +249,41 @@ describe('PdfViewer', () => {
 		expect(atEnd('縮小')).toBe(true);
 	});
 
+	it('writes nothing back to the caller when a button at its end is pressed', async () => {
+		const written: unknown[] = [];
+		render(PdfViewer, {
+			...props(bytes(1)),
+			// What `bind:page` / `bind:zoom` compile to. Both are beyond the end and shown clamped.
+			get page() {
+				return 999;
+			},
+			set page(value: number) {
+				written.push(['page', value]);
+			},
+			get zoom() {
+				return 3.2;
+			},
+			set zoom(value: number) {
+				written.push(['zoom', value]);
+			}
+		});
+		await taskCount(1);
+		tasks[0].open('A', 2);
+		await vi.waitFor(() => expect(drawn).not.toEqual([]));
+		expect(atEnd('次のページ')).toBe(true);
+		expect(atEnd('拡大')).toBe(true);
+		written.length = 0;
+		await fireEvent.click(button('次のページ'));
+		await fireEvent.click(button('拡大'));
+		expect(written).toEqual([]);
+		await fireEvent.click(button('前のページ'));
+		await fireEvent.click(button('縮小'));
+		expect(written).toEqual([
+			['page', 1],
+			['zoom', expect.any(Number)]
+		]);
+	});
+
 	it('draws at the device pixel ratio and redraws when its width changes', async () => {
 		vi.stubGlobal('devicePixelRatio', 2);
 		render(PdfViewer, props(bytes(1)));

@@ -157,6 +157,7 @@ describe('AttachmentsPanel several files', () => {
 		list.mockClear();
 		calls[0].reject(new Error('late'));
 		await tick();
+		expect(document.querySelector('.announcement')?.textContent).toBe('');
 		expect(calls.map((c) => [c.resourceId, c.name])).toEqual([
 			['1', 'a.txt'],
 			['2', 'c.txt']

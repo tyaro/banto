@@ -93,6 +93,8 @@
 	} | null>(null);
 	/** Shows the progress of the file on its way once `PROGRESS_DELAY_MS` passed. */
 	let revealTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Reads out the start of the batch. Per batch, not per file: many quick files are a long wait too. */
+	let announceTimer: ReturnType<typeof setTimeout> | undefined;
 	const PROGRESS_DELAY_MS = 500;
 	/** The files of the last batch that were not uploaded. */
 	let failures = $state<{ name: string; reason: string }[]>([]);
@@ -216,6 +218,7 @@
 			batchToken++;
 			progress = null;
 			clearTimeout(revealTimer);
+			clearTimeout(announceTimer);
 			sending = null;
 			failures = [];
 			announcement = '';
@@ -239,6 +242,10 @@
 			resourceId === owner.resourceId;
 		const mine = () => token === batchToken && sameRecord();
 		let sent = 0;
+		const startTimer = setTimeout(() => {
+			if (mine()) announcement = t.uploading();
+		}, PROGRESS_DELAY_MS);
+		announceTimer = startTimer;
 		try {
 			for (const [index, file] of files.entries()) {
 				if (!mine() || !canWrite) break;
@@ -249,9 +256,7 @@
 				const timer = shown
 					? undefined
 					: setTimeout(() => {
-							if (!mine() || !sending) return;
-							sending.shown = true;
-							announcement = t.uploading();
+							if (mine() && sending) sending.shown = true;
 						}, PROGRESS_DELAY_MS);
 				revealTimer = timer;
 				// A client may report after its upload settled, or after the
@@ -273,10 +278,12 @@
 					clearTimeout(timer);
 				}
 			}
+			clearTimeout(startTimer);
 			if (token === batchToken) sending = null;
 			// What arrived belongs to the record, also when the batch was cut short.
 			if (sent > 0 && sameRecord()) await reload(owner.resource, owner.resourceId);
 		} finally {
+			clearTimeout(startTimer);
 			if (token === batchToken) {
 				announcement = sent > 0 ? t.uploaded(sent) : '';
 				progress = null;
@@ -465,6 +472,7 @@
 							onclick={() => void handleDownload(item)}
 							disabled={downloadingId === item.id}
 							title={item.fileName}
+							aria-label={t.actionLabel(t.download(), item.fileName)}
 						>
 							{#if thumbnails.get(item.id)}
 								<img src={thumbnails.get(item.id)} alt={item.fileName} />

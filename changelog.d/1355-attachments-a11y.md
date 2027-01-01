@@ -1,4 +1,4 @@
-- fix(attachments, pdf-viewer): 添付欄と PDF の表示を、読み上げソフトとキーボードで使いやすくした（#1355）。添付の「開く」「ダウンロード」「削除」の名前にファイル名を入れ、時間のかかる送信の始まりと、追加した件数を読み上げる。送信中の「アップロード」と、PDF の端での「前／次のページ」「縮小」「拡大」は `disabled` でなく `aria-disabled` にし、フォーカスが外れないようにした。見た目は変わらない。
+- fix(attachments, pdf-viewer): 添付欄と PDF の表示を、読み上げソフトとキーボードで使いやすくした（#1355）。添付の「開く」「ダウンロード」「削除」の名前（画像のサムネイルのボタンも）にファイル名を入れ、時間のかかる送信の始まりと、追加した件数を読み上げる。送信中の「アップロード」と、PDF の端での「前／次のページ」「縮小」「拡大」は `disabled` でなく `aria-disabled` にし、フォーカスが外れないようにした。見た目は変わらない。
   - **消費側への注意**: 添付のボタンのアクセシブルな名前が「`ファイル名: 削除`」の形になる。名前を完全一致で見ている試験は直す。`AttachmentsMessages` に任意の `uploaded`・`actionLabel` を足した（渡さなければ日本語の既定）。端の PDF のボタンと送信中の「アップロード」は `button.disabled` が `false` になる（`aria-disabled` を見る）。
   - **A（クレート）**: 変更なし。`@banto/attachments`・`@banto/pdf-viewer-svelte` を直した。
   - **B（コピーしたテンプレート）**: `messages/ja.json`・`en.json` に `attachments.uploaded`・`attachments.actionLabel` を足し、`src/lib/banto/attachmentsMessages.ts` に 2 行足す。入れないと型検査が通らない（`Required<AttachmentsMessages>`）。

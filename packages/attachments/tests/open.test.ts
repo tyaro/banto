@@ -42,6 +42,32 @@ async function setup(props: {
 
 const openButtons = () => screen.queryAllByRole('button', { name: /開く/ });
 
+describe('AttachmentsPanel thumbnails', () => {
+	it('names the download button after the file, with and without its picture', async () => {
+		const images = ['ok.png', 'bad.png'].map(
+			(fileName, index) =>
+				({ id: index + 1, fileName, sizeBytes: 3, hasThumbnail: true }) as AttachmentMeta
+		);
+		render(AttachmentsPanel, {
+			client: {
+				...client,
+				list: async () => images,
+				thumbnailUrl: async (item) => {
+					if (item.fileName === 'bad.png') throw new Error('gone');
+					return 'blob:ok';
+				}
+			},
+			resource: 'items',
+			resourceId: '1',
+			canWrite: false
+		});
+		await screen.findByAltText('ok.png');
+		const names = ['ok.png: ダウンロード', 'bad.png: ダウンロード'];
+		for (const name of names) expect(screen.getByRole('button', { name })).toBeTruthy();
+		expect(screen.getByRole('button', { name: names[1] }).querySelector('img')).toBeNull();
+	});
+});
+
 describe('AttachmentsPanel open', () => {
 	it('offers "open" on the rows canOpen accepts, and passes the item to onOpen', async () => {
 		const onOpen = vi.fn();

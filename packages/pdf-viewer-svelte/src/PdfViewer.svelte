@@ -297,7 +297,9 @@
 				title={t.previousPage()}
 				disabled={!ready}
 				aria-disabled={!canGoPrevious(current, pageCount)}
-				onclick={() => (page = previousPage(current, pageCount))}
+				onclick={() => {
+					if (canGoPrevious(current, pageCount)) page = previousPage(current, pageCount);
+				}}
 			>
 				<span aria-hidden="true">‹</span>
 			</button>
@@ -311,7 +313,9 @@
 				title={t.nextPage()}
 				disabled={!ready}
 				aria-disabled={!canGoNext(current, pageCount)}
-				onclick={() => (page = nextPage(current, pageCount))}
+				onclick={() => {
+					if (canGoNext(current, pageCount)) page = nextPage(current, pageCount);
+				}}
 			>
 				<span aria-hidden="true">›</span>
 			</button>
@@ -324,7 +328,9 @@
 				title={t.zoomOut()}
 				disabled={!ready}
 				aria-disabled={!canZoomOut(step, zoomSteps)}
-				onclick={() => (zoom = zoomOut(step, zoomSteps))}
+				onclick={() => {
+					if (canZoomOut(step, zoomSteps)) zoom = zoomOut(step, zoomSteps);
+				}}
 			>
 				<span aria-hidden="true">−</span>
 			</button>
@@ -338,7 +344,9 @@
 				title={t.zoomIn()}
 				disabled={!ready}
 				aria-disabled={!canZoomIn(step, zoomSteps)}
-				onclick={() => (zoom = zoomIn(step, zoomSteps))}
+				onclick={() => {
+					if (canZoomIn(step, zoomSteps)) zoom = zoomIn(step, zoomSteps);
+				}}
 			>
 				<span aria-hidden="true">+</span>
 			</button>
