@@ -14,6 +14,10 @@
 	// 新しく `.svelte.ts` を持つパッケージを足したら、ここに import を 1 行足す
 	// （verify:architecture の rule `external-consumer-fixture` が漏れを落とす）。
 	import { createListResource } from '@banto/admin-core';
+	// @banto/comments（#1365）は `.svelte.ts` を持たない（optimizeDeps.exclude は不要）が、`.svelte` を
+	// ソース配布するので、Git 依存（path:）で入り import が解決することを確かめる。v17.0.0 で初めて
+	// 入ったので、それより前のタグを依存にする経路ではここで落ちる。
+	import { CommentsPanel, MAX_COMMENT_CHARS } from '@banto/comments';
 	import { createDockState } from '@banto/dock-svelte';
 	import { BantoForm, createFormStore } from '@banto/forms';
 	import { BantoGrid, GridState } from '@banto/grid-svelte';
@@ -41,6 +45,8 @@
 
 	const loaded = [
 		typeof createListResource,
+		typeof CommentsPanel,
+		MAX_COMMENT_CHARS,
 		typeof createDockState,
 		typeof createFormStore,
 		typeof BantoForm,

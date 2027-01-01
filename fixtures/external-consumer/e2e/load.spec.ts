@@ -36,8 +36,9 @@ test('@banto/* を Git 依存で導入した dev サーバでページが描画�
 			.waitFor({ timeout: 90_000 });
 		// `@banto/pdf-viewer-svelte` の `pdfjsAssetUrls` が返す worker の URL には `pdfjs-dist` の版が入る
 		// （ADR-0041 §6）。版の更新でこの試験を直さなくて済むよう、版の部分だけ形で見る。
+		// 先頭の数は `@banto/comments` の `MAX_COMMENT_CHARS`（上限の値は縛らない）。
 		await expect(page.getByTestId('banto-loaded')).toHaveText(
-			/^(function,){11}\/pdfjs\/\d+\.\d+\.\d+[^/]*\/pdf\.worker\.min\.mjs,function,function,0,light$/,
+			/^(function,){2}\d+,(function,){10}\/pdfjs\/\d+\.\d+\.\d+[^/]*\/pdf\.worker\.min\.mjs,function,function,0,light$/,
 			{ timeout: 5_000 }
 		);
 		// @banto/ui のストア（.svelte.ts）が積んだトーストが ToastHost に描画される。
