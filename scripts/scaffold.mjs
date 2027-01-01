@@ -9,8 +9,8 @@
  * 決定）。コア（auth/RBAC/audit/settings/backup/CSV/shell）には一切触れない。
  *
  * プリセット（✓＝残す / ✗＝削除。plan §3）:
- *   - minimal  … コアのみ（charts/dock/glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys/pdfViewer/lineItems を全削除）
- *   - standard … ダッシュボード体験を残す（attachments/report/tree/touchKeys/pdfViewer/lineItems を削除。configDrafts は残す）
+ *   - minimal  … コアのみ（charts/dock/glass/controlRoom/commandPalette/attachments/report/tree/configDrafts/touchKeys/pdfViewer/lineItems/comments を全削除）
+ *   - standard … ダッシュボード体験を残す（attachments/report/tree/touchKeys/pdfViewer/lineItems/comments を削除。configDrafts は残す）
  *   - full     … 何も削除しない（検証のみ）
  *   - display  … 表示専用アプリ（カンバン/常設ダッシュボード/展示デモ）。
  *                minimal が外すもの全部 + items デモリソース一式 + users /
@@ -197,13 +197,16 @@ const OPTIONAL_ASSETS = [
 	'pdfViewer',
 	// 明細行（ヘッダー + 明細の親子入力）の作例（Issue #1360）。見積 `quotes` と明細 `quote_lines`。
 	// full だけが残す（standard は実アプリの出発点で、見本の表を DB に残さない）。
-	'lineItems'
+	'lineItems',
+	// レコードのコメント（Issue #1365）。サーバー側の配線（表・判定・REST・Tauri のコマンド）。
+	// full だけが残す（添付と同じ。record-comments-design §5）。
+	'comments'
 ];
 
 const PRESETS = {
 	// 値 = 削除する資産の集合（残すものは書かない）。
 	minimal: [...OPTIONAL_ASSETS],
-	standard: ['attachments', 'report', 'tree', 'touchKeys', 'pdfViewer', 'lineItems'],
+	standard: ['attachments', 'report', 'tree', 'touchKeys', 'pdfViewer', 'lineItems', 'comments'],
 	full: [],
 	// display だけ「デモ資産」（items / 管理画面 / ダッシュボード）にも及ぶ。
 	// 末尾の `displayDefaults` は唯一の「足す」工程（ファイル冒頭 doc 参照）。
@@ -456,6 +459,7 @@ const MSG_EN = `${APP}/messages/en.json`;
 const CORE_LIB = `${APP}/core/src/lib.rs`;
 const PG_SMOKE = `${APP}/core/tests/pg_smoke.rs`;
 const LINE_ITEMS_SERVICE = `${APP}/core/src/quotes.rs`;
+const COMMENT_WIRING = `${APP}/core/src/comment_wiring.rs`;
 const CORE_DB = `${APP}/core/src/db.rs`;
 const CORE_STARTUP = `${APP}/core/src/startup.rs`;
 const CORE_JOINER_TESTS = `${APP}/core/src/joiner_set_tests.rs`;
@@ -2422,6 +2426,96 @@ function removeLineItems() {
 	swapText(menubar, 'menubar.spec: MAIN_PATHS から /quotes 除去', `'/quotes', `, ``);
 }
 
+// --- レコードのコメント（Issue #1365）----------------------------------------
+//
+// docs/recipes/remove-optional-assets.md の「レコードのコメント」を 1 対 1 で自動化する。
+// サーバー側の配線だけ（画面はまだ無い）: migration（標準 `0027`・参加の組 `0012`、両方言）、
+// 判定の配線（`core/src/comment_wiring.rs` とその試験）、REST（`core/src/rest/comments.rs` と
+// その試験）、Tauri のコマンド 4 つと `AppState` の欄、verify-architecture の分類、PostgreSQL の確認
+// （`pg_smoke`）、依存（`banto-comments`。クレートごと外す）。既存のファイルへ足した所は全部
+// `[scaffold:comments]` の印で囲んであるので、ファイルごとに領域の数を突き合わせてまとめて消す。
+// verify-architecture の rule `comment-guard` は、配線のファイルが無ければ自分で飛ぶ。
+//
+// 親の判定が `items` を読むので、`items` より前に走らせる（display）。添付には依存しない。
+// 消せるのは DB を作る前だけ（`0027` を当てた DB で migration のファイルを消すと、sqlx が起動を止める）。
+function removeComments() {
+	// (1) 表（両方言・両方の組）と、一致の検査が比べる表の一覧、参加の組の試験の部分。
+	for (const [set, file] of [
+		['migrations-sqlite', '0027_record_comments.sql'],
+		['migrations-postgres', '0027_record_comments.sql'],
+		['migrations-joiner-sqlite', '0012_record_comments.sql'],
+		['migrations-joiner-postgres', '0012_record_comments.sql']
+	])
+		removeFile(`${APP}/core/${set}/${file}`, `${set}/${file} 削除`);
+	cutEveryMarked(MIGRATION_SETS, 'verify: 土台の表の一覧からコメントの表を除去', 'comments', 1);
+	cutEveryMarked(CORE_JOINER_TESTS, 'core: 参加の組の試験のコメントの部分を除去', 'comments', 1);
+
+	// (2) コア: 判定の配線とその試験、モジュールの宣言。
+	removeFile(COMMENT_WIRING, 'core/src/comment_wiring.rs 削除');
+	removeDir(`${APP}/core/src/comment_wiring`, 'core/src/comment_wiring/（配線の試験）削除');
+	cutEveryMarked(CORE_LIB, 'core: mod comment_wiring 除去', 'comments', 1);
+
+	// (3) REST: ルートとその試験、Route table の行・mod・`comments_api_router`、サーバーへの合流。
+	removeFile(`${APP}/core/src/rest/comments.rs`, 'core/src/rest/comments.rs 削除');
+	removeFile(`${APP}/core/src/rest/tests/comments.rs`, 'core/src/rest/tests/comments.rs 削除');
+	cutEveryMarked(REST_MOD, 'rest: /api/comments の Route table・mod・配線除去', 'comments', 3);
+	cutEveryMarked(
+		REST_TESTS,
+		'rest/tests: mod comments と全ルートの試験の /api/comments 除去',
+		'comments',
+		2
+	);
+	cutEveryMarked(BANTO_SERVE, 'banto-serve: /api/comments の合流除去', 'comments', 1);
+	//     PostgreSQL の確認（表の掃除・呼び出し・本体）。
+	cutEveryMarked(PG_SMOKE, 'pg_smoke: コメントの確認除去', 'comments', 3);
+
+	// (4) Tauri: AppState の欄・埋め込みサーバーへの合流・コマンド 4 つ・起動時の用意・
+	//     invoke_handler の登録、その試験。
+	cutEveryMarked(LIB_RS, 'lib.rs: comments_* コマンドと配線除去', 'comments', 5);
+	cutEveryMarked(
+		TAURI_TESTS,
+		'tests.rs: コメントの試験の配線除去（mod・AppState の欄）',
+		'comments',
+		3
+	);
+	removeFile(`${APP}/src-tauri/src/tests/comments.rs`, 'src-tauri/src/tests/comments.rs 削除');
+
+	// (5) アーキテクチャ検査: rule 8 の分類（DUAL_PATH・ROLE_READ・TAURI_READ・REST_READ）と、
+	//     rule 1 の対象ディレクトリ。
+	cutEveryMarked(
+		VERIFY_ARCH,
+		'verify: コメントの分類（DUAL_PATH・ROLE_READ・TAURI_READ・REST_READ）除去',
+		'comments',
+		4
+	);
+	drop(
+		VERIFY_ARCH,
+		'verify: 対象ディレクトリから banto-comments/src 除去',
+		`\t\t'crates/banto-comments/src',\n`
+	);
+
+	// (6) 依存: crates/banto-comments を workspace から外す。postgres feature の参照も消す
+	//     （依存の無いクレートの feature を指すと、cargo が manifest の解析で落ちる）。
+	drop(WS_CARGO, 'workspace: members から banto-comments 除去', `  "crates/banto-comments",\n`);
+	drop(
+		WS_CARGO,
+		'workspace: dependencies から banto-comments 除去',
+		`banto-comments = { path = "crates/banto-comments" }\n`
+	);
+	cutRegion(
+		CORE_CARGO,
+		'core: banto-comments 依存除去',
+		'# Record comments (Issue #1365): `comment_wiring` and `rest/comments.rs`.',
+		'banto-comments = { workspace = true }\n'
+	);
+	drop(
+		CORE_CARGO,
+		'core: postgres feature の banto-comments 参照除去',
+		`  "banto-comments/postgres",\n`
+	);
+	removeDir('crates/banto-comments', 'crates/banto-comments 削除');
+}
+
 // --- タッチ向けの画面内キー（Issue #937 T7）----------------------------------
 //
 // docs/design/touch-keypad-design.md §16 と docs/recipes/remove-optional-assets.md の
@@ -3400,6 +3494,7 @@ const REMOVERS = {
 	touchKeys: removeTouchKeys,
 	pdfViewer: removePdfViewer,
 	lineItems: removeLineItems,
+	comments: removeComments,
 	// display 専用（PRESETS.display からのみ選ばれる）。
 	items: removeItems,
 	adminPages: removeAdminPages,
@@ -3417,6 +3512,7 @@ const REMOVERS = {
 //     （display の e2e の置き換えが `e2e/demo` を丸ごと消す前に、自分の spec を消す）。pdfViewer も同じ並び
 //     （touchKeys の後。`/ui-demo` の印の領域は重ならない）。lineItems も items より前
 //     （同じ Rust のファイルを触るが、印の領域は重ならない。`items` には依存しない）。
+//     comments も items より前（印の領域は重ならない。添付の remover のアンカーとも重ならない）。
 //   - `adminPages` / `dashboard` は `items` より後（navigation.ts の union を
 //     順番に縮めていくため）。
 //   - `displayDefaults` は最後（縮み切った union に /monitor を足す）。
@@ -3433,6 +3529,7 @@ const ORDER = [
 	'touchKeys',
 	'pdfViewer',
 	'lineItems',
+	'comments',
 	'items',
 	'adminPages',
 	'dashboard',
@@ -3466,6 +3563,7 @@ const STEP_MARKERS = {
 	touchKeys: TOUCH_KEYS_MESSAGES,
 	pdfViewer: PDF_VIEWER_MESSAGES,
 	lineItems: LINE_ITEMS_SERVICE,
+	comments: COMMENT_WIRING,
 	items: `${APP}/core/src/items.rs`,
 	adminPages: `${APP}/src/lib/banto/usersAdmin.ts`,
 	dashboard: `${APP}/src/routes/(app)/dashboard`,
@@ -3499,9 +3597,9 @@ function describeSelection(toRemove) {
 
 const PRESET_DESCRIPTIONS = {
 	minimal:
-		'コアのみ（charts/dock/Glass/control-room/コマンドパレット/添付/帳票/ツリー/画面内キー・PDF の表示の見本・明細行の作例を全削除）',
+		'コアのみ（charts/dock/Glass/control-room/コマンドパレット/添付/帳票/ツリー/画面内キー・PDF の表示の見本・明細行の作例・コメントを全削除）',
 	standard:
-		'dock+charts+パレット+Glass+control-room 同梱（添付・帳票・ツリー・画面内キー・PDF の表示の見本・明細行の作例を削除）',
+		'dock+charts+パレット+Glass+control-room 同梱（添付・帳票・ツリー・画面内キー・PDF の表示の見本・明細行の作例・コメントを削除）',
 	full: '全オプション同梱（何も削除しない）',
 	display:
 		'表示専用（minimal + items デモ/users・audit-log 画面/ダッシュボードを削除、' +

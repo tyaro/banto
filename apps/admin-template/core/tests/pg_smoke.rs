@@ -53,6 +53,10 @@ async fn reset_schema(url: &str) {
         // Issue #1360 (`0025_quotes.sql`, the line-items sample).
         "DROP TABLE IF EXISTS quote_lines, quotes CASCADE",
         // [scaffold:line-items] end
+        // [scaffold:comments] begin
+        // Issue #1365 (`0027_record_comments.sql`).
+        "DROP TABLE IF EXISTS record_comments CASCADE",
+        // [scaffold:comments] end
         "DROP FUNCTION IF EXISTS banto_audit_parent_detail(TEXT, TEXT)",
         "DROP TABLE IF EXISTS _sqlx_migrations",
     ] {
@@ -784,6 +788,9 @@ async fn app_layer_crud_round_trips_on_postgres() {
     // [scaffold:line-items] begin
     quotes_on_postgres(&db).await;
     // [scaffold:line-items] end
+    // [scaffold:comments] begin
+    comments_on_postgres(&db).await;
+    // [scaffold:comments] end
     message_overrides_on_postgres(&db).await;
     restoring_a_row_by_its_id_on_postgres(&db).await;
     trash_on_postgres(&db).await;
@@ -3860,3 +3867,167 @@ async fn seeding_again_uses_new_ids_on_postgres(url: &str, db: &banto_storage::D
         .expect("the sample rows");
     assert_eq!((count, lowest), (1_000, last_used + 1));
 }
+// [scaffold:comments] begin
+
+/// Issue #1365 on the REAL PostgreSQL migration
+/// (`migrations-postgres/0027_record_comments.sql`): the rules of
+/// `comment_wiring` through the service's PostgreSQL arms - write, list with
+/// `canEdit` / `canDelete`, the writer rule, the conflict's `current`, the
+/// parent in the trash. The SQLite twins are in `src/comment_wiring/tests.rs`.
+/// Leaves no row behind.
+async fn comments_on_postgres(db: &banto_storage::Db) {
+    use admin_template_core::comment_wiring::{
+        answer_conflict, create_comment, delete_comment, list_comments, update_comment,
+        CommentCaller, CommentParents, CommentsService,
+    };
+    use admin_template_core::resources::AppResources;
+    use admin_template_core::users::SessionPermissions;
+    use banto_core::BantoError;
+
+    let (events, _rx) = tokio::sync::broadcast::channel(1);
+    let items = ItemsService::new(db.clone()).with_trash();
+    let parents = CommentParents::new(items.clone(), AppResources::new(db, &events));
+    let comments = CommentsService::new(db.clone());
+    let none = SessionPermissions::none();
+    let caller = |username: &'static str, role: Role, uid: Option<&'static str>| CommentCaller {
+        username,
+        name: username,
+        role,
+        permissions: &none,
+        uid,
+        public_viewer: false,
+    };
+    let alice = caller("alice", Role::Editor, Some("uid-alice"));
+    let bob = caller("bob", Role::Editor, Some("uid-bob"));
+    let admin = caller("root", Role::Admin, Some("uid-root"));
+    let device = caller("panel", Role::Editor, None);
+
+    let item = items
+        .create(ItemInput {
+            name: "commented on postgres".to_string(),
+            price: 1,
+            stock: 1,
+            version: None,
+        })
+        .await
+        .expect("an item");
+    let parent = item.id.to_string();
+
+    let first = create_comment(&comments, &parents, &alice, "items", &parent, "first")
+        .await
+        .expect("a comment on PostgreSQL")
+        .comment;
+    assert!(first.can_edit && first.can_delete);
+    let by_device = create_comment(&comments, &parents, &device, "items", &parent, "second")
+        .await
+        .expect("a comment without an account id")
+        .comment;
+    assert_eq!(by_device.comment.author_uid, None);
+    assert!(!by_device.can_edit && !by_device.can_delete);
+
+    let page = list_comments(&comments, &parents, &bob, "items", &parent, None)
+        .await
+        .expect("the list");
+    assert_eq!(
+        page.rows
+            .iter()
+            .map(|row| row.comment.id)
+            .collect::<Vec<_>>(),
+        vec![by_device.comment.id, first.comment.id],
+        "newest first"
+    );
+    assert!(page.rows.iter().all(|row| !row.can_edit && !row.can_delete));
+    let older = list_comments(
+        &comments,
+        &parents,
+        &bob,
+        "items",
+        &parent,
+        Some(by_device.comment.id),
+    )
+    .await
+    .expect("the page before the cursor");
+    assert_eq!(older.rows.len(), 1);
+
+    // The writer rule and the conflict.
+    let refused = update_comment(&comments, &parents, &bob, first.comment.id, 1, "x")
+        .await
+        .unwrap_err();
+    assert!(matches!(refused.error, BantoError::Forbidden));
+    let refused = update_comment(&comments, &parents, &device, by_device.comment.id, 1, "x")
+        .await
+        .unwrap_err();
+    assert!(matches!(refused.error, BantoError::Forbidden));
+    let edited = update_comment(&comments, &parents, &alice, first.comment.id, 1, "edited")
+        .await
+        .expect("the writer edits")
+        .comment;
+    assert_eq!(edited.comment.version, 2);
+    assert!(edited.comment.updated_at.is_some());
+    let stale = update_comment(&comments, &parents, &alice, first.comment.id, 1, "again")
+        .await
+        .unwrap_err();
+    // No text until the path has authorized the session anew ...
+    assert!(matches!(
+        stale.error,
+        BantoError::Conflict { current: None, .. }
+    ));
+    let conflict = stale.conflict.expect("a conflict to answer");
+    // ... and then only for a caller who may still write to it.
+    match answer_conflict(&comments, &parents, &alice, conflict)
+        .await
+        .error
+    {
+        BantoError::Conflict { current, .. } => {
+            let current = current.expect("current");
+            assert_eq!(current["body"], "edited");
+            assert_eq!(current["canEdit"], true);
+            assert!(!current.to_string().contains("uid"));
+        }
+        other => panic!("expected a conflict, got {other}"),
+    }
+    let stale = update_comment(&comments, &parents, &alice, first.comment.id, 1, "again")
+        .await
+        .unwrap_err();
+    let lost_role = caller("alice", Role::Viewer, Some("uid-alice"));
+    let conflict = stale.conflict.expect("a conflict to answer");
+    let refused = answer_conflict(&comments, &parents, &lost_role, conflict).await;
+    assert!(
+        matches!(&refused.error, BantoError::NotFound { resource, .. } if resource == "comments")
+    );
+
+    // The parent in the trash: out of reach; restored: back.
+    let deleted = items
+        .delete_as(item.id, None, Some("alice"))
+        .await
+        .expect("delete the item");
+    let trash_id = deleted.trash_id.expect("the item went to the trash");
+    let hidden = list_comments(&comments, &parents, &alice, "items", &parent, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(hidden, BantoError::NotFound { .. }));
+    let hidden = delete_comment(&comments, &parents, &admin, first.comment.id, 2)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&hidden.error, BantoError::NotFound { resource, .. } if resource == "comments")
+    );
+    items.restore(&[trash_id]).await.expect("restore the item");
+
+    delete_comment(&comments, &parents, &admin, by_device.comment.id, 1)
+        .await
+        .expect("an admin deletes");
+    delete_comment(&comments, &parents, &alice, first.comment.id, 2)
+        .await
+        .expect("the writer deletes");
+    let page = list_comments(&comments, &parents, &alice, "items", &parent, None)
+        .await
+        .expect("the list");
+    assert!(page.rows.is_empty());
+    // Not through the trash: nothing of this check stays behind.
+    ItemsService::new(db.clone())
+        .delete(item.id)
+        .await
+        .expect("remove the item");
+}
+// [scaffold:comments] end

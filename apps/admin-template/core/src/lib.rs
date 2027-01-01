@@ -7,6 +7,9 @@
 pub mod assets;
 pub mod attachment_check;
 pub mod attachment_wiring;
+// [scaffold:comments] begin
+pub mod comment_wiring;
+// [scaffold:comments] end
 pub mod db;
 pub mod events;
 pub mod first_account;

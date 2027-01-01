@@ -42,6 +42,7 @@ dependencies = [
  "axum",
  "banto-admin-services",
  "banto-attachments",
+ "banto-comments",
  "banto-core",
  "banto-server",
  "banto-storage",

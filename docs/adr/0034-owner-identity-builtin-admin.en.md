@@ -868,3 +868,32 @@ the owner; the owner confirmed all of them as recommended on 2026-11-23).
     unmarked database over settings saved in between (a lock-down). A failed
     `BANTO_VIEWER_PUBLIC` write lets both go on; the check then judges by
     the stored value.
+
+## Addendum (2027-01-01, Issue #1365): `account_uid` decides "did I write this row", and nothing else
+
+Section 1 says `account_uid` is never an input to authentication or authorization. Record comments (Issue #1365,
+decision K6 in section 4.2 of [record-comments-design.md](../design/record-comments-design.md), in Japanese) let only
+the writer edit a comment, and only the writer or an admin delete it. A username can be given to a new account and
+`users.id` rewinds when a backup is restored, so this value is the only one that can tell the writer. It may
+therefore be an input to an authorization decision, in this one way only
+([ADR-0042](0042-shared-identity-assertion.en.md) carries the same addendum for `sub` and the `actor_uid` of its
+section 8).
+
+- The only value compared is **the one of an account session the server authenticated** - in a joining app, the
+  `sub` of the assertion it verified. It is taken from the same place as the audit actor (the `uid` of what
+  `AuditActor::attribute` returns, ADR-0042 section 8); there is no second way to decide it. A UID in a request's
+  body, query or headers is never read.
+- The only use is "did I write this row". **The role floor and the permission on the parent record are checked
+  first**, and the comparison happens only for a request that passed them. It never widens a permission: a match
+  does not let through what the floor or the parent's permission refuses.
+- A credential-less session (a device grant, the public viewer), `local`, the built-in `admin` and the CLI count as
+  having no UID. A missing or empty value never matches, not even when both sides are missing.
+- The value is still not a secret, but another person's value is not put in a response, an error, an audit `detail`
+  or a log. The screen gets only what the server decided (`canEdit`, `canDelete`).
+- **It is still never an input to authentication**: not to signing in, not to checking or revoking a session.
+- Any other use in a decision needs this addendum extended first (the ADR changes before the code).
+
+The decision is in `apps/admin-template/core/src/comment_wiring.rs`, and each path hands the value over in its one
+`fn comment_caller` (the rule `comment-guard` of verify-architecture checks that it comes from the audit actor). The
+refusals - another person under a re-created name, a session without a UID, a UID added to the request - are tested
+on both REST and Tauri.

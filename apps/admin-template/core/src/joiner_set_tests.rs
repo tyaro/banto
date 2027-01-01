@@ -785,6 +785,35 @@ async fn the_foundation_services_work_without_users() {
         assert_eq!(body, b"hello");
     }
     // [scaffold:attachments] end
+    // [scaffold:comments] begin
+    // Record comments (Issue #1365): the joiner set's 0012 has the table. The
+    // writer's id is the assertion's `sub`.
+    {
+        use banto_comments::{CommentAuthor, CommentsService, NewComment};
+        let comments = CommentsService::new(db.clone());
+        let written = comments
+            .create(NewComment {
+                resource: "orders".to_string(),
+                resource_id: "1".to_string(),
+                body: "hello".to_string(),
+                author: CommentAuthor {
+                    uid: Some("sub-alice".to_string()),
+                    username: "alice".to_string(),
+                    name: "Alice".to_string(),
+                },
+            })
+            .await
+            .expect("a comment on a joining database");
+        assert!(written.is_author(Some("sub-alice")) && !written.is_author(Some("sub-bob")));
+        let page = comments.list_for_record("orders", "1", None).await.unwrap();
+        assert_eq!(page.rows, vec![written.clone()]);
+        let edited = comments
+            .update(written.id, written.version, "edited")
+            .await
+            .unwrap();
+        comments.delete(edited.id, edited.version).await.unwrap();
+    }
+    // [scaffold:comments] end
     // Message overrides (Issue #1266): the joiner set's 0007 has the table,
     // and 0008 the added languages'.
     crate::message_overrides_tests::round_trip_on(&db).await;

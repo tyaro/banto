@@ -13,6 +13,10 @@ use std::path::PathBuf;
 use tempfile::tempdir;
 use tower::ServiceExt;
 
+// [scaffold:comments] begin
+// Issue #1365: `/api/comments*` as this app mounts it.
+mod comments;
+// [scaffold:comments] end
 // [scaffold:config-drafts] begin
 // Issue #938: `/api/config/*` as this app mounts it, on the real migration.
 mod config_drafts;
@@ -8781,7 +8785,7 @@ async fn route_answer(
 /// Every router the two servers mount (`bin/banto-serve.rs`, `src-tauri`'s
 /// `start_embedded_server`): `api_router` and the ones merged next to it.
 fn every_mounted_router(bench: &UserSessionsBench) -> Router {
-    // (`mut` is unused in a preset without the config drafts.)
+    // (`mut` is unused in a preset without the config drafts and comments.)
     #[allow(unused_mut)]
     let mut router = bench
         .router
@@ -8804,6 +8808,18 @@ fn every_mounted_router(bench: &UserSessionsBench) -> Router {
         bench.events.clone(),
     ));
     // [scaffold:config-drafts] end
+    // [scaffold:comments] begin
+    router = router.merge(comments_api_router(
+        crate::comment_wiring::CommentsService::new(bench.pool.clone()),
+        crate::comment_wiring::CommentParents::new(
+            crate::items::ItemsService::new(bench.pool.clone()),
+            AppResources::new(&bench.pool, &bench.events),
+        ),
+        bench.audit.clone(),
+        bench.auth.clone(),
+        bench.events.clone(),
+    ));
+    // [scaffold:comments] end
     router
 }
 

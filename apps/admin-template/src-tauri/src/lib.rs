@@ -147,6 +147,11 @@ struct AppState {
     /// server's `/api/message-overrides*` gets a clone, so both paths check
     /// against the same catalog.
     message_overrides: MessageOverridesService,
+    // [scaffold:comments] begin
+    /// Record comments (Issue #1365): the service the `comments_*` commands
+    /// hand to `admin_template_core::comment_wiring`.
+    comments: CommentsService,
+    // [scaffold:comments] end
     /// The trash (Issue #1361): the one wiring `run()` built. The `trash_*`
     /// commands call it, and the embedded server's `/api/trash/*` gets a
     /// clone, so both paths share the rules and the clean-up's state.
@@ -3429,6 +3434,17 @@ async fn start_embedded_server(
     // over the wiring the `trash_*` commands call.
     let added_resources =
         added_resources.merge(trash_api_router(trash, audit.clone(), auth.clone()));
+    // [scaffold:comments] begin
+    // `/api/comments*` (Issue #1365) - the same router `banto-serve` merges,
+    // over the rules the `comments_*` commands call.
+    let added_resources = added_resources.merge(admin_template_core::rest::comments_api_router(
+        CommentsService::new(resources.db().clone()),
+        CommentParents::new(items.clone(), resources.clone()),
+        audit.clone(),
+        auth.clone(),
+        events.clone(),
+    ));
+    // [scaffold:comments] end
     let services = Services {
         // [scaffold:items] begin
         items,
@@ -6809,6 +6825,251 @@ fn required_header_field(
         })?;
     percent_decode(raw)
 }
+// [scaffold:comments] begin
+//
+// Record comments (Issue #1365, docs/design/record-comments-design.md §4.3):
+// the Tauri twins of `/api/comments*`. Every decision past the role floor is
+// `admin_template_core::comment_wiring`'s, which REST calls too (conventions
+// §1; `pnpm verify:architecture`, rule `comment-guard`).
+use admin_template_core::comment_wiring::{
+    CommentCaller, CommentPageView, CommentParents, CommentRefusal, CommentView, CommentsService,
+};
+
+/// What the parent rules of `comment_wiring` read - the Tauri twin of the
+/// value the embedded server hands to `comments_api_router`.
+fn comment_parents(state: &AppState) -> CommentParents {
+    CommentParents::new(state.items.clone(), state.resources.clone())
+}
+
+/// The caller those rules judge: the pair [`require_role_with_permissions`]
+/// just authorized. The ONE place this path builds a `CommentCaller`
+/// (`comment-guard`).
+///
+/// `uid` is the audit actor's ([`session_actor`]), so "who wrote this"
+/// follows the one attribution rule: an account's `account_uid`, nothing for
+/// the no-login session. No argument of a command is read. A desktop session
+/// is never viewer-public.
+fn comment_caller<'a>(
+    caller: &'a Caller,
+    permissions: &'a SessionPermissions,
+) -> CommentCaller<'a> {
+    CommentCaller {
+        username: &caller.identity.username,
+        name: &caller.identity.display_name,
+        role: caller.identity.role,
+        permissions,
+        uid: caller.actor.uid.as_deref(),
+        public_viewer: false,
+    }
+}
+
+/// A refused write: the `denied` entry when a rule refused the caller, then
+/// the error. Nothing of the error is recorded (a conflict carries the text).
+async fn comment_refused(state: &AppState, caller: &Caller, refusal: CommentRefusal) -> BantoError {
+    if let Some(detail) = refusal.denied {
+        record_denied_as(
+            &state.audit,
+            &caller.actor,
+            "tauri",
+            "comments",
+            Some(detail),
+        )
+        .await;
+    }
+    refusal.error
+}
+
+/// [`comment_refused`] for a write to a stored comment. A conflict is
+/// answered by the session and the permissions as of NOW: the command's are
+/// older than the write, which may have waited, and its answer carries the
+/// text (`comment_wiring::answer_conflict`).
+async fn comment_write_refused(
+    state: &AppState,
+    caller: &Caller,
+    mut refusal: CommentRefusal,
+) -> BantoError {
+    let Some(conflict) = refusal.conflict.take() else {
+        return comment_refused(state, caller, refusal).await;
+    };
+    let (caller, permissions) =
+        match require_role_with_permissions(state, Role::Editor, "comments").await {
+            Ok(now) => now,
+            Err(err) => return err,
+        };
+    let answer = admin_template_core::comment_wiring::answer_conflict(
+        &state.comments,
+        &comment_parents(state),
+        &comment_caller(&caller, &permissions),
+        conflict,
+    )
+    .await;
+    comment_refused(state, &caller, answer).await
+}
+
+async fn comment_written(
+    state: &AppState,
+    caller: &Caller,
+    action: &str,
+    id: i64,
+    detail: serde_json::Value,
+) {
+    record_ok(
+        &state.audit,
+        caller,
+        action,
+        "comments",
+        Some(&id.to_string()),
+        Some(detail),
+    )
+    .await;
+    // The name of the resource only: no parent, no text.
+    let _ = state.events.send(ServerEvent::ResourceChanged {
+        resource: "comments".to_string(),
+    });
+}
+
+/// Body of [`comments_list`], testable with a plain `&AppState`.
+async fn comments_list_body(
+    state: &AppState,
+    resource: &str,
+    resource_id: &str,
+    before: Option<i64>,
+) -> Result<CommentPageView, BantoError> {
+    let (caller, permissions) =
+        require_role_with_permissions(state, Role::Viewer, "comments").await?;
+    admin_template_core::comment_wiring::list_comments(
+        &state.comments,
+        &comment_parents(state),
+        &comment_caller(&caller, &permissions),
+        resource,
+        resource_id,
+        before,
+    )
+    .await
+}
+
+/// `viewer`+: one page of a record's comments, newest first.
+#[tauri::command]
+async fn comments_list(
+    state: State<'_, AppState>,
+    resource: String,
+    resource_id: String,
+    before: Option<i64>,
+) -> Result<CommentPageView, BantoError> {
+    comments_list_body(&state, &resource, &resource_id, before).await
+}
+
+/// Body of [`comments_create`].
+async fn comments_create_body(
+    state: &AppState,
+    resource: &str,
+    resource_id: &str,
+    body: &str,
+) -> Result<CommentView, BantoError> {
+    let (caller, permissions) =
+        require_role_with_permissions(state, Role::Editor, "comments").await?;
+    let done = match admin_template_core::comment_wiring::create_comment(
+        &state.comments,
+        &comment_parents(state),
+        &comment_caller(&caller, &permissions),
+        resource,
+        resource_id,
+        body,
+    )
+    .await
+    {
+        Ok(done) => done,
+        Err(refusal) => return Err(comment_refused(state, &caller, refusal).await),
+    };
+    comment_written(
+        state,
+        &caller,
+        "create",
+        done.comment.comment.id,
+        done.detail,
+    )
+    .await;
+    Ok(done.comment)
+}
+
+/// `editor`+: add a comment to a record.
+#[tauri::command]
+async fn comments_create(
+    state: State<'_, AppState>,
+    resource: String,
+    resource_id: String,
+    body: String,
+) -> Result<CommentView, BantoError> {
+    comments_create_body(&state, &resource, &resource_id, &body).await
+}
+
+/// Body of [`comments_update`].
+async fn comments_update_body(
+    state: &AppState,
+    id: i64,
+    version: i64,
+    body: &str,
+) -> Result<CommentView, BantoError> {
+    let (caller, permissions) =
+        require_role_with_permissions(state, Role::Editor, "comments").await?;
+    let done = match admin_template_core::comment_wiring::update_comment(
+        &state.comments,
+        &comment_parents(state),
+        &comment_caller(&caller, &permissions),
+        id,
+        version,
+        body,
+    )
+    .await
+    {
+        Ok(done) => done,
+        Err(refusal) => return Err(comment_write_refused(state, &caller, refusal).await),
+    };
+    comment_written(state, &caller, "update", id, done.detail).await;
+    Ok(done.comment)
+}
+
+/// `editor`+, the writer only: replace a comment's text.
+#[tauri::command]
+async fn comments_update(
+    state: State<'_, AppState>,
+    id: i64,
+    version: i64,
+    body: String,
+) -> Result<CommentView, BantoError> {
+    comments_update_body(&state, id, version, &body).await
+}
+
+/// Body of [`comments_delete`].
+async fn comments_delete_body(state: &AppState, id: i64, version: i64) -> Result<(), BantoError> {
+    let (caller, permissions) =
+        require_role_with_permissions(state, Role::Editor, "comments").await?;
+    let detail = match admin_template_core::comment_wiring::delete_comment(
+        &state.comments,
+        &comment_parents(state),
+        &comment_caller(&caller, &permissions),
+        id,
+        version,
+    )
+    .await
+    {
+        Ok(detail) => detail,
+        Err(refusal) => return Err(comment_write_refused(state, &caller, refusal).await),
+    };
+    comment_written(state, &caller, "delete", id, detail).await;
+    Ok(())
+}
+
+/// `editor`+, the writer or an `admin`: delete a comment.
+#[tauri::command]
+async fn comments_delete(
+    state: State<'_, AppState>,
+    id: i64,
+    version: i64,
+) -> Result<(), BantoError> {
+    comments_delete_body(&state, id, version).await
+}
+// [scaffold:comments] end
 
 // --- M20: attachments --------------------------------------------------------
 
@@ -7827,6 +8088,9 @@ pub fn run() {
                 items,
                 exports_dir,
                 // [scaffold:items] end
+                // [scaffold:comments] begin
+                comments: CommentsService::new(resources.db().clone()),
+                // [scaffold:comments] end
                 resources,
                 // [scaffold:config-drafts] begin
                 config_drafts,
@@ -7992,6 +8256,12 @@ pub fn run() {
             attachments_upload,
             attachments_delete,
             attachments_open_folder,
+            // [scaffold:comments] begin
+            comments_list,
+            comments_create,
+            comments_update,
+            comments_delete,
+            // [scaffold:comments] end
         ])
         .run(tauri::generate_context!())
     {

@@ -94,7 +94,9 @@ that order (reviewed in S2 of Issue #793):
   `actor_uid` is the account's `users.account_uid` (the assertion's `sub` for
   a joining app's session); a grant, the built-in `admin`, `local` and the CLI
   have none (NULL). It is a record only, never an input to authorization
-  ([ADR-0042](adr/0042-shared-identity-assertion.en.md) decision §8). On REST `require_auth`
+  ([ADR-0042](adr/0042-shared-identity-assertion.en.md) decision §8). The one
+  exception is "did I write this row" for record comments (the addendum of
+  that ADR and of ADR-0034, Issue #1365). On REST `require_auth`
   attaches it to the request and a handler takes it with
   `Extension<AuditActor>` and passes it to `record_write`; on Tauri
   `require_role` returns it (`Caller`) and the command passes it to

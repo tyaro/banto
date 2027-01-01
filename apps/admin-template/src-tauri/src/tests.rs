@@ -27,6 +27,10 @@ mod sessions;
 // Issue #1361: `trash_resources`, `trash_list` and `trash_purge`
 // (`src/tests/trash.rs`).
 mod trash;
+// [scaffold:comments] begin
+// Issue #1365: the `comments_*` commands (`src/tests/comments.rs`).
+mod comments;
+// [scaffold:comments] end
 
 /// [`auth_config_apply_with_permissions_body`] without permissions,
 /// returning just the settings (most tests do not care about them).
@@ -208,6 +212,9 @@ async fn app_state() -> AppState {
         items: ItemsService::new(pool.clone()).with_events(events.clone()),
         exports_dir: PathBuf::from("unused-in-tests").join("exports"),
         // [scaffold:items] end
+        // [scaffold:comments] begin
+        comments: admin_template_core::comment_wiring::CommentsService::new(pool.clone()),
+        // [scaffold:comments] end
         resources: AppResources::new(&pool, &events),
         // [scaffold:config-drafts] begin
         config_drafts: config_drafts_for_tests!(pool),
@@ -283,6 +290,9 @@ async fn app_state_in(dir: &tempfile::TempDir) -> AppState {
         items: ItemsService::new(pool.clone()).with_events(events.clone()),
         exports_dir: dir.path().join("exports"),
         // [scaffold:items] end
+        // [scaffold:comments] begin
+        comments: admin_template_core::comment_wiring::CommentsService::new(pool.clone()),
+        // [scaffold:comments] end
         resources: AppResources::new(&pool, &events),
         // [scaffold:config-drafts] begin
         config_drafts: config_drafts_for_tests!(pool),
@@ -9893,12 +9903,13 @@ const COMMANDS_A_TEST_CANNOT_CALL: &[&str] = &[
 ];
 
 /// The commands a scaffold preset removes (the items, the config drafts,
-/// the attachments, the vibrancy). They are not required to be registered.
+/// the attachments, the comments, the vibrancy). They are not required to be registered.
 /// Where they are, the ones with a body are called by the tests that are
 /// removed with them
 /// (`a_pending_password_change_is_refused_by_the_items_commands`,
 /// `a_pending_password_change_is_refused_by_the_attachment_commands`,
-/// `tests::config_drafts::a_pending_password_change_is_refused_by_every_config_command`),
+/// `tests::config_drafts::a_pending_password_change_is_refused_by_every_config_command`,
+/// `tests::comments::a_pending_password_change_is_refused_by_the_comment_commands`),
 /// and the others are, like [`COMMANDS_A_TEST_CANNOT_CALL`], checked from
 /// the source.
 const ATTACHMENTS_COMMANDS_CALLED: &[&str] = &[
@@ -9907,6 +9918,12 @@ const ATTACHMENTS_COMMANDS_CALLED: &[&str] = &[
     "attachments_read_body",
     "attachments_read_thumbnail",
     "attachments_upload",
+];
+const COMMENTS_COMMANDS_CALLED: &[&str] = &[
+    "comments_create",
+    "comments_delete",
+    "comments_list",
+    "comments_update",
 ];
 const PRESET_COMMANDS_A_TEST_CANNOT_CALL: &[&str] = &[
     "attachments_open_folder",
@@ -10512,6 +10529,7 @@ async fn a_pending_password_change_is_refused_by_every_command_but_the_named_one
     }
     classified.extend(ITEMS_COMMANDS_CALLED);
     classified.extend(ATTACHMENTS_COMMANDS_CALLED);
+    classified.extend(COMMENTS_COMMANDS_CALLED);
     classified.extend(CONFIG_COMMANDS_CALLED);
     classified.extend(PRESET_COMMANDS_A_TEST_CANNOT_CALL);
     for command in &refused {

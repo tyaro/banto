@@ -30,7 +30,11 @@ use crate::grant::GrantKind;
 /// username can be given to a new account and `users.id` rewinds when a
 /// backup is restored. `Some` for an account session, `None` for a grant
 /// session (its owner is its kind) - then the key is left out of the JSON.
-/// Not a secret and never an input to authentication or authorization. It is
+/// Not a secret and never an input to authentication. Not an input to
+/// authorization either, with one exception an app may build on it: "did this
+/// session's account write this row", decided after the role floor and the
+/// parent's permission, from the audit actor's value and never from the
+/// request (the addendum of ADR-0034 and ADR-0042, Issue #1365). It is
 /// NOT [`SessionStamp::account_id`] (the numeric `users.id` a session is
 /// bound to, which never reaches the wire).
 ///

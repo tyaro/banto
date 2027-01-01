@@ -1095,6 +1095,16 @@ async fn main() {
         events.clone(),
     ));
     // [scaffold:config-drafts] end
+    // [scaffold:comments] begin
+    // `/api/comments*` (Issue #1365), next to `api_router` too.
+    let added_resources = added_resources.merge(admin_template_core::rest::comments_api_router(
+        admin_template_core::comment_wiring::CommentsService::new(resources.db().clone()),
+        admin_template_core::comment_wiring::CommentParents::new(items.clone(), resources.clone()),
+        audit.clone(),
+        auth.clone(),
+        events.clone(),
+    ));
+    // [scaffold:comments] end
     // `/api/message-overrides*` (Issue #1266), next to `api_router` too.
     let added_resources =
         added_resources.merge(admin_template_core::rest::message_overrides_api_router(
