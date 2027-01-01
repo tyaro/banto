@@ -152,12 +152,12 @@
 	</div>
 	{#if !empty || changed}
 		<div class="table-pager">
-			<!-- Two flex items, not one line of text: a screen reader would run them together. -->
+			<!-- Paragraphs: NVDA runs plain spans together, flex items or not. -->
 			{#if !empty}
-				<span class="table-range">{rangeText}</span>
+				<p class="table-range">{rangeText}</p>
 			{/if}
 			{#if paused}
-				<span class="table-paused">{t.tablePaused()}</span>
+				<p class="table-paused">{t.tablePaused()}</p>
 			{/if}
 			{#if changed}
 				<button
@@ -283,6 +283,11 @@
 
 	.table-pager > button:first-of-type {
 		margin-left: auto;
+	}
+
+	.table-range,
+	.table-paused {
+		margin: 0;
 	}
 
 	.table-range {
