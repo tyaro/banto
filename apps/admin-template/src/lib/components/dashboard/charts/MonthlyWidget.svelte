@@ -5,6 +5,7 @@
 	import { completeMonths } from '#lib/banto/dashboardPeriod.js';
 	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { settings } from '#lib/settings.svelte.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatCount } from '#lib/banto/i18n.js';
 	import type { DashboardWidgetProps } from '#lib/banto/dashboardWidgets.js';
@@ -27,6 +28,7 @@
 	{#snippet children(chartHeight)}
 		<LineChart
 			messages={chartMessages()}
+			tableToggle={!settings.kiosk}
 			data={trend.months}
 			x={(row) => row.month}
 			series={[{ id: 'count', label: m['dashboard.seriesUpdates'](), y: (row) => row.count }]}

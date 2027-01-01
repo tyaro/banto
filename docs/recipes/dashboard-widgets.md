@@ -36,6 +36,9 @@
    ```
 
    チャートを描く部品は `charts/` に置き、`ChartFit` で包む（凡例の高さを引いて、区画に収める。隣の `MonthlyWidget.svelte` が見本）。
+   値を表でも読めるように、チャートには `tableToggle={!settings.kiosk}`（`#lib/settings.svelte.js`。全画面の表示では
+   ボタンを出さない）を渡す。SVG を書き出すボタンがある部品は、`onTableOpenChange` を受けて表の間は `disabled` にする
+   （表の間はグラフの `<svg>` が無い。`SpcWidget.svelte` が見本）。
 
 2. **登録に 1 件足す**（`banto/dashboardWidgets.ts`）。
 

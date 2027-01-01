@@ -610,6 +610,7 @@ function removeCharts() {
 	cutEveryMarked('e2e/visual/a11y.spec.ts', 'a11y.spec: チャートの走査を除去', 'charts', 3);
 	// チャートの画面・印だけを試す spec（#1379）と、visual.spec のチャート見本・印を選んだダッシュボード。
 	removeFile('e2e/visual/chart-marks.spec.ts', 'e2e/visual/chart-marks.spec.ts 削除');
+	removeFile('e2e/demo/chart-table.spec.ts', 'e2e/demo/chart-table.spec.ts 削除');
 	removeFile('e2e/visual/chart-label-font.spec.ts', 'e2e/visual/chart-label-font.spec.ts 削除');
 	cutEveryMarked('e2e/visual/visual.spec.ts', 'visual.spec: チャートの撮影を除去', 'charts', 4);
 	cutEveryMarked(
@@ -713,6 +714,15 @@ function removeDock() {
 	cutEveryMarked(DASH, 'dashboard: dock の配線と CSS 除去', 'dock', 8);
 	// #1379: pop-out の窓（/panel。dock と一緒に消える）と、dock が前提の試験。
 	removeFile('e2e/visual/panel-window-sr.spec.ts', 'e2e/visual/panel-window-sr.spec.ts 削除');
+	// #1350: charts も外す構成では、この spec は removeCharts が丸ごと消している。
+	if (fs.existsSync(path.join(repoRoot, 'e2e/demo/chart-table.spec.ts'))) {
+		cutEveryMarked(
+			'e2e/demo/chart-table.spec.ts',
+			'chart-table.spec: pop-out の窓の試験を除去',
+			'dock',
+			1
+		);
+	}
 	cutEveryMarked(
 		'e2e/visual/message-trial.spec.ts',
 		'message-trial.spec: /panel の試験を除去',

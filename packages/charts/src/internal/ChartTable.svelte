@@ -110,12 +110,13 @@
 	});
 </script>
 
-<div class="chart-table" style:height={`${shown.height}px`}>
+<div class="chart-table" style:min-height={`${shown.height}px`}>
 	<!-- The scroll area is a Tab stop so the keyboard can scroll it. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
 		bind:this={region}
 		class="table-scroll"
+		style:--floor-lines={1 + Math.min(2, shown.model.rowCount)}
 		role="region"
 		tabindex="0"
 		aria-label={empty ? shown.label : undefined}
@@ -202,11 +203,17 @@
 		width: 100%;
 	}
 
+	/* The header and up to two rows stay in view, even when a wrapped pager or a short
+	   chart leaves less: the box then grows past `height`. A `0px` basis, not `flex: 1`
+	   (`0%` of a height that is not set would size it to the whole table). */
 	.table-scroll {
 		position: relative;
-		flex: 1;
-		min-height: 0;
+		flex: 1 1 0px;
+		min-height: calc(
+			var(--floor-lines) * (1lh + 2 * var(--banto-space-1) + var(--banto-border-width))
+		);
 		overflow: auto;
+		font-size: var(--banto-font-size-sm);
 	}
 
 	/* Drawn outside the box: the sticky header row would cover an inset outline. */
@@ -285,6 +292,7 @@
 
 	.page-button,
 	.pause-button {
+		min-height: var(--banto-control-height-sm, 28px);
 		padding: var(--banto-space-1) var(--banto-space-2);
 		font-size: var(--banto-font-size-sm);
 		color: var(--banto-text);

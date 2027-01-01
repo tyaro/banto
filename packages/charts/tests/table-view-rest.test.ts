@@ -362,14 +362,14 @@ describe('GanttChart', () => {
 		const { container, rerender } = render(GanttChart, props);
 		await open(container);
 		const table = () => container.querySelector<HTMLElement>('.chart-table')!;
-		const before = table().style.height;
+		const before = table().style.minHeight;
 		await rerender({ tasks: [props.tasks[0]] });
 		await fireEvent.click(pause(container)!);
 		await rerender({ tasks: [] });
 		await flush();
-		expect(table().style.height).not.toBe(before);
+		expect(table().style.minHeight).not.toBe(before);
 		expect(body(container)).toHaveLength(1);
-		expect(table().style.height).toBe('76px');
+		expect(table().style.minHeight).toBe('76px');
 	});
 });
 

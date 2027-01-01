@@ -10,6 +10,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { nextTrendPoint, seedTrendPoints, type TrendPoint } from '#lib/banto/dashboard.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { settings } from '#lib/settings.svelte.js';
 	import { chartMessages } from '#lib/banto/chartMessages.js';
 	import { formatLocale } from '#lib/banto/displayLanguage.js';
 	import type { DashboardWidgetProps } from '#lib/banto/dashboardWidgets.js';
@@ -50,6 +51,7 @@
 	{#snippet children(chartHeight)}
 		<LineChart
 			messages={chartMessages()}
+			tableToggle={!settings.kiosk}
 			data={trendData}
 			x={(row) => row.t}
 			series={[
