@@ -1,5 +1,5 @@
 - fix(desktop): 見本アプリの Windows インストーラー（NSIS）を日本語に対応させた。Windows の表示言語が日本語なら日本語、それ以外は英語になる（選ぶ画面は出さない）。アンインストールのフックが詳細欄に出す文も言語に合わせる。
-  - **消費側への注意**: 次にインストーラーを作るときから表示が変わる。Tauri を上げたら、下の 2 件目のフックが効いているかを生成された `installer.nsi` で確かめる（[配布の手順](docs/recipes/desktop-distribution.md)）。
+  - **消費側への注意**: 次にインストーラーを作るときから表示が変わる。Tauri を上げてインストーラーのビルドが `fw-elev-hooks.nsh` のエラーで止まったら、[配布の手順](docs/recipes/desktop-distribution.md)を見て直す。
   - **A（crate を依存に取る）**: 影響は無い。
   - **B（コピーしたテンプレート）**: `apps/admin-template/src-tauri/tauri.conf.json` の `bundle.windows.nsis.languages`、`src-tauri/windows/fw-elev-hooks.nsh`（UTF-8 の BOM を残す）、`apps/admin-template/elev/src/tests.rs` を取り込む。
 - fix(desktop): 版の違うインストーラーを上書きで入れる画面で、「アンインストールしない」を最初に選ぶようにした。既定の「先にアンインストール」で進むと、ファイアウォールの許可が外れていた。本当のアンインストールでは今までどおり許可を外す。

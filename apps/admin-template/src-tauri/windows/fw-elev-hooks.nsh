@@ -74,6 +74,11 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  ; Expanded after the pages and languages: see NSIS_HOOK_PREFINISHPAGE below.
+  !ifndef FW_ELEV_PRESELECT
+    !error "fw-elev-hooks.nsh: the installer template did not expand NSIS_HOOK_PREFINISHPAGE before the sections"
+  !endif
+
   !if "${ARCH}" == "x64"
     !define /redef FW_ELEV_TRIPLE "x86_64-pc-windows-msvc"
   !else if "${ARCH}" == "arm64"
@@ -139,26 +144,33 @@
 ;   If the variable goes away, makensis fails.
 ; - This hook is expanded at top level after that page and before MUI_LANGUAGE, which
 ;   is what picks up MUI_CUSTOMFUNCTION_GUIINIT. It is meant for the finish page and is
-;   only used here for its position. If it goes away, Tauri's default comes back.
+;   only used here for its position. If it goes away or moves, the build stops with !error.
 ; Left alone: the same version (the second option is "Uninstall" there) and a downgrade
-; with allowDowngrades false (the second option is disabled there).
+; with allowDowngrades false (the second option is disabled there), and no version of our
+; own to read (e.g. the earlier install is an MSI: installing over it would leave both).
 !macro NSIS_HOOK_PREFINISHPAGE
+  !ifdef LANG_ENGLISH | LANG_JAPANESE
+    !error "fw-elev-hooks.nsh: NSIS_HOOK_PREFINISHPAGE is expanded after MUI_LANGUAGE, too late for MUI_CUSTOMFUNCTION_GUIINIT"
+  !endif
+  !define FW_ELEV_PRESELECT
   !define MUI_CUSTOMFUNCTION_GUIINIT PreselectDoNotUninstall
 
   Function PreselectDoNotUninstall
     Push $0
     ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
-    ; 1 = this installer is newer, 0 = same, -1 = older.
-    nsis_tauri_utils::SemverCompare "${VERSION}" $0
-    Pop $0
-    ${If} $0 = 1
-      StrCpy $ReinstallPageCheck 2
-    ${EndIf}
-    !if "${ALLOWDOWNGRADES}" == "true"
-      ${If} $0 = -1
+    ${If} $0 != ""
+      ; 1 = this installer is newer, 0 = same, -1 = older.
+      nsis_tauri_utils::SemverCompare "${VERSION}" $0
+      Pop $0
+      ${If} $0 = 1
         StrCpy $ReinstallPageCheck 2
       ${EndIf}
-    !endif
+      !if "${ALLOWDOWNGRADES}" == "true"
+        ${If} $0 = -1
+          StrCpy $ReinstallPageCheck 2
+        ${EndIf}
+      !endif
+    ${EndIf}
     Pop $0
   FunctionEnd
 !macroend

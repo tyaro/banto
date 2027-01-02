@@ -191,7 +191,7 @@ Tauri は、`tauri.conf.json` の `bundle.windows` に設定があるとビル�
 前の版がある画面の最初の選択は、`installerHooks`（`windows/fw-elev-hooks.nsh`）で変えている。Tauri の
 NSIS の雛形の既定は「アンインストールする前提」の側。この変更は雛形の内部（画面の変数
 `ReinstallPageCheck` と、`NSIS_HOOK_PREFINISHPAGE` が展開される位置）に頼るので、Tauri を上げたら生成された
-`installer.nsi` を読み直す。フックの位置が変わると、知らせは出ずに Tauri の既定に戻ることがある。
+`installer.nsi` を読み直す。変数やフックの位置が変わったときは、ビルドがエラーで止まる。
 
 `/S` を付けた無人のインストールでは画面が出ず、そのまま上書きする。動いているアプリは確認なしで
 終了させられる。
