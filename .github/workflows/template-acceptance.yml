@@ -510,6 +510,31 @@ jobs:
         working-directory: ${{ env.DEST }}
         run: cargo test -p admin-template --no-run
 
+      # display を適用したアプリにも `pnpm banto add resource` でリソースを足せること（#1364）。
+      # display は items の画面・トレイトの結線などを外すので、生成器のアンカーや生成物が頼る名前が
+      # 無くなると、ここでだけ分かる。素のテンプレートでの細かい組み合わせは add-resource が見る。
+      # 上の検査が終わったコピーに足すので、依存とビルドの成果物を使い回せる。
+      - name: Generate resources in the scaffolded copy (display)
+        if: matrix.preset == 'display'
+        working-directory: ${{ env.DEST }}
+        run: |
+          set -euo pipefail
+          for name in orders sensors memos gauges; do
+            node scripts/banto.mjs add resource "$name" --fields "scripts/fixtures/add-resource/$name.json"
+          done
+
+      - name: Check the generated resources (display)
+        if: matrix.preset == 'display'
+        working-directory: ${{ env.DEST }}
+        run: |
+          set -euo pipefail
+          pnpm verify:architecture
+          pnpm --filter admin-template check
+          pnpm --filter admin-template test
+          pnpm lint
+          cargo test -p admin-template-core
+          cargo test -p admin-template --no-run
+
   # リソース生成の受け入れ（#715、docs/recipes/add-resource.md の生成器の節）:
   # `pnpm banto add resource` が吐いたコードが、素のテンプレートに足した状態でビルド緑
   # であることを機械で保証する。生成器の単体テスト（ci.yml）は出力の文字列を見るだけで、
@@ -529,7 +554,7 @@ jobs:
   # valves（その両方）で見る: どの指定も、ほかの指定が無くても生成物がコンパイルでき、試験が通ること。
   # clippy / fmt は回さない: 生成物は「この後は手で直す」足場で、lint の規則は ci.yml が
   # テンプレート本体に対して見ている。ここは「通る」ことに絞って時間を抑える。
-  # scaffold の display プリセットの後に生成する組み合わせは未検査（今後の課題）。
+  # scaffold の display プリセットの後に生成する組み合わせは、上の presets の display が見る。
   add-resource:
     name: Generate resource → check
     if: github.repository == 'tyaro/banto'
