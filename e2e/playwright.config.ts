@@ -135,11 +135,12 @@ const FIRST_ADMIN_ENV = {
 type WebServer = Extract<NonNullable<PlaywrightTestConfig['webServer']>, unknown[]>[number];
 
 function selectWebServers(servers: WebServer[]): WebServer[] {
-	// `--project=add-resource` のときは banto-serve 1 本だけで足りる（2 本目の
+	// `--project=add-resource` と `--project=cross-*` のときは banto-serve 1 本だけで足りる（2 本目の
 	// banto-serve や vite の dev/preview を立てない）。明示の BANTO_E2E_SERVERS が優先。
 	const wanted =
 		process.env.BANTO_E2E_SERVERS ||
-		(process.argv.includes('--project=add-resource') ? 'add-resource' : undefined);
+		(process.argv.includes('--project=add-resource') ? 'add-resource' : undefined) ||
+		(process.argv.some((arg) => arg.startsWith('--project=cross-')) ? 'smoke' : undefined);
 	if (wanted === undefined || wanted === '') return servers;
 	// Comma-separated names: `visual` (vite preview), `demo` (vite dev, Issue #553), `public-viewer` (2 本目の banto-serve, :8798), `public-viewer-login` (3 本目の banto-serve, :8797), `smoke` (banto-serve, :8799 = chromium project) and/or `add-resource` (smoke と同じ banto-serve, Issue #715).
 	const urls: Record<string, string> = {
