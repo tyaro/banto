@@ -1,1 +1,1 @@
-- feat(admin-core): `createListResource` に `notify` の指定を足した。`false` にすると、読み込みの失敗を `error` に入れるだけで、トーストを出さない。既定は `true` で、今までと同じ。
+- feat(admin-core): `createListResource` に `notify` の指定を足した。`false` にすると、読み込みの失敗を `error` に入れるだけで、トーストを出さない。既定は `true` で、今までと同じ（#1537）。
