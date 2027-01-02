@@ -102,9 +102,13 @@
 <div class="banto-gauge">
 	<ChartContainer {label} {height} {messages}>
 		{#snippet plot({ width, height: plotHeight })}
-			{@const g = geometry(width, plotHeight)}
-			{@const minPoint = polarToCartesian(g.cx, g.cy, g.rOuter + LABEL_GAP, GAUGE_START_DEG)}
-			{@const maxPoint = polarToCartesian(g.cx, g.cy, g.rOuter + LABEL_GAP, GAUGE_START_DEG + 270)}
+			{const g = $derived(geometry(width, plotHeight))}
+			{const minPoint = $derived(
+				polarToCartesian(g.cx, g.cy, g.rOuter + LABEL_GAP, GAUGE_START_DEG)
+			)}
+			{const maxPoint = $derived(
+				polarToCartesian(g.cx, g.cy, g.rOuter + LABEL_GAP, GAUGE_START_DEG + 270)
+			)}
 
 			<!-- Track (full 270deg sweep). -->
 			<path

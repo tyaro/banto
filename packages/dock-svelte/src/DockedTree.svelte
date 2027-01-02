@@ -572,7 +572,7 @@
 		</div>
 	</div>
 {:else if node.type === 'tabs'}
-	{@const active = node.children[node.activeIndex]}
+	{const active = $derived(node.children[node.activeIndex])}
 	<div
 		class="dock-pane"
 		class:collapsed
@@ -718,7 +718,7 @@
 			inert={collapsed}
 		>
 			{#each node.children as child, i (child.id)}
-				{@const shown = i === node.activeIndex}
+				{const shown = $derived(i === node.activeIndex)}
 				{#if shown || lifecycle.keepMounted(child.id)}
 					<div class="tab-content" hidden={!shown} inert={!shown}>
 						{@render panel(child)}
@@ -735,7 +735,7 @@
 		bind:this={splitEl}
 	>
 		{#each node.children as child, i (child.id)}
-			{@const band = isRegionCollapsed(child)}
+			{const band = $derived(isRegionCollapsed(child))}
 			<!-- A collapsed child is a fixed band (header size); the open ones share the rest by `sizes`. -->
 			<div
 				class="split-child"
@@ -755,8 +755,8 @@
 				/>
 			</div>
 			{#if i < node.children.length - 1}
-				{@const values = splitterValues(node.sizes, i)}
-				{@const locked = dividerDisabled(i)}
+				{const values = $derived(splitterValues(node.sizes, i))}
+				{const locked = $derived(dividerDisabled(i))}
 				<!-- A focusable separator is an interactive widget (WAI-ARIA Window Splitter, #433-b). -->
 				<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 				<div

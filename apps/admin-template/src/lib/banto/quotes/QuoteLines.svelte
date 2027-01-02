@@ -197,11 +197,11 @@
 		<!-- svelte-ignore a11y_no_redundant_roles -->
 		<tbody role="rowgroup">
 			{#each rows as line, index (rowKeys[index])}
-				{@const row = index + 1}
+				{const row = $derived(index + 1)}
 				<!-- svelte-ignore a11y_no_redundant_roles -->
 				<tr role="row" class="line" data-row={index}>
 					{#each LINE_FIELDS as field (field)}
-						{@const name = `lines.${index}.${field}`}
+						{const name = $derived(`lines.${index}.${field}`)}
 						<td role="cell" class="cell-{field}" class:num={readOnly && field !== 'description'}>
 							<span class="cell-label" aria-hidden="true">{labels[field]()}</span>
 							{#if readOnly}

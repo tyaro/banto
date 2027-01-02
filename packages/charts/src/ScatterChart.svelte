@@ -200,41 +200,50 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot({ width, height: plotHeight })}
-			{@const m = plotMetrics(width, plotHeight)}
-			{@const xScale = linearScale(
-				[xTicks[0], xTicks[xTicks.length - 1]],
-				[m.innerLeft, m.innerLeft + m.innerWidth]
+			{const m = $derived(plotMetrics(width, plotHeight))}
+			{const xScale = $derived(
+				linearScale(
+					[xTicks[0], xTicks[xTicks.length - 1]],
+					[m.innerLeft, m.innerLeft + m.innerWidth]
+				)
 			)}
-			{@const yScale = linearScale(
-				[yTicks[0], yTicks[yTicks.length - 1]],
-				[m.innerTop + m.innerHeight, m.innerTop]
+			{const yScale = $derived(
+				linearScale(
+					[yTicks[0], yTicks[yTicks.length - 1]],
+					[m.innerTop + m.innerHeight, m.innerTop]
+				)
 			)}
 
 			<!-- X labels thinned by their drawn widths (first and last kept); gridlines stay at every tick. -->
-			{@const xPlace = xTicks.map((t) =>
-				placeEdgeLabel(formatXValue(t), xScale(t), tickFontSize, width)
+			{const xPlace = $derived(
+				xTicks.map((t) => placeEdgeLabel(formatXValue(t), xScale(t), tickFontSize, width))
 			)}
-			{@const shownXIdx = thinValueLabels(
-				xPlace.map((p) => p.text),
-				xPlace.map((p) => p.centre),
-				{ fontSize: tickFontSize }
+			{const shownXIdx = $derived(
+				thinValueLabels(
+					xPlace.map((p) => p.text),
+					xPlace.map((p) => p.centre),
+					{ fontSize: tickFontSize }
+				)
 			)}
-			{@const shownX = new Set(shownXIdx.map((i) => xTicks[i]))}
-			{@const firstShownX = shownXIdx.length > 0 ? Math.min(...shownXIdx) : undefined}
+			{const shownX = $derived(new Set(shownXIdx.map((i) => xTicks[i])))}
+			{const firstShownX = $derived(shownXIdx.length > 0 ? Math.min(...shownXIdx) : undefined)}
 			<!-- The bottom y label yields to the first x label when a large font makes them meet. -->
-			{@const originCollides =
+			{const originCollides = $derived(
 				firstShownX !== undefined &&
-				originLabelsCollide(xPlace[firstShownX].text, formatYValue(yTicks[0] ?? 0), {
-					fontSize: tickFontSize,
-					xBaseline: 16,
-					xAnchor: xPlace[firstShownX].anchor,
-					xOffset: xScale(xTicks[firstShownX]) - m.innerLeft
-				})}
+					originLabelsCollide(xPlace[firstShownX].text, formatYValue(yTicks[0] ?? 0), {
+						fontSize: tickFontSize,
+						xBaseline: 16,
+						xAnchor: xPlace[firstShownX].anchor,
+						xOffset: xScale(xTicks[firstShownX]) - m.innerLeft
+					})
+			)}
 			<!-- Y labels thinned by their height when the pane is low (0 and the top kept); gridlines stay at every tick. -->
-			{@const shownY = new Set(
-				thinVerticalLabels(
-					yTicks.map((t) => yScale(t)),
-					tickFontSize
+			{const shownY = $derived(
+				new Set(
+					thinVerticalLabels(
+						yTicks.map((t) => yScale(t)),
+						tickFontSize
+					)
 				)
 			)}
 			{#each yTicks as tick, ti (tick)}
@@ -312,20 +321,24 @@
 		{/snippet}
 		{#snippet overlay({ width, height: plotHeight })}
 			{#if hoveredIndex !== null}
-				{@const m = plotMetrics(width, plotHeight)}
-				{@const xScale = linearScale(
-					[xTicks[0], xTicks[xTicks.length - 1]],
-					[m.innerLeft, m.innerLeft + m.innerWidth]
+				{const m = $derived(plotMetrics(width, plotHeight))}
+				{const xScale = $derived(
+					linearScale(
+						[xTicks[0], xTicks[xTicks.length - 1]],
+						[m.innerLeft, m.innerLeft + m.innerWidth]
+					)
 				)}
-				{@const yScale = linearScale(
-					[yTicks[0], yTicks[yTicks.length - 1]],
-					[m.innerTop + m.innerHeight, m.innerTop]
+				{const yScale = $derived(
+					linearScale(
+						[yTicks[0], yTicks[yTicks.length - 1]],
+						[m.innerTop + m.innerHeight, m.innerTop]
+					)
 				)}
-				{@const sample = samples[hoveredIndex]}
-				{@const rows = [
+				{const sample = $derived(samples[hoveredIndex])}
+				{const rows = $derived([
 					{ label: 'X', value: formatXValue(sample.xValue) },
 					{ label: 'Y', value: formatYValue(sample.yValue) }
-				]}
+				])}
 				<Tooltip
 					x={xScale(sample.xValue)}
 					y={yScale(sample.yValue)}

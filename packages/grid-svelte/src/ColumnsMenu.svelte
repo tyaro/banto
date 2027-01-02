@@ -106,9 +106,9 @@
 	{#if open}
 		<div class="popover" role="dialog" aria-label={t.columnsMenuTitle()}>
 			{#each columns as column (column.id)}
-				{@const locked = column.id === lockedId}
-				{@const label = labelOf(column.header, column.id)}
-				{@const pinned = gridState.isPinned(column.id)}
+				{const locked = $derived(column.id === lockedId)}
+				{const label = $derived(labelOf(column.header, column.id))}
+				{const pinned = $derived(gridState.isPinned(column.id))}
 				<div class="row">
 					<label class="item" title={locked ? t.columnsMenuLastColumn() : undefined}>
 						<input

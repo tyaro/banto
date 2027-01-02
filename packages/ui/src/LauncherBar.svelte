@@ -240,7 +240,7 @@
 				<nav class="launcher__group" aria-label={group.ariaLabel}>
 					<ul class="launcher__list">
 						{#each group.items as item (item.id)}
-							{@const Icon = item.icon}
+							{const Icon = $derived(item.icon)}
 							{#if item.separatorBefore}
 								<li class="launcher__separator" aria-hidden="true"></li>
 							{/if}

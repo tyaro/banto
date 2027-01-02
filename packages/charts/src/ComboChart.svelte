@@ -249,23 +249,20 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot({ width, height: plotHeight })}
-			{@const m = plotMetrics(width, plotHeight)}
-			{@const valueScale = linearScale(
-				[domainMin, domainMax],
-				[m.innerTop + m.innerHeight, m.innerTop]
+			{const m = $derived(plotMetrics(width, plotHeight))}
+			{const valueScale = $derived(
+				linearScale([domainMin, domainMax], [m.innerTop + m.innerHeight, m.innerTop])
 			)}
-			{@const catScale = bandScale(
-				data.length,
-				[m.innerLeft, m.innerLeft + m.innerWidth],
-				CATEGORY_PADDING
+			{const catScale = $derived(
+				bandScale(data.length, [m.innerLeft, m.innerLeft + m.innerWidth], CATEGORY_PADDING)
 			)}
 
 			<!-- Threshold bands (drawn first, under the bars/lines). Bands read
 			     against the single shared value scale (spec §6.4 rule 2). -->
 			{#each bands as band, bi (bi)}
-				{@const yTop = valueScale(Math.max(band.from, band.to))}
-				{@const yBottom = valueScale(Math.min(band.from, band.to))}
-				{@const bandColor = band.colorVar ?? 'var(--banto-chart-axis)'}
+				{const yTop = $derived(valueScale(Math.max(band.from, band.to)))}
+				{const yBottom = $derived(valueScale(Math.min(band.from, band.to)))}
+				{const bandColor = $derived(band.colorVar ?? 'var(--banto-chart-axis)')}
 				<rect
 					x={m.innerLeft}
 					y={yTop}
@@ -299,24 +296,29 @@
 
 			<!-- Gridlines + y ticks (shared axis, spec §6.4 rule 2) -->
 			<!-- The bottom y label yields to the first category label when a large font makes them meet. -->
-			{@const xLabels = categories.map((c) => formatXValue(c))}
-			{@const bandLabels = fitBandLabels(
-				xLabels,
-				xLabels.map((_, i) => catScale.center(i)),
-				{ fontSize: tickFontSize, totalWidth: width }
+			{const xLabels = $derived(categories.map((c) => formatXValue(c)))}
+			{const bandLabels = $derived(
+				fitBandLabels(
+					xLabels,
+					xLabels.map((_, i) => catScale.center(i)),
+					{ fontSize: tickFontSize, totalWidth: width }
+				)
 			)}
-			{@const originCollides =
+			{const originCollides = $derived(
 				bandLabels.length > 0 &&
-				originLabelsCollide(bandLabels[0].text, formatYValue(valueTicks[0] ?? 0), {
-					fontSize: tickFontSize,
-					xBaseline: 18,
-					xOffset: catScale.center(bandLabels[0].index) - m.innerLeft
-				})}
+					originLabelsCollide(bandLabels[0].text, formatYValue(valueTicks[0] ?? 0), {
+						fontSize: tickFontSize,
+						xBaseline: 18,
+						xOffset: catScale.center(bandLabels[0].index) - m.innerLeft
+					})
+			)}
 			<!-- Y labels thinned by their height when the pane is low (0 and the top kept); gridlines stay at every tick. -->
-			{@const shownY = new Set(
-				thinVerticalLabels(
-					valueTicks.map((t) => valueScale(t)),
-					tickFontSize
+			{const shownY = $derived(
+				new Set(
+					thinVerticalLabels(
+						valueTicks.map((t) => valueScale(t)),
+						tickFontSize
+					)
 				)
 			)}
 			{#each valueTicks as tick, ti (tick)}
@@ -370,12 +372,12 @@
 
 			<!-- Bars (grouped when > 1 bar series), zero-baselined. -->
 			{#each data as _row, catIndex (catIndex)}
-				{@const catX = catScale.start(catIndex)}
-				{@const subScale = bandScale(bars.length, [catX, catX + catScale.bandwidth], 0)}
+				{const catX = $derived(catScale.start(catIndex))}
+				{const subScale = $derived(bandScale(bars.length, [catX, catX + catScale.bandwidth], 0))}
 				{#each bars as _s, seriesIndex (seriesIndex)}
-					{@const value = barMatrix[catIndex][seriesIndex]}
-					{@const y0 = valueScale(Math.max(0, value))}
-					{@const y1 = valueScale(Math.min(0, value))}
+					{const value = $derived(barMatrix[catIndex][seriesIndex])}
+					{const y0 = $derived(valueScale(Math.max(0, value)))}
+					{const y1 = $derived(valueScale(Math.min(0, value)))}
 					<path
 						d={roundedTopBarPath(
 							subScale.start(seriesIndex),
@@ -394,10 +396,12 @@
 
 			<!-- Lines/points drawn OVER the bars, sampled at the band centers. -->
 			{#each lines as s, i (s.id)}
-				{@const points = lineMatrix
-					.map((row, idx) => ({ v: row[i], idx }))
-					.filter((p) => Number.isFinite(p.v))
-					.map((p) => ({ x: catScale.center(p.idx), y: valueScale(p.v) }))}
+				{const points = $derived(
+					lineMatrix
+						.map((row, idx) => ({ v: row[i], idx }))
+						.filter((p) => Number.isFinite(p.v))
+						.map((p) => ({ x: catScale.center(p.idx), y: valueScale(p.v) }))
+				)}
 				<path
 					d={linePath(points)}
 					fill="none"
@@ -419,8 +423,8 @@
 			<!-- Event markers (vertical dashed line + label) at category centers. -->
 			{#each markers as marker, mi (mi)}
 				{#if marker.at >= 0 && marker.at < data.length}
-					{@const mx = catScale.center(marker.at)}
-					{@const markColor = marker.colorVar ?? 'var(--banto-chart-axis)'}
+					{const mx = $derived(catScale.center(marker.at))}
+					{const markColor = $derived(marker.colorVar ?? 'var(--banto-chart-axis)')}
 					<line
 						x1={mx}
 						x2={mx}
@@ -468,11 +472,9 @@
 		{/snippet}
 		{#snippet overlay({ width, height: plotHeight })}
 			{#if hoveredIndex !== null}
-				{@const m = plotMetrics(width, plotHeight)}
-				{@const catScale = bandScale(
-					data.length,
-					[m.innerLeft, m.innerLeft + m.innerWidth],
-					CATEGORY_PADDING
+				{const m = $derived(plotMetrics(width, plotHeight))}
+				{const catScale = $derived(
+					bandScale(data.length, [m.innerLeft, m.innerLeft + m.innerWidth], CATEGORY_PADDING)
 				)}
 				<Tooltip
 					x={catScale.center(hoveredIndex)}

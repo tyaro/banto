@@ -812,7 +812,7 @@
 
 	<div class="floating-layer">
 		{#each renderedWindows as win (win.id)}
-			{@const z = zOrder.get(win.id) ?? 0}
+			{const z = $derived(zOrder.get(win.id) ?? 0)}
 			<DockWindow
 				{win}
 				{dock}
@@ -837,7 +837,7 @@
 		{#each persistentPanes as content (content.id)}
 			<!-- The id as a `@const` (a derived string): the attachment re-runs only if it changes, not
 			     on every new node object of the same pane (that would move the content out and back). -->
-			{@const id = content.id}
+			{const id = $derived(content.id)}
 			<div class="persistent-home">
 				<div
 					class="persistent-content"
@@ -917,7 +917,7 @@
 
 <!-- What the tree draws for a pane: an empty receptacle for a persistent one (module doc), else the app's snippet. -->
 {#snippet treePanel(content: PanelContent)}
-	{@const id = content.id}
+	{const id = $derived(content.id)}
 	{#if persistent?.(id)}
 		<!-- `id` as a `@const` for the same reason as in the stash. -->
 		<div

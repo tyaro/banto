@@ -313,7 +313,7 @@
 </script>
 
 {#snippet ruleStatus(title: string, name: string | null, check: FirewallRuleCheck)}
-	{@const view = firewallRuleView(check)}
+	{const view = $derived(firewallRuleView(check))}
 	<div class="firewall-rule-status" data-state={view.kind}>
 		<p class="firewall-command-title">
 			{title}
@@ -337,7 +337,7 @@
 			<p class="error">{m['settings.firewallStatusDiffers']()}</p>
 			<ul>
 				{#each view.fields as field (field)}
-					{@const value = firewallFieldValue(check, field)}
+					{const value = $derived(firewallFieldValue(check, field))}
 					<li>
 						{fieldLabel(field)}:
 						{#if field === 'active'}

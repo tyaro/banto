@@ -744,7 +744,7 @@
 		routes/panel/[id] once popped out into a real Tauri window, so it can't
 		depend on anything from this page beyond its props.
 	-->
-	{@const widget = widgetOf(content.id)}
+	{const widget = $derived(widgetOf(content.id))}
 	<div class="dock-panel">
 		{#if widget}
 			<DashboardWidgetFrame {widget} {data} {onDrill} {select} />

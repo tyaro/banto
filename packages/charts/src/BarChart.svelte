@@ -439,58 +439,63 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot({ width, height: plotHeight })}
-			{@const m = plotMetrics(width, plotHeight)}
-			{@const bars = computeBars(width, plotHeight)}
-			{@const navPos = new Map(
-				(onMarkActivate ? bars.filter(isDrawn) : []).map((b, i) => [b, i] as const)
+			{const m = $derived(plotMetrics(width, plotHeight))}
+			{const bars = $derived(computeBars(width, plotHeight))}
+			{const navPos = $derived(
+				new Map((onMarkActivate ? bars.filter(isDrawn) : []).map((b, i) => [b, i] as const))
 			)}
-			{@const navCount = navPos.size}
-			{@const navBars = [...navPos.keys()]}
-			{@const chosen = markSelected
-				? new Set(navBars.filter((b) => markSelected(markFor(b))))
-				: null}
-			{@const stop = Math.max(
-				0,
-				navBars.findIndex((b) => keyOf(b) === tabKey)
+			{const navCount = $derived(navPos.size)}
+			{const navBars = $derived([...navPos.keys()])}
+			{const chosen = $derived(
+				markSelected ? new Set(navBars.filter((b) => markSelected(markFor(b)))) : null
+			)}
+			{const stop = $derived(
+				Math.max(
+					0,
+					navBars.findIndex((b) => keyOf(b) === tabKey)
+				)
 			)}
 
 			{#if horizontal}
-				{@const valueScale = linearScale(
-					[domainMin, domainMax],
-					[m.innerLeft, m.innerLeft + m.innerWidth]
+				{const valueScale = $derived(
+					linearScale([domainMin, domainMax], [m.innerLeft, m.innerLeft + m.innerWidth])
 				)}
 				<!-- Value labels are thinned so neighbours never collide (large root
 				     font / narrow plot); gridlines stay at every tick. -->
-				{@const tickPlace = valueTicks.map((t) =>
-					placeEdgeLabel(formatValueDisplay(t), valueScale(t), tickFontSize, width)
+				{const tickPlace = $derived(
+					valueTicks.map((t) =>
+						placeEdgeLabel(formatValueDisplay(t), valueScale(t), tickFontSize, width)
+					)
 				)}
-				{@const shownTicks = new Set(
-					thinKeepEnd(
-						tickPlace.map((p) => p.centre),
-						tickPlace.map((p) => p.width),
-						// No extra gap: estimateLabelWidth already over-counts digits and the narrow
-						// ',' / '.', and a 4px gap thinned labels the standard density shows legibly.
-						0
-					).map((i) => valueTicks[i])
+				{const shownTicks = $derived(
+					new Set(
+						thinKeepEnd(
+							tickPlace.map((p) => p.centre),
+							tickPlace.map((p) => p.width),
+							// No extra gap: estimateLabelWidth already over-counts digits and the narrow
+							// ',' / '.', and a 4px gap thinned labels the standard density shows legibly.
+							0
+						).map((i) => valueTicks[i])
+					)
 				)}
-				{@const catBand = bandScale(
-					data.length,
-					[m.innerTop, m.innerTop + m.innerHeight],
-					CATEGORY_PADDING
+				{const catBand = $derived(
+					bandScale(data.length, [m.innerTop, m.innerTop + m.innerHeight], CATEGORY_PADDING)
 				)}
-				{@const lastFull = String(categories[categories.length - 1] ?? '')}
+				{const lastFull = $derived(String(categories[categories.length - 1] ?? ''))}
 				<!-- A large font can push a value label near the origin into the lowest category
 				     name. The value label is the one omitted (the category name carries the
 				     meaning and its gridline stays), not the name. -->
-				{@const valueLabelClear = (ti: number) =>
-					categories.length === 0 ||
-					!horizontalOriginLabelsCollide(tickPlace[ti].text, lastFull, {
-						fontSize: tickFontSize,
-						catMaxWidth: m.innerLeft - 8,
-						xBaseline: 16,
-						xOffset: tickPlace[ti].centre - m.innerLeft,
-						catCenterAbove: m.innerTop + m.innerHeight - catBand.center(categories.length - 1)
-					})}
+				{const valueLabelClear = $derived(
+					(ti: number) =>
+						categories.length === 0 ||
+						!horizontalOriginLabelsCollide(tickPlace[ti].text, lastFull, {
+							fontSize: tickFontSize,
+							catMaxWidth: m.innerLeft - 8,
+							xBaseline: 16,
+							xOffset: tickPlace[ti].centre - m.innerLeft,
+							catCenterAbove: m.innerTop + m.innerHeight - catBand.center(categories.length - 1)
+						})
+				)}
 				{#each valueTicks as tick, ti (tick)}
 					<line
 						x1={valueScale(tick)}
@@ -512,25 +517,25 @@
 						</text>
 					{/if}
 				{/each}
-				{@const catScale = bandScale(
-					data.length,
-					[m.innerTop, m.innerTop + m.innerHeight],
-					CATEGORY_PADDING
+				{const catScale = $derived(
+					bandScale(data.length, [m.innerTop, m.innerTop + m.innerHeight], CATEGORY_PADDING)
 				)}
 				<!-- A low pane: when the labels are taller than the band step they are thinned
 				     (first and last kept), like the x labels of a band axis; bars stay at every category. -->
-				{@const shownRows = new Set(
-					thinKeepEnd(
-						categories.map((_, i) => catScale.center(i)),
-						categories.map(() => tickFontSize * 1.1),
-						0
+				{const shownRows = $derived(
+					new Set(
+						thinKeepEnd(
+							categories.map((_, i) => catScale.center(i)),
+							categories.map(() => tickFontSize * 1.1),
+							0
+						)
 					)
 				)}
 				{#each categories as cat, i (i)}
 					<!-- Thinned rows stay in the DOM (visibility hidden) so the row-0 font tracker survives. -->
 					<!-- Cut with an ellipsis when the margin hit its cap (full text in <title>). -->
-					{@const full = String(cat ?? '')}
-					{@const shown = truncateLabel(full, m.innerLeft - 8, tickFontSize)}
+					{const full = $derived(String(cat ?? ''))}
+					{const shown = $derived(truncateLabel(full, m.innerLeft - 8, tickFontSize))}
 					<text
 						x={m.innerLeft - 8}
 						y={catScale.center(i)}
@@ -551,34 +556,36 @@
 					class="axis-line"
 				/>
 			{:else}
-				{@const valueScale = linearScale(
-					[domainMin, domainMax],
-					[m.innerTop + m.innerHeight, m.innerTop]
+				{const valueScale = $derived(
+					linearScale([domainMin, domainMax], [m.innerTop + m.innerHeight, m.innerTop])
 				)}
-				{@const catScaleX = bandScale(
-					data.length,
-					[m.innerLeft, m.innerLeft + m.innerWidth],
-					CATEGORY_PADDING
+				{const catScaleX = $derived(
+					bandScale(data.length, [m.innerLeft, m.innerLeft + m.innerWidth], CATEGORY_PADDING)
 				)}
-				{@const xLabels = categories.map((cat) => String(cat ?? ''))}
+				{const xLabels = $derived(categories.map((cat) => String(cat ?? '')))}
 				<!-- The bottom y label yields to the first category label when a large font makes them meet. -->
-				{@const bandLabels = fitBandLabels(
-					xLabels,
-					xLabels.map((_, i) => catScaleX.center(i)),
-					{ fontSize: tickFontSize, totalWidth: width }
+				{const bandLabels = $derived(
+					fitBandLabels(
+						xLabels,
+						xLabels.map((_, i) => catScaleX.center(i)),
+						{ fontSize: tickFontSize, totalWidth: width }
+					)
 				)}
-				{@const originCollides =
+				{const originCollides = $derived(
 					bandLabels.length > 0 &&
-					originLabelsCollide(bandLabels[0].text, formatValueDisplay(valueTicks[0] ?? 0), {
-						fontSize: tickFontSize,
-						xBaseline: 16,
-						xOffset: catScaleX.center(bandLabels[0].index) - m.innerLeft
-					})}
+						originLabelsCollide(bandLabels[0].text, formatValueDisplay(valueTicks[0] ?? 0), {
+							fontSize: tickFontSize,
+							xBaseline: 16,
+							xOffset: catScaleX.center(bandLabels[0].index) - m.innerLeft
+						})
+				)}
 				<!-- Y labels thinned by their height when the pane is low (0 and the top kept); gridlines stay at every tick. -->
-				{@const shownY = new Set(
-					thinVerticalLabels(
-						valueTicks.map((t) => valueScale(t)),
-						tickFontSize
+				{const shownY = $derived(
+					new Set(
+						thinVerticalLabels(
+							valueTicks.map((t) => valueScale(t)),
+							tickFontSize
+						)
 					)
 				)}
 				{#each valueTicks as tick, ti (tick)}
@@ -624,8 +631,8 @@
 
 			{#each bars as bar (`${bar.catIndex}-${bar.seriesIndex}`)}
 				{#if onMarkActivate && navPos.has(bar)}
-					{@const hit = hitRect(bar, m)}
-					{@const idx = navPos.get(bar) ?? 0}
+					{const hit = $derived(hitRect(bar, m))}
+					{const idx = $derived(navPos.get(bar) ?? 0)}
 					<g
 						class="mark"
 						class:dimmed={chosen !== null && chosen.size > 0 && !chosen.has(bar)}
@@ -684,10 +691,10 @@
 		{/snippet}
 		{#snippet overlay({ width, height: plotHeight })}
 			{#if hovered}
-				{@const bars = computeBars(width, plotHeight)}
-				{@const bar = bars.find(isHovered)}
+				{const bars = $derived(computeBars(width, plotHeight))}
+				{const bar = $derived(bars.find(isHovered))}
 				{#if bar}
-					{@const info = tooltipFor(bar)}
+					{const info = $derived(tooltipFor(bar))}
 					<Tooltip
 						x={bar.x + (horizontal ? bar.w : bar.w / 2)}
 						y={bar.y + (horizontal ? bar.h / 2 : 0)}

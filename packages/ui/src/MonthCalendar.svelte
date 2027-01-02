@@ -461,7 +461,7 @@
      two months a spacer as wide as the missing buttons keeps each heading
      centred over its grid. -->
 {#snippet monthHeader(month: string, index: number)}
-	{@const parts = monthYearParts(month, locale)}
+	{const parts = $derived(monthYearParts(month, locale))}
 	<div class="date-picker-header">
 		{#if index === 0}
 			<CalendarNavButton
@@ -513,7 +513,7 @@
 {/snippet}
 
 {#snippet dayGrid(month: string, index: number)}
-	{@const weeks = monthGrid(month, weekStart)}
+	{const weeks = $derived(monthGrid(month, weekStart))}
 	<table
 		class="date-picker-grid"
 		role="grid"
@@ -539,8 +539,10 @@
 					     (before 0001-01-01 / after 9999-12-31, or - with several months -
 					     a day of a neighbouring month), so a month change never
 					     replaces the element that has focus. -->
-						{@const date = slot !== null && months > 1 && !isSameMonth(slot, month) ? null : slot}
-						{@const ranged = date !== null && selectionMode === 'range' && inRange(date)}
+						{const date = $derived(
+							slot !== null && months > 1 && !isSameMonth(slot, month) ? null : slot
+						)}
+						{const ranged = $derived(date !== null && selectionMode === 'range' && inRange(date))}
 						<td
 							data-date={date ?? undefined}
 							tabindex={date === null ? undefined : date === focusDate ? 0 : -1}

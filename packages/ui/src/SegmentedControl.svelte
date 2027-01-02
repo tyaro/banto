@@ -57,7 +57,7 @@
 	aria-disabled={disabled ? 'true' : undefined}
 >
 	{#each options as option (option.value)}
-		{@const Icon = option.icon}
+		{const Icon = $derived(option.icon)}
 		<label class="banto-segmented__option">
 			<input
 				class="banto-segmented__input"

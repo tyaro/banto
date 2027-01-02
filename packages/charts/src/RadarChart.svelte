@@ -166,31 +166,34 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot({ width, height: plotHeight })}
-			{@const g = geometry(width, plotHeight)}
+			{const g = $derived(geometry(width, plotHeight))}
 
 			<!-- Radial grid: concentric rings + spokes (hairline, recessive - rule 4). -->
 			{#each RING_RATIOS as ratio (ratio)}
-				{@const ring = ringPolygon(data.length, ratio, g.cx, g.cy, g.radius)}
+				{const ring = $derived(ringPolygon(data.length, ratio, g.cx, g.cy, g.radius))}
 				<polygon points={ring.map((p) => `${p.x},${p.y}`).join(' ')} class="ring" />
 			{/each}
 			{#each data as _row, i (i)}
-				{@const outer = ringPolygon(data.length, 1, g.cx, g.cy, g.radius)[i]}
+				{const outer = $derived(ringPolygon(data.length, 1, g.cx, g.cy, g.radius)[i])}
 				<line x1={g.cx} y1={g.cy} x2={outer?.x ?? g.cx} y2={outer?.y ?? g.cy} class="spoke" />
 			{/each}
 
 			<!-- Perimeter axis labels, anchored by angle octant so they read outward (rule: never overlap the plot). -->
 			{#each axisLabels as axisLabel, i (i)}
-				{@const angle = spokeAngle(i, data.length)}
-				{@const anchor = spokeLabelAnchor(angle)}
-				{@const labelPoint =
+				{const angle = $derived(spokeAngle(i, data.length))}
+				{const anchor = $derived(spokeLabelAnchor(angle))}
+				{const labelPoint = $derived(
 					g.radius > 0
 						? ringPolygon(data.length, (g.radius + LABEL_GAP) / g.radius, g.cx, g.cy, g.radius)[i]
-						: { x: g.cx, y: g.cy }}
-				{@const full = String(axisLabel ?? '')}
-				{@const shown = truncateLabel(
-					full,
-					labelMaxWidth(i, data.length, g.cx, g.cx * 2, g.radius, LABEL_GAP),
-					labelFontSize
+						: { x: g.cx, y: g.cy }
+				)}
+				{const full = $derived(String(axisLabel ?? ''))}
+				{const shown = $derived(
+					truncateLabel(
+						full,
+						labelMaxWidth(i, data.length, g.cx, g.cx * 2, g.radius, LABEL_GAP),
+						labelFontSize
+					)
 				)}
 				<text
 					x={labelPoint.x}
@@ -206,7 +209,9 @@
 
 			<!-- Series polygons: 2px stroke, ~15% fill (rule: text never takes a series color; only the mark does). -->
 			{#each series as s, seriesIndex (s.id)}
-				{@const points = radarPoints(valueMatrix[seriesIndex], maxValue, g.cx, g.cy, g.radius)}
+				{const points = $derived(
+					radarPoints(valueMatrix[seriesIndex], maxValue, g.cx, g.cy, g.radius)
+				)}
 				<polygon
 					points={points.map((p) => `${p.x},${p.y}`).join(' ')}
 					fill={seriesColorVar(seriesIndex)}
@@ -233,14 +238,12 @@
 		{/snippet}
 		{#snippet overlay({ width, height: plotHeight })}
 			{#if hovered}
-				{@const g = geometry(width, plotHeight)}
-				{@const anchor = radarPoints(
-					valueMatrix[hovered.seriesIndex],
-					maxValue,
-					g.cx,
-					g.cy,
-					g.radius
-				)[hovered.axisIndex]}
+				{const g = $derived(geometry(width, plotHeight))}
+				{const anchor = $derived(
+					radarPoints(valueMatrix[hovered.seriesIndex], maxValue, g.cx, g.cy, g.radius)[
+						hovered.axisIndex
+					]
+				)}
 				<Tooltip
 					x={anchor.x}
 					y={anchor.y}

@@ -182,10 +182,10 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot({ width, height: plotHeight })}
-			{@const g = geometry(width, plotHeight)}
+			{const g = $derived(geometry(width, plotHeight))}
 			{#each slices as slice, i (i)}
 				{#if onMarkActivate && navOrder.includes(i)}
-					{@const pos = navOrder.indexOf(i)}
+					{const pos = $derived(navOrder.indexOf(i))}
 					<g
 						class="mark"
 						class:dimmed={chosen !== null && chosen.size > 0 && !chosen.has(i)}
@@ -239,11 +239,11 @@
 		{/snippet}
 		{#snippet overlay({ width, height: plotHeight })}
 			{#if hoveredIndex !== null}
-				{@const g = geometry(width, plotHeight)}
-				{@const slice = slices[hoveredIndex]}
-				{@const mid = (slice.startAngle + slice.endAngle) / 2}
-				{@const rad = (mid * Math.PI) / 180}
-				{@const anchorR = (g.rOuter + g.rInner) / 2}
+				{const g = $derived(geometry(width, plotHeight))}
+				{const slice = $derived(slices[hoveredIndex])}
+				{const mid = $derived((slice.startAngle + slice.endAngle) / 2)}
+				{const rad = $derived((mid * Math.PI) / 180)}
+				{const anchorR = $derived((g.rOuter + g.rInner) / 2)}
 				<Tooltip
 					x={g.cx + anchorR * Math.cos(rad)}
 					y={g.cy + anchorR * Math.sin(rad)}

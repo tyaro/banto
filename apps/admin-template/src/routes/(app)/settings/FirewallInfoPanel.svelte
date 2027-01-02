@@ -162,7 +162,7 @@
 		</p>
 	</div>
 {:else if guide.kind === 'show'}
-	{@const info = guide.info}
+	{const info = $derived(guide.info)}
 	<div class="firewall-info">
 		<h4>{m['settings.firewallHeading']()}</h4>
 		<p class="note">{m['settings.firewallDesc']()}</p>

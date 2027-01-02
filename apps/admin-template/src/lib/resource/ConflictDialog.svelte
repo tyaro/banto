@@ -110,8 +110,8 @@
 			<!-- svelte-ignore a11y_no_redundant_roles -->
 			<tbody role="rowgroup">
 				{#each conflicts as conflict (conflict.field)}
-					{@const label = labelOf(conflict.field)}
-					{@const Detail = extraOf(conflict.field)?.detail}
+					{const label = $derived(labelOf(conflict.field))}
+					{const Detail = $derived(extraOf(conflict.field)?.detail)}
 					<!-- svelte-ignore a11y_no_redundant_roles -->
 					<tr role="row">
 						<th scope="row" role="rowheader">{label}</th>

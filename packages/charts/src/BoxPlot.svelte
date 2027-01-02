@@ -192,22 +192,24 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot({ width, height: plotHeight })}
-			{@const m = plotMetrics(width, plotHeight)}
-			{@const valueScale = linearScale(
-				[valueTicks[0], valueTicks[valueTicks.length - 1]],
-				[m.innerTop + m.innerHeight, m.innerTop]
+			{const m = $derived(plotMetrics(width, plotHeight))}
+			{const valueScale = $derived(
+				linearScale(
+					[valueTicks[0], valueTicks[valueTicks.length - 1]],
+					[m.innerTop + m.innerHeight, m.innerTop]
+				)
 			)}
-			{@const catScale = bandScale(
-				groups.length,
-				[m.innerLeft, m.innerLeft + m.innerWidth],
-				CATEGORY_PADDING
+			{const catScale = $derived(
+				bandScale(groups.length, [m.innerLeft, m.innerLeft + m.innerWidth], CATEGORY_PADDING)
 			)}
 
 			<!-- Y labels thinned by their height when the pane is low (0 and the top kept); gridlines stay at every tick. -->
-			{@const shownY = new Set(
-				thinVerticalLabels(
-					valueTicks.map((t) => valueScale(t)),
-					tickFontSize
+			{const shownY = $derived(
+				new Set(
+					thinVerticalLabels(
+						valueTicks.map((t) => valueScale(t)),
+						tickFontSize
+					)
 				)
 			)}
 			{#each valueTicks as tick, ti (tick)}
@@ -260,15 +262,15 @@
 
 			{#each stats as s, i (i)}
 				{#if s}
-					{@const bandX = catScale.start(i)}
-					{@const bandW = catScale.bandwidth}
-					{@const cx = catScale.center(i)}
-					{@const capHalf = (bandW * CAP_RATIO) / 2}
-					{@const yQ1 = valueScale(s.q1)}
-					{@const yQ3 = valueScale(s.q3)}
-					{@const yMedian = valueScale(s.median)}
-					{@const yWhiskerLow = valueScale(s.whiskerLow)}
-					{@const yWhiskerHigh = valueScale(s.whiskerHigh)}
+					{const bandX = $derived(catScale.start(i))}
+					{const bandW = $derived(catScale.bandwidth)}
+					{const cx = $derived(catScale.center(i))}
+					{const capHalf = $derived((bandW * CAP_RATIO) / 2)}
+					{const yQ1 = $derived(valueScale(s.q1))}
+					{const yQ3 = $derived(valueScale(s.q3))}
+					{const yMedian = $derived(valueScale(s.median))}
+					{const yWhiskerLow = $derived(valueScale(s.whiskerLow))}
+					{const yWhiskerHigh = $derived(valueScale(s.whiskerHigh))}
 					<!-- Per-group hover highlight/tooltip (rule 6); pointer-only, see BarChart's hover-surface comment for rationale. -->
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<g
@@ -356,17 +358,17 @@
 		{/snippet}
 		{#snippet overlay({ width, height: plotHeight })}
 			{#if hoveredIndex !== null && stats[hoveredIndex]}
-				{@const m = plotMetrics(width, plotHeight)}
-				{@const valueScale = linearScale(
-					[valueTicks[0], valueTicks[valueTicks.length - 1]],
-					[m.innerTop + m.innerHeight, m.innerTop]
+				{const m = $derived(plotMetrics(width, plotHeight))}
+				{const valueScale = $derived(
+					linearScale(
+						[valueTicks[0], valueTicks[valueTicks.length - 1]],
+						[m.innerTop + m.innerHeight, m.innerTop]
+					)
 				)}
-				{@const catScale = bandScale(
-					groups.length,
-					[m.innerLeft, m.innerLeft + m.innerWidth],
-					CATEGORY_PADDING
+				{const catScale = $derived(
+					bandScale(groups.length, [m.innerLeft, m.innerLeft + m.innerWidth], CATEGORY_PADDING)
 				)}
-				{@const s = stats[hoveredIndex]!}
+				{const s = $derived(stats[hoveredIndex]!)}
 				<Tooltip
 					x={catScale.center(hoveredIndex)}
 					y={valueScale(s.median)}
