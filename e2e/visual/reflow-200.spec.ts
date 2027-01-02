@@ -64,6 +64,28 @@ for (const locale of ['ja', 'en']) {
 				.toBeLessThanOrEqual(0);
 		}
 	});
+
+	test(`the header's search keeps to one line at 200% text (${locale})`, async ({ page }) => {
+		await primeLocale(page, locale);
+		await open(page, '/dashboard', 1280);
+		for (const width of [1280, 1440, 1536, 1600, 1920]) {
+			await page.setViewportSize({ width, height: 800 });
+			await expect
+				.poll(
+					() =>
+						page.evaluate(() => {
+							const bar = document.querySelector('header')!.getBoundingClientRect();
+							const pill = document.querySelector('.search-pill')!.getBoundingClientRect();
+							// One line of the enlarged text is a little taller than the 48px bar.
+							return (
+								pill.height === 0 || (pill.top >= bar.top - 8 && pill.bottom <= bar.bottom + 8)
+							);
+						}),
+					{ message: `${width}px`, timeout: 2_000 }
+				)
+				.toBe(true);
+		}
+	});
 }
 
 // #1348: the dashboard's KPI strip stands four in a row or two by two, and the month the data
@@ -335,7 +357,8 @@ test('a KPI sparkline is drawn only where its 72px are left beside the number', 
 test('the header search pill keeps its shortcut inside the frame at 200% text', async ({
 	page
 }) => {
-	await open(page, '/items', 1280);
+	// Wide enough for the pill: narrower, the icon stands in.
+	await open(page, '/items', 1600);
 	const pill = page.locator('.search-pill');
 	await expect(pill).toBeVisible();
 	const gap = await pill.evaluate((el) => {
@@ -352,6 +375,13 @@ test('the header search pill keeps its shortcut inside the frame at 200% text', 
 	expect(gap.bottom).toBeGreaterThanOrEqual(0);
 	expect(gap.left).toBeGreaterThanOrEqual(0);
 	expect(gap.right).toBeGreaterThanOrEqual(0);
+});
+
+// The sidebar takes its part from 901px: the narrowest header that has the pill.
+test('the header search pill is still there at 901px and 100% text', async ({ page }) => {
+	await open(page, '/items', 901);
+	await page.evaluate(() => (document.documentElement.style.fontSize = '100%'));
+	await expect(page.locator('.search-pill')).toBeVisible();
 });
 
 test('the header search pill keeps the shortcut inside its frame at 100% text', async ({

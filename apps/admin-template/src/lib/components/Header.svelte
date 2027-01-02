@@ -584,6 +584,8 @@
 		color: var(--banto-text-muted);
 		font: inherit;
 		font-size: var(--banto-font-size-sm);
+		/* One line: wrapped, it leaves the bar. Where a line does not fit, the icon stands in. */
+		white-space: nowrap;
 		cursor: pointer;
 		transition:
 			background var(--banto-duration-fast) var(--banto-ease-out),
@@ -624,8 +626,9 @@
 		}
 	}
 
-	/* Enlarged text: the pill does not fit the row, so the icon stands in. */
-	@container shell-header (max-width: 30rem) {
+	/* Enlarged text: the pill does not fit the row (or wraps and leaves the bar), so the icon
+	   stands in. At 100% the header is never this narrow above 768px (629px of content beside the sidebar). */
+	@container shell-header (max-width: 39rem) {
 		.search-pill {
 			display: none;
 		}
