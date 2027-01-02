@@ -17,6 +17,9 @@
 	import MessageTrialLeaving from '#lib/components/MessageTrialLeaving.svelte';
 	import StartupSplash from '#lib/components/StartupSplash.svelte';
 	import { messageTrial, onMessageTrialChange } from '#lib/banto/messageTrial.js';
+	import { loginBrand } from '#lib/banto/loginBrand.js';
+	import { documentTitle } from '#lib/documentTitle.js';
+	import { sessionStore } from '#lib/session.svelte.js';
 	import { isStartupDeferral } from '#lib/banto/startupGate.js';
 	import { provideCellEditors } from '@banto/grid-svelte';
 	import FormDateInput from '#lib/components/FormDateInput.svelte';
@@ -128,20 +131,36 @@
 	// `leaving`): what is drawn still has the texts that were in preparation, so
 	// the screen is hidden from that very call - `<html data-message-trial-leaving>`
 	// is what `MessageTrialLeaving.svelte`'s rules hide by, set here in the
-	// listener and not after a render - and the title (the panel's holds a
+	// listener and not after a render - and the title (a screen's holds a
 	// translated one) is the app's own. Nothing is unmounted: the logout's
 	// sequence and a navigation under way run on until the reload.
-	const LEAVING_TITLE = 'Banto'; // = app.html's static <title>
 	let leaving = $state(messageTrial().status === 'leaving');
 	function hideForLeaving(): void {
 		leaving = messageTrial().status === 'leaving';
 		if (!leaving) return;
 		document.documentElement.setAttribute('data-message-trial-leaving', '');
-		document.title = LEAVING_TITLE;
+		document.title = loginBrand.name;
 	}
 	$effect(() => {
 		hideForLeaving();
 		return onMessageTrialChange(hideForLeaving);
+	});
+
+	// The title of each screen, here and not in the (app) layout so that a screen
+	// outside it does not keep the previous one's name. An effect, so the title is
+	// new before `afterNavigate`, where SvelteKit's announcer reads it. Not a
+	// `$derived`: it must run again after a route with its own `<title>`.
+	$effect(() => {
+		// The start-up reads the published languages and texts: name the screen again after it.
+		void started;
+		const title = documentTitle({
+			pathname: page.url.pathname,
+			routeId: page.route.id,
+			role: sessionStore.role,
+			error: page.error,
+			leaving
+		});
+		if (title !== null) document.title = title;
 	});
 </script>
 

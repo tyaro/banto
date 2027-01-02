@@ -326,7 +326,7 @@ export function navBarEntries(items: NavItem[]): NavBarEntry[] {
 
 // "Banto" is the product brand (owner-fixed): kept as a component constant,
 // never entered into the dictionary (PR-B2 scope rule).
-const BRAND = 'Banto';
+export const BRAND = 'Banto';
 
 export function pageTitle(pathname: string, routeId?: RouteId | null, role?: Role): string {
 	// Over every entry, not just the visible ones: a `demoOnly` page keeps its title when opened by URL.

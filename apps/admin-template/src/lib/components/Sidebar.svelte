@@ -46,9 +46,10 @@
 		/**
 		 * A count's own link was pressed (#1366). It may lead to the page already
 		 * open (`?view=...` on the same path), which the shell's "close the drawer
-		 * when the path changes" never sees: the shell closes the drawer here.
+		 * when the path changes" never sees: the shell closes the drawer here,
+		 * and has `text` (the entry and its count) read out.
 		 */
-		onCountLink?: () => void;
+		onCountLink?: (event: MouseEvent & { currentTarget: HTMLAnchorElement }, text: string) => void;
 	}
 
 	let { overlayOpen = false, drawer = false, onCountLink }: Props = $props();
@@ -110,10 +111,9 @@
 {#snippet countedLink(item: NavItem, count: NavCount)}
 	{@const Icon = navIcon(item.icon)}
 	{@const badge = navCountBadge(count, navCounts.count(item.path), dotOnly)}
-	{@const name =
-		badge && !badge.href
-			? m['shell.navItemWithCount']({ label: navLabel(item), detail: badge.label })
-			: undefined}
+	{@const nameWithCount =
+		badge && m['shell.navItemWithCount']({ label: navLabel(item), detail: badge.label })}
+	{@const name = badge?.href ? undefined : nameWithCount}
 	<div class="nav-row">
 		<a
 			href={resolveAppPath(item.path)}
@@ -137,7 +137,7 @@
 				</span>
 			{/if}
 		</a>
-		{#if badge?.href}
+		{#if badge?.href && nameWithCount}
 			<Tooltip text={badge.label} describe={false}>
 				{#snippet children(trigger)}
 					<a
@@ -145,7 +145,7 @@
 						href={badge.href}
 						class="nav-count"
 						aria-label={badge.label}
-						onclick={() => onCountLink?.()}
+						onclick={(event) => onCountLink?.(event, nameWithCount)}
 					>
 						<span class="nav-badge" aria-hidden="true">{badge.text}</span>
 					</a>

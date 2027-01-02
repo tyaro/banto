@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { catalogFingerprint } from '../../apps/admin-template/vite/messageOverrides';
+import { appName } from './app-name';
 import { DIAGONAL_MATRIX, primeLauncher, primeTheme } from './theme';
 
 type Locale = 'ja' | 'en';
@@ -569,6 +570,19 @@ test('at 390px the band wraps instead of widening the page, and it is not printe
 	await page.emulateMedia({ media: 'print' });
 	await expect(band(page)).toBeHidden();
 });
+
+test("a screen's title (kept by the browser's history) is never a text that is only tried out", async ({
+	page
+}) => {
+	const server = newServer();
+	server.rows.push(row('fr', 'nav.items', 'Articles'));
+	await attach(page, server);
+	await page.goto('/items?banto-messages=try:fr');
+	await expect(band(page)).toHaveAttribute('data-trial', 'on');
+	await expect(page.locator('aside nav a[href$="/items"]')).toContainText('Articles');
+	await expect(page).toHaveTitle(`${copy.ja['nav.items']} - ${await appName(page)}`);
+});
+
 // [scaffold:dock] begin
 test('a screen without the shell (a popped-out panel) shows the band too', async ({ page }) => {
 	await attach(page, newServer());
@@ -739,7 +753,8 @@ test('a trial that ends with its session hides the screen at once - not after th
 	await expect(page.getByTestId('message-trial-text')).toHaveCount(0);
 	expect(await page.evaluate(() => document.body.innerText)).not.toContain(spoken);
 	expect(await page.evaluate(() => document.body.innerText)).not.toContain('Français');
-	expect(await page.title()).toBe('Banto');
+	const app = await appName(page);
+	expect(await page.title()).toBe(app);
 	await expect(notice).toBeFocused();
 	expect(await sideways(page)).toBe(0);
 	expect(loads).toBe(0);
@@ -750,7 +765,7 @@ test('a trial that ends with its session hides the screen at once - not after th
 	for (const { text, title } of seen) {
 		expect(text).not.toContain(spoken);
 		expect(text).not.toContain('Français');
-		expect(title).toBe('Banto');
+		expect(title).toBe(app);
 	}
 
 	// The reload was tried once and declined; the hidden page has its own way out.
