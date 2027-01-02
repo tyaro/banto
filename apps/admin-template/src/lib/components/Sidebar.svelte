@@ -109,11 +109,12 @@
      folded sidebar's dot): the count is part of the entry's link and of its
      name instead. -->
 {#snippet countedLink(item: NavItem, count: NavCount)}
-	{@const Icon = navIcon(item.icon)}
-	{@const badge = navCountBadge(count, navCounts.count(item.path), dotOnly)}
-	{@const nameWithCount =
-		badge && m['shell.navItemWithCount']({ label: navLabel(item), detail: badge.label })}
-	{@const name = badge?.href ? undefined : nameWithCount}
+	{const Icon = $derived(navIcon(item.icon))}
+	{const badge = $derived(navCountBadge(count, navCounts.count(item.path), dotOnly))}
+	{const nameWithCount = $derived(
+		badge && m['shell.navItemWithCount']({ label: navLabel(item), detail: badge.label })
+	)}
+	{const name = $derived(badge?.href ? undefined : nameWithCount)}
 	<div class="nav-row">
 		<a
 			href={resolveAppPath(item.path)}
@@ -164,8 +165,8 @@
 {/snippet}
 
 {#snippet plainLink(item: NavItem)}
-	{@const Icon = navIcon(item.icon)}
-	{@const badgeCount = navBadges.count(item.path)}
+	{const Icon = $derived(navIcon(item.icon))}
+	{const badgeCount = $derived(navBadges.count(item.path))}
 	<a
 		href={resolveAppPath(item.path)}
 		class="nav-item"

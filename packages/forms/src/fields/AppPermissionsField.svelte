@@ -294,9 +294,9 @@
 		<p>{t.noApps()}</p>
 	{:else}
 		{#each groups as group (group.kind)}
-			{@const rows = rowsOf(group, heldOf(group.kind))}
-			{@const checked = draftOf(group.kind)}
-			{@const line = status.get(group.kind)}
+			{const rows = $derived(rowsOf(group, heldOf(group.kind)))}
+			{const checked = $derived(draftOf(group.kind))}
+			{const line = $derived(status.get(group.kind))}
 			<fieldset class="group" data-kind={group.kind}>
 				<legend>
 					{t.groupLabel(
@@ -312,9 +312,11 @@
 				{:else}
 					<ul>
 						{#each rows as row, index (row.key)}
-							{@const text = textOf(row.entry, row.key)}
-							{@const descId = `${idPrefix}-${group.kind}-desc-${index}`}
-							{@const description = row.delivered ? text.description : t.unregisteredDesc()}
+							{const text = $derived(textOf(row.entry, row.key))}
+							{const descId = $derived(`${idPrefix}-${group.kind}-desc-${index}`)}
+							{const description = $derived(
+								row.delivered ? text.description : t.unregisteredDesc()
+							)}
 							<li>
 								<label>
 									<input

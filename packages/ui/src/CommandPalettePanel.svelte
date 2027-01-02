@@ -244,7 +244,7 @@
 					<div class="group-heading">{group.heading}</div>
 				{/if}
 				{#each group.rows as row (row.item.id)}
-					{@const Icon = row.item.icon}
+					{const Icon = $derived(row.item.icon)}
 					<button
 						id={optionId(row.index)}
 						type="button"

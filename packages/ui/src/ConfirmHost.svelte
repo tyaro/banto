@@ -30,7 +30,7 @@
 </script>
 
 {#if shown}
-	{@const request = shown}
+	{const request = $derived(shown)}
 	<ConfirmDialog
 		open={store.current !== null}
 		title={request.title}

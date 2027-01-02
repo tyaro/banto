@@ -530,7 +530,7 @@
 </script>
 
 {#snippet badge(link: HeaderNavLink)}
-	{@const count = link.count ?? 0}
+	{const count = $derived(link.count ?? 0)}
 	{#if count > 0}
 		<span class="badge" aria-hidden="true">{headerNavBadgeText(count)}</span>
 		<span class="sr-only">{link.countLabel ?? updatesLabel(count)}</span>
@@ -556,7 +556,7 @@
 {#snippet links(key: string, items: HeaderNavLink[])}
 	<ul class="list">
 		{#each items as item (item.id)}
-			{@const Icon = item.icon}
+			{const Icon = $derived(item.icon)}
 			<li>
 				<a
 					href={item.href}
@@ -706,7 +706,7 @@
 						{@render badge(entry)}
 					</a>
 				{:else}
-					{@const key = groupKey(entry.id)}
+					{const key = $derived(groupKey(entry.id))}
 					<button
 						bind:this={() => buttons[key] ?? null, (el) => (buttons[key] = el)}
 						type="button"
@@ -750,7 +750,7 @@
 				{#snippet moreContent()}
 					{#each moreSections as section, sectionIndex (sectionKey(section))}
 						{#if section.heading !== undefined}
-							{@const headingId = `${uid}-heading-${sectionIndex}`}
+							{const headingId = $derived(`${uid}-heading-${sectionIndex}`)}
 							<div class="section" role="group" aria-labelledby={headingId}>
 								<p id={headingId} class="heading" aria-hidden="true">{section.heading}</p>
 								{@render links(MORE, section.items)}

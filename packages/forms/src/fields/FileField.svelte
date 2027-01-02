@@ -474,9 +474,9 @@
 				</li>
 			{/each}
 			{#each current.pending as entry (entry.key)}
-				{@const transfer = transfers.get(entry.key)}
-				{@const busy = transfer !== undefined}
-				{@const again = entry.error ? t.retry() : t.upload()}
+				{const transfer = $derived(transfers.get(entry.key))}
+				{const busy = $derived(transfer !== undefined)}
+				{const again = $derived(entry.error ? t.retry() : t.upload())}
 				<li class="file" data-file-state={busy ? 'uploading' : entry.error ? 'failed' : 'pending'}>
 					<span class="name">{entry.file.name}</span>
 					<span class="size">{formatFileSize(entry.file.size)}</span>

@@ -360,7 +360,7 @@
 </script>
 
 {#snippet tabButton(tab: TabItem, order: number | undefined)}
-	{@const Icon = tab.icon}
+	{const Icon = $derived(tab.icon)}
 	<button
 		type="button"
 		role="tab"

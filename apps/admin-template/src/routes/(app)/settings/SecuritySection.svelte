@@ -271,7 +271,7 @@
 							{m['settings.authDisabledPermissionsDesc']()}
 						</p>
 						{#each catalog as entry (entry.key)}
-							{@const description = permissionDescription(entry, lookupMessage)}
+							{const description = $derived(permissionDescription(entry, lookupMessage))}
 							<label class="perm-option">
 								<input
 									type="checkbox"

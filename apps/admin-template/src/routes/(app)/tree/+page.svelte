@@ -135,7 +135,7 @@
 {/snippet}
 
 {#snippet visibilityToggle(node: TreeNode<FileData>)}
-	{@const hidden = hiddenIds.includes(node.id)}
+	{const hidden = $derived(hiddenIds.includes(node.id))}
 	<button
 		type="button"
 		class="row-toggle"

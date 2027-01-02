@@ -123,7 +123,7 @@ describe('importBackupFile', () => {
 	});
 
 	it('turns a failure of the command into a ProviderError', async () => {
-		invokeMock.mockRejectedValue({ kind: 'validation', fieldErrors: [] });
+		invokeMock.mockRejectedValue({ kind: 'validation', field_errors: [] });
 		await expect(importBackupFile(new File(['x'], 'a.sqlite3'))).rejects.toBeInstanceOf(
 			ProviderError
 		);

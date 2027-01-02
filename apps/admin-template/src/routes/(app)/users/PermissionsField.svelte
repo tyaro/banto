@@ -37,7 +37,7 @@
 	<p class="hint">{m['users.permissionsDesc']()}</p>
 	<ul>
 		{#each rows as row, index (row.key)}
-			{@const hasDesc = row.registered ? row.description !== null : true}
+			{const hasDesc = $derived(row.registered ? row.description !== null : true)}
 			<li>
 				<label>
 					<input

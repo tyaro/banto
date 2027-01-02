@@ -255,10 +255,10 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot()}
-			{@const m = metrics}
+			{const m = $derived(metrics)}
 			<!-- Time gridlines + top axis ticks. -->
 			{#each timeTicks as tick (tick)}
-				{@const tx = timeScale(tick)}
+				{const tx = $derived(timeScale(tick))}
 				<line x1={tx} x2={tx} y1={m.innerTop} y2={m.innerBottom} class="gridline" />
 				<text x={tx} y={m.innerTop - 8} class="tick-label" text-anchor="middle">
 					{formatDateValue(tick)}
@@ -283,13 +283,13 @@
 
 			<!-- Task rows: label + bar (+ progress overlay). -->
 			{#each bars as bar, bi (tasks[bar.index].id)}
-				{@const y = rowY(bar.index) + barOffset}
-				{@const bx = m.innerLeft + bar.startFrac * m.innerWidth}
-				{@const bw = Math.max(1, bar.widthFrac * m.innerWidth)}
-				{@const color = seriesColorVar(bar.colorIndex)}
+				{const y = $derived(rowY(bar.index) + barOffset)}
+				{const bx = $derived(m.innerLeft + bar.startFrac * m.innerWidth)}
+				{const bw = $derived(Math.max(1, bar.widthFrac * m.innerWidth))}
+				{const color = $derived(seriesColorVar(bar.colorIndex))}
 				<!-- Cut with an ellipsis when the margin hit its cap (full text in <title>). -->
-				{@const full = tasks[bar.index].label}
-				{@const shown = truncateLabel(full, m.innerLeft - TASK_LABEL_GAP, taskFontSize)}
+				{const full = $derived(tasks[bar.index].label)}
+				{const shown = $derived(truncateLabel(full, m.innerLeft - TASK_LABEL_GAP, taskFontSize))}
 				<text
 					x={m.innerLeft - TASK_LABEL_GAP}
 					y={rowY(bar.index) + rowHeight / 2}
@@ -322,13 +322,13 @@
 						fill-opacity="0.9"
 					/>
 				{/if}
-				{@const task = tasks[bar.index]}
-				{@const rowId = task.rowId ?? task.id}
+				{const task = $derived(tasks[bar.index])}
+				{const rowId = $derived(task.rowId ?? task.id)}
 				{#if onMarkActivate}
 					{#each [false, true] as isBar (isBar)}
-						{@const idx = 2 * bi + Number(isBar)}
-						{@const barId = isBar ? task.id : null}
-						{@const activate = () => onMarkActivate?.({ rowId, barId })}
+						{const idx = $derived(2 * bi + Number(isBar))}
+						{const barId = $derived(isBar ? task.id : null)}
+						{const activate = $derived(() => onMarkActivate?.({ rowId, barId }))}
 						<rect
 							class="mark"
 							role="button"
@@ -384,7 +384,7 @@
 
 			<!-- "Today" marker (drawn last, above bars). -->
 			{#if todayVisible && todayMs !== null}
-				{@const tx = timeScale(todayMs)}
+				{const tx = $derived(timeScale(todayMs))}
 				<line x1={tx} x2={tx} y1={m.innerTop} y2={m.innerBottom} class="today-line" />
 				<text x={tx} y={m.innerBottom + 16} class="today-label" text-anchor="middle">
 					{msg.ganttToday()}

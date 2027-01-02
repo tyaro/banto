@@ -147,14 +147,18 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot({ width, height: plotHeight })}
-			{@const m = plotMetrics(width, plotHeight)}
-			{@const xScale = bandScale(grid.xCats.length, [m.innerLeft, m.innerLeft + m.innerWidth], 0)}
-			{@const yScale = bandScale(grid.yCats.length, [m.innerTop, m.innerTop + m.innerHeight], 0)}
+			{const m = $derived(plotMetrics(width, plotHeight))}
+			{const xScale = $derived(
+				bandScale(grid.xCats.length, [m.innerLeft, m.innerLeft + m.innerWidth], 0)
+			)}
+			{const yScale = $derived(
+				bandScale(grid.yCats.length, [m.innerTop, m.innerTop + m.innerHeight], 0)
+			)}
 
 			<!-- Cells: sequential single-hue encoding (rule 5), 1px surface-color gap between cells via stroke. -->
 			{#each grid.yCats as _yCat, yIndex (yIndex)}
 				{#each grid.xCats as _xCat, xIndex (xIndex)}
-					{@const v = cellValue(xIndex, yIndex)}
+					{const v = $derived(cellValue(xIndex, yIndex))}
 					{#if v !== undefined}
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<rect
@@ -180,7 +184,7 @@
 			<!-- Y labels (left), X labels (bottom, thinned when crowded). -->
 			{#each grid.yCats as yCat, i (i)}
 				<!-- Cut with an ellipsis when the margin hit its cap (full text in <title>). -->
-				{@const shown = truncateLabel(yCat, m.innerLeft - 8, tickFontSize)}
+				{const shown = $derived(truncateLabel(yCat, m.innerLeft - 8, tickFontSize))}
 				<text
 					x={m.innerLeft - 8}
 					y={yScale.center(i)}
@@ -207,10 +211,14 @@
 		{/snippet}
 		{#snippet overlay({ width, height: plotHeight })}
 			{#if hovered}
-				{@const m = plotMetrics(width, plotHeight)}
-				{@const xScale = bandScale(grid.xCats.length, [m.innerLeft, m.innerLeft + m.innerWidth], 0)}
-				{@const yScale = bandScale(grid.yCats.length, [m.innerTop, m.innerTop + m.innerHeight], 0)}
-				{@const v = cellValue(hovered.xIndex, hovered.yIndex)}
+				{const m = $derived(plotMetrics(width, plotHeight))}
+				{const xScale = $derived(
+					bandScale(grid.xCats.length, [m.innerLeft, m.innerLeft + m.innerWidth], 0)
+				)}
+				{const yScale = $derived(
+					bandScale(grid.yCats.length, [m.innerTop, m.innerTop + m.innerHeight], 0)
+				)}
+				{const v = $derived(cellValue(hovered.xIndex, hovered.yIndex))}
 				{#if v !== undefined}
 					<Tooltip
 						x={xScale.center(hovered.xIndex)}

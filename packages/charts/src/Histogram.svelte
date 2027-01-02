@@ -246,35 +246,42 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot({ width, height: plotHeight })}
-			{@const m = plotMetrics(width, plotHeight)}
-			{@const xScale = linearScale(domain, [m.innerLeft, m.innerLeft + m.innerWidth])}
-			{@const valueScale = linearScale([0, domainMax], [m.innerTop + m.innerHeight, m.innerTop])}
+			{const m = $derived(plotMetrics(width, plotHeight))}
+			{const xScale = $derived(linearScale(domain, [m.innerLeft, m.innerLeft + m.innerWidth]))}
+			{const valueScale = $derived(
+				linearScale([0, domainMax], [m.innerTop + m.innerHeight, m.innerTop])
+			)}
 
 			<!-- X labels thinned by their drawn widths (first and last kept). -->
-			{@const xPlace = xTicks.map((t) =>
-				placeEdgeLabel(formatValueDisplay(t), xScale(t), tickFontSize, width)
+			{const xPlace = $derived(
+				xTicks.map((t) => placeEdgeLabel(formatValueDisplay(t), xScale(t), tickFontSize, width))
 			)}
-			{@const shownXIdx = thinValueLabels(
-				xPlace.map((p) => p.text),
-				xPlace.map((p) => p.centre),
-				{ fontSize: tickFontSize }
+			{const shownXIdx = $derived(
+				thinValueLabels(
+					xPlace.map((p) => p.text),
+					xPlace.map((p) => p.centre),
+					{ fontSize: tickFontSize }
+				)
 			)}
-			{@const shownX = new Set(shownXIdx.map((i) => xTicks[i]))}
-			{@const firstShownX = shownXIdx.length > 0 ? Math.min(...shownXIdx) : undefined}
+			{const shownX = $derived(new Set(shownXIdx.map((i) => xTicks[i])))}
+			{const firstShownX = $derived(shownXIdx.length > 0 ? Math.min(...shownXIdx) : undefined)}
 			<!-- The bottom y label yields to the first x label when a large font makes them meet. -->
-			{@const originCollides =
+			{const originCollides = $derived(
 				firstShownX !== undefined &&
-				originLabelsCollide(xPlace[firstShownX].text, formatCount(valueTicks[0] ?? 0), {
-					fontSize: tickFontSize,
-					xBaseline: 16,
-					xAnchor: xPlace[firstShownX].anchor,
-					xOffset: xScale(xTicks[firstShownX]) - m.innerLeft
-				})}
+					originLabelsCollide(xPlace[firstShownX].text, formatCount(valueTicks[0] ?? 0), {
+						fontSize: tickFontSize,
+						xBaseline: 16,
+						xAnchor: xPlace[firstShownX].anchor,
+						xOffset: xScale(xTicks[firstShownX]) - m.innerLeft
+					})
+			)}
 			<!-- Y labels thinned by their height when the pane is low (0 and the top kept); gridlines stay at every tick. -->
-			{@const shownY = new Set(
-				thinVerticalLabels(
-					valueTicks.map((t) => valueScale(t)),
-					tickFontSize
+			{const shownY = $derived(
+				new Set(
+					thinVerticalLabels(
+						valueTicks.map((t) => valueScale(t)),
+						tickFontSize
+					)
 				)
 			)}
 			{#each valueTicks as tick, ti (tick)}
@@ -328,9 +335,9 @@
 			/>
 
 			{#each bins as bin, i (i)}
-				{@const x0 = xScale(bin.x0)}
-				{@const x1 = xScale(bin.x1)}
-				{@const y0 = valueScale(bin.count)}
+				{const x0 = $derived(xScale(bin.x0))}
+				{const x1 = $derived(xScale(bin.x1))}
+				{const y0 = $derived(valueScale(bin.count))}
 				<!-- Per-mark hover highlight/tooltip (rule 6); pointer-only, see BarChart's hover-surface comment for rationale. -->
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<path
@@ -352,7 +359,7 @@
 			{/each}
 
 			{#if normalCurve && curveCounts.length > 0}
-				{@const points = curveCounts.map((p) => ({ x: xScale(p.x), y: valueScale(p.y) }))}
+				{const points = $derived(curveCounts.map((p) => ({ x: xScale(p.x), y: valueScale(p.y) })))}
 				<path
 					d={linePath(points)}
 					fill="none"
@@ -364,11 +371,13 @@
 		{/snippet}
 		{#snippet overlay({ width, height: plotHeight })}
 			{#if hoveredIndex !== null}
-				{@const m = plotMetrics(width, plotHeight)}
-				{@const xScale = linearScale(domain, [m.innerLeft, m.innerLeft + m.innerWidth])}
-				{@const valueScale = linearScale([0, domainMax], [m.innerTop + m.innerHeight, m.innerTop])}
-				{@const bin = bins[hoveredIndex]}
-				{@const info = tooltipFor(hoveredIndex)}
+				{const m = $derived(plotMetrics(width, plotHeight))}
+				{const xScale = $derived(linearScale(domain, [m.innerLeft, m.innerLeft + m.innerWidth]))}
+				{const valueScale = $derived(
+					linearScale([0, domainMax], [m.innerTop + m.innerHeight, m.innerTop])
+				)}
+				{const bin = $derived(bins[hoveredIndex])}
+				{const info = $derived(tooltipFor(hoveredIndex))}
 				<Tooltip
 					x={(xScale(bin.x0) + xScale(bin.x1)) / 2}
 					y={valueScale(bin.count)}

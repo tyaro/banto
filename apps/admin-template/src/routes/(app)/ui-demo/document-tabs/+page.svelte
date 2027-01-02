@@ -219,7 +219,7 @@
 			messages={tabsMessages()}
 		>
 			{#snippet panel(id)}
-				{@const doc = docs.find((entry) => entry.id === id)}
+				{const doc = $derived(docs.find((entry) => entry.id === id))}
 				<div class="doc">
 					<p class="hint" data-testid="doc-tabs-panel-id">{m['uiDemo.docTabs.panelId']({ id })}</p>
 					<label class="field">

@@ -222,7 +222,7 @@
 		</div>
 
 		{#if (view.kind === 'pending' || view.kind === 'selfAccess') && view.issued}
-			{@const issued = view.issued}
+			{const issued = $derived(view.issued)}
 			<button
 				type="button"
 				class="banto-btn banto-btn--secondary firewall-copy"

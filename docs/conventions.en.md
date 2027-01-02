@@ -286,9 +286,45 @@ For the hidden password entry of `banto-serve create-admin` (Issue #866) `rpassw
 takes `windows-sys` (`SetConsoleMode` on Windows) and `libc` (`termios` on Unix) as direct dependencies and confines about
 60 lines of `unsafe` to one binary-private file, `password_input.rs` (the sixth; both are versions already in `Cargo.lock`, so no crate
 enters the build, whereas `rpassword` adds two new crates and a second `windows-sys` version).
+For the pop-out panel window plugin `banto-tauri-panel` (Issue #1006), `tauri-plugin` is added as a build dependency:
+[ADR-0037](adr/0037-tauri-panel-plugin.en.md) (the seventh; the standard Tauri way to generate a plugin's permissions.
+`Cargo.lock` gains only `tauri-plugin`, whose own dependencies already come in through `tauri-build`. It sits inside the
+crate's `tauri` feature, so a headless build without tauri does not get it. `tauri-plugin-window-state`, which remembers
+window positions, is not added; that part is hand-written).
+To open external URLs in the default browser (Issue #1071), `apps/admin-template/src-tauri` adds the official
+`tauri-plugin-opener`: [ADR-0039](adr/0039-external-url-opener.en.md) (the eighth; handing a URL to the OS is not
+hand-written, and the capability scope is the second line of defence. Only the scoped `opener:allow-open-url` is allowed.
+`Cargo.lock` gains 33 crates; the Windows build gets two of them, `tauri-plugin-opener` and `open`, and the rest belong to
+the `zbus` family on Linux. The npm package `@tauri-apps/plugin-opener` is not added).
+To hide save and print in the viewer of the document window (local PDFs, Issue #1071), `apps/admin-template/src-tauri`
+takes `webview2-com` and `windows-core` as direct, Windows-only dependencies:
+[ADR-0040](adr/0040-local-pdf-document-window.en.md) §9 (the ninth; needed to reach the WebView2 settings that Tauri's
+`with_webview` hands over. Both match the versions tauri and wry already pull in, so `Cargo.lock` gains no crate. They are
+used in one place, `apply_viewer_settings` in `local_documents.rs`, which is also the only place with `unsafe`).
+To draw PDFs inside a screen (Issue #1189), the optional package `@banto/pdf-viewer-svelte` takes `pdfjs-dist` as a runtime
+dependency: [ADR-0041](adr/0041-pdf-viewer-package.en.md) (the tenth; **the only `@banto/*` package allowed to have
+`dependencies`**. It adds one named allowance to "dependencies are empty" in §4 and "the only bare import is `svelte`" in
+§5. The grounds: several downstream apps use it, interpreting PDFs is too large to hand-write and is a security boundary,
+and the browser's own viewer cannot be used with the CSP and bearer tokens. pdf.js is loaded by dynamic import when needed,
+and the caller passes the URLs of the worker, CMaps and standard fonts. The lockfile gains only `pdfjs-dist`. The ADR has
+the measured size increase and how this differs from the case where ADR-0040 did not choose the same pdf.js. It is not
+added to the core or to the template app).
+To share users between several apps (Issue #1195), the crate `banto-identity` takes `ed25519-dalek` as a direct dependency:
+[ADR-0042](adr/0042-shared-identity-assertion.en.md) (the eleventh; Accepted; the crate and the dependency arrived in stage
+B1). It signs and verifies the assertions with Ed25519; the cryptography is not hand-written. The version is 3.x with
+`default-features = false` and only the `zeroize` feature (the ADR first said 2.x, but the `curve25519-dalek` 4.1.3 that 2.x
+pulls in has RUSTSEC-2026-0620; see "changes in stage B1" in decision §2 of the ADR). Five crates enter the build
+(`ed25519-dalek`, `ed25519`, `signature`, `curve25519-dalek`, `curve25519-dalek-derive`). `Cargo.lock` also names
+`fiat-crypto`, which is used only with another backend and enters no build. `sha2` stays at the single 0.11 version already
+there, and no C code is added. base64url and hex are hand-written inside the crate. `banto-identity` touches no IO, clock or
+random numbers and has no `unsafe`. Only `banto-identity` has the direct dependency; `banto-admin-services` and
+`banto-server` use it only inside the `identity` feature, which is off by default (wired in stages B2 and B3; machine-checked
+by the `identity-pure` rule of `verify:architecture`). The app supplies the communication with the issuer, and no TLS or HTTP
+client is added (ADR-0003 is unchanged). The comparison with `ring`, `aws-lc-rs`, `ed25519-compact` and the JWT crates is in
+the ADR.
 For the search folding of Issue #1357, `banto-storage` takes `libsqlite3-sys` as a direct dependency to register the
-function `banto_fold` on SQLite connections: [ADR-0046](adr/0046-sqlite-search-function.en.md) (the twelfth in the
-Japanese text; Accepted). sqlx has no safe API for registering an SQL function, so the raw handle and
+function `banto_fold` on SQLite connections: [ADR-0046](adr/0046-sqlite-search-function.en.md) (the twelfth;
+Accepted). sqlx has no safe API for registering an SQL function, so the raw handle and
 `sqlite3_create_function_v2` are used. The version is the one sqlx pulls in (0.40.0), so `Cargo.lock` gains no crate; it
 sits inside the `sqlite` feature, so a PostgreSQL-only build does not get it. Because of `links = "sqlite3"`, move it
 together with sqlx (a mismatch fails the build). `unsafe` is confined to one private module,

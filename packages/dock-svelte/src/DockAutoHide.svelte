@@ -194,7 +194,7 @@
 
 <div class="dock-autohide" bind:this={rootEl}>
 	{#each bands as band (band.edge)}
-		{@const vertical = band.edge === 'left' || band.edge === 'right'}
+		{const vertical = $derived(band.edge === 'left' || band.edge === 'right')}
 		<div
 			class="band band-{band.edge}"
 			role="group"
@@ -207,8 +207,8 @@
 			{#each band.entries as entry (entry.node.id)}
 				<div class="band-entry">
 					{#each paneIds(entry) as pane (pane.id)}
-						{@const item = items.find((it) => it.pane.id === pane.id)}
-						{@const isOpen = open === pane.id}
+						{const item = $derived(items.find((it) => it.pane.id === pane.id))}
+						{const isOpen = $derived(open === pane.id)}
 						<button
 							type="button"
 							class="band-tab"
@@ -244,8 +244,8 @@
 			style:right={has.has('right') ? BAND : '0'}
 		>
 			{#each mounted as item (item.pane.id)}
-				{@const shown = item.pane.id === open}
-				{@const horizontal = item.entry.edge === 'left' || item.entry.edge === 'right'}
+				{const shown = $derived(item.pane.id === open)}
+				{const horizontal = $derived(item.entry.edge === 'left' || item.entry.edge === 'right')}
 				<!-- The pane listens for Esc and focus leaving it (slide back); its controls are the buttons and the body inside. -->
 				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 				<div

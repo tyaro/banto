@@ -278,34 +278,47 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot()}
-			{@const m = metrics}
+			{const m = $derived(metrics)}
 			<!-- Gridlines + y ticks (recessive, rule 4). -->
-			{@const xCandidates = everyNthIndex(count, maxXTicksFor(m.innerWidth))}
-			{@const xPlace = new Map(
-				xCandidates.map((i) => [
-					i,
-					placeEdgeLabel(formatXValue(xLabels[i]), xAt(i), tickFontSize, plotWidth, i === count - 1)
-				])
+			{const xCandidates = $derived(everyNthIndex(count, maxXTicksFor(m.innerWidth)))}
+			{const xPlace = $derived(
+				new Map(
+					xCandidates.map((i) => [
+						i,
+						placeEdgeLabel(
+							formatXValue(xLabels[i]),
+							xAt(i),
+							tickFontSize,
+							plotWidth,
+							i === count - 1
+						)
+					])
+				)
 			)}
-			{@const xTicks = dropCollidingPlaced(
-				xCandidates,
-				xCandidates.map((i) => xPlace.get(i)!)
+			{const xTicks = $derived(
+				dropCollidingPlaced(
+					xCandidates,
+					xCandidates.map((i) => xPlace.get(i)!)
+				)
 			)}
 			<!-- The bottom y label yields to the first x label when a large font makes them meet. -->
-			{@const originCollides =
+			{const originCollides = $derived(
 				count > 0 &&
-				xTicks.length > 0 &&
-				originLabelsCollide(xPlace.get(xTicks[0])!.text, formatYValue(ticks[0] ?? 0), {
-					fontSize: tickFontSize,
-					xBaseline: 18,
-					xAnchor: xPlace.get(xTicks[0])!.anchor,
-					xOffset: xAt(xTicks[0]) - m.innerLeft
-				})}
+					xTicks.length > 0 &&
+					originLabelsCollide(xPlace.get(xTicks[0])!.text, formatYValue(ticks[0] ?? 0), {
+						fontSize: tickFontSize,
+						xBaseline: 18,
+						xAnchor: xPlace.get(xTicks[0])!.anchor,
+						xOffset: xAt(xTicks[0]) - m.innerLeft
+					})
+			)}
 			<!-- Y labels thinned by their height when the pane is low (0 and the top kept); gridlines stay at every tick. -->
-			{@const shownY = new Set(
-				thinVerticalLabels(
-					ticks.map((t) => scale(t)),
-					tickFontSize
+			{const shownY = $derived(
+				new Set(
+					thinVerticalLabels(
+						ticks.map((t) => scale(t)),
+						tickFontSize
+					)
 				)
 			)}
 			{#each ticks as tick, ti (tick)}
@@ -374,7 +387,7 @@
 
 			<!-- Crosshair + per-series boundary markers. -->
 			{#if hoveredIndex !== null}
-				{@const hx = xAt(hoveredIndex)}
+				{const hx = $derived(xAt(hoveredIndex))}
 				<line x1={hx} x2={hx} y1={m.innerTop} y2={m.innerBottom} class="crosshair" />
 				{#each series as s, i (s.id)}
 					<circle
