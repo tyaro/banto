@@ -1548,7 +1548,7 @@ describe('createHttpUiSettings keepalive', () => {
 		await leaving;
 	});
 
-	it('does not wait for a remove in flight: a late one loses no more than waiting would', async () => {
+	it('does not wait for a remove in flight, and each answers for itself', async () => {
 		const answers: ((response: Response) => void)[] = [];
 		const fetchFn = vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve)));
 		const provider = http(fetchFn);
@@ -1556,7 +1556,7 @@ describe('createHttpUiSettings keepalive', () => {
 		const leaving = provider.set('k', '1', { keepalive: true });
 		expect(fetchFn).toHaveBeenCalledTimes(2);
 		expect(init(fetchFn, 1)).toMatchObject({ body: '{"value":"1"}', keepalive: true });
-		// Each answers for itself, also when the later one is answered first.
+		// Also when the later one is answered first.
 		answers[1]!(jsonResponse(200, { revision: 'set' }));
 		await expect(leaving).resolves.toEqual({ revision: 'set' });
 		answers[0]!(jsonResponse(200, { revision: '0' }));
