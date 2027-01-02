@@ -11,6 +11,7 @@ const core = vi.hoisted(() => ({ initBanto: vi.fn(), connectEvents: vi.fn() }));
 vi.mock('./resources', () => ({ resources: [] }));
 vi.mock('#lib/toast.svelte.js', () => ({ toastStore: { push: vi.fn() } }));
 vi.mock('#lib/paraglide/messages.js', () => ({ 'connection.recovered': () => 'reconnected' }));
+vi.mock('@lucide/svelte', async () => (await import('../testing/stubIcons')).stubIcons());
 vi.mock('@banto/admin-core', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@banto/admin-core')>()),
 	initBanto: core.initBanto,
