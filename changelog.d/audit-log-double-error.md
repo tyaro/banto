@@ -1,3 +1,3 @@
-- fix(admin-template): 一覧などの読み込みに失敗すると、画面の中の案内とトーストの両方に同じ失敗が出ていたのを、画面の中の案内だけにした。対象は監査ログ、ごみ箱、サーバーモードの一覧、商品の帳票。書き出しなど、画面に案内が無い失敗のトーストは変わらない。クライアントモードの一覧は、まだ両方に出る。
+- fix(admin-template): 一覧などの読み込みに失敗すると、画面の中の案内とトーストの両方に同じ失敗が出ていたのを、画面の中の案内だけにした（#1531）。対象は監査ログ、ごみ箱、サーバーモードの一覧、商品の帳票。書き出しなど、画面に案内が無い失敗のトーストは変わらない。クライアントモードの一覧は、まだ両方に出る。
   - **消費側への注意**: 読み込みの失敗がトーストに出ることを前提にした試験があれば、画面の中の案内（`role="alert"`）を見るように直す。
   - **B（コピーしたテンプレート）**: `routes/(app)/audit-log/+page.svelte` と `routes/(app)/trash/+page.svelte` は、`createSnapshotListResource` の指定に `notify: false` を足す。`lib/resource/ResourceServerGrid.svelte` は `createWindowedListResource` の指定に `notify: false` を足す。`routes/(app)/items/report/+page.svelte` は、読み込みの `catch` で出していた `notify` を消す。
