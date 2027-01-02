@@ -67,9 +67,9 @@
  *   does not wait for the one in flight - a queued request would never leave. It is sent at once,
  *   supersedes the unconditional `set`s still waiting, and the writes after it wait for it. It can
  *   overtake the one in flight, whatever that is, and which one lands last is then not guaranteed
- *   (best effort: a page that goes away would not send a queued one at all). With a `remove`, a conditional write or another
- *   session's write WAITING (not sent at all yet), it keeps its place in the queue instead: those
- *   are never skipped.
+ *   (best effort: a page that goes away would not send a queued one at all). With a `remove`, a
+ *   conditional write or another session's write WAITING (not sent at all yet), it keeps its place
+ *   in the queue instead: those are never skipped.
  *
  * - `get` is not session-checked by itself (it sends with whatever session is
  *   current when it is sent). A caller that carries a read into a later write
