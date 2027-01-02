@@ -131,7 +131,9 @@
 	const name = resource;
 
 	const list = createListResource<ResourceRow>(name, {
-		initialParams: { pagination: { offset: 0, limit: ROW_READ_LIMIT } }
+		initialParams: { pagination: { offset: 0, limit: ROW_READ_LIMIT } },
+		// A failure is said above the grid (`ResourceLoadError`): no toast too.
+		notify: false
 	});
 
 	// #1326: after a refused read (403 / 401) the earlier rows are not drawn.

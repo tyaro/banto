@@ -29,6 +29,9 @@ await items.load();
 console.log(items.rows, items.totalCount);
 ```
 
+読み込みの失敗は `items.error` に入り、トーストにも出る。画面の中で `error` を見せるなら、
+`createListResource('items', { notify: false })` でトーストを止める。
+
 ## ブロック読み込みの一覧の失敗（`WindowedListResource`・`SnapshotListResource`）
 
 `createWindowedListResource(resource, options)` と

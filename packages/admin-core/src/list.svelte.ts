@@ -16,6 +16,11 @@ import type { ListParams } from './types';
 
 export interface CreateListResourceOptions {
 	initialParams?: Partial<ListParams>;
+	/**
+	 * Whether a failed `load()` is also reported through the registered notifier (a toast).
+	 * `false` for a screen that shows `error` itself. Default `true`.
+	 */
+	notify?: boolean;
 }
 
 export class ListResource<T> {
@@ -26,6 +31,7 @@ export class ListResource<T> {
 	params: ListParams = $state({ sort: [], filters: [] });
 
 	#resource: string;
+	#notify: boolean;
 	#unsubscribe: () => void;
 	// Out-of-order responses (known race, M5): two rapid invalidates each start
 	// a `load()`; a slow-resolving earlier call must not overwrite
@@ -37,6 +43,7 @@ export class ListResource<T> {
 
 	constructor(resource: string, options: CreateListResourceOptions = {}) {
 		this.#resource = resource;
+		this.#notify = options.notify ?? true;
 		this.params = { sort: [], filters: [], ...options.initialParams };
 		this.#unsubscribe = onInvalidate(resource, () => {
 			void this.load();
@@ -60,7 +67,7 @@ export class ListResource<T> {
 				? err
 				: new ProviderError({ kind: 'other', message: String(err) });
 			this.error = providerError;
-			if (sameUser()) notify('error', providerError.message);
+			if (this.#notify && sameUser()) notify('error', providerError.message);
 		} finally {
 			if (request.finish()) this.loading = false;
 		}
