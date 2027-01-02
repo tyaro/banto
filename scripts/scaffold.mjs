@@ -3859,7 +3859,8 @@ async function main() {
 	if (args.listTouched) {
 		for (const rel of [...editor.touched].sort()) console.log(`TOUCHED ${rel}`);
 		for (const rel of [...editor.removed].sort()) console.log(`REMOVED ${rel}`);
-		process.exit(0);
+		// `process.exit()` で終えない: 出力は数十 KB あり、パイプの読み手が遅いと書き切る前に切れる。
+		return;
 	}
 
 	console.log(`

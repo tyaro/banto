@@ -120,6 +120,9 @@ importers:
       '@tauri-apps/cli':
         specifier: ^2.13.1
         version: 2.13.1
+      jsdom:
+        specifier: ^31.3.0
+        version: 31.3.0
       svelte:
         specifier: ^5.63.0
         version: 5.63.0(@typescript-eslint/types@8.77.0)
