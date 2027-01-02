@@ -107,20 +107,19 @@
 	const buttonDisabled = $derived(disabled || readonly);
 </script>
 
-<span class="box banto-affix banto-password" class:plain={!className} class:is-disabled={disabled}>
+<span class={['box banto-affix banto-password', { plain: !className, 'is-disabled': disabled }]}>
 	<input
 		bind:this={inputEl}
 		bind:value
 		{id}
 		{name}
-		class={className}
+		class={[className, { muted: readonly }]}
 		type={revealed ? 'text' : 'password'}
 		{placeholder}
 		{autocomplete}
 		{disabled}
 		{readonly}
 		{required}
-		class:muted={readonly}
 		aria-invalid={ariaInvalid}
 		aria-required={ariaRequired}
 		aria-describedby={describedBy}

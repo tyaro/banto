@@ -38,8 +38,7 @@
 		<button
 			{...trigger}
 			type="button"
-			class="icon-button"
-			class:icon-button--sm={size === 'sm'}
+			class={['icon-button', { 'icon-button--sm': size === 'sm' }]}
 			aria-label={label}
 			aria-expanded={expanded}
 			aria-controls={controls}

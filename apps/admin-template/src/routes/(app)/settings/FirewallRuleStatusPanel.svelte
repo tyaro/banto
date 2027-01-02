@@ -494,8 +494,10 @@
 							<p class="error" data-change="stale">{m['settings.firewallChangeStale']()}</p>
 						{/if}
 						<p
-							class:error={changeView.tone === 'error'}
-							class:firewall-change-success={changeView.tone === 'success'}
+							class={{
+								error: changeView.tone === 'error',
+								'firewall-change-success': changeView.tone === 'success'
+							}}
 						>
 							{m[changeView.message]()}
 						</p>

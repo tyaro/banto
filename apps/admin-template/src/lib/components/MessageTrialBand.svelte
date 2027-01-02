@@ -52,8 +52,7 @@
 
 {#if trial.status !== 'off' && trial.status !== 'leaving' && !dismissed}
 	<aside
-		class="trial-band"
-		class:trial-band--problem={trial.status !== 'on'}
+		class={['trial-band', { 'trial-band--problem': trial.status !== 'on' }]}
 		lang={own.locale}
 		aria-label={m['messageOverrides.trialRegion']({}, own)}
 		data-testid="message-trial-band"

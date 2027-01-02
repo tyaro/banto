@@ -562,8 +562,7 @@
 {#if session}
 	{#key session.id}
 		<div
-			class="surface"
-			class:bottom={session.placement === 'bottom'}
+			class={['surface', { bottom: session.placement === 'bottom' }]}
 			popover="manual"
 			data-esc-layer
 			data-modal-exempt

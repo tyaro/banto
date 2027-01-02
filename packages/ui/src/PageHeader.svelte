@@ -25,7 +25,7 @@
 	<h1 class="sr-only">{title}</h1>
 {/if}
 {#if !hideTitle || description || actions}
-	<header class="page-header" class:title-hidden={hideTitle}>
+	<header class={['page-header', { 'title-hidden': hideTitle }]}>
 		{#if !hideTitle || description}
 			<div>
 				{#if !hideTitle}

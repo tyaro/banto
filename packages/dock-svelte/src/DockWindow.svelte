@@ -357,8 +357,7 @@
 	Tab order - the titlebar's close button is the real keyboard entry point.
 -->
 <div
-	class="dock-window"
-	class:frontmost
+	class={['dock-window', { frontmost }]}
 	role="dialog"
 	aria-label={win.title}
 	tabindex="-1"
@@ -390,8 +389,7 @@
 		-->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
-			class="titlebar"
-			class:immovable={!caps.move || fixed}
+			class={['titlebar', { immovable: !caps.move || fixed }]}
 			onpointerdown={handleTitlebarPointerDown}
 		>
 			{#if win.icon}
@@ -425,9 +423,8 @@
 			{#if caps.move && !fixed}
 				<button
 					type="button"
-					class="key-btn"
+					class={['key-btn', { active: keyMode === 'move' }]}
 					bind:this={moveBtnEl}
-					class:active={keyMode === 'move'}
 					aria-label={t.moveWindow(win.title)}
 					title={t.moveWindow(win.title)}
 					aria-pressed={keyMode === 'move'}
@@ -442,9 +439,8 @@
 			{#if !fixed && !collapsed}
 				<button
 					type="button"
-					class="key-btn"
+					class={['key-btn', { active: keyMode === 'resize' }]}
 					bind:this={resizeBtnEl}
-					class:active={keyMode === 'resize'}
 					aria-label={t.resizeWindow(win.title)}
 					title={t.resizeWindow(win.title)}
 					aria-pressed={keyMode === 'resize'}
@@ -459,9 +455,8 @@
 			{#if canArrange(policy)}
 				<button
 					type="button"
-					class="lock-btn"
+					class={['lock-btn', { active: locked }]}
 					bind:this={lockBtnEl}
-					class:active={locked}
 					aria-label={locked ? unlockLabel(win.title) : lockLabel(win.title)}
 					title={locked ? unlockLabel(win.title) : lockLabel(win.title)}
 					aria-pressed={locked}

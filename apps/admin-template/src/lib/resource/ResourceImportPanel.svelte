@@ -319,7 +319,7 @@
 					</thead>
 					<tbody>
 						{#each shown as row (row.csvLine)}
-							<tr class:has-error={row.errors.length > 0}>
+							<tr class={{ 'has-error': row.errors.length > 0 }}>
 								<td>{row.csvLine}</td>
 								<td>
 									<span class="kind kind--{importRowKind(row)}">

@@ -112,9 +112,7 @@
 	aria-checked={checked === undefined ? undefined : checked}
 	aria-keyshortcuts={ariaKeys}
 	tabindex="-1"
-	class="menu-item"
-	class:danger
-	class:disabled
+	class={['menu-item', { danger, disabled }]}
 	aria-disabled={disabled ? 'true' : undefined}
 	onclick={handleClick}
 	onmousedown={(event) => {
@@ -124,7 +122,12 @@
 	}}
 >
 	{#if checked !== undefined}
-		<svg class="check" class:on={checked} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+		<svg
+			class={['check', { on: checked }]}
+			viewBox="0 0 16 16"
+			aria-hidden="true"
+			focusable="false"
+		>
 			<path d="M3 8.5l3.5 3.5L13 4.5" fill="none" stroke="currentColor" stroke-width="1.75" />
 		</svg>
 	{/if}

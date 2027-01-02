@@ -859,8 +859,10 @@
 		     `aria-hidden`): `core/drag.svelte.ts` tests them by geometry. -->
 		{#each drag.state.edgeButtons as b (b.region)}
 			<div
-				class="guide-button outer region-{b.region}"
-				class:active={drag.state.hoverEdge === b.region}
+				class={[
+					`guide-button outer region-${b.region}`,
+					{ active: drag.state.hoverEdge === b.region }
+				]}
 				data-dock-edge={b.region}
 				aria-hidden="true"
 				style:left={`${b.rect.x}px`}
@@ -873,8 +875,7 @@
 		{/each}
 		{#each drag.state.crossButtons as b (b.region)}
 			<div
-				class="guide-button region-{b.region}"
-				class:active={drag.state.hoverRegion === b.region}
+				class={[`guide-button region-${b.region}`, { active: drag.state.hoverRegion === b.region }]}
 				data-dock-cross={b.region}
 				aria-hidden="true"
 				style:left={`${b.rect.x}px`}

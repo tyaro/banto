@@ -228,9 +228,7 @@
 </script>
 
 <div
-	class="header-cell"
-	class:pinned={pinnedLeft !== undefined}
-	class:pinned-edge={pinnedEdge}
+	class={['header-cell', { pinned: pinnedLeft !== undefined, 'pinned-edge': pinnedEdge }]}
 	role="columnheader"
 	aria-label={columnLabel}
 	aria-sort={sortable ? ariaSort : undefined}
@@ -249,8 +247,7 @@
 		     tab stop and `headerTabStop` (BantoGrid) owns the `tabindex` of the marked
 		     controls (#1016). A column that cannot be sorted is not one of them. -->
 		<div
-			class="cell-body"
-			class:sortable
+			class={['cell-body', { sortable }]}
 			role="button"
 			tabindex="-1"
 			data-banto-grid-header-stop={sortable ? '' : undefined}
@@ -270,8 +267,7 @@
 			<button
 				bind:this={filterButton}
 				type="button"
-				class="filter-button"
-				class:active={!!activeFilter}
+				class={['filter-button', { active: !!activeFilter }]}
 				data-banto-grid-header-stop
 				aria-label={t.filterButtonLabel()}
 				aria-describedby={activeFilter ? filterAppliedId : undefined}

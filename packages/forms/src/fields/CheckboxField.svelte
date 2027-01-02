@@ -32,11 +32,10 @@
 
 <input
 	type="checkbox"
-	class={className}
+	class={[className, { muted: def.readonly }]}
 	id={id ?? def.name}
 	checked={!!value}
 	disabled={isDisabled}
-	class:muted={def.readonly}
 	aria-invalid={!!error}
 	aria-describedby={describedBy}
 	onchange={(event) => {

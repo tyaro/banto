@@ -211,8 +211,7 @@
 						{const isOpen = $derived(open === pane.id)}
 						<button
 							type="button"
-							class="band-tab"
-							class:open={isOpen}
+							class={['band-tab', { open: isOpen }]}
 							data-dock-band-tab={pane.id}
 							aria-expanded={isOpen}
 							aria-controls={item && mounted.includes(item) ? item.key : undefined}

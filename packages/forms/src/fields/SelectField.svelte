@@ -44,11 +44,10 @@
 </script>
 
 <select
-	class={className}
+	class={[className, { muted: def.readonly }]}
 	id={id ?? def.name}
 	value={value === undefined || value === null ? '' : String(value)}
 	disabled={isDisabled}
-	class:muted={def.readonly}
 	aria-invalid={!!error}
 	aria-required={def.required || undefined}
 	aria-describedby={describedBy}

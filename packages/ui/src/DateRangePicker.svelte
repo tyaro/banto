@@ -276,8 +276,7 @@
 	onfocusout={handleFocusOut}
 >
 	<div
-		class="date-range-picker-field"
-		class:date-range-picker-field--invalid={invalid}
+		class={['date-range-picker-field', { 'date-range-picker-field--invalid': invalid }]}
 		bind:this={fieldEl}
 	>
 		<input

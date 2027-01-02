@@ -355,8 +355,7 @@
 					{/if}
 				</div>
 				<p
-					class="line"
-					class:problem={line?.tone === 'error'}
+					class={['line', { problem: line?.tone === 'error' }]}
 					role={line?.tone === 'error' ? 'alert' : 'status'}
 				>
 					{line?.text ?? ''}

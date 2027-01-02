@@ -452,9 +452,7 @@
 
 {#if node.type === 'panel'}
 	<div
-		class="dock-pane"
-		class:collapsed
-		class:band-row={collapsed && parentDirection === 'row'}
+		class={['dock-pane', { collapsed, 'band-row': collapsed && parentDirection === 'row' }]}
 		data-dock-drop-id={collapsed ? undefined : node.id}
 		data-dock-no-drop={collapsed ? '' : undefined}
 		bind:this={panelFrameEl}
@@ -574,9 +572,7 @@
 {:else if node.type === 'tabs'}
 	{const active = $derived(node.children[node.activeIndex])}
 	<div
-		class="dock-pane"
-		class:collapsed
-		class:band-row={collapsed && parentDirection === 'row'}
+		class={['dock-pane', { collapsed, 'band-row': collapsed && parentDirection === 'row' }]}
 		data-dock-drop-id={collapsed ? undefined : node.id}
 		data-dock-no-drop={collapsed ? '' : undefined}
 		bind:this={tabsFrameEl}
@@ -612,8 +608,7 @@
 				<div class="tab-strip" role="tablist" bind:this={tabStripEl}>
 					{#each node.children as child, i (child.id)}
 						<div
-							class="tab"
-							class:active={i === node.activeIndex}
+							class={['tab', { active: i === node.activeIndex }]}
 							role="tab"
 							data-dock-tab-id={child.id}
 							tabindex={i === node.activeIndex ? 0 : -1}
@@ -729,17 +724,14 @@
 	</div>
 {:else}
 	<div
-		class="dock-split"
-		class:row={node.direction === 'row'}
-		class:column={node.direction === 'column'}
+		class={['dock-split', { row: node.direction === 'row', column: node.direction === 'column' }]}
 		bind:this={splitEl}
 	>
 		{#each node.children as child, i (child.id)}
 			{const band = $derived(isRegionCollapsed(child))}
 			<!-- A collapsed child is a fixed band (header size); the open ones share the rest by `sizes`. -->
 			<div
-				class="split-child"
-				class:collapsed={band}
+				class={['split-child', { collapsed: band }]}
 				style:flex-grow={band ? 0 : growOf(i)}
 				style:flex-shrink={band ? 0 : undefined}
 				style:flex-basis={band ? 'var(--banto-dock-titlebar-height)' : '0%'}
@@ -760,10 +752,10 @@
 				<!-- A focusable separator is an interactive widget (WAI-ARIA Window Splitter, #433-b). -->
 				<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 				<div
-					class="divider"
-					class:row={node.direction === 'row'}
-					class:column={node.direction === 'column'}
-					class:locked
+					class={[
+						'divider',
+						{ row: node.direction === 'row', column: node.direction === 'column', locked }
+					]}
 					role="separator"
 					tabindex={locked ? -1 : 0}
 					aria-disabled={locked ? 'true' : undefined}

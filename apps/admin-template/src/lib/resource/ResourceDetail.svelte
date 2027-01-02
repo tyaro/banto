@@ -900,8 +900,7 @@
 {/snippet}
 
 <div
-	class="form-panel"
-	class:embedded={onClose !== undefined}
+	class={['form-panel', { embedded: onClose !== undefined }]}
 	bind:this={formPanel}
 	onsubmit={extraKeys.length > 0 ? handleFormSubmitEvent : undefined}
 >

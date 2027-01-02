@@ -634,8 +634,7 @@
 					{const hit = $derived(hitRect(bar, m))}
 					{const idx = $derived(navPos.get(bar) ?? 0)}
 					<g
-						class="mark"
-						class:dimmed={chosen !== null && chosen.size > 0 && !chosen.has(bar)}
+						class={['mark', { dimmed: chosen !== null && chosen.size > 0 && !chosen.has(bar) }]}
 						{@attach (node: Element) => onMarkDetached(node, () => forgetMark(bar))}
 						role="button"
 						tabindex={idx === stop ? 0 : -1}
@@ -667,8 +666,7 @@
 							fill={seriesColorVar(bar.seriesIndex)}
 							stroke="var(--banto-surface)"
 							stroke-width="2"
-							class="bar"
-							class:hovered={isHovered(bar)}
+							class={['bar', { hovered: isHovered(bar) }]}
 						/>
 						<rect class="hit" x={hit.x} y={hit.y} width={hit.w} height={hit.h} />
 					</g>
@@ -680,8 +678,7 @@
 						fill={seriesColorVar(bar.seriesIndex)}
 						stroke="var(--banto-surface)"
 						stroke-width="2"
-						class="bar"
-						class:hovered={isHovered(bar)}
+						class={['bar', { hovered: isHovered(bar) }]}
 						onpointerenter={() =>
 							(pointed = { catIndex: bar.catIndex, seriesIndex: bar.seriesIndex })}
 						onpointerleave={() => (pointed = null)}

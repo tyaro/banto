@@ -1,0 +1,3 @@
+- refactor(packages, admin-template): Svelte 5.62 で非推奨になった `class:x={…}`（130 要素）を `class` 属性の配列・オブジェクトに、`use:`（6 か所）を `{@attach fromAction(…)}` に書き換えた。付くクラスと動きは変わらない。`pnpm check` の警告は 0 件になった。
+  - **消費側への注意（A）**: 無し（`class` のオブジェクトは Svelte 5.16、`fromAction` は 5.32 から使える）。`@banto/scan-wedge` の action（`wedgeInput`・`keepFocused`）はそのまま。
+  - **B（コピーしたテンプレート）**: 取り込みは任意。自分で書き換えるときは、`{...props}` の中にも `class` がある要素に注意する。`class:x` は足されるが、後ろに書いた `class` は `props` の `class` を置き換える（`class={[props.class, { x }]}` にする）。

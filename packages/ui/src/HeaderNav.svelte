@@ -560,8 +560,7 @@
 			<li>
 				<a
 					href={item.href}
-					class="link"
-					class:active={item.active}
+					class={['link', { active: item.active }]}
 					aria-current={item.active ? 'page' : undefined}
 					data-header-nav-link={item.id}
 					onclick={() => closeDropdown(key)}
@@ -593,8 +592,7 @@
 
 <nav
 	bind:this={navEl}
-	class="header-nav"
-	class:fixed={!overflow}
+	class={['header-nav', { fixed: !overflow }]}
 	aria-label={ariaLabel}
 	data-header-nav-shown={overflow ? shownCount : undefined}
 >
@@ -695,8 +693,7 @@
 				{:else if entry.kind === 'link'}
 					<a
 						href={entry.href}
-						class="item"
-						class:active={entry.active}
+						class={['item', { active: entry.active }]}
 						aria-current={entry.active ? 'page' : undefined}
 						data-header-nav-top
 						data-header-nav-id={entry.id}
@@ -710,8 +707,7 @@
 					<button
 						bind:this={() => buttons[key] ?? null, (el) => (buttons[key] = el)}
 						type="button"
-						class="item"
-						class:active={entryActive(entry)}
+						class={['item', { active: entryActive(entry) }]}
 						aria-expanded={openKey === key}
 						aria-controls={popoverId(key)}
 						data-header-nav-top
@@ -735,8 +731,7 @@
 				<button
 					bind:this={() => buttons[MORE] ?? null, (el) => (buttons[MORE] = el)}
 					type="button"
-					class="item"
-					class:active={moreActive}
+					class={['item', { active: moreActive }]}
 					aria-expanded={openKey === MORE}
 					aria-controls={popoverId(MORE)}
 					data-header-nav-top

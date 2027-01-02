@@ -274,8 +274,7 @@
 					<!-- Per-group hover highlight/tooltip (rule 6); pointer-only, see BarChart's hover-surface comment for rationale. -->
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<g
-						class="box-group"
-						class:hovered={hoveredIndex === i}
+						class={['box-group', { hovered: hoveredIndex === i }]}
 						onpointerenter={() => (hoveredIndex = i)}
 						onpointerleave={() => (hoveredIndex = null)}
 					>

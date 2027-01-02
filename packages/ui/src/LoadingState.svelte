@@ -27,7 +27,7 @@
 	<span class="visually-hidden">{resolvedLabel}</span>
 	<div class="skeleton-lines" aria-hidden="true">
 		{#each lineIndexes as index (index)}
-			<div class="skeleton-line" class:short={index === lines - 1}></div>
+			<div class={['skeleton-line', { short: index === lines - 1 }]}></div>
 		{/each}
 	</div>
 </div>

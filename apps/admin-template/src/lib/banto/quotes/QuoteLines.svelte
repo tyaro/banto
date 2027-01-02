@@ -202,7 +202,7 @@
 				<tr role="row" class="line" data-row={index}>
 					{#each LINE_FIELDS as field (field)}
 						{const name = $derived(`lines.${index}.${field}`)}
-						<td role="cell" class="cell-{field}" class:num={readOnly && field !== 'description'}>
+						<td role="cell" class={[`cell-${field}`, { num: readOnly && field !== 'description' }]}>
 							<span class="cell-label" aria-hidden="true">{labels[field]()}</span>
 							{#if readOnly}
 								<span class="value" data-field-value={field}>

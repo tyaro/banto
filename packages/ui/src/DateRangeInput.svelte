@@ -118,8 +118,7 @@
 	bind:this={rootEl}
 	{@attach stopPointerdown}
 	{id}
-	class="date-range-input"
-	class:date-range-input--vertical={orientation === 'vertical'}
+	class={['date-range-input', { 'date-range-input--vertical': orientation === 'vertical' }]}
 	role="group"
 	aria-label={labelledBy ? undefined : label}
 	aria-labelledby={labelledBy}

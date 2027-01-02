@@ -254,7 +254,7 @@
 	}
 </script>
 
-<header class:compact={settings.kiosk} class:menubar-shown={showBar}>
+<header class={{ compact: settings.kiosk, 'menubar-shown': showBar }}>
 	{#if showDrawerButton}
 		<span class="drawer-button" bind:this={drawerButtonHost}>
 			<IconButton
@@ -296,7 +296,10 @@
 
 	<!-- The shell shows the title visually. Page content retains its document
 	     h1 for assistive technology, using PageHeader's hideTitle option. -->
-	<p class="page-title" class:menubar-title={showBar} title={showBar ? pageTitleText : undefined}>
+	<p
+		class={['page-title', { 'menubar-title': showBar }]}
+		title={showBar ? pageTitleText : undefined}
+	>
 		{pageTitleText}
 	</p>
 
