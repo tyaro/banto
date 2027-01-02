@@ -1,4 +1,4 @@
-- feat(desktop-tray): トレイ常駐の部品の crate `banto-desktop-tray` を足した（窓を戻す、× で隠して初回だけ通知、トレイの左クリック、終了の確認ダイアログと `QuitGate`・`QuitAdmission`、`window.confirm` を壊さずに dialog の plugin を登録する `register_dialog`。[ADR-0047](docs/adr/0047-desktop-tray.md)、[レシピ](docs/recipes/tray-resident.md)）。
+- feat(desktop-tray): トレイ常駐の部品の crate `banto-desktop-tray` を足した（窓を戻す、× で隠して初回だけ通知、トレイの左クリック、終了の確認ダイアログと `QuitGate`・`QuitAdmission`、`window.confirm` を壊さずに dialog の plugin を登録する `register_dialog`。[ADR-0047](docs/adr/0047-desktop-tray.md)、[レシピ](docs/recipes/tray-resident.md)）（#1526）。
   - **消費側への注意**: 追従は要らない。
   - **A（crate を依存に取る）**: 新しい crate で、使うアプリだけが `banto-desktop-tray` を足す。既存のクレートへの影響は無い。`Cargo.lock` に増える依存は、使うアプリだけに入る。
   - **B（コピーしたテンプレート）**: 取り込むファイルは無い（テンプレートのアプリには配線しない）。常駐させるならレシピに沿う。
