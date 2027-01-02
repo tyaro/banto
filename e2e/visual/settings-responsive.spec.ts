@@ -88,3 +88,52 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 		});
 	}
 }
+
+// The header at its fullest: the sharing chip with its count, the role, the search and the name.
+for (const locale of ['ja', 'en']) {
+	test(`the header with the sharing chip fits at every width (${locale})`, async ({
+		page,
+		baseURL
+	}) => {
+		await installSettingsLayoutStub(page);
+		await page.addInitScript((locale) => {
+			localStorage.setItem('banto.locale', locale);
+			const host = window as unknown as {
+				__bantoMock: { serverStatusPatch: Record<string, unknown> };
+			};
+			host.__bantoMock.serverStatusPatch.sseConnections = 3;
+		}, locale);
+		await primeTheme(page, DIAGONAL_MATRIX[0]);
+		await serveOnTauriOrigin(page, baseURL);
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(tauriUrl('/settings/appearance'));
+		await expect(page.locator('a.lan-share-link')).toContainText('3');
+		for (const scale of [1, 2]) {
+			if (scale === 2)
+				await page.evaluate(() => {
+					const root = document.documentElement;
+					root.style.fontSize = `${parseFloat(getComputedStyle(root).fontSize) * 2}px`;
+				});
+			for (const width of [
+				768, 769, 800, 900, 901, 1000, 1100, 1240, 1280, 1360, 1440, 1480, 1600
+			]) {
+				await page.setViewportSize({ width, height: 900 });
+				await expect
+					.poll(
+						() =>
+							page.locator('header').evaluate((header) => {
+								const right = header.getBoundingClientRect().right;
+								return Math.max(
+									document.documentElement.scrollWidth - innerWidth,
+									...[...header.querySelectorAll('button, a, .status-area *')]
+										.filter((el) => el.checkVisibility())
+										.map((el) => Math.round(el.getBoundingClientRect().right - right))
+								);
+							}),
+						{ message: `${scale}x ${width}px`, timeout: 2_000 }
+					)
+					.toBeLessThanOrEqual(0);
+			}
+		}
+	});
+}

@@ -101,6 +101,12 @@ const MAX_TICK_MARGIN_RATIO = 0.4;
  */
 const MAX_VALUE_TICK_MARGIN_RATIO = 0.45;
 
+/**
+ * For a horizontal bar chart's category names at 24px and above (`categoryNameRatio`). With a
+ * right margin at its own 40% cap the plot keeps 5%, not the 20% of the two caps above.
+ */
+const MAX_ENLARGED_NAME_RATIO = 0.55;
+
 export interface TickMarginOptions extends AxisMarginOptions {
 	/** Measured container width (px). Unknown/0 -> only the absolute `max` applies. */
 	totalWidth?: number;
@@ -126,6 +132,26 @@ export function leftMarginFor(labels: string[], options: TickMarginOptions = {})
 	);
 	// ceil (not round): a label that sets the margin must never be cut by `truncateLabel`.
 	return Math.floor(Math.min(max, Math.ceil(Math.max(min, widest + gap))));
+}
+
+/**
+ * Share of the chart width a horizontal bar chart's category names may take: the usual
+ * `MAX_TICK_MARGIN_RATIO` up to a 16px label, then growing with the text up to 0.55 at 24px.
+ * With enlarged text 40% leaves only a character of each name; the bars keep the rest.
+ */
+function categoryNameRatio(fontSize: number): number {
+	const grown = Math.min(1, Math.max(0, (fontSize - 16) / 8));
+	return MAX_TICK_MARGIN_RATIO + grown * (MAX_ENLARGED_NAME_RATIO - MAX_TICK_MARGIN_RATIO);
+}
+
+/** `leftMarginFor` for the category names of a horizontal bar chart (not public). */
+export function leftMarginForCategoryNames(
+	labels: string[],
+	options: { fontSize?: number; totalWidth?: number } = {}
+): number {
+	const { fontSize = 11, totalWidth = 0 } = options;
+	const max = widthCap(defaultMax(fontSize), totalWidth, categoryNameRatio(fontSize));
+	return leftMarginFor(labels, { fontSize, max });
 }
 
 /** Grow `base` to fit the widest label (+ `gap`), capped by `max` and 40% of `totalWidth`; never below `base`. */

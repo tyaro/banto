@@ -54,7 +54,8 @@
 		Maximize,
 		Minimize,
 		Moon,
-		Sun
+		Sun,
+		Wifi
 	} from '@lucide/svelte';
 
 	interface Props {
@@ -183,6 +184,21 @@
 		return lanShareStatus.watch();
 	});
 	const lanShare = $derived(watchLanShare ? lanShareStatus.summary : null);
+
+	// The status area's text, where a narrow header or enlarged text hides it: the user menu
+	// says it too (the heading, and an item for LAN sharing).
+	const lanShareLabel = $derived(
+		lanShare === null
+			? null
+			: lanShare.connections === null
+				? m['shell.lanSharing']()
+				: m['shell.lanSharingConnections']({ count: lanShare.connections })
+	);
+	const userMenuHeading = $derived(
+		[displayName, roleLabel(sessionStore.role), demoMode ? m['shell.statusDemo']() : '']
+			.filter(Boolean)
+			.join(' · ')
+	);
 
 	async function logout() {
 		// Issue #215/#255, #260 (I-10): log out, confirm the session, and go
@@ -314,23 +330,18 @@
 	     state, not a condition to warn about, and its synthetic role is not
 	     an identity worth a chip (owner decision, choiapp-feedback-2026-09
 	     §4.2/§5). -->
-	<div class="status-area">
+	<div class={['status-area', { 'role-only': sessionStore.publicViewer || sessionStore.device }]}>
 		{#if demoMode}
 			<StatusBadge variant="info" label={m['shell.statusDemo']()} />
 		{/if}
-		{#if lanShare}
+		{#if lanShare && lanShareLabel}
 			<a
 				class="lan-share-link"
 				href={resolve(`settings/connectivity`)}
 				title={m['shell.lanSharingOpenSettings']()}
 				data-lan-share-connections={lanShare.connections ?? ''}
 			>
-				<StatusBadge
-					variant="success"
-					label={lanShare.connections === null
-						? m['shell.lanSharing']()
-						: m['shell.lanSharingConnections']({ count: lanShare.connections })}
-				/>
+				<StatusBadge variant="success" label={lanShareLabel} />
 			</a>
 		{/if}
 		{#if !sessionStore.authDisabled}
@@ -410,7 +421,14 @@
 					<span class="user-name">{displayName}</span>
 				</button>
 			{/snippet}
-			<MenuGroup label={displayName}>
+			<MenuGroup label={userMenuHeading}>
+				{#if lanShareLabel}
+					<MenuItem
+						icon={Wifi}
+						label={lanShareLabel}
+						onSelect={() => goto(resolve(`settings/connectivity`))}
+					/>
+				{/if}
 				<MenuItem
 					icon={Settings}
 					label={m['nav.settings']()}
@@ -425,6 +443,10 @@
 
 <style>
 	header {
+		/* The narrow-header rules below are in rem, so they follow the text size, which the
+		   viewport media queries do not (200% text, WCAG 1.4.4). The root text is 14px, so
+		   the narrowest header above 768px (629px of content beside the sidebar) is 44.9rem. */
+		container: shell-header / inline-size;
 		/* Pinned while the page body scrolls (choiapp-feedback-2026-09 §2;
 		   Sidebar.svelte's aside is sticky for the same reason). z-index sits
 		   above in-page floats (grid popovers/dock windows stay <= 30) and
@@ -477,6 +499,15 @@
 	@media (min-width: 768px) {
 		.status-area {
 			display: flex;
+		}
+	}
+
+	/* Enlarged text: at 100% a header this narrow is below 768px, where they are hidden already.
+	   The user menu says the same (`userMenuHeading`, `lanShareLabel`); a viewer or a device has
+	   no user menu, and only its role here, which fits. */
+	@container shell-header (max-width: 36rem) {
+		.status-area:not(.role-only) {
+			display: none;
 		}
 	}
 
@@ -574,10 +605,20 @@
 		color: var(--banto-text-muted);
 		font: inherit;
 		font-size: var(--banto-font-size-sm);
+		/* One line: wrapped, it leaves the bar. Short of room it gives way (`> span`), and in a
+		   narrow header the icon stands in. */
+		min-width: 0;
+		white-space: nowrap;
 		cursor: pointer;
 		transition:
 			background var(--banto-duration-fast) var(--banto-ease-out),
 			color var(--banto-duration-fast) var(--banto-ease-out);
+	}
+
+	.search-pill > span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	.search-pill:hover {
@@ -605,6 +646,18 @@
 	}
 
 	@media (max-width: 768px) {
+		.search-pill {
+			display: none;
+		}
+
+		.search-icon-only {
+			display: block;
+		}
+	}
+
+	/* Enlarged text: the pill does not fit the row (or wraps and leaves the bar), so the icon
+	   stands in. At 100% the header is never this narrow above 768px. */
+	@container shell-header (max-width: 44rem) {
 		.search-pill {
 			display: none;
 		}

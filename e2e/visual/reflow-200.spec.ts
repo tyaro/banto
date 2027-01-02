@@ -5,15 +5,24 @@
  * numbers, not screenshots (no baseline images). The LAN-only parts (the
  * connection banner, the conflict dialog) are checked in smoke.spec.ts.
  */
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { DIAGONAL_MATRIX, primeKiosk, primeThemeAndAuth } from './theme';
+
+/** Twice the app's own text size (14px): `200%` would be twice the browser's 16px. */
+async function enlargeText(page: Page): Promise<void> {
+	await page.evaluate(() => {
+		const root = document.documentElement;
+		root.style.fontSize = `${parseFloat(getComputedStyle(root).fontSize) * 2}px`;
+	});
+}
 
 async function open(page: Page, path: string, width: number): Promise<void> {
 	await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
 	await page.setViewportSize({ width, height: 800 });
 	await page.goto(path);
 	await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
-	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	await enlargeText(page);
 }
 
 /** Elements whose right edge passes the viewport (what makes the page scroll), for the failure message. */
@@ -43,6 +52,73 @@ for (const path of ['/items', '/dashboard']) {
 		expect(widths.scroll, (await stray(page)).join('\n')).toBeLessThanOrEqual(widths.client);
 	});
 }
+// The header's row did not fit between 768px and about 1232px: the sidebar takes its part
+// from 901px, and the media queries do not follow the text size.
+for (const locale of ['ja', 'en']) {
+	test(`/dashboard does not scroll sideways from 768px to 1280px at 200% text (${locale})`, async ({
+		page
+	}) => {
+		await primeLocale(page, locale);
+		await open(page, '/dashboard', 768);
+		for (const width of [768, 784, 896, 901, 912, 1000, 1024, 1120, 1211, 1232, 1248, 1280]) {
+			await page.setViewportSize({ width, height: 800 });
+			await expect
+				.poll(
+					() =>
+						page.evaluate(
+							() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+						),
+					{ message: `${width}px`, timeout: 2_000 }
+				)
+				.toBeLessThanOrEqual(0);
+		}
+	});
+
+	test(`the status the narrow header hides is in the user menu (${locale})`, async ({ page }) => {
+		const text: Record<string, string> = JSON.parse(
+			readFileSync(
+				new URL(`../../apps/admin-template/messages/${locale}.json`, import.meta.url),
+				'utf8'
+			)
+		);
+		await primeLocale(page, locale);
+		await open(page, '/dashboard', 1024);
+		await expect(page.locator('.status-area')).toBeHidden();
+		await page.getByRole('button', { name: text['shell.openUserMenu'] }).click();
+		const menu = page.getByRole('menu', { name: text['shell.userMenu'] });
+		for (const part of [text['role.admin'], text['shell.statusDemo']]) {
+			await expect(menu.getByRole('group').first()).toHaveAccessibleName(
+				new RegExp(` · ${part}( |$)`)
+			);
+		}
+		const box = (await menu.boundingBox())!;
+		expect(box.x).toBeGreaterThanOrEqual(0);
+		expect(box.x + box.width).toBeLessThanOrEqual(1024);
+	});
+
+	test(`the header's search keeps to one line at 200% text (${locale})`, async ({ page }) => {
+		await primeLocale(page, locale);
+		await open(page, '/dashboard', 1280);
+		for (const width of [1280, 1440, 1536, 1600, 1920]) {
+			await page.setViewportSize({ width, height: 800 });
+			await expect
+				.poll(
+					() =>
+						page.evaluate(() => {
+							const bar = document.querySelector('header')!.getBoundingClientRect();
+							const pill = document.querySelector('.search-pill')!.getBoundingClientRect();
+							// One line of the enlarged text is a little taller than the 48px bar.
+							return (
+								pill.height === 0 || (pill.top >= bar.top - 8 && pill.bottom <= bar.bottom + 8)
+							);
+						}),
+					{ message: `${width}px`, timeout: 2_000 }
+				)
+				.toBe(true);
+		}
+	});
+}
+
 // #1348: the dashboard's KPI strip stands four in a row or two by two, and the month the data
 // only partly covers is said, not drawn. Numbers only, like the rest of this file.
 async function openDashboard(page: Page, width: number): Promise<void> {
@@ -238,6 +314,101 @@ for (const width of [1440, 1211, 375]) {
 	});
 }
 
+// With enlarged text the names' margin may take more than 40% of the chart, so that they can
+// still be told apart, and none of them leaves the drawing.
+for (const width of [375, 1280]) {
+	test(`the stacked stock chart's names can be told apart at ${width}px and 200% text`, async ({
+		page
+	}) => {
+		await open(page, '/dashboard', width);
+		const chart = page.getByLabel('カテゴリ別・価格帯別の在庫を積み上げた棒グラフ');
+		const labels = chart.locator('text.tick-label[dominant-baseline="middle"]');
+		await expect(labels).toHaveCount(5);
+		await expect(async () => {
+			const names = await labels.evaluateAll((texts) =>
+				texts.map((text) => ({
+					shown: [...text.childNodes]
+						.filter((node) => node.nodeType === Node.TEXT_NODE)
+						.map((node) => node.textContent)
+						.join('')
+						.trim(),
+					drawn: getComputedStyle(text).visibility !== 'hidden',
+					outside:
+						text.closest('svg')!.getBoundingClientRect().left - text.getBoundingClientRect().left
+				}))
+			);
+			// The rows are too low for every name at this size: some are left out (the table below has
+			// them all). Told apart are all five, so whichever are drawn.
+			expect(names.some((name) => name.drawn)).toBe(true);
+			expect(new Set(names.map((name) => name.shown)).size).toBe(5);
+			for (const name of names) {
+				// Whole, or at least two characters before the ellipsis.
+				expect(name.shown).not.toMatch(/^.?…$/u);
+				expect(name.outside, name.shown).toBeLessThanOrEqual(0.5);
+			}
+		}).toPass({ timeout: 5_000 });
+
+		const panel = chart.locator('xpath=ancestor::*[.//button[normalize-space()="表で見る"]][1]');
+		await panel.getByRole('button', { name: '表で見る' }).click();
+		for (const name of ['コーヒー', '紅茶', '抹茶ラテ', 'オレンジジュース', 'アップルジュース']) {
+			await expect(panel.getByRole('rowheader', { name, exact: true })).toBeVisible();
+		}
+	});
+}
+
+// A public viewer and a registered terminal have no user menu, so their role stays in the header.
+for (const [kind, role, chip] of [
+	['publicViewer', 'viewer', { ja: '閲覧者', en: 'Viewer' }],
+	['device_panel', 'editor', { ja: '編集者', en: 'Editor' }]
+] as const) {
+	for (const locale of ['ja', 'en'] as const) {
+		test(`the role of a ${kind} session stays in the header at 200% text (${locale})`, async ({
+			page
+		}) => {
+			await primeLocale(page, locale);
+			await page.route('**/api/**', (route) => {
+				switch (new URL(route.request().url()).pathname) {
+					case '/api/auth/check':
+						return route.fulfill({ status: 401, json: { kind: 'unauthorized' } });
+					case '/api/auth/status':
+						return route.fulfill({ json: { grants: { [kind]: true } } });
+					case `/api/auth/grant/${kind}`:
+						return route.fulfill({ json: { success: true, token: 't' } });
+					case '/api/auth/identity':
+						return route.fulfill({ json: { id: 'x', name: 'x', kind, role } });
+					case '/api/events':
+						return route.fulfill({ status: 204 });
+					default:
+						return route.fulfill({ json: { value: null, revision: '0', rows: [], totalCount: 0 } });
+				}
+			});
+			await page.setViewportSize({ width: 1280, height: 800 });
+			await page.goto('/items');
+			const shown = page.getByRole('banner').getByText(chip[locale], { exact: true });
+			await expect(shown).toBeVisible();
+			await enlargeText(page);
+			for (const width of [768, 784, 896, 901, 1000, 1024, 1120, 1280]) {
+				await page.setViewportSize({ width, height: 800 });
+				await expect(shown).toBeVisible();
+				await expect
+					.poll(
+						() =>
+							page.evaluate(
+								() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+							),
+						{ message: `${width}px` }
+					)
+					.toBeLessThanOrEqual(0);
+				const [a, b] = [
+					(await shown.boundingBox())!,
+					(await page.getByRole('banner').boundingBox())!
+				];
+				expect(a.x + a.width, `${width}px`).toBeLessThanOrEqual(b.x + b.width);
+			}
+		});
+	}
+}
+
 // No standard KPI has a `sparkline` (an author's tile may), so the markup the strip draws for one
 // is built in the page: what is checked here is the strip's own CSS for it (#1348).
 test('a KPI sparkline is drawn only where its 72px are left beside the number', async ({
@@ -280,7 +451,8 @@ test('a KPI sparkline is drawn only where its 72px are left beside the number', 
 test('the header search pill keeps its shortcut inside the frame at 200% text', async ({
 	page
 }) => {
-	await open(page, '/items', 1280);
+	// Wide enough for the pill: narrower, the icon stands in.
+	await open(page, '/items', 1600);
 	const pill = page.locator('.search-pill');
 	await expect(pill).toBeVisible();
 	const gap = await pill.evaluate((el) => {
@@ -297,6 +469,13 @@ test('the header search pill keeps its shortcut inside the frame at 200% text', 
 	expect(gap.bottom).toBeGreaterThanOrEqual(0);
 	expect(gap.left).toBeGreaterThanOrEqual(0);
 	expect(gap.right).toBeGreaterThanOrEqual(0);
+});
+
+// The sidebar takes its part from 901px: the narrowest header that has the pill.
+test('the header search pill is still there at 901px and 100% text', async ({ page }) => {
+	await open(page, '/items', 901);
+	await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+	await expect(page.locator('.search-pill')).toBeVisible();
 });
 
 test('the header search pill keeps the shortcut inside its frame at 100% text', async ({
