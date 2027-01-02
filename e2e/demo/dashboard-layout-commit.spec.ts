@@ -26,6 +26,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { primeKiosk, primeThemeAndAuth } from '../visual/theme';
 
+// Three reloads and the waits after the debounce: close to the default 30s on a slow runner.
+test.setTimeout(120_000);
+
 const LAYOUT_KEY = 'banto.dashboard.widgets:acct:demo';
 const PROVIDER_KEY = 'banto.ui.dashboard.widgets';
 /** The keys of the dashboard's dock before W2: never read, never written. */
