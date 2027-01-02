@@ -127,6 +127,8 @@
 		},
 		{
 			params: { sort: gridState.sort },
+			// A failed block is said on the page: no toast too.
+			notify: false,
 			messages: {
 				timeout: (ms) => m['resource.loadTimeout']({ seconds: Math.round(ms / 1000) }),
 				malformed: () => m['resource.malformedResult']()

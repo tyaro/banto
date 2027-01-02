@@ -27,7 +27,6 @@
 		currentSessionScope,
 		getDataProvider,
 		isCurrentSessionScope,
-		notify,
 		onInvalidate
 	} from '@banto/admin-core';
 	import { ReportView } from '@banto/report';
@@ -40,7 +39,6 @@
 	import { LOW_STOCK_THRESHOLD } from '#lib/banto/resources/items.js';
 	import { ErrorState, LoadingState, PageHeader } from '@banto/ui';
 	import ResourceLoadFailure from '#lib/resource/ResourceLoadFailure.svelte';
-	import { toLoadError } from '#lib/resource/loadFailure.js';
 	import { ValueRead } from '#lib/resource/valueRead.svelte.js';
 	import dailyTemplateJa from '#lib/banto/reports/daily.md?raw';
 	import dailyTemplateEn from '#lib/banto/reports/daily.en.md?raw';
@@ -60,19 +58,12 @@
 		const scope = currentSessionScope();
 		// One provider for every page of this read.
 		const provider = getDataProvider();
-		try {
-			return await readAllRows<Item>(
-				(params) => provider.getList<Item>('items', params),
-				{ sort: [], filters: [] },
-				{ isActive: () => !left && ticket === latestRead && isCurrentSessionScope(scope) }
-			);
-		} catch (error) {
-			// The toast `createListResource` showed: for the latest read, to the same session.
-			if (ticket === latestRead && isCurrentSessionScope(scope)) {
-				notify('error', toLoadError(error).message);
-			}
-			throw error;
-		}
+		// A failure is said on the page (`ResourceLoadFailure`): no toast too.
+		return readAllRows<Item>(
+			(params) => provider.getList<Item>('items', params),
+			{ sort: [], filters: [] },
+			{ isActive: () => !left && ticket === latestRead && isCurrentSessionScope(scope) }
+		);
 	});
 
 	$effect(() => {

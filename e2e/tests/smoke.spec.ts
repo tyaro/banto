@@ -1335,6 +1335,11 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				await page.goto('/items');
 				await expect(banner).toContainText('(ID: 1a2b3c4d)');
 				await expect(banner).not.toContainText('通信状態');
+				// Server mode says it in the banner only (client mode also toasts:
+				// `createListResource` always does).
+				if (mode === SERVER_MODE) {
+					await expect(page.locator('.toast').filter({ hasText: '1a2b3c4d' })).toHaveCount(0);
+				}
 				const size = page.viewportSize()!;
 				await page.setViewportSize({ width: 320, height: size.height });
 				await expect(banner).toBeVisible();
@@ -2502,6 +2507,26 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			await expect(rowWithText(page, `${NAME}-A`)).toContainText(ADMIN_USERNAME);
 			// The resource filter.
 			await page.getByRole('combobox', { name: 'リソース' }).selectOption('items');
+			await expect(page.getByTestId('trash-count')).toHaveText('3件');
+
+			// A failed read is said once, on the page: no toast beside it.
+			const failTrashList = (url: URL) => url.pathname === '/api/trash/list';
+			await page.route(failTrashList, (route) =>
+				route.fulfill({
+					status: 500,
+					contentType: 'application/json',
+					body: JSON.stringify({ kind: 'other', message: 'e2e: trash list failed' })
+				})
+			);
+			await page.getByRole('button', { name: '再読み込み', exact: true }).click();
+			await expect(
+				page.getByRole('alert').filter({ hasText: 'e2e: trash list failed' })
+			).toBeVisible();
+			await expect(
+				page.locator('.toast').filter({ hasText: 'e2e: trash list failed' })
+			).toHaveCount(0);
+			await page.unroute(failTrashList);
+			await page.getByRole('button', { name: '再読み込み', exact: true }).click();
 			await expect(page.getByTestId('trash-count')).toHaveText('3件');
 
 			// (a) The keyboard alone: Space selects the active row, Tab reaches the
@@ -4551,9 +4576,9 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				route.fulfill({ status: 500, json: { kind: 'other', message: OWN_FAILURE } })
 			);
 			await openItems();
-			// The new user's own failure is on screen, so the old one, answered
-			// before it, would be too.
-			await expect(errorToasts.filter({ hasText: OWN_FAILURE })).toHaveCount(1);
+			// The new user's own failure is on the page (a failed list load is not
+			// toasted), so the old one, answered before it, would be toasted by now.
+			await expect(other.getByRole('alert').filter({ hasText: OWN_FAILURE })).toBeVisible();
 			await expect(errorToasts.filter({ hasText: OLD_FAILURE })).toHaveCount(0);
 		} finally {
 			release();
@@ -4649,6 +4674,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await expect(
 			page.getByRole('alert').filter({ hasText: '監査ログを読み込めませんでした' })
 		).toBeVisible();
+		// One failure, one place: the page says it, so no toast.
+		await expect(page.locator('.toast').filter({ hasText: 'e2e: list failed' })).toHaveCount(0);
 		await page.unrouteAll({ behavior: 'wait' });
 
 		// Record one more entry (a no-op retention-policy save is audited as
@@ -5858,6 +5885,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		try {
 			await page.goto('/items/report');
 			await expect(loadFailed()).toContainText('(ID: 1a2b3c4d)');
+			// One failure, one place: the page says it, so no toast.
+			await expect(page.locator('.toast').filter({ hasText: '1a2b3c4d' })).toHaveCount(0);
 			await expect(report).toHaveCount(0);
 			await expect(print).toHaveCount(0);
 		} finally {
