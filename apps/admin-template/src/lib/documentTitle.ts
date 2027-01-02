@@ -15,6 +15,21 @@ import type { RouteId } from '$app/types';
 /** Routes that set their own `<title>` in `<svelte:head>`: left alone. */
 const OWN_TITLE: readonly string[] = ['/panel/[id]', '/reach'];
 
+/**
+ * The own name of a screen below a nav entry (the entry's name alone would be the
+ * same as its sibling screens'): the default export of a `screenName.ts` next to
+ * that route's `+page.svelte`. There, not in a table here, so that removing the
+ * route (scripts/scaffold.mjs) removes its name and message keys with it.
+ */
+const SCREEN_NAMES = new Map(
+	Object.entries(
+		import.meta.glob<() => string>('../routes/**/screenName.ts', {
+			eager: true,
+			import: 'default'
+		})
+	).map(([file, name]) => [file.slice('../routes'.length, -'/screenName.ts'.length), name])
+);
+
 export interface DocumentTitleState {
 	pathname: string;
 	routeId: RouteId | null;
@@ -32,11 +47,13 @@ function screenName({ pathname, routeId, role, error }: DocumentTitleState): str
 	const id: string | null = routeId;
 	if (id === '/login') return m['auth.login']();
 	if (id === '/password-change') return m['auth.changeRequiredTitle']();
-	const name = pageTitle(pathname, routeId, role);
-	return name === BRAND ? null : name;
+	const entry = pageTitle(pathname, routeId, role);
+	const names = [SCREEN_NAMES.get(id ?? '')?.(), entry === BRAND ? undefined : entry];
+	// The narrower name first: "Account - Settings".
+	return names.filter(Boolean).join(' - ') || null;
 }
 
-/** `<screen> - <app name>`, the app name alone, or `null` = the route's own `<title>` stays. */
+/** `<screen> - <app name>` (`<screen> - <nav entry> - <app name>` below an entry), the app name alone, or `null` = the route's own `<title>` stays. */
 export function documentTitle(state: DocumentTitleState): string | null {
 	// The app name is the one `scripts/rename.mjs` rewrites, like app.html's `<title>`.
 	if (state.leaving) return loginBrand.name;

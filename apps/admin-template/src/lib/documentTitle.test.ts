@@ -8,12 +8,13 @@ import type { RouteId } from '$app/types';
 
 // A page that tries a language out: Paraglide answers that language's fallback (`en`), and only a
 // read inside `withUsualLanguage` gets the usual one (`ja`). The real switching is locale.test.ts's.
+const usual = vi.hoisted(() => ({ locale: 'ja' as 'ja' | 'en' }));
 vi.mock('#lib/banto/displayLanguage.js', async (importOriginal) => {
 	const runtime = await import('#lib/paraglide/runtime.js');
 	return {
 		...(await importOriginal<typeof import('#lib/banto/displayLanguage.js')>()),
 		withUsualLanguage: <T>(read: () => T): T => {
-			runtime.overwriteGetLocale(() => 'ja');
+			runtime.overwriteGetLocale(() => usual.locale);
 			try {
 				return read();
 			} finally {
@@ -46,6 +47,7 @@ const routeId = (id: string) => id as RouteId;
 describe('documentTitle', () => {
 	beforeEach(() => {
 		overwriteGetLocale(() => 'en');
+		usual.locale = 'ja';
 	});
 
 	it('names a screen of the shell, and its sub-paths', () => {
@@ -62,6 +64,30 @@ describe('documentTitle', () => {
 				expect(result).not.toBe(named(() => navLabel(item)));
 				expect(result).not.toContain('record-42');
 			}
+		}
+	});
+
+	// Every screen of the copy, so a new route that shares a title with another fails here. Screens
+	// that differ only in a parameter share one: the route ID stands for them.
+	it.each(['ja', 'en'] as const)('gives no two screens the same title (%s)', (locale) => {
+		usual.locale = locale;
+		const files = Object.keys(import.meta.glob('../routes/**/+page.svelte'));
+		const routes = new Map<string, string[]>();
+		for (const file of files) {
+			const id = file.slice('../routes'.length, -'/+page.svelte'.length);
+			const path = id.replace(/\/\([^/]+\)/g, '').replace(/\[[^/]+\]/g, 'record-42');
+			const result = title(path, { routeId: routeId(id) });
+			if (result !== null) routes.set(result, [...(routes.get(result) ?? []), id]);
+		}
+		expect(files.length).toBeGreaterThan(0);
+		expect([...routes].filter(([, ids]) => ids.length > 1)).toEqual([]);
+	});
+
+	// A `screenName.ts` is found by its directory: one that is not next to a page names nothing.
+	it('has every screenName.ts next to a page', () => {
+		const pages = Object.keys(import.meta.glob('../routes/**/+page.svelte'));
+		for (const file of Object.keys(import.meta.glob('../routes/**/screenName.ts'))) {
+			expect(pages).toContain(file.replace('screenName.ts', '+page.svelte'));
 		}
 	});
 
