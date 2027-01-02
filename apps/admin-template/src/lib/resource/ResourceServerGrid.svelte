@@ -129,8 +129,10 @@
 	const name = resource;
 
 	// リソース自身が作る失敗（期限切れ・応答の形の不正）の文言を Paraglide の
-	// 文言に差し替える（banto #344。トーストにもこの文言が出る）。
+	// 文言に差し替える（banto #344）。失敗は一覧の上の案内（`ResourceLoadError`）
+	// だけで伝え、トーストは出さない。
 	const windowed = createWindowedListResource<ResourceRow>(name, {
+		notify: false,
 		messages: {
 			timeout: (ms) => m['resource.loadTimeout']({ seconds: Math.round(ms / 1000) }),
 			malformed: () => m['resource.malformedResult']()

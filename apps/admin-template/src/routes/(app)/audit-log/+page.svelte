@@ -249,6 +249,8 @@
 			),
 		{
 			params: { sort: gridState.sort, filters: gridState.filters },
+			// A failed block is said on the page (with the reload): no toast too.
+			notify: false,
 			messages: {
 				timeout: (ms) => m['audit.loadTimeout']({ seconds: Math.round(ms / 1000) }),
 				boundaryMismatch: () => m['audit.boundaryMismatch'](),
