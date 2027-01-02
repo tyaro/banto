@@ -259,7 +259,10 @@ export default defineConfig({
 		{
 			name: 'demo',
 			testDir: './demo',
-			workers: 1,
+			// Spec files side by side (the tests of one file stay in order): every test has its
+			// own browser context and the data is the in-memory demo store, like `visual-ui`.
+			// Fewer than there: one `vite dev` serves every module unbundled.
+			workers: 2,
 			// Own outputDir (see visual-ui): ci.yml runs demo after `visual` even when it
 			// failed, and must not clear the screenshot diffs.
 			outputDir: path.join(dirname, 'test-results-demo'),

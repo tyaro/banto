@@ -816,16 +816,19 @@ async fn a_purge_or_a_cleanup_dropped_half_way_is_finished_later() {
         let b = bench(true).await;
         let item = b.item("a").await;
         b.comment("items", &item.to_string()).await;
+        let reached = Arc::new(tokio::sync::Notify::new());
         let trash = b
             .trash
             .clone()
             .with_cleanup_interval(Duration::from_millis(600))
-            .with_a_first_sweep_that_hangs();
+            .with_a_first_sweep_that_hangs(reached.clone());
         let task = tokio::spawn(trash.clone().run(b.events.subscribe()));
         eventually("the startup's clean-up", || async {
             trash.cleanup_runs() == 1
         })
         .await;
+        // Over, not only begun: it must not be the one to meet the expired row.
+        trash.cleanup_over().await;
         // Into the trash without an event.
         let trash_id = ItemsService::new(b.db.clone())
             .with_trash()
@@ -845,9 +848,12 @@ async fn a_purge_or_a_cleanup_dropped_half_way_is_finished_later() {
                 Ok(())
             }
         };
-        assert!(tokio::time::timeout(Duration::from_millis(200), request)
-            .await
-            .is_err());
+        // Dropped once the sweep has begun, however long the marking took.
+        tokio::select! {
+            _ = request => panic!("the first sweep did not hang"),
+            _ = reached.notified() => {}
+            _ = tokio::time::sleep(Duration::from_secs(10)) => panic!("no sweep began"),
+        }
         assert_eq!(b.comments_of("items", &item.to_string()).await, 1);
         eventually("the comment is removed", || async {
             b.comments_of("items", &item.to_string()).await == 0

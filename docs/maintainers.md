@@ -125,6 +125,7 @@ ignore）、要るなら `rust-version` と README などの記述を上げて `
   - ui-demo の見本を足すと、date/time/datetime picker の画像も変わる（同じページを撮るため）。
     ページが縦に伸びるので、`ui-demo` 全体（`fullPage`）と `ui-demo-grid-row-tone` も変わる（#1293 では表全体が 1px ずれただけ）。
 - visual は 2 つの project に分かれている（#798）。`visual` = 画像を撮る spec だけ（`e2e/playwright.config.ts` の `SNAPSHOT_SPECS`、今は `visual.spec.ts`、workers 2）、`visual-ui` = それ以外の機能・axe の spec（並列、workers 4）。
+  同じジョブで続けて走る `demo`（`e2e/demo`、`vite dev`）はファイルごとに 2 並列（workers 2）。1 つのファイルの中は順番どおり。
   再生成（`visual-baselines.yml`）と CI は `pnpm e2e:visual`（= `--project=visual`）で同じ対象を選ぶ。**画像を撮る spec を足すときは `SNAPSHOT_SPECS` に入れる**（入れ忘れると `visual-ui` 側で基準画像なしに落ちる）。
 - ローカルの visual の e2e は既存のビルドを preview で配信するので、確かめる前に
   `pnpm --filter admin-template build` を回す（`BANTO_E2E_SERVERS=visual` でその spec だけ流せる）。

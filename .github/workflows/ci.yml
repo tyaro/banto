@@ -811,7 +811,9 @@ jobs:
     runs-on: ubuntu-latest
     # visual・visual-ui・demo の 3 段で、速い runner で 11〜12 分、遅い runner だと
     # 各段が 4〜5 割伸びて 15 分では demo の途中で打ち切られる（2026-11-30、#1103・#1105）。
-    timeout-minutes: 25
+    # その後 demo が 206 件（1 つずつで 9〜14 分）まで増え、25 分でも打ち切られた（2027-01-02）ので、
+    # demo を 2 並列にし、上限も遅い runner の分だけ延ばした。
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
