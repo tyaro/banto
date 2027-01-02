@@ -83,8 +83,8 @@ Architecture overview (Japanese, Mermaid diagrams):
   the header shows demo-mode / current-role status chips.
   The settings page is split into one route per category (appearance and
   language / account / server and connection / data management / security,
-  e.g. `/settings/appearance`), switched with a category nav (a left rail at
-  1024px and wider, tabs below that).
+  e.g. `/settings/appearance`), switched with a horizontal category
+  nav above the content.
 - **CSV/Excel import & export** (import reads UTF-8 and Shift_JIS), a command palette (Ctrl+K), and SQLite
   backup/restore.
 - **Toast notifications** with four kinds (info/success/warning/error) and a

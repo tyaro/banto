@@ -180,7 +180,8 @@ cron的定時実行基盤 / アラーム管理 — いずれも SCADA 等の**�
 | バーコード/QR wedge 入力 | **M21 に昇格済み** | 倉庫・生産系で必須。小粒 |
 | Tauri updater | 残す | デスクトップ「配布形態」の完成度。テンプレートの二形態の一方を担う |
 | PWA 対応 | **実装済み**（2026-08、installable-only） | LAN「配信形態」の完成度。manifest + アイコンで Service Worker は無い（[roadmap.md](roadmap.md)） |
-| PostgreSQL / TimescaleDB リポジトリ | 残す（条件付き） | 仕様 §12.1 が業務データの標準に位置づけるが、現状 SQLite で完結。**Timescale が要る用途は SCADA 寄り**のため、昇格は実需が出た時点。テンプレート既定は SQLite のまま |
+| PostgreSQL | **実装済み**（選べる。既定は SQLite） | `admin-template-core` の feature `postgres`（既定 off）で有効にする |
+| TimescaleDB | 残す（条件付き） | 要る用途は SCADA 寄りなので、昇格は実需が出た時点 |
 | i18n 辞書層 | ~~外す（確定）~~ → **2026-07-22 段階導入へ反転**（V2 テーマBで実装済み。conventions §13 / ADR-0005） | §4.3 の反転追記参照 |
 
 ドメイン寄りの再利用資産（タグレジストリ・SLMP・MQTT・時系列収集/読み出し）
