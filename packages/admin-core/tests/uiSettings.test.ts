@@ -1548,6 +1548,21 @@ describe('createHttpUiSettings keepalive', () => {
 		await leaving;
 	});
 
+	it('does not wait for a remove in flight: a late one loses no more than waiting would', async () => {
+		const answers: ((response: Response) => void)[] = [];
+		const fetchFn = vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve)));
+		const provider = http(fetchFn);
+		const removing = provider.remove('k');
+		const leaving = provider.set('k', '1', { keepalive: true });
+		expect(fetchFn).toHaveBeenCalledTimes(2);
+		expect(init(fetchFn, 1)).toMatchObject({ body: '{"value":"1"}', keepalive: true });
+		// Each answers for itself, also when the later one is answered first.
+		answers[1]!(jsonResponse(200, { revision: 'set' }));
+		await expect(leaving).resolves.toEqual({ revision: 'set' });
+		answers[0]!(jsonResponse(200, { revision: '0' }));
+		await expect(removing).resolves.toEqual({ revision: '0' });
+	});
+
 	it("does not answer another session's waiting write with its own outcome", async () => {
 		const answers: ((response: Response) => void)[] = [];
 		const fetchFn = vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve)));
@@ -1561,7 +1576,7 @@ describe('createHttpUiSettings keepalive', () => {
 		const older = provider.set('k', '2');
 		const refused = Promise.all([
 			expect(old).rejects.toMatchObject({ body: { kind: 'unauthorized' } }),
-			expect(older).resolves.toEqual({ revision: null, superseded: true })
+			expect(older).rejects.toMatchObject({ body: { kind: 'unauthorized' } })
 		]);
 		token = 'b';
 		const leaving = provider.set('k', '3', { keepalive: true });

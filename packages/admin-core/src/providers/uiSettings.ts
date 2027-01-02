@@ -66,8 +66,11 @@
  * - HTTP only: an unconditional write with `keepalive: true` (sent while the page is being left)
  *   does not wait for the one in flight - a queued request would never leave. It is sent at once,
  *   supersedes the unconditional `set`s still waiting, and the writes after it wait for it. It can
- *   overtake the one in flight. With a `remove`, a conditional write or another session's write
- *   waiting, it keeps its place in the queue instead: those are never skipped or reordered.
+ *   overtake the one in flight, whatever that is: waiting would lose the newest value for certain,
+ *   while arriving in the wrong order is at worst the same loss (a late `remove`), and a late
+ *   conditional write is refused as a conflict. With a `remove`, a conditional write or another
+ *   session's write WAITING (not sent at all yet), it keeps its place in the queue instead: those
+ *   are never skipped.
  *
  * - `get` is not session-checked by itself (it sends with whatever session is
  *   current when it is sent). A caller that carries a read into a later write
@@ -366,7 +369,9 @@ function serializeWrites(
 				ifRevision === undefined &&
 				last !== undefined &&
 				last.value !== null &&
-				last.ifRevision === undefined
+				last.ifRevision === undefined &&
+				// Another session's write is not sent: it is refused, not superseded.
+				last.token === token
 			) {
 				waiting.pop();
 				last.resolve({ revision: null, superseded: true });
