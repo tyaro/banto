@@ -34,12 +34,12 @@ describe('applyAuthSettings permissions', () => {
 	it('turns a validation rejection into a ProviderError', async () => {
 		invokeMock.mockRejectedValue({
 			kind: 'validation',
-			message: 'invalid',
 			field_errors: [{ field: 'permissions', message: 'unknown' }]
 		});
 		const { applyAuthSettings } = await import('./authAdmin');
 		await expect(applyAuthSettings(true, 'viewer', ['nope.x'])).rejects.toMatchObject({
 			name: 'ProviderError',
+			message: 'unknown',
 			body: {
 				kind: 'validation',
 				field_errors: [{ field: 'permissions', message: 'unknown' }]
