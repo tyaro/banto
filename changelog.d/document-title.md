@@ -8,6 +8,6 @@
     `<svelte:head><title>` を持つ独自の画面は、`src/lib/documentTitle.ts` の `OWN_TITLE` に
     ルートを足さないと、ルートのレイアウトの題名に上書きされ得る。
   - **B（コピーしたテンプレート）**: `src/lib/documentTitle.ts`（と試験）、`src/routes/+layout.svelte`、
-    `src/lib/navigation.ts`（`BRAND` の export）、`e2e/visual/document-title.spec.ts`、
-    `src/lib/components/CountLinkAnnouncer.svelte`、`src/lib/countLinkAnnouncement.ts`（と試験）、`Sidebar.svelte`（`onCountLink` が行き先と文を渡す）、
+    `src/lib/navigation.ts`（`BRAND` の export）、`e2e/visual/document-title.spec.ts`、`e2e/demo/count-link-announcement.spec.ts`、
+    `src/lib/components/CountLinkAnnouncer.svelte`、`src/lib/countLinkAnnouncement.ts`（と試験）、`Sidebar.svelte`（`onCountLink` が押した操作と文を渡す）、
     `src/routes/(app)/+layout.svelte`。

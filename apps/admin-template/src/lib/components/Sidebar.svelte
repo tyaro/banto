@@ -49,7 +49,7 @@
 		 * when the path changes" never sees: the shell closes the drawer here,
 		 * and has `text` (the entry and its count) read out.
 		 */
-		onCountLink?: (href: string, text: string) => void;
+		onCountLink?: (event: MouseEvent & { currentTarget: HTMLAnchorElement }, text: string) => void;
 	}
 
 	let { overlayOpen = false, drawer = false, onCountLink }: Props = $props();
@@ -138,15 +138,14 @@
 			{/if}
 		</a>
 		{#if badge?.href && nameWithCount}
-			{@const href = badge.href}
 			<Tooltip text={badge.label} describe={false}>
 				{#snippet children(trigger)}
 					<a
 						{...trigger}
-						{href}
+						href={badge.href}
 						class="nav-count"
 						aria-label={badge.label}
-						onclick={() => onCountLink?.(href, nameWithCount)}
+						onclick={(event) => onCountLink?.(event, nameWithCount)}
 					>
 						<span class="nav-badge" aria-hidden="true">{badge.text}</span>
 					</a>

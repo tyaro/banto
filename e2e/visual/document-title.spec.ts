@@ -5,12 +5,12 @@
  */
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { appName } from './app-name';
 import { DIAGONAL_MATRIX, primeThemeAndAuth } from './theme';
 
 const copy: Record<string, string> = JSON.parse(
 	readFileSync(new URL('../../apps/admin-template/messages/ja.json', import.meta.url), 'utf8')
 );
-const named = (key: string) => `${copy[key]} - Banto`;
 
 async function expectScreen(page: Page, title: string): Promise<void> {
 	await expect(page).toHaveTitle(title);
@@ -18,6 +18,8 @@ async function expectScreen(page: Page, title: string): Promise<void> {
 }
 
 test('the title and the announcement follow the screen', async ({ page }) => {
+	const app = await appName(page);
+	const named = (key: string): string => `${copy[key]} - ${app}`;
 	await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
 	await page.goto('/dashboard');
 	await expect(page).toHaveTitle(named('nav.dashboard'));

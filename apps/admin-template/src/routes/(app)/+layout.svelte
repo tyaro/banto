@@ -234,9 +234,12 @@
 
 	// The link may lead to the page already open: say what it opened (#1366).
 	let countLinkAnnouncer: ReturnType<typeof CountLinkAnnouncer> | undefined;
-	function onCountLink(href: string, text: string): void {
+	function onCountLink(
+		event: MouseEvent & { currentTarget: HTMLAnchorElement },
+		text: string
+	): void {
 		closeOverlay();
-		countLinkAnnouncer?.expect(href, text);
+		countLinkAnnouncer?.pressed(event, text);
 	}
 
 	function toggleOverlay(): void {

@@ -58,7 +58,7 @@ describe('documentTitle', () => {
 			for (const id of Object.keys(item.pageTitles ?? {})) {
 				const path = id.replace(/\/\([^/]+\)/g, '').replace(/\[[^/]+\]/g, 'record-42');
 				const result = title(path, { routeId: routeId(id) });
-				expect(result).toMatch(new RegExp(` - ${app}$`));
+				expect(result?.endsWith(` - ${app}`)).toBe(true);
 				expect(result).not.toBe(named(() => navLabel(item)));
 				expect(result).not.toContain('record-42');
 			}

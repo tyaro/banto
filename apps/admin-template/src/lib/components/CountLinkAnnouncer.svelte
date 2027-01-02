@@ -9,18 +9,27 @@
 	 * press, and a live region in a hidden part is not read.
 	 */
 	import { onDestroy } from 'svelte';
-	import { afterNavigate } from '$app/navigation';
+	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { createCountLinkAnnouncement } from '#lib/countLinkAnnouncement.js';
 
 	let text = $state('');
 	const announcement = createCountLinkAnnouncement((next) => (text = next));
 
-	/** The link was pressed. Said once the move to `href` is over, if it stayed on the page. */
-	export function expect(href: string, what: string): void {
-		announcement.expect(new URL(href, location.href).href, what);
+	/** The link was pressed. Said once its own move is over, if that stayed on the page. */
+	export function pressed(
+		event: MouseEvent & { currentTarget: HTMLAnchorElement },
+		what: string
+	): void {
+		announcement.pressed(event, event.currentTarget.href, what);
 	}
 
-	afterNavigate((navigation) => announcement.navigated(navigation));
+	// Shallow: the list takes `?view=` off its own URL - no move of the user's.
+	beforeNavigate((navigation) => {
+		if (!navigation.shallow) announcement.leaving(navigation);
+	});
+	afterNavigate((navigation) => {
+		if (!navigation.shallow) announcement.arrived(navigation);
+	});
 	onDestroy(() => announcement.stop());
 </script>
 
