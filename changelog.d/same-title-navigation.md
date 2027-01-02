@@ -1,4 +1,4 @@
 - fix(admin-template): 画面の名前が同じだった画面の題名を区別し、移動をスクリーンリーダーが読むようにする（#1528）。
   - 設定の各ページ、日報、表示言語の管理、各見本の下の画面は「画面の名前 - メニューの名前 - アプリ名」になる（例: 「アカウント - 設定 - Banto」）。
-  - **消費側への注意**: 題名を確かめる試験があれば直す。メニューの項目の下に画面を足すときは、`+page.svelte` の隣に `screenName.ts` を置く（置かないと `documentTitle.test.ts` が落ちる）。
+  - **消費側への注意**: 題名を確かめる試験があれば直す。メニューの項目の下に画面を足すときは、`+page.svelte` の隣に `screenName.ts` を置く（ほかの画面と題名が重なると `documentTitle.test.ts` が落ちる）。
   - **B（コピーしたテンプレート）**: `src/lib/documentTitle.ts`、`src/lib/documentTitle.test.ts`、`src/routes/(app)/` の下の `screenName.ts`。

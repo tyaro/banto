@@ -1947,6 +1947,12 @@ function removeReport() {
 	for (const rel of [MSG_JA, MSG_EN])
 		removeMessageKeys(rel, `${path.basename(rel)}: report.* キー除去`, ['report']);
 	removeFile('e2e/visual/report-messages.spec.ts', 'e2e/visual/report-messages.spec.ts 削除');
+	cutMarked(
+		'e2e/visual/document-title.spec.ts',
+		'document-title.spec: 日報への移動を除去',
+		'report',
+		'\t'
+	);
 	drop(
 		APP_CSS,
 		'app.css: @banto/report/print.css の @import 除去',
