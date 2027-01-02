@@ -127,7 +127,9 @@ class Narrowed {
 
 export function createDashboardData(options: DashboardDataOptions = {}): DashboardDataSource {
 	const list = createListResource<Item>('items', {
-		initialParams: { pagination: { offset: 0, limit: DASHBOARD_ROW_LIMIT } }
+		initialParams: { pagination: { offset: 0, limit: DASHBOARD_ROW_LIMIT } },
+		// The page and the detached panels show `error`: no toast too.
+		notify: false
 	});
 	const read = createReadState(list);
 	const filterNow = () => options.filter?.() ?? DEFAULT_DASHBOARD_FILTER;

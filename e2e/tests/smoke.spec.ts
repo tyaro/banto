@@ -1335,11 +1335,8 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 				await page.goto('/items');
 				await expect(banner).toContainText('(ID: 1a2b3c4d)');
 				await expect(banner).not.toContainText('通信状態');
-				// Server mode says it in the banner only (client mode also toasts:
-				// `createListResource` always does).
-				if (mode === SERVER_MODE) {
-					await expect(page.locator('.toast').filter({ hasText: '1a2b3c4d' })).toHaveCount(0);
-				}
+				// One failure, one place: the banner says it, so no toast.
+				await expect(page.locator('.toast').filter({ hasText: '1a2b3c4d' })).toHaveCount(0);
 				const size = page.viewportSize()!;
 				await page.setViewportSize({ width: 320, height: size.height });
 				await expect(banner).toBeVisible();

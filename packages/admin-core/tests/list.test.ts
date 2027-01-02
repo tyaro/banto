@@ -169,4 +169,37 @@ describe('createListResource', () => {
 		expect(seen).toEqual([{ kind: 'error', message: 'boom' }]);
 		list.dispose();
 	});
+
+	it('notify: false stores the error without notifying', async () => {
+		const seen: { kind: string; message: string }[] = [];
+		const dataProvider: DataProvider = {
+			getList: async () => {
+				throw new ProviderError({ kind: 'other', message: 'boom' });
+			},
+			getOne: async () => {
+				throw new Error('unused');
+			},
+			create: async () => {
+				throw new Error('unused');
+			},
+			update: async () => {
+				throw new Error('unused');
+			},
+			deleteOne: async () => {}
+		};
+		initBanto({
+			dataProvider,
+			authProvider,
+			resources: [{ name: 'items-error', label: 'Items' }],
+			notifier: { notify: (kind, message) => seen.push({ kind, message }) }
+		});
+
+		const list = createListResource('items-error', { notify: false });
+		await list.load();
+
+		expect(list.error).not.toBeNull();
+		expect(list.error?.body.kind).toBe('other');
+		expect(seen).toEqual([]);
+		list.dispose();
+	});
 });

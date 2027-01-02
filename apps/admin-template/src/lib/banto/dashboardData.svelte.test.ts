@@ -45,10 +45,10 @@ const authProvider: AuthProvider = {
 	onCredentialChanged: () => () => {}
 };
 
-function setup(rows: Item[]) {
+function setup(rows: Item[], notify: (kind: string, message: string) => void = () => {}) {
 	const dataProvider = createInMemoryDataProvider({ items: { rows } });
 	const getList = vi.spyOn(dataProvider, 'getList');
-	initBanto({ dataProvider, authProvider, resources: [itemsResource] });
+	initBanto({ dataProvider, authProvider, resources: [itemsResource], notifier: { notify } });
 	return { getList };
 }
 
@@ -84,12 +84,15 @@ describe('a failed read (#1326)', () => {
 		new ProviderError({ kind: 'storage', message: 'internal error (id: 1a2b3c4d)' });
 
 	it('replaces the content when nothing was ever read, also while it is read again', async () => {
-		const { getList } = setup([item(1, 100, 3)]);
+		const notify = vi.fn();
+		const { getList } = setup([item(1, 100, 3)], notify);
 		getList.mockRejectedValueOnce(failure());
 		const data = createDashboardData();
 		expect(readFailureView(data)).toBeNull();
 
 		await data.load();
+		// The page says it: no toast too.
+		expect(notify).not.toHaveBeenCalled();
 		expect(data.error?.message).toContain('1a2b3c4d');
 		expect(data.all.error).toBe(data.error);
 		expect(data.loaded).toBe(false);
