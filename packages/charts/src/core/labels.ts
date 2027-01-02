@@ -101,6 +101,10 @@ const MAX_TICK_MARGIN_RATIO = 0.4;
  */
 const MAX_VALUE_TICK_MARGIN_RATIO = 0.45;
 
+/**
+ * For a horizontal bar chart's category names at 24px and above (`categoryNameRatio`). With a
+ * right margin at its own 40% cap the plot keeps 5%, not the 20% of the two caps above.
+ */
 const MAX_ENLARGED_NAME_RATIO = 0.55;
 
 export interface TickMarginOptions extends AxisMarginOptions {

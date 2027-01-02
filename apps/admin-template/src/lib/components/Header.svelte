@@ -54,7 +54,8 @@
 		Maximize,
 		Minimize,
 		Moon,
-		Sun
+		Sun,
+		Wifi
 	} from '@lucide/svelte';
 
 	interface Props {
@@ -183,6 +184,21 @@
 		return lanShareStatus.watch();
 	});
 	const lanShare = $derived(watchLanShare ? lanShareStatus.summary : null);
+
+	// The status area's text, where a narrow header or enlarged text hides it: the user menu
+	// says it too (the heading, and an item for LAN sharing).
+	const lanShareLabel = $derived(
+		lanShare === null
+			? null
+			: lanShare.connections === null
+				? m['shell.lanSharing']()
+				: m['shell.lanSharingConnections']({ count: lanShare.connections })
+	);
+	const userMenuHeading = $derived(
+		[displayName, roleLabel(sessionStore.role), demoMode ? m['shell.statusDemo']() : '']
+			.filter(Boolean)
+			.join(' · ')
+	);
 
 	async function logout() {
 		// Issue #215/#255, #260 (I-10): log out, confirm the session, and go
@@ -318,19 +334,14 @@
 		{#if demoMode}
 			<StatusBadge variant="info" label={m['shell.statusDemo']()} />
 		{/if}
-		{#if lanShare}
+		{#if lanShare && lanShareLabel}
 			<a
 				class="lan-share-link"
 				href={resolve(`settings/connectivity`)}
 				title={m['shell.lanSharingOpenSettings']()}
 				data-lan-share-connections={lanShare.connections ?? ''}
 			>
-				<StatusBadge
-					variant="success"
-					label={lanShare.connections === null
-						? m['shell.lanSharing']()
-						: m['shell.lanSharingConnections']({ count: lanShare.connections })}
-				/>
+				<StatusBadge variant="success" label={lanShareLabel} />
 			</a>
 		{/if}
 		{#if !sessionStore.authDisabled}
@@ -410,7 +421,14 @@
 					<span class="user-name">{displayName}</span>
 				</button>
 			{/snippet}
-			<MenuGroup label={displayName}>
+			<MenuGroup label={userMenuHeading}>
+				{#if lanShareLabel}
+					<MenuItem
+						icon={Wifi}
+						label={lanShareLabel}
+						onSelect={() => goto(resolve(`settings/connectivity`))}
+					/>
+				{/if}
 				<MenuItem
 					icon={Settings}
 					label={m['nav.settings']()}
@@ -483,7 +501,8 @@
 		}
 	}
 
-	/* Enlarged text: at 100% a header this narrow is below 768px, where they are hidden already. */
+	/* Enlarged text: at 100% a header this narrow is below 768px, where they are hidden already.
+	   The user menu says the same (`userMenuHeading`, `lanShareLabel`). */
 	@container shell-header (max-width: 26rem) {
 		.status-area {
 			display: none;

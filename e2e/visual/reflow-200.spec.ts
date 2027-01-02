@@ -5,6 +5,7 @@
  * numbers, not screenshots (no baseline images). The LAN-only parts (the
  * connection banner, the conflict dialog) are checked in smoke.spec.ts.
  */
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { DIAGONAL_MATRIX, primeKiosk, primeThemeAndAuth } from './theme';
 
@@ -63,6 +64,28 @@ for (const locale of ['ja', 'en']) {
 				)
 				.toBeLessThanOrEqual(0);
 		}
+	});
+
+	test(`the status the narrow header hides is in the user menu (${locale})`, async ({ page }) => {
+		const text: Record<string, string> = JSON.parse(
+			readFileSync(
+				new URL(`../../apps/admin-template/messages/${locale}.json`, import.meta.url),
+				'utf8'
+			)
+		);
+		await primeLocale(page, locale);
+		await open(page, '/dashboard', 1024);
+		await expect(page.locator('.status-area')).toBeHidden();
+		await page.getByRole('button', { name: text['shell.openUserMenu'] }).click();
+		const menu = page.getByRole('menu', { name: text['shell.userMenu'] });
+		for (const part of [text['role.admin'], text['shell.statusDemo']]) {
+			await expect(menu.getByRole('group').first()).toHaveAccessibleName(
+				new RegExp(` · ${part}( |$)`)
+			);
+		}
+		const box = (await menu.boundingBox())!;
+		expect(box.x).toBeGreaterThanOrEqual(0);
+		expect(box.x + box.width).toBeLessThanOrEqual(1024);
 	});
 
 	test(`the header's search keeps to one line at 200% text (${locale})`, async ({ page }) => {
@@ -301,10 +324,14 @@ for (const width of [375, 1280]) {
 						.map((node) => node.textContent)
 						.join('')
 						.trim(),
+					drawn: getComputedStyle(text).visibility !== 'hidden',
 					outside:
 						text.closest('svg')!.getBoundingClientRect().left - text.getBoundingClientRect().left
 				}))
 			);
+			// The rows are too low for every name at this size: some are left out (the table below has
+			// them all). Told apart are all five, so whichever are drawn.
+			expect(names.some((name) => name.drawn)).toBe(true);
 			expect(new Set(names.map((name) => name.shown)).size).toBe(5);
 			for (const name of names) {
 				// Whole, or at least two characters before the ellipsis.
@@ -312,6 +339,12 @@ for (const width of [375, 1280]) {
 				expect(name.outside, name.shown).toBeLessThanOrEqual(0.5);
 			}
 		}).toPass({ timeout: 5_000 });
+
+		const panel = chart.locator('xpath=ancestor::*[.//button[normalize-space()="表で見る"]][1]');
+		await panel.getByRole('button', { name: '表で見る' }).click();
+		for (const name of ['コーヒー', '紅茶', '抹茶ラテ', 'オレンジジュース', 'アップルジュース']) {
+			await expect(panel.getByRole('rowheader', { name, exact: true })).toBeVisible();
+		}
 	});
 }
 
