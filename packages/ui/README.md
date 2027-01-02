@@ -295,6 +295,40 @@ props は 2 つで同じ（型 `OverlayProps`）:
 </Drawer>
 ```
 
+### 確認ダイアログ（`ConfirmDialog`・`ConfirmHost`・`createConfirmStore`）
+
+`window.confirm` の代わりのページ内ダイアログ。形はトーストと同じで、ストアを 1 つ作り、`ConfirmHost` を
+ルートレイアウトに 1 つ置くと、どのハンドラからも `await confirmStore.confirm({ ... })` で聞ける
+（確定は `true`、キャンセル・Esc・背景・× は `false`）。
+
+```ts
+// アプリ側: ストアを 1 つ作る
+import { createConfirmStore } from '@banto/ui';
+export const confirmStore = createConfirmStore();
+// ハンドラ: if (!(await confirmStore.confirm({ title: '削除しますか？', danger: true }))) return;
+```
+
+```svelte
+<ConfirmHost store={confirmStore} />
+```
+
+| `confirm()` の引数              | 型        | 意味                                                                                                                                 |
+| ------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `title`                         | `string`  | 見出しとダイアログの名前（必須）                                                                                                     |
+| `message?`                      | `string`  | 本文。改行（`\n`）は保つ                                                                                                             |
+| `confirmLabel?`・`cancelLabel?` | `string`  | ボタンの文言。既定は `messages` の `confirmOk`（`OK`）・`confirmCancel`                                                              |
+| `danger?`                       | `boolean` | 確定ボタンを危険な見た目にする。既定 `false`                                                                                         |
+| `requireText?`                  | `string`  | この文字列を入力するまで確定できない（ユーザーの削除など戻せない操作用）。前後の空白は無視して比べるので、空白だけの文字列は渡さない |
+
+- 聞けるのは一度に 1 つ。開いている間に次を聞くと、前の問いは `false` になる。
+- ページを移るときは `confirmStore.cancel()` を呼ぶ（SvelteKit の `beforeNavigate` など）。
+  呼ばないと、離れたページのハンドラが後から続きを実行しうる。
+- `ConfirmDialog` を直接使う場合は `open` を親が持ち、`title`・`onconfirm`・`oncancel` を渡す
+  （上の引数のほか `width?`（既定 `28rem`）・`children?`）。開いたまま別の問いに替えるときは `requestKey` も変える
+  （前の入力を消し、フォーカスを戻す）。
+- 文言の差し替えは `messages`（`UiMessages`）。ストアが `.svelte.ts` なので、上の
+  `optimizeDeps.exclude` はここでも要る。
+
 ### 層の補助
 
 `CommandPalette`・`Modal`・`Drawer` が使う Esc とフォーカスの補助（`src/layering.ts`）を、アプリが自前の層

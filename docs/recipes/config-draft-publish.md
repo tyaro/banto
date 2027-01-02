@@ -172,7 +172,7 @@ pub fn config_drafts_access() -> ConfigDraftsAccess {
   `scripts/lib/config-drafts-gates.mjs` の `ROLE_ORDER` にも足す**。順の分からないロール
   どうしを混ぜると、床を `A+B` と読んで宣言と一致せず、rule 8 が落ちる。
   add-role の手順で足したロールを設定の下書きのガードに使う場合の追加の 1 行である。
-- v1 は**対象ごとには権限を分けない**（ルーター全体で 1 組）。
+- 権限は**対象ごとには分けない**（ルーター全体で 1 組）。
 
 ## 外すとき
 

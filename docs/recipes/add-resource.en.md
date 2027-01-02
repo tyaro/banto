@@ -84,6 +84,10 @@ pnpm banto add resource orders --dry-run             # print what it would write
 The field definition format (a JSON file close to `FormSchema`'s `fields`), the list of
 generated files and the anchor table are in the Japanese
 [add-resource.md](add-resource.md#生成器で足すpnpm-banto-add-resourceissue-715).
+These sections are also only in the Japanese version:
+[optimistic locking](add-resource.md#楽観ロック任意issue-638),
+[shared list views](add-resource.md#一覧の共有ビューissue-1312) and
+[list views with arguments](add-resource.md#一覧のビューに引数を持たせる任意issue-882).
 
 ### Accepting machine tokens (`machineTokens`)
 

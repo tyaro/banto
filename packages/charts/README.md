@@ -6,6 +6,16 @@ Banto のチャート。依存ライブラリなしの SVG フルスクラッチ
 ゲージ、SPC 系（ヒストグラム・パレート図・箱ひげ図）、積立エリア・
 ガントの全14種。
 
+| 種類                   | 部品                                                            |
+| ---------------------- | --------------------------------------------------------------- |
+| 折れ線/エリア          | `LineChart`（エリアは `area`）                                  |
+| 棒・円/ドーナツ        | `BarChart`・`PieChart`（ドーナツは `donut`）                    |
+| 散布図・スパークライン | `ScatterChart`・`Sparkline`                                     |
+| 複合・レーダー         | `ComboChart`・`RadarChart`                                      |
+| ヒートマップ・ゲージ   | `Heatmap`・`Gauge`                                              |
+| SPC 系                 | `Histogram`・`ParetoChart`（パレート図）・`BoxPlot`（箱ひげ図） |
+| 積立エリア・ガント     | `StackedAreaChart`・`GanttChart`                                |
+
 ## 使用例
 
 ```svelte
