@@ -6,7 +6,7 @@
 関連: [conventions](../conventions.md) §13 / [template-scope](../template-scope.md) §1（4 条件）/
 [ui-framework-spec](../ui-framework-spec.md) §6（規則 6・8）/
 [crossfilter-drilldown-design](crossfilter-drilldown-design.md) §4.3（選べる印）/
-[issue-backlog-2026-12-plan](issue-backlog-2026-12-plan.md) §8 の 6
+[issue-backlog-2026-12-plan](../history/issue-backlog-2026-12-plan.md) §8 の 6
 
 コードの位置は main `8bb9ec3e` 時点。**新しく足す名前は見込み**で、各 PR で決めて書き戻す。
 

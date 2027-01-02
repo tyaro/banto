@@ -6,7 +6,7 @@
 関連: [conventions](../conventions.md) §1・§4・§6・§10・§11 / [template-scope](../template-scope.md) §1（4 条件）/
 [attachments-plan](attachments-plan.md)・[add-attachment-target](../recipes/add-attachment-target.md)（親の判定の前例）/
 [trash-design](trash-design.md) / [attachment-history-plan](attachment-history-plan.md)（履歴への出し方）/
-[issue-backlog-2026-12-plan](issue-backlog-2026-12-plan.md) の G7
+[issue-backlog-2026-12-plan](../history/issue-backlog-2026-12-plan.md) の G7
 
 コードの位置は main `32fa3467` 時点。**新しく足す名前は見込み**で、各 PR で決めて書き戻す。
 
