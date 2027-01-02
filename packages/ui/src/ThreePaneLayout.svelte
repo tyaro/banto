@@ -491,18 +491,21 @@
 {/snippet}
 
 <div
-	class="three-pane"
-	class:three-pane--narrow={isNarrow}
-	class:three-pane--dragging={dragging !== null}
-	class:three-pane--settled={settled}
+	class={[
+		'three-pane',
+		{
+			'three-pane--narrow': isNarrow,
+			'three-pane--dragging': dragging !== null,
+			'three-pane--settled': settled
+		}
+	]}
 	bind:this={rootEl}
 >
 	{#if left && leftOpen}
 		<aside
 			bind:this={leftEl}
 			id={leftId}
-			class="three-pane__side three-pane__side--left"
-			class:is-open={leftOverlay}
+			class={['three-pane__side three-pane__side--left', { 'is-open': leftOverlay }]}
 			role={leftModal ? 'dialog' : undefined}
 			aria-modal={leftModal ? 'true' : undefined}
 			aria-label={t.threePaneLeft()}
@@ -565,8 +568,7 @@
 		<aside
 			bind:this={rightEl}
 			id={rightId}
-			class="three-pane__side three-pane__side--right"
-			class:is-open={rightOverlay}
+			class={['three-pane__side three-pane__side--right', { 'is-open': rightOverlay }]}
 			role={rightModal ? 'dialog' : undefined}
 			aria-modal={rightModal ? 'true' : undefined}
 			aria-label={t.threePaneRight()}

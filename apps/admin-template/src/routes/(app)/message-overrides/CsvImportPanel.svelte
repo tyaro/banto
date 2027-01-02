@@ -170,7 +170,7 @@
 			<li>{m['messageOverrides.csvSummaryNew']({ count: formatCount(plan.created) })}</li>
 			<li>{m['messageOverrides.csvSummaryRewrite']({ count: formatCount(plan.rewritten) })}</li>
 			<li>{m['messageOverrides.csvSummaryUnchanged']({ count: formatCount(plan.unchanged) })}</li>
-			<li class:bad={plan.issues.length > 0}>
+			<li class={{ bad: plan.issues.length > 0 }}>
 				{m['messageOverrides.csvSummaryErrors']({ count: formatCount(plan.issues.length) })}
 			</li>
 		</ul>

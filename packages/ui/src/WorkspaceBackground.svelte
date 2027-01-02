@@ -69,8 +69,7 @@
 				alt=""
 				draggable="false"
 				decoding="async"
-				class:loaded
-				class:contain={fit === 'contain'}
+				class={{ loaded, contain: fit === 'contain' }}
 				style:--banto-workspace-bg-opacity={1 - clampWorkspaceDim(dim)}
 				onload={(e) => settle(true, e.currentTarget)}
 				onerror={(e) => settle(false, e.currentTarget)}

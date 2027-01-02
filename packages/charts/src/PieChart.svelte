@@ -187,8 +187,7 @@
 				{#if onMarkActivate && navOrder.includes(i)}
 					{const pos = $derived(navOrder.indexOf(i))}
 					<g
-						class="mark"
-						class:dimmed={chosen !== null && chosen.size > 0 && !chosen.has(i)}
+						class={['mark', { dimmed: chosen !== null && chosen.size > 0 && !chosen.has(i) }]}
 						{@attach (node: Element) => onMarkDetached(node, () => forgetMark(i))}
 						role="button"
 						tabindex={pos === activeMark ? 0 : -1}
@@ -217,8 +216,7 @@
 							fill={seriesColorVar(i)}
 							stroke="var(--banto-surface)"
 							stroke-width="2"
-							class="slice"
-							class:hovered={hoveredIndex === i}
+							class={['slice', { hovered: hoveredIndex === i }]}
 						/>
 					</g>
 				{:else}
@@ -229,8 +227,7 @@
 						fill={seriesColorVar(i)}
 						stroke="var(--banto-surface)"
 						stroke-width="2"
-						class="slice"
-						class:hovered={hoveredIndex === i}
+						class={['slice', { hovered: hoveredIndex === i }]}
 						onpointerenter={() => (pointedIndex = i)}
 						onpointerleave={() => (pointedIndex = null)}
 					/>

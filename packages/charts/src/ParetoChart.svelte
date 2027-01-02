@@ -321,8 +321,7 @@
 					fill={seriesColorVar(0)}
 					stroke="var(--banto-surface)"
 					stroke-width="2"
-					class="bar"
-					class:hovered={hoveredIndex === i}
+					class={['bar', { hovered: hoveredIndex === i }]}
 					onpointerenter={() => (hoveredIndex = i)}
 					onpointerleave={() => (hoveredIndex = null)}
 				/>

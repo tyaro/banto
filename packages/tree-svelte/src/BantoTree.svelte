@@ -20,6 +20,7 @@
 	 * edited immutably; every mutation also fires a callback so a host can
 	 * persist it (and re-drive via a new `nodes` reference).
 	 */
+	import { fromAction } from 'svelte/attachments';
 	import { tick, untrack, type Snippet } from 'svelte';
 	import { computeCheckState, subtreeCheckToggle } from './core/checkbox';
 	import {
@@ -884,8 +885,7 @@
 <svelte:window onkeydowncapture={rowActions ? onWindowKeydown : undefined} />
 
 <div
-	class="tree"
-	class:has-columns={!!columns}
+	class={['tree', { 'has-columns': !!columns }]}
 	role="tree"
 	aria-multiselectable={selectionMode === 'multi' ? true : undefined}
 	tabindex={flat.length === 0 ? 0 : -1}
@@ -908,14 +908,18 @@
 		     pointer convenience only. -->
 		<!-- svelte-ignore a11y_click_events_have_key_events -->
 		<div
-			class="tree-row"
-			class:selected={selectionMode !== 'none' && tree.isSelected(node.id)}
-			class:focused={tree.focusedId === node.id}
-			class:disabled={node.disabled}
-			class:drop-before={dropTarget?.id === node.id && dropTarget.position === 'before'}
-			class:drop-after={dropTarget?.id === node.id && dropTarget.position === 'after'}
-			class:drop-inside={dropTarget?.id === node.id && dropTarget.position === 'inside'}
-			class:drop-denied={dropTarget?.id === node.id && dropTarget.denied}
+			class={[
+				'tree-row',
+				{
+					selected: selectionMode !== 'none' && tree.isSelected(node.id),
+					focused: tree.focusedId === node.id,
+					disabled: node.disabled,
+					'drop-before': dropTarget?.id === node.id && dropTarget.position === 'before',
+					'drop-after': dropTarget?.id === node.id && dropTarget.position === 'after',
+					'drop-inside': dropTarget?.id === node.id && dropTarget.position === 'inside',
+					'drop-denied': dropTarget?.id === node.id && dropTarget.denied
+				}
+			]}
 			data-drop-denied={dropTarget?.id === node.id && dropTarget.denied ? '' : undefined}
 			role="treeitem"
 			data-node-id={node.id}
@@ -929,7 +933,7 @@
 			aria-label={label || rowActions ? node.label : undefined}
 			tabindex={tabStopId === node.id ? 0 : -1}
 			style:grid-template-columns={columns ? templateColumns : undefined}
-			use:register={node.id}
+			{@attach fromAction(register, () => node.id)}
 			onclick={(e) => onRowClick(e, index)}
 			ondblclick={(e) => onRowDblClick(e, node)}
 			onpointerdown={(e) => onRowPointerDown(e, node)}
@@ -949,7 +953,7 @@
 							toggleExpand(node);
 						}}
 					>
-						<span class="chevron" class:open={isOpen(f)} aria-hidden="true">▸</span>
+						<span class={['chevron', { open: isOpen(f) }]} aria-hidden="true">▸</span>
 					</button>
 				{:else}
 					<span class="toggle-spacer" aria-hidden="true"></span>
@@ -963,7 +967,7 @@
 						tabindex="-1"
 						disabled={node.disabled}
 						checked={check === 'checked'}
-						use:indeterminate={check === 'indeterminate'}
+						{@attach fromAction(indeterminate, () => check === 'indeterminate')}
 						aria-label={t.checkbox(node.label)}
 						onclick={(e) => e.stopPropagation()}
 						onchange={() => onCheckToggle(node)}
@@ -978,7 +982,7 @@
 						aria-label={t.rename(node.label)}
 						onkeydown={onRenameKeydown}
 						onblur={commitRename}
-						use:autofocus
+						{@attach fromAction(autofocus)}
 					/>
 				{:else}
 					<span class="label">

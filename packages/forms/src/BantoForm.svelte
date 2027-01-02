@@ -255,8 +255,7 @@
 
 <form
 	bind:this={formEl}
-	class="banto-form"
-	class:banto-form--readonly={readOnly}
+	class={['banto-form', { 'banto-form--readonly': readOnly }]}
 	onsubmit={handleSubmit}
 	novalidate
 	onfocusin={trackFocus}
@@ -359,7 +358,7 @@
 							/>
 						{/if}
 					{/snippet}
-					<div class="field" class:field--full={def.fullWidth} data-field={def.name}>
+					<div class={['field', { 'field--full': def.fullWidth }]} data-field={def.name}>
 						{#if underline && injected}
 							<!-- An injected input is a composite (text box, button, popover):
 							     the stacked look with a sibling <label for>, never a wrapping
@@ -423,7 +422,7 @@
 	{#if beforeFooter}
 		{@render beforeFooter({ disabled })}
 	{/if}
-	<div class="footer" class:footer--underline={appearance === 'underline'}>
+	<div class={['footer', { 'footer--underline': appearance === 'underline' }]}>
 		{#if children}
 			{@render children()}
 		{/if}

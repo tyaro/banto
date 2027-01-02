@@ -41,7 +41,7 @@
 <AffixBox {def} id={inputId}>
 	<input
 		type="number"
-		class={className}
+		class={[className, { muted: !!def.readonly }]}
 		id={inputId}
 		value={value === '' || value === undefined || value === null ? '' : (value as number)}
 		placeholder={def.placeholder}
@@ -49,7 +49,6 @@
 		max={def.max}
 		{disabled}
 		readonly={def.readonly}
-		class:muted={def.readonly}
 		aria-invalid={!!error}
 		aria-required={def.required || undefined}
 		aria-describedby={described}

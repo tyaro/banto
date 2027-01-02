@@ -26,6 +26,7 @@
 	import CellEditor from './CellEditor.svelte';
 	import { DEFAULT_ROW_HEIGHT, GridState } from './state.svelte';
 	import { CellSelection } from './selection.svelte';
+	import { fromAction } from 'svelte/attachments';
 	import { keepToastsClear } from './toastClearance';
 	import { EditController } from './edit.svelte';
 	import { getColumnValue, sortRows } from './core/sort';
@@ -2752,14 +2753,12 @@
 </script>
 
 <div
-	class="banto-grid-frame"
-	class:with-bulk-bar={bulkBarVisible || lateSaveErrors.length > 0}
+	class={['banto-grid-frame', { 'with-bulk-bar': bulkBarVisible || lateSaveErrors.length > 0 }]}
 	bind:this={frameEl}
 >
 	<div class="row-height-probe" aria-hidden="true" bind:this={rowHeightProbeEl}></div>
 	<div
-		class="banto-grid"
-		class:scrolled-x={scrollLeft > 0}
+		class={['banto-grid', { 'scrolled-x': scrollLeft > 0 }]}
 		bind:this={containerEl}
 		role="grid"
 		aria-label={label ?? t.gridLabel()}
@@ -2785,14 +2784,13 @@
 				role="row"
 				aria-rowindex={1}
 				bind:this={headerRowEl}
-				use:headerTabStop
+				{@attach fromAction(headerTabStop)}
 				style:grid-template-columns={templateColumns}
 			>
 				{#if selectable}
 					<!-- The label and tooltip say which rows the box acts on (#713). -->
 					<div
-						class="select-cell select-header"
-						class:pinned={pinActive}
+						class={['select-cell select-header', { pinned: pinActive }]}
 						role="columnheader"
 						aria-label={t.selectColumnLabel()}
 					>
@@ -2852,11 +2850,12 @@
 			-->
 			{#snippet dataRow(row: TRow, rowIndex: number, outside: boolean)}
 				<div
-					class="row {rowClass?.(row) ?? ''}"
-					class:selected={selectable && isRowSelected(row)}
-					class:outside-window={outside}
+					class={[
+						`row ${rowClass?.(row) ?? ''}`,
+						{ selected: selectable && isRowSelected(row), 'outside-window': outside }
+					]}
 					data-row-tone={rowTone?.(row) ?? undefined}
-					use:rowTabStops={outside}
+					{@attach fromAction(rowTabStops, () => outside)}
 					role="row"
 					aria-rowindex={pageStart + rowIndex + 2}
 					style:top={outside ? outsideTop(rowIndex) : undefined}
@@ -2875,8 +2874,7 @@
 						-->
 						<!-- svelte-ignore a11y_interactive_supports_focus -->
 						<div
-							class="select-cell"
-							class:pinned={pinActive}
+							class={['select-cell', { pinned: pinActive }]}
 							role="gridcell"
 							onpointerdown={(event) => handleSelectPointerDown(event, rowIndex)}
 							onmousedown={(event) => event.preventDefault()}
@@ -2925,7 +2923,17 @@
 						<!-- svelte-ignore a11y_interactive_supports_focus -->
 						<!-- svelte-ignore a11y_click_events_have_key_events -->
 						<div
-							class="cell"
+							class={[
+								'cell',
+								{
+									pinned: fieldIndex < stuckCount,
+									'pinned-edge': fieldIndex === stuckCount - 1,
+									active: isActiveCell,
+									'in-range': isInRange && !isActiveCell,
+									editing: isEditingCell,
+									error: isEditingCell && !!editing?.error
+								}
+							]}
 							id={cellIdFor(row, column.id)}
 							role="gridcell"
 							aria-selected={rangeSpansCells ? isInRange : undefined}
@@ -2935,12 +2943,6 @@
 							data-tone={tone ?? undefined}
 							style:justify-content={justifyFor(column.align)}
 							style:left={fieldIndex < stuckCount ? `${stuckOffsets[fieldIndex]}px` : undefined}
-							class:pinned={fieldIndex < stuckCount}
-							class:pinned-edge={fieldIndex === stuckCount - 1}
-							class:active={isActiveCell}
-							class:in-range={isInRange && !isActiveCell}
-							class:editing={isEditingCell}
-							class:error={isEditingCell && !!editing?.error}
 							onpointerdown={(event) => handleCellPointerDown(event, rowIndex, column.id)}
 							onmousedown={(event) => handleCellMouseDown(event, rowIndex, column.id, row)}
 							onclick={() => handleCellClick(rowIndex, column, row)}
@@ -3076,8 +3078,7 @@
 									<!-- svelte-ignore a11y_click_events_have_key_events -->
 									<!-- svelte-ignore a11y_interactive_supports_focus -->
 									<div
-										class="row group-header-row"
-										class:outside-window={outside}
+										class={['row group-header-row', { 'outside-window': outside }]}
 										id={groupRowDomId(gridId, entry.key)}
 										role="row"
 										aria-rowindex={rowIndex + 2}
@@ -3088,7 +3089,7 @@
 									>
 										<!-- With pinned columns (#713) the heading stays at the left edge
 										     while the rows scroll sideways, like the pinned cells do. -->
-										<span class="group-header-content" class:stuck={pinActive}>
+										<span class={['group-header-content', { stuck: pinActive }]}>
 											<span class="disclosure" aria-hidden="true">
 												{entry.collapsed ? '▸' : '▾'}
 											</span>
@@ -3127,12 +3128,16 @@
 										style:grid-template-columns={templateColumns}
 										style:height={`${gridState.rowHeight}px`}
 									>
-										{#if selectable}<div class="select-cell" class:pinned={pinActive}></div>{/if}
+										{#if selectable}<div class={['select-cell', { pinned: pinActive }]}></div>{/if}
 										{#each gridState.orderedColumns as column, fieldIndex (column.id)}
 											<div
-												class="cell placeholder-cell"
-												class:pinned={fieldIndex < stuckCount}
-												class:pinned-edge={fieldIndex === stuckCount - 1}
+												class={[
+													'cell placeholder-cell',
+													{
+														pinned: fieldIndex < stuckCount,
+														'pinned-edge': fieldIndex === stuckCount - 1
+													}
+												]}
 												style:justify-content={justifyFor(column.align)}
 												style:left={fieldIndex < stuckCount
 													? `${stuckOffsets[fieldIndex]}px`
@@ -3202,7 +3207,7 @@
 			<!-- Under the grid, so the rows do not move when it appears (#713). -->
 			<div
 				class="bulk-bar"
-				use:keepToastsClear
+				{@attach fromAction(keepToastsClear)}
 				role="group"
 				aria-label={t.bulkBarLabel()}
 				tabindex="-1"

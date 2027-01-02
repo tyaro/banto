@@ -146,7 +146,7 @@
 	}
 </script>
 
-<div class="range-calendar" class:range-calendar--two={shown === 2}>
+<div class={['range-calendar', { 'range-calendar--two': shown === 2 }]}>
 	<MonthCalendar
 		bind:this={calendar}
 		bind:focusDate

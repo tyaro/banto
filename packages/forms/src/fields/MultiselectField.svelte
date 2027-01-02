@@ -56,8 +56,7 @@
 </script>
 
 <fieldset
-	class={['group', className]}
-	class:muted={def.readonly}
+	class={['group', className, { muted: !!def.readonly }]}
 	aria-describedby={describedBy}
 	disabled={isDisabled}
 	onfocusout={handleFocusOut}

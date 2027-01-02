@@ -190,7 +190,7 @@
 			aria-label={m['settings.presetGroupAria']()}
 		>
 			{#each presets as preset (preset.value)}
-				<label class="theme-option" class:selected={settings.themePreset === preset.value}>
+				<label class={['theme-option', { selected: settings.themePreset === preset.value }]}>
 					<input
 						type="radio"
 						name="theme-preset"
@@ -255,7 +255,7 @@
 		>
 			{#each navLayouts as layout (layout.value)}
 				{const LayoutIcon = $derived(layout.icon)}
-				<label class="theme-option" class:selected={settings.navLayout === layout.value}>
+				<label class={['theme-option', { selected: settings.navLayout === layout.value }]}>
 					<input
 						type="radio"
 						name="nav-layout"

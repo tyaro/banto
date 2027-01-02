@@ -743,8 +743,7 @@
 				width={m.innerWidth}
 				height={m.innerHeight}
 				fill="transparent"
-				class:zoomable
-				class:panning
+				class={{ zoomable, panning }}
 				onpointermove={handlePointerMove}
 				onpointerleave={handlePointerLeave}
 				onpointerdown={handlePointerDown}

@@ -215,8 +215,7 @@
 	onfocusout={handleFocusOut}
 >
 	<div
-		class="date-input-field banto-picker-box"
-		class:date-input-field--invalid={invalid}
+		class={['date-input-field banto-picker-box', { 'date-input-field--invalid': invalid }]}
 		bind:this={fieldEl}
 	>
 		<input

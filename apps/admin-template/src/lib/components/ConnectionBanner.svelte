@@ -35,8 +35,7 @@
 		`role="status"`, and it stays mounted so a change of its text is what gets announced.
 	-->
 	<div
-		class="connection-region"
-		class:connection-banner={kind}
+		class={['connection-region', { 'connection-banner': kind }]}
 		data-connection={kind ?? undefined}
 		data-testid="connection-region"
 	>

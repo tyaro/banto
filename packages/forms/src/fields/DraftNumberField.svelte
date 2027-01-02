@@ -71,13 +71,12 @@
 		type="text"
 		inputmode="decimal"
 		autocomplete="off"
-		class={className}
+		class={[className, { muted: !!def.readonly }]}
 		id={inputId}
 		value={text}
 		placeholder={def.placeholder}
 		{disabled}
 		readonly={def.readonly}
-		class:muted={def.readonly}
 		aria-invalid={!!error}
 		aria-required={def.required || undefined}
 		aria-describedby={described}

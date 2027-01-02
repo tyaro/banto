@@ -877,7 +877,7 @@
 	{/if}
 	<!-- The list takes the full width until a row is selected; then >=1100px
 		     puts the edit panel beside it, narrower screens stack it below. -->
-	<div class="workspace" class:editing={selected !== null}>
+	<div class={['workspace', { editing: selected !== null }]}>
 		<div class="list-column">
 			<SurfaceCard>
 				<div class="card-head">

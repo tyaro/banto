@@ -412,8 +412,7 @@
 	onfocusout={handleFocusOut}
 >
 	<div
-		class="datetime-input-field banto-picker-box"
-		class:datetime-input-field--invalid={invalid}
+		class={['datetime-input-field banto-picker-box', { 'datetime-input-field--invalid': invalid }]}
 		bind:this={fieldEl}
 	>
 		<input
@@ -505,11 +504,14 @@
 							data-time={time}
 							aria-selected={time === activeTime ? 'true' : 'false'}
 							aria-disabled={pickable ? undefined : 'true'}
-							class="datetime-option"
-							class:datetime-option--active={time === activeTime}
-							class:datetime-option--value={!!selected &&
-								time === selected.time &&
-								timeDay === selected.date}
+							class={[
+								'datetime-option',
+								{
+									'datetime-option--active': time === activeTime,
+									'datetime-option--value':
+										!!selected && time === selected.time && timeDay === selected.date
+								}
+							]}
 							onpointermove={() => {
 								// The pointer moves the active option (one highlight, the
 								// one aria-activedescendant names); a disabled one is skipped.
