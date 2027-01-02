@@ -405,7 +405,7 @@
 	bind:this={inputEl}
 	type="text"
 	role="combobox"
-	class={[className, { muted: def.readonly }]}
+	class={[className, { muted: !!def.readonly }]}
 	id={id ?? def.name}
 	value={text}
 	placeholder={def.placeholder}

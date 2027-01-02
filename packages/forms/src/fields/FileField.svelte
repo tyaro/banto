@@ -402,7 +402,7 @@
 
 <!-- The drop and paste handlers add to the button, which does everything alone. -->
 <fieldset
-	class={['group', className, { muted: def.readonly }]}
+	class={['group', className, { muted: !!def.readonly }]}
 	aria-describedby={describedBy}
 	disabled={isDisabled}
 	data-invalid={error ? '' : undefined}

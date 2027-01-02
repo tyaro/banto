@@ -32,7 +32,7 @@
 
 <input
 	type="checkbox"
-	class={[className, { muted: def.readonly }]}
+	class={[className, { muted: !!def.readonly }]}
 	id={id ?? def.name}
 	checked={!!value}
 	disabled={isDisabled}

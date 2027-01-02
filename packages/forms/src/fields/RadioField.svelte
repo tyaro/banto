@@ -55,7 +55,7 @@
 </script>
 
 <fieldset
-	class={['group', className, { muted: def.readonly }]}
+	class={['group', className, { muted: !!def.readonly }]}
 	role="radiogroup"
 	aria-invalid={!!error}
 	aria-required={def.required || undefined}

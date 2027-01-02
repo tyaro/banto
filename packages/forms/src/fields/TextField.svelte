@@ -29,7 +29,7 @@
 
 <input
 	type="text"
-	class={[className, { muted: def.readonly }]}
+	class={[className, { muted: !!def.readonly }]}
 	id={id ?? def.name}
 	value={(value as string | undefined) ?? ''}
 	placeholder={def.placeholder}

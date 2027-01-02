@@ -113,7 +113,7 @@
 		bind:value
 		{id}
 		{name}
-		class={[className, { muted: readonly }]}
+		class={[className, { muted: !!readonly }]}
 		type={revealed ? 'text' : 'password'}
 		{placeholder}
 		{autocomplete}

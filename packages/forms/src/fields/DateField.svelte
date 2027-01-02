@@ -95,7 +95,7 @@
 {:else}
 	<input
 		type={nativeType}
-		class={[className, { muted: def.readonly }]}
+		class={[className, { muted: !!def.readonly }]}
 		id={id ?? def.name}
 		value={text}
 		{min}

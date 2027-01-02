@@ -44,7 +44,7 @@
 </script>
 
 <select
-	class={[className, { muted: def.readonly }]}
+	class={[className, { muted: !!def.readonly }]}
 	id={id ?? def.name}
 	value={value === undefined || value === null ? '' : String(value)}
 	disabled={isDisabled}

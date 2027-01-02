@@ -71,7 +71,7 @@
 		type="text"
 		inputmode="decimal"
 		autocomplete="off"
-		class={[className, { muted: def.readonly }]}
+		class={[className, { muted: !!def.readonly }]}
 		id={inputId}
 		value={text}
 		placeholder={def.placeholder}

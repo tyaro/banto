@@ -41,7 +41,7 @@
 <AffixBox {def} id={inputId}>
 	<input
 		type="number"
-		class={[className, { muted: def.readonly }]}
+		class={[className, { muted: !!def.readonly }]}
 		id={inputId}
 		value={value === '' || value === undefined || value === null ? '' : (value as number)}
 		placeholder={def.placeholder}
