@@ -39,6 +39,8 @@
   読まなかった（WCAG 2.4.2、#1518）。
   ナビの件数のリンクで、すでに開いている一覧を絞ったときは題名が変わらないので、項目の名前と件数を読む
   （`CountLinkAnnouncer.svelte`）。
+  **残ること**: 画面名が同じ画面どうしの移動（設定の中のページ、商品の一覧とレポート）は、題名が変わらないので
+  今までどおり読まれない。
   - **消費側への注意**: 移動の後は読み上げの領域（`#svelte-announcer`）に画面名が入るので、
     e2e の `getByText('商品')` のような部分一致が 2 件に当たることがある（`main` の中に絞るか `exact` にする）。
     `<svelte:head><title>` を持つ独自の画面は、`src/lib/documentTitle.ts` の `OWN_TITLE` に
@@ -48,6 +50,7 @@
     `e2e/visual/message-trial.spec.ts`、
     `src/lib/components/CountLinkAnnouncer.svelte`、`src/lib/countLinkAnnouncement.ts`（と試験）、`Sidebar.svelte`（`onCountLink` が押した操作と文を渡す）、
     `src/routes/(app)/+layout.svelte`。
+- 実機（Windows、Edge、NVDA、デモ版に件数を一時的に足して確認）: #1518 の最終版で、日本語と英語の画面について、異なる画面への移動で画面名、開いている一覧を件数のリンクで絞ったときに項目名と件数が読まれることを確かめた。デスクトップ版（WebView2）では確かめていない。
 - chore(fixtures): 外部利用 fixture の参照先を `v17.0.0` に更新して `@banto/comments` を足し、[17.0.0] に検証結果を追記した（#1515）。
 
 ## [17.0.0] - 2027-01-02

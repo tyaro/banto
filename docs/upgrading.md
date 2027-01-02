@@ -2075,4 +2075,4 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 1. **A（Git 依存）**。利用する `@banto/*` と `banto-*` の参照を公開済みの `v17.0.1` タグに揃え、消費側のロックファイルを更新する。共通パッケージとクレートのコードは v17.0.0 と同じ。
 2. **B（テンプレートのコピー）**。画面の移動が読み上げられない不具合はテンプレート側にある。取り込むファイルは [CHANGELOG 17.0.1](../CHANGELOG.md#1701---2027-01-02) の B。ナビの件数（#1366）を使っていないアプリは、`CountLinkAnnouncer.svelte` から後は要らない。`documentTitle.ts` は `displayLanguage.ts` の `withUsualLanguage`、`startupGate.ts` の `isStartupDeferral`、`loginBrand.ts` を使うので、古いコピーでは先にそれらがあるかを確かめる。自分で `<title>` を持つ画面は `OWN_TITLE` に足す。
 3. **C（DB・設定）**。変更なし。
-4. `pnpm check`・`pnpm test`・`pnpm build` を実行する。e2e の `getByText('商品')` のような部分一致が、読み上げの領域（`#svelte-announcer`）の画面名にも当たって 2 件になったら、`main` の中に絞るか `exact` にする。画面を 2 回以上移って、タブの題名が変わることを確かめる。
+4. `pnpm check`・`pnpm test`・`pnpm build` を実行する。e2e の `getByText('商品')` のような部分一致が、読み上げの領域（`#svelte-announcer`）の画面名にも当たって 2 件になったら、`main` の中に絞るか `exact` にする。画面名の違う画面へ 2 回以上移って、タブの題名が変わることを確かめる（画面名が同じ画面どうし、たとえば設定の中のページや一覧とレポートの間では変わらず、読まれない）。
