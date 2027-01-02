@@ -32,6 +32,22 @@ test('the title and the announcement follow the screen', async ({ page }) => {
 	await page.goBack();
 	await expectScreen(page, named('nav.items'));
 
+	// Screens below one entry: each has its own name before the entry's.
+	await nav.locator('a[href$="/settings"]').click();
+	const section = page.locator('.banto-section-nav');
+	const below = (key: string): string => `${copy[key]} - ${named('nav.settings')}`;
+	await section.locator('a[href$="/settings/appearance"]').click();
+	await expectScreen(page, below('settings.sectionAppearance'));
+	await section.locator('a[href$="/settings/account"]').click();
+	await expectScreen(page, below('settings.sectionAccount'));
+	await nav.locator('a[href$="/items"]').click();
+	await expectScreen(page, named('nav.items'));
+	// [scaffold:report] begin
+	await page.getByRole('button', { name: copy['resource.moreMenu'] }).click();
+	await page.getByRole('menuitem', { name: copy['items.report'] }).click();
+	await expectScreen(page, `${copy['items.report']} - ${named('nav.items')}`);
+	// [scaffold:report] end
+
 	// Outside the shell: the previous screen's name does not stay.
 	await page.getByRole('button', { name: copy['shell.openUserMenu'] }).click();
 	await page.getByRole('menuitem', { name: copy['shell.logout'] }).click();
