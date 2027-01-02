@@ -140,14 +140,14 @@
 ;
 ; This leans on two internals of the template (tauri-cli 2.13.1), so read the generated
 ; installer.nsi again after updating Tauri:
-; - `$ReinstallPageCheck` = 2 selects the second option of that page (pages/reinstall.nsh).
-;   If the variable goes away, makensis fails.
+; - `$ReinstallPageCheck` = 2 selects the second option of that page, and `FindWixInstall`
+;   sets `$WixSearchResult` (pages/reinstall.nsh). If one goes away, makensis fails.
 ; - This hook is expanded at top level after that page and before MUI_LANGUAGE, which
 ;   is what picks up MUI_CUSTOMFUNCTION_GUIINIT. It is meant for the finish page and is
 ;   only used here for its position. If it goes away or moves, the build stops with !error.
 ; Left alone: the same version (the second option is "Uninstall" there) and a downgrade
-; with allowDowngrades false (the second option is disabled there), and no version of our
-; own to read (e.g. the earlier install is an MSI: installing over it would leave both).
+; with allowDowngrades false (the second option is disabled there), an installed version
+; that cannot be read, and an MSI of this app (the page always uninstalls that one).
 !macro NSIS_HOOK_PREFINISHPAGE
   !ifdef LANG_ENGLISH | LANG_JAPANESE
     !error "fw-elev-hooks.nsh: NSIS_HOOK_PREFINISHPAGE is expanded after MUI_LANGUAGE, too late for MUI_CUSTOMFUNCTION_GUIINIT"
@@ -156,21 +156,31 @@
   !define MUI_CUSTOMFUNCTION_GUIINIT PreselectDoNotUninstall
 
   Function PreselectDoNotUninstall
-    Push $0
-    ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
-    ${If} $0 != ""
-      ; 1 = this installer is newer, 0 = same, -1 = older.
-      nsis_tauri_utils::SemverCompare "${VERSION}" $0
-      Pop $0
-      ${If} $0 = 1
-        StrCpy $ReinstallPageCheck 2
-      ${EndIf}
-      !if "${ALLOWDOWNGRADES}" == "true"
-        ${If} $0 = -1
+    ; As PageReinstall does: an MSI of this app comes first, and is always uninstalled.
+    Call FindWixInstall
+    ${If} $WixSearchResult == ""
+      Push $0
+      Push $1
+      ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
+      ; A version that cannot be read counts as older than any other. Against "", which
+      ; cannot be read either, a readable one gives 1 and an unreadable (or no) one 0.
+      nsis_tauri_utils::SemverCompare $0 ""
+      Pop $1
+      ${If} $1 = 1
+        ; 1 = this installer is newer, 0 = same, -1 = older.
+        nsis_tauri_utils::SemverCompare "${VERSION}" $0
+        Pop $1
+        ${If} $1 = 1
           StrCpy $ReinstallPageCheck 2
         ${EndIf}
-      !endif
+        !if "${ALLOWDOWNGRADES}" == "true"
+          ${If} $1 = -1
+            StrCpy $ReinstallPageCheck 2
+          ${EndIf}
+        !endif
+      ${EndIf}
+      Pop $1
+      Pop $0
     ${EndIf}
-    Pop $0
   FunctionEnd
 !macroend
