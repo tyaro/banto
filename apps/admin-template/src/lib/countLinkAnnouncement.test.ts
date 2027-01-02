@@ -21,8 +21,8 @@ const CLICK = {
 describe('createCountLinkAnnouncement', () => {
 	let said = '';
 	let announcement: ReturnType<typeof createCountLinkAnnouncement>;
-	const press = (event: Partial<typeof CLICK> = {}): void =>
-		announcement.pressed({ ...CLICK, ...event }, url(VIEW).href, TEXT);
+	const press = (event: Partial<typeof CLICK> = {}, to = VIEW, text = TEXT): void =>
+		announcement.pressed({ ...CLICK, ...event }, url(to).href, text);
 	const wait = (): void => void vi.advanceTimersByTime(SAY_AFTER_MS);
 	const go = (from: string, to: string, type?: string): void => {
 		announcement.leaving(move(from, to, type));
@@ -94,6 +94,37 @@ describe('createCountLinkAnnouncement', () => {
 		announcement.leaving(move('/items', VIEW));
 		announcement.arrived(move('/items', VIEW));
 		announcement.leaving(move(VIEW, '/users')); // within the delay
+		wait();
+		expect(said).toBe('');
+	});
+
+	// SvelteKit calls no `beforeNavigate` for a link pressed while a move is under way, nor for a redirect.
+	it.each(['/users', '/items?view=other'])('a move overtaken by one to %s is not said', (to) => {
+		press();
+		announcement.leaving(move('/items', VIEW));
+		announcement.arrived(move('/items', to));
+		wait();
+		expect(said).toBe('');
+		go('/items', VIEW);
+		expect(said).toBe('');
+	});
+
+	it('a second count pressed while the first is under way: only the one that arrived is said', () => {
+		press();
+		announcement.leaving(move('/items', VIEW));
+		press({}, '/items?view=late', 'Items, 2 late');
+		announcement.arrived(move('/items', '/items?view=late'));
+		wait();
+		expect(said).toBe('Items, 2 late');
+		go('/items?view=late', VIEW);
+		expect(said).toBe('');
+	});
+
+	it('a press within the delay takes the place of what was about to be said', () => {
+		press();
+		announcement.leaving(move('/items', VIEW));
+		announcement.arrived(move('/items', VIEW));
+		press({}, '/items?view=late', 'Items, 2 late');
 		wait();
 		expect(said).toBe('');
 	});

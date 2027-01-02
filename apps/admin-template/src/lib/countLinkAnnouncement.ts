@@ -2,10 +2,12 @@
  * What `CountLinkAnnouncer.svelte` says, apart from its element: the text of a
  * navigation count's link that led to the page already on screen.
  *
- * A press is good for one thing only: the navigation that begins next, and only
- * if that is the link's own. Whatever comes of it - done, called off, overtaken
- * by another - the press is used up, so an old count is never read after a later
- * move to the same URL (the browser's back button, say).
+ * A press is good for its own move only, and a move is the press's own when it is
+ * a link's and ends at the link's URL. Both ends are looked at, because neither is
+ * enough: SvelteKit does not call `beforeNavigate` for a link pressed while another
+ * move is under way, nor for a redirect, and a move that is called off has no
+ * `afterNavigate`. So an old count is never read after another move, nor after a
+ * later one to the same URL (the browser's back button, say).
  */
 interface Move {
 	type: string;
@@ -31,38 +33,39 @@ function opensHere(event: Press): boolean {
 }
 
 export function createCountLinkAnnouncement(say: (text: string) => void) {
-	let pressed: { href: string; text: string } | null = null;
-	/** The press whose navigation is under way. */
-	let moving: string | null = null;
+	/** `begun`: its `beforeNavigate` has been. */
+	let press: { href: string; text: string; begun: boolean } | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	function reset(): void {
-		moving = null;
-		clearTimeout(timer);
-	}
 	return {
 		/** The link to `href` (absolute) was pressed. */
 		pressed(event: Press, href: string, text: string): void {
-			pressed = opensHere(event) ? { href, text } : null;
+			if (!opensHere(event)) return;
+			clearTimeout(timer);
+			press = { href, text, begun: false };
 		},
 		/** A navigation begins, or is asked for and called off (`beforeNavigate`). */
-		leaving({ type, from, to }: Move): void {
-			const was = pressed;
-			pressed = null;
-			reset();
+		leaving({ type, to }: Move): void {
+			clearTimeout(timer);
 			say('');
-			if (!was || type !== 'link' || to?.url.href !== was.href) return;
-			// Another page has another title, which is read.
-			if (from?.url.pathname === to.url.pathname) moving = was.text;
+			if (press && !press.begun && type === 'link' && to?.url.href === press.href) {
+				press.begun = true;
+			} else {
+				press = null;
+			}
 		},
-		/** The navigation is over (`afterNavigate`). */
-		arrived({ type }: Pick<Move, 'type'>): void {
-			const text = moving;
-			reset();
-			if (text !== null && type === 'link') timer = setTimeout(() => say(text), SAY_AFTER_MS);
+		/** A navigation is over (`afterNavigate`). */
+		arrived({ type, from, to }: Move): void {
+			const own = type === 'link' && press !== null && to?.url.href === press.href ? press : null;
+			press = null;
+			clearTimeout(timer);
+			say('');
+			// Another page has another title, which is read.
+			if (!own || from?.url.pathname !== to?.url.pathname) return;
+			timer = setTimeout(() => say(own.text), SAY_AFTER_MS);
 		},
 		stop(): void {
-			pressed = null;
-			reset();
+			press = null;
+			clearTimeout(timer);
 		}
 	};
 }
