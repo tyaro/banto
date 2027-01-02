@@ -1,1 +1,1 @@
-- docs: `@banto/ui`・`@banto/grid-svelte`・`@banto/charts` の README に、確認ダイアログ・`FilterChips`・チャートの部品名の説明を足した。
+- docs: `@banto/ui`・`@banto/grid-svelte`・`@banto/charts` の README に、確認ダイアログ・`FilterChips`・チャートの部品名の説明を足した（#1541）。
