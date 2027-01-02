@@ -11,6 +11,7 @@ import {
 	IMPORT_PREVIEW_ROW_LIMIT,
 	buildImportPreview,
 	canRunImport,
+	csvColumnName,
 	importRowKind,
 	importStatusVariant,
 	numericFields,
@@ -241,5 +242,41 @@ describe('withImportResult', () => {
 		});
 		expect(next.applied).toEqual({ created: 1, updated: 0 });
 		expect(canRunImport(next)).toBe(false);
+	});
+});
+
+describe('csvColumnName（同じ見出しの列を見分ける）', () => {
+	const numbered = (name: string, number: number) =>
+		m['resource.importMappingDuplicateHeader']({ name, number });
+	const names = (header: string[]) => header.map((_, index) => csvColumnName(header, index));
+
+	it('重なる見出しの列にだけ、CSV の左からの列番号を添える', () => {
+		expect(names(['商品名', '価格', '在庫', '価格'])).toEqual([
+			'商品名',
+			numbered('価格', 2),
+			'在庫',
+			numbered('価格', 4)
+		]);
+	});
+
+	it('3 つ重なる', () => {
+		expect(names(['a', 'a', 'a'])).toEqual([numbered('a', 1), numbered('a', 2), numbered('a', 3)]);
+	});
+
+	it('前後の空白だけが違う見出しは、画面では同じに見えるので重なりとする', () => {
+		expect(names(['価格', ' 価格 '])).toEqual([numbered('価格', 1), numbered(' 価格 ', 2)]);
+	});
+
+	it('空の見出しは、見出しなしの名前（列番号つき）で見分ける', () => {
+		expect(names(['', 'x', ' '])).toEqual([
+			m['resource.importMappingNoHeader']({ number: 1 }),
+			'x',
+			m['resource.importMappingNoHeader']({ number: 3 })
+		]);
+	});
+
+	it('無視される列にも同じ名前が出る', () => {
+		const preview = previewOf('name,price,メモ,メモ\nfoo,10,x,y');
+		expect(preview?.ignoredHeaders).toEqual([numbered('メモ', 3), numbered('メモ', 4)]);
 	});
 });
