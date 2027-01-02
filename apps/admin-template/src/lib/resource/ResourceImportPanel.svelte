@@ -280,10 +280,10 @@
 		</div>
 	</div>
 	{#if preview.missingRequired.length === 0}
-		{@const errorRows = preview.rows.filter((row) => row.errors.length > 0)}
+		{const errorRows = $derived(preview.rows.filter((row) => row.errors.length > 0))}
 		<p class="panel-text muted" data-testid="import-rules">{rules}</p>
-		{@const createCount = preview.rows.filter((row) => row.id === undefined).length}
-		{@const updateCount = preview.rows.filter((row) => row.id !== undefined).length}
+		{const createCount = $derived(preview.rows.filter((row) => row.id === undefined).length)}
+		{const updateCount = $derived(preview.rows.filter((row) => row.id !== undefined).length)}
 		<p class="panel-text summary">
 			{m['resource.importSummary']({
 				create: createCount,
@@ -298,7 +298,7 @@
 			</p>
 		{/if}
 		{#if preview.rows.length > 0}
-			{@const shown = previewRows(preview.rows)}
+			{const shown = $derived(previewRows(preview.rows))}
 			<p class="panel-text muted">
 				{m['resource.importPreviewShown']({ shown: shown.length, total: preview.rows.length })}
 			</p>

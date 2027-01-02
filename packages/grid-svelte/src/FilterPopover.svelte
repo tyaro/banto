@@ -215,7 +215,7 @@
 	aria-label={t.filterAriaLabel(column.header.trim() || column.id)}
 >
 	{#if isRange}
-		{@const DateRange = dateRangeInput}
+		{const DateRange = $derived(dateRangeInput)}
 		{#if DateRange}
 			<DateRange
 				bind:fromInputEl={() => valueEl, (el) => (valueEl = el)}

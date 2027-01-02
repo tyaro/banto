@@ -500,21 +500,23 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot()}
-			{@const m = metrics}
+			{const m = $derived(metrics)}
 			<!-- Threshold bands (drawn first, under the data). -->
 			{#each bands as band, bi (bi)}
-				{@const scale = band.axis === 'right' ? rightScale : leftScale}
-				{@const rb = resolveBand(
-					band.from,
-					band.to,
-					band.axis === 'right'
-						? [rightTicks[0], rightTicks[rightTicks.length - 1]]
-						: [leftTicks[0], leftTicks[leftTicks.length - 1]]
+				{const scale = $derived(band.axis === 'right' ? rightScale : leftScale)}
+				{const rb = $derived(
+					resolveBand(
+						band.from,
+						band.to,
+						band.axis === 'right'
+							? [rightTicks[0], rightTicks[rightTicks.length - 1]]
+							: [leftTicks[0], leftTicks[leftTicks.length - 1]]
+					)
 				)}
 				{#if rb}
-					{@const yTop = scale(rb.high)}
-					{@const yBottom = scale(rb.low)}
-					{@const bandColor = band.colorVar ?? 'var(--banto-chart-axis)'}
+					{const yTop = $derived(scale(rb.high))}
+					{const yBottom = $derived(scale(rb.low))}
+					{const bandColor = $derived(band.colorVar ?? 'var(--banto-chart-axis)')}
 					<rect
 						x={m.innerLeft}
 						y={yTop}
@@ -552,32 +554,45 @@
 			{/each}
 
 			<!-- Gridlines + left y ticks (recessive, rule 4). -->
-			{@const xCandidates = xTickIndices(maxXTicksFor(m.innerWidth))}
-			{@const xPlace = new Map(
-				xCandidates.map((i) => [
-					i,
-					placeEdgeLabel(formatXValue(xLabels[i]), xAt(i), tickFontSize, plotWidth, i === range[1])
-				])
+			{const xCandidates = $derived(xTickIndices(maxXTicksFor(m.innerWidth)))}
+			{const xPlace = $derived(
+				new Map(
+					xCandidates.map((i) => [
+						i,
+						placeEdgeLabel(
+							formatXValue(xLabels[i]),
+							xAt(i),
+							tickFontSize,
+							plotWidth,
+							i === range[1]
+						)
+					])
+				)
 			)}
-			{@const xTicks = dropCollidingPlaced(
-				xCandidates,
-				xCandidates.map((i) => xPlace.get(i)!)
+			{const xTicks = $derived(
+				dropCollidingPlaced(
+					xCandidates,
+					xCandidates.map((i) => xPlace.get(i)!)
+				)
 			)}
 			<!-- The bottom y label yields to the first x label when a large font makes them meet. -->
-			{@const originCollides =
+			{const originCollides = $derived(
 				count > 0 &&
-				xTicks.length > 0 &&
-				originLabelsCollide(xPlace.get(xTicks[0])!.text, formatYValue(leftTicks[0] ?? 0), {
-					fontSize: tickFontSize,
-					xBaseline: 18,
-					xAnchor: xPlace.get(xTicks[0])!.anchor,
-					xOffset: xAt(xTicks[0]) - m.innerLeft
-				})}
+					xTicks.length > 0 &&
+					originLabelsCollide(xPlace.get(xTicks[0])!.text, formatYValue(leftTicks[0] ?? 0), {
+						fontSize: tickFontSize,
+						xBaseline: 18,
+						xAnchor: xPlace.get(xTicks[0])!.anchor,
+						xOffset: xAt(xTicks[0]) - m.innerLeft
+					})
+			)}
 			<!-- Y labels thinned by their height when the pane is low (0 and the top kept); gridlines stay at every tick. -->
-			{@const shownY = new Set(
-				thinVerticalLabels(
-					leftTicks.map((t) => leftScale(t)),
-					tickFontSize
+			{const shownY = $derived(
+				new Set(
+					thinVerticalLabels(
+						leftTicks.map((t) => leftScale(t)),
+						tickFontSize
+					)
 				)
 			)}
 			{#each leftTicks as tick, ti (tick)}
@@ -627,7 +642,7 @@
 					class="axis-line"
 				/>
 				{#each rightTicks as tick (tick)}
-					{@const ry = rightScale(tick)}
+					{const ry = $derived(rightScale(tick))}
 					<line x1={m.innerRight} x2={m.innerRight + 4} y1={ry} y2={ry} class="axis-line" />
 					<text
 						x={m.innerRight + 8}
@@ -672,8 +687,8 @@
 			<!-- Event markers (vertical dashed line + label), only when visible. -->
 			{#each markers as marker, mi (mi)}
 				{#if marker.at >= range[0] && marker.at <= range[1]}
-					{@const mx = xAt(marker.at)}
-					{@const markColor = marker.colorVar ?? 'var(--banto-chart-axis)'}
+					{const mx = $derived(xAt(marker.at))}
+					{const markColor = $derived(marker.colorVar ?? 'var(--banto-chart-axis)')}
 					<line
 						x1={mx}
 						x2={mx}
@@ -698,10 +713,10 @@
 
 			<!-- Crosshair + per-series hover markers (uses each series' own scale). -->
 			{#if hoveredIndex !== null}
-				{@const hx = xAt(hoveredIndex)}
+				{const hx = $derived(xAt(hoveredIndex))}
 				<line x1={hx} x2={hx} y1={m.innerTop} y2={m.innerBottom} class="crosshair" />
 				{#each series as s, i (s.id)}
-					{@const raw = seriesValues[i][hoveredIndex]}
+					{const raw = $derived(seriesValues[i][hoveredIndex])}
 					{#if Number.isFinite(raw)}
 						<circle
 							cx={hx}

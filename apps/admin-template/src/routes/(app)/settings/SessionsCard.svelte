@@ -151,7 +151,7 @@
 						</thead>
 						<tbody>
 							{#each rows as row (row.id)}
-								{@const accountId = row.accountId}
+								{const accountId = $derived(row.accountId)}
 								<tr>
 									<th scope="row" data-label={m['settings.sessionsColUser']()}>
 										<span>

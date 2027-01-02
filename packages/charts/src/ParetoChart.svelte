@@ -186,26 +186,27 @@
 		onTableOpenChange={handleTableOpen}
 	>
 		{#snippet plot({ width, height: plotHeight })}
-			{@const m = plotMetrics(width, plotHeight)}
-			{@const valueScale = linearScale(
-				[domainMin, domainMax],
-				[m.innerTop + m.innerHeight, m.innerTop]
+			{const m = $derived(plotMetrics(width, plotHeight))}
+			{const valueScale = $derived(
+				linearScale([domainMin, domainMax], [m.innerTop + m.innerHeight, m.innerTop])
 			)}
-			{@const percentScale = linearScale([0, 100], [m.innerTop + m.innerHeight, m.innerTop])}
-			{@const catScale = bandScale(
-				data.length,
-				[m.innerLeft, m.innerLeft + m.innerWidth],
-				CATEGORY_PADDING
+			{const percentScale = $derived(
+				linearScale([0, 100], [m.innerTop + m.innerHeight, m.innerTop])
+			)}
+			{const catScale = $derived(
+				bandScale(data.length, [m.innerLeft, m.innerLeft + m.innerWidth], CATEGORY_PADDING)
 			)}
 
 			<!-- Gridlines + left (value) ticks - the right axis mirrors LineChart's
 			     hasRight treatment (tick labels + axis line only, no gridlines of
 			     its own, to avoid a double grid). -->
 			<!-- Y labels thinned by their height when the pane is low (0 and the top kept); gridlines stay at every tick. -->
-			{@const shownY = new Set(
-				thinVerticalLabels(
-					valueTicks.map((t) => valueScale(t)),
-					tickFontSize
+			{const shownY = $derived(
+				new Set(
+					thinVerticalLabels(
+						valueTicks.map((t) => valueScale(t)),
+						tickFontSize
+					)
 				)
 			)}
 			{#each valueTicks as tick, ti (tick)}
@@ -253,7 +254,7 @@
 				class="axis-line"
 			/>
 			{#each percentTicks as tick (tick)}
-				{@const ry = percentScale(tick)}
+				{const ry = $derived(percentScale(tick))}
 				<line
 					x1={m.innerLeft + m.innerWidth}
 					x2={m.innerLeft + m.innerWidth + 4}
@@ -273,7 +274,7 @@
 			{/each}
 
 			<!-- 80% reference line (the classic Pareto threshold), dashed. -->
-			{@const thresholdY = percentScale(THRESHOLD_PERCENT)}
+			{const thresholdY = $derived(percentScale(THRESHOLD_PERCENT))}
 			<line
 				x1={m.innerLeft}
 				x2={m.innerLeft + m.innerWidth}
@@ -291,7 +292,7 @@
 			</text>
 
 			<!-- X category labels, thinned when crowded (same everyNthIndex convention as ComboChart). -->
-			{@const xTickIndices = everyNthIndex(data.length, maxXTicksFor(m.innerWidth))}
+			{const xTickIndices = $derived(everyNthIndex(data.length, maxXTicksFor(m.innerWidth)))}
 			{#each xTickIndices as i (i)}
 				<text
 					x={catScale.center(i)}
@@ -305,8 +306,8 @@
 
 			<!-- Bars (descending, zero-baselined on the left axis). -->
 			{#each data as d, i (i)}
-				{@const y0 = valueScale(Math.max(0, d.value))}
-				{@const y1 = valueScale(Math.min(0, d.value))}
+				{const y0 = $derived(valueScale(Math.max(0, d.value)))}
+				{const y1 = $derived(valueScale(Math.min(0, d.value)))}
 				<!-- Per-mark hover highlight/tooltip (rule 6); pointer-only, see BarChart's hover-surface comment for rationale. -->
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<path
@@ -328,10 +329,12 @@
 			{/each}
 
 			<!-- Cumulative-% line, drawn OVER the bars, on the right axis. -->
-			{@const linePoints = data.map((d, i) => ({
-				x: catScale.center(i),
-				y: percentScale(d.cumulativePercent)
-			}))}
+			{const linePoints = $derived(
+				data.map((d, i) => ({
+					x: catScale.center(i),
+					y: percentScale(d.cumulativePercent)
+				}))
+			)}
 			<path d={linePath(linePoints)} fill="none" stroke={seriesColorVar(1)} stroke-width="2" />
 			{#each linePoints as p, i (i)}
 				<!-- Per-mark hover highlight/tooltip (rule 6); pointer-only, see BarChart's hover-surface comment for rationale. -->
@@ -351,14 +354,14 @@
 		{/snippet}
 		{#snippet overlay({ width, height: plotHeight })}
 			{#if hoveredIndex !== null}
-				{@const m = plotMetrics(width, plotHeight)}
-				{@const catScale = bandScale(
-					data.length,
-					[m.innerLeft, m.innerLeft + m.innerWidth],
-					CATEGORY_PADDING
+				{const m = $derived(plotMetrics(width, plotHeight))}
+				{const catScale = $derived(
+					bandScale(data.length, [m.innerLeft, m.innerLeft + m.innerWidth], CATEGORY_PADDING)
 				)}
-				{@const percentScale = linearScale([0, 100], [m.innerTop + m.innerHeight, m.innerTop])}
-				{@const d = data[hoveredIndex]}
+				{const percentScale = $derived(
+					linearScale([0, 100], [m.innerTop + m.innerHeight, m.innerTop])
+				)}
+				{const d = $derived(data[hoveredIndex])}
 				<Tooltip
 					x={catScale.center(hoveredIndex)}
 					y={percentScale(d.cumulativePercent)}

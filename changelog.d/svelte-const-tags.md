@@ -1,0 +1,3 @@
+- refactor(packages, admin-template): Svelte 5.62 で非推奨になった `{@const x = …}` を、宣言タグ `{const x = $derived(…)}` に書き換えた（276 か所、52 ファイル）。コンパイル後の JS と CSS は前と同じで、表示と動きは変わらない。
+  - **消費側への注意（A）**: `@banto/*` は `.svelte` をソースのまま配るので、利用側の **Svelte は 5.56 以降が要る**（宣言タグが入った版）。それより古いとコンパイルに失敗する（charts・dock-svelte・forms・grid-svelte・tree-svelte・ui）。タグを上げる前に `svelte` を 5.56 以降へ上げ、`svelte-check`・`prettier-plugin-svelte`・`eslint-plugin-svelte` も宣言タグを読める版に揃えて、`pnpm check` と `pnpm build` を通す。上げられない間は、今のタグのままにする。5.56 は構文が入った下限で、banto が試験している版は 5.63.0。
+  - **B（コピーしたテンプレート）**: 取り込みは任意。`{@const}` は今も動き、`pnpm check` に警告が出るだけ。自分のコピーは `npx sv migrate const` でも書き換えられる。

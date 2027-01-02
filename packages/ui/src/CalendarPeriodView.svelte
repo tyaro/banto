@@ -255,7 +255,7 @@
 		{#each rows as row, r (r)}
 			<tr>
 				{#each row as period, c (c)}
-					{@const valid = isPeriodValid(period, unit)}
+					{const valid = $derived(isPeriodValid(period, unit))}
 					<td
 						data-period={valid ? period : undefined}
 						tabindex={valid ? (period === focus ? 0 : -1) : undefined}

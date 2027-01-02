@@ -254,7 +254,7 @@
 			aria-label={m['settings.navLayoutGroupAria']()}
 		>
 			{#each navLayouts as layout (layout.value)}
-				{@const LayoutIcon = layout.icon}
+				{const LayoutIcon = $derived(layout.icon)}
 				<label class="theme-option" class:selected={settings.navLayout === layout.value}>
 					<input
 						type="radio"

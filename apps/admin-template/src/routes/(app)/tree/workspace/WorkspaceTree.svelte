@@ -63,7 +63,7 @@
 </script>
 
 {#snippet badges(node: TreeNode<WorkspaceNodeData>)}
-	{@const summary = targetSummary(node.id)}
+	{const summary = $derived(targetSummary(node.id))}
 	<span class="name">{node.label}</span>
 	<span class="badges">
 		<span class="count">{m['tree.workspace.badgeCount']({ n: summary.count })}</span>

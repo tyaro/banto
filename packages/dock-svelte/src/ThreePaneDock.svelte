@@ -1102,7 +1102,7 @@
 	{:else if content.id === THREE_PANE_IDS.right}
 		{@render right?.()}
 	{:else}
-		{@const extra = panels.find((p) => p.id === content.id)}
+		{const extra = $derived(panels.find((p) => p.id === content.id))}
 		{#if extra}{@render extra.content()}{/if}
 	{/if}
 {/snippet}

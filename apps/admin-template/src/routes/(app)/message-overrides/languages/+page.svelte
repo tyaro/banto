@@ -604,7 +604,7 @@
 			{:else}
 				<ul class="cards">
 					{#each languages as row (row.code)}
-						{@const nameId = `${uid}-name-${row.code}`}
+						{const nameId = $derived(`${uid}-name-${row.code}`)}
 						<li class="card" data-testid="language-{row.code}">
 							<div class="card-head">
 								<h3 id={nameId}>{row.name}</h3>

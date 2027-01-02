@@ -893,16 +893,16 @@
 	onkeydown={onKeydown}
 >
 	{#each flat as f, index (f.node.id)}
-		{@const node = f.node}
-		{@const check = checkStateOf(node)}
-		{@const rowContext = {
+		{const node = $derived(f.node)}
+		{const check = $derived(checkStateOf(node))}
+		{const rowContext = $derived({
 			selected: selectionMode !== 'none' && tree.isSelected(node.id),
 			focused: tree.focusedId === node.id,
 			expanded: isOpen(f),
 			hasChildren: expandable(f),
 			depth: f.depth,
 			disabled: !!node.disabled
-		}}
+		})}
 		<!-- Keyboard is handled at the role="tree" container (roving tabindex +
 		     onkeydown), the standard WAI-ARIA tree pattern; the row click is a
 		     pointer convenience only. -->

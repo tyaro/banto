@@ -2114,7 +2114,7 @@
 				{/snippet}
 				<MenuGroup label={m['resource.columnsShowGroup']()}>
 					{#each columnsState.allColumns as column (column.id)}
-						{@const locked = column.id === lockedColumnId}
+						{const locked = $derived(column.id === lockedColumnId)}
 						<MenuItem
 							kind="checkbox"
 							label={column.header.trim() === '' ? column.id : column.header}
@@ -2127,8 +2127,8 @@
 				</MenuGroup>
 				<MenuGroup label={m['resource.columnsPinGroup']()}>
 					{#each columnsState.allColumns as column (column.id)}
-						{@const label = column.header.trim() === '' ? column.id : column.header}
-						{@const pinned = columnsState.isPinned(column.id)}
+						{const label = $derived(column.header.trim() === '' ? column.id : column.header)}
+						{const pinned = $derived(columnsState.isPinned(column.id))}
 						<MenuItem
 							kind="checkbox"
 							{label}

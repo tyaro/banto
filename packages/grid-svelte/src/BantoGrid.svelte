@@ -2893,22 +2893,24 @@
 						</div>
 					{/if}
 					{#each gridState.orderedColumns as column, fieldIndex (column.id)}
-						{@const isActiveCell =
-							selection.active?.rowIndex === rowIndex && selection.active?.field === column.id}
-						{@const isInRange = selection.isSelected(rowIndex, fieldIndex, orderedFieldIds)}
-						{@const isEditingCell =
-							editing?.rowId === getRowId(row) && editing?.field === column.id}
-						{@const linkInfo = column.cell?.(row)}
+						{const isActiveCell = $derived(
+							selection.active?.rowIndex === rowIndex && selection.active?.field === column.id
+						)}
+						{const isInRange = $derived(
+							selection.isSelected(rowIndex, fieldIndex, orderedFieldIds)
+						)}
+						{const isEditingCell = $derived(
+							editing?.rowId === getRowId(row) && editing?.field === column.id
+						)}
+						{const linkInfo = $derived(column.cell?.(row))}
 						<!-- `render` draws its own content; `cell` and an editing cell never use the
 						     view, so only the tone is resolved (no format / href call). Only the
 						     `{:else}` branch below reads `presentation!`. -->
-						{@const viewless = !!column.render || !!linkInfo || isEditingCell}
-						{@const presentation = viewless ? null : resolveCellPresentation(column, row)}
-						{@const tone = presentation
-							? presentation.tone
-							: column.render
-								? null
-								: resolveTone(column, row)}
+						{const viewless = $derived(!!column.render || !!linkInfo || isEditingCell)}
+						{const presentation = $derived(viewless ? null : resolveCellPresentation(column, row))}
+						{const tone = $derived(
+							presentation ? presentation.tone : column.render ? null : resolveTone(column, row)
+						)}
 						<!--
 						Keyboard focus/activation for cells is handled at the grid
 						container level (roving "virtual" focus via `selection.active`
@@ -2990,7 +2992,7 @@
 									onBlur={(event) => handleEditorBlur(event, column, row)}
 								/>
 							{:else}
-								{@const view = presentation!.view}
+								{const view = $derived(presentation!.view)}
 								{#if view.kind === 'badge'}
 									<span class="cell-badge">{view.text}</span>
 								{:else if view.kind === 'progress'}

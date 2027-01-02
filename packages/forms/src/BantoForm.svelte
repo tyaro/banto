@@ -266,24 +266,30 @@
 		{#snippet fieldsGrid()}
 			<div class="grid" data-columns={group.columns}>
 				{#each group.fields as { def, index } (def.name)}
-					{@const Field = fieldComponent(def)}
-					{@const inputId = `${formId}-field-${index}`}
-					{@const errorId = `${formId}-error-${index}`}
-					{@const helpId = `${formId}-help-${index}`}
-					{@const grouped = isGroupType(def)}
+					{const Field = $derived(fieldComponent(def))}
+					{const inputId = $derived(`${formId}-field-${index}`)}
+					{const errorId = $derived(`${formId}-error-${index}`)}
+					{const helpId = $derived(`${formId}-help-${index}`)}
+					{const grouped = $derived(isGroupType(def))}
 					<!-- A group role (checkboxes, file) has no `aria-required`: say it in words. -->
-					{@const requiredHintId =
+					{const requiredHintId = $derived(
 						def.required && (def.type === 'multiselect' || def.type === 'file')
 							? `${formId}-required-${index}`
-							: ''}
-					{@const describedBy =
+							: ''
+					)}
+					{const describedBy = $derived(
 						[requiredHintId, def.help ? helpId : '', store.errors[def.name] ? errorId : '']
 							.filter(Boolean)
-							.join(' ') || undefined}
-					{@const underline = appearance === 'underline' && def.type !== 'checkbox' && !grouped}
-					{@const temporalInput = isTemporalType(def.type) ? inputs[def.type] : undefined}
+							.join(' ') || undefined
+					)}
+					{const underline = $derived(
+						appearance === 'underline' && def.type !== 'checkbox' && !grouped
+					)}
+					{const temporalInput = $derived(isTemporalType(def.type) ? inputs[def.type] : undefined)}
 					<!-- A reference is a composite too (text box + list of candidates). -->
-					{@const injected = !!temporalInput || def.type === 'reference' || def.type === 'password'}
+					{const injected = $derived(
+						!!temporalInput || def.type === 'reference' || def.type === 'password'
+					)}
 					{#snippet control()}
 						{#if isTemporalType(def.type)}
 							<DateField
@@ -397,7 +403,7 @@
 			</div>
 		{/snippet}
 		{#if group.section}
-			{@const sectionDescId = `${formId}-section-${groupIndex}-desc`}
+			{const sectionDescId = $derived(`${formId}-section-${groupIndex}-desc`)}
 			<fieldset
 				class="section"
 				data-section={group.section.id}
