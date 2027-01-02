@@ -331,6 +331,11 @@ together with sqlx (a mismatch fails the build). `unsafe` is confined to one pri
 `crates/banto-storage/src/sqlite_search_fn.rs`: the crate's `lib.rs` has `#![deny(unsafe_code)]` and only that module
 allows it. Only safe functions are exported (`banto_storage::sqlite::register_search_functions`). The function is
 never used in a table definition (index, generated column, trigger, view, `CHECK`).
+The decision for `banto-desktop-tray`, the crate with the tray-resident parts, to add `tauri` (`tray-icon`),
+`tauri-plugin-dialog` and `tauri-plugin-notification` is [ADR-0047](adr/0047-desktop-tray.en.md) (the thirteenth.
+Accepted). It is a separate opt-in crate that does not enter the template app's build. `Cargo.lock` gains 8 crates
+(6 of them enter a Windows build), all behind the `tauri` feature, so none enters a headless build. The dialog plugin
+must be registered through `register_dialog` (registering it directly makes `window.confirm` asynchronous).
 
 ## 4. No reverse dependency from core → options [machine-checked]
 

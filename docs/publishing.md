@@ -182,7 +182,7 @@ MIT を自動同梱する。UNLICENSED 期に置いていた経緯は history �
 
 `banto-core` / `banto-storage` / `banto-server` / `banto-admin-services` /
 `banto-attachments` / `banto-comments` / `banto-tauri-panel` / `banto-identity` /
-`banto-exit-once` は **crates.io へ発行しない**。
+`banto-exit-once` / `banto-desktop-tray` は **crates.io へ発行しない**。
 理由と再検討条件は [ADR-0011](adr/0011-git-tag-distribution.md)。
 消費側（banto-industrial 等）は `Cargo.toml` で **git タグ参照**する:
 

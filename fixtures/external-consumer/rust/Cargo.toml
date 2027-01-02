@@ -1,4 +1,4 @@
-# 外部利用 fixture（#271）の Rust 側。公開対象の 9 crate（`crates/*`）を、派生アプリと
+# 外部利用 fixture（#271）の Rust 側。公開対象の 10 crate（`crates/*`）を、派生アプリと
 # 同じ Git 依存で導入して `cargo check` する。commit してある値は派生アプリと同じ
 # `tag = "<現行リリースタグ>"`。CI は `node scripts/external-fixture-set-ref.mjs <ref>` で
 # 書き換える（PR・dispatch は `rev = "<sha>"`、タグの push はそのタグ名の `tag`）。
@@ -32,6 +32,9 @@ banto-comments = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
 banto-core = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
 # v17.0.1 の後に足した crate。commit してある `tag` では次のリリースまで解決できない。
 banto-exit-once = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
+# ADR-0047: banto-tauri-panel と同じく、ここでは判断の部分（`default-features = false`）だけを確かめる。
+# v17.0.1 の後に足した crate で、commit してある `tag` では次のリリースまで解決できない。
+banto-desktop-tray = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1", default-features = false }
 banto-identity = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
 banto-server = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
 banto-storage = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1", features = ["sqlite"] }

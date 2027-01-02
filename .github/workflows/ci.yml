@@ -494,6 +494,16 @@ jobs:
         if: needs.changes.outputs.full != 'false'
         run: cargo test -p banto-tauri-panel --no-default-features
 
+      # ADR-0047: `banto-desktop-tray`（トレイ常駐の部品）も同じ形。既定の feature `tauri` は
+      # tauri をリンクするので、ここは判断の部分だけ（Tauri の側は tauri-check.yml）。
+      - name: Clippy (banto-desktop-tray, pure half)
+        if: needs.changes.outputs.full != 'false'
+        run: cargo clippy -p banto-desktop-tray --no-default-features --all-targets -- -D warnings
+
+      - name: Cargo test (banto-desktop-tray, pure half)
+        if: needs.changes.outputs.full != 'false'
+        run: cargo test -p banto-desktop-tray --no-default-features
+
       # #1341: 依存の更新で必要な Rust の版が上がったのに、ワークスペースの `rust-version` が
       # そのままになるのを見つける。依存の宣言（cargo metadata）を見るだけなので 1 つの OS で足りる。
       - name: Check rust-version against dependencies

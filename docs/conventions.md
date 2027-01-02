@@ -329,6 +329,11 @@ sqlx に SQL の関数を登録する安全な口が無く、生のハンドル�
 `crates/banto-storage/src/sqlite_search_fn.rs` の 1 ファイルだけで、crate の `lib.rs` が `#![deny(unsafe_code)]` を持ち、
 このモジュールだけが許す。外へ出すのは安全な関数（`banto_storage::sqlite::register_search_functions`）だけ。
 この関数を表の定義（索引・生成列・トリガー・ビュー・`CHECK`）には使わない。
+トレイ常駐の部品の crate `banto-desktop-tray` が、`tauri`（`tray-icon`）・`tauri-plugin-dialog`・
+`tauri-plugin-notification` を足す判断は [ADR-0047](adr/0047-desktop-tray.md)（13 件目。Accepted）。
+opt-in の別の crate で、テンプレートのアプリのビルドには入らない。`Cargo.lock` に増える crate は 8
+（Windows のビルドに入るのは 6）。feature `tauri` の内側だけなので、headless のビルドには入らない。
+dialog の plugin は必ず `register_dialog` で登録する（直接登録すると `window.confirm` が非同期になる）。
 
 ## 4. コア → オプションの逆依存禁止 [機械検査済み]
 

@@ -1,0 +1,32 @@
+[package]
+name = "banto-desktop-tray"
+description = "Banto: tray-resident behaviour for Tauri v2 apps (restore the window, hide on close with a one-time hint, quit confirmation and quit gate). ADR-0047"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# ADR-0047: the Tauri half (window, tray click, dialog, notification) is on by
+# default. The decisions (`QuitGate`, `decide_*`, `QuitAdmission`,
+# `claim_once_flag`) and the `banto-exit-once` re-export build and test WITHOUT
+# it, which is what CI's headless containers run
+# (`cargo test -p banto-desktop-tray --no-default-features`).
+default = ["tauri"]
+tauri = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-notification"]
+
+[dependencies]
+# std only; re-exported.
+banto-exit-once = { workspace = true }
+# `default-features = false`: the app's own `tauri` dependency picks the rest.
+# The tray itself (menu items, status text) differs per app and is not built
+# here.
+tauri = { version = "2", default-features = false, features = ["wry", "tray-icon"], optional = true }
+# Both are called from Rust only, so no capability entry is needed.
+tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-notification = { version = "2", optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = { workspace = true }
