@@ -3032,6 +3032,8 @@ function replaceE2eForDisplay() {
 	removeFile('e2e/tests/session-check-outage.ts', 'e2e: セッション確認の失敗の helper 削除');
 	removeDir('e2e/visual', 'e2e: ビジュアル回帰 + axe-core スイート削除');
 	removeDir('e2e/tests-add-resource', 'e2e: リソース生成の確認スイート削除（#715）');
+	// items の画面を使う（#1345）。project は下の public-viewer / visual の区間と一緒に外れる。
+	removeDir('e2e/cross-browser', 'e2e: Firefox / WebKit の基本の流れ削除');
 	// demo スイートは `../visual/theme` を import し、project も webServer も下で外れる。
 	// 残すと生成物の `pnpm check`（e2e の型検査）が落ちる。
 	removeDir('e2e/demo', 'e2e: デモビルドのスイート削除（visual に依存・project は外れる）');
@@ -3176,6 +3178,17 @@ function replaceE2eForDisplay() {
 		ROOT_PKG,
 		'root package.json: e2e:public-viewer スクリプト除去',
 		`    "e2e:public-viewer": "playwright test --config=e2e/playwright.config.ts --project=public-viewer --project=public-viewer-login",\n`
+	);
+	drop(
+		ROOT_PKG,
+		'root package.json: e2e:cross-browser スクリプト除去',
+		`    "e2e:cross-browser": "playwright test --config=e2e/playwright.config.ts --project=cross-firefox --project=cross-webkit",\n`
+	);
+	cutRegion(
+		CI_WORKFLOW,
+		'ci: e2e-cross-browser ジョブ除去',
+		`  # Firefox と WebKit で基本の流れだけを確かめる`,
+		`          name: playwright-test-results-cross-browser\n          path: e2e/test-results/\n          retention-days: 3\n\n`
 	);
 	cutRegion(
 		CI_WORKFLOW,

@@ -138,7 +138,7 @@ Tauri コマンド側の変更はコードレビュー + `tauri-check.yml`（Tau
 `cargo check -p admin-template` + `cargo test -p admin-template` を
 ubuntu/windows で実行）で担保する。
 CI は `.github/workflows/ci.yml` の各ジョブ（frontend / i18n-offline / rust /
-storage-postgres / app-postgres / e2e / audit）に加えて、週次+トリガ型の
+storage-postgres / app-postgres / e2e / e2e-cross-browser / audit）に加えて、週次+トリガ型の
 `template-acceptance.yml`（copy→rename→check + scaffold 4プリセットの受け入れ）、
 `dependency-audit.yml`（依存の監査の週次。ci.yml の `audit` と揃え、開発依存も見る。失敗したら起票）、
 `codeql.yml`（CodeQL。PR は JS/TS と Actions、週次は Rust も。必須ではない）、

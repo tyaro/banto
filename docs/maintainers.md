@@ -133,6 +133,10 @@ ignore）、要るなら `rust-version` と README などの記述を上げて `
 
 ### 2.4 e2e の書き方
 
+- Firefox と WebKit は `e2e/cross-browser/` の基本の流れだけを確かめる（#1345、CI の `e2e-cross-browser`、必須ではない。
+  手元は `pnpm e2e:cross-browser`。Chromium で見るときは `--project=cross-chromium`）。シナリオは smoke に足し、
+  ここにはブラウザの差が出るものだけを足す。移動はアプリの中で行い、キー操作の前は `focus()` を呼ぶ
+  （WebKit はクリックでボタンにフォーカスしない）。
 - ポップオーバー・メニューを開くものは `toPass()` で待つ。ロケーターは `exact: true` を意識する。
 - AppPath は全プリセットにあるルート（`/settings` など）を使う。
 - smoke の page では `page.context().newPage()` が使えない（`browser.newContext()` を要求される）。

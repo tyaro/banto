@@ -255,6 +255,21 @@ export default defineConfig({
 			workers: 1,
 			use: { ...devices['Desktop Chrome'] }
 		},
+		// The basic flow in other browsers (Issue #1345): `cross-browser/`, against the
+		// `chromium` project's banto-serve. `pnpm e2e:cross-browser` runs Firefox and
+		// WebKit (CI installs only those two); `cross-chromium` is for a local check.
+		...(
+			[
+				['cross-chromium', 'Desktop Chrome'],
+				['cross-firefox', 'Desktop Firefox'],
+				['cross-webkit', 'Desktop Safari']
+			] as const
+		).map(([name, device]) => ({
+			name,
+			testDir: './cross-browser',
+			workers: 1,
+			use: { ...devices[device], viewport: { width: 1440, height: 900 } }
+		})),
 		// Demo-build-only UI (Issue #553), against `vite dev` with VITE_BANTO_DEMO=1.
 		{
 			name: 'demo',
