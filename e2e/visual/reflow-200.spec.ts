@@ -9,12 +9,20 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { DIAGONAL_MATRIX, primeKiosk, primeThemeAndAuth } from './theme';
 
+/** Twice the app's own text size (14px): `200%` would be twice the browser's 16px. */
+async function enlargeText(page: Page): Promise<void> {
+	await page.evaluate(() => {
+		const root = document.documentElement;
+		root.style.fontSize = `${parseFloat(getComputedStyle(root).fontSize) * 2}px`;
+	});
+}
+
 async function open(page: Page, path: string, width: number): Promise<void> {
 	await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
 	await page.setViewportSize({ width, height: 800 });
 	await page.goto(path);
 	await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
-	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	await enlargeText(page);
 }
 
 /** Elements whose right edge passes the viewport (what makes the page scroll), for the failure message. */
@@ -378,7 +386,7 @@ for (const [kind, role, chip] of [
 			await page.goto('/items');
 			const shown = page.getByRole('banner').getByText(chip[locale], { exact: true });
 			await expect(shown).toBeVisible();
-			await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+			await enlargeText(page);
 			for (const width of [768, 784, 896, 901, 1000, 1024, 1120, 1280]) {
 				await page.setViewportSize({ width, height: 800 });
 				await expect(shown).toBeVisible();
@@ -466,7 +474,7 @@ test('the header search pill keeps its shortcut inside the frame at 200% text', 
 // The sidebar takes its part from 901px: the narrowest header that has the pill.
 test('the header search pill is still there at 901px and 100% text', async ({ page }) => {
 	await open(page, '/items', 901);
-	await page.evaluate(() => (document.documentElement.style.fontSize = '100%'));
+	await page.evaluate(() => (document.documentElement.style.fontSize = ''));
 	await expect(page.locator('.search-pill')).toBeVisible();
 });
 

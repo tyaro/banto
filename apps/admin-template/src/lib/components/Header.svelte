@@ -444,7 +444,8 @@
 <style>
 	header {
 		/* The narrow-header rules below are in rem, so they follow the text size, which the
-		   viewport media queries do not (200% text, WCAG 1.4.4). */
+		   viewport media queries do not (200% text, WCAG 1.4.4). The root text is 14px, so
+		   the narrowest header above 768px (629px of content beside the sidebar) is 44.9rem. */
 		container: shell-header / inline-size;
 		/* Pinned while the page body scrolls (choiapp-feedback-2026-09 §2;
 		   Sidebar.svelte's aside is sticky for the same reason). z-index sits
@@ -504,7 +505,7 @@
 	/* Enlarged text: at 100% a header this narrow is below 768px, where they are hidden already.
 	   The user menu says the same (`userMenuHeading`, `lanShareLabel`); a viewer or a device has
 	   no user menu, and only its role here, which fits. */
-	@container shell-header (max-width: 26rem) {
+	@container shell-header (max-width: 36rem) {
 		.status-area:not(.role-only) {
 			display: none;
 		}
@@ -604,12 +605,20 @@
 		color: var(--banto-text-muted);
 		font: inherit;
 		font-size: var(--banto-font-size-sm);
-		/* One line: wrapped, it leaves the bar. Where a line does not fit, the icon stands in. */
+		/* One line: wrapped, it leaves the bar. Short of room it gives way (`> span`), and in a
+		   narrow header the icon stands in. */
+		min-width: 0;
 		white-space: nowrap;
 		cursor: pointer;
 		transition:
 			background var(--banto-duration-fast) var(--banto-ease-out),
 			color var(--banto-duration-fast) var(--banto-ease-out);
+	}
+
+	.search-pill > span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	.search-pill:hover {
@@ -647,8 +656,8 @@
 	}
 
 	/* Enlarged text: the pill does not fit the row (or wraps and leaves the bar), so the icon
-	   stands in. At 100% the header is never this narrow above 768px (629px of content beside the sidebar). */
-	@container shell-header (max-width: 39rem) {
+	   stands in. At 100% the header is never this narrow above 768px. */
+	@container shell-header (max-width: 44rem) {
 		.search-pill {
 			display: none;
 		}
