@@ -303,6 +303,8 @@ flowchart BT
   描いていない: ほかの crate に依存しない純粋な部品で、使うのは `banto-admin-services` の、既定で off の feature
   `identity`（発行元のサービス `identity::IssuerService`、Issue #1195 の段 B2a）と、`banto-server` の、既定で off の
   feature `identity`（発行元の REST の口 `banto_server::identity`、段 B2b）だけ。参加の `AuthState` は段 B3。
+  `banto-exit-once`（終了の後始末をプロセスで 1 回だけ走らせる部品、`std` のみ）も描いていない: ほかの crate に
+  依存せず、テンプレートのアプリは使わない（使うアプリが直接組み込む）。
 - **コア → オプションの逆依存は禁止**（例: `admin-core` が `charts` を import しない）。オプションはアプリまたは上位配線からのみ参照する。
 
 ---

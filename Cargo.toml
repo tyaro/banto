@@ -9,6 +9,7 @@ members = [
   "crates/banto-admin-services",
   "crates/banto-tauri-panel",
   "crates/banto-identity",
+  "crates/banto-exit-once",
   "apps/admin-template/core",
   "apps/admin-template/src-tauri",
   "apps/admin-template/elev",
@@ -120,6 +121,8 @@ banto-identity = { path = "crates/banto-identity" }
 # is referenced only from `apps/admin-template/src-tauri`; CI's headless job
 # tests its pure half with `--no-default-features`.
 banto-tauri-panel = { path = "crates/banto-tauri-panel" }
+# 終了の後始末を 1 回だけ走らせる部品（std のみ）。テンプレートのアプリには配線しない（opt-in）。
+banto-exit-once = { path = "crates/banto-exit-once" }
 
 # テスト・開発ビルドで argon2id のパスワードハッシュが opt-level 0 だと極端に遅く、
 # admin-template-core の rest::tests（ユーザー作成・ログインのたびにハッシュ）が
