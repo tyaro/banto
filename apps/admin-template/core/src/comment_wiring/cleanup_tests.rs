@@ -827,6 +827,8 @@ async fn a_purge_or_a_cleanup_dropped_half_way_is_finished_later() {
             trash.cleanup_runs() == 1
         })
         .await;
+        // Over, not only begun: it must not be the one to meet the expired row.
+        trash.cleanup_over().await;
         // Into the trash without an event.
         let trash_id = ItemsService::new(b.db.clone())
             .with_trash()

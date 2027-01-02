@@ -604,6 +604,14 @@ impl TrashWiring {
         self.state.runs.load(Ordering::SeqCst)
     }
 
+    /// TESTS ONLY: waits for the clean-up that is running to end.
+    /// [`TrashWiring::cleanup_runs`] counts one as soon as it has begun.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) async fn cleanup_over(&self) {
+        drop(self.state.running.lock().await);
+    }
+
     /// Which resources' deletes go to the trash (any signed-in role may ask;
     /// a read, not audited). Made from the services as they were built, never
     /// from a fixed list: a resource built without `with_trash()` is not in
