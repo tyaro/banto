@@ -379,6 +379,7 @@
   "resource.importMappingIgnore": "取り込まない",
   "resource.importMappingReadonly": "{label}（読み取り専用・取り込まない）",
   "resource.importMappingNoHeader": "（見出しなし、{number}列目）",
+  "resource.importMappingDuplicateHeader": "{name}（{number}列目）",
   "resource.importMappingRemembered": "前回の対応を使いました。",
   "resource.importMappingRemember": "この対応を、この端末に覚える（CSV の見出しだけを保存）",
   "resource.importMappingForget": "覚えた対応を消して、自動の対応に戻す",

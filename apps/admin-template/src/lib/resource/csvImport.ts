@@ -112,10 +112,19 @@ export function parseIdCell(
 	return { id: num };
 }
 
-/** How a CSV column without a header is named on screen. */
+/**
+ * How a CSV column is named on screen: its header. A column without one, or
+ * sharing it with another column, also gets its 1-based position in the file.
+ * Headers are compared trimmed: surrounding spaces do not show.
+ */
 export function csvColumnName(header: string[], index: number): string {
+	const number = index + 1;
 	const name = header[index] ?? '';
-	return name.trim() === '' ? m['resource.importMappingNoHeader']({ number: index + 1 }) : name;
+	const key = name.trim();
+	if (key === '') return m['resource.importMappingNoHeader']({ number });
+	return header.some((cell, i) => i !== index && cell.trim() === key)
+		? m['resource.importMappingDuplicateHeader']({ name, number })
+		: name;
 }
 
 /**
