@@ -433,6 +433,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "banto-exit-once"
+version = "17.0.1"
+
+[[package]]
 name = "banto-identity"
 version = "17.0.1"
 dependencies = [

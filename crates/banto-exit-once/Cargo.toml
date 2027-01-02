@@ -1,0 +1,11 @@
+[package]
+name = "banto-exit-once"
+description = "Banto: run the exit cleanup exactly once per process and make later callers wait for it within their own time budget. std only"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# `std` only: a desktop (tray) shell and a console host can both use it.
+[dependencies]

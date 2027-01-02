@@ -449,15 +449,15 @@ jobs:
       # (clippy for it runs in tauri-check.yml, which has the system deps.)
       - name: Cargo check
         if: needs.changes.outputs.full != 'false'
-        run: cargo check -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p banto-comments -p banto-identity -p admin-template-core -p admin-template-fw-elev
+        run: cargo check -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p banto-comments -p banto-identity -p banto-exit-once -p admin-template-core -p admin-template-fw-elev
 
       - name: Clippy
         if: needs.changes.outputs.full != 'false'
-        run: cargo clippy -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p banto-comments -p banto-identity -p admin-template-core -p admin-template-fw-elev --all-targets -- -D warnings
+        run: cargo clippy -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p banto-comments -p banto-identity -p banto-exit-once -p admin-template-core -p admin-template-fw-elev --all-targets -- -D warnings
 
       - name: Cargo test
         if: needs.changes.outputs.full != 'false'
-        run: cargo test -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p banto-comments -p banto-identity -p admin-template-core -p admin-template-fw-elev
+        run: cargo test -p banto-core -p banto-storage -p banto-admin-services -p banto-server -p banto-attachments -p banto-comments -p banto-identity -p banto-exit-once -p admin-template-core -p admin-template-fw-elev
 
       # ADR-0042（Issue #1195 段 B2a）: `banto-admin-services` の発行元のサービスは、既定で off の
       # feature `identity` の内側にあり、上の step（既定の feature）ではビルドも試験もされない。
