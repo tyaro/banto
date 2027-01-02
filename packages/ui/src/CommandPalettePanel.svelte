@@ -248,9 +248,13 @@
 					<button
 						id={optionId(row.index)}
 						type="button"
-						class="result"
-						class:rich={Icon !== undefined || row.item.shortcut !== undefined}
-						class:selected={selectedIndex >= 0 && row.index === selectedIndex}
+						class={[
+							'result',
+							{
+								rich: Icon !== undefined || row.item.shortcut !== undefined,
+								selected: selectedIndex >= 0 && row.index === selectedIndex
+							}
+						]}
 						role="option"
 						aria-selected={selectedIndex >= 0 && row.index === selectedIndex}
 						aria-disabled={row.item.disabled ? 'true' : undefined}

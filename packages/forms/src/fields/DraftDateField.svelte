@@ -227,7 +227,7 @@
 {:else}
 	<input
 		type={nativeType}
-		class={className}
+		class={[className, { muted: !!def.readonly }]}
 		id={id ?? def.name}
 		value={text}
 		{min}
@@ -235,7 +235,6 @@
 		step={nativeStep}
 		{disabled}
 		readonly={def.readonly}
-		class:muted={def.readonly}
 		aria-invalid={!!error}
 		aria-required={def.required || undefined}
 		aria-describedby={describedBy}

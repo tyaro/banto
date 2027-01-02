@@ -217,9 +217,10 @@
 
 <div
 	bind:this={root}
-	class="launcher launcher--{position}"
-	class:launcher--vertical={vertical}
-	class:launcher--magnifying={Object.keys(scales).length > 0}
+	class={[
+		`launcher launcher--${position}`,
+		{ 'launcher--vertical': vertical, 'launcher--magnifying': Object.keys(scales).length > 0 }
+	]}
 	role={ariaLabel ? 'group' : undefined}
 	aria-label={ariaLabel}
 >
@@ -245,18 +246,21 @@
 								<li class="launcher__separator" aria-hidden="true"></li>
 							{/if}
 							<li
-								class="launcher__item"
-								class:launcher__item--quiet={isQuiet(item.id)}
-								class:launcher__item--first={item.id === firstId}
-								class:launcher__item--last={item.id === lastId && item.id !== firstId}
+								class={[
+									'launcher__item',
+									{
+										'launcher__item--quiet': isQuiet(item.id),
+										'launcher__item--first': item.id === firstId,
+										'launcher__item--last': item.id === lastId && item.id !== firstId
+									}
+								]}
 								data-launcher-item={item.id}
 								style:--_scale={scales[item.id]}
 								onpointerenter={(event) => onItemEnter(event, item.id)}
 								onpointerleave={() => onItemLeave(item.id)}
 							>
 								<a
-									class="launcher__link"
-									class:launcher__link--active={item.active}
+									class={['launcher__link', { 'launcher__link--active': item.active }]}
 									href={item.href}
 									aria-current={item.active ? 'page' : undefined}
 									onfocus={(event) => onLinkFocus(event, item.id)}

@@ -312,8 +312,7 @@
 					r={hoveredIndex === i ? HOVER_RADIUS : POINT_RADIUS}
 					fill={seriesColorVar(0)}
 					fill-opacity="0.6"
-					class="point"
-					class:hovered={hoveredIndex === i}
+					class={['point', { hovered: hoveredIndex === i }]}
 					onpointerenter={() => (hoveredIndex = i)}
 					onpointerleave={() => (hoveredIndex = null)}
 				/>

@@ -240,19 +240,24 @@
 
 {#if open || leaving}
 	<div
-		class="overlay"
-		class:overlay--drawer={variant === 'drawer'}
-		class:overlay--modal={variant === 'modal'}
-		class:leaving={!open}
+		class={[
+			'overlay',
+			{
+				'overlay--drawer': variant === 'drawer',
+				'overlay--modal': variant === 'modal',
+				leaving: !open
+			}
+		]}
 		inert={!open}
 		role="presentation"
 		onclick={handleOverlayClick}
 		bind:this={overlayEl}
 	>
 		<div
-			class="panel"
-			class:panel--drawer={variant === 'drawer'}
-			class:panel--modal={variant === 'modal'}
+			class={[
+				'panel',
+				{ 'panel--drawer': variant === 'drawer', 'panel--modal': variant === 'modal' }
+			]}
 			bind:this={panelEl}
 			{role}
 			data-layer-inactive={open ? undefined : 'true'}

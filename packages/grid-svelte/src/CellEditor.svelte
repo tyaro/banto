@@ -172,7 +172,7 @@
 	<select
 		bind:this={editorEl}
 		{...common}
-		class:pending
+		class={[common.class, { pending }]}
 		value={selectIndex}
 		onchange={(event) => {
 			// The DOM value is the option's index, so `2` and `'2'` stay apart.
@@ -189,7 +189,7 @@
 		type="checkbox"
 		bind:this={editorEl}
 		{...common}
-		class:pending
+		class={[common.class, { pending }]}
 		checked={!!draft}
 		onclick={(event) => event.stopPropagation()}
 		onchange={(event) => onToggle(event.currentTarget.checked)}
@@ -199,8 +199,7 @@
 	     away from the cell (see the module doc). -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
-		class="cell-editor-host"
-		class:pending
+		class={['cell-editor-host', { pending }]}
 		bind:this={editorRootEl}
 		data-grid-editor
 		oninput={(event) => {
@@ -233,7 +232,7 @@
 		type={nativeType}
 		bind:this={editorEl}
 		{...common}
-		class:pending
+		class={[common.class, { pending }]}
 		min={isTemporal ? min : undefined}
 		max={isTemporal ? max : undefined}
 		step={nativeStep}

@@ -338,12 +338,16 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <div
-	class="shell"
-	class:with-launcher={launcher}
-	class:launcher-top={launcher && launcherPosition === 'top'}
-	class:launcher-left={launcher && launcherPosition === 'left'}
-	class:launcher-right={launcher && launcherPosition === 'right'}
-	class:kiosk={settings.kiosk}
+	class={[
+		'shell',
+		{
+			'with-launcher': launcher,
+			'launcher-top': launcher && launcherPosition === 'top',
+			'launcher-left': launcher && launcherPosition === 'left',
+			'launcher-right': launcher && launcherPosition === 'right',
+			kiosk: settings.kiosk
+		}
+	]}
 >
 	{#if launcher}
 		<ShellLauncher />
@@ -352,7 +356,7 @@
 			<!-- Above 900px Sidebar.svelte is a column, not a drawer: this
 			     wrapper slides it in like its <=900px drawer (§4.9). Hidden
 			     while closed so its links leave the tab order and the a11y tree. -->
-			<div class="menubar-drawer" class:open={overlayOpen}>
+			<div class={['menubar-drawer', { open: overlayOpen }]}>
 				<Sidebar {overlayOpen} drawer {onCountLink} />
 			</div>
 		{:else}
@@ -361,8 +365,7 @@
 		{#if overlayOpen}
 			<button
 				type="button"
-				class="overlay-backdrop"
-				class:wide={menubarWideDrawer}
+				class={['overlay-backdrop', { wide: menubarWideDrawer }]}
 				aria-label={m['shell.closeSidebar']()}
 				onclick={closeOverlay}
 			></button>

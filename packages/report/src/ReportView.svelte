@@ -124,7 +124,7 @@
 	</div>
 
 	<div class="paper-wrap">
-		<div class="paper" class:landscape={orientation === 'landscape'}>
+		<div class={['paper', { landscape: orientation === 'landscape' }]}>
 			<!--
 				`result.html` comes exclusively from this package's own
 				renderReport (core/html.ts), which HTML-escapes every text value

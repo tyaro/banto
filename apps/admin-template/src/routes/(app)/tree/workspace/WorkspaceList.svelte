@@ -49,7 +49,7 @@
 			</thead>
 			<tbody>
 				{#each rows as row (row.id)}
-					<tr class:selected={row.id === selectedRowId}>
+					<tr class={{ selected: row.id === selectedRowId }}>
 						<td>
 							<button
 								type="button"

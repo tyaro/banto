@@ -160,13 +160,13 @@
 					<p class="note">{m['settings.reachPendingNoUrl']()}</p>
 				{/if}
 			{:else if view.kind === 'verified' || view.kind === 'stale'}
-				<p class:reach-verified={view.kind === 'verified'}>
+				<p class={{ 'reach-verified': view.kind === 'verified' }}>
 					{m['settings.reachVerified']()}
 				</p>
 				{#if view.kind === 'stale'}
 					<p class="note">{m['settings.reachStale']()}</p>
 				{/if}
-				<div class:reach-dim={view.kind === 'stale'}>
+				<div class={{ 'reach-dim': view.kind === 'stale' }}>
 					{#each view.records as record, index (`${record.issueId}-${record.at}`)}
 						{#if index === 1}
 							<p class="note">{m['settings.reachOtherRecords']()}</p>

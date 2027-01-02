@@ -263,7 +263,7 @@
 						aria-selected={valid ? (period === selectedPeriod ? 'true' : 'false') : undefined}
 						aria-current={valid && period === todayPeriod ? 'true' : undefined}
 						aria-disabled={valid && !isDisabled(period) ? undefined : 'true'}
-						class:date-picker-period--empty={!valid}
+						class={{ 'date-picker-period--empty': !valid }}
 						onmousedown={(event) => {
 							// A period that cannot be tracked keeps focus on the tracked one.
 							if (isDisabled(period)) event.preventDefault();

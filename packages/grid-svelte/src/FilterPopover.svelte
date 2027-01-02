@@ -208,8 +208,7 @@
 
 <div
 	{id}
-	class="filter-popover"
-	class:filter-popover--range={isRange}
+	class={['filter-popover', { 'filter-popover--range': isRange }]}
 	bind:this={rootEl}
 	role="dialog"
 	aria-label={t.filterAriaLabel(column.header.trim() || column.id)}

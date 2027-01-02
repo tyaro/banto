@@ -28,13 +28,12 @@
 </script>
 
 <textarea
-	class={className}
+	class={[className, { muted: !!def.readonly }]}
 	id={id ?? def.name}
 	value={(value as string | undefined) ?? ''}
 	placeholder={def.placeholder}
 	{disabled}
 	readonly={def.readonly}
-	class:muted={def.readonly}
 	aria-invalid={!!error}
 	aria-required={def.required || undefined}
 	aria-describedby={describedBy}

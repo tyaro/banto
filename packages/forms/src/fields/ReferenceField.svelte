@@ -405,7 +405,7 @@
 	bind:this={inputEl}
 	type="text"
 	role="combobox"
-	class={className}
+	class={[className, { muted: !!def.readonly }]}
 	id={id ?? def.name}
 	value={text}
 	placeholder={def.placeholder}
@@ -413,7 +413,6 @@
 	spellcheck="false"
 	{disabled}
 	readonly={def.readonly}
-	class:muted={def.readonly}
 	aria-autocomplete="list"
 	aria-expanded={listed}
 	aria-controls={listed ? listId : undefined}
@@ -455,9 +454,10 @@
 					<div
 						id={optionId(index)}
 						role="option"
-						class="option"
-						class:option--active={index === active}
-						class:option--value={option.value === value}
+						class={[
+							'option',
+							{ 'option--active': index === active, 'option--value': option.value === value }
+						]}
 						aria-selected={index === active ? 'true' : 'false'}
 						onpointermove={() => {
 							if (active !== index) active = index;
@@ -473,7 +473,7 @@
 			</div>
 		{/if}
 		{#if note}
-			<p class="note" class:note--error={phase === 'error'}>{note}</p>
+			<p class={['note', { 'note--error': phase === 'error' }]}>{note}</p>
 		{/if}
 	</div>
 {/if}

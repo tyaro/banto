@@ -405,8 +405,7 @@
 					</p>
 				{/if}
 				<p
-					class="contrast-note"
-					class:warn={failing}
+					class={['contrast-note', { warn: failing }]}
 					role="status"
 					data-testid="theme-lab-contrast-note"
 				>

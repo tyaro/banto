@@ -550,12 +550,14 @@
 							aria-selected={date === null ? undefined : isSelected(date) ? 'true' : 'false'}
 							aria-current={date !== null && date === today ? 'date' : undefined}
 							aria-disabled={date === null || isSelectable(date) ? undefined : 'true'}
-							class:date-picker-day--outside={date !== null && !isSameMonth(date, month)}
-							class:date-picker-day--empty={date === null}
-							class:date-picker-day--in-range={ranged}
-							class:date-picker-day--range-start={ranged && date === rangeEnds?.[0]}
-							class:date-picker-day--range-end={ranged && date === rangeEnds?.[1]}
-							class:date-picker-day--preview={ranged && !!range?.preview}
+							class={{
+								'date-picker-day--outside': date !== null && !isSameMonth(date, month),
+								'date-picker-day--empty': date === null,
+								'date-picker-day--in-range': ranged,
+								'date-picker-day--range-start': ranged && date === rangeEnds?.[0],
+								'date-picker-day--range-end': ranged && date === rangeEnds?.[1],
+								'date-picker-day--preview': ranged && !!range?.preview
+							}}
 							onmouseenter={onHover && date !== null ? () => onHover(date) : undefined}
 							onmousedown={(event) => {
 								// An empty slot or a day outside [min, max] cannot be focused:

@@ -131,7 +131,7 @@
 {/snippet}
 
 {#snippet dimmedLabel(node: TreeNode<FileData>)}
-	<span class:dimmed={hiddenIds.includes(node.id)}>{node.label}</span>
+	<span class={{ dimmed: hiddenIds.includes(node.id) }}>{node.label}</span>
 {/snippet}
 
 {#snippet visibilityToggle(node: TreeNode<FileData>)}

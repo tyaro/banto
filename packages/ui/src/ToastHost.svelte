@@ -103,14 +103,14 @@
 
 <!-- Live regions: while a modal is open the text is still announced, the buttons are inert (layering.ts). -->
 <div class="toast-host" bind:this={host}>
-	<div class="toast-scroll urgent" class:empty={assertive.length === 0}>
+	<div class={['toast-scroll urgent', { empty: assertive.length === 0 }]}>
 		<div class="toast-group" role="alert" aria-live="assertive">
 			{#each assertive as toast (toast.id)}
 				{@render toastItem(toast)}
 			{/each}
 		</div>
 	</div>
-	<div class="toast-scroll" class:empty={polite.length === 0}>
+	<div class={['toast-scroll', { empty: polite.length === 0 }]}>
 		<div class="toast-group" role="status" aria-live="polite">
 			{#each polite as toast (toast.id)}
 				{@render toastItem(toast)}

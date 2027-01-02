@@ -218,8 +218,7 @@
 		<!-- Off `alnum` an invisible twin keeps the row's wrapping the same in every layout. -->
 		<button
 			type="button"
-			class="key fn"
-			class:ghost={layout !== 'alnum'}
+			class={['key fn', { ghost: layout !== 'alnum' }]}
 			tabindex="-1"
 			aria-hidden={layout !== 'alnum' ? 'true' : undefined}
 			disabled={layout !== 'alnum'}

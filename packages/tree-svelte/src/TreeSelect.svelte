@@ -125,8 +125,7 @@
 
 <button
 	type="button"
-	class="trigger banto-input"
-	class:placeholder={!hasValue}
+	class={['trigger banto-input', { placeholder: !hasValue }]}
 	{id}
 	{disabled}
 	bind:this={triggerEl}

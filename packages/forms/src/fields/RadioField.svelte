@@ -55,11 +55,10 @@
 </script>
 
 <fieldset
-	class={['group', className]}
+	class={['group', className, { muted: !!def.readonly }]}
 	role="radiogroup"
 	aria-invalid={!!error}
 	aria-required={def.required || undefined}
-	class:muted={def.readonly}
 	aria-describedby={describedBy}
 	disabled={isDisabled}
 	onfocusout={handleFocusOut}
@@ -68,9 +67,9 @@
 		{def.label}
 		{#if def.required}<span class="required">*</span>{/if}
 	</legend>
-	<div class="options" class:segmented>
+	<div class={['options', { segmented }]}>
 		{#each def.options ?? [] as option, index (`${typeof option.value}:${option.value}`)}
-			<label class="option" class:segment={segmented}>
+			<label class={['option', { segment: segmented }]}>
 				<input
 					type="radio"
 					name={groupName}

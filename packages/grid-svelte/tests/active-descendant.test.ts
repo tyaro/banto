@@ -219,6 +219,31 @@ describe('BantoGrid aria-activedescendant (#1016)', () => {
 			expect(cellAt(container, 1, 'name').closest<HTMLElement>('.row')!.style.top).toBe('');
 		});
 
+		it("keeps the row's own state classes its own when rowClass returns the same names", async () => {
+			const { container } = render(BantoGrid<Row>, {
+				rows: makeRows(1_000),
+				columns,
+				rowHeight: ROW,
+				selectable: true,
+				rowClass: () => 'outside-window selected custom',
+				getRowId: (row: Row) => row.id
+			});
+			const grid = screen.getByRole('grid');
+			const rowsNow = [...container.querySelectorAll<HTMLElement>('.rows-block > .row')];
+			expect(rowsNow.length).toBeGreaterThan(0);
+			for (const row of rowsNow) {
+				expect(row.classList.contains('custom')).toBe(true);
+				expect(row.classList.contains('selected')).toBe(false);
+				expect(row.classList.contains('outside-window')).toBe(false);
+			}
+			await fireEvent.click(rowsNow[0].querySelector('input[type="checkbox"]')!);
+			expect(container.querySelectorAll('.row.custom.selected')).toHaveLength(1);
+
+			await fireEvent.pointerDown(cellAt(container, 1, 'name'));
+			await scrollTo(grid, 500 * ROW);
+			expect(container.querySelectorAll('.row.custom.outside-window')).toHaveLength(1);
+		});
+
 		it("keeps it below the window too, after the window's rows", async () => {
 			const { container } = render(BantoGrid<Row>, {
 				rows: makeRows(1_000),

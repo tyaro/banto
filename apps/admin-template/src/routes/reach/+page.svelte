@@ -97,8 +97,10 @@
 				<p class="problem" data-reach="noToken">{m['reach.noToken']()}</p>
 			{:else}
 				<p
-					class:problem={pageState.result !== 'recorded'}
-					class:success={pageState.result === 'recorded'}
+					class={{
+						problem: pageState.result !== 'recorded',
+						success: pageState.result === 'recorded'
+					}}
 					data-reach={pageState.result}
 				>
 					{resultText(pageState.result)}

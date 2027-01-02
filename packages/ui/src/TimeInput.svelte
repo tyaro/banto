@@ -378,8 +378,7 @@
 	onfocusout={handleFocusOut}
 >
 	<div
-		class="time-input-field banto-picker-box"
-		class:time-input-field--invalid={invalid}
+		class={['time-input-field banto-picker-box', { 'time-input-field--invalid': invalid }]}
 		bind:this={fieldEl}
 	>
 		<input
@@ -456,9 +455,13 @@
 					data-time={time}
 					aria-selected={time === activeTime ? 'true' : 'false'}
 					aria-disabled={pickable ? undefined : 'true'}
-					class="time-option"
-					class:time-option--active={time === activeTime}
-					class:time-option--value={time === selectedTime}
+					class={[
+						'time-option',
+						{
+							'time-option--active': time === activeTime,
+							'time-option--value': time === selectedTime
+						}
+					]}
 					onpointermove={() => {
 						// The pointer moves the active option (one highlight, the one
 						// aria-activedescendant names); a disabled one is skipped.

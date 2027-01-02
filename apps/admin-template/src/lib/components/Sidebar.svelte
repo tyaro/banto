@@ -118,8 +118,7 @@
 	<div class="nav-row">
 		<a
 			href={resolveAppPath(item.path)}
-			class="nav-item"
-			class:active={isActive(item.path)}
+			class={['nav-item', { active: isActive(item.path) }]}
 			aria-current={isActive(item.path) ? 'page' : undefined}
 			aria-label={name}
 			title={folded ? (name ?? navLabel(item)) : undefined}
@@ -129,8 +128,7 @@
 			{#if badge}
 				<!-- With a link of its own this only keeps the badge's room in the row. -->
 				<span
-					class="nav-badge"
-					class:nav-badge-room={badge.href !== undefined}
+					class={['nav-badge', { 'nav-badge-room': badge.href !== undefined }]}
 					aria-hidden="true"
 					title={badge.href === undefined && !folded ? badge.label : undefined}
 				>
@@ -169,8 +167,7 @@
 	{const badgeCount = $derived(navBadges.count(item.path))}
 	<a
 		href={resolveAppPath(item.path)}
-		class="nav-item"
-		class:active={isActive(item.path)}
+		class={['nav-item', { active: isActive(item.path) }]}
 		aria-current={isActive(item.path) ? 'page' : undefined}
 		title={folded ? navLabel(item) : undefined}
 	>
@@ -188,10 +185,12 @@
 	id="app-sidebar"
 	bind:this={asideEl}
 	inert={drawerClosed}
-	class:collapsed={folded}
-	class:overlay-open={overlayOpen}
-	class:compact={settings.kiosk}
-	class:has-fold={showFold}
+	class={{
+		collapsed: folded,
+		'overlay-open': overlayOpen,
+		compact: settings.kiosk,
+		'has-fold': showFold
+	}}
 >
 	<!-- The logo is decoration, not a link or a toggle. -->
 	<div class="brand">

@@ -38,6 +38,10 @@ describe('standalone fields', () => {
 			});
 			expect(control.id).toBe('custom-id');
 			expect(control.classList.contains('custom-control')).toBe(true);
+			// `muted` is the field's own state: a caller's class does not turn it on.
+			await view.rerender({ class: 'muted custom-control' });
+			expect(control.classList.contains('muted')).toBe(false);
+			expect(control.classList.contains('custom-control')).toBe(true);
 			await view.rerender({ def: { ...def, readonly: true } });
 			expect(control.classList.contains('custom-control')).toBe(true);
 			expect(control.classList.contains('muted')).toBe(true);
