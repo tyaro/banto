@@ -532,6 +532,7 @@ jobs:
           pnpm --filter admin-template check
           pnpm --filter admin-template test
           pnpm lint
+          pnpm --filter admin-template build
           cargo test -p admin-template-core
           cargo test -p admin-template --no-run
 
