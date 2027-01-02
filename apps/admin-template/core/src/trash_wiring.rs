@@ -570,15 +570,22 @@ impl TrashWiring {
 
     /// TESTS ONLY: the first sweep of a row never ends (the later ones are
     /// the usual ones), so a test can drop a purge or a clean-up after the
-    /// row is marked.
+    /// row is marked. `reached` is notified when that first sweep has begun:
+    /// wait for it, not for a time - dropped earlier, the sweep that hangs
+    /// would be the one of [`TrashWiring::run`] itself.
     #[cfg(test)]
     #[allow(dead_code)]
-    pub(crate) fn with_a_first_sweep_that_hangs(mut self) -> Self {
+    pub(crate) fn with_a_first_sweep_that_hangs(
+        mut self,
+        reached: Arc<tokio::sync::Notify>,
+    ) -> Self {
         let hung = Arc::new(AtomicBool::new(false));
         let hang: Sweep = Arc::new(move |_row: PurgedRow, _now: SystemTime| {
             let first = !hung.swap(true, Ordering::SeqCst);
+            let reached = reached.clone();
             Box::pin(async move {
                 if first {
+                    reached.notify_one();
                     std::future::pending::<()>().await;
                 }
                 Ok(Leftovers::default())
