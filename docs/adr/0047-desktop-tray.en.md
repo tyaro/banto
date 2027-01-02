@@ -62,8 +62,8 @@ crate's tests check the order and the behaviour by running the real init scripts
 ### 5. Second starts
 
 The template's `instance_guard.rs` (`raise_main_window`) calls `unminimize`, `show` and `set_focus`, so a window
-hidden to the tray is shown. No change is needed (checked by reading the code; whether it comes to the foreground is
-subject to OS restrictions and has not been checked on a machine).
+hidden to the tray is shown. No change is needed (checked on a Windows machine: the hidden window comes back to
+the foreground. OS restrictions can still keep it from doing so).
 
 ## Consequences
 

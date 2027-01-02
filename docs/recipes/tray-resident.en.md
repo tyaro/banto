@@ -202,6 +202,8 @@ while the dialog may still be open).
 Do not wait inside the cleanup for anything that runs on the main thread (`RunEvent::Exit` is delivered there and
 would block until the deadline).
 
+If the confirmation has gone behind another window, choosing "Quit" again does not bring it to the front.
+
 On macOS, Cmd+Q quits without the confirmation (the `RunEvent::Exit` cleanup still runs).
 
 ## 6. Other features
