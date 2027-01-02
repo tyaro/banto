@@ -214,7 +214,16 @@ fn installer_bundles_the_helper_next_to_the_main_exe() {
         Some("windows/fw-elev-hooks.nsh")
     );
 
+    // English first: it is the fallback for a Windows display language that is
+    // not listed.
+    assert_eq!(
+        nsis["languages"],
+        serde_json::json!(["English", "Japanese"])
+    );
+
     let hooks = include_str!("../../src-tauri/windows/fw-elev-hooks.nsh");
+    // Without the BOM makensis reads the Japanese text in the ANSI code page.
+    assert!(hooks.starts_with('\u{feff}'));
     assert!(hooks.contains("!macro NSIS_HOOK_PREUNINSTALL"));
     assert!(hooks.contains("${BUNDLEID}.lan.tcp.program"));
     // Decision 8: the uninstaller runs the helper it carries (the externalBin
@@ -250,6 +259,10 @@ fn installer_bundles_the_helper_next_to_the_main_exe() {
     // Decision 3: nothing is created at install time.
     assert!(!hooks.contains("firewall-allow"));
     assert!(!hooks.contains("NSIS_HOOK_POSTINSTALL"));
+    // Installing over another version preselects "Do not uninstall", so that
+    // the old uninstaller does not remove the rule by default.
+    assert!(hooks.contains("!macro NSIS_HOOK_PREFINISHPAGE"));
+    assert!(hooks.contains("StrCpy $ReinstallPageCheck 2"));
 }
 
 /// The first `name = "..."` of a TOML fragment.

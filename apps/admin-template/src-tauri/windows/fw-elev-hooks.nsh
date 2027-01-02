@@ -1,4 +1,4 @@
-; NSIS hooks of the Tauri installer (tauri.conf.json bundle.windows.nsis.installerHooks).
+﻿; NSIS hooks of the Tauri installer (tauri.conf.json bundle.windows.nsis.installerHooks).
 ;
 ; Issue #219 stage 2, ADR-0021 decision 3 (docs/adr/0021-firewall-elevated-helper.md):
 ; - Installing creates NO firewall rule. Allowing is an admin's explicit action in the app.
@@ -48,9 +48,37 @@
 ; A build without it (plain `tauri build`) still compiles: its uninstaller only prints
 ; how to remove the rule by hand. The triple is Tauri's MSVC target for ${ARCH}.
 
+; Language: the text the user sees is Japanese when the installer's language is Japanese
+; (LCID 1041), English otherwise. Picked at run time, not with LangString: this file is
+; included before the template's MUI_LANGUAGE lines, and a copy of the template may list
+; other languages. This file must keep its UTF-8 BOM - without it makensis reads the
+; Japanese text in the ANSI code page of the build PC (`tests` of the elev crate check it).
+
 !define FW_ELEV_HOOKS_DIR "${__FILEDIR__}"
 
+!macro FW_ELEV_PRINT EN JA
+  ${If} $LANGUAGE == 1041
+    DetailPrint "${JA}"
+  ${Else}
+    DetailPrint "${EN}"
+  ${EndIf}
+!macroend
+
+; $0 = why the helper did not run.
+!macro FW_ELEV_REASON EN JA
+  ${If} $LANGUAGE == 1041
+    StrCpy $0 "${JA}"
+  ${Else}
+    StrCpy $0 "${EN}"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
+  ; Expanded after the pages and languages: see NSIS_HOOK_PREFINISHPAGE below.
+  !ifndef FW_ELEV_PRESELECT
+    !error "fw-elev-hooks.nsh: the installer template did not expand NSIS_HOOK_PREFINISHPAGE before the sections"
+  !endif
+
   !if "${ARCH}" == "x64"
     !define /redef FW_ELEV_TRIPLE "x86_64-pc-windows-msvc"
   !else if "${ARCH}" == "arm64"
@@ -65,7 +93,7 @@
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
     Push $0
-    DetailPrint "Removing the Windows Firewall rule ${BUNDLEID}.lan.tcp.program (only if this app created it)..."
+    !insertmacro FW_ELEV_PRINT "Removing the Windows Firewall rule ${BUNDLEID}.lan.tcp.program (only if this app created it)..." "Windows ファイアウォールのルール ${BUNDLEID}.lan.tcp.program を削除します（このアプリが作ったものだけ）..."
     ; $0 = the result: the reason it did not run, or the helper's exit code.
     !if /FileExists "${FW_ELEV_SOURCE}"
       InitPluginsDir
@@ -76,31 +104,83 @@
       SetOverwrite lastused
       ${If} ${Errors}
       ${OrIfNot} ${FileExists} "$PLUGINSDIR\${MAINBINARYNAME}-fw-elev.exe"
-        StrCpy $0 "the helper could not be extracted"
+        !insertmacro FW_ELEV_REASON "the helper could not be extracted" "補助プログラムを取り出せませんでした"
       ${Else}
         ClearErrors
         ; nsExec pushes the exit code, or "error" when it could not start the program.
         nsExec::ExecToLog '"$PLUGINSDIR\${MAINBINARYNAME}-fw-elev.exe" firewall-remove-installed "$INSTDIR"'
         Pop $0
         ${If} $0 == "error"
-          StrCpy $0 "not started"
+          !insertmacro FW_ELEV_REASON "not started" "起動できませんでした"
         ${EndIf}
       ${EndIf}
     !else
-      StrCpy $0 "this uninstaller does not carry the helper"
+      !insertmacro FW_ELEV_REASON "this uninstaller does not carry the helper" "このアンインストーラーには補助プログラムが入っていません"
     !endif
     ${If} $0 == 0
-      DetailPrint "The firewall rule was removed (or there was none)."
+      !insertmacro FW_ELEV_PRINT "The firewall rule was removed (or there was none)." "ファイアウォールのルールを削除しました（無かった場合を含みます）。"
     ${Else}
       ; The helper's exit codes: 2 = the main exe in $INSTDIR is not a plain file
       ; under Program Files, 4 = a rule of that name that this app does not own
       ; (e.g. changed by an administrator), others = failed.
-      DetailPrint "The firewall rule could not be removed (result: $0). The uninstall continues."
-      DetailPrint "To remove it by hand, run in an administrator PowerShell:"
+      !insertmacro FW_ELEV_PRINT "The firewall rule could not be removed (result: $0). The uninstall continues." "ファイアウォールのルールを削除できませんでした（結果: $0）。アンインストールは続けます。"
+      !insertmacro FW_ELEV_PRINT "To remove it by hand, run in an administrator PowerShell:" "手で削除するには、管理者の PowerShell で次を実行します:"
       DetailPrint "  Remove-NetFirewallRule -Name '${BUNDLEID}.lan.tcp.program'"
-      DetailPrint "or delete the inbound rule '${BUNDLEID} LAN (TCP-In, program)' (group ${BUNDLEID})"
-      DetailPrint "in 'Windows Defender Firewall with Advanced Security'. Check first that it is the rule you expect."
+      !insertmacro FW_ELEV_PRINT "or delete the inbound rule '${BUNDLEID} LAN (TCP-In, program)' (group ${BUNDLEID})" "または、受信の規則 '${BUNDLEID} LAN (TCP-In, program)'（グループ ${BUNDLEID}）を削除します。"
+      !insertmacro FW_ELEV_PRINT "in 'Windows Defender Firewall with Advanced Security'. Check first that it is the rule you expect." "場所は「セキュリティが強化された Windows Defender ファイアウォール」です。消す前に、目的の規則か確かめてください。"
     ${EndIf}
     Pop $0
   ${EndIf}
+!macroend
+
+; Installing over another version: preselect "Do not uninstall" on Tauri's
+; "already installed" page. Its default, "Uninstall before installing", runs the old
+; uninstaller, whose hook above removes the firewall rule (and LAN clients can no longer
+; connect). The choice stays the user's; an uninstall still removes the rule.
+;
+; This leans on two internals of the template (tauri-cli 2.13.1), so read the generated
+; installer.nsi again after updating Tauri:
+; - `$ReinstallPageCheck` = 2 selects the second option of that page, and `FindWixInstall`
+;   sets `$WixSearchResult` (pages/reinstall.nsh). If one goes away, makensis fails.
+; - This hook is expanded at top level after that page and before MUI_LANGUAGE, which
+;   is what picks up MUI_CUSTOMFUNCTION_GUIINIT. It is meant for the finish page and is
+;   only used here for its position. If it goes away or moves, the build stops with !error.
+; Left alone: the same version (the second option is "Uninstall" there) and a downgrade
+; with allowDowngrades false (the second option is disabled there), an installed version
+; that cannot be read, and an MSI of this app (the page always uninstalls that one).
+!macro NSIS_HOOK_PREFINISHPAGE
+  !ifdef LANG_ENGLISH | LANG_JAPANESE
+    !error "fw-elev-hooks.nsh: NSIS_HOOK_PREFINISHPAGE is expanded after MUI_LANGUAGE, too late for MUI_CUSTOMFUNCTION_GUIINIT"
+  !endif
+  !define FW_ELEV_PRESELECT
+  !define MUI_CUSTOMFUNCTION_GUIINIT PreselectDoNotUninstall
+
+  Function PreselectDoNotUninstall
+    ; As PageReinstall does: an MSI of this app comes first, and is always uninstalled.
+    Call FindWixInstall
+    ${If} $WixSearchResult == ""
+      Push $0
+      Push $1
+      ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
+      ; A version that cannot be read counts as older than any other. Against "", which
+      ; cannot be read either, a readable one gives 1 and an unreadable (or no) one 0.
+      nsis_tauri_utils::SemverCompare $0 ""
+      Pop $1
+      ${If} $1 = 1
+        ; 1 = this installer is newer, 0 = same, -1 = older.
+        nsis_tauri_utils::SemverCompare "${VERSION}" $0
+        Pop $1
+        ${If} $1 = 1
+          StrCpy $ReinstallPageCheck 2
+        ${EndIf}
+        !if "${ALLOWDOWNGRADES}" == "true"
+          ${If} $1 = -1
+            StrCpy $ReinstallPageCheck 2
+          ${EndIf}
+        !endif
+      ${EndIf}
+      Pop $1
+      Pop $0
+    ${EndIf}
+  FunctionEnd
 !macroend
