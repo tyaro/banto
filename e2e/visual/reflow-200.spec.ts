@@ -348,6 +348,59 @@ for (const width of [375, 1280]) {
 	});
 }
 
+// A public viewer and a registered terminal have no user menu, so their role stays in the header.
+for (const [kind, role, chip] of [
+	['publicViewer', 'viewer', { ja: '閲覧者', en: 'Viewer' }],
+	['device_panel', 'editor', { ja: '編集者', en: 'Editor' }]
+] as const) {
+	for (const locale of ['ja', 'en'] as const) {
+		test(`the role of a ${kind} session stays in the header at 200% text (${locale})`, async ({
+			page
+		}) => {
+			await primeLocale(page, locale);
+			await page.route('**/api/**', (route) => {
+				switch (new URL(route.request().url()).pathname) {
+					case '/api/auth/check':
+						return route.fulfill({ status: 401, json: { kind: 'unauthorized' } });
+					case '/api/auth/status':
+						return route.fulfill({ json: { grants: { [kind]: true } } });
+					case `/api/auth/grant/${kind}`:
+						return route.fulfill({ json: { success: true, token: 't' } });
+					case '/api/auth/identity':
+						return route.fulfill({ json: { id: 'x', name: 'x', kind, role } });
+					case '/api/events':
+						return route.fulfill({ status: 204 });
+					default:
+						return route.fulfill({ json: { value: null, revision: '0', rows: [], totalCount: 0 } });
+				}
+			});
+			await page.setViewportSize({ width: 1280, height: 800 });
+			await page.goto('/items');
+			const shown = page.getByRole('banner').getByText(chip[locale], { exact: true });
+			await expect(shown).toBeVisible();
+			await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+			for (const width of [768, 784, 896, 901, 1000, 1024, 1120, 1280]) {
+				await page.setViewportSize({ width, height: 800 });
+				await expect(shown).toBeVisible();
+				await expect
+					.poll(
+						() =>
+							page.evaluate(
+								() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+							),
+						{ message: `${width}px` }
+					)
+					.toBeLessThanOrEqual(0);
+				const [a, b] = [
+					(await shown.boundingBox())!,
+					(await page.getByRole('banner').boundingBox())!
+				];
+				expect(a.x + a.width, `${width}px`).toBeLessThanOrEqual(b.x + b.width);
+			}
+		});
+	}
+}
+
 // No standard KPI has a `sparkline` (an author's tile may), so the markup the strip draws for one
 // is built in the page: what is checked here is the strip's own CSS for it (#1348).
 test('a KPI sparkline is drawn only where its 72px are left beside the number', async ({

@@ -802,6 +802,19 @@ test.describe('Tauri settings drafts (stubbed IPC)', () => {
 		await expect(page).toHaveURL(/\/settings\/appearance$/);
 		await chip.click();
 		await expect(page).toHaveURL(/\/settings\/connectivity$/);
+
+		// Where enlarged text hides the chip, the user menu says the same and leads here too.
+		await page
+			.getByRole('navigation', { name: '設定カテゴリ' })
+			.getByRole('link', { name: '外観・言語' })
+			.click();
+		await expect(page).toHaveURL(/\/settings\/appearance$/);
+		await page.setViewportSize({ width: 1024, height: 800 });
+		await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+		await expect(chip).toBeHidden();
+		await page.getByRole('button', { name: 'ユーザーメニューを開く' }).click();
+		await page.getByRole('menuitem', { name: 'LAN 共有中・接続 3 台', exact: true }).click();
+		await expect(page).toHaveURL(/\/settings\/connectivity$/);
 	});
 });
 

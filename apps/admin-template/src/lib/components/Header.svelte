@@ -330,7 +330,7 @@
 	     state, not a condition to warn about, and its synthetic role is not
 	     an identity worth a chip (owner decision, choiapp-feedback-2026-09
 	     §4.2/§5). -->
-	<div class="status-area">
+	<div class={['status-area', { 'role-only': sessionStore.publicViewer || sessionStore.device }]}>
 		{#if demoMode}
 			<StatusBadge variant="info" label={m['shell.statusDemo']()} />
 		{/if}
@@ -502,9 +502,10 @@
 	}
 
 	/* Enlarged text: at 100% a header this narrow is below 768px, where they are hidden already.
-	   The user menu says the same (`userMenuHeading`, `lanShareLabel`). */
+	   The user menu says the same (`userMenuHeading`, `lanShareLabel`); a viewer or a device has
+	   no user menu, and only its role here, which fits. */
 	@container shell-header (max-width: 26rem) {
-		.status-area {
+		.status-area:not(.role-only) {
 			display: none;
 		}
 	}
