@@ -295,6 +295,8 @@ flowchart BT
 - **対象読者**: パッケージを外す・足すときに「誰が誰を import してよいか」を知りたい人。
 - **フロント**: `@banto/*` 同士に `dependencies` はない（単体ライブラリとしても使える。外部への実行時の依存も、`pdf-viewer-svelte` の `pdfjs-dist` の 1 件だけ。ADR-0041）。依存はすべて `admin-template` が持つ。外すときはアプリ側の依存とデモ配線を切ればよい。
 - **`scan-wedge`・`image-assets`**: パッケージはモノレポにあるが、アプリの `package.json` には入っていない（使うアプリが直接組み込む）。
+  `banto-desktop-tray`（トレイ常駐の窓と終了まわり、ADR-0047）も同じ理由で描いていない: 依存は `banto-exit-once` だけで、
+  テンプレートのアプリは使わない。
 - **`touch-keys-svelte`**: アプリの配線は `/ui-demo` の見本のカードだけ（ルートのレイアウトにホストは置かない。使うアプリがレシピに沿って組み込む）。
 - **`pdf-viewer-svelte`**: アプリの配線は `/ui-demo` の見本のカードと、pdf.js のファイルを配る Vite のプラグイン（`vite.config.ts` の `pdfjsAssets()`）だけ（[ADR-0041](adr/0041-pdf-viewer-package.md)、[レシピ](recipes/pdf-viewer.md)）。
 - **Rust**: 矢印は「依存する先」（下位）。`banto-core` が最下位。`admin-template-core` がサービス＋REST 組み立て、`src-tauri` がその上の Tauri 配線。
