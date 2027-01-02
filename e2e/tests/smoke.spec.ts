@@ -2151,6 +2151,59 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 			}
 			await page.goto('/items');
 			await clearColumnFilter(page, '商品名');
+			// The client grid's row menu.
+			await chooseItemsMode(page, CLIENT_MODE);
+			await applyColumnFilter(page, '商品名', sourceName);
+			// The unchanged copy has the same name: the row is picked by its id.
+			await page
+				.locator('[data-cell-field="id"]', { hasText: new RegExp(`^${sourceId}$`) })
+				.click({ button: 'right' });
+			await expect(menu).toBeVisible();
+			await menu.getByRole('menuitem', { name: '複製', exact: true }).click();
+			await expect(page).toHaveURL(fromUrl);
+			await expect(name).toHaveValue(sourceName);
+			await expect(price).toHaveValue('123');
+
+			// From one source to another while the first is still being read: its
+			// late answer must not reach the second one's form.
+			const otherName = `${sourceName}-別`;
+			const other = (await api('/api/items', 'POST', { name: otherName, price: 7, stock: 8 }))!;
+			createdIds.push(Number(other.id));
+			await goToEmptyForm();
+			await expect(name).toHaveValue('');
+			const held: Route[] = [];
+			await page.route(`**/api/items/${sourceId}`, (route) => {
+				// Only the read: the cleanup's DELETE must go through after a failure.
+				if (route.request().method() !== 'GET') return route.fallback();
+				held.push(route);
+			});
+			const goTo = (href: string) =>
+				page.evaluate((href) => {
+					const link = document.createElement('a');
+					link.href = href;
+					document.body.append(link);
+					link.click();
+					link.remove();
+				}, href);
+			await goTo(`/items/new?from=${sourceId}`);
+			await expect.poll(() => held.length).toBe(1);
+			await goTo(`/items/new?from=${String(other.id)}`);
+			await expect(name).toHaveValue(otherName);
+			const late = page.waitForResponse(
+				(response) => new URL(response.url()).pathname === `/api/items/${sourceId}`
+			);
+			await held[0].continue();
+			await (await late).finished();
+			await page.unroute(`**/api/items/${sourceId}`);
+			// Let the page take the answer in before looking.
+			await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+			await expect(name).toHaveValue(otherName);
+			await expect(price).toHaveValue('7');
+			await expect(page.getByLabel('在庫')).toHaveValue('8');
+
+			await page.goto('/items');
+			await clearColumnFilter(page, '商品名');
+			await chooseItemsMode(page, SERVER_MODE);
 		} finally {
 			dialogs.stop();
 			// Keep the item count at its seed baseline for later scenarios.
@@ -2735,6 +2788,91 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 
 		await bar.getByRole('button', { name: '選択を解除' }).click();
 		await expect(bar).toHaveCount(0);
+	});
+
+	test('4a1. items: rows selected across the server window all reach the CSV, in the list order', async () => {
+		await page.goto('/items');
+		await chooseItemsMode(page, SERVER_MODE);
+		const grid = page.getByRole('grid');
+		const rows = page.getByRole('row').filter({ has: page.locator('[data-resource-open]') });
+		const bar = page.getByRole('group', { name: '一括操作' });
+		// ID descending, so that the file's order is the list's, not the ids'.
+		const idHeader = page.getByRole('columnheader', { name: 'ID' });
+		await expect(rows.nth(2)).toBeVisible();
+		for (const order of ['ascending', 'descending']) {
+			await idHeader.getByText('ID', { exact: true }).click();
+			await expect(idHeader).toHaveAttribute('aria-sort', order);
+		}
+		const scrollTo = (ratio: number) =>
+			grid.evaluate((element, ratio) => {
+				element.scrollTop = (element.scrollHeight - element.clientHeight) * ratio;
+			}, ratio);
+		const picked: string[] = [];
+		const pick = async (row: Locator) => {
+			await expect(row).toBeVisible();
+			const id = await rowItemId(row);
+			await row.getByRole('checkbox').check();
+			picked.push(id);
+			await expect(bar).toContainText(`${picked.length}件を選択中`);
+		};
+		await scrollTo(0);
+		await expect.poll(async () => Number(await rowItemId(rows.nth(0)))).toBeGreaterThan(900);
+		const firstId = await rowItemId(rows.nth(0));
+		const rowById = (id: string) =>
+			rows.filter({
+				has: page.locator('[data-cell-field="id"]', { hasText: new RegExp(`^${id}$`) })
+			});
+		// The end of the list first, then the middle, then the top: the order of
+		// selection is not the order of the list.
+		await scrollTo(1);
+		await expect.poll(async () => Number(await rowItemId(rows.last()))).toBeLessThan(10);
+		await expect(rowById(firstId)).toHaveCount(0);
+		await pick(rows.last());
+		await scrollTo(0.5);
+		await expect
+			.poll(async () => Number(await rowItemId(rows.nth(5))))
+			.toBeLessThan(Number(firstId) - 300);
+		await pick(rows.nth(5));
+		await scrollTo(0);
+		await expect(rowById(firstId)).toBeVisible();
+		await pick(rows.nth(1));
+		await pick(rows.nth(0));
+		// The other two rows are far outside the rendered window by now.
+		await expect(rowById(picked[0])).toHaveCount(0);
+		await expect(rowById(picked[1])).toHaveCount(0);
+
+		const download = page.waitForEvent('download');
+		await chooseItemsMoreAction(page, 'その他の操作', '選択した4件をCSVエクスポート');
+		const [header, ...lines] = fs
+			.readFileSync((await (await download).path())!, 'utf-8')
+			.replace(/^\uFEFF/, '')
+			.trim()
+			.split(/\r?\n/)
+			.map((line) => line.split(','));
+		const expected = [...picked].sort((a, b) => Number(b) - Number(a));
+		expect(lines.map((cells) => cells[0])).toEqual(expected);
+		for (const cells of lines) {
+			const record = await page.evaluate(async (id) => {
+				const token =
+					localStorage.getItem('banto.auth.token') ?? sessionStorage.getItem('banto.auth.token');
+				const response = await fetch(`/api/items/${id}`, {
+					headers: { 'X-Banto-Client': 'banto', Authorization: `Bearer ${token}` }
+				});
+				return (await response.json()) as { name: string; price: number; stock: number };
+			}, cells[0]);
+			const cell = (label: string) => cells[header.indexOf(label)];
+			expect([cell('name'), cell('price'), cell('stock')]).toEqual([
+				record.name,
+				String(record.price),
+				String(record.stock)
+			]);
+		}
+
+		await bar.getByRole('button', { name: '選択を解除' }).click();
+		await expect(bar).toHaveCount(0);
+		// Back to the unsorted list for the scenarios that follow.
+		await idHeader.getByText('ID', { exact: true }).click();
+		await expect(idHeader).not.toHaveAttribute('aria-sort', /ending/);
 	});
 
 	test('4a2. items: bulk edit on the real server writes the values and a history row for each record (#1362)', async () => {
