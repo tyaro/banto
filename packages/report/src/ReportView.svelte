@@ -255,5 +255,11 @@
 			max-width: none;
 			box-shadow: none;
 		}
+
+		/* On paper `@page` above is the margin. The preview's own 12mm (print.css) stands in
+		   for it on screen, and would be added to it here. */
+		.paper > :global(.report-body) {
+			padding: 0;
+		}
 	}
 </style>

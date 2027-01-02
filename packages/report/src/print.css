@@ -36,7 +36,8 @@
 	background: #ffffff;
 	/* Approximates the `@page { margin: 12mm }` ReportView sets for actual
 	   printing (see ReportView.svelte), so the on-screen preview already
-	   shows text sitting where it will land on paper. */
+	   shows text sitting where it will land on paper. ReportView drops it
+	   when printing, where `@page` is the margin. */
 	padding: 12mm;
 	box-sizing: border-box;
 }

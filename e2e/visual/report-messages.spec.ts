@@ -25,6 +25,24 @@ for (const [index, locale] of ['ja', 'en'].entries()) {
 	});
 }
 
+// The preview's 12mm stands in for the paper's margin (`@page`): printed, it would be added to it.
+test('report: the printed text is as wide as the preview, with one margin', async ({ page }) => {
+	await primeThemeAndAuth(page, DIAGONAL_MATRIX[0]);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/items/report');
+	const table = page.locator('.report-body table').first();
+	const width = () => table.evaluate((el) => el.getBoundingClientRect().width);
+	await expect(table).toBeVisible();
+	const mm = 96 / 25.4;
+	expect(Math.abs((await width()) - 186 * mm)).toBeLessThan(1);
+
+	// What A4 leaves inside the two 12mm margins.
+	await page.emulateMedia({ media: 'print' });
+	await page.setViewportSize({ width: Math.round(186 * mm), height: 1000 });
+	await expect(page.locator('.report-body')).toHaveCSS('padding', '0px');
+	expect(Math.abs((await width()) - 186 * mm)).toBeLessThan(1);
+});
+
 // The dock is `position: fixed` (it would print over every page), and the room
 // <main> keeps for it would shift the paper or add a blank page.
 for (const position of ['bottom', 'top', 'left', 'right'] as const) {
