@@ -15,6 +15,7 @@ const tauriCore = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('./resources', () => ({ resources: [] }));
 vi.mock('#lib/toast.svelte.js', () => ({ toastStore: { push: vi.fn() } }));
 vi.mock('#lib/paraglide/messages.js', () => ({ 'connection.recovered': () => 'reconnected' }));
+vi.mock('@lucide/svelte', async () => (await import('../testing/stubIcons')).stubIcons());
 vi.mock('@tauri-apps/api/core', () => ({ invoke: tauriCore.invoke }));
 vi.mock('@banto/admin-core', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@banto/admin-core')>()),

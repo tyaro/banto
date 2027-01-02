@@ -4,7 +4,9 @@
  * records (RBAC at read time, opens the drawer URL).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { goto } from '$app/navigation';
 import type { AppResourceDefinition } from '#lib/resource/types.js';
+import { recentRecordCommands, recordSources } from './recordSearch';
 
 const session = vi.hoisted(() => ({ publicViewer: false, role: 'viewer', authDisabled: false }));
 const getList = vi.hoisted(() => vi.fn());
@@ -23,39 +25,48 @@ vi.mock('@banto/admin-core', async (importOriginal) => ({
 	isCurrentSessionScope: () => true
 }));
 
-const def = (
-	name: string,
-	options: { list?: boolean; nav?: AppResourceDefinition['nav'] } = {}
-): AppResourceDefinition =>
-	({
-		name,
-		label: `${name} label`,
-		path: `/${name}`,
-		schema: { fields: [] },
-		capabilities: { list: options.list ?? true },
-		nav: options.nav
-	}) as AppResourceDefinition;
-
-const navEntry = (extra: Record<string, unknown> = {}) => ({ icon: {}, ...extra });
-
-async function load(defs: AppResourceDefinition[]) {
-	vi.resetModules();
-	vi.doMock('./banto/resources', () => ({ resources: defs }));
-	return import('./recordSearch');
-}
+// One resource list for the whole file, so the module graph is loaded once
+// (navigation.ts builds `navItems` from it at load): a plain one, one that is
+// not listable, an admin-only one, a viewer-public one and one without nav.
+vi.mock('./banto/resources', () => {
+	const def = (name: string, nav?: Record<string, unknown>, list = true) =>
+		({
+			name,
+			label: `${name} label`,
+			path: `/${name}`,
+			schema: { fields: [] },
+			capabilities: { list },
+			nav: nav && { icon: {}, ...nav }
+		}) as unknown as AppResourceDefinition;
+	return {
+		resources: [
+			def('a', {}),
+			def('nolist', {}, false),
+			def('admin', { adminOnly: true }),
+			def('pub', { publicViewer: true }),
+			def('hidden-nav')
+		]
+	};
+});
+// The generated messages and the icon barrel (testing/stubIcons.ts) are
+// thousands of modules each: loading them took most of this file's time and it
+// timed out. No test here looks at a text or an icon. Of the messages only the
+// key used here is given (vitest throws on any other).
+vi.mock('#lib/paraglide/messages.js', () => ({
+	'commandPalette.groupRecentRecords': () => 'recent records'
+}));
+vi.mock('@lucide/svelte', async () => (await import('./testing/stubIcons')).stubIcons());
 
 afterEach(() => {
-	vi.doUnmock('./banto/resources');
-	vi.resetModules();
 	getList.mockReset();
+	vi.mocked(goto).mockReset();
 	recents.list = [];
 	session.publicViewer = false;
 	session.role = 'viewer';
 });
 
-describe('recordSources', { timeout: 30_000 }, () => {
+describe('recordSources', () => {
 	it('makes one source per resource and asks the provider for a few quick-search hits', async () => {
-		const { recordSources } = await load([def('a', { nav: navEntry() as never })]);
 		getList.mockResolvedValue({ rows: [{ id: 7, name: 'Widget' }], totalCount: 1 });
 		const [source] = recordSources();
 		expect(source.id).toBe('records.a');
@@ -72,16 +83,13 @@ describe('recordSources', { timeout: 30_000 }, () => {
 	});
 
 	it('opens the list with ?id= (the drawer)', async () => {
-		const { recordSources } = await load([def('a', { nav: navEntry() as never })]);
 		getList.mockResolvedValue({ rows: [{ id: 'x y', name: 'N' }], totalCount: 1 });
 		const [found] = await recordSources()[0].search('n', new AbortController().signal);
 		await found.run();
-		const { goto } = await import('$app/navigation');
 		expect(goto).toHaveBeenCalledWith('/a?id=x%20y');
 	});
 
 	it('keeps a folded hit: the title need not contain the term as typed (#1357)', async () => {
-		const { recordSources } = await load([def('a', { nav: navEntry() as never })]);
 		const { createInMemoryDataProvider } = await import('@banto/admin-core');
 		const data = createInMemoryDataProvider(
 			{ a: { rows: [{ id: 1, name: 'アブラ缶' }], foldedFields: ['name'] } },
@@ -93,7 +101,6 @@ describe('recordSources', { timeout: 30_000 }, () => {
 	});
 
 	it('drops an answer that arrives after the request was aborted', async () => {
-		const { recordSources } = await load([def('a', { nav: navEntry() as never })]);
 		const controller = new AbortController();
 		getList.mockImplementation(async () => {
 			controller.abort();
@@ -103,44 +110,33 @@ describe('recordSources', { timeout: 30_000 }, () => {
 	});
 
 	it('RBAC: not listable, hidden nav entries and the viewer-public allowlist are not offered', async () => {
-		const { recordSources } = await load([
-			def('open', { nav: navEntry() as never }),
-			def('nolist', { list: false, nav: navEntry() as never }),
-			def('admin', { nav: navEntry({ adminOnly: true }) as never }),
-			def('pub', { nav: navEntry({ publicViewer: true }) as never }),
-			def('hidden-nav')
-		]);
 		const visible = () =>
 			recordSources()
 				.filter((s) => s.visible?.() ?? true)
 				.map((s) => s.id.slice('records.'.length));
 
 		session.role = 'viewer';
-		expect(visible()).toEqual(['open', 'pub', 'hidden-nav']);
+		expect(visible()).toEqual(['a', 'pub', 'hidden-nav']);
 		session.role = 'admin';
-		expect(visible()).toEqual(['open', 'admin', 'pub', 'hidden-nav']);
+		expect(visible()).toEqual(['a', 'admin', 'pub', 'hidden-nav']);
 		session.role = 'viewer';
 		session.publicViewer = true;
 		expect(visible()).toEqual(['pub']);
 	});
 });
 
-describe('recentRecordCommands', { timeout: 30_000 }, () => {
+describe('recentRecordCommands', () => {
 	it('lists the stored records under the recent heading, skipping unknown resources', async () => {
-		const { recentRecordCommands } = await load([def('a', { nav: navEntry() as never })]);
 		recents.list = [
 			{ resource: 'a', id: 3, title: 'Three' },
 			{ resource: 'gone', id: 1, title: 'Gone' }
 		];
 		const commands = recentRecordCommands();
 		expect(commands.map((c) => [c.id, c.title])).toEqual([['record.a.3', 'Three']]);
-		expect(commands[0].group).toBeTruthy();
+		expect(commands[0].group).toBe('recent records');
 	});
 
 	it('a recent record of a resource the session cannot read is not visible (follows the session)', async () => {
-		const { recentRecordCommands } = await load([
-			def('admin', { nav: navEntry({ adminOnly: true }) as never })
-		]);
 		recents.list = [{ resource: 'admin', id: 3, title: 'Secret' }];
 		const [command] = recentRecordCommands();
 		session.role = 'viewer';

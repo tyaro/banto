@@ -1797,8 +1797,16 @@ Host: localhost
 
     #[tokio::test]
     async fn a_stop_handle_does_not_keep_a_dropped_server_serving() {
+        // A loopback address of its own: the tests running alongside take
+        // their ports on 127.0.0.1, and one of them can be handed the port
+        // just closed. macOS has no other one by default.
+        let ip = if cfg!(target_os = "macos") {
+            "127.0.0.1"
+        } else {
+            "127.0.0.5"
+        };
         let server = bind(ServerConfig {
-            bind: "127.0.0.1".to_string(),
+            bind: ip.to_string(),
             port: 0,
         })
         .await

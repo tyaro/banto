@@ -68,6 +68,23 @@ fn local() -> ServerConfig {
     }
 }
 
+// A test that checks a stopped listener is closed puts that listener on a
+// loopback address of its own. The tests running alongside take their ports on
+// 127.0.0.1, and one of them can be handed the port just closed: a connect to
+// 127.0.0.1 would then succeed. macOS has no other loopback address by default
+// (CI runs Linux and Windows).
+const REPLACED_ADDR: &str = own_loopback("127.0.0.2");
+const REQUESTED_STOP_ADDR: &str = own_loopback("127.0.0.3");
+const CLOSE_ALL_ADDR: &str = own_loopback("127.0.0.4");
+
+const fn own_loopback(addr: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        "127.0.0.1"
+    } else {
+        addr
+    }
+}
+
 async fn serve(steps: &TwoSteps) -> RunningServer {
     start(local(), router(steps)).await.expect("start")
 }
@@ -452,11 +469,17 @@ impl axum::serve::Listener for OwnListener {
 
 /// Serves `steps`' router on a new [`OwnListener`], counted against `budget`.
 async fn serve_own(steps: &TwoSteps, budget: WriteBudget) -> (RunningServer, Arc<AtomicUsize>) {
+    serve_own_on("127.0.0.1", steps, budget).await
+}
+
+async fn serve_own_on(
+    ip: &str,
+    steps: &TwoSteps,
+    budget: WriteBudget,
+) -> (RunningServer, Arc<AtomicUsize>) {
     let accepted = Arc::new(AtomicUsize::new(0));
     let listener = OwnListener {
-        inner: tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind"),
+        inner: tokio::net::TcpListener::bind((ip, 0)).await.expect("bind"),
         accepted: accepted.clone(),
     };
     let server = BoundServer::from_listener(listener)
@@ -468,9 +491,17 @@ async fn serve_own(steps: &TwoSteps, budget: WriteBudget) -> (RunningServer, Arc
 
 /// The plain listener and one of the app's own, same router, one budget.
 async fn serve_both(steps: &TwoSteps) -> (RunningServer, RunningServer, WriteBudget) {
+    serve_both_on("127.0.0.1", steps).await
+}
+
+/// [`serve_both`] with the app's own listener on `own_ip`.
+async fn serve_both_on(
+    own_ip: &str,
+    steps: &TwoSteps,
+) -> (RunningServer, RunningServer, WriteBudget) {
     let plain = bind(local()).await.expect("bind").serve(router(steps));
     let budget = plain.write_budget();
-    let (own, _) = serve_own(steps, budget.clone()).await;
+    let (own, _) = serve_own_on(own_ip, steps, budget.clone()).await;
     (plain, own, budget)
 }
 
@@ -558,7 +589,7 @@ async fn each_listener_reports_the_writes_it_left_running() {
 #[tokio::test]
 async fn replacing_one_listener_leaves_the_writes_of_the_other_detached() {
     let steps = TwoSteps::default();
-    let (plain, own, budget) = serve_both(&steps).await;
+    let (plain, own, budget) = serve_both_on(REPLACED_ADDR, &steps).await;
 
     // One write running on each, both without a connection by now.
     disconnect_mid_request(plain.local_addr(), "POST", &steps).await;
@@ -637,7 +668,7 @@ fn request_stop_from_a_thread(server: &RunningServer) {
 #[tokio::test]
 async fn after_a_requested_stop_no_connection_and_no_write_is_accepted() {
     let steps = TwoSteps::default();
-    let (plain, own, _budget) = serve_both(&steps).await;
+    let (plain, own, _budget) = serve_both_on(REQUESTED_STOP_ADDR, &steps).await;
     let own_addr = own.local_addr();
     assert!(!own.stop_handle().is_stop_requested());
 
@@ -731,10 +762,12 @@ async fn writes_left_by_an_earlier_generation_are_not_in_stop_all() {
 
 /// Serves `steps`' router on a new [`OwnListener`], entered in `ledger`.
 async fn serve_in(ledger: &WriteLedger, steps: &TwoSteps) -> RunningServer {
+    serve_in_on("127.0.0.1", ledger, steps).await
+}
+
+async fn serve_in_on(ip: &str, ledger: &WriteLedger, steps: &TwoSteps) -> RunningServer {
     let listener = OwnListener {
-        inner: tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind"),
+        inner: tokio::net::TcpListener::bind((ip, 0)).await.expect("bind"),
         accepted: Arc::default(),
     };
     BoundServer::from_listener(listener)
@@ -774,7 +807,7 @@ async fn a_listener_entered_after_close_all_comes_up_stopped() {
     assert!(ledger.is_closed());
 
     // A generation that was being rebuilt while the app's stop began.
-    let late = serve_in(&ledger, &steps).await;
+    let late = serve_in_on(CLOSE_ALL_ADDR, &ledger, &steps).await;
     assert!(!late.is_serving(), "it is not serving");
     assert!(late.stop_handle().is_stop_requested());
     assert!(

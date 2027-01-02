@@ -14,6 +14,10 @@ import type {
 	SessionKind
 } from '@banto/admin-core';
 import type { LoadTrialOptions } from './messageTrial';
+// Loaded once up front too: the tests import fresh copies (`load`), and the
+// first of them also paid for transforming the whole graph, inside its 5 s
+// timeout. Loading at collection has no timeout.
+import './messageTrial';
 
 const tauri = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: tauri.invoke }));
