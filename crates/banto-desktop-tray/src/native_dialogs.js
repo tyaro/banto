@@ -11,15 +11,24 @@ for (const name of ['confirm', 'alert']) {
 		// On a second run in the same window (navigating away from about:blank, say) our mark is there.
 		if ((own.get ?? own.value)?.[pin] !== name) {
 			console.error(`window.${name} was locked by someone else and cannot be pinned`);
+			// Whatever it returns, `if (!confirm()) return;` might go ahead unconfirmed, and it cannot be
+			// replaced. So the page is not loaded at all: none of its scripts run.
+			if (name === 'confirm') window.stop();
 		}
 		continue;
 	}
-	let fn = window[name];
-	if (!Function.prototype.toString.call(fn).includes('[native code]')) {
-		// Replaced before us (wrong registration order), so the original is gone.
+	let fn;
+	try {
+		fn = window[name];
+	} catch {
+		// A getter that throws: handled as missing.
+	}
+	if (typeof fn !== 'function' || !Function.prototype.toString.call(fn).includes('[native code]')) {
+		// Missing, or replaced before us (wrong registration order), so the original is gone.
 		// Refuse everything rather than go ahead unconfirmed.
 		console.error(`window.${name} was replaced before it could be pinned`);
 		if (name === 'confirm') fn = () => false;
+		else if (typeof fn !== 'function') fn = () => {};
 	}
 	if (name === 'confirm') {
 		// Pages use a synchronous `if (!confirm()) return;`: let only the boolean `true` through.

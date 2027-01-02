@@ -177,6 +177,9 @@ if let Err(err) = banto_desktop_tray::register_dialog(builder)
 なり、`if (!confirm(...)) return;` が常に先へ進む（削除などが確認なしで実行される）。ブラウザでは起きないので
 E2E では見つからない。
 
+ほかの plugin や初期化スクリプトで `window.confirm` を変更できない形にしない。`register_dialog` が守れないので、画面を
+読み込まず、空の窓になる（理由は開発者ツールのコンソールに出る）。
+
 ## 4. × の扱い
 
 - `hide_to_tray_on_close` は、**トレイを作れた後で**呼ぶ（戻る手段の無い隠れた窓を作らない）。
@@ -193,7 +196,8 @@ E2E では見つからない。
 4. `RunEvent::Exit`（`exit` の後、OS のサインアウト・シャットダウン）も**同じ** `ExitCleanupOnce` に合流する
 
 守る仕事があるアプリは、`QuitAdmission` で「終了の確認の印を立てる＋今忙しいかを読む」を、**新しい仕事の受付と
-同じロック**で行う。忙しいかを確認の文言を選ぶときにも読み、`prompt_quit` に渡す。後始末の側は、下ろせない別の
+同じロック**で行う。忙しいかを確認の文言を選ぶときにも読み、`prompt_quit` に渡す。`cancel_quit_confirm` は、
+panic の後にも一時の印を下ろせるようにする（毒された `Mutex` は `PoisonError::into_inner` で開く）。後始末の側は、下ろせない別の
 印を立てる（OS の終了では、確認のダイアログが開いたまま後始末が走る）。
 
 後始末の中で、メインスレッドでの処理を待たない（`RunEvent::Exit` はメインスレッドで呼ばれ、期限まで止まる）。

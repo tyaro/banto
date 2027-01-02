@@ -18,7 +18,10 @@
 //! Tauri hands the plugins' init scripts to the webview in registration order.
 //! In the wrong order `confirm` always returns `false` (nothing goes ahead
 //! unconfirmed). The pinned `confirm` returns `true` only when the original
-//! returns the boolean `true`.
+//! returns the boolean `true`; a missing or broken one is replaced by one that
+//! returns `false`. If other code has already locked `confirm` so that it
+//! cannot be replaced, the page is **not loaded** (`window.stop()`, blank
+//! window, the reason in the console): its scripts could go ahead unconfirmed.
 //!
 //! # Reach
 //!
@@ -74,7 +77,8 @@ mod tests {
         let harness = format!(
             r#"
 const vm = require('node:vm');
-const window = {{ asked: [], errors: [], answer: true, invoked: 0 }};
+const window = {{ asked: [], errors: [], answer: true, invoked: 0, stopped: 0 }};
+window.stop = () => void window.stopped++;
 window.console = {{ error: (m) => void window.errors.push(m) }};
 window.window = window;
 // A bound function's toString says [native code], like the originals.
@@ -230,7 +234,7 @@ process.stdout.write(String(vm.runInContext({probe}, window)));
     }
 
     #[test]
-    fn a_confirm_that_cannot_be_pinned_is_reported() {
+    fn a_confirm_that_cannot_be_pinned_stops_the_page() {
         for shape in [
             "get: () => () => Promise.resolve(true)",
             "writable: false, value: () => Promise.resolve(true)",
@@ -242,11 +246,47 @@ process.stdout.write(String(vm.runInContext({probe}, window)));
             assert_eq!(
                 eval(
                     &[prelude, scripts().remove(0)],
-                    "JSON.stringify([errors, \
+                    "JSON.stringify([stopped, errors, \
                      Object.getOwnPropertyDescriptor(window, 'alert').configurable])"
                 ),
-                r#"[["window.confirm was locked by someone else and cannot be pinned"],false]"#,
+                r#"[1,["window.confirm was locked by someone else and cannot be pinned"],false]"#,
                 "{shape}"
+            );
+        }
+    }
+
+    /// The page goes on only when `confirm` is safe to use.
+    #[test]
+    fn the_page_is_not_stopped_otherwise() {
+        let locked_alert = "Object.defineProperty(window, 'alert', \
+             { configurable: false, writable: false, value: () => {} });";
+        for prelude in ["", "window.confirm = undefined;", locked_alert] {
+            let mut all = vec![prelude.to_string()];
+            // Twice: our own pin is not someone else's lock.
+            all.extend([scripts().remove(0), scripts().remove(0)]);
+            assert_eq!(eval(&all, "stopped"), "0", "{prelude}");
+        }
+    }
+
+    /// Missing, not a function, or unreadable: refused, and the dialog plugin
+    /// after the pin does not get to put its own in place.
+    #[test]
+    fn a_broken_confirm_refuses() {
+        for prelude in [
+            "delete window.confirm;",
+            "window.confirm = undefined;",
+            "window.confirm = true;",
+            "Object.defineProperty(window, 'confirm', \
+             { configurable: true, get() { throw new Error('x'); } });",
+            "Object.defineProperty(window, 'confirm', \
+             { configurable: false, writable: true, value: undefined });",
+        ] {
+            // The plugin's strict-mode assignment throws on a read-only property.
+            let dialog = format!("try {{ {} }} catch {{}}", scripts().remove(1));
+            assert_eq!(
+                eval(&[prelude.into(), scripts().remove(0), dialog], GUARDED),
+                r#"["boolean",false,false]"#,
+                "{prelude}"
             );
         }
     }

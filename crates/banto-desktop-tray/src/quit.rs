@@ -27,6 +27,7 @@
 //! | consent to the idle wording, busy when marked | called | `AskAgain` | **lowered** |
 //! | any other consent | called | `Proceed` | stays up |
 
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// How far "Quit" has got.
@@ -113,7 +114,12 @@ pub trait QuitAdmission {
     /// Idempotent.
     fn begin_quit_confirm(&self) -> bool;
     /// Lowers the temporary mark **only**. A mark the shutdown itself has set
-    /// stays.
+    /// stays. Idempotent.
+    ///
+    /// Also called when either method panicked, so that a mark raised before
+    /// the panic does not refuse new work for good. It must therefore work on a
+    /// lock that a panic has poisoned (`PoisonError::into_inner`); a panic in
+    /// that call is swallowed and the mark may stay up.
     fn cancel_quit_confirm(&self);
 }
 
@@ -147,8 +153,10 @@ impl QuitGate {
     /// [`QuitAdmission::cancel_quit_confirm`] is called under the same lock.
     ///
     /// Lock order is this gate, then whatever `admission` locks: `admission`
-    /// must not call back into the gate. If it panics, the gate goes back to
-    /// [`QuitPhase::Idle`] so that "Quit" can be chosen again.
+    /// must not call back into the gate. If it panics, the temporary mark is
+    /// lowered ([`QuitAdmission::cancel_quit_confirm`]) and the gate goes back
+    /// to [`QuitPhase::Idle`], so that "Quit" can be chosen again; the panic then
+    /// goes on to the caller.
     pub fn answer(
         &self,
         confirmed: bool,
@@ -160,12 +168,19 @@ impl QuitGate {
                 // Cancel or late answer: no mark. `now_busy` is not used here.
                 return decide_answer(phase, confirmed, prompted_busy, false);
             }
-            let now_busy = admission.begin_quit_confirm();
-            let (next, decision) = decide_answer(phase, confirmed, prompted_busy, now_busy);
-            if decision == QuitAnswerDecision::AskAgain {
-                admission.cancel_quit_confirm();
-            }
-            (next, decision)
+            let asked = catch_unwind(AssertUnwindSafe(|| {
+                let now_busy = admission.begin_quit_confirm();
+                let (next, decision) = decide_answer(phase, confirmed, prompted_busy, now_busy);
+                if decision == QuitAnswerDecision::AskAgain {
+                    admission.cancel_quit_confirm();
+                }
+                (next, decision)
+            }));
+            asked.unwrap_or_else(|panic| {
+                // The mark may be up already.
+                let _ = catch_unwind(AssertUnwindSafe(|| admission.cancel_quit_confirm()));
+                resume_unwind(panic)
+            })
         })
     }
 
@@ -434,5 +449,59 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(gate.phase(), QuitPhase::Idle);
         assert_eq!(gate.request(), QuitRequestDecision::ShowPrompt);
+    }
+
+    /// Panics after raising the mark, or on the first try to lower it. Like a
+    /// real app's, the marks live in a mutex that the panic poisons.
+    struct PanicsWithMarkUp {
+        /// (temporary mark, the shutdown's own mark)
+        marks: Mutex<(bool, bool)>,
+        in_cancel: AtomicBool,
+    }
+
+    impl QuitAdmission for PanicsWithMarkUp {
+        fn begin_quit_confirm(&self) -> bool {
+            let mut marks = self.marks.lock().unwrap_or_else(PoisonError::into_inner);
+            marks.0 = true;
+            assert!(self.in_cancel.load(SeqCst), "begin panics");
+            true
+        }
+        fn cancel_quit_confirm(&self) {
+            let mut marks = self.marks.lock().unwrap_or_else(PoisonError::into_inner);
+            assert!(!self.in_cancel.swap(false, SeqCst), "cancel panics once");
+            marks.0 = false;
+        }
+    }
+
+    /// New work must not stay refused after a panic with the mark up, and the
+    /// shutdown's own mark is not touched.
+    #[test]
+    fn a_panic_with_the_mark_up_lowers_it() {
+        for in_cancel in [false, true] {
+            for shutting_down in [false, true] {
+                let admission = PanicsWithMarkUp {
+                    marks: Mutex::new((false, shutting_down)),
+                    in_cancel: AtomicBool::new(in_cancel),
+                };
+                let gate = QuitGate::new();
+                gate.request();
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    // Idle wording while busy: `AskAgain`, which calls cancel.
+                    gate.answer(true, false, &admission)
+                }));
+                assert!(result.is_err(), "in_cancel={in_cancel}");
+                let marks = *admission
+                    .marks
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                assert_eq!(marks, (false, shutting_down), "in_cancel={in_cancel}");
+                // Quit, then cancel: still accepting work.
+                assert_eq!(gate.request(), QuitRequestDecision::ShowPrompt);
+                assert_eq!(
+                    gate.answer(false, false, &admission),
+                    QuitAnswerDecision::Cancelled
+                );
+            }
+        }
     }
 }

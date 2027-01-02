@@ -54,7 +54,8 @@ plugin としては登録しない。
 このプラグインは、登録しただけで全部の窓の `window.confirm` を Promise を返す関数に差し替える。画面の
 `if (!window.confirm(...)) return;` は常に先へ進み、削除などが確認なしで実行される。`register_dialog` は、WebView の
 本来の `confirm`・`alert` に固定する plugin を**先に**、dialog の plugin を後に登録する。固定した `confirm` は、本来の
-関数が真偽値の `true` を返したときだけ `true`。順と中身は crate の試験（実物の init script を node で走らせる）が見る。
+関数が真偽値の `true` を返したときだけ `true`。無い・壊れている `confirm` は、常に `false` を返すものにする。ほかの
+コードが先に `confirm` を変更できない形にしていたら、画面を読み込まない（空の窓になり、理由をコンソールに出す）。順と中身は crate の試験（実物の init script を node で走らせる）が見る。
 
 ### 5. 2 つ目の起動との関係
 

@@ -178,6 +178,9 @@ if let Err(err) = banto_desktop_tray::register_dialog(builder)
 return a Promise, so `if (!confirm(...)) return;` always goes ahead (deletes and the like run without confirmation).
 It does not happen in a browser, so E2E tests do not find it.
 
+Do not lock `window.confirm` from another plugin or init script. `register_dialog` cannot protect it then, so the page
+is not loaded and the window stays blank (the reason is in the developer tools console).
+
 ## 4. The close button
 
 - Call `hide_to_tray_on_close` **after the tray has been built**, so that no window is hidden without a way back.
@@ -196,7 +199,8 @@ It does not happen in a browser, so E2E tests do not find it.
 
 An app with work to protect implements `QuitAdmission` so that "raise the mark that quit is being confirmed and read
 whether it is busy" happens **under the same lock that accepts new work**. Also read whether it is busy when choosing
-the wording, and pass it to `prompt_quit`. The cleanup sets a separate mark that nothing clears (on OS exit it runs
+the wording, and pass it to `prompt_quit`. `cancel_quit_confirm` must be able to lower the temporary mark after a panic
+too (open a poisoned `Mutex` with `PoisonError::into_inner`). The cleanup sets a separate mark that nothing clears (on OS exit it runs
 while the dialog may still be open).
 
 Do not wait inside the cleanup for anything that runs on the main thread (`RunEvent::Exit` is delivered there and
