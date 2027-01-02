@@ -14,6 +14,7 @@
 	import Header from '#lib/components/Header.svelte';
 	import ConnectionBanner from '#lib/components/ConnectionBanner.svelte';
 	import MessageTrialBand from '#lib/components/MessageTrialBand.svelte';
+	import CountLinkAnnouncer from '#lib/components/CountLinkAnnouncer.svelte';
 	import Sidebar from '#lib/components/Sidebar.svelte';
 	import ShellLauncher from '#lib/components/ShellLauncher.svelte';
 	import { settings } from '#lib/settings.svelte.js';
@@ -231,6 +232,13 @@
 		drawer.close();
 	}
 
+	// The link may lead to the page already open: say what it opened (#1366).
+	let countLinkAnnouncer: ReturnType<typeof CountLinkAnnouncer> | undefined;
+	function onCountLink(href: string, text: string): void {
+		closeOverlay();
+		countLinkAnnouncer?.expect(href, text);
+	}
+
 	function toggleOverlay(): void {
 		drawer.toggle();
 	}
@@ -342,10 +350,10 @@
 			     wrapper slides it in like its <=900px drawer (§4.9). Hidden
 			     while closed so its links leave the tab order and the a11y tree. -->
 			<div class="menubar-drawer" class:open={overlayOpen}>
-				<Sidebar {overlayOpen} drawer onCountLink={closeOverlay} />
+				<Sidebar {overlayOpen} drawer {onCountLink} />
 			</div>
 		{:else}
-			<Sidebar {overlayOpen} onCountLink={closeOverlay} />
+			<Sidebar {overlayOpen} {onCountLink} />
 		{/if}
 		{#if overlayOpen}
 			<button
@@ -375,6 +383,8 @@
 		</main>
 	</div>
 </div>
+
+<CountLinkAnnouncer bind:this={countLinkAnnouncer} />
 
 {#if commandPaletteStore.open}
 	<!-- The host only lets the Ctrl+K command find the palette's dialog (its

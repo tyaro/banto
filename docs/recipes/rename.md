@@ -39,7 +39,8 @@ Banto は**コピーして使う**前提のテンプレート（[template-scope.
 - `apps/admin-template/src-tauri/tauri.conf.json` の `productName`/`identifier`
   （`dev.banto.admin` を自分の逆順ドメイン識別子に）・`app.windows[0].title`
 - アプリ内の表示文言（`src/app.html` の `<title>`、`src/lib/components/Sidebar.svelte`・
-  `src/lib/banto/loginBrand.ts` のブランド名）と、E2E のログイン見出しアサーション
+  `src/lib/banto/loginBrand.ts` のブランド名。画面ごとのタブの題名の「- <アプリ名>」も
+  この `loginBrand.name`）と、E2E のログイン見出しアサーション
 - OS keyring のサービス名: `apps/admin-template/src-tauri/src/keyring_store.rs` の
   `SERVICE_NAME`（既定 `"dev.banto.admin-template"` → `--identifier` の値。手動でやる場合に
   見落とすと、新アプリの資格情報が旧テンプレートの keyring 識別子のまま同居する）
