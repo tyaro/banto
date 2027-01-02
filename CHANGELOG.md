@@ -22,6 +22,34 @@
 
 ## [Unreleased]
 
+## [17.0.1] - 2027-01-02
+
+画面を移ってもスクリーンリーダーが何も読まなかった不具合を直した修正版です。公開の API・DB・設定の変更はありません。
+
+### 下流での取り込み
+
+- **A（共通パッケージ・クレート）**。コードの変更はありません。Git 依存は `v17.0.1` に揃えられます。
+- **B（コピーしたテンプレート）**。不具合はテンプレート側にあるため、**タグを上げるだけでは直りません**。画面ごとの題名は `src/lib/documentTitle.ts`（と試験）・`src/routes/+layout.svelte`・`src/lib/navigation.ts` を、ナビの件数（v17.0.0、#1366）を使うアプリは加えて `src/lib/components/CountLinkAnnouncer.svelte`・`src/lib/countLinkAnnouncement.ts`（と試験）・`src/lib/components/Sidebar.svelte`・`src/routes/(app)/+layout.svelte` を取り込んでください。**ブラウザーのタブの表示も「<画面名> - <アプリ名>」に変わります。**
+- **C（DB・設定）**。変更はありません。[更新手順・例 33](docs/upgrading.md#例-33-v1700--v1701画面ごとの題名と読み上げ) と [下流の追従メモ](docs/downstream-notes.md#v1701) を参照してください。
+
+### 変更と検証の記録
+
+- fix(admin-template): 画面ごとに `document.title`（「<画面名> - Banto」）を付ける。題名が常に
+  `Banto` だったため、画面を移っても SvelteKit の読み上げの文が変わらず、スクリーンリーダーが何も
+  読まなかった（WCAG 2.4.2、#1518）。
+  ナビの件数のリンクで、すでに開いている一覧を絞ったときは題名が変わらないので、項目の名前と件数を読む
+  （`CountLinkAnnouncer.svelte`）。
+  - **消費側への注意**: 移動の後は読み上げの領域（`#svelte-announcer`）に画面名が入るので、
+    e2e の `getByText('商品')` のような部分一致が 2 件に当たることがある（`main` の中に絞るか `exact` にする）。
+    `<svelte:head><title>` を持つ独自の画面は、`src/lib/documentTitle.ts` の `OWN_TITLE` に
+    ルートを足さないと、ルートのレイアウトの題名に上書きされ得る。
+  - **B（コピーしたテンプレート）**: `src/lib/documentTitle.ts`（と試験）、`src/routes/+layout.svelte`、
+    `src/lib/navigation.ts`（`BRAND` の export）、`e2e/visual/document-title.spec.ts`、`e2e/demo/count-link-announcement.spec.ts`、`e2e/visual/app-name.ts`、
+    `e2e/visual/message-trial.spec.ts`、
+    `src/lib/components/CountLinkAnnouncer.svelte`、`src/lib/countLinkAnnouncement.ts`（と試験）、`Sidebar.svelte`（`onCountLink` が押した操作と文を渡す）、
+    `src/routes/(app)/+layout.svelte`。
+- chore(fixtures): 外部利用 fixture の参照先を `v17.0.0` に更新して `@banto/comments` を足し、[17.0.0] に検証結果を追記した（#1515）。
+
 ## [17.0.0] - 2027-01-02
 
 **v17.0.0 — 入力の検証で断られたときの通知に、固定の文「validation failed」ではなく、サーバーが書いた理由が出るようになりました。あわせて、レコードのコメント、一覧のまとめて編集、検索の表記ゆれ、ナビの件数、チャートの「表で見る」を足しました。** 版の種類: major（破壊的）。公開 API の削除・改名はありません。major にした理由は次の 1 つです。
