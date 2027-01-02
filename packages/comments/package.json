@@ -1,6 +1,6 @@
 {
   "name": "@banto/comments",
-  "version": "17.0.0",
+  "version": "17.0.1",
   "description": "Banto comments: comments panel of one record (Svelte 5 Runes UI), spec docs/design/record-comments-design.md §4.5",
   "license": "MIT",
   "repository": {
