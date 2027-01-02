@@ -43,6 +43,7 @@
     "e2e:visual-ui": "playwright test --config=e2e/playwright.config.ts --project=visual-ui",
     "e2e:demo": "playwright test --config=e2e/playwright.config.ts --project=demo",
     "e2e:public-viewer": "playwright test --config=e2e/playwright.config.ts --project=public-viewer --project=public-viewer-login",
+    "e2e:cross-browser": "playwright test --config=e2e/playwright.config.ts --project=cross-firefox --project=cross-webkit",
     "e2e:add-resource": "playwright test --config=e2e/playwright.config.ts --project=add-resource",
     "e2e:touch-keys": "playwright test --config=packages/touch-keys-svelte/tests/browser/playwright.config.ts",
     "bench": "pnpm --recursive --if-present bench",
