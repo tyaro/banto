@@ -623,10 +623,13 @@ jobs:
           printf '%s\n' "$password" > "$work/password"
           "$BANTO_TEST_PG_BIN/initdb" -D "$BANTO_TEST_PG_DATA" -U postgres -E UTF8 --locale=C \
             --auth=scram-sha-256 --pwfile="$work/password"
+          # Keep the port below Linux's ephemeral range (32768-60999): an outgoing
+          # connection of an earlier step could already hold a port inside it.
+          # cleanup removes the log, so print it here when the start fails.
           "$BANTO_TEST_PG_BIN/pg_ctl" start -D "$BANTO_TEST_PG_DATA" -l "$work/server.log" \
-            -o "-h 127.0.0.1 -p 55432 -k $work" -w
-          export BANTO_TEST_PG_URL="postgres://postgres:$password@127.0.0.1:55432/postgres?sslmode=disable"
-          printf '127.0.0.1:55432:*:postgres:%s\n' "$password" > "$BANTO_TEST_PG_PASSFILE"
+            -o "-h 127.0.0.1 -p 25432 -k $work" -w || { cat "$work/server.log"; exit 1; }
+          export BANTO_TEST_PG_URL="postgres://postgres:$password@127.0.0.1:25432/postgres?sslmode=disable"
+          printf '127.0.0.1:25432:*:postgres:%s\n' "$password" > "$BANTO_TEST_PG_PASSFILE"
           cargo test -p admin-template-core --features postgres --test pg_attachments pg_backup_round_trip
 
       # ADR-0042（Issue #1195 段 B6c）: 参加のアプリ向けの土台だけの migration の組
