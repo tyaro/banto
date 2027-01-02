@@ -43,6 +43,29 @@ for (const path of ['/items', '/dashboard']) {
 		expect(widths.scroll, (await stray(page)).join('\n')).toBeLessThanOrEqual(widths.client);
 	});
 }
+// The header's row did not fit between 768px and about 1232px: the sidebar takes its part
+// from 901px, and the media queries do not follow the text size.
+for (const locale of ['ja', 'en']) {
+	test(`/dashboard does not scroll sideways from 768px to 1280px at 200% text (${locale})`, async ({
+		page
+	}) => {
+		await primeLocale(page, locale);
+		await open(page, '/dashboard', 768);
+		for (const width of [768, 784, 896, 901, 912, 1000, 1024, 1120, 1211, 1232, 1248, 1280]) {
+			await page.setViewportSize({ width, height: 800 });
+			await expect
+				.poll(
+					() =>
+						page.evaluate(
+							() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+						),
+					{ message: `${width}px`, timeout: 2_000 }
+				)
+				.toBeLessThanOrEqual(0);
+		}
+	});
+}
+
 // #1348: the dashboard's KPI strip stands four in a row or two by two, and the month the data
 // only partly covers is said, not drawn. Numbers only, like the rest of this file.
 async function openDashboard(page: Page, width: number): Promise<void> {
@@ -235,6 +258,38 @@ for (const width of [1440, 1211, 375]) {
 				expect(rows[i].top, rows[i].shown).toBeGreaterThanOrEqual(rows[i - 1].bottom);
 			}
 		}).toPass();
+	});
+}
+
+// With enlarged text the names' margin may take more than 40% of the chart, so that they can
+// still be told apart, and none of them leaves the drawing.
+for (const width of [375, 1280]) {
+	test(`the stacked stock chart's names can be told apart at ${width}px and 200% text`, async ({
+		page
+	}) => {
+		await open(page, '/dashboard', width);
+		const chart = page.getByLabel('カテゴリ別・価格帯別の在庫を積み上げた棒グラフ');
+		const labels = chart.locator('text.tick-label[dominant-baseline="middle"]');
+		await expect(labels).toHaveCount(5);
+		await expect(async () => {
+			const names = await labels.evaluateAll((texts) =>
+				texts.map((text) => ({
+					shown: [...text.childNodes]
+						.filter((node) => node.nodeType === Node.TEXT_NODE)
+						.map((node) => node.textContent)
+						.join('')
+						.trim(),
+					outside:
+						text.closest('svg')!.getBoundingClientRect().left - text.getBoundingClientRect().left
+				}))
+			);
+			expect(new Set(names.map((name) => name.shown)).size).toBe(5);
+			for (const name of names) {
+				// Whole, or at least two characters before the ellipsis.
+				expect(name.shown).not.toMatch(/^.?…$/u);
+				expect(name.outside, name.shown).toBeLessThanOrEqual(0.5);
+			}
+		}).toPass({ timeout: 5_000 });
 	});
 }
 

@@ -6,7 +6,8 @@ import {
 	rightMarginForTicks,
 	rightMarginForLastTick,
 	rightMarginForBandLabel,
-	fitBandLabels
+	fitBandLabels,
+	leftMarginForCategoryNames
 } from '../src/core/labels';
 import { thinCategoryLabels } from '../src/core/ticks-time';
 // @ts-expect-error -- Vite ?raw import; this package has no vite/client or node types
@@ -360,5 +361,30 @@ describe('rightMarginForLastTick at the touch font (16px)', () => {
 		const touch = rightMarginForLastTick('2026-11-17', { fontSize: 16 });
 		expect(touch).toBeGreaterThan(16);
 		expect(touch).toBeGreaterThan(std);
+	});
+});
+
+describe('leftMarginForCategoryNames (horizontal bar names)', () => {
+	const names = ['オレンジジュース', 'アップルジュース'];
+
+	it('is leftMarginFor up to a 16px label', () => {
+		for (const fontSize of [11, 14.86, 16]) {
+			for (const totalWidth of [0, 158, 213, 600]) {
+				const options = { fontSize, totalWidth };
+				expect(leftMarginForCategoryNames(names, options)).toBe(leftMarginFor(names, options));
+			}
+		}
+	});
+
+	it('takes up to 55% of the width for enlarged text', () => {
+		expect(leftMarginForCategoryNames(names, { fontSize: 20, totalWidth: 200 })).toBe(95);
+		expect(leftMarginForCategoryNames(names, { fontSize: 24, totalWidth: 200 })).toBe(110);
+		expect(leftMarginForCategoryNames(names, { fontSize: 30, totalWidth: 200 })).toBe(110);
+	});
+
+	it('still stops at the width the longest name needs', () => {
+		expect(leftMarginForCategoryNames(['緑茶'], { fontSize: 30, totalWidth: 600 })).toBe(
+			leftMarginFor(['緑茶'], { fontSize: 30 })
+		);
 	});
 });

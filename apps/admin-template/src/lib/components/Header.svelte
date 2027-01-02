@@ -425,6 +425,9 @@
 
 <style>
 	header {
+		/* The narrow-header rules below are in rem, so they follow the text size, which the
+		   viewport media queries do not (200% text, WCAG 1.4.4). */
+		container: shell-header / inline-size;
 		/* Pinned while the page body scrolls (choiapp-feedback-2026-09 §2;
 		   Sidebar.svelte's aside is sticky for the same reason). z-index sits
 		   above in-page floats (grid popovers/dock windows stay <= 30) and
@@ -477,6 +480,13 @@
 	@media (min-width: 768px) {
 		.status-area {
 			display: flex;
+		}
+	}
+
+	/* Enlarged text: at 100% a header this narrow is below 768px, where they are hidden already. */
+	@container shell-header (max-width: 26rem) {
+		.status-area {
+			display: none;
 		}
 	}
 
@@ -605,6 +615,17 @@
 	}
 
 	@media (max-width: 768px) {
+		.search-pill {
+			display: none;
+		}
+
+		.search-icon-only {
+			display: block;
+		}
+	}
+
+	/* Enlarged text: the pill does not fit the row, so the icon stands in. */
+	@container shell-header (max-width: 30rem) {
 		.search-pill {
 			display: none;
 		}

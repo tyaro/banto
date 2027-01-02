@@ -18,7 +18,7 @@
 	import { seriesTable } from './core/table';
 	import { seriesColorVar } from './core/color';
 	import {
-		leftMarginFor,
+		leftMarginForCategoryNames,
 		leftMarginForFirstLabel,
 		fitBandLabels,
 		originLabelsCollide,
@@ -132,7 +132,8 @@
 
 	// Default margins are label-aware in horizontal mode: the left margin
 	// grows to fit the longest category name (end-anchored at innerLeft - 8,
-	// clamped so one long name can't crush the plot), and the right margin
+	// clamped so one long name can't crush the plot;
+	// the clamp is wider when the text is enlarged), and the right margin
 	// reserves half the LAST bottom value-tick label (middle-anchored, so
 	// half of it overhangs the plot's right edge). Both are estimates from
 	// `core/labels.ts` and can be overridden per side via the `margins` prop.
@@ -159,7 +160,7 @@
 					bottom: 26,
 					// The first value tick is middle-anchored on the plot's left edge: reserve half of it.
 					left: Math.max(
-						leftMarginFor(
+						leftMarginForCategoryNames(
 							categories.map((cat) => String(cat ?? '')),
 							{ fontSize: tickFontSize, totalWidth: plotWidth }
 						),

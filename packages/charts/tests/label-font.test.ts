@@ -410,7 +410,7 @@ describe('chart wiring', () => {
 		expect(src).toMatch(/\{@attach \w+ === 0 \? track\w+Font : null\}/);
 		const calls =
 			src.match(
-				/(leftMarginFor(Ticks|FirstLabel)?|rightMarginFor(Ticks|LastTick|BandLabel)|fitBandLabels|thinValueLabels|originLabelsCollide|horizontalOriginLabelsCollide)\(/g
+				/(leftMarginFor(Ticks|FirstLabel|CategoryNames)?|rightMarginFor(Ticks|LastTick|BandLabel)|fitBandLabels|thinValueLabels|originLabelsCollide|horizontalOriginLabelsCollide)\(/g
 			) ?? [];
 		const withFont = src.match(/fontSize: \w+FontSize/g) ?? [];
 		expect(calls.length).toBeGreaterThan(0);
@@ -423,7 +423,7 @@ describe('chart wiring', () => {
 			const src = SOURCES[name];
 			const calls =
 				src.match(
-					/(leftMarginFor(Ticks)?|rightMarginFor(Ticks|LastTick|BandLabel))\([\s\S]*?\}\s*\)/g
+					/(leftMarginFor(Ticks|CategoryNames)?|rightMarginFor(Ticks|LastTick|BandLabel))\([\s\S]*?\}\s*\)/g
 				) ?? [];
 			for (const call of calls) expect(call).toContain('totalWidth: plotWidth');
 			if (calls.length > 0) expect(src).toContain('bind:width={plotWidth}');
