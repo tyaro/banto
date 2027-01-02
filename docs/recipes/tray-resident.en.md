@@ -143,6 +143,7 @@ fn clean_up(app: &AppHandle) {
     };
     exit.0.run_or_wait((), EXIT_BUDGET, |_deadline| {
         // Stop your work here, giving up at `_deadline`.
+        // It runs on a thread of its own: `move` in a clone of what it needs (`app.clone()`).
     });
 }
 ```
