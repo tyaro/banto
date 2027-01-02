@@ -95,10 +95,10 @@ export function savingUsualTitles(
 	if (!languageWasTried()) return provider;
 	const wrapped: LayoutSettings = {
 		get: (key) => provider.get(key),
-		set: (key, value, options) => provider.set(key, usualPanelTitles(value, titleOf), options)
+		set: (key, value, ...rest) => provider.set(key, usualPanelTitles(value, titleOf), ...rest)
 	};
 	if (typeof provider.remove === 'function') {
-		wrapped.remove = (key, options) => provider.remove!(key, options);
+		wrapped.remove = (key, ...rest) => provider.remove!(key, ...rest);
 	}
 	if (typeof provider.sessionGuard === 'function') {
 		wrapped.sessionGuard = () => provider.sessionGuard!();

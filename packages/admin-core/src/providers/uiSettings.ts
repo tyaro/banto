@@ -64,9 +64,10 @@
  *   as a 401), so callers never treat an unsent value as saved.
  * - Key validation still fails immediately, at the call.
  * - HTTP only: an unconditional write with `keepalive: true` (sent while the page is being left)
- *   does not wait in the queue - a queued request would never leave. It is sent at once, takes
- *   the place of the unconditional writes still waiting (they settle with its outcome), and the
- *   writes after it wait for it. It can overtake the one already in flight.
+ *   does not wait for the one in flight - a queued request would never leave. It is sent at once,
+ *   supersedes the unconditional `set`s still waiting, and the writes after it wait for it. It can
+ *   overtake the one in flight. With a `remove`, a conditional write or another session's write
+ *   waiting, it keeps its place in the queue instead: those are never skipped or reordered.
  *
  * - `get` is not session-checked by itself (it sends with whatever session is
  *   current when it is sent). A caller that carries a read into a later write
@@ -99,8 +100,8 @@ export interface UiSettingWriteOptions {
 	/**
 	 * Send the write so that it survives the page (`pagehide`: reload, closing the tab). The HTTP
 	 * provider passes it to `fetch` for an unconditional write whose body fits the browser's
-	 * 64 KiB `keepalive` limit, and sends at once (see the file header); a larger or refused one
-	 * is a normal request. Tauri / localStorage ignore it.
+	 * 64 KiB `keepalive` limit, and sends at once (see the file header); a larger one is a normal
+	 * request. Tauri / localStorage ignore it.
 	 */
 	keepalive?: boolean;
 }
@@ -267,15 +268,22 @@ function serializeWrites(
 			: inner.set(key, item.value, item.ifRevision, item.keepalive);
 	}
 
+	/** Whether all that waits is what a newer write supersedes anyway: `set`s of the same session. */
+	function canOvertake(entry: QueuedWrite, queue: QueuedWrite[]): boolean {
+		return queue.every(
+			(write) =>
+				write.value !== null && write.ifRevision === undefined && write.token === entry.token
+		);
+	}
+
 	/** Send `entry` now, although a write for `key` is in flight (the page is being left). */
 	function sendNow(key: string, entry: QueuedWrite, queue: QueuedWrite[]): void {
 		if (shouldDrop(entry)) {
 			entry.reject(new ProviderError({ kind: 'unauthorized' }));
 			return;
 		}
-		// The waiting unconditional writes are older: never sent, they get this one's outcome.
-		const replaced = queue.filter((write) => write.ifRevision === undefined);
-		for (const write of replaced) queue.splice(queue.indexOf(write), 1);
+		// Only `set`s are waiting (`canOvertake`): superseded, they get this one's outcome.
+		const replaced = queue.splice(0);
 		const sent = transmit(key, entry);
 		const settled = sent.then(
 			(answer) => {
@@ -346,7 +354,7 @@ function serializeWrites(
 				if (queues.has(key)) drains.set(key, d);
 				return;
 			}
-			if (sendsOnLeave && keepalive && ifRevision === undefined) {
+			if (sendsOnLeave && keepalive && ifRevision === undefined && canOvertake(entry, waiting)) {
 				sendNow(key, entry, waiting);
 				return;
 			}
@@ -695,17 +703,12 @@ export function createHttpUiSettings(options: HttpUiSettingsOptions): UiSettings
 				headers: headers(text !== undefined),
 				...(text !== undefined ? { body: text } : {})
 			};
+			// Over the limit it would be refused. One that fails is not sent again: the server may have
+			// taken it, and a second one could undo what another device saved in between.
 			if (keepalive && new TextEncoder().encode(text ?? '').length <= KEEPALIVE_MAX_BYTES) {
-				try {
-					response = await fetchFn(url, { ...init, keepalive: true });
-				} catch {
-					// Refused (the limit counts every keepalive request in flight): a normal request.
-					// Only unconditional writes come here, so sending twice is harmless.
-					response = await fetchFn(url, init);
-				}
-			} else {
-				response = await fetchFn(url, init);
+				init.keepalive = true;
 			}
+			response = await fetchFn(url, init);
 		} catch {
 			throw new ProviderError(
 				{ kind: 'other', message: adminCoreMessage('networkError') },
