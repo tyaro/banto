@@ -53,6 +53,15 @@
 - 実機（Windows、Edge、NVDA、デモ版に件数を一時的に足して確認）: #1518 の最終版で、日本語と英語の画面について、異なる画面への移動で画面名、開いている一覧を件数のリンクで絞ったときに項目名と件数が読まれることを確かめた。デスクトップ版（WebView2）では確かめていない。
 - chore(fixtures): 外部利用 fixture の参照先を `v17.0.0` に更新して `@banto/comments` を足し、[17.0.0] に検証結果を追記した（#1515）。
 
+### 検証した組み合わせ
+
+- 外部アプリから Git 依存で導入し、dev 起動・Playwright・型検査・ビルドと Rust の `cargo check`（既定・全 feature）を確認した。npm の検証には `@banto/comments` も入っている。
+  - タグ公開前の main（`cdbcf56056a8e11e592303cb6daed87cf4df2b31`）で [run 53238064299](https://github.com/tyaro/banto/actions/runs/53238064299) が成功。
+  - 同じコミットのタグ `v17.0.1` で [run 53240276690](https://github.com/tyaro/banto/actions/runs/53240276690) が成功。
+- タグ経由の検証環境は Node.js 26.15.1、pnpm 10.33.0、Svelte 5.63.0、SvelteKit 3.7.0、Vite 8.4.6、vite-plugin-svelte 7.4.0、TypeScript 6.0.3、Rust 1.101.0（4fe83d837 2026-12-22）。
+- 同じコミットで [CI](https://github.com/tyaro/banto/actions/runs/53238048070)・[Tauri check](https://github.com/tyaro/banto/actions/runs/53238048031)・[Template acceptance](https://github.com/tyaro/banto/actions/runs/53238048064) が成功。
+- 例 33 の手順を、実際の派生アプリで通しては確かめていない。
+
 ## [17.0.0] - 2027-01-02
 
 **v17.0.0 — 入力の検証で断られたときの通知に、固定の文「validation failed」ではなく、サーバーが書いた理由が出るようになりました。あわせて、レコードのコメント、一覧のまとめて編集、検索の表記ゆれ、ナビの件数、チャートの「表で見る」を足しました。** 版の種類: major（破壊的）。公開 API の削除・改名はありません。major にした理由は次の 1 つです。
