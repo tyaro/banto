@@ -55,7 +55,9 @@ plugin としては登録しない。
 `if (!window.confirm(...)) return;` は常に先へ進み、削除などが確認なしで実行される。`register_dialog` は、WebView の
 本来の `confirm`・`alert` に固定する plugin を**先に**、dialog の plugin を後に登録する。固定した `confirm` は、本来の
 関数が真偽値の `true` を返したときだけ `true`。無い・壊れている `confirm` は、常に `false` を返すものにする。ほかの
-コードが先に `confirm` を変更できない形にしていたら、画面を読み込まない（空の窓になり、理由をコンソールに出す）。順と中身は crate の試験（実物の init script を node で走らせる）が見る。
+コードが先に `confirm` を変更できない形にしないことが、使う条件。破られたときは、保険として画面の読み込みを止める
+（空の窓になり、理由をコンソールに出す。Windows の WebView2 の実機で、画面のスクリプトが走らないことを確かめた。ほかの
+WebView は未確認）。順と中身は crate の試験（実物の init script を node で走らせる）が見る。
 
 ### 5. 2 つ目の起動との関係
 

@@ -57,8 +57,9 @@ Merely registering the plugin replaces `window.confirm` in every window with a f
 page's `if (!window.confirm(...)) return;` then always goes ahead, and deletes and the like run without
 confirmation. `register_dialog` registers a plugin that pins the WebView's own `confirm` / `alert` **first**, and the
 dialog plugin after it. The pinned `confirm` returns `true` only when the original returns the boolean `true`; a
-missing or broken one is replaced by one that returns `false`. If other code has already locked `confirm` so that it
-cannot be replaced, the page is not loaded (a blank window, with the reason in the console). The
+missing or broken one is replaced by one that returns `false`. Using it requires that no other code locks
+`confirm` first. If that is broken, the load of the page is aborted as a safety net (a blank window, with the reason in
+the console; on Windows with WebView2 none of the page's scripts ran, other WebViews have not been checked). The
 crate's tests check the order and the behaviour by running the real init scripts in node.
 
 ### 5. Second starts

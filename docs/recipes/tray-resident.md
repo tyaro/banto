@@ -177,8 +177,9 @@ if let Err(err) = banto_desktop_tray::register_dialog(builder)
 なり、`if (!confirm(...)) return;` が常に先へ進む（削除などが確認なしで実行される）。ブラウザでは起きないので
 E2E では見つからない。
 
-ほかの plugin や初期化スクリプトで `window.confirm` を変更できない形にしない。`register_dialog` が守れないので、画面を
-読み込まず、空の窓になる（理由は開発者ツールのコンソールに出る）。
+**必須の条件**: ほかの plugin や初期化スクリプトで、先に `window.confirm` を変更できない形にしない。`register_dialog` は
+それを置き換えられない。保険として画面の読み込みを止め、空の窓にする（理由は開発者ツールのコンソールに出る）。Windows の
+WebView2 では、画面のスクリプトが 1 つも走らないことを確かめた。ほかの OS の WebView では確かめていない。
 
 ## 4. × の扱い
 

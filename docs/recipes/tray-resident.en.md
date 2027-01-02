@@ -178,8 +178,9 @@ if let Err(err) = banto_desktop_tray::register_dialog(builder)
 return a Promise, so `if (!confirm(...)) return;` always goes ahead (deletes and the like run without confirmation).
 It does not happen in a browser, so E2E tests do not find it.
 
-Do not lock `window.confirm` from another plugin or init script. `register_dialog` cannot protect it then, so the page
-is not loaded and the window stays blank (the reason is in the developer tools console).
+**Required**: no other plugin or init script may lock `window.confirm` first. `register_dialog` cannot replace it then.
+As a safety net it aborts the load of the page and the window stays blank (the reason is in the developer tools
+console). On Windows (WebView2) none of the page's scripts ran; the WebViews of other OSes have not been checked.
 
 ## 4. The close button
 

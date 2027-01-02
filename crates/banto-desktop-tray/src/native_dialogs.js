@@ -12,7 +12,7 @@ for (const name of ['confirm', 'alert']) {
 		if ((own.get ?? own.value)?.[pin] !== name) {
 			console.error(`window.${name} was locked by someone else and cannot be pinned`);
 			// Whatever it returns, `if (!confirm()) return;` might go ahead unconfirmed, and it cannot be
-			// replaced. So the page is not loaded at all: none of its scripts run.
+			// replaced. Best effort: abort the load before the page's own scripts (native_dialogs.rs).
 			if (name === 'confirm') window.stop();
 		}
 		continue;

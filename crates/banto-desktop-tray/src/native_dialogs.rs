@@ -19,9 +19,13 @@
 //! In the wrong order `confirm` always returns `false` (nothing goes ahead
 //! unconfirmed). The pinned `confirm` returns `true` only when the original
 //! returns the boolean `true`; a missing or broken one is replaced by one that
-//! returns `false`. If other code has already locked `confirm` so that it
-//! cannot be replaced, the page is **not loaded** (`window.stop()`, blank
-//! window, the reason in the console): its scripts could go ahead unconfirmed.
+//! returns `false`.
+//!
+//! **No other code may lock `confirm` before this** (a plugin registered
+//! earlier, say): it cannot be replaced then. As a best effort the load of the
+//! page is aborted (`window.stop()`, blank window, the reason in the console).
+//! On Windows (WebView2) none of the page's scripts ran in that case; other
+//! WebViews have not been checked.
 //!
 //! # Reach
 //!
