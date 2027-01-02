@@ -69,6 +69,7 @@ export {
 	type DockLayoutSaveOutcome,
 	type DockLayoutScope,
 	type DockLayoutSettings,
+	type DockLayoutWriteOptions,
 	type DockLayoutStore,
 	type DockLayoutStoreOptions,
 	type DockLayoutTarget

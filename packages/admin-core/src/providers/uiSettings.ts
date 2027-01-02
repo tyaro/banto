@@ -63,6 +63,10 @@
  *   difference / no token (`ProviderError` kind `unauthorized`, same outcome
  *   as a 401), so callers never treat an unsent value as saved.
  * - Key validation still fails immediately, at the call.
+ * - HTTP only: an unconditional write with `keepalive: true` (sent while the page is being left)
+ *   does not wait in the queue - a queued request would never leave. It is sent at once, takes
+ *   the place of the unconditional writes still waiting (they settle with its outcome), and the
+ *   writes after it wait for it. It can overtake the one already in flight.
  *
  * - `get` is not session-checked by itself (it sends with whatever session is
  *   current when it is sent). A caller that carries a read into a later write
@@ -92,6 +96,13 @@ export interface UiSettingWriteOptions {
 	 * while nothing is stored). Left out = unconditional (last write wins).
 	 */
 	ifRevision?: string;
+	/**
+	 * Send the write so that it survives the page (`pagehide`: reload, closing the tab). The HTTP
+	 * provider passes it to `fetch` for an unconditional write whose body fits the browser's
+	 * 64 KiB `keepalive` limit, and sends at once (see the file header); a larger or refused one
+	 * is a normal request. Tauri / localStorage ignore it.
+	 */
+	keepalive?: boolean;
 }
 
 /**
@@ -204,14 +215,24 @@ function asRevision(body: unknown): { revision: string } {
 /** What an adapter sends, one call per request (no ordering of its own). */
 interface RawUiSettings {
 	get(key: string): Promise<UiSettingSnapshot>;
-	set(key: string, value: string, ifRevision: string | undefined): Promise<{ revision: string }>;
-	remove(key: string, ifRevision: string | undefined): Promise<{ revision: string }>;
+	set(
+		key: string,
+		value: string,
+		ifRevision: string | undefined,
+		keepalive: boolean
+	): Promise<{ revision: string }>;
+	remove(
+		key: string,
+		ifRevision: string | undefined,
+		keepalive: boolean
+	): Promise<{ revision: string }>;
 }
 
 interface QueuedWrite {
 	/** `null` = remove. */
 	value: string | null;
 	ifRevision: string | undefined;
+	keepalive: boolean;
 	/** Session key captured when the write was accepted (`null` = none). */
 	token: string | null;
 	resolve: (result: UiSettingWriteResult) => void;
@@ -225,17 +246,53 @@ interface QueuedWrite {
  * credential revision); when omitted nothing is dropped for a session change.
  * A write dropped for a session difference is rejected with `unauthorized`.
  * `requireKey` additionally drops writes whose key was empty/null at accept
- * time (HTTP: no token).
+ * time (HTTP: no token). `sendsOnLeave` lets a `keepalive` write skip the queue.
  */
 function serializeWrites(
 	inner: RawUiSettings,
 	getSessionKey?: () => string | null,
-	requireKey = false
+	requireKey = false,
+	sendsOnLeave = false
 ): UiSettingsProvider {
 	/** Keys with a write in flight -> the writes accepted meanwhile, in order. */
 	const queues = new Map<string, QueuedWrite[]>();
 	/** Keys with a write in flight -> the drain promise `get` waits on (never rejects). */
 	const drains = new Map<string, Promise<void>>();
+	/** Keys with a `keepalive` write sent past the queue -> done when it is (never rejects). */
+	const urgent = new Map<string, Promise<unknown>>();
+
+	function transmit(key: string, item: QueuedWrite): Promise<{ revision: string }> {
+		return item.value === null
+			? inner.remove(key, item.ifRevision, item.keepalive)
+			: inner.set(key, item.value, item.ifRevision, item.keepalive);
+	}
+
+	/** Send `entry` now, although a write for `key` is in flight (the page is being left). */
+	function sendNow(key: string, entry: QueuedWrite, queue: QueuedWrite[]): void {
+		if (shouldDrop(entry)) {
+			entry.reject(new ProviderError({ kind: 'unauthorized' }));
+			return;
+		}
+		// The waiting unconditional writes are older: never sent, they get this one's outcome.
+		const replaced = queue.filter((write) => write.ifRevision === undefined);
+		for (const write of replaced) queue.splice(queue.indexOf(write), 1);
+		const sent = transmit(key, entry);
+		const settled = sent.then(
+			(answer) => {
+				entry.resolve({ revision: answer.revision });
+				for (const write of replaced) write.resolve({ revision: null, superseded: true });
+			},
+			(error) => {
+				entry.reject(error);
+				for (const write of replaced) write.reject(error);
+			}
+		);
+		const done = Promise.all([urgent.get(key), settled]);
+		urgent.set(key, done);
+		void done.then(() => {
+			if (urgent.get(key) === done) urgent.delete(key);
+		});
+	}
 
 	function shouldDrop(write: QueuedWrite): boolean {
 		if (!getSessionKey) return false;
@@ -249,17 +306,16 @@ function serializeWrites(
 				// Session changed (or none) since the write was accepted: drop it, and
 				// reject so the caller does not treat an unsent value as saved.
 				item.reject(new ProviderError({ kind: 'unauthorized' }));
-				continue;
+			} else {
+				try {
+					const sent = await transmit(key, item);
+					item.resolve({ revision: sent.revision });
+				} catch (error) {
+					item.reject(error);
+				}
 			}
-			try {
-				const sent =
-					item.value === null
-						? await inner.remove(key, item.ifRevision)
-						: await inner.set(key, item.value, item.ifRevision);
-				item.resolve({ revision: sent.revision });
-			} catch (error) {
-				item.reject(error);
-			}
+			// What comes after a write sent past the queue waits for it too.
+			while (urgent.has(key)) await urgent.get(key);
 		}
 		queues.delete(key);
 		drains.delete(key);
@@ -278,7 +334,8 @@ function serializeWrites(
 		const ifRevision = options?.ifRevision;
 		const token = getSessionKey ? getSessionKey() : null;
 		return new Promise<UiSettingWriteResult>((resolve, reject) => {
-			const entry: QueuedWrite = { value, ifRevision, token, resolve, reject };
+			const keepalive = options?.keepalive === true;
+			const entry: QueuedWrite = { value, ifRevision, keepalive, token, resolve, reject };
 			const waiting = queues.get(key);
 			if (!waiting) {
 				const queue: QueuedWrite[] = [];
@@ -287,6 +344,10 @@ function serializeWrites(
 				// only if it is still in flight (a dropped write ends without awaiting).
 				const d = drain(key, entry, queue);
 				if (queues.has(key)) drains.set(key, d);
+				return;
+			}
+			if (sendsOnLeave && keepalive && ifRevision === undefined) {
+				sendNow(key, entry, waiting);
 				return;
 			}
 			// In flight. Only a waiting unconditional `set`, directly followed by
@@ -567,6 +628,8 @@ export function createTauriUiSettings(options: TauriUiSettingsOptions): UiSettin
 
 const CLIENT_HEADER_NAME = 'X-Banto-Client';
 const CLIENT_HEADER_VALUE = 'banto';
+/** The browser's limit for the bodies of `keepalive` requests in flight. */
+const KEEPALIVE_MAX_BYTES = 64 * 1024;
 
 export interface HttpUiSettingsOptions {
 	/** Prefixed to every request path, e.g. `http://192.168.1.5:8721`. Defaults to `''` (same-origin). */
@@ -620,15 +683,29 @@ export function createHttpUiSettings(options: HttpUiSettingsOptions): UiSettings
 	async function request(
 		method: 'GET' | 'PUT' | 'DELETE',
 		path: string,
-		body?: unknown
+		body?: unknown,
+		keepalive = false
 	): Promise<unknown> {
 		let response: Response;
 		try {
-			response = await fetchFn(`${baseUrl}${path}`, {
+			const url = `${baseUrl}${path}`;
+			const text = body === undefined ? undefined : JSON.stringify(body);
+			const init: RequestInit = {
 				method,
-				headers: headers(body !== undefined),
-				...(body !== undefined ? { body: JSON.stringify(body) } : {})
-			});
+				headers: headers(text !== undefined),
+				...(text !== undefined ? { body: text } : {})
+			};
+			if (keepalive && new TextEncoder().encode(text ?? '').length <= KEEPALIVE_MAX_BYTES) {
+				try {
+					response = await fetchFn(url, { ...init, keepalive: true });
+				} catch {
+					// Refused (the limit counts every keepalive request in flight): a normal request.
+					// Only unconditional writes come here, so sending twice is harmless.
+					response = await fetchFn(url, init);
+				}
+			} else {
+				response = await fetchFn(url, init);
+			}
 		} catch {
 			throw new ProviderError(
 				{ kind: 'other', message: adminCoreMessage('networkError') },
@@ -650,25 +727,34 @@ export function createHttpUiSettings(options: HttpUiSettingsOptions): UiSettings
 				return asSnapshot(await request('GET', `/api/ui-settings/${key}`));
 			},
 
-			async set(key, value, ifRevision) {
+			async set(key, value, ifRevision, keepalive) {
 				assertValidKey(key);
 				return asRevision(
 					await request(
 						'PUT',
 						`/api/ui-settings/${key}`,
-						ifRevision === undefined ? { value } : { value, ifRevision }
+						ifRevision === undefined ? { value } : { value, ifRevision },
+						keepalive && ifRevision === undefined
 					)
 				);
 			},
 
-			async remove(key, ifRevision) {
+			async remove(key, ifRevision, keepalive) {
 				assertValidKey(key);
 				const query =
 					ifRevision === undefined ? '' : `?ifRevision=${encodeURIComponent(ifRevision)}`;
-				return asRevision(await request('DELETE', `/api/ui-settings/${key}${query}`));
+				return asRevision(
+					await request(
+						'DELETE',
+						`/api/ui-settings/${key}${query}`,
+						undefined,
+						keepalive && ifRevision === undefined
+					)
+				);
 			}
 		},
 		options.getToken,
+		true,
 		true
 	);
 }

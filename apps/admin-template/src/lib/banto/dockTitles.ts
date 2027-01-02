@@ -78,8 +78,8 @@ export function usualPanelTitles(
 /** The part of a settings provider a dock layout store uses (`@banto/dock-svelte`'s `DockLayoutSettings`, by shape). */
 interface LayoutSettings {
 	get(key: string): Promise<{ readonly value: string | null }>;
-	set(key: string, value: string): Promise<unknown>;
-	remove?(key: string): Promise<unknown>;
+	set(key: string, value: string, options?: { keepalive?: boolean }): Promise<unknown>;
+	remove?(key: string, options?: { keepalive?: boolean }): Promise<unknown>;
 	sessionGuard?(): () => boolean;
 }
 
@@ -95,9 +95,11 @@ export function savingUsualTitles(
 	if (!languageWasTried()) return provider;
 	const wrapped: LayoutSettings = {
 		get: (key) => provider.get(key),
-		set: (key, value) => provider.set(key, usualPanelTitles(value, titleOf))
+		set: (key, value, options) => provider.set(key, usualPanelTitles(value, titleOf), options)
 	};
-	if (typeof provider.remove === 'function') wrapped.remove = (key) => provider.remove!(key);
+	if (typeof provider.remove === 'function') {
+		wrapped.remove = (key, options) => provider.remove!(key, options);
+	}
 	if (typeof provider.sessionGuard === 'function') {
 		wrapped.sessionGuard = () => provider.sessionGuard!();
 	}

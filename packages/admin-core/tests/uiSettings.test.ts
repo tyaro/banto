@@ -1480,3 +1480,54 @@ describe('createLocalUiSettings cross-tab lock', () => {
 		expect(storage.getItem('banto.ui.tags')).toBeNull();
 	});
 });
+
+describe('createHttpUiSettings keepalive', () => {
+	const stored = () => jsonResponse(200, { revision: 'r' });
+	const http = (fetchFn: ReturnType<typeof vi.fn>) =>
+		createHttpUiSettings({ getToken: () => 'tok', fetchFn: fetchFn as unknown as typeof fetch });
+	const init = (fetchFn: ReturnType<typeof vi.fn>, call: number) =>
+		fetchFn.mock.calls[call]![1] as RequestInit;
+
+	it('passes it to fetch for set and remove, only when asked', async () => {
+		const fetchFn = vi.fn(async () => stored());
+		const provider = http(fetchFn);
+		await provider.set('k', 'v', { keepalive: true });
+		await provider.remove('k', { keepalive: true });
+		await provider.set('k', 'v');
+		expect([0, 1, 2].map((i) => init(fetchFn, i).keepalive)).toEqual([true, true, undefined]);
+	});
+
+	it('sends a body over 64 KiB, or a refused one, as a normal request', async () => {
+		const fetchFn = vi.fn(async () => stored());
+		const provider = http(fetchFn);
+		// 3 bytes a character in UTF-8: over the limit in bytes, not in characters.
+		await provider.set('k', 'あ'.repeat(30_000), { keepalive: true });
+		expect(init(fetchFn, 0).keepalive).toBeUndefined();
+		fetchFn.mockClear();
+		fetchFn.mockRejectedValueOnce(new TypeError('quota'));
+		await expect(provider.set('k', 'v', { keepalive: true })).resolves.toEqual({ revision: 'r' });
+		expect([0, 1].map((i) => init(fetchFn, i).keepalive)).toEqual([true, undefined]);
+	});
+
+	it('does not wait behind the write in flight; later writes wait for it', async () => {
+		const answers: ((response: Response) => void)[] = [];
+		const fetchFn = vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve)));
+		const provider = http(fetchFn);
+		const bodies = () => fetchFn.mock.calls.map((_, i) => init(fetchFn, i).body);
+		const first = provider.set('k', '1');
+		const waiting = provider.set('k', '2');
+		const leaving = provider.set('k', '3', { keepalive: true });
+		expect(bodies()).toEqual(['{"value":"1"}', '{"value":"3"}']);
+		const later = provider.set('k', '4');
+		answers[0]!(stored());
+		await first;
+		expect(fetchFn).toHaveBeenCalledTimes(2);
+		answers[1]!(stored());
+		await expect(leaving).resolves.toEqual({ revision: 'r' });
+		await expect(waiting).resolves.toEqual({ revision: null, superseded: true });
+		await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(3));
+		answers[2]!(stored());
+		await later;
+		expect(bodies()[2]).toBe('{"value":"4"}');
+	});
+});

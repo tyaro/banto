@@ -1106,3 +1106,87 @@ describe('what became of a report (Issue #1019)', () => {
 		expect(second.value).toBe('saved');
 	});
 });
+
+describe('leaving the page (pagehide)', () => {
+	let page: EventTarget;
+	beforeEach(() => {
+		page = new EventTarget();
+		vi.stubGlobal('window', page);
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+	const hide = () => page.dispatchEvent(new Event('pagehide'));
+	const LEAVING = { keepalive: true };
+	const saved = (id: string) => expect.stringContaining(`"id":"${id}"`);
+
+	it('sends the waiting write at once, with keepalive, once; the store goes on', async () => {
+		const { dock, store, provider } = setup();
+		dock.layout = floating('moved');
+		const outcome = store.commit(json(dock.layout), 'user');
+		hide();
+		expect(provider.set.mock.calls).toEqual([[SETTING_KEY, saved('moved'), LEAVING]]);
+		hide();
+		vi.runAllTimers();
+		expect(provider.set).toHaveBeenCalledTimes(1);
+		await expect(outcome).resolves.toBe('saved');
+		// Back from the bfcache: an ordinary debounced write.
+		store.commit(json(floating('again')), 'user');
+		await vi.runAllTimersAsync();
+		expect(provider.set.mock.calls[1]).toEqual([SETTING_KEY, saved('again')]);
+	});
+
+	it('sends a reset as the deletion', () => {
+		const { store, provider } = setup({ reset: 'remove' });
+		store.commit(json(DEFAULT), 'reset');
+		hide();
+		expect(provider.remove.mock.calls).toEqual([[SETTING_KEY, LEAVING]]);
+		expect(provider.set).not.toHaveBeenCalled();
+	});
+
+	it('does not wait for a write on its way, and sends only the newest, once', async () => {
+		const first = deferred<{ revision: string }>();
+		const provider = fakeProvider();
+		provider.set.mockImplementationOnce(() => first.promise);
+		const { store } = setup({ provider });
+		const one = store.commit(json(floating('one')), 'user');
+		vi.advanceTimersByTime(500);
+		const two = store.commit(json(floating('two')), 'user');
+		vi.advanceTimersByTime(500); // queued behind `one`
+		const three = store.commit(json(floating('three')), 'user'); // still debounced
+		expect(provider.set).toHaveBeenCalledTimes(1);
+		hide();
+		expect(provider.set).toHaveBeenCalledTimes(2);
+		expect(provider.set.mock.calls[1]).toEqual([SETTING_KEY, saved('three'), LEAVING]);
+		first.resolve({ revision: 'rev' });
+		await vi.runAllTimersAsync();
+		expect(provider.set).toHaveBeenCalledTimes(2);
+		await expect(Promise.all([one, two, three])).resolves.toEqual(['saved', 'saved', 'saved']);
+	});
+
+	it('sends nothing when nothing waits', () => {
+		const { store, provider } = setup();
+		hide();
+		store.commit(json(floating('moved')), 'user');
+		vi.advanceTimersByTime(500);
+		hide();
+		expect(provider.set).toHaveBeenCalledTimes(1);
+	});
+
+	it('is not listened to after dispose', () => {
+		const { store, provider } = setup();
+		store.commit(json(floating('moved')), 'user');
+		store.dispose();
+		hide();
+		expect(provider.set.mock.calls).toEqual([[SETTING_KEY, saved('moved')]]);
+	});
+
+	it('drops a write of another session', async () => {
+		const { store, provider, session } = setup();
+		const outcome = store.commit(json(floating('moved')), 'user');
+		session.switchTo('acct:2');
+		hide();
+		expect(provider.set).not.toHaveBeenCalled();
+		await expect(outcome).resolves.toBe('dropped');
+	});
+});
