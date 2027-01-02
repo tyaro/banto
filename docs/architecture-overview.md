@@ -166,14 +166,15 @@ flowchart TB
   subgraph core["コア（削除を想定しない）"]
     C1["admin-core / grid / forms / theme"]
     C2["banto-core / storage / server / admin-services"]
-    C3["認証・RBAC・監査・設定・バックアップ・CSV・シェル"]
+    C3["認証・RBAC・監査・設定・バックアップ・CSV・シェル（@banto/ui）"]
     C4["二形態配信（Tauri + オプトイン LAN）"]
   end
 
   subgraph opt["オプション（同梱・消せる）"]
-    O1["dock-svelte / charts / Glass / コマンドパレット"]
+    O1["dock-svelte / charts / Glass・control-room テーマ / コマンドパレット"]
     O2["attachments / comments / report / tree-svelte"]
     O3["items デモリソース一式"]
+    O5["設定の下書き（configDrafts）/ 明細行の作例（lineItems、見積）"]
     O4["scan-wedge / image-assets（未配線）/ touch-keys-svelte・pdf-viewer-svelte（/ui-demo の見本だけ）"]
   end
 
@@ -194,10 +195,12 @@ flowchart TB
 
 | オプション | minimal | standard | full | display |
 |---|:---:|:---:|:---:|:---:|
-| charts / dock / Glass / コマンドパレット | ✗ | ✓ | ✓ | ✗ |
+| charts / dock / Glass / control-room / コマンドパレット | ✗ | ✓ | ✓ | ✗ |
 | attachments / comments / report / tree | ✗ | ✗ | ✓ | ✗ |
 | touch-keys-svelte / pdf-viewer-svelte の見本（/ui-demo のカード） | ✗ | ✗ | ✓ | ✗ |
 | scan-wedge / image-assets | ✗ | ✗ | ※ | ✗ |
+| 設定の下書き → 反映 → 元に戻す（configDrafts、サーバー側だけ） | ✗ | ✓ | ✓ | ✗ |
+| 明細行の作例（lineItems、見積 `quotes` と明細） | ✗ | ✗ | ✓ | ✗ |
 | items デモ一式 | ✓ | ✓ | ✓ | ✗（追加削除） |
 
 ※ `scan-wedge`・`image-assets` は現状テンプレート未配線（アプリが依存しない）。`full` でも自動配線しない想定。パッケージ本体はどのプリセットでも同梱のまま（scaffold は触れない。[ADR-0020](adr/0020-image-assets-package.md) §6）。
@@ -229,6 +232,7 @@ flowchart TB
     GR["@banto/grid-svelte"]
     FO["@banto/forms"]
     TH["@banto/theme"]
+    UI["@banto/ui"]
   end
 
   subgraph optPkg["オプション UI パッケージ"]
@@ -248,6 +252,7 @@ flowchart TB
   APP --> GR
   APP --> FO
   APP --> TH
+  APP --> UI
   APP --> DO
   APP --> CH
   APP --> AT
@@ -268,6 +273,7 @@ flowchart BT
   COM["banto-comments"]
   SERV["banto-server"]
   ATC["admin-template-core"]
+  PANEL["banto-tauri-panel"]
   TAURI["admin-template<br/>src-tauri"]
 
   STOR --> CORE
@@ -284,10 +290,12 @@ flowchart BT
   ATC --> SERV
   ATC --> ADSV
   ATC --> ATT
+  ATC --> COM
   TAURI --> ATC
   TAURI --> CORE
   TAURI --> SERV
   TAURI --> ATT
+  TAURI --> PANEL
 ```
 
 ### 読み方

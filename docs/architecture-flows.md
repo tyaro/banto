@@ -181,7 +181,7 @@ sequenceDiagram
 
 ### 読み方
 
-- 初回未初期化 DB では **setup** 画面（管理者作成）が先。initialized は `GET /api/auth/status` 等。
+- **初回セットアップの画面は無い**。新しい DB はログイン無効で始まる（下の 5 章）。
 - HTTP リクエストは **CSRF 用カスタムヘッダ** + **Bearer トークン**（ログイン後）。
 - **ログインの結果は画面が直接書かない**。provider は資格情報を compare-and-set で保存して通知するだけで、誰がログインしているかは次の `load` の `resolveSettled()` で controller が確定する（I-10）。
 - **ログアウトも `end()` を呼ばない**。`logout()` の後の `resolveSettled()` が `none` を確定したときだけ `/login` へ移る。ログイン画面はログアウトの確定の後にしか出ない（そこで送ったログインが、まだ終わっていないログアウトの compare-and-set に負けないように）。

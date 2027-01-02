@@ -74,8 +74,10 @@ track your task belongs to.**
   tree-svelte / image-assets / add-role / dashboard-widgets / touch-keys /
   panel-windows / open-external-url / open-local-pdf / add-attachment-target / add-comment-target / pdf-viewer /
   join-shared-identity / server-operations /
-  desktop-distribution;
-  mostly Japanese).
+  desktop-distribution / line-items / three-pane-screen / add-permission /
+  app-sse-stream / approval-workflow / config-draft-publish / message-overrides /
+  nav-count / print-reports / three-pane-dock / tray-resident /
+  control-room-downstream / v15-features; mostly Japanese).
 
 ## Entry points by task
 
@@ -83,13 +85,16 @@ track your task belongs to.**
   [docs/recipes/add-resource.en.md](docs/recipes/add-resource.en.md) (the
   official checklist-form procedure). `pnpm banto add resource <name>` generates
   the boilerplate down to the Rust side (see "Generating it" there).
+- **Create a resource that saves a parent and its line items in one go** →
+  [docs/recipes/line-items.md](docs/recipes/line-items.md) (Japanese).
 - **Add an RBAC role (extend admin/editor/viewer)** →
   [docs/recipes/add-role.en.md](docs/recipes/add-role.en.md).
 - **Integrate a package into your app** (scan-wedge / toast notifications /
   tree-svelte / image import) → [docs/recipes/](docs/recipes/) (Track-B recipes split out of
   the README; Japanese).
 - **Drop the optional assets as a batch (dock/charts/glass/command
-  palette/attachments/reporting/tree)** → `pnpm scaffold --preset
+  palette/control-room/attachments/reporting/tree/config drafts/touch-keys and PDF
+  samples/line-item example/comments)** → `pnpm scaffold --preset
 minimal|standard|full|display` (`--interactive` / `--dry-run` available; the manual
   steps live in [docs/recipes/remove-optional-assets.md](docs/recipes/remove-optional-assets.md)
   (Japanese) — `pnpm scaffold --interactive` is the equivalent for English readers).
@@ -154,9 +159,9 @@ minimal|standard|full|display` (`--interactive` / `--dry-run` available; the man
 ```bash
 pnpm check          # frontend type checks (svelte-check / tsc per package).
                     # lint is pnpm lint, build is pnpm build separately (the CI
-                    # frontend job runs lint→verify:architecture→
-                    # verify:migrations→check:versions→format→check→test→build
-                    # in order)
+                    # frontend job's main steps, in order: lint→
+                    # verify:architecture→verify:migrations→check:versions→
+                    # format→check→test→build)
 cargo test          # all tests in the Rust workspace
 pnpm e2e            # Playwright smoke (e2e/playwright.config.ts, starts banto-serve)
 cargo audit         # dependency audit (with ignores from .cargo/audit.toml)
@@ -164,13 +169,15 @@ cargo audit         # dependency audit (with ignores from .cargo/audit.toml)
 
 Note: `src-tauri` cannot be compiled in this sandbox because webkit2gtk is
 absent. Changes on the Tauri command side are covered by code review +
-`tauri-check.yml` (which runs `cargo check -p admin-template` +
-`cargo test -p admin-template` on ubuntu/windows for PRs that touch the Tauri
+`tauri-check.yml` (which runs `cargo check`, `clippy` and `cargo test`
+for `admin-template`, `banto-tauri-panel` and `banto-desktop-tray` on ubuntu/windows for PRs that touch the Tauri
 side / dependency graph and on main pushes, plus a weekly schedule). CI runs
-the jobs in `.github/workflows/ci.yml` (frontend / i18n-offline / rust /
-storage-postgres / app-postgres / e2e / audit), plus the weekly/triggered
+the jobs in `.github/workflows/ci.yml` (changes / frontend / i18n-offline / rust /
+storage-postgres / app-postgres / e2e / e2e-cross-browser / touch-keys-browser /
+e2e-visual / audit), plus the weekly/triggered
 workflows `template-acceptance.yml` (copy→rename→check + the four scaffold
-presets), `dependency-audit.yml` (weekly dependency audit: the same checks as
+presets), `dock-exhaustive.yml` (weekly exhaustive `@banto/dock-svelte` tests;
+files an issue on failure), `dependency-audit.yml` (weekly dependency audit: the same checks as
 ci.yml's `audit` job plus dev dependencies; files an issue on failure),
 `codeql.yml` (CodeQL: JS/TS and Actions on PRs, plus Rust weekly; not required),
 `desktop-bundle.yml` (weekly Windows distribution build plus a check of what

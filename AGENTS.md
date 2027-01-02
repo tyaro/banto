@@ -57,7 +57,9 @@ Banto（番頭）は **PC1台から始めて、必要に応じて LAN 内へ共�
   notifications / tree-svelte / three-pane-screen / image-assets / add-role /
   line-items / dashboard-widgets / touch-keys / panel-windows / open-external-url / open-local-pdf /
   add-attachment-target / add-comment-target / pdf-viewer / join-shared-identity / server-operations /
-  desktop-distribution）。
+  desktop-distribution / add-permission / app-sse-stream / approval-workflow /
+  config-draft-publish / message-overrides / nav-count / print-reports / three-pane-dock /
+  tray-resident / control-room-downstream / v15-features）。
 
 ## タスク別の入り口
 
@@ -76,7 +78,7 @@ Banto（番頭）は **PC1台から始めて、必要に応じて LAN 内へ共�
   親の判定（`comment_wiring` のフック）と、親を消したときの掃除もここ。
 - **利用パッケージをアプリへ組み込む**（scan-wedge / 通知トースト / tree-svelte / 画像の取込）→
   [docs/recipes/](docs/recipes/)（README から切り出したトラックB レシピ群）。
-- **オプション資産を一括で外す（dock/charts/glass/コマンドパレット/添付/帳票/ツリー）** →
+- **オプション資産を一括で外す（dock/charts/glass/control-room/コマンドパレット/添付/帳票/ツリー/設定の下書き/画面内キーと PDF の見本/明細行の作例/コメント）** →
   `pnpm scaffold --preset minimal|standard|full|display`（`--interactive` / `--dry-run`
   あり。手動手順は [docs/recipes/remove-optional-assets.md](docs/recipes/remove-optional-assets.md)）。
   scan-wedge はレシピのみ・未配線のため scaffold は触れない。
@@ -125,8 +127,8 @@ Banto（番頭）は **PC1台から始めて、必要に応じて LAN 内へ共�
 ```bash
 pnpm check          # フロントの型検査（各パッケージ svelte-check / tsc）。
                     # lint は pnpm lint、build は pnpm build が別（CI frontend
-                    # ジョブは lint→verify:architecture→verify:migrations→
-                    # check:versions→format→check→test→build を順に回す）
+                    # ジョブの主な順は lint→verify:architecture→verify:migrations→
+                    # check:versions→format→check→test→build）
 cargo test          # Rust ワークスペース全テスト
 pnpm e2e            # Playwright スモーク（e2e/playwright.config.ts、banto-serve 起動）
 cargo audit         # 依存監査（.cargo/audit.toml の ignore 付き）
@@ -135,11 +137,13 @@ cargo audit         # 依存監査（.cargo/audit.toml の ignore 付き）
 注意: `src-tauri` はこのサンドボックスでは webkit2gtk 不在によりコンパイル不可。
 Tauri コマンド側の変更はコードレビュー + `tauri-check.yml`（Tauri 側/依存
 グラフを触る PR と main push、および週次スケジュールで
-`cargo check -p admin-template` + `cargo test -p admin-template` を
-ubuntu/windows で実行）で担保する。
-CI は `.github/workflows/ci.yml` の各ジョブ（frontend / i18n-offline / rust /
-storage-postgres / app-postgres / e2e / e2e-cross-browser / audit）に加えて、週次+トリガ型の
+`admin-template`・`banto-tauri-panel`・`banto-desktop-tray` の
+`cargo check`・`clippy`・`cargo test` を ubuntu/windows で実行）で担保する。
+CI は `.github/workflows/ci.yml` の各ジョブ（changes / frontend / i18n-offline / rust /
+storage-postgres / app-postgres / e2e / e2e-cross-browser / touch-keys-browser / e2e-visual /
+audit）に加えて、週次+トリガ型の
 `template-acceptance.yml`（copy→rename→check + scaffold 4プリセットの受け入れ）、
+`dock-exhaustive.yml`（週次の `@banto/dock-svelte` の総当たりの試験。失敗したら起票）、
 `dependency-audit.yml`（依存の監査の週次。ci.yml の `audit` と揃え、開発依存も見る。失敗したら起票）、
 `codeql.yml`（CodeQL。PR は JS/TS と Actions、週次は Rust も。必須ではない）、
 `desktop-bundle.yml`（週次の Windows の配布ビルドとインストーラの中身の検査。失敗したら起票。必須ではない）、
