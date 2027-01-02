@@ -37,11 +37,21 @@
  *
  * What gets saved: a layout APPLIED by the store (the local copy, the provider value, a seeded
  * or restored default) is the baseline and is not written back; a `commit` whose layout differs
- * from it is, 500ms after the last one, plus a flush on `dispose`. `'reset'` is always saved -
+ * from it is, 500ms after the last one, plus a flush on `dispose` and on the window's `pagehide`.
+ * `'reset'` is always saved -
  * as the reported default, or (`reset: 'remove'`) by deleting what was saved. Writes are
  * unconditional (no `ifRevision`): a layout is "the last arrangement wins", also across tabs.
  * The store sends its own writes one at a time, in the order they were armed (a provider need
- * not order them).
+ * not order them) - except when the page is left.
+ *
+ * Leaving the page (reload, closing the tab: `dispose` does not run then): on `pagehide` the
+ * newest write not sent yet - waiting for the debounce or for an earlier write - is sent at once,
+ * with `{ keepalive: true }` so that the request can outlive the page. It does not wait for a write
+ * still on its way: the two can reach the server in the wrong order, but waiting would lose the
+ * newest layout for certain. A page restored from the back/forward cache goes on as before. A
+ * write already on its way when the page is left is not sent again. Nothing is kept for a later
+ * visit: a layout that did not arrive is lost (re-sending it could overwrite a newer one from
+ * another device).
  *
  * Whether it was saved (Issue #1019): `commit` answers a promise of what became of the write that
  * carries the reported layout (`DockLayoutSaveOutcome`). A dock that only passes `commit` as its
@@ -72,15 +82,24 @@ export interface DockLayoutTarget {
 	onApplied?(listener: (isDefault?: boolean) => void): void;
 }
 
+/** What the store asks of a write besides the value. */
+export interface DockLayoutWriteOptions {
+	/** Send it so that it survives the page (`fetch`'s `keepalive`). */
+	keepalive?: boolean;
+	/** Never given by the store; declared so that a provider with conditional writes fits. */
+	ifRevision?: string;
+}
+
 /**
  * The settings provider, by shape (`@banto/admin-core`'s `UiSettingsProvider` and
  * `createLocalUiSettings()` fit). `remove` and `sessionGuard` are optional.
  */
 export interface DockLayoutSettings {
 	get(key: string): Promise<{ readonly value: string | null }>;
-	set(key: string, value: string): Promise<unknown>;
+	/** `options` is given only when the page is being left; a provider may ignore it. */
+	set(key: string, value: string, options?: DockLayoutWriteOptions): Promise<unknown>;
 	/** Delete the stored value. Needed for `reset: 'remove'`; without it the default is saved. */
-	remove?(key: string): Promise<unknown>;
+	remove?(key: string, options?: DockLayoutWriteOptions): Promise<unknown>;
 	/** Captures the session now; the returned function answers "still that session?". */
 	sessionGuard?(): () => boolean;
 }
@@ -195,7 +214,10 @@ export interface DockLayoutStore {
 	 * after the writes sent before it - also for a write flushed by `dispose`.
 	 */
 	commit(layout: unknown, reason: ThreePaneLayoutCommitReason): Promise<DockLayoutSaveOutcome>;
-	/** Unmount: flush a pending write if the session is still the same, then stop loading / seeding. */
+	/**
+	 * Unmount: flush a pending write if the session is still the same, then stop loading / seeding
+	 * (and listening for `pagehide`).
+	 */
 	dispose(): void;
 }
 
@@ -285,6 +307,8 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	/** The store's writes go out one at a time, in order: the last one sent (settled or not). */
 	let sending: Promise<void> | null = null;
+	/** Writes flushed and waiting for an earlier one, oldest first. */
+	const queued: PendingWrite[] = [];
 	/** Counts the `'reset'` reports: one made while a read is pending wins over its answer. */
 	let resets = 0;
 	/** Counts the user's changes armed (`userWinsOverLoad`: one made while a read is pending wins). */
@@ -341,7 +365,7 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 		return isCurrent() && write.sameSession();
 	}
 
-	function send(write: PendingWrite): Promise<void> {
+	function send(write: PendingWrite, sendOptions?: DockLayoutWriteOptions): Promise<void> {
 		if (!stillWanted(write)) {
 			settle(write, 'dropped');
 			return Promise.resolve();
@@ -349,10 +373,11 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 		let sent: Promise<unknown>;
 		try {
 			const { provider } = write;
+			const rest: [DockLayoutWriteOptions?] = sendOptions ? [sendOptions] : [];
 			sent =
 				write.remove && typeof provider.remove === 'function'
-					? provider.remove(settingKey)
-					: provider.set(settingKey, write.json);
+					? provider.remove(settingKey, ...rest)
+					: provider.set(settingKey, write.json, ...rest);
 		} catch {
 			settle(write, 'failed');
 			return Promise.resolve();
@@ -361,6 +386,42 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 			() => settle(write, 'saved'),
 			() => settle(write, 'failed')
 		);
+	}
+
+	/** Sends a queued write, unless `leave` already took it. */
+	function sendQueued(write: PendingWrite, sendOptions?: DockLayoutWriteOptions): Promise<void> {
+		const index = queued.indexOf(write);
+		if (index < 0) return Promise.resolve();
+		queued.splice(index, 1);
+		return send(write, sendOptions);
+	}
+
+	/** `sending` settles with `mine`, the last write sent. */
+	function track(mine: Promise<void>): void {
+		sending = mine;
+		void mine.then(() => {
+			if (sending === mine) sending = null;
+		});
+	}
+
+	/** `pagehide`: send the newest write not sent yet, without waiting for one on its way. */
+	function leave(): void {
+		if (pending !== null) {
+			clearTimeout(timer);
+			timer = undefined;
+			queued.push(pending);
+			pending = null;
+		}
+		const newest = queued.at(-1);
+		if (newest === undefined) return;
+		// The older ones are not sent: the newest answers their reports.
+		for (const older of queued.splice(0, queued.length - 1)) {
+			newest.waiters.push(...older.waiters.splice(0));
+		}
+		const previous = sending;
+		const mine = sendQueued(newest, { keepalive: true });
+		// Writes armed later (a page back from the bfcache) wait for both.
+		track(previous === null ? mine : Promise.all([previous, mine]).then(() => {}));
 	}
 
 	function flush(): void {
@@ -375,12 +436,9 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 		}
 		// One at a time: an earlier write still on its way must not land after this one (a `set`
 		// finishing after the `remove` that followed it would bring the old value back).
+		queued.push(write);
 		const previous = sending;
-		const mine: Promise<void> = previous === null ? send(write) : previous.then(() => send(write));
-		sending = mine;
-		void mine.then(() => {
-			if (sending === mine) sending = null;
-		});
+		track(previous === null ? sendQueued(write) : previous.then(() => sendQueued(write)));
 	}
 
 	function arm(
@@ -485,6 +543,9 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 		writeLocal(baseline);
 	});
 
+	const page = typeof window === 'undefined' ? null : window;
+	page?.addEventListener('pagehide', leave);
+
 	return {
 		async load() {
 			if (loading || !live()) return;
@@ -565,6 +626,7 @@ export function createDockLayoutStore<S extends DockLayoutScope = DockLayoutScop
 
 		dispose() {
 			if (disposed) return;
+			page?.removeEventListener('pagehide', leave);
 			flush();
 			disposed = true;
 		}

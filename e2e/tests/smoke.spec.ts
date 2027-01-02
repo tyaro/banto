@@ -8898,6 +8898,31 @@ test.describe.serial('Banto LAN/REST smoke', () => {
 		await resetDashboardLayout(page);
 	});
 
+	// A reload does not run the page's cleanup: the change still waiting for the 500ms debounce is
+	// sent on `pagehide`. The provider's copy wins over the local one, so it has to have arrived.
+	test('13l2b. dashboard dock: a change reloaded right away is still there', async () => {
+		test.skip(!HAS_DOCK, 'needs @banto/dock-svelte');
+		await page.goto('/dashboard');
+		const path = '/api/ui-settings/dashboard.widgets';
+		const answered = (method: string) =>
+			page.waitForResponse(
+				(response) =>
+					response.request().method() === method && new URL(response.url()).pathname === path
+			);
+		// Nothing saved to start from (the reset's deletion is debounced too).
+		const removed = answered('DELETE');
+		await resetDashboardLayout(page);
+		await removed;
+
+		await floatDashboardMemo(page);
+		const read = answered('GET');
+		await page.reload();
+		expect(((await (await read).json()) as { value: string | null }).value).not.toBeNull();
+		await expect(page.getByRole('dialog', { name: 'メモ' })).toBeVisible();
+
+		await resetDashboardLayout(page);
+	});
+
 	// #694 PR-3b: a real `@banto/ui` Modal opened from inside a slid-out pane. The memo's close
 	// prompt (a Modal in the top layer, outside the flyout's DOM) is the one a pane opens. Its
 	// inside is not "outside" for the flyout's outside-click / focusout / Esc, so the flyout stays,

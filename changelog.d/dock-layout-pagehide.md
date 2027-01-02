@@ -1,0 +1,3 @@
+- fix(dock): 配置を変えてから 500ms 以内にページを再読み込みしたりタブを閉じたりしても、変更が失われないようにした。`createDockLayoutStore` は `pagehide` で、まだ送っていない書き込みを `{ keepalive: true }` を付けてすぐ送る。`createHttpUiSettings` はそれを順番待ちに入れず、`fetch` の `keepalive` で送る（本文が 64KiB を超えるときは普通の要求。失敗しても送り直さない）。残る制限: 離脱時にすでに送信中だった書き込みや、届かなかった書き込みは、次に開いたときに送り直さない（#1524）。
+  - **消費側への注意**: 対応は必須ではない。`UiSettingsProvider` / `DockLayoutSettings` の `set` / `remove` に省略できる `keepalive` が増えた。自作の provider は無視してよい（離脱時に届かないことがあるのは今までと同じ）。自作の型で `set` の第 3 引数に `keepalive` も `ifRevision` も無いオブジェクト型を取る場合は、型が合わないので `keepalive?: boolean` を足す。provider を包んでいる所は、第 3 引数（`remove` は第 2 引数）をそのまま渡すと効く。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/src/lib/banto/dockTitles.ts` の `savingUsualTitles` が引数を素通しにする。
