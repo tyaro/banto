@@ -22,6 +22,103 @@
 
 ## [Unreleased]
 
+## [17.1.0] - 2027-01-02
+
+**v17.1.0 — 終了の後始末とトレイ常駐の 2 つのクレートを足し、ドックの配置が保存されないことがある不具合、帳票の印刷の余白、インストーラーの言語と上書き、同じ名前の画面どうしの移動の読み上げなどを直しました。** 版の種類: minor（利用側の Svelte の最低版が 5.62 に上がります）。
+
+**消費側への注意: `@banto/*` を使うアプリは、タグを上げる前に `svelte` を 5.62 以降にしてください。** `@banto/*` は `.svelte` をソースのまま配るので、5.56 より古いとビルドが失敗し、5.56〜5.61 ではビルドが通っても状態のクラスが外れないことがあります（#1521・#1525）。Rust のクレートだけを使うアプリには関係ありません。
+
+| 経路                             | 影響 | 内容                                                                                                  |
+| -------------------------------- | ---- | ----------------------------------------------------------------------------------------------------- |
+| A. 依存（`@banto/*`・`banto-*`） | あり | `v17.0.1` → `v17.1.0`（npm と Rust を同じタグに）。**Svelte 5.62 以降が必須**。帳票の印刷の幅が変わる |
+| B. コピーしたテンプレート        | 任意 | 不具合の修正。取り込まなくても、今のコピーは動く                                                      |
+| C. DB・設定・配布資産            | 任意 | DB と設定の変更は無い。インストーラーの修正を取り込むと、次に作るものから表示と既定の選択が変わる     |
+
+手順は [更新手順・例 34](docs/upgrading.md#例-34-v1701--v1710svelte-の最低版と帳票の余白など)、特定の下流向けの注意は [下流の追従メモ](docs/downstream-notes.md#v1710) にあります。
+
+### A. 共通パッケージ・クレート
+
+- 新しいクレート: `banto-exit-once`（#1523）・`banto-desktop-tray`（#1526）。使うアプリだけが足します。
+- 削除・改名した公開 API: なし。
+- TypeScript の型: `UiSettingsProvider`・`DockLayoutSettings` の `set`・`remove` に、省略できる `keepalive` が増えました（#1524）。第 3 引数を狭い型で受けている自作の provider だけ、型を足します。
+
+**タグを上げるだけで変わる動き**:
+
+- 帳票の印刷の余白が約 24mm から 12mm になり、改行と改ページの位置が変わることがあります（#1538）。
+- ドックの配置を変えてすぐに再読み込みしたりタブを閉じたりしても、変更が残るようになります（#1524）。
+- 文字が 16px を超える横向きの棒グラフで、項目名の余白が広がります（#1534）。
+
+指定するまで動かない追加: `createListResource` の `notify`（#1537）。
+
+依存を上げずに留まれるか: できます（`v17.0.1` のタグに固定したまま使えます）。
+
+### B. コピーしたテンプレート
+
+対象は `git diff --stat v17.0.1 v17.1.0 -- apps/admin-template` で確かめます。ファイルは、下の「変更の一覧」の各項の「B」にあります。
+
+- **不具合の修正（取り込みを勧める）**: 同じ名前の画面どうしの移動の読み上げ（#1528）、インストーラーの上書きでファイアウォールの許可が外れること（#1529）、読み込みの失敗の二重表示（#1531・#1537。ダッシュボードとクライアント側の一覧は、先に `@banto/admin-core` をこの版に上げる）、文字 200% での横スクロール（#1534）、CSV の同じ見出しの区別（#1530）。
+- **任意**: 非推奨の書き方の書き換え（#1521・#1525）、別のブラウザーの試験（#1533）。
+
+### C. DB・設定・配布資産
+
+DB の migration と設定の変更はありません。インストーラーの修正（#1529）は、テンプレートのファイルを取り込んで作り直したときから効きます。
+
+### 変更の一覧
+
+- test(e2e): Firefox と WebKit で基本の流れを確かめる試験（`pnpm e2e:cross-browser`）と CI のジョブを足した（#1345）。
+  - **B（コピーしたテンプレート）**: 取り込むなら `e2e/cross-browser/`・`e2e/playwright.config.ts` の `cross-*` project・
+    `package.json` のスクリプト・`.github/workflows/ci.yml` の `e2e-cross-browser` ジョブ・`scripts/scaffold.mjs` の display の除去。
+- ci: `display` プリセットを適用したコピーにリソースを生成し、型検査・試験・ビルドが通ることを CI で確かめる（#1364）。製品の動きは変わらない。
+- fix(admin-template): 一覧などの読み込みに失敗すると、画面の中の案内とトーストの両方に同じ失敗が出ていたのを、画面の中の案内だけにした（#1531）。対象は監査ログ、ごみ箱、一覧（サーバーモードとクライアントモード）、商品の帳票、ダッシュボードと切り離したパネル。書き出しなど、画面に案内が無い失敗のトーストは変わらない。
+  - **消費側への注意**: 読み込みの失敗がトーストに出ることを前提にした試験があれば、画面の中の案内（`role="alert"`）を見るように直す。
+  - **B（コピーしたテンプレート）**: `routes/(app)/audit-log/+page.svelte` と `routes/(app)/trash/+page.svelte` は、`createSnapshotListResource` の指定に `notify: false` を足す。`lib/resource/ResourceServerGrid.svelte` は `createWindowedListResource` の指定に `notify: false` を足す。`routes/(app)/items/report/+page.svelte` は、読み込みの `catch` で出していた `notify` を消す。`lib/resource/ResourceClientGrid.svelte` と `lib/banto/dashboardData.svelte.ts` は、`createListResource` の指定に `notify: false` を足す（`@banto/admin-core` もこの版に上げる）。
+- docs(conventions, recipes): 規約の英語版 §3 に抜けていた依存の例外 5 件（ADR-0037・0039・0040・0041・0042）を足した。ロールを足すレシピが案内する配列の名前を、実際の `roleOptions` に直した（日英）。
+  - **消費側への注意**: 無し。ロールをもう足したコピーは、そのままでよい。
+- fix(resource): CSV 取り込みの「列の対応」で、同じ見出しの列が 2 つ以上あるときは列番号を添える（#1530）。
+  - 例は「価格（3列目）」（英語は "Price (column 3)"）。番号は CSV の左から数える。
+  - 選択欄の読み上げ名、ID の注意の文、「無視される列」にも同じ名前が出る。取り込みの動作と、覚えた対応は変わらない。
+  - **消費側への注意**: 辞書にキー `resource.importMappingDuplicateHeader` が増える。辞書を自分で持つアプリは足す。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/src/lib/resource/csvImport.ts` と `messages/{ja,en}.json` を取り込む。
+- fix(charts, admin-template): 文字の大きさを 200% にしても、幅 768〜1232px 付近で画面が横にスクロールせず、横向きの棒グラフの項目名が区別できるようにした（#1534）。
+  - ヘッダーは自分の幅を rem で見て、入りきらないときに検索欄をアイコンにし、状態の札を隠す（1440px でも、検索欄がヘッダーの上下にはみ出していた）。
+  - 利用者メニューの見出しに役割とデモの表示を足し、LAN 共有中はその項目も出す（札が隠れる狭い画面や大きい文字でも分かる）。利用者メニューの無い閲覧公開・登録した端末では、大きい文字でも役割の札を残す。
+  - `@banto/charts` の横向きの `BarChart` は、項目名の文字が 16px を超えると、名前の余白の上限を図の幅の 40% から広げる（24px 以上で 55%）。
+  - **消費側への注意（A）**: 対応は不要。16px 以下の文字では図は変わらない。16px を超えると、長い名前がある図では名前の余白が広がり、棒が短くなる。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/src/lib/components/Header.svelte` のコンテナクエリを取り込む。
+- feat(desktop-tray): トレイ常駐の部品の crate `banto-desktop-tray` を足した（窓を戻す、× で隠して初回だけ通知、トレイの左クリック、終了の確認ダイアログと `QuitGate`・`QuitAdmission`、`window.confirm` を壊さずに dialog の plugin を登録する `register_dialog`。[ADR-0047](docs/adr/0047-desktop-tray.md)、[レシピ](docs/recipes/tray-resident.md)）（#1526）。
+  - **消費側への注意**: 追従は要らない。
+  - **A（crate を依存に取る）**: 新しい crate で、使うアプリだけが `banto-desktop-tray` を足す。既存のクレートへの影響は無い。`Cargo.lock` に増える依存は、使うアプリだけに入る。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い（テンプレートのアプリには配線しない）。常駐させるならレシピに沿う。
+- fix(dock): 配置を変えてから 500ms 以内にページを再読み込みしたりタブを閉じたりしても、変更が失われないようにした。`createDockLayoutStore` は `pagehide` で、まだ送っていない書き込みを `{ keepalive: true }` を付けてすぐ送る。`createHttpUiSettings` はそれを順番待ちに入れず、`fetch` の `keepalive` で送る（本文が 64KiB を超えるときは普通の要求。失敗しても送り直さない）。残る制限: 離脱時にすでに送信中だった書き込みや、届かなかった書き込みは、次に開いたときに送り直さない（#1524）。
+  - **消費側への注意**: 対応は必須ではない。`UiSettingsProvider` / `DockLayoutSettings` の `set` / `remove` に省略できる `keepalive` が増えた。自作の provider は無視してよい（離脱時に届かないことがあるのは今までと同じ）。自作の型で `set` の第 3 引数に `keepalive` も `ifRevision` も無いオブジェクト型を取る場合は、型が合わないので `keepalive?: boolean` を足す。provider を包んでいる所は、第 3 引数（`remove` は第 2 引数）をそのまま渡すと効く。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/src/lib/banto/dockTitles.ts` の `savingUsualTitles` が引数を素通しにする。
+- docs: `@banto/ui`・`@banto/grid-svelte`・`@banto/charts` の README に、確認ダイアログ・`FilterChips`・チャートの部品名の説明を足した（#1541）。
+- feat(exit-once): 終了の後始末をプロセスで 1 回だけ走らせ、2 つ目以降の呼び出しには先行の完了を期限まで待たせるクレート `banto-exit-once` を足した（#1523）。`std` だけで、トレイの「終了」と OS のサインアウトのように後始末の入口が複数あるアプリで使う。
+  - **消費側への注意**: 追従は要らない。
+  - **A（crate を依存に取る）**: 新しい crate で、使うアプリだけが `banto-exit-once` を足す。既存のクレートへの影響は無い。
+  - **B（コピーしたテンプレート）**: 取り込むファイルは無い（テンプレートのアプリには配線しない）。
+- chore(fixtures): 外部利用 fixture の参照先を `v17.0.1` に更新し、[17.0.1] に検証結果を追記した（#1519）。
+- fix(desktop): 見本アプリの Windows インストーラー（NSIS）を日本語に対応させた（#1529）。Windows の表示言語が日本語なら日本語、それ以外は英語になる（選ぶ画面は出さない）。アンインストールのフックが詳細欄に出す文も言語に合わせる。
+  - **消費側への注意**: 次にインストーラーを作るときから表示が変わる。Tauri を上げてインストーラーのビルドが `fw-elev-hooks.nsh` のエラーで止まったら、[配布の手順](docs/recipes/desktop-distribution.md)を見て直す。
+  - **A（crate を依存に取る）**: 影響は無い。
+  - **B（コピーしたテンプレート）**: `apps/admin-template/src-tauri/tauri.conf.json` の `bundle.windows.nsis.languages`、`src-tauri/windows/fw-elev-hooks.nsh`（UTF-8 の BOM を残す）、`apps/admin-template/elev/src/tests.rs` を取り込む。
+- fix(desktop): 版の違うインストーラーを上書きで入れる画面で、「アンインストールしない」を最初に選ぶようにした（#1529）。既定の「先にアンインストール」で進むと、ファイアウォールの許可が外れていた。本当のアンインストールでは今までどおり許可を外す。
+  - **消費側への注意**: 次に作るインストーラーから効く（入っている版が古くてもよい）。
+  - **B（コピーしたテンプレート）**: `src-tauri/windows/fw-elev-hooks.nsh` の `NSIS_HOOK_PREFINISHPAGE` を取り込む。tauri-cli 2.13.1 の雛形で確かめた。
+- feat(admin-core): `createListResource` に `notify` の指定を足した。`false` にすると、読み込みの失敗を `error` に入れるだけで、トーストを出さない。既定は `true` で、今までと同じ（#1537）。
+- fix(report): 帳票を印刷すると、紙の余白 12mm に画面の見本の余白 12mm が足されて約 24mm になっていたのを、12mm にした。画面の見本と同じ所に文字が来る（#1538）。
+  - **消費側への注意（A）**: 印刷の幅が 162mm から 186mm に広がる（A4 縦）ので、改行と改ページの位置が変わり、ページが減ることがある。今までの余白を残すなら、アプリの CSS で `@media print { .report-view .paper > .report-body { padding: 12mm; } }` を足す。画面の見本は変わらない。
+- fix(admin-template): 画面の名前が同じだった画面の題名を区別し、移動をスクリーンリーダーが読むようにする（#1528）。
+  - 設定の各ページ、日報、表示言語の管理、各見本の下の画面は「画面の名前 - メニューの名前 - アプリ名」になる（例: 「アカウント - 設定 - Banto」）。
+  - **消費側への注意**: 題名を確かめる試験があれば直す。メニューの項目の下に画面を足すときは、`+page.svelte` の隣に `screenName.ts` を置く（ほかの画面と題名が重なると `documentTitle.test.ts` が落ちる）。
+  - **B（コピーしたテンプレート）**: `src/lib/documentTitle.ts`、`src/lib/documentTitle.test.ts`、`src/routes/(app)/` の下の `screenName.ts`。
+- refactor(packages, admin-template): Svelte 5.62 で非推奨になった `class:x={…}`（130 要素）を `class` 属性の配列・オブジェクトに、`use:`（6 か所）を `{@attach fromAction(…)}` に書き換えた。付くクラスと動きは変わらない。`pnpm check` の警告は 0 件になった（#1525）。
+  - **消費側への注意（A）**: 利用側の **Svelte は 5.62 以降が要る**。それより古くてもコンパイルは通るが、`class` の配列の中の `false` が、前にある同じ名前のクラスを外さない。グリッドの `rowClass` が `selected`・`outside-window` を返す、入力欄の `class` に `muted` を渡す、という使い方で、状態のクラスが付いたままになる。`@banto/scan-wedge` の action（`wedgeInput`・`keepFocused`）はそのまま。
+  - **B（コピーしたテンプレート）**: 取り込みは任意。自分で書き換えるときは、`{...props}` の中にも `class` がある要素に注意する。`class:x` は足されるが、後ろに書いた `class` は `props` の `class` を置き換える（`class={[props.class, { x }]}` にする）。`class:x` は条件が偽なら、前にある同じ名前のクラスを外すが、`class` の配列が外すのは条件が厳密に `false` のときだけ（`undefined` では外さない。5.62 より前は `false` でも外さない）。外からクラスを受け取る要素では `{ x: !!条件 }` と書く。
+- refactor(packages, admin-template): Svelte 5.62 で非推奨になった `{@const x = …}` を、宣言タグ `{const x = $derived(…)}` に書き換えた（276 か所、52 ファイル）。コンパイル後の JS と CSS は前と同じで、表示と動きは変わらない。
+  - **消費側への注意（A）**: `@banto/*` は `.svelte` をソースのまま配るので、利用側の **Svelte は 5.62 以降が要る**（宣言タグは 5.56 から使えるが、同じリリースの #1525 の `class` の書き方が 5.62 の動きを前提にする）。5.56 より古いとコンパイルに失敗する（charts・dock-svelte・forms・grid-svelte・tree-svelte・ui）。タグを上げる前に `svelte` を 5.62 以降へ上げ、`svelte-check`・`prettier-plugin-svelte`・`eslint-plugin-svelte` も宣言タグを読める版に揃えて、`pnpm check` と `pnpm build` を通す。上げられない間は、今のタグのままにする。banto が試験している版は 5.63.0。
+  - **B（コピーしたテンプレート）**: 取り込みは任意。`{@const}` は今も動き、`pnpm check` に警告が出るだけ。自分のコピーは `npx sv migrate const` でも書き換えられる。
+
 ## [17.0.1] - 2027-01-02
 
 画面を移ってもスクリーンリーダーが何も読まなかった不具合を直した修正版です。公開の API・DB・設定の変更はありません。

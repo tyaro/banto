@@ -28,6 +28,7 @@ v13.2.0 の文言の変更は画面・サーバー・migration 0018 か参加の
 
 | 版 | 何が変わったか | 経路 | 必ずやること | 詳しい手順 |
 | --- | --- | --- | --- | --- |
+| v17.1.0 | 利用側の Svelte の最低版、帳票の印刷の余白 | A | `@banto/*` を使うアプリは、タグを上げる前に `svelte` を **5.62 以降**にする（`svelte-check` なども合わせる）。帳票を印刷するアプリは、改ページの位置を確かめる | [例 34](#例-34-v1701--v1710svelte-の最低版と帳票の余白など) |
 | v17.0.0 | 検証エラーの通知にサーバーの理由が出る、縦積みの入力欄の高さ、添付のボタンの名前 | A・B | `message` を `validation failed` と比べる所を `body.kind` に直す。`Required<ChartMessages>`・`Required<AttachmentsMessages>` を埋める所にキーを足す。検索の表記ゆれを取り込むアプリで SQLite のプールを自分で作っているなら `register_search_functions` を呼ぶ。コメントを取り込むなら migration **0027**（参加の組は **0012**） | [例 32](#例-32-v1600--v1700検証の理由の通知とコメントまとめて編集など) |
 | v16.0.0 | エラーのトーストは閉じるまで残る、内部エラーの応答の文が変わる、`users` に列が増える | A・C | `UsersService` を使うアプリは、タグを上げる前に標準の組の **0022〜0024** を入れる。`kind: "storage"` の `message` の文面に頼る所を直し、時間で消したいエラーのトーストは `durationMs` を指定する。Rust は 1.95 以上にし、増えた欄・列挙の値で落ちる所を直す | [例 31](#例-31-v1510--v1600アカウントの無効化ごみ箱などと既定の動きの変更) |
 | v15.1.0 | 一覧の共有ビュー、盤で打った日付の確定 | A・B | `@sveltejs/kit` を 3.5.3 以降にするなら `src/hooks.client.ts` を取り込む。`DraftDateField` の入力部品を `>` で指す CSS があれば表示を確かめる | [例 30](#例-30-v1500--v1510一覧の共有ビューと盤の日付の確定) |
@@ -2076,3 +2077,14 @@ tauri::Builder::default().plugin(banto_tauri_panel::Builder::<tauri::Wry>::new()
 2. **B（テンプレートのコピー）**。画面の移動が読み上げられない不具合はテンプレート側にある。取り込むファイルは [CHANGELOG 17.0.1](../CHANGELOG.md#1701---2027-01-02) の B。ナビの件数（#1366）を使っていないアプリは、`CountLinkAnnouncer.svelte` から後は要らない。`documentTitle.ts` は `displayLanguage.ts` の `withUsualLanguage`、`startupGate.ts` の `isStartupDeferral`、`loginBrand.ts` を使うので、古いコピーでは先にそれらがあるかを確かめる。自分で `<title>` を持つ画面は `OWN_TITLE` に足す。
 3. **C（DB・設定）**。変更なし。
 4. `pnpm check`・`pnpm test`・`pnpm build` を実行する。e2e の `getByText('商品')` のような部分一致が、読み上げの領域（`#svelte-announcer`）の画面名にも当たって 2 件になったら、`main` の中に絞るか `exact` にする。画面名の違う画面へ 2 回以上移って、タブの題名が変わることを確かめる（画面名が同じ画面どうし、たとえば設定の中のページや一覧とレポートの間では変わらず、読まれない）。
+
+### 例 34: v17.0.1 → v17.1.0（Svelte の最低版と、帳票の余白など）
+
+1. **先に Svelte を上げる**。`@banto/*` を使うアプリは、今のタグのまま `svelte` を 5.62 以降に上げ、`svelte-check`・`prettier-plugin-svelte`・`eslint-plugin-svelte` を宣言タグ（`{const …}`）が読める版にして、`pnpm check` と `pnpm build` を通す。上げられない間は `v17.0.1` に留まる。Rust のクレートだけを使うアプリは、この手順は要らない。
+2. **A（Git 依存）**。利用する `@banto/*` と `banto-*` の参照を `v17.1.0` に揃え、ロックファイルを更新する。自作の `UiSettingsProvider` が `set` の第 3 引数を狭い型で受けているなら、`keepalive?: boolean` を足す。provider を包んでいる所は、引数をそのまま渡す。
+3. **B（テンプレートのコピー）**。取り込むファイルは [CHANGELOG 17.1.0](../CHANGELOG.md#1710---2027-01-02) の各項の「B」。
+   - 読み込みの失敗の二重表示の直しのうち、`ResourceClientGrid.svelte` と `dashboardData.svelte.ts` は `createListResource` の `notify` を使うので、手順 2 の後に取り込む。
+   - 題名の区別（#1528）は、v17.0.1 の `documentTitle.ts`（[例 33](#例-33-v1700--v1701画面ごとの題名と読み上げ)）が入っていることが前提。
+   - `fw-elev-hooks.nsh` は UTF-8 の BOM を残す。アプリの名前や許可の名前を変えているコピーは、自分の値を保つ。
+4. **C（DB・設定）**。変更なし。`v17.0.1` へ戻すときも、DB の作業は要らない（テンプレートを取り込んでいれば、そのファイルも一緒に戻す）。
+5. `pnpm check`・`pnpm test`・`pnpm build` を実行する。帳票を使うアプリは、印刷の見本で改行・改ページとページ数を見る。今までの余白に戻す CSS は CHANGELOG の #1538 の項にある。インストーラーを配るアプリは、次に作ったものを試験用の Windows で上書きし、ファイアウォールの許可が残ることを確かめる。
