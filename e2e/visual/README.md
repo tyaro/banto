@@ -6,7 +6,7 @@ project in `e2e/playwright.config.ts` - different `testDir`, different
 `webServer` (plain `vite preview` in browser demo mode, not `banto-serve`),
 never runs together with smoke.
 
-## What's here
+## Main files (not the full list)
 
 - `theme.ts` - shared helpers: the light/dark × standard/glass matrix and
   `primeTheme`/`primeThemeAndAuth`, which inject `localStorage`/

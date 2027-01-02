@@ -637,15 +637,12 @@ HTTP制約・ロール紐付け設計）を参照。version 表示・System Info
   経緯は [history/improvement-plan-2026-07.md](history/improvement-plan-2026-07.md) P1-4 ※2）
 - 実務寄りサンプルアプリの追加（2026-07 サイクルの P4-8。着手前に
   [template-scope.md §4](template-scope.md) の4条件でスコープ判定を行うこと）
-- 添付を含むバックアップアーカイブ（M17 バックアップは SQLite ファイルのみ
-  で添付の実ファイルを含まない。attachments-plan.md §8 の既知の制限）。設計上の
-  但し書き（zip は依存追加＝ADR、依存ゼロのディレクトリ方式から始める、restore の
-  ツリー差し替えが本丸）は [feature-review-2026-08.md](reviews/feature-review-2026-08.md) §2.1
-- API Token / Service Account（機械・非人間アクセス。現状トークンはインメモリの
-  人間セッションのみで機械アクセス手段はゼロ。**自由形式 scope ではなく既存ロールに
-  紐付けたトークン**が設計指針。依存追加ゼロで実装可、規模は M10+M14 級。
-  最初の外部連携需要が出た時点で昇格。詳細は
-  [feature-review-2026-08.md](reviews/feature-review-2026-08.md) §2.2）
+- ~~添付を含むバックアップアーカイブ~~ → **実装済み（#1162、v11.4.0）**:
+  内蔵バックアップ（SQLite）の `.sqlite3` 1 本に添付の実体も入る。
+  [database-backup.md](recipes/database-backup.md) / CHANGELOG
+- ~~API Token / Service Account~~ → **実装済み（#1295、v15.0.0）**:
+  ロールに紐付けた機械用 API トークンの発行・失効。既定は無効。
+  [v15-features.md](recipes/v15-features.md) / CHANGELOG
 
 **post-v2（採用が出てから）**: 中核（conventions / AGENTS / ADR 全件 / README）は
 #119 で英語化済み（2026-08-26 追記、新設 ADR-0011 分は同日追随で翻訳済み）。

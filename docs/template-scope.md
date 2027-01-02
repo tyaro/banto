@@ -106,6 +106,9 @@ Banto は **Tauri デスクトップ + LAN ブラウザ配信の二形態で動�
 | 設定の下書き → 反映 → 元に戻す（Issue #938、[設計書](design/config-draft-publish-design.md)、[レシピ](recipes/config-draft-publish.md)） | `banto-admin-services` の `config_drafts`・`banto-server` の `/api/config/*`・admin-core の `providers/configDrafts.ts` と、テンプレートの配線（migration `0016`・REST の載せ・Tauri のコマンド 14 個・rule 8 の読み方）。**対象は 1 つも登録しない**。配線は `[scaffold:config-drafts]` の印で囲んであり、scaffold は `minimal`・`display` で外す（`standard`・`full` は残す）。手動の手順は [recipes/remove-optional-assets.md](recipes/remove-optional-assets.md) | 値を保存して本番に見せる前に、差分を見てから一括で反映し、前の版へ戻したい設定の置き場。コアからの参照は無い（conventions §4）。4 条件の判定は設計書 §0。画面は持たない（アプリごとに作る） |
 | 明細行（ヘッダー + 明細の親子入力）の作例（Issue #1360） | 見積（`quotes`）と見積明細（`quote_lines`）を 1 回の保存でまとめて書く見本。保存の口（migration `0025`・`core/src/quotes.rs`・`/api/quotes/*`・`quotes_*` コマンド）と画面（`/quotes`・`resources/quotes.ts`・`lib/banto/quotes/` の明細の表・デモの見本）がある。配線は `[scaffold:line-items]` の印で囲んであり、scaffold は `full` 以外（`minimal`・`standard`・`display`）で外す。`items` には依存しない。自分の親と明細を作る手順は [recipes/line-items.md](recipes/line-items.md)。手動で外す手順は [recipes/remove-optional-assets.md](recipes/remove-optional-assets.md) | 親子の保存で踏みやすい所（明細ごとの差し替え・行の `id` の検査・親だけの版と 409・1 トランザクション・監査の行ごとの差分）を、両経路の試験つきで示す。コアからの参照は無い。業務の表なので、参加の組（`migrations-joiner-*`）には置かない |
 | レコードのコメント（経過メモ、Issue #1365、[設計書](design/record-comments-design.md)） | `crates/banto-comments` と、テンプレートのサーバー側の配線（migration 標準 `0027`・参加の組 `0012`、判定の `core/src/comment_wiring.rs`、`/api/comments`、`comments_*` コマンド 4 つ）。画面は、パッケージ `@banto/comments`（`CommentsPanel`、依存は空）と、`items` の詳細ページ・一覧のドロワーの、添付の下の配線（`items/ItemComments.svelte`、`src/lib/banto/commentsAdmin.ts`・`commentsMessages.ts`、`comments.*` の文言）。足した所は `[scaffold:comments]` の印で囲んであり、`full` だけが残す（[recipes/remove-optional-assets.md](recipes/remove-optional-assets.md) に手順） | 親のレコードにぶら下がる部品（添付と同じ分け方）。直せるのは書いた本人だけ（ADR-0034 の追記） |
+| `banto-identity`（利用者の共有の証明と規則、[ADR-0042](adr/0042-shared-identity-assertion.md)） | crate。使うのは `banto-admin-services`・`banto-server` の feature `identity`（既定 off）だけで、テンプレートのアプリは有効にしない。使わなければ依存しないだけ | 利用者をほかのアプリと共有するアプリ向け（[recipes/join-shared-identity.md](recipes/join-shared-identity.md)） |
+| `banto-exit-once`（終了の後始末を 1 回だけ走らせる） | crate（std のみ）。テンプレートのアプリは依存しない（`banto-desktop-tray` が使う）。使わなければ依存しないだけ | 終了の経路が複数あるアプリ向け |
+| `banto-desktop-tray`（トレイ常駐、[ADR-0047](adr/0047-desktop-tray.md)） | crate。テンプレートのアプリは依存しない。使わなければ依存しないだけ | opt-in（[recipes/tray-resident.md](recipes/tray-resident.md)） |
 | システムメトリクス（`sysinfo`、ADR-0013・Issue #185） | `banto-admin-services` の opt-in feature `system-metrics`（`sysinfo` 依存の実体）。テンプレート側 `admin-template-core`/`src-tauri` の `Cargo.toml` は `default` でこれを有効化しており、`default` から外すだけで削除できる（[recipes/remove-optional-assets.md](recipes/remove-optional-assets.md) に手順） | System Info カードの CPU/メモリ行のみが対象。`SystemMetrics` 型自体は feature 無しでも常時コンパイルされるため、`banto_server::routes::SystemInfo.metrics` は削除後も `null` を返す形でワイヤ互換を保つ |
 
 ### 3.1 今後の機能拡張の提供形態（2026-07-15 決定）
@@ -176,7 +179,7 @@ cron的定時実行基盤 / アラーム管理 — いずれも SCADA 等の**�
 | 添付ファイル/画像管理 | **M20 に昇格済み** | 写真帳・現品写真・検査記録・ドキュメント管理に横断 |
 | バーコード/QR wedge 入力 | **M21 に昇格済み** | 倉庫・生産系で必須。小粒 |
 | Tauri updater | 残す | デスクトップ「配布形態」の完成度。テンプレートの二形態の一方を担う |
-| PWA 対応 | 残す | LAN「配信形態」の完成度。manifest + アイコン程度で軽い |
+| PWA 対応 | **実装済み**（2026-08、installable-only） | LAN「配信形態」の完成度。manifest + アイコンで Service Worker は無い（[roadmap.md](roadmap.md)） |
 | PostgreSQL / TimescaleDB リポジトリ | 残す（条件付き） | 仕様 §12.1 が業務データの標準に位置づけるが、現状 SQLite で完結。**Timescale が要る用途は SCADA 寄り**のため、昇格は実需が出た時点。テンプレート既定は SQLite のまま |
 | i18n 辞書層 | ~~外す（確定）~~ → **2026-07-22 段階導入へ反転**（V2 テーマBで実装済み。conventions §13 / ADR-0005） | §4.3 の反転追記参照 |
 
@@ -238,7 +241,7 @@ banto-industrial 側の現行の計画・実装状況は同リポジトリの `d
 > （`/api/auth/*` の extras・`/api/users/*`・`/api/audit-log/*`・
 > `/api/backups/*`・`/api/ui-settings/*`）は
 > `crates/banto-server/src/routes/` にある。`admin-template-core::rest` に
-> 残るのは `/api/items/*`（アプリ固有）・`attachments`（M20）・Route table
+> 残るのは（当時。今は comments・quotes・trash などもある） `/api/items/*`（アプリ固有）・`attachments`（M20）・Route table
 > の doc・`api_router()` の `.merge()` 組み立てのみ。⑤（`db.rs` ランナー基盤の
 > `banto-storage` 移設）は**「やらない」判断で確定**（2026-08-13 判定:
 > 核心の `sqlx::migrate!` は呼び出し側クレートの manifest 相対で SQL を埋め込む

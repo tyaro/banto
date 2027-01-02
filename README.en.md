@@ -81,8 +81,10 @@ Architecture overview (Japanese, Mermaid diagrams):
   entries show an unseen-updates badge when another client changes their
   resource (declare `NavItem.badgeResource` to opt your own resources in);
   the header shows demo-mode / current-role status chips.
-  The settings page is organized into titled category sections with an
-  in-page jump nav.
+  The settings page is split into one route per category (appearance and
+  language / account / server and connection / data management / security,
+  e.g. `/settings/appearance`), switched with a category nav (a left rail at
+  1024px and wider, tabs below that).
 - **CSV/Excel import & export** (import reads UTF-8 and Shift_JIS), a command palette (Ctrl+K), and SQLite
   backup/restore.
 - **Toast notifications** with four kinds (info/success/warning/error) and a
