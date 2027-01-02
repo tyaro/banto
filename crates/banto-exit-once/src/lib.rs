@@ -22,7 +22,11 @@
 //! caller's thread instead: running the cleanup late is preferred to skipping
 //! it, and then only the work itself can honor the deadline.
 //!
-//! Missing the deadline is reported as [`ExitCleanupOutcome::TimedOut`].
+//! A call that gets back without a result reports
+//! [`ExitCleanupOutcome::TimedOut`]. The outcome is what the call **saw when it
+//! returned**, not whether the deadline was kept: work that finished a little
+//! late, but before the waiting call looked, is `Finished`, because nothing was
+//! cut off. Compare the time inside `work` if being late matters to you.
 //! [`ExitCleanupReport`] also says what a call actually did, so that only the
 //! caller that ran the work logs its result. Nothing is logged here, and what
 //! to clean up is entirely up to `work`. Only `std` is used.
@@ -50,10 +54,11 @@ fn spawn_thread(job: Job) -> io::Result<()> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExitCleanupOutcome<R> {
     /// The cleanup finished (whether this call started it or waited for an
-    /// earlier one), with the value the work returned.
+    /// earlier one), with the value the work returned. It may have finished
+    /// after the deadline, if that was before this call returned.
     Finished(R),
-    /// It did not finish in time and this call stopped waiting. The work may
-    /// still be running. Log this differently from a normal finish.
+    /// The wait ended and there was no result yet. The work may still be
+    /// running. Log this differently from a normal finish.
     TimedOut,
 }
 
@@ -250,6 +255,7 @@ impl<R: Clone + Send + 'static, T: Clone + Send + 'static> ExitCleanupOnce<R, T>
             .waiters
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         loop {
+            // Before the clock: a finished cleanup is never reported as cut off.
             if let Phase::Finished { result, .. } = &*phase {
                 return ExitCleanupOutcome::Finished(result.clone());
             }
@@ -298,6 +304,24 @@ mod tests {
         let outcome = once.run_or_wait((), LONG, |_deadline| 7).outcome();
         assert_eq!(outcome, ExitCleanupOutcome::Finished(7));
         assert!(once.has_started());
+    }
+
+    /// The contract of `Finished`: done before the call returns, even if late.
+    /// The failed spawn makes it certain that the work ends after the deadline
+    /// (a budget of zero) and before the wait.
+    #[test]
+    fn work_that_finished_late_but_before_the_return_is_finished() {
+        let once = ExitCleanupOnce::new();
+        let report = once.run_or_wait_with(
+            |_job| Err(io::Error::other("no thread")),
+            (),
+            Duration::ZERO,
+            |deadline| Instant::now() >= deadline,
+        );
+        assert_eq!(
+            report,
+            ExitCleanupReport::RanWork(ExitCleanupOutcome::Finished(true))
+        );
     }
 
     #[test]
