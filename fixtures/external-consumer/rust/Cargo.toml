@@ -26,19 +26,17 @@ postgres = [
 system-metrics = ["banto-admin-services/system-metrics"]
 
 [dependencies]
-banto-admin-services = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
-banto-attachments = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
-banto-comments = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
-banto-core = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
-# v17.0.1 の後に足した crate。commit してある `tag` では次のリリースまで解決できない。
-banto-exit-once = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
+banto-admin-services = { git = "https://github.com/tyaro/banto.git", tag = "v17.1.0" }
+banto-attachments = { git = "https://github.com/tyaro/banto.git", tag = "v17.1.0" }
+banto-comments = { git = "https://github.com/tyaro/banto.git", tag = "v17.1.0" }
+banto-core = { git = "https://github.com/tyaro/banto.git", tag = "v17.1.0" }
+banto-exit-once = { git = "https://github.com/tyaro/banto.git", tag = "v17.1.0" }
 # ADR-0047: banto-tauri-panel と同じく、ここでは判断の部分（`default-features = false`）だけを確かめる。
-# v17.0.1 の後に足した crate で、commit してある `tag` では次のリリースまで解決できない。
-banto-desktop-tray = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1", default-features = false }
-banto-identity = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
-banto-server = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1" }
-banto-storage = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1", features = ["sqlite"] }
+banto-desktop-tray = { git = "https://github.com/tyaro/banto.git", tag = "v17.1.0", default-features = false }
+banto-identity = { git = "https://github.com/tyaro/banto.git", tag = "v17.1.0" }
+banto-server = { git = "https://github.com/tyaro/banto.git", tag = "v17.1.0" }
+banto-storage = { git = "https://github.com/tyaro/banto.git", tag = "v17.1.0", features = ["sqlite"] }
 # ADR-0037: 既定の feature `tauri` は tauri をリンクする（この job の実行環境には webkit2gtk が無い）。
 # ここでは純粋な半分（`default-features = false`）が外部から解決・ビルドできることだけを確かめる。
 # Tauri の配線の半分は tauri-check.yml がモノレポの中でコンパイルする。
-banto-tauri-panel = { git = "https://github.com/tyaro/banto.git", tag = "v17.0.1", default-features = false }
+banto-tauri-panel = { git = "https://github.com/tyaro/banto.git", tag = "v17.1.0", default-features = false }

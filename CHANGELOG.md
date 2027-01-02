@@ -119,6 +119,15 @@ DB の migration と設定の変更はありません。インストーラーの
   - **消費側への注意（A）**: `@banto/*` は `.svelte` をソースのまま配るので、利用側の **Svelte は 5.62 以降が要る**（宣言タグは 5.56 から使えるが、同じリリースの #1525 の `class` の書き方が 5.62 の動きを前提にする）。5.56 より古いとコンパイルに失敗する（charts・dock-svelte・forms・grid-svelte・tree-svelte・ui）。タグを上げる前に `svelte` を 5.62 以降へ上げ、`svelte-check`・`prettier-plugin-svelte`・`eslint-plugin-svelte` も宣言タグを読める版に揃えて、`pnpm check` と `pnpm build` を通す。上げられない間は、今のタグのままにする。banto が試験している版は 5.63.0。
   - **B（コピーしたテンプレート）**: 取り込みは任意。`{@const}` は今も動き、`pnpm check` に警告が出るだけ。自分のコピーは `npx sv migrate const` でも書き換えられる。
 
+### 検証した組み合わせ
+
+- 外部アプリから Git 依存で導入し、dev 起動・Playwright・型検査・ビルドと Rust の `cargo check`（既定・全 feature）を確認した。Rust の検証には `banto-exit-once` と `banto-desktop-tray`（判断の部分だけ。Tauri の配線は Tauri check で確認）も入っている。
+  - タグ公開前の main（`e04eaf6ba9c7e02ae4d63d55a7301e1c0463eeb3`）で [run 53289067041](https://github.com/tyaro/banto/actions/runs/53289067041) が成功。
+  - 同じコミットのタグ `v17.1.0` で [run 53290955564](https://github.com/tyaro/banto/actions/runs/53290955564) が成功。
+- タグ経由の検証環境は Node.js 26.15.1、pnpm 10.33.0、Svelte 5.63.0、SvelteKit 3.7.0、Vite 8.4.6、vite-plugin-svelte 7.4.0、TypeScript 6.0.3、Rust 1.101.0（4fe83d837 2026-12-22）。この検証では、最低版の Svelte 5.62 は使っていない。
+- 同じコミットで [CI](https://github.com/tyaro/banto/actions/runs/53289036796)・[Tauri check](https://github.com/tyaro/banto/actions/runs/53289036693)・[Template acceptance](https://github.com/tyaro/banto/actions/runs/53289036671) が成功。準備 PR の最後のコミットで、Windows のインストーラーの作成と中身の検査（[Desktop bundle](https://github.com/tyaro/banto/actions/runs/53287082527)）が成功。
+- 確かめていないこと: 本物のインストーラーでの上書きとファイアウォールの許可、実際のプリンター、デスクトップ版（WebView2）での題名の読み上げ、例 34 の手順を実際の派生アプリで通すこと。
+
 ## [17.0.1] - 2027-01-02
 
 画面を移ってもスクリーンリーダーが何も読まなかった不具合を直した修正版です。公開の API・DB・設定の変更はありません。
