@@ -1,7 +1,7 @@
 # ユーザーへ個別に付ける権限（permission）計画書 — Issue #697
 
 作成日: 2026-11-19
-状態: **決定（2026-11-19 オーナー: §8 は 6 点とも推奨どおり）**。§9 の順に PR を分けて実装する。
+状態: **決定（2026-11-19 オーナー: §8 は 6 点とも推奨どおり）**。**実装済み**（§9 の PR-1〜PR-3）。使い方は [add-permission](../recipes/add-permission.md)。
 トラック: 保守者向け（トラックA）
 関連: Issue #697、tyaro/banto-industrial#1177（2026-11-18 オーナー決定）、
 banto-industrial `docs/hub/tag-server-design.md` §6.6 の 5「操作の権限」、

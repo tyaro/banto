@@ -27,6 +27,7 @@
 warning スタイル + `ServerEvent::Notice` の doctest/SSE テスト/README レシピ。いずれも
 依存追加ゼロ（CHANGELOG [Unreleased] 参照）。**残るはバックログ昇格候補（Backup
 アーカイブ・API Token・Updater）で、いずれも実需トリガ待ち**（§4）。
+（2027-01-02 追記: Backup アーカイブは #1162、API Token は #1295 で実装した。残りは Updater。）
 
 ## 0. 結論
 
